@@ -180,11 +180,11 @@ export const DEFAULT_PRONUNCIATION_LEXICON: readonly PronunciationEntry[] = [
     note: "Keeps the lab name's final consonant clear.",
   },
   {
-    written: "Erd\u0151s",
+    written: "Erdos",
     spoken: "Air-dish",
     acceptedHeard: ["erdos", "air dish", "airdish", "erdish"],
     rejectedHeard: ["air dosh", "air dose"],
-    note: "Uses the spoken form from the mathematician Paul Erd\u0151s; accents are folded when comparing transcripts.",
+    note: "Uses the spoken form from the mathematician Paul Erd\u0151s; matching ignores accents, so Erdos and Erd\u0151s are both covered.",
   },
   {
     written: "Llama",
@@ -393,10 +393,7 @@ function escapeRegex(literal: string): string {
 
 // Normalizes text for transcript comparison: lowercase, collapse punctuation/hyphens to single spaces, keep apostrophes folded.
 export function normalizeForPronunciation(text: string): string {
-  return text
-    .toLowerCase()
-    .normalize("NFD")
-    .replace(/[\u0300-\u036f]/g, "")
+  return foldDiacritics(text.toLowerCase())
     .replace(/[\u2018\u2019]/g, "'")
     .replace(/'s\b/g, "")
     .replace(/[^a-z0-9]+/g, " ")
@@ -420,6 +417,11 @@ export function mergePronunciationLexicon(
   return [...byKey.values()];
 }
 
+// Removes combining accents so a script spelling such as Erd\u0151s is compared as Erdos.
+function foldDiacritics(text: string): string {
+  return text.normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+}
+
 // Builds a single-pass longest-first alternation matcher over a lexicon so no term is rewritten twice.
 function compileLexiconMatcher(lexicon: readonly PronunciationEntry[]): {
   regex: RegExp | null;
@@ -430,13 +432,44 @@ function compileLexiconMatcher(lexicon: readonly PronunciationEntry[]): {
     .sort((a, b) => b.written.length - a.written.length);
   const byLower = new Map<string, PronunciationEntry>();
   for (const entry of sorted) {
-    byLower.set(entry.written.toLowerCase(), entry);
+    byLower.set(foldDiacritics(entry.written).toLowerCase(), entry);
   }
   if (sorted.length === 0) return { regex: null, byLower };
-  const body = sorted.map((entry) => escapeRegex(entry.written)).join("|");
+  const body = sorted.map((entry) => escapeRegex(foldDiacritics(entry.written))).join("|");
   // Match whole terms, optionally carrying an English possessive ('s), without matching inside larger words.
   const regex = new RegExp(`(?<![A-Za-z0-9])(${body})((?:['\u2019]s)?)(?![A-Za-z0-9])`, "gi");
   return { regex, byLower };
+}
+
+// Finds lexicon terms in the text ignoring accents, returning offsets into the original text so callers keep the typed spelling.
+function findLexiconMatches(
+  text: string,
+  lexicon: readonly PronunciationEntry[],
+): Array<{ start: number; end: number; entry: PronunciationEntry; possessive: string }> {
+  const { regex, byLower } = compileLexiconMatcher(lexicon);
+  if (!regex) return [];
+  let folded = "";
+  const origStart: number[] = [];
+  const origEnd: number[] = [];
+  let index = 0;
+  for (const char of text) {
+    const part = foldDiacritics(char);
+    for (let i = 0; i < part.length; i += 1) {
+      origStart.push(index);
+      origEnd.push(index + char.length);
+    }
+    folded += part;
+    index += char.length;
+  }
+  const found: Array<{ start: number; end: number; entry: PronunciationEntry; possessive: string }> = [];
+  for (const match of folded.matchAll(regex)) {
+    const entry = byLower.get(match[1].toLowerCase());
+    if (!entry) continue;
+    const first = match.index ?? 0;
+    const last = first + match[0].length - 1;
+    found.push({ start: origStart[first], end: origEnd[last], entry, possessive: match[2] ?? "" });
+  }
+  return found;
 }
 
 // Converts written narration text into spoken-form text for TTS while leaving non-lexicon words untouched.
@@ -444,15 +477,15 @@ export function toSpokenForm(
   text: string,
   lexicon: readonly PronunciationEntry[] = DEFAULT_PRONUNCIATION_LEXICON,
 ): string {
-  const { regex, byLower } = compileLexiconMatcher(lexicon);
   // Process segments outside explicit `{written|spoken}` overrides so author overrides always win.
   const applyLexicon = (plain: string): string => {
-    if (!regex) return plain;
-    return plain.replace(regex, (full, matched: string, possessive: string) => {
-      const entry = byLower.get(matched.toLowerCase());
-      if (!entry) return full;
-      return `${entry.spoken}${possessive ?? ""}`;
-    });
+    let result = "";
+    let cursor = 0;
+    for (const { start, end, entry, possessive } of findLexiconMatches(plain, lexicon)) {
+      result += plain.slice(cursor, start) + entry.spoken + possessive;
+      cursor = end;
+    }
+    return result + plain.slice(cursor);
   };
 
   let out = "";
@@ -483,13 +516,9 @@ export function countLexiconTermsInScript(
   lexicon: readonly PronunciationEntry[] = DEFAULT_PRONUNCIATION_LEXICON,
 ): Array<{ entry: PronunciationEntry; count: number }> {
   const clean = stripSpokenMarkup(scriptText);
-  const { regex, byLower } = compileLexiconMatcher(lexicon);
-  if (!regex) return [];
   const counts = new Map<string, { entry: PronunciationEntry; count: number }>();
-  for (const match of clean.matchAll(regex)) {
-    const key = match[1].toLowerCase();
-    const entry = byLower.get(key);
-    if (!entry) continue;
+  for (const { entry } of findLexiconMatches(clean, lexicon)) {
+    const key = foldDiacritics(entry.written).toLowerCase();
     const existing = counts.get(key);
     if (existing) existing.count += 1;
     else counts.set(key, { entry, count: 1 });
