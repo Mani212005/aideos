@@ -1,5 +1,6 @@
 /**
  * File Description: Behavioural tests of the picture cache, encoding the captain's decision for the illustrated stage, phase 1 (option A of the mixed-media research), item 3: an image cache like the per-line voice cache whose fingerprint is the style paragraph, the object prompt, the aspect ratio, the tool label and the cut-out settings; each picture is stored as visuals/generated/<fingerprint>.png with a small record (prompt, date, seconds, sha256); the design pins each approved image by sha256; rebuilding with unchanged prompts makes no request; originals are kept byte for byte (provenance data included), and a different image for a fingerprint that already has one is refused unless explicitly replaced, in which case the previous original and record are kept under sha256-suffixed names so its pin can be restored (follow-up to the PR 248 review, finding review-2).
+ * Also the owner's 2026-11-28 per-picture tool record: a picture may name the tool that really made it, recorded in its record, while records stored before that still load and verify.
  * Inputs and outputs: synthetic pictures and a counting stand-in generator in a throwaway package directory -> asserted fingerprints, files, records, requests and build errors.
  * Used by: npm test (found by glob).
  */
@@ -156,4 +157,30 @@ test("with replace the previous original and record are kept under sha256-suffix
 
   storePicture(dir, request, encodePng(chipPicture()), { seconds: 3 }, { replace: true });
   assert.deepEqual(fs.readFileSync(path.join(dir, kept.png)), oldPng, "replacing the same original a second time keeps the first copy");
+});
+
+test("owner decision 2026-11-28: a picture names the tool that really made it, recorded in its record, overriding the film-wide label for that picture only", async (t) => {
+  const dir = pkg(t);
+  const gen = counting();
+  await ensurePictures(dir, PICTURES, gen.generate);
+  const mixed: DeclaredPictures = { ...PICTURES, items: [{ ...PICTURES.items[0], tool: "openai-gpt-image" }, PICTURES.items[1]] };
+  const tools: string[] = [];
+  const pass = await ensurePictures(dir, mixed, async (request) => {
+    tools.push(request.tool);
+    return gen.generate(request);
+  });
+  assert.deepEqual(pass.generated, ["orb"], "only the picture that names its own tool gets a new fingerprint");
+  assert.deepEqual(pass.reused, ["chip"], "a picture with no tool of its own keeps the film-wide label and its fingerprint");
+  assert.deepEqual(tools, ["openai-gpt-image"], "the generator is told the picture's own tool");
+  assert.equal(pass.ready.orb.record.tool, "openai-gpt-image");
+  assert.equal(pass.ready.chip.record.tool, "codex-imagegen");
+});
+
+test("owner decision 2026-11-28: records stored before per-picture tools still load and verify against their pins", () => {
+  const fixture = path.resolve(__dirname, "../../test_fixtures/packages/pictures-stage");
+  const design = JSON.parse(fs.readFileSync(path.join(fixture, "design", "design.json"), "utf8")) as { pictures: DeclaredPictures };
+  assert.ok(design.pictures.items.every((item) => item.tool === undefined), "the committed fixture predates per-picture tools");
+  const resolved = resolvePinnedPictures(fixture, design.pictures, "videos/pictures-stage");
+  assert.deepEqual(resolved.errors, []);
+  assert.deepEqual(Object.keys(resolved.sources).sort(), design.pictures.items.map((item) => item.id).sort());
 });

@@ -1,5 +1,6 @@
 /**
  * File Description: The one shared builder of the character film packages (journey-three-characters, pixels-stage-pip, pixels-stage-marlo, journey-j3-j4-dots, and one-character packages for any committed character) from the committed iona-receive fixture package (copied untouched). The journeys (character_pixels, J4 crops, J5 three characters) and the native renderer tests and golden scripts all take their package and their design and look edits from here, so a fixture is changed in one place and a test can draw it without a production run.
+ * Every package stands on the shared textured ground (backend/testSupport/texturedGround.ts), so a character film can be delivered.
  * Inputs and outputs: a film slug (or a slug and a character) -> a package written in the test videos directory, and for buildCharacterFilm the film built through the real buildDesign; the plan edits are also exported as pure functions over a design and a look plan.
  * Used by: backend/renderIr/stage3d.test.ts, backend/renderIr/dots.test.ts, scripts/native_golden_ir.ts, backend/journeys/character_pixels.journey.ts, backend/journeys/j4_character_crops.journey.ts, backend/journeys/j3_j5_stage.journey.ts, backend/journeys/native_character_goldens.journey.ts.
  */
@@ -11,6 +12,7 @@ import { readFilm } from "../pipeline/filmStore";
 import { getVideosDir } from "../videoPackageLoader";
 import type { Film } from "../../src/dl/schema";
 import { CHARACTER_FILES, characterPin, type FixtureCharacter } from "./characters";
+import { giveTexturedGround } from "./texturedGround";
 
 /** The character films this module builds. `journey-j3-j4-dots` is the J3 and J4 film (P4.4): Iona in the dots-v1 treatment next to a second Iona with her own glider in the cel treatment. */
 export const CHARACTER_FILM_SLUGS = ["pixels-stage-pip", "pixels-stage-marlo", "journey-three-characters", "journey-j3-j4-dots"] as const;
@@ -25,7 +27,7 @@ const FIXTURE_PACKAGE = path.resolve(__dirname, "../../test_fixtures/packages/io
 /** The three characters the J5 film puts side by side, in the order their performances are listed. */
 export const THREE_CHARACTERS: readonly FixtureCharacter[] = ["iona", "pip", "marlo"];
 
-// Copies the iona-receive package to a new slug (film id rewritten) with an empty characters folder.
+// Copies the iona-receive package to a new slug (film id rewritten) with an empty characters folder, standing on the shared textured ground (a delivered video never stands on the plain default canvas).
 function copyFixturePackage(slug: string): string {
   const target = path.join(getVideosDir(), slug);
   fs.rmSync(target, { recursive: true, force: true });
@@ -35,6 +37,7 @@ function copyFixturePackage(slug: string): string {
     if (fs.existsSync(f)) fs.writeFileSync(f, JSON.stringify({ ...JSON.parse(fs.readFileSync(f, "utf8")), id: slug }, null, 2));
   }
   fs.mkdirSync(path.join(target, "characters"), { recursive: true });
+  giveTexturedGround(target);
   return target;
 }
 

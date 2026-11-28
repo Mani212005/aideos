@@ -59,7 +59,7 @@ export interface DesignBuildStatus {
 export interface BuildDesignOptions { requestId?: string }
 
 /** The plain canvas-colour backdrop used when a spec names none. */
-const DEFAULT_BACKGROUND_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="-300 -200 600 400" preserveAspectRatio="xMidYMid meet">
+export const DEFAULT_BACKGROUND_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="-300 -200 600 400" preserveAspectRatio="xMidYMid meet">
   <rect id="canvas" x="-300" y="-200" width="600" height="400" fill="#0A0A0B"/>
 </svg>
 `;
@@ -194,7 +194,7 @@ export function buildDesign(filmId: string, source: DesignSource = "agent", opti
     (f) => !fs.existsSync(path.join(pkg, f)),
   );
   if (missing.length) return fail(missing.map((f) => `artwork ${f} is named in design.json but does not exist`));
-  if (!spec.background && !fs.existsSync(path.join(pkg, DEFAULT_BACKGROUND_FILE))) {
+  if ((!spec.background || "plain" in spec.background) && !fs.existsSync(path.join(pkg, DEFAULT_BACKGROUND_FILE))) {
     fs.mkdirSync(path.join(pkg, "visuals"), { recursive: true });
     fs.writeFileSync(path.join(pkg, DEFAULT_BACKGROUND_FILE), DEFAULT_BACKGROUND_SVG);
   }

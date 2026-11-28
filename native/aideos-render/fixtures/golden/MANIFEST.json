@@ -132,7 +132,7 @@
       "frame": 30,
       "width": 480,
       "height": 270,
-      "bytes": 13284
+      "bytes": 32838
     },
     {
       "name": "frames/pixels-stage-pip/long-111.png",
@@ -141,7 +141,7 @@
       "frame": 111,
       "width": 480,
       "height": 270,
-      "bytes": 14146
+      "bytes": 33565
     },
     {
       "name": "frames/pixels-stage-pip/long-180.png",
@@ -150,7 +150,7 @@
       "frame": 180,
       "width": 480,
       "height": 270,
-      "bytes": 13374
+      "bytes": 32947
     },
     {
       "name": "frames/pixels-stage-pip/long-285.png",
@@ -159,7 +159,7 @@
       "frame": 285,
       "width": 480,
       "height": 270,
-      "bytes": 14633
+      "bytes": 33256
     },
     {
       "name": "frames/pixels-stage-pip/reel-111.png",
@@ -168,7 +168,7 @@
       "frame": 111,
       "width": 270,
       "height": 480,
-      "bytes": 14502
+      "bytes": 30936
     },
     {
       "name": "frames/pixels-stage-pip/reel-240.png",
@@ -177,7 +177,7 @@
       "frame": 240,
       "width": 270,
       "height": 480,
-      "bytes": 13605
+      "bytes": 30261
     },
     {
       "name": "frames/pixels-stage-marlo/long-30.png",
@@ -186,7 +186,7 @@
       "frame": 30,
       "width": 480,
       "height": 270,
-      "bytes": 12582
+      "bytes": 32165
     },
     {
       "name": "frames/pixels-stage-marlo/long-111.png",
@@ -195,7 +195,7 @@
       "frame": 111,
       "width": 480,
       "height": 270,
-      "bytes": 13507
+      "bytes": 33129
     },
     {
       "name": "frames/pixels-stage-marlo/long-180.png",
@@ -204,7 +204,7 @@
       "frame": 180,
       "width": 480,
       "height": 270,
-      "bytes": 13099
+      "bytes": 33174
     },
     {
       "name": "frames/pixels-stage-marlo/long-285.png",
@@ -213,7 +213,7 @@
       "frame": 285,
       "width": 480,
       "height": 270,
-      "bytes": 14365
+      "bytes": 33315
     },
     {
       "name": "frames/pixels-stage-marlo/reel-111.png",
@@ -222,7 +222,7 @@
       "frame": 111,
       "width": 270,
       "height": 480,
-      "bytes": 13829
+      "bytes": 30551
     },
     {
       "name": "frames/pixels-stage-marlo/reel-240.png",
@@ -231,7 +231,7 @@
       "frame": 240,
       "width": 270,
       "height": 480,
-      "bytes": 13393
+      "bytes": 30273
     },
     {
       "name": "frames/journey-three-characters/long-30.png",
@@ -240,7 +240,7 @@
       "frame": 30,
       "width": 480,
       "height": 270,
-      "bytes": 11660
+      "bytes": 31452
     },
     {
       "name": "frames/journey-three-characters/long-111.png",
@@ -249,7 +249,7 @@
       "frame": 111,
       "width": 480,
       "height": 270,
-      "bytes": 12308
+      "bytes": 32159
     },
     {
       "name": "frames/journey-three-characters/long-180.png",
@@ -258,7 +258,7 @@
       "frame": 180,
       "width": 480,
       "height": 270,
-      "bytes": 12101
+      "bytes": 32234
     },
     {
       "name": "frames/journey-three-characters/long-285.png",
@@ -267,7 +267,7 @@
       "frame": 285,
       "width": 480,
       "height": 270,
-      "bytes": 13311
+      "bytes": 32511
     },
     {
       "name": "frames/journey-three-characters/reel-111.png",
@@ -276,7 +276,7 @@
       "frame": 111,
       "width": 270,
       "height": 480,
-      "bytes": 12798
+      "bytes": 29556
     },
     {
       "name": "frames/journey-three-characters/reel-240.png",
@@ -285,7 +285,7 @@
       "frame": 240,
       "width": 270,
       "height": 480,
-      "bytes": 12387
+      "bytes": 29267
     },
     {
       "name": "frames/journey-j3-j4-dots/long-30.png",
@@ -294,7 +294,7 @@
       "frame": 30,
       "width": 480,
       "height": 270,
-      "bytes": 20925
+      "bytes": 40781
     },
     {
       "name": "frames/journey-j3-j4-dots/long-111.png",
@@ -303,7 +303,7 @@
       "frame": 111,
       "width": 480,
       "height": 270,
-      "bytes": 21700
+      "bytes": 41432
     },
     {
       "name": "frames/journey-j3-j4-dots/long-180.png",
@@ -312,7 +312,7 @@
       "frame": 180,
       "width": 480,
       "height": 270,
-      "bytes": 20365
+      "bytes": 40654
     },
     {
       "name": "frames/journey-j3-j4-dots/long-285.png",
@@ -321,7 +321,7 @@
       "frame": 285,
       "width": 480,
       "height": 270,
-      "bytes": 21824
+      "bytes": 40863
     },
     {
       "name": "frames/journey-j3-j4-dots/reel-111.png",
@@ -330,7 +330,7 @@
       "frame": 111,
       "width": 270,
       "height": 480,
-      "bytes": 21736
+      "bytes": 38324
     },
     {
       "name": "frames/journey-j3-j4-dots/reel-240.png",
@@ -339,7 +339,7 @@
       "frame": 240,
       "width": 270,
       "height": 480,
-      "bytes": 20440
+      "bytes": 37435
     },
     {
       "name": "frames/pictures-stage/long-45.png",

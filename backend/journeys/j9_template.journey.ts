@@ -7,7 +7,7 @@
 import assert from "node:assert/strict";
 import { journey, decodeFrame, frameStats, probeVideo } from "./harness";
 import { runProduction } from "../pipeline/run";
-import { journeyRequest } from "./ionaFilm";
+import { createThemedProject, journeyRequest } from "./ionaFilm";
 
 const SCRIPT = [
   "## 0:00 - Idea",
@@ -22,6 +22,8 @@ const SCRIPT = [
 ].join("\n");
 
 journey("J9 an existing template film still renders through the real pipeline", async () => {
+  // A delivered video needs its own textured ground (owner decision 2026-11-28): the project is created on the blueprint theme, as the studio dialog would.
+  createThemedProject("j9-template", "Load balancing");
   const result = await runProduction({
     ...journeyRequest("j9-template", { script: SCRIPT, title: "Load balancing", formats: ["long"], renderFrames: [30, 59], design: "templates" }),
   });

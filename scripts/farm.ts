@@ -19,7 +19,7 @@ import { createRenderJobExecutor } from "../backend/farm/renderExecutor";
 import { submitFilmTask } from "../backend/farm/submit";
 import { nativeRendererVersion } from "../backend/farm/rendererVersion";
 import { createWorker } from "../backend/farm/worker";
-import { assertDeliverable } from "../backend/deliveryGate";
+import { assertVideoDeliverable } from "../backend/deliveryGround";
 import { ensureRetimedAudio } from "../backend/audio";
 import { assertBrollReady, type RenderProfile } from "../backend/renderJob";
 import { emitFilmIr, nativeBinaryProblem } from "../backend/nativeRenderer";
@@ -137,7 +137,7 @@ async function submitCommand(flags: Map<string, string>, words: string[]): Promi
     const reasons = nativeSupport(film, format);
     if (reasons.length) throw new Error(`The farm renders native films only, and the native renderer cannot draw "${slug}" (${format}): ${reasons.join("; ")}`);
     // The checks the RenderJob runs for a live film run here, once, because workers render stored packages.
-    assertDeliverable([{ film, format }]);
+    assertVideoDeliverable([{ film, format }]);
     assertBrollReady(film);
     ensureRetimedAudio(film);
     const emitted = emitFilmIr(film, format);

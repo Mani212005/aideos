@@ -14,6 +14,7 @@ import { readActiveFilmSource, restoreActiveFilmSource, setActiveFilm, ROOT } fr
 import type { RenderCommand } from "../renderProcess";
 import type { RemotionRendererDeps } from "../remotionRenderer";
 import { renderVideoForSlug } from "./render";
+import { TEXTURED_GROUND_FILE, writeTexturedGround } from "../testSupport/texturedGround";
 
 const execFileSync = childProcess.execFileSync;
 
@@ -54,13 +55,16 @@ for (const outcome of ["success", "failure", "missing-output"] as const) {
     const { resolvePackageDir, getVideosDir } = await import("../videoPackageLoader");
     const target = path.join(getVideosDir(), "hello-scene");
     fs.cpSync(resolvePackageDir("hello-scene"), target, { recursive: true });
-    // The review entry point now shares the delivery gate, so give the synthetic fixture both required lanes.
+    // The review entry point now shares the delivery gate, so give the synthetic fixture both required lanes
+    // and, since the owner's 2026-11-28 decision, its own textured ground (the shared test ground) instead of the plain default canvas.
     const manifest = path.join(target, "film.json");
     const film = JSON.parse(fs.readFileSync(manifest, "utf8"));
     film.audioClips = [
       { id: "music", src: "fixture.wav", channel: "music", position: 0, start: 0, end: 1, volume: 1 },
       { id: "sfx", src: "fixture.wav", channel: "sfx", position: 0, start: 0, end: 1, volume: 1 },
     ];
+    writeTexturedGround(target);
+    film.scene.background.svgSource = `videos/hello-scene/${TEXTURED_GROUND_FILE}`;
     fs.writeFileSync(manifest, JSON.stringify(film));
     t.after(() => fs.rmSync(target, { recursive: true, force: true }));
     if (outcome === "success") {

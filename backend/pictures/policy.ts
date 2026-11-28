@@ -1,25 +1,40 @@
 /**
- * File Description: The prompt rules of the illustrated stage's pictures. Every prompt is the film's one style paragraph, then the object's own prompt, then the fixed rules (no text of any kind, abstract objects only, no people, no logos, no named brands or artists, a plain or transparent background for an object). `promptProblems` flags an object prompt or style paragraph that asks for what the rules forbid (people, faces, logos, brands, named artists or styles, text, a picture per scene), so the design check can refuse it before any request is made. These are word checks: the owner still looks at every new object once.
+ * File Description: The prompt rules of the illustrated stage's pictures. Every prompt is the film's one style paragraph, then the object's own prompt, then the fixed rules for its role: an object gets no text of any kind, abstract objects only, no people, no logos, no named brands or artists and a plain or transparent background; the plate (the film's ground) gets the same no-text, no-people and no-logo rules plus a ground rule that asks for fine physical material texture at low contrast with no marks that read as text, so a plate is never asked to be plain. `promptProblems` flags an object prompt or style paragraph that asks for what the rules forbid (people, faces, logos, brands, named artists or styles, text, a picture per scene), so the design check can refuse it before any request is made. These are word checks: the owner still looks at every new object once.
  * Pure (no Node imports), so the design spec schema can read the aspect list.
- * Inputs and outputs: a style paragraph and an object prompt -> the composed prompt text, or the list of rule breaks found.
- * Used by: backend/pictures/cache.ts, backend/designSpec/spec.ts, backend/designCheck/pictures.ts, backend/designSpec/brief.ts.
+ * Inputs and outputs: a style paragraph, an object prompt and the picture's role (plate or object) -> the composed prompt text, or the list of rule breaks found.
+ * Used by: backend/pictures/cache.ts, backend/pictures/cli.ts, backend/designSpec/spec.ts, backend/designCheck/pictures.ts, backend/designSpec/brief.ts.
  */
 
 /** The aspect ratios a picture may be asked for. */
 export const PICTURE_ASPECTS = ["1:1", "16:9", "9:16", "3:2", "2:3", "4:3", "3:4"] as const;
 export type PictureAspect = (typeof PICTURE_ASPECTS)[number];
 
-/** The fixed rules appended to every picture prompt. */
+/** What a picture is to the film: the plate is its one ground (the scene background), an object stands on that ground. */
+export type PictureRole = "plate" | "object";
+
+/** The no-text and no-logo rules, shared by every picture. */
+const NO_TEXT_RULE = "Absolutely no text, letters, numbers, labels, signs, captions or watermarks anywhere in the image.";
+const NO_LOGO_RULE = "No logos, no brand marks, no real products or trademarks, no recognisable designs of real companies or artists.";
+
+/** The fixed rules appended to an object's prompt. */
 export const PICTURE_RULES = [
-  "Absolutely no text, letters, numbers, labels, signs, captions or watermarks anywhere in the image.",
+  NO_TEXT_RULE,
   "One abstract object only: no people, no faces, no hands, no animals, no characters.",
-  "No logos, no brand marks, no real products or trademarks, no recognisable designs of real companies or artists.",
+  NO_LOGO_RULE,
   "Keep the background plain so the object can stand on its own, or transparent when asked.",
 ].join(" ");
 
-/** The prompt a generator is given: the style paragraph, the object's prompt, then the fixed rules. */
-export function composePicturePrompt(style: string, objectPrompt: string): string {
-  return `${style.trim()}\n\n${objectPrompt.trim()}\n\n${PICTURE_RULES}`;
+/** The fixed rules appended to the plate's prompt: the film's ground is a textured surface, never a plain slate. */
+export const PLATE_RULES = [
+  NO_TEXT_RULE,
+  "One empty surface only: no objects, no people, no faces, no hands, no animals, no characters.",
+  NO_LOGO_RULE,
+  "This is the film's ground: show fine physical material texture (grain, fibre, weave or stone) across the whole surface at low contrast, with no marks, cracks or lines that could read as letters or numbers.",
+].join(" ");
+
+/** The prompt a generator is given: the style paragraph, the picture's own prompt, then the fixed rules of its role. */
+export function composePicturePrompt(style: string, objectPrompt: string, role: PictureRole): string {
+  return `${style.trim()}\n\n${objectPrompt.trim()}\n\n${role === "plate" ? PLATE_RULES : PICTURE_RULES}`;
 }
 
 /** Word patterns a picture prompt may not use, each with the rule it breaks. */

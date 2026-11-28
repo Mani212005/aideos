@@ -55,7 +55,7 @@ import {
 import { withFootage } from "../../src/dl/footageWiring";
 import { analyseAudio, contactSheet, describeVideo, FORMAT_SPECS } from "./render";
 import { writeDescriptionCredits } from "../masterAudio";
-import { assertDeliverable } from "../deliveryGate";
+import { assertVideoDeliverable } from "../deliveryGround";
 import { filmEditState } from "../filmAcceptance/store";
 import { boundTheme } from "../../src/projectTheme";
 import { createRenderJob } from "../renderJob";
@@ -778,7 +778,7 @@ export async function runProduction(
       },
       async () => {
         // Keep the existing all-format deliverable preflight before producing any output.
-        assertDeliverable(formats.map((format) => ({ film: format === "reel" ? reelForRender(slug) : assembled, format })));
+        assertVideoDeliverable(formats.map((format) => ({ film: format === "reel" ? reelForRender(slug) : assembled, format })));
         const produced: RenderedOutput[] = [];
         for (const format of formats) {
           const outputFilm = format === "reel" ? reelForRender(slug) : assembled;

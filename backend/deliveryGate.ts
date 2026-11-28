@@ -1,14 +1,14 @@
 /**
- * File Description: The delivery gate. Every delivered video carries music, sound effects and the call to action end card; this names what a film is missing in plain language and refuses delivery until it is complete.
+ * File Description: The soundtrack and end-card half of the delivery gate, browser-safe so the studio can list the gaps. Every delivered video carries music, sound effects and the call to action end card; this names what a film is missing in plain language. Real deliveries call the whole gate, `assertVideoDeliverable` in backend/deliveryGround.ts, which adds the film's own textured ground (Node only).
  * Inputs and outputs: Film and delivery format -> a list of missing requirements, or a thrown DeliveryRefusedError naming each one and how to fix it.
- * Used by: backend/pipeline/run.ts, backend/geminiReview/render.ts, backend/renderJob.ts, backend/cli.ts, scripts/farm.ts, editor/src/screens/CheckStage.tsx.
+ * Used by: backend/deliveryGround.ts (the whole gate every render calls), editor/src/screens/CheckStage.tsx, backend/cli.ts, backend/deliveryGate.test.ts.
  */
 
 import { deliveryTimeline, DELIVERY_CONFIG, type DeliveryConfig, type DeliveryFormat } from "../src/dl/delivery";
 import { normalizeFilmSoundtrack, type Film } from "../src/dl/schema";
 
-/** The three things no video ships without. */
-export type DeliveryRequirement = "music" | "sound-effects" | "end-card";
+/** The things no video ships without: music, sound effects, the end card (this file) and its own textured ground (backend/deliveryGround.ts). */
+export type DeliveryRequirement = "music" | "sound-effects" | "end-card" | "ground";
 
 /** One requirement a film does not meet in one format. */
 export interface DeliveryGap {
@@ -17,13 +17,13 @@ export interface DeliveryGap {
   message: string;
 }
 
-/** Thrown when a film would be delivered without music, sound effects or the end card. */
+/** Thrown when a film would be delivered without music, sound effects, the end card or its own textured ground. */
 export class DeliveryRefusedError extends Error {
   readonly gaps: DeliveryGap[];
 
   constructor(filmId: string, gaps: DeliveryGap[]) {
     super(
-      `Delivery refused for "${filmId}": every video needs music, sound effects and the end card, and this one is missing ` +
+      `Delivery refused for "${filmId}": every video needs music, sound effects, the end card and its own textured ground, and this one is missing ` +
         `${[...new Set(gaps.map((gap) => gap.requirement))].join(", ")}.\n${gaps.map((gap) => `  - ${gap.message}`).join("\n")}`,
     );
     this.name = "DeliveryRefusedError";
@@ -60,7 +60,7 @@ export function deliveryGaps(film: Film, format: DeliveryFormat, config: Deliver
   return gaps;
 }
 
-// Throws a DeliveryRefusedError when any of the given film cuts is missing music, sound effects or the end card.
+// Throws a DeliveryRefusedError when any of the given film cuts is missing music, sound effects or the end card (the browser-safe half; deliveries call assertVideoDeliverable in backend/deliveryGround.ts).
 export function assertDeliverable(cuts: Array<{ film: Film; format: DeliveryFormat }>): void {
   const gaps = cuts.flatMap(({ film, format }) => deliveryGaps(film, format));
   if (gaps.length > 0) throw new DeliveryRefusedError(cuts[0].film.id, gaps);

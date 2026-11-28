@@ -1,7 +1,7 @@
 /**
- * File Description: The design check's rules for pictures (the illustrated stage's plate and generated objects, raster assets of a scene). A picture must keep its provenance record (prompt, date, seconds, tool and sha256, beside the original file) with a prompt that follows the picture rules; its strong colours must sit near the film's accent and the plate's tone near the canvas (the palette rule, which raster pixels used to slip past); it must show no text, read by OCR (SVG keeps every word); every SVG label drawn over a picture must keep its contrast against the busiest part of the picture behind it; and a picture should not be enlarged past its own pixels at the strongest camera zoom. Pixels are read with the dependency-free PNG decoder, OCR with tesseract (injectable), geometry through the compiled scene and each format's window, as the inset rule does.
+ * File Description: The design check's rules for pictures (the illustrated stage's plate and generated objects, raster assets of a scene). A picture must keep its provenance record (prompt, date, seconds, tool and sha256, beside the original file) with a prompt that follows the picture rules; its strong colours must sit near the film's accent and the plate's tone near the canvas (the palette rule, which raster pixels used to slip past); it must show no text, read by OCR (SVG keeps every word); every SVG label drawn over a picture must keep its contrast against the busiest part of the picture behind it; and a picture should not be enlarged past its own pixels at the strongest camera zoom. The ground rule (`checkGround`, run by the delivery gate backend/deliveryGround.ts before every render, not by the design build) holds every scene film to its own textured ground (a plate, or a code-drawn SVG ground drawn into pixels, whose measured fine texture reaches the floor), never the plain default canvas, and that one ground stays drawn behind every shot of both formats. Pixels are read with the dependency-free PNG decoder, OCR with tesseract (injectable), geometry through the compiled scene and each format's window, as the inset rule does.
  * Inputs and outputs: a parsed film, its scene and the formats to check (plus an optional OCR reader) -> design findings naming the picture, shot, format, label and the measured value.
- * Used by: backend/designCheck/designCheck.ts, backend/designCheck/pictureComposition.ts (shared pixel sampling), backend/designCheck/pictures.test.ts.
+ * Used by: backend/designCheck/designCheck.ts, backend/designCheck/pictureComposition.ts (shared pixel sampling), backend/deliveryGround.ts (the ground rule), backend/designCheck/pictures.test.ts.
  */
 
 import fs from "node:fs";
@@ -16,13 +16,15 @@ import { elementOpacity, VISIBLE_OPACITY_MIN } from "../../src/dl/scene/visibili
 import { BACKGROUND_THEMES, PALETTE } from "../../src/dl/tokens";
 import { resolveRepoAssetPath } from "../videoPackageLoader";
 import type { RgbaImage } from "../pictures/png";
-import { ALPHA_FLOOR, loadPicture } from "../pictures/bounds";
+import { ALPHA_FLOOR, loadPicture, pictureLocalBox } from "../pictures/bounds";
 import { promptProblems } from "../pictures/policy";
 import type { PictureRecord } from "../pictures/cache";
 import { parseTsv, toPgm } from "../review/ocr";
 import { apply, IDENTITY, leafBounds, multiply, NON_DRAWING_TAGS, parseTransform, rotation, scaling, styleValue, translation, type Affine, type Box } from "./svgBounds";
 import type { DesignFinding } from "./types";
 import { sceneToFrame, stateMatrix } from "./insetRegion";
+import { DEFAULT_BACKGROUND_FILE } from "../designSpec/compile";
+import { rasterizeSvgGround } from "./groundRaster";
 import { spawnSyncBounded } from "../proc";
 
 /** The measured limits of the picture rules. */
@@ -38,6 +40,17 @@ export const PICTURE_THRESHOLDS = {
   offAccentShareMax: 0.08,
   /** The largest distance between the plate's median relative luminance and the canvas colour's. */
   plateToneDistanceMax: 0.15,
+  /**
+   * The ground rule: the plate's fine texture, the median over a `plateTextureTiles` square grid of each tile's standard
+   * deviation of grey minus its local mean (a box of `plateTextureRadiusPx` pixels each side), in grey levels, must reach
+   * this floor. Calibrated on the real plates of the Riemann, distillation and loop films (2026-11, docs/decisions/2026-11-28-every-film-has-a-textured-ground.md):
+   * the smooth plates the owner called a plain black slate measure 0.44 to 1.05, the textured Riemann stone plate 2.21
+   * and the synthetic fixture plate 3.88. The median ignores one bright horizon line or a lit corner, so the texture
+   * must cover at least half of the plate.
+   */
+  plateTextureMin: 1.6,
+  plateTextureRadiusPx: 3,
+  plateTextureTiles: 8,
   /** OCR: a word counts as text from this tesseract confidence and this many letters or digits. */
   ocrConfidenceMin: 60,
   ocrCharsMin: 2,
@@ -57,6 +70,12 @@ export const PICTURE_THRESHOLDS = {
   coverShareMax: 0.1,
   /** Callout anchoring and hidden labels are sampled at the middle of every shot and at least this often (seconds). */
   compositionSampleSec: 0.5,
+  /** The ground must be drawn at least this opaque on every sampled frame, or the bare canvas colour shows through it. */
+  groundOpacityMin: 0.9,
+  /** How far, in frame pixels, a frame corner may sit past the ground's edge before the bare canvas counts as showing (anti-alias fringe). */
+  groundEdgeTolerancePx: 1,
+  /** The ground's coverage is tested on this many intervals each way over the frame (edges included). */
+  groundSampleGrid: 16,
 } as const;
 
 import type { PictureWord, PictureOcr } from "./types";
@@ -189,6 +208,55 @@ export function checkPicturePalette(asset: EnvironmentAsset, image: RgbaImage, a
     }
   }
   return findings;
+}
+
+/**
+ * The plate's fine texture in grey levels: the picture composited over the canvas as OCR reads it, minus its local mean
+ * (a box of `plateTextureRadiusPx` pixels each side), as the median of the standard deviation over a square grid of
+ * tiles. A smooth gradient or vignette measures near 1 (its encoding noise); grain, fibre or stone across the surface measure more.
+ */
+export function plateTexture(image: RgbaImage, canvas: [number, number, number]): number {
+  const t = PICTURE_THRESHOLDS;
+  const { width: w, height: h } = image;
+  const gray = pictureGray(image, canvas);
+  // Summed-area table, one row and one column larger, so every box mean is four reads.
+  const sums = new Float64Array((w + 1) * (h + 1));
+  for (let y = 0; y < h; y++) {
+    let row = 0;
+    for (let x = 0; x < w; x++) {
+      row += gray[y * w + x];
+      sums[(y + 1) * (w + 1) + x + 1] = sums[y * (w + 1) + x + 1] + row;
+    }
+  }
+  const n = t.plateTextureTiles;
+  const tileSum = new Float64Array(n * n);
+  const tileSq = new Float64Array(n * n);
+  const tileCount = new Float64Array(n * n);
+  const r = t.plateTextureRadiusPx;
+  for (let y = 0; y < h; y++) {
+    const y0 = Math.max(0, y - r);
+    const y1 = Math.min(h, y + r + 1);
+    const tileRow = Math.min(n - 1, Math.floor((y * n) / h)) * n;
+    for (let x = 0; x < w; x++) {
+      const x0 = Math.max(0, x - r);
+      const x1 = Math.min(w, x + r + 1);
+      const mean = (sums[y1 * (w + 1) + x1] - sums[y0 * (w + 1) + x1] - sums[y1 * (w + 1) + x0] + sums[y0 * (w + 1) + x0]) / ((x1 - x0) * (y1 - y0));
+      const d = gray[y * w + x] - mean;
+      const tile = tileRow + Math.min(n - 1, Math.floor((x * n) / w));
+      tileSum[tile] += d;
+      tileSq[tile] += d * d;
+      tileCount[tile]++;
+    }
+  }
+  const spreads: number[] = [];
+  for (let tile = 0; tile < n * n; tile++) {
+    if (!tileCount[tile]) continue;
+    const mean = tileSum[tile] / tileCount[tile];
+    spreads.push(Math.sqrt(Math.max(0, tileSq[tile] / tileCount[tile] - mean * mean)));
+  }
+  if (!spreads.length) return 0;
+  spreads.sort((a, b) => a - b);
+  return spreads[Math.floor(spreads.length / 2)];
 }
 
 /** Composites a picture over the canvas and returns its grey levels (rows top to bottom), as OCR reads it. */
@@ -431,6 +499,155 @@ export function checkPictureResolution(scene: Scene, compiled: CompiledScene, fo
   }
   for (const [id, w] of worst) {
     if (w.scale > PICTURE_THRESHOLDS.enlargementMax) findings.push({ rule: "resolution", severity: "warning", where: id, message: `picture is shown at ${w.scale.toFixed(2)} output pixels per source pixel in the ${w.format === "long" ? "wide" : "reel"} cut at frame ${w.frame} (above ${PICTURE_THRESHOLDS.enlargementMax}); it will look soft. Use a larger source or a smaller placement.` });
+  }
+  return findings;
+}
+
+/** The paints an SVG ground draws with (each drawn element's fill and stroke, inherited, "url(...)" for a gradient), or null when the file cannot be read. */
+function svgGroundPaints(svgSource: string): Set<string> | null {
+  const file = resolveRepoAssetPath(svgSource);
+  let doc;
+  try {
+    doc = parseSvgDocument(fs.readFileSync(file, "utf8"));
+  } catch {
+    return null;
+  }
+  const paints = new Set<string>();
+  const visit = (node: SvgNode, fill: string, stroke: string) => {
+    if (NON_DRAWING_TAGS.has(node.tag) || node.attrs.display === "none" || node.attrs.visibility === "hidden") return;
+    const ownFill = (styleValue(node, "fill") ?? fill).trim().toLowerCase();
+    const ownStroke = (styleValue(node, "stroke") ?? stroke).trim().toLowerCase();
+    if (node.children.length === 0 && node.tag !== "g" && node.tag !== "svg") {
+      if (ownFill !== "none" && ownFill !== "transparent") paints.add(ownFill);
+      if (ownStroke !== "none" && ownStroke !== "transparent") paints.add(ownStroke);
+      return;
+    }
+    for (const child of node.children) visit(child, ownFill, ownStroke);
+  };
+  for (const child of doc.children) visit(child, "#000000", "none");
+  return paints;
+}
+
+/** Measured textures of SVG grounds by file version, scale and canvas, so both formats and repeated deliveries draw a ground once. */
+const SVG_GROUND_TEXTURE = new Map<string, number | null>();
+
+/** The fine texture of an SVG ground drawn into pixels at its on-screen size (the long cut at camera zoom 1), or null when it cannot be read. */
+function svgGroundTexture(ground: EnvironmentAsset, canvas: [number, number, number]): number | null {
+  const file = resolveRepoAssetPath(ground.svgSource!);
+  let key: string;
+  try {
+    const stat = fs.statSync(file);
+    key = `${file}:${stat.mtimeMs}:${stat.size}:${ground.scale}:${canvas.join(",")}`;
+  } catch {
+    return null;
+  }
+  if (SVG_GROUND_TEXTURE.has(key)) return SVG_GROUND_TEXTURE.get(key)!;
+  const box = groundLocalBox(ground);
+  const texture = box ? plateTexture(rasterizeSvgGround(fs.readFileSync(file, "utf8"), box, ground.scale, canvas, channels), canvas) : null;
+  SVG_GROUND_TEXTURE.set(key, texture);
+  return texture;
+}
+
+/** The ground's own box in its local units: an SVG ground's drawn elements (through their transforms), or a plate's alpha-trimmed pixels. */
+function groundLocalBox(ground: EnvironmentAsset): Box | null {
+  if (ground.raster) return pictureLocalBox(ground.raster);
+  if (!ground.svgSource) return null;
+  let doc;
+  try {
+    doc = parseSvgDocument(fs.readFileSync(resolveRepoAssetPath(ground.svgSource), "utf8"));
+  } catch {
+    return null;
+  }
+  let box: Box | null = null;
+  const visit = (node: SvgNode, m: Affine) => {
+    if (NON_DRAWING_TAGS.has(node.tag) || node.attrs.display === "none" || node.attrs.visibility === "hidden") return;
+    const here = multiply(m, parseTransform(node.attrs.transform));
+    const leaf = node.children.length === 0 ? leafBounds(node) : null;
+    if (leaf) {
+      for (const [x, y] of [apply(here, leaf.x0, leaf.y0), apply(here, leaf.x1, leaf.y0), apply(here, leaf.x0, leaf.y1), apply(here, leaf.x1, leaf.y1)]) {
+        box = box ? { x0: Math.min(box.x0, x), y0: Math.min(box.y0, y), x1: Math.max(box.x1, x), y1: Math.max(box.y1, y) } : { x0: x, y0: y, x1: x, y1: y };
+      }
+    }
+    for (const child of node.children) visit(child, here);
+  };
+  for (const child of doc.children) visit(child, IDENTITY);
+  return box;
+}
+
+/**
+ * The ground rule: every scene film stands on its own textured ground, kept the same for the whole film. It fails a
+ * scene with no ground, an SVG ground that paints one flat colour (the default canvas the design build writes when a
+ * design names no background, or any copy of it), a plate whose fine texture is under the measured floor (a plain slate
+ * or a smooth vignette), and any sampled frame of any shot, in either format, where the ground is faded out or the
+ * camera sees past its edge inside the stage square, so the bare canvas colour shows instead of the film's one ground.
+ * A film built on imported footage has the footage as its ground and is skipped.
+ */
+export function checkGround(film: Film, scene: Scene, compiled: CompiledScene | undefined, formats: ReadonlyArray<"long" | "reel">): DesignFinding[] {
+  if (film.videoClips?.length) return [];
+  const t = PICTURE_THRESHOLDS;
+  const ground = scene.background as EnvironmentAsset | undefined;
+  const fix = "give the film its own textured ground: either declare a plate picture of a physical material (stone, paper, wood, cloth, brushed metal) with fine, low-contrast texture in design/design.json (`background: { \"picture\": \"<id>\" }`, store it with `aideos pictures add`, then `aideos design build`), or draw a textured SVG ground (`background: { \"file\": \"visuals/<ground>.svg\" }`) and rebuild; if this film really must stay plain, declare `background: { \"plain\": \"<one-line reason>\" }`; this is the delivery gate's ground check (backend/deliveryGround.ts, docs/GOOD_VIDEO.md \"A textured ground\")";
+  if (!ground) return [{ rule: "ground", severity: "error", where: "scene.background", message: `scene has no ground, so the film renders on the bare canvas colour; ${fix}.` }];
+  const findings: DesignFinding[] = [];
+  if (ground.raster) {
+    const image = loadPicture(ground.raster);
+    if (image) {
+      const texture = plateTexture(image, canvasChannels(film));
+      if (texture < t.plateTextureMin) findings.push({ rule: "ground", severity: "error", where: ground.assetId, message: `plate is flat: its fine texture measures ${texture.toFixed(2)} grey levels (at least ${t.plateTextureMin}), so it reads as a plain slate; regenerate it with fine physical material texture (grain, fibre, weave or stone) at low contrast across the whole surface, with no marks that read as text.` });
+    }
+  } else if (ground.svgSource) {
+    const paints = svgGroundPaints(ground.svgSource);
+    if (paints && paints.size <= 1) {
+      const isDefault = ground.svgSource.endsWith(`/${DEFAULT_BACKGROUND_FILE}`);
+      const what = isDefault ? `the default canvas (${DEFAULT_BACKGROUND_FILE}, which the design build writes when a design names no background)` : `one flat ${paints.size ? [...paints][0] : "empty"} fill`;
+      findings.push({ rule: "ground", severity: "error", where: ground.assetId, message: `ground is ${what}: a plain slate with no texture; ${fix}.` });
+    } else if (paints) {
+      // A code-drawn ground is drawn into pixels at its on-screen size (the long cut at camera zoom 1) and held to the plate's floor.
+      const texture = svgGroundTexture(ground, canvasChannels(film));
+      if (texture !== null) {
+        if (texture < t.plateTextureMin) findings.push({ rule: "ground", severity: "error", where: ground.assetId, message: `SVG ground is flat: drawn at its on-screen size its fine texture measures ${texture.toFixed(2)} grey levels (at least ${t.plateTextureMin}), so it reads as a plain slate; add fine, low-contrast marks (grain, fibres, specks) across the whole surface as plain shapes, or ${fix}.` });
+      }
+    }
+  }
+  if (!compiled) return findings;
+  const box = groundLocalBox(ground);
+  if (!box) return findings;
+  const fps = scene.fps || film.fps;
+  const step = Math.max(1, Math.round(t.compositionSampleSec * fps));
+  const shots = buildTimeline(film);
+  for (const format of formats) {
+    const [width, height] = format === "long" ? [1920, 1080] : [1080, 1920];
+    for (let f = 0; f < compiled.frames.length; f += step) {
+      const frame = compiled.frames[f];
+      const entity = frame.entities.find((e) => e.entityId === ground.assetId);
+      const state = entity?.elementStates?.[entity.entityId];
+      const opacity = entity ? entity.transform.opacity * (state ? elementOpacity(state, 1) : 1) : 0;
+      let problem: string | null = null;
+      if (!entity || opacity < t.groundOpacityMin) problem = `the ground is drawn at opacity ${opacity.toFixed(2)} (at least ${t.groundOpacityMin}), so the bare canvas colour shows through it`;
+      else {
+        const toScene = invert(sceneToFrame(frame, scene, width, height));
+        const sceneToLocal = invert(multiply(placement(entity), state ? stateMatrix(state) : IDENTITY));
+        // The tolerance in local units: one frame pixel carried through both inverses along the frame's x axis.
+        const tol = toScene && sceneToLocal ? t.groundEdgeTolerancePx * Math.hypot(multiply(sceneToLocal, toScene).a, multiply(sceneToLocal, toScene).b) : 0;
+        const { w: sw, h: sh } = scene.sceneSize;
+        let outside = !toScene || !sceneToLocal;
+        // A grid over the frame, edges included; only points on the stage square count (the reel's caption strip below it is the renderer's framing, not the film's ground).
+        const n = t.groundSampleGrid;
+        for (let i = 0; i <= n && !outside; i++) {
+          for (let j = 0; j <= n && !outside; j++) {
+            const [x, y] = apply(toScene!, (width * i) / n, (height * j) / n);
+            if (x < 0 || y < 0 || x > sw || y > sh) continue;
+            const [u, v] = apply(sceneToLocal!, x, y);
+            outside = u < box.x0 - tol || u > box.x1 + tol || v < box.y0 - tol || v > box.y1 + tol;
+          }
+        }
+        if (outside) problem = "the camera sees past the edge of the ground on the stage, so the bare canvas colour shows beside it";
+      }
+      if (!problem) continue;
+      const shot = shots.find((s) => f >= s.from && f < s.to) ?? shots[shots.length - 1];
+      findings.push({ rule: "ground", severity: "error", where: `${format} / shot ${shot?.shot.id ?? "?"}`, message: `at frame ${f} (${(f / fps).toFixed(2)}s) of the ${format === "long" ? "wide" : "reel"} cut ${problem}; keep the film's one ground behind every shot (scale it up, keep it opaque, or keep the camera inside it).` });
+      break;
+    }
   }
   return findings;
 }

@@ -44,6 +44,14 @@ While your artistic choices are completely free, your screenplay must respect th
      (roughly 12 to 30 spoken words). Split a longer line at a sentence so the picture can change with it.
    The whole film must run at least 8.3 s at the house pace (the 10 s minimum scaled by the 1.2x narration rate).
 4. **Audio Sync**: Every shot duration (`dur`) locks to the measured narration audio timing (+-50ms).
+5. **A Textured Ground**: Every film stands on its own textured ground, chosen for this film and kept behind every
+   shot of both formats. Never leave the stage on the plain default slate: name the ground's material in the look
+   (stone, paper, wood, woven cloth, brushed metal) and declare it as the plate picture in `design.json`
+   (`background: { "picture": "<id>" }`). The delivery gate's ground check refuses to render a film with no ground,
+   with the default flat canvas, with a plate whose fine texture is under the measured floor, or with a shot where the
+   bare canvas shows, and names what to fix. A code-drawn textured SVG ground counts as much as a plate; a plain
+   ground is allowed only when the design declares it with a written reason (`background: { "plain": "<reason>" }`)
+   (see [GOOD_VIDEO.md "A textured ground"](GOOD_VIDEO.md#a-textured-ground)).
 
 ---
 
