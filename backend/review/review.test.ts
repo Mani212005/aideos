@@ -98,7 +98,7 @@ function paint(w: number, h: number, ground: number, boxes: Array<FrameRegion & 
 // Feeds `seconds` of 10 fps frames from `frameAt` through a stage meter whose caption card can sit in the bottom band.
 function meterOver(frameAt: (t: number) => Uint8Array, seconds: number, w = 96, h = 54) {
   const band: FrameRegion = { left: 0, top: 0.75, right: 1, bottom: 1 };
-  const meter = createStageMeter({ width: w, height: h, fps: 10, inkLevels: 28, lightGroundMin: 128, captionRegionAt: () => band });
+  const meter = createStageMeter({ width: w, height: h, fps: 10, inkLevels: 28, lightGroundMin: 128, lightInkFloor: 0.001, captionRegionAt: () => band });
   const whole: number[] = [];
   for (let i = 0; i < seconds * 10; i++) {
     const frame = frameAt(i / 10);
@@ -133,24 +133,66 @@ test("pixels: on a light ground a stage that really clears is still caught while
   assert.ok(stage.stageClearTimes[0] >= 5 && stage.stageClearTimes[0] <= 6.1, `clear near 6 s, got ${stage.stageClearTimes[0]}`);
 });
 
-test("pixels: on a dark ground the stage meter keeps the calibrated whole-frame measure", () => {
-  const frameAt = (t: number) => paint(96, 54, 20, [...(t >= 6 && t < 8 ? [] : strokes(230)), captionCard(t, 24)]);
-  const { meter, wholeClears } = meterOver(frameAt, 24);
+// Hairline strokes: two 1 px rules of 16 px each, under 1% of the stage ink area of a 96 x 54 frame.
+const hairlines = (level: number) => [
+  { left: 0.2, top: 16 / 54, right: 0.36, bottom: 17 / 54, level },
+  { left: 0.4, top: 30 / 54, right: 0.56, bottom: 31 / 54, level },
+];
+
+test("pixels: a stable sparse light stage under 1% coverage has no clears", () => {
+  const { meter } = meterOver((t) => paint(96, 54, 238, [...hairlines(90), captionCard(t, 30)]), 24);
   const stage = meter.finish(null);
-  assert.equal(stage.groundLevel, 20);
-  assert.equal(stage.captionCardExcluded, false);
-  assert.deepEqual(stage.stageClearTimes, wholeClears);
-  const grids = Array.from({ length: 240 }, (_, i) => frameFeatures(frameAt(i / 10), null, 96, 54, 28).grid);
-  assert.deepEqual(stage.persistence, layoutPersistence(grids, 10));
+  assert.equal(stage.captionCardExcluded, true);
+  assert.deepEqual(stage.stageClearTimes, []);
 });
 
-test("pixels: the stage is measured over the story, so the end card covering it is not a stage clear", () => {
+test("pixels: the same sparse light stage wiped registers a clear, though its ink is under the dark 1% floor", () => {
+  const frameAt = (t: number) => paint(96, 54, 238, [...(t >= 6 && t < 8 ? [] : hairlines(90)), captionCard(0, 30)]);
+  const { meter, wholeClears } = meterOver(frameAt, 24);
+  assert.deepEqual(wholeClears, [], "the dark floor cannot see a stage this sparse");
+  const stage = meter.finish(null);
+  assert.equal(stage.stageClearTimes.length, 1, `one clear, got ${JSON.stringify(stage.stageClearTimes)}`);
+  assert.ok(stage.stageClearTimes[0] >= 5 && stage.stageClearTimes[0] <= 6.1, `clear near 6 s, got ${stage.stageClearTimes[0]}`);
+});
+
+test("pixels: a blank paper ground with fine texture is never a stage, so it never clears", () => {
+  const textured = (t: number) => {
+    const frame = paint(96, 54, 238, []);
+    for (let i = 0; i < frame.length; i += 3) frame[i] += (i + Math.floor(t * 10)) % 2 ? 6 : -6;
+    return frame;
+  };
+  const { meter } = meterOver(textured, 24);
+  const stage = meter.finish(null);
+  assert.deepEqual(stage.stageClearTimes, []);
+});
+
+test("pixels: on a dark ground the stage meter keeps the calibrated whole-frame measure over every frame, end card included", () => {
+  const endCard = { left: 0.3, top: 0.2, right: 0.9, bottom: 0.7, level: 22 };
+  for (const stageBoxes of [strokes, hairlines]) {
+    const frameAt = (t: number) => paint(96, 54, 20, [...(t >= 6 && t < 8 ? [] : stageBoxes(230)), captionCard(t, 24), ...(t >= 20 ? [endCard] : [])]);
+    const { meter, wholeClears } = meterOver(frameAt, 26);
+    const stage = meter.finish(20);
+    assert.equal(stage.groundLevel, 20);
+    assert.equal(stage.captionCardExcluded, false);
+    assert.equal(stage.storyOnly, false);
+    assert.equal(stage.measuredSec, 26);
+    assert.deepEqual(stage.stageClearTimes, wholeClears);
+    const grids = Array.from({ length: 260 }, (_, i) => frameFeatures(frameAt(i / 10), null, 96, 54, 28).grid);
+    assert.deepEqual(stage.persistence, layoutPersistence(grids, 10));
+  }
+  const withCard = meterOver((t) => paint(96, 54, 20, [...strokes(230), ...(t >= 12 ? [{ left: 0.3, top: 0.2, right: 0.9, bottom: 0.7, level: 22 }] : [])]), 18);
+  assert.ok(withCard.meter.finish(12).stageClearTimes.length > 0, "a dark film's end card clear is kept");
+});
+
+test("pixels: on a light ground the stage is measured over the story, so the end card covering it is not a stage clear", () => {
   const endCard = { left: 0.3, top: 0.2, right: 0.9, bottom: 0.7, level: 250 };
   const { meter } = meterOver((t) => paint(96, 54, 238, [...strokes(90), ...(t >= 12 ? [endCard] : [])]), 18);
-  assert.ok(meter.finish(null).stageClearTimes.length > 0, "over the whole video the end card reads as a clear");
+  const whole = meter.finish(null);
+  assert.ok(whole.stageClearTimes.length > 0, "with no story end given, the end card reads as a clear");
   const story = meter.finish(12);
   assert.deepEqual(story.stageClearTimes, []);
   assert.equal(story.measuredSec, 12);
+  assert.equal(story.storyOnly, true);
 });
 
 // ---- ocr -------------------------------------------------------------------------------------------

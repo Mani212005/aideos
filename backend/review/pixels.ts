@@ -6,10 +6,10 @@
  * earlier, stage-clear events by ink coverage collapsing, never by overlapping pixels in place (that
  * rewards a diagram that simply sits still). Camera is deliberately not measured from pixels: a static
  * grid and HUD dominate global correlation, so camera comes from film data (see source.ts).
- * The stage meter measures the story only (never the end card) and, on a light ground, leaves the
- * caption card out of the stage ink: the dark card blends into a dark ground, which is what the
- * thresholds were calibrated on, but on a pale ground it is the largest ink mass, so every caption
- * swap would read as a stage clear.
+ * On a light ground the stage meter leaves the caption card out of the stage ink, measures ink against
+ * the stable story ground and stops at the end card: the dark card blends into a dark ground, which is
+ * what the thresholds were calibrated on, but on a pale ground it is the largest ink mass, so every
+ * caption swap would read as a stage clear. A dark ground keeps the calibrated whole-frame measure.
  * Inputs and outputs: grayscale video frames -> layout persistence metrics, cut locations, and stillness scores.
  * Used by: backend/review/renderFacts.ts.
  */
@@ -27,6 +27,10 @@ export interface FrameFeatures {
   diff: number;
   /** Median gray level of the measured pixels: the ground the ink is measured against. */
   ground: number;
+  /** Count of measured pixels at each gray level (256 bins). */
+  levels: Uint32Array;
+  /** Number of measured pixels (the frame less any excluded region). */
+  measured: number;
 }
 
 /** A region of a frame as fractions of its width and height (0 to 1), such as the caption card. */
@@ -37,15 +41,8 @@ export interface FrameRegion {
   bottom: number;
 }
 
-// Finds the median gray level of a frame from a 256-bin histogram, skipping the pixels `skip` marks.
-function medianLevel(frame: Uint8Array, skip?: (index: number) => boolean): number {
-  const bins = new Uint32Array(256);
-  let counted = 0;
-  for (let i = 0; i < frame.length; i++) {
-    if (skip?.(i)) continue;
-    bins[frame[i]]++;
-    counted++;
-  }
+// Finds the median gray level from a 256-bin histogram of `counted` pixels.
+function histogramMedian(bins: Uint32Array, counted: number): number {
   const half = counted / 2;
   let seen = 0;
   for (let v = 0; v < 256; v++) {
@@ -53,6 +50,13 @@ function medianLevel(frame: Uint8Array, skip?: (index: number) => boolean): numb
     if (seen >= half) return v;
   }
   return 128;
+}
+
+// Share of the measured pixels more than `inkLevels` gray levels from `ground`.
+export function inkAgainst(levels: Uint32Array, measured: number, ground: number, inkLevels: number): number {
+  let ink = 0;
+  for (let v = 0; v < 256; v++) if (Math.abs(v - ground) > inkLevels) ink += levels[v];
+  return measured ? ink / measured : 0;
 }
 
 // Converts a fractional region to whole pixel bounds clamped to the frame; null when it covers no pixel.
@@ -70,13 +74,22 @@ function pixelBounds(region: FrameRegion, width: number, height: number): { x0: 
 export function frameFeatures(frame: Uint8Array, prev: Uint8Array | null, width: number, height: number, inkLevels: number, exclude: FrameRegion | null = null): FrameFeatures {
   const box = exclude ? pixelBounds(exclude, width, height) : null;
   const skipped = (x: number, y: number) => box !== null && x >= box.x0 && x < box.x1 && y >= box.y0 && y < box.y1;
-  const median = box ? medianLevel(frame, (i) => skipped(i % width, Math.floor(i / width))) : medianLevel(frame);
+  const levels = new Uint32Array(256);
+  let measured = 0;
+  for (let y = 0; y < height; y++) {
+    const row = y * width;
+    for (let x = 0; x < width; x++) {
+      if (skipped(x, y)) continue;
+      levels[frame[row + x]]++;
+      measured++;
+    }
+  }
+  const median = histogramMedian(levels, measured);
   const grid = new Float32Array(GRID_W * GRID_H);
   const cellW = width / GRID_W;
   const cellH = height / GRID_H;
   let inkTotal = 0;
   let diffTotal = 0;
-  let measured = 0;
   for (let y = 0; y < height; y++) {
     const gy = Math.min(GRID_H - 1, Math.floor(y / cellH));
     const row = y * width;
@@ -84,7 +97,6 @@ export function frameFeatures(frame: Uint8Array, prev: Uint8Array | null, width:
       const v = frame[row + x];
       if (prev) diffTotal += Math.abs(v - prev[row + x]);
       if (skipped(x, y)) continue;
-      measured++;
       if (Math.abs(v - median) > inkLevels) {
         inkTotal++;
         grid[gy * GRID_W + Math.min(GRID_W - 1, Math.floor(x / cellW))]++;
@@ -93,7 +105,7 @@ export function frameFeatures(frame: Uint8Array, prev: Uint8Array | null, width:
   }
   const cellPixels = cellW * cellH;
   for (let i = 0; i < grid.length; i++) grid[i] /= cellPixels;
-  return { coverage: measured ? inkTotal / measured : 0, grid, diff: prev ? diffTotal / frame.length : 0, ground: median };
+  return { coverage: measured ? inkTotal / measured : 0, grid, diff: prev ? diffTotal / frame.length : 0, ground: median, levels, measured };
 }
 
 // Pearson correlation of two equal-length vectors; null when either is constant.
@@ -162,14 +174,15 @@ export function layoutPersistence(grids: Float32Array[], fps: number, lagSec = 2
 }
 
 // Finds stage-clear events: moments ink coverage drops below `ratio` of its trailing 3 s median within the next second.
-export function stageClears(coverage: number[], fps: number, ratio = 0.45): number[] {
+// A window whose trailing median is at or under `floor` has no stage to clear and is skipped.
+export function stageClears(coverage: number[], fps: number, ratio = 0.45, floor = 0.01): number[] {
   const trail = 3 * fps;
   const ahead = fps;
   const events: number[] = [];
   let last = -Infinity;
   for (let i = trail; i < coverage.length - ahead; i++) {
     const base = percentile(coverage.slice(i - trail, i), 50);
-    if (base <= 0.01) continue;
+    if (base <= floor) continue;
     let low = Infinity;
     for (let k = i; k < i + ahead; k++) low = Math.min(low, coverage[k]);
     if (low < ratio * base && i - last > trail) {
@@ -218,20 +231,24 @@ export interface StageMeterOptions {
   height: number;
   fps: number;
   inkLevels: number;
-  /** A ground whose median gray level is at least this is light: the caption card is then left out of the stage ink. */
+  /** A ground whose median gray level is at least this is light: the stage is then measured on the light-ground path. */
   lightGroundMin: number;
+  /** On the light-ground path, a window whose trailing ink median is at or under this has no stage to clear. */
+  lightInkFloor: number;
   /** Where the caption card can be at time `t` (seconds); null when no card can be on screen then. */
   captionRegionAt: (t: number) => FrameRegion | null;
 }
 
-/** The stage of one video, measured over its story. */
+/** The stage of one video. */
 export interface StageMeasure {
-  /** Layout persistence over the story; null when it is too short or too flat to correlate. */
+  /** Layout persistence; null when the measured frames are too few or too flat to correlate. */
   persistence: PersistenceResult | null;
   /** Seconds at which the stage was cleared (stage ink coverage collapsed). */
   stageClearTimes: number[];
-  /** Seconds of video the stage was measured over: the story, before any end card. */
+  /** Seconds the stage was measured over: the story before the end card on a light ground, every frame on a dark one. */
   measuredSec: number;
+  /** True when the ground is light and the stage was measured over the story only. */
+  storyOnly: boolean;
   /** Median gray level of the ground across the story (0 to 255). */
   groundLevel: number;
   /** True when the ground is light, so the caption card was left out of the stage ink. */
@@ -249,6 +266,10 @@ export interface StageMeter {
 }
 
 // Builds a stage meter: whole-frame features for every frame, plus caption-free features where a caption card can be.
+// The ground decides the path from the story frames (before any end card). A dark ground is measured over every frame,
+// whole-frame, exactly as calibrated. A light ground is measured over the story only (a light end card is a near-paper
+// panel that always collapses the stage ink, a false clear in every light film), without the caption card, and with ink
+// taken against the stable story ground so that a near-blank frame cannot shift its own baseline.
 export function createStageMeter(opts: StageMeterOptions): StageMeter {
   const { width, height, fps, inkLevels } = opts;
   if (!(width > 0 && height > 0 && fps > 0)) throw new Error(`stage meter needs a positive frame size and fps, got ${width}x${height} at ${fps}`);
@@ -266,18 +287,21 @@ export function createStageMeter(opts: StageMeterOptions): StageMeter {
     },
     finish(storyEndSec) {
       const storyFrames = storyEndSec !== null && Number.isFinite(storyEndSec) && storyEndSec > 0 ? Math.min(whole.length, Math.ceil(storyEndSec * fps)) : whole.length;
-      const story = whole.slice(0, storyFrames);
-      const groundLevel = story.length ? percentile(story.map((f) => f.ground), 50) : NaN;
+      const groundLevel = storyFrames ? percentile(whole.slice(0, storyFrames).map((f) => f.ground), 50) : NaN;
       const light = groundLevel >= opts.lightGroundMin;
-      const stage = story.map((f, i) => (light ? (captionFree[i] ?? f) : f));
+      const result = { groundLevel, captionCardExcluded: false, coverage: whole.map((f) => f.coverage), diffs: whole.map((f) => f.diff) };
+      if (!light) {
+        return { ...result, persistence: layoutPersistence(whole.map((f) => f.grid), fps), stageClearTimes: stageClears(result.coverage, fps), measuredSec: whole.length / fps, storyOnly: false };
+      }
+      const stage = whole.slice(0, storyFrames).map((f, i) => captionFree[i] ?? f);
+      const ink = stage.map((f) => inkAgainst(f.levels, f.measured, groundLevel, inkLevels));
       return {
+        ...result,
         persistence: layoutPersistence(stage.map((f) => f.grid), fps),
-        stageClearTimes: stageClears(stage.map((f) => f.coverage), fps),
+        stageClearTimes: stageClears(ink, fps, undefined, opts.lightInkFloor),
         measuredSec: storyFrames / fps,
-        groundLevel,
-        captionCardExcluded: light && captionFree.slice(0, storyFrames).some((f) => f !== null),
-        coverage: whole.map((f) => f.coverage),
-        diffs: whole.map((f) => f.diff),
+        storyOnly: true,
+        captionCardExcluded: captionFree.slice(0, storyFrames).some((f) => f !== null),
       };
     },
   };

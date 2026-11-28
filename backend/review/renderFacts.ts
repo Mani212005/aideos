@@ -1,6 +1,6 @@
 /**
- * File Description: Measures a rendered video's picture: layout persistence and stage clears over the
- * story (on a light ground with the caption card left out of the stage ink), cuts and stillness from
+ * File Description: Measures a rendered video's picture: layout persistence and stage clears (on a light
+ * ground over the story with the caption card left out of the stage ink), cuts and stillness from
  * small decoded frames, and captions, text size, contrast, overlap and on-screen numbers from OCR on
  * full-resolution samples (captions from a separate caption-region read). Everything it returns is a
  * number or a timestamp; the criteria verdicts are decided elsewhere (criteria.ts) so thresholds live
@@ -23,8 +23,8 @@ export interface RenderFacts {
   persistence: PersistenceResult | null;
   /** Seconds at which the stage was cleared (ink coverage collapsed). */
   stageClearTimes: number[];
-  /** What the stage was measured over: the story seconds, its ground level and whether the caption card was left out. */
-  stage?: { measuredSec: number; groundLevel: number; captionCardExcluded: boolean };
+  /** What the stage was measured over: its seconds (the story on a light ground), its ground level and whether the caption card was left out. */
+  stage?: { measuredSec: number; storyOnly: boolean; groundLevel: number; captionCardExcluded: boolean };
   hardCutTimes: number[];
   staticRuns: StaticRun[];
   /** Mean ink coverage of the frame (0 to 1). */
@@ -39,7 +39,7 @@ export interface RenderOptions {
   /** Skip the OCR pass (pixel facts only). */
   skipOcr?: boolean;
   captionRectAt?: ((t: number) => CaptionRect | undefined) | null;
-  /** Second at which the story ends and the compulsory end card begins; null or absent when the video has none. */
+  /** Second at which the story ends and the compulsory end card begins; the stage meter stops there on a light ground only. Null or absent when the video has none. */
   storyEndSec?: number | null;
   onProgress?: (message: string) => void;
 }
@@ -65,7 +65,7 @@ export function captionRegionAt(video: Pick<VideoFacts, "width" | "height">, cap
 // Runs the layout pass: decode small frames at 10 fps and measure the stage, cuts and stillness from them.
 async function pixelPass(file: string, video: VideoFacts, opts: RenderOptions) {
   const { fps, width, height, inkLevels } = THRESHOLDS.analysis;
-  const meter = createStageMeter({ width, height, fps, inkLevels, lightGroundMin: THRESHOLDS.persistence.lightGroundMin, captionRegionAt: captionRegionAt(video, opts.captionRectAt) });
+  const meter = createStageMeter({ width, height, fps, inkLevels, lightGroundMin: THRESHOLDS.persistence.lightGroundMin, lightInkFloor: THRESHOLDS.persistence.lightInkFloor, captionRegionAt: captionRegionAt(video, opts.captionRectAt) });
   await streamSmallFrames(file, { fps, width, height }, (frame) => meter.push(frame));
   return { ...meter.finish(opts.storyEndSec ?? null), fps };
 }
@@ -102,7 +102,7 @@ export async function measureRender(file: string, video: VideoFacts, opts: Rende
   return {
     persistence: px.persistence,
     stageClearTimes: px.stageClearTimes,
-    stage: { measuredSec: px.measuredSec, groundLevel: px.groundLevel, captionCardExcluded: px.captionCardExcluded },
+    stage: { measuredSec: px.measuredSec, storyOnly: px.storyOnly, groundLevel: px.groundLevel, captionCardExcluded: px.captionCardExcluded },
     hardCutTimes: hardCuts(px.diffs, px.fps, T.pacing.hardCutDiff),
     staticRuns: staticRuns(px.diffs, px.fps, T.pacing.staticDiff, T.pacing.staticRunMaxSec),
     meanCoverage: px.coverage.reduce((a, b) => a + b, 0) / Math.max(1, px.coverage.length),

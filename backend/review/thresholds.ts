@@ -42,6 +42,15 @@ export const THRESHOLDS = {
      * of mid-gray (smooth-dark canvas luma 10 for all four dark films, paper-white 246 for the paper film).
      */
     lightGroundMin: 128,
+    /**
+     * On a light ground the stage-clear scan skips a window whose trailing ink median (ink taken against the
+     * stable story ground, caption card left out) is at or under this, instead of the dark 0.01. Sparse
+     * artwork on paper sits far below 0.01: the Phase 1B paper film's caption-free stage ink is about 0.003
+     * to 0.005 in its first 4 s and 0.012 to 0.017 after, so the dark floor would hide the clear of a
+     * hairline stage. A blank paper ground, even with its fine texture, has no pixel beyond inkLevels from
+     * the ground, so its ink is 0 and never counts as a stage. Dark grounds keep 0.01.
+     */
+    lightInkFloor: 0.001,
   },
   captions: {
     /** Share of narrated sample times with captions in the declared card, or the format default safe zone. */
