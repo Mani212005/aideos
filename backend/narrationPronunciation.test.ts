@@ -262,6 +262,26 @@ test("Erdos entry: both spellings are spoken and checked, typed spelling is kept
   assert.deepEqual(countLexiconTermsInScript("Go to the café."), []);
 });
 
+// Owner rule 2026-11-28 (review decision): CASP editions written CASP14, CASP 14 or CASP-14 are spoken as letters and accepted when heard correctly.
+test("CASP editions: unspaced, spaced and hyphenated spellings are spoken as letters and checked without ownership collisions", () => {
+  const script = "CASP14, CASP 14, CASP-14, CASP13 and plain CASP.";
+  assert.equal(
+    toSpokenForm(script),
+    "Cee Ay Ess Pee 14, Cee Ay Ess Pee 14, Cee Ay Ess Pee 14, Cee Ay Ess Pee 13 and plain Cee Ay Ess Pee.",
+  );
+  assert.equal(stripSpokenMarkup(script), script, "captions keep the typed spelling");
+  assert.equal(
+    verifyPronunciationTranscript(script, "CASP14, CASP 14, CASP-14, CASP 13 and plain CASP.").status,
+    "passed",
+  );
+  const wrong = verifyPronunciationTranscript(script, "CASP14, CASP 14, CASP-14, CASP 13 and plain cast.");
+  assert.equal(wrong.status, "failed");
+  assert.match(wrong.failures.join("\n"), /"CASP"/);
+  const dropped = verifyPronunciationTranscript(script, "CASP14, CASP 14, CASP 13 and plain CASP.");
+  assert.equal(dropped.status, "failed");
+  assert.match(dropped.failures.join("\n"), /"CASP14".*heard 2 of 3/);
+});
+
 // Owner policy 2026-11-28: a missing ASR engine fails plainly naming the engine and the off switch; it is never a silent skip.
 test("checkNarrationPronunciation: a missing ASR engine fails plainly, and only the explicit off switch records a visible disabled result", async () => {
   const script = "OpenAI and Anthropic build frontier models.";

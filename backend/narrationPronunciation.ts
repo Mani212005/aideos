@@ -20,6 +20,8 @@ import { isProcTimeout, spawnSyncBounded } from "./proc";
 export interface PronunciationEntry {
   /** Written form as it appears in the script and burned-in captions (for example "OpenAI"). */
   written: string;
+  /** Other written spellings of the same term that are spoken and checked as this entry (for example "CASP 14" for "CASP14"). */
+  aliases?: readonly string[];
   /** Spoken form passed to the TTS synthesizer so it pronounces the term naturally (for example "Open A.I."). */
   spoken: string;
   /** Normalized transcript forms Whisper hears when the term is pronounced as intended. */
@@ -137,12 +139,14 @@ export const DEFAULT_PRONUNCIATION_LEXICON: readonly PronunciationEntry[] = [
   },
   {
     written: "CASP13",
+    aliases: ["CASP 13", "CASP-13"],
     spoken: "Cee Ay Ess Pee 13",
     acceptedHeard: ["casp13", "casp 13", "c a s p 13", "casp thirteen", "c a s p thirteen"],
     note: "Spells the CASP letters and keeps the edition number separate.",
   },
   {
     written: "CASP14",
+    aliases: ["CASP 14", "CASP-14"],
     spoken: "Cee Ay Ess Pee 14",
     acceptedHeard: ["casp14", "casp 14", "c a s p 14", "casp fourteen", "c a s p fourteen"],
     note: "Spells the CASP letters and keeps the edition number separate.",
@@ -422,20 +426,21 @@ function foldDiacritics(text: string): string {
   return text.normalize("NFD").replace(/[\u0300-\u036f]/g, "");
 }
 
-// Builds a single-pass longest-first alternation matcher over a lexicon so no term is rewritten twice.
+// Builds a single-pass longest-first alternation matcher over every written form and alias so no term is rewritten twice.
 function compileLexiconMatcher(lexicon: readonly PronunciationEntry[]): {
   regex: RegExp | null;
   byLower: Map<string, PronunciationEntry>;
 } {
-  const sorted = [...lexicon]
-    .filter((entry) => entry.written.trim().length > 0)
-    .sort((a, b) => b.written.length - a.written.length);
+  const forms = lexicon
+    .flatMap((entry) => [entry.written, ...(entry.aliases ?? [])].map((form) => ({ form: foldDiacritics(form), entry })))
+    .filter(({ form }) => form.trim().length > 0)
+    .sort((a, b) => b.form.length - a.form.length);
   const byLower = new Map<string, PronunciationEntry>();
-  for (const entry of sorted) {
-    byLower.set(foldDiacritics(entry.written).toLowerCase(), entry);
+  for (const { form, entry } of forms) {
+    byLower.set(form.toLowerCase(), entry);
   }
-  if (sorted.length === 0) return { regex: null, byLower };
-  const body = sorted.map((entry) => escapeRegex(foldDiacritics(entry.written))).join("|");
+  if (forms.length === 0) return { regex: null, byLower };
+  const body = forms.map(({ form }) => escapeRegex(form)).join("|");
   // Match whole terms, optionally carrying an English possessive ('s), without matching inside larger words.
   const regex = new RegExp(`(?<![A-Za-z0-9])(${body})((?:['\u2019]s)?)(?![A-Za-z0-9])`, "gi");
   return { regex, byLower };
@@ -505,7 +510,7 @@ export function lexiconFingerprint(
   lexicon: readonly PronunciationEntry[] = DEFAULT_PRONUNCIATION_LEXICON,
 ): string {
   const pairs = [...lexicon]
-    .map((entry) => [entry.written.toLowerCase(), entry.spoken])
+    .map((entry) => [entry.written.toLowerCase(), entry.spoken, (entry.aliases ?? []).join("|")])
     .sort((a, b) => a[0].localeCompare(b[0]));
   return createHash("sha256").update(JSON.stringify(pairs)).digest("hex").slice(0, 8);
 }
