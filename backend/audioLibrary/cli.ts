@@ -5,6 +5,7 @@
  */
 
 import { callerWorkingDirectory } from "../paths";
+import { formatDurationSec } from "../formatDurationSec";
 
 import fs from "node:fs";
 import path from "node:path";
@@ -29,13 +30,6 @@ function formatBytes(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
 }
 
-// Formats a duration in seconds into mm:ss format.
-function formatDuration(sec: number): string {
-  const m = Math.floor(sec / 60);
-  const s = Math.floor(sec % 60);
-  return `${m}:${s.toString().padStart(2, "0")}`;
-}
-
 // Formats an AudioLibraryVerifyReport into human-readable terminal output.
 export function formatVerifyReport(report: AudioLibraryVerifyReport): string {
   const lines: string[] = [];
@@ -44,7 +38,7 @@ export function formatVerifyReport(report: AudioLibraryVerifyReport): string {
   lines.push("");
 
   for (const item of report.results) {
-    const durStr = item.kind === "music" ? `, ${formatDuration(item.durationSec)}` : "";
+    const durStr = item.kind === "music" ? `, ${formatDurationSec(item.durationSec, "floor")}` : "";
     switch (item.status) {
       case "valid":
         lines.push(`  [ok]      ${item.id.padEnd(16)} (${item.filename}) - ${formatBytes(item.actualBytes ?? item.expectedBytes)}${durStr}`);
