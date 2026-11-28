@@ -51,6 +51,8 @@ only the samples one synthesizer returns for one line.
   plain reason (mirroring `AIDEOS_NARRATION_CLEANUP=off`); the tone placeholder backend, which carries no speech, reports
   `status: "not_applicable"`. A mispronunciation form (such as `cloud` for Claude) is ignored when the script itself
   spells that word, and a longer entry (`DeepSeek-R1`) owns the words it contains so it never counts toward `DeepSeek`.
+  Script matching ignores accents (one `Erdos` entry covers `Erdos` and `Erdős`) while captions keep the typed
+  spelling, and an entry's `aliases` (for example `CASP 14` and `CASP-14` for `CASP14`) are spoken and checked as that entry.
 - **Local post-synthesis voice cleanup (2026-11-28 decision):** `backend/narrationCleanup.ts` runs a configured local
   cleanup command (`AIDEOS_NARRATION_CLEANUP_CMD` or `narrationCleanup.command` in `aideos.config.json`, template taking
   `{in}` and `{out}` WAV paths) as the **last audio processing step** on the generated narration `voiceover.wav` only.
