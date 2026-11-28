@@ -20,6 +20,8 @@ import { isProcTimeout, spawnSyncBounded } from "./proc";
 export interface PronunciationEntry {
   /** Written form as it appears in the script and burned-in captions (for example "OpenAI"). */
   written: string;
+  /** Other written spellings of the same term that are spoken and checked as this entry (for example "CASP 14" for "CASP14"). */
+  aliases?: readonly string[];
   /** Spoken form passed to the TTS synthesizer so it pronounces the term naturally (for example "Open A.I."). */
   spoken: string;
   /** Normalized transcript forms Whisper hears when the term is pronounced as intended. */
@@ -94,6 +96,20 @@ export class PronunciationAsrUnavailableError extends Error {
  */
 export const DEFAULT_PRONUNCIATION_LEXICON: readonly PronunciationEntry[] = [
   {
+    written: "AlphaGo",
+    spoken: "Al-fa Go",
+    acceptedHeard: ["alphago", "alpha go", "alfa go", "alfago"],
+    rejectedHeard: ["alpha gone"],
+    note: "The local voice says Al-fa Go; Whisper may write that as either AlphaGo or Alfago.",
+  },
+  {
+    written: "AlphaFold",
+    spoken: "Al-fa Fold",
+    acceptedHeard: ["alpha fold", "alfa fold", "alphafold", "alfafold"],
+    rejectedHeard: ["alpha food", "alfa food"],
+    note: "Keeps Fold distinct from Food while allowing Whisper's joined spelling.",
+  },
+  {
     written: "OpenAI",
     spoken: "Open A.I.",
     acceptedHeard: ["openai", "open ai", "open a i"],
@@ -115,6 +131,33 @@ export const DEFAULT_PRONUNCIATION_LEXICON: readonly PronunciationEntry[] = [
     note: "Guards against 'Entropic' mispronunciation.",
   },
   {
+    written: "CASP",
+    spoken: "Cee Ay Ess Pee",
+    acceptedHeard: ["casp", "kasp", "c a s p"],
+    rejectedHeard: ["casb", "cast", "cusp"],
+    note: "The local cloned voice cannot say 'kasp' reliably; spelling the letters is heard as CASP.",
+  },
+  {
+    written: "CASP13",
+    aliases: ["CASP 13", "CASP-13"],
+    spoken: "Cee Ay Ess Pee 13",
+    acceptedHeard: ["casp13", "casp 13", "c a s p 13", "casp thirteen", "c a s p thirteen"],
+    note: "Spells the CASP letters and keeps the edition number separate.",
+  },
+  {
+    written: "CASP14",
+    aliases: ["CASP 14", "CASP-14"],
+    spoken: "Cee Ay Ess Pee 14",
+    acceptedHeard: ["casp14", "casp 14", "c a s p 14", "casp fourteen", "c a s p fourteen"],
+    note: "Spells the CASP letters and keeps the edition number separate.",
+  },
+  {
+    written: "Collatz",
+    spoken: "Koh-lats",
+    acceptedHeard: ["collatz", "koh lats", "ko lats", "kolats", "colatch", "cole lats"],
+    note: "Allows the local Whisper spellings CoLatch and Cole-Lats for the spoken form Koh-lats.",
+  },
+  {
     written: "DeepSeek-R1",
     spoken: "DeepSeek R 1",
     acceptedHeard: ["deepseek r1", "deepseek r 1", "deepseek r one", "deep seek r1", "deep seek r 1", "deep seek r one"],
@@ -132,6 +175,20 @@ export const DEFAULT_PRONUNCIATION_LEXICON: readonly PronunciationEntry[] = [
     spoken: "DeepSeek",
     acceptedHeard: ["deepseek", "deep seek"],
     note: "Verifies the lab name is heard intact.",
+  },
+  {
+    written: "DeepMind",
+    spoken: "DeepMind",
+    acceptedHeard: ["deepmind", "deep mind"],
+    rejectedHeard: ["deep mine"],
+    note: "Keeps the lab name's final consonant clear.",
+  },
+  {
+    written: "Erdos",
+    spoken: "Air-dish",
+    acceptedHeard: ["erdos", "air dish", "airdish", "erdish"],
+    rejectedHeard: ["air dosh", "air dose"],
+    note: "Uses the spoken form from the mathematician Paul Erd\u0151s; matching ignores accents, so Erdos and Erd\u0151s are both covered.",
   },
   {
     written: "Llama",
@@ -159,6 +216,25 @@ export const DEFAULT_PRONUNCIATION_LEXICON: readonly PronunciationEntry[] = [
     acceptedHeard: ["gemini"],
     rejectedHeard: ["jiminy"],
     note: "Guards against garbled brand name.",
+  },
+  {
+    written: "Hassabis",
+    spoken: "Hassabis",
+    acceptedHeard: ["hassabis", "hasabis", "hass ah bees", "has ah bees"],
+    note: "Accepts Whisper's one-s spelling Hasabis for the correctly heard surname.",
+  },
+  {
+    written: "Lee Sedol",
+    spoken: "Lee Say-dol",
+    acceptedHeard: ["lee sedol", "lee say dol", "lee saydol", "lee seydal", "lee saydal"],
+    rejectedHeard: ["lee seidel"],
+    note: "Accepts Whisper's Lee Seydal rendering of the spoken form Lee Say-dol.",
+  },
+  {
+    written: "Anfinsen",
+    spoken: "An-fin-sen",
+    acceptedHeard: ["anfinsen", "an fin sen", "an fin sin"],
+    note: "Separates the surname's three syllables for narration.",
   },
   {
     written: "ChatGPT",
@@ -321,8 +397,7 @@ function escapeRegex(literal: string): string {
 
 // Normalizes text for transcript comparison: lowercase, collapse punctuation/hyphens to single spaces, keep apostrophes folded.
 export function normalizeForPronunciation(text: string): string {
-  return text
-    .toLowerCase()
+  return foldDiacritics(text.toLowerCase())
     .replace(/[\u2018\u2019]/g, "'")
     .replace(/'s\b/g, "")
     .replace(/[^a-z0-9]+/g, " ")
@@ -346,23 +421,60 @@ export function mergePronunciationLexicon(
   return [...byKey.values()];
 }
 
-// Builds a single-pass longest-first alternation matcher over a lexicon so no term is rewritten twice.
+// Removes combining accents so a script spelling such as Erd\u0151s is compared as Erdos.
+function foldDiacritics(text: string): string {
+  return text.normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+}
+
+// Builds a single-pass longest-first alternation matcher over every written form and alias so no term is rewritten twice.
 function compileLexiconMatcher(lexicon: readonly PronunciationEntry[]): {
   regex: RegExp | null;
   byLower: Map<string, PronunciationEntry>;
 } {
-  const sorted = [...lexicon]
-    .filter((entry) => entry.written.trim().length > 0)
-    .sort((a, b) => b.written.length - a.written.length);
+  const forms = lexicon
+    .flatMap((entry) => [entry.written, ...(entry.aliases ?? [])].map((form) => ({ form: foldDiacritics(form), entry })))
+    .filter(({ form }) => form.trim().length > 0)
+    .sort((a, b) => b.form.length - a.form.length);
   const byLower = new Map<string, PronunciationEntry>();
-  for (const entry of sorted) {
-    byLower.set(entry.written.toLowerCase(), entry);
+  for (const { form, entry } of forms) {
+    byLower.set(form.toLowerCase(), entry);
   }
-  if (sorted.length === 0) return { regex: null, byLower };
-  const body = sorted.map((entry) => escapeRegex(entry.written)).join("|");
+  if (forms.length === 0) return { regex: null, byLower };
+  const body = forms.map(({ form }) => escapeRegex(form)).join("|");
   // Match whole terms, optionally carrying an English possessive ('s), without matching inside larger words.
   const regex = new RegExp(`(?<![A-Za-z0-9])(${body})((?:['\u2019]s)?)(?![A-Za-z0-9])`, "gi");
   return { regex, byLower };
+}
+
+// Finds lexicon terms in the text ignoring accents, returning offsets into the original text so callers keep the typed spelling.
+function findLexiconMatches(
+  text: string,
+  lexicon: readonly PronunciationEntry[],
+): Array<{ start: number; end: number; entry: PronunciationEntry; possessive: string }> {
+  const { regex, byLower } = compileLexiconMatcher(lexicon);
+  if (!regex) return [];
+  let folded = "";
+  const origStart: number[] = [];
+  const origEnd: number[] = [];
+  let index = 0;
+  for (const char of text) {
+    const part = foldDiacritics(char);
+    for (let i = 0; i < part.length; i += 1) {
+      origStart.push(index);
+      origEnd.push(index + char.length);
+    }
+    folded += part;
+    index += char.length;
+  }
+  const found: Array<{ start: number; end: number; entry: PronunciationEntry; possessive: string }> = [];
+  for (const match of folded.matchAll(regex)) {
+    const entry = byLower.get(match[1].toLowerCase());
+    if (!entry) continue;
+    const first = match.index ?? 0;
+    const last = first + match[0].length - 1;
+    found.push({ start: origStart[first], end: origEnd[last], entry, possessive: match[2] ?? "" });
+  }
+  return found;
 }
 
 // Converts written narration text into spoken-form text for TTS while leaving non-lexicon words untouched.
@@ -370,15 +482,15 @@ export function toSpokenForm(
   text: string,
   lexicon: readonly PronunciationEntry[] = DEFAULT_PRONUNCIATION_LEXICON,
 ): string {
-  const { regex, byLower } = compileLexiconMatcher(lexicon);
   // Process segments outside explicit `{written|spoken}` overrides so author overrides always win.
   const applyLexicon = (plain: string): string => {
-    if (!regex) return plain;
-    return plain.replace(regex, (full, matched: string, possessive: string) => {
-      const entry = byLower.get(matched.toLowerCase());
-      if (!entry) return full;
-      return `${entry.spoken}${possessive ?? ""}`;
-    });
+    let result = "";
+    let cursor = 0;
+    for (const { start, end, entry, possessive } of findLexiconMatches(plain, lexicon)) {
+      result += plain.slice(cursor, start) + entry.spoken + possessive;
+      cursor = end;
+    }
+    return result + plain.slice(cursor);
   };
 
   let out = "";
@@ -398,7 +510,7 @@ export function lexiconFingerprint(
   lexicon: readonly PronunciationEntry[] = DEFAULT_PRONUNCIATION_LEXICON,
 ): string {
   const pairs = [...lexicon]
-    .map((entry) => [entry.written.toLowerCase(), entry.spoken])
+    .map((entry) => [entry.written.toLowerCase(), entry.spoken, (entry.aliases ?? []).join("|")])
     .sort((a, b) => a[0].localeCompare(b[0]));
   return createHash("sha256").update(JSON.stringify(pairs)).digest("hex").slice(0, 8);
 }
@@ -409,13 +521,9 @@ export function countLexiconTermsInScript(
   lexicon: readonly PronunciationEntry[] = DEFAULT_PRONUNCIATION_LEXICON,
 ): Array<{ entry: PronunciationEntry; count: number }> {
   const clean = stripSpokenMarkup(scriptText);
-  const { regex, byLower } = compileLexiconMatcher(lexicon);
-  if (!regex) return [];
   const counts = new Map<string, { entry: PronunciationEntry; count: number }>();
-  for (const match of clean.matchAll(regex)) {
-    const key = match[1].toLowerCase();
-    const entry = byLower.get(key);
-    if (!entry) continue;
+  for (const { entry } of findLexiconMatches(clean, lexicon)) {
+    const key = foldDiacritics(entry.written).toLowerCase();
     const existing = counts.get(key);
     if (existing) existing.count += 1;
     else counts.set(key, { entry, count: 1 });

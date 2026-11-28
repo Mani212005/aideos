@@ -181,6 +181,107 @@ test("produceAudioPipeline: speaks lexicon spoken forms, preserves written capti
   }
 });
 
+// Owner rule 2026-11-28: a new name must be spoken at the TTS boundary, stay written in captions, and fail when ASR hears a wrong name.
+test("produceAudioPipeline: AlphaGo and Lee Sedol use spoken forms, preserve caption spelling, and reject misheard names", async () => {
+  const pkg = fs.mkdtempSync(path.join(os.tmpdir(), "aideos-added-pronunciation-"));
+  const spokenSentToTts: string[] = [];
+  const backend: TtsBackend = {
+    name: "added-pron-test",
+    maxChars: 1800,
+    async synthesize(text) {
+      spokenSentToTts.push(text);
+      return steadyTone(1.5);
+    },
+  };
+  const line = "DeepMind's AlphaGo faced Lee Sedol in Go, and CASP14 cited Erd\u0151s.";
+
+  try {
+    const correct = await produceAudioPipeline([line], pkg, {
+      ttsBackendInstance: backend,
+      narrationRate: 1,
+      pronunciationTranscriber: async () => ({
+        engine: "test-whisper",
+        model: "small.en",
+        transcript: "DeepMind's AlphaGo faced Lee Seydal in Go, and CASP 14 cited Erdős.",
+      }),
+    });
+
+    assert.deepEqual(spokenSentToTts, ["DeepMind's Al-fa Go faced Lee Say-dol in Go, and Cee Ay Ess Pee 14 cited Air-dish."]);
+    assert.equal(correct.segments[0].text, line);
+    assert.match(correct.captionsVttContent, /AlphaGo/);
+    assert.match(correct.captionsVttContent, /Lee Sedol/);
+    assert.match(correct.captionsVttContent, /CASP14/);
+    assert.match(correct.captionsVttContent, /Erd\u0151s/);
+    assert.equal(correct.pronunciationCheck?.status, "passed");
+
+    await assert.rejects(
+      () =>
+        produceAudioPipeline([line], pkg, {
+          ttsBackendInstance: backend,
+          narrationRate: 1,
+          pronunciationTranscriber: async () => ({
+            engine: "test-whisper",
+            model: "small.en",
+            transcript: "DeepMind's Alpha gone faced Lee Seidel in Go, and CASP 14 cited Erdős.",
+          }),
+        }),
+      (err: unknown) => {
+        assert.ok(err instanceof PronunciationCheckError);
+        assert.equal(err.report.status, "failed");
+        assert.match(err.message, /AlphaGo/);
+        assert.match(err.message, /alpha gone/i);
+        assert.match(err.message, /Lee Sedol/);
+        assert.match(err.message, /lee seidel/i);
+        return true;
+      },
+    );
+  } finally {
+    fs.rmSync(pkg, { recursive: true, force: true });
+  }
+});
+
+// Owner rule 2026-11-28 (review decision): one Erdos entry covers the accented and plain spellings, with typed spelling kept and unlisted accents untouched.
+test("Erdos entry: both spellings are spoken and checked, typed spelling is kept, and unlisted accented words are untouched", () => {
+  for (const typed of ["Erdos", "Erd\u0151s"]) {
+    const script = `Paul ${typed}'s café proof of CASP14 and Erd\u0151s.`;
+    assert.equal(
+      toSpokenForm(script),
+      "Paul Air-dish's café proof of Cee Ay Ess Pee 14 and Air-dish.",
+    );
+    assert.equal(stripSpokenMarkup(script), script, "captions keep the typed spelling");
+    const terms = countLexiconTermsInScript(script);
+    assert.equal(terms.find((t) => t.entry.spoken === "Air-dish")?.count, 2);
+
+    const heard = "Paul Erdos's cafe proof of CASP 14 and Erdős.";
+    assert.equal(verifyPronunciationTranscript(script, heard).status, "passed");
+    const missed = verifyPronunciationTranscript(script, "Paul Air dosh's cafe proof of CASP 14 and Erdős.");
+    assert.equal(missed.status, "failed");
+    assert.match(missed.failures.join("\n"), /Erdos/);
+  }
+  assert.equal(toSpokenForm("Go to the café."), "Go to the café.");
+  assert.deepEqual(countLexiconTermsInScript("Go to the café."), []);
+});
+
+// Owner rule 2026-11-28 (review decision): CASP editions written CASP14, CASP 14 or CASP-14 are spoken as letters and accepted when heard correctly.
+test("CASP editions: unspaced, spaced and hyphenated spellings are spoken as letters and checked without ownership collisions", () => {
+  const script = "CASP14, CASP 14, CASP-14, CASP13 and plain CASP.";
+  assert.equal(
+    toSpokenForm(script),
+    "Cee Ay Ess Pee 14, Cee Ay Ess Pee 14, Cee Ay Ess Pee 14, Cee Ay Ess Pee 13 and plain Cee Ay Ess Pee.",
+  );
+  assert.equal(stripSpokenMarkup(script), script, "captions keep the typed spelling");
+  assert.equal(
+    verifyPronunciationTranscript(script, "CASP14, CASP 14, CASP-14, CASP 13 and plain CASP.").status,
+    "passed",
+  );
+  const wrong = verifyPronunciationTranscript(script, "CASP14, CASP 14, CASP-14, CASP 13 and plain cast.");
+  assert.equal(wrong.status, "failed");
+  assert.match(wrong.failures.join("\n"), /"CASP"/);
+  const dropped = verifyPronunciationTranscript(script, "CASP14, CASP 14, CASP 13 and plain CASP.");
+  assert.equal(dropped.status, "failed");
+  assert.match(dropped.failures.join("\n"), /"CASP14".*heard 2 of 3/);
+});
+
 // Owner policy 2026-11-28: a missing ASR engine fails plainly naming the engine and the off switch; it is never a silent skip.
 test("checkNarrationPronunciation: a missing ASR engine fails plainly, and only the explicit off switch records a visible disabled result", async () => {
   const script = "OpenAI and Anthropic build frontier models.";
