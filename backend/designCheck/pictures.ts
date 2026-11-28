@@ -574,6 +574,11 @@ function groundLocalBox(ground: EnvironmentAsset): Box | null {
   return box;
 }
 
+/** The error for a ground the gate cannot see: it must fail, since a ground that cannot be measured cannot be shown to be textured. */
+function unmeasurable(ground: EnvironmentAsset, why: string): DesignFinding {
+  return { rule: "ground", severity: "error", where: ground.assetId, message: `ground cannot be measured: ${why}, so it cannot be shown to be a textured ground; fix or replace the ground file and rebuild.` };
+}
+
 /**
  * The ground rule: every scene film stands on its own textured ground, kept the same for the whole film. It fails a
  * scene with no ground, an SVG ground that paints one flat colour (the default canvas the design build writes when a
@@ -591,27 +596,28 @@ export function checkGround(film: Film, scene: Scene, compiled: CompiledScene | 
   const findings: DesignFinding[] = [];
   if (ground.raster) {
     const image = loadPicture(ground.raster);
-    if (image) {
+    if (!image) findings.push(unmeasurable(ground, "its plate file is missing or does not match its recorded sha256"));
+    else {
       const texture = plateTexture(image, canvasChannels(film));
       if (texture < t.plateTextureMin) findings.push({ rule: "ground", severity: "error", where: ground.assetId, message: `plate is flat: its fine texture measures ${texture.toFixed(2)} grey levels (at least ${t.plateTextureMin}), so it reads as a plain slate; regenerate it with fine physical material texture (grain, fibre, weave or stone) at low contrast across the whole surface, with no marks that read as text.` });
     }
   } else if (ground.svgSource) {
     const paints = svgGroundPaints(ground.svgSource);
-    if (paints && paints.size <= 1) {
+    if (!paints) findings.push(unmeasurable(ground, "its SVG file cannot be read"));
+    else if (paints.size <= 1) {
       const isDefault = ground.svgSource.endsWith(`/${DEFAULT_BACKGROUND_FILE}`);
       const what = isDefault ? `the default canvas (${DEFAULT_BACKGROUND_FILE}, which the design build writes when a design names no background)` : `one flat ${paints.size ? [...paints][0] : "empty"} fill`;
       findings.push({ rule: "ground", severity: "error", where: ground.assetId, message: `ground is ${what}: a plain slate with no texture; ${fix}.` });
-    } else if (paints) {
+    } else {
       // A code-drawn ground is drawn into pixels at its on-screen size (the long cut at camera zoom 1) and held to the plate's floor.
       const texture = svgGroundTexture(ground, canvasChannels(film));
-      if (texture !== null) {
-        if (texture < t.plateTextureMin) findings.push({ rule: "ground", severity: "error", where: ground.assetId, message: `SVG ground is flat: drawn at its on-screen size its fine texture measures ${texture.toFixed(2)} grey levels (at least ${t.plateTextureMin}), so it reads as a plain slate; add fine, low-contrast marks (grain, fibres, specks) across the whole surface as plain shapes, or ${fix}.` });
-      }
+      if (texture === null) findings.push(unmeasurable(ground, "its SVG cannot be drawn into pixels"));
+      else if (texture < t.plateTextureMin) findings.push({ rule: "ground", severity: "error", where: ground.assetId, message: `SVG ground is flat: drawn at its on-screen size its fine texture measures ${texture.toFixed(2)} grey levels (at least ${t.plateTextureMin}), so it reads as a plain slate; add fine, low-contrast marks (grain, fibres, specks) across the whole surface as plain shapes, or ${fix}.` });
     }
   }
   if (!compiled) return findings;
   const box = groundLocalBox(ground);
-  if (!box) return findings;
+  if (!box) return [...findings, unmeasurable(ground, "its extent cannot be computed, so its opacity and edge coverage cannot be checked")];
   const fps = scene.fps || film.fps;
   const step = Math.max(1, Math.round(t.compositionSampleSec * fps));
   const shots = buildTimeline(film);
