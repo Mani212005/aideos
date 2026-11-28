@@ -1,8 +1,9 @@
 /**
  * File Description: Measures a rendered video's picture: layout persistence, stage clears, cuts and
  * stillness from small decoded frames, and captions, text size, contrast, overlap and on-screen
- * numbers from OCR on full-resolution samples. Everything it returns is a number or a timestamp;
- * the criteria verdicts are decided elsewhere (criteria.ts) so thresholds live in one place.
+ * numbers from OCR on full-resolution samples (captions from a separate caption-region read).
+ * Everything it returns is a number or a timestamp; the criteria verdicts are decided elsewhere
+ * (criteria.ts) so thresholds live in one place.
  * Inputs and outputs: video file path, fps, and duration -> computed RenderFacts (pixels and OCR).
  * Used by: backend/review/review.ts.
  */
@@ -10,7 +11,7 @@
 import type { CaptionRect } from "../../src/dl/captionPlacement";
 import os from "node:os";
 import { streamSampleFrames, streamSmallFrames } from "./media";
-import { analyzeSample, ocrFrame, type SampleAnalysis } from "./ocr";
+import { analyzeSample, captionRegion, ocrCaptionRegion, ocrFrame, type SampleAnalysis } from "./ocr";
 import { frameFeatures, hardCuts, layoutPersistence, stageClears, staticRuns, type PersistenceResult, type StaticRun } from "./pixels";
 import { THRESHOLDS } from "./thresholds";
 import type { VideoFacts } from "./types";
@@ -55,15 +56,19 @@ async function pixelPass(file: string) {
   return { coverage, diffs, grids, fps };
 }
 
-// Runs the OCR pass: one full-resolution frame per sample interval, several tesseract processes at once.
+// Runs the OCR pass: one full-resolution frame per sample interval plus its caption region, several tesseract processes at once.
 async function ocrPass(file: string, video: VideoFacts, onProgress?: (m: string) => void, captionRectAt?: ((t: number) => CaptionRect | undefined) | null): Promise<SampleAnalysis[]> {
   const out: SampleAnalysis[] = [];
   const limit = Math.max(1, Math.min(4, os.cpus().length - 1));
   const inflight = new Set<Promise<void>>();
   await streamSampleFrames(file, video, THRESHOLDS.captions.sampleEverySec, async (gray, index, t) => {
     if (t > video.durationSec) return;
-    const job = ocrFrame(gray, video.width, video.height).then((words) => {
-      out.push(analyzeSample(words, gray, video.width, video.height, t, captionRectAt === null ? null : captionRectAt?.(t)));
+    const rect = captionRectAt === null ? null : captionRectAt?.(t);
+    const region = captionRegion(video.width, video.height, rect);
+    // Captions get their own pass over the caption region, so a card is read whatever the ground's tone.
+    const job = ocrFrame(gray, video.width, video.height).then(async (words) => {
+      const captionWords = region ? await ocrCaptionRegion(gray, video.width, video.height, region) : [];
+      out.push(analyzeSample(words, gray, video.width, video.height, t, rect, captionWords));
       if (index % 10 === 9) onProgress?.(`ocr ${out.length} samples`);
     });
     const tracked = job.finally(() => inflight.delete(tracked));
