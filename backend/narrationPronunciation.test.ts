@@ -193,7 +193,7 @@ test("produceAudioPipeline: AlphaGo and Lee Sedol use spoken forms, preserve cap
       return steadyTone(1.5);
     },
   };
-  const line = "DeepMind's AlphaGo faced Lee Sedol in Go.";
+  const line = "DeepMind's AlphaGo faced Lee Sedol in Go, and CASP14 cited Erd\u0151s.";
 
   try {
     const correct = await produceAudioPipeline([line], pkg, {
@@ -202,15 +202,16 @@ test("produceAudioPipeline: AlphaGo and Lee Sedol use spoken forms, preserve cap
       pronunciationTranscriber: async () => ({
         engine: "test-whisper",
         model: "small.en",
-        transcript: "DeepMind's AlphaGo faced Lee Seydal in Go.",
+        transcript: "DeepMind's AlphaGo faced Lee Seydal in Go, and CASP 14 cited Erdős.",
       }),
     });
 
-    assert.deepEqual(spokenSentToTts, ["DeepMind's Al-fa Go faced Lee Say-dol in Go."]);
+    assert.deepEqual(spokenSentToTts, ["DeepMind's Al-fa Go faced Lee Say-dol in Go, and Cee Ay Ess Pee 14 cited Air-dish."]);
     assert.equal(correct.segments[0].text, line);
     assert.match(correct.captionsVttContent, /AlphaGo/);
     assert.match(correct.captionsVttContent, /Lee Sedol/);
-    assert.match(correct.captionsVttContent, /Go/);
+    assert.match(correct.captionsVttContent, /CASP14/);
+    assert.match(correct.captionsVttContent, /Erd\u0151s/);
     assert.equal(correct.pronunciationCheck?.status, "passed");
 
     await assert.rejects(
@@ -221,7 +222,7 @@ test("produceAudioPipeline: AlphaGo and Lee Sedol use spoken forms, preserve cap
           pronunciationTranscriber: async () => ({
             engine: "test-whisper",
             model: "small.en",
-            transcript: "DeepMind's Alpha gone faced Lee Seidel in Go.",
+            transcript: "DeepMind's Alpha gone faced Lee Seidel in Go, and CASP 14 cited Erdős.",
           }),
         }),
       (err: unknown) => {

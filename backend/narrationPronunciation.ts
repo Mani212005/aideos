@@ -136,6 +136,18 @@ export const DEFAULT_PRONUNCIATION_LEXICON: readonly PronunciationEntry[] = [
     note: "The local cloned voice cannot say 'kasp' reliably; spelling the letters is heard as CASP.",
   },
   {
+    written: "CASP13",
+    spoken: "Cee Ay Ess Pee 13",
+    acceptedHeard: ["casp13", "casp 13", "c a s p 13", "casp thirteen", "c a s p thirteen"],
+    note: "Spells the CASP letters and keeps the edition number separate.",
+  },
+  {
+    written: "CASP14",
+    spoken: "Cee Ay Ess Pee 14",
+    acceptedHeard: ["casp14", "casp 14", "c a s p 14", "casp fourteen", "c a s p fourteen"],
+    note: "Spells the CASP letters and keeps the edition number separate.",
+  },
+  {
     written: "Collatz",
     spoken: "Koh-lats",
     acceptedHeard: ["collatz", "koh lats", "ko lats", "kolats", "colatch", "cole lats"],
@@ -168,11 +180,11 @@ export const DEFAULT_PRONUNCIATION_LEXICON: readonly PronunciationEntry[] = [
     note: "Keeps the lab name's final consonant clear.",
   },
   {
-    written: "Erdos",
+    written: "Erd\u0151s",
     spoken: "Air-dish",
     acceptedHeard: ["erdos", "air dish", "airdish", "erdish"],
     rejectedHeard: ["air dosh", "air dose"],
-    note: "Uses the spoken form from the mathematician Paul Erdős.",
+    note: "Uses the spoken form from the mathematician Paul Erd\u0151s; accents are folded when comparing transcripts.",
   },
   {
     written: "Llama",
@@ -202,22 +214,10 @@ export const DEFAULT_PRONUNCIATION_LEXICON: readonly PronunciationEntry[] = [
     note: "Guards against garbled brand name.",
   },
   {
-    written: "Go",
-    spoken: "Go",
-    acceptedHeard: ["go"],
-    note: "The board game is spoken like the English word.",
-  },
-  {
     written: "Hassabis",
     spoken: "Hassabis",
     acceptedHeard: ["hassabis", "hasabis", "hass ah bees", "has ah bees"],
     note: "Accepts Whisper's one-s spelling Hasabis for the correctly heard surname.",
-  },
-  {
-    written: "Jumper",
-    spoken: "Jumper",
-    acceptedHeard: ["jumper"],
-    note: "Verifies the protein researcher's surname is heard intact.",
   },
   {
     written: "Lee Sedol",
@@ -231,18 +231,6 @@ export const DEFAULT_PRONUNCIATION_LEXICON: readonly PronunciationEntry[] = [
     spoken: "An-fin-sen",
     acceptedHeard: ["anfinsen", "an fin sen", "an fin sin"],
     note: "Separates the surname's three syllables for narration.",
-  },
-  {
-    written: "Moult",
-    spoken: "Moult",
-    acceptedHeard: ["moult", "molt"],
-    note: "Moult and molt are homophones; Whisper may omit the silent u.",
-  },
-  {
-    written: "Baker",
-    spoken: "Baker",
-    acceptedHeard: ["baker"],
-    note: "Verifies the surname is heard intact.",
   },
   {
     written: "ChatGPT",
@@ -407,6 +395,8 @@ function escapeRegex(literal: string): string {
 export function normalizeForPronunciation(text: string): string {
   return text
     .toLowerCase()
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
     .replace(/[\u2018\u2019]/g, "'")
     .replace(/'s\b/g, "")
     .replace(/[^a-z0-9]+/g, " ")
