@@ -94,6 +94,20 @@ export class PronunciationAsrUnavailableError extends Error {
  */
 export const DEFAULT_PRONUNCIATION_LEXICON: readonly PronunciationEntry[] = [
   {
+    written: "AlphaGo",
+    spoken: "Al-fa Go",
+    acceptedHeard: ["alphago", "alpha go", "alfa go", "alfago"],
+    rejectedHeard: ["alpha gone"],
+    note: "The local voice says Al-fa Go; Whisper may write that as either AlphaGo or Alfago.",
+  },
+  {
+    written: "AlphaFold",
+    spoken: "Al-fa Fold",
+    acceptedHeard: ["alpha fold", "alfa fold", "alphafold", "alfafold"],
+    rejectedHeard: ["alpha food", "alfa food"],
+    note: "Keeps Fold distinct from Food while allowing Whisper's joined spelling.",
+  },
+  {
     written: "OpenAI",
     spoken: "Open A.I.",
     acceptedHeard: ["openai", "open ai", "open a i"],
@@ -115,6 +129,19 @@ export const DEFAULT_PRONUNCIATION_LEXICON: readonly PronunciationEntry[] = [
     note: "Guards against 'Entropic' mispronunciation.",
   },
   {
+    written: "CASP",
+    spoken: "Cee Ay Ess Pee",
+    acceptedHeard: ["casp", "kasp", "c a s p"],
+    rejectedHeard: ["casb", "cast", "cusp"],
+    note: "The local cloned voice cannot say 'kasp' reliably; spelling the letters is heard as CASP.",
+  },
+  {
+    written: "Collatz",
+    spoken: "Koh-lats",
+    acceptedHeard: ["collatz", "koh lats", "ko lats", "kolats", "colatch", "cole lats"],
+    note: "Allows the local Whisper spellings CoLatch and Cole-Lats for the spoken form Koh-lats.",
+  },
+  {
     written: "DeepSeek-R1",
     spoken: "DeepSeek R 1",
     acceptedHeard: ["deepseek r1", "deepseek r 1", "deepseek r one", "deep seek r1", "deep seek r 1", "deep seek r one"],
@@ -132,6 +159,20 @@ export const DEFAULT_PRONUNCIATION_LEXICON: readonly PronunciationEntry[] = [
     spoken: "DeepSeek",
     acceptedHeard: ["deepseek", "deep seek"],
     note: "Verifies the lab name is heard intact.",
+  },
+  {
+    written: "DeepMind",
+    spoken: "DeepMind",
+    acceptedHeard: ["deepmind", "deep mind"],
+    rejectedHeard: ["deep mine"],
+    note: "Keeps the lab name's final consonant clear.",
+  },
+  {
+    written: "Erdos",
+    spoken: "Air-dish",
+    acceptedHeard: ["erdos", "air dish", "airdish", "erdish"],
+    rejectedHeard: ["air dosh", "air dose"],
+    note: "Uses the spoken form from the mathematician Paul Erdős.",
   },
   {
     written: "Llama",
@@ -159,6 +200,49 @@ export const DEFAULT_PRONUNCIATION_LEXICON: readonly PronunciationEntry[] = [
     acceptedHeard: ["gemini"],
     rejectedHeard: ["jiminy"],
     note: "Guards against garbled brand name.",
+  },
+  {
+    written: "Go",
+    spoken: "Go",
+    acceptedHeard: ["go"],
+    note: "The board game is spoken like the English word.",
+  },
+  {
+    written: "Hassabis",
+    spoken: "Hassabis",
+    acceptedHeard: ["hassabis", "hasabis", "hass ah bees", "has ah bees"],
+    note: "Accepts Whisper's one-s spelling Hasabis for the correctly heard surname.",
+  },
+  {
+    written: "Jumper",
+    spoken: "Jumper",
+    acceptedHeard: ["jumper"],
+    note: "Verifies the protein researcher's surname is heard intact.",
+  },
+  {
+    written: "Lee Sedol",
+    spoken: "Lee Say-dol",
+    acceptedHeard: ["lee sedol", "lee say dol", "lee saydol", "lee seydal", "lee saydal"],
+    rejectedHeard: ["lee seidel"],
+    note: "Accepts Whisper's Lee Seydal rendering of the spoken form Lee Say-dol.",
+  },
+  {
+    written: "Anfinsen",
+    spoken: "An-fin-sen",
+    acceptedHeard: ["anfinsen", "an fin sen", "an fin sin"],
+    note: "Separates the surname's three syllables for narration.",
+  },
+  {
+    written: "Moult",
+    spoken: "Moult",
+    acceptedHeard: ["moult", "molt"],
+    note: "Moult and molt are homophones; Whisper may omit the silent u.",
+  },
+  {
+    written: "Baker",
+    spoken: "Baker",
+    acceptedHeard: ["baker"],
+    note: "Verifies the surname is heard intact.",
   },
   {
     written: "ChatGPT",

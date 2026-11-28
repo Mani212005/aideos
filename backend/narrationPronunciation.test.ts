@@ -181,6 +181,64 @@ test("produceAudioPipeline: speaks lexicon spoken forms, preserves written capti
   }
 });
 
+// Owner rule 2026-11-28: a new name must be spoken at the TTS boundary, stay written in captions, and fail when ASR hears a wrong name.
+test("produceAudioPipeline: AlphaGo and Lee Sedol use spoken forms, preserve caption spelling, and reject misheard names", async () => {
+  const pkg = fs.mkdtempSync(path.join(os.tmpdir(), "aideos-added-pronunciation-"));
+  const spokenSentToTts: string[] = [];
+  const backend: TtsBackend = {
+    name: "added-pron-test",
+    maxChars: 1800,
+    async synthesize(text) {
+      spokenSentToTts.push(text);
+      return steadyTone(1.5);
+    },
+  };
+  const line = "DeepMind's AlphaGo faced Lee Sedol in Go.";
+
+  try {
+    const correct = await produceAudioPipeline([line], pkg, {
+      ttsBackendInstance: backend,
+      narrationRate: 1,
+      pronunciationTranscriber: async () => ({
+        engine: "test-whisper",
+        model: "small.en",
+        transcript: "DeepMind's AlphaGo faced Lee Seydal in Go.",
+      }),
+    });
+
+    assert.deepEqual(spokenSentToTts, ["DeepMind's Al-fa Go faced Lee Say-dol in Go."]);
+    assert.equal(correct.segments[0].text, line);
+    assert.match(correct.captionsVttContent, /AlphaGo/);
+    assert.match(correct.captionsVttContent, /Lee Sedol/);
+    assert.match(correct.captionsVttContent, /Go/);
+    assert.equal(correct.pronunciationCheck?.status, "passed");
+
+    await assert.rejects(
+      () =>
+        produceAudioPipeline([line], pkg, {
+          ttsBackendInstance: backend,
+          narrationRate: 1,
+          pronunciationTranscriber: async () => ({
+            engine: "test-whisper",
+            model: "small.en",
+            transcript: "DeepMind's Alpha gone faced Lee Seidel in Go.",
+          }),
+        }),
+      (err: unknown) => {
+        assert.ok(err instanceof PronunciationCheckError);
+        assert.equal(err.report.status, "failed");
+        assert.match(err.message, /AlphaGo/);
+        assert.match(err.message, /alpha gone/i);
+        assert.match(err.message, /Lee Sedol/);
+        assert.match(err.message, /lee seidel/i);
+        return true;
+      },
+    );
+  } finally {
+    fs.rmSync(pkg, { recursive: true, force: true });
+  }
+});
+
 // Owner policy 2026-11-28: a missing ASR engine fails plainly naming the engine and the off switch; it is never a silent skip.
 test("checkNarrationPronunciation: a missing ASR engine fails plainly, and only the explicit off switch records a visible disabled result", async () => {
   const script = "OpenAI and Anthropic build frontier models.";
