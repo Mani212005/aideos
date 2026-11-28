@@ -173,7 +173,7 @@ export async function reviewVideo(req: ReviewRequest): Promise<ReviewReport> {
   }
   const truth = film ? stageTruth(film, narration) : undefined;
   req.onProgress?.(`measuring ${path.basename(target.mp4)} (${video.width}x${video.height}, ${video.durationSec.toFixed(1)} s)`);
-  const render = await measureRender(target.mp4, video, { skipOcr: req.skipOcr, onProgress: req.onProgress, captionRectAt });
+  const render = await measureRender(target.mp4, video, { skipOcr: req.skipOcr, onProgress: req.onProgress, captionRectAt, storyEndSec: film?.endCard?.startSec ?? null });
   const loudness = video.hasAudio ? measureLoudness(target.mp4) : null;
   const silences = video.hasAudio ? detectSilences(target.mp4, video.durationSec) : [];
   const musicUnderVoice = audioFilm ? await measureMusicUnderVoice(audioFilm, format, req.onProgress) : undefined;

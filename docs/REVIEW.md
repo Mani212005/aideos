@@ -38,7 +38,7 @@ moments behind each failed criterion. The schema is `ReviewReport` in `backend/r
 
 | # | Criterion (gate in bold) | Measured from | Pass when |
 |---|---|---|---|
-| 1 | **One persistent stage** | pixels (ink layout correlation with 2 s earlier, stage-clear events) and film data (beats that keep the previous elements on stage) | median correlation >= 0.65, <= 2.2 stage clears per 30 s, >= 60% of beat boundaries keep their elements |
+| 1 | **One persistent stage** | pixels (ink layout correlation with 2 s earlier, stage-clear events; on a light ground the caption card is left out of the stage ink, ink is read against the story ground and the end card is not measured) and film data (beats that keep the previous elements on stage) | median correlation >= 0.65, <= 2.2 stage clears per 30 s, >= 60% of beat boundaries keep their elements |
 | 2 | Carry-over with transformation | film data only: an element stays across a beat boundary and is transformed | >= 1 per 17 s |
 | 13 | Look plan adherence | when `design/look.json` is available, scene motion, carried objects, camera poses, device spacing and stage treatment are checked against the plan as a non-gate score; on a character film each planned performance is checked by its evaluated contact frame against its decisive word (anticipation may start earlier, no clip at the cue is needed), its character id and version, and its actor and prop on stage in this output | all planned shots follow the plan; this rendered-output score remains non-gating until calibrated on the proof and two or three more films. Design build acceptance is a separate gate; see [Production pipeline](PRODUCTION_PIPELINE.md#look-and-design-delivery) |
 | 3 | Cues aimed at spoken words | film clips against word timings, compared with chance; declared Three performances contribute their evaluated contact events | clip starts and performance contacts land on word starts clearly more often than chance |
@@ -183,6 +183,23 @@ cutoff. While reference B passes the layout correlation cutoff (0.69 >= 0.65), i
 persistent-stage gate on stage clears per 30 s (2.6 > 2.2). Stage-clear and element-boundary carry
 thresholds still independently catch clears and lost film objects. The DNS reading comes from the
 2026-10-12 production report, sections 4 and 5.
+
+The calibration videos are all dark grounds. On a dark ground the dark caption card blends into the ground,
+so it was never part of the measured ink. On a light ground (story median gray >= 128,
+`persistence.lightGroundMin`) the same card is the largest ink mass, and every caption swap read as a
+stage clear (the Phase 1B paper film: 3 clears, 3.85 per 30 s, on both engines). The ground is read from the
+story frames, before the end card, and decides the path. A dark ground keeps the calibrated measure unchanged:
+every frame, whole-frame, with the 0.01 coverage floor, and the per-30 s denominator is the video duration (so
+distillation long keeps its end-card clear). A light ground is measured differently in three ways. The stage
+meter leaves the caption card out of the stage ink (the declared card when the film places captions, otherwise
+the format default caption band). Ink is taken against the stable story ground, not each frame's own median, and
+the low-coverage skip drops to `persistence.lightInkFloor` (0.001), because sparse artwork on paper sits well
+under 0.01 and a wiped hairline stage must still register a clear while a blank textured paper ground (no pixel
+beyond `inkLevels` from the ground) never counts as a stage. And the measure stops where the compulsory end card
+begins, with the per-30 s denominator the story length: a light end card is a near-paper panel that always
+collapses the stage ink, a false clear that every light film would pay. Measured 2026-11-28: the paper film
+passes with 0 clears and correlation 0.71 (Native) and 0.72 (Remotion). The four finished dark films keep their
+pass and their numbers.
 
 Re-run it after changing any threshold or the pixel analysis; the thresholds were set between A and
 the others with margin, and the rubric's 95% caption target is not met even by A at 2 s sampling
