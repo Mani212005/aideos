@@ -40,9 +40,10 @@ review render) refuses a film whose ground is missing, an SVG ground that paints
 any copy of it), a plate whose fine texture is under the floor (`plateTextureMin` in `backend/designCheck/pictures.ts`:
 the median over an 8 x 8 grid of tiles of the grey spread around a 7 pixel local mean, calibrated so the smooth plates
 of the Riemann and distillation films fail and the textured stone plate passes), and any shot in which the ground is
-faded out or the camera sees past its edge on the stage square. The only exit is a plain ground declared with its
-written reason. The design build and
-`aideos design check` do not run it, so engine fixtures still build; a finished film fails it at delivery. Keep the
+faded out or the camera sees past its edge on the stage square. A ground it cannot measure (an unreadable SVG file, a
+plate file that is missing or does not match its pin) fails too, since an unseen ground cannot be shown to be textured.
+The only exit is a plain ground declared with its written reason. The design build and `aideos design check` do not run
+it, so engine fixtures still build; a finished film fails it at delivery. Keep the
 texture fine and even: the no-text OCR rule and the label contrast rule still apply to a plate, so cracks or veins that
 read as letters fail.
 
