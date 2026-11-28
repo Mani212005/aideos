@@ -4,7 +4,7 @@
  * Pure arithmetic with no Node imports, so the browser bundle (scriptIntake.ts, the editor) can import it.
  * Inputs and outputs: seconds (+ "round" or "floor") -> "m:ss"; negative or non-finite input reads as 0:00.
  * Used by: backend/scriptIntake.ts, backend/designSpec/brief.ts, backend/lookPlan/brief.ts, backend/lookPlan/render.ts,
- * backend/geminiReview/geminiReview.ts, editor/src/utils/time.ts.
+ * backend/geminiReview/geminiReview.ts, backend/audioLibrary/cli.ts, editor/src/utils/time.ts.
  */
 
 /** How a fractional second becomes a whole one: "round" to the nearest second, "floor" to the second that has begun. */
