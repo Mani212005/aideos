@@ -19,7 +19,7 @@ import { expectFile, formatForReview } from "../testSupport/expectFile";
 import { parseFilm, type Film } from "../../src/dl/schema";
 import { evaluateCriteria, type ReviewInputs } from "./criteria";
 import { parseEbur128, parseSilences } from "./media";
-import { analyzeSample, ocrFrame, parseTsv, toPgm, type OcrWord } from "./ocr";
+import { analyzeSample, captionRegion, ocrFrame, parseTsv, textContrastImage, toPgm, windowMedian, type OcrWord } from "./ocr";
 import { correlation, frameFeatures, hardCuts, layoutPersistence, percentile, stageClears, staticRuns } from "./pixels";
 import { findSlugVideo, reviewVideo } from "./review";
 import { loadFilmFacts, readFilmFacts, type FilmFacts } from "./source";
@@ -197,6 +197,64 @@ test("ocr: low contrast text is counted from the pixels under its box", () => {
   assert.equal(faint.lowContrastWords, 1);
   for (let y = 40; y < 60; y++) for (let x = 20; x < 60; x++) gray[y * w + x] = x % 2 ? 250 : 5;
   assert.equal(analyzeSample([word("bold", 20, 40, 40, 20)], gray, w, h, 0).lowContrastWords, 0);
+});
+
+// Light-style decision (2026-11-28, Phase 1B): captions are read from the caption region on any ground tone.
+test("ocr: the caption region is the declared card, else the format default band, and none when captions are off", () => {
+  assert.deepEqual(captionRegion(1920, 1080), { x: 0, y: 810, w: 1920, h: 270 }, "wide: the bottom quarter");
+  assert.deepEqual(captionRegion(1080, 1920), { x: 64, y: 768, w: 844, h: 384 }, "reel: the platform safe zone");
+  assert.deepEqual(captionRegion(1920, 1080, { x: 400.4, y: 840.6, w: 1000, h: 100 }), { x: 400, y: 840, w: 1001, h: 101 });
+  assert.deepEqual(captionRegion(1920, 1080, { x: 1800, y: 1000, w: 400, h: 200 }), { x: 1800, y: 1000, w: 120, h: 80 }, "a card past the frame edge is clamped");
+  assert.equal(captionRegion(1920, 1080, { x: 2000, y: 0, w: 10, h: 10 }), null, "a card wholly outside the frame has no region");
+  assert.equal(captionRegion(1920, 1080, null), null, "captions turned off");
+});
+
+test("ocr: windowMedian matches a brute-force median, clipped at the image edge", () => {
+  const w = 23, h = 17;
+  let seed = 7;
+  const gray = Uint8Array.from({ length: w * h }, () => ((seed = (seed * 1103515245 + 12345) % 2147483648) >> 8) & 255);
+  for (const [rx, ry] of [[3, 2], [5, 0], [0, 4]]) {
+    const fast = windowMedian(gray, w, h, rx, ry);
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const values: number[] = [];
+        for (let yy = Math.max(0, y - ry); yy <= Math.min(h - 1, y + ry); yy++) for (let xx = Math.max(0, x - rx); xx <= Math.min(w - 1, x + rx); xx++) values.push(gray[yy * w + xx]);
+        values.sort((a, b) => a - b);
+        // The smallest value with more than half the window at or below it.
+        assert.equal(fast[y * w + x], values[Math.floor(values.length / 2)], `median at ${x},${y} for radii ${rx},${ry}`);
+      }
+    }
+  }
+  assert.throws(() => windowMedian(gray, w, h + 1, 1, 1), /does not fit/);
+});
+
+test("ocr: the caption contrast image draws text on a dark card and on a light ground black on white", () => {
+  const w = 240, h = 100;
+  const gray = new Uint8Array(w * h).fill(235); // light paper
+  for (let y = 10; y < 90; y++) for (let x = 60; x < 220; x++) gray[y * w + x] = 30; // dark caption card
+  for (let y = 35; y < 65; y++) for (let x = 100; x < 106; x++) gray[y * w + x] = 250; // light stroke on the card
+  for (let y = 35; y < 65; y++) for (let x = 10; x < 16; x++) gray[y * w + x] = 40; // dark stroke on the paper
+  const out = textContrastImage(gray, w, h, 25);
+  const at = (x: number, y: number) => out[y * w + x];
+  assert.ok(at(102, 50) < 40, `light text on the card is black, got ${at(102, 50)}`);
+  assert.ok(at(12, 50) < 40, `dark text on the paper is black, got ${at(12, 50)}`);
+  assert.ok(at(150, 50) > 220 && at(40, 50) > 220, "the card and the paper are both white");
+  assert.ok(at(61, 11) > 220 && at(218, 88) > 220, `the card's corners stay white, got ${at(61, 11)} and ${at(218, 88)}`);
+});
+
+test("ocr: caption-pass words decide the caption, and faint caption words do not count", () => {
+  const w = 1920, h = 1080;
+  const gray = new Uint8Array(w * h).fill(235);
+  for (let y = 840; y < 940; y++) for (let x = 400; x < 1500; x++) gray[y * w + x] = 30;
+  const stroke = (left: number, tone: number) => { for (let y = 870; y < 914; y++) for (let x = left; x < left + 8; x++) gray[y * w + x] = tone; };
+  [450, 650, 850].forEach((left) => stroke(left, 250));
+  [1050, 1250, 1350].forEach((left) => stroke(left, 40)); // 10 levels off the card: OCR could read it, a viewer cannot
+  const legible = [word("light", 440, 870, 120, 44), word("backdrop", 640, 870, 160, 44), word("feels", 840, 870, 120, 44)];
+  const faint = [word("can", 1040, 870, 120, 44), word("barely", 1240, 870, 90, 44), word("read", 1340, 870, 120, 44)];
+  assert.equal(analyzeSample([], gray, w, h, 1, undefined, legible).captionText, "light backdrop feels");
+  assert.equal(analyzeSample(legible, gray, w, h, 1, undefined, []).hasCaption, false, "with a caption pass, whole-frame words no longer decide the caption");
+  assert.equal(analyzeSample([], gray, w, h, 1, undefined, faint).hasCaption, false, "faint caption words are not a caption");
+  assert.equal(analyzeSample([], gray, w, h, 1, null, legible).hasCaption, false, "captions turned off");
 });
 
 // ---- media parsers ---------------------------------------------------------------------------------
@@ -832,6 +890,32 @@ test("review: burned-in captions at the bottom are read by OCR end to end", { sk
   const bare = path.join(TMP, "bare.mp4");
   spawnSync("ffmpeg", ["-v", "error", "-y", "-f", "lavfi", "-i", "color=c=0x0a0a0b:s=1920x1080:r=10:d=12", "-c:v", "libx264", "-pix_fmt", "yuv420p", bare]);
   assert.equal(byKey((await reviewVideo({ target: bare, noWrite: true })).criteria, "captions").status, "skipped", "a silent video with no narration has nothing to caption");
+});
+
+// Light-style decision (2026-11-28, Phase 1B): a dark caption card on a light paper ground is read, and the gate still fails a missing or faint caption.
+test("review: a dark caption card on a light ground passes end to end; a missing or faint caption still fails", { skip: !(HAVE_FFMPEG && HAVE_TESSERACT && FONT) }, async () => {
+  const text = "the quick brown fox jumps over";
+  const words = path.join(TMP, "light-cap.txt");
+  fs.writeFileSync(words, text);
+  // Renders 12 s of light paper with an optional dark card and caption text of the given colour.
+  const render = (name: string, textColor: string | null) => {
+    const out = path.join(TMP, `${name}.mp4`);
+    const card = "drawbox=x=420:y=840:w=1080:h=100:color=0x23262e:t=fill";
+    const caption = `drawtext=fontfile=${FONT}:text='${text}':fontsize=46:fontcolor=${textColor}:x=(w-text_w)/2:y=868`;
+    const r = spawnSync("ffmpeg", ["-v", "error", "-y", "-f", "lavfi", "-i", "color=c=0xf1ece0:s=1920x1080:r=10:d=12", "-vf", textColor ? `${card},${caption}` : "null", "-c:v", "libx264", "-pix_fmt", "yuv420p", out]);
+    assert.equal(r.status, 0, r.stderr?.toString());
+    return out;
+  };
+  const captioned = byKey((await reviewVideo({ target: render("light-captioned", "white"), noWrite: true, words })).criteria, "captions");
+  assert.equal(captioned.status, "pass", captioned.summary);
+  assert.equal(captioned.metrics.coverage, 1);
+  assert.equal(captioned.metrics.captionWordMatch, 1);
+  const bare = byKey((await reviewVideo({ target: render("light-bare", null), noWrite: true, words })).criteria, "captions");
+  assert.equal(bare.status, "fail", "light paper with no caption is not captioned");
+  assert.equal(bare.metrics.coverage, 0);
+  const faint = byKey((await reviewVideo({ target: render("light-faint", "0x2f323a"), noWrite: true, words })).criteria, "captions");
+  assert.equal(faint.status, "fail", "caption text barely off its card is not a legible caption");
+  assert.equal(faint.metrics.coverage, 0);
 });
 
 // Reproduces the end-card pacing false positive through the public video review interface.

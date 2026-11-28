@@ -1,6 +1,6 @@
 /**
  * File Description: Caption presence of a reference for `aideos study`, by two independent methods on the same sampled frames. Method A is the
- * existing review caption measurement (tesseract OCR, `analyzeSample` in backend/review/ocr.ts, caption-sized words in the bottom band). Method B is a
+ * existing review caption measurement (tesseract OCR of the caption region, `ocrCaptionRegion` and `analyzeSample` in backend/review/ocr.ts, caption-sized words in the bottom band). Method B is a
  * pixel test of the same band: a plausible share of ink (pixels far from the band median) with no OCR. Caption cadence (words per burst, burst rate)
  * is NOT measured: it needs OCR at frame rate, which is out of scope here, and the review's own 2 s sampling cannot resolve a word that lasts 0.1 s.
  * Inputs and outputs: a video file and its probe facts -> caption presence metric (share of samples with a caption) and what was not measured.
@@ -8,7 +8,7 @@
  */
 
 import { spawnSyncBounded } from "../proc";
-import { analyzeSample, ocrFrame, type OcrWord } from "../review/ocr";
+import { analyzeSample, captionRegion, ocrCaptionRegion, type OcrWord } from "../review/ocr";
 import { streamSampleFrames } from "../review/media";
 import type { VideoFacts } from "../review/types";
 import { resolveMetric } from "./agreement";
@@ -16,10 +16,16 @@ import { STUDY, type Metric, type NotMeasured } from "./types";
 
 /** Injectable effects, so a test never needs a real OCR process. */
 export interface CaptionDeps {
-  /** Reads words from a full-resolution gray frame. Defaults to the review's tesseract reader. */
+  /** Reads caption words from a full-resolution gray frame. Defaults to the review's caption-region tesseract reader. */
   ocr?: (gray: Uint8Array, width: number, height: number) => Promise<OcrWord[]>;
   /** Whether tesseract exists. Defaults to running `tesseract --version`. */
   hasTesseract?: () => boolean;
+}
+
+// Reads the words of the format default caption region, as the review does when a film declares no card.
+function readCaptionRegion(gray: Uint8Array, width: number, height: number): Promise<OcrWord[]> {
+  const region = captionRegion(width, height);
+  return region ? ocrCaptionRegion(gray, width, height, region) : Promise.resolve([]);
 }
 
 // True when a tesseract binary answers `--version`.
@@ -60,7 +66,7 @@ export interface CaptionAnalysis {
 // Samples frames at the review's cadence and measures caption presence by OCR and by band ink.
 export async function measureCaptions(file: string, video: VideoFacts, deps: CaptionDeps = {}): Promise<CaptionAnalysis> {
   const hasTesseract = (deps.hasTesseract ?? defaultHasTesseract)();
-  const ocr = deps.ocr ?? ocrFrame;
+  const ocr = deps.ocr ?? readCaptionRegion;
   let samples = 0;
   let ocrCaptions = 0;
   let inkCaptions = 0;
@@ -69,7 +75,7 @@ export async function measureCaptions(file: string, video: VideoFacts, deps: Cap
     if (bandHasInk(gray, video.width, video.height)) inkCaptions++;
     if (hasTesseract) {
       const words = await ocr(gray, video.width, video.height);
-      if (analyzeSample(words, gray, video.width, video.height, t).hasCaption) ocrCaptions++;
+      if (analyzeSample([], gray, video.width, video.height, t, undefined, words).hasCaption) ocrCaptions++;
     }
   });
   const share = (n: number) => (samples > 0 ? n / samples : null);

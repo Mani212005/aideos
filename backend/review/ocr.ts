@@ -4,9 +4,11 @@
  * boxes into the facts the rubric needs: are captions in the declared card or default bottom band, how many words
  * are too small or too faint to read, does text overlap other text or leave the safe margin, and
  * which numbers are on screen. Sizes are normalised to a 1080 short side so a reel and a wide cut
- * are held to the same standard. The geometry (`analyzeSample`) is pure and unit tested.
+ * are held to the same standard. Captions are read by a second pass over the caption region alone,
+ * redrawn as text against its local background, because whole-frame OCR does not segment a dark
+ * caption card on a light ground. The geometry (`analyzeSample`) is pure and unit tested.
  * Inputs and outputs: full-resolution sample frames -> OCR text blocks, bounding boxes, and caption band facts.
- * Used by: backend/review/renderFacts.ts.
+ * Used by: backend/review/renderFacts.ts, backend/study/captions.ts, backend/designCheck/pictures.ts.
  */
 
 import { environment } from "../env";
@@ -65,6 +67,20 @@ export function parseTsv(tsv: string): OcrWord[] {
   return words;
 }
 
+/**
+ * Side of the square window, as a share of the frame's short side, whose median is each pixel's
+ * local background in the caption pass (49 px at 1080). It must stay wider than a caption glyph is
+ * tall (about 40 px at 1080), so text never becomes its own background.
+ */
+const CAPTION_BACKGROUND_WINDOW = 0.045;
+/** Gray levels of difference from the local background that draw a caption pixel fully black. */
+const CAPTION_TEXT_GAIN_LEVELS = 96;
+
+// Wraps gray pixels as a binary PGM exactly as given.
+function pgm(pixels: Uint8Array, width: number, height: number): Buffer {
+  return Buffer.concat([Buffer.from(`P5\n${width} ${height}\n255\n`), Buffer.from(pixels.buffer, pixels.byteOffset, pixels.byteLength)]);
+}
+
 // Wraps a gray frame as a binary PGM, normalizing dark-background polarity for tesseract.
 export function toPgm(gray: Uint8Array, width: number, height: number): Buffer {
   const pixels = new Uint8Array(gray);
@@ -73,11 +89,89 @@ export function toPgm(gray: Uint8Array, width: number, height: number): Buffer {
   if (darkPixels > pixels.length / 2) {
     for (let i = 0; i < pixels.length; i++) pixels[i] = 255 - pixels[i];
   }
-  return Buffer.concat([Buffer.from(`P5\n${width} ${height}\n255\n`), Buffer.from(pixels.buffer, pixels.byteOffset, pixels.byteLength)]);
+  return pgm(pixels, width, height);
+}
+
+// Median of each pixel's (2 radiusX + 1) x (2 radiusY + 1) window, clipped at the image edge (Huang's sliding histogram).
+export function windowMedian(gray: Uint8Array, width: number, height: number, radiusX: number, radiusY: number): Uint8Array {
+  if (!Number.isInteger(width) || !Number.isInteger(height) || width <= 0 || height <= 0 || gray.length < width * height) {
+    throw new Error(`windowMedian: ${width}x${height} does not fit ${gray.length} pixels`);
+  }
+  if (!Number.isInteger(radiusX) || !Number.isInteger(radiusY) || radiusX < 0 || radiusY < 0) {
+    throw new Error(`windowMedian: radii ${radiusX}, ${radiusY} must be non-negative integers`);
+  }
+  const out = new Uint8Array(width * height);
+  const hist = new Int32Array(256);
+  for (let y = 0; y < height; y++) {
+    const y0 = Math.max(0, y - radiusY), y1 = Math.min(height, y + radiusY + 1);
+    hist.fill(0);
+    let count = 0;
+    // The median is m, and lt counts the window pixels below m.
+    let m = 128, lt = 0;
+    // Adds (+1) or removes (-1) one column of the window, keeping lt consistent with m.
+    const column = (x: number, sign: 1 | -1) => {
+      for (let yy = y0; yy < y1; yy++) {
+        const v = gray[yy * width + x];
+        hist[v] += sign;
+        if (v < m) lt += sign;
+      }
+      count += sign * (y1 - y0);
+    };
+    for (let x = 0; x < Math.min(width, radiusX + 1); x++) column(x, 1);
+    for (let x = 0; x < width; x++) {
+      if (x > 0) {
+        if (x + radiusX < width) column(x + radiusX, 1);
+        if (x - radiusX - 1 >= 0) column(x - radiusX - 1, -1);
+      }
+      // Moves m to the smallest value with more than half the window at or below it.
+      while (lt * 2 > count) { m--; lt -= hist[m]; }
+      while ((lt + hist[m]) * 2 <= count) { lt += hist[m]; m++; }
+      out[y * width + x] = m;
+    }
+  }
+  return out;
+}
+
+/**
+ * Redraws gray pixels as dark text on white by their distance from the local background, so light
+ * text on a dark card and dark text on a light ground both come out black on white and every panel's
+ * own tone comes out white. Tesseract's single global threshold then sees each panel's text whatever
+ * the ground's tone. The background is the median of a window centred on the pixel or of one of the
+ * four equal windows with the pixel at a corner, whichever is closest: near a card's rounded corner
+ * the centred window holds mostly ground, but the window pointing into the card holds only card, so
+ * the corner stays white instead of drawing a bracket beside the first and last words.
+ */
+export function textContrastImage(gray: Uint8Array, width: number, height: number, window: number, gainLevels = CAPTION_TEXT_GAIN_LEVELS): Uint8Array {
+  if (!(window >= 3)) throw new Error(`textContrastImage: window ${window} must be at least 3 px`);
+  if (!(gainLevels > 0)) throw new Error(`textContrastImage: gain ${gainLevels} must be positive`);
+  const radius = Math.floor(window / 2);
+  const median = windowMedian(gray, width, height, radius, radius);
+  const out = new Uint8Array(width * height);
+  for (let y = 0; y < height; y++) {
+    const up = Math.max(0, y - radius) * width, down = Math.min(height - 1, y + radius) * width, row = y * width;
+    for (let x = 0; x < width; x++) {
+      const left = Math.max(0, x - radius), right = Math.min(width - 1, x + radius);
+      const v = gray[row + x];
+      const distance = Math.min(
+        Math.abs(v - median[row + x]),
+        Math.abs(v - median[up + left]),
+        Math.abs(v - median[up + right]),
+        Math.abs(v - median[down + left]),
+        Math.abs(v - median[down + right]),
+      );
+      out[row + x] = 255 - Math.min(255, Math.round((distance * 255) / gainLevels));
+    }
+  }
+  return out;
 }
 
 // Runs one OCR mode against a gray image, retaining the caller's original word geometry.
 function readOcr(gray: Uint8Array, width: number, height: number, mode: "sparse" | "number" | "word"): Promise<OcrWord[]> {
+  return readOcrPgm(toPgm(gray, width, height), mode);
+}
+
+// Runs one tesseract mode over an encoded PGM and parses its word boxes.
+function readOcrPgm(input: Buffer, mode: "sparse" | "number" | "word"): Promise<OcrWord[]> {
   return new Promise((resolve, reject) => {
     const args = ["stdin", "stdout", "--psm", mode === "sparse" ? "11" : "8"];
     if (mode === "number") args.push("-c", "tessedit_char_whitelist=0123456789,.%");
@@ -90,8 +184,40 @@ function readOcr(gray: Uint8Array, width: number, height: number, mode: "sparse"
     child.on("error", (e) => reject(new Error(`could not run tesseract: ${e.message}. Install it (brew install tesseract) to measure captions and readability.`)));
     child.on("close", (code) => (code === 0 ? resolve(parseTsv(out)) : reject(new Error(`tesseract failed: ${err.trim().slice(0, 300)}`))));
     child.stdin.on("error", () => undefined);
-    child.stdin.end(toPgm(gray, width, height));
+    child.stdin.end(input);
   });
+}
+
+/**
+ * The frame region captions are checked in: the declared card, else the format default (the bottom
+ * quarter of a wide frame, the platform safe zone of a reel), clamped to the frame. Null when the
+ * film turned captions off.
+ */
+export function captionRegion(width: number, height: number, captionRect?: CaptionRect | null): CaptionRect | null {
+  if (captionRect === null) return null;
+  let x0: number, y0: number, x1: number, y1: number;
+  if (captionRect) {
+    [x0, y0, x1, y1] = [captionRect.x, captionRect.y, captionRect.x + captionRect.w, captionRect.y + captionRect.h];
+  } else if (width < height) {
+    const z = THRESHOLDS.captions.reelSafeZone;
+    [x0, y0, x1, y1] = [z.left * width, z.top * height, z.right * width, z.bottom * height];
+  } else {
+    [x0, y0, x1, y1] = [0, THRESHOLDS.captions.bandTopRatio * height, width, height];
+  }
+  const left = Math.max(0, Math.floor(x0)), top = Math.max(0, Math.floor(y0));
+  const right = Math.min(width, Math.ceil(x1)), bottom = Math.min(height, Math.ceil(y1));
+  return right > left && bottom > top ? { x: left, y: top, w: right - left, h: bottom - top } : null;
+}
+
+// Reads the caption region alone, redrawn as text against its local background, returning word boxes in frame pixels.
+export async function ocrCaptionRegion(gray: Uint8Array, width: number, height: number, region: CaptionRect): Promise<OcrWord[]> {
+  const { x, y, w, h } = region;
+  if (x < 0 || y < 0 || w <= 0 || h <= 0 || x + w > width || y + h > height) throw new Error(`caption region ${w}x${h}+${x}+${y} is outside the ${width}x${height} frame`);
+  const crop = new Uint8Array(w * h);
+  for (let row = 0; row < h; row++) crop.set(gray.subarray((y + row) * width + x, (y + row) * width + x + w), row * w);
+  const window = Math.max(3, Math.round(CAPTION_BACKGROUND_WINDOW * Math.min(width, height)));
+  const words = await readOcrPgm(pgm(textContrastImage(crop, w, h, window), w, h), "sparse");
+  return words.map((word) => ({ ...word, left: word.left + x, top: word.top + y }));
 }
 
 // Rechecks a numeric word in isolation because sparse-text OCR confuses monospace 3/5/9 glyphs.
@@ -166,18 +292,29 @@ function overlapping(a: OcrWord, b: OcrWord, ratio: number): boolean {
   return (ix * iy) / Math.min(a.width * a.height, b.width * b.height) > ratio;
 }
 
-// Measures one sampled frame: caption card, small and faint words, overlaps, edge crowding, numbers.
-export function analyzeSample(words: OcrWord[], gray: Uint8Array | null, width: number, height: number, t: number, captionRect?: CaptionRect | null): SampleAnalysis {
+// Keeps the words OCR read confidently enough to count, with at least one letter or digit.
+function confidentWords(words: OcrWord[]): OcrWord[] {
+  return words.filter((w) => w.conf >= THRESHOLDS.readability.confidenceMin && w.text.length > 1 && /[A-Za-z0-9]/.test(w.text));
+}
+
+/**
+ * Measures one sampled frame: caption card, small and faint words, overlaps, edge crowding, numbers.
+ * `captionWords` are the words of the caption-region pass (`ocrCaptionRegion`); when given, captions
+ * are judged from them, otherwise from the whole-frame words. That pass redraws faint text as black,
+ * so its words must also meet the readability contrast floor in the frame's own pixels, when given.
+ */
+export function analyzeSample(words: OcrWord[], gray: Uint8Array | null, width: number, height: number, t: number, captionRect?: CaptionRect | null, captionWords?: OcrWord[]): SampleAnalysis {
   const unit = Math.min(width, height) / 1080;
   const T = THRESHOLDS;
-  const confident = words.filter((w) => w.conf >= T.readability.confidenceMin && w.text.length > 1 && /[A-Za-z0-9]/.test(w.text));
+  const confident = confidentWords(words);
 
   const isReel = width < height;
   const reelZone = T.captions.reelSafeZone;
   const band = captionRect === null
     ? []
-    : confident.filter((w) => {
+    : (captionWords ? confidentWords(captionWords) : confident).filter((w) => {
         if (w.height / unit < T.captions.wordHeightMin) return false;
+        if (captionWords && gray && boxContrast(gray, width, height, w) < T.readability.contrastMin) return false;
         if (captionRect) {
           return (
             w.left >= captionRect.x &&
