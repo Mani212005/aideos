@@ -31,6 +31,17 @@ export const THRESHOLDS = {
     clearsPer30sMax: 2.2,
     /** Element-level (film data): share of beat boundaries that keep the previous beat's elements on stage. */
     boundaryCarryMin: 0.6,
+    /**
+     * A ground (median gray level across the story) at or above this is light. On a dark ground the dark
+     * caption card blends into the ground, as on every calibration video; on a light ground it is the
+     * largest ink mass, so it is left out of the stage ink and a caption swap is not read as a stage clear.
+     * Measured 2026-11-28: the finished dark films sit at 5 to 42 (distillation short 5, Riemann short 21,
+     * distillation long 38, Riemann long 42; no story frame above 49) and the Phase 1B paper film at 238
+     * to 242, so mid-gray leaves 79 levels above the brightest dark frame and 110 below the paper.
+     * Second method (film data): the declared theme canvas puts every one of these films on the same side
+     * of mid-gray (smooth-dark canvas luma 10 for all four dark films, paper-white 246 for the paper film).
+     */
+    lightGroundMin: 128,
   },
   captions: {
     /** Share of narrated sample times with captions in the declared card, or the format default safe zone. */

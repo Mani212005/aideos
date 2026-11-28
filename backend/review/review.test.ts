@@ -20,7 +20,7 @@ import { parseFilm, type Film } from "../../src/dl/schema";
 import { evaluateCriteria, type ReviewInputs } from "./criteria";
 import { parseEbur128, parseSilences } from "./media";
 import { analyzeSample, captionRegion, ocrFrame, parseTsv, textContrastImage, toPgm, windowMedian, type OcrWord } from "./ocr";
-import { correlation, frameFeatures, hardCuts, layoutPersistence, percentile, stageClears, staticRuns } from "./pixels";
+import { correlation, createStageMeter, frameFeatures, hardCuts, layoutPersistence, percentile, stageClears, staticRuns, type FrameRegion } from "./pixels";
 import { findSlugVideo, reviewVideo } from "./review";
 import { loadFilmFacts, readFilmFacts, type FilmFacts } from "./source";
 import type { LookPlan } from "../lookPlan/schema";
@@ -84,6 +84,73 @@ test("pixels: stage clears, hard cuts and static runs are found at the right tim
   assert.equal(runs.length, 1);
   assert.ok(runs[0].end - runs[0].start > 4.5);
   assert.equal(staticRuns([0, ...Array(20).fill(0), 5], 10, 0.05, 3).length, 0, "a two second hold is allowed");
+});
+
+// Paints a w x h gray frame of `ground` with filled boxes given as fractions of the frame.
+function paint(w: number, h: number, ground: number, boxes: Array<FrameRegion & { level: number }>): Uint8Array {
+  const frame = new Uint8Array(w * h).fill(ground);
+  for (const b of boxes)
+    for (let y = Math.round(b.top * h); y < Math.round(b.bottom * h); y++)
+      for (let x = Math.round(b.left * w); x < Math.round(b.right * w); x++) frame[y * w + x] = b.level;
+  return frame;
+}
+
+// Feeds `seconds` of 10 fps frames from `frameAt` through a stage meter whose caption card can sit in the bottom band.
+function meterOver(frameAt: (t: number) => Uint8Array, seconds: number, w = 96, h = 54) {
+  const band: FrameRegion = { left: 0, top: 0.75, right: 1, bottom: 1 };
+  const meter = createStageMeter({ width: w, height: h, fps: 10, inkLevels: 28, lightGroundMin: 128, captionRegionAt: () => band });
+  const whole: number[] = [];
+  for (let i = 0; i < seconds * 10; i++) {
+    const frame = frameAt(i / 10);
+    whole.push(frameFeatures(frame, null, w, h, 28).coverage);
+    meter.push(frame);
+  }
+  return { meter, wholeClears: stageClears(whole, 10) };
+}
+
+// A sparse stage of thin strokes, and a dark caption card that narrows for 0.4 s at every phrase change (every 3 s).
+const strokes = (level: number) => [
+  { left: 0.2, top: 0.3, right: 0.6, bottom: 0.34, level },
+  { left: 0.4, top: 0.5, right: 0.8, bottom: 0.54, level },
+];
+const captionCard = (t: number, level: number) => (t % 3 < 2.6 ? { left: 0.1, top: 0.8, right: 0.9, bottom: 0.92, level } : { left: 0.45, top: 0.8, right: 0.55, bottom: 0.92, level });
+
+test("pixels: on a light ground a caption swap is not a stage clear, because the caption card is left out of the stage ink", () => {
+  const { meter, wholeClears } = meterOver((t) => paint(96, 54, 238, [...strokes(90), captionCard(t, 30)]), 24);
+  assert.ok(wholeClears.length >= 3, `whole-frame ink reads every caption swap as a clear (the Phase 1B failure), got ${wholeClears.length}`);
+  const stage = meter.finish(null);
+  assert.equal(stage.groundLevel, 238);
+  assert.equal(stage.captionCardExcluded, true);
+  assert.deepEqual(stage.stageClearTimes, []);
+  assert.ok((stage.persistence?.median ?? 0) > 0.99, "the strokes hold, so the layout holds");
+});
+
+test("pixels: on a light ground a stage that really clears is still caught while the caption card stays up", () => {
+  const { meter } = meterOver((t) => paint(96, 54, 238, [...(t >= 6 && t < 8 ? [] : strokes(90)), captionCard(0, 30)]), 24);
+  const stage = meter.finish(null);
+  assert.equal(stage.captionCardExcluded, true);
+  assert.equal(stage.stageClearTimes.length, 1, `one clear, got ${JSON.stringify(stage.stageClearTimes)}`);
+  assert.ok(stage.stageClearTimes[0] >= 5 && stage.stageClearTimes[0] <= 6.1, `clear near 6 s, got ${stage.stageClearTimes[0]}`);
+});
+
+test("pixels: on a dark ground the stage meter keeps the calibrated whole-frame measure", () => {
+  const frameAt = (t: number) => paint(96, 54, 20, [...(t >= 6 && t < 8 ? [] : strokes(230)), captionCard(t, 24)]);
+  const { meter, wholeClears } = meterOver(frameAt, 24);
+  const stage = meter.finish(null);
+  assert.equal(stage.groundLevel, 20);
+  assert.equal(stage.captionCardExcluded, false);
+  assert.deepEqual(stage.stageClearTimes, wholeClears);
+  const grids = Array.from({ length: 240 }, (_, i) => frameFeatures(frameAt(i / 10), null, 96, 54, 28).grid);
+  assert.deepEqual(stage.persistence, layoutPersistence(grids, 10));
+});
+
+test("pixels: the stage is measured over the story, so the end card covering it is not a stage clear", () => {
+  const endCard = { left: 0.3, top: 0.2, right: 0.9, bottom: 0.7, level: 250 };
+  const { meter } = meterOver((t) => paint(96, 54, 238, [...strokes(90), ...(t >= 12 ? [endCard] : [])]), 18);
+  assert.ok(meter.finish(null).stageClearTimes.length > 0, "over the whole video the end card reads as a clear");
+  const story = meter.finish(12);
+  assert.deepEqual(story.stageClearTimes, []);
+  assert.equal(story.measuredSec, 12);
 });
 
 // ---- ocr -------------------------------------------------------------------------------------------
@@ -832,6 +899,34 @@ test("review: a stable stage passes persistence, a stage replaced every beat fai
     outDir: "<review output directory>",
   };
   expectFile(formatForReview(captured), "review/review-report.json");
+});
+
+// Renders a synthetic 1920x1080 paper-ground video: thin gray stage strokes that hold ("stable") or a stage replaced
+// every 3 s ("cleared"), under a dark caption card in the bottom band that narrows for 0.4 s at every phrase change.
+function synthLight(name: string, kind: "stable" | "cleared"): string {
+  const out = path.join(TMP, `${name}.mp4`);
+  const ink = "color=0x5a5a5a:t=fill";
+  const boxes = (x: number, enable: string) => [0, 1, 2, 3].map((k) => `drawbox=x=${x + k * 260}:y=${180 + (k % 2) * 300}:w=200:h=200:${ink}:enable='${enable}'`).join(",");
+  const stage =
+    kind === "stable"
+      ? `drawbox=x=300:y=300:w=700:h=24:${ink},drawbox=x=500:y=520:w=600:h=24:${ink},drawbox=x='300+20*t':y=650:w=60:h=60:${ink}`
+      : `${boxes(100, "lt(mod(t,6),3)")},${boxes(900, "between(mod(t,6),3.4,6)")}`;
+  const card = "y=860:h=110:color=0x0a0f1d:t=fill";
+  const captions = `drawbox=x=200:w=1520:${card}:enable='lt(mod(t,3),2.6)',drawbox=x=880:w=160:${card}:enable='gte(mod(t,3),2.6)'`;
+  const r = spawnSync("ffmpeg", ["-v", "error", "-y", "-f", "lavfi", "-i", "color=c=0xeeeae0:s=1920x1080:r=10:d=24", "-vf", `${stage},${captions}`, "-c:v", "libx264", "-pix_fmt", "yuv420p", out]);
+  assert.equal(r.status, 0, r.stderr?.toString());
+  return out;
+}
+
+test("review: on a light paper ground caption swaps keep one persistent stage, a stage replaced every beat still fails it", { skip: !HAVE_FFMPEG }, async () => {
+  const stable = byKey((await reviewVideo({ target: synthLight("light-stable", "stable"), noWrite: true, skipOcr: true })).criteria, "persistent-stage");
+  const cleared = byKey((await reviewVideo({ target: synthLight("light-cleared", "cleared"), noWrite: true, skipOcr: true })).criteria, "persistent-stage");
+  assert.equal(stable.metrics.captionCardExcluded, true, "the paper ground is light, so the caption card is left out of the stage ink");
+  assert.equal(stable.status, "pass", stable.summary);
+  assert.equal(stable.metrics.stageClearEvents, 0);
+  assert.equal(cleared.metrics.captionCardExcluded, true);
+  assert.equal(cleared.status, "fail", cleared.summary);
+  assert.ok((cleared.metrics.stageClearEvents as number) >= 3, `the replaced stage clears, got ${String(cleared.metrics.stageClearEvents)}`);
 });
 
 test("review: the CLI exits 0 when the gates pass, 1 when one fails, 2 when it cannot run", { skip: !HAVE_FFMPEG }, () => {

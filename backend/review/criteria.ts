@@ -73,7 +73,8 @@ function spread(times: number[], n: number): number[] {
 function persistentStage(i: ReviewInputs): CriterionResult {
   const { render, film, video } = i;
   const p = render.persistence;
-  const per30 = (render.stageClearTimes.length / Math.max(1, video.durationSec)) * 30;
+  // Clears are counted over the seconds the stage was measured: the story, never the compulsory end card.
+  const per30 = (render.stageClearTimes.length / Math.max(1, render.stage?.measuredSec ?? video.durationSec)) * 30;
   const informative = film?.boundaries.filter((b) => film.kind === "node-graph" || b.outgoing > 0) ?? [];
   const cleared = informative.filter((b) => b.outgoing === 0 || b.kept / b.outgoing < 0.5);
   const keptShare = informative.length ? 1 - cleared.length / informative.length : null;
@@ -83,8 +84,15 @@ function persistentStage(i: ReviewInputs): CriterionResult {
     stageClearEvents: render.stageClearTimes.length,
     stageClearsPer30s: round(per30),
     boundaryKeptShare: keptShare === null ? null : round(keptShare),
+    ...(render.stage
+      ? {
+          stageMeasuredSec: round(render.stage.measuredSec, 1),
+          groundLevel: Number.isFinite(render.stage.groundLevel) ? Math.round(render.stage.groundLevel) : null,
+          captionCardExcluded: render.stage.captionCardExcluded,
+        }
+      : {}),
   };
-  const threshold = { layoutCorrelationMedianMin: T.persistence.medianMin, stageClearsPer30sMax: T.persistence.clearsPer30sMax, boundaryKeptShareMin: T.persistence.boundaryCarryMin };
+  const threshold = { layoutCorrelationMedianMin: T.persistence.medianMin, stageClearsPer30sMax: T.persistence.clearsPer30sMax, boundaryKeptShareMin: T.persistence.boundaryCarryMin, lightGroundMin: T.persistence.lightGroundMin };
   if (!p && keptShare === null) return skipped(1, "persistent-stage", "One persistent stage", true, "video too short or flat to correlate layouts, and no film data");
   const failures: string[] = [];
   if (p && p.median < T.persistence.medianMin) failures.push(`layout correlates ${round(p.median, 2)} with two seconds earlier (needs ${T.persistence.medianMin})`);

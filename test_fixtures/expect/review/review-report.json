@@ -28,9 +28,12 @@
         "layoutCorrelationP10": "<measured>",
         "stageClearEvents": "<measured>",
         "stageClearsPer30s": "<measured>",
-        "boundaryKeptShare": null
+        "boundaryKeptShare": null,
+        "stageMeasuredSec": "<measured>",
+        "groundLevel": "<measured>",
+        "captionCardExcluded": false
       },
-      "threshold": {"layoutCorrelationMedianMin":0.65,"stageClearsPer30sMax":2.2,"boundaryKeptShareMin":0.6},
+      "threshold": {"layoutCorrelationMedianMin":0.65,"stageClearsPer30sMax":2.2,"boundaryKeptShareMin":0.6,"lightGroundMin":128},
       "evidence": ["<measured evidence>"],
       "fix": "Keep one stage up for the whole film: each beat should transform what is already on screen (move, scale, retag, shrink into a card) instead of clearing it and drawing a new panel."
     },
