@@ -74,6 +74,19 @@ test("the emitted document validates and spans the story plus the end card", () 
   }
 });
 
+test("showRail false leaves out the chapter rail node and nothing else, as Film.tsx drops the rail for Remotion's showRail prop", () => {
+  const film = nativeSceneFilm({ captions: "auto", subtitles: true });
+  for (const format of ["long", "reel"] as const) {
+    const input = { film, format, svgSources: NATIVE_SVG_SOURCES, measure: fakeMeasurer(), resolvePath: (p: string) => `/repo/${p}` };
+    const byDefault = emitRenderIr(input).ir;
+    assert.deepEqual(emitRenderIr({ ...input, showRail: true }).ir, byDefault, "the rail shows by default");
+    assert.equal(byDefault.overlay.filter((n) => n.kind === "rail").length, 1);
+    const railOff = emitRenderIr({ ...input, showRail: false }).ir;
+    assert.equal(nodes(railOff.overlay).filter((n) => n.kind === "rail").length, 0, `no rail in the ${format} document`);
+    assert.deepEqual(railOff, { ...byDefault, overlay: byDefault.overlay.filter((n) => n.kind !== "rail") }, "the same document, the same schema version, less the rail");
+  }
+});
+
 test("element tracks reproduce the scene compiler at every frame and hold the story's last frame", () => {
   const film = nativeSceneFilm();
   const scene = film.scene as unknown as Scene;

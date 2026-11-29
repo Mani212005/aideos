@@ -1,6 +1,6 @@
 /**
  * File Description: Renders exact PNG frames of a film through Remotion's Node API (one bundle, one browser) so journeys and golden tests can compare lossless pixels instead of H.264. Offers a cold single-frame still and a concurrent image sequence, which is how a frame rendered out of order is checked against the same frame rendered alone.
- * Inputs and outputs: a film slug, composition (Long or Reel), frame numbers -> PNG files on disk; every temp bundle, public dir and browser is released by close().
+ * Inputs and outputs: a film slug, composition (Long or Reel), optional composition input props, frame numbers -> PNG files on disk; every temp bundle, public dir and browser is released by close().
  * Used by: backend/journeys/*.journey.ts, backend/journeys/legacy.golden.ts, backend/journeys/playerFrames.ts.
  */
 
@@ -44,7 +44,9 @@ function glName(): "angle" | "swangle" {
  * Points the generated active film at `slug`, bundles the project once and opens one headless
  * browser. The caller restores src/dl/activeFilm.ts (the journey harness does this for you).
  */
-export async function openFilm(slug: string, options: { browserExecutable?: string; ownStillBrowser?: boolean } = {}): Promise<OpenFilm> {
+export async function openFilm(slug: string, options: { browserExecutable?: string; ownStillBrowser?: boolean; inputProps?: Record<string, unknown> } = {}): Promise<OpenFilm> {
+  // The composition props a CLI render takes from `--props` (for example `showRail`), merged over the composition's defaults.
+  const inputProps = options.inputProps ?? {};
   ensureGenerated();
   setActiveFilm(slug);
   await ensureBrowser();
@@ -56,14 +58,14 @@ export async function openFilm(slug: string, options: { browserExecutable?: stri
     const serveUrl = await bundle({ entryPoint: path.join(ROOT, "src/index.ts"), outDir, ...audioLibraryBundleOptions(), ...(staged ? { publicDir: staged.dir } : {}) });
     const chromiumOptions = { gl: glName() };
     browser = await openBrowser("chrome", { chromiumOptions, browserExecutable: options.browserExecutable });
-    const composition = (id: CompositionId) => selectComposition({ serveUrl, id, inputProps: {}, puppeteerInstance: browser!, chromiumOptions });
+    const composition = (id: CompositionId) => selectComposition({ serveUrl, id, inputProps, puppeteerInstance: browser!, chromiumOptions });
     const probe = await composition("Long");
 
     return {
       durationInFrames: probe.durationInFrames,
       still: async (id, frame, out, scale = 1) => {
         fs.mkdirSync(path.dirname(out), { recursive: true });
-        await renderStill({ composition: await composition(id), serveUrl, frame, output: out, imageFormat: "png", scale, ...(options.ownStillBrowser ? { browserExecutable: options.browserExecutable } : { puppeteerInstance: browser! }), chromiumOptions, overwrite: true });
+        await renderStill({ composition: await composition(id), serveUrl, frame, output: out, imageFormat: "png", scale, inputProps, ...(options.ownStillBrowser ? { browserExecutable: options.browserExecutable } : { puppeteerInstance: browser! }), chromiumOptions, overwrite: true });
         if (!fs.existsSync(out) || fs.statSync(out).size < 200) throw new Error(`still ${id} frame ${frame} of ${slug} produced no usable PNG`);
       },
       sequence: async (id, range, dir, concurrency) => {
@@ -75,7 +77,7 @@ export async function openFilm(slug: string, options: { browserExecutable?: stri
           frameRange: range,
           imageFormat: "png",
           concurrency,
-          inputProps: {},
+          inputProps,
           onStart: () => undefined,
           onFrameUpdate: () => undefined,
           puppeteerInstance: browser!,

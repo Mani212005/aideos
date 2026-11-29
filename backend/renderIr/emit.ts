@@ -1,6 +1,6 @@
 /**
  * File Description: The Render IR emitter (R4 of the native renderer plan, P4.1 to P4.3 for the Three stage): turns one format of a scene film (film.json, its scene and SVG artwork, the delivery timeline and the layout tokens) into an `aideos.render/1` document the native renderer draws, an `aideos.render/2` document when the film has a Three stage (its stage3d node and mesh file come from emitStage3d.ts), or an `aideos.render/3` document when it places pictures (the illustrated stage: each raster asset becomes an image node over its pinned PNG). A node-graph film (no scene) has its canvas emitted as an `aideos.render/5` document (emitNodeGraph.ts, Phase 2 P2.2b, on for render jobs since P2.2c) under the flat camera; the CSS 3D camera angles are refused. A film whose card draws a Plot is written as `aideos.render/8` (an svg node in the overlay, emitPlot.ts, P2.8a). Every number is resolved here from the same modules the Remotion render reads (scene compiler clip semantics, camera track, `layoutFor`, `getEndCardLayout`, `deliveryTimeline`, motion constants), so the native picture follows the authored film rather than a second description of it. Text is measured with the native renderer's own fonts through an injected measurer, so layout and drawing share one set of metrics. Films that use something the native renderer does not draw yet are refused with every reason listed (`nativeSupport`), which is what lets callers fall back to Remotion.
- * Inputs and outputs: a Film, a format, the scene's SVG sources and a text measurer -> a validated RenderIr plus the package files it references (fonts, artwork, audio) and the reasons a film is not supported.
+ * Inputs and outputs: a Film, a format, the scene's SVG sources, a text measurer and whether the chapter rail shows (`showRail`, default true) -> a validated RenderIr plus the package files it references (fonts, artwork, audio) and the reasons a film is not supported.
  * Used by: backend/nativeRenderer.ts (prepare), backend/rendererSelection.ts (nativeSupport), backend/renderIr/emit.test.ts, backend/renderIr/emitNodeGraph.test.ts, backend/renderIr/stage3d.test.ts.
  */
 
@@ -101,6 +101,11 @@ export interface EmitInput {
   measure: Measurer;
   /** Resolves a repo-relative path (font files, `videos/<slug>/...` sources) to an absolute file path. */
   resolvePath: (repoRelative: string) => string;
+  /**
+   * The chapter rail along the bottom, Remotion's `showRail` composition prop (`src/dl/runtime.ts`); default true.
+   * False leaves the rail node out, so the stage shows through where it would be, as Film.tsx does.
+   */
+  showRail?: boolean;
 }
 
 export interface EmitResult {
@@ -176,8 +181,8 @@ export function nativeSupport(film: Film, format: NativeFormat): string[] {
   if (film.overlayClips?.length) reasons.push("standalone overlay clips are Phase 2");
   const theme = BACKGROUND_THEMES[film.theme?.background ?? "paper-white"] ?? BACKGROUND_THEMES["paper-white"];
   // Every theme texture (the blueprint grid and the dot matrix since P2.4a, the paper grain since P2.4b) is lowered into the
-  // `/7` underlay, under the stage as Film.tsx draws it: measured for node-graph films and, since P2.4c, for vector scene
-  // films; over a Three stage it is not measured yet.
+  // `/7` underlay of a node-graph film, under the stage as Film.tsx draws it. A vector scene film on a textured theme is drawn
+  // without it (P2.4c: SceneView's canvas fill hides the texture in Chrome); over a Three stage it is not measured yet.
   if (film.scene?.renderer === "three" && theme.gridType !== "none") {
     reasons.push(`the ${theme.id} theme's ${theme.gridType} texture over a Three stage has not been measured against Remotion yet`);
   }
@@ -1347,28 +1352,30 @@ function build(input: EmitInput, width_: LayoutCtx["width_"], metrics: LayoutCtx
     });
   }
 
-  // The chapter rail (Film.tsx `Rail`), until the end card.
-  const railSize = 16 * (format === "long" ? 1.4 : 1) * layout.k * 0.75;
-  const railFont = monoId(400);
-  const railLine = metrics(railFont, railSize).height;
-  const barH = layout.px(format === "long" ? 2 : 3);
-  const railH = railLine + layout.grid * 1.5 + barH;
-  const railBottom = format === "reel" ? layout.margin.bottom * 0.55 : layout.margin.bottom * 0.5;
-  const chapters = railChapters(film, timeline, storyFrames);
-  overlay.push({
-    kind: "rail",
-    id: "rail",
-    ...(card ? { visible: { fromFrame: 0, toFrame: card.from } } : {}),
-    font: railFont,
-    ink: ctx.tokens.ink,
-    labelColor: ctx.tokens.muted,
-    accent,
-    trackColor: cssColor(tokens.rule()),
-    scrim: ctx.tokens.canvas,
-    chapters,
-    progressFrames: storyFrames,
-    placement: { [format]: { x: layout.margin.left, y: height - railBottom - railH, w: width - layout.margin.left - layout.margin.right, h: railH, fontSize: railSize, scrimHeight: layout.margin.bottom * 0.5 + layout.px(120) } },
-  });
+  // The chapter rail (Film.tsx `Rail`), until the end card; left out, like Film.tsx leaves it out, when `showRail` is false.
+  if (input.showRail !== false) {
+    const railSize = 16 * (format === "long" ? 1.4 : 1) * layout.k * 0.75;
+    const railFont = monoId(400);
+    const railLine = metrics(railFont, railSize).height;
+    const barH = layout.px(format === "long" ? 2 : 3);
+    const railH = railLine + layout.grid * 1.5 + barH;
+    const railBottom = format === "reel" ? layout.margin.bottom * 0.55 : layout.margin.bottom * 0.5;
+    const chapters = railChapters(film, timeline, storyFrames);
+    overlay.push({
+      kind: "rail",
+      id: "rail",
+      ...(card ? { visible: { fromFrame: 0, toFrame: card.from } } : {}),
+      font: railFont,
+      ink: ctx.tokens.ink,
+      labelColor: ctx.tokens.muted,
+      accent,
+      trackColor: cssColor(tokens.rule()),
+      scrim: ctx.tokens.canvas,
+      chapters,
+      progressFrames: storyFrames,
+      placement: { [format]: { x: layout.margin.left, y: height - railBottom - railH, w: width - layout.margin.left - layout.margin.right, h: railH, fontSize: railSize, scrimHeight: layout.margin.bottom * 0.5 + layout.px(120) } },
+    });
+  }
 
   // The compulsory end card over the held stage.
   if (card) {
@@ -1404,10 +1411,11 @@ function build(input: EmitInput, width_: LayoutCtx["width_"], metrics: LayoutCtx
     placement: { [format]: { x: 0.5, y: 0.5, w: width - 1, h: height - 1 } },
   });
 
-  // The theme texture under the canvas or the scene (Film.tsx draws it under the stage, pushed with it by the end card but not
-  // drifted), in the `/7` underlay; not over a Three stage (nativeSupport refuses that).
+  // The theme texture under a node-graph canvas (Film.tsx draws it under the stage, pushed with it by the end card but not
+  // drifted), in the `/7` underlay. Never under a scene: SceneView paints the theme canvas over the whole frame above the texture
+  // layer, so Chrome shows the plain canvas wherever the scene leaves the frame bare (a Three stage is refused by nativeSupport).
   const holdScale = (f: number) => (card && f >= card.from ? 1 + 0.01 * Math.min(1, (f - card.from) / Math.max(1, card.durationInFrames)) : 1);
-  const texture = film.videoClips?.length || film.scene?.renderer === "three" ? null : themeTexture(theme, width, height, holdScale, last);
+  const texture = film.videoClips?.length || film.scene ? null : themeTexture(theme, width, height, holdScale, last);
 
   const audio = resolveAudio(film, delivery);
   // A device drawn as its own SVG in a card puts an svg node in the overlay, which `/8` allows (a strict superset of `/7`).

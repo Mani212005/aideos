@@ -1,7 +1,7 @@
 /**
  * File Description: Helpers for the journeys that check the native renderer (P4.5): stage a film's emitted Render IR package, draw one cold frame with the `aideos-render` binary (one process, nothing carried over from any other frame), average a frame down to the native golden scale, measure an exported video frame against a lossless frame, and measure the SSIM of a native frame against a Remotion frame on the stage (the parity bar of the native reports). Nothing here touches Remotion, Chrome or the Player.
  * Inputs and outputs: a film, a format and frame numbers, plus the release binary -> PNG files and raw RGB frames that the journeys compare.
- * Used by: backend/journeys/j1_pipeline.journey.ts (native determinism), backend/journeys/native_character_goldens.journey.ts, backend/journeys/pictures_stage.journey.ts, backend/journeys/svg_filters.journey.ts.
+ * Used by: backend/journeys/j1_pipeline.journey.ts (native determinism), backend/journeys/native_character_goldens.journey.ts, backend/journeys/pictures_stage.journey.ts, backend/journeys/svg_filters.journey.ts, backend/journeys/rail_off.journey.ts.
  */
 
 import { execFileSync, spawnSync } from "node:child_process";
@@ -38,9 +38,10 @@ export interface StagedNativePackage {
 /**
  * Emits the film's Render IR for one format and stages it, with its artwork, fonts and meshes, in `dir`, the way a render job does.
  * A frame render never opens audio, so with `pictureOnly` the narration, music and effect clips are left out (a fixture package has no voiceover file).
+ * `showRail` false leaves the chapter rail out, as Remotion's prop of that name does.
  */
-export function stageNativePackage(film: Film, format: NativeFormat, dir: string, options: { pictureOnly?: boolean } = {}): StagedNativePackage {
-  const emitted = emitFilmIr(film, format);
+export function stageNativePackage(film: Film, format: NativeFormat, dir: string, options: { pictureOnly?: boolean; showRail?: boolean } = {}): StagedNativePackage {
+  const emitted = emitFilmIr(film, format, undefined, { showRail: options.showRail });
   if (!options.pictureOnly) return { irPath: stageRenderPackage(emitted, dir), packageDir: dir };
   const picture = {
     ir: { ...emitted.ir, assets: emitted.ir.assets.filter((asset) => asset.kind !== "audio"), audio: [] },

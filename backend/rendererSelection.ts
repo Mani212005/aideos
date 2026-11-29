@@ -1,10 +1,14 @@
 /**
- * File Description: The renderer choice for every render job. By default (`auto`) the native renderer draws every film its emitter supports in that format and its own loader accepts (`aideos-render check`, asked while the job prepares: a picture or SVG content it cannot draw yet), and Remotion renders everything else exactly as before, with every refusal reason logged. `AIDEOS_RENDERER=remotion` (or `--renderer remotion`) is the kill switch that keeps every film on Remotion; `AIDEOS_RENDERER=native` requires native and fails a film it cannot draw. A native failure on a film native accepted is an error, never a fallback.
- * Inputs and outputs: the requested mode, a film and a format, and factories for both renderers -> the chosen Renderer, its name and the refusal reasons (or a Renderer that makes that choice when the job prepares).
+ * File Description: The renderer choice for every render job. By default (`auto`) the native renderer draws every film its emitter supports in that format and its own loader accepts (`aideos-render check`, asked while the job prepares: a picture or SVG content it cannot draw yet), and Remotion renders everything else exactly as before, with every refusal reason logged. `AIDEOS_RENDERER=remotion` (or `--renderer remotion`) is the kill switch that keeps every film on Remotion; `AIDEOS_RENDERER=native` requires native and fails a film it cannot draw. A native failure on a film native accepted is an error, never a fallback. It also reads the `showRail` prop from Remotion's `--props` flag, so a manual render drops the chapter rail in either renderer.
+ * Inputs and outputs: the requested mode (and a `--props` value), a film and a format, and factories for both renderers -> the chosen Renderer, its name and the refusal reasons (or a Renderer that makes that choice when the job prepares).
  * Used by: backend/pipeline/run.ts (render stage), backend/exportJobs.ts (studio Export), backend/geminiReview/render.ts (review and all-check renders), scripts/render_active.ts (`aideos render`, `aideos reel`), backend/rendererSelection.test.ts.
  */
 
 import { environment } from "./env";
+import { callerWorkingDirectory } from "./paths";
+
+import fs from "node:fs";
+import path from "node:path";
 
 import type { Film } from "../src/dl/schema";
 import { nativeSupport, type NativeFormat } from "./renderIr/emit";
@@ -44,6 +48,37 @@ export function requestedRenderer(argv: string[], env: NodeJS.ProcessEnv = envir
     }
   }
   return { name: parseRendererMode(raw), rest };
+}
+
+/**
+ * Reads the `showRail` composition prop (`src/dl/runtime.ts`) from Remotion's `--props` flag, an inline JSON object or a path
+ * to a JSON file resolved against `cwd`, read the way the Remotion CLI reads it, so the native renderer honours the same switch.
+ * Undefined when no `--props` is given or it has no `showRail`; a malformed value throws rather than silently drawing the rail.
+ */
+export function requestedShowRail(argv: string[], cwd: string = callerWorkingDirectory()): boolean | undefined {
+  let raw: string | undefined;
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i];
+    if (arg === "--props") {
+      raw = argv[i + 1];
+      if (raw === undefined) throw new Error("--props needs a value: a JSON object or a path to a JSON file");
+      i++;
+    } else if (arg.startsWith("--props=")) {
+      raw = arg.slice("--props=".length);
+    }
+  }
+  if (raw === undefined) return undefined;
+  const file = path.resolve(cwd, raw);
+  let props: unknown;
+  try {
+    props = JSON.parse(fs.existsSync(file) && fs.statSync(file).isFile() ? fs.readFileSync(file, "utf8") : raw);
+  } catch {
+    throw new Error(`--props is neither valid JSON nor a path to a JSON file: ${raw}`);
+  }
+  if (props === null || typeof props !== "object" || Array.isArray(props)) throw new Error(`--props must be a JSON object: ${raw}`);
+  const value = (props as Record<string, unknown>).showRail;
+  if (value !== undefined && typeof value !== "boolean") throw new Error(`--props showRail must be true or false, not ${JSON.stringify(value)}`);
+  return value;
 }
 
 /** The outcome of a choice: which renderer draws the film and, when Remotion does in `auto`, every reason native could not. */

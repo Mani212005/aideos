@@ -1,5 +1,5 @@
 /**
- * File Description: Journey for Phase 2 step P2.4c of the native renderer: a vector scene film on a textured theme (the paper grain of `paper-white`, the `blueprint` grid) is drawn natively instead of falling back to Remotion, with its texture in the `aideos.render/7` underlay under the scene as Film.tsx draws it, and looks the same. For each fixture the renderer choice in `auto` must pick native in both formats, and the native frames must match the Remotion frames on the stage at the SSIM bar of the native parity reports on every measured frame, none left out: the shots around the inset counter, the counter counting and landed, and the end card, whose slow push scales the texture with the scene.
+ * File Description: Journey for Phase 2 step P2.4c of the native renderer: a vector scene film on a textured theme (the paper grain of `paper-white`, the `blueprint` grid) is drawn natively instead of falling back to Remotion and looks the same (no texture underlay: SceneView paints the plain canvas over the texture layer, so Chrome never shows it in a scene film). For each fixture the renderer choice in `auto` must pick native in both formats, and the native frames must match the Remotion frames on the stage at the SSIM bar of the native parity reports on every measured frame, none left out: the shots around the inset counter, the counter counting and landed, and the end card, whose slow push scales the scene (no texture is drawn under a scene film).
  * Inputs and outputs: test_fixtures/packages/scene-paper-white and scene-blueprint, the release binary and Remotion -> pass, or a failure naming every film, format and frame under the bar with both frames saved under .ci-artifacts/.
  * Used by: npm run test:journeys and the CI journeys job (which builds the binary first). Skips when the binary is not built unless CI or AIDEOS_NATIVE_TESTS_REQUIRED=1.
  */
@@ -15,19 +15,19 @@ import { readFilm } from "../pipeline/filmStore";
 import type { NativeFormat } from "../renderIr/emit";
 import type { Renderer } from "../renderJob";
 
-/** The measured frames per format, the same for each fixture (inset-stage on a textured theme): the rack shot, the inset counter (counting, then landed), the shot after, and the end card. */
+/** The measured frames per format, the same for each fixture (a vector scene film on a textured theme, drawn natively without a texture underlay as Chrome draws it): the rack shot, the inset counter (counting, then landed), the shot after, and the end card. */
 const FRAMES: Record<NativeFormat, number[]> = {
   long: [45, 90, 100, 110, 130, 150, 200, 255, 330, 420, 479],
   reel: [45, 90, 100, 110, 130, 150, 200, 255, 330, 375],
 };
 
-/** The textured-theme scene fixtures: inset-stage on the paper grain and on the blueprint grid. */
+/** The vector scene fixtures on textured themes (paper-white, blueprint): drawn natively without a texture underlay, as Chrome draws them. */
 const FIXTURES = ["scene-paper-white", "scene-blueprint"];
 
 const problem = nativeJourneyProblem();
 const skip = problem && !nativeJourneysRequired() ? problem : false;
 
-journey("scene textures: vector scene films on the paper-white and blueprint themes are drawn natively and match Remotion on the stage at every measured frame", async (ctx) => {
+journey("scene textures: vector scene films on the textured paper-white and blueprint themes are drawn natively without a texture underlay, as Chrome draws them, and match Remotion on the stage at every measured frame", async (ctx) => {
   if (skip) return;
   const below: string[] = [];
   for (const slug of FIXTURES) {
@@ -68,5 +68,5 @@ journey("scene textures: vector scene films on the paper-white and blueprint the
       await remotionFilm.close();
     }
   }
-  assert.deepEqual(below, [], `native scene-texture frames below the stage bar ${STAGE_SSIM_MIN}:\n${below.join("\n")}`);
+  assert.deepEqual(below, [], `native frames of vector scene films on textured themes (drawn without a texture underlay) below the Remotion stage bar ${STAGE_SSIM_MIN}:\n${below.join("\n")}`);
 });
