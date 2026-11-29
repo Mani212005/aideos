@@ -12,7 +12,7 @@ import type { Film } from "../src/dl/schema";
 import type { ProductionFormat, RenderedOutput } from "./pipeline/types";
 import { resolvePackageDir } from "./videoPackageLoader";
 import { ensureRetimedAudio } from "./audio";
-import { assertDeliverable } from "./deliveryGate";
+import { assertVideoDeliverable, declaredPlainGround } from "./deliveryGround";
 import { masterAudio, type MasterResult } from "./masterAudio";
 import { describeVideo } from "./pipeline/render";
 
@@ -143,7 +143,7 @@ export function assertBrollReady(film: Film): void {
 }
 
 const SERVICES: RenderServices = {
-  checkDeliverable: ({ film, format }) => assertDeliverable([{ film, format }]),
+  checkDeliverable: ({ film, format }) => assertVideoDeliverable([{ film, format }]),
   checkBroll: assertBrollReady,
   retimeAudio: ensureRetimedAudio,
   master: masterAudio,
@@ -335,6 +335,8 @@ export function createRenderJob(
             filmId: request.film.id,
             filmHash,
             ...(renderer.name ? { renderer: renderer.name } : {}),
+            // A plain ground declared on purpose is delivered only with its written reason, recorded here.
+            ...(declaredPlainGround(request.film) ? { plainGround: { reason: declaredPlainGround(request.film) } } : {}),
             profile: request.profile,
             profilePolicy: RENDER_PROFILES[request.profile],
             profileSettingsApplied: Object.fromEntries(

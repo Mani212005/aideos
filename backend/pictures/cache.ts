@@ -9,7 +9,7 @@ import fs from "node:fs";
 import path from "node:path";
 import type { RasterSource } from "../../src/dl/scene/types";
 import { readPngHeader, sha256Hex } from "./png";
-import { composePicturePrompt, PICTURE_ASPECTS, type PictureAspect } from "./policy";
+import { composePicturePrompt, PICTURE_ASPECTS, type PictureAspect, type PictureRole } from "./policy";
 
 export { PICTURE_ASPECTS, type PictureAspect };
 
@@ -30,6 +30,8 @@ export interface PictureRequest {
   tool: string;
   /** How the transparent background was obtained, e.g. "none", "generator-alpha" or "local-vision". */
   cutout: string;
+  /** The plate (the film's ground) or an object (absent means an object). It picks the fixed rules of the prompt, not the fingerprint, so a pinned picture keeps its pin. */
+  role?: PictureRole;
 }
 
 /** The record kept beside each picture. */
@@ -139,7 +141,7 @@ export function storePicture(
   const record: PictureRecord = {
     schema: "aideos.picture/1",
     fingerprint,
-    prompt: composePicturePrompt(request.style, request.prompt),
+    prompt: composePicturePrompt(request.style, request.prompt, request.role ?? "object"),
     style: request.style.trim(),
     objectPrompt: request.prompt.trim(),
     aspect: request.aspect,
@@ -175,9 +177,11 @@ export interface DeclaredPicture {
   cutout: string;
   /** The approved image's sha256: the design pins it once the picture is looked at and approved. */
   sha256?: string;
+  /** The generator that really made this picture, overriding the film-wide label (recorded and fingerprinted). */
+  tool?: string;
 }
 
-/** The design's `pictures` block: one style paragraph and one tool label for the whole film. */
+/** The design's `pictures` block: one style paragraph and one default tool label for the whole film (a picture may name its own). */
 export interface DeclaredPictures {
   style: string;
   tool: string;
@@ -196,9 +200,9 @@ export interface PicturePass {
   missing: Array<{ id: string; fingerprint: string; prompt: string; aspect: PictureAspect }>;
 }
 
-/** The request of one declared picture. */
-export function requestFor(pictures: DeclaredPictures, item: DeclaredPicture): PictureRequest {
-  return { style: pictures.style, prompt: item.prompt, aspect: item.aspect, tool: pictures.tool, cutout: item.cutout };
+/** The request of one declared picture; `plateId` names the design's plate (its `background.picture`), which gets the ground rules. */
+export function requestFor(pictures: DeclaredPictures, item: DeclaredPicture, plateId?: string): PictureRequest {
+  return { style: pictures.style, prompt: item.prompt, aspect: item.aspect, tool: item.tool ?? pictures.tool, cutout: item.cutout, role: item.id === plateId ? "plate" : "object" };
 }
 
 /**
@@ -206,22 +210,22 @@ export function requestFor(pictures: DeclaredPictures, item: DeclaredPicture): P
  * made by `generate` when one is given and stored the moment it arrives (so a run that fails part way keeps
  * what it finished), and is otherwise reported as missing with its fingerprint and composed prompt.
  */
-export async function ensurePictures(pkgDir: string, pictures: DeclaredPictures, generate?: PictureGenerator): Promise<PicturePass> {
+export async function ensurePictures(pkgDir: string, pictures: DeclaredPictures, generate?: PictureGenerator, plateId?: string): Promise<PicturePass> {
   const pass: PicturePass = { ready: {}, generated: [], reused: [], missing: [] };
   for (const item of pictures.items) {
-    const request = requestFor(pictures, item);
+    const request = requestFor(pictures, item, plateId);
     const cached = readCachedPicture(pkgDir, request);
     if (cached) {
       pass.ready[item.id] = cached;
       pass.reused.push(item.id);
       continue;
     }
-    const prompt = composePicturePrompt(pictures.style, item.prompt);
+    const prompt = composePicturePrompt(pictures.style, item.prompt, request.role ?? "object");
     if (!generate) {
       pass.missing.push({ id: item.id, fingerprint: pictureFingerprint(request), prompt, aspect: item.aspect });
       continue;
     }
-    const made = await generate({ prompt, aspect: item.aspect, tool: pictures.tool });
+    const made = await generate({ prompt, aspect: item.aspect, tool: request.tool });
     const record = storePicture(pkgDir, request, made.png, { seconds: made.seconds });
     pass.ready[item.id] = { file: pictureFiles(record.fingerprint).png, record };
     pass.generated.push(item.id);

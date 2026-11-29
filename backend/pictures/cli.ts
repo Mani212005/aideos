@@ -12,8 +12,8 @@ import { designSpecSchema } from "../designSpec/spec";
 import { archivedPictureFiles, pictureFingerprint, pictureFiles, readCachedPicture, requestFor, storedPictureSha256, storePicture, type DeclaredPictures } from "./cache";
 import { composePicturePrompt, promptProblems } from "./policy";
 
-/** Reads a film's design.json and its `pictures` block, or throws naming what is missing. */
-function readDeclaredPictures(film: string): { pkg: string; designFile: string; raw: Record<string, unknown>; pictures: DeclaredPictures } {
+/** Reads a film's design.json, its `pictures` block and the id of its plate (`background.picture`), or throws naming what is missing. */
+function readDeclaredPictures(film: string): { pkg: string; designFile: string; raw: Record<string, unknown>; pictures: DeclaredPictures; plateId?: string } {
   const pkg = resolvePackageDir(film);
   const designFile = path.join(pkg, "design", "design.json");
   if (!fs.existsSync(designFile)) throw new Error(`no design at videos/${film}/design/design.json`);
@@ -21,32 +21,34 @@ function readDeclaredPictures(film: string): { pkg: string; designFile: string; 
   const parsed = designSpecSchema.safeParse(raw);
   if (!parsed.success) throw new Error(`design.json is invalid: ${parsed.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; ")}`);
   if (!("pictures" in parsed.data) || !parsed.data.pictures) throw new Error(`design.json of ${film} declares no pictures`);
-  return { pkg, designFile, raw, pictures: parsed.data.pictures };
+  const background = parsed.data.background;
+  const plateId = background && "picture" in background ? background.picture : undefined;
+  return { pkg, designFile, raw, pictures: parsed.data.pictures, plateId };
 }
 
 /** One line per declared picture: id, fingerprint and state, plus the prompt of each one still to make. */
 export function pictureStatusLines(film: string): string[] {
-  const { pkg, pictures } = readDeclaredPictures(film);
+  const { pkg, pictures, plateId } = readDeclaredPictures(film);
   const lines: string[] = [];
   for (const problem of promptProblems(pictures.style)) lines.push(`style paragraph ${problem}`);
   for (const item of pictures.items) {
-    const request = requestFor(pictures, item);
+    const request = requestFor(pictures, item, plateId);
     const fingerprint = pictureFingerprint(request);
     const cached = readCachedPicture(pkg, request);
     const state = !cached ? "to make" : !item.sha256 ? "cached, not pinned" : item.sha256 === cached.record.sha256 ? "pinned" : "cached, pin differs";
     lines.push(`${item.id.padEnd(16)} ${fingerprint} ${item.aspect.padEnd(5)} ${state}`);
     for (const problem of promptProblems(item.prompt)) lines.push(`  prompt ${problem}`);
-    if (!cached) lines.push(...composePicturePrompt(pictures.style, item.prompt).split("\n").map((line) => `  | ${line}`));
+    if (!cached) lines.push(...composePicturePrompt(pictures.style, item.prompt, request.role ?? "object").split("\n").map((line) => `  | ${line}`));
   }
   return lines;
 }
 
 /** Stores a PNG made elsewhere as the picture `pictureId` of a film, and pins it when asked; returns what it did. */
 export function addPicture(film: string, pictureId: string, file: string, options: { seconds: number; pin?: boolean; replace?: boolean }): string {
-  const { pkg, designFile, raw, pictures } = readDeclaredPictures(film);
+  const { pkg, designFile, raw, pictures, plateId } = readDeclaredPictures(film);
   const item = pictures.items.find((i) => i.id === pictureId);
   if (!item) throw new Error(`design.json declares no picture "${pictureId}" (pictures: ${pictures.items.map((i) => i.id).join(", ")})`);
-  const request = requestFor(pictures, item);
+  const request = requestFor(pictures, item, plateId);
   const previousSha = storedPictureSha256(pkg, pictureFingerprint(request));
   const record = storePicture(pkg, request, fs.readFileSync(file), { seconds: options.seconds }, { replace: options.replace });
   const out = [`stored ${pictureId} as videos/${film}/${pictureFiles(record.fingerprint).png} (${record.width} x ${record.height}, sha256 ${record.sha256})`];

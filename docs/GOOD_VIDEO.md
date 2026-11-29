@@ -14,6 +14,39 @@ Every video, in both formats, has music, sound effects and the call to action en
 
 Every video is narrated with the owner's cloned voice (the local `vcd` service). It is the voice of choice for every worker, run and test, and no worker may swap to another voice without the captain's word. Start the service with `vcd serve` on the Linux machine, or through an SSH tunnel to it from another machine (loopback only). `aideos design check <film>` fails a film whose recorded narrator is another voice (rule `voice-of-choice`). See [Voice of choice](PRODUCTION_PIPELINE.md#voice-of-choice).
 
+## A textured ground
+
+Every video stands on its own textured ground, chosen or generated for that video and kept the same behind every
+shot of both formats. The plain default slate (the flat `visuals/canvas.svg` the design build writes when a design
+names no background) is never a delivered video's ground. Give a film its ground in `design/design.json`:
+
+- **A plate picture (the usual way).** `background: { "picture": "<id>" }`, a physical material (stone, paper, wood,
+  cloth, brushed metal) with fine texture at low contrast. The plate's prompt gets its own ground rule (`PLATE_RULES`
+  in `backend/pictures/policy.ts`) instead of the objects' "keep the background plain" rule. Store it with
+  `aideos pictures add`, then `aideos design build`.
+- **A code-drawn textured SVG ground (the owner's primary ground).** `background: { "file": "visuals/<ground>.svg" }`,
+  drawn as plain shapes (the native renderer refuses `pattern` and `feTurbulence`). The check draws it into pixels at its
+  on-screen size (`backend/designCheck/groundRaster.ts`) and holds it to the same texture floor as a plate; one flat fill
+  or a few flat blocks is a plain slate and is refused. A generated plate picture is optional on top.
+- **Plain only with a written reason.** `background: { "plain": "<one-line reason>" }` keeps the plain canvas on
+  purpose; the film carries the reason (`plainGround`) and the render's `.render.json` records it. An empty reason is
+  refused.
+- **A node-graph film** (templates only, when asked for) stands on its theme, so it needs a theme that draws a
+  texture (blueprint or dot-grid).
+
+The delivery gate's ground check (`backend/deliveryGround.ts`, run with the music, effects and end-card check before
+every render: `aideos render` and `reel`, studio Export, the farm, `aideos produce`, `film` and `direct`, and the Gemini
+review render) refuses a film whose ground is missing, an SVG ground that paints one flat colour (the default canvas or
+any copy of it), a plate whose fine texture is under the floor (`plateTextureMin` in `backend/designCheck/pictures.ts`:
+the median over an 8 x 8 grid of tiles of the grey spread around a 7 pixel local mean, calibrated so the smooth plates
+of the Riemann and distillation films fail and the textured stone plate passes), and any shot in which the ground is
+faded out or the camera sees past its edge on the stage square. A ground it cannot measure (an unreadable SVG file, a
+plate file that is missing or does not match its pin) fails too, since an unseen ground cannot be shown to be textured.
+The only exit is a plain ground declared with its written reason. The design build and `aideos design check` do not run
+it, so engine fixtures still build; a finished film fails it at delivery. Keep the
+texture fine and even: the no-text OCR rule and the label contrast rule still apply to a plate, so cracks or veins that
+read as letters fail.
+
 ## Pictures (the illustrated stage)
 
 A film may add generated pictures to its one stage. The format is fixed:
@@ -39,6 +72,10 @@ A film may add generated pictures to its one stage. The format is fixed:
   busiest tenth of the picture behind it. The rule measures picture pixels only (not SVG scrims, cards or pills drawn
   between the plate and the label) and samples the middle of each shot only, so a label that fails must be moved or
   recoloured, or the plate quieted.
+- **The real tool is recorded.** `pictures.tool` is the film's default generator label; a picture made by another
+  tool names it in its own `tool` field (for example a Codex plate among Antigravity objects), and its record keeps that
+  tool. The tool is part of the fingerprint, so naming a picture's own tool stores it under a new fingerprint (add it
+  again); pictures without their own tool keep the film-wide label, their fingerprint and their pins.
 - **Where pictures come from.** aideos never calls an image service. Pictures are made on the captain's Mac through
   Codex image generation and stored with `aideos pictures add <film> <picture> <file.png> --seconds <s> [--pin] [--replace]`;
   adding a different image for an existing prompt is refused without `--replace`, and with it the previous original and

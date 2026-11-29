@@ -8,10 +8,13 @@ import fs from "node:fs";
 import path from "node:path";
 import { runProduction } from "../pipeline/run";
 import { buildDesign } from "../designSpec/build";
-import { readFilm } from "../pipeline/filmStore";
+import { readFilm, writeFilm } from "../pipeline/filmStore";
+import { buildNewProjectFilm } from "../newProjectFilm";
+import { newProjectFilmTheme } from "../../src/projectTheme";
 import { getVideosDir } from "../videoPackageLoader";
 import type { ProductionRequest, ProductionResult } from "../pipeline/types";
 import { installVoiceOfChoiceForTests } from "../testSupport/fakeVcd";
+import { texturedGroundBackground, writeTexturedGround } from "../testSupport/texturedGround";
 
 // Narrate in the voice of choice (the owner voice) through the deterministic fake voice service, even when this file runs alone.
 installVoiceOfChoiceForTests();
@@ -48,19 +51,31 @@ export function retargetShotIds<T>(value: T): T {
   return value;
 }
 
-/** Writes the fixture's look plan, design and background art into the package, addressed to the intake beat ids. */
+/** Writes the fixture's look plan, design and background art into the package, addressed to the intake beat ids, on the shared textured ground (a delivered video never stands on the plain default canvas). */
 export function writeIonaDesign(slug: string, edit: (design: Loose) => void = () => undefined, editLook: (look: Loose) => void = () => undefined): void {
   const pkg = path.join(getVideosDir(), slug);
   fs.mkdirSync(path.join(pkg, "design"), { recursive: true });
   fs.mkdirSync(path.join(pkg, "visuals"), { recursive: true });
   const read = (file: string) => JSON.parse(fs.readFileSync(path.join(FIXTURE, file), "utf8")) as Loose;
   const design = retargetShotIds(read("design/design.json"));
+  design.background = texturedGroundBackground();
   edit(design);
   const look = retargetShotIds(read("design/look.json"));
   editLook(look);
   fs.writeFileSync(path.join(pkg, "design/look.json"), JSON.stringify(look));
   fs.writeFileSync(path.join(pkg, "design/design.json"), JSON.stringify(design));
   fs.copyFileSync(path.join(FIXTURE, "visuals/canvas.svg"), path.join(pkg, "visuals/canvas.svg"));
+  writeTexturedGround(pkg);
+}
+
+/**
+ * Creates a project the way the studio's New project dialog does, bound to the chosen theme (`theme.accentChosen`), so a
+ * film without a scene stands on that theme's texture. A delivered video never stands on a plain slate, so a node-graph
+ * journey film picks a theme that draws one (blueprint).
+ */
+export function createThemedProject(slug: string, title: string, themeId = "blueprint"): void {
+  const theme = newProjectFilmTheme(themeId, undefined);
+  writeFilm(slug, buildNewProjectFilm({ id: slug, title, accent: theme.accent, theme, storyScript: "", autoCompile: false }));
 }
 
 /** The request every journey shares (the Iona screenplay unless overridden): owner voice (fake service), no engine, no live agent, no server model; AIDEOS_BROWSER_EXECUTABLE renders with a local Chrome. */

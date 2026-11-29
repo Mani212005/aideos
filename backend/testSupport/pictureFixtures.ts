@@ -1,5 +1,5 @@
 /**
- * File Description: Tiny synthetic pictures for the illustrated stage's tests and its fixture packages, drawn pixel by pixel in code (never generated art, never an image service): a dark plate with a faint accent grid, an accent orb on a transparent background, a neutral chip, a lens (steel ring, dark glass, glowing core) for the worked example of SVG callouts on a picture, and the cases the picture rules must catch (strong colour off the accent, a busy plate, and the committed word picture for the no-text rule). `writePicturesStageFixture` and `writePictureCalloutsFixture` store each fixture film's pictures in a package through the real picture cache, with a fixed date so the files are byte for byte reproducible; run this file to rewrite test_fixtures/packages/pictures-stage/ and test_fixtures/packages/picture-callouts/ visuals/generated/.
+ * File Description: Tiny synthetic pictures for the illustrated stage's tests and its fixture packages, drawn pixel by pixel in code (never generated art, never an image service): a dark plate with a faint accent grid, an accent orb on a transparent background, a neutral chip, a lens (steel ring, dark glass, glowing core) for the worked example of SVG callouts on a picture, and the cases the picture rules must catch (strong colour off the accent, a busy plate, a flat plate for the ground rule, and the committed word picture for the no-text rule). `writePicturesStageFixture` and `writePictureCalloutsFixture` store each fixture film's pictures in a package through the real picture cache, with a fixed date so the files are byte for byte reproducible; run this file to rewrite test_fixtures/packages/pictures-stage/ and test_fixtures/packages/picture-callouts/ visuals/generated/.
  * Inputs and outputs: nothing, or a package directory -> RGBA images, PNG bytes and the stored records of the fixture pictures.
  * Used by: backend/pictures/*.test.ts, backend/designCheck/pictures.test.ts, backend/journeys/pictures_stage.journey.ts, and by hand to refresh the fixture packages.
  */
@@ -83,6 +83,14 @@ export function lensPicture(): RgbaImage {
 /** A case the palette rule must catch: a saturated orange disc, far from a violet accent. */
 export function offPalettePicture(): RgbaImage {
   return paint(32, 32, (x, y) => [255, 120, 20, 255 * disc(x, y, 16, 16, 14)]);
+}
+
+/** A case the ground rule must catch: the fixture plate's soft glow with no grid, a smooth plain slate with no texture. */
+export function flatPlatePicture(): RgbaImage {
+  return paint(48, 48, (x, y) => {
+    const glow = Math.max(0, 1 - Math.hypot(x - 24, y - 30) / 30);
+    return [12 + 10 * glow, 12 + 9 * glow, 16 + 22 * glow, 255];
+  });
 }
 
 /** A case the contrast rule must catch: a hard black and white checkerboard plate (4 pixel squares). */

@@ -774,6 +774,12 @@ export const filmBaseSchema = z.object({
    */
   scene: sceneSchema.optional(),
   /**
+   * A plain ground declared on purpose, with its one-line written reason (design.json `background: { "plain": "<reason>" }`).
+   * Every delivered video stands on its own textured ground; the delivery gate accepts the plain default canvas only when
+   * this is present with a non-empty reason, and records the reason beside the render (docs/GOOD_VIDEO.md "A textured ground").
+   */
+  plainGround: z.object({ reason: z.string().trim().min(1).max(200) }).optional(),
+  /**
    * Who made this film's design. "agent" and "server-model" are bespoke designs built from
    * videos/<id>/design/design.json and passed by the design check; "templates" means both bespoke
    * paths failed and the studio flags the film as a template fallback. Absent on older films.

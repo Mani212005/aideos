@@ -60,12 +60,18 @@ export const specPictureSchema = z.strictObject({
   cutout: z.string().min(1).max(80).default("none"),
   /** The approved image's sha256. A build refuses an unpinned or changed picture. */
   sha256: sha256.optional(),
+  /**
+   * The generator that really made this picture, when it is not the film-wide `pictures.tool` (for example a plate made with
+   * Codex in a film whose objects came from Antigravity). Recorded in the picture's record; like the film-wide label it is part
+   * of the fingerprint, so a picture that names its own tool is stored under a new fingerprint and added again.
+   */
+  tool: z.string().min(1).max(80).optional(),
 });
 
 /** The film's pictures: one style paragraph pasted into every prompt, one tool label, about one plate and 8 objects. */
 export const specPicturesSchema = z.strictObject({
   style: z.string().min(20).max(1500),
-  /** Which generator makes them, e.g. "codex-imagegen"; a label recorded and fingerprinted, never called by aideos. */
+  /** Which generator makes them, e.g. "codex-imagegen"; a label recorded and fingerprinted, never called by aideos. A picture's own `tool` overrides it. */
   tool: z.string().min(1).max(80),
   items: z.array(specPictureSchema).min(1).max(12),
 });
@@ -150,10 +156,15 @@ const legacyDesignSchema = z.object({
   }),
   /** The film's one accent colour; everything else uses the locked palette. */
   accent: hex.optional(),
-  /** Full-bleed backdrop: SVG artwork, or the illustrated stage's generated plate (a declared picture). Omit for the plain canvas colour. */
+  /**
+   * Full-bleed backdrop, the film's own textured ground: SVG artwork, or the illustrated stage's generated plate (a declared
+   * picture), or `{ "plain": "<one-line reason>" }` to keep the plain canvas colour on purpose. Omitted, the build writes the
+   * plain canvas, which the delivery gate refuses to render (docs/GOOD_VIDEO.md "A textured ground").
+   */
   background: z.union([
     z.object({ file: specAssetSchema.shape.file, scale: z.number().positive().default(4.8) }),
     z.strictObject({ picture: pictureId, scale: z.number().positive().default(1) }),
+    z.strictObject({ plain: z.string().trim().min(1, "a plain ground needs a written one-line reason").max(200) }),
   ]).optional(),
   assets: z.array(z.union([specPictureAssetSchema, specAssetSchema])).max(40),
   /** The illustrated stage's generated pictures (docs/GOOD_VIDEO.md "Pictures"). Omit for an SVG-only film. */

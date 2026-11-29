@@ -11,7 +11,7 @@ import { writeDescriptionCredits } from "../masterAudio";
 import { readFilm } from "../pipeline/filmStore";
 import { resolvePackageDir } from "../videoPackageLoader";
 import { reelForRender } from "../reelCut/store";
-import { assertDeliverable } from "../deliveryGate";
+import { assertVideoDeliverable } from "../deliveryGround";
 import { createRenderJob } from "../renderJob";
 import { createRemotionRenderer, type RemotionRendererDeps } from "../remotionRenderer";
 import { createNativeRenderer } from "../nativeRenderer";
@@ -20,7 +20,7 @@ import { createSelectedRenderer, rendererModeFromEnv } from "../rendererSelectio
 // Refuses a film that would be delivered without music, sound effects or the end card; an all-check render becomes the final video, so it is held to the same rule as any delivery.
 export function assertSlugDeliverable(slug: string, format: "long" | "reel"): void {
   const film = format === "reel" ? reelForRender(slug) : readFilm(slug);
-  if (film) assertDeliverable([{ film, format }]);
+  if (film) assertVideoDeliverable([{ film, format }]);
 }
 
 // Renders the video for a given slug with the review profile, natively when the film allows it.

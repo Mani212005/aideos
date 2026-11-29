@@ -295,7 +295,7 @@ export function compileDesign(
     ...(plate ? { raster: plate } : { svgSource: `${pkg}/${spec.background && "file" in spec.background ? spec.background.file : DEFAULT_BACKGROUND_FILE}` }),
     layer: 0,
     position: { x: SCENE_SIZE.w / 2, y: SCENE_SIZE.h / 2 },
-    scale: spec.background?.scale ?? 4.8,
+    scale: spec.background && "scale" in spec.background ? spec.background.scale : 4.8,
     rotation: 0,
     opacity: 1,
   };
@@ -375,6 +375,7 @@ export function compileDesign(
       ...(spec.accent ? { accent: spec.accent } : {}),
       ...(soundtrack ? { soundtrack } : {}),
       scene,
+      ...(spec.background && "plain" in spec.background ? { plainGround: { reason: spec.background.plain } } : {}),
       shots,
       design: { source, brief: spec.brief },
     } as Film,
