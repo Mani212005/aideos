@@ -362,6 +362,45 @@ test("verifyPronunciationTranscript: ignores rejected forms the script really co
   assert.equal(both.terms.find((t) => t.written === "DeepSeek")?.heardCount, 1);
 });
 
+// Captain decision: the possessive AlphaFold's is heard by the offline speech engine as "Alpha Falls", which must pass; real mispronunciations must still fail.
+test("verifyPronunciationTranscript: AlphaFold's possessive heard as Alpha Falls passes, real mispronunciations still fail, plain AlphaFold is unchanged", () => {
+  const possessive = "In 2020 the results came in. AlphaFold's typical score was ninety two.";
+  const heard = (transcript: string) => verifyPronunciationTranscript(possessive, transcript);
+
+  for (const form of ["Alpha Falls", "Alfa Falls"]) {
+    const report = heard(`In 2020 the results came in. ${form} typical score was ninety two.`);
+    assert.equal(report.status, "passed", form);
+    assert.equal(report.terms.find((t) => t.written === "AlphaFold")?.heardCount, 1);
+  }
+
+  for (const bad of ["Alpha food", "Alfa food", "Alpha fault"]) {
+    const report = heard(`In 2020 the results came in. ${bad} typical score was ninety two.`);
+    assert.equal(report.status, "failed", bad);
+  }
+
+  // Plain AlphaFold: the existing heard forms still pass and the misspoken Food form still fails.
+  assert.equal(verifyPronunciationTranscript("AlphaFold won.", "Alpha Fold won.").status, "passed");
+  assert.equal(verifyPronunciationTranscript("AlphaFold won.", "AlphaFold won.").status, "passed");
+  assert.equal(verifyPronunciationTranscript("AlphaFold won.", "Alpha food won.").status, "failed");
+
+  // No broad acceptance: bare "alpha" does not stand in for AlphaGo or AlphaFold, and no other entry shares a heard phrase.
+  assert.equal(verifyPronunciationTranscript("AlphaGo won.", "Alpha won.").status, "failed");
+  assert.equal(verifyPronunciationTranscript("AlphaGo won.", "Alpha falls won.").status, "failed");
+  const owners = new Map<string, string>();
+  for (const entry of DEFAULT_PRONUNCIATION_LEXICON) {
+    for (const variant of entry.acceptedHeard) {
+      const previous = owners.get(variant);
+      assert.ok(!previous || previous === entry.written, `"${variant}" is accepted by both ${previous} and ${entry.written}`);
+      owners.set(variant, entry.written);
+    }
+  }
+
+  // A script naming both AlphaGo and AlphaFold's still counts each once.
+  const both = verifyPronunciationTranscript("AlphaGo beat Lee Sedol. AlphaFold's score rose.", "Alpha Go beat Lee Sedol. Alpha Falls score rose.");
+  assert.equal(both.terms.find((t) => t.written === "AlphaGo")?.heardCount, 1);
+  assert.equal(both.terms.find((t) => t.written === "AlphaFold")?.heardCount, 1);
+});
+
 // Argument checks on narrationTranscribe.py stop immediately with a one-line message and no traceback (needs no whisper install).
 test("narrationTranscribe.py refuses unusable arguments with a one-line message instead of a traceback", () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "aideos-transcribe-args-"));

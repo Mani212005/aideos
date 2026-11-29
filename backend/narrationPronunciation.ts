@@ -105,9 +105,9 @@ export const DEFAULT_PRONUNCIATION_LEXICON: readonly PronunciationEntry[] = [
   {
     written: "AlphaFold",
     spoken: "Al-fa Fold",
-    acceptedHeard: ["alpha fold", "alfa fold", "alphafold", "alfafold"],
+    acceptedHeard: ["alpha fold", "alfa fold", "alphafold", "alfafold", "alpha falls", "alfa falls"],
     rejectedHeard: ["alpha food", "alfa food"],
-    note: "Keeps Fold distinct from Food while allowing Whisper's joined spelling.",
+    note: "Keeps Fold distinct from Food while allowing Whisper's joined spelling. The possessive AlphaFold's counts as an AlphaFold occurrence and Whisper writes it as 'Alpha Falls' (the possessive s joins the word), so those forms are accepted too.",
   },
   {
     written: "OpenAI",
