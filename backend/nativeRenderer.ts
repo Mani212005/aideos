@@ -1,6 +1,6 @@
 /**
  * File Description: The native renderer behind the RenderJob `Renderer` interface (R4 of the native renderer plan). `prepare` emits the film's Render IR for the requested format, stages a self-contained render package (the IR, its SVG artwork and pictures, the vendored fonts and the narration) beside the job's output and asks `aideos-render check` whether the native loader accepts it (a refusal is a `NativeLoadRefusal`, which the renderer choice turns into a visible Remotion fallback); `render` runs `aideos-render video` on it through the shared, renderer-neutral subprocess runner, which owns cancellation and the disk reserve. It imports no Remotion type and never touches the Remotion path.
- * Inputs and outputs: a renderer-neutral RenderRequest -> an encoded mp4 at the request's output path, with the encode policy it actually applied reported through `profileSettingsApplied`.
+ * Inputs and outputs: a renderer-neutral RenderRequest (and whether the chapter rail shows, Remotion's `showRail` prop) -> an encoded mp4 at the request's output path, with the encode policy it actually applied reported through `profileSettingsApplied`.
  * Used by: backend/rendererSelection.ts (the renderer choice), backend/pipeline/run.ts, backend/exportJobs.ts, backend/geminiReview/render.ts, scripts/render_active.ts, backend/nativeRenderer.test.ts.
  */
 
@@ -81,10 +81,10 @@ export function resolveRepoPath(repoRelative: string): string {
   return path.join(REPO_ROOT, repoRelative);
 }
 
-/** Emits the Render IR of one format of a film, reading its scene artwork from disk. */
-export function emitFilmIr(film: Film, format: NativeFormat, binary = nativeRendererBinary()): EmitResult {
+/** Emits the Render IR of one format of a film, reading its scene artwork from disk; `showRail` false leaves the chapter rail out (Remotion's prop of that name). */
+export function emitFilmIr(film: Film, format: NativeFormat, binary = nativeRendererBinary(), options: { showRail?: boolean } = {}): EmitResult {
   const svgSources = film.scene ? loadSceneAssets(film.scene).svgSources : {};
-  return emitRenderIr({ film, format, svgSources, measure: binaryMeasurer(binary), resolvePath: resolveRepoPath });
+  return emitRenderIr({ film, format, svgSources, measure: binaryMeasurer(binary), resolvePath: resolveRepoPath, showRail: options.showRail });
 }
 
 /** Writes an emitted IR and its files into `dir` (hard links for large files where the filesystem allows). */
@@ -131,10 +131,13 @@ export interface NativeRendererOptions {
   onReport?: (report: NativeVideoReport) => void;
   /** Supplies the emitted IR and package files instead of emitting them from the film (the farm worker renders a stored package). */
   emit?: (film: Film, format: NativeFormat) => EmitResult;
+  /** The chapter rail, Remotion's `showRail` composition prop; default true. False draws the film without it, as Remotion does. */
+  showRail?: boolean;
 }
 
 /** Creates the native renderer adapter; one instance serves one render job. */
 export function createNativeRenderer(options: NativeRendererOptions = {}, deps: RenderProcessDeps & { statfs?: (p: string) => { bavail: number | bigint; bsize: number | bigint } } = {}): Renderer {
+  if (options.emit && options.showRail !== undefined) throw new Error("createNativeRenderer: showRail applies when the renderer emits the IR; a supplied emit must apply it itself");
   const binary = options.binary ?? nativeRendererBinary();
   let stageDir: string | undefined;
   let irPath: string | undefined;
@@ -156,7 +159,7 @@ export function createNativeRenderer(options: NativeRendererOptions = {}, deps: 
     prepare(request) {
       const problem = nativeBinaryProblem(binary);
       if (problem) throw new Error(problem);
-      const emitted = options.emit ? options.emit(request.film, request.format) : emitFilmIr(request.film, request.format, binary);
+      const emitted = options.emit ? options.emit(request.film, request.format) : emitFilmIr(request.film, request.format, binary, { showRail: options.showRail });
       stageDir = path.join(path.dirname(request.outPath), "native-package");
       irPath = stageRenderPackage(emitted, stageDir);
       // The native loader is the authority on what it draws: it loads the staged film once, and refuses before any frame.
