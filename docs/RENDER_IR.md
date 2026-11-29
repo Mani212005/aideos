@@ -465,7 +465,7 @@ that transform (scale, x, y, rotation) with bilinear sampling at the group's opa
 the same as drawing the children in place. Under the end card's 1% push, redrawing a texture's 0.25 px lines at the new
 scale measured SSIM 0.960 against Chrome, resampling it 0.996.
 
-The emitter puts a node-graph or vector scene film's theme texture there (`backend/renderIr/emitThemeTexture.ts`): `Film.tsx` draws the `blueprint-grid`
+The emitter puts a node-graph film's theme texture there (`backend/renderIr/emitThemeTexture.ts`; a vector scene film has no underlay, see P2.4c in NATIVE_RENDERER.md): `Film.tsx` draws the `blueprint-grid`
 and `subtle-dots` patterns and the `paper-fibers` grain (a flat darkening in Chrome, see NATIVE_RENDERER.md) under the canvas, pushed by the end card with the canvas but not drifted with it, so the
 texture is a frame-sized SVG asset (`visuals/theme-texture.svg`) inside a group whose `scale`, `x` and `y` tracks are the
 end card's push about the frame centre, at the texture layer's opacity. Fixtures: `valid/underlay.json`,
