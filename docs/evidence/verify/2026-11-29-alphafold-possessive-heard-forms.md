@@ -4,7 +4,7 @@
 
 - **Date**: 2026-11-29
 - **Branch / PR**: fm/aideos-lexicon-alphafold-possessive
-- **Scope**: `backend/narrationPronunciation.ts` (AlphaFold `acceptedHeard` gains "alpha falls" and "alfa falls") and its test. The Feature Map has no row for the pronunciation lexicon (not covered), so no Feature Map row was changed.
+- **Scope**: `backend/narrationPronunciation.ts` (AlphaFold gains `possessiveAcceptedHeard` "alpha falls" and "alfa falls", counted only up to the number of possessive AlphaFold's script occurrences; plain AlphaFold heard as "alpha falls" still fails) and its test. The Feature Map has no row for the pronunciation lexicon (not covered), so no Feature Map row was changed.
 - **Risk tier**: Low
 
 ## Reliability checklist
@@ -12,7 +12,7 @@
 | Check | Status | Notes |
 | --- | --- | --- |
 | Real E2E run | N/A | Matching logic only, no user-facing workflow or voice synthesis; exercised through `verifyPronunciationTranscript`, the function the narration gate calls |
-| Property test for new invariants | N/A | Data-only change; the one invariant (no shared `acceptedHeard` phrase between entries) is asserted over the whole default lexicon in the new test |
+| Property test for new invariants | N/A | Matching change confined to possessive script occurrences; the one invariant (no shared accepted heard phrase between entries) is asserted over the whole default lexicon in the new test |
 | Differential test on replacement | N/A | Nothing replaced or ported |
 | Expect / golden test for complex output | N/A | No structured or rendered output |
 | No sleeps in tests | PASS | New test is synchronous and pure |

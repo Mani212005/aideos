@@ -26,6 +26,8 @@ export interface PronunciationEntry {
   spoken: string;
   /** Normalized transcript forms Whisper hears when the term is pronounced as intended. */
   acceptedHeard: readonly string[];
+  /** Extra transcript forms accepted only for script occurrences written with a possessive (for example "alpha falls" for "AlphaFold's"). */
+  possessiveAcceptedHeard?: readonly string[];
   /** Normalized transcript forms that indicate a known mispronunciation (for example "openeye" for "OpenAI"). */
   rejectedHeard?: readonly string[];
   /** Short note on why this entry is in the lexicon. */
@@ -105,9 +107,10 @@ export const DEFAULT_PRONUNCIATION_LEXICON: readonly PronunciationEntry[] = [
   {
     written: "AlphaFold",
     spoken: "Al-fa Fold",
-    acceptedHeard: ["alpha fold", "alfa fold", "alphafold", "alfafold", "alpha falls", "alfa falls"],
+    acceptedHeard: ["alpha fold", "alfa fold", "alphafold", "alfafold"],
+    possessiveAcceptedHeard: ["alpha falls", "alfa falls"],
     rejectedHeard: ["alpha food", "alfa food"],
-    note: "Keeps Fold distinct from Food while allowing Whisper's joined spelling. The possessive AlphaFold's counts as an AlphaFold occurrence and Whisper writes it as 'Alpha Falls' (the possessive s joins the word), so those forms are accepted too.",
+    note: "Keeps Fold distinct from Food while allowing Whisper's joined spelling. Whisper writes the possessive AlphaFold's as 'Alpha Falls' (the possessive s joins the word), so those forms are accepted only for possessive script occurrences.",
   },
   {
     written: "OpenAI",
@@ -519,38 +522,50 @@ export function lexiconFingerprint(
 export function countLexiconTermsInScript(
   scriptText: string,
   lexicon: readonly PronunciationEntry[] = DEFAULT_PRONUNCIATION_LEXICON,
-): Array<{ entry: PronunciationEntry; count: number }> {
+): Array<{ entry: PronunciationEntry; count: number; possessiveCount: number }> {
   const clean = stripSpokenMarkup(scriptText);
-  const counts = new Map<string, { entry: PronunciationEntry; count: number }>();
-  for (const { entry } of findLexiconMatches(clean, lexicon)) {
+  const counts = new Map<string, { entry: PronunciationEntry; count: number; possessiveCount: number }>();
+  for (const { entry, possessive } of findLexiconMatches(clean, lexicon)) {
     const key = foldDiacritics(entry.written).toLowerCase();
-    const existing = counts.get(key);
-    if (existing) existing.count += 1;
-    else counts.set(key, { entry, count: 1 });
+    const existing = counts.get(key) ?? { entry, count: 0, possessiveCount: 0 };
+    existing.count += 1;
+    if (possessive) existing.possessiveCount += 1;
+    counts.set(key, existing);
   }
   return [...counts.values()];
 }
 
-// Counts non-overlapping whole-phrase matches of every lexicon entry's accepted forms in one longest-first pass, so a phrase owned by a longer entry is never counted again by a shorter one.
+// Counts non-overlapping whole-phrase matches of every lexicon entry's accepted forms in one longest-first pass, so a phrase owned by a longer entry is never counted again by a shorter one. Possessive-only forms count only up to the number of possessive script occurrences.
 function countHeardByEntry(
   normalizedTranscript: string,
   lexicon: readonly PronunciationEntry[],
+  possessiveExpected: ReadonlyMap<PronunciationEntry, number>,
 ): Map<PronunciationEntry, number> {
-  const owners = new Map<string, PronunciationEntry>();
+  const owners = new Map<string, { entry: PronunciationEntry; possessiveOnly: boolean }>();
   const ordered = [...lexicon].sort((a, b) => b.written.length - a.written.length);
   for (const entry of ordered) {
-    for (const variant of entry.acceptedHeard) {
+    const forms = [
+      ...entry.acceptedHeard.map((variant) => ({ variant, possessiveOnly: false })),
+      ...(entry.possessiveAcceptedHeard ?? []).map((variant) => ({ variant, possessiveOnly: true })),
+    ];
+    for (const { variant, possessiveOnly } of forms) {
       const norm = normalizeForPronunciation(variant);
-      if (norm && !owners.has(norm)) owners.set(norm, entry);
+      if (norm && !owners.has(norm)) owners.set(norm, { entry, possessiveOnly });
     }
   }
   const counts = new Map<PronunciationEntry, number>();
   if (!normalizedTranscript || owners.size === 0) return counts;
   const phrases = [...owners.keys()].sort((a, b) => b.length - a.length);
   const pattern = new RegExp(`(?<![a-z0-9])(?:${phrases.map(escapeRegex).join("|")})(?![a-z0-9])`, "g");
+  const possessiveHeard = new Map<PronunciationEntry, number>();
   for (const match of normalizedTranscript.matchAll(pattern)) {
-    const entry = owners.get(match[0]);
-    if (entry) counts.set(entry, (counts.get(entry) ?? 0) + 1);
+    const owner = owners.get(match[0]);
+    if (!owner) continue;
+    const tally = owner.possessiveOnly ? possessiveHeard : counts;
+    tally.set(owner.entry, (tally.get(owner.entry) ?? 0) + 1);
+  }
+  for (const [entry, heard] of possessiveHeard) {
+    counts.set(entry, (counts.get(entry) ?? 0) + Math.min(heard, possessiveExpected.get(entry) ?? 0));
   }
   return counts;
 }
@@ -589,7 +604,8 @@ export function verifyPronunciationTranscript(
 
   const normalizedTranscript = normalizeForPronunciation(transcriptText);
   const normalizedScript = normalizeForPronunciation(stripSpokenMarkup(scriptText));
-  const heardByEntry = countHeardByEntry(normalizedTranscript, lexicon);
+  const possessiveExpected = new Map(expected.map(({ entry, possessiveCount }) => [entry, possessiveCount]));
+  const heardByEntry = countHeardByEntry(normalizedTranscript, lexicon, possessiveExpected);
   const terms: PronunciationTermResult[] = [];
   const failures: string[] = [];
 

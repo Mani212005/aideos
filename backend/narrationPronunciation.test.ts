@@ -362,8 +362,8 @@ test("verifyPronunciationTranscript: ignores rejected forms the script really co
   assert.equal(both.terms.find((t) => t.written === "DeepSeek")?.heardCount, 1);
 });
 
-// Captain decision: the possessive AlphaFold's is heard by the offline speech engine as "Alpha Falls", which must pass; real mispronunciations must still fail.
-test("verifyPronunciationTranscript: AlphaFold's possessive heard as Alpha Falls passes, real mispronunciations still fail, plain AlphaFold is unchanged", () => {
+// Captain decision: only the possessive AlphaFold's may be heard as "Alpha Falls" or "Alfa Falls"; plain AlphaFold heard that way and real mispronunciations must fail.
+test("verifyPronunciationTranscript: AlphaFold's possessive heard as Alpha Falls passes, plain AlphaFold heard as Alpha Falls and real mispronunciations fail", () => {
   const possessive = "In 2020 the results came in. AlphaFold's typical score was ninety two.";
   const heard = (transcript: string) => verifyPronunciationTranscript(possessive, transcript);
 
@@ -378,6 +378,18 @@ test("verifyPronunciationTranscript: AlphaFold's possessive heard as Alpha Falls
     assert.equal(report.status, "failed", bad);
   }
 
+  // Plain AlphaFold heard as "Alpha falls" is a real mispronunciation and fails with 0 of 1 occurrence heard.
+  for (const form of ["Alpha falls", "Alfa falls"]) {
+    const plain = verifyPronunciationTranscript("AlphaFold won.", `${form} won.`);
+    assert.equal(plain.status, "failed", form);
+    assert.equal(plain.terms.find((t) => t.written === "AlphaFold")?.heardCount, 0);
+  }
+
+  // One possessive and one plain occurrence: "Alpha Falls" can stand in only for the possessive one.
+  const mixed = "AlphaFold won. AlphaFold's score rose.";
+  assert.equal(verifyPronunciationTranscript(mixed, "Alpha Fold won. Alpha Falls score rose.").status, "passed");
+  assert.equal(verifyPronunciationTranscript(mixed, "Alpha Falls won. Alpha Falls score rose.").status, "failed");
+
   // Plain AlphaFold: the existing heard forms still pass and the misspoken Food form still fails.
   assert.equal(verifyPronunciationTranscript("AlphaFold won.", "Alpha Fold won.").status, "passed");
   assert.equal(verifyPronunciationTranscript("AlphaFold won.", "AlphaFold won.").status, "passed");
@@ -388,7 +400,7 @@ test("verifyPronunciationTranscript: AlphaFold's possessive heard as Alpha Falls
   assert.equal(verifyPronunciationTranscript("AlphaGo won.", "Alpha falls won.").status, "failed");
   const owners = new Map<string, string>();
   for (const entry of DEFAULT_PRONUNCIATION_LEXICON) {
-    for (const variant of entry.acceptedHeard) {
+    for (const variant of [...entry.acceptedHeard, ...(entry.possessiveAcceptedHeard ?? [])]) {
       const previous = owners.get(variant);
       assert.ok(!previous || previous === entry.written, `"${variant}" is accepted by both ${previous} and ${entry.written}`);
       owners.set(variant, entry.written);
