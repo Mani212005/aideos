@@ -1,5 +1,5 @@
 /**
- * File Description: The farm command line: run a worker, submit a film as render tasks, show the queue metrics and dead letters, sweep leftover temp directories, collect garbage in the content store, and run the load test. One farm lives under one root directory (`--root` or AIDEOS_FARM_DIR).
+ * File Description: The farm command line: run a worker, submit a film, show metrics and dead letters, sweep attempts, collect store garbage, and run the load test. The queue and store live under the farm root; cache and scratch can use a host-local root.
  * Inputs and outputs: a command and flags -> worker processes, queue rows, store objects, printed metrics and the load-test report (exit code 1 when the load-test pass bar fails).
  * Used by: npm run farm, backend/farm/loadTest.ts (it starts workers through the `worker` command).
  */
@@ -7,6 +7,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { environment } from "../backend/env";
 import { createContentStore, createLocalCache, DEFAULT_OBJECT_MAX_AGE_MS } from "../backend/farm/contentStore";
 import { collectGarbage } from "../backend/farm/gc";
 import { createJanitor } from "../backend/farm/janitor";
@@ -64,6 +65,11 @@ function objectMaxAgeMs(flags: Map<string, string>): number {
   return numberFlag(flags, "ttl-days", DEFAULT_OBJECT_MAX_AGE_MS / 86_400_000) * 86_400_000;
 }
 
+/** Resolves the shared farm path and this host's cache and attempt paths. */
+function commandPaths(flags: Map<string, string>) {
+  return farmPaths(farmRoot(flags.get("root")), flags.get("host-root") ?? environment.AIDEOS_FARM_HOST_ROOT);
+}
+
 /** The films that have a package under the videos directory; their newest output stays in the store. */
 function liveFilms(): Set<string> {
   return new Set(fs.existsSync(getVideosDir()) ? fs.readdirSync(getVideosDir()) : []);
@@ -71,7 +77,7 @@ function liveFilms(): Set<string> {
 
 /** Runs one worker until it is told to stop. */
 async function workerCommand(flags: Map<string, string>): Promise<void> {
-  const paths = farmPaths(farmRoot(flags.get("root")));
+  const paths = commandPaths(flags);
   const queue = createSqliteQueue(paths.queueFile);
   const store = createContentStore(paths.storeDir);
   const cache = createLocalCache(paths.cacheDir, { maxBytes: numberFlag(flags, "cache-gb", 5) * GIB, maxAgeMs: objectMaxAgeMs(flags) });
@@ -120,7 +126,7 @@ async function workerCommand(flags: Map<string, string>): Promise<void> {
 async function submitCommand(flags: Map<string, string>, words: string[]): Promise<void> {
   const slug = words[0];
   if (!slug) throw new Error("usage: farm submit <slug> [--format long|reel|both] [--profile draft|review|final] [--class studio_export|draft|review|batch_final] [--owner NAME]");
-  const paths = farmPaths(farmRoot(flags.get("root")));
+  const paths = commandPaths(flags);
   const queue = createSqliteQueue(paths.queueFile);
   const store = createContentStore(paths.storeDir);
   const film = readFilm(slug);
@@ -149,7 +155,7 @@ async function submitCommand(flags: Map<string, string>, words: string[]): Promi
 
 /** Prints the metrics and the dead letters. */
 async function statusCommand(flags: Map<string, string>): Promise<void> {
-  const paths = farmPaths(farmRoot(flags.get("root")));
+  const paths = commandPaths(flags);
   const queue = createSqliteQueue(paths.queueFile);
   const store = createContentStore(paths.storeDir);
   const metrics = await farmMetrics({ queue, store, cacheDir: paths.cacheDir, workRoot: paths.workRoot });
@@ -160,7 +166,7 @@ async function statusCommand(flags: Map<string, string>): Promise<void> {
 
 /** Sweeps leftover attempt directories and unfinished puts. */
 async function sweepCommand(flags: Map<string, string>): Promise<void> {
-  const paths = farmPaths(farmRoot(flags.get("root")));
+  const paths = commandPaths(flags);
   const queue = createSqliteQueue(paths.queueFile);
   const janitor = createJanitor({ workRoot: paths.workRoot, queue, stores: [createContentStore(paths.storeDir), createContentStore(paths.cacheDir)], workerStaleMs: numberFlag(flags, "stale-ms", 90_000) });
   console.log(JSON.stringify(await janitor.sweep(), null, 2));
@@ -169,7 +175,7 @@ async function sweepCommand(flags: Map<string, string>): Promise<void> {
 
 /** Collects garbage in the store; the films under the videos directory are live. */
 async function gcCommand(flags: Map<string, string>): Promise<void> {
-  const paths = farmPaths(farmRoot(flags.get("root")));
+  const paths = commandPaths(flags);
   const queue = createSqliteQueue(paths.queueFile);
   const store = createContentStore(paths.storeDir);
   const report = await collectGarbage({ store, queue, liveFilms: liveFilms(), resultTtlMs: objectMaxAgeMs(flags), graceMs: numberFlag(flags, "grace-minutes", 60) * 60_000 });

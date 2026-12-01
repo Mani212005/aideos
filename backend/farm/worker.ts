@@ -8,7 +8,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { RENDER_RESERVE_BYTES } from "../renderProcess";
-import { directoryBytes, type ContentStore, type LocalCache } from "./contentStore";
+import { directoryBytes, type ObjectStore, type LocalCache } from "./contentStore";
 import { collectGarbage } from "./gc";
 import { attemptDirName, createJanitor } from "./janitor";
 import type { CompleteOutcome, FailOutcome, LeasedTask, TaskQueue, TaskRecord, TaskResult } from "./queue";
@@ -82,10 +82,10 @@ export interface WorkerOptions {
   id: string;
   queue: TaskQueue;
   /** The shared store inputs come from and outputs go to. */
-  store: ContentStore;
+  store: ObjectStore;
   /** The bounded local cache (shared by the workers of one machine). */
   cache: LocalCache;
-  /** Parent of every worker's private directory: the one temp root. */
+  /** The host-local parent of every worker's private directory. */
   workRoot: string;
   executor: Executor;
   leaseMs?: number;
@@ -145,7 +145,8 @@ export function createWorker(options: WorkerOptions) {
   const freeMemory = options.freeMemory ?? freeMemoryBytes;
   const sampleMemory = options.sampleMemory ?? (() => processTreeRssBytes());
   const workerDir = path.join(workRoot, id);
-  const janitor = createJanitor({ workRoot, queue, stores: [store, cache.store], workerStaleMs: Math.max(leaseMs * 3, 30_000) });
+  const maintenance = store.maintenance;
+  const janitor = createJanitor({ workRoot, queue, stores: maintenance ? [maintenance, cache.store] : [cache.store], workerStaleMs: Math.max(leaseMs * 3, 30_000) });
 
   let pausedUntil = 0;
   let stopping = false;
@@ -163,8 +164,10 @@ export function createWorker(options: WorkerOptions) {
       if (report.attemptDirsRemoved || report.workerDirsRemoved || report.strayEntriesRemoved || report.storeTmpRemoved) {
         event(`sweep removed ${report.attemptDirsRemoved} attempt dirs, ${report.workerDirsRemoved} dead worker dirs, ${report.strayEntriesRemoved} stray entries, ${report.storeTmpRemoved} unfinished puts (${report.bytesRemoved + report.storeTmpBytes} bytes)`);
       }
-      const gc = await collectGarbage({ store, queue, liveFilms: options.liveFilms?.(), resultTtlMs: options.objectMaxAgeMs, now });
-      if (gc.removed) event(`store sweep removed ${gc.removed} objects (${gc.bytesFreed} bytes)`);
+      if (maintenance) {
+        const gc = await collectGarbage({ store: maintenance, queue, liveFilms: options.liveFilms?.(), resultTtlMs: options.objectMaxAgeMs, now });
+        if (gc.removed) event(`store sweep removed ${gc.removed} objects (${gc.bytesFreed} bytes)`);
+      }
     } catch (error) {
       event(`sweep failed: ${error instanceof Error ? error.message : String(error)}`);
     }

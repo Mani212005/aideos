@@ -1,14 +1,12 @@
-# Render farm foundations
+# Render farm
 
 Phase 2 of the code-driven film stack plan (section 5, SCALE): a persisted queue, stateless workers, a content-addressed
 store and a janitor, so 50 to 100 films render concurrently and as a queue on one machine or a few workers. It reuses
 `RenderJob` ([RENDER_JOB.md](RENDER_JOB.md)) for every render. All code is in `backend/farm/` (Node only; the editor
 bundle never reaches it). The command is `bun run farm -- <command>`.
 
-Not in this phase: an object store, GPU pools, autoscaling, shot-level segments (the unit is one film in one format),
-token buckets for model calls, a Postgres adapter (the `TaskQueue` interface is asynchronous so one can follow), and the
-studio export. The studio keeps its in-memory registry (`backend/exportJobs.ts`): its progress callbacks, `prepare` and
-`cleanup` hooks and cancel semantics are not a straightforward fit for a queue, so that wiring is left for its own change.
+Phase 6 adds the object store interface and configurable host-local scratch paths. The studio still uses its in-memory
+registry (`backend/exportJobs.ts`) for progress callbacks, `prepare` and `cleanup` hooks, and cancellation.
 
 ## The task and its id
 
@@ -39,7 +37,7 @@ retiming once, at submission, because workers render stored packages.
 | Attempts | Counted when leased, so a crash costs one. Three attempts, a retry waits 2 s, 8 s, ... (`backoffBaseMs`, times four each time, capped at 5 minutes), then the task is `dead` and a dead-letter row keeps the reason and the whole log. A dead task is not retried by a repeat submission; `requeueDead` is an explicit action. |
 | Back-pressure | `batch_final` work submitted while the oldest ready task is older than `maxBacklogAgeMs` is `parked`, not accepted and starved. Parked work is released oldest first when fewer than `resumeBelowDepth` tasks are ready. Urgent classes are never parked. |
 | Disk is a signal | `release` returns a task without spending an attempt, so a full disk pauses leasing instead of failing films. |
-| Cache | A finished task answers a repeat with `cache_hit` only while its output is still in the store (`isResultValid`); otherwise the task runs again. A repeat while in flight is `coalesced`, and a better priority class raises the class of the task in flight. |
+| Cache | A finished task answers a repeat with `cache_hit` only while its output is still in the store. SQLite checks the object outside its write transaction and checks again if the result changed during the lookup. A missing output makes the task run again. A repeat while in flight is `coalesced`, and a better priority class raises the class of the task in flight. |
 
 A database written by a newer schema is refused (`PRAGMA user_version`), the same rule as the version gate of the IR.
 
@@ -63,10 +61,19 @@ existing `createRenderJob` with the native renderer fed the stored package (`cre
 
 ## Content-addressed store, cache, garbage collection
 
-`contentStore.ts`: read-only objects named by the SHA-256 of their bytes (`objects/ab/<digest>`), written through `tmp/`
-and renamed into place (atomic, repeat is a no-op, a mismatching digest is refused). `LocalCache` fetches from any
-`BlobSource` (the seam for an object store), verifies the digest, and evicts the least recently used objects above its
-bound (5 GiB by default); a task works on hard links in its attempt directory, so an eviction never breaks a render.
+`contentStore.ts` defines `ObjectStore`, the shared storage interface used by submission and workers. It accepts
+asynchronous existence checks and streaming downloads. Implementations publish complete objects under their SHA-256
+digest. An existence check returns false for a missing object and raises an error for a store failure. A download
+of a missing object raises `MissingBlobError`.
+
+The CLI uses the filesystem store. It stages read-only files through `tmp/` and atomically links them into
+`objects/ab/<digest>` without replacing an existing object. Store objects and staging files use the same volume.
+`LocalCache` downloads and verifies each digest, then evicts least recently used objects above its bound (5 GiB
+by default). A task keeps its own links or copies in its attempt directory through cache eviction.
+
+The farm tests use an in-memory S3-compatible double to exercise shared uploads, downloads and cache misses across
+independent worker roots. A real bucket client and its retention policy require a deployment integration. Store
+collection from a worker runs only for stores that provide local maintenance.
 
 `gc.ts` is mark and sweep: it keeps every input of an unfinished task and the newest output of each film, format, profile
 and frame range (live films keep it; other films keep it for `resultTtlMs`). A superseded output (a newer finished task
@@ -87,16 +94,19 @@ entries and unfinished store or cache puts older than 10 minutes go. The pass ba
 ## Commands
 
 ```bash
-bun run farm -- worker [--root DIR] [--executor native|stub] [--lease-ms N] [--poll-ms N] [--sweep-ms N] [--ttl-days N]
+bun run farm -- worker [--root DIR] [--host-root DIR] [--executor native|stub] [--lease-ms N] [--poll-ms N] [--sweep-ms N] [--ttl-days N]
 bun run farm -- submit <slug> [--format long|reel|both] [--profile final] [--class batch_final] [--owner NAME]
-bun run farm -- status [--json]       # queue depth and age, seconds per state, retries, cache hit rate, free disk, dead letters
-bun run farm -- sweep                 # the janitor
+bun run farm -- status [--host-root DIR] [--json]
+bun run farm -- sweep [--host-root DIR]
 bun run farm -- gc [--ttl-days N]     # mark and sweep the store
 bun run farm -- load-test --films 100 --workers 4
 ```
 
 `SIGTERM` finishes the current task and stops; a second signal gives the running task back. The farm root is `--root`,
-`AIDEOS_FARM_DIR` or `~/.aideos/farm` (`queue.sqlite`, `store/`, `cache/`, `work/`, `logs/`).
+`AIDEOS_FARM_DIR` or `~/.aideos/farm` (`queue.sqlite`, `store/`, `logs/`). Host-local `cache/` and `work/` default
+to the same root. Use `--host-root` or `AIDEOS_FARM_HOST_ROOT` to move both to another disk or directory. Workers on
+the same host can share that local root. Run `status` and `sweep` with the worker's host root to inspect or clean it.
+The load harness keeps its worker roots in the run's scratch directory.
 
 ## The load test
 
@@ -116,5 +126,5 @@ Not measured here: scaling efficiency past one machine (needs the multi-host tie
 ## Known limits
 
 - The claim query sorts the ready tasks of one SQLite file; it is far inside its limits at 100 films and is the first thing to replace (per-owner running counters, or Postgres `FOR UPDATE SKIP LOCKED`) for the 10,000 tier.
-- One machine: the janitor and the cache assume the workers share a disk. Workers on other hosts need the object store and a per-host work root, which the `BlobSource` seam and the lease-based janitor were shaped for.
+- A multi-host deployment still needs a network-capable queue and a real object store client. SQLite WAL requires all processes using the database to run on the same host.
 - A worker that renders a package that no longer fits the IR version fails the attempt; the IR version gate (`schema`) already refuses an unknown document.

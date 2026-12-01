@@ -1,5 +1,5 @@
 /**
- * File Description: The content-addressed store of the farm and the bounded worker cache built on it. Objects are read-only files named by the SHA-256 of their bytes (`objects/ab/<digest>`), written through `tmp/` and renamed into place, so a put is atomic and a repeat is a no-op. The cache fetches objects from any BlobSource (the seam for a future object store), verifies each digest on the way in and evicts least recently used objects above a byte bound.
+ * File Description: The farm's object store contract, filesystem implementation and bounded worker cache. Local objects are read-only files named by the SHA-256 of their bytes and published atomically from `tmp/`. The cache verifies each fetched digest and evicts least recently used objects above a byte bound.
  * Inputs and outputs: bytes, files and streams -> digests and object paths; a digest and a BlobSource -> a verified local file; a byte bound -> evicted objects.
  * Used by: backend/farm/worker.ts, backend/farm/gc.ts, backend/farm/janitor.ts, backend/farm/submit.ts, backend/farm/loadTest.ts, backend/farm/metrics.ts, scripts/farm.ts.
  */
@@ -11,10 +11,26 @@ import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { isDigest, type Digest } from "./taskSpec";
 
-/** Anything a cache can fetch from: a directory store today, an object store later. */
+/** Opens an object for the cache; an absent object raises MissingBlobError. */
 export interface BlobSource {
-  has(digest: Digest): boolean;
-  readStream(digest: Digest): Readable;
+  readStream(digest: Digest): Readable | Promise<Readable>;
+}
+
+/** Publishes complete objects by digest and reports absence separately from a store error. */
+export interface ObjectStore extends BlobSource {
+  has(digest: Digest): boolean | Promise<boolean>;
+  putBytes(bytes: Uint8Array | string): Promise<PutResult>;
+  putFile(file: string): Promise<PutResult>;
+  /** Local store maintenance is optional for a store shared across hosts. */
+  maintenance?: StoreMaintenance;
+}
+
+/** The filesystem sweep operations used by the janitor, metrics and collector. */
+export interface StoreMaintenance {
+  list(): StoredObject[];
+  stat(digest: Digest): StoredObject | null;
+  remove(digest: Digest): number;
+  sweepTmp(olderThanMs: number): { removed: number; bytes: number };
 }
 
 /** What a put reports. */
@@ -105,7 +121,7 @@ export function createContentStore(root: string, options: ContentStoreOptions = 
     }
   };
 
-  /** Streams bytes into a temp file while hashing, then renames the file to its digest. */
+  /** Streams bytes into a temp file while hashing, then publishes it without replacing an existing object. */
   const putStream = async (source: Readable, check?: { expect?: Digest }): Promise<PutResult> => {
     fs.mkdirSync(tmpDir, { recursive: true });
     const tmp = path.join(tmpDir, `put-${process.pid}-${randomBytes(6).toString("hex")}`);
@@ -124,24 +140,24 @@ export function createContentStore(root: string, options: ContentStoreOptions = 
       const digest = hash.digest("hex");
       if (check?.expect && check.expect !== digest) throw new DigestMismatchError(check.expect, digest);
       const target = pathOf(digest);
-      if (fs.existsSync(target)) {
-        fs.rmSync(tmp, { force: true });
-        touch(digest);
-        return { digest, size, existed: true };
-      }
       fs.chmodSync(tmp, 0o444);
       const seconds = now() / 1000;
       fs.utimesSync(tmp, seconds, seconds);
       fs.mkdirSync(path.dirname(target), { recursive: true });
-      fs.renameSync(tmp, target);
-      return { digest, size, existed: false };
-    } catch (error) {
+      try {
+        fs.linkSync(tmp, target);
+        return { digest, size, existed: false };
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+        touch(digest);
+        return { digest, size, existed: true };
+      }
+    } finally {
       fs.rmSync(tmp, { force: true });
-      throw error;
     }
   };
 
-  return {
+  const store = {
     root,
     objectsDir,
     tmpDir,
@@ -151,13 +167,19 @@ export function createContentStore(root: string, options: ContentStoreOptions = 
 
     /** True when the object is stored. */
     has(digest: Digest): boolean {
-      return isDigest(digest) && fs.existsSync(pathOf(digest));
+      return isDigest(digest) && fs.statSync(pathOf(digest), { throwIfNoEntry: false }) !== undefined;
     },
 
     /** The size of a stored object in bytes, or null when it is not stored. */
     sizeOf(digest: Digest): number | null {
+      return this.stat(digest)?.size ?? null;
+    },
+
+    /** Reads an object's size and last use, or returns null if it disappeared. */
+    stat(digest: Digest): StoredObject | null {
       try {
-        return fs.statSync(pathOf(digest)).size;
+        const stat = fs.statSync(pathOf(digest));
+        return { digest, size: stat.size, mtimeMs: stat.mtimeMs };
       } catch {
         return null;
       }
@@ -184,7 +206,7 @@ export function createContentStore(root: string, options: ContentStoreOptions = 
 
     /** Opens an object for reading; throws MissingBlobError when it is absent. */
     readStream(digest: Digest): Readable {
-      if (!fs.existsSync(pathOf(digest))) throw new MissingBlobError(digest);
+      if (!this.has(digest)) throw new MissingBlobError(digest);
       touch(digest);
       return fs.createReadStream(pathOf(digest));
     },
@@ -286,7 +308,10 @@ export function createContentStore(root: string, options: ContentStoreOptions = 
     tmpBytes(): number {
       return directoryBytes(tmpDir);
     },
-  };
+  } satisfies ObjectStore & StoreMaintenance & Record<string, unknown>;
+
+  const { list, stat, remove, sweepTmp } = store;
+  return { ...store, maintenance: { list, stat, remove, sweepTmp } };
 }
 
 export type ContentStore = ReturnType<typeof createContentStore>;
@@ -326,8 +351,7 @@ export function createLocalCache(root: string, options: LocalCacheOptions) {
         store.touch(digest);
         return { path: store.pathOf(digest), hit: true };
       }
-      if (!source.has(digest)) throw new MissingBlobError(digest);
-      const put = await store.putStream(source.readStream(digest), { expect: digest });
+      const put = await store.putStream(await source.readStream(digest), { expect: digest });
       misses++;
       fetchedBytes += put.size;
       return { path: store.pathOf(digest), hit: false };

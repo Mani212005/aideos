@@ -4,12 +4,11 @@
  * Used by: backend/farm/worker.ts, scripts/farm.ts and the farm tests.
  */
 
-import fs from "node:fs";
-import { DEFAULT_OBJECT_MAX_AGE_MS, type ContentStore } from "./contentStore";
+import { DEFAULT_OBJECT_MAX_AGE_MS, type StoreMaintenance } from "./contentStore";
 import type { TaskQueue } from "./queue";
 
 export interface GcOptions {
-  store: ContentStore;
+  store: Pick<StoreMaintenance, "list" | "stat" | "remove">;
   queue: TaskQueue;
   /** Films whose newest outputs must stay; omit to keep every newest output younger than `resultTtlMs`. */
   liveFilms?: ReadonlySet<string>;
@@ -45,13 +44,9 @@ export async function collectGarbage(options: GcOptions): Promise<GcReport> {
       continue;
     }
     // A submitter may have reused the object after the listing; its time is fresh then.
-    let fresh = object.mtimeMs;
-    try {
-      fresh = fs.statSync(options.store.pathOf(object.digest)).mtimeMs;
-    } catch {
-      continue;
-    }
-    if (now() - fresh < graceMs) {
+    const fresh = options.store.stat(object.digest);
+    if (!fresh) continue;
+    if (now() - fresh.mtimeMs < graceMs) {
       report.keptByGrace++;
       continue;
     }

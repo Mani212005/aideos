@@ -10,6 +10,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { createContentStore, createLocalCache, DigestMismatchError, directoryBytes, MissingBlobError } from "./contentStore";
 import { collectGarbage } from "./gc";
+import { farmPaths } from "./paths";
 import { createRenderJobExecutor } from "./renderExecutor";
 import { createSqliteQueue } from "./sqliteQueue";
 import { submitFilmTask } from "./submit";
@@ -18,6 +19,7 @@ import { attemptDirName } from "./janitor";
 import type { TaskQueue } from "./queue";
 import { createStubRendererFactory, stubEmit, stubFilm, stubServices, type StubRendererOptions } from "../testSupport/farmStub";
 import { digestOf, fakeClock, tempDir } from "../testSupport/farmFixtures";
+import { createS3ObjectStoreDouble } from "../testSupport/s3ObjectStoreDouble";
 
 const cleanups: Array<() => void> = [];
 afterEach(() => {
@@ -114,6 +116,49 @@ test("the same task rendered by two workers gives the same bytes", async () => {
   assert.equal(ta.result?.outputDigest, tb.result?.outputDigest);
   await wa.shutdown();
   await wb.shutdown();
+});
+
+test("workers with separate host roots share an asynchronous object store and rebuild a missing output", async () => {
+  const f = rig();
+  const store = createS3ObjectStoreDouble();
+  const hostA = farmPaths(f.tmp.dir, path.join(f.tmp.dir, "host-a"));
+  const hostB = farmPaths(f.tmp.dir, path.join(f.tmp.dir, "host-b"));
+  const cacheA = createLocalCache(hostA.cacheDir, { maxBytes: 1_000_000 });
+  const cacheB = createLocalCache(hostB.cacheDir, { maxBytes: 1_000_000 });
+  const a = f.worker("host-a", {}, { store, cache: cacheA, workRoot: hostA.workRoot });
+  const b = f.worker("host-b", {}, { store, cache: cacheB, workRoot: hostB.workRoot });
+  const orphan = path.join(hostB.workRoot, "orphan.tmp");
+  fs.mkdirSync(hostB.workRoot, { recursive: true });
+  fs.writeFileSync(orphan, "left by a dead worker");
+  const request = { film: stubFilm("object"), emitted: stubEmit("object"), format: "long", profile: "draft", rendererVersion: "stub-1", owner: "owner", priorityClass: "draft" } as const;
+  const { id } = await submitFilmTask({ queue: f.queue, store }, request);
+  await a.start();
+  try {
+    assert.deepEqual(await a.runOnce(), { kind: "done", taskId: id, outcome: "done" });
+    assert.equal(fs.readFileSync(orphan, "utf8"), "left by a dead worker");
+    const first = await f.queue.get(id);
+    assert.ok(first?.result?.sidecarDigest);
+    assert.ok(await store.has(first.result.sidecarDigest));
+    assert.ok(await cacheA.store.verify(first.spec.irHash));
+    assert.equal(cacheB.store.has(first.spec.irHash), false);
+    assert.equal((await submitFilmTask({ queue: f.queue, store }, request)).outcome, "cache_hit");
+
+    assert.ok(store.deleteObject(first.result.outputDigest));
+    assert.equal((await submitFilmTask({ queue: f.queue, store }, request)).outcome, "enqueued");
+    await b.start();
+    assert.equal(fs.existsSync(orphan), false);
+    assert.deepEqual(await b.runOnce(), { kind: "done", taskId: id, outcome: "done" });
+    const rebuilt = await f.queue.get(id);
+    assert.equal(rebuilt?.result?.outputDigest, first.result.outputDigest);
+    assert.equal(rebuilt?.result?.workerId, "host-b");
+    assert.ok(await store.has(first.result.outputDigest));
+    assert.ok(await cacheB.store.verify(first.spec.irHash));
+  } finally {
+    await a.shutdown();
+    await b.shutdown();
+  }
+  assert.equal(directoryBytes(hostA.workRoot), 0);
+  assert.equal(directoryBytes(hostB.workRoot), 0);
 });
 
 test("a failing render retries with backoff, dead-letters after three attempts with its log, and cleans up every time", async () => {
