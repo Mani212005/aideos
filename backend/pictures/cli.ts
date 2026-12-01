@@ -1,7 +1,7 @@
 /**
- * File Description: The `aideos pictures` commands of the illustrated stage. `status` lists every picture a film's design declares with its fingerprint and whether its image is cached, pinned (approved) or still to make, and prints the exact prompt for each one still to make. `add` stores a PNG made elsewhere (on the captain's Mac through Codex image generation) under the fingerprint of its current prompt, byte for byte with its provenance data, writes its record, and with `--pin` pins its sha256 in design.json (the approval). It refuses a different image for a fingerprint that already has one unless `--replace` is given; then the previous PNG and record are kept under sha256-suffixed names. Nothing here generates an image or calls an image service.
+ * File Description: The `aideos pictures` commands of the illustrated stage. `status` lists every picture a film's design declares with its fingerprint and whether its image is cached, pinned (approved) or still to make, and prints the exact prompt for each one still to make. `add` stores a PNG made elsewhere (on the captain's Mac through Codex image generation) under the fingerprint of its current prompt, byte for byte with its provenance data, writes its record, and with `--pin` pins its sha256 in design.json (the approval). It refuses a different image for a fingerprint that already has one unless `--replace` is given; then the previous PNG and record are kept under sha256-suffixed names. `exhibit` stores a supplied original PNG byte for byte with its source record (see docs/GOOD_VIDEO.md "Supplied pictures"). Nothing here generates an image or calls an image service.
  * Inputs and outputs: a film id, a picture id and a PNG file -> the cache entry and record, an optional pin, and a status table on stdout.
- * Used by: backend/cli.ts (registerPictureCommands), bin/aideos (`aideos pictures status|add`).
+ * Used by: backend/cli.ts (registerPictureCommands), bin/aideos (`aideos pictures status|add|exhibit`).
  */
 
 import fs from "node:fs";
@@ -69,7 +69,7 @@ export function addPicture(film: string, pictureId: string, file: string, option
   return out.join("\n");
 }
 
-/** Registers `pictures-status` and `pictures-add` on the backend CLI. */
+/** Registers `pictures-status`, `pictures-add` and `pictures-exhibit` on the backend CLI. */
 export function registerPictureCommands(program: Command): void {
   program
     .command("pictures-exhibit")

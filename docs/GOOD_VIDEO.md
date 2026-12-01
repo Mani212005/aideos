@@ -85,7 +85,8 @@ A film may add generated pictures to its one stage. The format is fixed:
 ### Supplied pictures (exhibits)
 
 A real image someone else published (a benchmark chart from a release post, an own screen recording frame) is shown as an
-*exhibit*: the original PNG, untouched, drawn as a scene picture in both engines.
+*exhibit*: the original PNG, untouched, drawn as a scene picture by both renderers (native and Remotion). Exhibits are for
+2D scene films; a Three stage design (`aideos.design/2`) refuses `exhibits`.
 
 - **Store it.** `aideos pictures exhibit <film> <exhibit-id> <absolute-file.png> --source <url> --owner <name> --captured-on <YYYY-MM-DD> --rights <class>`
   keeps the file byte for byte at `evidence/<exhibit-id>/image.png` with its record `source.json` (link, owner, date,
