@@ -18,7 +18,9 @@ So the no-code route works but is weak for numbers. Prefer the exhibit route bel
 
 ## Route A: exhibit (preferred)
 
-The chart is stored byte for byte with its source record and drawn as a scene picture, pinned by sha256, credited by default. See "Supplied pictures (exhibits)" in [GOOD_VIDEO.md](GOOD_VIDEO.md) for the exact fields. Check what is available on this checkout: `aideos pictures exhibit --help` must print help, and that section should list `focus`, `highlights` and the credit line.
+Available now: the chart is stored byte for byte with its source record and drawn as a scene picture, pinned by sha256. An exhibit has these fields today: id, sha256, shot, position, scale, layer. See "Supplied pictures (exhibits)" in [GOOD_VIDEO.md](GOOD_VIDEO.md) for the exact fields.
+
+Available once the open slices are merged (PRs 359, 360 and 361): zoom to a region (`focus`), highlight boxes (`highlights`) and an automatic credit line with its `exhibit-credit` design check rule. They are not on main yet. Check that they have landed: `aideos pictures exhibit --help` must print help, and the exhibit section of GOOD_VIDEO.md must list `focus`, `highlights` and a credit line. Until it does, treat those three as missing and add the credit as a text card, as in Route B.
 
 ## Route B: editor image overlay (fallback)
 
@@ -27,7 +29,7 @@ Studio, Cut, Reel 9:16, add the image at 0:00 on a dedicated visual lane, enlarg
 ## 1. Before anything (about 15 minutes)
 
 1. The owner names the release and gives the screenshot. Confirm it is the lab's own chart from its own release post, not a repost, and read every number on it aloud against the lab's page. A wrong number on screen is the main risk of this stage.
-2. Choose the rights class. Green: `public-release-chart` (a public benchmark chart or release post shown briefly with credit while commenting on it), `own` (a screen recording the owner made), `open-license` (credited as asked). Amber (social post screenshots, a lab's launch video, a news photo of a person) needs the owner's yes for that one asset, recorded with `--approval`. Red, never used: film, TV, sports and music clips, news agency clips, a real person's face or voice made by AI, made-up quotes, rumours from unnamed people.
+2. Choose the rights class. Green: `public-release-chart` (a public benchmark chart or release post shown briefly with credit while commenting on it), `own` (a screen recording the owner made), `open-license` (credited as asked). Amber (social post screenshots, a lab's launch video, a news photo of a person) needs the owner's yes for that one asset: use `--rights owner-approved-amber` together with `--approval <reference to the owner yes>`. Red, never used: film, TV, sports and music clips, news agency clips, a real person's face or voice made by AI, made-up quotes, rumours from unnamed people.
 3. Write down the source link, the publisher name, the date captured, and the time of the release (to record hours after the news).
 
 ## 2. Script (about 45 minutes)
@@ -39,8 +41,8 @@ Hook 3 shape (formula F4, free next to paid): the real chart in the first 3 seco
 On a draft film `<slug>`:
 
 1. `aideos look brief <slug>`, then write `design/look.json`.
-2. Store the chart: `aideos pictures exhibit <slug> <id> /absolute/chart.png --source <url> --owner "<publisher>" --captured-on <YYYY-MM-DD> --rights public-release-chart`. It prints the sha256 pin.
-3. In `design/design.json` add the exhibit: id, sha256, the opening shot, position, scale, layer, then `focus` (region of the detail in the original's own pixels, zoom, start and end cues on spoken words) and `highlights` (boxes on the detail). The credit line is automatic. Keep the zoom within 1.5 output pixels per source pixel, so a large enough screenshot matters.
+2. Store the chart: `aideos pictures exhibit <slug> <id> /absolute/chart.png --source <url> --owner "<publisher>" --captured-on <YYYY-MM-DD> --rights public-release-chart`. It prints the sha256 pin. For an amber asset use `--rights owner-approved-amber --approval "<reference to the owner yes>"` instead.
+3. In `design/design.json` add the exhibit with the fields that exist today: id, sha256, the opening shot, position, scale, layer. Add the credit as a text card until the credit line has landed. Once the open slices are merged (see Route A), also add `focus` (region of the detail in the original's own pixels, zoom, start and end cues on spoken words) and `highlights` (boxes on the detail); the credit line is then automatic. Keep the zoom within 1.5 output pixels per source pixel, so a large enough screenshot matters.
 4. `aideos design build <slug>`, then `aideos design check <slug> --stills`, and look at the stills in both formats at phone size.
 5. Reel: `aideos reel brief|check|build <slug>`, then `aideos review <slug> --format reel` (exit 1 means a gate failed, exit 2 means it could not run). Fix failed gates.
 6. Do not run a final export. Show the owner the draft in Studio.
@@ -56,6 +58,6 @@ At day 7 record views, stayed, viewers still there at 3 seconds, the bridge drop
 ## Checks that bite
 
 - Screenshot official, numbers read right, rights class and link written down.
-- Credit visible for at least 2 seconds inside the safe margins (design check rule `exhibit-credit`).
+- Credit visible for at least 2 seconds inside the safe margins. Once the credit line has landed, the design check rule `exhibit-credit` enforces it; until then the credit is a text card you check by eye.
 - Chart legible at phone size, not enlarged past 1.5 times its pixels.
 - No upload, no download and no final export without the owner.
