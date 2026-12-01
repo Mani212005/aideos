@@ -103,7 +103,7 @@ A real image someone else published (a benchmark chart from a release post, an o
   boxes over the picture. Each box has a dark and a light stroke so it reads on any chart, keeps its on-screen
   width at any scale, and zooms and moves with the picture's focus.
 - **Rules.** Exhibits skip the picture text, colour and logo rules (the pixels are the point) and instead need the full
-  source record, the matching sha256, and no enlargement past 1.5 output pixels per source pixel in either format.
+  source record, the matching sha256, and no enlargement past 1.5 output pixels per source pixel in either format (a failure here, a warning for generated pictures).
 
 ### Pictures and SVG together
 
