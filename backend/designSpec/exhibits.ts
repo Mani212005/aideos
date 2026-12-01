@@ -1,5 +1,5 @@
 /**
- * File Description: Lowers shot-bound exhibit designs to ordinary scene pictures, cue-timed fades, zooms to a region and highlight boxes.
+ * File Description: Lowers shot-bound exhibit designs to ordinary scene pictures, cue-timed fades, zooms to a region, highlight boxes and the source credit.
  * Inputs and outputs: design, narration cues and package evidence -> resolved pictures and a design the scene compiler already accepts.
  * Used by: the design and reel builders.
  */
@@ -8,13 +8,26 @@ import fs from "node:fs";
 import path from "node:path";
 import { sha256Hex } from "../pictures/png";
 import { resolveExhibit } from "../pictures/exhibits";
-import { el, g, PAL, stroke } from "../sceneKit/svg";
+import { el, g, PAL, stroke, text } from "../sceneKit/svg";
 import type { Cues } from "../sceneKit/timing";
 import type { RasterSource } from "../../src/dl/scene/types";
 import { resolveCue } from "./cues";
 import type { DesignSpec, LegacyDesignSpec, SpecClip, SpecExhibit } from "./spec";
 
+export const EXHIBIT_CREDIT_SECONDS = 2;
+export const EXHIBIT_CREDIT_FONT_PX = 28;
 export const EXHIBIT_SVG_NAME = /^exhibit--[0-9a-f]{64}\.svg$/;
+
+/** Draws the credit line "Source: <owner>" on its own backing, sized around the complete name and centred on its origin. */
+export function exhibitCreditSvg(owner: string): string {
+  const label = `Source: ${owner}`;
+  const width = label.length * EXHIBIT_CREDIT_FONT_PX * 0.64 + 32;
+  const art = g("credit", 0, 0, [
+    el("rect", { x: -width / 2, y: -32, width, height: 48, rx: 7, fill: PAL.surface }),
+    text(label, { id: "credit-text", y: 0, size: EXHIBIT_CREDIT_FONT_PX, face: "mono", weight: 500, anchor: "middle", fill: PAL.ink }),
+  ].join(""));
+  return `<svg xmlns="http://www.w3.org/2000/svg">${art}</svg>\n`;
+}
 
 /** Returns the immutable package-relative file name of generated exhibit artwork. */
 export function exhibitArtworkFile(svg: string): string {
@@ -82,15 +95,16 @@ export function prepareExhibitDesign(pkg: string, slug: string, spec: DesignSpec
     const { id, shot, position, scale, layer, focus, highlights } = exhibit;
     try {
       const highlightsId = `${id}-highlights`;
-      const ids = [id, ...(highlights.length ? [highlightsId] : [])];
+      const creditId = `${id}-credit`;
+      const ids = [id, creditId, ...(highlights.length ? [highlightsId] : [])];
       if (ids.some((candidate) => assetIds.has(candidate)) || pictureIds.has(id)) throw new Error("id conflicts with another design asset");
       ids.forEach((candidate) => assetIds.add(candidate));
       if (cues.collapsed?.has(shot)) continue;
       const start = cues.from(shot);
       const end = cues.to(shot) - 1;
       const fade = Math.max(1, Math.round(fps * 0.15));
-      if (end - start < 2 * fade) throw new Error("choose a shot long enough for the picture to fade in and out");
-      const { raster } = resolveExhibit(pkg, slug, id, exhibit.sha256);
+      if (end - start - 2 * fade + 1 < EXHIBIT_CREDIT_SECONDS * fps) throw new Error("choose a shot with room for two seconds of full credit plus entry and exit fades");
+      const { raster, record } = resolveExhibit(pkg, slug, id, exhibit.sha256);
       const outside = ({ x, y, width, height }: SpecExhibit["highlights"][number]) => x + width > raster.width || y + height > raster.height;
       if (highlights.some(outside)) throw new Error(`a highlight box lies outside the ${raster.width} x ${raster.height} original`);
       let focusFrames: [number, number] | undefined;
@@ -100,10 +114,14 @@ export function prepareExhibitDesign(pkg: string, slug: string, spec: DesignSpec
         if (from < start || to > end || from >= to) throw new Error("focus cues must make a forward move inside the exhibit shot");
         focusFrames = [from, to];
       }
-      sources[id] = { ...raster, exhibit: { id } };
+      sources[id] = { ...raster, exhibit: { id, creditAssetId: creditId } };
       assets.push({ id, picture: id, position, scale, layer, rotation: 0, opacity: 1 });
       clips.push(...visibilityClips(id, id, start, end, fade));
       if (focus && focusFrames) clips.push(...focusClips(id, id, focus, raster, ...focusFrames));
+      const creditFile = writeExhibitArtwork(pkg, exhibitCreditSvg(record.source.owner));
+      const creditPosition = exhibit.creditPosition ?? [position[0], position[1] + (raster.height * scale) / 2 + 60];
+      assets.push({ id: creditId, file: creditFile, position: creditPosition, scale: 1, layer: layer + 2, rotation: 0, opacity: 1 });
+      clips.push(...visibilityClips(creditId, "credit", start, end, fade));
       if (highlights.length) {
         const file = writeExhibitArtwork(pkg, highlightSvg(raster, highlights, scale * (focus?.zoom ?? 1)));
         assets.push({ id: highlightsId, file, position, scale, layer: layer + 1, rotation: 0, opacity: 1 });
