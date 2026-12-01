@@ -26,7 +26,7 @@ import { sceneToFrame, stateMatrix } from "./insetRegion";
 import { DEFAULT_BACKGROUND_FILE } from "../designSpec/compile";
 import { rasterizeSvgGround } from "./groundRaster";
 import { spawnSyncBounded } from "../proc";
-import { checkExhibitSource } from "./exhibits";
+import { checkExhibitCredits, checkExhibitSource } from "./exhibits";
 
 /** The measured limits of the picture rules. */
 export const PICTURE_THRESHOLDS = {
@@ -416,6 +416,8 @@ export function checkLabelContrast(film: Film, scene: Scene, compiled: CompiledS
   const canvas = canvasChannels(film);
   const findings: DesignFinding[] = [];
   const reported = new Set<string>();
+  // An exhibit's credit line is drawn on its own backing (light ink on the surface colour), so the pixels behind it do not decide its contrast.
+  const creditIds = new Set(scene.props.flatMap((asset) => (asset.raster?.exhibit ? [asset.raster.exhibit.creditAssetId] : [])));
   for (const timed of buildTimeline(film)) {
     const f = Math.max(0, Math.min(compiled.frames.length - 1, Math.round((timed.from + timed.to) / 2)));
     const frame = compiled.frames[f];
@@ -423,7 +425,7 @@ export function checkLabelContrast(film: Film, scene: Scene, compiled: CompiledS
       const [width, height] = format === "long" ? [1920, 1080] : [1080, 1920];
       const toPx = sceneToFrame(frame, scene, width, height);
       frame.entities.forEach((entity, index) => {
-        if (!entity.svgSource || entity.transform.opacity <= VISIBLE_OPACITY_MIN) return;
+        if (!entity.svgSource || entity.transform.opacity <= VISIBLE_OPACITY_MIN || creditIds.has(entity.entityId)) return;
         const pictures = drawnPictures(frame.entities, index, toPx);
         if (!pictures.length) return;
         const states = entity.elementStates ?? {};
@@ -692,5 +694,6 @@ export function checkPictures(film: Film, scene: Scene, options: {
   }
   findings.push(...checkLabelContrast(film, scene, compiled, options.formats));
   findings.push(...checkPictureResolution(scene, compiled, options.formats));
+  findings.push(...checkExhibitCredits(scene, compiled, options.formats, PICTURE_THRESHOLDS.largeLabelPx));
   return findings;
 }
