@@ -8,6 +8,14 @@ bundle never reaches it). The command is `bun run farm -- <command>`.
 Phase 6 adds the object store interface and configurable host-local scratch paths. The studio still uses its in-memory
 registry (`backend/exportJobs.ts`) for progress callbacks, `prepare` and `cleanup` hooks, and cancellation.
 
+Not in this slice (remaining Phase 6, each follows in a later change):
+
+- Budget guard that pauses batch work, and token buckets for model, voice and review calls.
+- Shot-level segments and the stitch task (splice, audio mastering, probe, sidecar). The unit is still one film in one
+  format.
+- GPU pool routing for films with a 3D stage, and autoscaling of CPU and GPU pools behind a provider interface.
+- The 1,000 and 10,000 film load tiers. The load test covers 50 and 100 films.
+
 ## The task and its id
 
 A task is one film in one format. Its spec is `{irHash, assetDigests, format, profile, frameRange, rendererVersion}`
