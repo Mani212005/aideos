@@ -252,6 +252,29 @@ test("hook image: a good voice hook with no film data is not failed on its pictu
   assert.equal(r.metrics.hookImage, "not measured");
 });
 
+test("hook image: a scene-film picture shown in the opening is read as a picture span", () => {
+  const picture = (assetId: string, opacity: number, extra: object = {}) => ({ assetId, raster: { src: `${assetId}.png`, width: 10, height: 10, sha256: "0".repeat(64) }, opacity, ...extra });
+  const film = {
+    scene: {
+      fps: 30,
+      durationFrames: 300,
+      background: { assetId: "plate", svgSource: "plate.svg", opacity: 1 },
+      props: [
+        picture("shown", 1),
+        picture("late", 0, { tracks: [{ trackId: "opacity", keyframes: [{ frame: 0, value: 0 }, { frame: 150, value: 1 }] }] }),
+        picture("hidden", 0),
+      ],
+    },
+  } as unknown as Film;
+  assert.deepEqual(readPictureSpans(film), [
+    { id: "shown", kind: "image", src: "shown.png", startSec: 0, endSec: 10 },
+    { id: "late", kind: "image", src: "late.png", startSec: 5, endSec: 10 },
+  ]);
+  const r = reelHook(GOOD, { pictures: readPictureSpans(film) } as FilmFacts);
+  assert.equal(r.status, "fail");
+  assert.match(r.summary, /needs the owner's yes/);
+});
+
 test("hook image: picture spans come from image overlays and footage clips, and rights records from the evidence file", () => {
   const film = {
     overlayClips: [{ id: "o1", kind: "image", position: 1, start: 0, end: 2, opacity: 1, payload: { src: "a.png", scale: 1 } }, { id: "t1", kind: "text", position: 0, start: 0, end: 1, opacity: 1, payload: { text: "x", size: "headline" } }],

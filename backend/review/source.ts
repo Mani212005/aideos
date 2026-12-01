@@ -375,9 +375,34 @@ export function readFilmFacts(film: Film, viewport: ReviewViewport = FRAME): Fil
   return { ...readStoryFacts(film, viewport), endCard: endCardFacts(film, formatOfViewport(viewport)), pictures: readPictureSpans(film) };
 }
 
-// Lists the real pictures the film places on screen: image overlays and imported footage clips, with their spans in seconds.
+// The first frame a scene picture can show: frame 0 when it starts visible, else the first opacity key or opacity clip that raises it; null when it never shows.
+function scenePictureFirstFrame(asset: Scene["props"][number]): number | null {
+  const frames: number[] = [];
+  const track = asset.tracks?.find((t) => t.trackId === "opacity");
+  if (track && track.keyframes.length > 0) {
+    const sorted = [...track.keyframes].sort((a, b) => a.frame - b.frame);
+    if (sorted[0].value > 0) return 0;
+    const lit = sorted.find((k) => k.value > 0);
+    if (lit) frames.push(lit.frame);
+  } else if (asset.opacity > 0) return 0;
+  for (const clip of asset.animation?.clips ?? []) {
+    if (clip.property === "opacity" && clip.targets.includes(asset.assetId)) frames.push(clip.startFrame);
+  }
+  return frames.length ? Math.min(...frames) : null;
+}
+
+// Lists the real pictures the film places on screen: image overlays, imported footage clips and scene-film pictures, with their spans in seconds.
 export function readPictureSpans(film: Film): PictureSpan[] {
   const spans: PictureSpan[] = [];
+  const scene = film.scene;
+  if (scene) {
+    for (const asset of [...(scene.background ? [scene.background] : []), ...(scene.props ?? [])]) {
+      if (!asset.raster) continue;
+      const first = scenePictureFirstFrame(asset);
+      if (first === null) continue;
+      spans.push({ id: asset.assetId, kind: "image", src: asset.raster.src, startSec: first / scene.fps, endSec: scene.durationFrames / scene.fps });
+    }
+  }
   for (const oc of film.overlayClips ?? []) {
     if (oc.kind === "image") spans.push({ id: oc.id, kind: "image", src: oc.payload.src, startSec: oc.position, endSec: oc.position + Math.max(0, oc.end - oc.start) });
   }

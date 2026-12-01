@@ -86,7 +86,7 @@ words carry no sentence punctuation (a bare Whisper word list), because the firs
 measured. The writing rule it enforces is the [Reel hook](DIRECTOR_GUIDE.md#reel-hook) section of the director guide.
 
 The check also enforces the real-image hook (owner answer 2026-12-01, Q3: every reel). It reads the film's
-image overlays and footage clips (`readPictureSpans` in `backend/review/source.ts`) and the rights records in
+image overlays, footage clips and scene-film pictures (the `raster` assets of `film.scene`; `readPictureSpans` in `backend/review/source.ts`) and the rights records in
 `evidence/hook-rights.json` beside the package (`{ "pictures": { "<src>": { "rights": "green" | "amber" | "red" } } }`).
 Pictures on screen before `THRESHOLDS.hook.imageWindowSec` (3 s) are judged:
 
@@ -94,8 +94,7 @@ Pictures on screen before `THRESHOLDS.hook.imageWindowSec` (3 s) are judged:
 - A green picture: passes and is named in the summary.
 - Any other picture (rights unclear because there is no record, amber, or red): fails loudly with "it needs the owner's yes before this reel ships". Tell the main firstmate about an amber picture. Never use one silently.
 
-A supplied picture the scene engine draws is not read yet: its source record is a separate piece of work, and this check
-will read it when it lands. Calibration is unaffected: the three reference videos are long cuts that criterion 15 never runs on.
+A scene picture counts from the first frame its opacity can be above zero (the asset opacity, its opacity track or an opacity clip on it), and its `src` is the key in the rights file. Calibration is unaffected: the three reference videos are long cuts that criterion 15 never runs on.
 
 The thresholds come from the reference-video study (first word at 0.0 s, 10 to 16 word opening
 statements), not from the three calibration videos, which are long cuts the check never runs on. Re-measure
