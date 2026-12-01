@@ -1,5 +1,5 @@
 /**
- * File Description: Behavioural tests of supplied-picture exhibits, encoding the owner's decisions of 2026-11-28 (T4: an exhibit that becomes a scene picture with its real pixels untouched; T5: other people's footage only on the green list, an amber item needs the owner's yes each time). Slice 1 covers the stored original with its source record, the pin that both engines refuse to see changed, the 1.5 times enlargement limit and the scene picture the design build produces. Slice 2 covers the zoom to a region of the original.
+ * File Description: Behavioural tests of supplied-picture exhibits, encoding the owner's decisions of 2026-11-28 (T4: an exhibit that becomes a scene picture with its real pixels untouched; T5: other people's footage only on the green list, an amber item needs the owner's yes each time). Slice 1 covers the stored original with its source record, the pin that both engines refuse to see changed, the 1.5 times enlargement limit and the scene picture the design build produces. Slice 2 covers the zoom to a region of the original. Slice 3 covers highlight boxes in the original's pixels.
  * Inputs and outputs: a synthetic chart PNG and the pictures-stage fixture package in the throwaway videos directory -> asserted stored files, records, build results and design findings.
  * Used by: npm test (found by glob).
  */
@@ -143,4 +143,42 @@ test("owner decision T4 (2026-11-28): a focus region outside the original, or cu
   const backwards = buildDesign(SLUG, "hand-built");
   assert.equal(backwards.state, "failed");
   assert.match(JSON.stringify(backwards.errors), /focus cues must make a forward move inside the exhibit shot/);
+});
+
+test("owner decision T4 (2026-11-28): highlight boxes are drawn in the original's pixels and zoom and move with the picture", (t) => {
+  const pkg = resolvePackageDir(SLUG);
+  const id = "boxed-chart";
+  const png = chart();
+  storeExhibit(pkg, id, png, SOURCE);
+  const box = { x: 400, y: 50, width: 150, height: 100 };
+  withDesign(t, id, (design) => {
+    design.exhibits = [{ id, sha256: sha256Hex(png), shot: "chip", position: [960, 700], scale: 0.5, layer: 6, highlights: [box], focus: { region: box, zoom: 2.4, start: "chip@0.2", end: "chip@0.6" } }];
+  });
+  const status = buildDesign(SLUG, "hand-built");
+  assert.equal(status.state, "passed", JSON.stringify(status.errors.concat(status.findings.map((f) => f.message))));
+  const scene = readFilm(SLUG)!.scene as unknown as Scene;
+  const overlay = scene.props.find((p) => p.assetId === `${id}-highlights`)!;
+  assert.deepEqual(overlay.position, scene.props.find((p) => p.assetId === id)!.position, "the boxes share the picture's position");
+  const art = fs.readFileSync(path.join(pkg, overlay.svgSource!.replace(`videos/${SLUG}/`, "")), "utf8");
+  // The original is 600 x 300 and drawn around its own centre, so the box's top left is (400 - 300, 50 - 150).
+  assert.equal((art.match(/<rect [^>]*x="100"[^>]*y="-100"[^>]*width="150"[^>]*height="100"/g) ?? []).length, 2, "a dark and a light stroke at the box");
+  const frames = compileScene(scene, { clockMs: 0 }).frames;
+  const zoomed = frames.filter((f) => f.entities.some((e) => e.entityId === id && e.elementStates?.[id]?.scaleX === 2.4));
+  const lastShown = zoomed[zoomed.length - 1];
+  const picture = lastShown.entities.find((e) => e.entityId === id)!.elementStates![id];
+  const boxes = lastShown.entities.find((e) => e.entityId === `${id}-highlights`)!.elementStates!.highlights;
+  assert.deepEqual([boxes.scaleX, boxes.translateX, boxes.translateY], [picture.scaleX, picture.translateX, picture.translateY], "the boxes zoom and move exactly with the picture");
+});
+
+test("owner decision T4 (2026-11-28): a highlight box outside the original is refused by the build", (t) => {
+  const pkg = resolvePackageDir(SLUG);
+  const id = "bad-box";
+  const png = chart();
+  storeExhibit(pkg, id, png, SOURCE);
+  withDesign(t, id, (design) => {
+    design.exhibits = [{ id, sha256: sha256Hex(png), shot: "chip", position: [960, 700], scale: 0.5, layer: 6, highlights: [{ x: 500, y: 250, width: 150, height: 100 }] }];
+  });
+  const status = buildDesign(SLUG, "hand-built");
+  assert.equal(status.state, "failed");
+  assert.match(JSON.stringify(status.errors), /highlight box lies outside the 600 x 300 original/);
 });
