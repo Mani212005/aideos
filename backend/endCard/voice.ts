@@ -2,7 +2,7 @@
  * File Description: The end card's spoken line ("If this helped, like and subscribe.") in each film's
  * own narration voice. Reads the voice a package was narrated with from narration.json, synthesizes
  * the line once through the same sample-domain narration path into videos/<slug>/endcard/ (cached by
- * a fingerprint of the line and the voice), and attaches it to the film as `endCardVoice`. A package
+ * a fingerprint of the line, voice and audio mastering version), and attaches it to the film as `endCardVoice`. A package
  * narrated before its voice was recorded keeps a silent card and gets a notice instead of a guessed
  * voice that would not match.
  * Inputs and outputs: package slug, film and narration.json -> endcard/ audio, words and line.json, and a film carrying `endCardVoice`.
@@ -25,6 +25,9 @@ import { readFilm, writeFilm } from "../pipeline/filmStore";
 export const END_CARD_DIR = "endcard";
 const RECORD_FILE = "line.json";
 const TTS_BACKENDS: TtsBackendName[] = ["vcd", "kokoro", "google", "say", "tone"];
+
+/** Reassemble cached lines mastered before short narration had dynamic peak limiting. */
+const END_CARD_MASTER_VERSION = 2;
 
 /** The voice a film was narrated with, enough to synthesize another line that matches it. */
 export interface NarrationVoice {
@@ -76,9 +79,10 @@ export function readNarrationVoice(pkgDir: string): NarrationVoice | null {
   }
 }
 
-// Short stable hash of the line and the voice it is spoken in.
+// Short stable hash of the line, its voice and the mastering version.
 export function endCardLineFingerprint(text: string, voice: NarrationVoice): string {
-  return crypto.createHash("sha256").update(JSON.stringify([text, voice.backend, voice.voice, voice.speed, ...(voice.language ? [voice.language] : [])])).digest("hex").slice(0, 16);
+  const fields = [END_CARD_MASTER_VERSION, text, voice.backend, voice.voice, voice.speed, ...(voice.language ? [voice.language] : [])];
+  return crypto.createHash("sha256").update(JSON.stringify(fields)).digest("hex").slice(0, 16);
 }
 
 // Reads a package's line.json when it matches the fingerprint and its audio is still there.

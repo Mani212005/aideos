@@ -192,11 +192,34 @@ export interface ProduceAudioOptions {
 /** Loudness target inside the measured review window, with safe true-peak headroom. */
 export const NARRATION_LOUDNESS_TARGET = { integratedLufs: -16, truePeakDb: -1 } as const;
 
+/** FFmpeg loudnorm needs a three-second window to start its dynamic gain and peak limiting. */
+const LOUDNORM_WINDOW_SEC = 3;
+
+/** Reserve half a dB for peaks reconstructed when the short master is resampled to 24 kHz. */
+const SHORT_NARRATION_TRUE_PEAK_DB = NARRATION_LOUDNESS_TARGET.truePeakDb - 0.5;
+
 /** Normalizes a narration WAV to the review loudness target without changing its duration. */
 export function normalizeNarrationLoudness(inputPath: string, outputPath: string): void {
+  const durationSec = Number(execFileSyncBounded("ffprobe", [
+    "-v", "error", "-select_streams", "a:0", "-show_entries", "stream=duration",
+    "-of", "csv=p=0", inputPath,
+  ], { encoding: "utf8" }).trim());
+  const short = durationSec > 0 && durationSec < LOUDNORM_WINDOW_SEC;
+  const { integratedLufs, truePeakDb } = NARRATION_LOUDNESS_TARGET;
+  const peak = short ? SHORT_NARRATION_TRUE_PEAK_DB : truePeakDb;
+  const loudnorm = `loudnorm=I=${integratedLufs}:TP=${peak}:LRA=11`;
+  // An isolated peak can make loudnorm's short-input gain collapse. Give the limiter a
+  // full window, then remove its padding on the output sample grid that locks the captions.
+  const filters = short ? [
+    `aformat=channel_layouts=mono:sample_rates=${PCM_SAMPLE_RATE}`,
+    `apad=whole_dur=${LOUDNORM_WINDOW_SEC}`,
+    loudnorm,
+    `aresample=${PCM_SAMPLE_RATE}`,
+    `atrim=end_sample=${Math.round(durationSec * PCM_SAMPLE_RATE)}`,
+  ] : [loudnorm];
   execFileSyncBounded("ffmpeg", [
     "-hide_banner", "-loglevel", "error", "-y", "-i", inputPath,
-    "-af", `loudnorm=I=${NARRATION_LOUDNESS_TARGET.integratedLufs}:TP=${NARRATION_LOUDNESS_TARGET.truePeakDb}:LRA=11`,
+    "-af", filters.join(","),
     "-ar", String(PCM_SAMPLE_RATE), "-ac", "1", "-c:a", "pcm_s16le", outputPath,
   ], { stdio: "pipe" });
 }
