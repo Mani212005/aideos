@@ -72,7 +72,11 @@ async function levels(file: string, samples: number): Promise<number[]> {
   const { stdout } = await execute("ffmpeg", ["-v", "error", "-i", file, "-vn", "-af",
     `aresample=48000,aformat=channel_layouts=stereo,asetnsamples=n=${samples}:p=0,astats=metadata=1:reset=1,ametadata=print:key=lavfi.astats.Overall.RMS_level:file=-`,
     "-f", "null", "-"], { maxBuffer: 64 * 1024 * 1024 });
-  const values = [...stdout.matchAll(/lavfi\.astats\.Overall\.RMS_level=([^\r\n]+)/g)].map((match) => Number(match[1]));
+  const values = [...stdout.matchAll(/lavfi\.astats\.Overall\.RMS_level=([^\r\n]+)/g)].map((match) => {
+    // FFmpeg spells zero energy "-inf"; Number only recognizes "-Infinity".
+    const level = match[1].trim();
+    return level === "-inf" ? -Infinity : Number(level);
+  });
   if (!values.length) throw new Error("ffmpeg produced no stem RMS measurements");
   return values;
 }
