@@ -120,10 +120,14 @@ inputs are missing is `skipped`, never `pass`: the camera is never guessed from 
 never measured by pixel overlap in place, and captions are skipped for a silent video with no
 narration. Every threshold lives in `backend/review/thresholds.ts`.
 
+The first line of the `aideos review` text summary is `PASS` or `FAIL` for the gates. When every gate
+passes but a non-gate criterion failed, it reads `GATES PASSED WITH <n> NON-GATE FAILURE(S)` instead of a bare
+`PASS`; the failing criteria are marked `FAIL` in the lines below it.
+
 For a film with configured soundtrack music, criterion 12 measures music against narration from the
 review mixer's isolated stems, considering only 400 ms windows with any speech overlap according to
 the shared voice activity timeline documented in [Audio Library and Management Commands](AUDIO_LIBRARY.md#2-soundtrack-mixing).
-Missing or unusable stem data fails the mix criterion instead of silently passing it. A film with no music skips this part
+Missing or unusable stem data fails the mix criterion instead of silently passing it. A window that ffmpeg reports as `-inf` (digital silence) counts as zero energy, not as unusable data. A film with no music skips this part
 of the criterion. MP4 loudness and true peak are measured from the delivered file, including any
 post-render mastering. The delivery master targets -16 LUFS integrated within 0.5 LU and -1 dBTP;
 the review rubric keeps its wider -18 to -14 LUFS acceptance window.
