@@ -208,7 +208,12 @@ export async function reviewVideo(req: ReviewRequest): Promise<ReviewReport> {
 
 // Formats a report as plain text a person or an agent can act on.
 export function formatReview(report: ReviewReport): string {
-  const lines = [`${report.passed ? "PASS" : "FAIL"} ${report.subject}: ${report.video.width}x${report.video.height}, ${report.video.durationSec.toFixed(1)} s, mean score ${report.meanScore ?? "n/a"}/4`];
+  let verdict = report.passed ? "PASS" : "FAIL";
+  const softFailures = report.softFailures.length;
+  if (report.passed && softFailures > 0) {
+    verdict = `GATES PASSED WITH ${softFailures} NON-GATE FAILURE${softFailures === 1 ? "" : "S"}`;
+  }
+  const lines = [`${verdict} ${report.subject}: ${report.video.width}x${report.video.height}, ${report.video.durationSec.toFixed(1)} s, mean score ${report.meanScore ?? "n/a"}/4`];
   const truth = report.stageTruth;
   if (truth) {
     lines.push(`  stage (${truth.format}): ${truth.characters.length} character(s) drawn, ${truth.hidden.length} hidden; camera ${truth.camera.summary}`);
