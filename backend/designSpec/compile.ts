@@ -150,11 +150,11 @@ export function compileDesign(
   // A declared picture resolves to its pinned, cached file (build.ts); an unresolved one is an error, never a placeholder.
   const declaredPictures = new Set((("pictures" in spec ? spec.pictures?.items : undefined) ?? []).map((p) => p.id));
   const pictureSource = (where: string, id: string): RasterSource | undefined => {
-    if (!declaredPictures.has(id)) {
+    const source = Object.prototype.hasOwnProperty.call(options.pictures ?? {}, id) ? options.pictures?.[id] : undefined;
+    if (!declaredPictures.has(id) && source?.exhibit?.id !== id) {
       errors.push(`${where} names picture "${id}", which design.json's pictures do not declare`);
       return undefined;
     }
-    const source = options.pictures?.[id];
     if (!source) errors.push(`${where}: picture "${id}" is not resolved; build designs through buildDesign, which reads the picture cache`);
     return source;
   };

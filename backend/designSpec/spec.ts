@@ -23,6 +23,7 @@ import { MAX_HOLD_PUSH, MIN_HOLD_PUSH } from "../../src/dl/holdPush";
 import { SCENE_SIZE } from "../sceneKit/stage";
 import { decisiveSchema, vec3Schema } from "../../src/dl/scene/stageContract";
 import { PICTURE_ASPECTS } from "../pictures/policy";
+import { exhibitIdSchema } from "../../src/dl/scene/schema";
 
 const vec2 = z.tuple([z.number(), z.number()]);
 const hex = z.string().regex(/^#[0-9a-fA-F]{6}$/, "an accent is a #rrggbb colour");
@@ -87,6 +88,18 @@ export const specPictureAssetSchema = z.strictObject({
   rotation: z.number().default(0),
   opacity: z.number().min(0).max(1).default(1),
 });
+
+/** A supplied picture and its on-stage treatment during one narrated shot. */
+export const specExhibitSchema = z.strictObject({
+  id: exhibitIdSchema,
+  sha256,
+  shot: z.string().min(1),
+  position: vec2,
+  scale: specPictureAssetSchema.shape.scale,
+  layer: z.number().int().min(1).max(48),
+});
+
+export type SpecExhibit = z.infer<typeof specExhibitSchema>;
 
 /** One animation clip, timed by cues instead of frames. */
 export const specClipSchema = z.object({
@@ -169,6 +182,7 @@ const legacyDesignSchema = z.object({
   assets: z.array(z.union([specPictureAssetSchema, specAssetSchema])).max(40),
   /** The illustrated stage's generated pictures (docs/GOOD_VIDEO.md "Pictures"). Omit for an SVG-only film. */
   pictures: specPicturesSchema.optional(),
+  exhibits: z.array(specExhibitSchema).max(12).optional(),
   clips: z.array(specClipSchema).max(1500),
   /** Optional camera poses in time order (at least two). Omit for a fixed, centred camera. */
   camera: z.array(specCameraSchema).min(2).max(60).optional(),
@@ -208,7 +222,7 @@ const stageAsset = z.union([
 ]);
 /** limits: "fail" refuses a character whose reach, hinge or rotation limits cannot hold the action; "clamp" fits the action inside them and records each change. */
 export const authoredPerformanceSchema = z.strictObject({ id: specAssetSchema.shape.id, action: z.literal("receive-v1"), actor: z.string().min(1), prop: z.string().min(1), start: cue, decisive: decisiveSchema, targetOffset: vec3Schema.default([0, 0, 0]), limits: z.enum(["fail", "clamp"]).default("fail"), afterState: z.string().min(1) });
-export const stageDesignSchema = legacyDesignSchema.extend({ schema: z.literal("aideos.design/2"), renderer: z.literal("three"), treatment: stageTreatmentSchema.optional(), shots: z.record(z.string(), z.strictObject({ blocks: z.array(blockSchema).max(4).optional(), stage: z.enum(["frame", "anchor", "none", "inset"]).optional(), stageTreatment: stageTreatmentSchema.optional() })).optional(), assets: z.array(stageAsset).max(40), performances: z.array(authoredPerformanceSchema).min(1) }).strict();
+export const stageDesignSchema = legacyDesignSchema.extend({ schema: z.literal("aideos.design/2"), renderer: z.literal("three"), exhibits: z.never().optional(), treatment: stageTreatmentSchema.optional(), shots: z.record(z.string(), z.strictObject({ blocks: z.array(blockSchema).max(4).optional(), stage: z.enum(["frame", "anchor", "none", "inset"]).optional(), stageTreatment: stageTreatmentSchema.optional() })).optional(), assets: z.array(stageAsset).max(40), performances: z.array(authoredPerformanceSchema).min(1) }).strict();
 export const designSpecSchema = z.union([stageDesignSchema, legacyDesignSchema.extend({ schema: z.literal("aideos.design/1").optional(), renderer: z.literal("svg").optional() })]);
 
 export type DesignSpec = z.infer<typeof designSpecSchema>;

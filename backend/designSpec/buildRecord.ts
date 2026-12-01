@@ -14,6 +14,8 @@ import { DOT_RESOURCES, STAGE_RESOURCES } from "../../src/dl/scene/rigs/registry
 import { characterCandidates } from "../characters/library";
 import { withoutGenerated } from "../defaultSoundtrack";
 import type { Film } from "../../src/dl/schema";
+import { exhibitIdSchema } from "../../src/dl/scene/schema";
+import { exhibitFiles } from "../pictures/exhibits";
 
 /** What asked for a build. */
 export type BuildRequestKind = "design" | "motion";
@@ -87,7 +89,7 @@ export function designInputHash(filmId: string): string {
   const readJson = (file: string): unknown => {
     try { return JSON.parse(fs.readFileSync(file, "utf8")); } catch { return null; }
   };
-  const design = readJson(path.join(pkg, "design/design.json")) as { assets?: Array<{ kind?: string; character?: string; file?: string }>; background?: { file?: string }; soundtrack?: unknown } | null;
+  const design = readJson(path.join(pkg, "design/design.json")) as { assets?: Array<{ kind?: string; character?: string; file?: string }>; background?: { file?: string }; soundtrack?: unknown; exhibits?: Array<{ id?: unknown }> } | null;
   const assetFiles = new Set([
     ...(design?.assets ?? []).flatMap((asset) => asset.file ? [asset.file] : []),
     ...(design?.background?.file ? [design.background.file] : []),
@@ -134,6 +136,11 @@ export function designInputHash(filmId: string): string {
     hash.update(`character:${id}:${file ? fileDigest(file) : "-"}\n`);
   }
   for (const file of [...assetFiles].sort()) hash.update(`asset:${file}:${fileDigest(path.join(pkg, file)) ?? "-"}\n`);
+  for (const entry of Array.isArray(design?.exhibits) ? design.exhibits : []) {
+    const id = exhibitIdSchema.safeParse(entry?.id);
+    if (!id.success) continue;
+    for (const file of Object.values(exhibitFiles(id.data))) hash.update(`exhibit:${file}:${fileDigest(path.join(pkg, file)) ?? "-"}\n`);
+  }
   for (const file of Object.keys({ ...STAGE_RESOURCES, ...DOT_RESOURCES }).sort()) {
     hash.update(`resource:${file}:${fileDigest(resolveRepoAssetPath(file)) ?? "-"}\n`);
   }

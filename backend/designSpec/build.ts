@@ -39,6 +39,7 @@ import { bindLookContract, contractErrors, matchCameraPose, realizeLookContract,
 import { CAMERA_CUE_LANDING_TOLERANCE_SECONDS } from "../../src/dl/scene/cameraTrack";
 import { designInputHash, readOpenBuildRequest, writeJsonAtomic } from "./buildRecord";
 import { resolvePinnedPictures } from "../pictures/cache";
+import { prepareExhibitDesign } from "./exhibits";
 
 
 /** The outcome of one build, as written to design/status.json. */
@@ -242,11 +243,21 @@ export function buildDesign(filmId: string, source: DesignSource = "agent", opti
   // Pictures come from the cache by fingerprint and must be the pinned, approved files; nothing is generated here.
   const pictures = "pictures" in spec && spec.pictures ? resolvePinnedPictures(pkg, spec.pictures, `videos/${filmId}`) : { sources: {}, errors: [] };
   if (pictures.errors.length) return fail(pictures.errors);
-  const compiled = compileDesign(buildFilm, spec, words, source, { characters: resolved.characters, pictures: pictures.sources });
+  const cues = createCues(narrationTimingForFilm(buildFilm, words), buildFilm.fps);
+  let prepared: ReturnType<typeof prepareExhibitDesign>;
+  try {
+    prepared = prepareExhibitDesign(pkg, filmId, spec, cues, buildFilm.fps);
+  } catch (error) {
+    return fail([error instanceof Error ? error.message : String(error)]);
+  }
+  const compiled = compileDesign(buildFilm, prepared.spec, words, source, {
+    characters: resolved.characters,
+    pictures: { ...pictures.sources, ...prepared.sources },
+  });
   if (!compiled.film) return fail(compiled.errors);
   if (lookPlan) {
     try {
-      const binding = bindDesignLook(buildFilm, spec, words, pkg, lookPlan);
+      const binding = bindDesignLook(buildFilm, prepared.spec, words, pkg, lookPlan);
       ledger = binding.ledger;
       if (binding.errors.length) return fail(binding.errors);
     } catch (err) {
@@ -263,7 +274,6 @@ export function buildDesign(filmId: string, source: DesignSource = "agent", opti
     }),
   };
 
-  const cues = createCues(narrationTimingForFilm(buildFilm, words), buildFilm.fps);
   let cameraTargets: DesignCheckContext["cameraTargets"] = [];
   try {
     const authoredPoses = (spec.camera ?? []).map((pose) => ({ frame: resolveCue(pose.at, cues), focus: pose.focus }));
