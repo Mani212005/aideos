@@ -82,6 +82,22 @@ A film may add generated pictures to its one stage. The format is fixed:
   record stay beside it as `<fingerprint>.<sha256>.png|json`;
   `aideos pictures status <film>` lists what is cached, pinned or still to make, with each prompt.
 
+### Supplied pictures (exhibits)
+
+A real image someone else published (a benchmark chart from a release post, an own screen recording frame) is shown as an
+*exhibit*: the original PNG, untouched, drawn as a scene picture by both renderers (native and Remotion). Exhibits are for
+2D scene films; a Three stage design (`aideos.design/2`) refuses `exhibits`.
+
+- **Store it.** `aideos pictures exhibit <film> <exhibit-id> <absolute-file.png> --source <url> --owner <name> --captured-on <YYYY-MM-DD> --rights <class>`
+  keeps the file byte for byte at `evidence/<exhibit-id>/image.png` with its record `source.json` (link, owner, date,
+  rights class, size, sha256). Rights classes: `own`, `public-release-chart`, `open-license`, and
+  `owner-approved-amber` (needs `--approval`, the owner's yes for that one image). Film, TV, music and news agency clips
+  are never stored.
+- **Place it.** In `design/design.json` add `exhibits: [{ id, sha256, shot, position, scale, layer }]`. The picture fades
+  in and out over that shot; the pin must equal the stored sha256, so a changed file fails the build.
+- **Rules.** Exhibits skip the picture text, colour and logo rules (the pixels are the point) and instead need the full
+  source record, the matching sha256, and no enlargement past 1.5 output pixels per source pixel in either format.
+
 ### Pictures and SVG together
 
 Placing each where it fits is the floor. A picture looks best when SVG works *with* it: the picture is the hero and

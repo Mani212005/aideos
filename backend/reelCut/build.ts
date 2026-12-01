@@ -20,6 +20,7 @@ import { resolveSoundtrack } from "../designSpec/soundtrack";
 import { prepareDefaultSoundtrack } from "../defaultSoundtrack";
 import { designSpecSchema, type DesignSpec } from "../designSpec/spec";
 import { resolvePinnedPictures } from "../pictures/cache";
+import { prepareExhibitDesign } from "../designSpec/exhibits";
 import { lookPlanSchema, type LookPlan } from "../lookPlan/schema";
 import { createCues } from "../sceneKit/timing";
 import { ProductionError } from "../pipeline/types";
@@ -194,7 +195,15 @@ export function compileReel(input: {
     // The reel draws the same pinned pictures as the long: same cache, same pin check, same refusals (never generated here).
     const pictures = "pictures" in spec && spec.pictures ? resolvePinnedPictures(pkg, spec.pictures, `videos/${long.id}`) : { sources: {}, errors: [] };
     if (pictures.errors.length) return { errors: pictures.errors, findings: [] };
-    const compiled = compileDesign(reel, spec, words, long.design?.source === "server-model" ? "server-model" : "agent", { characters: resolved.characters, pictures: pictures.sources, collapsed, format: "reel", splice: spliceOptionsFor(cut.splice, GLIDE_LIMITS) });
+    let prepared: ReturnType<typeof prepareExhibitDesign>;
+    try {
+      prepared = prepareExhibitDesign(pkg, long.id, spec, createCues(narrationTimingForFilm(reel, words), reel.fps, { collapsed }), reel.fps);
+    } catch (error) {
+      return { errors: [error instanceof Error ? error.message : String(error)], findings: [] };
+    }
+    const compiled = compileDesign(reel, prepared.spec, words, long.design?.source === "server-model" ? "server-model" : "agent", {
+      characters: resolved.characters, pictures: { ...pictures.sources, ...prepared.sources }, collapsed, format: "reel", splice: spliceOptionsFor(cut.splice, GLIDE_LIMITS),
+    });
     if (!compiled.film) return { errors: compiled.errors, findings: [] };
     reel = compiled.film;
     collapsedClips = compiled.collapsedClips ?? [];
@@ -204,7 +213,7 @@ export function compileReel(input: {
       return footage.length ? { ...shot, blocks: [...shot.blocks.filter((b) => b.c !== "AnalogyInset"), ...footage] } : shot;
     }) };
     if (keptLook) {
-      const errors = checkDesignAgainstLook(reel, spec, words, pkg, keptLook, { collapsed });
+      const errors = checkDesignAgainstLook(reel, prepared.spec, words, pkg, keptLook, { collapsed });
       if (errors.length) return { errors, findings: [] };
     }
   } else if (spec?.soundtrack) {

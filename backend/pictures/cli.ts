@@ -1,7 +1,7 @@
 /**
- * File Description: The `aideos pictures` commands of the illustrated stage. `status` lists every picture a film's design declares with its fingerprint and whether its image is cached, pinned (approved) or still to make, and prints the exact prompt for each one still to make. `add` stores a PNG made elsewhere (on the captain's Mac through Codex image generation) under the fingerprint of its current prompt, byte for byte with its provenance data, writes its record, and with `--pin` pins its sha256 in design.json (the approval). It refuses a different image for a fingerprint that already has one unless `--replace` is given; then the previous PNG and record are kept under sha256-suffixed names. Nothing here generates an image or calls an image service.
+ * File Description: The `aideos pictures` commands of the illustrated stage. `status` lists every picture a film's design declares with its fingerprint and whether its image is cached, pinned (approved) or still to make, and prints the exact prompt for each one still to make. `add` stores a PNG made elsewhere (on the captain's Mac through Codex image generation) under the fingerprint of its current prompt, byte for byte with its provenance data, writes its record, and with `--pin` pins its sha256 in design.json (the approval). It refuses a different image for a fingerprint that already has one unless `--replace` is given; then the previous PNG and record are kept under sha256-suffixed names. `exhibit` stores a supplied original PNG byte for byte with its source record (see docs/GOOD_VIDEO.md "Supplied pictures"). Nothing here generates an image or calls an image service.
  * Inputs and outputs: a film id, a picture id and a PNG file -> the cache entry and record, an optional pin, and a status table on stdout.
- * Used by: backend/cli.ts (registerPictureCommands), bin/aideos (`aideos pictures status|add`).
+ * Used by: backend/cli.ts (registerPictureCommands), bin/aideos (`aideos pictures status|add|exhibit`).
  */
 
 import fs from "node:fs";
@@ -10,6 +10,8 @@ import type { Command } from "commander";
 import { resolvePackageDir } from "../videoPackageLoader";
 import { designSpecSchema } from "../designSpec/spec";
 import { archivedPictureFiles, pictureFingerprint, pictureFiles, readCachedPicture, requestFor, storedPictureSha256, storePicture, type DeclaredPictures } from "./cache";
+import { exhibitFiles, exhibitRights, storeExhibit, type ExhibitSource } from "./exhibits";
+import { packageDir } from "../pipeline/filmStore";
 import { composePicturePrompt, promptProblems } from "./policy";
 
 /** Reads a film's design.json, its `pictures` block and the id of its plate (`background.picture`), or throws naming what is missing. */
@@ -67,8 +69,29 @@ export function addPicture(film: string, pictureId: string, file: string, option
   return out.join("\n");
 }
 
-/** Registers `pictures-status` and `pictures-add` on the backend CLI. */
+/** Registers `pictures-status`, `pictures-add` and `pictures-exhibit` on the backend CLI. */
 export function registerPictureCommands(program: Command): void {
+  program
+    .command("pictures-exhibit")
+    .description("Store an original local PNG with its source record, and print the sha256 pin for design.json exhibits")
+    .argument("<film>", "the id of an existing film package")
+    .argument("<exhibit>", "the id to use in design.json exhibits")
+    .argument("<file>", "absolute path of the original PNG")
+    .requiredOption("--source <url>", "HTTP(S) source URL")
+    .requiredOption("--owner <name>", "publisher or original creator")
+    .requiredOption("--captured-on <date>", "date of capture (YYYY-MM-DD)")
+    .requiredOption("--rights <class>", exhibitRights.join(", "))
+    .option("--approval <reference>", "owner approval for this particular amber exhibit")
+    .action((film: string, id: string, file: string, options: { source: string; owner: string; capturedOn: string; rights: ExhibitSource["rights"]; approval?: string }) => {
+      const pkg = packageDir(film);
+      if (!fs.existsSync(path.join(pkg, "film.json"))) throw new Error(`Film "${film}" has no package to hold the exhibit.`);
+      if (!path.isAbsolute(file)) throw new Error("Use the absolute path of the original PNG.");
+      const record = storeExhibit(pkg, id, fs.readFileSync(file), {
+        url: options.source, owner: options.owner, capturedOn: options.capturedOn, rights: options.rights, approval: options.approval,
+      });
+      console.log(`Stored videos/${film}/${exhibitFiles(id).png} (${record.width} x ${record.height}, sha256 ${record.sha256})`);
+    });
+
   program
     .command("pictures-status")
     .description("List a film's declared pictures: fingerprint, and whether each is cached, pinned or still to make (with its prompt)")

@@ -26,6 +26,7 @@ import { sceneToFrame, stateMatrix } from "./insetRegion";
 import { DEFAULT_BACKGROUND_FILE } from "../designSpec/compile";
 import { rasterizeSvgGround } from "./groundRaster";
 import { spawnSyncBounded } from "../proc";
+import { checkExhibitSource } from "./exhibits";
 
 /** The measured limits of the picture rules. */
 export const PICTURE_THRESHOLDS = {
@@ -479,9 +480,10 @@ export function checkLabelContrast(film: Film, scene: Scene, compiled: CompiledS
 /** The resolution rule: at the strongest camera zoom, in each format, a picture should not be shown larger than its own pixels allow (a warning). */
 export function checkPictureResolution(scene: Scene, compiled: CompiledScene, formats: ReadonlyArray<"long" | "reel">): DesignFinding[] {
   const findings: DesignFinding[] = [];
-  const worst = new Map<string, { scale: number; format: string; frame: number }>();
+  const worst = new Map<string, { scale: number; format: string; frame: number; supplied: boolean }>();
   const step = Math.max(1, Math.floor(compiled.frames.length / 120));
-  for (let f = 0; f < compiled.frames.length; f += step) {
+  const hasExhibits = scene.props.some((asset) => asset.raster?.exhibit);
+  for (let f = 0; f < compiled.frames.length; f += hasExhibits ? 1 : step) {
     const frame = compiled.frames[f];
     for (const format of formats) {
       const [width, height] = format === "long" ? [1920, 1080] : [1080, 1920];
@@ -489,16 +491,18 @@ export function checkPictureResolution(scene: Scene, compiled: CompiledScene, fo
       for (const entity of frame.entities) {
         if (!entity.raster || entity.transform.opacity <= VISIBLE_OPACITY_MIN) continue;
         const state = entity.elementStates?.[entity.entityId];
+        const supplied = Boolean(entity.raster.exhibit);
+        if (supplied ? entity.transform.opacity * elementOpacity(state, 1) <= VISIBLE_OPACITY_MIN : f % step !== 0) continue;
         const scaleState = state ? Math.max(Math.abs(state.scaleX), Math.abs(state.scaleY)) : 1;
         const m = multiply(toPx, placement(entity));
         const shown = Math.hypot(m.a, m.b) * scaleState;
         const prev = worst.get(entity.entityId);
-        if (!prev || shown > prev.scale) worst.set(entity.entityId, { scale: shown, format, frame: f });
+        if (!prev || shown > prev.scale) worst.set(entity.entityId, { scale: shown, format, frame: f, supplied });
       }
     }
   }
   for (const [id, w] of worst) {
-    if (w.scale > PICTURE_THRESHOLDS.enlargementMax) findings.push({ rule: "resolution", severity: "warning", where: id, message: `picture is shown at ${w.scale.toFixed(2)} output pixels per source pixel in the ${w.format === "long" ? "wide" : "reel"} cut at frame ${w.frame} (above ${PICTURE_THRESHOLDS.enlargementMax}); it will look soft. Use a larger source or a smaller placement.` });
+    if (w.scale > PICTURE_THRESHOLDS.enlargementMax) findings.push({ rule: "resolution", severity: w.supplied ? "error" : "warning", where: id, message: `picture is shown at ${w.scale.toFixed(2)} output pixels per source pixel in the ${w.format === "long" ? "wide" : "reel"} cut at frame ${w.frame} (above ${PICTURE_THRESHOLDS.enlargementMax}); it will look soft. Use a larger source or a smaller placement.` });
   }
   return findings;
 }
@@ -670,6 +674,10 @@ export function checkPictures(film: Film, scene: Scene, options: {
   const canvas = canvasChannels(film);
   const accent = options.accent ?? film.accent ?? PALETTE.accent;
   for (const asset of pictures) {
+    if (asset.raster.exhibit) {
+      findings.push(...checkExhibitSource(film.id, asset, scene));
+      continue;
+    }
     findings.push(...checkProvenance(asset));
     const image = loadPicture(asset.raster);
     if (!image) continue; // The scene rule reports a missing or changed file.
