@@ -144,8 +144,23 @@ Both renderers draw pictures: the native renderer natively (Render IR `aideos.re
 Remotion through SceneView. Phase 1 places, scales, turns and fades pictures; parallax, masks, blend modes and picture
 motion beyond that are phase 2 and not available yet.
 
+## The story algorithm
+
+The owner approved this one algorithm for every reel (2026-12-01). The full craft notes are in [DIRECTOR_GUIDE.md](DIRECTOR_GUIDE.md#story-algorithm). Length target: about 90 s (1:30); the 179 s reel cap is a platform limit, not the target.
+
+1. Choose the real image (the topical hook trick) before you write.
+2. 0 to 3 s: show that real image as it is, push in to one region, credit the source.
+3. First sentence: a fact or paradox, 10 to 16 words, voiced under 0.25 s.
+4. Sentence 2 or 3: the bridge, pointing at one detail inside the image.
+5. Problem, then build step by step (criteria 2, 4 and 9 hold the pace).
+6. Payoff: restate the result with pictures the viewer already saw.
+7. Last line: a short twist that recasts the opening claim.
+8. Last 3 to 4 s: the end card.
+
+Criterion 15 gates steps 2 and 3. Green-list images only: own screen recordings, a public chart or release post with credit, your own chart redrawn from published numbers, openly licensed media. Anything else (news photos of named people, social screenshots, film, TV, music or news agency clips) needs the owner's yes through the main firstmate and is never used silently. With no green-list image, the reel keeps the plain fact hook and the review says so.
+
 ## Pass Bar
-No gate fails, total >= 36/48, and every criterion >= 2. Targets are for a 60 to 120 s explainer at 1920x1080.
+No gate fails, total >= 36/48, and every criterion >= 2. Targets are for an explainer of about 90 s (1:30) at 1920x1080 (the owner's length target, 2026-12-01).
 Final acceptance requires a Gemini 3.8 Flash review score of 9.0 or higher (out of 10.0) with all 6 hard gates passing (`aideos all-check <slug>` or `aideos gemini-review <mp4>`), verdict ACCEPT, and the captain's own watch, recorded with `aideos verdict <slug> publish|fix|reject` in `videos/<slug>/owner-verdict.json` (`aideos all-check` never writes it).
 
 ## Rubric
@@ -236,7 +251,7 @@ Every 9:16 reel places burned-in captions inside `REEL_CAPTION_SAFE_ZONE` (`src/
 
 | # | Criterion | How to measure | Pass target | Method |
 |---|---|---|---|---|
-| 15 | **Reel hook** | the first spoken word's start, the word count of the first sentence, and its opening words | first word starts under 0.25 s; first sentence is 10 to 16 words; no greeting or intro opener; non-gating | deterministic (word timings and sentence punctuation); skipped when either is missing |
+| 15 | **Reel hook** | the first spoken word's start, the word count of the first sentence, and its opening words | first word starts under 0.25 s; first sentence is 10 to 16 words; no greeting or intro opener; any real picture in the first 3 s is on the green list (no picture passes with a fallback line); **gating** | deterministic (word timings and sentence punctuation, film data and `evidence/hook-rights.json`); skipped when words are missing |
 
 ## Anchors for scoring (0-4)
 - 0: Absent
