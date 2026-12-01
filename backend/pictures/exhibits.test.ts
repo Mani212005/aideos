@@ -1,5 +1,5 @@
 /**
- * File Description: Behavioural tests of supplied-picture exhibits, encoding the owner's decisions of 2026-11-28 (T4: an exhibit that becomes a scene picture with its real pixels untouched; T5: other people's footage only on the green list, an amber item needs the owner's yes each time). Slice 1 covers the stored original with its source record, the pin that both engines refuse to see changed, the 1.5 times enlargement limit and the scene picture the design build produces.
+ * File Description: Behavioural tests of supplied-picture exhibits, encoding the owner's decisions of 2026-11-28 (T4: an exhibit that becomes a scene picture with its real pixels untouched; T5: other people's footage only on the green list, an amber item needs the owner's yes each time). Slice 1 covers the stored original with its source record, the pin that both engines refuse to see changed, the 1.5 times enlargement limit and the scene picture the design build produces. Slice 2 covers the zoom to a region of the original.
  * Inputs and outputs: a synthetic chart PNG and the pictures-stage fixture package in the throwaway videos directory -> asserted stored files, records, build results and design findings.
  * Used by: npm test (found by glob).
  */
@@ -13,6 +13,8 @@ import { buildDesign } from "../designSpec/build";
 import { readFilm } from "../pipeline/filmStore";
 import { resolvePackageDir } from "../videoPackageLoader";
 import type { Scene } from "../../src/dl/scene/types";
+import { compileScene } from "../../src/dl/scene/compile";
+import { stateMatrix } from "../designCheck/insetRegion";
 import { exhibitFiles, storeExhibit, type ExhibitSource } from "./exhibits";
 import { encodePng, sha256Hex } from "./png";
 import { paint } from "../testSupport/pictureFixtures";
@@ -97,4 +99,48 @@ test("owner decision T4 (2026-11-28): a changed original is refused by the build
   const tampered = buildDesign(SLUG, "hand-built");
   assert.equal(tampered.state, "failed");
   assert.match(JSON.stringify(tampered.errors), /not the pinned/);
+});
+
+test("owner decision T4 (2026-11-28): a focus zoom lands the region of the original on the picture's position, in the image's own pixels", (t) => {
+  const pkg = resolvePackageDir(SLUG);
+  const id = "zoom-chart";
+  const png = chart();
+  storeExhibit(pkg, id, png, SOURCE);
+  const region = { x: 400, y: 50, width: 150, height: 100 };
+  withDesign(t, id, (design) => {
+    design.exhibits = [{ id, sha256: sha256Hex(png), shot: "chip", position: [960, 700], scale: 0.5, layer: 6, focus: { region, zoom: 2.4, start: "chip@0.2", end: "chip@0.6" } }];
+  });
+  const status = buildDesign(SLUG, "hand-built");
+  assert.equal(status.state, "passed", JSON.stringify(status.errors.concat(status.findings.map((f) => f.message))));
+  const frames = compileScene(readFilm(SLUG)!.scene as unknown as Scene, { clockMs: 0 }).frames;
+  const states = frames.flatMap((frame) => frame.entities.filter((e) => e.entityId === id).map((e) => e.elementStates?.[id])).filter((state) => state !== undefined);
+  const final = states.reduce((best, state) => (state.scaleX > best.scaleX ? state : best));
+  assert.ok(Math.abs(final.scaleX - 2.4) < 1e-9, `the zoom reaches 2.4, got ${final.scaleX}`);
+  const m = stateMatrix(final);
+  const cx = region.x + region.width / 2 - 600 / 2, cy = region.y + region.height / 2 - 300 / 2;
+  // The easing curve rounds its last frame, so a large pan can fall about 0.01 source pixels short; 0.05 is far below one output pixel.
+  assert.ok(Math.abs(m.a * cx + m.c * cy + m.e) < 0.05 && Math.abs(m.b * cx + m.d * cy + m.f) < 0.05, "the region centre sits on the picture's position");
+  assert.ok(states.every((state) => state.scaleX >= 1 && state.scaleX <= 2.4 + 1e-9), "the picture is never shown smaller than its start or larger than the zoom");
+});
+
+test("owner decision T4 (2026-11-28): a focus region outside the original, or cues that do not move forward inside the shot, are refused by the build", (t) => {
+  const pkg = resolvePackageDir(SLUG);
+  const id = "bad-focus";
+  const png = chart();
+  storeExhibit(pkg, id, png, SOURCE);
+  const exhibit = { id, sha256: sha256Hex(png), shot: "chip", position: [960, 700], scale: 0.5, layer: 6 };
+  withDesign(t, id, (design) => {
+    design.exhibits = [{ ...exhibit, focus: { region: { x: 500, y: 50, width: 150, height: 100 }, zoom: 2, start: "chip@0.2", end: "chip@0.6" } }];
+  });
+  const outside = buildDesign(SLUG, "hand-built");
+  assert.equal(outside.state, "failed");
+  assert.match(JSON.stringify(outside.errors), /focus region lies outside the 600 x 300 original/);
+
+  const file = path.join(pkg, "design/design.json");
+  const design = JSON.parse(fs.readFileSync(file, "utf8")) as { exhibits: Array<Record<string, unknown>> };
+  design.exhibits = [{ ...exhibit, focus: { region: { x: 400, y: 50, width: 150, height: 100 }, zoom: 2, start: "chip@0.6", end: "chip@0.2" } }];
+  fs.writeFileSync(file, JSON.stringify(design, null, 2));
+  const backwards = buildDesign(SLUG, "hand-built");
+  assert.equal(backwards.state, "failed");
+  assert.match(JSON.stringify(backwards.errors), /focus cues must make a forward move inside the exhibit shot/);
 });

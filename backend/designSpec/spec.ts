@@ -89,6 +89,14 @@ export const specPictureAssetSchema = z.strictObject({
   opacity: z.number().min(0).max(1).default(1),
 });
 
+/** A rectangle in an exhibit's own source pixels, measured from the original image's top left. */
+export const exhibitRegionSchema = z.strictObject({
+  x: z.number().int().nonnegative(),
+  y: z.number().int().nonnegative(),
+  width: z.number().int().positive(),
+  height: z.number().int().positive(),
+});
+
 /** A supplied picture and its on-stage treatment during one narrated shot. */
 export const specExhibitSchema = z.strictObject({
   id: exhibitIdSchema,
@@ -97,6 +105,8 @@ export const specExhibitSchema = z.strictObject({
   position: vec2,
   scale: specPictureAssetSchema.shape.scale,
   layer: z.number().int().min(1).max(48),
+  /** Push in so the region of the original lands on the picture's position, between two narration cues of the shot. */
+  focus: z.strictObject({ region: exhibitRegionSchema, zoom: z.number().gt(1).max(8), start: cue, end: cue }).optional(),
 });
 
 export type SpecExhibit = z.infer<typeof specExhibitSchema>;
