@@ -39,11 +39,11 @@ function writeExhibitArtwork(pkg: string, svg: string): string {
   return rel;
 }
 
-/** Draws each box with a dark and a light stroke so it can be seen on either tone of chart; strokes keep their on-screen width at any picture scale. */
-function highlightSvg(raster: RasterSource, boxes: SpecExhibit["highlights"], scale: number): string {
+/** Draws each box with a dark and a light stroke so it can be seen on either tone of chart; strokes keep their on-screen width at any picture scale and at the focus zoom. */
+function highlightSvg(raster: RasterSource, boxes: SpecExhibit["highlights"], magnification: number): string {
   const artwork = boxes.map((box) => {
     const rect = { x: box.x - raster.width / 2, y: box.y - raster.height / 2, width: box.width, height: box.height };
-    return el("rect", { ...rect, ...stroke(PAL.canvas, 7 / scale) }) + el("rect", { ...rect, ...stroke(PAL.ink, 3 / scale) });
+    return el("rect", { ...rect, ...stroke(PAL.canvas, 7 / magnification) }) + el("rect", { ...rect, ...stroke(PAL.ink, 3 / magnification) });
   });
   return `<svg xmlns="http://www.w3.org/2000/svg">${g("highlights", 0, 0, artwork.join(""))}</svg>\n`;
 }
@@ -105,7 +105,7 @@ export function prepareExhibitDesign(pkg: string, slug: string, spec: DesignSpec
       clips.push(...visibilityClips(id, id, start, end, fade));
       if (focus && focusFrames) clips.push(...focusClips(id, id, focus, raster, ...focusFrames));
       if (highlights.length) {
-        const file = writeExhibitArtwork(pkg, highlightSvg(raster, highlights, scale));
+        const file = writeExhibitArtwork(pkg, highlightSvg(raster, highlights, scale * (focus?.zoom ?? 1)));
         assets.push({ id: highlightsId, file, position, scale, layer: layer + 1, rotation: 0, opacity: 1 });
         clips.push(...visibilityClips(highlightsId, "highlights", start, end, fade));
         if (focus && focusFrames) clips.push(...focusClips(highlightsId, "highlights", focus, raster, ...focusFrames));
