@@ -220,7 +220,7 @@ Each rendered instance namespaces its element ids (`node-model--diagram`), so th
 appear twice in one frame without id collisions.
 
 **Pictures.** An asset may carry `raster: { src, width, height, sha256 }` (a pinned PNG: the illustrated stage's
-plate, a generated object or a supplied exhibit original, which also carries `exhibit: { id }`) instead of `svgSource`; exactly one of the two is set. SceneView draws it as one
+plate, a generated object or a supplied exhibit original, which also carries `exhibit: { id, creditAssetId }`) instead of `svgSource`; exactly one of the two is set. SceneView draws it as one
 `<image preserveAspectRatio="none">` element centred on the asset's origin at one scene unit per pixel, whose id
 is the asset id, so its clips (`translateX`, `translateY`, `scale`, `scaleX`, `scaleY`, `rotate`, `opacity`; never
 `drawOn`) drive it exactly as they drive an SVG element. SceneView reads each picture's URL from `rasterUrls`
