@@ -382,8 +382,8 @@ function scenePictureFirstFrame(asset: Scene["props"][number]): number | null {
   if (track && track.keyframes.length > 0) {
     const sorted = [...track.keyframes].sort((a, b) => a.frame - b.frame);
     if (sorted[0].value > 0) return 0;
-    const lit = sorted.find((k) => k.value > 0);
-    if (lit) frames.push(lit.frame);
+    const lit = sorted.findIndex((k) => k.value > 0);
+    if (lit > 0) frames.push(sorted[lit - 1].frame);
   } else if (asset.opacity > 0) return 0;
   for (const clip of asset.animation?.clips ?? []) {
     if (clip.property === "opacity" && clip.targets.includes(asset.assetId)) frames.push(clip.startFrame);

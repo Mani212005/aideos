@@ -261,14 +261,14 @@ test("hook image: a scene-film picture shown in the opening is read as a picture
       background: { assetId: "plate", svgSource: "plate.svg", opacity: 1 },
       props: [
         picture("shown", 1),
-        picture("late", 0, { tracks: [{ trackId: "opacity", keyframes: [{ frame: 0, value: 0 }, { frame: 150, value: 1 }] }] }),
+        picture("late", 0, { tracks: [{ trackId: "opacity", keyframes: [{ frame: 60, value: 0 }, { frame: 150, value: 1 }] }] }),
         picture("hidden", 0),
       ],
     },
   } as unknown as Film;
   assert.deepEqual(readPictureSpans(film), [
     { id: "shown", kind: "image", src: "shown.png", startSec: 0, endSec: 10 },
-    { id: "late", kind: "image", src: "late.png", startSec: 5, endSec: 10 },
+    { id: "late", kind: "image", src: "late.png", startSec: 2, endSec: 10 },
   ]);
   const r = reelHook(GOOD, { pictures: readPictureSpans(film) } as FilmFacts);
   assert.equal(r.status, "fail");

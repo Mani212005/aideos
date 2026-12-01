@@ -94,7 +94,7 @@ Pictures on screen before `THRESHOLDS.hook.imageWindowSec` (3 s) are judged:
 - A green picture: passes and is named in the summary.
 - Any other picture (rights unclear because there is no record, amber, or red): fails loudly with "it needs the owner's yes before this reel ships". Tell the main firstmate about an amber picture. Never use one silently.
 
-A scene picture counts from the first frame its opacity can be above zero (the asset opacity, its opacity track or an opacity clip on it), and its `src` is the key in the rights file. Calibration is unaffected: the three reference videos are long cuts that criterion 15 never runs on.
+A scene picture counts from the first frame its opacity can be above zero (the asset opacity, the start of the opacity ramp on its opacity track, or an opacity clip on it), and its `src` is the key in the rights file. Calibration is unaffected: the three reference videos are long cuts that criterion 15 never runs on.
 
 The thresholds come from the reference-video study (first word at 0.0 s, 10 to 16 word opening
 statements), not from the three calibration videos, which are long cuts the check never runs on. Re-measure
