@@ -181,8 +181,8 @@ export function nativeSupport(film: Film, format: NativeFormat): string[] {
   if (film.overlayClips?.length) reasons.push("standalone overlay clips are Phase 2");
   const theme = BACKGROUND_THEMES[film.theme?.background ?? "paper-white"] ?? BACKGROUND_THEMES["paper-white"];
   // Every theme texture (the blueprint grid and the dot matrix since P2.4a, the paper grain since P2.4b) is lowered into the
-  // `/7` underlay of a node-graph film, under the stage as Film.tsx draws it. A vector scene film on a textured theme is drawn
-  // without it (P2.4c: SceneView's canvas fill hides the texture in Chrome); over a Three stage it is not measured yet.
+  // `/7` underlay of a node-graph film, under the stage as Film.tsx draws it. A vector scene uses the plain theme
+  // canvas. Theme textures over a Three stage still lack parity measurements.
   if (film.scene?.renderer === "three" && theme.gridType !== "none") {
     reasons.push(`the ${theme.id} theme's ${theme.gridType} texture over a Three stage has not been measured against Remotion yet`);
   }
@@ -1412,8 +1412,8 @@ function build(input: EmitInput, width_: LayoutCtx["width_"], metrics: LayoutCtx
   });
 
   // The theme texture under a node-graph canvas (Film.tsx draws it under the stage, pushed with it by the end card but not
-  // drifted), in the `/7` underlay. Never under a scene: SceneView paints the theme canvas over the whole frame above the texture
-  // layer, so Chrome shows the plain canvas wherever the scene leaves the frame bare (a Three stage is refused by nativeSupport).
+  // drifted), in the `/7` underlay. A 2D scene uses the plain theme canvas wherever the scene leaves the frame bare.
+  // nativeSupport refuses a Three stage on a textured theme.
   const holdScale = (f: number) => (card && f >= card.from ? 1 + 0.01 * Math.min(1, (f - card.from) / Math.max(1, card.durationInFrames)) : 1);
   const texture = film.videoClips?.length || film.scene ? null : themeTexture(theme, width, height, holdScale, last);
 
