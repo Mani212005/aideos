@@ -97,8 +97,7 @@ pub fn draw_rail(canvas: &Canvas, ctx: &OverlayCtx, node: &RailNode) {
             shaders::linear_gradient(((0.0, top as f32), (0.0, h as f32)), &gradient, None)
         {
             let mut p = Paint::default();
-            p.set_shader(shader);
-            p.set_dither(true);
+            p.set_shader(super::chrome_dither(shader, &canvas.local_to_device_as_3x3(), (0.0, 0.0)));
             canvas.draw_rect(
                 Rect::from_xywh(0.0, top as f32, w as f32, b.scrim_height as f32),
                 &p,
