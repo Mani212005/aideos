@@ -7,9 +7,12 @@
  * Used by: backend/sceneKit/reviewFrames.ts.
  */
 
-import * as path from "path";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { bundle } from "@remotion/bundler";
-import { openBrowser, renderStill, selectComposition } from "@remotion/renderer";
+import { openBrowser, renderStill, selectComposition, type HeadlessBrowser } from "@remotion/renderer";
+import { stagePublicDir } from "../pipeline/render";
 
 /** One still to render: which composition, which frame, and the output file's base name. */
 export interface StillPick {
@@ -31,13 +34,21 @@ export function midShotPicks(spans: Map<string, { from: number; to: number }>, c
 /** Bundles the compositions once and screenshots every pick through a single browser. */
 export async function renderReviewStills(picks: StillPick[], outDir: string, scale = 0.5): Promise<string> {
   const root = path.resolve(__dirname, "../..");
-  const serveUrl = await bundle({ entryPoint: path.join(root, "src/index.ts") });
-  const browser = await openBrowser("chrome");
-  const compositions = new Map<string, Awaited<ReturnType<typeof selectComposition>>>();
+  const bundleDir = fs.mkdtempSync(path.join(os.tmpdir(), "aideos-review-stills-"));
+  let staged: ReturnType<typeof stagePublicDir> = null;
+  let browser: HeadlessBrowser | undefined;
   try {
+    staged = stagePublicDir();
+    const serveUrl = await bundle({
+      entryPoint: path.join(root, "src/index.ts"),
+      outDir: bundleDir,
+      ...(staged ? { publicDir: staged.dir } : {}),
+    });
+    browser = await openBrowser("chrome");
+    const compositions = new Map<string, Awaited<ReturnType<typeof selectComposition>>>();
     for (const pick of picks) {
       if (!compositions.has(pick.composition)) {
-        compositions.set(pick.composition, await selectComposition({ serveUrl, id: pick.composition, inputProps: {} }));
+        compositions.set(pick.composition, await selectComposition({ serveUrl, id: pick.composition, inputProps: {}, puppeteerInstance: browser }));
       }
       const composition = compositions.get(pick.composition)!;
       const frame = Math.min(pick.frame, composition.durationInFrames - 1);
@@ -52,7 +63,9 @@ export async function renderReviewStills(picks: StillPick[], outDir: string, sca
       console.log(`  ${pick.name} (${pick.composition} @ ${frame})`);
     }
   } finally {
-    await browser.close({ silent: true });
+    await browser?.close({ silent: true }).catch(() => undefined);
+    fs.rmSync(bundleDir, { recursive: true, force: true });
+    staged?.cleanup();
   }
   return outDir;
 }
