@@ -95,6 +95,10 @@ A real image someone else published (a benchmark chart from a release post, an o
   are never stored.
 - **Place it.** In `design/design.json` add `exhibits: [{ id, sha256, shot, position, scale, layer }]`. The picture fades
   in and out over that shot; the pin must equal the stored sha256, so a changed file fails the build.
+- **Zoom to a region.** Add `focus: { region: { x, y, width, height }, zoom, start, end }` to an exhibit. The region is
+  measured in the original's own pixels from its top left. Between the two cues (inside the exhibit's shot, moving
+  forward) the picture scales up by `zoom` and moves so the region's centre lands on the picture's position. The
+  enlargement limit below applies at the tightest zoom, so pick a source large enough for the zoom.
 - **Rules.** Exhibits skip the picture text, colour and logo rules (the pixels are the point) and instead need the full
   source record, the matching sha256, and no enlargement past 1.5 output pixels per source pixel in either format.
 
