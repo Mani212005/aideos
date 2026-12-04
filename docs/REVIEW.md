@@ -51,7 +51,7 @@ moments behind each failed criterion. The schema is `ReviewReport` in `backend/r
 | 11 | Numbers grounded in narration | OCR numbers vs spoken numbers (digits and number words) | every on-screen number is said |
 | 12 | Loudness and mix | `ebur128` on the delivered MP4; when film soundtrack data is available, isolated music and narration stems over 400 ms windows overlapping speech on the shared voice activity timeline | -18 to -14 LUFS, true peak <= -1 dBFS, and music at least 12 dB below narration (design target 18 dB) |
 | 14 | **Reel delivered length** | video container, audio stream and picture durations | <= 179 s including the end card (measured duration within DELIVERY_CONFIG.reel.maxSec); fails when ffprobe cannot measure the duration; evaluated on reel reviews |
-| 15 | Reel hook | timed narration words (`punctuated_word` for sentence ends) | first word starts under 0.25 s, first sentence is 10 to 16 words, no greeting or intro opener; evaluated on reel reviews, non-gating |
+| 15 | **Reel hook** | timed narration words (`punctuated_word` for sentence ends); film data for a real picture in the first 3 s and its rights record | first word starts under 0.25 s, first sentence is 10 to 16 words, no greeting or intro opener, and any real picture in the first 3 s is on the owner's green list; evaluated on reel reviews, gating (owner answer 2026-12-01) |
 | 16 | **Narration flow (no mid-sentence gaps)** | timed punctuated narration words plus acoustic silences (`silencedetect`) | zero silence gaps over 0.35 s strictly inside any sentence (inter-sentence and chapter pauses are allowed); evaluated when timed narration words are supplied, skipped when words carry no sentence punctuation |
 
 ### Stage timeline and stillness
@@ -76,7 +76,7 @@ receive pixel freeze checks. Geometry does not establish occlusion or judge anim
 
 ### Reel hook (criterion 15)
 
-`hook` runs on reel reviews only and never gates. It reads the narration's timed words: the first word's
+`hook` runs on reel reviews only and is a gate: a failed hook fails the review and `aideos review` exits 1 (owner answer 2026-12-01, story algorithm Q4). It reads the narration's timed words: the first word's
 start, the number of words up to the first sentence end (`.`, `!` or `?` on a word's `punctuated_word`,
 ignoring abbreviations such as "U.S."), and whether the first sentence opens with a greeting or intro
 ("hey", "welcome", "in this video", "today we", "let's talk about", and similar; the list is
@@ -84,6 +84,17 @@ ignoring abbreviations such as "U.S."), and whether the first sentence opens wit
 `backend/review/thresholds.ts`. It is `skipped`, never a pass, without timed narration or when the
 words carry no sentence punctuation (a bare Whisper word list), because the first sentence then cannot be
 measured. The writing rule it enforces is the [Reel hook](DIRECTOR_GUIDE.md#reel-hook) section of the director guide.
+
+The check also enforces the real-image hook (owner answer 2026-12-01, Q3: every reel). It reads the film's
+image overlays, footage clips and scene-film pictures (the `raster` assets of `film.scene`; `readPictureSpans` in `backend/review/source.ts`) and the rights records in
+`evidence/hook-rights.json` beside the package (`{ "pictures": { "<src>": { "rights": "green" | "amber" | "red" } } }`).
+Pictures on screen before `THRESHOLDS.hook.imageWindowSec` (3 s) are judged:
+
+- No real picture: the hook passes and the summary carries a fallback line that names what is missing (no green-list image in the opening) and what to do (add one and record it, or keep the plain fact hook). The review never blocks a reel silently on a missing image.
+- A green picture: passes and is named in the summary.
+- Any other picture (rights unclear because there is no record, amber, or red): fails loudly with "it needs the owner's yes before this reel ships". Tell the main firstmate about an amber picture. Never use one silently.
+
+A scene picture counts from the first frame its opacity can be above zero (the asset opacity, the start of the opacity ramp on its opacity track, or an opacity clip on it), and its `src` is the key in the rights file. Calibration is unaffected: the three reference videos are long cuts that criterion 15 never runs on.
 
 The thresholds come from the reference-video study (first word at 0.0 s, 10 to 16 word opening
 statements), not from the three calibration videos, which are long cuts the check never runs on. Re-measure
@@ -392,7 +403,7 @@ video paths. The skill also lists the single commands (`aideos render`, `reel`, 
 | 11 | accuracy_honesty | No | Every number, chart, and label is grounded in the narration; zero fabricated numbers or misleading visuals. |
 | 12 | loudness_mix | No | Audio loudness normalized to -14 to -18 LUFS integrated, true peak <= -1 dBFS, background music ducked cleanly. |
 
-Supplemental: When `design/look.json` is available, `aideos review` also reports supplemental criterion 13 (`plan-adherence`: Look plan adherence) as a non-gating rendered-output check (non-gate until calibrated on the proof and two or three more films). This review score is separate from the design build gate; see [Production pipeline](PRODUCTION_PIPELINE.md#look-and-design-delivery). For reel reviews, deterministic facts also enforce the hard gate `reel_length`: container duration <= 179 s including the end card. This gate overrides any model pass when exceeded, and it fails when ffprobe cannot measure the duration (the facts then say the duration was not measured and give no duration timestamp).
+Supplemental: When `design/look.json` is available, `aideos review` also reports supplemental criterion 13 (`plan-adherence`: Look plan adherence) as a non-gating rendered-output check (non-gate until calibrated on the proof and two or three more films). This review score is separate from the design build gate; see [Production pipeline](PRODUCTION_PIPELINE.md#look-and-design-delivery). For reel reviews, deterministic facts also enforce the hard gate `reel_length`: container duration <= 179 s including the end card, and criterion 15 (`hook`) is gating too ([Reel hook](#reel-hook-criterion-15)). The length gate overrides any model pass when exceeded, and it fails when ffprobe cannot measure the duration (the facts then say the duration was not measured and give no duration timestamp).
 
 Run `bun run eval:look -- --plans <look.json-or-directory> [--min percent]` before changing look-treatment criteria wording.
 

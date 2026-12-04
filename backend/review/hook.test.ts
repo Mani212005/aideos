@@ -11,7 +11,11 @@ import { evaluateCriteria, reelHook, type ReviewInputs } from "./criteria";
 import type { Narration } from "./speech";
 import { THRESHOLDS } from "./thresholds";
 import type { ReviewWord, VideoFacts } from "./types";
-import type { FilmFacts } from "./source";
+import { readPictureRights, readPictureSpans, type FilmFacts } from "./source";
+import type { Film } from "../../src/dl/schema";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 
 // Builds timed narration from a sentence list: every word lasts `wordSec` and follows the previous one with no gap.
 function narrate(sentences: string[], startSec = 0, wordSec = 0.3): Narration {
@@ -31,7 +35,7 @@ const hook = (n: Narration | null) => reelHook(n);
 test("hook: a 13 word statement of fact voiced at 0.0 s passes with its measurements", () => {
   const r = hook(narrate([OPENER, "Here is why."]));
   assert.equal(r.key, "hook");
-  assert.equal(r.gate, false);
+  assert.equal(r.gate, true);
   assert.equal(r.status, "pass");
   assert.equal(r.metrics.firstSentenceWords, 13);
   assert.equal(r.metrics.firstWordStartSec, 0);
@@ -123,10 +127,11 @@ test("hook: criterion 15 is evaluated on reel reviews only", () => {
   assert.equal(byKey(evaluateCriteria(reelInputs(n, { format: "long", video: { ...VIDEO, width: 1920, height: 1080 } })), "hook"), undefined);
 });
 
-test("hook: a failed hook is a soft failure that never fails a gate", () => {
+// Owner answer 2026-12-01 (story algorithm page, Q4): the reel hook check is gating, so a weak hook stops a release.
+test("hook: a failed hook is a gating failure (owner decision 2026-12-01)", () => {
   const r = byKey(evaluateCriteria(reelInputs(narrate([OPENER], 1))), "hook")!;
   assert.equal(r.status, "fail");
-  assert.equal(r.gate, false);
+  assert.equal(r.gate, true);
 });
 
 // The captain's 2026-11-21 pace decision ("I feel that 1.2x of the speed would really fit this nicely"):
@@ -201,4 +206,93 @@ test("house pace (2026-11-21): the mean beat may be at most 10 s and shorter is 
   const long = pacingOf([10, 12, 11]);
   assert.equal(long.status, "fail");
   assert.match(long.summary, /mean beat lasts 11 s \(max 10 s\)/);
+});
+
+// Owner answer 2026-12-01 (Q3): every reel carries the real image hook. Green list images only; anything else needs the owner's yes.
+const pics = (pictures: NonNullable<FilmFacts["pictures"]>, pictureRights: FilmFacts["pictureRights"] = null): FilmFacts => ({ pictures, pictureRights } as unknown as FilmFacts);
+const GOOD = narrate([OPENER, "Here is why."]);
+
+test("hook image: a reel with no real picture in the opening passes with a fallback line that names what is missing and what to do", () => {
+  const r = reelHook(GOOD, pics([{ id: "late", kind: "image", src: "chart.png", startSec: 3, endSec: 6 }]));
+  assert.equal(r.status, "pass");
+  assert.equal(r.metrics.hookImage, "none");
+  assert.match(r.summary, /no real image in the first seconds/);
+  assert.match(r.summary, /green-list picture/);
+  assert.match(r.summary, /evidence\/hook-rights\.json/);
+  assert.match(r.summary, /owner's yes/);
+});
+
+test("hook image: a green-list picture in the opening passes and is named", () => {
+  const r = reelHook(GOOD, pics([{ id: "i", kind: "image", src: "chart.png", startSec: 0, endSec: 3 }], { "chart.png": { rights: "green" } }));
+  assert.equal(r.status, "pass");
+  assert.equal(r.metrics.hookImage, "green");
+  assert.match(r.summary, /real image in the hook: chart\.png \(green list\)/);
+});
+
+test("hook image: a picture that is not green list fails loudly naming the owner's yes", () => {
+  const cases: Array<[string, FilmFacts["pictureRights"], RegExp]> = [
+    ["no record", null, /rights unclear/],
+    ["amber", { "scene.mp4": { rights: "amber" } }, /amber/],
+    ["red", { "scene.mp4": { rights: "red" } }, /red list/],
+  ];
+  for (const [name, rights, why] of cases) {
+    const r = reelHook(GOOD, pics([{ id: "v", kind: "video", src: "scene.mp4", startSec: 0.5, endSec: 3.5 }], rights));
+    assert.equal(r.status, "fail", name);
+    assert.equal(r.gate, true, name);
+    assert.match(r.summary, why, name);
+    assert.match(r.summary, /needs the owner's yes/, name);
+    assert.match(r.fix ?? "", /main firstmate/, name);
+    assert.equal(r.evidence[r.evidence.length - 1]?.t, 0.5, name);
+  }
+});
+
+test("hook image: a good voice hook with no film data is not failed on its picture", () => {
+  const r = reelHook(GOOD);
+  assert.equal(r.status, "pass");
+  assert.equal(r.metrics.hookImage, "not measured");
+});
+
+test("hook image: a scene-film picture shown in the opening is read as a picture span", () => {
+  const picture = (assetId: string, opacity: number, extra: object = {}) => ({ assetId, raster: { src: `${assetId}.png`, width: 10, height: 10, sha256: "0".repeat(64) }, opacity, ...extra });
+  const film = {
+    scene: {
+      fps: 30,
+      durationFrames: 300,
+      background: { assetId: "plate", svgSource: "plate.svg", opacity: 1 },
+      props: [
+        picture("shown", 1),
+        picture("late", 0, { tracks: [{ trackId: "opacity", keyframes: [{ frame: 60, value: 0 }, { frame: 150, value: 1 }] }] }),
+        picture("hidden", 0),
+      ],
+    },
+  } as unknown as Film;
+  assert.deepEqual(readPictureSpans(film), [
+    { id: "shown", kind: "image", src: "shown.png", startSec: 0, endSec: 10 },
+    { id: "late", kind: "image", src: "late.png", startSec: 2, endSec: 10 },
+  ]);
+  const r = reelHook(GOOD, { pictures: readPictureSpans(film) } as FilmFacts);
+  assert.equal(r.status, "fail");
+  assert.match(r.summary, /needs the owner's yes/);
+});
+
+test("hook image: picture spans come from image overlays and footage clips, and rights records from the evidence file", () => {
+  const film = {
+    overlayClips: [{ id: "o1", kind: "image", position: 1, start: 0, end: 2, opacity: 1, payload: { src: "a.png", scale: 1 } }, { id: "t1", kind: "text", position: 0, start: 0, end: 1, opacity: 1, payload: { text: "x", size: "headline" } }],
+    videoClips: [{ id: "v1", src: "b.mp4", position: 0, start: 2, end: 6, speed: 2, opacity: 1, volume: 1 }],
+  } as unknown as Film;
+  assert.deepEqual(readPictureSpans(film), [
+    { id: "o1", kind: "image", src: "a.png", startSec: 1, endSec: 3 },
+    { id: "v1", kind: "video", src: "b.mp4", startSec: 0, endSec: 2 },
+  ]);
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "hook-rights-"));
+  try {
+    assert.equal(readPictureRights(dir), null);
+    fs.mkdirSync(path.join(dir, "evidence"));
+    fs.writeFileSync(path.join(dir, "evidence", "hook-rights.json"), JSON.stringify({ pictures: { "a.png": { rights: "green", note: "own" }, "b.mp4": { rights: "purple" } } }));
+    assert.deepEqual(readPictureRights(dir), { "a.png": { rights: "green", note: "own" } });
+    fs.writeFileSync(path.join(dir, "evidence", "hook-rights.json"), "{ not json");
+    assert.equal(readPictureRights(dir), null);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });

@@ -602,7 +602,7 @@ export function evaluateCriteria(i: ReviewInputs): CriterionResult[] {
   const reel = (i.format ?? (i.video.width < i.video.height ? "reel" : "long")) === "reel";
   const criteria = [persistentStage(i), carryOver(i), planAdherence(i), cueTiming(i), camera(i), captions(i), readability(i), overlap(i), audioSync(i), pacing(i, reel ? i.pacingProfile ?? "default" : "default"), grounding(i), loudness(i)];
   if (i.narration?.timed) criteria.push(narrationFlow(i));
-  if (reel) criteria.push(reelLength(Math.max(i.video.durationSec, i.video.containerDurationSec ?? 0, i.video.audioDurationSec ?? 0)), reelHook(i.narration));
+  if (reel) criteria.push(reelLength(Math.max(i.video.durationSec, i.video.containerDurationSec ?? 0, i.video.audioDurationSec ?? 0)), reelHook(i.narration, i.film));
   return criteria;
 }
 
@@ -668,31 +668,84 @@ function endsSentence(word: string): boolean {
   return isSentenceEndingWord(word);
 }
 
-// Criterion 15: the reel opens on a hook, measured on the narration's first word and first sentence (reel reviews only, non-gating).
-export function reelHook(narration: Narration | null): CriterionResult {
+/** The fallback line for a reel whose opening has no real picture: it passes, and says what is missing and what to do. */
+const HOOK_IMAGE_FALLBACK =
+  "no real image in the first seconds, so the plain fact hook stands (not a failure). "
+  + "To use the real-image hook, add a green-list picture (own screen recording, public chart or release post with credit, openly licensed) in the first seconds and record it in evidence/hook-rights.json; "
+  + "a picture that is not on the green list needs the owner's yes through the main firstmate";
+
+/** What the real-image part of the hook check found in the opening seconds. */
+interface HookImageVerdict {
+  /** Why the hook fails on its picture; empty when it passes. */
+  failures: string[];
+  /** The line added to a passing summary: the picture used, or the fallback line. */
+  note: string;
+  metrics: CriterionResult["metrics"];
+  evidence: Evidence[];
+}
+
+// Checks the real picture in the hook window against the owner's green list: none passes with a fallback line, a non-green one fails naming the owner's yes.
+function hookImage(film: FilmFacts | null): HookImageVerdict {
+  const windowSec = T.hook.imageWindowSec;
+  if (!film?.pictures) return { failures: [], note: "real image not checked: no film data", metrics: { hookImage: "not measured", hookImageWindowSec: windowSec }, evidence: [] };
+  const inWindow = film.pictures.filter((p) => p.startSec < windowSec && p.endSec > 0).sort((a, b) => a.startSec - b.startSec);
+  if (inWindow.length === 0) return { failures: [], note: HOOK_IMAGE_FALLBACK, metrics: { hookImage: "none", hookImageWindowSec: windowSec }, evidence: [] };
+  const failures: string[] = [];
+  const evidence: Evidence[] = [];
+  const greens: string[] = [];
+  for (const p of inWindow) {
+    const record = film.pictureRights?.[p.src];
+    const what = `${p.kind === "video" ? "footage clip" : "image"} "${p.src}"`;
+    if (record?.rights === "green") {
+      greens.push(p.src);
+      continue;
+    }
+    const why = !record
+      ? "rights unclear (no green-list record in evidence/hook-rights.json)"
+      : record.rights === "amber"
+        ? "amber (news photos of named people, social screenshots or a lab's launch clip)"
+        : "red list (film, TV, sports, music or news agency material)";
+    failures.push(`the opening ${what} is ${why}: it needs the owner's yes before this reel ships`);
+    evidence.push({ t: Math.max(0, p.startSec), note: `${what} shows from ${round(p.startSec, 2)} s and is not on the green list` });
+  }
+  return {
+    failures,
+    note: failures.length ? "" : `real image in the hook: ${greens.join(", ")} (green list)`,
+    metrics: { hookImage: failures.length ? "needs owner yes" : "green", hookImageWindowSec: windowSec, hookImageCount: inWindow.length, hookImageNotGreen: failures.length },
+    evidence,
+  };
+}
+
+// Criterion 15: the reel opens on a hook (gating): first word and first sentence on the narration, plus a real green-list picture when the opening has one.
+export function reelHook(narration: Narration | null, film: FilmFacts | null = null): CriterionResult {
   const name = "Reel hook";
-  if (!narration?.timed || narration.words.length === 0) return skipped(15, "hook", name, false, "needs timed narration words");
+  if (!narration?.timed || narration.words.length === 0) return skipped(15, "hook", name, true, "needs timed narration words");
   const words = narration.words;
   const end = words.findIndex((w) => endsSentence(w.word));
   // Word timings without sentence punctuation cannot say where the first sentence stops, so nothing is guessed.
-  if (end < 0) return skipped(15, "hook", name, false, "the narration words carry no sentence punctuation, so the first sentence cannot be measured");
+  if (end < 0) return skipped(15, "hook", name, true, "the narration words carry no sentence punctuation, so the first sentence cannot be measured");
   const sentence = words.slice(0, end + 1);
   const count = sentence.filter((w) => /[a-z0-9]/i.test(w.word)).length;
   const text = sentence.map((w) => w.word).join(" ").toLowerCase().replace(/[\u2018\u2019]/g, "'").trim();
   const greeting = GREETING_OPENERS.some((re) => re.test(text));
   const firstStart = words[0].start;
-  const failures: string[] = [];
-  if (firstStart >= T.hook.firstWordMaxSec) failures.push(`the voice starts at ${round(firstStart, 2)} s (must start before ${T.hook.firstWordMaxSec} s)`);
-  if (count < T.hook.sentenceWordsMin || count > T.hook.sentenceWordsMax) failures.push(`the first sentence is ${count} words (must be ${T.hook.sentenceWordsMin} to ${T.hook.sentenceWordsMax})`);
-  if (greeting) failures.push("the first sentence is a greeting or an intro instead of a statement of fact");
+  const voiceFailures: string[] = [];
+  if (firstStart >= T.hook.firstWordMaxSec) voiceFailures.push(`the voice starts at ${round(firstStart, 2)} s (must start before ${T.hook.firstWordMaxSec} s)`);
+  if (count < T.hook.sentenceWordsMin || count > T.hook.sentenceWordsMax) voiceFailures.push(`the first sentence is ${count} words (must be ${T.hook.sentenceWordsMin} to ${T.hook.sentenceWordsMax})`);
+  if (greeting) voiceFailures.push("the first sentence is a greeting or an intro instead of a statement of fact");
+  const image = hookImage(film);
+  const failures = [...voiceFailures, ...image.failures];
+  const fixes: string[] = [];
+  if (voiceFailures.length) fixes.push("Open the reel on a 10 to 16 word statement of fact or paradox with no greeting or intro, and start the voice at the very start of the film.");
+  if (image.failures.length) fixes.push("Get the owner's yes for the named picture through the main firstmate, or replace it with a green-list picture (own screen recording, public chart or release post with credit, openly licensed) recorded in evidence/hook-rights.json, or take it out of the opening seconds so the plain fact hook stands. Never use it silently.");
   return {
-    id: 15, key: "hook", name, gate: false,
+    id: 15, key: "hook", name, gate: true,
     status: failures.length ? "fail" : "pass", score: Math.round(clamp(4 - failures.length * 1.5, 0, 4) * 10) / 10,
-    summary: failures.length ? failures.join("; ") : `the voice starts at ${round(firstStart, 2)} s on a ${count} word opening sentence`,
-    metrics: { firstWordStartSec: round(firstStart, 2), firstSentenceWords: count, greetingOpener: greeting },
+    summary: failures.length ? failures.join("; ") : `the voice starts at ${round(firstStart, 2)} s on a ${count} word opening sentence; ${image.note}`,
+    metrics: { firstWordStartSec: round(firstStart, 2), firstSentenceWords: count, greetingOpener: greeting, ...image.metrics },
     threshold: { firstWordMaxSec: T.hook.firstWordMaxSec, sentenceWordsMin: T.hook.sentenceWordsMin, sentenceWordsMax: T.hook.sentenceWordsMax },
-    evidence: [{ t: firstStart, note: `first word "${words[0].word}" starts here` }],
-    fix: failures.length ? "Open the reel on a 10 to 16 word statement of fact or paradox with no greeting or intro, and start the voice at the very start of the film." : undefined,
+    evidence: [{ t: firstStart, note: `first word "${words[0].word}" starts here` }, ...image.evidence],
+    fix: fixes.length ? fixes.join(" ") : undefined,
   };
 }
 

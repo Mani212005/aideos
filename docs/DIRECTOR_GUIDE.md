@@ -55,6 +55,23 @@ While your artistic choices are completely free, your screenplay must respect th
 
 ---
 
+## Story algorithm
+
+The owner approved this algorithm for every reel (2026-12-01). Length target: about 90 s (1:30). The summary list is in [GOOD_VIDEO.md](GOOD_VIDEO.md#the-story-algorithm); the craft rules are these.
+
+1. **Choose the real image** before you write: the thing people want to watch right now, shown as a real picture (topical hook trick). It goes on every reel. Green-list images only (see [GOOD_VIDEO.md](GOOD_VIDEO.md#the-story-algorithm)). An amber or red picture needs the owner's yes through the main firstmate and is never used silently.
+2. **0 to 3 s, show the image as it is.** Do not change its pixels. Push in to one region, box it, show the source name.
+3. **First sentence** is a fact or paradox (rules 1 and 2 of [Reel hook](#reel-hook)).
+4. **Bridge** in sentence 2 or 3: point at one detail inside the image and turn to how or why.
+5. **Problem, then build.** State the problem in one sentence. Each beat builds on the one before. Pace follows the [house pace](GOOD_VIDEO.md#house-pace).
+6. **Payoff.** One beat restates the result with pictures the viewer already saw.
+7. **Twist.** The last line is a few words that recast the opening claim.
+8. **End card** in the last 3 to 4 s.
+
+No green-list image for the topic: write the plain fact hook of step 3, and expect the review to say "no real image" in its criterion 15 line. That is a pass with a fallback line, not a failure.
+
+---
+
 ## Reel hook
 
 The reel's condensed narration (the reel cut, `aideos reel brief`) follows these rules. They are craft
@@ -70,7 +87,8 @@ shots or voice.
    happens inside"), and the picture starts showing the mechanism there.
 4. **End on a short twist**: the last line is a few words that recast the opening claim, not a recap.
 
-`aideos review` checks rules 1 and 2 on the reel as criterion 15, `hook` (see [REVIEW.md](REVIEW.md)).
+`aideos review` checks rules 1 and 2 on the reel as criterion 15, `hook`, which is a gate (see [REVIEW.md](REVIEW.md#reel-hook-criterion-15)).
+It also checks any real picture in the first 3 s against the green list: a non-green picture fails and names the owner's yes; no picture passes with a fallback line.
 The pivot and the twist are judged by the model review.
 
 ---
