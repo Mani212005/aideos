@@ -7,6 +7,7 @@
 import js from "@eslint/js";
 import reactHooks from "eslint-plugin-react-hooks";
 import globals from "globals";
+import { builtinModules } from "node:module";
 import tseslint from "typescript-eslint";
 
 /** The shared base: ESLint's and typescript-eslint's recommended rules, and the two React Hooks rules. */
@@ -24,6 +25,16 @@ const base = [
       "@typescript-eslint/no-empty-object-type": "off",
     },
   },
+];
+
+const nodeBuiltins = builtinModules.map((name) => ({
+  name,
+  message: "Keep shared and browser film modules usable without Node.",
+}));
+const nodeBuiltinPattern = { group: ["node:*"], message: "Keep shared and browser film modules usable without Node." };
+const browserFilmPatterns = [
+  nodeBuiltinPattern,
+  { group: ["**/backend/**", "**/scripts/**", "**/test_fixtures/**"], message: "Keep browser film code independent of Node and test layers." },
 ];
 
 /**
@@ -92,13 +103,52 @@ export default [
   {
     // Browser film code cannot depend on Node tools or test-only sources.
     files: ["src/**/*.{ts,tsx}"],
-    rules: { "no-restricted-imports": ["error", { patterns: [{ group: ["**/backend/**", "**/scripts/**", "**/test_fixtures/**"], message: "Keep browser film code independent of Node and test layers." }] }] },
+    rules: { "no-restricted-imports": ["error", { paths: nodeBuiltins, patterns: browserFilmPatterns }] },
+  },
+  {
+    files: ["src/dl/fullScreenHeroLayout.ts"],
+    rules: {
+      "no-restricted-imports": ["error", {
+        paths: [...nodeBuiltins, { name: "remotion", message: "Keep shared frame geometry independent of Remotion." }],
+        patterns: [...browserFilmPatterns, { group: ["@remotion/*"], message: "Keep shared frame geometry independent of Remotion." }],
+      }],
+    },
   },
   {
     // Production backend modules cannot depend on scripts or fixture data.
     files: ["backend/**/*.{ts,tsx}"],
     ignores: ["**/*.test.ts", "**/*.journey.ts", "**/*.live.ts", "backend/testSupport/**", "backend/journeys/**"],
     rules: { "no-restricted-imports": ["error", { patterns: [{ group: ["**/scripts/**", "**/test_fixtures/**"], message: "Keep production backend code independent of scripts and fixtures." }] }] },
+  },
+  {
+    // The editor and Remotion load these same data-only modules.
+    files: [
+      "backend/scriptIntake.ts",
+      "backend/editContext/**/*.ts",
+      "backend/editPlanner/interpreter.ts",
+      "backend/timeline/{drag_machine,voiceover_engine}.ts",
+    ],
+    ignores: ["**/*.test.ts"],
+    rules: {
+      "no-restricted-imports": ["error", {
+        paths: nodeBuiltins,
+        patterns: [
+          nodeBuiltinPattern,
+          { group: ["**/scripts/**", "**/test_fixtures/**"], message: "Keep production backend code independent of scripts and fixtures." },
+        ],
+      }],
+    },
+  },
+  {
+    files: ["editor/**/*.{ts,tsx}"],
+    rules: {
+      "no-restricted-imports": ["error", {
+        patterns: [{
+          regex: "(?:^|/)src/dl/(?:films(?:/|$)|activeFilm(?:\\.ts)?$)",
+          message: "Load the film through the Studio project instead of importing a generated Remotion shadow.",
+        }],
+      }],
+    },
   },
   {
     files: LEGACY_ANY,
