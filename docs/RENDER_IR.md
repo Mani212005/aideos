@@ -43,7 +43,7 @@ particles may appear in one document. No emitter writes `/6` either. See
 
 P2.4a of Phase 2 added `aideos.render/7`: a strict superset of `/6` that adds the `underlay`, frame-space nodes drawn
 between the background and the stage. The emitter writes `/7` only for a node-graph film whose theme has a texture it lowers there
-(the `blueprint-grid` and `subtle-dots` patterns, and since P2.4b the `paper-fibers` grain, which Chrome draws as a flat darkening; a vector scene film on a textured theme has no underlay, because SceneView paints the plain canvas over the texture in Chrome, see P2.4c in docs/NATIVE_RENDERER.md; a Three stage or character film on a textured theme is refused until it is measured); every other film is written as before. See [The underlay](#the-underlay-aideosrender7).
+(the `blueprint-grid` and `subtle-dots` patterns, and since P2.4b the `paper-fibers` grain, which Chrome draws as a flat darkening; a 2D vector scene film has no underlay, because both renderers use the plain theme canvas under a 2D scene, see P2.4c in docs/NATIVE_RENDERER.md; a Three stage or character film on a textured theme is refused until it is measured); every other film is written as before. See [The underlay](#the-underlay-aideosrender7).
 
 P2.8a of Phase 2 added `aideos.render/8`: a strict superset of `/7` with the same structure, whose overlay may also hold
 `svg` nodes (a device drawn in a card, such as a Plot). The emitter writes `/8` only for a film whose card draws such a
