@@ -8,9 +8,9 @@ import type { Film } from "../../src/dl/schema";
 import type { EmitResult } from "../renderIr/emit";
 import type { RenderProfile } from "../renderJob";
 import type { ProductionFormat } from "../pipeline/types";
-import type { ContentStore } from "./contentStore";
+import type { ObjectStore } from "./contentStore";
 import type { SubmitResult, TaskQueue } from "./queue";
-import { canonicalJson, type Digest, type PriorityClass, type TaskPayload, type TaskSpec } from "./taskSpec";
+import { canonicalJson, inputDigests, type Digest, type PriorityClass, type TaskPayload, type TaskSpec } from "./taskSpec";
 
 export interface FilmTaskRequest {
   film: Film;
@@ -25,7 +25,7 @@ export interface FilmTaskRequest {
 }
 
 /** Stores the IR, the package files and the film snapshot, and returns the spec and payload that name them. */
-export async function stageFilmTask(store: ContentStore, request: FilmTaskRequest): Promise<{ spec: TaskSpec; payload: TaskPayload }> {
+export async function stageFilmTask(store: ObjectStore, request: FilmTaskRequest): Promise<{ spec: TaskSpec; payload: TaskPayload }> {
   const ir = await store.putBytes(canonicalJson(request.emitted.ir));
   const assetDigests: Record<string, Digest> = {};
   for (const file of request.emitted.files) {
@@ -40,7 +40,7 @@ export async function stageFilmTask(store: ContentStore, request: FilmTaskReques
 }
 
 /** Stages and submits one film in one format. A repeat is a cache hit while its output is still in the store. */
-export async function submitFilmTask(deps: { queue: TaskQueue; store: ContentStore }, request: FilmTaskRequest): Promise<SubmitResult> {
+export async function submitFilmTask(deps: { queue: TaskQueue; store: ObjectStore }, request: FilmTaskRequest): Promise<SubmitResult> {
   /** Stages the inputs and enqueues the task. */
   const submitOnce = async (): Promise<SubmitResult> => {
     const staged = await stageFilmTask(deps.store, request);
@@ -57,8 +57,11 @@ export async function submitFilmTask(deps: { queue: TaskQueue; store: ContentSto
   // A collection that ran between staging and enqueueing could have removed a reused input; stage again once.
   if (result.outcome === "enqueued" || result.outcome === "parked" || result.outcome === "coalesced") {
     const task = await deps.queue.get(result.id);
-    const missing = task ? [task.spec.irHash, ...Object.values(task.spec.assetDigests), task.payload.filmDigest].filter((d) => !deps.store.has(d)) : [];
-    if (missing.length) await submitOnce();
+    for (const digest of task ? inputDigests(task.spec, task.payload) : []) {
+      if (await deps.store.has(digest)) continue;
+      await submitOnce();
+      break;
+    }
   }
   return result;
 }

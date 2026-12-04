@@ -7,7 +7,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import type { TaskQueue } from "./queue";
-import { directoryBytes, type ContentStore } from "./contentStore";
+import { directoryBytes, type StoreMaintenance } from "./contentStore";
 
 /** The name of the directory a worker renders one attempt in: the first 16 hex digits of the task id and the attempt number. */
 export function attemptDirName(taskId: string, attempt: number): string {
@@ -28,8 +28,8 @@ export interface SweepReport {
 export interface JanitorOptions {
   workRoot: string;
   queue: TaskQueue;
-  /** Stores whose unfinished puts are swept (the shared store and the worker cache). */
-  stores?: ContentStore[];
+  /** Local stores whose unfinished puts are swept. */
+  stores?: Pick<StoreMaintenance, "sweepTmp">[];
   /** A worker not heard from for this long is dead and its whole directory goes. */
   workerStaleMs: number;
   /** Unfinished puts older than this go; a live put finishes well within it. */

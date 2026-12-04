@@ -1,6 +1,6 @@
 /**
- * File Description: Where a farm keeps its files: the queue database, the content store, the worker cache, the one temp root of the workers and the load-test logs, all under one root directory (`AIDEOS_FARM_DIR`, or `~/.aideos/farm`).
- * Inputs and outputs: an optional root directory -> the absolute paths of the farm's parts.
+ * File Description: Resolves the farm's queue, store and logs under the farm root, and cache and attempts under a host-local root.
+ * Inputs and outputs: optional farm and host root directories -> the absolute paths of the farm's parts.
  * Used by: scripts/farm.ts and backend/farm/loadTest.ts.
  */
 
@@ -14,7 +14,7 @@ export interface FarmPaths {
   queueFile: string;
   storeDir: string;
   cacheDir: string;
-  /** The temp root: every worker's private directory lives under it. */
+  /** The temp root for the workers on this host. */
   workRoot: string;
   logsDir: string;
 }
@@ -24,8 +24,16 @@ export function farmRoot(explicit?: string, env: NodeJS.ProcessEnv = environment
   return path.resolve(explicit ?? env.AIDEOS_FARM_DIR ?? path.join(os.homedir(), ".aideos", "farm"));
 }
 
-/** The paths of every part of a farm. */
-export function farmPaths(root: string = farmRoot()): FarmPaths {
+/** Keeps the existing one-root layout unless a separate host root is supplied. */
+export function farmPaths(root: string = farmRoot(), hostRoot: string = root): FarmPaths {
   const base = path.resolve(root);
-  return { root: base, queueFile: path.join(base, "queue.sqlite"), storeDir: path.join(base, "store"), cacheDir: path.join(base, "cache"), workRoot: path.join(base, "work"), logsDir: path.join(base, "logs") };
+  const host = path.resolve(hostRoot);
+  return {
+    root: base,
+    queueFile: path.join(base, "queue.sqlite"),
+    storeDir: path.join(base, "store"),
+    cacheDir: path.join(host, "cache"),
+    workRoot: path.join(host, "work"),
+    logsDir: path.join(base, "logs"),
+  };
 }
