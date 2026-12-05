@@ -1,5 +1,5 @@
 /**
- * File Description: Measures the music-to-narration gap from isolated production mixer stems during speech, as the shared voice activity machine defines it.
+ * File Description: Measures the music-to-narration gap from isolated production mixer stems during speech, as the shared voice activity machine defines it. The stems come from the native mixer: the emitter's own audio resolution (`resolveAudio`, the one description of every gain and duck the delivered film carries) is split into a narration bus and a music bus and mixed by `aideos-encode --mix-wav`, with no Remotion and no browser. A film the native renderer does not draw (nativeSupport refuses it, including its legacy audio) is delivered by Remotion, so it, and any machine without the built native binaries, keeps the Remotion ReviewAudio render as its fallback.
  * Inputs and outputs: Film and delivery format -> measured 400 ms speech-window level gaps or an explicit unavailable reason.
  * Used by: backend/review/review.ts and backend/review/music.test.ts (D6).
  */
@@ -11,8 +11,10 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { normalizeFilmSoundtrack, type Film } from "../../src/dl/schema";
-import type { DeliveryFormat } from "../../src/dl/delivery";
+import { deliveryTimeline, type DeliveryFormat } from "../../src/dl/delivery";
 import { stagePublicDir } from "../pipeline/render";
+import { nativeSupport, resolveAudio } from "../renderIr/emit";
+import { nativeBinaryProblem, nativeRendererBinary, resolveRepoPath } from "../nativeRenderer";
 import {
   ACTIVITY_FRAME_SEC, activeRunsFromLevels, buildVoiceTimeline, isActiveLevel, rollupLevels, speechWindowFlags,
 } from "../../src/dl/audio/voiceActivity";
@@ -81,24 +83,89 @@ async function levels(file: string, samples: number): Promise<number[]> {
   return values;
 }
 
-// Renders both buses through Soundtrack so trims, envelopes, retiming, ducking and chapter overlaps match delivery.
+/** The two buses the review measures: the narration spine (with the end card's spoken line) and the music beds. */
+type Stem = "narration" | "music";
+
+/**
+ * Why this film's stems are not measured on the native mixer (null when they are). The stems must be the mix that
+ * ships: a film the native renderer draws is delivered with the native mixer's audio, so its stems come from the
+ * emitter's resolution and `aideos-encode`; a film `nativeSupport` refuses (it includes the legacy audio the emitter
+ * does not resolve) is delivered by Remotion, so its stems stay on the Remotion ReviewAudio render. The two mixers
+ * differ by design in one place: Remotion's plain Audio tag lowers a mono narration by 3 dB where the native mixer
+ * copies it to both channels at unity.
+ */
+function nativeStemBlocker(film: Film, format: DeliveryFormat, binary = nativeRendererBinary()): string | null {
+  const problem = nativeBinaryProblem(binary);
+  if (problem) return problem;
+  if (!fs.existsSync(encodeBinary(binary))) return `the native encoder binary is not built (${encodeBinary(binary)})`;
+  const reasons = nativeSupport(film, format);
+  return reasons.length ? `the native renderer does not draw this film (${reasons.slice(0, 3).join("; ")}${reasons.length > 3 ? `; and ${reasons.length - 3} more` : ""})` : null;
+}
+
+// Finds the aideos-encode binary, which `cargo build` places beside the renderer.
+function encodeBinary(renderBinary: string): string {
+  return path.join(path.dirname(renderBinary), "aideos-encode");
+}
+
+// Whether an emitted audio clip belongs to a bus: the voiceover and end card voice are narration, library sections are music, and effects are neither.
+function belongsToStem(clipId: string, stem: Stem): boolean {
+  return stem === "narration" ? clipId === "voiceover" || clipId === "end-card-voice" : clipId.startsWith("music-");
+}
+
+// Mixes one bus of the emitter's resolved audio to a stereo float WAV with aideos-encode, the way the delivered mp4's audio is mixed.
+async function mixStemNatively(film: Film, format: DeliveryFormat, stem: Stem, output: string, work: string): Promise<void> {
+  const delivery = deliveryTimeline(film, format);
+  const audio = resolveAudio(film, delivery);
+  const fps = film.fps;
+  const clips = audio.clips.filter((clip) => belongsToStem(clip.id, stem)).map((clip) => {
+    const source = audio.sources.find((entry) => entry.path === audio.assets.find((asset) => asset.id === clip.asset)?.path);
+    if (!source) throw new Error(`emitted audio clip ${clip.id} has no source file`);
+    return {
+      path: resolveRepoPath(source.source),
+      role: "voice",
+      startSec: clip.startFrame / fps,
+      durationSec: clip.durationFrames / fps,
+      sourceStartSec: clip.sourceStartMs / 1000,
+      gain: clip.gain,
+      gainEnvelope: clip.gainEnvelope.map((key) => ({ timeSec: key.frame / fps, gain: key.value })),
+    };
+  });
+  // Every gain and duck is already in each clip's envelope, so no speech needs measuring and nothing ducks twice.
+  const plan = path.join(work, `${stem}-plan.json`);
+  fs.writeFileSync(plan, JSON.stringify({ speech: [], clips }));
+  await execute(encodeBinary(nativeRendererBinary()), ["--mix-wav", output, "--audio-plan", plan,
+    "--duration-sec", String(delivery.totalFrames / fps)], { maxBuffer: 4 * 1024 * 1024, timeout: 10 * 60 * 1000 });
+}
+
+// Renders one bus through the Remotion Soundtrack component (the fallback for films the native mixer does not resolve yet).
+async function renderStemWithRemotion(film: Film, format: DeliveryFormat, stem: Stem, output: string, work: string, publicDir: ReturnType<typeof stagePublicDir>): Promise<void> {
+  const props = path.join(work, "props.json");
+  fs.writeFileSync(props, JSON.stringify({ film, format, stem }));
+  await execute("npx", ["remotion", "render", "src/dl/reviewAudio.tsx", "ReviewAudio", output,
+    `--props=${props}`, "--codec=wav", "--log=error", "--concurrency=2",
+    ...(publicDir ? [`--public-dir=${publicDir.dir}`] : [])],
+  { cwd: ROOT, maxBuffer: 4 * 1024 * 1024, timeout: 30 * 60 * 1000 });
+}
+
+// Renders both buses through the production mixer so trims, envelopes, retiming, ducking and chapter overlaps match delivery.
 export async function measureMusicUnderVoice(film: Film, format: DeliveryFormat, onProgress?: (message: string) => void): Promise<MusicUnderVoice> {
   const soundtrack = normalizeFilmSoundtrack(film);
   if (!soundtrack.sections.length && !film.audioClips?.some((clip) => clip.channel === "music")) return { status: "absent" };
   const work = fs.mkdtempSync(path.join(os.tmpdir(), "aideos-review-stems-"));
   let publicDir: ReturnType<typeof stagePublicDir> = null;
   try {
-    publicDir = stagePublicDir();
-    const measurements: Record<"narration" | "music", number[]> = { narration: [], music: [] };
+    const blocker = nativeStemBlocker(film, format);
+    if (blocker) {
+      onProgress?.(`measuring ${format} stems on Remotion: ${blocker}`);
+      // The Remotion fallback needs the staged public directory; the native mixer reads the package files directly.
+      publicDir = stagePublicDir();
+    }
+    const measurements: Record<Stem, number[]> = { narration: [], music: [] };
     for (const stem of ["narration", "music"] as const) {
       onProgress?.(`measuring ${format} ${stem} stem through the production mixer`);
-      const props = path.join(work, "props.json");
       const output = path.join(work, `${stem}.wav`);
-      fs.writeFileSync(props, JSON.stringify({ film, format, stem }));
-      await execute("npx", ["remotion", "render", "src/dl/reviewAudio.tsx", "ReviewAudio", output,
-        `--props=${props}`, "--codec=wav", "--log=error", "--concurrency=2",
-        ...(publicDir ? [`--public-dir=${publicDir.dir}`] : [])],
-      { cwd: ROOT, maxBuffer: 4 * 1024 * 1024, timeout: 30 * 60 * 1000 });
+      if (blocker) await renderStemWithRemotion(film, format, stem, output, work, publicDir);
+      else await mixStemNatively(film, format, stem, output, work);
       // Narration is read as 10 ms frames so speech is judged by the shared voice activity machine.
       measurements[stem] = await levels(output, stem === "narration" ? FRAME_SAMPLES : WINDOW_SAMPLES);
       fs.rmSync(output);
