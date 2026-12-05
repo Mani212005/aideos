@@ -8,20 +8,17 @@ import React from "react";
 import { Audio, Sequence, staticFile, useDelayRender, useVideoConfig } from "remotion";
 import { deliveryTimeline, formatForSize } from "./delivery";
 import { EndCardVoice } from "./EndCard";
-import { calculateDuckingVolume, type SpeechInterval } from "./audio/ducking";
+import { calculateDuckingVolume, voiceLevel, type SpeechInterval } from "./audio/ducking";
 import { buildVoiceTimeline } from "./audio/voiceActivity";
 import { getRetimedAudioRelPath } from "./audio/retime";
 import { normalizeFilmSoundtrack, type Film } from "./schema";
 import { totalFrames, type TimedShot } from "./camera";
 import {
-  dbGain, effectDuckGain, effectGain, isLibrarySource, mixSections, sectionEnvelope, speechGain, usesSectionMixer,
+  dbGain, effectDuckGain, effectGain, isLibrarySource, LEGACY_EFFECT_SEC, mixSections, sectionEnvelope, speechGain, usesSectionMixer,
   soundtrackItem, soundtrackItemSrc,
 } from "./audio/sectionMixer";
 
-export { normalizeFilmSoundtrack };
-
-// Default duration in seconds assigned to direct-file sfx without durationSec so their sequences unmount.
-const SFX_CLIP_DURATION = 1;
+export { normalizeFilmSoundtrack, voiceLevel };
 
 // Loads the ESM-only frame audio implementation when an authored section first needs it.
 const FrameAudio = React.lazy(async () => ({ default: (await import("@remotion/media")).Audio }));
@@ -43,12 +40,6 @@ export type SoundtrackProps = {
   musicSrc?: string;
   musicVolume?: number;
 };
-
-// Calculates narration volume level ramped at head and tail.
-export const voiceLevel = (frame: number, level: number, total: number) =>
-  level *
-  Math.min(1, frame / 6) *
-  Math.min(1, Math.max(0, total - frame) / 12);
 
 // Renders the shared soundtrack with ducked music, narration spine or clips, sound effects and end-card audio.
 export const Soundtrack: React.FC<SoundtrackProps> = ({
@@ -239,7 +230,7 @@ export const Soundtrack: React.FC<SoundtrackProps> = ({
             const mixedEffect = isLibrarySource(sfx);
             const item = mixedEffect ? soundtrackItem(sfx.item, sfx.sha256) : null;
             const sfxSrc = sfx.src || (item ? soundtrackItemSrc(item) : sfx.item);
-            const effectSec = item ? item.durationSec : (sfx.durationSec ?? SFX_CLIP_DURATION);
+            const effectSec = item ? item.durationSec : (sfx.durationSec ?? LEGACY_EFFECT_SEC);
             const durationInFrames = Math.max(1, Math.ceil(effectSec * effectiveFps));
             return (
               <Sequence key={`sfx-${idx}-${sfxSrc}`} from={startFrame} durationInFrames={durationInFrames}>

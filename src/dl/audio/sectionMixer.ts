@@ -25,6 +25,8 @@ export type MixedSection = {
   durationInFrames: number;
   trimBefore: number;
   gain: number;
+  /** The source's probed channel count (`sourceChannels`): a mono source's -3.01 dB upmix is folded into `gain`, since frame audio copies mono to both channels at unity. */
+  sourceChannels?: number;
   duck: boolean;
   fadeInFrames: number;
   fadeOutFrames: number;
@@ -62,6 +64,14 @@ export function usesSectionMixer(soundtrack: Soundtrack | undefined): soundtrack
 // Distinguishes a library identity from the source paths preserved by legacy normalization.
 export function isLibrarySource(source: { item: string; src?: string; sha256?: string }): boolean {
   return Boolean(source.sha256 || source.item !== source.src);
+}
+
+// Seconds a legacy effect file plays when it states no `durationSec`, so its sequence ends.
+export const LEGACY_EFFECT_SEC = 1;
+
+// The music level the delivered compositions pass to the soundtrack (src/dl/runtime.ts): 1 under an authored library section mix, else the legacy music volume.
+export function compositionMusicVolume(film: { soundtrack?: { sections: Array<{ item: string; src?: string; sha256?: string }> }; music?: { volume?: number } }): number {
+  return film.soundtrack?.sections.some(isLibrarySource) ? 1 : film.music?.volume ?? 1;
 }
 
 // Resolves a recorded library identity and refuses to substitute a changed item silently.
@@ -150,6 +160,7 @@ export function mixSections(soundtrack: Soundtrack, delivery: DeliveryTimeline):
       src, from, durationInFrames, trimBefore,
       gain: dbGain(soundtrack.mix.targetLufs - item.loudness.integratedLufs) * (section.volume ?? 1) *
         (section.sourceChannels === 1 ? Math.SQRT1_2 : 1),
+      sourceChannels: section.sourceChannels,
       duck: section.duckUnderVoiceover ?? true,
       fadeInFrames: fadeIn || Math.min(Math.round(0.25 * fps), durationInFrames),
       fadeOutFrames: last && available < to - from

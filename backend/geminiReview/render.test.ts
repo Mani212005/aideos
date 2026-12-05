@@ -31,6 +31,11 @@ for (const outcome of ["success", "failure", "missing-output"] as const) {
   test(`review render selects the requested film and restores active source after ${outcome}`, async (t) => {
     const original = readActiveFilmSource();
     t.after(() => restoreActiveFilmSource(original));
+    // The intercepted command is Remotion's, so the kill switch keeps the film on Remotion; its timeline audio clips
+    // used to send it there until the native renderer mixed them (slice 4), and with the binary built it now draws them.
+    const renderer = process.env.AIDEOS_RENDERER;
+    process.env.AIDEOS_RENDERER = "remotion";
+    t.after(() => { if (renderer === undefined) delete process.env.AIDEOS_RENDERER; else process.env.AIDEOS_RENDERER = renderer; });
     setActiveFilm("still-talking");
     const previous = readActiveFilmSource();
     const before = measureRuntime();
