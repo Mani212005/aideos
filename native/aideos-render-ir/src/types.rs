@@ -1,4 +1,4 @@
-//! File Description: The serde types of the Render IR (`aideos.render/1` through `/6`: `/4` adds glyph tracks and the 2D shutter, `/5` colour tracks and the dash offset element track on svg nodes, `/6` the native transition and particles), mirroring backend/renderIr/schema.ts field for field (camelCase on the wire, unknown fields refused).
+//! File Description: The serde types of the Render IR (`aideos.render/1` through `/10`: `/4` adds glyph tracks and the 2D shutter, `/5` colour tracks and the dash offset element track on svg nodes, `/6` the native transition and particles, `/7` the underlay, `/9` footage and the text shadow, `/10` the projection of a stage svg node), mirroring backend/renderIr/schema.ts field for field (camelCase on the wire, unknown fields refused).
 //! Inputs and outputs: a JSON document that already passed the JSON Schema check -> a typed `RenderIr`; a `RenderIr` -> the same JSON again.
 //! Used by: crate::load, crate::semantic, and the native renderer crates that evaluate the IR.
 
@@ -472,6 +472,55 @@ pub struct SvgNode {
     /// `aideos.render/5`: colour tracks on elements of the asset; absent means none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub color_tracks: Option<Vec<ColorTrack>>,
+    /// `aideos.render/10`: the node's 3D projection (a node-graph camera angle); absent means none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub projection: Option<SvgProjection>,
+}
+
+/// A stage svg node's 3D projection (`aideos.render/10`): keyframes of the CSS perspective and the asset's 3D transform, and
+/// the top-level elements Chrome composites as layers of their own under it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SvgProjection {
+    pub keyframes: Vec<ProjectionKeyframe>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub layers: Option<Vec<ProjectionLayer>>,
+}
+
+/// One projection keyframe: the CSS `perspective` distance in frame pixels about the frame centre (0: none) and the 3D
+/// transform of the asset's coordinates before the node placement and the camera, as CSS `matrix3d()` lists it (column-major).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ProjectionKeyframe {
+    pub frame: Whole,
+    pub perspective: f64,
+    pub matrix: Vec<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ease: Option<ColorEase>,
+}
+
+/// A top-level element of the asset composited as its own layer under the projection: rastered flat over its bounds at that
+/// frame (asset units) at Chrome's whole-number perspective raster scale, then drawn through the projection.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ProjectionLayer {
+    pub element: String,
+    /// The layer's bounds over time, each held until the next.
+    pub bounds: Vec<LayerBounds>,
+    /// The layer is drawn through a render surface of its own, one pixel per unit under a perspective; absent means false.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub surface: Option<bool>,
+}
+
+/// A projection layer's bounds in asset units from a frame on.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LayerBounds {
+    pub frame: Whole,
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
 }
 
 /// A pinned picture placed on the stage (`aideos.render/3`): placed like an svg node, then its own element tracks
