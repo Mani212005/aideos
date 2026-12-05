@@ -305,12 +305,12 @@ test("a film the native renderer cannot draw is refused with every reason", () =
     () => emitRenderIr({ film: unsupported, format: "long", svgSources: NATIVE_SVG_SOURCES, measure: fakeMeasurer(), resolvePath: (p) => p }),
     (e: unknown) => e instanceof NativeUnsupportedError && e.reasons.length === reasons.length,
   );
-  // Since Phase 2 step P2.2c a node-graph film (no scene) is drawn natively with the flat camera; a CSS 3D angle is still refused.
+  // Since Phase 2 step P2.2c a node-graph film (no scene) is drawn natively with the flat camera, and since P2.3 through a CSS 3D angle too.
   const nodeGraph = nativeSceneFilm();
   delete (nodeGraph as { scene?: unknown }).scene;
   assert.deepEqual(nativeSupport(nodeGraph, "reel"), []);
   const perspective = { ...nodeGraph, theme: { ...nodeGraph.theme, cameraAngle: "isometric" } } as typeof nodeGraph;
-  assert.ok(nativeSupport(perspective, "reel").some((r) => r.includes("node-graph camera angle")));
+  assert.deepEqual(nativeSupport(perspective, "reel"), []);
   // The textures are measured over node-graph films (P2.4a, P2.4b) and vector scene films (P2.4c): the same film on the blueprint
   // theme is drawn with its scene and without one; over a Three stage the texture is still refused.
   const blueprintScene = nativeSceneFilm({ theme: { ...base.theme, background: "blueprint" } });

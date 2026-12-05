@@ -49,6 +49,7 @@ fn renderer_with_svg(source: &str) -> Renderer {
         tracks: Vec::new(),
         element_tracks: Vec::new(),
         color_tracks: None,
+        projection: None,
     })];
     ir.overlay.clear();
     Renderer::new(ir, &dir).expect("custom SVG package loads")

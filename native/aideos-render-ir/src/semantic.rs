@@ -1,4 +1,4 @@
-//! File Description: The cross-reference and range rules a JSON Schema cannot express (known assets, ordered keyframes, one origin per element, per-format placement, spans inside the film, the Three stage's graph, channels, parts, textures and face programs, a picture's pinned image asset, its one element and the properties that element may animate, and colour tracks' elements, one track per paint and their keyframes). Implements the same rules, issue codes and JSON Pointers as backend/renderIr/validate.ts; both are tested against the same fixtures.
+//! File Description: The cross-reference and range rules a JSON Schema cannot express (known assets, ordered keyframes, one origin per element, per-format placement, spans inside the film, the Three stage's graph, channels, parts, textures and face programs, a picture's pinned image asset, its one element and the properties that element may animate, colour tracks' elements, one track per paint and their keyframes, and a `/10` projection's place on the stage, its keyframes and its layers' elements and bounds). Implements the same rules, issue codes and JSON Pointers as backend/renderIr/validate.ts; both are tested against the same fixtures.
 //! Inputs and outputs: a structurally valid `RenderIr` -> every `Issue` found, in document order.
 //! Used by: crate::load.
 
@@ -215,7 +215,7 @@ impl<'a> Checker<'a> {
                     };
                     self.check_stage3d(&p, n, mesh);
                 }
-                Node::Svg(n) => self.check_svg(&p, n),
+                Node::Svg(n) => self.check_svg(&p, n, space),
                 Node::Image(n) => self.check_image(&p, n),
                 Node::Video(n) => {
                     self.check_node_tracks(&p, &n.tracks);
@@ -292,7 +292,7 @@ impl<'a> Checker<'a> {
     }
 
     /// Checks an svg node's asset reference and element tracks.
-    fn check_svg(&mut self, p: &str, n: &'a SvgNode) {
+    fn check_svg(&mut self, p: &str, n: &'a SvgNode, space: Space) {
         self.check_node_tracks(p, &n.tracks);
         let asset = self.need_asset(at(p, &[&"asset"]), &n.asset, "svg");
         for (j, t) in n.element_tracks.iter().enumerate() {
@@ -317,22 +317,55 @@ impl<'a> Checker<'a> {
             }
             self.check_color_keyframes(&at(&tp, &[&"keyframes"]), &t.keyframes);
         }
+        // A projection (`/10`) is drawn under the stage camera, so it sits on a stage svg node; its keyframes follow the
+        // keyframe rules, and each layer names a distinct element the asset declares.
+        if let Some(projection) = &n.projection {
+            let pp = at(p, &[&"projection"]);
+            if space != Space::Stage {
+                self.add("projection_misplaced", pp.clone(), format!("a projection is drawn under the stage camera, not in the {}", space.name()));
+            }
+            let keys: Vec<(u32, bool)> = projection.keyframes.iter().map(|k| (k.frame.0, k.ease.is_some())).collect();
+            self.check_frame_eases(&at(&pp, &[&"keyframes"]), &keys);
+            let mut layered = HashSet::new();
+            for (j, l) in projection.layers.iter().flatten().enumerate() {
+                let lp = at(&pp, &[&"layers", &j, &"element"]);
+                if let Some(Asset::Svg(a)) = asset {
+                    if !a.element_ids.iter().any(|e| e == &l.element) {
+                        self.add("unknown_element", lp.clone(), format!("asset {} declares no element {}", n.asset, l.element));
+                    }
+                }
+                if !layered.insert(l.element.as_str()) {
+                    self.add("duplicate_layer", lp, format!("element {} is already a layer", l.element));
+                }
+                for (b, bounds) in l.bounds.iter().enumerate() {
+                    if b > 0 && bounds.frame.0 <= l.bounds[b - 1].frame.0 {
+                        self.add("keyframes_unordered", at(&pp, &[&"layers", &j, &"bounds", &b, &"frame"]), "keyframe frames must strictly increase".into());
+                    }
+                }
+            }
+        }
     }
 
     /// Checks a colour keyframe list with the rules of a numeric one: strictly increasing frames inside the film and an ease on every segment.
     fn check_color_keyframes(&mut self, path: &str, keys: &[ColorKeyframe]) {
-        for (i, k) in keys.iter().enumerate() {
+        let keys: Vec<(u32, bool)> = keys.iter().map(|k| (k.frame.0, k.ease.is_some())).collect();
+        self.check_frame_eases(path, &keys);
+    }
+
+    /// Checks keyframes given as (frame, names an ease) pairs: strictly increasing frames inside the film and an ease on every segment but none after the last.
+    fn check_frame_eases(&mut self, path: &str, keys: &[(u32, bool)]) {
+        for (i, &(frame, eased)) in keys.iter().enumerate() {
             let kp = at(path, &[&i]);
-            if i > 0 && k.frame.0 <= keys[i - 1].frame.0 {
+            if i > 0 && frame <= keys[i - 1].0 {
                 self.add("keyframes_unordered", at(&kp, &[&"frame"]), "keyframe frames must strictly increase".into());
             }
-            if k.frame.0 > self.duration {
-                self.add("frame_out_of_range", at(&kp, &[&"frame"]), format!("frame {} is past the film's {} frames", k.frame.0, self.duration));
+            if frame > self.duration {
+                self.add("frame_out_of_range", at(&kp, &[&"frame"]), format!("frame {} is past the film's {} frames", frame, self.duration));
             }
-            if i + 1 < keys.len() && k.ease.is_none() {
+            if i + 1 < keys.len() && !eased {
                 self.add("ease_missing", kp.clone(), "every keyframe but the last names the easing of the segment after it".into());
             }
-            if i + 1 == keys.len() && k.ease.is_some() {
+            if i + 1 == keys.len() && eased {
                 self.add("ease_on_last", at(&kp, &[&"ease"]), "the last keyframe has no segment after it".into());
             }
         }
@@ -558,7 +591,7 @@ pub fn check(ir: &RenderIr) -> Vec<Issue> {
         ids: HashSet::new(),
         stage3d_count: 0,
         shutter: ir.shutter.is_some(),
-        overlay_svg: ir.schema == crate::VERSION_8 || ir.schema == crate::VERSION_9,
+        overlay_svg: ir.schema == crate::VERSION_8 || ir.schema == crate::VERSION_9 || ir.schema == crate::VERSION_10,
     };
     if !c.declared_long && !c.declared_reel {
         c.add("no_formats", "/formats".into(), "declare at least one of long or reel".into());

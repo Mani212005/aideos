@@ -1,7 +1,7 @@
 /**
- * File Description: 2D spatial camera and continuity solver for canvas graphs, framing nodes and computing expo-eased transitions across timeline shots.
+ * File Description: 2D spatial camera and continuity solver for canvas graphs, framing nodes and computing expo-eased transitions across timeline shots, and the CSS 3D camera angles as data (`cameraAngleView`: the perspective distance and transform functions CanvasGraph writes as CSS and the native emitter lowers to a 4 x 4).
  * Inputs and outputs: Film canvas nodes, shot specifications, and frame dimensions -> TimedShot timeline and Cam transforms.
- * Used by: src/dl/CanvasGraph.tsx, src/dl/Film.tsx, src/dl/runtime.ts, src/dl/delivery.ts, backend/stageTimeline.ts, backend/renderIr/emit.ts, editor/src/screens/EditStage.tsx.
+ * Used by: src/dl/CanvasGraph.tsx, src/dl/Film.tsx, src/dl/runtime.ts, src/dl/delivery.ts, backend/stageTimeline.ts, backend/renderIr/emit.ts, backend/renderIr/emitNodeGraph.ts, editor/src/screens/EditStage.tsx.
  */
 
 import type { CanvasNode, Film, Shot, CameraAngle } from "./schema";
@@ -274,47 +274,50 @@ export const nodeArrivals = (film: Film, timeline: TimedShot[]): Map<string, num
   return arrivals;
 };
 
-/** Dynamic 3D Camera Angles & Perspectives */
+/** One CSS transform function of a camera angle: a rotation in degrees or a vertical move in canvas pixels. */
+export type CameraAngleStep =
+  | { fn: "rotateX" | "rotateY" | "rotateZ"; deg: number }
+  | { fn: "translateY"; px: number };
+
+/**
+ * A camera angle as data: the CSS `perspective` distance in pixels (null: none) and the transform functions applied to the
+ * canvas after the camera's translate and scale, in CSS order. `getCameraPerspective` writes them as CSS for CanvasGraph and
+ * the native emitter (backend/renderIr/emitNodeGraph.ts) lowers the same data to a 4 x 4 matrix, so the two cannot disagree.
+ */
+export const cameraAngleView = (
+  angle: CameraAngle = "flat",
+  frame: number = 0,
+): { perspective: number | null; steps: CameraAngleStep[] } => {
+  switch (angle) {
+    case "isometric":
+      return { perspective: 1600, steps: [{ fn: "rotateX", deg: 26 }, { fn: "rotateY", deg: -14 }, { fn: "rotateZ", deg: 3 }] };
+    case "cinematic-tilt":
+      return { perspective: 1200, steps: [{ fn: "rotateX", deg: 14 }, { fn: "rotateZ", deg: -3.5 }] };
+    case "low-angle":
+      return { perspective: 1000, steps: [{ fn: "rotateX", deg: -18 }, { fn: "translateY", px: 25 }] };
+    case "orbit":
+      return {
+        perspective: 1400,
+        steps: [{ fn: "rotateX", deg: 16 + Math.sin(frame * 0.02) * 6 }, { fn: "rotateY", deg: Math.cos(frame * 0.02) * 10 }],
+      };
+    case "top-down":
+    case "flat":
+    default:
+      return { perspective: null, steps: [] };
+  }
+};
+
+/** Dynamic 3D Camera Angles & Perspectives: `cameraAngleView` as the CSS `perspective` and `transform` values. */
 export const getCameraPerspective = (
   angle: CameraAngle = "flat",
   frame: number = 0,
 ): { perspective: string; transform: string } => {
-  switch (angle) {
-    case "isometric":
-      return {
-        perspective: "1600px",
-        transform: "rotateX(26deg) rotateY(-14deg) rotateZ(3deg)",
-      };
-    case "cinematic-tilt":
-      return {
-        perspective: "1200px",
-        transform: "rotateX(14deg) rotateZ(-3.5deg)",
-      };
-    case "low-angle":
-      return {
-        perspective: "1000px",
-        transform: "rotateX(-18deg) translateY(25px)",
-      };
-    case "orbit": {
-      const rx = 16 + Math.sin(frame * 0.02) * 6;
-      const ry = Math.cos(frame * 0.02) * 10;
-      return {
-        perspective: "1400px",
-        transform: `rotateX(${rx}deg) rotateY(${ry}deg)`,
-      };
-    }
-    case "top-down":
-      return {
-        perspective: "none",
-        transform: "none",
-      };
-    case "flat":
-    default:
-      return {
-        perspective: "none",
-        transform: "none",
-      };
-  }
+  const view = cameraAngleView(angle, frame);
+  const css = (s: CameraAngleStep) => (s.fn === "translateY" ? `translateY(${s.px}px)` : `${s.fn}(${s.deg}deg)`);
+  return {
+    perspective: view.perspective === null ? "none" : `${view.perspective}px`,
+    transform: view.steps.length ? view.steps.map(css).join(" ") : "none",
+  };
 };
 
 /** The transform that puts canvas space on screen with optional 3D perspective angle. */
