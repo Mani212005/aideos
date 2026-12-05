@@ -69,7 +69,7 @@ fn invalid_fixtures_are_refused_with_the_expected_verdict() {
             ("not_json", LoadError::NotJson(_)) => {}
             ("unsupported_version", LoadError::UnsupportedVersion { found, supported }) => {
                 assert_eq!(found, want["found"].as_str().unwrap(), "{rel}");
-                assert_eq!(*supported, "aideos.render/1, aideos.render/2, aideos.render/3, aideos.render/4, aideos.render/5, aideos.render/6, aideos.render/7, aideos.render/8, aideos.render/9, aideos.render/10");
+                assert_eq!(*supported, "aideos.render/1, aideos.render/2, aideos.render/3, aideos.render/4, aideos.render/5, aideos.render/6, aideos.render/7, aideos.render/8, aideos.render/9, aideos.render/10, aideos.render/11");
             }
             ("invalid_document", LoadError::Invalid(issues)) => {
                 let want_issues = want["issues"].as_array().unwrap();
@@ -142,7 +142,7 @@ fn a_missing_file_is_an_io_error_naming_the_path() {
 
 #[test]
 fn a_version_string_that_is_not_exactly_the_supported_one_is_refused() {
-    for found in ["aideos.render/0", "aideos.render/1.1", "aideos.render/11", "AIDEOS.RENDER/1", ""] {
+    for found in ["aideos.render/0", "aideos.render/1.1", "aideos.render/12", "AIDEOS.RENDER/1", ""] {
         let doc = format!("{{\"schema\": {found:?}}}");
         match load_from_str(&doc) {
             Err(LoadError::UnsupportedVersion { found: f, .. }) => assert_eq!(f, found),

@@ -1,5 +1,5 @@
 /**
- * File Description: The Render IR emitter (R4 of the native renderer plan, P4.1 to P4.3 for the Three stage): turns one format of a scene film (film.json, its scene and SVG artwork, the delivery timeline and the layout tokens) into an `aideos.render/1` document the native renderer draws, an `aideos.render/2` document when the film has a Three stage (its stage3d node and mesh file come from emitStage3d.ts), or an `aideos.render/3` document when it places pictures (the illustrated stage: each raster asset becomes an image node over its pinned PNG). A node-graph film (no scene) has its canvas emitted as an `aideos.render/5` document (emitNodeGraph.ts, Phase 2 P2.2b, on for render jobs since P2.2c) under the flat camera, or as an `aideos.render/10` document with the canvas's 3D projection when a shot is seen through a CSS 3D camera angle (P2.3). A film whose card draws a Plot is written as `aideos.render/8` (an svg node in the overlay, emitPlot.ts, P2.8a). Every number is resolved here from the same modules the Remotion render reads (scene compiler clip semantics, camera track, `layoutFor`, `getEndCardLayout`, `deliveryTimeline`, motion constants), so the native picture follows the authored film rather than a second description of it. Text is measured with the native renderer's own fonts through an injected measurer, so layout and drawing share one set of metrics. Films that use something the native renderer does not draw yet are refused with every reason listed (`nativeSupport`), which is what lets callers fall back to Remotion.
+ * File Description: The Render IR emitter (R4 of the native renderer plan, P4.1 to P4.3 for the Three stage): turns one format of a scene film (film.json, its scene and SVG artwork, the delivery timeline and the layout tokens) into an `aideos.render/1` document the native renderer draws, an `aideos.render/2` document when the film has a Three stage (its stage3d node and mesh file come from emitStage3d.ts), or an `aideos.render/3` document when it places pictures (the illustrated stage: each raster asset becomes an image node over its pinned PNG). A node-graph film (no scene) has its canvas emitted as an `aideos.render/5` document (emitNodeGraph.ts, Phase 2 P2.2b, on for render jobs since P2.2c) under the flat camera, or as an `aideos.render/10` document with the canvas's 3D projection when a shot is seen through a CSS 3D camera angle (P2.3). A film whose card draws a Plot is written as `aideos.render/8` (an svg node in the overlay, emitPlot.ts, P2.8a); a film with footage as `aideos.render/9` (emitFootage.ts, P2.7); a film with an image overlay clip as `aideos.render/11` (an image node in the overlay, emitOverlayClips.ts, P2.7b), and the sound of imported video clips and footage heroes is mixed with the rest (emitClipLanes.ts, P2.7b). Every number is resolved here from the same modules the Remotion render reads (scene compiler clip semantics, camera track, `layoutFor`, `getEndCardLayout`, `deliveryTimeline`, motion constants), so the native picture follows the authored film rather than a second description of it. Text is measured with the native renderer's own fonts through an injected measurer, so layout and drawing share one set of metrics. Films that use something the native renderer does not draw yet are refused with every reason listed (`nativeSupport`), which is what lets callers fall back to Remotion.
  * Inputs and outputs: a Film, a format, the scene's SVG sources, a text measurer and whether the chapter rail shows (`showRail`, default true) -> a validated RenderIr plus the package files it references (fonts, artwork, audio) and the reasons a film is not supported.
  * Used by: backend/nativeRenderer.ts (prepare), backend/rendererSelection.ts (nativeSupport), backend/renderIr/emit.test.ts, backend/renderIr/emitNodeGraph.test.ts, backend/renderIr/stage3d.test.ts.
  */
@@ -30,7 +30,7 @@ import { getRetimedAudioRelPath } from "../../src/dl/audio/retime";
 import { buildVoiceTimeline } from "../../src/dl/audio/voiceActivity";
 import { compositionMusicVolume, dbGain, effectDuckGain, effectGain, isLibrarySource, LEGACY_EFFECT_SEC, mixSections, sectionEnvelope, soundtrackItem, soundtrackItemSrc, speechGain, usesSectionMixer } from "../../src/dl/audio/sectionMixer";
 import { calculateDuckingVolume, voiceLevel } from "../../src/dl/audio/ducking";
-import { RENDER_IR_VERSION, RENDER_IR_VERSION_2, RENDER_IR_VERSION_3, RENDER_IR_VERSION_5, RENDER_IR_VERSION_7, RENDER_IR_VERSION_8, RENDER_IR_VERSION_9, RENDER_IR_VERSION_10, ELEMENT_PROPERTIES, IMAGE_ELEMENT_PROPERTIES, ID_PATTERN, type Keyframe, type Node, type RenderIr, type Asset } from "./schema";
+import { RENDER_IR_VERSION, RENDER_IR_VERSION_2, RENDER_IR_VERSION_3, RENDER_IR_VERSION_5, RENDER_IR_VERSION_7, RENDER_IR_VERSION_8, RENDER_IR_VERSION_9, RENDER_IR_VERSION_10, RENDER_IR_VERSION_11, ELEMENT_PROPERTIES, IMAGE_ELEMENT_PROPERTIES, ID_PATTERN, type Keyframe, type Node, type RenderIr, type Asset } from "./schema";
 import { rasterElementIds } from "../../src/dl/scene/raster";
 import { validateRenderIr } from "./validate";
 import { cssColor, hexAlpha, linearKeyframes, rgbHex } from "./irValues";
@@ -48,6 +48,8 @@ import { emitStage3d, stage3dCarryReasons, STAGE_MESH_PATH, type EmittedStage3d 
 import { emitNodeGraphCanvas, nodeGraphCanvasReasons } from "./emitNodeGraph";
 import { canvasBehindGraph, themeTexture } from "./emitThemeTexture";
 import { analogyInsetReasons, footageAsset, footagePackagePath, heroBlockOf, heroMediaRect, isFootageHeroShot, sourceFrameAt, type FootageProber } from "./emitFootage";
+import { footageSounds, videoClipReasons } from "./emitClipLanes";
+import { overlayClipLayer, overlayClipReasons, overlayTextBox, type ImageProber } from "./emitOverlayClips";
 
 export type NativeFormat = "long" | "reel";
 
@@ -113,8 +115,10 @@ export interface EmitInput {
    * False leaves the rail node out, so the stage shows through where it would be, as Film.tsx does.
    */
   showRail?: boolean;
-  /** Reads a footage clip (a full-screen AnalogyInset's `src`) from disk; required only by a film that plays footage (P2.7). */
+  /** Reads a footage clip (a full-screen AnalogyInset's `src`, an imported video clip's) from disk; required only by a film that plays footage (P2.7). */
   probeFootage?: FootageProber;
+  /** Reads an image overlay clip's file from disk; required only by a film with an image overlay (P2.7b). */
+  probeImage?: ImageProber;
 }
 
 export interface EmitResult {
@@ -186,8 +190,10 @@ export function nativeSupport(film: Film, format: NativeFormat): string[] {
   }
   const uncovered = uncoveredChapters(film, buildTimeline(film));
   if (uncovered.length) reasons.push(`chapters with no shots cannot be drawn on the native rail: ${uncovered.join(", ")}`);
-  if (film.videoClips?.length) reasons.push("imported video clips (the editor's base plate) are not drawn natively yet");
-  if (film.overlayClips?.length) reasons.push("standalone overlay clips are not drawn natively yet");
+  // P2.7b: imported video clips (the editor's base plate) are hidden under a 2D scene's canvas; their sound is mixed as Remotion mixes it (emitClipLanes.ts).
+  reasons.push(...videoClipReasons(film));
+  // P2.7b: image, headline, caption-size and subtitle overlay clips are drawn above the stage (emitOverlayClips.ts); lower-third cards and kicker- and body-size text are not yet.
+  reasons.push(...overlayClipReasons(film));
   const theme = BACKGROUND_THEMES[film.theme?.background ?? "paper-white"] ?? BACKGROUND_THEMES["paper-white"];
   // Every theme texture (the blueprint grid and the dot matrix since P2.4a, the paper grain since P2.4b) is lowered into the
   // `/7` underlay of a node-graph film, under the stage as Film.tsx draws it. A vector scene uses the plain theme
@@ -1026,8 +1032,8 @@ function layerStackNodes(ctx: LayoutCtx, id: string, block: { count?: number; bo
   };
 }
 
-/** A TextReveal block's type, measured words and greedy flex-wrapped rows, shared by its nodes and its height in a column. */
-function textRevealLayout(ctx: LayoutCtx, block: { text: string; size?: "display" | "headline" | "subhead"; accentWord?: string }) {
+/** A TextReveal block's type, measured words and greedy flex-wrapped rows in a box (the stage's, by default), shared by its nodes and its height in a column. */
+function textRevealLayout(ctx: LayoutCtx, block: { text: string; size?: "display" | "headline" | "subhead"; accentWord?: string }, box?: { x: number; y: number; w: number; h: number }) {
   const type = ctx.layout.type(block.size ?? "headline");
   const fs = type.fontSize;
   const em = parseFloat(type.letterSpacing) || 0;
@@ -1035,7 +1041,7 @@ function textRevealLayout(ctx: LayoutCtx, block: { text: string; size?: "display
   const lineH = type.lineHeight * fs;
   const colGap = 0.28 * fs;
   const rowGap = 0.06 * fs;
-  const rect = stageRect(ctx);
+  const rect = box ?? stageRect(ctx);
   const measure = (text: string) => ctx.width_({ text, font, size: fs, letterSpacing: em * fs });
   const words = parseHeadline(block.text, block.accentWord).map((t) => {
     const [, core, tail] = t.accent ? (/^(.*?)([^\p{L}\p{N}]*)$/u.exec(t.word) ?? ["", t.word, ""]) : ["", t.word, ""];
@@ -1056,9 +1062,9 @@ function textRevealLayout(ctx: LayoutCtx, block: { text: string; size?: "display
   return { type, fs, em, font, lineH, colGap, rowGap, rect, words, rows, blockH };
 }
 
-/** Lays out a TextReveal block (centred in the stage, or from `columnTop` in a column): per-word text nodes with their entrance, and the accent word's underline. */
-function textRevealNodes(ctx: LayoutCtx, id: string, block: { text: string; size?: "display" | "headline" | "subhead"; accentWord?: string }, start: number, index: number, columnTop?: number): Node[] {
-  const { type, fs, em, font, lineH, colGap, rowGap, rect, words, rows, blockH } = textRevealLayout(ctx, block);
+/** Lays out a TextReveal block (centred in the stage or in `box`, or from `columnTop` in a column): per-word text nodes with their entrance, and the accent word's underline. */
+function textRevealNodes(ctx: LayoutCtx, id: string, block: { text: string; size?: "display" | "headline" | "subhead"; accentWord?: string }, start: number, index: number, columnTop?: number, box?: { x: number; y: number; w: number; h: number }): Node[] {
+  const { type, fs, em, font, lineH, colGap, rowGap, rect, words, rows, blockH } = textRevealLayout(ctx, block, box);
   const top = columnTop ?? rect.y + (rect.h - blockH) / 2;
   // The block's max-content width: every word on one row, summed exactly as a row's width is.
   const maxContent = words.reduce((sum, w, i) => (i === 0 ? w.width : sum + (colGap + w.width)), 0);
@@ -1121,6 +1127,40 @@ function textRevealNodes(ctx: LayoutCtx, id: string, block: { text: string; size
     }
   });
   return nodes;
+}
+
+/**
+ * A text overlay's content (Film.tsx `OverlayText`, in the overlay's flex box): a headline TextReveal entering from the overlay's
+ * first frame, or a caption-size label (`layout.label()` in `inkAt(0.8)`; a standalone subtitle cue is drawn as one), centred in
+ * the box, centred on the overlay's point or sitting on the box's bottom at 90% of the height. A layout that was not measured
+ * against Remotion (a caption that would wrap, a headline word wider than its box, a headline still entering when the end card
+ * freezes the story) is refused.
+ */
+function overlayTextNodes(ctx: LayoutCtx, clip: Extract<NonNullable<Film["overlayClips"]>[number], { kind: "text" | "subtitle" }>, id: string, span: { from: number; to: number }, storyFrames: number): Node[] {
+  const box = overlayTextBox(clip, ctx.width, ctx.height);
+  const refuse = (why: string) => new NativeUnsupportedError([`overlay clip ${clip.id}: ${why}`]);
+  if (!(box.w > 0)) throw refuse("its point leaves no room for its text inside the frame");
+  if (clip.kind === "subtitle" || clip.payload.size === "caption") {
+    const size = Number(ctx.layout.label().fontSize);
+    const font = monoId(400);
+    const text = clip.payload.text.toUpperCase();
+    const w = ctx.width_({ text, font, size, letterSpacing: 0.14 * size });
+    if (w > box.w) throw refuse(`a caption overlay about ${Math.round(w)} px wide would wrap in its ${Math.round(box.w)} px box, which is not measured against Remotion yet`);
+    const lineH = blinkNormalLineHeight(ctx.metrics(font, size));
+    const y = box.centred ? box.anchorY - lineH / 2 : box.anchorY - lineH;
+    return [{
+      kind: "text", id: `${id}-text`, text, font, color: hexAlpha(ctx.tokens.ink, 0.8), align: "left", lineHeight: lineH / size, letterSpacing: 0.14, tracks: [],
+      placement: { [ctx.format]: { x: box.x + box.w / 2 - w / 2, y, w: w + size, h: lineH, fontSize: size } },
+    }];
+  }
+  const block = { text: clip.payload.text, size: "headline" as const, accentWord: clip.payload.accentWord };
+  const laid = textRevealLayout(ctx, block, { x: box.x, y: 0, w: box.w, h: 0 });
+  if (laid.words.some((w) => w.width > box.w)) throw refuse("a headline word wider than its overlay box is not measured against Remotion yet");
+  // Under the end card the story's last frame holds, entrance and all: an overlay still entering then is not drawn natively.
+  const settled = span.from + frames(MS.stagger * (laid.words.length - 1) + MS.enter * 0.6, ctx.fps) + frames(MS.enter, ctx.fps);
+  if (span.to > storyFrames && settled > storyFrames - 1) throw refuse("a headline overlay still entering when the end card freezes the story is not measured against Remotion yet");
+  const top = box.centred ? box.anchorY - laid.blockH / 2 : box.anchorY - laid.blockH;
+  return textRevealNodes(ctx, id, block, span.from, 0, top, { x: box.x, y: top, w: box.w, h: laid.blockH });
 }
 
 /** Formats a counter value as StatCounter does. */
@@ -1456,11 +1496,12 @@ function build(input: EmitInput, width_: LayoutCtx["width_"], metrics: LayoutCtx
   // Through the end card the story holds its last frame.
   const storyLast = Math.max(0, storyFrames - 1);
   const frozen = (f: number) => Math.min(f, storyLast);
+  // The end card's slow push (Film.tsx `holdScale`), which scales everything under it about the frame centre.
+  const holdScale = (f: number) => (card && f >= card.from ? 1 + 0.01 * Math.min(1, (f - card.from) / Math.max(1, card.durationInFrames)) : 1);
   const ctx: LayoutCtx = { film, format, width, height, layout, tokens: { ...tokens, ink: rgbHex(tokens.ink), muted: rgbHex(tokens.muted), canvas: rgbHex(tokens.canvas) } as LayoutCtx["tokens"], accent, fps, width_, metrics, extras: { assets: [], files: [] }, probeFootage: input.probeFootage, resolvePath: input.resolvePath };
 
   // The whole picture scales about the frame centre: a held shot's drift and the end card's slow push.
   const frameScale = (f: number) => {
-    const holdScale = card && f >= card.from ? 1 + 0.01 * Math.min(1, (f - card.from) / Math.max(1, card.durationInFrames)) : 1;
     const ff = frozen(f);
     const current = shotAt(timeline, ff);
     // A film or shot that opted into the camera's own hold push-in does not also drift (Film.tsx `cameraPush`).
@@ -1468,7 +1509,7 @@ function build(input: EmitInput, width_: LayoutCtx["width_"], metrics: LayoutCtx
     const progress = Math.max(0, Math.min(1, (ff - current.from) / Math.max(1, current.durationInFrames)));
     // Film.tsx never drifts a Three film: the stage camera owns all of its framing.
     const drift = current.shot.drift && !cameraPush && !stage3d ? 1 + (DRIFT - 1) * progress : 1;
-    return holdScale * drift;
+    return holdScale(f) * drift;
   };
 
   const last = total - 1;
@@ -1495,6 +1536,21 @@ function build(input: EmitInput, width_: LayoutCtx["width_"], metrics: LayoutCtx
       ],
       children: cards,
     });
+  }
+
+  // The editor's overlay clips (Film.tsx `OverlayLayer`), over the stage and its cards, under the rail, the end card and the captions.
+  if (film.overlayClips?.length && !input.probeImage) throw new Error("the film has overlay clips, and the emitter was given no way to read their images");
+  const overlayClips = film.overlayClips?.length
+    ? overlayClipLayer({
+      film, format, width, height, fps, storyFrames, totalFrames: total, holdScale, probe: input.probeImage!, resolvePath: input.resolvePath,
+      refuse: (reasons) => new NativeUnsupportedError(reasons),
+      text: (clip, id, span) => overlayTextNodes(ctx, clip, id, span, storyFrames),
+    })
+    : null;
+  if (overlayClips) {
+    overlay.push(overlayClips.node);
+    ctx.extras.assets.push(...overlayClips.assets);
+    ctx.extras.files.push(...overlayClips.files);
   }
 
   // The chapter rail (Film.tsx `Rail`), until the end card; left out, like Film.tsx leaves it out, when `showRail` is false.
@@ -1559,16 +1615,22 @@ function build(input: EmitInput, width_: LayoutCtx["width_"], metrics: LayoutCtx
   // The theme texture under a node-graph canvas (Film.tsx draws it under the stage, pushed with it by the end card but not
   // drifted), in the `/7` underlay. A 2D scene uses the plain theme canvas wherever the scene leaves the frame bare.
   // nativeSupport refuses a Three stage on a textured theme.
-  const holdScale = (f: number) => (card && f >= card.from ? 1 + 0.01 * Math.min(1, (f - card.from) / Math.max(1, card.durationInFrames)) : 1);
   const texture = film.videoClips?.length || film.scene ? null : themeTexture(theme, width, height, holdScale, last);
 
-  const audio = resolveAudio(film, delivery);
+  // P2.7b: imported video clips (Film.tsx `ImportedVideoLayer`) lie under the stage, and a 2D scene's SceneView paints its
+  // opaque canvas over the whole frame, so their pictures never show (nativeSupport refuses them under any other stage); their
+  // sound plays all the same and is mixed below.
+  if ((film.videoClips?.length || timeline.some((t) => isFootageHeroShot(t.shot))) && !input.probeFootage) throw new Error("the film plays footage, and the emitter was given no way to read it");
+
+  const audio = resolveAudio(film, delivery, input.probeFootage);
   // A device drawn as its own SVG in a card puts an svg node in the overlay, which `/8` allows (a strict superset of `/7`);
   // footage puts a video node there, which `/9` adds (a strict superset of `/8`).
   const footage = ctx.extras.assets.some((a) => a.kind === "video");
   const overlaySvg = ctx.extras.assets.length > 0;
+  // An image overlay puts an image node in the overlay, which `/11` adds (a strict superset of `/10`).
+  const overlayImage = overlayClips !== null;
   const ir: RenderIr = {
-    schema: stagePart.schema === RENDER_IR_VERSION_10 ? RENDER_IR_VERSION_10 : footage ? RENDER_IR_VERSION_9 : overlaySvg ? RENDER_IR_VERSION_8 : texture ? RENDER_IR_VERSION_7 : stagePart.schema,
+    schema: overlayImage ? RENDER_IR_VERSION_11 : stagePart.schema === RENDER_IR_VERSION_10 ? RENDER_IR_VERSION_10 : footage ? RENDER_IR_VERSION_9 : overlaySvg ? RENDER_IR_VERSION_8 : texture ? RENDER_IR_VERSION_7 : stagePart.schema,
     film: { id: film.id, fps, durationFrames: total },
     scene: stagePart.sceneSize,
     formats: { [format]: { width, height } },
@@ -1745,14 +1807,12 @@ export interface ResolvedAudio {
 }
 
 /**
- * Why the film's audio cannot be mixed natively: imported footage sound (the P2.7b follow-up), and music sections that
- * name a file inside a library section mix (`mixSections` resolves every section as a library item, so Remotion's
- * soundtrack cannot play such a film either).
+ * Why the film's audio cannot be mixed natively: music sections that name a file inside a library section mix
+ * (`mixSections` resolves every section as a library item, so Remotion's soundtrack cannot play such a film either).
+ * Imported footage sound (an audio clip linked to a video clip, P2.7b) is a timeline clip like any other.
  */
 function audioReasons(film: Film): string[] {
   const reasons: string[] = [];
-  const footage = (film.audioClips ?? []).filter((clip) => clip.linkedClipId);
-  if (footage.length) reasons.push(`imported footage sound (audio clips ${footage.map((clip) => clip.id).join(", ")}) is not mixed natively yet`);
   const soundtrack = normalizeFilmSoundtrack(film);
   if (usesSectionMixer(soundtrack)) {
     const loose = soundtrack.sections.filter((section) => !isLibrarySource(section));
@@ -1779,9 +1839,11 @@ function audioClipIrId(channel: string, index: number): string {
  * envelope, so it reads the same whether a mixer multiplies the envelope by the gain or takes it as the gain. The
  * envelope joins the per-frame values linearly; Remotion's Audio tag rounds each to a step of 1/97 and holds it for a
  * whole decoder packet from the packet's start, so its ramps (head, tail and duck) land up to a packet away
- * (legacy_audio_native.journey.ts measures both).
+ * (legacy_audio_native.journey.ts measures both). Given a footage prober, the sound of footage pictures is added too
+ * (`footageSounds`: each unmuted imported video clip's own sound track and each footage hero's); without one it is left out
+ * (the review's narration and music buses never hold it).
  */
-export function resolveAudio(film: Film, delivery: ReturnType<typeof deliveryTimeline>): ResolvedAudio {
+export function resolveAudio(film: Film, delivery: ReturnType<typeof deliveryTimeline>, probeFootage?: FootageProber): ResolvedAudio {
   const fps = film.fps;
   const story = delivery.storyFrames;
   const total = delivery.totalFrames;
@@ -1890,6 +1952,12 @@ export function resolveAudio(film: Film, delivery: ReturnType<typeof deliveryTim
     const gain = (f: number) => g * effectDuckGain(sfx, f / fps, measuredVoice, soundtrack.mix);
     add(`sfx-${i}`, sfx.src || soundtrackItemSrc(item), { startFrame, durationFrames: frames, sourceStartMs: 0, gainEnvelope: envelope(gain, startFrame, startFrame + frames) });
   });
+
+  if (probeFootage) {
+    for (const sound of footageSounds(film, buildTimeline(film), { fps, storyFrames: story, totalFrames: total }, probeFootage)) {
+      add(sound.id, sound.src, { startFrame: sound.startFrame, durationFrames: sound.durationFrames, sourceStartMs: sound.sourceStartMs, gainEnvelope: envelope(() => sound.gain, sound.startFrame, sound.startFrame) });
+    }
+  }
   return out;
 }
 
@@ -1904,11 +1972,16 @@ function sceneLastFrame(film: Film, format: NativeFormat): number {
 export function emitRenderIr(input: EmitInput): EmitResult {
   const reasons = nativeSupport(input.film, input.format);
   if (reasons.length) throw new NativeUnsupportedError(reasons);
-  // Both layout passes below read each clip; it is probed (and hashed) once.
+  // Both layout passes below read each clip and image; each is probed (and hashed) once.
   if (input.probeFootage) {
     const probe = input.probeFootage;
     const probes = new Map<string, ReturnType<FootageProber>>();
     input = { ...input, probeFootage: (src) => probes.get(src) ?? (probes.set(src, probe(src)), probes.get(src)!) };
+  }
+  if (input.probeImage) {
+    const probe = input.probeImage;
+    const probes = new Map<string, ReturnType<ImageProber>>();
+    input = { ...input, probeImage: (src) => probes.get(src) ?? (probes.set(src, probe(src)), probes.get(src)!) };
   }
   const threeScene = input.film.scene?.renderer === "three" ? input.film.scene : undefined;
   // The stage is evaluated once: both layout passes below share it.
@@ -1962,7 +2035,7 @@ export function emitRenderIr(input: EmitInput): EmitResult {
   }
   if (stage3d) files.push({ path: STAGE_MESH_PATH, bytes: stage3d.meshBytes });
   const delivery = deliveryTimeline(input.film, input.format);
-  for (const a of resolveAudio(input.film, delivery).sources) files.push({ path: a.path, from: input.resolvePath(a.source) });
+  for (const a of resolveAudio(input.film, delivery, input.probeFootage).sources) files.push({ path: a.path, from: input.resolvePath(a.source) });
   return { ir: checked.ir, files };
 }
 

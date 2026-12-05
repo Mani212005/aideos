@@ -1,5 +1,5 @@
 /**
- * File Description: The structural contract of the Render IR, the versioned, data-only document between the TypeScript pipeline and the native renderer: `aideos.render/1` (SVG scene films), its strict superset `aideos.render/2` (adds the Three stage's `stage3d` node and the `mesh` asset) the strict superset `aideos.render/3` (adds a pinned picture), `aideos.render/4` (adds opt-in glyph tracks and a 2D shutter) its strict superset `aideos.render/5` (adds colour tracks and a stroke dash offset track on SVG elements, for the node-graph canvas of native Phase 2) its strict superset `aideos.render/6` (adds a native-only transition and seeded particle emitters) its strict superset `aideos.render/7` (adds the `underlay`, frame-space nodes drawn between the background and the stage, for the theme textures of native Phase 2) its strict superset `aideos.render/8` (svg nodes are allowed in the overlay, for the devices drawn in cards) its strict superset `aideos.render/9` (adds the pinned video asset and the video node drawn in frame space, and the text shadow, for footage) and its strict superset `aideos.render/10` (adds the 3D projection of a stage svg node, for the node-graph camera angles). These zod schemas are the single source: `npm run render-ir:schema` turns them into the committed JSON Schemas the Rust loader embeds, so the two sides cannot describe different documents. Browser-safe (no Node imports).
+ * File Description: The structural contract of the Render IR, the versioned, data-only document between the TypeScript pipeline and the native renderer: `aideos.render/1` (SVG scene films), its strict superset `aideos.render/2` (adds the Three stage's `stage3d` node and the `mesh` asset) the strict superset `aideos.render/3` (adds a pinned picture), `aideos.render/4` (adds opt-in glyph tracks and a 2D shutter) its strict superset `aideos.render/5` (adds colour tracks and a stroke dash offset track on SVG elements, for the node-graph canvas of native Phase 2) its strict superset `aideos.render/6` (adds a native-only transition and seeded particle emitters) its strict superset `aideos.render/7` (adds the `underlay`, frame-space nodes drawn between the background and the stage, for the theme textures of native Phase 2) its strict superset `aideos.render/8` (svg nodes are allowed in the overlay, for the devices drawn in cards) its strict superset `aideos.render/9` (adds the pinned video asset and the video node drawn in frame space, and the text shadow, for footage), its strict superset `aideos.render/10` (adds the 3D projection of a stage svg node, for the node-graph camera angles) and its strict superset `aideos.render/11` (image nodes are allowed in the overlay, drawn in frame space, for the editor's image overlay clips). These zod schemas are the single source: `npm run render-ir:schema` turns them into the committed JSON Schemas the Rust loader embeds, so the two sides cannot describe different documents. Browser-safe (no Node imports).
  * Inputs and outputs: nothing at import time -> zod schemas and the TypeScript types inferred from them.
  * Used by: backend/renderIr/validate.ts, backend/renderIr/jsonSchema.ts, backend/renderIr/renderIr.test.ts.
  */
@@ -26,8 +26,10 @@ export const RENDER_IR_VERSION_8 = "aideos.render/8";
 export const RENDER_IR_VERSION_9 = "aideos.render/9";
 /** The tenth version, a strict superset of `/9`: adds the optional 3D `projection` of a stage svg node (the node-graph camera angles, native Phase 2 P2.3). */
 export const RENDER_IR_VERSION_10 = "aideos.render/10";
+/** The eleventh version, a strict superset of `/10`: the overlay may also hold image nodes, drawn in frame space (the editor's image overlay clips, native Phase 2 P2.7b). */
+export const RENDER_IR_VERSION_11 = "aideos.render/11";
 /** Every version the loaders read; any other value is rejected before the rest of the document is read. */
-export const RENDER_IR_VERSIONS = [RENDER_IR_VERSION, RENDER_IR_VERSION_2, RENDER_IR_VERSION_3, RENDER_IR_VERSION_4, RENDER_IR_VERSION_5, RENDER_IR_VERSION_EFFECTS, RENDER_IR_VERSION_7, RENDER_IR_VERSION_8, RENDER_IR_VERSION_9, RENDER_IR_VERSION_10] as const;
+export const RENDER_IR_VERSIONS = [RENDER_IR_VERSION, RENDER_IR_VERSION_2, RENDER_IR_VERSION_3, RENDER_IR_VERSION_4, RENDER_IR_VERSION_5, RENDER_IR_VERSION_EFFECTS, RENDER_IR_VERSION_7, RENDER_IR_VERSION_8, RENDER_IR_VERSION_9, RENDER_IR_VERSION_10, RENDER_IR_VERSION_11] as const;
 export type RenderIrVersion = (typeof RENDER_IR_VERSIONS)[number];
 
 /** Largest frame index or count a document may carry (about 10 days at 30 fps), so integers stay exact. */
@@ -979,4 +981,15 @@ export const renderIrSchemaV10 = renderIrSchemaV9.extend({
   underlay: z.array(nodeSchemaV10),
   stage: z.array(nodeSchemaV10),
   overlay: z.array(nodeSchemaV10),
+});
+
+// ---------------------------------------------------------------------------------------------
+// aideos.render/11: image overlays. `/10`'s structure unchanged; what changes is the rule the validators apply, which now
+// lets the overlay hold image nodes, drawn in frame space above the stage (native Phase 2, P2.7b: the editor's image overlay
+// clips, Film.tsx `OverlayLayer`). A picture there is placed, scaled and faded like a stage picture, in render pixels.
+// ---------------------------------------------------------------------------------------------
+
+/** The whole `/11` document: `/10`'s structure; the overlay may also hold image nodes (a cross-reference rule). */
+export const renderIrSchemaV11 = renderIrSchemaV10.extend({
+  schema: z.literal(RENDER_IR_VERSION_11),
 });

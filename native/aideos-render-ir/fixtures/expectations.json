@@ -16,7 +16,8 @@
     "valid/underlay.json",
     "valid/overlay-svg.json",
     "valid/video-footage.json",
-    "valid/projection.json"
+    "valid/projection.json",
+    "valid/overlay-image.json"
   ],
   "invalid": {
     "invalid/bad-colour.json": {
@@ -474,7 +475,7 @@
     },
     "invalid/unsupported-version.json": {
       "kind": "unsupported_version",
-      "found": "aideos.render/11"
+      "found": "aideos.render/12"
     },
     "invalid/wrong-type.json": {
       "kind": "invalid_document",
@@ -699,6 +700,15 @@
         {
           "code": "projection_misplaced",
           "path": "/overlay/0/projection"
+        }
+      ]
+    },
+    "invalid/v10-overlay-image.json": {
+      "kind": "invalid_document",
+      "issues": [
+        {
+          "code": "node_not_allowed",
+          "path": "/overlay/0/children/0/children/0/kind"
         }
       ]
     }

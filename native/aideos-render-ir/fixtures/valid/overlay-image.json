@@ -1,0 +1,91 @@
+{
+  "schema": "aideos.render/11",
+  "film": {
+    "id": "overlay-image",
+    "fps": 30,
+    "durationFrames": 30
+  },
+  "scene": {
+    "width": 1920,
+    "height": 1920
+  },
+  "formats": {
+    "long": {
+      "width": 1920,
+      "height": 1080
+    }
+  },
+  "background": "#0A0A0B",
+  "assets": [
+    {
+      "kind": "image",
+      "id": "img-overlay-badge",
+      "path": "pictures/badge.jpg",
+      "sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      "width": 480,
+      "height": 320
+    }
+  ],
+  "underlay": [],
+  "stage": [],
+  "overlay": [
+    {
+      "kind": "group",
+      "id": "overlay-clips",
+      "x": 0,
+      "y": 0,
+      "scale": 1,
+      "rotation": 0,
+      "tracks": [
+        {
+          "property": "scale",
+          "keyframes": [
+            {
+              "frame": 0,
+              "value": 1,
+              "ease": "linear"
+            },
+            {
+              "frame": 29,
+              "value": 1.01
+            }
+          ]
+        }
+      ],
+      "children": [
+        {
+          "kind": "group",
+          "id": "overlay-clip-0",
+          "visible": {
+            "fromFrame": 5,
+            "toFrame": 30
+          },
+          "opacity": 0.9,
+          "x": 0,
+          "y": 0,
+          "scale": 1,
+          "rotation": 0,
+          "tracks": [],
+          "children": [
+            {
+              "kind": "image",
+              "id": "overlay-clip-0-image",
+              "asset": "img-overlay-badge",
+              "x": 1344,
+              "y": 324,
+              "scale": 0.8,
+              "rotation": 0,
+              "layer": 0,
+              "width": 480,
+              "height": 320,
+              "element": "image",
+              "tracks": [],
+              "elementTracks": []
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "audio": []
+}

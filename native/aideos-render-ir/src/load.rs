@@ -9,7 +9,7 @@ use std::sync::OnceLock;
 use serde_json::Value;
 
 use crate::types::RenderIr;
-use crate::{semantic, SUPPORTED, VERSION, VERSION_2, VERSION_3, VERSION_4, VERSION_5, VERSION_7, VERSION_8, VERSION_9, VERSION_10, VERSION_EFFECTS};
+use crate::{semantic, SUPPORTED, VERSION, VERSION_2, VERSION_3, VERSION_4, VERSION_5, VERSION_7, VERSION_8, VERSION_9, VERSION_10, VERSION_11, VERSION_EFFECTS};
 
 /// The committed `/1` JSON Schema, embedded so a built binary needs no file next to it.
 pub const SCHEMA_JSON: &str = include_str!("../schema/aideos.render.1.schema.json");
@@ -32,6 +32,8 @@ pub const SCHEMA_V8_JSON: &str = include_str!("../schema/aideos.render.8.schema.
 pub const SCHEMA_V9_JSON: &str = include_str!("../schema/aideos.render.9.schema.json");
 /// The committed `/10` JSON Schema.
 pub const SCHEMA_V10_JSON: &str = include_str!("../schema/aideos.render.10.schema.json");
+/// The committed `/11` JSON Schema.
+pub const SCHEMA_V11_JSON: &str = include_str!("../schema/aideos.render.11.schema.json");
 
 /// One problem in a document: a stable machine code, a JSON Pointer to the offending value and a sentence.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -105,6 +107,7 @@ fn validator(version: &str) -> &'static jsonschema::Validator {
     static V8: OnceLock<jsonschema::Validator> = OnceLock::new();
     static V9: OnceLock<jsonschema::Validator> = OnceLock::new();
     static V10: OnceLock<jsonschema::Validator> = OnceLock::new();
+    static V11: OnceLock<jsonschema::Validator> = OnceLock::new();
     if version == VERSION {
         V1.get_or_init(|| compile(SCHEMA_JSON))
     } else if version == VERSION_2 {
@@ -123,6 +126,8 @@ fn validator(version: &str) -> &'static jsonschema::Validator {
         V9.get_or_init(|| compile(SCHEMA_V9_JSON))
     } else if version == VERSION_10 {
         V10.get_or_init(|| compile(SCHEMA_V10_JSON))
+    } else if version == VERSION_11 {
+        V11.get_or_init(|| compile(SCHEMA_V11_JSON))
     } else {
         EFFECTS.get_or_init(|| compile(SCHEMA_EFFECTS_JSON))
     }
@@ -142,7 +147,7 @@ pub fn load_from_str(text: &str) -> Result<RenderIr, LoadError> {
         Some(found) if value.is_object() => found,
         _ => return Err(schema_issue(String::new(), "a Render IR is an object with a string `schema` field".into())),
     };
-    if found != VERSION && found != VERSION_2 && found != VERSION_3 && found != VERSION_4 && found != VERSION_5 && found != VERSION_EFFECTS && found != VERSION_7 && found != VERSION_8 && found != VERSION_9 && found != VERSION_10 {
+    if found != VERSION && found != VERSION_2 && found != VERSION_3 && found != VERSION_4 && found != VERSION_5 && found != VERSION_EFFECTS && found != VERSION_7 && found != VERSION_8 && found != VERSION_9 && found != VERSION_10 && found != VERSION_11 {
         return Err(LoadError::UnsupportedVersion { found: found.to_string(), supported: SUPPORTED });
     }
     // Each version is checked against its own shape, so an older document cannot carry a later version's addition.
