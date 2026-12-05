@@ -107,6 +107,8 @@ export const specExhibitSchema = z.strictObject({
   layer: z.number().int().min(1).max(48),
   /** Push in so the region of the original lands on the picture's position, between two narration cues of the shot. */
   focus: z.strictObject({ region: exhibitRegionSchema, zoom: z.number().gt(1).max(8), start: cue, end: cue }).optional(),
+  /** Boxes drawn over the picture, in the original's own pixels; they follow the picture's zoom. */
+  highlights: z.array(exhibitRegionSchema).max(8).default([]),
 });
 
 export type SpecExhibit = z.infer<typeof specExhibitSchema>;
