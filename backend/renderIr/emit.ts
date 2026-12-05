@@ -1737,7 +1737,7 @@ function extOf(p: string): string {
 }
 
 /** The film's audio resolved for the IR: assets, clips with every gain as a per-frame envelope, and the source files. */
-interface ResolvedAudio {
+export interface ResolvedAudio {
   assets: Asset[];
   clips: RenderIr["audio"];
   sources: Array<{ path: string; source: string }>;
@@ -1750,7 +1750,7 @@ interface ResolvedAudio {
  * effect at its capped gain (`effectGain`), a transition effect ducked under the same measured speech (`effectDuckGain`). Every clip has gain 1 and carries its level in the envelope, so it
  * reads the same whether a mixer multiplies the envelope by the gain or takes it as the gain.
  */
-function resolveAudio(film: Film, delivery: ReturnType<typeof deliveryTimeline>): ResolvedAudio {
+export function resolveAudio(film: Film, delivery: ReturnType<typeof deliveryTimeline>): ResolvedAudio {
   const fps = film.fps;
   const story = delivery.storyFrames;
   const total = delivery.totalFrames;
