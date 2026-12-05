@@ -26,6 +26,8 @@ pub struct SvgDraw<'a> {
     pub doc: &'a SvgDocument,
     pub states: &'a BTreeMap<String, ElementState>,
     pub fonts: &'a Fonts,
+    /// Gradient fills use Chrome's dither matrix from the frame's corner (`crate::raster::chrome_dither`); false leaves Skia's own dither.
+    pub chrome_dither: bool,
 }
 
 /// Draws the whole document in the canvas's current coordinate space.
@@ -216,6 +218,7 @@ fn draw_content(
 
 /// Builds a paint for a fill or stroke paint value, or None when it paints nothing.
 fn make_paint(
+    canvas: &Canvas,
     draw: &SvgDraw,
     p: &Paint,
     style: &ComputedStyle,
@@ -230,8 +233,13 @@ fn make_paint(
         Paint::CurrentColor => solid(&mut paint, style.color.with_alpha_scaled(alpha)),
         Paint::Url(id) => {
             let g = draw.doc.gradients.get(id)?;
-            paint.set_shader(gradient_shader(g, bbox, alpha)?);
-            paint.set_dither(true);
+            let shader = gradient_shader(g, bbox, alpha)?;
+            if draw.chrome_dither {
+                paint.set_shader(super::chrome_dither(shader, &canvas.local_to_device_as_3x3(), (0.0, 0.0)));
+            } else {
+                paint.set_shader(shader);
+                paint.set_dither(true);
+            }
         }
     };
     Some(paint)
@@ -349,6 +357,7 @@ fn draw_shape(
     }
     if has_fill {
         if let Some(paint) = make_paint(
+            canvas,
             draw,
             &style.fill,
             style,
@@ -365,6 +374,7 @@ fn draw_shape(
     }
     if has_stroke {
         if let Some(mut paint) = make_paint(
+            canvas,
             draw,
             &style.stroke,
             style,

@@ -5,6 +5,7 @@
 pub mod chrome;
 pub mod filter;
 pub mod effects;
+mod hold;
 pub mod stage3d;
 pub mod svg;
 pub mod text;
@@ -164,14 +165,52 @@ thread_local! {
 /// A shader that paints one translucent colour, or None for an opaque or fully transparent colour (a plain paint is exact
 /// there). Skia's CPU pipeline blends a plain translucent colour in 8 bits with truncation, one level darker than Chrome's
 /// rounding compositor on a flat dark pixel (0.005 SSIM); a runtime-effect shader is blended in floating point and rounded.
+/// The premultiplied colour is rounded to 8 bits first (half up), as Chrome's GPU raster draws a translucent solid fill from
+/// 8-bit premultiplied vertex colours: a #0A0A0B fill at 50% adds 5, 5, 6 (not 5, 5, 5.5), which moved a dark pixel's blue
+/// level by one on the still-talking scrim (frame 19 SSIM 0.99685 > 0.99776).
 pub(crate) fn exact_colour(colour: skia_safe::Color) -> Option<skia_safe::Shader> {
     if colour.a() == 255 || colour.a() == 0 {
         return None;
     }
     let a = f32::from(colour.a()) / 255.0;
-    let premul = [f32::from(colour.r()) / 255.0 * a, f32::from(colour.g()) / 255.0 * a, f32::from(colour.b()) / 255.0 * a, a];
+    let q = |c: u8| (f32::from(c) * f32::from(colour.a()) / 255.0 + 0.5).floor() / 255.0;
+    let premul = [q(colour.r()), q(colour.g()), q(colour.b()), a];
     let uniform: Vec<u8> = premul.iter().flat_map(|v| v.to_le_bytes()).collect();
     SOLID_COLOUR.with(|effect| effect.as_ref().and_then(|e| e.make_shader(skia_safe::Data::new_copy(&uniform), &[], None)))
+}
+
+thread_local! {
+    /// The Bayer dither wrapper `chrome_dither` builds from (compiled once per thread).
+    static CHROME_DITHER: Option<skia_safe::RuntimeEffect> = skia_safe::RuntimeEffect::make_for_shader(
+        "uniform shader g; uniform float3x3 m; uniform float2 o;\n\
+         half4 main(float2 p) {\n\
+             half4 c = g.eval(p);\n\
+             float2 d = floor((m * float3(p, 1.0)).xy) - o;\n\
+             float xa = mod(d.x, 2.0); float xb = mod(floor(d.x / 2.0), 2.0); float xc = mod(floor(d.x / 4.0), 2.0);\n\
+             float ya = mod(d.y, 2.0); float yb = mod(floor(d.y / 2.0), 2.0); float yc = mod(floor(d.y / 4.0), 2.0);\n\
+             float v = ya * 32.0 + xa * 16.0 + yb * 8.0 + xb * 4.0 + yc * 2.0 + xc;\n\
+             half n = half((v / 64.0 - 63.0 / 128.0) / 255.0);\n\
+             return half4(clamp(c.rgb + half3(n), half3(0.0), half3(c.a)), c.a);\n\
+         }", None).ok();
+}
+
+/// Wraps a gradient shader so it is dithered the way Chrome's GPU raster dithers it: the 8 x 8 ordered matrix with
+/// the row bit taken from the device row alone (Chrome's output measured on a gradient: odd rows high, even rows low), not
+/// Skia's CPU matrix, which takes it from `x ^ y` and makes a checkerboard. The noise (-63/128 to +63/128 of one level)
+/// is added to the premultiplied colour before the blend, as Skia's own dither stage does. `ctm` is the canvas matrix
+/// the shader is drawn under (the matrix follows device pixels) and `origin` the device pixel the matrix starts at (Chrome
+/// dithers in its raster layer's own pixels; every caller so far is in the root layer, origin (0, 0)). Returns the shader
+/// unchanged when the effect is missing.
+pub(crate) fn chrome_dither(shader: skia_safe::Shader, ctm: &skia_safe::Matrix, origin: (f32, f32)) -> skia_safe::Shader {
+    let mut m = [0.0f32; 9];
+    ctm.get_9(&mut m);
+    // Skia's 3x3 is row-major (scaleX, skewX, transX / skewY, scaleY, transY / persp); SkSL float3x3 is column-major.
+    let column_major = [m[0], m[3], m[6], m[1], m[4], m[7], m[2], m[5], m[8]];
+    let mut uniform: Vec<u8> = column_major.iter().flat_map(|v| v.to_le_bytes()).collect();
+    uniform.extend([origin.0, origin.1].iter().flat_map(|v| v.to_le_bytes()));
+    CHROME_DITHER
+        .with(|e| e.as_ref().and_then(|e| e.make_shader(skia_safe::Data::new_copy(&uniform), &[skia_safe::runtime_effect::ChildPtr::Shader(shader.clone())], None)))
+        .unwrap_or(shader)
 }
 
 thread_local! {
@@ -340,6 +379,8 @@ fn draw_stage3d_node(
     let Some(layer) = layer else {
         return Ok(());
     };
+    // Past the end card's first frame Chrome draws the held stage canvas through the push's scale transform, which resamples it.
+    let layer = if end_card_resamples_stage(l, frame) { hold::resample_held_stage(layer) } else { layer };
     let info = ImageInfo::new(
         (layer.width as i32, layer.height as i32),
         ColorType::RGBA8888,
@@ -355,6 +396,15 @@ fn draw_stage3d_node(
     canvas.draw_image(&image, (layer.x as f32, layer.y as f32), Some(&paint));
     canvas.restore();
     Ok(())
+}
+
+/// Whether `frame` lies past the first frame of an end card: the slow push (`Film.tsx`) is then a scale other than one, and the
+/// compositor samples the held stage canvas through it (`hold::resample_held_stage`). The card's first frame has scale exactly one.
+fn end_card_resamples_stage(l: &Loaded, frame: u32) -> bool {
+    l.ir.overlay.iter().any(|n| match n {
+        Node::EndCard(e) => e.visible.as_ref().is_some_and(|v| frame > v.from_frame.0),
+        _ => false,
+    })
 }
 
 /// A group's resolved transform at a frame.
@@ -400,10 +450,20 @@ fn draw_svg_node(canvas: &Canvas, l: &Loaded, n: &SvgNode, time: f64) {
                 doc,
                 states: &states,
                 fonts: &l.fonts,
+                chrome_dither: dithers_like_chrome(n),
             },
         );
     });
     canvas.restore();
+}
+
+/// Whether a stage node's gradients are dithered with Chrome's matrix from the frame's corner. A scene film's assets are drawn in
+/// the page's root layer, where it starts there (still-talking: phase 0 on every asset gradient). The node-graph film's canvas
+/// (the emitter's `canvas` node) keeps Skia's own dither: its cards are layers of their own in Chrome, and the phase that gained
+/// 0.0007 SSIM on the iona-receive fixture (the device pixel below each card's translation) dropped `node-graph-flat` long frame 250
+/// of `node_graph_native.journey.ts` to 0.99489, under its 0.995 bar.
+fn dithers_like_chrome(n: &SvgNode) -> bool {
+    n.id != "canvas"
 }
 
 /// How a picture is sampled at a given device scale, matched to how Chrome paints an SVG `<image>` in the
@@ -597,8 +657,7 @@ fn draw_gradient(canvas: &Canvas, rr: RRect, top: f64, height: f64, g: &aideos_r
     if let Some(shader) = shaders::linear_gradient(ends, &gradient, None) {
         let mut p = Paint::default();
         p.set_anti_alias(true);
-        p.set_shader(shader);
-        p.set_dither(true);
+        p.set_shader(chrome_dither(shader, &canvas.local_to_device_as_3x3(), (0.0, 0.0)));
         canvas.draw_rrect(rr, &p);
     }
 }
@@ -646,4 +705,54 @@ fn draw_text_node(canvas: &Canvas, ctx: &OverlayCtx, t: &TextNode) {
         }
     });
     canvas.restore();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use skia_safe::{surfaces, Color, Matrix};
+
+    /// Draws `shader` over an 8 x 8 opaque surface cleared to `clear` and returns the red channel of every pixel, rows top to bottom.
+    fn red_rows(shader: skia_safe::Shader, clear: Color) -> Vec<Vec<u8>> {
+        let mut surface = surfaces::raster_n32_premul((8, 8)).expect("an 8 x 8 surface");
+        surface.canvas().clear(clear);
+        let mut paint = Paint::default();
+        paint.set_shader(shader);
+        surface.canvas().draw_rect(Rect::from_wh(8.0, 8.0), &paint);
+        let info = ImageInfo::new((8, 8), ColorType::RGBA8888, AlphaType::Premul, None);
+        let mut bytes = vec![0u8; 8 * 8 * 4];
+        assert!(surface.read_pixels(&info, &mut bytes, 8 * 4, (0, 0)));
+        bytes.chunks(8 * 4).map(|row| row.chunks(4).map(|p| p[0]).collect()).collect()
+    }
+
+    /// An opaque grey half a level above 100 dithers by device row alone, as Chrome's gradients do (odd rows high, even rows low),
+    /// where Skia's own CPU dither makes a checkerboard.
+    #[test]
+    fn a_flat_half_level_dithers_by_row_like_chrome() {
+        let level = Color4f::new(100.5 / 255.0, 100.5 / 255.0, 100.5 / 255.0, 1.0);
+        let stops = [level, level];
+        let gradient = Gradient::new(Colors::new(&stops, None, TileMode::Clamp, None), Interpolation::default());
+        let flat = shaders::linear_gradient(((0.0, 0.0), (8.0, 0.0)), &gradient, None).expect("a gradient shader");
+        let rows = red_rows(chrome_dither(flat, &Matrix::new_identity(), (0.0, 0.0)), Color::BLACK);
+        for (y, row) in rows.iter().enumerate() {
+            let expected = if y % 2 == 1 { 101 } else { 100 };
+            assert!(row.iter().all(|v| *v == expected), "row {y} was {row:?}, expected all {expected}");
+        }
+    }
+
+    /// A translucent solid colour is painted from its premultiplied colour rounded to 8 bits, as Chrome's GPU raster draws it:
+    /// #0A0A0B at alpha 128 adds 5 to red and 6 to blue (11 * 128 / 255 = 5.52), over a grey 16 it gives 13 and 14.
+    #[test]
+    fn a_translucent_solid_adds_its_premultiplied_colour_rounded_to_8_bits() {
+        let shader = exact_colour(Color::from_argb(128, 10, 10, 11)).expect("a translucent colour has a shader");
+        let mut surface = surfaces::raster_n32_premul((1, 1)).expect("a 1 x 1 surface");
+        surface.canvas().clear(Color::from_rgb(16, 16, 16));
+        let mut paint = Paint::default();
+        paint.set_shader(shader);
+        surface.canvas().draw_rect(Rect::from_wh(1.0, 1.0), &paint);
+        let info = ImageInfo::new((1, 1), ColorType::RGBA8888, AlphaType::Premul, None);
+        let mut px = [0u8; 4];
+        assert!(surface.read_pixels(&info, &mut px, 4, (0, 0)));
+        assert_eq!((px[0], px[2]), (13, 14));
+    }
 }
