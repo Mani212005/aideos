@@ -291,7 +291,7 @@ frame duration within 50ms of its audio duration.
   `Canvas` (`canvas.ts`: markup plus continuity-checked motion, and `lyric()` kinetic type that
   throws when a row no longer matches the narration or overflows its bounds; a token like `HNSW{4}`
   covers four spoken words), `svg.ts` (palette, `el`/`g`/`text`, seeded `rng`), `typeMetrics.ts` plus
-  `wordWidths.json` (kerned Geist word widths measured in Chrome; add a film's new words with
+  `wordWidths.json` (kerned Geist word widths measured by `aideos-render measure`; add a film's new words with
   `measureWords.ts`, which merges rather than replaces), `wrap.ts` (`wrapBalanced`), `chrome.ts`
   (corners, backdrop, readouts), and the Node-only tools `voiceover.ts` (`produceVoiceover({slug,
   beats, alignment})`: synthesize, master, optional Whisper word alignment, write the spine) and
