@@ -141,10 +141,9 @@ the shared voice activity timeline documented in [Audio Library and Management C
 The stems are the mix the film ships with. A film the native renderer draws (`nativeSupport` accepts it) has its narration
 and music buses split from the emitter's resolved audio and mixed by `aideos-encode --mix-wav` (see
 [NATIVE_ENCODE.md](NATIVE_ENCODE.md#stems-without-a-picture---mix-wav)): no Remotion and no browser. A film `nativeSupport`
-refuses, such as one with legacy music, effects or timeline audio clips, or a machine without the built native binaries,
-keeps the Remotion `ReviewAudio` render for its stems. The two mixers differ by design in one place: Remotion's plain
-Audio tag plays a mono narration 3 dB lower than the native mixer, which copies a mono source to both channels at unity,
-so a native stem pair reads the narration 3.01 dB louder than the Remotion pair of the same film. Missing or unusable stem data fails the mix criterion instead of silently passing it. A window that ffmpeg reports as `-inf` (digital silence) counts as zero energy, not as unusable data. A film with no music skips this part
+refuses, such as one with imported footage sound, or a machine without the built native binaries, keeps the Remotion
+`ReviewAudio` render for its stems. Both mixers play a mono narration at -3.01 dB per channel (the pan law of Remotion's
+plain Audio tag), so the native and Remotion stem pairs of the same film read the narration alike. Missing or unusable stem data fails the mix criterion instead of silently passing it. A window that ffmpeg reports as `-inf` (digital silence) counts as zero energy, not as unusable data. A film with no music skips this part
 of the criterion. MP4 loudness and true peak are measured from the delivered file, including any
 post-render mastering. The delivery master targets -16 LUFS integrated within 0.5 LU and -1 dBTP;
 the review rubric keeps its wider -18 to -14 LUFS acceptance window.
