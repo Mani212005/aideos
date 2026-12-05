@@ -1,7 +1,7 @@
 /**
  * File Description: The native renderer behind the RenderJob `Renderer` interface (R4 of the native renderer plan). `prepare` emits the film's Render IR for the requested format, stages a self-contained render package (the IR, its SVG artwork and pictures, the vendored fonts and the narration) beside the job's output and asks `aideos-render check` whether the native loader accepts it (a refusal is a `NativeLoadRefusal`, which the renderer choice turns into a visible Remotion fallback); `render` runs `aideos-render video` on it through the shared, renderer-neutral subprocess runner, which owns cancellation and the disk reserve. It imports no Remotion type and never touches the Remotion path.
  * Inputs and outputs: a renderer-neutral RenderRequest (and whether the chapter rail shows, Remotion's `showRail` prop) -> an encoded mp4 at the request's output path, with the encode policy it actually applied reported through `profileSettingsApplied`.
- * Used by: backend/rendererSelection.ts (the renderer choice), backend/pipeline/run.ts, backend/exportJobs.ts, backend/geminiReview/render.ts, scripts/render_active.ts, backend/nativeRenderer.test.ts.
+ * Used by: backend/rendererSelection.ts (the renderer choice), backend/pipeline/run.ts, backend/exportJobs.ts, backend/geminiReview/render.ts, scripts/render_active.ts, backend/review/captionMeasurements.ts and backend/sceneKit/measureWords.ts (text measurement), backend/review/music.ts, backend/sceneKit/reviewStills.ts, backend/nativeRenderer.test.ts.
  */
 
 import { environment } from "./env";
@@ -19,7 +19,11 @@ import type { FootageProbe } from "./renderIr/emitFootage";
 import { probeFrameTimes, type FrameTimes } from "./media/probe";
 import { runRenderCommand, RENDER_RESERVE_BYTES, type RenderProcessDeps } from "./renderProcess";
 import type { Renderer, RenderProfileSetting, RenderRequest } from "./renderJob";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
 import { execFileSyncBounded, spawnSyncBounded } from "./proc";
+
+const execFileAsync = promisify(execFile);
 
 /** The repository root (this file lives in backend/). */
 export const REPO_ROOT = repositoryRoot;
@@ -71,6 +75,21 @@ export function binaryMeasurer(binary = nativeRendererBinary()) {
       fs.writeFileSync(file, JSON.stringify(request));
       const out = execFileSyncBounded(binary, ["measure", file], { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
       return JSON.parse(out) as MeasureReport;
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  };
+}
+
+/** The asynchronous twin of `binaryMeasurer`, for callers (the studio server) that must not block their event loop while the binary measures. */
+export function binaryMeasurerAsync(binary = nativeRendererBinary()) {
+  return async (request: MeasureRequest): Promise<MeasureReport> => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "aideos-measure-"));
+    try {
+      const file = path.join(dir, "request.json");
+      fs.writeFileSync(file, JSON.stringify(request));
+      const { stdout } = await execFileAsync(binary, ["measure", file], { encoding: "utf8", maxBuffer: 64 * 1024 * 1024, timeout: 60_000 });
+      return JSON.parse(stdout) as MeasureReport;
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }
