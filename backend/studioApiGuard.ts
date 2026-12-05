@@ -339,7 +339,8 @@ export function guardStudioApiRequest(
 
   // Hosted-safe browser routes (agent pairing/disconnect, the read-only acceptance hash check and the native preview, which
   // the hosted Studio needs to show any picture) stay functional on hosted Studio (Render/Vercel) while refusing foreign
-  // origins on both local and hosted deployments.
+  // origins on both local and hosted deployments. The preview POST routes spend CPU and temp disk, so they also refuse a
+  // request with no Origin header (a browser always sends one on a POST).
   const isHostedSafeBrowserRoute =
     (method === "POST" && pathname === "/api/agent-link/pair") ||
     (method === "DELETE" && pathname === "/api/agent-link") ||
@@ -347,6 +348,14 @@ export function guardStudioApiRequest(
     (method === "POST" && PREVIEW_POST_ROUTES.has(pathname));
 
   if (isHostedSafeBrowserRoute) {
+    if (PREVIEW_POST_ROUTES.has(pathname) && !singleHeader(req.headers, "origin")) {
+      return {
+        allow: false,
+        status: 403,
+        code: "origin_not_allowed",
+        error: "Origin is not allowed by Aideos Studio.",
+      };
+    }
     const allowed = isLoopbackHostRequest(req)
       ? isLocalStudioRequest(req)
       : isAllowedHostedStudioBrowserRequest(req, env);

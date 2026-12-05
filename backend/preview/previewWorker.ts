@@ -1,5 +1,5 @@
 /**
- * File Description: Client of the Studio preview worker (`aideos-render preview`, native/aideos-render/src/preview.rs): starts the worker on first use, writes one JSON request line per call and reads back the JSON header line and the raw bytes it announces, in order. Every request has a time limit; a worker that exits, fails to start or misses a deadline rejects every waiting request with the reason and is started again on the next call, so one crash never wedges the Studio server.
+ * File Description: Client of the Studio preview worker (`aideos-render preview`, native/aideos-render/src/preview.rs): starts the worker on first use, writes one JSON request line per call and reads back the JSON header line and the raw bytes it announces, in order. Requests are sent to the worker one at a time and each time limit starts when its request is sent, not when it was queued; a worker that exits, fails to start or misses a deadline rejects every waiting request with the reason and is started again on the next call, so one crash never wedges the Studio server.
  * Inputs and outputs: the renderer binary path and request objects -> replies `{ header, body }` (the header's own `ok: false` replies come back as rejected promises carrying the worker's error text).
  * Used by: backend/preview/previewEngine.ts.
  */
@@ -41,7 +41,13 @@ function spawnPreview(binary: string): ChildProcessWithoutNullStreams {
 
 /** Creates the worker client; nothing starts until the first request. */
 export function createPreviewWorker(binary: string, spawnWorker: SpawnWorker = spawnPreview): PreviewWorker {
-  type Pending = { resolve: (reply: WorkerReply) => void; reject: (error: Error) => void; timer: NodeJS.Timeout };
+  type Pending = {
+    message: Record<string, unknown>;
+    timeoutMs: number;
+    resolve: (reply: WorkerReply) => void;
+    reject: (error: Error) => void;
+    timer: NodeJS.Timeout | null;
+  };
   let child: ChildProcessWithoutNullStreams | null = null;
   let pending: Pending[] = [];
   let buffer: Buffer = Buffer.alloc(0);
@@ -58,9 +64,20 @@ export function createPreviewWorker(binary: string, spawnWorker: SpawnWorker = s
     child = null;
     if (dead && dead.exitCode === null && dead.signalCode === null) dead.kill("SIGKILL");
     for (const p of waiting) {
-      clearTimeout(p.timer);
+      if (p.timer) clearTimeout(p.timer);
       p.reject(new Error(reason));
     }
+  };
+
+  // Sends the oldest waiting request to the worker and starts its own time limit; only that request is ever in flight.
+  const dispatch = () => {
+    const head = pending[0];
+    if (!head || head.timer || !child) return;
+    head.timer = setTimeout(
+      () => fail(`the preview worker did not answer ${String(head.message.op)} within ${head.timeoutMs} ms`),
+      head.timeoutMs,
+    );
+    child.stdin.write(`${JSON.stringify(head.message)}\n`);
   };
 
   // Parses as many complete replies as the buffer holds and settles their requests in order.
@@ -93,9 +110,10 @@ export function createPreviewWorker(binary: string, spawnWorker: SpawnWorker = s
         fail("the preview worker answered a request nobody sent");
         return;
       }
-      clearTimeout(next.timer);
+      if (next.timer) clearTimeout(next.timer);
       if (done.ok === true) next.resolve({ header: done, body });
       else next.reject(new PreviewWorkerRefusal(typeof done.error === "string" ? done.error : "the preview worker refused the request"));
+      dispatch();
     }
   };
 
@@ -127,9 +145,8 @@ export function createPreviewWorker(binary: string, spawnWorker: SpawnWorker = s
     request: (message, timeoutMs) =>
       new Promise<WorkerReply>((resolve, reject) => {
         if (!child) child = start();
-        const timer = setTimeout(() => fail(`the preview worker did not answer ${String(message.op)} within ${timeoutMs} ms`), timeoutMs);
-        pending.push({ resolve, reject, timer });
-        child.stdin.write(`${JSON.stringify(message)}\n`);
+        pending.push({ message, timeoutMs, resolve, reject, timer: null });
+        dispatch();
       }),
     close: () => {
       const proc = child;

@@ -14,7 +14,7 @@ import type { Film } from "../../src/dl/schema";
 import { REPO_ROOT } from "../paths";
 import { emitFilmIr, nativeBinaryProblem, nativeRendererBinary, stageRenderPackage } from "../nativeRenderer";
 import { NativeUnsupportedError, type EmitResult, type NativeFormat } from "../renderIr/emit";
-import { getAudioLibraryCacheDir, getVideosDir } from "../videoPackageLoader";
+import { getAudioLibraryCacheDir, getVideosDir, resolveRepoAssetPath } from "../videoPackageLoader";
 import { createPreviewWorker, PreviewWorkerRefusal, type PreviewWorker } from "./previewWorker";
 
 const execFileAsync = promisify(execFile);
@@ -94,6 +94,11 @@ export interface FrameEncoding {
 /** A staged session. */
 interface Session {
   id: string;
+  /** The key of the film, format, visibility and refresh alone; the id adds the stamp of the files. */
+  baseId: string;
+  /** Every file the session was built from and the stamp of their size and age when it was staged. */
+  sources: string[];
+  stamp: string;
   dir: string;
   irPath: string;
   format: NativeFormat;
@@ -170,6 +175,31 @@ function audioKeyOf(emitted: EmitResult): string | null {
   return keyOf({ v: SESSION_VERSION, audio: ir.audio, assets: ir.assets.filter((a) => a.kind === "audio"), fps: ir.film.fps, frames: ir.film.durationFrames, sources });
 }
 
+/** The files a film's scene reads for its artwork, resolved the way the scene loader resolves them. */
+function sceneSourceFiles(film: Film): string[] {
+  const scene = film.scene;
+  if (!scene) return [];
+  const assets = [scene.background, ...(Array.isArray(scene.props) ? scene.props : [])];
+  return assets.flatMap((asset) => {
+    const rel = asset?.raster?.src ?? asset?.svgSource;
+    return rel ? [resolveRepoAssetPath(rel)] : [];
+  });
+}
+
+/** A key of the size and age of each file, so a file changed in place gives another key; a missing file counts as nothing. */
+function stampOf(files: string[]): string {
+  return keyOf(
+    files.map((file) => {
+      try {
+        const stat = fs.statSync(file);
+        return [file, stat.size, stat.mtimeMs];
+      } catch {
+        return [file, null, null];
+      }
+    }),
+  );
+}
+
 /** Hides one cast member of the Three stage by dropping its drawables (their ids start with the cast id), as the Player's test visibility hid its object. */
 function hideStageObjects(emitted: EmitResult, visibility: PreviewVisibility): EmitResult {
   const hidden = [visibility.character, visibility.prop].filter((id): id is string => typeof id === "string" && id.length > 0);
@@ -196,7 +226,8 @@ export function createPreviewEngine(options: PreviewEngineOptions = {}) {
   const opening = new Map<string, Promise<PreviewSessionInfo>>();
   const audioFiles = new Map<string, string>();
   const mixing = new Map<string, Promise<string>>();
-  const emittedFilms = new Map<string, EmitResult>();
+  const emittedFilms = new Map<string, { emitted: EmitResult; sources: string[]; stamp: string }>();
+  const latest = new Map<string, string>();
   let closed = false;
 
   // Marks a session most recently used and drops the oldest beyond the cap, from the worker and the disk.
@@ -206,6 +237,7 @@ export function createPreviewEngine(options: PreviewEngineOptions = {}) {
     while (sessions.size > MAX_SESSIONS) {
       const [oldest] = sessions.values();
       sessions.delete(oldest.id);
+      if (latest.get(oldest.baseId) === oldest.id) latest.delete(oldest.baseId);
       void worker.request({ op: "unload", key: oldest.id }, TIMEOUT_MS.widths).catch(() => undefined);
       fs.rmSync(oldest.dir, { recursive: true, force: true });
     }
@@ -234,20 +266,32 @@ export function createPreviewEngine(options: PreviewEngineOptions = {}) {
   };
 
   // Emits, stages and loads a film in one format.
-  const open = async (id: string, film: Film, format: NativeFormat, visibility: PreviewVisibility, refresh: string | null): Promise<PreviewSessionInfo> => {
+  const open = async (baseId: string, film: Film, format: NativeFormat, visibility: PreviewVisibility, refresh: string | null): Promise<PreviewSessionInfo> => {
     const problem = nativeBinaryProblem(binary);
     if (problem) return { supported: false, kind: "unavailable", reasons: [problem] };
+    const sceneFiles = sceneSourceFiles(film);
+    for (const file of sceneFiles) {
+      const refused = checkSourceFile(file);
+      if (refused) throw new PreviewRequestError(refused);
+    }
     let emitted: EmitResult;
+    let sources: string[];
+    let stamp: string;
     try {
-      // The emitted IR of the film as shown is reused across visibility changes (a test hiding one stage object).
+      // The emitted IR of the film as shown is reused across visibility changes (a test hiding one stage object) while its files are unchanged.
       const filmKey = keyOf({ v: SESSION_VERSION, film, format, refresh });
       let whole = emittedFilms.get(filmKey);
-      if (!whole) {
-        whole = emit(film, format);
+      if (!whole || stampOf(whole.sources) !== whole.stamp) {
+        const result = emit(film, format);
+        const files = [...sceneFiles, ...result.files.flatMap((file) => ("from" in file ? [file.from] : []))];
+        whole = { emitted: result, sources: files, stamp: stampOf(files) };
+        emittedFilms.delete(filmKey);
         emittedFilms.set(filmKey, whole);
         while (emittedFilms.size > MAX_EMITTED) emittedFilms.delete(emittedFilms.keys().next().value as string);
       }
-      emitted = hideStageObjects(whole, visibility);
+      emitted = hideStageObjects(whole.emitted, visibility);
+      sources = whole.sources;
+      stamp = whole.stamp;
     } catch (error) {
       if (error instanceof NativeUnsupportedError) return { supported: false, kind: "unsupported", reasons: error.reasons };
       throw error;
@@ -257,10 +301,17 @@ export function createPreviewEngine(options: PreviewEngineOptions = {}) {
       const refused = checkSourceFile(file.from);
       if (refused) throw new PreviewRequestError(refused);
     }
+    const id = keyOf({ base: baseId, stamp });
+    const existing = sessions.get(id);
+    if (existing?.info) {
+      latest.set(baseId, id);
+      remember(existing);
+      return existing.info;
+    }
     const dir = path.join(root, id);
     fs.rmSync(dir, { recursive: true, force: true });
     const irPath = stageRenderPackage(emitted, dir);
-    const session: Session = { id, dir, irPath, format, emitted, audioKey: audioKeyOf(emitted) };
+    const session: Session = { id, baseId, sources, stamp, dir, irPath, format, emitted, audioKey: audioKeyOf(emitted) };
     let header: Record<string, unknown>;
     try {
       header = (await load(session)).header;
@@ -284,6 +335,7 @@ export function createPreviewEngine(options: PreviewEngineOptions = {}) {
       audio: session.audioKey,
     };
     remember(session);
+    latest.set(baseId, id);
     return session.info;
   };
 
@@ -291,20 +343,21 @@ export function createPreviewEngine(options: PreviewEngineOptions = {}) {
     /** The engine's temp directory (staged packages and mixed audio). */
     root,
 
-    /** Opens (or reuses) the session of a film in one format; `refresh` stages it again even when nothing changed. */
+    /** Opens (or reuses) the session of a film in one format; `refresh` stages it again even when nothing changed, and a file of the film changed on disk opens a new session. */
     openSession(film: Film, format: NativeFormat, opts: { visibility?: PreviewVisibility; refresh?: string } = {}): Promise<PreviewSessionInfo> {
       if (closed) return Promise.reject(new Error("the preview engine was closed"));
       const visibility = opts.visibility ?? {};
-      const id = keyOf({ v: SESSION_VERSION, film, format, visibility, refresh: opts.refresh ?? null });
-      const staged = sessions.get(id);
-      if (staged?.info) {
+      const baseId = keyOf({ v: SESSION_VERSION, film, format, visibility, refresh: opts.refresh ?? null });
+      const knownId = latest.get(baseId);
+      const staged = knownId ? sessions.get(knownId) : undefined;
+      if (staged?.info && stampOf(staged.sources) === staged.stamp) {
         remember(staged);
         return Promise.resolve(staged.info);
       }
-      let running = opening.get(id);
+      let running = opening.get(baseId);
       if (!running) {
-        running = open(id, film, format, visibility, opts.refresh ?? null).finally(() => opening.delete(id));
-        opening.set(id, running);
+        running = open(baseId, film, format, visibility, opts.refresh ?? null).finally(() => opening.delete(baseId));
+        opening.set(baseId, running);
       }
       return running;
     },
@@ -395,6 +448,7 @@ export function createPreviewEngine(options: PreviewEngineOptions = {}) {
       worker.close();
       sessions.clear();
       emittedFilms.clear();
+      latest.clear();
       fs.rmSync(root, { recursive: true, force: true });
     },
   };
