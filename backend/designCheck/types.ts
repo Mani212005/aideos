@@ -37,6 +37,7 @@ export type DesignRule =
   | "soundtrack"
   | "look"
   | "provenance"
+  | "exhibit-credit"
   | "picture-text"
   | "contrast"
   | "resolution"

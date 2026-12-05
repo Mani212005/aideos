@@ -1,8 +1,8 @@
 <!--
-File Description: Reference for the Render IR `aideos.render/1`, its supersets through `aideos.render/8` (Three stage, pictures, 2D effects, colour and dash offset tracks, native transitions and particles, the underlay, svg nodes in the overlay): the versioned, data-only boundary for the native renderer - its model, versioning and rejection rules, the stage3d node, the mesh file and the reference pose, the image node, colour tracks and the dash offset track, the `/6` transition and particles, issue codes, shared fixtures, and commands for the TypeScript and Rust sides.
+File Description: Reference for the Render IR `aideos.render/1`, its supersets through `aideos.render/9` (Three stage, pictures, 2D effects, colour and dash offset tracks, native transitions and particles, the underlay, svg nodes in the overlay, footage and the text shadow): the versioned, data-only boundary for the native renderer - its model, versioning and rejection rules, the stage3d node, the mesh file and the reference pose, the image node, colour tracks and the dash offset track, the `/6` transition and particles, the `/9` video asset, video node and text shadow, issue codes, shared fixtures, and commands for the TypeScript and Rust sides.
 -->
 
-# Render IR (`aideos.render/1` through `aideos.render/8`)
+# Render IR (`aideos.render/1` through `aideos.render/9`)
 
 The Render IR is the document boundary between the authoring layer (`film.json`, `design.json`,
 the scene compiler, the layout modules) and the native renderer. It carries everything a frame depends
@@ -43,11 +43,16 @@ particles may appear in one document. No emitter writes `/6` either. See
 
 P2.4a of Phase 2 added `aideos.render/7`: a strict superset of `/6` that adds the `underlay`, frame-space nodes drawn
 between the background and the stage. The emitter writes `/7` only for a node-graph film whose theme has a texture it lowers there
-(the `blueprint-grid` and `subtle-dots` patterns, and since P2.4b the `paper-fibers` grain, which Chrome draws as a flat darkening; a vector scene film on a textured theme has no underlay, because SceneView paints the plain canvas over the texture in Chrome, see P2.4c in docs/NATIVE_RENDERER.md; a Three stage or character film on a textured theme is refused until it is measured); every other film is written as before. See [The underlay](#the-underlay-aideosrender7).
+(the `blueprint-grid` and `subtle-dots` patterns, and since P2.4b the `paper-fibers` grain, which Chrome draws as a flat darkening; a 2D vector scene film has no underlay, because both renderers use the plain theme canvas under a 2D scene, see P2.4c in docs/NATIVE_RENDERER.md; a Three stage or character film on a textured theme is refused until it is measured); every other film is written as before. See [The underlay](#the-underlay-aideosrender7).
 
 P2.8a of Phase 2 added `aideos.render/8`: a strict superset of `/7` with the same structure, whose overlay may also hold
 `svg` nodes (a device drawn in a card, such as a Plot). The emitter writes `/8` only for a film whose card draws such a
 device; every other film is written as before. See [Svg nodes in the overlay](#svg-nodes-in-the-overlay-aideosrender8).
+
+P2.7 of Phase 2 added `aideos.render/9`: a strict superset of `/8` that adds footage, a pinned `video` asset and the `video`
+node that draws one of its frames in frame space, and an optional `shadow` (a CSS `text-shadow`) on text nodes. The emitter
+writes `/9` only for a film that plays footage (a full-screen footage hero); every other film is written as before. See
+[Footage](#footage-aideosrender9).
 
 ## Where things live
 
@@ -56,11 +61,12 @@ device; every other film is written as before. See [Svg nodes in the overlay](#s
 | Structural contract (zod, the single source, every version) | `backend/renderIr/schema.ts` |
 | TypeScript load, version gate and cross-reference rules | `backend/renderIr/validate.ts` |
 | JSON Schema generator | `backend/renderIr/jsonSchema.ts`, `scripts/render_ir_schema.ts` |
-| Committed JSON Schemas (embedded by the Rust crate) | `native/aideos-render-ir/schema/aideos.render.1.schema.json`, `aideos.render.2.schema.json`, `aideos.render.3.schema.json`, `aideos.render.4.schema.json`, `aideos.render.5.schema.json`, `aideos.render.6.schema.json`, `aideos.render.7.schema.json` |
+| Committed JSON Schemas (embedded by the Rust crate) | `native/aideos-render-ir/schema/aideos.render.1.schema.json` through `aideos.render.9.schema.json`, one per version |
 | Rust workspace and loader crate | `native/Cargo.toml`, `native/aideos-render-ir/` |
 | Mesh file codec (triangle, points and lines parts) | `backend/renderIr/mesh.ts` (write and read), `native/aideos-render-ir/src/mesh.rs` (read) |
 | Node-graph canvas emitter (`/5`) | `backend/renderIr/emitNodeGraph.ts` |
 | Theme texture emitter (the `/7` underlay) | `backend/renderIr/emitThemeTexture.ts` |
+| Footage emitter (the `/9` hero: which shots, Blink's cover rect, Remotion's frame choice) and the clip probe | `backend/renderIr/emitFootage.ts`, `backend/nativeRenderer.ts` (`probeFootage`) |
 | Stage3d emitter and reference pose | `backend/renderIr/emitStage3d.ts`, `backend/renderIr/stage3d.ts` |
 | Shared fixtures and their expected verdicts | `native/aideos-render-ir/fixtures/` (`valid/`, `invalid/`, `expectations.json`, `mesh/`) |
 | TypeScript tests | `backend/renderIr/renderIr.test.ts`, `mesh.test.ts`, `stage3d.test.ts`, `dots.test.ts` (dots-v1, P4.4) |
@@ -71,19 +77,19 @@ device; every other film is written as before. See [Svg nodes in the overlay](#s
 
 ## Versioning and rejection
 
-A document starts with a supported `schema` from `aideos.render/1` through `aideos.render/8`.
+A document starts with a supported `schema` from `aideos.render/1` through `aideos.render/9`.
 The loader reads that field first:
 
 1. Not JSON: refused as `not_json`.
 2. Not an object, or no string `schema` field: refused as `invalid_document` with a `schema` issue.
-3. A string other than exactly `aideos.render/1`, `aideos.render/2`, `aideos.render/3`, `aideos.render/4`, `aideos.render/5`, `aideos.render/6`, `aideos.render/7` or `aideos.render/8`
-   (including `aideos.render/9`, `aideos.render/1.1` or a different case): refused as `unsupported_version` carrying the
-   string found and the versions this build reads (`supported`: `aideos.render/1, aideos.render/2, aideos.render/3, aideos.render/4, aideos.render/5, aideos.render/6, aideos.render/7, aideos.render/8`),
+3. A string other than exactly `aideos.render/1`, `aideos.render/2`, `aideos.render/3`, `aideos.render/4`, `aideos.render/5`, `aideos.render/6`, `aideos.render/7`, `aideos.render/8` or `aideos.render/9`
+   (including `aideos.render/10`, `aideos.render/1.1` or a different case): refused as `unsupported_version` carrying the
+   string found and the versions this build reads (`supported`: `aideos.render/1, aideos.render/2, aideos.render/3, aideos.render/4, aideos.render/5, aideos.render/6, aideos.render/7, aideos.render/8, aideos.render/9`),
    **before** the rest of the document is read, because a later version may have a different shape.
 4. Right version, wrong shape (a missing or unknown field, a wrong type, a bad colour, a frame that is
    not a whole number): refused as `invalid_document`, every issue listed. Each version is checked against
    its own schema, so a `/1` document that uses a `stage3d` node or a `mesh` asset, a `/2` document that uses
-   an `image` node, a `/3` or `/4` document that uses `colorTracks` or a `dashOffset` track, or a document before `/7` with an `underlay`, is refused here (an svg node in the overlay of a document before `/8` is refused at step 5).
+   an `image` node, a `/3` or `/4` document that uses `colorTracks` or a `dashOffset` track, a document before `/7` with an `underlay`, or a document before `/9` with a `video` asset or node or a text `shadow`, is refused here (an svg node in the overlay of a document before `/8` is refused at step 5).
 5. Right shape, broken references or ranges: refused as `invalid_document`, every issue listed.
 
 The shape is closed: an unknown field is an error, never ignored. There are no defaults in the wire
@@ -164,7 +170,7 @@ and the mixer reads them on the film clock. The gain is held before the first an
 **Not in `/1`.** Transitions and effect stacks (paper curl, blur, masks, blend modes), springs and
 particles, footage clips, Lottie, 3D and the Three-stage character films. They arrive with the phases
 that need them, as a new version. `/2` carries the Three stage; the native renderer draws it in the cel treatment with any number of performers
-(P4.2 one performer, P4.3 several), and the dots-v1 films keep rendering through Remotion until P4.4.
+(P4.2 one performer, P4.3 several), and the dots-v1 films keep rendering through Remotion until P4.4. Footage arrived in `/9`.
 
 ## Effects (`aideos.render/4`)
 
@@ -353,11 +359,11 @@ cross-reference rules, identical in both languages:
 | `duplicate_track` | one property (of one element) driven by two tracks, or one paint of one element by two colour tracks |
 | `origin_misplaced`, `origin_conflict` | an origin on a property that takes none, or two origins for one element |
 | `keyframes_unordered`, `ease_missing`, `ease_on_last`, `frame_out_of_range` | keyframe frames must strictly increase and may not exceed the film duration, every keyframe but the last has an ease, caption placement starts must be before the film duration, a rail's `progressFrames` may not exceed it |
-| `value_out_of_range` | opacity and drawOn outside 0 to 1, element scale or camera zoom not above 0, gain outside 0 to 4 |
+| `value_out_of_range` | opacity and drawOn outside 0 to 1, element scale or camera zoom not above 0, gain outside 0 to 4, a video node's source frame outside its clip |
 | `invalid_span` | a span that ends before it starts or runs past the film |
 | `chapters_unordered`, `words_unordered`, `spans_unordered`, `stops_unordered` | rail chapters, caption words, placement spans or gradient stop offsets out of order |
 | `missing_format_entry`, `undeclared_format` | a per-format object that does not match the declared formats |
-| `node_not_allowed` | an `svg` or `image` node in the overlay, an overlay node in the stage, a `stage3d` node anywhere but the top of the stage, or a second one |
+| `node_not_allowed` | an `svg` or `image` node in the overlay, an overlay node in the stage, a `video` node in the stage, a `stage3d` node anywhere but the top of the stage, or a second one |
 | `duplicate_part_id`, `indices_not_triangles` | a mesh part id used twice, or an index count that is not a multiple of 3 (or a triangles part with none) |
 | `part_kind_mismatch` | a points or lines part that has indices or uvs, a lines part with an odd vertex count, or a drawable, sample field or edge set naming a part of the wrong kind |
 | `duplicate_stage3d_id` | a stage3d node, drawable, face texture or treatment group id used twice in its own list |
@@ -420,7 +426,11 @@ each; the `stage3d-*` ones cover a `/1` document carrying `/2` additions, broken
 ranges, placement, and shapes only `/2` knows; `image-in-version-2.json` is a `/2` document carrying the `/3` node
 and `image-references.json` breaks every image rule once. `valid/color-and-dash.json` is the `/5` example (linear and hold
 colour segments on a stroke and a fill, a dash offset track); `v3-dash-offset.json`, `v3-color-tracks.json` and `v4-color-and-dash.json` are `/3` and `/4`
-documents carrying the `/5` additions, and `color-tracks.json` breaks every colour track rule once.
+documents carrying the `/5` additions, and `color-tracks.json` breaks every colour track rule once. `valid/video-footage.json` is the
+`/9` example (a footage plate in the underlay, a drifting hero group in the overlay with a video node and a shadowed caption);
+`v8-video.json` is the same document as `/8`, `video-unpinned.json` drops a video asset's pin (both refused by the schema), and
+`video-references.json` breaks the video rules once each (a video node on the stage, one naming a font, a missing format
+placement, a source frame past the clip).
 
 `fixtures/expectations.json` states the verdict for every file. Both test suites assert the same
 thing: a structural failure has the code `schema` (a JSON Schema validator and zod word and locate those
@@ -485,3 +495,31 @@ clipped to the svg element's box (a `clipPath` in the asset, as Chrome clips an 
 `dashOffset` track and its dot moved by `translateX` and `translateY` tracks. Fixtures: `valid/overlay-svg.json` (a group in
 the overlay holding an svg node with a dash offset track), `invalid/v7-overlay-svg.json` (the same overlay in `/7`), and
 `invalid/unsupported-version.json`, whose example moved from `/8` to `/9`.
+
+## Footage (`aideos.render/9`)
+
+`/9` adds footage, decoded natively instead of by Remotion's `<OffthreadVideo>` (native Phase 2 step P2.7):
+
+```
+asset  video { id, path, sha256, width, height, frameCount, color: { matrix: bt601 | bt709, range: limited | full } }
+node   video { id, visible?, opacity?, asset, frames[], tracks[], placement: { long?, reel?: { x, y, w, h } } }
+text   shadow?: { dx, dy, blur, color }
+```
+
+- **The asset** pins a clip: its `sha256` is required (the schema refuses a video asset without one), and `width`, `height`
+  and `frameCount` are its coded size and its number of frames in presentation order. `color` is the YUV to RGB conversion
+  the emitter resolved as Remotion's compositor does (full range is always BT.601; a tagged BT.709 or BT.601 matrix is used
+  as tagged; an untagged clip is BT.709 from 720 rows up and BT.601 below). The renderer refuses a file whose bytes, size,
+  frame count or conversion differ, and a form it does not draw exactly (see NATIVE_RENDERER.md, P2.7).
+- **The node** is drawn in frame space only, in the overlay or the underlay; on the stage it is refused as `node_not_allowed`.
+  At each film frame its `frames` track (keyed in film frames like every other track) names the source frame to show, which
+  the renderer rounds to the nearest whole frame and holds inside the clip; a keyframe value outside `0` to `frameCount - 1`
+  is refused as `value_out_of_range`. The frame is stretched over the per-format `placement` box under the node's `tracks`
+  (offset, then scale and rotation about the box centre, as a rect) and its opacity.
+- **The text shadow** is a CSS `text-shadow`: one copy of the run in `color`, offset by `dx`, `dy` render pixels and blurred by
+  the CSS `blur` radius (a Gaussian of deviation `blur / 2`), under the run.
+
+The emitter writes it for a full-screen footage hero (`backend/renderIr/emitFootage.ts`): the video node's `frames` track is
+the frame `<OffthreadVideo>` shows at each film frame, and its box is where Blink paints the frame image under `object-fit:
+cover`. Fixtures: `valid/video-footage.json`, `invalid/v8-video.json`, `invalid/video-unpinned.json`,
+`invalid/video-references.json`, and `invalid/unsupported-version.json`, whose example moved from `/9` to `/10`.

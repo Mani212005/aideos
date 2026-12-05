@@ -1,10 +1,10 @@
 <!--
-File Description: Reference for the native renderer `native/aideos-render` (R2 and R4 of Phase 1 of the native renderer plan): what it draws, how a frame is evaluated, the semantics it gives the parts of the Render IR that the IR leaves open, the SVG subset it supports, whole-film rendering and text measurement, the TypeScript emitter and the renderer choice every render job makes (native for supported films, Remotion otherwise, the kill switch), the Three stage's Phase 4 steps (P4.1 carries it in `aideos.render/2`, P4.2 draws it for one performer in the cel treatment with the CPU rasterizer in `raster/stage3d/`, P4.3 draws several performers, Pip and Marlo, P4.4 draws the dots-v1 treatment), pictures (the illustrated stage, phase 1, `aideos.render/3`: drawing, the pin, the load check and fallback, parity and speed), opt-in 2D effects (`aideos.render/4`: glyph tracks and the shutter), Phase 2 (its steps; P2.1 draws the SVG filter subset of glows and drop shadows, with its parity; P2.2a carries colour and dash offset tracks in `aideos.render/5`, P2.2b emits the node-graph canvas, P2.2c draws flat node-graph films natively), determinism, the exact Skia dependency (pinned feature set, prebuilt binary, CI cache, source-build fallback) and the commands that build, test and run it.
+File Description: Reference for the native renderer `native/aideos-render` (R2 and R4 of Phase 1 of the native renderer plan): what it draws, how a frame is evaluated, the semantics it gives the parts of the Render IR that the IR leaves open, the SVG subset it supports, whole-film rendering and text measurement, the TypeScript emitter and the renderer choice every render job makes (native for supported films, Remotion otherwise, the kill switch), the Three stage's Phase 4 steps (P4.1 carries it in `aideos.render/2`, P4.2 draws it for one performer in the cel treatment with the CPU rasterizer in `raster/stage3d/`, P4.3 draws several performers, Pip and Marlo, P4.4 draws the dots-v1 treatment), pictures (the illustrated stage, phase 1, `aideos.render/3`: drawing, the pin, the load check and fallback, parity and speed), opt-in 2D effects (`aideos.render/4`: glyph tracks and the shutter), Phase 2 (its steps; P2.1 draws the SVG filter subset of glows and drop shadows, with its parity; P2.2a carries colour and dash offset tracks in `aideos.render/5`, P2.2b emits the node-graph canvas, P2.2c draws flat node-graph films natively; P2.7 draws footage, `aideos.render/9`), determinism, the exact Skia dependency (pinned feature set, prebuilt binary, CI cache, source-build fallback) and the commands that build, test and run it.
 -->
 
 # Native renderer (`native/aideos-render`)
 
-`aideos-render` evaluates a Render IR [`aideos.render/1` through `/6`](RENDER_IR.md) as a pure function of the frame
+`aideos-render` evaluates a Render IR [`aideos.render/1` through `/9`](RENDER_IR.md) as a pure function of the frame
 number and draws the frame with Skia. Skia's **CPU rasterizer is the deterministic reference**; an
 optional GPU path draws the same frame through OpenGL. There is no browser, no DOM and no HTML.
 
@@ -36,12 +36,13 @@ Version `/6` adds native-only SkSL fade and wipe transitions and seeded scene-sp
 | Raster: stage and overlay, SVG drawing, chrome (rail, captions, end card), fonts | `native/aideos-render/src/raster/` |
 | Three stage rasterizer (graph pose, face painting, triangle setup, tile raster) | `native/aideos-render/src/raster/stage3d/` (`pose.rs`, `face.rs`, `setup.rs`, `tiles.rs`) |
 | Public `Renderer` (asset loading, checks, picture decode and pin check, CPU render, PNG) | `native/aideos-render/src/renderer.rs`, `src/sha256.rs` |
+| Footage (`/9`): pin and probe check, ffmpeg decode with accurate seek, the shared frame cache, the compositor's YUV to RGB conversion | `native/aideos-render/src/footage.rs` |
 | Optional GPU path (feature `gpu`) | `native/aideos-render/src/gpu.rs` |
 | Whole-film render: worker threads, RGBA to I420, in-order hand-off to the R3 encoder, audio plan from the IR | `native/aideos-render/src/video.rs` |
 | Text measurement for the emitter | `native/aideos-render/src/measure.rs` |
 | CLI (`<ir> --frame`, `video`, `measure`, `check`) | `native/aideos-render/src/main.rs` |
-| Vendored variable fonts (Geist, JetBrains Mono) used by every emitted film | `native/fonts/` (provenance in its README) |
-| The IR emitter (film.json to `aideos.render/1`, `/2` for a Three-stage film, `/3` for a film with pictures) | `backend/renderIr/emit.ts`, `backend/renderIr/emitStage3d.ts` |
+| Vendored variable fonts (Geist, JetBrains Mono, and Source Serif 4 Italic for films that set the serif) | `native/fonts/` (provenance in its README) |
+| The IR emitter (film.json to `aideos.render/1`, `/2` for a Three-stage film, `/3` for a film with pictures, `/9` for a film with a footage hero) | `backend/renderIr/emit.ts`, `backend/renderIr/emitStage3d.ts`, `backend/renderIr/emitFootage.ts` |
 | RenderJob adapter and the renderer flag | `backend/nativeRenderer.ts`, `backend/rendererSelection.ts` |
 | Linux fontconfig link shim | `native/aideos-render/build.rs` |
 | Test package (vendored OFL fonts, artwork, IR) | `native/aideos-render/fixtures/package/` |
@@ -90,6 +91,24 @@ metrics: [{font, size}]}` and prints `{widths, metrics: [{baseline, height, asce
 single-line width (letter spacing follows every glyph, as in CSS) and each face's `line-height: normal`
 metrics, in whole pixels as browsers round them.
 
+## Review and design-check helpers (Slice 7 of the Remotion removal)
+
+Four helpers that once shelled out to Remotion or headless Chrome run on the native tools. Each keeps its old route as a
+fallback for a machine without the built binaries, and the two that depend on a film also for a film `nativeSupport`
+refuses, so a later slice can delete the fallback once nothing needs it.
+
+| Helper | Native route | Fallback (until removed) |
+| --- | --- | --- |
+| `backend/review/captionMeasurements.ts` (caption word widths for owner-placed phrases) | `aideos-render measure` on `Geist-latin.ttf` at weight 700; each width is rounded up to 1/64 px as Chrome's layout units do | headless Chrome with the Remotion layout utility and `backend/review/fonts/` |
+| `backend/sceneKit/measureWords.ts` (the `wordWidths.json` table) | `aideos-render measure` at 1000 px, weights 500 and 800 | headless Chrome canvas on the Google Fonts Geist |
+| `backend/review/music.ts` (D6 narration and music stems) | `resolveAudio` split into two buses, mixed by `aideos-encode --mix-wav` | `npx remotion render src/dl/reviewAudio.tsx` |
+| `backend/designCheck/stills.ts`, `backend/sceneKit/reviewStills.ts` (`aideos design check --stills`) | `aideos-render <ir> --frame N` on the emitted IR, resampled to the still scale with ffmpeg | the Remotion bundle and `renderStill` |
+
+The stems and stills use the native route only for a film the native renderer draws (`nativeSupport` accepts it in that
+format), because those are the files the film ships as. A film it refuses is delivered by Remotion, so it is reviewed on
+Remotion's own stems and stills, and the log names the refusals. The native mixer and Remotion's plain Audio tag differ by
+3 dB on a mono narration (Remotion lowers it), so a native stem pair reads the narration 3.01 dB louder.
+
 ## How a frame is drawn
 
 1. **Background**: the IR `background` fills the frame.
@@ -134,13 +153,13 @@ in the IR (a new field, never a quiet change) where parity with the Remotion ren
 | --- | --- |
 | A node track and the static field it names (`x`, `y`, `scale`, `rotation`) | the track's value replaces the field; `opacity` multiplies the static `opacity`; `scaleX` and `scaleY` multiply `scale` on their axis |
 | Tracks on `rect` and `text` (no static transform) | `x`, `y` offset the box in pixels; `scale`, `scaleX`, `scaleY` and `rotation` act about the box centre |
-| `rect.gradient` | a vertical linear gradient from the box top (offset 0) to its bottom (offset 1), dithered, painted over `fill` and under `stroke` |
+| `rect.gradient` | a vertical linear gradient from the box top (offset 0) to its bottom (offset 1), dithered as Chrome dithers a gradient (see [Fonts and text](#fonts-and-text)), painted over `fill` and under `stroke` |
 | `scale` together with `scaleX` or `scaleY` on one element | `scale` sets both axes, an axis track wins on its axis |
 | `text.letterSpacing` | ems (multiplied by the format's font size), like the CSS letter spacing the components use |
 | `text` placement | laid out to the box width, top aligned at the box top; not clipped to the box height |
 | Caption phrase end | trimmed to the next phrase's start when either phrase's span has a `w` (an owner-chosen card), as `buildCaptionPhrases` does for a non-default placement |
 | Caption words not yet spoken | the primary colour at 38% (KineticSubtitles uses white at 38%) |
-| Caption card | KineticSubtitles' card: 12 x 28 px padding, 16 px radius, 1 px white 12% border, the shadow, a 16 px backdrop blur (skipped while the phrase fades, as Chrome isolates a partly transparent element's backdrop), rows balanced to two lines; the card is as wide as the phrase on one row, capped at 92% of the placement width, and a wrapped phrase keeps the capped width (`text-wrap: balance` evens the rows but never narrows the box); its edges snap to whole pixels as Chrome snaps a box (the left and right edges in the frame of the `translateX(-50%)` container, the top and bottom on the page); nothing is clipped to the card's content box, so the active word's spring scale and glow reach into the padding |
+| Caption card | KineticSubtitles' card: 12 x 28 px padding, 16 px radius, 1 px white 12% border, the shadow (an exact Gaussian of deviation 16, cached per card size, since P2.7: Skia's three-box mask blur left the tail a few levels off, which shows over footage), a 16 px backdrop blur of what lies inside the card's border box mirrored across its edges, as Chrome blurs it (skipped while the phrase fades, as Chrome isolates a partly transparent element's backdrop), rows balanced to two lines; the card is as wide as the phrase on one row, capped at 92% of the placement width, and a wrapped phrase keeps the capped width (`text-wrap: balance` evens the rows but never narrows the box); its edges snap to whole pixels as Chrome snaps a box (the left and right edges in the frame of the `translateX(-50%)` container, the top and bottom on the page); nothing is clipped to the card's content box, so the active word's spring scale and glow reach into the padding |
 | Rail | the `scrim` colour fades out over the top 44% of `scrimHeight`; the label row is at the top of the box in `labelColor` and the bar at its bottom, filled in `ink` over `trackColor`; the reel's continuous bar fills over `progressFrames` (the film duration when absent); segment gap 8 px, bar 2 px (long) or 3 px (reel), scaled by width / 1920 (long) or width / 1080 (reel) like `useLayout().px`. `accent` is not drawn (Film.tsx fills with the label colour) |
 | End card colours and faces | `surface`, `hairline`, `muted` and `chipFont` when the IR gives them (the emitter always does: the theme's surface, hairline and muted, JetBrains Mono 700 chips over a 400 label and handle); when absent, panel surface: the dim colour made opaque and mixed 6% toward `ink`; hairline: `ink` at 12%; label and handle: `ink` at 60%; chips in `monoFont`; LIKE outline: `ink` at 35%, a 2 px border added to the chip's width and content offset (the chip's width is auto); pill text: whichever of the opaque dim colour and `ink` contrasts more with `fill` (`readableInkOn`) |
 | End card timing | EndCard.tsx: the dim settles over 600 ms from `visible.fromFrame`, parts enter 150 ms in on the one entrance (400 ms, 70 ms stagger, 12 px rise), the pill presses for 360 ms from `pressFrame` |
@@ -149,14 +168,14 @@ in the IR (a new field, never a quiet change) where parity with the Remotion ren
 
 A font asset whose file is a variable font with a `wght` axis is instantiated at the asset's `weight`
 (clamped to the axis), as a browser does for `font-weight`. The emitter declares one asset per weight, all
-pointing at the same vendored file in `native/fonts/`: the exact Geist and JetBrains Mono `latin` files the
+pointing at the same vendored file in `native/fonts/`: the exact Geist, JetBrains Mono and Source Serif 4 Italic `latin` files the
 Remotion render loads from Google Fonts, unpacked from `woff2` because Skia's FreeType cannot read it.
 
 Every typeface comes from a `font` asset of the IR (a vendored file in the package). On Linux they load
 through Skia's FreeType manager with **no system font scan**, and text layout (Skia textlayout: HarfBuzz
 shaping, ICU line breaking) runs with **font fallback disabled**, so a render never depends on the fonts
 installed on the host and never touches the network. Each face is registered under its asset id, so a text
-node's `font` names one exact file. Skia's paragraph painter always draws with slight hinting (turning hinting off in the paragraph style has no effect on it), while the Chrome render draws unhinted outlines, so `Text::paint` (`raster/text.rs`) reads the shaped runs back from the paragraph and draws the glyphs itself with hinting off, which is what makes a 45 px Geist capital 32 px tall as in Chrome (33 hinted). It also places text as Blink does: the font's ascent, descent and gap rounded to whole pixels, half the leading above the line rounded down, the baseline rounded to a whole pixel, a line's height the CSS line height (Skia rounds it up to a whole pixel), the letter spacing all after each glyph whatever the alignment (Skia puts half of it before a line, and drops that half again on a right-aligned or centred line narrower than its box, so the correction is made per line), the optional ligatures (`liga`, `clig`) off when the letter spacing is not zero as Blink turns them off (Geist joins "tt" and "ti": a spaced "transmitting" is 2 px wider without them) and CSS `text-shadow` order (the first shadow on top). A caption row keeps its fractional offset below the card top and only its baseline is rounded. SVG `<text>` is drawn with its baseline exactly on its `y` (`Text::paint_on_baseline`, unrounded; Skia's run origin sits on its own rounded ascent, so placing it from `alphabetic_baseline` drew it up to 0.5 px high, a whole pixel at a 2.2 camera zoom) and shares the unhinted glyphs and the letter spacing. Glyph masks get Chrome's text contrast and gamma (Chromium builds Skia for Linux with `SK_GAMMA_CONTRAST=0.2` and `SK_GAMMA_EXPONENT=1.2`; Skia's own defaults, 0.5 and sRGB, drew light text on a dark ground about 4% heavier): every frame surface, CPU and GPU, is made with those surface properties (`frame_surface_props`, `renderer.rs`). Translucent colour is blended as Chrome's compositor blends it, rounding to the nearest level, where Skia's 8-bit CPU blend truncates (a 55% dim of the canvas colour over the canvas colour came out one level too dark, which costs 0.005 SSIM on a flat dark frame): every translucent solid colour (the chrome's fills and strokes, the end card's full-frame dim and SVG fills and strokes) is painted by a one-colour shader that Skia blends in floating point. A half-float frame surface did the same for every layer but cost a quarter more CPU time, and the shader dim costs about 5 ms a frame. Compositing layers are restored the same way: a layer at partial opacity (a node's or group's opacity, a shape with both fill and stroke fading as one) or under a filter is restored with an identity runtime colour filter, so Skia blends it in floating point and rounds, as Chrome's GPU raster does; a plain restore went through Skia's legacy 8-bit sprite blitter, which truncates (`(d * (256 - a)) >> 8`), and drew a shadow or a faded card over the dark canvas one level too dark (black at alpha i/255 over `#0A0A0B` in a 35% layer: Chrome changes level at 37, 110 and 183, the plain restore at 3, 74, 148 and 219). SVG `<text>` resolves its `font-family` list against the
+node's `font` names one exact file. Skia's paragraph painter always draws with slight hinting (turning hinting off in the paragraph style has no effect on it), while the Chrome render draws unhinted outlines, so `Text::paint` (`raster/text.rs`) reads the shaped runs back from the paragraph and draws the glyphs itself with hinting off, which is what makes a 45 px Geist capital 32 px tall as in Chrome (33 hinted). It also places text as Blink does: the font's ascent, descent and gap rounded to whole pixels, half the leading above the line rounded down, the baseline rounded to a whole pixel, a line's height the CSS line height (Skia rounds it up to a whole pixel), the letter spacing all after each glyph whatever the alignment (Skia puts half of it before a line, and drops that half again on a right-aligned or centred line narrower than its box, so the correction is made per line), the optional ligatures (`liga`, `clig`) off when the letter spacing is not zero as Blink turns them off (Geist joins "tt" and "ti": a spaced "transmitting" is 2 px wider without them) and CSS `text-shadow` order (the first shadow on top). A caption row keeps its fractional offset below the card top and only its baseline is rounded. SVG `<text>` is drawn with its baseline exactly on its `y` (`Text::paint_on_baseline`, unrounded; Skia's run origin sits on its own rounded ascent, so placing it from `alphabetic_baseline` drew it up to 0.5 px high, a whole pixel at a 2.2 camera zoom) and shares the unhinted glyphs and the letter spacing. Glyph masks get Chrome's text contrast and gamma (Chromium builds Skia for Linux with `SK_GAMMA_CONTRAST=0.2` and `SK_GAMMA_EXPONENT=1.2`; Skia's own defaults, 0.5 and sRGB, drew light text on a dark ground about 4% heavier): every frame surface, CPU and GPU, is made with those surface properties (`frame_surface_props`, `renderer.rs`). Translucent colour is blended as Chrome's compositor blends it, rounding to the nearest level, where Skia's 8-bit CPU blend truncates (a 55% dim of the canvas colour over the canvas colour came out one level too dark, which costs 0.005 SSIM on a flat dark frame): every translucent solid colour (the chrome's fills and strokes, the end card's full-frame dim and SVG fills and strokes) is painted by a one-colour shader that Skia blends in floating point. A half-float frame surface did the same for every layer but cost a quarter more CPU time, and the shader dim costs about 5 ms a frame. Compositing layers are restored the same way: a layer at partial opacity (a node's or group's opacity, a shape with both fill and stroke fading as one) or under a filter is restored with an identity runtime colour filter, so Skia blends it in floating point and rounds, as Chrome's GPU raster does; a plain restore went through Skia's legacy 8-bit sprite blitter, which truncates (`(d * (256 - a)) >> 8`), and drew a shadow or a faded card over the dark canvas one level too dark (black at alpha i/255 over `#0A0A0B` in a 35% layer: Chrome changes level at 37, 110 and 183, the plain restore at 3, 74, 148 and 219). The translucent solid colour is also rounded as Chrome rounds it: its premultiplied colour goes to 8 bits first, half up (Chrome's GPU raster draws a solid fill from 8-bit premultiplied colours), so `#0A0A0B` at alpha 128 adds 5, 5 and 6, where the float colour added 5, 5 and 5.5 and left the blue channel of a dark pixel one level off (`exact_colour`, `raster/mod.rs`). Gradients are dithered by `chrome_dither` (`raster/mod.rs`), not by Skia's own dither: Chrome's gradient noise is the 8 x 8 ordered matrix with its row bit taken from the device row alone (odd rows high, even rows low; a fit on 11,000 two-level patches of a Chrome frame found it in 22% of them and Skia's `x ^ y` checkerboard in 1%), added to the premultiplied colour before the blend. The matrix starts at the frame's corner, as for the page's root layer (a scene film's SVG assets, the text scrim, the rail scrim); the node-graph film's canvas keeps Skia's own dither, because its cards are layers of Chrome's own and a phase fitted on one fixture broke another (see [End card and gradient parity](#end-card-and-gradient-parity-aideos-native-text-endcard-parity)). A Three stage held under the end card is drawn through a 3 x 3 filter from the card's second frame on (`raster/hold.rs`, see [End card and gradient parity](#end-card-and-gradient-parity-aideos-native-text-endcard-parity)). SVG `<text>` resolves its `font-family` list against the
 IR's font assets (generic `monospace` picks a family named "Mono", other generic names the first family
 that is not); a family no asset provides is refused at load. On macOS Skia has no FreeType, so the platform
 manager loads the same files and glyph rasterization is CoreText's: byte identity holds per platform, and
@@ -373,20 +392,21 @@ differ per format.
 | Clip timelines | one element track per driven slot (`scale` writes `scaleX` and `scaleY`, as the compiler); each clip is one eased segment; a clip ended by an adjacent clip that continues from its end value stays one segment; a clip cut by a snapping clip or by the story's end is linear or held where that is exact, else per-frame keyframes. `emit.test.ts` checks every frame against `compileScene` |
 | The camera (`compileCameraTrack`, including the hold push) | per-frame linear keyframes, compressed to where the slope changes |
 | Asset-level Catmull-Rom tracks | per-frame keyframes from `compileScene` |
-| The end card's freeze and slow push (`Film.tsx`), a shot's drift | the stage holds the story's last frame; the push multiplies the camera zoom, and the text cards sit in one overlay group scaled about the frame centre |
+| The end card's freeze and slow push (`Film.tsx`), a shot's drift | the stage holds the story's last frame (a Three stage is drawn through a 3 x 3 filter from the card's second frame, see [End card and gradient parity](#end-card-and-gradient-parity-aideos-native-text-endcard-parity)); the push multiplies the camera zoom, and the text cards sit in one overlay group scaled about the frame centre |
 | `frame` shots' `TextReveal` | a scrim band (`gradient` rect), one `text` node per word laid out like the flex row (greedy wrap; rows start at the block's left, as TextReveal's `flex-start` row does, and the block, as wide as its content up to the stage, is centred in the stage margins, so a wrapped headline starts at the stage's left edge) with the per-word entrance as per-frame `opacity` and `y` keyframes, the accent word's core and tail in their colours, and its underline as a rect whose `scaleX` and `x` keyframes draw it from the left, placed on whole pixels (the underline's `scaleX` is not a pure translation, so Blink rounds its paint offset and drops the fraction) |
 | `StatCounter` | one group per value on screen (number, muted suffix baseline-aligned in the number's letter spacing, uppercase label), visible while that value shows, inside the block's entrance |
 | The rail | `rail` with the label in the muted colour, the bar in ink, chapters spanning their shots, `progressFrames` set to the story; no rail node when the render asks for `showRail` false (Remotion's composition prop: `aideos render` and `aideos reel` read it from `--props` for either renderer), so the stage shows where the rail was, as Film.tsx draws it. `backend/journeys/rail_off.journey.ts` measures the light paper fixture with the rail off against Remotion on the stage and in the rail band |
 | The end card | `endCard` with the `getEndCardLayout` geometry, the configured copy, `subscribePressFrame`, and the theme's surface, hairline, muted colour and faces |
 | Burned-in kinetic captions (`KineticSubtitles`) | a `captions` node: the film's caption words plus the end card's spoken line, white text, the accent as the highlight, the component's `rgba(10, 15, 29, 0.88)` card (quantized to 8-bit alpha), Geist 600 (the component asks for 700, but `tokens.ts` loads Geist at 300 to 600 only, so Chrome draws the 600 face and the emitter matches the render), `round(min(width, height) * 0.042)` px, and one placement span per shot where the resolved `captionPlacement` changes (read at a phrase's first word, as `captionPlacementAt` does). Words starting after the delivered length are dropped and a word's end is capped at it |
+| A full-screen footage hero (an AnalogyInset with `fullScreenHero` and a video `src`, P2.7) | in the shot's card group: the canvas colour, a `/9` `video` node at Blink's `object-fit: cover` rect whose `frames` track is the frame `<OffthreadVideo>` shows, the hero scrim as a `gradient` rect, and the uppercase mono caption as a `text` node with its text `shadow` (see [P2.7](#p27-footage-heroes)) |
 | The frame's 1 px hairline | a stroked `rect` |
 | Narration, end-card line, library music sections, library effects | audio clips with gain 1 and the level as a per-frame linear envelope: `voiceLevel`'s ramps; `mixSections`, `sectionEnvelope` and `speechGain` (ducking under the measured speech); `effectGain` with `effectDuckGain` (transition effects are ducked under the same speech; other effects keep their cap) |
 
 Text is measured with `aideos-render measure`, so layout and drawing share one set of metrics. The emitter
 refuses (with every reason, `nativeSupport`) a node-graph film with a CSS 3D camera angle (a flat one is drawn since P2.2c), an actor scene, sub-group
-rotation, a scene asset with no SVG source, a chapter with no shots, imported footage and overlay clips, a textured theme over a Three stage (the blueprint grid and the dot matrix since P2.4a and the paper grain since P2.4b are drawn for node-graph films; a vector scene film on a textured theme is drawn without the texture since P2.4c, as Chrome shows it), legacy (non-library)
-music and audio clips, panels other than `frame` and `none` (except an `inset` panel holding one StatCounter, TokenStrip, LayerStack, Plot, ScaleBar or AttentionArcs in a film with a scene, P2.6a, P2.6b, P2.5b, P2.5c and P2.8a to P2.8c), more than one block per shot (except a `TextReveal` followed by a `Body`, a `TokenStrip` or a `LayerStack`, P2.5a to P2.5c) and blocks other than
-`TextReveal`, `StatCounter`, `Body`, `TokenStrip`, `LayerStack`, `Plot`, `ScaleBar` and `AttentionArcs` (a `Plot`, `ScaleBar` or `AttentionArcs` only under a headline or alone in an inset, an AttentionArcs note on one line; a `Body` only under a headline, at a measured body size, made of measured word shapes; a `TokenStrip` only under a headline or alone in an inset, with a caption that fits on one line; a `LayerStack` only under a headline or alone in an inset, with no prompt, a label column that fits beside the stack and bar text that fits one line). Blocks on a `none` stage are not drawn by `Film.tsx` and do not count (P2.5e), except an `AnalogyInset`. Those stay on Remotion until their phase.
+rotation, a scene asset with no SVG source, a chapter with no shots, imported video clips (the editor's base plate) and overlay clips, any AnalogyInset but a full-screen one playing a video on a `frame` stage (P2.7; on a `none` stage it is not drawn, except the frames-directory hero, which stays refused), a textured theme over a Three stage (the blueprint grid and the dot matrix since P2.4a and the paper grain since P2.4b are drawn for node-graph films; a 2D vector scene film uses the plain theme canvas since P2.4c, in both renderers), legacy (non-library)
+music and audio clips, panels other than `frame` and `none` (except an `inset` panel holding one StatCounter, TokenStrip, LayerStack, Plot, ScaleBar, AttentionArcs, Distribution, MatrixGrid or VectorSpace in a film with a scene, P2.6a, P2.6b, P2.5b, P2.5c and P2.8a to P2.8d), more than one block per shot (except a `TextReveal` followed by a `Body`, a `TokenStrip`, a `LayerStack`, a `Plot`, a `ScaleBar`, an `AttentionArcs`, a `Math`, a `Distribution`, a `MatrixGrid` or a `VectorSpace`, P2.5a to P2.5c and P2.8a to P2.8d) and blocks other than
+`TextReveal`, `StatCounter`, `Body`, `TokenStrip`, `LayerStack`, `Plot`, `ScaleBar`, `AttentionArcs`, `Math`, `Distribution`, `MatrixGrid` and `VectorSpace` (a `Plot`, `ScaleBar` or `AttentionArcs` only under a headline or alone in an inset, the P2.8d serif blocks as listed under [P2.8d](#p28d-the-italic-serif-and-its-four-blocks), an AttentionArcs note on one line; a `Body` only under a headline, at a measured body size, made of measured word shapes; a `TokenStrip` only under a headline or alone in an inset, with a caption that fits on one line; a `LayerStack` only under a headline or alone in an inset, with no prompt, a label column that fits beside the stack and bar text that fits one line). Blocks on a `none` stage are not drawn by `Film.tsx` and do not count (P2.5e), except an `AnalogyInset`. Those stay on Remotion until their phase.
 
 The film-only check also reports invalid scene animation timelines, picture animation properties the IR cannot
 carry, asset IDs that cannot form IR IDs, and asset IDs shared by more than one asset. A rejected invalid
@@ -638,6 +658,53 @@ further from Chrome, 0.99499 > 0.99362), and the dots reel end card minimum (fra
 end card's fading dim. Two tries were measured and dropped: whole-pixel glyph positioning (hello-scene 0.998 > 0.992)
 and turning the gradient dither off.
 
+### End card and gradient parity (aideos-native-text-endcard-parity)
+
+Measured again on main at #352 (e270a978), where the 2D text of the sections above was already at Chrome's placement. Same
+method: every frame of both formats (still-talking: story frames 0 to 539 and the end card; the 4621-frame story beyond
+that was not compared), ffmpeg `ssim` on the whole frame against a fresh Remotion PNG sequence (two tabs, `AIDEOS_GL=swangle`,
+`aideos-render measure` for the text metrics of the emitted IR). What was still under 0.995: the still-talking long cut
+(56 of 720 compared frames, story minimum 0.99383), the dots film's end card (2 long and 3 reel frames, minimum 0.99324) and
+the node-graph fixture `iona-receive` (204 of 300 long story frames; its reel is above the bar). None of it was text: on
+the still-talking frames 79% to 90% of the SSIM loss lay in windows whose pixels differ by one or two levels, that is in
+gradients and translucent fills, and the end card loss of the Three films was the held stage. Three causes were measured and fixed (a fourth, a dither phase for the node-graph cards, is described below and was not kept):
+
+| Cause (measured) | Where | What Chrome does |
+| --- | --- | --- |
+| gradients dithered with another matrix (still-talking story frame 19: 51% of the windows one level apart, 70% of its loss) | `raster/mod.rs` `chrome_dither`, used by SVG gradient fills, `rect.gradient` and the rail scrim | the plain 8 x 8 ordered matrix, row bit from the device row alone, noise added to the premultiplied colour; Skia's CPU dither (`x ^ y`) makes a checkerboard. With it the band's blue channel was equal to Chrome's in every 8-row mean |
+| a translucent solid fill one level off on one channel (the still-talking scrim: red and green +0.5, blue -0.06 on average) | `exact_colour` | the premultiplied colour is rounded to 8 bits, half up: `#0A0A0B` at 50% adds 5, 5, 6 (blue 5.52 > 6) |
+| the held Three stage sharp under the end card (dots film frame 301: 0.99438) | `raster/hold.rs` | from the card's second frame the stage canvas is a bitmap drawn through the push's scale: a 3 x 3 filter, `[1 6 1] / 8` squared. Fitted by least squares on Chrome's frames 301, 302, 303 and 305 against its frame 300: centre 0.562, neighbours 0.09 to 0.10, corners 0.016, the same on every frame; vector parts of the scene are re-drawn sharp at the new scale and are not filtered |
+
+Whole-frame SSIM against Remotion, before > after (bar 0.995). No threshold, tolerance, golden or Chrome reference changed:
+the cargo golden test and the native golden journeys pass at the strict tolerance with the goldens as committed (their frames
+do not move beyond it). Evidence: `/home/mani/aideos-linux-home/data/aideos-native-text-endcard-parity/` (`base/`, `v3/`, `v6/` per frame rows, `table.py`).
+
+| Film, format | Story SSIM min / mean | End card SSIM min / mean | Frames under 0.995 |
+| --- | --- | --- | --- |
+| hello-scene, long / reel | 0.99894 > 0.99895 / 0.99918 > 0.99918 (mean 0.99940 > 0.99941 / 0.99948 > 0.99949) | 0.99934 > 0.99938 / 0.99936 > 0.99939 | 0 > 0 / 0 > 0 |
+| pixels-stage-pip, long / reel | 0.99815 > 0.99816 / 0.99830 > 0.99830 | 0.99682 > 0.99719 / 0.99710 > 0.99746 (mean 0.99848 > 0.99894 / 0.99873 > 0.99909) | 0 > 0 / 0 > 0 |
+| journey-j3-j4-dots, long / reel | 0.99831 > 0.99832 / 0.99847 > 0.99847 | 0.99429 > 0.99698 / 0.99324 > 0.99582 (mean 0.99742 > 0.99828 / 0.99680 > 0.99789) | 2 > 0 / 3 > 0 |
+| still-talking (story frames 0 to 539 and the end card), long / reel | 0.99383 > 0.99766 / 0.99534 > 0.99791 (mean 0.99550 > 0.99803 / 0.99670 > 0.99858) | 0.99634 > 0.99692 / 0.99666 > 0.99695 | 56 > 0 / 0 > 0 |
+| iona-receive (node graph), long / reel | 0.99420 > 0.99427 / 0.99771 > 0.99772 (mean 0.99489 > 0.99498 / 0.99819 > 0.99820) | 0.99566 > 0.99567 / 0.99848 > 0.99849 (mean 0.99803 > 0.99874 / 0.99925 > 0.99933) | 204 > 188 / 0 > 0 |
+
+Every frame of every scene film and format is now at or above 0.995. The node-graph fixture `iona-receive` still has 188 of
+its 300 long story frames under the bar (minimum 0.99427, glow halos and the card's diagonal gradient bands; it was 204 and
+is not text). A dither phase for its cards (the matrix starting at the device pixel below the card's translation) raised every
+sampled frame of it by 0.0007 and left 12 under the bar, but it dropped `node-graph-flat` long frame 250 of the protected
+`node_graph_native.journey.ts` to 0.99489, so it was not kept: Chrome's layering of the node-graph cards needs a measurement on
+more than one film first. The pip row and the 2D rows are unchanged where they have no gradient or translucent fill under the
+change; the dots film changed on its end card only.
+
+Two things the table does not hide. The Remotion sequence is not a clean reference for the end card of a Three film: Chrome
+draws the stage resampled on every frame from the card's second one (cold stills of frames 301 to 305 all show the filter),
+but the two-tab sequence returns some even frames sharp (dots long frame 302 is sharp in the sequence and filtered in a cold
+still of the same frame). Native follows the cold stills, so on this sequence its even frames fall a little (dots long 302:
+0.99922 > 0.99699) as its odd frames rise (301: 0.99438 > 0.99715); the table reports the minimum over both. And the text
+scrim's gradient still differs from Chrome's by a level on about half of its pixels: in the flat part of the scrim (alpha
+219/255 over the canvas, still-talking rows 452 to 483) Chrome's output sits about 0.3 level above the floating point blend
+of the same colour, a constant that rounding the gradient's output to 8 bits did not reproduce (it made frames 0.002 worse).
+That leaves the still-talking frames at 0.9977 or more.
+
 ### P4.5 journeys and goldens
 
 The journeys that compared one engine with another were decided one by one, following the captain's answers (the strict
@@ -676,7 +743,7 @@ the fallback for everything not yet native:
 | P2.3 | the node-graph camera angles other than `flat` (`getCameraPerspective`: CSS 3D perspective), a 4 x 4 perspective transform on the stage | planned |
 | P2.4a | the `blueprint-grid` and `subtle-dots` theme textures, lowered to explicit shapes in the `aideos.render/7` underlay (frame space, under the stage), behind a parity journey ([P2.4a](#p24a-the-pattern-theme-textures)) | done |
 | P2.4b | the `paper-fibers` texture of `paper-white`, `parchment` and `charcoal`: Chrome draws it as a flat darkening (the filter's `multiply` blend with the rect's black fill leaves no grain), lowered to that in the `/7` underlay, and a card's backdrop starts from the darkened canvas ([P2.4a](#p24a-the-pattern-theme-textures)) | done |
-| P2.4c | a vector scene film on a textured theme, drawn as Chrome draws it (no texture: the scene's canvas fill covers it), behind a parity journey (a Three stage stays refused) ([P2.4c](#p24c-theme-textures-over-a-scene)) | done |
+| P2.4c | a vector scene film on the plain theme canvas, behind a parity journey (a Three stage stays refused) ([P2.4c](#p24c-theme-textures-over-a-scene)) | done |
 | P2.5a | the compiler's text card, a `TextReveal` headline followed by its `Body` support copy, with Chrome's `text-wrap: pretty` line breaking, behind a parity journey ([P2.5a](#p25a-body-copy-under-a-headline)) | done |
 | P2.5b | the `TokenStrip` device, alone in an inset panel and under a headline on the frame stage (the compiler's device card), behind a parity journey ([P2.5b](#p25b-the-tokenstrip-device)) | done |
 | P2.5c | the `LayerStack` device, alone in an inset panel and under a headline on the frame stage, behind a parity journey ([P2.5c](#p25c-the-layerstack-device)) | done |
@@ -689,8 +756,10 @@ the fallback for everything not yet native:
 | P2.8a | Render IR `/8` (svg nodes in the overlay, a strict superset of `/7`) and the `Plot` device, alone in an inset and under a headline, behind a parity journey ([P2.8a](#p28a-render-ir-8-and-the-plot-device)) | done |
 | P2.8b | the `ScaleBar` device, alone in an inset and under a headline, its svg at its pixel-snapped box, behind a parity journey ([P2.8b](#p28b-the-scalebar-device)) | done |
 | P2.8c | the `AttentionArcs` device, alone in an inset and under a headline, behind a parity journey ([P2.8c](#p28c-the-attentionarcs-device)) | done |
-| P2.8 | the other svg devices without the serif font (ScaleBar, AttentionArcs, VectorSpace, Distribution where it sets no serif), one PR per family; MatrixGrid, Math and the serif Distribution stay refused (the italic serif is the owner's design-language decision) | planned |
-| P2.7 | imported footage and overlay clips (ffmpeg decode with accurate seek) | planned |
+| P2.8d | the italic serif (Source Serif 4 Italic, vendored under `native/fonts/`) and the four devices that set it: `Math`, `Distribution`, `MatrixGrid` and `VectorSpace`, behind four parity journeys ([P2.8d](#p28d-the-italic-serif-and-its-four-blocks)) | done |
+| P2.8 | VectorSpace, Distribution, MatrixGrid and Math were the serif-font items; see P2.8d | done |
+| P2.7a | Render IR `/9` (the pinned `video` asset, the `video` node drawn in frame space, the text shadow) and the full-screen footage hero: ffmpeg decode with accurate seek and the compositor's own conversion, frame-exact against Remotion's `<OffthreadVideo>`, behind a parity journey ([P2.7](#p27-footage-heroes)) | done |
+| P2.7 | the editor's imported video clips (the base plate under the canvas, with trim, speed, opacity and sound), standalone overlay clips (text, image, subtitle), footage with a sound track, a still-image or frames-directory hero, the non-hero AnalogyInset | planned |
 
 The paper-rip transition every node-graph film names by default is a retired no-op (`PaperRip.tsx`), so it needs no
 native work. The editor preview (WASM) and the Node addon are the later Remotion-removal step, not Phase 2 here.
@@ -784,23 +853,24 @@ behind it, so for these themes its copy starts from the darkened canvas, not the
 paper-white long 285 from 0.965 to 0.995). Every 15th frame of `node-graph-paper` and `node-graph-charcoal`, long and reel:
 all at or above 0.995 (lowest 0.99513 and 0.99559).
 
-The textures were drawn for node-graph films only until [P2.4c](#p24c-theme-textures-over-a-scene) measured a vector scene
-film on a textured theme (drawn natively, without the texture, as Chrome shows it); a Three stage or a character film on one of these themes is still refused ("the texture over a Three stage has not been
-measured against Remotion yet").
+Native theme textures apply to node-graph films. A [2D scene](#p24c-theme-textures-over-a-scene) uses the plain
+theme canvas. Native support for a Three stage on a textured theme still requires parity measurements.
 
 ### P2.4c theme textures over a scene
 
-`Film.tsx` draws the theme texture layer under the stage for every film, a scene film included. But a 2D scene film's
-`SceneView` paints the theme canvas over its whole frame (its `backgroundColor` and a full-size canvas `rect`) before the scene's
-assets, so in Chrome the texture never shows in a scene film: where the scene leaves the frame bare (the reel's camera shift
-below the scene square, for example) Chrome shows the plain canvas. The emitter therefore writes no underlay for a vector scene
-film; the document is the stage's own version. Until the rail could be switched off this was not measured: the first P2.4c
-emit drew the texture in the `/7` underlay, and the grain it showed below the scene sat under the rail's opaque scrim and in the
-caption band the stage crop leaves out. The journey `backend/journeys/rail_off.journey.ts` measures that band and found it (reel SSIM 0.96886 before this change). The fixtures `test_fixtures/packages/scene-paper-white`
-and `scene-blueprint` are inset-stage on the paper grain and on the blueprint grid (the theme also sets the inset panel's surface
-and the rail's scrim). Measured against Remotion (swangle), every 15th frame of both formats through the end card (118 frames):
-all at or above 0.995, lowest 0.99847. The journey `backend/journeys/scene_textures.journey.ts` pins native selection and 21
-frames per fixture. A Three stage (or a character film) on a textured theme stays refused until measured.
+Both renderers use the plain theme canvas under the assets of a 2D scene. `Film.tsx` skips its theme texture
+layer for a 2D scene, and the native emitter omits the underlay. The authored ground stays in scene space, so
+a landscape raster centered on the square can expose canvas at an edge in Long and below the raster in Reel.
+The rail-off journey (`backend/journeys/rail_off.journey.ts`) also measures the band where the rail would sit.
+The earlier emitter drew the theme texture there and reached SSIM 0.96886 against the plain canvas in Reel.
+
+The scene textures journey (`backend/journeys/scene_textures.journey.ts`) pins native selection and compares
+21 sampled frames each for the `scene-paper-white` and `scene-blueprint` SVG fixtures. An earlier comparison
+against Remotion (swangle) sampled every 15th frame of both formats through the end card and measured
+a minimum of 0.99847 across 118 frames. The journey also compares captioned scenes with a 1920 x 1080
+raster on a 1920 x 1920 stage in `paper-white` and `charcoal`. The fixed crops (1920 x 780 for Long,
+1080 x 1400 for Reel) include exposed canvas. The Reel crop includes the default caption card and rejects a
+render with captions switched off. Every sampled native and Remotion pair must reach SSIM 0.995.
 
 ### P2.5a Body copy under a headline
 
@@ -959,9 +1029,39 @@ Measured against Remotion (swangle), every 4th frame through both shots plus the
 frames): all at or above 0.995, lowest 0.99751 (the inset opening). The journey `backend/journeys/attention_arcs.journey.ts`
 pins native selection and 41 frames.
 
-VectorSpace and Distribution are not drawn: VectorSpace sets its required arrow label (and any point label) and Distribution
-its "sampled" chip label in the italic serif, which the native renderer does not vendor (Firstmate decision 042: the owner's
-design-language decision).
+VectorSpace and Distribution were first refused for their italic serif; [P2.8d](#p28d-the-italic-serif-and-its-four-blocks) vendors that face and draws them.
+
+### P2.8d the italic serif and its four blocks
+
+The Chrome path sets `SERIF` (`src/dl/tokens.ts`) in Source Serif 4 italic, loaded through `@remotion/google-fonts/SourceSerif4`
+(weights 400 and 600, `latin` subset). Google serves it as one variable `woff2` (`wght` 200 to 900) for every weight; every block
+that sets it inherits weight 400. The owner chose to keep that face (option A) and bundle it: `native/fonts/SourceSerif4-Italic-latin.ttf`
+is that file unpacked to sfnt (provenance, hash and the licence in `native/fonts/README.md` and `SourceSerif4-OFL.txt`; the SIL Open
+Font License 1.1 allows bundling). A film that uses the serif declares one font asset `serif-400` (family "Source Serif 4"); a film
+that does not has an unchanged document. Chrome's advances for the face need no corrected size (unlike Geist at 33.6 px): the native
+shaper's widths gave every line break and position the first time.
+
+- **Math** (`emitMath.ts`): a flex row, the mono "MATH" label and the equation baseline-aligned (Blink floors the half leading above
+  a line to a whole pixel). The equation is shaped as one run; each word, and each `*accent*` piece of it, is placed at the prefix
+  width of the whole run (kerning across pieces included), and lines break greedily at spaces where a line would overrun the room
+  the label leaves (`emitSerifFlow.ts`). Alone, or under a headline, on the frame stage.
+- **Distribution** (`emitDistribution.ts`): the serif prompt (the blank in ink), the bar rows, the "sampled" chip (label and serif
+  winner baseline-aligned) and the note. Blink snaps every box, so each growing fill is one snapped rect per distinct width, shown
+  for the frames that width lasts. In an inset, under a headline, or alone.
+- **MatrixGrid** (`emitMatrixGrid.ts`): the serif "A", the cells (each drawn unlit then lit at its sweep frame, snapped) between two
+  rule borders, and the labels column, one flex row centred in its panel.
+- **VectorSpace** (`emitVectorSpace.ts`): a generated svg like Plot (520 x 320 units, meet fit, snapped box); the point and arrow
+  labels are serif svg text, the arrow draws on by its dash offset.
+
+Refused, with the reason in `nativeSupport`: any text outside printable ASCII (the vendored face is the latin subset and font
+fallback is off), a Math or prompt word with an internal hyphen or slash (Chrome's UAX 14 breaker may wrap inside it), a Distribution
+label wider than its 90 px column, a Distribution note that would wrap, ragged MatrixGrid rows. Refused at layout (a
+`NativeUnsupportedError`, which `auto` renders on Remotion): a Distribution or MatrixGrid that does not fit its panel (Chrome clips it).
+
+Measured against Remotion (swangle), the stage crop, journeys `math_lines`, `distribution_bars`, `matrix_grids` and `vector_spaces`
+(each 31 frames per format: the cards entering and settled, the shots around them and the end card; fixtures `math-lines`,
+`distributions`, `matrix-grids`, `vector-spaces`): Math lowest 0.99852, Distribution 0.99831, MatrixGrid 0.99835,
+VectorSpace 0.99832; a tight crop of the device region alone stays at or above 0.9986.
 
 ### P2.6a the inset panel
 
@@ -994,6 +1094,67 @@ Measured against Remotion (swangle), 76 frames over both formats (every second f
 the end card): all at or above 0.995, lowest 0.99847; mid-fade pixels agree exactly (the panel at 152: 15, 15, 17 in both).
 The journey `backend/journeys/inset_panel.journey.ts` adds the fixture with 33 frames. An inset with no block, an inset in a
 node-graph film and an inset holding anything but one StatCounter stay refused.
+
+### P2.7 footage heroes
+
+A shot that plays footage is a `frame` shot whose blocks start with a full-screen `AnalogyInset` (`fullScreenHero`, a video
+`src`): `footageWiring.ts` wires every finished B-roll clip and every clip a user imports into its shot this way. `Film.tsx`
+gives it the whole frame (no margins, no panel): the canvas colour, the clip through `<OffthreadVideo>` with `object-fit:
+cover` and `object-position: 50% 45%` in a Sequence that starts with the shot, the top and bottom scrim of
+`getFullScreenHeroLayout`, and the caption, an uppercase mono label (`label(14)`, `inkAt(0.72)`, a `0 2px 12px` text shadow
+in the canvas colour at 0.9) in the top margin, or in the bottom one when the burned-in caption card sits in the top half.
+The hero covers the shot's other blocks, and the shot drifts like any other. The emitter (`backend/renderIr/emitFootage.ts`)
+writes it into the shot's card group as a canvas rect, a `/9` `video` node, the scrim as a `gradient` rect and a `text` node
+with its `shadow`; the clip is staged in the package as `footage/<sha256>.<ext>` and pinned. Each part was measured against
+Remotion's own pieces:
+
+- **Which frame.** `<OffthreadVideo>` asks its compositor for the time `frame / fps` into the Sequence; the compositor
+  returns the frame whose presentation time is nearest (the later one on a tie, the last frame past the end), comparing in
+  the stream's time base. Measured on clips at 12.5, 15, 16, 24 and 29.97 fps in a 30 fps film, ties included (a 15 fps
+  clip lands every other film frame exactly between two source frames). The emitter computes the same choice from the
+  clip's probed presentation times and writes it as the node's `frames` track, so the renderer only decodes a named frame.
+- **Decoding.** `native/aideos-render/src/footage.rs` runs ffmpeg as a subprocess and reads raw 4:2:0 frames (the
+  decoder's own output, bit-exact by the codec's specification); a frame out of order is an accurate seek to the middle
+  between it and the frame before (so the first frame ffmpeg keeps is exactly the one asked for), `-fps_mode passthrough`
+  (`-vsync` before ffmpeg 5.1) keeps a variable frame rate's frames as they are, and one decoder and a frame cache per clip
+  (128 MB, at least 16 frames) serve every worker thread of `video`.
+- **Colour.** The compositor converts with swscale: BT.709 for a tagged BT.709 clip, BT.601 for a tagged BT.601 one
+  (smpte170m, bt470bg), and for an untagged clip BT.709 from 720 rows up, BT.601 below; a full-range clip (`yuvj420p` or
+  tagged `pc`) is always BT.601 full range. The renderer converts itself with swscale's SIMD arithmetic (each term a 16-bit
+  multiply-high of the sample shifted left by 3 against the 3.13 coefficient, the sum saturated, one chroma sample per
+  2 x 2 block), which equals ffmpeg on all 16.7 million (Y, U, V) triples in each mode (`tests/footage.rs`) and was bit
+  for bit the compositor's frame on every clip measured (832 x 480, 1278 x 720, 1280 x 718, 1920 x 1080, 576 x 1024, full and
+  limited range, tagged and untagged, after a seek), so the result does not depend on the ffmpeg version installed.
+- **Placement.** Blink paints the frame image into `LayoutSize::FitToAspectRatio`'s cover size in LayoutUnits, offset by
+  the truncated percentage of the leftover space, pixel-snapped (`ToPixelSnappedRect`): a 832 x 480 clip covers the long
+  frame at (0, -12) 1920 x 1107 and the reel at (-1124, 0) 3328 x 1920. Sampled bilinearly, as Chrome samples the enlarged
+  image: without the scrim and the chrome the long frame matched at SSIM 0.99995 and the reel at 0.9998 (Mitchell, Catmull-Rom
+  and nearest measured further off).
+- **Refused at load** (the film goes to Remotion with the reason): a file whose bytes, size, frame count or colour
+  conversion differ from the IR, a sound track (Remotion mixes a hero's sound into the film; native footage plays none yet),
+  a pixel format other than 8-bit 4:2:0, an HDR or other non-SDR transfer, primaries or matrix (Remotion tone-maps them), a
+  rotation, a non-square sample aspect ratio, an odd size, more than one video stream, a first frame not at time 0.
+  `nativeSupport` refuses the hero forms not measured: a still image or a frames directory as its source, a `delayFrames`
+  start, a hero on a stage other than `frame`, two AnalogyInsets in a shot, a caption that would wrap, and a caption that
+  would change margins inside its shot.
+
+Over footage the burned-in caption card showed two approximations that a plain canvas hides: its `box-shadow` (`0 12px 32px`
+at 45% black) was Skia's three-box mask blur, whose tail sits a few levels off Chrome's exact Gaussian over bright footage
+(reel hero frames 0.984 to 0.988), and its backdrop blur sampled everything behind the card with clamped edges, where Chrome
+blurs only the card's border box, mirrored. The card now draws the shadow as an exact Gaussian (deviation 16, the kernel to
+three deviations, cached per card size) and the backdrop as Chrome does; the native goldens are unchanged.
+
+The fixture `test_fixtures/packages/footage-hero` (a scene film on smooth-dark) holds a B-roll-shaped hero (832 x 480, 16 fps,
+untagged, a lavfi Mandelbrot zoom), a text card, and an imported-shaped hero (1280 x 720, 24 fps, tagged BT.709, lavfi
+`testsrc2`) as the last shot, held under the end card; both clips are generated (`footage/README.md` has the commands).
+Measured against Remotion (swangle), every 10th frame from 0 to 470 in both formats: all at or above 0.995, lowest reel 390 at
+0.99816 (96 frames, with the gradient dither of #363); before that dither every 10th frame of both whole videos measured at least 0.99532 (104 frames).
+The journey `backend/journeys/footage_hero.journey.ts` pins native selection and 37 frames.
+Footage costs speed: the long cut renders at 24 frames a second (41 for the same film without footage), memory unchanged.
+
+Not native yet (P2.7, next): the editor's imported video clips (`film.videoClips`, the base plate under the canvas, with
+trim, speed, opacity and their own sound), standalone overlay clips, footage with a sound track, a still-image or
+frames-directory hero, and the AnalogyInset that is not full-screen.
 
 ### P2.1 SVG filters: glow and drop shadow
 
@@ -1028,7 +1189,7 @@ the job actually renders (after the studio's preparation), and is read from `AID
 
 | `AIDEOS_RENDERER` | Behaviour |
 | --- | --- |
-| unset or `auto` (default) | native when `nativeSupport` accepts the film in that format, the binary is built (`native/target/release/aideos-render`, or `AIDEOS_RENDER_BIN`) and the native loader accepts the staged package (`aideos-render check`, asked while the job prepares); otherwise Remotion renders it exactly as before, and the log names every reason, including the loader's own refusal |
+| unset or `auto` (default) | native when `nativeSupport` accepts the film in that format, the binary is built (`native/target/release/aideos-render`, or `AIDEOS_RENDER_BIN`) and the native loader accepts the staged package (`aideos-render check`, asked while the job prepares) and layout fits it (a `NativeUnsupportedError` while preparing, such as a Distribution taller than its panel); otherwise Remotion renders it exactly as before, and the log names every reason, including the loader's own refusal |
 | `remotion` | the kill switch: every film on Remotion |
 | `native` | native is required: a film it cannot draw, or a missing binary, fails the job with every reason |
 
@@ -1063,7 +1224,7 @@ as their oracle until a WASM preview exists ([P4.5 journeys](#p45-journeys-and-g
 
 ## Not yet native
 
-Node-graph films, the other primitives, devices other than the TokenStrip and the LayerStack ([P2.5b](#p25b-the-tokenstrip-device), [P2.5c](#p25c-the-layerstack-device)), inset forms other than the measured ones ([P2.6a](#p26a-the-inset-panel), [P2.6b](#p26b-the-inset-panel-on-a-camera-move)), panel stages and footage (Phase 2; its first steps, P2.1
+Node-graph films, the other primitives, devices other than the TokenStrip and the LayerStack ([P2.5b](#p25b-the-tokenstrip-device), [P2.5c](#p25c-the-layerstack-device)), inset forms other than the measured ones ([P2.6a](#p26a-the-inset-panel), [P2.6b](#p26b-the-inset-panel-on-a-camera-move)), panel stages and footage other than the full-screen hero ([P2.7](#p27-footage-heroes) draws that one; Phase 2; its first steps, P2.1
 and P2.2a, draw the SVG filter subset of glows and drop shadows and the colour and dash offset tracks of `aideos.render/5`; P2.2b emits the flat-camera node-graph canvas and P2.2c draws flat node-graph films natively, see [Phase 2](#phase-2-node-graph-films-and-the-rest)), GPU encoding of
 whole films (the GPU path renders stills), the editor preview, the Node addon, effects such as the paper curl,
 and nothing of the Three stage any more: the cel stage with any number of performers is carried by

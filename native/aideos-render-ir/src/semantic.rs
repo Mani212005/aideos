@@ -172,6 +172,8 @@ impl<'a> Checker<'a> {
             }
             let allowed = match (node, space) {
                 (Node::Stage3d(_), _) => space == Space::Stage && top,
+                // A video node (`/9`) is drawn in frame space only: the overlay or the underlay, never the stage.
+                (Node::Video(_), _) => space != Space::Stage,
                 (_, Space::Stage | Space::Underlay) => matches!(node, Node::Svg(_) | Node::Image(_) | Node::Group(_)),
                 // From `/8` the overlay also holds svg nodes (a device drawn in a card, in frame space).
                 (Node::Svg(_), Space::Overlay) => self.overlay_svg,
@@ -215,6 +217,16 @@ impl<'a> Checker<'a> {
                 }
                 Node::Svg(n) => self.check_svg(&p, n),
                 Node::Image(n) => self.check_image(&p, n),
+                Node::Video(n) => {
+                    self.check_node_tracks(&p, &n.tracks);
+                    self.check_formats(&at(&p, &[&"placement"]), &n.placement);
+                    // The frames track names source frames, so its values stay inside the clip the asset declares.
+                    let last = match self.need_asset(at(&p, &[&"asset"]), &n.asset, "video") {
+                        Some(Asset::Video(a)) => f64::from(a.frame_count.0) - 1.0,
+                        _ => f64::INFINITY,
+                    };
+                    self.check_keyframes(&at(&p, &[&"frames"]), &n.frames, Some(Range { min: 0.0, max: last, exclusive_min: false }));
+                }
                 Node::Rect(n) => {
                     self.check_node_tracks(&p, &n.tracks);
                     self.check_formats(&at(&p, &[&"placement"]), &n.placement);
@@ -546,7 +558,7 @@ pub fn check(ir: &RenderIr) -> Vec<Issue> {
         ids: HashSet::new(),
         stage3d_count: 0,
         shutter: ir.shutter.is_some(),
-        overlay_svg: ir.schema == crate::VERSION_8,
+        overlay_svg: ir.schema == crate::VERSION_8 || ir.schema == crate::VERSION_9,
     };
     if !c.declared_long && !c.declared_reel {
         c.add("no_formats", "/formats".into(), "declare at least one of long or reel".into());

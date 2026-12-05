@@ -5,6 +5,7 @@
 pub mod chrome;
 pub mod filter;
 pub mod effects;
+mod hold;
 pub mod stage3d;
 pub mod svg;
 pub mod text;
@@ -13,7 +14,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use aideos_render_ir::types::{
-    Align, GroupNode, ImageNode, Node, RectNode, RenderIr, Stage3dNode, SvgNode, TextNode,
+    Align, GroupNode, ImageNode, Node, RectNode, RenderIr, Stage3dNode, SvgNode, TextNode, VideoNode,
 };
 use skia_safe::textlayout::TextAlign;
 use skia_safe::gradient::{shaders, Colors, Gradient, Interpolation};
@@ -36,6 +37,8 @@ pub struct Loaded {
     pub svgs: BTreeMap<String, SvgDocument>,
     /// Decoded pictures (with mipmaps) by image asset id, for the image nodes that draw them (`aideos.render/3`); shared between renderers of one film.
     pub images: Arc<BTreeMap<String, Image>>,
+    /// Opened footage by video asset id, for the video nodes that draw it (`aideos.render/9`); shared between renderers of one film, so each clip has one decoder and frame cache.
+    pub videos: Arc<BTreeMap<String, crate::footage::Footage>>,
     pub fonts: Fonts,
     /// Caption phrases by (captions node id, format), computed once at load.
     pub phrases: BTreeMap<(String, Format), Vec<Phrase>>,
@@ -45,6 +48,7 @@ pub struct Loaded {
 
 /// What drawing a stage node needs besides the node: the frame's size and the camera pose of the frame.
 struct StageView {
+    format: Format,
     width: u32,
     height: u32,
     pose: CameraPose,
@@ -72,7 +76,7 @@ pub fn draw_frame(
     let Some(shutter) = &l.ir.shutter else {
         return draw_frame_at(canvas, l, format, frame, f64::from(frame), width, height, true);
     };
-    if !(2..=16).contains(&shutter.samples.0) || !shutter.angle.is_finite() || !(0.0 < shutter.angle && shutter.angle <= 360.0) {
+    if !((2..=16).contains(&shutter.samples.0) && shutter.angle.is_finite() && 0.0 < shutter.angle && shutter.angle <= 360.0) {
         return Err(RenderError::Unsupported("shutter needs 2 to 16 samples and an angle in (0, 360]".into()));
     }
     let surface_info = ImageInfo::new_n32_premul((width as i32, height as i32), None);
@@ -102,18 +106,19 @@ pub fn draw_frame(
     canvas.draw_image(&image, (0.0, 0.0), None);
     let ctx = OverlayCtx { l, format, frame, time: f64::from(frame), width, height };
     for node in &l.ir.overlay {
-        if is_chrome(node) { draw_overlay_node(canvas, &ctx, node); }
+        if is_chrome(node) { draw_overlay_node(canvas, &ctx, node)?; }
     }
     Ok(())
 }
 
 /// Draws a single fractional 2D sample while keeping chrome on the delivered frame.
+#[allow(clippy::too_many_arguments)]
 fn draw_frame_at(
     canvas: &Canvas, l: &Loaded, format: Format, frame: u32, time: f64, width: u32, height: u32, include_chrome: bool,
 ) -> Result<(), RenderError> {
     canvas.clear(to_color(ir_color(&l.ir.background)));
     let pose = eval::camera_at(&l.ir, time);
-    let view = StageView { width, height, pose };
+    let view = StageView { format, width, height, pose };
     let fit = eval::cover_fit(&l.ir, width, height) as f32;
     // `/7`: the underlay is drawn in frame pixels, with no camera, between the background and the stage.
     if let Some(underlay) = &l.ir.underlay {
@@ -146,7 +151,7 @@ fn draw_frame_at(
         height,
     };
     for node in &l.ir.overlay {
-        if include_chrome || !is_chrome(node) { draw_overlay_node(canvas, &ctx, node); }
+        if include_chrome || !is_chrome(node) { draw_overlay_node(canvas, &ctx, node)?; }
     }
     Ok(())
 }
@@ -164,14 +169,52 @@ thread_local! {
 /// A shader that paints one translucent colour, or None for an opaque or fully transparent colour (a plain paint is exact
 /// there). Skia's CPU pipeline blends a plain translucent colour in 8 bits with truncation, one level darker than Chrome's
 /// rounding compositor on a flat dark pixel (0.005 SSIM); a runtime-effect shader is blended in floating point and rounded.
+/// The premultiplied colour is rounded to 8 bits first (half up), as Chrome's GPU raster draws a translucent solid fill from
+/// 8-bit premultiplied vertex colours: a #0A0A0B fill at 50% adds 5, 5, 6 (not 5, 5, 5.5), which moved a dark pixel's blue
+/// level by one on the still-talking scrim (frame 19 SSIM 0.99685 > 0.99776).
 pub(crate) fn exact_colour(colour: skia_safe::Color) -> Option<skia_safe::Shader> {
     if colour.a() == 255 || colour.a() == 0 {
         return None;
     }
     let a = f32::from(colour.a()) / 255.0;
-    let premul = [f32::from(colour.r()) / 255.0 * a, f32::from(colour.g()) / 255.0 * a, f32::from(colour.b()) / 255.0 * a, a];
+    let q = |c: u8| (f32::from(c) * f32::from(colour.a()) / 255.0 + 0.5).floor() / 255.0;
+    let premul = [q(colour.r()), q(colour.g()), q(colour.b()), a];
     let uniform: Vec<u8> = premul.iter().flat_map(|v| v.to_le_bytes()).collect();
     SOLID_COLOUR.with(|effect| effect.as_ref().and_then(|e| e.make_shader(skia_safe::Data::new_copy(&uniform), &[], None)))
+}
+
+thread_local! {
+    /// The Bayer dither wrapper `chrome_dither` builds from (compiled once per thread).
+    static CHROME_DITHER: Option<skia_safe::RuntimeEffect> = skia_safe::RuntimeEffect::make_for_shader(
+        "uniform shader g; uniform float3x3 m; uniform float2 o;\n\
+         half4 main(float2 p) {\n\
+             half4 c = g.eval(p);\n\
+             float2 d = floor((m * float3(p, 1.0)).xy) - o;\n\
+             float xa = mod(d.x, 2.0); float xb = mod(floor(d.x / 2.0), 2.0); float xc = mod(floor(d.x / 4.0), 2.0);\n\
+             float ya = mod(d.y, 2.0); float yb = mod(floor(d.y / 2.0), 2.0); float yc = mod(floor(d.y / 4.0), 2.0);\n\
+             float v = ya * 32.0 + xa * 16.0 + yb * 8.0 + xb * 4.0 + yc * 2.0 + xc;\n\
+             half n = half((v / 64.0 - 63.0 / 128.0) / 255.0);\n\
+             return half4(clamp(c.rgb + half3(n), half3(0.0), half3(c.a)), c.a);\n\
+         }", None).ok();
+}
+
+/// Wraps a gradient shader so it is dithered the way Chrome's GPU raster dithers it: the 8 x 8 ordered matrix with
+/// the row bit taken from the device row alone (Chrome's output measured on a gradient: odd rows high, even rows low), not
+/// Skia's CPU matrix, which takes it from `x ^ y` and makes a checkerboard. The noise (-63/128 to +63/128 of one level)
+/// is added to the premultiplied colour before the blend, as Skia's own dither stage does. `ctm` is the canvas matrix
+/// the shader is drawn under (the matrix follows device pixels) and `origin` the device pixel the matrix starts at (Chrome
+/// dithers in its raster layer's own pixels; every caller so far is in the root layer, origin (0, 0)). Returns the shader
+/// unchanged when the effect is missing.
+pub(crate) fn chrome_dither(shader: skia_safe::Shader, ctm: &skia_safe::Matrix, origin: (f32, f32)) -> skia_safe::Shader {
+    let mut m = [0.0f32; 9];
+    ctm.get_9(&mut m);
+    // Skia's 3x3 is row-major (scaleX, skewX, transX / skewY, scaleY, transY / persp); SkSL float3x3 is column-major.
+    let column_major = [m[0], m[3], m[6], m[1], m[4], m[7], m[2], m[5], m[8]];
+    let mut uniform: Vec<u8> = column_major.iter().flat_map(|v| v.to_le_bytes()).collect();
+    uniform.extend([origin.0, origin.1].iter().flat_map(|v| v.to_le_bytes()));
+    CHROME_DITHER
+        .with(|e| e.as_ref().and_then(|e| e.make_shader(skia_safe::Data::new_copy(&uniform), &[skia_safe::runtime_effect::ChildPtr::Shader(shader.clone())], None)))
+        .unwrap_or(shader)
 }
 
 thread_local! {
@@ -236,6 +279,8 @@ fn draw_stage_node(
     match node {
         Node::Svg(n) => draw_svg_node(canvas, l, n, time),
         Node::Image(n) => draw_image_node(canvas, l, n, time),
+        // A video node is drawn in frame pixels; the loader allows it only in the underlay (and the overlay), never the stage.
+        Node::Video(n) => return draw_video_node(canvas, l, n, view.format, time),
         Node::Stage3d(n) => return draw_stage3d_node(canvas, l, n, frame, view),
         Node::Group(g) => {
             if !eval::is_visible_at(g.visible.as_ref(), time) {
@@ -340,6 +385,8 @@ fn draw_stage3d_node(
     let Some(layer) = layer else {
         return Ok(());
     };
+    // Past the end card's first frame Chrome draws the held stage canvas through the push's scale transform, which resamples it.
+    let layer = if end_card_resamples_stage(l, frame) { hold::resample_held_stage(layer) } else { layer };
     let info = ImageInfo::new(
         (layer.width as i32, layer.height as i32),
         ColorType::RGBA8888,
@@ -355,6 +402,15 @@ fn draw_stage3d_node(
     canvas.draw_image(&image, (layer.x as f32, layer.y as f32), Some(&paint));
     canvas.restore();
     Ok(())
+}
+
+/// Whether `frame` lies past the first frame of an end card: the slow push (`Film.tsx`) is then a scale other than one, and the
+/// compositor samples the held stage canvas through it (`hold::resample_held_stage`). The card's first frame has scale exactly one.
+fn end_card_resamples_stage(l: &Loaded, frame: u32) -> bool {
+    l.ir.overlay.iter().any(|n| match n {
+        Node::EndCard(e) => e.visible.as_ref().is_some_and(|v| frame > v.from_frame.0),
+        _ => false,
+    })
 }
 
 /// A group's resolved transform at a frame.
@@ -400,10 +456,20 @@ fn draw_svg_node(canvas: &Canvas, l: &Loaded, n: &SvgNode, time: f64) {
                 doc,
                 states: &states,
                 fonts: &l.fonts,
+                chrome_dither: dithers_like_chrome(n),
             },
         );
     });
     canvas.restore();
+}
+
+/// Whether a stage node's gradients are dithered with Chrome's matrix from the frame's corner. A scene film's assets are drawn in
+/// the page's root layer, where it starts there (still-talking: phase 0 on every asset gradient). The node-graph film's canvas
+/// (the emitter's `canvas` node) keeps Skia's own dither: its cards are layers of their own in Chrome, and the phase that gained
+/// 0.0007 SSIM on the iona-receive fixture (the device pixel below each card's translation) dropped `node-graph-flat` long frame 250
+/// of `node_graph_native.journey.ts` to 0.99489, under its 0.995 bar.
+fn dithers_like_chrome(n: &SvgNode) -> bool {
+    n.id != "canvas"
 }
 
 /// How a picture is sampled at a given device scale, matched to how Chrome paints an SVG `<image>` in the
@@ -502,23 +568,28 @@ impl OverlayCtx<'_> {
     }
 }
 
-/// Draws one overlay node in frame pixels.
-fn draw_overlay_node(canvas: &Canvas, ctx: &OverlayCtx, node: &Node) {
+/// Draws one overlay node in frame pixels; only a video node can fail (its frame could not be decoded).
+fn draw_overlay_node(canvas: &Canvas, ctx: &OverlayCtx, node: &Node) -> Result<(), RenderError> {
     let time = ctx.time;
     match node {
         Node::Group(g) => {
             if !eval::is_visible_at(g.visible.as_ref(), time) {
-                return;
+                return Ok(());
             }
             let t = group_transform(g, time, ctx.dur());
             canvas.save();
             apply_placement(canvas, &t);
+            let mut result = Ok(());
             with_opacity(canvas, t.opacity, || {
                 for child in &g.children {
-                    draw_overlay_node(canvas, ctx, child);
+                    if let Err(e) = draw_overlay_node(canvas, ctx, child) {
+                        result = Err(e);
+                        break;
+                    }
                 }
             });
             canvas.restore();
+            return result;
         }
         Node::Rect(r) => draw_rect_node(canvas, ctx, r),
         Node::Text(t) => draw_text_node(canvas, ctx, t),
@@ -527,9 +598,47 @@ fn draw_overlay_node(canvas: &Canvas, ctx: &OverlayCtx, node: &Node) {
         Node::EndCard(e) => chrome::draw_end_card(canvas, ctx, e),
         // From `/8` an svg node may sit in the overlay (a device drawn in a card), in frame pixels.
         Node::Svg(n) => draw_svg_node(canvas, ctx.l, n, time),
+        // From `/9` a video node (footage) may sit in the overlay, in frame pixels.
+        Node::Video(n) => return draw_video_node(canvas, ctx.l, n, ctx.format, time),
         // The loader refuses image and stage3d nodes in the overlay.
         Node::Image(_) | Node::Stage3d(_) => {}
     }
+    Ok(())
+}
+
+/// Draws a video node in frame pixels: the source frame its `frames` track names at this time (rounded to the nearest whole
+/// frame, held inside the clip) stretched over its placement box, under its tracks (offset, then scale and rotation about
+/// the box centre, as a rect) and its opacity. The decoded frame is opaque and sampled bilinearly, as Chrome draws the frame
+/// image `<OffthreadVideo>` gives it.
+fn draw_video_node(canvas: &Canvas, l: &Loaded, n: &VideoNode, format: Format, time: f64) -> Result<(), RenderError> {
+    if !eval::is_visible_at(n.visible.as_ref(), time) {
+        return Ok(());
+    }
+    let Some(b) = format.pick(&n.placement) else {
+        return Ok(());
+    };
+    let Some(footage) = l.videos.get(&n.asset) else {
+        return Err(RenderError::Unsupported(format!("video node {:?}: its footage {:?} was not opened", n.id, n.asset)));
+    };
+    let t = eval::boxed_transform_at(n.opacity, &n.tracks, time, l.ir.film.duration_frames.0);
+    if t.opacity <= 0.0 {
+        return Ok(());
+    }
+    let value = eval::track::sample_at(&n.frames, time, l.ir.film.duration_frames.0);
+    let index = value.round().clamp(0.0, f64::from(footage.frame_count() - 1)) as u32;
+    let image = footage.frame(index).map_err(|reason| RenderError::Asset { id: n.asset.clone(), path: footage.ir_path().to_string(), reason })?;
+    canvas.save();
+    apply_boxed(canvas, &t, b.x, b.y, b.w, b.h);
+    let dst = Rect::from_xywh(b.x as f32, b.y as f32, b.w as f32, b.h as f32);
+    let mut paint = Paint::default();
+    paint.set_anti_alias(true);
+    if t.opacity < 1.0 {
+        paint.set_alpha_f(t.opacity as f32);
+    }
+    // Bilinear, as Chrome samples the enlarged frame image (Mitchell and Catmull-Rom cubics measured further from it).
+    canvas.draw_image_rect_with_sampling_options(&image, None, dst, SamplingOptions::new(FilterMode::Linear, MipmapMode::None), &paint);
+    canvas.restore();
+    Ok(())
 }
 
 /// Positions a boxed node: its track offset, then its scale and rotation about the box centre.
@@ -597,8 +706,7 @@ fn draw_gradient(canvas: &Canvas, rr: RRect, top: f64, height: f64, g: &aideos_r
     if let Some(shader) = shaders::linear_gradient(ends, &gradient, None) {
         let mut p = Paint::default();
         p.set_anti_alias(true);
-        p.set_shader(shader);
-        p.set_dither(true);
+        p.set_shader(chrome_dither(shader, &canvas.local_to_device_as_3x3(), (0.0, 0.0)));
         canvas.draw_rrect(rr, &p);
     }
 }
@@ -622,7 +730,8 @@ pub(crate) fn text_spec(t: &TextNode, font_size: f64) -> TextSpec<'_> {
         letter_spacing: t.letter_spacing * font_size,
         line_height: Some(t.line_height),
         align: text_align(t.align),
-        shadows: Vec::new(),
+        // `/9`: the node's CSS text-shadow, if any.
+        shadows: t.shadow.iter().map(|s| (ir_color(&s.color), s.dx, s.dy, s.blur)).collect(),
     }
 }
 
@@ -646,4 +755,54 @@ fn draw_text_node(canvas: &Canvas, ctx: &OverlayCtx, t: &TextNode) {
         }
     });
     canvas.restore();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use skia_safe::{surfaces, Color, Matrix};
+
+    /// Draws `shader` over an 8 x 8 opaque surface cleared to `clear` and returns the red channel of every pixel, rows top to bottom.
+    fn red_rows(shader: skia_safe::Shader, clear: Color) -> Vec<Vec<u8>> {
+        let mut surface = surfaces::raster_n32_premul((8, 8)).expect("an 8 x 8 surface");
+        surface.canvas().clear(clear);
+        let mut paint = Paint::default();
+        paint.set_shader(shader);
+        surface.canvas().draw_rect(Rect::from_wh(8.0, 8.0), &paint);
+        let info = ImageInfo::new((8, 8), ColorType::RGBA8888, AlphaType::Premul, None);
+        let mut bytes = vec![0u8; 8 * 8 * 4];
+        assert!(surface.read_pixels(&info, &mut bytes, 8 * 4, (0, 0)));
+        bytes.chunks(8 * 4).map(|row| row.chunks(4).map(|p| p[0]).collect()).collect()
+    }
+
+    /// An opaque grey half a level above 100 dithers by device row alone, as Chrome's gradients do (odd rows high, even rows low),
+    /// where Skia's own CPU dither makes a checkerboard.
+    #[test]
+    fn a_flat_half_level_dithers_by_row_like_chrome() {
+        let level = Color4f::new(100.5 / 255.0, 100.5 / 255.0, 100.5 / 255.0, 1.0);
+        let stops = [level, level];
+        let gradient = Gradient::new(Colors::new(&stops, None, TileMode::Clamp, None), Interpolation::default());
+        let flat = shaders::linear_gradient(((0.0, 0.0), (8.0, 0.0)), &gradient, None).expect("a gradient shader");
+        let rows = red_rows(chrome_dither(flat, &Matrix::new_identity(), (0.0, 0.0)), Color::BLACK);
+        for (y, row) in rows.iter().enumerate() {
+            let expected = if y % 2 == 1 { 101 } else { 100 };
+            assert!(row.iter().all(|v| *v == expected), "row {y} was {row:?}, expected all {expected}");
+        }
+    }
+
+    /// A translucent solid colour is painted from its premultiplied colour rounded to 8 bits, as Chrome's GPU raster draws it:
+    /// #0A0A0B at alpha 128 adds 5 to red and 6 to blue (11 * 128 / 255 = 5.52), over a grey 16 it gives 13 and 14.
+    #[test]
+    fn a_translucent_solid_adds_its_premultiplied_colour_rounded_to_8_bits() {
+        let shader = exact_colour(Color::from_argb(128, 10, 10, 11)).expect("a translucent colour has a shader");
+        let mut surface = surfaces::raster_n32_premul((1, 1)).expect("a 1 x 1 surface");
+        surface.canvas().clear(Color::from_rgb(16, 16, 16));
+        let mut paint = Paint::default();
+        paint.set_shader(shader);
+        surface.canvas().draw_rect(Rect::from_wh(1.0, 1.0), &paint);
+        let info = ImageInfo::new((1, 1), ColorType::RGBA8888, AlphaType::Premul, None);
+        let mut px = [0u8; 4];
+        assert!(surface.read_pixels(&info, &mut px, 4, (0, 0)));
+        assert_eq!((px[0], px[2]), (13, 14));
+    }
 }

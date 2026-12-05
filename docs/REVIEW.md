@@ -51,7 +51,7 @@ moments behind each failed criterion. The schema is `ReviewReport` in `backend/r
 | 11 | Numbers grounded in narration | OCR numbers vs spoken numbers (digits and number words) | every on-screen number is said |
 | 12 | Loudness and mix | `ebur128` on the delivered MP4; when film soundtrack data is available, isolated music and narration stems over 400 ms windows overlapping speech on the shared voice activity timeline | -18 to -14 LUFS, true peak <= -1 dBFS, and music at least 12 dB below narration (design target 18 dB) |
 | 14 | **Reel delivered length** | video container, audio stream and picture durations | <= 179 s including the end card (measured duration within DELIVERY_CONFIG.reel.maxSec); fails when ffprobe cannot measure the duration; evaluated on reel reviews |
-| 15 | Reel hook | timed narration words (`punctuated_word` for sentence ends) | first word starts under 0.25 s, first sentence is 10 to 16 words, no greeting or intro opener; evaluated on reel reviews, non-gating |
+| 15 | **Reel hook** | timed narration words (`punctuated_word` for sentence ends); film data for a real picture in the first 3 s and its rights record | first word starts under 0.25 s, first sentence is 10 to 16 words, no greeting or intro opener, and any real picture in the first 3 s is on the owner's green list; evaluated on reel reviews, gating (owner answer 2026-12-01) |
 | 16 | **Narration flow (no mid-sentence gaps)** | timed punctuated narration words plus acoustic silences (`silencedetect`) | zero silence gaps over 0.35 s strictly inside any sentence (inter-sentence and chapter pauses are allowed); evaluated when timed narration words are supplied, skipped when words carry no sentence punctuation |
 
 ### Stage timeline and stillness
@@ -76,7 +76,7 @@ receive pixel freeze checks. Geometry does not establish occlusion or judge anim
 
 ### Reel hook (criterion 15)
 
-`hook` runs on reel reviews only and never gates. It reads the narration's timed words: the first word's
+`hook` runs on reel reviews only and is a gate: a failed hook fails the review and `aideos review` exits 1 (owner answer 2026-12-01, story algorithm Q4). It reads the narration's timed words: the first word's
 start, the number of words up to the first sentence end (`.`, `!` or `?` on a word's `punctuated_word`,
 ignoring abbreviations such as "U.S."), and whether the first sentence opens with a greeting or intro
 ("hey", "welcome", "in this video", "today we", "let's talk about", and similar; the list is
@@ -84,6 +84,17 @@ ignoring abbreviations such as "U.S."), and whether the first sentence opens wit
 `backend/review/thresholds.ts`. It is `skipped`, never a pass, without timed narration or when the
 words carry no sentence punctuation (a bare Whisper word list), because the first sentence then cannot be
 measured. The writing rule it enforces is the [Reel hook](DIRECTOR_GUIDE.md#reel-hook) section of the director guide.
+
+The check also enforces the real-image hook (owner answer 2026-12-01, Q3: every reel). It reads the film's
+image overlays, footage clips and scene-film pictures (the `raster` assets of `film.scene`; `readPictureSpans` in `backend/review/source.ts`) and the rights records in
+`evidence/hook-rights.json` beside the package (`{ "pictures": { "<src>": { "rights": "green" | "amber" | "red" } } }`).
+Pictures on screen before `THRESHOLDS.hook.imageWindowSec` (3 s) are judged:
+
+- No real picture: the hook passes and the summary carries a fallback line that names what is missing (no green-list image in the opening) and what to do (add one and record it, or keep the plain fact hook). The review never blocks a reel silently on a missing image.
+- A green picture: passes and is named in the summary.
+- Any other picture (rights unclear because there is no record, amber, or red): fails loudly with "it needs the owner's yes before this reel ships". Tell the main firstmate about an amber picture. Never use one silently.
+
+A scene picture counts from the first frame its opacity can be above zero (the asset opacity, the start of the opacity ramp on its opacity track, or an opacity clip on it), and its `src` is the key in the rights file. Calibration is unaffected: the three reference videos are long cuts that criterion 15 never runs on.
 
 The thresholds come from the reference-video study (first word at 0.0 s, 10 to 16 word opening
 statements), not from the three calibration videos, which are long cuts the check never runs on. Re-measure
@@ -127,7 +138,13 @@ passes but a non-gate criterion failed, it reads `GATES PASSED WITH <n> NON-GATE
 For a film with configured soundtrack music, criterion 12 measures music against narration from the
 review mixer's isolated stems, considering only 400 ms windows with any speech overlap according to
 the shared voice activity timeline documented in [Audio Library and Management Commands](AUDIO_LIBRARY.md#2-soundtrack-mixing).
-Missing or unusable stem data fails the mix criterion instead of silently passing it. A window that ffmpeg reports as `-inf` (digital silence) counts as zero energy, not as unusable data. A film with no music skips this part
+The stems are the mix the film ships with. A film the native renderer draws (`nativeSupport` accepts it) has its narration
+and music buses split from the emitter's resolved audio and mixed by `aideos-encode --mix-wav` (see
+[NATIVE_ENCODE.md](NATIVE_ENCODE.md#stems-without-a-picture---mix-wav)): no Remotion and no browser. A film `nativeSupport`
+refuses, such as one with legacy music, effects or timeline audio clips, or a machine without the built native binaries,
+keeps the Remotion `ReviewAudio` render for its stems. The two mixers differ by design in one place: Remotion's plain
+Audio tag plays a mono narration 3 dB lower than the native mixer, which copies a mono source to both channels at unity,
+so a native stem pair reads the narration 3.01 dB louder than the Remotion pair of the same film. Missing or unusable stem data fails the mix criterion instead of silently passing it. A window that ffmpeg reports as `-inf` (digital silence) counts as zero energy, not as unusable data. A film with no music skips this part
 of the criterion. MP4 loudness and true peak are measured from the delivered file, including any
 post-render mastering. The delivery master targets -16 LUFS integrated within 0.5 LU and -1 dBTP;
 the review rubric keeps its wider -18 to -14 LUFS acceptance window.
@@ -392,7 +409,7 @@ video paths. The skill also lists the single commands (`aideos render`, `reel`, 
 | 11 | accuracy_honesty | No | Every number, chart, and label is grounded in the narration; zero fabricated numbers or misleading visuals. |
 | 12 | loudness_mix | No | Audio loudness normalized to -14 to -18 LUFS integrated, true peak <= -1 dBFS, background music ducked cleanly. |
 
-Supplemental: When `design/look.json` is available, `aideos review` also reports supplemental criterion 13 (`plan-adherence`: Look plan adherence) as a non-gating rendered-output check (non-gate until calibrated on the proof and two or three more films). This review score is separate from the design build gate; see [Production pipeline](PRODUCTION_PIPELINE.md#look-and-design-delivery). For reel reviews, deterministic facts also enforce the hard gate `reel_length`: container duration <= 179 s including the end card. This gate overrides any model pass when exceeded, and it fails when ffprobe cannot measure the duration (the facts then say the duration was not measured and give no duration timestamp).
+Supplemental: When `design/look.json` is available, `aideos review` also reports supplemental criterion 13 (`plan-adherence`: Look plan adherence) as a non-gating rendered-output check (non-gate until calibrated on the proof and two or three more films). This review score is separate from the design build gate; see [Production pipeline](PRODUCTION_PIPELINE.md#look-and-design-delivery). For reel reviews, deterministic facts also enforce the hard gate `reel_length`: container duration <= 179 s including the end card, and criterion 15 (`hook`) is gating too ([Reel hook](#reel-hook-criterion-15)). The length gate overrides any model pass when exceeded, and it fails when ffprobe cannot measure the duration (the facts then say the duration was not measured and give no duration timestamp).
 
 Run `bun run eval:look -- --plans <look.json-or-directory> [--min percent]` before changing look-treatment criteria wording.
 
@@ -446,17 +463,20 @@ its 3D projection is deliberately out of scope for the collision geometry. Revie
 remains the safety net for CanvasGraph films; scene-art and posed-character collision checks remain active.
 Automatic placement and suggestions are outside this feature.
 
-Caption word measurement embeds the pinned Geist fonts and runs a bounded local Chrome page.
-On Linux, both synchronous and asynchronous measurement disable desktop D-Bus discovery in the
-browser's environment. A bus socket that accepts a connection but never authenticates can block
-Chrome startup before the page runs, even with all fonts embedded. Measuring DOM text does not
-need a desktop bus. The browser still has its existing 25 second deadline; no retry is used.
+Caption word measurement runs `aideos-render measure` on the vendored native Geist at weight 700 (`backend/review/captionMeasurements.ts`),
+one call per batch of unmeasured words, with no browser. Chrome lays a run out in 1/64 px units and rounds its width up,
+so the native width is rounded up to 1/64 px the same way: on 3081 words at two sizes every width equals the Chrome one,
+and 180000 phrase layouts across card widths break at identical indices. A machine without the built native binary keeps the
+previous route as a fallback: a bounded local Chrome page that embeds the pinned Geist fonts. On Linux, both synchronous and
+asynchronous Chrome measurement disable desktop D-Bus discovery in the browser's environment. A bus socket that accepts a
+connection but never authenticates can block Chrome startup before the page runs, even with all fonts embedded. Measuring DOM
+text does not need a desktop bus. The browser still has its existing 25 second deadline; no retry is used.
 
 ## Agent rules detail (moved from AGENTS.md)
 
 ### Design check (the standard layer)
 
-- `aideos design check <film...>` (`bun run design:check -- <film> [--all] [--stills] [--json]`, `backend/designCheck/`) is the single gate every film's design passes, however it was made: film schema, scene engine validity, static self-contained artwork, locked palette plus the film's own accent (for a project whose theme the user chose, `theme.accentChosen`, that chosen accent is the only accent and the check fails any other one), Geist/JetBrains Mono only, no motion snaps while an element is visible, story holds over 2.5 seconds in compiled scene/camera data, one transform origin per element, picture locked to the narration, safe-area clearance from the caption band, on-screen counters showing a number that is actually spoken, SVG callouts composed with pictures (rules `callout-anchor`, `picture-cover` and leader `contrast`, see [Pictures and SVG together](GOOD_VIDEO.md#pictures-and-svg-together)), a narrator that is the voice of choice (rule `voice-of-choice`, see [Voice of choice](PRODUCTION_PIPELINE.md#voice-of-choice)), and smooth, speed-capped camera moves (max 20% frame width per second, no zero-duration jumps, and on the compiled curve at most 0.8% zoom change per frame and 0.3 widths/s^2 pan acceleration). Leave `easing` off camera keyframes: `src/dl/scene/cameraTrack.ts` then flows a monotone spline through them, while easing every keyframe stops and bursts at each one and reads as jitter. Findings name the rule, the place and the fix, so an agent can be handed the report and repair its own design. `--stills` renders review stills into `.frames/<id>/` and restores the active film.
+- `aideos design check <film...>` (`bun run design:check -- <film> [--all] [--stills] [--json]`, `backend/designCheck/`) is the single gate every film's design passes, however it was made: film schema, scene engine validity, static self-contained artwork, locked palette plus the film's own accent (for a project whose theme the user chose, `theme.accentChosen`, that chosen accent is the only accent and the check fails any other one), Geist/JetBrains Mono only, no motion snaps while an element is visible, story holds over 2.5 seconds in compiled scene/camera data, one transform origin per element, picture locked to the narration, safe-area clearance from the caption band, on-screen counters showing a number that is actually spoken, SVG callouts composed with pictures (rules `callout-anchor`, `picture-cover` and leader `contrast`, see [Pictures and SVG together](GOOD_VIDEO.md#pictures-and-svg-together)), a narrator that is the voice of choice (rule `voice-of-choice`, see [Voice of choice](PRODUCTION_PIPELINE.md#voice-of-choice)), and smooth, speed-capped camera moves (max 20% frame width per second, no zero-duration jumps, and on the compiled curve at most 0.8% zoom change per frame and 0.3 widths/s^2 pan acceleration). Leave `easing` off camera keyframes: `src/dl/scene/cameraTrack.ts` then flows a monotone spline through them, while easing every keyframe stops and bursts at each one and reads as jitter. Findings name the rule, the place and the fix, so an agent can be handed the report and repair its own design. `--stills` renders review stills into `.frames/<id>/`: a film the native renderer draws gets them from `aideos-render` on its emitted Render IR (no browser, no bundle; the full-size frame is resampled to the 0.5 still scale), and a film `nativeSupport` refuses, or a machine without the built binary, keeps the Remotion route, which restores the active film afterwards.
 - Bespoke designs are data: `videos/<id>/design/design.json` (schema `backend/designSpec/spec.ts`: brief, accent, assets, cue-timed clips, camera poses, per-shot block overrides) plus SVGs in `visuals/`. `aideos design brief <id>` writes the designer's brief (`design/BRIEF.md`, the whole contract); `aideos design build <id>` resolves cues against the narration, compiles the scene through the kit, runs the design check and writes the film only on PASS, recording the outcome in `design/status.json`. Builds always start from `design/base-film.json` (the undesigned film, saved on the first build). `test_fixtures/packages/speculative-decoding-designed/` is the worked example.
 - Look planning and design delivery live in `backend/designSpec/designer.ts`; `ProductionRequest.design`
   (`backend/pipeline/types.ts`) selects inline, agent, server or explicit templates. Inline is the

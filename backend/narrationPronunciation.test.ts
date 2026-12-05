@@ -262,6 +262,33 @@ test("Erdos entry: both spellings are spoken and checked, typed spelling is kept
   assert.deepEqual(countLexiconTermsInScript("Go to the café."), []);
 });
 
+// Owner feedback on V8: both instances of "seat number" were heard as "seed number".
+test("seat entries: rewrite whole words for TTS and reject seed and seeds heard in their place", () => {
+  const script = "Like a seat number on a ticket. Each word carries its seat number. The seated riders saw empty seats in the seating area.";
+  assert.equal(
+    toSpokenForm(script),
+    "Like a seet number on a ticket. Each word carries its seet number. The seated riders saw empty seets in the seating area.",
+  );
+  assert.equal(stripSpokenMarkup(script), script, "captions keep the typed spelling");
+
+  const correct = verifyPronunciationTranscript(script, script);
+  assert.equal(correct.status, "passed");
+  assert.deepEqual(correct.terms.map((term) => [term.written, term.heardCount]), [["seat", 2], ["seats", 1]]);
+
+  const misheard = verifyPronunciationTranscript(
+    script,
+    "Like a seed number on a ticket. Each word carries its seed number. The seated riders saw empty seeds in the seating area.",
+  );
+  assert.equal(misheard.status, "failed");
+  assert.deepEqual(misheard.terms.map((term) => [term.written, term.heardCount, term.rejectedHits]), [
+    ["seat", 0, ["seed"]],
+    ["seats", 0, ["seeds"]],
+  ]);
+
+  const withSeeds = "A seed was on the seat. Some seeds fell under the empty seats.";
+  assert.equal(verifyPronunciationTranscript(withSeeds, withSeeds).status, "passed");
+});
+
 // Owner rule 2026-11-28 (review decision): CASP editions written CASP14, CASP 14 or CASP-14 are spoken as letters and accepted when heard correctly.
 test("CASP editions: unspaced, spaced and hyphenated spellings are spoken as letters and checked without ownership collisions", () => {
   const script = "CASP14, CASP 14, CASP-14, CASP13 and plain CASP.";

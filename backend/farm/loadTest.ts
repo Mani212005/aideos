@@ -141,7 +141,7 @@ export async function runLoadTest(options: LoadTestOptions): Promise<LoadTestRep
       process.execPath,
       [
         "--import", "tsx", "--disable-warning=ExperimentalWarning", path.join(REPO_ROOT, "scripts/farm.ts"), "worker",
-        "--root", paths.root, "--id", id, "--executor", "stub", "--stub-ms", String(renderMs), "--stub-bytes", String(outputBytes), "--stub-junk-bytes", String(junkBytes),
+        "--root", paths.root, "--host-root", paths.root, "--id", id, "--executor", "stub", "--stub-ms", String(renderMs), "--stub-bytes", String(outputBytes), "--stub-junk-bytes", String(junkBytes),
         "--ledger", ledger, "--lease-ms", String(leaseMs), "--poll-ms", "25", "--sweep-ms", "1000", "--monitor-ms", "100",
       ],
       { cwd: REPO_ROOT, stdio: ["ignore", log, log] },

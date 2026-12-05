@@ -21,12 +21,13 @@ afterEach(() => {
 function open(options: Parameters<typeof createSqliteQueue>[1] = {}) {
   const tmp = tempDir();
   const clock = fakeClock();
-  const queue = createSqliteQueue(path.join(tmp.dir, "queue.sqlite"), { now: clock.now, backoffBaseMs: 1_000, ...options });
+  const file = path.join(tmp.dir, "queue.sqlite");
+  const queue = createSqliteQueue(file, { now: clock.now, backoffBaseMs: 1_000, ...options });
   cleanups.push(() => {
     queue.close();
     tmp.cleanup();
   });
-  return { queue, clock };
+  return { queue, clock, file };
 }
 
 /** Submits task `seed` for an owner and class. */
@@ -80,6 +81,48 @@ test("a cache hit needs a usable output: a lost output makes the task run again"
   const rerun = await queue.claim("w2", 60_000);
   assert.equal(rerun?.token.taskId, first.id);
   assert.equal(rerun?.token.attempt, 1, "the attempts start over for a lost output");
+});
+
+test("an asynchronous cache check leaves the queue writable and rechecks a result replaced during the wait", async () => {
+  const { queue, file, clock } = open();
+  const writer = createSqliteQueue(file, { now: clock.now });
+  cleanups.push(() => writer.close());
+  const original = result("gone", "first", 1);
+  const replacement = result("new", "second", 1);
+  const input = { spec: specFor(1), payload: payloadFor(1), owner: "studio", priorityClass: "draft" } as const;
+  const { id } = await queue.submit(input);
+  const first = await writer.claim("first", 60_000);
+  assert.ok(first);
+  await writer.complete(first.token, original);
+
+  let unblock: (() => void) | undefined;
+  const pending = new Promise<void>((resolve) => { unblock = resolve; });
+  const checked: string[] = [];
+  const repeat = queue.submit({
+    ...input,
+    /** Holds the check of the original result until another connection replaces it. */
+    async isResultValid(cached) {
+      checked.push(cached.outputDigest);
+      if (cached.outputDigest !== original.outputDigest) return true;
+      await pending;
+      return false;
+    },
+  });
+  try {
+    assert.deepEqual(checked, [original.outputDigest]);
+    assert.equal((await writer.submit({ ...input, isResultValid: () => false })).outcome, "enqueued");
+    const second = await writer.claim("second", 60_000);
+    assert.ok(second);
+    assert.equal(await writer.complete(second.token, replacement), "done");
+  } finally {
+    unblock?.();
+    await repeat;
+  }
+  assert.equal((await repeat).outcome, "cache_hit");
+  assert.deepEqual(checked, [original.outputDigest, replacement.outputDigest]);
+  await assert.rejects(queue.submit({ ...input, isResultValid: () => Promise.reject(new Error("store unavailable")) }), /store unavailable/);
+  assert.deepEqual((await queue.get(id))?.result, replacement);
+  assert.equal((await queue.metrics()).submissions, 3, "a retry or rejected lookup is not a second submission");
 });
 
 test("a lease that expires returns the task, and a stale worker cannot extend it", async () => {

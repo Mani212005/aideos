@@ -326,7 +326,10 @@ scene-film voiceover beats can provide chapter names explicitly. Both pause leng
 chapter-start flags can be overridden through the audio options. The longer chapter breath gives
 later music changes room to land between spoken lines. The assembled audio is then normalized to
 -16 integrated LUFS with -1 dB true-peak headroom via FFmpeg
-loudnorm to satisfy the review loudness standard without changing its duration. See
+loudnorm to satisfy the review loudness standard without changing its duration. Audio shorter than
+3 s (the end card's spoken line) is padded to loudnorm's three-second window, normalized with 0.5 dB more
+true-peak headroom, and trimmed back to its exact sample length, so a short clip is not left near silent
+(`normalizeNarrationLoudness` in `backend/audio.ts`). See
 `backend/pcm.ts` for the sample-domain helpers and `backend/voiceover_stutter.test.ts` for the
 defect classes that are held closed by regression tests.
 

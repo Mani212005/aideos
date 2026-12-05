@@ -1,0 +1,259 @@
+{
+  "schemaVersion": "1.0.0",
+  "id": "math-lines",
+  "title": "Math lines",
+  "fps": 30,
+  "accent": "#635BFF",
+  "theme": {
+    "background": "smooth-dark",
+    "fontFamily": "geist",
+    "accent": "#635BFF"
+  },
+  "chapters": [
+    "Rack"
+  ],
+  "canvas": {
+    "nodes": [
+      {
+        "id": "rack",
+        "label": "Rack",
+        "x": 160,
+        "y": 200,
+        "w": 280,
+        "h": 124
+      },
+      {
+        "id": "work",
+        "label": "Work",
+        "x": 590,
+        "y": 200,
+        "w": 280,
+        "h": 124
+      }
+    ],
+    "edges": [
+      {
+        "from": "rack",
+        "to": "work"
+      }
+    ]
+  },
+  "shots": [
+    {
+      "id": "gap-0",
+      "ch": "Rack",
+      "dur": 3.0,
+      "stage": "none",
+      "look": "all",
+      "move": "cut",
+      "drift": false,
+      "zoom": 1,
+      "scriptText": "The rack holds the work.",
+      "speed": 1,
+      "blocks": []
+    },
+    {
+      "id": "math-alone",
+      "ch": "Rack",
+      "dur": 5.0,
+      "stage": "frame",
+      "look": "all",
+      "move": "pan",
+      "drift": false,
+      "zoom": 1,
+      "scriptText": "The loss is the sum of squared errors.",
+      "speed": 1,
+      "blocks": [
+        {
+          "c": "Math",
+          "text": "L = *sum* (y - f(x))^2"
+        }
+      ]
+    },
+    {
+      "id": "gap-1",
+      "ch": "Rack",
+      "dur": 3.0,
+      "stage": "none",
+      "look": "all",
+      "move": "pan",
+      "drift": false,
+      "zoom": 1,
+      "scriptText": "The rack holds the work.",
+      "speed": 1,
+      "blocks": []
+    },
+    {
+      "id": "math-headline",
+      "ch": "Rack",
+      "dur": 5.0,
+      "stage": "frame",
+      "look": "all",
+      "move": "pan",
+      "drift": false,
+      "zoom": 1,
+      "scriptText": "Attention is a softmax over dot products.",
+      "speed": 1,
+      "blocks": [
+        {
+          "c": "TextReveal",
+          "text": "Scaled attention",
+          "size": "headline",
+          "accentWord": "attention"
+        },
+        {
+          "c": "Math",
+          "text": "softmax(Q K^T / d) V"
+        }
+      ]
+    },
+    {
+      "id": "gap-2",
+      "ch": "Rack",
+      "dur": 3.0,
+      "stage": "none",
+      "look": "all",
+      "move": "pan",
+      "drift": false,
+      "zoom": 1,
+      "scriptText": "The rack holds the work.",
+      "speed": 1,
+      "blocks": []
+    },
+    {
+      "id": "math-long",
+      "ch": "Rack",
+      "dur": 5.0,
+      "stage": "frame",
+      "look": "all",
+      "move": "pan",
+      "drift": false,
+      "zoom": 1,
+      "scriptText": "A long line wraps on the narrow reel.",
+      "speed": 1,
+      "blocks": [
+        {
+          "c": "Math",
+          "text": "p(x_t | x_1) = softmax(W h_t + b) where h_t is the *hidden state* at step t of the decoder"
+        }
+      ]
+    },
+    {
+      "id": "gap-3",
+      "ch": "Rack",
+      "dur": 2.4,
+      "stage": "none",
+      "look": "all",
+      "move": "zoom-out",
+      "drift": false,
+      "zoom": 1,
+      "scriptText": "The rack holds the work.",
+      "speed": 1,
+      "blocks": []
+    }
+  ],
+  "scene": {
+    "schemaVersion": "1.0.0",
+    "sceneId": "math-lines",
+    "fps": 30,
+    "durationFrames": 792,
+    "sceneSize": {
+      "w": 1920,
+      "h": 1920
+    },
+    "background": {
+      "assetId": "background",
+      "svgSource": "videos/math-lines/visuals/canvas.svg",
+      "layer": 0,
+      "position": {
+        "x": 960,
+        "y": 960
+      },
+      "scale": 4.8,
+      "rotation": 0,
+      "opacity": 1
+    },
+    "props": [
+      {
+        "assetId": "rack",
+        "svgSource": "videos/math-lines/visuals/rack.svg",
+        "layer": 1,
+        "position": {
+          "x": 760,
+          "y": 700
+        },
+        "scale": 1.1,
+        "rotation": 0,
+        "opacity": 1,
+        "animation": {
+          "timelineId": "rack-motion",
+          "clips": [
+            {
+              "clipId": "rack-in",
+              "targets": [
+                "rack"
+              ],
+              "property": "opacity",
+              "from": 0,
+              "to": 1,
+              "startFrame": 0,
+              "durationFrames": 24,
+              "easing": "expoOut"
+            },
+            {
+              "clipId": "tile-a-move",
+              "targets": [
+                "tile-a"
+              ],
+              "property": "translateX",
+              "from": 0,
+              "to": 300,
+              "startFrame": 20,
+              "durationFrames": 60,
+              "easing": "expoInOut"
+            },
+            {
+              "clipId": "tile-b-move",
+              "targets": [
+                "tile-b"
+              ],
+              "property": "translateX",
+              "from": 0,
+              "to": 200,
+              "startFrame": 120,
+              "durationFrames": 80,
+              "easing": "expoInOut"
+            },
+            {
+              "clipId": "tile-c-move",
+              "targets": [
+                "tile-c"
+              ],
+              "property": "translateX",
+              "from": 0,
+              "to": 240,
+              "startFrame": 250,
+              "durationFrames": 80,
+              "easing": "expoInOut"
+            },
+            {
+              "clipId": "tile-a-back",
+              "targets": [
+                "tile-a"
+              ],
+              "property": "translateX",
+              "from": 300,
+              "to": 100,
+              "startFrame": 480,
+              "durationFrames": 80,
+              "easing": "expoInOut"
+            }
+          ]
+        }
+      }
+    ],
+    "actors": [],
+    "audioSource": "none",
+    "audioDurationMs": 26400
+  }
+}

@@ -3,6 +3,7 @@
 //! Used by: the `aideos-render` CLI (src/main.rs), the crate's tests, and backend/nativeRenderer.ts through the CLI.
 
 pub mod eval;
+pub mod footage;
 #[cfg(feature = "gpu")]
 pub mod gpu;
 pub mod measure;

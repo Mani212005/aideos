@@ -97,8 +97,8 @@ export interface SubmitInput {
   owner: string;
   priorityClass: PriorityClass;
   maxAttempts?: number;
-  /** Decides whether a finished task's output is still usable (for example, still in the store). */
-  isResultValid?: (result: TaskResult) => boolean;
+  /** Checks a finished result outside the write transaction; an error leaves the task unchanged. */
+  isResultValid?: (result: TaskResult) => boolean | Promise<boolean>;
 }
 
 /** `cache_hit` means the output already exists, `coalesced` that the same task is already in flight, `dead_letter` that it already failed for good. */

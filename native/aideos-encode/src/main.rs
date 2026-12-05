@@ -1,10 +1,11 @@
-// File Description: The aideos-encode command line: encodes a directory of PNG frames or a raw frame stream on stdin, plus audio, into an mp4.
-// Inputs and outputs: command line flags (see USAGE) and optional raw frames on stdin -> an mp4, a one-line or JSON report on stdout, errors on stderr; exit code 0 success, 1 failure, 2 usage error.
-// Used by: people and scripts running `cargo run --release -p aideos-encode -- ...`, docs/NATIVE_ENCODE.md, tests/encode.rs.
+// File Description: The aideos-encode command line: encodes a directory of PNG frames or a raw frame stream on stdin, plus audio, into an mp4; or, with --mix-wav, mixes an audio plan alone into a stereo float WAV (no picture), which is how the review measures the narration and music stems.
+// Inputs and outputs: command line flags (see USAGE) and optional raw frames on stdin -> an mp4 (or a WAV with --mix-wav), a one-line or JSON report on stdout, errors on stderr; exit code 0 success, 1 failure, 2 usage error.
+// Used by: people and scripts running `cargo run --release -p aideos-encode -- ...`, backend/review/music.ts (--mix-wav), docs/NATIVE_ENCODE.md, tests/encode.rs.
 
-use aideos_encode::audio::{AudioClip, AudioPlan, Role};
+use aideos_encode::audio::{mix_plan, write_wav_f32, AudioClip, AudioPlan, Role};
 use aideos_encode::frames::{Fps, FrameSource, FrameSpec, PixelFormat, PngSequenceSource, RawStreamSource};
 use aideos_encode::profile::{BackendChoice, Profile};
+use aideos_encode::Tools;
 use aideos_encode::{encode, EncodeOptions};
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -23,6 +24,10 @@ AUDIO (optional)
   --music FILE                  music bed; ducks under the narration unless --no-duck
   --no-duck                     keep the music at a flat level
   --audio-plan FILE.json        a full plan (clips, gains, envelopes, ducking levels); excludes the flags above
+
+AUDIO ONLY (no frames, no mp4)
+  aideos-encode --mix-wav FILE.wav --audio-plan FILE.json --duration-sec S [--json]
+                                mixes the plan to a stereo 48 kHz float WAV exactly S seconds long
 
 OPTIONS
   --fps N|N/D                   frame rate (default 30)
@@ -53,6 +58,8 @@ struct Args {
     music: Option<PathBuf>,
     no_duck: bool,
     audio_plan: Option<PathBuf>,
+    mix_wav: Option<PathBuf>,
+    duration_sec: Option<f64>,
     json: bool,
 }
 
@@ -81,6 +88,8 @@ fn parse_args(raw: &[String]) -> Result<Args, Usage> {
         music: None,
         no_duck: false,
         audio_plan: None,
+        mix_wav: None,
+        duration_sec: None,
         json: false,
     };
     let mut it = raw.iter();
@@ -111,6 +120,11 @@ fn parse_args(raw: &[String]) -> Result<Args, Usage> {
             "--music" => args.music = Some(PathBuf::from(value("--music")?)),
             "--no-duck" => args.no_duck = true,
             "--audio-plan" => args.audio_plan = Some(PathBuf::from(value("--audio-plan")?)),
+            "--mix-wav" => args.mix_wav = Some(PathBuf::from(value("--mix-wav")?)),
+            "--duration-sec" => {
+                let text = value("--duration-sec")?;
+                args.duration_sec = Some(text.parse().map_err(|_| Usage(format!("--duration-sec: \"{text}\" is not a number")))?);
+            }
             "--json" => args.json = true,
             other => return Err(Usage(format!("unknown option {other}"))),
         }
@@ -168,8 +182,42 @@ fn build_audio(args: &Args) -> Result<Option<(AudioPlan, PathBuf)>, Usage> {
     Ok(Some((AudioPlan { clips, ..AudioPlan::default() }, PathBuf::from("."))))
 }
 
+/// Mixes the audio plan alone to a stereo float WAV and prints its peak and clipped-sample count.
+fn run_mix(args: &Args, wav: &std::path::Path) -> Result<ExitCode, Usage> {
+    if args.out.is_some() || args.frames_dir.is_some() || args.raw_stdin || args.size.is_some() || args.frame_count.is_some() || args.pixel_format.is_some() {
+        return Err(Usage("--mix-wav writes a WAV only: it takes no --out and no frame source".to_string()));
+    }
+    if args.audio_plan.is_none() {
+        return Err(Usage("--mix-wav needs --audio-plan FILE.json".to_string()));
+    }
+    let total = args.duration_sec.ok_or_else(|| Usage("--mix-wav needs --duration-sec S".to_string()))?;
+    let (plan, base) = build_audio(args)?.ok_or_else(|| Usage("--mix-wav needs --audio-plan FILE.json".to_string()))?;
+    let mixed = match mix_plan(&Tools::from_env(), &plan, total, &base) {
+        Ok(mixed) => mixed,
+        Err(error) => {
+            eprintln!("aideos-encode: {error}");
+            return Ok(ExitCode::from(1));
+        }
+    };
+    if let Err(error) = write_wav_f32(wav, &mixed.samples) {
+        // A half-written WAV must never look like a finished stem.
+        let _ = std::fs::remove_file(wav);
+        eprintln!("aideos-encode: cannot write {}: {error}", wav.display());
+        return Ok(ExitCode::from(1));
+    }
+    if args.json {
+        println!("{}", serde_json::json!({ "output": wav, "durationSec": total, "peak": mixed.peak, "clippedSamples": mixed.clipped_samples }));
+    } else {
+        println!("{}: {:.3} s, peak {:.4}, {} clipped samples", wav.display(), total, mixed.peak, mixed.clipped_samples);
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
 /// Runs the encode the flags describe and prints its report.
 fn run_encode(args: Args) -> Result<ExitCode, Usage> {
+    if let Some(wav) = &args.mix_wav {
+        return run_mix(&args, wav);
+    }
     let out = args.out.clone().ok_or_else(|| Usage("--out FILE.mp4 is required".to_string()))?;
     let mut source = open_source(&args)?;
     let audio = build_audio(&args)?;

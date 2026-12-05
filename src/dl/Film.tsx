@@ -658,6 +658,9 @@ export const FilmView: React.FC<FilmViewProps> = ({
   // film with no videoClips renders exactly as it always has.
   const hasVideoBase = Boolean(film.videoClips && film.videoClips.length > 0);
 
+  // The native renderer draws a plain theme canvas beneath a 2D scene.
+  const showThemeTexture = !hasVideoBase && (!film.scene || film.scene.renderer === "three");
+
   return (
     <MotionContext.Provider value={{ frame: rawFrame, fps }}>
     <ThemeContext.Provider value={bgTheme}>
@@ -678,10 +681,8 @@ export const FilmView: React.FC<FilmViewProps> = ({
         <Freeze frame={frame} active={inCard}>
         <MotionContext.Provider value={{ frame, fps }}>
         <AbsoluteFill style={{ transform: `scale(${holdScale})` }}>
-        {/* Paper & Texture Library Filter Shaders. Skipped over an imported video: a paper grain
-            or blueprint grid is a treatment for the generated canvas look, not something that
-            belongs printed over someone's real footage. */}
-        {!hasVideoBase && bgTheme.gridType === "paper-fibers" && (
+        {/* Theme textures for the generated canvas beneath the stage. */}
+        {showThemeTexture && bgTheme.gridType === "paper-fibers" && (
           <AbsoluteFill style={{ opacity: 0.28, pointerEvents: "none" }}>
             <svg width="100%" height="100%">
               <filter id="paper-grain">
@@ -696,7 +697,7 @@ export const FilmView: React.FC<FilmViewProps> = ({
           </AbsoluteFill>
         )}
 
-        {!hasVideoBase && bgTheme.gridType === "blueprint-grid" && (
+        {showThemeTexture && bgTheme.gridType === "blueprint-grid" && (
           <AbsoluteFill style={{ opacity: 0.45, pointerEvents: "none" }}>
             <svg width="100%" height="100%">
               <defs>
@@ -713,7 +714,7 @@ export const FilmView: React.FC<FilmViewProps> = ({
           </AbsoluteFill>
         )}
 
-        {!hasVideoBase && bgTheme.gridType === "subtle-dots" && (
+        {showThemeTexture && bgTheme.gridType === "subtle-dots" && (
           <AbsoluteFill style={{ opacity: 0.35, pointerEvents: "none" }}>
             <svg width="100%" height="100%">
               <defs>

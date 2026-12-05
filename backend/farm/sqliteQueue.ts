@@ -254,16 +254,19 @@ export function createSqliteQueue(file: string, options: QueueOptions = {}): Tas
       const rank = priorityRank(input.priorityClass);
       if (typeof input.owner !== "string" || input.owner.trim() === "") throw new Error("a task needs an owner");
       const id = taskIdOf(spec);
-      return tx((): SubmitResult => {
+      const validate = input.isResultValid;
+      /** Applies a submission only if the terminal result still matches the snapshot we checked. */
+      const apply = (checked?: { json: string; valid: boolean }): SubmitResult | null => tx(() => {
+        const existing = row(id);
+        if (validate && existing?.state === "done" && checked?.json !== existing.result_json) return null;
         const at = now();
         bump("submissions");
-        const existing = row(id);
         if (existing) {
           db.prepare("UPDATE tasks SET submissions = submissions + 1 WHERE id = ?").run(id);
           const state = String(existing.state) as TaskState;
           if (state === "done") {
-            const result = JSON.parse(String(existing.result_json)) as TaskResult;
-            if (input.isResultValid && !input.isResultValid(result)) {
+            if (checked?.valid === false) {
+              const result = JSON.parse(checked.json) as TaskResult;
               db.prepare("UPDATE tasks SET state = 'queued', attempts = 0, result_json = NULL, error = NULL, finished_at = NULL, queued_at = ?, available_at = ?, class = ?, rank = ? WHERE id = ?").run(
                 at,
                 at,
@@ -306,6 +309,13 @@ export function createSqliteQueue(file: string, options: QueueOptions = {}): Tas
         const state = String(row(id)?.state) as TaskState;
         return { id, outcome: state === "parked" ? "parked" : "enqueued", state };
       });
+      for (;;) {
+        const candidate = validate ? row(id) : undefined;
+        const json = candidate?.state === "done" ? String(candidate.result_json) : undefined;
+        const checked = validate && json !== undefined ? { json, valid: await validate(JSON.parse(json) as TaskResult) } : undefined;
+        const result = apply(checked);
+        if (result) return result;
+      }
     },
 
     async claim(worker: string, leaseMs: number): Promise<LeasedTask | null> {

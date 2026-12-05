@@ -1,9 +1,10 @@
 /**
  * File Description: The one ffprobe probe of a rendered video or image: frame size, frame rate, picture and
- * container durations, audio presence and length, and (on request) the exact decoded frame count.
- * Inputs and outputs: media file path (+ countFrames option) -> VideoFacts; throws a clear error when the file,
- * ffprobe or a video stream is missing.
- * Used by: backend/review/media.ts (aideos review, all-check, study), backend/journeys/harness.ts, backend/geminiReview/facts.ts.
+ * container durations, audio presence and length, and (on request) the exact decoded frame count; and of a footage clip
+ * the native renderer plays: its size, pixel format, colour tags, time base and every frame's presentation time.
+ * Inputs and outputs: media file path (+ countFrames option) -> VideoFacts, or a clip path -> FrameTimes; throws a clear
+ * error when the file, ffprobe or a video stream is missing.
+ * Used by: backend/review/media.ts (aideos review, all-check, study), backend/journeys/harness.ts, backend/geminiReview/facts.ts, backend/nativeRenderer.ts (probeFootage).
  */
 
 
@@ -76,5 +77,46 @@ export function probeVideo(file: string, options: ProbeOptions = {}): VideoFacts
     hasAudio: Boolean(audio),
     audioDurationSec: audio?.duration ? Number(audio.duration) : audio ? Number(info.format?.duration ?? 0) : null,
     ...(options.countFrames ? { frames: Number(video.nb_read_frames ?? 0) } : {}),
+  };
+}
+
+/** The facts of a footage clip's first video stream that decide which frame and which colours a renderer shows. */
+export interface FrameTimes {
+  width: number;
+  height: number;
+  /** The stream's pixel format, colour range and matrix tags as ffprobe names them ("unknown" when absent). */
+  pixFmt: string;
+  colorRange: string;
+  colorSpace: string;
+  /** The stream's time base as [numerator, denominator]. */
+  timeBase: [number, number];
+  /** Every frame's presentation timestamp in the time base, sorted (presentation order). */
+  pts: number[];
+}
+
+// Reads a footage clip's first video stream: size, pixel format and colour tags, time base and every frame's presentation time (from the packets, without decoding).
+export function probeFrameTimes(file: string): FrameTimes {
+  if (!fs.existsSync(file)) throw new Error(`no video at ${file}`);
+  const run = (args: string[]) => {
+    const r = spawnSyncBounded("ffprobe", ["-v", "error", "-select_streams", "v:0", ...args, "-of", "json", file], { encoding: "utf8", maxBuffer: 256 * 1024 * 1024 });
+    if (r.error) throw new Error(`could not run ffprobe: ${r.error.message}. Install ffmpeg to probe videos.`);
+    if (r.status !== 0) throw new Error(`ffprobe could not read ${file}: ${String(r.stderr).trim().slice(0, 300)}`);
+    return JSON.parse(r.stdout) as { streams?: Array<Record<string, unknown>>; packets?: Array<{ pts?: number }> };
+  };
+  const stream = run(["-show_entries", "stream=width,height,pix_fmt,color_range,color_space,time_base"]).streams?.[0];
+  if (!stream || !stream.width || !stream.height) throw new Error(`${file} has no video stream`);
+  const timeBase = String(stream.time_base ?? "").split("/").map(Number);
+  if (timeBase.length !== 2 || !(timeBase[0] > 0) || !(timeBase[1] > 0)) throw new Error(`${file} has no time base`);
+  const packets = run(["-show_entries", "packet=pts"]).packets ?? [];
+  if (packets.length === 0 || packets.some((p) => typeof p.pts !== "number")) throw new Error(`${file} has frames with no presentation time`);
+  const tag = (key: string) => (typeof stream[key] === "string" ? (stream[key] as string) : "unknown");
+  return {
+    width: Number(stream.width),
+    height: Number(stream.height),
+    pixFmt: tag("pix_fmt"),
+    colorRange: tag("color_range"),
+    colorSpace: tag("color_space"),
+    timeBase: [timeBase[0], timeBase[1]],
+    pts: packets.map((p) => p.pts as number).sort((a, b) => a - b),
   };
 }

@@ -1,6 +1,6 @@
-//! File Description: SHA-256 (FIPS 180-4) of a byte slice, as lowercase hex, so the renderer can refuse a picture whose bytes are not the ones its Render IR image asset pins. Self-contained: the workspace vendors no hashing crate and the check needs only this one function.
-//! Inputs and outputs: bytes -> 64 lowercase hex digits.
-//! Used by: crate::renderer (image asset load).
+//! File Description: SHA-256 (FIPS 180-4) as lowercase hex, of a byte slice or of a file read in chunks, so the renderer can refuse a picture or a video whose bytes are not the ones its Render IR asset pins. Self-contained: the workspace vendors no hashing crate and the checks need only these two functions.
+//! Inputs and outputs: bytes or a file path -> 64 lowercase hex digits.
+//! Used by: crate::renderer (image asset load), crate::footage (video asset load).
 
 /// The first 32 bits of the fractional parts of the cube roots of the first 64 primes.
 const K: [u32; 64] = [
@@ -72,4 +72,37 @@ pub fn sha256_hex(bytes: &[u8]) -> String {
         compress(&mut h, block);
     }
     h.iter().map(|v| format!("{v:08x}")).collect()
+}
+
+/// The SHA-256 of a file's contents as 64 lowercase hex digits, read in fixed-size chunks so a large video is never held in memory whole.
+pub fn sha256_file_hex(path: &std::path::Path) -> std::io::Result<String> {
+    use std::io::Read;
+    let mut file = std::fs::File::open(path)?;
+    let mut h = H0;
+    let mut total: u64 = 0;
+    // A whole number of 64-byte blocks per read, so only the file's last partial block is carried to the tail.
+    let mut buf = vec![0u8; 1 << 20];
+    let mut pending: Vec<u8> = Vec::with_capacity(64);
+    loop {
+        let n = file.read(&mut buf)?;
+        if n == 0 {
+            break;
+        }
+        total += n as u64;
+        pending.extend_from_slice(&buf[..n]);
+        let whole = pending.len() - pending.len() % 64;
+        for block in pending[..whole].chunks_exact(64) {
+            compress(&mut h, block);
+        }
+        pending.drain(..whole);
+    }
+    pending.push(0x80);
+    while pending.len() % 64 != 56 {
+        pending.push(0);
+    }
+    pending.extend_from_slice(&total.wrapping_mul(8).to_be_bytes());
+    for block in pending.chunks_exact(64) {
+        compress(&mut h, block);
+    }
+    Ok(h.iter().map(|v| format!("{v:08x}")).collect())
 }

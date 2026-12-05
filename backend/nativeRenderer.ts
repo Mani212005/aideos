@@ -1,12 +1,13 @@
 /**
  * File Description: The native renderer behind the RenderJob `Renderer` interface (R4 of the native renderer plan). `prepare` emits the film's Render IR for the requested format, stages a self-contained render package (the IR, its SVG artwork and pictures, the vendored fonts and the narration) beside the job's output and asks `aideos-render check` whether the native loader accepts it (a refusal is a `NativeLoadRefusal`, which the renderer choice turns into a visible Remotion fallback); `render` runs `aideos-render video` on it through the shared, renderer-neutral subprocess runner, which owns cancellation and the disk reserve. It imports no Remotion type and never touches the Remotion path.
  * Inputs and outputs: a renderer-neutral RenderRequest (and whether the chapter rail shows, Remotion's `showRail` prop) -> an encoded mp4 at the request's output path, with the encode policy it actually applied reported through `profileSettingsApplied`.
- * Used by: backend/rendererSelection.ts (the renderer choice), backend/pipeline/run.ts, backend/exportJobs.ts, backend/geminiReview/render.ts, scripts/render_active.ts, backend/nativeRenderer.test.ts.
+ * Used by: backend/rendererSelection.ts (the renderer choice), backend/pipeline/run.ts, backend/exportJobs.ts, backend/geminiReview/render.ts, scripts/render_active.ts, backend/review/captionMeasurements.ts and backend/sceneKit/measureWords.ts (text measurement), backend/review/music.ts, backend/sceneKit/reviewStills.ts, backend/nativeRenderer.test.ts.
  */
 
 import { environment } from "./env";
 import { REPO_ROOT as repositoryRoot } from "./paths";
 
+import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -14,9 +15,15 @@ import { loadSceneAssets } from "./scene/loadSceneAssets";
 import { resolveRepoAssetPath } from "./videoPackageLoader";
 import type { Film } from "../src/dl/schema";
 import { emitRenderIr, type EmitResult, type MeasureReport, type MeasureRequest, type NativeFormat } from "./renderIr/emit";
+import type { FootageProbe } from "./renderIr/emitFootage";
+import { probeFrameTimes, type FrameTimes } from "./media/probe";
 import { runRenderCommand, RENDER_RESERVE_BYTES, type RenderProcessDeps } from "./renderProcess";
 import type { Renderer, RenderProfileSetting, RenderRequest } from "./renderJob";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
 import { execFileSyncBounded, spawnSyncBounded } from "./proc";
+
+const execFileAsync = promisify(execFile);
 
 /** The repository root (this file lives in backend/). */
 export const REPO_ROOT = repositoryRoot;
@@ -24,6 +31,12 @@ export const REPO_ROOT = repositoryRoot;
 /** Where `cargo build --release` puts the renderer binary; `AIDEOS_RENDER_BIN` overrides it. */
 export function nativeRendererBinary(env: NodeJS.ProcessEnv = environment): string {
   return env.AIDEOS_RENDER_BIN || path.join(REPO_ROOT, "native", "target", "release", "aideos-render");
+}
+
+/** Names the first three distinct reasons the native renderer refused a film and counts the rest, so dozens of reasons stay readable. */
+export function summarizeRefusals(refusals: string[]): string {
+  const unique = [...new Set(refusals)];
+  return unique.length <= 3 ? unique.join("; ") : `${unique.slice(0, 3).join("; ")}; and ${unique.length - 3} more`;
 }
 
 /** Why the native binary cannot run here, or null when it can. */
@@ -74,6 +87,21 @@ export function binaryMeasurer(binary = nativeRendererBinary()) {
   };
 }
 
+/** The asynchronous twin of `binaryMeasurer`, for callers (the studio server) that must not block their event loop while the binary measures. */
+export function binaryMeasurerAsync(binary = nativeRendererBinary()) {
+  return async (request: MeasureRequest): Promise<MeasureReport> => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "aideos-measure-"));
+    try {
+      const file = path.join(dir, "request.json");
+      fs.writeFileSync(file, JSON.stringify(request));
+      const { stdout } = await execFileAsync(binary, ["measure", file], { encoding: "utf8", maxBuffer: 64 * 1024 * 1024, timeout: 60_000 });
+      return JSON.parse(stdout) as MeasureReport;
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  };
+}
+
 /** Resolves a repo-relative path: `videos/<slug>/...` through the package loader, anything else against the repo root. */
 export function resolveRepoPath(repoRelative: string): string {
   if (path.isAbsolute(repoRelative)) return repoRelative;
@@ -81,10 +109,59 @@ export function resolveRepoPath(repoRelative: string): string {
   return path.join(REPO_ROOT, repoRelative);
 }
 
-/** Emits the Render IR of one format of a film, reading its scene artwork from disk; `showRail` false leaves the chapter rail out (Remotion's prop of that name). */
+/** The SHA-256 of a file as lowercase hex, read in chunks so a long clip is never held in memory whole. */
+function sha256File(file: string): string {
+  const hash = crypto.createHash("sha256");
+  const fd = fs.openSync(file, "r");
+  try {
+    const buf = Buffer.alloc(1 << 20);
+    for (let n = fs.readSync(fd, buf); n > 0; n = fs.readSync(fd, buf)) hash.update(buf.subarray(0, n));
+  } finally {
+    fs.closeSync(fd);
+  }
+  return hash.digest("hex");
+}
+
+/**
+ * The colour conversion Remotion's compositor gives a clip (`native/aideos-render/src/footage.rs` `compositor_color`, which the
+ * loader checks the IR against): full range is always BT.601, a tagged BT.709 or BT.601 matrix is used as tagged, and an
+ * untagged clip is BT.709 from 720 rows up, BT.601 below.
+ */
+export function compositorColor(fullRange: boolean, colorSpace: string, height: number): FootageProbe["color"] {
+  if (fullRange) return { matrix: "bt601", range: "full" };
+  if (colorSpace === "bt709") return { matrix: "bt709", range: "limited" };
+  if (colorSpace === "smpte170m" || colorSpace === "bt470bg") return { matrix: "bt601", range: "limited" };
+  return { matrix: height >= 720 ? "bt709" : "bt601", range: "limited" };
+}
+
+/**
+ * Reads what the emitter needs of a footage clip: its pin, size, frame times and colour conversion. A clip ffprobe cannot read
+ * is a `NativeLoadRefusal` (the film goes to Remotion, which reports its own error); every other form the native renderer
+ * does not draw (sound, other pixel formats, HDR, rotation) is refused by the loader's own probe at `check`.
+ */
+export function probeFootage(repoRelative: string): FootageProbe {
+  const file = resolveRepoPath(repoRelative);
+  let facts: FrameTimes;
+  try {
+    facts = probeFrameTimes(file);
+  } catch (error) {
+    throw new NativeLoadRefusal(`the footage ${repoRelative} cannot be read: ${(error as Error).message}`);
+  }
+  const full = facts.pixFmt === "yuvj420p" || facts.colorRange === "pc";
+  return {
+    sha256: sha256File(file),
+    width: facts.width,
+    height: facts.height,
+    pts: facts.pts,
+    timeBase: facts.timeBase,
+    color: compositorColor(full, facts.colorSpace, facts.height),
+  };
+}
+
+/** Emits the Render IR of one format of a film, reading its scene artwork and any footage from disk; `showRail` false leaves the chapter rail out (Remotion's prop of that name). */
 export function emitFilmIr(film: Film, format: NativeFormat, binary = nativeRendererBinary(), options: { showRail?: boolean } = {}): EmitResult {
   const svgSources = film.scene ? loadSceneAssets(film.scene).svgSources : {};
-  return emitRenderIr({ film, format, svgSources, measure: binaryMeasurer(binary), resolvePath: resolveRepoPath, showRail: options.showRail });
+  return emitRenderIr({ film, format, svgSources, measure: binaryMeasurer(binary), resolvePath: resolveRepoPath, showRail: options.showRail, probeFootage });
 }
 
 /** Writes an emitted IR and its files into `dir` (hard links for large files where the filesystem allows). */
