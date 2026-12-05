@@ -1,5 +1,5 @@
 /**
- * File Description: Behavioural tests of supplied-picture exhibits, encoding the owner's decisions of 2026-11-28 (T4: an exhibit that becomes a scene picture with its real pixels untouched; T5: other people's footage only on the green list, an amber item needs the owner's yes each time). Slice 1 covers the stored original with its source record, the pin that both engines refuse to see changed, the 1.5 times enlargement limit and the scene picture the design build produces. Slice 2 covers the zoom to a region of the original. Slice 3 covers highlight boxes in the original's pixels.
+ * File Description: Behavioural tests of supplied-picture exhibits, encoding the owner's decisions of 2026-11-28 (T4: an exhibit that becomes a scene picture with its real pixels untouched; T5: other people's footage only on the green list, an amber item needs the owner's yes each time). Slice 1 covers the stored original with its source record, the pin that both engines refuse to see changed, the 1.5 times enlargement limit and the scene picture the design build produces. Slice 2 covers the zoom to a region of the original. Slice 3 covers highlight boxes in the original's pixels. Slice 4 covers the credit line, on by default.
  * Inputs and outputs: a synthetic chart PNG and the pictures-stage fixture package in the throwaway videos directory -> asserted stored files, records, build results and design findings.
  * Used by: npm test (found by glob).
  */
@@ -10,6 +10,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { buildDesign } from "../designSpec/build";
+import { checkFilmDesign } from "../designCheck/designCheck";
 import { readFilm } from "../pipeline/filmStore";
 import { resolvePackageDir } from "../videoPackageLoader";
 import type { Scene } from "../../src/dl/scene/types";
@@ -76,7 +77,7 @@ test("owner decision T4 (2026-11-28): the design build lowers an exhibit to a pi
   const status = buildDesign(SLUG, "hand-built");
   assert.equal(status.state, "passed", JSON.stringify(status.errors.concat(status.findings.map((f) => f.message))));
   const prop = (readFilm(SLUG)!.scene as unknown as Scene).props.find((p) => p.assetId === id)!;
-  assert.deepEqual(prop.raster, { src: `videos/${SLUG}/${exhibitFiles(id).png}`, width: 600, height: 300, sha256: sha256Hex(png), exhibit: { id } });
+  assert.deepEqual(prop.raster, { src: `videos/${SLUG}/${exhibitFiles(id).png}`, width: 600, height: 300, sha256: sha256Hex(png), exhibit: { id, creditAssetId: `${id}-credit` } });
   assert.deepEqual(fs.readFileSync(path.join(pkg, exhibitFiles(id).png)), png);
 });
 
@@ -181,4 +182,48 @@ test("owner decision T4 (2026-11-28): a highlight box outside the original is re
   const status = buildDesign(SLUG, "hand-built");
   assert.equal(status.state, "failed");
   assert.match(JSON.stringify(status.errors), /highlight box lies outside the 600 x 300 original/);
+});
+
+test("owner decision T4 (2026-11-28): every exhibit carries a credit line naming the source record's owner, readable with the picture for at least two seconds", (t) => {
+  const pkg = resolvePackageDir(SLUG);
+  const id = "credited-chart";
+  const png = chart();
+  storeExhibit(pkg, id, png, SOURCE);
+  withDesign(t, id, (design) => {
+    design.exhibits = [{ id, sha256: sha256Hex(png), shot: "chip", position: [960, 640], scale: 0.5, layer: 6 }];
+  });
+  const status = buildDesign(SLUG, "hand-built");
+  assert.equal(status.state, "passed", JSON.stringify(status.errors.concat(status.findings.map((f) => f.message))));
+  const scene = readFilm(SLUG)!.scene as unknown as Scene;
+  const credit = scene.props.find((p) => p.assetId === `${id}-credit`)!;
+  assert.match(fs.readFileSync(path.join(pkg, credit.svgSource!.replace(`videos/${SLUG}/`, "")), "utf8"), />Source: Example Lab</);
+  assert.deepEqual(credit.position, { x: 960, y: 640 + 75 + 60 }, "by default the credit sits just under the picture");
+  assert.deepEqual(checkFilmDesign(readFilm(SLUG)!).findings.filter((f) => f.rule === "exhibit-credit" || f.rule === "provenance"), []);
+});
+
+test("owner decision T4 (2026-11-28): a credit that cannot be read inside the frame, or artwork that no longer matches the source record, fails the design check", (t) => {
+  const pkg = resolvePackageDir(SLUG);
+  const id = "hidden-credit";
+  const png = chart();
+  storeExhibit(pkg, id, png, SOURCE);
+  withDesign(t, id, (design) => {
+    design.exhibits = [{ id, sha256: sha256Hex(png), shot: "chip", position: [960, 640], scale: 0.5, layer: 6, creditPosition: [960, 1900] }];
+  });
+  const hidden = buildDesign(SLUG, "hand-built");
+  assert.equal(hidden.state, "failed");
+  assert.match(JSON.stringify(hidden.findings), /"rule":"exhibit-credit","severity":"error","where":"hidden-credit"/);
+
+  const file = path.join(pkg, "design/design.json");
+  const design = JSON.parse(fs.readFileSync(file, "utf8")) as { exhibits: Array<Record<string, unknown>> };
+  delete design.exhibits[0].creditPosition;
+  fs.writeFileSync(file, JSON.stringify(design, null, 2));
+  assert.equal(buildDesign(SLUG, "hand-built").state, "passed");
+  const film = readFilm(SLUG)!;
+  const credit = (film.scene as unknown as Scene).props.find((p) => p.assetId === `${id}-credit`)!;
+  const artFile = path.join(pkg, credit.svgSource!.replace(`videos/${SLUG}/`, ""));
+  const original = fs.readFileSync(artFile, "utf8");
+  t.after(() => fs.writeFileSync(artFile, original));
+  fs.writeFileSync(artFile, original.replace("Example Lab", "Someone Else"));
+  const changed = checkFilmDesign(film).findings.filter((f) => f.rule === "provenance" && f.severity === "error");
+  assert.match(JSON.stringify(changed), /source credit artwork is missing or has changed/);
 });

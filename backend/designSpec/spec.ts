@@ -109,6 +109,8 @@ export const specExhibitSchema = z.strictObject({
   focus: z.strictObject({ region: exhibitRegionSchema, zoom: z.number().gt(1).max(8), start: cue, end: cue }).optional(),
   /** Boxes drawn over the picture, in the original's own pixels; they follow the picture's zoom. */
   highlights: z.array(exhibitRegionSchema).max(8).default([]),
+  /** Where the source credit sits; by default just under the picture. The credit is always shown with the picture. */
+  creditPosition: vec2.optional(),
 });
 
 export type SpecExhibit = z.infer<typeof specExhibitSchema>;

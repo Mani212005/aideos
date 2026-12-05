@@ -89,8 +89,8 @@ export const rasterSourceSchema = z.object({
   height: z.number().int().min(1).max(16_384),
   /** sha256 of the approved file (lowercase hex): the design pins it, and both renderers refuse other bytes. */
   sha256: z.string().regex(/^[0-9a-f]{64}$/, "a picture is pinned by its sha256 (64 lowercase hex digits)"),
-  /** A supplied original: its bytes are pinned and its source record lives in the film package (backend/pictures/exhibits.ts). */
-  exhibit: z.strictObject({ id: exhibitIdSchema }).optional(),
+  /** A supplied original: its bytes are pinned, its source record lives in the film package (backend/pictures/exhibits.ts) and its credit line is a prop of the same scene. */
+  exhibit: z.strictObject({ id: exhibitIdSchema, creditAssetId: z.string().min(1) }).optional(),
 });
 
 export const environmentAssetSchema = z.object({

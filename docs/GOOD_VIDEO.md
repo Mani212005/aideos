@@ -102,6 +102,10 @@ A real image someone else published (a benchmark chart from a release post, an o
 - **Highlight boxes.** Add `highlights: [{ x, y, width, height }, ...]` (up to 8, in the original's pixels) to draw
   boxes over the picture. Each box has a dark and a light stroke so it reads on any chart, keeps its on-screen
   width at any scale, and zooms and moves with the picture's focus.
+- **Credit line.** Every exhibit shows "Source: <owner>" (from its source record) on its own backing for the whole shot,
+  by default just under the picture; `creditPosition: [x, y]` moves it. The design check (rule `exhibit-credit`) fails
+  unless the credit is at least 24 px tall, inside the frame's safe margins and shown with the picture for two seconds
+  or more in each format, and the credit artwork must still match the source record.
 - **Rules.** Exhibits skip the picture text, colour and logo rules (the pixels are the point) and instead need the full
   source record, the matching sha256, and no enlargement past 1.5 output pixels per source pixel in either format (a failure here, a warning for generated pictures).
 
