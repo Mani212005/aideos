@@ -354,11 +354,16 @@ export function FilmPreviewCanvas({
             role="img"
             className={cn("block h-full w-full", status ? "invisible" : null)}
           />
-          {/* The caption cards the renderer drew, as composition-pixel boxes: what the caption object rings and measures. */}
+          {/* The caption cards the renderer drew, with their words where it painted them, as invisible composition-pixel
+              boxes: what the caption object rings and measures, and what the journeys hold to the export. */}
           <div aria-hidden className="pointer-events-none absolute left-0 top-0" style={{ width: size.width, height: size.height, transform: `scale(${box.scale})`, transformOrigin: "0 0" }}>
             {status || !live ? null : captions.map((card, i) => (
-              <div key={i} data-caption-card className="absolute overflow-hidden text-transparent" style={{ left: card.left, top: card.top, width: card.right - card.left, height: card.bottom - card.top }}>
-                <span data-caption-phrase>{card.text}</span>
+              <div key={i} data-caption-phrase className="absolute inset-0 text-transparent" style={{ opacity: card.opacity }}>
+                <div data-caption-card className="absolute" style={{ left: card.left, top: card.top, width: card.right - card.left, height: card.bottom - card.top }}>
+                  {card.words.map((word, j) => (
+                    <span key={j} className="absolute whitespace-pre" style={{ left: word.left - card.left, top: word.top - card.top, width: word.right - word.left, height: word.bottom - word.top }}>{word.text}</span>
+                  ))}
+                </div>
               </div>
             ))}
           </div>

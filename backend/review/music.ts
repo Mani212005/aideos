@@ -1,5 +1,5 @@
 /**
- * File Description: Measures the music-to-narration gap from isolated production mixer stems during speech, as the shared voice activity machine defines it. The stems come from the native mixer: the emitter's own audio resolution (`resolveAudio`, the one description of every gain and duck the delivered film carries) is split into a narration bus and a music bus and mixed by `aideos-encode --mix-wav`, with no Remotion and no browser. A film the native renderer does not draw (nativeSupport refuses it, including its legacy audio) is delivered by Remotion, so it, and any machine without the built native binaries, keeps the Remotion ReviewAudio render as its fallback.
+ * File Description: Measures the music-to-narration gap from isolated production mixer stems during speech, as the shared voice activity machine defines it. The stems come from the native mixer: the emitter's own audio resolution (`resolveAudio`, the one description of every gain and duck the delivered film carries, legacy music, timeline clips and effects included) is split into a narration bus and a music bus and mixed by `aideos-encode --mix-wav` with the delivered film's mono upmix, with no Remotion and no browser. A film the native renderer does not draw (nativeSupport refuses it) is delivered by Remotion, so it, and any machine without the built native binaries, keeps the Remotion ReviewAudio render as its fallback.
  * Inputs and outputs: Film and delivery format -> measured 400 ms speech-window level gaps or an explicit unavailable reason.
  * Used by: backend/review/review.ts and backend/review/music.test.ts (D6).
  */
@@ -90,9 +90,8 @@ type Stem = "narration" | "music";
  * Why this film's stems are not measured on the native mixer (null when they are). The stems must be the mix that
  * ships: a film the native renderer draws is delivered with the native mixer's audio, so its stems come from the
  * emitter's resolution and `aideos-encode`; a film `nativeSupport` refuses (it includes the legacy audio the emitter
- * does not resolve) is delivered by Remotion, so its stems stay on the Remotion ReviewAudio render. The two mixers
- * differ by design in one place: Remotion's plain Audio tag lowers a mono narration by 3 dB where the native mixer
- * copies it to both channels at unity.
+ * does not resolve) is delivered by Remotion, so its stems stay on the Remotion ReviewAudio render. Both mixers play a
+ * mono narration at -3.01 dB on each channel (the pan law of Remotion's plain Audio tag).
  */
 function nativeStemBlocker(film: Film, format: DeliveryFormat, binary = nativeRendererBinary()): string | null {
   const problem = nativeBinaryProblem(binary);
@@ -107,9 +106,9 @@ function encodeBinary(renderBinary: string): string {
   return path.join(path.dirname(renderBinary), "aideos-encode");
 }
 
-// Whether an emitted audio clip belongs to a bus: the voiceover and end card voice are narration, library sections are music, and effects are neither.
+// Whether an emitted audio clip belongs to a bus, as Soundtrack.tsx splits its stems: the voiceover, the end card voice and voiceover clips are narration; library sections, the legacy bed and music clips are music; effects and external clips are neither.
 function belongsToStem(clipId: string, stem: Stem): boolean {
-  return stem === "narration" ? clipId === "voiceover" || clipId === "end-card-voice" : clipId.startsWith("music-");
+  return stem === "narration" ? clipId === "voiceover" || clipId === "end-card-voice" || clipId.startsWith("voice-clip-") : clipId.startsWith("music-");
 }
 
 // Mixes one bus of the emitter's resolved audio to a stereo float WAV with aideos-encode, the way the delivered mp4's audio is mixed.
@@ -128,6 +127,8 @@ async function mixStemNatively(film: Film, format: DeliveryFormat, stem: Stem, o
       sourceStartSec: clip.sourceStartMs / 1000,
       gain: clip.gain,
       gainEnvelope: clip.gainEnvelope.map((key) => ({ timeSec: key.frame / fps, gain: key.value })),
+      // The delivered film's upmix (native/aideos-render/src/video.rs): a mono source at -3.01 dB on each channel.
+      monoUpmix: "panLaw",
     };
   });
   // Every gain and duck is already in each clip's envelope, so no speech needs measuring and nothing ducks twice.

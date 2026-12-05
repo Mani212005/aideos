@@ -1,4 +1,4 @@
-//! File Description: The Studio preview worker (`aideos-render preview`): a long-lived process that loads films once and draws any frame on request, so the editor preview scrubs through the exact `Renderer::render_frame` the mp4 export calls per frame. It speaks over its own stdin and stdout: one JSON request per line in, one JSON header line plus exactly `bytes` raw bytes out per request, in order. Frames are drawn by a pool of render threads, each holding its own renderers (a renderer is not `Send`), loaded with the assets the first load decoded (`SharedAssets`), as the export's video workers do; a `frames` batch draws its frames in parallel. The worker keeps a small least-recently-used set of loaded films, reports the caption cards each frame draws (laid out by the drawing code), mixes a film's audio with the export's own audio plan and mixer, and measures caption words in the font that draws the captions.
+//! File Description: The Studio preview worker (`aideos-render preview`): a long-lived process that loads films once and draws any frame on request, so the editor preview scrubs through the exact `Renderer::render_frame` the mp4 export calls per frame. It speaks over its own stdin and stdout: one JSON request per line in, one JSON header line plus exactly `bytes` raw bytes out per request, in order. Frames are drawn by a pool of render threads, each holding its own renderers (a renderer is not `Send`), loaded with the assets the first load decoded (`SharedAssets`), as the export's video workers do; a `frames` batch draws its frames in parallel. The worker keeps a small least-recently-used set of loaded films, reports the caption cards each frame draws with their word boxes (laid out by the drawing code), mixes a film's audio with the export's own audio plan and mixer, and measures caption words in the font that draws the captions.
 //! Inputs and outputs: requests `{"op":"load","key","ir","package"?}`, `{"op":"frame","key","format","frame","encoding"?:"png"|"jpeg","width"?,"quality"?}`, `{"op":"frames",...,"frames":[N,...]}`, `{"op":"audio","key","out"}`, `{"op":"captionWidths","key","format","texts"}`, `{"op":"unload","key"}` on stdin -> a header `{"ok":true,...,"bytes":N}` (or `{"ok":false,"error"}`) and N bytes (a frame's PNG or JPEG, a batch's images back to back; nothing otherwise) on stdout.
 //! Used by: the `preview` subcommand of src/main.rs, which backend/preview/previewWorker.ts runs for the Studio preview routes.
 
@@ -186,7 +186,10 @@ fn draw(renderer: &Renderer, format: Format, frame: u32, encoding: &Encoding) ->
     let (bytes, width, height) = encode_frame(&rendered, encoding)?;
     let captions: Vec<Value> = cards
         .iter()
-        .map(|c| json!({ "left": c.left, "top": c.top, "right": c.right, "bottom": c.bottom, "phraseStartFrame": c.phrase_start_frame, "phraseEndFrame": c.phrase_end_frame, "text": c.text }))
+        .map(|c| {
+            let words: Vec<Value> = c.words.iter().map(|((l, t, r, b), text)| json!({ "left": l, "top": t, "right": r, "bottom": b, "text": text })).collect();
+            json!({ "left": c.left, "top": c.top, "right": c.right, "bottom": c.bottom, "phraseStartFrame": c.phrase_start_frame, "phraseEndFrame": c.phrase_end_frame, "text": c.text, "opacity": c.opacity, "words": words })
+        })
         .collect();
     let header = json!({ "frame": frame, "width": width, "height": height, "renderMs": render_ms, "encodeMs": (started.elapsed().as_millis() as u64).saturating_sub(render_ms), "captions": captions });
     Ok(Drawn { bytes, header })

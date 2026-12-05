@@ -72,6 +72,10 @@ export interface PreviewCaptionCard {
   phraseStartFrame: number;
   phraseEndFrame: number;
   text: string;
+  /** The card's opacity at this frame (its fade times the captions' own opacity). */
+  opacity: number;
+  /** Each word as painted before its spring scale, in frame pixels, in order. */
+  words: Array<{ left: number; top: number; right: number; bottom: number; text: string }>;
 }
 
 /** One encoded frame and what the worker reported about it. */

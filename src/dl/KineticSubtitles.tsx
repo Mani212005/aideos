@@ -112,7 +112,9 @@ export const KineticSubtitles: React.FC<KineticSubtitleProps> = ({
           textAlign: "center",
           ...(card.fixed
             ? { width: card.width, boxSizing: "border-box" as const }
-            : { maxWidth: "92%" }),
+            : activePhrase.hugWidth !== undefined
+              ? { width: activePhrase.hugWidth, boxSizing: "border-box" as const }
+              : { maxWidth: "92%" }),
         }}
       >
         <div

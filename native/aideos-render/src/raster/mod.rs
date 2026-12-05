@@ -77,6 +77,10 @@ pub struct CaptionCard {
     pub phrase_end_frame: u32,
     /// The shown phrase's words as one line of text.
     pub text: String,
+    /// Each word as painted before its spring scale: (left, top, right, bottom) in frame pixels and its text, in order.
+    pub words: Vec<((f32, f32, f32, f32), String)>,
+    /// The card's opacity at this frame (its fade in and out times the node's opacity).
+    pub opacity: f64,
 }
 
 /// Lays out the caption cards a frame of one format draws (one per visible captions node) without drawing anything, through the same layout code as the pixels.
@@ -91,7 +95,10 @@ pub fn caption_cards(l: &Loaded, format: Format, frame: u32, width: u32, height:
         })
         .map(|layout| {
             let (left, top, right, bottom) = layout.card_rect();
+            let words = layout.word_boxes().into_iter().zip(layout.word_texts.iter().cloned()).collect();
             CaptionCard {
+                words,
+                opacity: layout.opacity,
                 left,
                 top,
                 right,

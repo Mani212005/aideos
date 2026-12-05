@@ -1,4 +1,4 @@
-// File Description: The sample-domain audio mixer: decodes each clip with ffmpeg to 48 kHz float samples, applies gain, a gain envelope, equal-power fades and speech ducking (the same curve as src/dl/audio/sectionMixer.ts), sums them into one stereo bed and writes it as a float WAV for the muxer.
+// File Description: The sample-domain audio mixer: decodes each clip with ffmpeg to 48 kHz float samples, upmixes a mono source to both channels by the clip's rule (copied at unity, or the -3.01 dB pan law of ffmpeg's `-ac 2` that Remotion's Audio tag plays), applies gain, a gain envelope, equal-power fades and speech ducking (the same curve as src/dl/audio/sectionMixer.ts), sums them into one stereo bed and writes it as a float WAV for the muxer.
 // Inputs and outputs: an AudioPlan (voiceover, music and effect clips with placement and gain) and the film duration -> a stereo f32 buffer, its peak and clipped-sample count, and a WAV file.
 // Used by: src/encode.rs, src/main.rs, tests/encode.rs.
 
@@ -30,6 +30,27 @@ pub enum Role {
     Voice,
     Music,
     Effect,
+}
+
+/// How a mono source reaches the two channels of the stereo bed.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum MonoUpmix {
+    /// The mono samples are copied to both channels at unity (Web Audio's up-mix, and @remotion/media's): a mono source reads 3.01 LU louder than it measured.
+    #[default]
+    Copy,
+    /// Each channel carries the mono samples at -3.01 dB (1/sqrt 2), ffmpeg's `-ac 2` rematrix, which Remotion's Audio tag plays through; the loudness a mono source measured (ITU-R BS.1770) is kept.
+    PanLaw,
+}
+
+impl MonoUpmix {
+    /// The gain each channel applies to a mono source's samples.
+    pub fn channel_gain(self) -> f64 {
+        match self {
+            MonoUpmix::Copy => 1.0,
+            MonoUpmix::PanLaw => std::f64::consts::FRAC_1_SQRT_2,
+        }
+    }
 }
 
 /// One gain keyframe on the film timeline; gain is linear and interpolated linearly, held before the first and after the last point.
@@ -100,6 +121,9 @@ pub struct AudioClip {
     /// Music only: follow the speech ducking curve of the plan's `mix`.
     #[serde(default)]
     pub duck_under_voice: bool,
+    /// How a mono source is spread over the two channels; stereo sources are unaffected. Speech is measured before it, as before any gain.
+    #[serde(default)]
+    pub mono_upmix: MonoUpmix,
 }
 
 /// Serde default for a gain of one.
@@ -121,6 +145,7 @@ impl AudioClip {
             fade_in_sec: 0.0,
             fade_out_sec: 0.0,
             duck_under_voice: false,
+            mono_upmix: MonoUpmix::Copy,
         }
     }
 }
@@ -292,8 +317,14 @@ fn validate_plan(plan: &AudioPlan, total_sec: f64) -> Result<(), AudioError> {
     Ok(())
 }
 
-/// Decodes one clip to interleaved stereo f32 at 48 kHz. Mono sources are copied to both channels at unity, as the Chrome-based pipeline does; more than two channels are downmixed by ffmpeg.
-fn decode_clip(tools: &Tools, clip: &AudioClip, path: &Path, duration_sec: f64, cancel: Option<&AtomicBool>) -> Result<Vec<f32>, AudioError> {
+/// A clip decoded to interleaved stereo, and whether its source was mono (so the clip's `mono_upmix` applies to it).
+struct Decoded {
+    samples: Vec<f32>,
+    mono: bool,
+}
+
+/// Decodes one clip to interleaved stereo f32 at 48 kHz. Mono sources are copied to both channels at unity here (the clip's `mono_upmix` gain is applied when mixing, after speech is measured); more than two channels are downmixed by ffmpeg.
+fn decode_clip(tools: &Tools, clip: &AudioClip, path: &Path, duration_sec: f64, cancel: Option<&AtomicBool>) -> Result<Decoded, AudioError> {
     let fail = |message: String| AudioError::Source { path: path.to_path_buf(), message };
     if cancel.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
         return Err(AudioError::Cancelled);
@@ -315,9 +346,9 @@ fn decode_clip(tools: &Tools, clip: &AudioClip, path: &Path, duration_sec: f64, 
     }
     let mono_or_stereo: Vec<f32> = output.stdout.chunks_exact(4).map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]])).collect();
     if channels == 1 {
-        Ok(mono_or_stereo.iter().flat_map(|s| [*s, *s]).collect())
+        Ok(Decoded { samples: mono_or_stereo.iter().flat_map(|s| [*s, *s]).collect(), mono: true })
     } else {
-        Ok(mono_or_stereo)
+        Ok(Decoded { samples: mono_or_stereo, mono: false })
     }
 }
 
@@ -352,20 +383,19 @@ pub(crate) fn mix_plan_cancellable(tools: &Tools, plan: &AudioPlan, total_sec: f
     }
     validate_plan(plan, total_sec)?;
     let total_samples = (total_sec * SAMPLE_RATE as f64).round() as usize;
-    let mut decoded: Vec<(usize, Vec<f32>)> = Vec::with_capacity(plan.clips.len());
+    let mut decoded: Vec<(usize, Decoded)> = Vec::with_capacity(plan.clips.len());
     for clip in &plan.clips {
         if cancel.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
             return Err(AudioError::Cancelled);
         }
         let start = (clip.start_sec * SAMPLE_RATE as f64).round() as usize;
         if clip.start_sec >= total_sec {
-            decoded.push((start, Vec::new()));
+            decoded.push((start, Decoded { samples: Vec::new(), mono: false }));
             continue;
         }
         let path = if clip.path.is_absolute() { clip.path.clone() } else { base_dir.join(&clip.path) };
         let duration_sec = clip.duration_sec.map_or(total_sec - clip.start_sec, |duration| duration.min(total_sec - clip.start_sec));
-        let samples = decode_clip(tools, clip, &path, duration_sec, cancel)?;
-        decoded.push((start, samples));
+        decoded.push((start, decode_clip(tools, clip, &path, duration_sec, cancel)?));
     }
     if cancel.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
         return Err(AudioError::Cancelled);
@@ -374,9 +404,9 @@ pub(crate) fn mix_plan_cancellable(tools: &Tools, plan: &AudioPlan, total_sec: f
         Some(given) => merge_speech(given),
         None => {
             let mut found = Vec::new();
-            for (clip, (_, samples)) in plan.clips.iter().zip(&decoded) {
+            for (clip, (_, source)) in plan.clips.iter().zip(&decoded) {
                 if clip.role == Role::Voice && clip.start_sec < total_sec {
-                    for mut interval in measure_speech(samples, clip.start_sec) {
+                    for mut interval in measure_speech(&source.samples, clip.start_sec) {
                         interval.end_sec = interval.end_sec.min(total_sec);
                         if interval.start_sec < interval.end_sec {
                             found.push(interval);
@@ -394,7 +424,9 @@ pub(crate) fn mix_plan_cancellable(tools: &Tools, plan: &AudioPlan, total_sec: f
         Vec::new()
     };
     let mut bed = vec![0f32; total_samples * 2];
-    for (clip, (start, samples)) in plan.clips.iter().zip(&decoded) {
+    for (clip, (start, source)) in plan.clips.iter().zip(&decoded) {
+        let samples = &source.samples;
+        let upmix = if source.mono { clip.mono_upmix.channel_gain() } else { 1.0 };
         let frames = (samples.len() / 2).min(total_samples.saturating_sub(*start));
         let fade_in = (clip.fade_in_sec * SAMPLE_RATE as f64).round() as usize;
         let fade_out = (clip.fade_out_sec * SAMPLE_RATE as f64).round() as usize;
@@ -402,7 +434,7 @@ pub(crate) fn mix_plan_cancellable(tools: &Tools, plan: &AudioPlan, total_sec: f
         for i in 0..frames {
             let at = start + i;
             let time = at as f64 / SAMPLE_RATE as f64;
-            let mut gain = clip.gain * envelope_at(&clip.gain_envelope, time, &mut cursor);
+            let mut gain = upmix * clip.gain * envelope_at(&clip.gain_envelope, time, &mut cursor);
             if fade_in > 0 && i < fade_in {
                 gain *= (progress(i as f64 / fade_in as f64) * std::f64::consts::FRAC_PI_2).sin();
             }

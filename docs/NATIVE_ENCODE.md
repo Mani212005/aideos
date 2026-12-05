@@ -119,12 +119,22 @@ paths resolve against the plan file's folder). Fields are camelCase, unknown fie
 
 A clip has a `role` (`voice`, `music`, `effect`), a film-time `startSec`, an optional `durationSec` and
 `sourceStartSec`, a static `gain` (0 to 4), optional `gainEnvelope` keyframes in film time (linear, held outside the
-first and last), equal-power `fadeInSec` and `fadeOutSec`, and `duckUnderVoice`. This is the shape of the Render IR's
-audio clip (`startFrame`, `sourceStartMs`, `gain`, `gainEnvelope`) in seconds.
+first and last), equal-power `fadeInSec` and `fadeOutSec`, `duckUnderVoice`, and `monoUpmix`: how a mono source
+reaches the two channels, `copy` (the default: both channels at unity) or `panLaw` (each channel at -3.01 dB, ffmpeg's
+`-ac 2` rematrix). This is the shape of the Render IR's audio clip (`startFrame`, `sourceStartMs`, `gain`,
+`gainEnvelope`) in seconds; `aideos-render` gives every IR clip `panLaw` (see [RENDER_IR.md](RENDER_IR.md)).
+
+**Mono upmix, measured.** A mono tone of -21.07 dBFS RMS reads -21.07 dBFS per channel under `copy` and -24.08 dBFS
+under `panLaw`; ffmpeg's `-ac 2`, which Remotion's plain `<Audio>` tag plays every source through, gives -24.08 dBFS.
+`panLaw` keeps the integrated loudness a mono file was measured at (ITU-R BS.1770 sums the channels' power), so the
+narration normalized by `backend/audio.ts` (always written mono) and the narration peak `backend/soundtrack.ts`
+records (`narrationPeakDb`, mono peak minus 3.01 dB) describe the narration as it is mixed. `copy` is Web Audio's and
+`@remotion/media`'s up-mix; the section mixer already folds the 3.01 dB into a mono library section's gain for it
+(`sourceChannels`), and the emitter takes that factor back out for the native mixer.
 
 Mixing happens in the sample domain, as `backend/pcm.ts` does for narration: each clip is decoded by ffmpeg to 48 kHz
 float (only the part that can sound inside the film; a clip starting at or after the film end is skipped without being
-read), mono sources are copied to both channels at unity (the same upmix the Chrome pipeline does), everything is
+read), mono sources reach both channels by the clip's `monoUpmix` (applied after speech is measured, like any gain), everything is
 summed into one stereo bed exactly as long as the picture, written as a float WAV and muxed. Nothing is normalized or
 limited here: gains, including loudness normalization of music, arrive already resolved from the TypeScript side, and
 loudness mastering stays with the render job. A sum past full scale is clamped and reported (`audio.clipped_samples`,

@@ -87,7 +87,7 @@ and the `REEL_CAPTION_SAFE_ZONE` card in `reel` (see Frame safe areas below). A 
 retired default (`x 0.5`, `y 0.78`) is not an owner choice: `migrateLegacyReelPlacement` resolves it to the reel default in the
 renderer, the design check and the Gemini review facts. Any other saved placement renders as saved, and the placement check flags it
 when it leaves the format bounds.
-An absent `w` keeps the legacy shrink-to-content card, including after Lock or movement. Collision checks
+An absent `w` keeps the legacy content-sized card, including after Lock or movement. That card hugs its text: when a phrase wraps, `captionPhrases.ts` `captionHugWidth` sets its width to the widest balanced row plus the fixed 58 px inset (28 px padding and 1 px border each side), never over 92% of the placement width, and the native renderer draws the same width (`native/aideos-render/src/raster/chrome.rs`). Collision checks
 reserve the full 86% default band; the Studio selection ring hugs the card that was actually rendered.
 Explicit `w` values from 0 through 1 are clamped to the format's minimum and maximum. An omitted
 `w` remains auto-sized. Existing saved widths remain fixed, including an explicit width of 86%.

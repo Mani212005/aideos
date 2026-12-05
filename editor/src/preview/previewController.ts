@@ -63,6 +63,8 @@ export function createPreviewController(initialFrame = 0): PreviewController {
   const listeners = new Map<PreviewEvent, Set<(value?: unknown) => void>>();
   let frame = Math.max(0, Math.round(initialFrame));
   let playing = false;
+  // A play asked for before a film is bound (its length unknown); it starts when the film binds, unless paused first.
+  let playWanted = false;
   let timing: Required<PreviewTiming> = { fps: 30, durationFrames: 0, inFrame: 0, outFrame: -1, loop: false };
   let container: HTMLElement | null = null;
   let audio: HTMLAudioElement | null = null;
@@ -191,7 +193,12 @@ export function createPreviewController(initialFrame = 0): PreviewController {
 
   const controller: PreviewController = {
     play: () => {
-      if (playing || timing.durationFrames <= 0) return;
+      if (playing) return;
+      if (timing.durationFrames <= 0) {
+        playWanted = true;
+        return;
+      }
+      playWanted = false;
       if (frame >= lastFrame() || frame < firstFrame()) {
         frame = firstFrame();
         emit("frameupdate", frame);
@@ -203,6 +210,7 @@ export function createPreviewController(initialFrame = 0): PreviewController {
       raf = requestAnimationFrame(tick);
     },
     pause: () => {
+      playWanted = false;
       if (!playing) return;
       // Settle on the frame the clock is at now, not the one the last animation frame saw, so picture and sound stop together.
       const fps = timing.fps || 30;
@@ -210,7 +218,7 @@ export function createPreviewController(initialFrame = 0): PreviewController {
       setFrame(Math.max(firstFrame(), Math.min(lastFrame(), at)));
       stop();
     },
-    toggle: () => (playing ? controller.pause() : controller.play()),
+    toggle: () => (playing || playWanted ? controller.pause() : controller.play()),
     isPlaying: () => playing,
     seekToFrame: (target) => seek(target),
     getCurrentFrame: () => frame,
@@ -234,6 +242,7 @@ export function createPreviewController(initialFrame = 0): PreviewController {
         // An absent (or undefined) range means the whole film.
         timing = { fps: next.fps, durationFrames: next.durationFrames, inFrame: next.inFrame ?? 0, outFrame: next.outFrame ?? -1, loop: next.loop ?? false };
         if (frame > lastFrameOfFilm() && timing.durationFrames > 0) seek(lastFrameOfFilm());
+        if (playWanted && timing.durationFrames > 0) controller.play();
       },
       setContainer: (node) => {
         container = node;

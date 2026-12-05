@@ -2,9 +2,9 @@
  * File Description: Real studio journeys for caption click-select, drag, edge resize, lock, undo, reset and reload in both formats.
  * Captain decision 6 (movable captions as a direct object: click selects, drag moves for the whole video): the old
  * Move-captions mode, scope-tab, wide-outline and locked-drag steps are replaced by click-select-drag steps. The save, undo,
- * reload, lock-persistence, AI-panel and preview-equals-export (2 px) checks are unchanged. Slice 8: the Studio preview is drawn by the native
+ * reload, lock-persistence, AI-panel and preview-equals-export (2 px) checks are unchanged. Owner feedback on V10 (caption box hugs its text): every caption phrase of the film is measured in both formats, no row overflows the card and an auto-width card keeps the fixed 29 px inset on both sides within 1 px. Slice 8: the Studio preview is drawn by the native
  * renderer, so the export side of preview-equals-export is the native export (a cold `aideos-render` still and an `aideos-render video` mp4),
- * and the preview must also match the native still at the SSIM parity bar.
+ * the preview must also match the native still at the SSIM parity bar, and the caption-hug check measures the word boxes the native renderer painted.
  * Inputs and outputs: deterministic short narrated film and native Chrome pointer events -> saved independent placements and matching preview/export pixels.
  * Used by: npm run test:journeys and the journeys CI job.
  */
@@ -21,6 +21,7 @@ import { nativeRendererBinary } from "../nativeRenderer";
 import { stageNativePackage } from "./nativeFrames";
 import { captureStudioCanvas, openNativeExport, previewSsim, PREVIEW_SSIM_MIN } from "./playerFrames";
 import { captionCardRect, DEFAULT_CAPTION_PLACEMENT_WIDTH_BY_FORMAT } from "../../src/dl/captionPlacement";
+import { buildTimeline, totalFrames } from "../../src/dl/camera";
 import { resolveCaptionPlacement } from "../../src/dl/captionPlacement";
 import { installVoiceOfChoiceForTests } from "../testSupport/fakeVcd";
 
@@ -112,6 +113,62 @@ async function assertRingHugsCard(page: StudioPage): Promise<void> {
   );
   for (let i = 0; i < 4; i++)
     assert.ok(Math.abs(boxes.ring[i] - boxes.card[i]) <= 1, `selection ring must hug the rendered card: ${boxes.ring.join(",")} vs ${boxes.card.join(",")}`);
+}
+// Seeks the parity preview page every few frames and measures each visible caption phrase's rows against its card: no row may overflow the card, and for a content-sized card the widest row's margin on both sides equals the fixed horizontal inset (28 px padding + 1 px border) within 1 px.
+async function assertCaptionCardsHugText(
+  page: StudioPage,
+  format: "long" | "reel",
+  autoWidth: boolean,
+): Promise<void> {
+  const frameCount = totalFrames(buildTimeline(film(), film().voiceover?.durationSec));
+  const seen = new Map<string, { rows: number }>();
+  for (let frame = 0; frame < frameCount; frame += 5) {
+    await page.eval(
+      `(() => { document.getElementById("frame").value = ${frame}; document.getElementById("seek").click(); return new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))); })()`,
+    );
+    const measured = await page.eval<{
+      text: string; card: [number, number]; rows: Array<[number, number]>;
+    } | null>(
+      `(() => {
+        const phrase = document.querySelector("[data-caption-phrase]");
+        const card = phrase && phrase.querySelector("[data-caption-card]");
+        if (!card || Number(getComputedStyle(phrase).opacity) < 0.99) return null;
+        const c = card.getBoundingClientRect();
+        const rows = [];
+        for (const span of card.querySelectorAll("span")) {
+          const r = span.getBoundingClientRect();
+          const scale = new DOMMatrixReadOnly(getComputedStyle(span).transform).a || 1;
+          const mid = (r.left + r.right) / 2;
+          const half = r.width / scale / 2;
+          const cy = Math.round((r.top + r.bottom) / 2 / 4);
+          const row = rows.find((x) => Math.abs(x.cy - cy) <= 1);
+          const entry = { left: mid - half - 6, right: mid + half + 6 };
+          if (row) { row.left = Math.min(row.left, entry.left); row.right = Math.max(row.right, entry.right); }
+          else rows.push({ cy, ...entry });
+        }
+        return { text: phrase.innerText, card: [c.left, c.right], rows: rows.map((x) => [x.left, x.right]) };
+      })()`,
+    );
+    if (!measured || seen.has(measured.text)) continue;
+    const [cardLeft, cardRight] = measured.card;
+    const inset = 29;
+    for (const [left, right] of measured.rows)
+      assert.ok(
+        left >= cardLeft + inset - 1 && right <= cardRight - inset + 1,
+        `${format} caption "${measured.text}" overflows its card: row ${left.toFixed(1)}..${right.toFixed(1)} in card ${cardLeft.toFixed(1)}..${cardRight.toFixed(1)}`,
+      );
+    if (autoWidth) {
+      const widestLeft = Math.min(...measured.rows.map((row) => row[0]));
+      const widestRight = Math.max(...measured.rows.map((row) => row[1]));
+      assert.ok(
+        Math.abs(widestLeft - cardLeft - inset) <= 1 && Math.abs(cardRight - widestRight - inset) <= 1,
+        `${format} caption "${measured.text}" card does not hug its text: margins ${(widestLeft - cardLeft).toFixed(1)} and ${(cardRight - widestRight).toFixed(1)} px, expected ${inset} px within 1 px`,
+      );
+    }
+    seen.set(measured.text, { rows: measured.rows.length });
+  }
+  assert.ok(seen.size >= 2, `${format}: measured ${seen.size} caption phrases`);
+  console.info(`[caption-journey] ${format}: ${seen.size} phrases hug their text (${[...seen.values()].filter((x) => x.rows > 1).length} wrapped)`);
 }
 // Compares the visible saved card with the collision rectangle in composition pixels and checks the ring hugs it.
 async function assertCardGeometry(
@@ -429,6 +486,24 @@ journey(
           size.height,
           resolveCaptionPlacement(film(), format),
         );
+        await assertCaptionCardsHugText(comparison, format, false);
+        await comparison.goto(
+          `${comparisonServer.url}journeys/player.html?film=${SLUG}&format=${composition}&frame=45&autoCaptions=1`,
+        );
+        await comparison.waitFor(
+          `document.querySelector('[data-caption-card]')`,
+          "auto-width caption at absolute frame",
+        );
+        await comparison.eval("document.fonts.ready");
+        await assertCaptionCardsHugText(comparison, format, true);
+        await comparison.goto(
+          `${comparisonServer.url}journeys/player.html?film=${SLUG}&format=${composition}&frame=45`,
+        );
+        await comparison.waitFor(
+          `document.querySelector('[data-caption-card]')`,
+          "caption back at absolute frame",
+        );
+        await comparison.eval("document.fonts.ready");
         const renderedCardWidth = await comparison.eval<number>(
           `document.querySelector('[data-caption-card]').offsetWidth`,
         );

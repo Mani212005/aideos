@@ -1,6 +1,6 @@
 /**
  * File Description: Mounts the editor's native film preview (FilmPreviewCanvas) at native composition size, paused, with an ordinary seek button and a test-only stage visibility override, so journeys capture exactly what the Studio preview draws.
- * Inputs and outputs: query parameters (film, format Long or Reel, frame) and the film API -> a paused native preview whose canvas carries the drawn exact frame in `data-stage-frame`.
+ * Inputs and outputs: query parameters (film, format Long or Reel, frame, autoCaptions) and the film API -> a paused native preview whose canvas carries the drawn exact frame in `data-stage-frame`.
  * Used by: player.html and the J3 preview/export and J13 caption journeys (backend/journeys/playerFrames.ts); excluded from the production editor entry point.
  */
 import React from "react";
@@ -13,7 +13,11 @@ import { usePreviewController } from "../src/preview/previewController";
 const query = new URLSearchParams(location.search);
 const response = await fetch(`/api/films/${encodeURIComponent(query.get("film") ?? "")}`);
 if (!response.ok) throw new Error(`Preview fixture film: HTTP ${response.status}`);
-const film = parseFilm((await response.json()).film);
+const savedFilm = parseFilm((await response.json()).film);
+// `autoCaptions=1` plays the film with no saved caption placement, so every card is content-sized (the default the caption-hug journey measures).
+const film = query.get("autoCaptions") === "1"
+  ? { ...savedFilm, captionPlacement: undefined, shots: savedFilm.shots.map((shot) => ({ ...shot, captionPlacement: undefined })) }
+  : savedFilm;
 const format = query.get("format") === "Reel" ? "reel" : "long";
 const width = format === "reel" ? 1080 : 1920;
 const height = format === "reel" ? 1920 : 1080;
