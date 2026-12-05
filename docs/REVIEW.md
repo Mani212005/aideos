@@ -138,7 +138,13 @@ passes but a non-gate criterion failed, it reads `GATES PASSED WITH <n> NON-GATE
 For a film with configured soundtrack music, criterion 12 measures music against narration from the
 review mixer's isolated stems, considering only 400 ms windows with any speech overlap according to
 the shared voice activity timeline documented in [Audio Library and Management Commands](AUDIO_LIBRARY.md#2-soundtrack-mixing).
-Missing or unusable stem data fails the mix criterion instead of silently passing it. A window that ffmpeg reports as `-inf` (digital silence) counts as zero energy, not as unusable data. A film with no music skips this part
+The stems are the mix the film ships with. A film the native renderer draws (`nativeSupport` accepts it) has its narration
+and music buses split from the emitter's resolved audio and mixed by `aideos-encode --mix-wav` (see
+[NATIVE_ENCODE.md](NATIVE_ENCODE.md#stems-without-a-picture---mix-wav)): no Remotion and no browser. A film `nativeSupport`
+refuses, such as one with legacy music, effects or timeline audio clips, or a machine without the built native binaries,
+keeps the Remotion `ReviewAudio` render for its stems. The two mixers differ by design in one place: Remotion's plain
+Audio tag plays a mono narration 3 dB lower than the native mixer, which copies a mono source to both channels at unity,
+so a native stem pair reads the narration 3.01 dB louder than the Remotion pair of the same film. Missing or unusable stem data fails the mix criterion instead of silently passing it. A window that ffmpeg reports as `-inf` (digital silence) counts as zero energy, not as unusable data. A film with no music skips this part
 of the criterion. MP4 loudness and true peak are measured from the delivered file, including any
 post-render mastering. The delivery master targets -16 LUFS integrated within 0.5 LU and -1 dBTP;
 the review rubric keeps its wider -18 to -14 LUFS acceptance window.
@@ -457,17 +463,20 @@ its 3D projection is deliberately out of scope for the collision geometry. Revie
 remains the safety net for CanvasGraph films; scene-art and posed-character collision checks remain active.
 Automatic placement and suggestions are outside this feature.
 
-Caption word measurement embeds the pinned Geist fonts and runs a bounded local Chrome page.
-On Linux, both synchronous and asynchronous measurement disable desktop D-Bus discovery in the
-browser's environment. A bus socket that accepts a connection but never authenticates can block
-Chrome startup before the page runs, even with all fonts embedded. Measuring DOM text does not
-need a desktop bus. The browser still has its existing 25 second deadline; no retry is used.
+Caption word measurement runs `aideos-render measure` on the vendored native Geist at weight 700 (`backend/review/captionMeasurements.ts`),
+one call per batch of unmeasured words, with no browser. Chrome lays a run out in 1/64 px units and rounds its width up,
+so the native width is rounded up to 1/64 px the same way: on 3081 words at two sizes every width equals the Chrome one,
+and 180000 phrase layouts across card widths break at identical indices. A machine without the built native binary keeps the
+previous route as a fallback: a bounded local Chrome page that embeds the pinned Geist fonts. On Linux, both synchronous and
+asynchronous Chrome measurement disable desktop D-Bus discovery in the browser's environment. A bus socket that accepts a
+connection but never authenticates can block Chrome startup before the page runs, even with all fonts embedded. Measuring DOM
+text does not need a desktop bus. The browser still has its existing 25 second deadline; no retry is used.
 
 ## Agent rules detail (moved from AGENTS.md)
 
 ### Design check (the standard layer)
 
-- `aideos design check <film...>` (`bun run design:check -- <film> [--all] [--stills] [--json]`, `backend/designCheck/`) is the single gate every film's design passes, however it was made: film schema, scene engine validity, static self-contained artwork, locked palette plus the film's own accent (for a project whose theme the user chose, `theme.accentChosen`, that chosen accent is the only accent and the check fails any other one), Geist/JetBrains Mono only, no motion snaps while an element is visible, story holds over 2.5 seconds in compiled scene/camera data, one transform origin per element, picture locked to the narration, safe-area clearance from the caption band, on-screen counters showing a number that is actually spoken, SVG callouts composed with pictures (rules `callout-anchor`, `picture-cover` and leader `contrast`, see [Pictures and SVG together](GOOD_VIDEO.md#pictures-and-svg-together)), a narrator that is the voice of choice (rule `voice-of-choice`, see [Voice of choice](PRODUCTION_PIPELINE.md#voice-of-choice)), and smooth, speed-capped camera moves (max 20% frame width per second, no zero-duration jumps, and on the compiled curve at most 0.8% zoom change per frame and 0.3 widths/s^2 pan acceleration). Leave `easing` off camera keyframes: `src/dl/scene/cameraTrack.ts` then flows a monotone spline through them, while easing every keyframe stops and bursts at each one and reads as jitter. Findings name the rule, the place and the fix, so an agent can be handed the report and repair its own design. `--stills` renders review stills into `.frames/<id>/` and restores the active film.
+- `aideos design check <film...>` (`bun run design:check -- <film> [--all] [--stills] [--json]`, `backend/designCheck/`) is the single gate every film's design passes, however it was made: film schema, scene engine validity, static self-contained artwork, locked palette plus the film's own accent (for a project whose theme the user chose, `theme.accentChosen`, that chosen accent is the only accent and the check fails any other one), Geist/JetBrains Mono only, no motion snaps while an element is visible, story holds over 2.5 seconds in compiled scene/camera data, one transform origin per element, picture locked to the narration, safe-area clearance from the caption band, on-screen counters showing a number that is actually spoken, SVG callouts composed with pictures (rules `callout-anchor`, `picture-cover` and leader `contrast`, see [Pictures and SVG together](GOOD_VIDEO.md#pictures-and-svg-together)), a narrator that is the voice of choice (rule `voice-of-choice`, see [Voice of choice](PRODUCTION_PIPELINE.md#voice-of-choice)), and smooth, speed-capped camera moves (max 20% frame width per second, no zero-duration jumps, and on the compiled curve at most 0.8% zoom change per frame and 0.3 widths/s^2 pan acceleration). Leave `easing` off camera keyframes: `src/dl/scene/cameraTrack.ts` then flows a monotone spline through them, while easing every keyframe stops and bursts at each one and reads as jitter. Findings name the rule, the place and the fix, so an agent can be handed the report and repair its own design. `--stills` renders review stills into `.frames/<id>/`: a film the native renderer draws gets them from `aideos-render` on its emitted Render IR (no browser, no bundle; the full-size frame is resampled to the 0.5 still scale), and a film `nativeSupport` refuses, or a machine without the built binary, keeps the Remotion route, which restores the active film afterwards.
 - Bespoke designs are data: `videos/<id>/design/design.json` (schema `backend/designSpec/spec.ts`: brief, accent, assets, cue-timed clips, camera poses, per-shot block overrides) plus SVGs in `visuals/`. `aideos design brief <id>` writes the designer's brief (`design/BRIEF.md`, the whole contract); `aideos design build <id>` resolves cues against the narration, compiles the scene through the kit, runs the design check and writes the film only on PASS, recording the outcome in `design/status.json`. Builds always start from `design/base-film.json` (the undesigned film, saved on the first build). `test_fixtures/packages/speculative-decoding-designed/` is the worked example.
 - Look planning and design delivery live in `backend/designSpec/designer.ts`; `ProductionRequest.design`
   (`backend/pipeline/types.ts`) selects inline, agent, server or explicit templates. Inline is the

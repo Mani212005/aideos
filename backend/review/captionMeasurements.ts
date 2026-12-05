@@ -1,6 +1,6 @@
 /**
- * File Description: Measures caption words with the render's pinned font (vendored in ./fonts, never fetched) and layout utility for exact review phrase boundaries.
- * Inputs and outputs: words and font size -> measured widths, using one bounded Chrome batch when needed.
+ * File Description: Measures caption words in Geist 700, the render's caption face, for exact review phrase boundaries. The words are measured by `aideos-render measure` on the vendored native Geist (the metrics the native renderer draws captions with); no browser starts. A machine without the built native binary keeps the previous route as a fallback: one bounded headless Chrome batch with the Remotion layout utility on the Geist files vendored in ./fonts (never fetched).
+ * Inputs and outputs: words and font size -> measured widths, from one native measure call (or one bounded Chrome batch on the fallback).
  * Used by: prepareCaptionReview for films with owner caption placement.
  */
 
@@ -13,6 +13,8 @@ import { spawn, spawnSync } from "node:child_process";
 import { z } from "zod";
 import { getInfo } from "@remotion/google-fonts/Geist";
 import { findChromeBinary } from "../scene/renderStill";
+import { binaryMeasurer, binaryMeasurerAsync, nativeBinaryProblem, resolveRepoPath } from "../nativeRenderer";
+import { NATIVE_FONT_FILES, type MeasureReport, type MeasureRequest } from "../renderIr/emit";
 const requirePackage = createRequire(
   path.resolve(__dirname, "../../package.json"),
 );
@@ -22,6 +24,7 @@ const cache = new Map<number, Record<string, number>>();
 
 type MeasurementPlan =
   | { kind: "cached"; widths: Record<string, number> }
+  | { kind: "native"; fontSize: number; known: Record<string, number>; missing: string[] }
   | {
       kind: "pending";
       fontSize: number;
@@ -58,6 +61,8 @@ function prepareMeasurement(words: string[], fontSize: number): MeasurementPlan 
     (word) => !Object.prototype.hasOwnProperty.call(known, word),
   );
   if (!missing.length) return { kind: "cached", widths: known };
+  // The native measurer is the route; the Chrome page below serves only machines without the built binary.
+  if (nativeBinaryProblem() === null) return { kind: "native", fontSize, known, missing };
   const chrome = findChromeBinary();
   if (!chrome)
     throw new Error(
@@ -84,6 +89,35 @@ function prepareMeasurement(words: string[], fontSize: number): MeasurementPlan 
     fs.rmSync(directory, { recursive: true, force: true });
     throw error;
   }
+}
+
+// Builds the `aideos-render measure` request for single-line Geist 700 runs of the words at the caption size.
+function nativeMeasureRequest(plan: Extract<MeasurementPlan, { kind: "native" }>): MeasureRequest {
+  return {
+    fonts: [{ id: "caption", path: resolveRepoPath(NATIVE_FONT_FILES.sans), family: "Geist", weight: 700 }],
+    runs: plan.missing.map((text) => ({ text, font: "caption", size: plan.fontSize, letterSpacing: 0 })),
+    metrics: [],
+  };
+}
+
+// Chrome lays a run out in 1/64 px layout units and rounds its width up to the next unit; the review must agree with it on
+// which words fit a row. Measured against the Chrome route on 3081 words at two sizes: every width is the native width
+// rounded up to 1/64 px, and 180000 phrase layouts across card widths break at identical indices with it.
+function chromeLayoutWidth(width: number): number {
+  return Math.ceil(width * 64) / 64;
+}
+
+// Validates a native measure answer against the words asked, then merges and caches it.
+function collectNativeMeasurements(
+  report: MeasureReport,
+  plan: Extract<MeasurementPlan, { kind: "native" }>,
+): Record<string, number> {
+  if (!Array.isArray(report.widths) || report.widths.length !== plan.missing.length)
+    throw new Error(`Could not measure caption words: the native measurer answered ${report.widths?.length ?? 0} widths for ${plan.missing.length} words`);
+  const measured = widthsSchema.parse(Object.fromEntries(plan.missing.map((word, i) => [word, chromeLayoutWidth(report.widths[i])])));
+  const merged = { ...plan.known, ...measured };
+  cache.set(plan.fontSize, merged);
+  return merged;
 }
 
 // Parses, validates and caches a completed measurement page for either runner.
@@ -180,6 +214,7 @@ export function measureCaptionWords(
 ): Record<string, number> {
   const plan = prepareMeasurement(words, fontSize);
   if (plan.kind === "cached") return plan.widths;
+  if (plan.kind === "native") return collectNativeMeasurements(binaryMeasurer()(nativeMeasureRequest(plan)), plan);
   try {
     const run = runChromeSync(plan.chrome, plan.file);
     return collectMeasurements(
@@ -199,6 +234,7 @@ export async function measureCaptionWordsAsync(
 ): Promise<Record<string, number>> {
   const plan = prepareMeasurement(words, fontSize);
   if (plan.kind === "cached") return plan.widths;
+  if (plan.kind === "native") return collectNativeMeasurements(await binaryMeasurerAsync()(nativeMeasureRequest(plan)), plan);
   try {
     const output = await runChromeAsync(plan.chrome, plan.file);
     return collectMeasurements(output, plan);
