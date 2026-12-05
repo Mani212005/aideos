@@ -121,7 +121,7 @@ export interface ProduceAudioResult {
   lines?: { recorded: number; reused: number };
   /** Standing measured check for unwanted silence gaps inside sentences on the joined narration. */
   flowCheck?: NarrationFlowReport;
-  /** Standing offline ASR verification of brand and technical names in the pronunciation lexicon. */
+  /** Standing offline ASR verification of the terms in the pronunciation lexicon. */
   pronunciationCheck?: PronunciationCheckReport;
   /** Local post-synthesis voice cleanup outcome on the generated narration WAV. */
   cleanup?: NarrationCleanupReport;

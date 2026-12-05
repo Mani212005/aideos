@@ -1,6 +1,6 @@
 /**
- * File Description: Standing pronunciation lexicon and speech-recognition verification for brand and
- * technical names in the narration pipeline. Converts written script text to spoken-form text for TTS
+ * File Description: Standing pronunciation lexicon and speech-recognition verification for terms with
+ * known pronunciation issues in the narration pipeline. Converts written script text to spoken-form text for TTS
  * (leaving captions, word timings and film script text in their original written spelling) and verifies
  * produced narration audio against the lexicon using offline local speech recognition (Whisper), because
  * headless build machines have no audio output for manual listening.
@@ -16,7 +16,7 @@ import path from "node:path";
 import { environment } from "./env";
 import { isProcTimeout, spawnSyncBounded } from "./proc";
 
-/** One entry in the brand and technical-name pronunciation lexicon. */
+/** One entry in the narration pronunciation lexicon. */
 export interface PronunciationEntry {
   /** Written form as it appears in the script and burned-in captions (for example "OpenAI"). */
   written: string;
@@ -92,7 +92,7 @@ export class PronunciationAsrUnavailableError extends Error {
 }
 
 /**
- * Standing pronunciation lexicon for brand, AI, hardware and mathematical names.
+ * Standing pronunciation lexicon for names and other terms with known pronunciation issues.
  * Seeded from the 2026-11-28 distillation script (OpenAI, Anthropic, DeepSeek, Llama, Codex, Epoch AI,
  * GPUs, H100, H800, 405B, DeepSeek-R1, DeepSeek-V3) and Riemann facts (Riemann, Euler, Dirichlet, Gauss, zeta).
  */
@@ -384,6 +384,20 @@ export const DEFAULT_PRONUNCIATION_LEXICON: readonly PronunciationEntry[] = [
     spoken: "zeta",
     acceptedHeard: ["zeta", "zayta", "zita"],
     note: "Riemann zeta function.",
+  },
+  {
+    written: "seat",
+    spoken: "seet",
+    acceptedHeard: ["seat"],
+    rejectedHeard: ["seed"],
+    note: "Uses a phonetic spelling for the final t that V8 transcription heard as d in 'seat number'.",
+  },
+  {
+    written: "seats",
+    spoken: "seets",
+    acceptedHeard: ["seats"],
+    rejectedHeard: ["seeds"],
+    note: "Keeps the plural spoken and checked separately from 'seat'.",
   },
 ];
 
