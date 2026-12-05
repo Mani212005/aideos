@@ -39,7 +39,7 @@ const SAFE_HTTP_METHODS = new Set(["GET", "HEAD"]);
 const ACCEPTANCE_ROUTE = /^\/api\/acceptance\/[a-z0-9-]+$/;
 const REEL_ROUTE = /^\/api\/reel\/[a-z0-9-]+$/;
 const EXPORT_ROUTE = /^\/api\/export(?:\/[a-z0-9-]+\/cancel)?$/;
-/** The native preview's read-only POST routes: they stage a temporary render package and write nothing the owner keeps. */
+/** The native preview's POST routes: they spend CPU and temp disk (they emit a film, stage a temporary render package and load it into the native worker) and write nothing the owner keeps. */
 const PREVIEW_POST_ROUTES = new Set(["/api/preview/session", "/api/preview/caption-widths"]);
 
 // Reads a single-valued HTTP header as a trimmed string, or undefined when absent.
