@@ -185,12 +185,14 @@ const legacyDesignSchema = z.object({
   accent: hex.optional(),
   /**
    * Full-bleed backdrop, the film's own textured ground: SVG artwork, or the illustrated stage's generated plate (a declared
-   * picture), or `{ "plain": "<one-line reason>" }` to keep the plain canvas colour on purpose. Omitted, the build writes the
+   * picture, with either an authored scale or `fit: "cover"` for both formats), or `{ "plain": "<one-line reason>" }`
+   * to keep the plain canvas colour on purpose. Omitted, the build writes the
    * plain canvas, which the delivery gate refuses to render (docs/GOOD_VIDEO.md "A textured ground").
    */
   background: z.union([
     z.object({ file: specAssetSchema.shape.file, scale: z.number().positive().default(4.8) }),
     z.strictObject({ picture: pictureId, scale: z.number().positive().default(1) }),
+    z.strictObject({ picture: pictureId, fit: z.literal("cover") }),
     z.strictObject({ plain: z.string().trim().min(1, "a plain ground needs a written one-line reason").max(200) }),
   ]).optional(),
   assets: z.array(z.union([specPictureAssetSchema, specAssetSchema])).max(40),
