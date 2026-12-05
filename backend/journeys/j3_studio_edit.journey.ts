@@ -1,7 +1,7 @@
 /**
  * File Description: J3 studio edit journeys in a real headless Chrome: (1) the AI edit Apply gesture, (2) start a film from the Start box, script save and reload, (3) the story inputs staying unavailable until the stored script has loaded. Before this, Apply Edits rolled back in the browser on a Node-only import (`path.resolve` externalized by Vite) while every Node test passed, and the script-save path had no browser coverage at all.
  * The journey makes the model-backed `/api/ai-edit` endpoint deterministic by answering it from the test (a valid `set_accent` plan) and leaves every other request real: the click on Apply Edits runs the real interpreter in the page, and the save, the edit log and the reload hit the real dev server and disk.
- * Inputs and outputs: a throwaway videos folder with a film made by the real pipeline (owner voice through the fake voice service, template design, no model or key) -> asserts the edit is applied, written to film.json, logged, and still there after a reload; a new project's script is on disk and in the editor after a reload.
+ * Inputs and outputs: a throwaway videos folder with a film made by the real pipeline (owner voice through the fake voice service, template design, no model or key) -> asserts the edit is applied, written to film.json, logged, and still there after a reload, where the native preview's frame matches the native export of the edited film; a new project's script is on disk and in the editor after a reload.
  * Used by: npm run test:journeys and npm run ci journeys (needs Chrome; AIDEOS_SMOKE_REQUIRED=1 turns a missing Chrome into a failure).
  */
 import assert from "node:assert/strict";
@@ -12,6 +12,7 @@ import { journey } from "./harness";
 import { findChromeBinary } from "../scene/renderStill";
 import { startEditor, StudioPage } from "../testSupport/studioDriver";
 import { installVoiceOfChoiceForTests } from "../testSupport/fakeVcd";
+import { captureStudioCanvas, openNativeExport, previewSsim, PREVIEW_SSIM_MIN } from "./playerFrames";
 
 // Narrate in the voice of choice (the owner voice) through the deterministic fake voice service, even when this file runs alone.
 installVoiceOfChoiceForTests();
@@ -79,7 +80,7 @@ async function waitForSaved(page: StudioPage): Promise<void> {
   await page.waitFor(`[...document.querySelectorAll('button')].some((b) => (b.getAttribute('title') || '').startsWith('Save the project') && /saved/i.test(b.textContent))`, "the autosave to finish", 15000);
 }
 
-journey("J3 studio: Apply Edits on an AI edit plan applies, saves and survives a reload", async () => {
+journey("J3 studio: Apply Edits on an AI edit plan applies, saves and survives a reload", async (ctx) => {
   await withStudio([AI_SLUG], async ({ page, url, videosDir, serverLog }) => {
     const filmFile = path.join(videosDir, AI_SLUG, "film.json");
     const accentBefore = (JSON.parse(fs.readFileSync(filmFile, "utf8")) as { accent: string }).accent;
@@ -92,7 +93,7 @@ journey("J3 studio: Apply Edits on an AI edit plan applies, saves and survives a
     });
 
     await openProject(page, url, AI_SLUG, "cut");
-    await page.waitFor(`document.querySelector('.__remotion-player')`, "the preview player");
+    await page.waitFor(`document.querySelector('[data-film-preview]')`, "the preview player");
 
     // The user asks, reviews the plan, and clicks Apply Edits.
     await page.waitFor(`document.querySelector('input[placeholder^="Ask AI to edit"]')`, "the AI edit prompt");
@@ -136,12 +137,20 @@ journey("J3 studio: Apply Edits on an AI edit plan applies, saves and survives a
 
     // Reload: the studio reads the film back and shows the new accent on its own controls.
     await page.reload();
-    await page.waitFor(`document.querySelector('.__remotion-player')`, "the preview player after reload");
+    await page.waitFor(`document.querySelector('[data-film-preview]')`, "the preview player after reload");
     await page.waitFor(`document.querySelector('input[placeholder^="Ask AI to edit"]')`, "the AI edit prompt after reload");
     await page.focus('input[placeholder^="Ask AI to edit"]');
     await page.typeText("x");
     const planBackground = await page.eval<string>(`getComputedStyle([...document.querySelectorAll('button')].find((b) => b.textContent.trim() === 'Plan')).backgroundColor`);
     assert.equal(planBackground, "rgb(255, 85, 0)", "after a reload the studio does not show the applied accent");
+    // The reloaded preview is the native renderer's frame of the edited film: it matches the native export of frame 0.
+    const preview = path.join(ctx.workDir, "reloaded-preview-0.png");
+    const exported = path.join(ctx.workDir, "reloaded-export-0.png");
+    ctx.keep(preview); ctx.keep(exported);
+    await captureStudioCanvas(page, 0, preview);
+    openNativeExport(AI_SLUG, ctx.workDir).still("Long", 0, exported);
+    const score = previewSsim(preview, exported);
+    assert.ok(score >= PREVIEW_SSIM_MIN, `the reloaded preview does not match the native export of the edited film (SSIM ${score}, under ${PREVIEW_SSIM_MIN})`);
     assertNoErrors(page, serverLog());
   });
 });
@@ -149,7 +158,7 @@ journey("J3 studio: Apply Edits on an AI edit plan applies, saves and survives a
 journey("J3 studio: a new project's script saves to disk and is still there after a reload", async () => {
   await withStudio([AI_SLUG, NEW_SLUG], async ({ page, url, videosDir, serverLog }) => {
     await openProject(page, url, AI_SLUG, "cut");
-    await page.waitFor(`document.querySelector('.__remotion-player')`, "the preview player");
+    await page.waitFor(`document.querySelector('[data-film-preview]')`, "the preview player");
 
     // Start a film from the one Start box on the Films home. The film is named from the first words of the story.
     await page.clickButton("Films", { exact: true });

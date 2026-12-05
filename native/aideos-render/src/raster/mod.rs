@@ -1,5 +1,5 @@
 //! File Description: Draws one evaluated frame of a Render IR onto a Skia canvas: the background, the `/7` underlay (svg, image and group nodes in frame pixels, no camera), the stage (SVG assets, pictures and groups in scene space, under the camera and the format's cover fit, as SceneStage and SceneView do), then the overlay in frame pixels (groups, rects, text, from `/8` svg nodes, and the chapter rail, kinetic captions and end card in `chrome`). Opt-in seeded particles and SkSL transitions are evaluated per sample. The opt-in 2D shutter accumulates fractional samples and draws chrome once at the delivered frame. Translucent fills and every compositing layer's restore blend in floating point and round, as the reference Chrome's GPU raster does (Skia's 8-bit legacy blitters truncate). Drawing depends only on the IR, assets and frame number.
-//! Inputs and outputs: a canvas, the loaded film (`Loaded`), a format, a frame number and the frame size -> pixels on the canvas.
+//! Inputs and outputs: a canvas, the loaded film (`Loaded`), a format, a frame number and the frame size -> pixels on the canvas; the same inputs -> the caption cards the frame draws (for the Studio preview).
 //! Used by: crate::renderer (CPU raster and the optional GPU surface).
 
 pub mod chrome;
@@ -58,6 +58,53 @@ pub fn ir_color(s: &str) -> Rgba {
         g: 0.0,
         b: 0.0,
         a: 1.0,
+    })
+}
+
+/// A caption card a frame draws, in frame pixels after pixel snapping, with the phrase it shows: what the editor rings.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CaptionCard {
+    pub left: f32,
+    pub top: f32,
+    pub right: f32,
+    pub bottom: f32,
+    /// The shown phrase's first and last frame (inclusive).
+    pub phrase_start_frame: u32,
+    pub phrase_end_frame: u32,
+    /// The shown phrase's words as one line of text.
+    pub text: String,
+}
+
+/// Lays out the caption cards a frame of one format draws (one per visible captions node) without drawing anything, through the same layout code as the pixels.
+pub fn caption_cards(l: &Loaded, format: Format, frame: u32, width: u32, height: u32) -> Vec<CaptionCard> {
+    let ctx = OverlayCtx { l, format, frame, time: f64::from(frame), width, height };
+    l.ir
+        .overlay
+        .iter()
+        .filter_map(|node| match node {
+            Node::Captions(c) => chrome::caption_layout(&ctx, c),
+            _ => None,
+        })
+        .map(|layout| {
+            let (left, top, right, bottom) = layout.card_rect();
+            CaptionCard {
+                left,
+                top,
+                right,
+                bottom,
+                phrase_start_frame: layout.phrase_start_frame,
+                phrase_end_frame: layout.phrase_end_frame,
+                text: layout.phrase_text,
+            }
+        })
+        .collect()
+}
+
+/// The widths of `texts` in the film's captions font and size for one format (see `chrome::caption_word_widths`), or None when the film has no captions in that format.
+pub fn caption_word_widths(l: &Loaded, format: Format, texts: &[String]) -> Option<Vec<f64>> {
+    l.ir.overlay.iter().find_map(|node| match node {
+        Node::Captions(c) => chrome::caption_word_widths(&l.fonts, c, format, texts),
+        _ => None,
     })
 }
 

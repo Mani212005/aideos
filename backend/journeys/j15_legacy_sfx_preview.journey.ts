@@ -1,6 +1,6 @@
 /**
- * File Description: Real studio journey for a film whose legacy sfx entries carry durationSec: the preview must play through them without mounting more Html5Audio tags than the Player allows.
- * Inputs and outputs: short film with voiceover, music and eight legacy sfx, played in headless Chrome -> no Html5Audio mount error and a preview that keeps advancing.
+ * File Description: Real studio journey for a film whose legacy sfx entries carry durationSec. Slice 8 moved the Studio preview from the Remotion Player (whose Html5Audio tag limit this journey guarded) to the native renderer, which does not mix legacy music and effects: the preview must say so, with the reasons, and raise no browser error.
+ * Inputs and outputs: short film with voiceover, music and eight legacy sfx, opened in headless Chrome -> the "cannot be previewed natively yet" state naming the legacy audio, and no browser error.
  * Used by: npm run test:journeys (the CI journeys job).
  */
 import assert from "node:assert/strict";
@@ -22,7 +22,7 @@ function silentWav(file: string, seconds: number): void {
   execFileSync("ffmpeg", ["-y", "-loglevel", "error", "-f", "lavfi", "-i", "anullsrc=r=24000:cl=mono", "-t", String(seconds), file]);
 }
 
-journey("legacy sfx with durationSec: the studio preview plays past more effects than the Player has audio tags", async () => {
+journey("legacy sfx with durationSec: the studio preview says the native renderer cannot mix them, with no browser error", async () => {
   const chrome = findChromeBinary();
   if (!chrome) {
     if (process.env.AIDEOS_SMOKE_REQUIRED === "1") throw new Error("Chrome required for the legacy sfx preview journey");
@@ -56,22 +56,11 @@ journey("legacy sfx with durationSec: the studio preview plays past more effects
     await page.eval(`localStorage.setItem('aideos_active_film_id', ${JSON.stringify(SLUG)})`);
     await page.goto(`${server.url}#cut`);
     await page.reload();
-    await page.waitFor(`document.querySelector('button[title="Play (Space)"]')`, "Edit stage play button");
-    // A real pointer press gives the page the user activation Chrome requires before audio may play.
-    const box = await page.eval<{ x: number; y: number }>(
-      `(() => { const r = document.querySelector('button[title="Play (Space)"]').getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`,
-    );
-    await page.send("Input.dispatchMouseEvent", { type: "mousePressed", x: box.x, y: box.y, button: "left", buttons: 1, clickCount: 1 });
-    await page.send("Input.dispatchMouseEvent", { type: "mouseReleased", x: box.x, y: box.y, button: "left", buttons: 0, clickCount: 1 });
-    // Time on the transport readout moving past the last effect (3.0s plus its length) proves the preview did not stop.
-    await page.waitFor(
-      `(() => { const m = /0:0*(\\d+) \\/ /.exec(document.body.innerText); return m && Number(m[1]) >= 4; })()`,
-      "playhead past the last effect",
-      30000,
-    );
-    const audioErrors = page.errors.filter((e) => /Html5Audio|simultaneously mount/.test(e));
-    assert.deepEqual(audioErrors, [], "the preview mounted more Html5Audio tags than the Player allows");
-    assert.deepEqual(page.errors, [], "the preview played without a browser error");
+    await page.waitFor(`document.querySelector('[data-film-preview]')?.getAttribute('data-preview-state') === 'unsupported'`, "the preview to refuse the legacy audio", 30000);
+    const text = await page.eval<string>(`document.body.innerText`);
+    assert.match(text, /cannot be previewed natively yet/, "the preview names its refusal");
+    assert.match(text, /legacy music, effects and timeline audio clips are not mixed natively/, "the preview gives the reason");
+    assert.deepEqual(page.errors, [], "the preview refused the film without a browser error");
   } finally {
     await page?.close();
     server.stop();

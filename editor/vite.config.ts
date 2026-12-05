@@ -40,6 +40,7 @@ import { CorruptFilmError, readFilm, readStoredFilm, writeFilm as writeStoredFil
 import { getVideosDir, getExamplesDir, listVideoPackages, resolvePackageDir } from '../backend/videoPackageLoader.ts'
 import { DEFAULT_PRONUNCIATION_LEXICON, isNarrationDeliveryError, lexiconVoiceKey, verifyAndPublishNarration, splitSentencesForTTS, stripSpokenMarkup, toSpokenForm, trimSilence, resolveAudioSourcePath, buildCaptionsVtt } from '../backend/audio.ts'
 import { setActiveFilm } from '../backend/pipeline/generatedFiles.ts';
+import { handlePreviewRoute } from '../backend/preview/previewRoutes.ts';
 import { ensureEndCardVoice } from '../backend/endCard/voice.ts'
 import { createExportJobs } from '../backend/exportJobs.ts'
 import { pruneStudioExports } from '../backend/exportRetention.ts'
@@ -685,6 +686,9 @@ function setupApiMiddlewares(server: { middlewares: any }): void {
       sendJson(res, 413, { error: `Request body is larger than the ${Math.round(bodyLimitFor(req.url) / (1024 * 1024))} MB this route accepts`, code: 'body_too_large' });
       return;
     }
+
+    // The native preview: sessions, frames, the mixed soundtrack and caption word widths (backend/preview/).
+    if (handlePreviewRoute(req, res, url, { readBody, sendJson, serveFile: serveFileWithRange })) return;
 
     if (url === '/api/release-channel' && (req.method === 'GET' || req.method === 'HEAD')) {
       sendJson(res, 200, releaseChannel(path.resolve(__dirname, '..')));
@@ -2440,8 +2444,7 @@ export default defineConfig({
       '@': path.resolve(__dirname, './src'),
       'react': path.resolve(__dirname, '../node_modules/react'),
       'react-dom': path.resolve(__dirname, '../node_modules/react-dom'),
-      'remotion': path.resolve(__dirname, '../node_modules/remotion'),
-      '@remotion/player': path.resolve(__dirname, '../node_modules/@remotion/player')
+      'remotion': path.resolve(__dirname, '../node_modules/remotion')
     }
   }
 })

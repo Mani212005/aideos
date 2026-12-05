@@ -1,6 +1,6 @@
 /**
  * File Description: The captions as a direct-manipulation object in the Edit preview: hover ring, click to select, drag to move for the whole video, edge handles, snap guides while dragging, keyboard and touch support, plus the strip under the preview.
- * Inputs and outputs: film, playhead and scaled Player -> a selection ring that hugs the rendered caption card, live drafts while dragging and one labelled undo step per gesture.
+ * Inputs and outputs: film, playhead and the native preview (its letterboxed picture, the caption cards it drew and its caption word widths) -> a selection ring that hugs the rendered caption card, live drafts while dragging and one labelled undo step per gesture.
  * Used by: EditStage.
  */
 
@@ -8,8 +8,6 @@ import { DEFAULT_FPS } from "../../../../src/dl/defaults";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { z } from "zod";
-import type { PlayerRef } from "@remotion/player";
-import { measureText } from "@remotion/layout-utils";
 import { LockKeyhole } from "lucide-react";
 import type { CaptionPlacement, Film } from "../../../../src/dl/schema";
 import { shotAt, type TimedShot } from "../../../../src/dl/camera";
@@ -28,8 +26,9 @@ import {
 import { getInsetRegion } from "../../../../src/dl/fullScreenHeroLayout";
 import { captionWordsForFilm } from "../../../../src/dl/captionsParser";
 import { buildCaptionPhrases, captionPhraseAtFrame } from "../../../../src/dl/captionPhrases";
-import { SANS } from "../../../../src/dl/tokens";
 import { CaptionStrip, describeArtWarning } from "./CaptionStrip";
+import type { PreviewController } from "../../preview/previewController";
+import { fetchCaptionWidths } from "../../preview/previewClient";
 import {
   DRAG_SLOP_PX,
   dragWithGuides,
@@ -60,7 +59,8 @@ type Props = {
   previewTimeline: TimedShot[];
   format: CaptionFormat;
   frame: number;
-  playerRef: React.RefObject<PlayerRef | null>;
+  /** The native preview's playhead: its container, session and frame events. */
+  preview: PreviewController;
   host: HTMLDivElement | null;
   selected: boolean;
   onSelectedChange: (selected: boolean) => void;
@@ -105,7 +105,7 @@ export function CaptionObject({
   previewTimeline,
   format,
   frame,
-  playerRef,
+  preview,
   host,
   selected,
   onSelectedChange,
@@ -132,13 +132,35 @@ export function CaptionObject({
       return [resolved.source, resolved.w];
     }),
   ]);
+  // Caption words are measured by the native renderer in the font that draws the captions, once per preview session.
+  const [session, setSession] = useState<string | null>(() => preview.getSessionId());
+  useEffect(() => {
+    setSession(preview.getSessionId());
+    return preview.onSession(setSession);
+  }, [preview]);
+  const [wordWidths, setWordWidths] = useState<{ session: string; widths: Map<string, number> } | null>(null);
+  useEffect(() => {
+    if (!session) return;
+    const texts = [...new Set(words.map((word) => word.text))];
+    const abort = new AbortController();
+    fetchCaptionWidths(session, texts, abort.signal)
+      .then((widths) => {
+        if (abort.signal.aborted || !widths) return;
+        setWordWidths({ session, widths: new Map(texts.map((text, i) => [text, widths[i]])) });
+      })
+      .catch(() => {
+        /* Without widths the phrase layout waits; the next session measures again. */
+      });
+    return () => abort.abort();
+  }, [session, words]);
+  const measured = wordWidths && words.every((word) => wordWidths.widths.has(word.text)) ? wordWidths.widths : null;
   // phraseLayoutKey is the only film-derived input that changes phrase wrapping, so it stands in for the film here.
-  const phrases = useMemo(() => buildCaptionPhrases({
+  const phrases = useMemo(() => measured ? buildCaptionPhrases({
     words, fps, width: CAPTION_FRAMES[format].width, format, fontSize: 45,
     placementAt: (startFrame) => resolveCaptionPlacement(shownFilmRef.current, format, shotAt(timeline, startFrame)?.shot.id),
-    measure: (text) => measureText({ text, fontFamily: SANS, fontSize: 45, fontWeight: 700 }).width,
+    measure: (text) => measured.get(text) ?? Number.NaN,
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }), [words, fps, format, phraseLayoutKey, timeline]);
+  }) : [], [words, fps, format, phraseLayoutKey, timeline, measured]);
   const activePhrase = captionPhraseAtFrame(phrases, frame);
   const editingShot = activePhrase ? shotAt(timeline, activePhrase.startFrame).shot : shot;
   const { width, height } = CAPTION_FRAMES[format];
@@ -199,7 +221,7 @@ export function CaptionObject({
     if (!host) return;
     // Maps composition coordinates into the editor matte's local coordinate system.
     const measure = () => {
-      const container = playerRef.current?.getContainerNode();
+      const container = preview.getContainerNode();
       if (!container) return;
       const box = container.getBoundingClientRect();
       const parent = host.getBoundingClientRect();
@@ -213,14 +235,14 @@ export function CaptionObject({
     measure();
     const observer = new ResizeObserver(measure);
     observer.observe(host);
-    const playerNode = playerRef.current?.getContainerNode();
-    if (playerNode) observer.observe(playerNode);
+    const previewNode = preview.getContainerNode();
+    if (previewNode) observer.observe(previewNode);
     window.addEventListener("resize", measure);
     return () => {
       observer.disconnect();
       window.removeEventListener("resize", measure);
     };
-  }, [host, width, height, playerRef]);
+  }, [host, width, height, preview, session]);
 
   // Reads the size of the card the renderer actually drew, so the ring hugs it and cannot disagree with it.
   const measureCard = useCallback(() => {
@@ -229,7 +251,7 @@ export function CaptionObject({
     if (next) lastCardBox.current = next;
     setCardBox((previous) => (previous?.w === next?.w && previous?.h === next?.h ? previous : next));
   }, [host]);
-  // The Player commits independently of this overlay; track card replacement and resizing directly.
+  // The preview paints independently of this overlay; track card replacement and resizing directly.
   useLayoutEffect(() => {
     if (!host) return;
     const resize = new ResizeObserver(measureCard);
@@ -248,14 +270,8 @@ export function CaptionObject({
     syncCard();
     return () => { mutations.disconnect(); resize.disconnect(); };
   }, [host, measureCard]);
-  // Follows whichever Player is mounted now, including one replaced by Refresh preview.
-  const mountedPlayer = playerRef.current;
-  useEffect(() => {
-    if (!mountedPlayer) return;
-    const onFrame = () => window.requestAnimationFrame(measureCard);
-    mountedPlayer.addEventListener("frameupdate", onFrame);
-    return () => mountedPlayer.removeEventListener("frameupdate", onFrame);
-  }, [mountedPlayer, measureCard]);
+  // Re-reads the card after every playhead move of the preview.
+  useEffect(() => preview.onFrameUpdate(() => window.requestAnimationFrame(measureCard)), [preview, measureCard]);
 
   // Where the box sits comes from the placement data so it never lags a drag; how big it is comes from the rendered card.
   const ghost = selected && !cardBox;
@@ -407,7 +423,7 @@ export function CaptionObject({
     const press = (event: PointerEvent) => {
       const target = event.target as HTMLElement | null;
       if (!target || target.closest("[data-caption-object], [data-caption-bar]")) return;
-      if (target.closest(".__remotion-player")) onSelectedChange(false);
+      if (target.closest("[data-film-preview]")) onSelectedChange(false);
     };
     window.addEventListener("pointerdown", press, true);
     return () => window.removeEventListener("pointerdown", press, true);
@@ -419,7 +435,7 @@ export function CaptionObject({
     event.preventDefault();
     event.stopPropagation();
     flushNudge();
-    playerRef.current?.pause();
+    preview.pause();
     onSelectedChange(true);
     targetRef.current?.focus({ preventScroll: true });
     setLimitMessage(null);
