@@ -116,7 +116,7 @@ locked caption.
 Tab focuses the captions and Enter selects them. Arrow keys nudge by 0.5% (bursts merge into one undo
 step), Shift increases the step to 5%, Alt + Left/Right changes width, and L toggles lock. Esc cancels
 a drag. Touch uses the same path: tap selects, a press and move drags after a 4 px slop.
-Captions are measured with `@remotion/layout-utils` `measureText`, the same measurer the renderer uses.
+Owner-placed caption phrases are measured with `aideos-render measure` on the vendored Geist (see [REVIEW.md](../../docs/REVIEW.md) for the Chrome fallback).
 
 The same `carryCaptionPlacement` helper carries an existing film's legacy `endCard` entry
 through rebuilds. The end card is compulsory on every delivered video (turning it off is refused;

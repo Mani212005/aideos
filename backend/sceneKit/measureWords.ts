@@ -1,12 +1,13 @@
 /**
  * File Description: Measures the width of display words in Geist, with the font's own kerning, by
- * asking headless Chrome, and merges them into the shared wordWidths.json table. Per-glyph advances
+ * asking `aideos-render measure` (the native renderer's own Geist, no browser; headless Chrome stays as the
+ * fallback on a machine without the built binary), and merges them into the shared wordWidths.json table. Per-glyph advances
  * are close but drift by a few pixels per word once kerning pairs ("kn", "ow", "Th") apply, and words
  * are laid out one element at a time, so the error would show as uneven gaps. The table is a cache
  * keyed by exact word and weight (em per word, weights 500 and 800): words already in it are kept,
  * so each film only measures what it adds.
  * Usage from a film: await measureWords(displayWords(narrationLines)); then re-run its build.
- * Inputs and outputs: word strings -> measured pixel widths via headless Chrome merged into wordWidths.json.
+ * Inputs and outputs: word strings -> measured widths (em per word) merged into wordWidths.json.
  * Used by: backend/sceneKit/typeMetrics.ts.
  */
 
@@ -15,6 +16,8 @@ import * as os from "os";
 import * as path from "path";
 import { spawnSyncBounded } from "../proc";
 import { findChromeBinary } from "../scene/renderStill";
+import { binaryMeasurer, nativeBinaryProblem, resolveRepoPath } from "../nativeRenderer";
+import { NATIVE_FONT_FILES } from "../renderIr/emit";
 
 /** Output file, read by typeMetrics at layout time. */
 export const WORD_WIDTHS_PATH = path.resolve(__dirname, "wordWidths.json");
@@ -48,11 +51,27 @@ export function unmeasuredWords(words: string[], table = readTable(WORD_WIDTHS_P
   return words.filter((w) => table["500"][w] === undefined || table["800"][w] === undefined);
 }
 
-/** Measures the words the table lacks in headless Chrome and merges them in; returns how many were added. */
-export function measureWords(words: string[], file: string = WORD_WIDTHS_PATH): number {
-  const table = readTable(file);
-  const missing = unmeasuredWords(words, table);
-  if (missing.length === 0) return 0;
+/** The two weights the table holds, and the size words are measured at (1000 px, so a whole pixel is 0.001 em). */
+const TABLE_WEIGHTS = ["500", "800"] as const;
+const TABLE_MEASURE_SIZE = 1000;
+
+/** Measures words at both table weights with `aideos-render measure` on the vendored Geist; em per word, rounded to 0.001. */
+function measureNatively(missing: string[]): Record<"500" | "800", Record<string, number>> {
+  const fonts = TABLE_WEIGHTS.map((weight) => ({ id: `geist-${weight}`, path: resolveRepoPath(NATIVE_FONT_FILES.sans), family: "Geist", weight: Number(weight) }));
+  const runs = TABLE_WEIGHTS.flatMap((weight) => missing.map((text) => ({ text, font: `geist-${weight}`, size: TABLE_MEASURE_SIZE, letterSpacing: 0 })));
+  const report = binaryMeasurer()({ fonts, runs, metrics: [] });
+  if (report.widths.length !== runs.length) throw new Error(`the native measurer answered ${report.widths.length} widths for ${runs.length} words`);
+  const out: Record<"500" | "800", Record<string, number>> = { "500": {}, "800": {} };
+  TABLE_WEIGHTS.forEach((weight, w) => missing.forEach((word, i) => {
+    const width = report.widths[w * missing.length + i];
+    if (!Number.isFinite(width) || width < 0) throw new Error(`the native measurer returned ${width} for ${JSON.stringify(word)}`);
+    out[weight][word] = Math.round(width) / TABLE_MEASURE_SIZE;
+  }));
+  return out;
+}
+
+/** Measures words at both table weights in headless Chrome on the Google Fonts Geist (the fallback without the native binary). */
+function measureInChrome(missing: string[]): Record<"500" | "800", Record<string, number>> {
   const chrome = findChromeBinary();
   if (!chrome) throw new Error("Chrome is required to measure words.");
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "kit-measure-"));
@@ -78,7 +97,15 @@ const words = ${JSON.stringify(missing)};
     const errorMsg = run.error ? ` Spawn error: ${run.error.message}` : "";
     throw new Error(`Chrome returned no measurements: ${stderrMsg}${errorMsg}`);
   }
-  const measured = JSON.parse(match[1]) as Record<"500" | "800", Record<string, number>>;
+  return JSON.parse(match[1]) as Record<"500" | "800", Record<string, number>>;
+}
+
+/** Measures the words the table lacks and merges them in; returns how many were added. */
+export function measureWords(words: string[], file: string = WORD_WIDTHS_PATH): number {
+  const table = readTable(file);
+  const missing = unmeasuredWords(words, table);
+  if (missing.length === 0) return 0;
+  const measured = nativeBinaryProblem() === null ? measureNatively(missing) : measureInChrome(missing);
   const merged = { "500": { ...table["500"], ...measured["500"] }, "800": { ...table["800"], ...measured["800"] } };
   for (const w of ["500", "800"] as const) merged[w] = Object.fromEntries(Object.entries(merged[w]).sort(([a], [b]) => (a < b ? -1 : 1)));
   fs.writeFileSync(file, `${JSON.stringify(merged, null, 1)}\n`);
