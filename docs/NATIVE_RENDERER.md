@@ -793,8 +793,8 @@ canvas draws what Remotion draws, and changing the card is a design decision out
 
 ### P2.2c node-graph films drawn natively
 
-`nativeSupport` accepts a node-graph film (no `film.scene`) whose camera angle is `flat` or `top-down` in every shot; the
-other angles are accepted since [P2.3](#p23-the-node-graph-camera-angles), and everything else `nativeSupport` checks still applies (P2.2c drew only the
+`nativeSupport` accepts a node-graph film (no `film.scene`) at any camera angle (P2.2c drew `flat` and `top-down`;
+[P2.3](#p23-the-node-graph-camera-angles) added the other four), and everything else `nativeSupport` checks still applies (P2.2c drew only the
 `smooth-dark` theme, which has no texture; [P2.4a](#p24a-the-pattern-theme-textures) added the blueprint grid and the dot matrix and P2.4b the paper grain; panels other than `frame` and `none`, blocks
 other than TextReveal and StatCounter, several blocks in a shot and footage stay refused). Cards that overlap (the lit
 card's 2% lift included) are refused too: Chrome's `backdrop-filter` blurs the card behind into the card in front, which
