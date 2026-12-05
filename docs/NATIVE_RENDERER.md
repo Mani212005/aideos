@@ -778,7 +778,7 @@ canvas colour and the edges that pass under it, cut to the card (a lit card is 6
 asks for JetBrains Mono 600, which `tokens.ts` does not load, so Chrome draws 700 and so does the canvas. Remotion's
 `interpolateColors` (channels rounded, alpha to three decimals) is reproduced, one hold keyframe per change.
 
-Since P2.2c every render job uses it for a node-graph film with the flat camera (see below). Measured on
+Every render job uses it for a node-graph film (the flat camera since P2.2c, every camera angle since P2.3; see below). Measured on
 `test_fixtures/packages/node-graph-flat` (the sample explainer's canvas with only frame and none stages and one
 TextReveal, so nothing else refuses it), native frames against Remotion's Chrome (swangle), SSIM by ffmpeg on the stage
 (above the caption band), frames 20, 60, 100, 150, 250, 330, 420, 520 and every shot's midpoint 45, 255, 345, 435, 525,
