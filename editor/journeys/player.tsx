@@ -1,6 +1,6 @@
 /**
  * File Description: Mounts the editor's FilmView inside a real Remotion Player at native composition size.
- * Inputs and outputs: query parameters and the film API -> paused Player with an ordinary seek button.
+ * Inputs and outputs: query parameters (film, format, frame, autoCaptions) and the film API -> paused Player with an ordinary seek button.
  * Used by: player.html and the J3/J8 browser journeys; excluded from the production editor entry point.
  */
 import React from "react";
@@ -15,7 +15,11 @@ import { PALETTE } from "../../src/dl/tokens";
 const query = new URLSearchParams(location.search);
 const response = await fetch(`/api/films/${encodeURIComponent(query.get("film") ?? "")}`);
 if (!response.ok) throw new Error(`Player fixture film: HTTP ${response.status}`);
-const film = parseFilm((await response.json()).film);
+const savedFilm = parseFilm((await response.json()).film);
+// `autoCaptions=1` plays the film with no saved caption placement, so every card is content-sized (the default the caption-hug journey measures).
+const film = query.get("autoCaptions") === "1"
+  ? { ...savedFilm, captionPlacement: undefined, shots: savedFilm.shots.map((shot) => ({ ...shot, captionPlacement: undefined })) }
+  : savedFilm;
 const timeline = buildTimeline(film);
 const captionWords = captionWordsForFilm(film);
 const width = query.get("format") === "Reel" ? 1080 : 1920;

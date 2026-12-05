@@ -1,4 +1,4 @@
-//! File Description: Behavioural tests of the 2D text parity with Chrome: a caption word that springs out past its box is not clipped to the card's content box (the cut-off full stop), a caption phrase that wraps keeps its card at the capped width (the narrow reel card), and text is drawn without hinting so a 45 px Geist capital is 32 px tall as it is in Chrome (hinting snaps it to 33).
+//! File Description: Behavioural tests of the 2D text parity with Chrome: a caption word that springs out past its box is not clipped to the card's content box (the cut-off full stop), a caption phrase that wraps gets a card as wide as its widest row plus the fixed padding (the owner's caption-hug feedback on V10, replacing the earlier capped width), and text is drawn without hinting so a 45 px Geist capital is 32 px tall as it is in Chrome (hinting snaps it to 33).
 //! Inputs and outputs: the fixture IR with its caption words, highlight colour and title text replaced -> rendered frames and the pixels measured in them.
 //! Used by: `cargo test --manifest-path native/Cargo.toml`; added at the captain's request for the 2D text parity follow-up (aideos-native-2d-text-parity).
 
@@ -70,17 +70,17 @@ fn a_sprung_caption_word_is_not_clipped_to_the_content_box() {
     );
 }
 
-/// A phrase that wraps onto two rows keeps the card at 92% of its placement width, as the shrink-to-fit box does in Chrome.
+/// A phrase that wraps onto two rows gets a card as wide as its widest balanced row plus the 29 px inset on each side (captain's V10 feedback: the box hugs the text).
 #[test]
-fn a_wrapped_caption_card_keeps_the_capped_width() {
+fn a_wrapped_caption_card_hugs_its_widest_row() {
     let words = [("Authentication", 0, 8), ("acknowledgment", 9, 16), ("internationalization", 17, 24), ("receipts.", 25, 32)];
     let frame = render(with_caption_words(&words, "#FF0000"), Format::Reel, 28);
     let mid = (0.78 * 1920.0) as u32 + 82;
     let (left, right) = card_edges(&frame, mid);
     let width = right - left + 1;
-    // 0.92 of the default 0.78 reel safe-zone placement width (REEL_SAFE_CARD_WIDTH, captain's Shorts safe-zone rule)
-    // of a 1080 px frame is 775.0 px; balanced rows alone would give about 530 px.
-    assert!((773..=778).contains(&width), "the wrapped card is {width} px wide, expected the capped 775.0");
+    // The widest balanced row of these four words is 598 px with its 12 px word margins; with the 58 px of padding and border
+    // the card is 656 px, well under the 775.0 px cap (0.92 of the 0.78 reel safe-zone width) it used to keep.
+    assert!((655..=657).contains(&width), "the wrapped card is {width} px wide, expected its widest row plus padding (656)");
 }
 
 /// Text is drawn unhinted: a 45 px Geist capital H is 32 rows tall (cap height 0.71 em), not the 33 that slight hinting snaps it to.
