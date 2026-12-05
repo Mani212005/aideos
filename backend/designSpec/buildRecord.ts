@@ -16,6 +16,7 @@ import { withoutGenerated } from "../defaultSoundtrack";
 import type { Film } from "../../src/dl/schema";
 import { exhibitIdSchema } from "../../src/dl/scene/schema";
 import { exhibitFiles } from "../pictures/exhibits";
+import { EXHIBIT_SVG_NAME } from "./exhibits";
 
 /** What asked for a build. */
 export type BuildRequestKind = "design" | "motion";
@@ -120,7 +121,7 @@ export function designInputHash(filmId: string): string {
   } : null)}\n`);
   const visuals = path.join(pkg, "visuals");
   const svgs = fs.existsSync(visuals)
-    ? fs.readdirSync(visuals).filter((f) => f.endsWith(".svg") && (f !== "canvas.svg" || assetFiles.has(`visuals/${f}`))).sort()
+    ? fs.readdirSync(visuals).filter((f) => f.endsWith(".svg") && ((!EXHIBIT_SVG_NAME.test(f) && f !== "canvas.svg") || assetFiles.has(`visuals/${f}`))).sort()
     : [];
   for (const svg of svgs) hash.update(`visuals/${svg}:${fileDigest(path.join(visuals, svg))}\n`);
   const look = readJson(path.join(pkg, "design/look.json")) as {
