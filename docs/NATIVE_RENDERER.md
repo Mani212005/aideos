@@ -384,7 +384,7 @@ differ per format.
 
 Text is measured with `aideos-render measure`, so layout and drawing share one set of metrics. The emitter
 refuses (with every reason, `nativeSupport`) a node-graph film with a CSS 3D camera angle (a flat one is drawn since P2.2c), an actor scene, sub-group
-rotation, a scene asset with no SVG source, a chapter with no shots, imported footage and overlay clips, a textured theme over a Three stage (the blueprint grid and the dot matrix since P2.4a and the paper grain since P2.4b are drawn for node-graph films; a vector scene film on a textured theme is drawn without the texture since P2.4c, as Chrome shows it), legacy (non-library)
+rotation, a scene asset with no SVG source, a chapter with no shots, imported footage and overlay clips, a textured theme over a Three stage (the blueprint grid and the dot matrix since P2.4a and the paper grain since P2.4b are drawn for node-graph films; a 2D vector scene film uses the plain theme canvas since P2.4c, in both renderers), legacy (non-library)
 music and audio clips, panels other than `frame` and `none` (except an `inset` panel holding one StatCounter, TokenStrip, LayerStack, Plot, ScaleBar or AttentionArcs in a film with a scene, P2.6a, P2.6b, P2.5b, P2.5c and P2.8a to P2.8c), more than one block per shot (except a `TextReveal` followed by a `Body`, a `TokenStrip` or a `LayerStack`, P2.5a to P2.5c) and blocks other than
 `TextReveal`, `StatCounter`, `Body`, `TokenStrip`, `LayerStack`, `Plot`, `ScaleBar` and `AttentionArcs` (a `Plot`, `ScaleBar` or `AttentionArcs` only under a headline or alone in an inset, an AttentionArcs note on one line; a `Body` only under a headline, at a measured body size, made of measured word shapes; a `TokenStrip` only under a headline or alone in an inset, with a caption that fits on one line; a `LayerStack` only under a headline or alone in an inset, with no prompt, a label column that fits beside the stack and bar text that fits one line). Blocks on a `none` stage are not drawn by `Film.tsx` and do not count (P2.5e), except an `AnalogyInset`. Those stay on Remotion until their phase.
 
@@ -676,7 +676,7 @@ the fallback for everything not yet native:
 | P2.3 | the node-graph camera angles other than `flat` (`getCameraPerspective`: CSS 3D perspective), a 4 x 4 perspective transform on the stage | planned |
 | P2.4a | the `blueprint-grid` and `subtle-dots` theme textures, lowered to explicit shapes in the `aideos.render/7` underlay (frame space, under the stage), behind a parity journey ([P2.4a](#p24a-the-pattern-theme-textures)) | done |
 | P2.4b | the `paper-fibers` texture of `paper-white`, `parchment` and `charcoal`: Chrome draws it as a flat darkening (the filter's `multiply` blend with the rect's black fill leaves no grain), lowered to that in the `/7` underlay, and a card's backdrop starts from the darkened canvas ([P2.4a](#p24a-the-pattern-theme-textures)) | done |
-| P2.4c | a vector scene film on a textured theme, drawn as Chrome draws it (no texture: the scene's canvas fill covers it), behind a parity journey (a Three stage stays refused) ([P2.4c](#p24c-theme-textures-over-a-scene)) | done |
+| P2.4c | a vector scene film on the plain theme canvas, behind a parity journey (a Three stage stays refused) ([P2.4c](#p24c-theme-textures-over-a-scene)) | done |
 | P2.5a | the compiler's text card, a `TextReveal` headline followed by its `Body` support copy, with Chrome's `text-wrap: pretty` line breaking, behind a parity journey ([P2.5a](#p25a-body-copy-under-a-headline)) | done |
 | P2.5b | the `TokenStrip` device, alone in an inset panel and under a headline on the frame stage (the compiler's device card), behind a parity journey ([P2.5b](#p25b-the-tokenstrip-device)) | done |
 | P2.5c | the `LayerStack` device, alone in an inset panel and under a headline on the frame stage, behind a parity journey ([P2.5c](#p25c-the-layerstack-device)) | done |
@@ -784,23 +784,24 @@ behind it, so for these themes its copy starts from the darkened canvas, not the
 paper-white long 285 from 0.965 to 0.995). Every 15th frame of `node-graph-paper` and `node-graph-charcoal`, long and reel:
 all at or above 0.995 (lowest 0.99513 and 0.99559).
 
-The textures were drawn for node-graph films only until [P2.4c](#p24c-theme-textures-over-a-scene) measured a vector scene
-film on a textured theme (drawn natively, without the texture, as Chrome shows it); a Three stage or a character film on one of these themes is still refused ("the texture over a Three stage has not been
-measured against Remotion yet").
+Native theme textures apply to node-graph films. A [2D scene](#p24c-theme-textures-over-a-scene) uses the plain
+theme canvas. Native support for a Three stage on a textured theme still requires parity measurements.
 
 ### P2.4c theme textures over a scene
 
-`Film.tsx` draws the theme texture layer under the stage for every film, a scene film included. But a 2D scene film's
-`SceneView` paints the theme canvas over its whole frame (its `backgroundColor` and a full-size canvas `rect`) before the scene's
-assets, so in Chrome the texture never shows in a scene film: where the scene leaves the frame bare (the reel's camera shift
-below the scene square, for example) Chrome shows the plain canvas. The emitter therefore writes no underlay for a vector scene
-film; the document is the stage's own version. Until the rail could be switched off this was not measured: the first P2.4c
-emit drew the texture in the `/7` underlay, and the grain it showed below the scene sat under the rail's opaque scrim and in the
-caption band the stage crop leaves out. The journey `backend/journeys/rail_off.journey.ts` measures that band and found it (reel SSIM 0.96886 before this change). The fixtures `test_fixtures/packages/scene-paper-white`
-and `scene-blueprint` are inset-stage on the paper grain and on the blueprint grid (the theme also sets the inset panel's surface
-and the rail's scrim). Measured against Remotion (swangle), every 15th frame of both formats through the end card (118 frames):
-all at or above 0.995, lowest 0.99847. The journey `backend/journeys/scene_textures.journey.ts` pins native selection and 21
-frames per fixture. A Three stage (or a character film) on a textured theme stays refused until measured.
+Both renderers use the plain theme canvas under the assets of a 2D scene. `Film.tsx` skips its theme texture
+layer for a 2D scene, and the native emitter omits the underlay. The authored ground stays in scene space, so
+a landscape raster centered on the square can expose canvas at an edge in Long and below the raster in Reel.
+The rail-off journey (`backend/journeys/rail_off.journey.ts`) also measures the band where the rail would sit.
+The earlier emitter drew the theme texture there and reached SSIM 0.96886 against the plain canvas in Reel.
+
+The scene textures journey (`backend/journeys/scene_textures.journey.ts`) pins native selection and compares
+21 sampled frames each for the `scene-paper-white` and `scene-blueprint` SVG fixtures. An earlier comparison
+against Remotion (swangle) sampled every 15th frame of both formats through the end card and measured
+a minimum of 0.99847 across 118 frames. The journey also compares captioned scenes with a 1920 x 1080
+raster on a 1920 x 1920 stage in `paper-white` and `charcoal`. The fixed crops (1920 x 780 for Long,
+1080 x 1400 for Reel) include exposed canvas. The Reel crop includes the default caption card and rejects a
+render with captions switched off. Every sampled native and Remotion pair must reach SSIM 0.995.
 
 ### P2.5a Body copy under a headline
 

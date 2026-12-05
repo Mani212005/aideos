@@ -11,9 +11,9 @@ import type { NativeFormat } from "../renderIr/emit";
 import type { Film } from "../../src/dl/schema";
 import type { Rgb } from "./harness";
 
-/** Native against Remotion on the stage (above the caption band): the bar of the native parity reports in docs/NATIVE_RENDERER.md. */
+/** Native against Remotion on the stage: the bar of the native parity reports in docs/NATIVE_RENDERER.md. */
 export const STAGE_SSIM_MIN = 0.995;
-/** The stage region compared per format: the frame above the caption band and the chapter rail. */
+/** The fixed stage crop for each format. Both exclude the chapter rail. The Reel crop includes the default caption card. */
 export const STAGE_CROP: Record<NativeFormat, string> = { long: "crop=1920:780:0:0", reel: "crop=1080:1400:0:0" };
 
 /** The golden scale of the native frame set: every frame is box-averaged 4 x 4 (`native/aideos-render/tests/golden.rs`). */
