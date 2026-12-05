@@ -1,0 +1,598 @@
+{
+  "schemaVersion": "1.0.0",
+  "id": "code-cards",
+  "title": "Code cards",
+  "fps": 30,
+  "accent": "#635BFF",
+  "theme": {
+    "background": "smooth-dark",
+    "fontFamily": "geist",
+    "accent": "#635BFF"
+  },
+  "chapters": [
+    "Rack"
+  ],
+  "canvas": {
+    "nodes": [
+      {
+        "id": "rack",
+        "label": "Rack",
+        "x": 160,
+        "y": 200,
+        "w": 280,
+        "h": 124
+      },
+      {
+        "id": "work",
+        "label": "Work",
+        "x": 590,
+        "y": 200,
+        "w": 280,
+        "h": 124
+      }
+    ],
+    "edges": [
+      {
+        "from": "rack",
+        "to": "work"
+      }
+    ]
+  },
+  "shots": [
+    {
+      "id": "open",
+      "ch": "Rack",
+      "dur": 3.0,
+      "stage": "none",
+      "look": "all",
+      "move": "cut",
+      "drift": false,
+      "zoom": 1,
+      "scriptText": "Shot open.",
+      "speed": 1,
+      "blocks": []
+    },
+    {
+      "id": "kicker",
+      "ch": "Rack",
+      "dur": 3.0,
+      "stage": "frame",
+      "look": "all",
+      "move": "pan",
+      "drift": false,
+      "zoom": 1,
+      "scriptText": "Shot kicker.",
+      "speed": 1,
+      "blocks": [
+        {
+          "c": "Kicker",
+          "text": "Native cards"
+        }
+      ]
+    },
+    {
+      "id": "icon",
+      "ch": "Rack",
+      "dur": 3.0,
+      "stage": "frame",
+      "look": "all",
+      "move": "pan",
+      "drift": false,
+      "zoom": 1,
+      "scriptText": "Shot icon.",
+      "speed": 1,
+      "blocks": [
+        {
+          "c": "IconLabel",
+          "text": "rack-01 ready"
+        }
+      ]
+    },
+    {
+      "id": "head-icon",
+      "ch": "Rack",
+      "dur": 3.0,
+      "stage": "frame",
+      "look": "all",
+      "move": "pan",
+      "drift": false,
+      "zoom": 1,
+      "scriptText": "Shot head-icon.",
+      "speed": 1,
+      "blocks": [
+        {
+          "c": "TextReveal",
+          "text": "Every tile has a label",
+          "size": "headline",
+          "accentWord": "label"
+        },
+        {
+          "c": "IconLabel",
+          "text": "tile-a on shelf two"
+        }
+      ]
+    },
+    {
+      "id": "head-divider",
+      "ch": "Rack",
+      "dur": 3.0,
+      "stage": "frame",
+      "look": "all",
+      "move": "pan",
+      "drift": false,
+      "zoom": 1,
+      "scriptText": "Shot head-divider.",
+      "speed": 1,
+      "blocks": [
+        {
+          "c": "TextReveal",
+          "text": "A rule under the headline",
+          "size": "headline",
+          "accentWord": "rule"
+        },
+        {
+          "c": "Divider"
+        }
+      ]
+    },
+    {
+      "id": "progress",
+      "ch": "Rack",
+      "dur": 3.0,
+      "stage": "frame",
+      "look": "all",
+      "move": "pan",
+      "drift": false,
+      "zoom": 1,
+      "scriptText": "Shot progress.",
+      "speed": 1,
+      "blocks": [
+        {
+          "c": "ProgressBar",
+          "value": 0.72,
+          "label": "Queue drained",
+          "chapters": 6
+        }
+      ]
+    },
+    {
+      "id": "progress-full",
+      "ch": "Rack",
+      "dur": 3.0,
+      "stage": "frame",
+      "look": "all",
+      "move": "pan",
+      "drift": false,
+      "zoom": 1,
+      "scriptText": "Shot progress-full.",
+      "speed": 1,
+      "blocks": [
+        {
+          "c": "ProgressBar",
+          "value": 1,
+          "label": "Done"
+        }
+      ]
+    },
+    {
+      "id": "progress-bare",
+      "ch": "Rack",
+      "dur": 3.0,
+      "stage": "frame",
+      "look": "all",
+      "move": "pan",
+      "drift": false,
+      "zoom": 1,
+      "scriptText": "Shot progress-bare.",
+      "speed": 1,
+      "blocks": [
+        {
+          "c": "ProgressBar",
+          "value": 0.4,
+          "chapters": 4
+        }
+      ]
+    },
+    {
+      "id": "code",
+      "ch": "Rack",
+      "dur": 3.0,
+      "stage": "frame",
+      "look": "all",
+      "move": "pan",
+      "drift": false,
+      "zoom": 1,
+      "scriptText": "Shot code.",
+      "speed": 1,
+      "blocks": [
+        {
+          "c": "CodeBlock",
+          "code": "def serve(queue):\n    while queue:\n        job = queue.pop()\n        run(job)",
+          "language": "python",
+          "caption": "worker.py"
+        }
+      ]
+    },
+    {
+      "id": "code-plain",
+      "ch": "Rack",
+      "dur": 3.0,
+      "stage": "frame",
+      "look": "all",
+      "move": "pan",
+      "drift": false,
+      "zoom": 1,
+      "scriptText": "Shot code-plain.",
+      "speed": 1,
+      "blocks": [
+        {
+          "c": "CodeBlock",
+          "code": "npm run build && npm test"
+        }
+      ]
+    },
+    {
+      "id": "code-lang",
+      "ch": "Rack",
+      "dur": 3.0,
+      "stage": "frame",
+      "look": "all",
+      "move": "pan",
+      "drift": false,
+      "zoom": 1,
+      "scriptText": "Shot code-lang.",
+      "speed": 1,
+      "blocks": [
+        {
+          "c": "CodeBlock",
+          "code": "SELECT * FROM jobs;",
+          "language": "sql"
+        }
+      ]
+    },
+    {
+      "id": "head-code",
+      "ch": "Rack",
+      "dur": 3.0,
+      "stage": "frame",
+      "look": "all",
+      "move": "pan",
+      "drift": false,
+      "zoom": 1,
+      "scriptText": "Shot head-code.",
+      "speed": 1,
+      "blocks": [
+        {
+          "c": "TextReveal",
+          "text": "One command ships it",
+          "size": "headline",
+          "accentWord": "ships"
+        },
+        {
+          "c": "CodeBlock",
+          "code": "git push origin main",
+          "caption": "deploy"
+        }
+      ]
+    },
+    {
+      "id": "card-idle",
+      "ch": "Rack",
+      "dur": 3.0,
+      "stage": "frame",
+      "look": "all",
+      "move": "pan",
+      "drift": false,
+      "zoom": 1,
+      "scriptText": "Shot card-idle.",
+      "speed": 1,
+      "blocks": [
+        {
+          "c": "Card",
+          "title": "Rack holds the work",
+          "body": "Servers pull the next request when free.",
+          "tag": "System spec",
+          "state": "idle"
+        }
+      ]
+    },
+    {
+      "id": "card-active",
+      "ch": "Rack",
+      "dur": 3.0,
+      "stage": "frame",
+      "look": "all",
+      "move": "pan",
+      "drift": false,
+      "zoom": 1,
+      "scriptText": "Shot card-active.",
+      "speed": 1,
+      "blocks": [
+        {
+          "c": "Card",
+          "title": "Server is busy",
+          "tag": "Active spec",
+          "state": "active"
+        }
+      ]
+    },
+    {
+      "id": "head-card",
+      "ch": "Rack",
+      "dur": 3.0,
+      "stage": "frame",
+      "look": "all",
+      "move": "pan",
+      "drift": false,
+      "zoom": 1,
+      "scriptText": "Shot head-card.",
+      "speed": 1,
+      "blocks": [
+        {
+          "c": "TextReveal",
+          "text": "One card per rack",
+          "size": "headline",
+          "accentWord": "card"
+        },
+        {
+          "c": "Card",
+          "title": "Rack two",
+          "body": "Holds the overflow.",
+          "tag": "Idle",
+          "state": "idle"
+        }
+      ]
+    },
+    {
+      "id": "body",
+      "ch": "Rack",
+      "dur": 3.0,
+      "stage": "frame",
+      "look": "all",
+      "move": "pan",
+      "drift": false,
+      "zoom": 1,
+      "scriptText": "Shot body.",
+      "speed": 1,
+      "blocks": [
+        {
+          "c": "Body",
+          "text": "The rack holds the work until a server is free to take the next request off the queue in turn."
+        }
+      ]
+    },
+    {
+      "id": "tokens",
+      "ch": "Rack",
+      "dur": 3.0,
+      "stage": "frame",
+      "look": "all",
+      "move": "pan",
+      "drift": false,
+      "zoom": 1,
+      "scriptText": "Shot tokens.",
+      "speed": 1,
+      "blocks": [
+        {
+          "c": "TokenStrip",
+          "tokens": [
+            "p1",
+            "p2",
+            "p3",
+            "p4",
+            "p5",
+            "p6"
+          ],
+          "lit": [
+            1
+          ],
+          "caption": "Cut into patches"
+        }
+      ]
+    },
+    {
+      "id": "stack",
+      "ch": "Rack",
+      "dur": 3.0,
+      "stage": "frame",
+      "look": "all",
+      "move": "pan",
+      "drift": false,
+      "zoom": 1,
+      "scriptText": "Shot stack.",
+      "speed": 1,
+      "blocks": [
+        {
+          "c": "LayerStack",
+          "count": 12,
+          "bottomLabel": "In",
+          "topLabel": "Out"
+        }
+      ]
+    },
+    {
+      "id": "plot",
+      "ch": "Rack",
+      "dur": 3.0,
+      "stage": "frame",
+      "look": "all",
+      "move": "pan",
+      "drift": false,
+      "zoom": 1,
+      "scriptText": "Shot plot.",
+      "speed": 1,
+      "blocks": [
+        {
+          "c": "Plot",
+          "points": [
+            [
+              0,
+              0.1
+            ],
+            [
+              0.3,
+              0.35
+            ],
+            [
+              0.6,
+              0.6
+            ],
+            [
+              1,
+              0.85
+            ]
+          ],
+          "xLabel": "servers",
+          "yLabel": "req/s"
+        }
+      ]
+    },
+    {
+      "id": "scale",
+      "ch": "Rack",
+      "dur": 3.0,
+      "stage": "frame",
+      "look": "all",
+      "move": "pan",
+      "drift": false,
+      "zoom": 1,
+      "scriptText": "Shot scale.",
+      "speed": 1,
+      "blocks": [
+        {
+          "c": "ScaleBar",
+          "ticks": [
+            "1K",
+            "10K",
+            "100K",
+            "1M"
+          ],
+          "value": 0.9,
+          "label": "700K"
+        }
+      ]
+    },
+    {
+      "id": "arcs",
+      "ch": "Rack",
+      "dur": 3.0,
+      "stage": "frame",
+      "look": "all",
+      "move": "pan",
+      "drift": false,
+      "zoom": 1,
+      "scriptText": "Shot arcs.",
+      "speed": 1,
+      "blocks": [
+        {
+          "c": "AttentionArcs",
+          "tokens": [
+            "prompt",
+            "draft",
+            "check",
+            "next"
+          ],
+          "focus": 3,
+          "links": [
+            1,
+            0
+          ],
+          "note": "Next looks back"
+        }
+      ]
+    },
+    {
+      "id": "after",
+      "ch": "Rack",
+      "dur": 3.0,
+      "stage": "none",
+      "look": "all",
+      "move": "zoom-out",
+      "drift": false,
+      "zoom": 1,
+      "scriptText": "Shot after.",
+      "speed": 1,
+      "blocks": []
+    }
+  ],
+  "scene": {
+    "schemaVersion": "1.0.0",
+    "sceneId": "code-cards",
+    "fps": 30,
+    "durationFrames": 1980,
+    "sceneSize": {
+      "w": 1920,
+      "h": 1920
+    },
+    "background": {
+      "assetId": "background",
+      "svgSource": "videos/code-cards/visuals/canvas.svg",
+      "layer": 0,
+      "position": {
+        "x": 960,
+        "y": 960
+      },
+      "scale": 4.8,
+      "rotation": 0,
+      "opacity": 1
+    },
+    "props": [
+      {
+        "assetId": "rack",
+        "svgSource": "videos/code-cards/visuals/rack.svg",
+        "layer": 1,
+        "position": {
+          "x": 760,
+          "y": 700
+        },
+        "scale": 1.1,
+        "rotation": 0,
+        "opacity": 1,
+        "animation": {
+          "timelineId": "rack-motion",
+          "clips": [
+            {
+              "clipId": "rack-in",
+              "targets": [
+                "rack"
+              ],
+              "property": "opacity",
+              "from": 0,
+              "to": 1,
+              "startFrame": 0,
+              "durationFrames": 24,
+              "easing": "expoOut"
+            },
+            {
+              "clipId": "tile-a-move",
+              "targets": [
+                "tile-a"
+              ],
+              "property": "translateX",
+              "from": 0,
+              "to": 300,
+              "startFrame": 20,
+              "durationFrames": 60,
+              "easing": "expoInOut"
+            },
+            {
+              "clipId": "tile-b-move",
+              "targets": [
+                "tile-b"
+              ],
+              "property": "translateX",
+              "from": 0,
+              "to": 200,
+              "startFrame": 150,
+              "durationFrames": 80,
+              "easing": "expoInOut"
+            }
+          ]
+        }
+      }
+    ],
+    "actors": [],
+    "audioSource": "none",
+    "audioDurationMs": 66000
+  }
+}
