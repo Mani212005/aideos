@@ -1,5 +1,5 @@
 /**
- * File Description: The structural contract of the Render IR, the versioned, data-only document between the TypeScript pipeline and the native renderer: `aideos.render/1` (SVG scene films), its strict superset `aideos.render/2` (adds the Three stage's `stage3d` node and the `mesh` asset) the strict superset `aideos.render/3` (adds a pinned picture), `aideos.render/4` (adds opt-in glyph tracks and a 2D shutter) its strict superset `aideos.render/5` (adds colour tracks and a stroke dash offset track on SVG elements, for the node-graph canvas of native Phase 2) its strict superset `aideos.render/6` (adds a native-only transition and seeded particle emitters) its strict superset `aideos.render/7` (adds the `underlay`, frame-space nodes drawn between the background and the stage, for the theme textures of native Phase 2) and its strict superset `aideos.render/8` (svg nodes are allowed in the overlay, for the devices drawn in cards). These zod schemas are the single source: `npm run render-ir:schema` turns them into the committed JSON Schemas the Rust loader embeds, so the two sides cannot describe different documents. Browser-safe (no Node imports).
+ * File Description: The structural contract of the Render IR, the versioned, data-only document between the TypeScript pipeline and the native renderer: `aideos.render/1` (SVG scene films), its strict superset `aideos.render/2` (adds the Three stage's `stage3d` node and the `mesh` asset) the strict superset `aideos.render/3` (adds a pinned picture), `aideos.render/4` (adds opt-in glyph tracks and a 2D shutter) its strict superset `aideos.render/5` (adds colour tracks and a stroke dash offset track on SVG elements, for the node-graph canvas of native Phase 2) its strict superset `aideos.render/6` (adds a native-only transition and seeded particle emitters) its strict superset `aideos.render/7` (adds the `underlay`, frame-space nodes drawn between the background and the stage, for the theme textures of native Phase 2) its strict superset `aideos.render/8` (svg nodes are allowed in the overlay, for the devices drawn in cards) and its strict superset `aideos.render/9` (adds the pinned video asset and the video node drawn in frame space, and the text shadow, for footage). These zod schemas are the single source: `npm run render-ir:schema` turns them into the committed JSON Schemas the Rust loader embeds, so the two sides cannot describe different documents. Browser-safe (no Node imports).
  * Inputs and outputs: nothing at import time -> zod schemas and the TypeScript types inferred from them.
  * Used by: backend/renderIr/validate.ts, backend/renderIr/jsonSchema.ts, backend/renderIr/renderIr.test.ts.
  */
@@ -22,8 +22,10 @@ export const RENDER_IR_VERSION_EFFECTS = "aideos.render/6";
 export const RENDER_IR_VERSION_7 = "aideos.render/7";
 /** The eighth version, a strict superset of the seventh: the overlay may also hold svg nodes (devices drawn in a card; native Phase 2, P2.8). */
 export const RENDER_IR_VERSION_8 = "aideos.render/8";
+/** The ninth version, a strict superset of the eighth: footage (the video asset and node) and the text shadow (native Phase 2, P2.7). */
+export const RENDER_IR_VERSION_9 = "aideos.render/9";
 /** Every version the loaders read; any other value is rejected before the rest of the document is read. */
-export const RENDER_IR_VERSIONS = [RENDER_IR_VERSION, RENDER_IR_VERSION_2, RENDER_IR_VERSION_3, RENDER_IR_VERSION_4, RENDER_IR_VERSION_5, RENDER_IR_VERSION_EFFECTS, RENDER_IR_VERSION_7, RENDER_IR_VERSION_8] as const;
+export const RENDER_IR_VERSIONS = [RENDER_IR_VERSION, RENDER_IR_VERSION_2, RENDER_IR_VERSION_3, RENDER_IR_VERSION_4, RENDER_IR_VERSION_5, RENDER_IR_VERSION_EFFECTS, RENDER_IR_VERSION_7, RENDER_IR_VERSION_8, RENDER_IR_VERSION_9] as const;
 export type RenderIrVersion = (typeof RENDER_IR_VERSIONS)[number];
 
 /** Largest frame index or count a document may carry (about 10 days at 30 fps), so integers stay exact. */
@@ -222,11 +224,13 @@ export interface GroupNode {
 
 export type Node =
   | ImageNode
+  | VideoNode
   | Stage3dNode
   // The `/5` svg node: the `/1` to `/3` node plus the dash offset track and colour tracks, so one type reads every version.
   | z.infer<typeof svgNodeSchemaV5>
   | z.infer<typeof rectNodeSchema>
-  | z.infer<typeof textNodeSchemaV4>
+  // The `/9` text node: `/4`'s plus the optional shadow, so one type reads every version.
+  | z.infer<typeof textNodeSchemaV9>
   | z.infer<typeof railNodeSchema>
   | z.infer<typeof captionsNodeSchema>
   | z.infer<typeof endCardNodeSchema>
@@ -302,9 +306,9 @@ export const renderIrSchema = z.strictObject({
   audio: z.array(audioClipSchema),
 });
 
-/** A loaded document of any version, typed as the `/7` superset (an older document never holds a later version's additions). */
-export type RenderIr = Omit<z.infer<typeof renderIrSchemaV7>, "schema" | "underlay"> & { schema: RenderIrVersion; underlay?: z.infer<typeof renderIrSchemaV7>["underlay"] };
-export type Asset = z.infer<typeof assetSchemaV2>;
+/** A loaded document of any version, typed as the `/9` superset (an older document never holds a later version's additions). */
+export type RenderIr = Omit<z.infer<typeof renderIrSchemaV9>, "schema" | "underlay"> & { schema: RenderIrVersion; underlay?: z.infer<typeof renderIrSchemaV9>["underlay"] };
+export type Asset = z.infer<typeof assetSchemaV9>;
 export type Keyframe = z.infer<typeof keyframeSchema>;
 export type FormatName = "long" | "reel";
 
@@ -797,4 +801,98 @@ export const renderIrSchemaV7 = renderIrSchemaEffects.extend({
  */
 export const renderIrSchemaV8 = renderIrSchemaV7.extend({
   schema: z.literal(RENDER_IR_VERSION_8),
+});
+
+// ---------------------------------------------------------------------------------------------
+// aideos.render/9: footage. Everything above is unchanged `/8`; `/9` adds what follows (native Phase 2, P2.7: imported
+// footage, decoded natively with the frame Remotion's compositor would show).
+// ---------------------------------------------------------------------------------------------
+
+/**
+ * How a video's 8-bit 4:2:0 samples become RGB: the matrix (`bt601` or `bt709`) and the sample range (`limited` 16 to 235,
+ * or `full` 0 to 255). The emitter resolves it as Remotion's compositor does, so the renderer never guesses.
+ */
+export const videoColorSchema = z.strictObject({ matrix: z.enum(["bt601", "bt709"]), range: z.enum(["limited", "full"]) });
+
+/**
+ * A pinned video file: its sha256 (required), its coded size in pixels, the number of frames it holds in presentation order,
+ * and its colour conversion. The renderer refuses a file whose bytes, size, frame count or conversion differ.
+ */
+export const videoAssetSchema = z.strictObject({
+  kind: z.literal("video"),
+  id,
+  path: z.string().min(1),
+  sha256,
+  width: dimension,
+  height: dimension,
+  frameCount: count,
+  color: videoColorSchema,
+});
+
+/** `/9` assets: `/2`'s plus the video. */
+export const assetSchemaV9 = z.discriminatedUnion("kind", [
+  z.strictObject({ kind: z.literal("svg"), ...assetBase, elementIds: z.array(text) }),
+  z.strictObject({ kind: z.literal("font"), ...assetBase, family: text, weight: z.number().int().min(100).max(900) }),
+  z.strictObject({ kind: z.literal("image"), ...assetBase, width: dimension, height: dimension }),
+  z.strictObject({ kind: z.literal("audio"), ...assetBase }),
+  meshAssetSchema,
+  videoAssetSchema,
+]);
+
+/**
+ * A video frame drawn in frame space (the overlay or the underlay): the asset's frame named by the `frames` track (a source
+ * frame index in presentation order, rounded to the nearest whole frame and held inside the clip) is stretched over the
+ * per-format `placement` box, under the node's own tracks and its opacity, like a rect's box.
+ */
+export const videoNodeSchema = z.strictObject({
+  kind: z.literal("video"),
+  ...nodeBase,
+  /** A `video` asset of this document. */
+  asset: id,
+  /** The source frame shown at each film frame, keyed in film frames like every other track. */
+  frames: z.array(keyframeSchema).min(1),
+  tracks: z.array(nodeTrackSchema),
+  placement: perFormat(box),
+});
+
+export type VideoNode = z.infer<typeof videoNodeSchema>;
+
+/** A CSS `text-shadow`: one copy of the run in `color`, offset by `dx`, `dy` render pixels and blurred by the CSS `blur` radius. */
+export const textShadowSchema = z.strictObject({ dx: z.number(), dy: z.number(), blur: z.number().min(0), color });
+
+/** A `/9` text node: `/4`'s plus an optional text shadow. */
+export const textNodeSchemaV9 = textNodeSchemaV4.extend({ shadow: textShadowSchema.optional() });
+
+const groupNodeSchemaV9 = z.strictObject({
+  kind: z.literal("group"),
+  ...nodeBase,
+  x: z.number(),
+  y: z.number(),
+  scale: z.number().gt(0),
+  rotation: z.number(),
+  tracks: z.array(nodeTrackSchema),
+  get children(): z.ZodArray<z.ZodType<Node>> { return z.array(nodeSchemaV9); },
+});
+
+/** Any `/9` node: `/5`'s with the video node and the shadowed text node; a video node is drawn only in frame space (a cross-reference rule). */
+export const nodeSchemaV9: z.ZodType<Node> = z.discriminatedUnion("kind", [
+  svgNodeSchemaV5,
+  rectNodeSchema,
+  textNodeSchemaV9,
+  railNodeSchema,
+  captionsNodeSchema,
+  endCardNodeSchema,
+  stage3dNodeSchema,
+  imageNodeSchema,
+  videoNodeSchema,
+  groupNodeSchemaV9,
+]);
+
+/** The whole `/9` document: `/8` plus the video asset and node and the text shadow. */
+export const renderIrSchemaV9 = renderIrSchemaV8.extend({
+  schema: z.literal(RENDER_IR_VERSION_9),
+  assets: z.array(assetSchemaV9),
+  underlay: z.array(nodeSchemaV9),
+  stage: z.array(nodeSchemaV9),
+  overlay: z.array(nodeSchemaV9),
 });

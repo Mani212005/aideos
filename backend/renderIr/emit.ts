@@ -18,17 +18,18 @@ import { BACKGROUND_THEMES, PALETTE, layoutFor, tokensFor, type DLLayout } from 
 import { DRIFT, EXPO, MS, frames } from "../../src/dl/motion";
 import { compactNumber } from "../../src/dl/numberFormat";
 import { captionWordsForFilm } from "../../src/dl/captionsParser";
-import { resolveCaptionPlacement } from "../../src/dl/captionPlacement";
+import { captionCardRect, resolveCaptionPlacement } from "../../src/dl/captionPlacement";
 import {
   SUBTITLE_FONT_RATIO,
   adjustStageCameraForFormat,
+  getFullScreenHeroLayout,
   getInsetRegion,
   getStageCardRect,
 } from "../../src/dl/fullScreenHeroLayout";
 import { getRetimedAudioRelPath } from "../../src/dl/audio/retime";
 import { buildVoiceTimeline } from "../../src/dl/audio/voiceActivity";
 import { dbGain, effectDuckGain, effectGain, mixSections, sectionEnvelope, soundtrackItem, soundtrackItemSrc, speechGain, usesSectionMixer } from "../../src/dl/audio/sectionMixer";
-import { RENDER_IR_VERSION, RENDER_IR_VERSION_2, RENDER_IR_VERSION_3, RENDER_IR_VERSION_5, RENDER_IR_VERSION_7, RENDER_IR_VERSION_8, ELEMENT_PROPERTIES, IMAGE_ELEMENT_PROPERTIES, ID_PATTERN, type Keyframe, type Node, type RenderIr, type Asset } from "./schema";
+import { RENDER_IR_VERSION, RENDER_IR_VERSION_2, RENDER_IR_VERSION_3, RENDER_IR_VERSION_5, RENDER_IR_VERSION_7, RENDER_IR_VERSION_8, RENDER_IR_VERSION_9, ELEMENT_PROPERTIES, IMAGE_ELEMENT_PROPERTIES, ID_PATTERN, type Keyframe, type Node, type RenderIr, type Asset } from "./schema";
 import { rasterElementIds } from "../../src/dl/scene/raster";
 import { validateRenderIr } from "./validate";
 import { cssColor, hexAlpha, linearKeyframes, rgbHex } from "./irValues";
@@ -41,6 +42,7 @@ export { cssColor, hexAlpha, linearKeyframes };
 import { emitStage3d, stage3dCarryReasons, STAGE_MESH_PATH, type EmittedStage3d } from "./emitStage3d";
 import { emitNodeGraphCanvas, nodeGraphCanvasReasons } from "./emitNodeGraph";
 import { canvasBehindGraph, themeTexture } from "./emitThemeTexture";
+import { analogyInsetReasons, footageAsset, footagePackagePath, heroBlockOf, heroMediaRect, isFootageHeroShot, sourceFrameAt, type FootageProber } from "./emitFootage";
 
 export type NativeFormat = "long" | "reel";
 
@@ -106,6 +108,8 @@ export interface EmitInput {
    * False leaves the rail node out, so the stage shows through where it would be, as Film.tsx does.
    */
   showRail?: boolean;
+  /** Reads a footage clip (a full-screen AnalogyInset's `src`) from disk; required only by a film that plays footage (P2.7). */
+  probeFootage?: FootageProber;
 }
 
 export interface EmitResult {
@@ -177,8 +181,8 @@ export function nativeSupport(film: Film, format: NativeFormat): string[] {
   }
   const uncovered = uncoveredChapters(film, buildTimeline(film));
   if (uncovered.length) reasons.push(`chapters with no shots cannot be drawn on the native rail: ${uncovered.join(", ")}`);
-  if (film.videoClips?.length) reasons.push("imported video clips are Phase 2");
-  if (film.overlayClips?.length) reasons.push("standalone overlay clips are Phase 2");
+  if (film.videoClips?.length) reasons.push("imported video clips (the editor's base plate) are not drawn natively yet");
+  if (film.overlayClips?.length) reasons.push("standalone overlay clips are not drawn natively yet");
   const theme = BACKGROUND_THEMES[film.theme?.background ?? "paper-white"] ?? BACKGROUND_THEMES["paper-white"];
   // Every theme texture (the blueprint grid and the dot matrix since P2.4a, the paper grain since P2.4b) is lowered into the
   // `/7` underlay of a node-graph film, under the stage as Film.tsx draws it. A vector scene uses the plain theme
@@ -189,15 +193,21 @@ export function nativeSupport(film: Film, format: NativeFormat): string[] {
   if (film.music || film.audio || film.sfx?.length || film.audioClips?.length) reasons.push("legacy music, effects and timeline audio clips are not mixed natively (library soundtracks are)");
   const soundtrack = normalizeFilmSoundtrack(film);
   if ((soundtrack.sections.length || soundtrack.sfx.length) && !usesSectionMixer(soundtrack)) reasons.push("path-only legacy soundtrack sections are not mixed natively (library soundtracks are)");
+  const frameSize = FORMAT_SIZE[format];
+  const frameLayout = frameSize ? layoutFor(frameSize.width, frameSize.height, theme) : undefined;
   for (const shot of film.shots) {
+    // P2.7: a full-screen AnalogyInset playing a video on a `frame` stage (the footage hero `footageWiring.ts` wires a B-roll
+    // or an imported clip into) is drawn natively; it covers the whole frame, so the shot's other blocks are never seen and
+    // are not checked. Every other AnalogyInset form stays on Remotion. A shot marked `needsFootage` with no clip wired in
+    // yet draws as any other shot (Film.tsx never reads the flag).
+    if (frameLayout) reasons.push(...analogyInsetReasons(film, shot, format, Number(frameLayout.label(14).fontSize), frameLayout.margin.left, frameSize.width));
     if (shot.stage === "none") {
       // P2.5e: Film.tsx's `Stage` draws nothing for a `none` stage, so its blocks never reach the frame (the screenplay
-      // compiler leaves primitive blocks on such shots). The one exception is a full-screen AnalogyInset hero played from a
-      // frames directory, which Film.tsx overlays on any stage; that and footage stay refused.
-      if (shot.blocks.some((b) => b.c === "AnalogyInset")) reasons.push(`shot ${shot.id}: AnalogyInset blocks are Phase 2`);
-      if (shot.needsFootage) reasons.push(`shot ${shot.id}: footage is Phase 2`);
+      // compiler leaves primitive blocks on such shots). The one exception, a full-screen AnalogyInset hero played from a
+      // frames directory (Film.tsx overlays it on any stage), is refused above.
       continue;
     }
+    if (heroBlockOf(shot)) continue;
     if (shot.stage === "inset") {
       // P2.6a and P2.6b: the measured inset forms are drawn: a scene film's inset holding exactly one StatCounter, on a cut,
       // the first shot, or a shot that opens on a camera move.
@@ -243,7 +253,6 @@ export function nativeSupport(film: Film, format: NativeFormat): string[] {
         reasons.push(`shot ${shot.id}: Body copy word ${JSON.stringify(unmeasured)} is not a measured word shape; only white-space line breaks between measured word shapes (letters and digits, with an optional opening or closing ( ) " ' mark, internal . , ' groups and one trailing . , ; : ! ?) are measured against Chrome`);
       }
     }
-    if (shot.needsFootage) reasons.push(`shot ${shot.id}: footage is Phase 2`);
   }
   if (format !== "long" && format !== "reel") reasons.push(`unknown format ${String(format)}`);
   return reasons;
@@ -368,6 +377,10 @@ interface LayoutCtx {
   metrics: (font: string, size: number) => LineMetrics;
   /** Assets and package files a card generates (a device drawn as its own SVG); collected into the document. */
   extras: { assets: Asset[]; files: PackageFile[] };
+  /** Reads a footage clip by its repo-relative path (P2.7). */
+  probeFootage?: FootageProber;
+  /** Resolves a repo-relative path to the file to stage. */
+  resolvePath: (repoRelative: string) => string;
 }
 
 /** The font asset id of a family at a weight. */
@@ -1151,6 +1164,11 @@ function textCards(ctx: LayoutCtx, timeline: TimedShot[], storyFrames: number, t
     const span = { from: t.from, to: t.to >= storyFrames ? total : Math.min(t.to, total) };
     if (span.to <= span.from) continue;
     const id = `card-${t.index}`;
+    // P2.7: a footage hero covers the whole frame (and so the shot's other blocks and the scene's text scrim).
+    if (isFootageHeroShot(shot)) {
+      cards.push({ kind: "group", id, visible: { fromFrame: span.from, toFrame: span.to }, x: 0, y: 0, scale: 1, rotation: 0, tracks: [], children: footageHeroNodes(ctx, id, t, span, storyFrames) });
+      continue;
+    }
     // A card printed onto a scene has a scrim band behind its type; a node-graph film's frame panel has none (Film.tsx).
     const children: Node[] = inset ? insetPanel(ctx, id) : ctx.film.scene ? [
       {
@@ -1208,6 +1226,60 @@ function textCards(ctx: LayoutCtx, timeline: TimedShot[], storyFrames: number, t
     cards.push({ kind: "group", id, visible: { fromFrame: span.from, toFrame: span.to }, x: 0, y: 0, scale: 1, rotation: 0, tracks: motion ? [motion.panelTrack] : [], children });
   }
   return cards;
+}
+
+/**
+ * The full-screen footage hero (devices.tsx AnalogyInset with `fullScreenHero` and a video `src`, inside Film.tsx's frame
+ * panel): the canvas colour, the clip's frame at Blink's `object-fit: cover` rect (`object-position: 50% 45%`, pixel-snapped)
+ * as a video node whose frames track is the frame `<OffthreadVideo>` shows (its Sequence starts with the shot; through the end
+ * card the story's last frame holds), and `getFullScreenHeroLayout`'s scrim and caption: the uppercase mono label with its text
+ * shadow, placed against the burned-in caption card of the shot (nativeSupport refuses a hero whose caption card could change
+ * sides inside the shot).
+ */
+function footageHeroNodes(ctx: LayoutCtx, id: string, t: TimedShot, span: { from: number; to: number }, storyFrames: number): Node[] {
+  const hero = heroBlockOf(t.shot)!;
+  if (!ctx.probeFootage) throw new Error(`shot ${t.shot.id} plays footage, and the emitter was given no way to read it`);
+  const src = hero.src!;
+  const probe = ctx.probeFootage(src);
+  const assetId = `video-${probe.sha256.slice(0, 16)}`;
+  if (!ctx.extras.assets.some((a) => a.id === assetId)) {
+    ctx.extras.assets.push(footageAsset(assetId, probe, src));
+    ctx.extras.files.push({ path: footagePackagePath(probe.sha256, src), from: ctx.resolvePath(src) });
+  }
+  const { width, height, layout } = ctx;
+  const canvas = ctx.tokens.canvas;
+  const full = { [ctx.format]: { x: 0, y: 0, w: width, h: height } };
+  const storyLast = Math.max(0, storyFrames - 1);
+  const frames = linearKeyframes((f) => sourceFrameAt(probe, Math.min(f, storyLast) - t.from, ctx.fps), span.from, span.to - 1);
+  const size = Number(layout.label(14).fontSize);
+  const captions = ctx.film.subtitles !== false && ctx.film.captions !== "off";
+  const heroLayout = getFullScreenHeroLayout({
+    ...layout,
+    labelHeight: size * 1.6,
+    captionRect: captions ? captionCardRect(ctx.format, width, height, resolveCaptionPlacement(ctx.film, ctx.format, t.shot.id)) : undefined,
+  });
+  const nodes: Node[] = [
+    { kind: "rect", id: `${id}-ground`, fill: canvas, radius: 0, tracks: [], placement: full },
+    { kind: "video", id: `${id}-video`, asset: assetId, frames, tracks: [], placement: { [ctx.format]: heroMediaRect(width, height, probe.width, probe.height) } },
+    {
+      // `heroScrimGradient` writes each stop at a whole percent.
+      kind: "rect", id: `${id}-scrim`, radius: 0, tracks: [],
+      gradient: { stops: heroLayout.scrimStops.map((s) => ({ offset: Math.round(s.offset * 100) / 100, color: hexAlpha(canvas, s.alpha) })) },
+      placement: full,
+    },
+  ];
+  if (hero.caption) {
+    const font = monoId(400);
+    const lineH = blinkNormalLineHeight(ctx.metrics(font, size));
+    const text = hero.caption.toUpperCase();
+    const top = heroLayout.caption.top ?? layout.margin.top;
+    nodes.push({
+      kind: "text", id: `${id}-caption`, text, font, color: hexAlpha(ctx.tokens.ink, 0.72), align: "left", lineHeight: lineH / size, letterSpacing: 0.14, tracks: [],
+      shadow: { dx: 0, dy: layout.px(2), blur: layout.px(12), color: hexAlpha(canvas, 0.9) },
+      placement: { [ctx.format]: { x: heroLayout.caption.left, y: top, w: ctx.width_({ text, font, size, letterSpacing: 0.14 * size }) + size, h: lineH, fontSize: size } },
+    });
+  }
+  return nodes;
 }
 
 /** The Render IR image asset id of a picture asset. */
@@ -1312,7 +1384,7 @@ function build(input: EmitInput, width_: LayoutCtx["width_"], metrics: LayoutCtx
   // Through the end card the story holds its last frame.
   const storyLast = Math.max(0, storyFrames - 1);
   const frozen = (f: number) => Math.min(f, storyLast);
-  const ctx: LayoutCtx = { film, format, width, height, layout, tokens: { ...tokens, ink: rgbHex(tokens.ink), muted: rgbHex(tokens.muted), canvas: rgbHex(tokens.canvas) } as LayoutCtx["tokens"], accent, fps, width_, metrics, extras: { assets: [], files: [] } };
+  const ctx: LayoutCtx = { film, format, width, height, layout, tokens: { ...tokens, ink: rgbHex(tokens.ink), muted: rgbHex(tokens.muted), canvas: rgbHex(tokens.canvas) } as LayoutCtx["tokens"], accent, fps, width_, metrics, extras: { assets: [], files: [] }, probeFootage: input.probeFootage, resolvePath: input.resolvePath };
 
   // The whole picture scales about the frame centre: a held shot's drift and the end card's slow push.
   const frameScale = (f: number) => {
@@ -1418,17 +1490,19 @@ function build(input: EmitInput, width_: LayoutCtx["width_"], metrics: LayoutCtx
   const texture = film.videoClips?.length || film.scene ? null : themeTexture(theme, width, height, holdScale, last);
 
   const audio = resolveAudio(film, delivery);
-  // A device drawn as its own SVG in a card puts an svg node in the overlay, which `/8` allows (a strict superset of `/7`).
+  // A device drawn as its own SVG in a card puts an svg node in the overlay, which `/8` allows (a strict superset of `/7`);
+  // footage puts a video node there, which `/9` adds (a strict superset of `/8`).
+  const footage = ctx.extras.assets.some((a) => a.kind === "video");
   const overlaySvg = ctx.extras.assets.length > 0;
   const ir: RenderIr = {
-    schema: overlaySvg ? RENDER_IR_VERSION_8 : texture ? RENDER_IR_VERSION_7 : stagePart.schema,
+    schema: footage ? RENDER_IR_VERSION_9 : overlaySvg ? RENDER_IR_VERSION_8 : texture ? RENDER_IR_VERSION_7 : stagePart.schema,
     film: { id: film.id, fps, durationFrames: total },
     scene: stagePart.sceneSize,
     formats: { [format]: { width, height } },
     background: ctx.tokens.canvas,
     assets: [...stagePart.assets, ...(texture ? [texture.asset] : []), ...ctx.extras.assets, ...audio.assets],
     camera: stagePart.camera,
-    // `/7` and `/8` documents always carry the underlay list (empty when there is no texture).
+    // `/7` to `/9` documents always carry the underlay list (empty when there is no texture).
     ...(texture ? { underlay: [texture.node] } : overlaySvg ? { underlay: [] } : {}),
     stage: stagePart.stage,
     overlay,
@@ -1665,6 +1739,12 @@ function sceneLastFrame(film: Film, format: NativeFormat): number {
 export function emitRenderIr(input: EmitInput): EmitResult {
   const reasons = nativeSupport(input.film, input.format);
   if (reasons.length) throw new NativeUnsupportedError(reasons);
+  // Both layout passes below read each clip; it is probed (and hashed) once.
+  if (input.probeFootage) {
+    const probe = input.probeFootage;
+    const probes = new Map<string, ReturnType<FootageProber>>();
+    input = { ...input, probeFootage: (src) => probes.get(src) ?? (probes.set(src, probe(src)), probes.get(src)!) };
+  }
   const threeScene = input.film.scene?.renderer === "three" ? input.film.scene : undefined;
   // The stage is evaluated once: both layout passes below share it.
   const stage3d = threeScene ? emitStage3d(threeScene, sceneLastFrame(input.film, input.format) + 1) : undefined;

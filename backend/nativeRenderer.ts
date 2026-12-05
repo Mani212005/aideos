@@ -7,6 +7,7 @@
 import { environment } from "./env";
 import { REPO_ROOT as repositoryRoot } from "./paths";
 
+import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -14,6 +15,8 @@ import { loadSceneAssets } from "./scene/loadSceneAssets";
 import { resolveRepoAssetPath } from "./videoPackageLoader";
 import type { Film } from "../src/dl/schema";
 import { emitRenderIr, type EmitResult, type MeasureReport, type MeasureRequest, type NativeFormat } from "./renderIr/emit";
+import type { FootageProbe } from "./renderIr/emitFootage";
+import { probeFrameTimes, type FrameTimes } from "./media/probe";
 import { runRenderCommand, RENDER_RESERVE_BYTES, type RenderProcessDeps } from "./renderProcess";
 import type { Renderer, RenderProfileSetting, RenderRequest } from "./renderJob";
 import { execFileSyncBounded, spawnSyncBounded } from "./proc";
@@ -81,10 +84,59 @@ export function resolveRepoPath(repoRelative: string): string {
   return path.join(REPO_ROOT, repoRelative);
 }
 
-/** Emits the Render IR of one format of a film, reading its scene artwork from disk; `showRail` false leaves the chapter rail out (Remotion's prop of that name). */
+/** The SHA-256 of a file as lowercase hex, read in chunks so a long clip is never held in memory whole. */
+function sha256File(file: string): string {
+  const hash = crypto.createHash("sha256");
+  const fd = fs.openSync(file, "r");
+  try {
+    const buf = Buffer.alloc(1 << 20);
+    for (let n = fs.readSync(fd, buf); n > 0; n = fs.readSync(fd, buf)) hash.update(buf.subarray(0, n));
+  } finally {
+    fs.closeSync(fd);
+  }
+  return hash.digest("hex");
+}
+
+/**
+ * The colour conversion Remotion's compositor gives a clip (`native/aideos-render/src/footage.rs` `compositor_color`, which the
+ * loader checks the IR against): full range is always BT.601, a tagged BT.709 or BT.601 matrix is used as tagged, and an
+ * untagged clip is BT.709 from 720 rows up, BT.601 below.
+ */
+export function compositorColor(fullRange: boolean, colorSpace: string, height: number): FootageProbe["color"] {
+  if (fullRange) return { matrix: "bt601", range: "full" };
+  if (colorSpace === "bt709") return { matrix: "bt709", range: "limited" };
+  if (colorSpace === "smpte170m" || colorSpace === "bt470bg") return { matrix: "bt601", range: "limited" };
+  return { matrix: height >= 720 ? "bt709" : "bt601", range: "limited" };
+}
+
+/**
+ * Reads what the emitter needs of a footage clip: its pin, size, frame times and colour conversion. A clip ffprobe cannot read
+ * is a `NativeLoadRefusal` (the film goes to Remotion, which reports its own error); every other form the native renderer
+ * does not draw (sound, other pixel formats, HDR, rotation) is refused by the loader's own probe at `check`.
+ */
+export function probeFootage(repoRelative: string): FootageProbe {
+  const file = resolveRepoPath(repoRelative);
+  let facts: FrameTimes;
+  try {
+    facts = probeFrameTimes(file);
+  } catch (error) {
+    throw new NativeLoadRefusal(`the footage ${repoRelative} cannot be read: ${(error as Error).message}`);
+  }
+  const full = facts.pixFmt === "yuvj420p" || facts.colorRange === "pc";
+  return {
+    sha256: sha256File(file),
+    width: facts.width,
+    height: facts.height,
+    pts: facts.pts,
+    timeBase: facts.timeBase,
+    color: compositorColor(full, facts.colorSpace, facts.height),
+  };
+}
+
+/** Emits the Render IR of one format of a film, reading its scene artwork and any footage from disk; `showRail` false leaves the chapter rail out (Remotion's prop of that name). */
 export function emitFilmIr(film: Film, format: NativeFormat, binary = nativeRendererBinary(), options: { showRail?: boolean } = {}): EmitResult {
   const svgSources = film.scene ? loadSceneAssets(film.scene).svgSources : {};
-  return emitRenderIr({ film, format, svgSources, measure: binaryMeasurer(binary), resolvePath: resolveRepoPath, showRail: options.showRail });
+  return emitRenderIr({ film, format, svgSources, measure: binaryMeasurer(binary), resolvePath: resolveRepoPath, showRail: options.showRail, probeFootage });
 }
 
 /** Writes an emitted IR and its files into `dir` (hard links for large files where the filesystem allows). */

@@ -1,5 +1,5 @@
 <!--
-File Description: Reference for the native renderer `native/aideos-render` (R2 and R4 of Phase 1 of the native renderer plan): what it draws, how a frame is evaluated, the semantics it gives the parts of the Render IR that the IR leaves open, the SVG subset it supports, whole-film rendering and text measurement, the TypeScript emitter and the renderer choice every render job makes (native for supported films, Remotion otherwise, the kill switch), the Three stage's Phase 4 steps (P4.1 carries it in `aideos.render/2`, P4.2 draws it for one performer in the cel treatment with the CPU rasterizer in `raster/stage3d/`, P4.3 draws several performers, Pip and Marlo, P4.4 draws the dots-v1 treatment), pictures (the illustrated stage, phase 1, `aideos.render/3`: drawing, the pin, the load check and fallback, parity and speed), opt-in 2D effects (`aideos.render/4`: glyph tracks and the shutter), Phase 2 (its steps; P2.1 draws the SVG filter subset of glows and drop shadows, with its parity; P2.2a carries colour and dash offset tracks in `aideos.render/5`, P2.2b emits the node-graph canvas, P2.2c draws flat node-graph films natively), determinism, the exact Skia dependency (pinned feature set, prebuilt binary, CI cache, source-build fallback) and the commands that build, test and run it.
+File Description: Reference for the native renderer `native/aideos-render` (R2 and R4 of Phase 1 of the native renderer plan): what it draws, how a frame is evaluated, the semantics it gives the parts of the Render IR that the IR leaves open, the SVG subset it supports, whole-film rendering and text measurement, the TypeScript emitter and the renderer choice every render job makes (native for supported films, Remotion otherwise, the kill switch), the Three stage's Phase 4 steps (P4.1 carries it in `aideos.render/2`, P4.2 draws it for one performer in the cel treatment with the CPU rasterizer in `raster/stage3d/`, P4.3 draws several performers, Pip and Marlo, P4.4 draws the dots-v1 treatment), pictures (the illustrated stage, phase 1, `aideos.render/3`: drawing, the pin, the load check and fallback, parity and speed), opt-in 2D effects (`aideos.render/4`: glyph tracks and the shutter), Phase 2 (its steps; P2.1 draws the SVG filter subset of glows and drop shadows, with its parity; P2.2a carries colour and dash offset tracks in `aideos.render/5`, P2.2b emits the node-graph canvas, P2.2c draws flat node-graph films natively; P2.7 draws footage, `aideos.render/9`), determinism, the exact Skia dependency (pinned feature set, prebuilt binary, CI cache, source-build fallback) and the commands that build, test and run it.
 -->
 
 # Native renderer (`native/aideos-render`)
@@ -36,6 +36,7 @@ Version `/6` adds native-only SkSL fade and wipe transitions and seeded scene-sp
 | Raster: stage and overlay, SVG drawing, chrome (rail, captions, end card), fonts | `native/aideos-render/src/raster/` |
 | Three stage rasterizer (graph pose, face painting, triangle setup, tile raster) | `native/aideos-render/src/raster/stage3d/` (`pose.rs`, `face.rs`, `setup.rs`, `tiles.rs`) |
 | Public `Renderer` (asset loading, checks, picture decode and pin check, CPU render, PNG) | `native/aideos-render/src/renderer.rs`, `src/sha256.rs` |
+| Footage (`/9`): pin and probe check, ffmpeg decode with accurate seek, the shared frame cache, the compositor's YUV to RGB conversion | `native/aideos-render/src/footage.rs` |
 | Optional GPU path (feature `gpu`) | `native/aideos-render/src/gpu.rs` |
 | Whole-film render: worker threads, RGBA to I420, in-order hand-off to the R3 encoder, audio plan from the IR | `native/aideos-render/src/video.rs` |
 | Text measurement for the emitter | `native/aideos-render/src/measure.rs` |
@@ -140,7 +141,7 @@ in the IR (a new field, never a quiet change) where parity with the Remotion ren
 | `text` placement | laid out to the box width, top aligned at the box top; not clipped to the box height |
 | Caption phrase end | trimmed to the next phrase's start when either phrase's span has a `w` (an owner-chosen card), as `buildCaptionPhrases` does for a non-default placement |
 | Caption words not yet spoken | the primary colour at 38% (KineticSubtitles uses white at 38%) |
-| Caption card | KineticSubtitles' card: 12 x 28 px padding, 16 px radius, 1 px white 12% border, the shadow, a 16 px backdrop blur (skipped while the phrase fades, as Chrome isolates a partly transparent element's backdrop), rows balanced to two lines; the card is as wide as the phrase on one row, capped at 92% of the placement width, and a wrapped phrase keeps the capped width (`text-wrap: balance` evens the rows but never narrows the box); its edges snap to whole pixels as Chrome snaps a box (the left and right edges in the frame of the `translateX(-50%)` container, the top and bottom on the page); nothing is clipped to the card's content box, so the active word's spring scale and glow reach into the padding |
+| Caption card | KineticSubtitles' card: 12 x 28 px padding, 16 px radius, 1 px white 12% border, the shadow (an exact Gaussian of deviation 16, cached per card size, since P2.7: Skia's three-box mask blur left the tail a few levels off, which shows over footage), a 16 px backdrop blur of what lies inside the card's border box mirrored across its edges, as Chrome blurs it (skipped while the phrase fades, as Chrome isolates a partly transparent element's backdrop), rows balanced to two lines; the card is as wide as the phrase on one row, capped at 92% of the placement width, and a wrapped phrase keeps the capped width (`text-wrap: balance` evens the rows but never narrows the box); its edges snap to whole pixels as Chrome snaps a box (the left and right edges in the frame of the `translateX(-50%)` container, the top and bottom on the page); nothing is clipped to the card's content box, so the active word's spring scale and glow reach into the padding |
 | Rail | the `scrim` colour fades out over the top 44% of `scrimHeight`; the label row is at the top of the box in `labelColor` and the bar at its bottom, filled in `ink` over `trackColor`; the reel's continuous bar fills over `progressFrames` (the film duration when absent); segment gap 8 px, bar 2 px (long) or 3 px (reel), scaled by width / 1920 (long) or width / 1080 (reel) like `useLayout().px`. `accent` is not drawn (Film.tsx fills with the label colour) |
 | End card colours and faces | `surface`, `hairline`, `muted` and `chipFont` when the IR gives them (the emitter always does: the theme's surface, hairline and muted, JetBrains Mono 700 chips over a 400 label and handle); when absent, panel surface: the dim colour made opaque and mixed 6% toward `ink`; hairline: `ink` at 12%; label and handle: `ink` at 60%; chips in `monoFont`; LIKE outline: `ink` at 35%, a 2 px border added to the chip's width and content offset (the chip's width is auto); pill text: whichever of the opaque dim colour and `ink` contrasts more with `fill` (`readableInkOn`) |
 | End card timing | EndCard.tsx: the dim settles over 600 ms from `visible.fromFrame`, parts enter 150 ms in on the one entrance (400 ms, 70 ms stagger, 12 px rise), the pill presses for 360 ms from `pressFrame` |
@@ -379,12 +380,13 @@ differ per format.
 | The rail | `rail` with the label in the muted colour, the bar in ink, chapters spanning their shots, `progressFrames` set to the story; no rail node when the render asks for `showRail` false (Remotion's composition prop: `aideos render` and `aideos reel` read it from `--props` for either renderer), so the stage shows where the rail was, as Film.tsx draws it. `backend/journeys/rail_off.journey.ts` measures the light paper fixture with the rail off against Remotion on the stage and in the rail band |
 | The end card | `endCard` with the `getEndCardLayout` geometry, the configured copy, `subscribePressFrame`, and the theme's surface, hairline, muted colour and faces |
 | Burned-in kinetic captions (`KineticSubtitles`) | a `captions` node: the film's caption words plus the end card's spoken line, white text, the accent as the highlight, the component's `rgba(10, 15, 29, 0.88)` card (quantized to 8-bit alpha), Geist 600 (the component asks for 700, but `tokens.ts` loads Geist at 300 to 600 only, so Chrome draws the 600 face and the emitter matches the render), `round(min(width, height) * 0.042)` px, and one placement span per shot where the resolved `captionPlacement` changes (read at a phrase's first word, as `captionPlacementAt` does). Words starting after the delivered length are dropped and a word's end is capped at it |
+| A full-screen footage hero (an AnalogyInset with `fullScreenHero` and a video `src`, P2.7) | in the shot's card group: the canvas colour, a `/9` `video` node at Blink's `object-fit: cover` rect whose `frames` track is the frame `<OffthreadVideo>` shows, the hero scrim as a `gradient` rect, and the uppercase mono caption as a `text` node with its text `shadow` (see [P2.7](#p27-footage-heroes)) |
 | The frame's 1 px hairline | a stroked `rect` |
 | Narration, end-card line, library music sections, library effects | audio clips with gain 1 and the level as a per-frame linear envelope: `voiceLevel`'s ramps; `mixSections`, `sectionEnvelope` and `speechGain` (ducking under the measured speech); `effectGain` with `effectDuckGain` (transition effects are ducked under the same speech; other effects keep their cap) |
 
 Text is measured with `aideos-render measure`, so layout and drawing share one set of metrics. The emitter
 refuses (with every reason, `nativeSupport`) a node-graph film with a CSS 3D camera angle (a flat one is drawn since P2.2c), an actor scene, sub-group
-rotation, a scene asset with no SVG source, a chapter with no shots, imported footage and overlay clips, a textured theme over a Three stage (the blueprint grid and the dot matrix since P2.4a and the paper grain since P2.4b are drawn for node-graph films; a 2D vector scene film uses the plain theme canvas since P2.4c, in both renderers), legacy (non-library)
+rotation, a scene asset with no SVG source, a chapter with no shots, imported video clips (the editor's base plate) and overlay clips, any AnalogyInset but a full-screen one playing a video on a `frame` stage (P2.7; on a `none` stage it is not drawn, except the frames-directory hero, which stays refused), a textured theme over a Three stage (the blueprint grid and the dot matrix since P2.4a and the paper grain since P2.4b are drawn for node-graph films; a 2D vector scene film uses the plain theme canvas since P2.4c, in both renderers), legacy (non-library)
 music and audio clips, panels other than `frame` and `none` (except an `inset` panel holding one StatCounter, TokenStrip, LayerStack, Plot, ScaleBar or AttentionArcs in a film with a scene, P2.6a, P2.6b, P2.5b, P2.5c and P2.8a to P2.8c), more than one block per shot (except a `TextReveal` followed by a `Body`, a `TokenStrip` or a `LayerStack`, P2.5a to P2.5c) and blocks other than
 `TextReveal`, `StatCounter`, `Body`, `TokenStrip`, `LayerStack`, `Plot`, `ScaleBar` and `AttentionArcs` (a `Plot`, `ScaleBar` or `AttentionArcs` only under a headline or alone in an inset, an AttentionArcs note on one line; a `Body` only under a headline, at a measured body size, made of measured word shapes; a `TokenStrip` only under a headline or alone in an inset, with a caption that fits on one line; a `LayerStack` only under a headline or alone in an inset, with no prompt, a label column that fits beside the stack and bar text that fits one line). Blocks on a `none` stage are not drawn by `Film.tsx` and do not count (P2.5e), except an `AnalogyInset`. Those stay on Remotion until their phase.
 
@@ -737,7 +739,8 @@ the fallback for everything not yet native:
 | P2.8b | the `ScaleBar` device, alone in an inset and under a headline, its svg at its pixel-snapped box, behind a parity journey ([P2.8b](#p28b-the-scalebar-device)) | done |
 | P2.8c | the `AttentionArcs` device, alone in an inset and under a headline, behind a parity journey ([P2.8c](#p28c-the-attentionarcs-device)) | done |
 | P2.8 | the other svg devices without the serif font (ScaleBar, AttentionArcs, VectorSpace, Distribution where it sets no serif), one PR per family; MatrixGrid, Math and the serif Distribution stay refused (the italic serif is the owner's design-language decision) | planned |
-| P2.7 | imported footage and overlay clips (ffmpeg decode with accurate seek) | planned |
+| P2.7a | Render IR `/9` (the pinned `video` asset, the `video` node drawn in frame space, the text shadow) and the full-screen footage hero: ffmpeg decode with accurate seek and the compositor's own conversion, frame-exact against Remotion's `<OffthreadVideo>`, behind a parity journey ([P2.7](#p27-footage-heroes)) | done |
+| P2.7 | the editor's imported video clips (the base plate under the canvas, with trim, speed, opacity and sound), standalone overlay clips (text, image, subtitle), footage with a sound track, a still-image or frames-directory hero, the non-hero AnalogyInset | planned |
 
 The paper-rip transition every node-graph film names by default is a retired no-op (`PaperRip.tsx`), so it needs no
 native work. The editor preview (WASM) and the Node addon are the later Remotion-removal step, not Phase 2 here.
@@ -1042,6 +1045,67 @@ Measured against Remotion (swangle), 76 frames over both formats (every second f
 the end card): all at or above 0.995, lowest 0.99847; mid-fade pixels agree exactly (the panel at 152: 15, 15, 17 in both).
 The journey `backend/journeys/inset_panel.journey.ts` adds the fixture with 33 frames. An inset with no block, an inset in a
 node-graph film and an inset holding anything but one StatCounter stay refused.
+
+### P2.7 footage heroes
+
+A shot that plays footage is a `frame` shot whose blocks start with a full-screen `AnalogyInset` (`fullScreenHero`, a video
+`src`): `footageWiring.ts` wires every finished B-roll clip and every clip a user imports into its shot this way. `Film.tsx`
+gives it the whole frame (no margins, no panel): the canvas colour, the clip through `<OffthreadVideo>` with `object-fit:
+cover` and `object-position: 50% 45%` in a Sequence that starts with the shot, the top and bottom scrim of
+`getFullScreenHeroLayout`, and the caption, an uppercase mono label (`label(14)`, `inkAt(0.72)`, a `0 2px 12px` text shadow
+in the canvas colour at 0.9) in the top margin, or in the bottom one when the burned-in caption card sits in the top half.
+The hero covers the shot's other blocks, and the shot drifts like any other. The emitter (`backend/renderIr/emitFootage.ts`)
+writes it into the shot's card group as a canvas rect, a `/9` `video` node, the scrim as a `gradient` rect and a `text` node
+with its `shadow`; the clip is staged in the package as `footage/<sha256>.<ext>` and pinned. Each part was measured against
+Remotion's own pieces:
+
+- **Which frame.** `<OffthreadVideo>` asks its compositor for the time `frame / fps` into the Sequence; the compositor
+  returns the frame whose presentation time is nearest (the later one on a tie, the last frame past the end), comparing in
+  the stream's time base. Measured on clips at 12.5, 15, 16, 24 and 29.97 fps in a 30 fps film, ties included (a 15 fps
+  clip lands every other film frame exactly between two source frames). The emitter computes the same choice from the
+  clip's probed presentation times and writes it as the node's `frames` track, so the renderer only decodes a named frame.
+- **Decoding.** `native/aideos-render/src/footage.rs` runs ffmpeg as a subprocess and reads raw 4:2:0 frames (the
+  decoder's own output, bit-exact by the codec's specification); a frame out of order is an accurate seek to the middle
+  between it and the frame before (so the first frame ffmpeg keeps is exactly the one asked for), `-fps_mode passthrough`
+  (`-vsync` before ffmpeg 5.1) keeps a variable frame rate's frames as they are, and one decoder and a frame cache per clip
+  (128 MB, at least 16 frames) serve every worker thread of `video`.
+- **Colour.** The compositor converts with swscale: BT.709 for a tagged BT.709 clip, BT.601 for a tagged BT.601 one
+  (smpte170m, bt470bg), and for an untagged clip BT.709 from 720 rows up, BT.601 below; a full-range clip (`yuvj420p` or
+  tagged `pc`) is always BT.601 full range. The renderer converts itself with swscale's SIMD arithmetic (each term a 16-bit
+  multiply-high of the sample shifted left by 3 against the 3.13 coefficient, the sum saturated, one chroma sample per
+  2 x 2 block), which equals ffmpeg on all 16.7 million (Y, U, V) triples in each mode (`tests/footage.rs`) and was bit
+  for bit the compositor's frame on every clip measured (832 x 480, 1278 x 720, 1280 x 718, 1920 x 1080, 576 x 1024, full and
+  limited range, tagged and untagged, after a seek), so the result does not depend on the ffmpeg version installed.
+- **Placement.** Blink paints the frame image into `LayoutSize::FitToAspectRatio`'s cover size in LayoutUnits, offset by
+  the truncated percentage of the leftover space, pixel-snapped (`ToPixelSnappedRect`): a 832 x 480 clip covers the long
+  frame at (0, -12) 1920 x 1107 and the reel at (-1124, 0) 3328 x 1920. Sampled bilinearly, as Chrome samples the enlarged
+  image: without the scrim and the chrome the long frame matched at SSIM 0.99995 and the reel at 0.9998 (Mitchell, Catmull-Rom
+  and nearest measured further off).
+- **Refused at load** (the film goes to Remotion with the reason): a file whose bytes, size, frame count or colour
+  conversion differ from the IR, a sound track (Remotion mixes a hero's sound into the film; native footage plays none yet),
+  a pixel format other than 8-bit 4:2:0, an HDR or other non-SDR transfer, primaries or matrix (Remotion tone-maps them), a
+  rotation, a non-square sample aspect ratio, an odd size, more than one video stream, a first frame not at time 0.
+  `nativeSupport` refuses the hero forms not measured: a still image or a frames directory as its source, a `delayFrames`
+  start, a hero on a stage other than `frame`, two AnalogyInsets in a shot, a caption that would wrap, and a caption that
+  would change margins inside its shot.
+
+Over footage the burned-in caption card showed two approximations that a plain canvas hides: its `box-shadow` (`0 12px 32px`
+at 45% black) was Skia's three-box mask blur, whose tail sits a few levels off Chrome's exact Gaussian over bright footage
+(reel hero frames 0.984 to 0.988), and its backdrop blur sampled everything behind the card with clamped edges, where Chrome
+blurs only the card's border box, mirrored. The card now draws the shadow as an exact Gaussian (deviation 16, the kernel to
+three deviations, cached per card size) and the backdrop as Chrome does; the native goldens are unchanged.
+
+The fixture `test_fixtures/packages/footage-hero` (a scene film on smooth-dark) holds a B-roll-shaped hero (832 x 480, 16 fps,
+untagged, a lavfi Mandelbrot zoom), a text card, and an imported-shaped hero (1280 x 720, 24 fps, tagged BT.709, lavfi
+`testsrc2`) as the last shot, held under the end card; both clips are generated (`footage/README.md` has the commands).
+Measured against Remotion (swangle), every 10th frame from 0 to 470 in both formats: all at or above 0.995, lowest reel 390 at
+0.99816 (96 frames, with the gradient dither of #363); before that dither every 10th frame of both whole videos measured at least 0.99532 (104 frames).
+The journey `backend/journeys/footage_hero.journey.ts` pins native selection and 37 frames.
+Footage costs speed: the long cut renders at 24 frames a second (41 for the same film without footage), memory unchanged.
+
+Not native yet (P2.7, next): the editor's imported video clips (`film.videoClips`, the base plate under the canvas, with
+trim, speed, opacity and their own sound), standalone overlay clips, footage with a sound track, a still-image or
+frames-directory hero, and the AnalogyInset that is not full-screen.
 
 ### P2.1 SVG filters: glow and drop shadow
 

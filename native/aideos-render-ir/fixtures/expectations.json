@@ -14,7 +14,8 @@
     "valid/effects-type.json",
     "valid/effects-nested-type.json",
     "valid/underlay.json",
-    "valid/overlay-svg.json"
+    "valid/overlay-svg.json",
+    "valid/video-footage.json"
   ],
   "invalid": {
     "invalid/bad-colour.json": {
@@ -472,7 +473,7 @@
     },
     "invalid/unsupported-version.json": {
       "kind": "unsupported_version",
-      "found": "aideos.render/9"
+      "found": "aideos.render/10"
     },
     "invalid/wrong-type.json": {
       "kind": "invalid_document",
@@ -627,6 +628,43 @@
         {
           "code": "node_not_allowed",
           "path": "/overlay/0/children/0/kind"
+        }
+      ]
+    },
+    "invalid/v8-video.json": {
+      "kind": "invalid_document",
+      "issues": [
+        {
+          "code": "schema"
+        }
+      ]
+    },
+    "invalid/video-unpinned.json": {
+      "kind": "invalid_document",
+      "issues": [
+        {
+          "code": "schema"
+        }
+      ]
+    },
+    "invalid/video-references.json": {
+      "kind": "invalid_document",
+      "issues": [
+        {
+          "code": "asset_kind_mismatch",
+          "path": "/underlay/0/asset"
+        },
+        {
+          "code": "missing_format_entry",
+          "path": "/overlay/0/children/0/placement/reel"
+        },
+        {
+          "code": "value_out_of_range",
+          "path": "/overlay/0/children/0/frames/3/value"
+        },
+        {
+          "code": "node_not_allowed",
+          "path": "/stage/0/kind"
         }
       ]
     }
