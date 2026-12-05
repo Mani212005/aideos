@@ -389,6 +389,8 @@ pub enum Node {
     Svg(SvgNode),
     /// A pinned picture on the stage (`aideos.render/3`).
     Image(ImageNode),
+    /// A frame of pinned footage drawn in frame space (`aideos.render/9`).
+    Video(VideoNode),
     Rect(RectNode),
     Text(TextNode),
     Rail(RailNode),
@@ -405,6 +407,7 @@ impl Node {
         match self {
             Node::Svg(n) => &n.id,
             Node::Image(n) => &n.id,
+            Node::Video(n) => &n.id,
             Node::Rect(n) => &n.id,
             Node::Text(n) => &n.id,
             Node::Rail(n) => &n.id,
@@ -420,6 +423,7 @@ impl Node {
         match self {
             Node::Svg(n) => n.visible.as_ref(),
             Node::Image(n) => n.visible.as_ref(),
+            Node::Video(n) => n.visible.as_ref(),
             Node::Rect(n) => n.visible.as_ref(),
             Node::Text(n) => n.visible.as_ref(),
             Node::Rail(n) => n.visible.as_ref(),
@@ -435,6 +439,7 @@ impl Node {
         match self {
             Node::Svg(_) => "svg",
             Node::Image(_) => "image",
+            Node::Video(_) => "video",
             Node::Rect(_) => "rect",
             Node::Text(_) => "text",
             Node::Rail(_) => "rail",
@@ -494,6 +499,33 @@ pub struct ImageNode {
     pub element_tracks: Vec<ElementTrack>,
 }
 
+/// A frame of pinned footage in frame space (`aideos.render/9`): the source frame the `frames` track names at this film frame
+/// (rounded to a whole frame and held inside the clip) is stretched over the per-format `placement` box, under the node's
+/// tracks and opacity.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct VideoNode {
+    pub id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub visible: Option<Visible>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub opacity: Option<f64>,
+    pub asset: String,
+    pub frames: Vec<Keyframe>,
+    pub tracks: Vec<NodeTrack>,
+    pub placement: PerFormat<Rect>,
+}
+
+/// A CSS `text-shadow` on a text run (`aideos.render/9`): a copy in `color`, offset by `dx`, `dy` render pixels, blurred by the CSS blur radius.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TextShadow {
+    pub dx: f64,
+    pub dy: f64,
+    pub blur: f64,
+    pub color: String,
+}
+
 /// A rounded rectangle in frame space.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -549,6 +581,9 @@ pub struct TextNode {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub glyph_tracks: Option<Vec<GlyphTrack>>,
     pub placement: PerFormat<TextBox>,
+    /// `/9`: an optional text shadow; absent means none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shadow: Option<TextShadow>,
 }
 
 /// One track on a shaped glyph in paint order.
@@ -673,6 +708,8 @@ pub enum Asset {
     Image(ImageAsset),
     Audio(AudioAsset),
     Mesh(MeshAsset),
+    /// Pinned footage (`aideos.render/9`).
+    Video(VideoAsset),
 }
 
 impl Asset {
@@ -684,6 +721,7 @@ impl Asset {
             Asset::Image(a) => &a.id,
             Asset::Audio(a) => &a.id,
             Asset::Mesh(a) => &a.id,
+            Asset::Video(a) => &a.id,
         }
     }
 
@@ -695,6 +733,7 @@ impl Asset {
             Asset::Image(a) => &a.path,
             Asset::Audio(a) => &a.path,
             Asset::Mesh(a) => &a.path,
+            Asset::Video(a) => &a.path,
         }
     }
 
@@ -706,6 +745,7 @@ impl Asset {
             Asset::Image(_) => "image",
             Asset::Audio(_) => "audio",
             Asset::Mesh(_) => "mesh",
+            Asset::Video(_) => "video",
         }
     }
 }
@@ -743,6 +783,43 @@ pub struct ImageAsset {
     pub sha256: Option<String>,
     pub width: Whole,
     pub height: Whole,
+}
+
+/// How a video's 8-bit 4:2:0 samples become RGB (`aideos.render/9`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct VideoColor {
+    pub matrix: VideoMatrix,
+    pub range: VideoRange,
+}
+
+/// The YUV to RGB matrix of a video.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum VideoMatrix {
+    Bt601,
+    Bt709,
+}
+
+/// The sample range of a video: limited (16 to 235) or full (0 to 255).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum VideoRange {
+    Limited,
+    Full,
+}
+
+/// Pinned footage (`aideos.render/9`): its sha256, coded size, frame count in presentation order and colour conversion.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct VideoAsset {
+    pub id: String,
+    pub path: String,
+    pub sha256: String,
+    pub width: Whole,
+    pub height: Whole,
+    pub frame_count: Whole,
+    pub color: VideoColor,
 }
 
 /// An audio file.

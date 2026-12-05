@@ -1,0 +1,200 @@
+{
+  "schema": "aideos.render/9",
+  "film": {
+    "id": "footage",
+    "fps": 30,
+    "durationFrames": 90
+  },
+  "scene": {
+    "width": 1920,
+    "height": 1920
+  },
+  "formats": {
+    "long": {
+      "width": 1920,
+      "height": 1080
+    },
+    "reel": {
+      "width": 1080,
+      "height": 1920
+    }
+  },
+  "background": "#0B0D10",
+  "assets": [
+    {
+      "kind": "video",
+      "id": "clip",
+      "path": "footage/clip.mp4",
+      "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+      "width": 832,
+      "height": 480,
+      "frameCount": 48,
+      "color": {
+        "matrix": "bt601",
+        "range": "limited"
+      }
+    },
+    {
+      "kind": "video",
+      "id": "plate",
+      "path": "footage/plate.mp4",
+      "sha256": "1111111111111111111111111111111111111111111111111111111111111111",
+      "width": 1920,
+      "height": 1080,
+      "frameCount": 120,
+      "color": {
+        "matrix": "bt709",
+        "range": "full"
+      }
+    },
+    {
+      "kind": "font",
+      "id": "mono-400",
+      "path": "fonts/JetBrainsMono-latin.ttf",
+      "family": "JetBrains Mono",
+      "weight": 400
+    }
+  ],
+  "underlay": [
+    {
+      "kind": "video",
+      "id": "base-plate",
+      "asset": "plate",
+      "opacity": 0.8,
+      "frames": [
+        {
+          "frame": 0,
+          "value": 0,
+          "ease": "linear"
+        },
+        {
+          "frame": 90,
+          "value": 90
+        }
+      ],
+      "tracks": [],
+      "placement": {
+        "long": {
+          "x": 0,
+          "y": 0,
+          "w": 1920,
+          "h": 1080
+        },
+        "reel": {
+          "x": -1166,
+          "y": 0,
+          "w": 3413,
+          "h": 1920
+        }
+      }
+    }
+  ],
+  "stage": [],
+  "overlay": [
+    {
+      "kind": "group",
+      "id": "hero",
+      "visible": {
+        "fromFrame": 30,
+        "toFrame": 90
+      },
+      "x": 0,
+      "y": 0,
+      "scale": 1,
+      "rotation": 0,
+      "tracks": [
+        {
+          "property": "scale",
+          "keyframes": [
+            {
+              "frame": 30,
+              "value": 1,
+              "ease": "linear"
+            },
+            {
+              "frame": 90,
+              "value": 1.02
+            }
+          ]
+        }
+      ],
+      "children": [
+        {
+          "kind": "video",
+          "id": "hero-video",
+          "asset": "clip",
+          "frames": [
+            {
+              "frame": 30,
+              "value": 0,
+              "ease": "linear"
+            },
+            {
+              "frame": 60,
+              "value": 16,
+              "ease": "hold"
+            },
+            {
+              "frame": 61,
+              "value": 17,
+              "ease": "linear"
+            },
+            {
+              "frame": 89,
+              "value": 47
+            }
+          ],
+          "tracks": [],
+          "placement": {
+            "long": {
+              "x": 0,
+              "y": -12,
+              "w": 1920,
+              "h": 1107
+            },
+            "reel": {
+              "x": -1124,
+              "y": 0,
+              "w": 3328,
+              "h": 1920
+            }
+          }
+        },
+        {
+          "kind": "text",
+          "id": "hero-caption",
+          "text": "SYNTHETIC TEST PATTERN",
+          "font": "mono-400",
+          "color": "#E2E8F0B8",
+          "align": "left",
+          "lineHeight": 1.32,
+          "letterSpacing": 0.14,
+          "tracks": [],
+          "shadow": {
+            "dx": 0,
+            "dy": 2,
+            "blur": 12,
+            "color": "#0B0D10E6"
+          },
+          "placement": {
+            "long": {
+              "x": 96,
+              "y": 96,
+              "w": 400,
+              "h": 22,
+              "fontSize": 14.7
+            },
+            "reel": {
+              "x": 64,
+              "y": 120,
+              "w": 300,
+              "h": 14,
+              "fontSize": 10.5
+            }
+          }
+        }
+      ]
+    }
+  ],
+  "audio": []
+}
