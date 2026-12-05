@@ -91,6 +91,24 @@ metrics: [{font, size}]}` and prints `{widths, metrics: [{baseline, height, asce
 single-line width (letter spacing follows every glyph, as in CSS) and each face's `line-height: normal`
 metrics, in whole pixels as browsers round them.
 
+## Review and design-check helpers (Slice 7 of the Remotion removal)
+
+Four helpers that once shelled out to Remotion or headless Chrome run on the native tools. Each keeps its old route as a
+fallback for a machine without the built binaries, and the two that depend on a film also for a film `nativeSupport`
+refuses, so a later slice can delete the fallback once nothing needs it.
+
+| Helper | Native route | Fallback (until removed) |
+| --- | --- | --- |
+| `backend/review/captionMeasurements.ts` (caption word widths for owner-placed phrases) | `aideos-render measure` on `Geist-latin.ttf` at weight 700; each width is rounded up to 1/64 px as Chrome's layout units do | headless Chrome with the Remotion layout utility and `backend/review/fonts/` |
+| `backend/sceneKit/measureWords.ts` (the `wordWidths.json` table) | `aideos-render measure` at 1000 px, weights 500 and 800 | headless Chrome canvas on the Google Fonts Geist |
+| `backend/review/music.ts` (D6 narration and music stems) | `resolveAudio` split into two buses, mixed by `aideos-encode --mix-wav` | `npx remotion render src/dl/reviewAudio.tsx` |
+| `backend/designCheck/stills.ts`, `backend/sceneKit/reviewStills.ts` (`aideos design check --stills`) | `aideos-render <ir> --frame N` on the emitted IR, resampled to the still scale with ffmpeg | the Remotion bundle and `renderStill` |
+
+The stems and stills use the native route only for a film the native renderer draws (`nativeSupport` accepts it in that
+format), because those are the files the film ships as. A film it refuses is delivered by Remotion, so it is reviewed on
+Remotion's own stems and stills, and the log names the refusals. The native mixer and Remotion's plain Audio tag differ by
+3 dB on a mono narration (Remotion lowers it), so a native stem pair reads the narration 3.01 dB louder.
+
 ## How a frame is drawn
 
 1. **Background**: the IR `background` fills the frame.
