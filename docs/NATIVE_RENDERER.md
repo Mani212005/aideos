@@ -4,7 +4,7 @@ File Description: Reference for the native renderer `native/aideos-render` (R2 a
 
 # Native renderer (`native/aideos-render`)
 
-`aideos-render` evaluates a Render IR [`aideos.render/1` through `/6`](RENDER_IR.md) as a pure function of the frame
+`aideos-render` evaluates a Render IR [`aideos.render/1` through `/9`](RENDER_IR.md) as a pure function of the frame
 number and draws the frame with Skia. Skia's **CPU rasterizer is the deterministic reference**; an
 optional GPU path draws the same frame through OpenGL. There is no browser, no DOM and no HTML.
 
@@ -42,7 +42,7 @@ Version `/6` adds native-only SkSL fade and wipe transitions and seeded scene-sp
 | Text measurement for the emitter | `native/aideos-render/src/measure.rs` |
 | CLI (`<ir> --frame`, `video`, `measure`, `check`) | `native/aideos-render/src/main.rs` |
 | Vendored variable fonts (Geist, JetBrains Mono) used by every emitted film | `native/fonts/` (provenance in its README) |
-| The IR emitter (film.json to `aideos.render/1`, `/2` for a Three-stage film, `/3` for a film with pictures) | `backend/renderIr/emit.ts`, `backend/renderIr/emitStage3d.ts` |
+| The IR emitter (film.json to `aideos.render/1`, `/2` for a Three-stage film, `/3` for a film with pictures, `/9` for a film with a footage hero) | `backend/renderIr/emit.ts`, `backend/renderIr/emitStage3d.ts`, `backend/renderIr/emitFootage.ts` |
 | RenderJob adapter and the renderer flag | `backend/nativeRenderer.ts`, `backend/rendererSelection.ts` |
 | Linux fontconfig link shim | `native/aideos-render/build.rs` |
 | Test package (vendored OFL fonts, artwork, IR) | `native/aideos-render/fixtures/package/` |
@@ -1175,7 +1175,7 @@ as their oracle until a WASM preview exists ([P4.5 journeys](#p45-journeys-and-g
 
 ## Not yet native
 
-Node-graph films, the other primitives, devices other than the TokenStrip and the LayerStack ([P2.5b](#p25b-the-tokenstrip-device), [P2.5c](#p25c-the-layerstack-device)), inset forms other than the measured ones ([P2.6a](#p26a-the-inset-panel), [P2.6b](#p26b-the-inset-panel-on-a-camera-move)), panel stages and footage (Phase 2; its first steps, P2.1
+Node-graph films, the other primitives, devices other than the TokenStrip and the LayerStack ([P2.5b](#p25b-the-tokenstrip-device), [P2.5c](#p25c-the-layerstack-device)), inset forms other than the measured ones ([P2.6a](#p26a-the-inset-panel), [P2.6b](#p26b-the-inset-panel-on-a-camera-move)), panel stages and footage other than the full-screen hero ([P2.7](#p27-footage-heroes) draws that one; Phase 2; its first steps, P2.1
 and P2.2a, draw the SVG filter subset of glows and drop shadows and the colour and dash offset tracks of `aideos.render/5`; P2.2b emits the flat-camera node-graph canvas and P2.2c draws flat node-graph films natively, see [Phase 2](#phase-2-node-graph-films-and-the-rest)), GPU encoding of
 whole films (the GPU path renders stills), the editor preview, the Node addon, effects such as the paper curl,
 and nothing of the Three stage any more: the cel stage with any number of performers is carried by
