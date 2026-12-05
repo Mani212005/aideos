@@ -24,6 +24,9 @@ names no background) is never a delivered video's ground. Give a film its ground
   cloth, brushed metal) with fine texture at low contrast. The plate's prompt gets its own ground rule (`PLATE_RULES`
   in `backend/pictures/policy.ts`) instead of the objects' "keep the background plain" rule. Store it with
   `aideos pictures add`, then `aideos design build`.
+  Use `background: { "picture": "<id>", "fit": "cover" }` to fill Long and Reel with the same pinned PNG.
+  The build gives the plate one fixed position and uniform scale that covers both crops throughout the camera track.
+  Use `scale` in place of `fit` for a manually framed plate.
 - **A code-drawn textured SVG ground (the owner's primary ground).** `background: { "file": "visuals/<ground>.svg" }`,
   drawn as plain shapes (the native renderer refuses `pattern` and `feTurbulence`). The check draws it into pixels at its
   on-screen size (`backend/designCheck/groundRaster.ts`) and holds it to the same texture floor as a plate; one flat fill
