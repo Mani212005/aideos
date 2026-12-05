@@ -1,4 +1,4 @@
-//! File Description: Draws one evaluated frame of a Render IR onto a Skia canvas: the background, the `/7` underlay (svg, image and group nodes in frame pixels, no camera), the stage (SVG assets, pictures and groups in scene space, under the camera and the format's cover fit, as SceneStage and SceneView do), then the overlay in frame pixels (groups, rects, text, from `/8` svg nodes, and the chapter rail, kinetic captions and end card in `chrome`). Opt-in seeded particles and SkSL transitions are evaluated per sample. The opt-in 2D shutter accumulates fractional samples and draws chrome once at the delivered frame. Translucent fills and every compositing layer's restore blend in floating point and round, as the reference Chrome's GPU raster does (Skia's 8-bit legacy blitters truncate). Drawing depends only on the IR, assets and frame number.
+//! File Description: Draws one evaluated frame of a Render IR onto a Skia canvas: the background, the `/7` underlay (svg, image and group nodes in frame pixels, no camera), the stage (SVG assets, pictures and groups in scene space, under the camera and the format's cover fit, as SceneStage and SceneView do; a `/10` svg node with a projection through its 3D matrix and the perspective, its layers composited as Chrome does, in `projection`), then the overlay in frame pixels (groups, rects, text, from `/8` svg nodes, and the chapter rail, kinetic captions and end card in `chrome`). Opt-in seeded particles and SkSL transitions are evaluated per sample. The opt-in 2D shutter accumulates fractional samples and draws chrome once at the delivered frame. Translucent fills and every compositing layer's restore blend in floating point and round, as the reference Chrome's GPU raster does (Skia's 8-bit legacy blitters truncate). Drawing depends only on the IR, assets and frame number.
 //! Inputs and outputs: a canvas, the loaded film (`Loaded`), a format, a frame number and the frame size -> pixels on the canvas; the same inputs -> the caption cards the frame draws (for the Studio preview).
 //! Used by: crate::renderer (CPU raster and the optional GPU surface).
 
@@ -6,6 +6,7 @@ pub mod chrome;
 pub mod filter;
 pub mod effects;
 mod hold;
+pub mod projection;
 pub mod stage3d;
 pub mod svg;
 pub mod text;
@@ -293,14 +294,14 @@ fn stage_order(nodes: &[Node]) -> Vec<&Node> {
 }
 
 /// Applies a placed node's transform: translate, scale (uniform times the per-axis factors), then rotation in degrees.
-fn apply_placement(canvas: &Canvas, t: &NodeTransform) {
+pub(crate) fn apply_placement(canvas: &Canvas, t: &NodeTransform) {
     canvas.translate((t.x as f32, t.y as f32));
     canvas.scale(((t.scale * t.scale_x) as f32, (t.scale * t.scale_y) as f32));
     canvas.rotate(t.rotation as f32, None);
 }
 
 /// Runs `body` inside a group opacity: a layer when it is partial, nothing at all when it is zero.
-fn with_opacity(canvas: &Canvas, opacity: f64, body: impl FnOnce()) {
+pub(crate) fn with_opacity(canvas: &Canvas, opacity: f64, body: impl FnOnce()) {
     if opacity <= 0.0 {
         return;
     }
@@ -324,6 +325,8 @@ fn draw_stage_node(
 ) -> Result<(), RenderError> {
     let dur = l.ir.film.duration_frames.0;
     match node {
+        // `/10`: an svg node seen through a 3D camera angle.
+        Node::Svg(n) if n.projection.is_some() => return projection::draw_projected_svg_node(canvas, l, n, time, (view.width, view.height)),
         Node::Svg(n) => draw_svg_node(canvas, l, n, time),
         Node::Image(n) => draw_image_node(canvas, l, n, time),
         // A video node is drawn in frame pixels; the loader allows it only in the underlay (and the overlay), never the stage.
@@ -475,7 +478,7 @@ fn group_transform(g: &GroupNode, time: f64, dur: u32) -> NodeTransform {
 }
 
 /// Draws an SVG asset placed on the stage with its element states for the frame.
-fn draw_svg_node(canvas: &Canvas, l: &Loaded, n: &SvgNode, time: f64) {
+pub(crate) fn draw_svg_node(canvas: &Canvas, l: &Loaded, n: &SvgNode, time: f64) {
     if !eval::is_visible_at(n.visible.as_ref(), time) {
         return;
     }

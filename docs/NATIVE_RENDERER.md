@@ -1,10 +1,10 @@
 <!--
-File Description: Reference for the native renderer `native/aideos-render` (R2 and R4 of Phase 1 of the native renderer plan): what it draws, how a frame is evaluated, the semantics it gives the parts of the Render IR that the IR leaves open, the SVG subset it supports, whole-film rendering and text measurement, the TypeScript emitter and the renderer choice every render job makes (native for supported films, Remotion otherwise, the kill switch), the Three stage's Phase 4 steps (P4.1 carries it in `aideos.render/2`, P4.2 draws it for one performer in the cel treatment with the CPU rasterizer in `raster/stage3d/`, P4.3 draws several performers, Pip and Marlo, P4.4 draws the dots-v1 treatment), pictures (the illustrated stage, phase 1, `aideos.render/3`: drawing, the pin, the load check and fallback, parity and speed), opt-in 2D effects (`aideos.render/4`: glyph tracks and the shutter), Phase 2 (its steps; P2.1 draws the SVG filter subset of glows and drop shadows, with its parity; P2.2a carries colour and dash offset tracks in `aideos.render/5`, P2.2b emits the node-graph canvas, P2.2c draws flat node-graph films natively; P2.7 draws footage, `aideos.render/9`), determinism, the exact Skia dependency (pinned feature set, prebuilt binary, CI cache, source-build fallback) and the commands that build, test and run it.
+File Description: Reference for the native renderer `native/aideos-render` (R2 and R4 of Phase 1 of the native renderer plan): what it draws, how a frame is evaluated, the semantics it gives the parts of the Render IR that the IR leaves open, the SVG subset it supports, whole-film rendering and text measurement, the TypeScript emitter and the renderer choice every render job makes (native for supported films, Remotion otherwise, the kill switch), the Three stage's Phase 4 steps (P4.1 carries it in `aideos.render/2`, P4.2 draws it for one performer in the cel treatment with the CPU rasterizer in `raster/stage3d/`, P4.3 draws several performers, Pip and Marlo, P4.4 draws the dots-v1 treatment), pictures (the illustrated stage, phase 1, `aideos.render/3`: drawing, the pin, the load check and fallback, parity and speed), opt-in 2D effects (`aideos.render/4`: glyph tracks and the shutter), Phase 2 (its steps; P2.1 draws the SVG filter subset of glows and drop shadows, with its parity; P2.2a carries colour and dash offset tracks in `aideos.render/5`, P2.2b emits the node-graph canvas, P2.2c draws flat node-graph films natively; P2.3 draws their camera angles, `aideos.render/10`; P2.7 draws footage, `aideos.render/9`), determinism, the exact Skia dependency (pinned feature set, prebuilt binary, CI cache, source-build fallback) and the commands that build, test and run it.
 -->
 
 # Native renderer (`native/aideos-render`)
 
-`aideos-render` evaluates a Render IR [`aideos.render/1` through `/9`](RENDER_IR.md) as a pure function of the frame
+`aideos-render` evaluates a Render IR [`aideos.render/1` through `/10`](RENDER_IR.md) as a pure function of the frame
 number and draws the frame with Skia. Skia's **CPU rasterizer is the deterministic reference**; an
 optional GPU path draws the same frame through OpenGL. There is no browser, no DOM and no HTML.
 
@@ -37,12 +37,13 @@ Version `/6` adds native-only SkSL fade and wipe transitions and seeded scene-sp
 | Three stage rasterizer (graph pose, face painting, triangle setup, tile raster) | `native/aideos-render/src/raster/stage3d/` (`pose.rs`, `face.rs`, `setup.rs`, `tiles.rs`) |
 | Public `Renderer` (asset loading, checks, picture decode and pin check, CPU render, PNG) | `native/aideos-render/src/renderer.rs`, `src/sha256.rs` |
 | Footage (`/9`): pin and probe check, ffmpeg decode with accurate seek, the shared frame cache, the compositor's YUV to RGB conversion | `native/aideos-render/src/footage.rs` |
+| The `/10` projection (a node-graph camera angle): the 4 x 4 through Skia's `M44`, Chrome's layer raster scale, tile grid and render pass bypass | `native/aideos-render/src/raster/projection.rs` |
 | Optional GPU path (feature `gpu`) | `native/aideos-render/src/gpu.rs` |
 | Whole-film render: worker threads, RGBA to I420, in-order hand-off to the R3 encoder, audio plan from the IR | `native/aideos-render/src/video.rs` |
 | Text measurement for the emitter | `native/aideos-render/src/measure.rs` |
 | CLI (`<ir> --frame`, `video`, `measure`, `check`) | `native/aideos-render/src/main.rs` |
 | Vendored variable fonts (Geist, JetBrains Mono, and Source Serif 4 Italic for films that set the serif) | `native/fonts/` (provenance in its README) |
-| The IR emitter (film.json to `aideos.render/1`, `/2` for a Three-stage film, `/3` for a film with pictures, `/9` for a film with a footage hero) | `backend/renderIr/emit.ts`, `backend/renderIr/emitStage3d.ts`, `backend/renderIr/emitFootage.ts` |
+| The IR emitter (film.json to `aideos.render/1`, `/2` for a Three-stage film, `/3` for a film with pictures, `/9` for a film with a footage hero, `/10` for a node-graph film seen through a camera angle) | `backend/renderIr/emit.ts`, `backend/renderIr/emitStage3d.ts`, `backend/renderIr/emitFootage.ts`, `backend/renderIr/emitNodeGraph.ts` |
 | RenderJob adapter and the renderer flag | `backend/nativeRenderer.ts`, `backend/rendererSelection.ts` |
 | Linux fontconfig link shim | `native/aideos-render/build.rs` |
 | Test package (vendored OFL fonts, artwork, IR) | `native/aideos-render/fixtures/package/` |
@@ -422,7 +423,7 @@ differ per format.
 | Narration, end-card line, library music sections, library effects | audio clips with gain 1 and the level as a per-frame linear envelope: `voiceLevel`'s ramps; `mixSections`, `sectionEnvelope` and `speechGain` (ducking under the measured speech); `effectGain` with `effectDuckGain` (transition effects are ducked under the same speech; other effects keep their cap) |
 
 Text is measured with `aideos-render measure`, so layout and drawing share one set of metrics. The emitter
-refuses (with every reason, `nativeSupport`) a node-graph film with a CSS 3D camera angle (a flat one is drawn since P2.2c), an actor scene, sub-group
+refuses (with every reason, `nativeSupport`) an actor scene, sub-group
 rotation, a scene asset with no SVG source, a chapter with no shots, imported video clips (the editor's base plate) and overlay clips, any AnalogyInset but a full-screen one playing a video on a `frame` stage (P2.7; on a `none` stage it is not drawn, except the frames-directory hero, which stays refused), a textured theme over a Three stage (the blueprint grid and the dot matrix since P2.4a and the paper grain since P2.4b are drawn for node-graph films; a 2D vector scene film uses the plain theme canvas since P2.4c, in both renderers), legacy (non-library)
 music and audio clips, panels other than `frame` and `none` (except an `inset` panel holding one StatCounter, TokenStrip, LayerStack, Plot, ScaleBar, AttentionArcs, Distribution, MatrixGrid or VectorSpace in a film with a scene, P2.6a, P2.6b, P2.5b, P2.5c and P2.8a to P2.8d), more than one block per shot (except a `TextReveal` followed by a `Body`, a `TokenStrip`, a `LayerStack`, a `Plot`, a `ScaleBar`, an `AttentionArcs`, a `Math`, a `Distribution`, a `MatrixGrid` or a `VectorSpace`, P2.5a to P2.5c and P2.8a to P2.8d) and blocks other than
 `TextReveal`, `StatCounter`, `Body`, `TokenStrip`, `LayerStack`, `Plot`, `ScaleBar`, `AttentionArcs`, `Math`, `Distribution`, `MatrixGrid` and `VectorSpace` (a `Plot`, `ScaleBar` or `AttentionArcs` only under a headline or alone in an inset, the P2.8d serif blocks as listed under [P2.8d](#p28d-the-italic-serif-and-its-four-blocks), an AttentionArcs note on one line; a `Body` only under a headline, at a measured body size, made of measured word shapes; a `TokenStrip` only under a headline or alone in an inset, with a caption that fits on one line; a `LayerStack` only under a headline or alone in an inset, with no prompt, a label column that fits beside the stack and bar text that fits one line). Blocks on a `none` stage are not drawn by `Film.tsx` and do not count (P2.5e), except an `AnalogyInset`. Those stay on Remotion until their phase.
@@ -759,7 +760,7 @@ the fallback for everything not yet native:
 | P2.2a | `aideos.render/5`: colour tracks (fill and stroke, mixed per channel as Remotion's `interpolateColors`) and the `dashOffset` element track on svg nodes, what the node-graph canvas animates (card borders and labels, the edges' travelling packets): schema, loaders and validators in TypeScript and Rust, the evaluator and the raster ([RENDER_IR.md](RENDER_IR.md#colour-and-dash-offset-aideosrender5)); the P2.2b emitter writes it, opt-in | done: nothing changes for users |
 | P2.2b | the node-graph canvas in the emitter, flat camera (`backend/renderIr/emitNodeGraph.ts`): `CanvasGraph` lowered to one generated SVG (cards with their 145 degree gradients, border, `box-shadow` list and `backdrop-filter` on the P2.1 filters, edges with the P2.1 glow, labels as SVG text laid out as the flex column lays them out) under the camera `camAt` solves, with arrival, activeness, the beacon pulse, the breathing glow and the travelling packets as element, colour and dash offset tracks ([P2.2b](#p22b-the-node-graph-canvas)); opt-in only (`nodeGraphCanvas`), so node-graph films stay on Remotion | done: nothing changes for users |
 | P2.2c | `nativeSupport` accepts node-graph films with the flat camera (and `top-down`), behind the parity journey `backend/journeys/node_graph_native.journey.ts` at 0.995 on every measured frame against Remotion's Chrome (swangle); the gap it closed was not the blur but the layer composite (#324) and the TextReveal underline (#322) ([P2.2c](#p22c-node-graph-films-drawn-natively)) | done |
-| P2.3 | the node-graph camera angles other than `flat` (`getCameraPerspective`: CSS 3D perspective), a 4 x 4 perspective transform on the stage | planned |
+| P2.3 | the node-graph camera angles other than `flat` and `top-down` (`isometric`, `cinematic-tilt`, `low-angle`, `orbit`: CSS 3D perspective), Render IR `/10` (a 4 x 4 projection on the stage svg node with the layers Chrome composites under it), behind the node-graph parity journey for all six angles in both formats ([P2.3](#p23-the-node-graph-camera-angles)) | done |
 | P2.4a | the `blueprint-grid` and `subtle-dots` theme textures, lowered to explicit shapes in the `aideos.render/7` underlay (frame space, under the stage), behind a parity journey ([P2.4a](#p24a-the-pattern-theme-textures)) | done |
 | P2.4b | the `paper-fibers` texture of `paper-white`, `parchment` and `charcoal`: Chrome draws it as a flat darkening (the filter's `multiply` blend with the rect's black fill leaves no grain), lowered to that in the `/7` underlay, and a card's backdrop starts from the darkened canvas ([P2.4a](#p24a-the-pattern-theme-textures)) | done |
 | P2.4c | a vector scene film on the plain theme canvas, behind a parity journey (a Three stage stays refused) ([P2.4c](#p24c-theme-textures-over-a-scene)) | done |
@@ -786,7 +787,7 @@ native work. The editor preview is native since slice 8 ([The Studio preview](#t
 ### P2.2b the node-graph canvas
 
 The emitter lowers `CanvasGraph.tsx` for the flat camera (and `top-down`, which draws the same); the other camera
-angles (CSS 3D perspective) are refused. Each part is drawn as Chrome draws it, which the parity work below measured:
+angles (CSS 3D perspective) are drawn since [P2.3](#p23-the-node-graph-camera-angles). Each part is drawn as Chrome draws it, which the parity work below measured:
 a CSS border of 1 px or more is drawn at a whole number of pixels rounded down (the card's `1.5px` border is 1 px), line
 boxes keep their fractional height (`1.2` at 18 px is 21.6) while each glyph baseline is rounded to a whole pixel, a
 painted box (the tag chip) is snapped to whole pixels, `box-shadow` is a Gaussian of deviation blur / 2 (fitted 20.25 for a
@@ -796,7 +797,7 @@ canvas colour and the edges that pass under it, cut to the card (a lit card is 6
 asks for JetBrains Mono 600, which `tokens.ts` does not load, so Chrome draws 700 and so does the canvas. Remotion's
 `interpolateColors` (channels rounded, alpha to three decimals) is reproduced, one hold keyframe per change.
 
-Since P2.2c every render job uses it for a node-graph film with the flat camera (see below). Measured on
+Every render job uses it for a node-graph film (the flat camera since P2.2c, every camera angle since P2.3; see below). Measured on
 `test_fixtures/packages/node-graph-flat` (the sample explainer's canvas with only frame and none stages and one
 TextReveal, so nothing else refuses it), native frames against Remotion's Chrome (swangle), SSIM by ffmpeg on the stage
 (above the caption band), frames 20, 60, 100, 150, 250, 330, 420, 520 and every shot's midpoint 45, 255, 345, 435, 525,
@@ -811,8 +812,8 @@ canvas draws what Remotion draws, and changing the card is a design decision out
 
 ### P2.2c node-graph films drawn natively
 
-`nativeSupport` accepts a node-graph film (no `film.scene`) whose camera angle is `flat` or `top-down` in every shot; the
-other angles stay refused until P2.3, and everything else `nativeSupport` checks still applies (P2.2c drew only the
+`nativeSupport` accepts a node-graph film (no `film.scene`) at any camera angle (P2.2c drew `flat` and `top-down`;
+[P2.3](#p23-the-node-graph-camera-angles) added the other four), and everything else `nativeSupport` checks still applies (P2.2c drew only the
 `smooth-dark` theme, which has no texture; [P2.4a](#p24a-the-pattern-theme-textures) added the blueprint grid and the dot matrix and P2.4b the paper grain; panels other than `frame` and `none`, blocks
 other than TextReveal and StatCounter, several blocks in a shot and footage stay refused). Cards that overlap (the lit
 card's 2% lift included) are refused too: Chrome's `backdrop-filter` blurs the card behind into the card in front, which
@@ -844,6 +845,55 @@ artwork filters draw (P2.1), so a GPU-shaped Gaussian and the 128 px cap are lef
 A default Remotion render (`AIDEOS_GL` unset, `angle`) on a host without a GPU falls back to Chrome's software raster,
 which paints shadows and layers with Skia's truncating 8-bit blitters; native matches the swangle reference, not that
 fallback.
+
+### P2.3 the node-graph camera angles
+
+`CanvasGraph` sees the canvas through a camera angle (`theme.cameraAngle`, or a shot's own `cameraAngle`): its frame-sized
+outer div has a CSS `perspective` (about the frame centre) and its inner div the camera's `translate` and `scale` followed by
+the angle's transform functions (`isometric`: 1600 px, `rotateX(26deg) rotateY(-14deg) rotateZ(3deg)`; `cinematic-tilt`:
+1200 px, `rotateX(14deg) rotateZ(-3.5deg)`; `low-angle`: 1000 px, `rotateX(-18deg) translateY(25px)`; `orbit`: 1400 px and
+a rotation that turns every frame). `camera.ts` keeps them as data (`cameraAngleView`), which CanvasGraph writes as CSS and
+the emitter lowers to a column-major 4 x 4 (the CSS Transforms matrices, rotating about the canvas origin), so the two
+cannot disagree. A shot's drift and the end card's push are 2D scales about the frame centre, which commute with the
+perspective about the same point, so the IR camera keeps them; native composes perspective, camera, placement and the
+angle's matrix with Skia's `M44`. The geometry matches the quads Chrome reports for its layers to the printed digit.
+
+Drawing the canvas as vectors through that matrix is not what Chrome shows (measured 0.920 at the isometric close-ups):
+Chrome composites each card and the edges' `<svg>` as layers of their own in the 3D context and stretches their textures
+through the projection. The `/10` projection names those layers, and native draws each one the way the compositor does,
+measured from DevTools traces of Remotion's own browser (cc layer snapshots, the recorded layer pictures and viz's render
+passes and quads):
+
+- **Raster scale.** A layer under a perspective is rastered at `cc::LayerImpl::GetIdealContentsScale`'s scale: the larger
+  side of the projected unit square at the layer's origin, capped so five 256 pixel tiles cover the layer
+  (`1270 / max(width, height)`), rounded to a whole number, at least 1. The edges' `<svg>` (about 864 units wide) is
+  rastered at 1 at every zoom; a card at 2 to 5.
+- **Bounds.** A card's layer is its border box grown by its box shadows (1.5 times the blur radius, moved by the offset): a
+  resting card 36 units sideways, 28 above and 44 below, a lit one 60 sideways, 44 above and 76 below. The edges' layer is
+  the `<svg>` box joined with each painted path as Blink bounds a stroked path (its tight box grown by half the stroke width
+  times the miter limit, 4) and a live edge's filter region.
+- **The card's render surface and its bypass.** A card has a `backdrop-filter`, so viz draws it through a render pass in the
+  card's own plane, which under a perspective has one pixel per unit (`ComputeTransform2dScaleComponents` falls back to the
+  device scale when the screen transform has perspective). Viz skips a pass that holds one quad and draws that tile
+  straight through the projection (`SkiaRenderer::CanPassBeDrawnDirectly`), so a card whose visible part lies in one GPU
+  raster tile keeps its raster scale (the wide shots), while one spanning several (a 4x card at a close-up spans three
+  1408 x 288 tiles) goes through the one-pixel-per-unit pass and looks blocky on screen. Native reproduces the GPU tile size
+  (`cc::TileSizeCalculator`: the viewport as the base tile, height divided by 1, 2 or 4 by the content width, one border
+  texel, rounded to 32 then clamped to the content rounded to 64), the tile grid (`cc::TilingData`) and the card's visible
+  rect (the viewport projected back onto the card's plane, enclosing whole units).
+
+Measured against Remotion's Chrome (swangle), SSIM on the stage: on fixtures `node-graph-{top-down,isometric,cinematic-tilt,
+low-angle,orbit}` (`node-graph-flat` seen through each angle), every 30th frame of both delivered videos is at or above 0.995:
+lowest isometric 0.99600, cinematic-tilt 0.99648, low-angle 0.99742, orbit 0.99644 (all long frame 270, the lit card at a
+6.8 zoom) and top-down 0.99542 (the flat path, as before); reel lowest 0.99705. Before the layers the isometric close-ups measured 0.920 to 0.949;
+with layers but no surface rule 0.940; with a pass at every zoom the wide shots fell to 0.993. The journey
+`backend/journeys/node_graph_native.journey.ts` asks the renderer choice for each angle fixture in both formats (native must be
+chosen) and compares every shot's midpoint, the lowest frames of the sweep and an end-card frame at the stage bar.
+
+Not modelled, because no measured frame needed it: the card's backdrop is still the P2.2c copy of what lies behind it in the
+card's plane (Chrome reads it in screen space), and an edge whose paths would make the edges' layer too sparse is split into a
+layer of its own in Chrome (`node-graph-flat`'s dashed long edge), which native keeps in the edges' layer at the same raster
+scale of 1.
 
 ### P2.4a the pattern theme textures
 
@@ -1236,14 +1286,14 @@ studio's progress bar reads the binary's `frames D/T` lines (a frame counts once
 
 **Which films are native today.** Every film `nativeSupport` accepts, which since P4.2 includes the one-performer cel
 Three-stage character film, since P4.3 the cel films with several performers (Pip, Marlo and the J5 film) and since P4.4
-the dots-v1 films (the J3 and J4 film). Node-graph films and the other
+the dots-v1 films (the J3 and J4 film), and since P2.2c and P2.3 node-graph films at every camera angle. The other
 refusals listed in [The emitter](#the-emitter-r4) stay on Remotion. A journey's render job takes the native path when
 the release binary is built (the CI journeys job builds it); the preview-versus-export journeys compare the native preview with the native export ([The Studio preview](#the-studio-preview)).
 
 ## Not yet native
 
-Node-graph films, the other primitives, devices other than the TokenStrip and the LayerStack ([P2.5b](#p25b-the-tokenstrip-device), [P2.5c](#p25c-the-layerstack-device)), inset forms other than the measured ones ([P2.6a](#p26a-the-inset-panel), [P2.6b](#p26b-the-inset-panel-on-a-camera-move)), panel stages and footage other than the full-screen hero ([P2.7](#p27-footage-heroes) draws that one; Phase 2; its first steps, P2.1
-and P2.2a, draw the SVG filter subset of glows and drop shadows and the colour and dash offset tracks of `aideos.render/5`; P2.2b emits the flat-camera node-graph canvas and P2.2c draws flat node-graph films natively, see [Phase 2](#phase-2-node-graph-films-and-the-rest)), GPU encoding of
+Node-graph films with overlapping cards (flat and angled node-graph films are native since P2.2c and P2.3), the other primitives, devices other than the TokenStrip and the LayerStack ([P2.5b](#p25b-the-tokenstrip-device), [P2.5c](#p25c-the-layerstack-device)), inset forms other than the measured ones ([P2.6a](#p26a-the-inset-panel), [P2.6b](#p26b-the-inset-panel-on-a-camera-move)), panel stages and footage other than the full-screen hero ([P2.7](#p27-footage-heroes) draws that one; Phase 2; its first steps, P2.1
+and P2.2a, draw the SVG filter subset of glows and drop shadows and the colour and dash offset tracks of `aideos.render/5`; P2.2b emits the flat-camera node-graph canvas, P2.2c draws flat node-graph films natively and P2.3 their camera angles, see [Phase 2](#phase-2-node-graph-films-and-the-rest)), GPU encoding of
 whole films (the GPU path renders stills), the editor preview, the Node addon, effects such as the paper curl,
 and nothing of the Three stage any more: the cel stage with any number of performers is carried by
 `aideos.render/2` since P4.1 and drawn since P4.2 and P4.3, and dots-v1 is carried and drawn since P4.4. Pictures are

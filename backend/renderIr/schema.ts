@@ -1,5 +1,5 @@
 /**
- * File Description: The structural contract of the Render IR, the versioned, data-only document between the TypeScript pipeline and the native renderer: `aideos.render/1` (SVG scene films), its strict superset `aideos.render/2` (adds the Three stage's `stage3d` node and the `mesh` asset) the strict superset `aideos.render/3` (adds a pinned picture), `aideos.render/4` (adds opt-in glyph tracks and a 2D shutter) its strict superset `aideos.render/5` (adds colour tracks and a stroke dash offset track on SVG elements, for the node-graph canvas of native Phase 2) its strict superset `aideos.render/6` (adds a native-only transition and seeded particle emitters) its strict superset `aideos.render/7` (adds the `underlay`, frame-space nodes drawn between the background and the stage, for the theme textures of native Phase 2) its strict superset `aideos.render/8` (svg nodes are allowed in the overlay, for the devices drawn in cards) and its strict superset `aideos.render/9` (adds the pinned video asset and the video node drawn in frame space, and the text shadow, for footage). These zod schemas are the single source: `npm run render-ir:schema` turns them into the committed JSON Schemas the Rust loader embeds, so the two sides cannot describe different documents. Browser-safe (no Node imports).
+ * File Description: The structural contract of the Render IR, the versioned, data-only document between the TypeScript pipeline and the native renderer: `aideos.render/1` (SVG scene films), its strict superset `aideos.render/2` (adds the Three stage's `stage3d` node and the `mesh` asset) the strict superset `aideos.render/3` (adds a pinned picture), `aideos.render/4` (adds opt-in glyph tracks and a 2D shutter) its strict superset `aideos.render/5` (adds colour tracks and a stroke dash offset track on SVG elements, for the node-graph canvas of native Phase 2) its strict superset `aideos.render/6` (adds a native-only transition and seeded particle emitters) its strict superset `aideos.render/7` (adds the `underlay`, frame-space nodes drawn between the background and the stage, for the theme textures of native Phase 2) its strict superset `aideos.render/8` (svg nodes are allowed in the overlay, for the devices drawn in cards) its strict superset `aideos.render/9` (adds the pinned video asset and the video node drawn in frame space, and the text shadow, for footage) and its strict superset `aideos.render/10` (adds the 3D projection of a stage svg node, for the node-graph camera angles). These zod schemas are the single source: `npm run render-ir:schema` turns them into the committed JSON Schemas the Rust loader embeds, so the two sides cannot describe different documents. Browser-safe (no Node imports).
  * Inputs and outputs: nothing at import time -> zod schemas and the TypeScript types inferred from them.
  * Used by: backend/renderIr/validate.ts, backend/renderIr/jsonSchema.ts, backend/renderIr/renderIr.test.ts.
  */
@@ -24,8 +24,10 @@ export const RENDER_IR_VERSION_7 = "aideos.render/7";
 export const RENDER_IR_VERSION_8 = "aideos.render/8";
 /** The ninth version, a strict superset of the eighth: footage (the video asset and node) and the text shadow (native Phase 2, P2.7). */
 export const RENDER_IR_VERSION_9 = "aideos.render/9";
+/** The tenth version, a strict superset of `/9`: adds the optional 3D `projection` of a stage svg node (the node-graph camera angles, native Phase 2 P2.3). */
+export const RENDER_IR_VERSION_10 = "aideos.render/10";
 /** Every version the loaders read; any other value is rejected before the rest of the document is read. */
-export const RENDER_IR_VERSIONS = [RENDER_IR_VERSION, RENDER_IR_VERSION_2, RENDER_IR_VERSION_3, RENDER_IR_VERSION_4, RENDER_IR_VERSION_5, RENDER_IR_VERSION_EFFECTS, RENDER_IR_VERSION_7, RENDER_IR_VERSION_8, RENDER_IR_VERSION_9] as const;
+export const RENDER_IR_VERSIONS = [RENDER_IR_VERSION, RENDER_IR_VERSION_2, RENDER_IR_VERSION_3, RENDER_IR_VERSION_4, RENDER_IR_VERSION_5, RENDER_IR_VERSION_EFFECTS, RENDER_IR_VERSION_7, RENDER_IR_VERSION_8, RENDER_IR_VERSION_9, RENDER_IR_VERSION_10] as const;
 export type RenderIrVersion = (typeof RENDER_IR_VERSIONS)[number];
 
 /** Largest frame index or count a document may carry (about 10 days at 30 fps), so integers stay exact. */
@@ -226,8 +228,9 @@ export type Node =
   | ImageNode
   | VideoNode
   | Stage3dNode
-  // The `/5` svg node: the `/1` to `/3` node plus the dash offset track and colour tracks, so one type reads every version.
-  | z.infer<typeof svgNodeSchemaV5>
+  // The `/10` svg node: the `/5` node (the `/1` to `/3` node plus the dash offset track and colour tracks) plus the optional
+  // projection, so one type reads every version.
+  | z.infer<typeof svgNodeSchemaV10>
   | z.infer<typeof rectNodeSchema>
   // The `/9` text node: `/4`'s plus the optional shadow, so one type reads every version.
   | z.infer<typeof textNodeSchemaV9>
@@ -307,7 +310,7 @@ export const renderIrSchema = z.strictObject({
 });
 
 /** A loaded document of any version, typed as the `/9` superset (an older document never holds a later version's additions). */
-export type RenderIr = Omit<z.infer<typeof renderIrSchemaV9>, "schema" | "underlay"> & { schema: RenderIrVersion; underlay?: z.infer<typeof renderIrSchemaV9>["underlay"] };
+export type RenderIr = Omit<z.infer<typeof renderIrSchemaV10>, "schema" | "underlay"> & { schema: RenderIrVersion; underlay?: z.infer<typeof renderIrSchemaV10>["underlay"] };
 export type Asset = z.infer<typeof assetSchemaV9>;
 export type Keyframe = z.infer<typeof keyframeSchema>;
 export type FormatName = "long" | "reel";
@@ -895,4 +898,85 @@ export const renderIrSchemaV9 = renderIrSchemaV8.extend({
   underlay: z.array(nodeSchemaV9),
   stage: z.array(nodeSchemaV9),
   overlay: z.array(nodeSchemaV9),
+});
+
+// ---------------------------------------------------------------------------------------------
+// aideos.render/10: the node-graph camera angles. Everything above is unchanged `/9`; `/10` adds what follows (native Phase 2,
+// P2.3: CanvasGraph's CSS `perspective` and `rotateX` / `rotateY` / `rotateZ` / `translateY` camera angles, as 4 x 4 matrices).
+// ---------------------------------------------------------------------------------------------
+
+/**
+ * One keyframe of a stage svg node's 3D projection: the CSS `perspective` distance in frame pixels (0: none), taken about the
+ * frame centre after the camera, and the 3D transform the asset's own coordinates go through before the node placement and
+ * the camera (CSS `matrix3d()` order: 16 numbers, column-major). Between keyframes each number moves linearly, or holds.
+ */
+export const projectionKeyframeSchema = z.strictObject({
+  frame,
+  perspective: z.number().min(0),
+  matrix: z.array(z.number()).length(16),
+  ease: z.enum(COLOR_EASES).optional(),
+});
+
+/**
+ * A top-level element of the asset that Chrome composites as its own layer under the projection: it is rastered flat, in the
+ * asset's units over its bounds at that frame, at the whole-number scale Chrome's compositor picks for a layer under a
+ * perspective (`cc::LayerImpl::GetIdealContentsScale`), then the texture is drawn through the projection with bilinear
+ * sampling. The element's own scale and opacity tracks apply to the layer as a whole, at that draw.
+ */
+export const projectionLayerSchema = z.strictObject({
+  element: id,
+  /** The layer's bounds over time (they follow what the element paints, such as a lit card's larger shadow), each held until the next. */
+  bounds: z.array(z.strictObject({ frame, x: z.number(), y: z.number(), width: z.number().gt(0), height: z.number().gt(0) })).min(1),
+  /**
+   * The layer is drawn through a render surface of its own (Chrome gives one to an element with a `backdrop-filter`): the
+   * texture is first drawn flat into the surface, which under a perspective has one pixel per unit (cc falls back to the
+   * device scale), and that surface is drawn through the projection. Absent means false.
+   */
+  surface: z.boolean().optional(),
+});
+
+/** A stage svg node's 3D projection: its keyframes and the composited layers its top-level elements form (absent: none). */
+export const projectionSchema = z.strictObject({
+  keyframes: z.array(projectionKeyframeSchema).min(1),
+  layers: z.array(projectionLayerSchema).optional(),
+});
+
+export type Projection = z.infer<typeof projectionSchema>;
+export type ProjectionKeyframe = z.infer<typeof projectionKeyframeSchema>;
+export type ProjectionLayer = z.infer<typeof projectionLayerSchema>;
+
+/** A `/10` svg node: `/5`'s plus the optional projection (a cross-reference rule keeps it on the stage). */
+export const svgNodeSchemaV10 = svgNodeSchemaV5.extend({ projection: projectionSchema.optional() });
+
+const groupNodeSchemaV10 = z.strictObject({
+  kind: z.literal("group"),
+  ...nodeBase,
+  x: z.number(),
+  y: z.number(),
+  scale: z.number().gt(0),
+  rotation: z.number(),
+  tracks: z.array(nodeTrackSchema),
+  get children(): z.ZodArray<z.ZodType<Node>> { return z.array(nodeSchemaV10); },
+});
+
+/** Any `/10` node: `/9`'s with the `/10` svg node. */
+export const nodeSchemaV10: z.ZodType<Node> = z.discriminatedUnion("kind", [
+  svgNodeSchemaV10,
+  rectNodeSchema,
+  textNodeSchemaV9,
+  railNodeSchema,
+  captionsNodeSchema,
+  endCardNodeSchema,
+  stage3dNodeSchema,
+  imageNodeSchema,
+  videoNodeSchema,
+  groupNodeSchemaV10,
+]);
+
+/** The whole `/10` document: `/9` plus the projection of stage svg nodes. */
+export const renderIrSchemaV10 = renderIrSchemaV9.extend({
+  schema: z.literal(RENDER_IR_VERSION_10),
+  underlay: z.array(nodeSchemaV10),
+  stage: z.array(nodeSchemaV10),
+  overlay: z.array(nodeSchemaV10),
 });

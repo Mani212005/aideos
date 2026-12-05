@@ -1,6 +1,6 @@
 //! File Description: Draws a retained SVG asset with one frame's element states, matching the browser's rendering of the same markup in src/dl/scene/svgReact.tsx: the animated transform is appended to the authored one (translate, then rotate and scale about the origin), a driven opacity replaces the authored one, `drawOn` dashes a stroke over its own length (inherited by the strokeable shapes inside a group), and line endpoint tracks move a line; `aideos.render/5` colour tracks replace an element's fill or stroke paint and a dash offset track its `stroke-dashoffset`, which its children inherit. An element with a `filter` draws into a layer whose image filter (crate::raster::filter) runs over the region resolved against its geometric bounding box, with its opacity applied after the filter as in Chrome. A compositing layer is otherwise used only where the result needs one: a group below full opacity, or a shape with both a fill and a stroke below full opacity; every layer is restored with rounding, as Chrome's GPU raster composites it.
 //! Inputs and outputs: a Skia canvas positioned in the asset's coordinate space, an `SvgDocument`, element states and the fonts -> pixels on the canvas.
-//! Used by: crate::raster (stage drawing).
+//! Used by: crate::raster (stage drawing), crate::raster::projection (one top-level element per composited layer).
 
 use std::collections::BTreeMap;
 
@@ -35,6 +35,13 @@ pub fn draw_document(canvas: &Canvas, draw: &SvgDraw) {
     let root = ComputedStyle::default();
     for e in &draw.doc.elements {
         draw_element(canvas, draw, e, &root, None);
+    }
+}
+
+/// Draws one top-level element of the document (`doc.elements[index]`) and its children in the canvas's current coordinate space.
+pub fn draw_top_level(canvas: &Canvas, draw: &SvgDraw, index: usize) {
+    if let Some(e) = draw.doc.elements.get(index) {
+        draw_element(canvas, draw, e, &ComputedStyle::default(), None);
     }
 }
 
