@@ -10,8 +10,10 @@ import { FilmView } from "../../src/dl/Film";
 import { buildTimeline, totalFrames } from "../../src/dl/camera";
 import { parseFilm } from "../../src/dl/schema";
 import { captionWordsForFilm } from "../../src/dl/captionsParser";
-import { PALETTE } from "../../src/dl/tokens";
+import { PALETTE, waitForSansFont } from "../../src/dl/tokens";
 
+// The caption card hugs measured text, and the Player (unlike a Remotion render) does not wait for Geist before its first render: wait here so Player and export measure the same face.
+await waitForSansFont();
 const query = new URLSearchParams(location.search);
 const response = await fetch(`/api/films/${encodeURIComponent(query.get("film") ?? "")}`);
 if (!response.ok) throw new Error(`Player fixture film: HTTP ${response.status}`);
