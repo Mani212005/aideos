@@ -41,7 +41,7 @@ Version `/6` adds native-only SkSL fade and wipe transitions and seeded scene-sp
 | Whole-film render: worker threads, RGBA to I420, in-order hand-off to the R3 encoder, audio plan from the IR | `native/aideos-render/src/video.rs` |
 | Text measurement for the emitter | `native/aideos-render/src/measure.rs` |
 | CLI (`<ir> --frame`, `video`, `measure`, `check`) | `native/aideos-render/src/main.rs` |
-| Vendored variable fonts (Geist, JetBrains Mono) used by every emitted film | `native/fonts/` (provenance in its README) |
+| Vendored variable fonts (Geist, JetBrains Mono, and Source Serif 4 Italic for films that set the serif) | `native/fonts/` (provenance in its README) |
 | The IR emitter (film.json to `aideos.render/1`, `/2` for a Three-stage film, `/3` for a film with pictures, `/9` for a film with a footage hero) | `backend/renderIr/emit.ts`, `backend/renderIr/emitStage3d.ts`, `backend/renderIr/emitFootage.ts` |
 | RenderJob adapter and the renderer flag | `backend/nativeRenderer.ts`, `backend/rendererSelection.ts` |
 | Linux fontconfig link shim | `native/aideos-render/build.rs` |
@@ -150,7 +150,7 @@ in the IR (a new field, never a quiet change) where parity with the Remotion ren
 
 A font asset whose file is a variable font with a `wght` axis is instantiated at the asset's `weight`
 (clamped to the axis), as a browser does for `font-weight`. The emitter declares one asset per weight, all
-pointing at the same vendored file in `native/fonts/`: the exact Geist and JetBrains Mono `latin` files the
+pointing at the same vendored file in `native/fonts/`: the exact Geist, JetBrains Mono and Source Serif 4 Italic `latin` files the
 Remotion render loads from Google Fonts, unpacked from `woff2` because Skia's FreeType cannot read it.
 
 Every typeface comes from a `font` asset of the IR (a vendored file in the package). On Linux they load
@@ -387,8 +387,8 @@ differ per format.
 Text is measured with `aideos-render measure`, so layout and drawing share one set of metrics. The emitter
 refuses (with every reason, `nativeSupport`) a node-graph film with a CSS 3D camera angle (a flat one is drawn since P2.2c), an actor scene, sub-group
 rotation, a scene asset with no SVG source, a chapter with no shots, imported video clips (the editor's base plate) and overlay clips, any AnalogyInset but a full-screen one playing a video on a `frame` stage (P2.7; on a `none` stage it is not drawn, except the frames-directory hero, which stays refused), a textured theme over a Three stage (the blueprint grid and the dot matrix since P2.4a and the paper grain since P2.4b are drawn for node-graph films; a 2D vector scene film uses the plain theme canvas since P2.4c, in both renderers), legacy (non-library)
-music and audio clips, panels other than `frame` and `none` (except an `inset` panel holding one StatCounter, TokenStrip, LayerStack, Plot, ScaleBar or AttentionArcs in a film with a scene, P2.6a, P2.6b, P2.5b, P2.5c and P2.8a to P2.8c), more than one block per shot (except a `TextReveal` followed by a `Body`, a `TokenStrip` or a `LayerStack`, P2.5a to P2.5c) and blocks other than
-`TextReveal`, `StatCounter`, `Body`, `TokenStrip`, `LayerStack`, `Plot`, `ScaleBar` and `AttentionArcs` (a `Plot`, `ScaleBar` or `AttentionArcs` only under a headline or alone in an inset, an AttentionArcs note on one line; a `Body` only under a headline, at a measured body size, made of measured word shapes; a `TokenStrip` only under a headline or alone in an inset, with a caption that fits on one line; a `LayerStack` only under a headline or alone in an inset, with no prompt, a label column that fits beside the stack and bar text that fits one line). Blocks on a `none` stage are not drawn by `Film.tsx` and do not count (P2.5e), except an `AnalogyInset`. Those stay on Remotion until their phase.
+music and audio clips, panels other than `frame` and `none` (except an `inset` panel holding one StatCounter, TokenStrip, LayerStack, Plot, ScaleBar, AttentionArcs, Distribution, MatrixGrid or VectorSpace in a film with a scene, P2.6a, P2.6b, P2.5b, P2.5c and P2.8a to P2.8d), more than one block per shot (except a `TextReveal` followed by a `Body`, a `TokenStrip`, a `LayerStack`, a `Plot`, a `ScaleBar`, an `AttentionArcs`, a `Math`, a `Distribution`, a `MatrixGrid` or a `VectorSpace`, P2.5a to P2.5c and P2.8a to P2.8d) and blocks other than
+`TextReveal`, `StatCounter`, `Body`, `TokenStrip`, `LayerStack`, `Plot`, `ScaleBar`, `AttentionArcs`, `Math`, `Distribution`, `MatrixGrid` and `VectorSpace` (a `Plot`, `ScaleBar` or `AttentionArcs` only under a headline or alone in an inset, the P2.8d serif blocks as listed under [P2.8d](#p28d-the-italic-serif-and-its-four-blocks), an AttentionArcs note on one line; a `Body` only under a headline, at a measured body size, made of measured word shapes; a `TokenStrip` only under a headline or alone in an inset, with a caption that fits on one line; a `LayerStack` only under a headline or alone in an inset, with no prompt, a label column that fits beside the stack and bar text that fits one line). Blocks on a `none` stage are not drawn by `Film.tsx` and do not count (P2.5e), except an `AnalogyInset`. Those stay on Remotion until their phase.
 
 The film-only check also reports invalid scene animation timelines, picture animation properties the IR cannot
 carry, asset IDs that cannot form IR IDs, and asset IDs shared by more than one asset. A rejected invalid
