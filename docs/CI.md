@@ -115,7 +115,8 @@ and nowhere else. `scripts/ciJourneyShards.ts` plans the split and is the single
   are cached across runs under `/home/runner/.apt-cache` with retry-hardened installs through one composite action, `.github/actions/setup-apt` (detailed under
   [Runner hardening and red-main alert](#runner-hardening-and-red-main-alert)).
 * The `unit` job restores the Remotion browser cache, runs `remotion browser ensure` before tests,
-  restores the Cargo registry and `native/target` cache keyed by `native/Cargo.lock`, runs the Rust
+  restores the Cargo registry and `native/target` cache keyed by `native/Cargo.lock`, builds the release
+  `aideos-render` and `aideos-encode` (the review and design-check helpers measure caption words, draw design-check stills and mix D6 stems with them, falling back to Chrome and Remotion without them), runs the Rust
   Render IR and renderer tests, and installs `tesseract-ocr` so OCR features run without skipping.
 * The `unit` job and every `journeys` shard start by warming the system Chrome (`scripts/warmChrome.ts`): it reads
   Chrome's install folder once and makes one headless launch, and prints both timings. On a fresh

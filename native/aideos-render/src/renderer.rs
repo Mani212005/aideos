@@ -15,6 +15,7 @@ use skia_safe::{
 };
 
 use crate::eval::captions::build_phrases;
+use crate::footage::Footage;
 use crate::eval::Format;
 use crate::raster::stage3d::Stage3dScene;
 use crate::raster::text::{Fonts, TextSpec};
@@ -110,11 +111,12 @@ impl RenderedFrame {
     }
 }
 
-/// What renderers of one IR share instead of loading again (the video workers): the Three stage (its mesh and painted faces) and the decoded pictures.
+/// What renderers of one IR share instead of loading again (the video workers): the Three stage (its mesh and painted faces), the decoded pictures and the opened footage (one decoder and frame cache per clip).
 #[derive(Clone, Default)]
 pub struct SharedAssets {
     pub stage3d: Option<Arc<Stage3dScene>>,
     pub images: Option<Arc<BTreeMap<String, Image>>>,
+    pub videos: Option<Arc<BTreeMap<String, Footage>>>,
 }
 
 /// A loaded film that renders frames.
@@ -278,7 +280,7 @@ impl Renderer {
         package_dir: Option<&Path>,
         stage: Option<Arc<Stage3dScene>>,
     ) -> Result<Renderer, RenderError> {
-        Renderer::open_shared(ir_path, package_dir, SharedAssets { stage3d: stage, images: None })
+        Renderer::open_shared(ir_path, package_dir, SharedAssets { stage3d: stage, images: None, videos: None })
     }
 
     /// Opens an IR file like `open`, reusing everything another renderer of the same IR already loaded (`shared_assets`): the Three stage and the decoded pictures, so worker threads decode each picture once and share its pixels.
@@ -336,8 +338,8 @@ impl Renderer {
                         read_asset(package_dir, asset)?,
                     ));
                 }
-                // Images are decoded below for the image nodes that draw them; audio is not drawn; a mesh is read below, for the stage3d node that names it.
-                Asset::Image(_) | Asset::Audio(_) | Asset::Mesh(_) => {}
+                // Images are decoded below for the image nodes that draw them, and footage opened for the video nodes; audio is not drawn; a mesh is read below, for the stage3d node that names it.
+                Asset::Image(_) | Asset::Audio(_) | Asset::Mesh(_) | Asset::Video(_) => {}
             }
         }
         // Only the images an image node draws are decoded; an image asset nothing draws stays a declared file.
@@ -363,6 +365,38 @@ impl Renderer {
                 Arc::new(images)
             }
         };
+        // Only the footage a video node draws is opened (pin, probe and declaration checked once, its decoder shared).
+        let videos = match shared.videos {
+            Some(videos) => videos,
+            None => {
+                let mut frame_nodes = Vec::new();
+                walk(&ir.overlay, &mut frame_nodes);
+                if let Some(underlay) = &ir.underlay {
+                    walk(underlay, &mut frame_nodes);
+                }
+                let mut videos: BTreeMap<String, Footage> = BTreeMap::new();
+                for node in frame_nodes {
+                    let Node::Video(n) = node else { continue };
+                    if videos.contains_key(&n.asset) {
+                        continue;
+                    }
+                    let asset = ir.assets.iter().find(|a| a.id() == n.asset).ok_or_else(|| {
+                        RenderError::Unsupported(format!("video node {:?} names no asset", n.id))
+                    })?;
+                    let Asset::Video(video) = asset else {
+                        return Err(RenderError::Unsupported(format!("asset {:?} is not a video", n.asset)));
+                    };
+                    let path = resolve_asset(package_dir, asset)?;
+                    let footage = Footage::open(&path, video).map_err(|reason| RenderError::Asset {
+                        id: video.id.clone(),
+                        path: video.path.clone(),
+                        reason,
+                    })?;
+                    videos.insert(n.asset.clone(), footage);
+                }
+                Arc::new(videos)
+            }
+        };
         let fonts = Fonts::load(font_files).map_err(|e| RenderError::Font(e.0))?;
         for (id, doc) in &svgs {
             for (family, weight) in raster::svg::text_fonts(doc) {
@@ -384,6 +418,7 @@ impl Renderer {
                 ir,
                 svgs,
                 images,
+                videos,
                 fonts,
                 phrases,
                 stage3d,
@@ -397,6 +432,7 @@ impl Renderer {
         SharedAssets {
             stage3d: self.loaded.stage3d.clone(),
             images: Some(self.loaded.images.clone()),
+            videos: Some(self.loaded.videos.clone()),
         }
     }
 

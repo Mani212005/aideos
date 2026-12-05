@@ -1,5 +1,5 @@
 /**
- * File Description: The design check's rules for pictures (the illustrated stage's plate and generated objects, raster assets of a scene). A picture must keep its provenance record (prompt, date, seconds, tool and sha256, beside the original file) with a prompt that follows the picture rules; its strong colours must sit near the film's accent and the plate's tone near the canvas (the palette rule, which raster pixels used to slip past); it must show no text, read by OCR (SVG keeps every word); every SVG label drawn over a picture must keep its contrast against the busiest part of the picture behind it; and a picture should not be enlarged past its own pixels at the strongest camera zoom. The ground rule (`checkGround`, run by the delivery gate backend/deliveryGround.ts before every render, not by the design build) holds every scene film to its own textured ground (a plate, or a code-drawn SVG ground drawn into pixels, whose measured fine texture reaches the floor), never the plain default canvas, and that one ground stays drawn behind every shot of both formats. Pixels are read with the dependency-free PNG decoder, OCR with tesseract (injectable), geometry through the compiled scene and each format's window, as the inset rule does.
+ * File Description: The design check's rules for pictures (the illustrated stage's plate and generated objects, raster assets of a scene). A picture must keep its provenance record (prompt, date, seconds, tool and sha256, beside the original file) with a prompt that follows the picture rules; its strong colours must sit near the film's accent and the plate's tone near the canvas (the palette rule, which raster pixels used to slip past); it must show no text, read by OCR (SVG keeps every word); every SVG label drawn over a picture must keep its contrast against the busiest part of the picture behind it; and a picture should not be enlarged past its own pixels at the strongest camera zoom. The ground rule (`checkGround`, run by the delivery gate backend/deliveryGround.ts before every render, not by the design build) holds every scene film to its own textured ground (a plate, or a code-drawn SVG ground drawn into pixels, whose measured fine texture reaches the floor), never the plain default canvas, and that one ground stays drawn behind every shot of both formats. A supplied exhibit (`raster.exhibit`, docs/GOOD_VIDEO.md "Supplied pictures") skips the provenance, text, colour, logo and contrast rules above (its pixels are the point) and is checked against its stored original and source record instead (`checkExhibitSource`); its enlargement past the limit is an error, not a warning. Pixels are read with the dependency-free PNG decoder, OCR with tesseract (injectable), geometry through the compiled scene and each format's window, as the inset rule does.
  * Inputs and outputs: a parsed film, its scene and the formats to check (plus an optional OCR reader) -> design findings naming the picture, shot, format, label and the measured value.
  * Used by: backend/designCheck/designCheck.ts, backend/designCheck/pictureComposition.ts (shared pixel sampling), backend/deliveryGround.ts (the ground rule), backend/designCheck/pictures.test.ts.
  */
@@ -26,7 +26,7 @@ import { sceneToFrame, stateMatrix } from "./insetRegion";
 import { DEFAULT_BACKGROUND_FILE } from "../designSpec/compile";
 import { rasterizeSvgGround } from "./groundRaster";
 import { spawnSyncBounded } from "../proc";
-import { checkExhibitSource } from "./exhibits";
+import { checkExhibitCredits, checkExhibitSource } from "./exhibits";
 
 /** The measured limits of the picture rules. */
 export const PICTURE_THRESHOLDS = {
@@ -416,6 +416,8 @@ export function checkLabelContrast(film: Film, scene: Scene, compiled: CompiledS
   const canvas = canvasChannels(film);
   const findings: DesignFinding[] = [];
   const reported = new Set<string>();
+  // An exhibit's credit line is drawn on its own backing (light ink on the surface colour), so the pixels behind it do not decide its contrast.
+  const creditIds = new Set(scene.props.flatMap((asset) => (asset.raster?.exhibit ? [asset.raster.exhibit.creditAssetId] : [])));
   for (const timed of buildTimeline(film)) {
     const f = Math.max(0, Math.min(compiled.frames.length - 1, Math.round((timed.from + timed.to) / 2)));
     const frame = compiled.frames[f];
@@ -423,7 +425,7 @@ export function checkLabelContrast(film: Film, scene: Scene, compiled: CompiledS
       const [width, height] = format === "long" ? [1920, 1080] : [1080, 1920];
       const toPx = sceneToFrame(frame, scene, width, height);
       frame.entities.forEach((entity, index) => {
-        if (!entity.svgSource || entity.transform.opacity <= VISIBLE_OPACITY_MIN) return;
+        if (!entity.svgSource || entity.transform.opacity <= VISIBLE_OPACITY_MIN || creditIds.has(entity.entityId)) return;
         const pictures = drawnPictures(frame.entities, index, toPx);
         if (!pictures.length) return;
         const states = entity.elementStates ?? {};
@@ -692,5 +694,6 @@ export function checkPictures(film: Film, scene: Scene, options: {
   }
   findings.push(...checkLabelContrast(film, scene, compiled, options.formats));
   findings.push(...checkPictureResolution(scene, compiled, options.formats));
+  findings.push(...checkExhibitCredits(scene, compiled, options.formats, PICTURE_THRESHOLDS.largeLabelPx));
   return findings;
 }

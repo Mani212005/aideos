@@ -1,7 +1,8 @@
 # Vendored Geist (weight 700)
 
-The review measures caption words in Geist 700, the render's caption face. The measuring page embeds
-these files instead of fetching them from `fonts.gstatic.com`. See [review documentation](../../../docs/REVIEW.md)
+The review measures caption words with `aideos-render measure` on the vendored native Geist; these files serve only the
+Chrome fallback for a machine without the built binary. That measuring page embeds them instead of fetching them from
+`fonts.gstatic.com`. See [review documentation](../../../docs/REVIEW.md)
 for the browser startup and timeout behavior.
 
 Each file is the upstream file `@remotion/google-fonts/Geist` lists for weight 700, named

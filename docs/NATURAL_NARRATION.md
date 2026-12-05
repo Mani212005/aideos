@@ -34,7 +34,7 @@ only the samples one synthesizer returns for one line.
   (`DEFAULT_MAX_IN_SENTENCE_GAP_SEC = 0.35` s) on the joined narration audio and fails with `NarrationFlowError` if any
   unwanted silence gap inside a sentence remains. `aideos review` enforces the same rule as gate criterion 16
   (`narration-flow`) whenever timed punctuated narration words exist.
-- **Brand and technical-name pronunciation lexicon and ASR gate (2026-11-28 decision):** `backend/narrationPronunciation.ts`
+- **Pronunciation lexicon and ASR gate (2026-11-28 decision):** `backend/narrationPronunciation.ts`
   maintains `DEFAULT_PRONUNCIATION_LEXICON` (OpenAI, Anthropic, DeepSeek, DeepSeek-R1, DeepSeek-V3, Llama, Codex, Claude,
   Gemini, Epoch AI, GPU, H100, H800, 405B, LLM, API, Riemann, Euler, Dirichlet, Gauss, zeta, and similar) and converts
   each sentence to spoken form (`toSpokenForm`, also honouring inline `{written|spoken}` annotations) only when sending

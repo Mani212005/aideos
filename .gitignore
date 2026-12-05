@@ -59,6 +59,8 @@ public/*.mov
 *.m4a
 *.mp4
 *.mov
+# The footage fixture's two synthetic lavfi clips (no personal footage; see its footage/README.md)
+!/test_fixtures/packages/footage-hero/footage/*.mp4
 
 # Shared audio library cache next to personal videos
 /videos/.audio-library/

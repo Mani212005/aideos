@@ -14,7 +14,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use aideos_render_ir::types::{
-    Align, GroupNode, ImageNode, Node, RectNode, RenderIr, Stage3dNode, SvgNode, TextNode,
+    Align, GroupNode, ImageNode, Node, RectNode, RenderIr, Stage3dNode, SvgNode, TextNode, VideoNode,
 };
 use skia_safe::textlayout::TextAlign;
 use skia_safe::gradient::{shaders, Colors, Gradient, Interpolation};
@@ -37,6 +37,8 @@ pub struct Loaded {
     pub svgs: BTreeMap<String, SvgDocument>,
     /// Decoded pictures (with mipmaps) by image asset id, for the image nodes that draw them (`aideos.render/3`); shared between renderers of one film.
     pub images: Arc<BTreeMap<String, Image>>,
+    /// Opened footage by video asset id, for the video nodes that draw it (`aideos.render/9`); shared between renderers of one film, so each clip has one decoder and frame cache.
+    pub videos: Arc<BTreeMap<String, crate::footage::Footage>>,
     pub fonts: Fonts,
     /// Caption phrases by (captions node id, format), computed once at load.
     pub phrases: BTreeMap<(String, Format), Vec<Phrase>>,
@@ -46,6 +48,7 @@ pub struct Loaded {
 
 /// What drawing a stage node needs besides the node: the frame's size and the camera pose of the frame.
 struct StageView {
+    format: Format,
     width: u32,
     height: u32,
     pose: CameraPose,
@@ -120,7 +123,7 @@ pub fn draw_frame(
     let Some(shutter) = &l.ir.shutter else {
         return draw_frame_at(canvas, l, format, frame, f64::from(frame), width, height, true);
     };
-    if !(2..=16).contains(&shutter.samples.0) || !shutter.angle.is_finite() || !(0.0 < shutter.angle && shutter.angle <= 360.0) {
+    if !((2..=16).contains(&shutter.samples.0) && shutter.angle.is_finite() && 0.0 < shutter.angle && shutter.angle <= 360.0) {
         return Err(RenderError::Unsupported("shutter needs 2 to 16 samples and an angle in (0, 360]".into()));
     }
     let surface_info = ImageInfo::new_n32_premul((width as i32, height as i32), None);
@@ -150,18 +153,19 @@ pub fn draw_frame(
     canvas.draw_image(&image, (0.0, 0.0), None);
     let ctx = OverlayCtx { l, format, frame, time: f64::from(frame), width, height };
     for node in &l.ir.overlay {
-        if is_chrome(node) { draw_overlay_node(canvas, &ctx, node); }
+        if is_chrome(node) { draw_overlay_node(canvas, &ctx, node)?; }
     }
     Ok(())
 }
 
 /// Draws a single fractional 2D sample while keeping chrome on the delivered frame.
+#[allow(clippy::too_many_arguments)]
 fn draw_frame_at(
     canvas: &Canvas, l: &Loaded, format: Format, frame: u32, time: f64, width: u32, height: u32, include_chrome: bool,
 ) -> Result<(), RenderError> {
     canvas.clear(to_color(ir_color(&l.ir.background)));
     let pose = eval::camera_at(&l.ir, time);
-    let view = StageView { width, height, pose };
+    let view = StageView { format, width, height, pose };
     let fit = eval::cover_fit(&l.ir, width, height) as f32;
     // `/7`: the underlay is drawn in frame pixels, with no camera, between the background and the stage.
     if let Some(underlay) = &l.ir.underlay {
@@ -194,7 +198,7 @@ fn draw_frame_at(
         height,
     };
     for node in &l.ir.overlay {
-        if include_chrome || !is_chrome(node) { draw_overlay_node(canvas, &ctx, node); }
+        if include_chrome || !is_chrome(node) { draw_overlay_node(canvas, &ctx, node)?; }
     }
     Ok(())
 }
@@ -322,6 +326,8 @@ fn draw_stage_node(
     match node {
         Node::Svg(n) => draw_svg_node(canvas, l, n, time),
         Node::Image(n) => draw_image_node(canvas, l, n, time),
+        // A video node is drawn in frame pixels; the loader allows it only in the underlay (and the overlay), never the stage.
+        Node::Video(n) => return draw_video_node(canvas, l, n, view.format, time),
         Node::Stage3d(n) => return draw_stage3d_node(canvas, l, n, frame, view),
         Node::Group(g) => {
             if !eval::is_visible_at(g.visible.as_ref(), time) {
@@ -609,23 +615,28 @@ impl OverlayCtx<'_> {
     }
 }
 
-/// Draws one overlay node in frame pixels.
-fn draw_overlay_node(canvas: &Canvas, ctx: &OverlayCtx, node: &Node) {
+/// Draws one overlay node in frame pixels; only a video node can fail (its frame could not be decoded).
+fn draw_overlay_node(canvas: &Canvas, ctx: &OverlayCtx, node: &Node) -> Result<(), RenderError> {
     let time = ctx.time;
     match node {
         Node::Group(g) => {
             if !eval::is_visible_at(g.visible.as_ref(), time) {
-                return;
+                return Ok(());
             }
             let t = group_transform(g, time, ctx.dur());
             canvas.save();
             apply_placement(canvas, &t);
+            let mut result = Ok(());
             with_opacity(canvas, t.opacity, || {
                 for child in &g.children {
-                    draw_overlay_node(canvas, ctx, child);
+                    if let Err(e) = draw_overlay_node(canvas, ctx, child) {
+                        result = Err(e);
+                        break;
+                    }
                 }
             });
             canvas.restore();
+            return result;
         }
         Node::Rect(r) => draw_rect_node(canvas, ctx, r),
         Node::Text(t) => draw_text_node(canvas, ctx, t),
@@ -634,9 +645,47 @@ fn draw_overlay_node(canvas: &Canvas, ctx: &OverlayCtx, node: &Node) {
         Node::EndCard(e) => chrome::draw_end_card(canvas, ctx, e),
         // From `/8` an svg node may sit in the overlay (a device drawn in a card), in frame pixels.
         Node::Svg(n) => draw_svg_node(canvas, ctx.l, n, time),
+        // From `/9` a video node (footage) may sit in the overlay, in frame pixels.
+        Node::Video(n) => return draw_video_node(canvas, ctx.l, n, ctx.format, time),
         // The loader refuses image and stage3d nodes in the overlay.
         Node::Image(_) | Node::Stage3d(_) => {}
     }
+    Ok(())
+}
+
+/// Draws a video node in frame pixels: the source frame its `frames` track names at this time (rounded to the nearest whole
+/// frame, held inside the clip) stretched over its placement box, under its tracks (offset, then scale and rotation about
+/// the box centre, as a rect) and its opacity. The decoded frame is opaque and sampled bilinearly, as Chrome draws the frame
+/// image `<OffthreadVideo>` gives it.
+fn draw_video_node(canvas: &Canvas, l: &Loaded, n: &VideoNode, format: Format, time: f64) -> Result<(), RenderError> {
+    if !eval::is_visible_at(n.visible.as_ref(), time) {
+        return Ok(());
+    }
+    let Some(b) = format.pick(&n.placement) else {
+        return Ok(());
+    };
+    let Some(footage) = l.videos.get(&n.asset) else {
+        return Err(RenderError::Unsupported(format!("video node {:?}: its footage {:?} was not opened", n.id, n.asset)));
+    };
+    let t = eval::boxed_transform_at(n.opacity, &n.tracks, time, l.ir.film.duration_frames.0);
+    if t.opacity <= 0.0 {
+        return Ok(());
+    }
+    let value = eval::track::sample_at(&n.frames, time, l.ir.film.duration_frames.0);
+    let index = value.round().clamp(0.0, f64::from(footage.frame_count() - 1)) as u32;
+    let image = footage.frame(index).map_err(|reason| RenderError::Asset { id: n.asset.clone(), path: footage.ir_path().to_string(), reason })?;
+    canvas.save();
+    apply_boxed(canvas, &t, b.x, b.y, b.w, b.h);
+    let dst = Rect::from_xywh(b.x as f32, b.y as f32, b.w as f32, b.h as f32);
+    let mut paint = Paint::default();
+    paint.set_anti_alias(true);
+    if t.opacity < 1.0 {
+        paint.set_alpha_f(t.opacity as f32);
+    }
+    // Bilinear, as Chrome samples the enlarged frame image (Mitchell and Catmull-Rom cubics measured further from it).
+    canvas.draw_image_rect_with_sampling_options(&image, None, dst, SamplingOptions::new(FilterMode::Linear, MipmapMode::None), &paint);
+    canvas.restore();
+    Ok(())
 }
 
 /// Positions a boxed node: its track offset, then its scale and rotation about the box centre.
@@ -728,7 +777,8 @@ pub(crate) fn text_spec(t: &TextNode, font_size: f64) -> TextSpec<'_> {
         letter_spacing: t.letter_spacing * font_size,
         line_height: Some(t.line_height),
         align: text_align(t.align),
-        shadows: Vec::new(),
+        // `/9`: the node's CSS text-shadow, if any.
+        shadows: t.shadow.iter().map(|s| (ir_color(&s.color), s.dx, s.dy, s.blur)).collect(),
     }
 }
 

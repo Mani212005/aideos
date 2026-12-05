@@ -88,6 +88,18 @@ The source is pulled in order, once per frame, on the calling thread; ffmpeg enc
 so rendering and encoding overlap. To render ahead on another thread, wrap a channel receiver in a `FrameSource`.
 `FrameSpec::frame_count` must be exact: the audio mix length is derived from it.
 
+## Stems without a picture (`--mix-wav`)
+
+```bash
+aideos-encode --mix-wav stem.wav --audio-plan plan.json --duration-sec 66 [--json]
+```
+
+mixes the plan alone into a stereo 48 kHz float WAV exactly `--duration-sec` long and prints its peak and clipped-sample
+count: no frames, no mp4. `backend/review/music.ts` uses it for criterion 12: it splits the emitter's resolved audio
+(`resolveAudio` in `backend/renderIr/emit.ts`) into a narration plan and a music plan, mixes each with this flag and
+measures their levels, so the stems are the mix `aideos-render video` delivers. `--mix-wav` needs `--audio-plan` and
+`--duration-sec` and refuses `--out` and every frame flag.
+
 ## Audio plan
 
 `--voiceover`, `--music` and `--audio` build a plan for you; `--audio-plan plan.json` takes the whole thing (relative
