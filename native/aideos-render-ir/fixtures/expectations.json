@@ -15,7 +15,8 @@
     "valid/effects-nested-type.json",
     "valid/underlay.json",
     "valid/overlay-svg.json",
-    "valid/video-footage.json"
+    "valid/video-footage.json",
+    "valid/projection.json"
   ],
   "invalid": {
     "invalid/bad-colour.json": {
@@ -473,7 +474,7 @@
     },
     "invalid/unsupported-version.json": {
       "kind": "unsupported_version",
-      "found": "aideos.render/10"
+      "found": "aideos.render/11"
     },
     "invalid/wrong-type.json": {
       "kind": "invalid_document",
@@ -665,6 +666,39 @@
         {
           "code": "node_not_allowed",
           "path": "/stage/0/kind"
+        }
+      ]
+    },
+    "invalid/v9-projection.json": {
+      "kind": "invalid_document",
+      "issues": [
+        {
+          "code": "schema"
+        }
+      ]
+    },
+    "invalid/projection-references.json": {
+      "kind": "invalid_document",
+      "issues": [
+        {
+          "code": "ease_missing",
+          "path": "/stage/0/projection/keyframes/0"
+        },
+        {
+          "code": "unknown_element",
+          "path": "/stage/0/projection/layers/0/element"
+        },
+        {
+          "code": "keyframes_unordered",
+          "path": "/stage/0/projection/layers/1/bounds/1/frame"
+        },
+        {
+          "code": "duplicate_layer",
+          "path": "/stage/0/projection/layers/2/element"
+        },
+        {
+          "code": "projection_misplaced",
+          "path": "/overlay/0/projection"
         }
       ]
     }

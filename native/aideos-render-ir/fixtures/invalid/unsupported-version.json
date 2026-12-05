@@ -1,5 +1,5 @@
 {
-  "schema": "aideos.render/10",
+  "schema": "aideos.render/11",
   "film": {
     "id": "minimal",
     "fps": 30,

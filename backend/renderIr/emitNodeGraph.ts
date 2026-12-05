@@ -1,15 +1,15 @@
 /**
- * File Description: The node-graph canvas of the Render IR emitter (native renderer Phase 2, P2.2b): lowers `CanvasGraph.tsx` with the flat camera into one generated SVG asset in canvas units plus the tracks that animate it, and gives the camera `camAt` solves as IR camera keyframes. Every number is read from the modules the Remotion render reads (`camera.ts` for the timeline, camera, arrivals and edge paths, `motion.ts` for the entrance curve, `tokens.ts` for the accent and muted colours), and each piece of the component is drawn as Chrome draws it: a card is its 145 degree gradient under its border (Chrome draws the `1.5px` border at 1 px, centred on its own band so the rounded corners match), its CSS `box-shadow` list becomes SVG filter shadows (blur radius / 2 as the deviation, outer shadows cut out of the box, inset ones kept inside the padding box), its text is laid out as the flex column lays it out (packed from the top when it overflows, as Chrome does), and the live state, the entrance, the beacon pulse, the breathing glow and the travelling packets are element, colour and dash offset tracks sampled per frame. Remotion's `interpolateColors` rounding is reproduced so a border's colour matches frame for frame. The card's `backdrop-filter` is drawn as Chrome draws it: a copy of what lies behind it (the canvas colour and the edges that pass under it) clipped to its box and mirrored at the box's edges, blurred and cut to the rounded box. Cards that overlap are refused (`nodeGraphCanvasReasons`): a card's backdrop over another card is not drawn.
- * Inputs and outputs: a node-graph film, its timeline, a format, the text measurer and the frame clock -> the canvas SVG source, its element ids, element and colour tracks, the canvas opacity track and the camera keyframes.
+ * File Description: The node-graph canvas of the Render IR emitter (native renderer Phase 2, P2.2b): lowers `CanvasGraph.tsx` into one generated SVG asset in canvas units plus the tracks that animate it, and gives the camera `camAt` solves as IR camera keyframes. Every number is read from the modules the Remotion render reads (`camera.ts` for the timeline, camera, arrivals and edge paths, `motion.ts` for the entrance curve, `tokens.ts` for the accent and muted colours), and each piece of the component is drawn as Chrome draws it: a card is its 145 degree gradient under its border (Chrome draws the `1.5px` border at 1 px, centred on its own band so the rounded corners match), its CSS `box-shadow` list becomes SVG filter shadows (blur radius / 2 as the deviation, outer shadows cut out of the box, inset ones kept inside the padding box), its text is laid out as the flex column lays it out (packed from the top when it overflows, as Chrome does), and the live state, the entrance, the beacon pulse, the breathing glow and the travelling packets are element, colour and dash offset tracks sampled per frame. Remotion's `interpolateColors` rounding is reproduced so a border's colour matches frame for frame. The card's `backdrop-filter` is drawn as Chrome draws it: a copy of what lies behind it (the canvas colour and the edges that pass under it) clipped to its box and mirrored at the box's edges, blurred and cut to the rounded box. Cards that overlap are refused (`nodeGraphCanvasReasons`): a card's backdrop over another card is not drawn. Seen through a CSS 3D camera angle (P2.3: `isometric`, `cinematic-tilt`, `low-angle`, `orbit`), the canvas also gets an `aideos.render/10` projection: the angle's perspective and transform functions (`cameraAngleView` of camera.ts) as a 4 x 4 per frame where it changes, with the edges grouped as one composited layer and each card as a layer drawn through its render surface, their bounds laid out as Chrome lays them out (a card's border box grown by its box shadows; the edges' `<svg>` box joined with each painted path's stroke bounds).
+ * Inputs and outputs: a node-graph film, its timeline, a format, the text measurer and the frame clock -> the canvas SVG source, its element ids, element and colour tracks, the canvas opacity track, the camera keyframes and, for a camera angle, the projection with its layers.
  * Used by: backend/renderIr/emit.ts (build, for every node-graph film).
  */
 
-import { camAt, edgePath, nodeArrivals, shotAt, type TimedShot } from "../../src/dl/camera";
+import { camAt, cameraAngleView, edgePath, nodeArrivals, shotAt, type CameraAngleStep, type TimedShot } from "../../src/dl/camera";
 import { easeExpo, frames, MS } from "../../src/dl/motion";
 import { stageCenterY } from "../../src/dl/fullScreenHeroLayout";
 import type { Film, Shot } from "../../src/dl/schema";
 import { cssColor, linearKeyframes } from "./irValues";
-import type { ColorKeyframe, ColorTrack, Keyframe } from "./schema";
+import type { ColorKeyframe, ColorTrack, Keyframe, Projection, ProjectionKeyframe } from "./schema";
 
 /** One measured run on one line: its text, font id, size and letter spacing in pixels. */
 export interface CanvasRun {
@@ -69,6 +69,36 @@ export interface NodeGraphCanvas {
   /** The canvas's own opacity (it dims under a panel). */
   opacity: Keyframe[];
   camera: { centerX: Keyframe[]; centerY: Keyframe[]; zoom: Keyframe[]; rotation: Keyframe[] };
+  /** The CSS 3D camera angle (`/10`), when any shot is seen through one. */
+  projection?: Projection;
+}
+
+/** A 4 x 4 matrix, column-major as CSS `matrix3d()` lists it. */
+type Mat4 = number[];
+
+/** The 4 x 4 identity. */
+const IDENTITY: Mat4 = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
+
+/** The product a * b of two column-major matrices (b applies to a point first). */
+function mul(a: Mat4, b: Mat4): Mat4 {
+  const out = new Array<number>(16).fill(0);
+  for (let c = 0; c < 4; c++) for (let r = 0; r < 4; r++) for (let k = 0; k < 4; k++) out[c * 4 + r] += a[k * 4 + r] * b[c * 4 + k];
+  return out;
+}
+
+/** One CSS transform function as a column-major matrix, as the CSS Transforms spec defines it (rotations by the right-hand rule in CSS's y-down space). */
+function stepMatrix(step: CameraAngleStep): Mat4 {
+  if (step.fn === "translateY") return [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, step.px, 0, 1];
+  const a = (step.deg * Math.PI) / 180;
+  const [c, s] = [Math.cos(a), Math.sin(a)];
+  if (step.fn === "rotateX") return [1, 0, 0, 0, 0, c, s, 0, 0, -s, c, 0, 0, 0, 0, 1];
+  if (step.fn === "rotateY") return [c, 0, -s, 0, 0, 1, 0, 0, s, 0, c, 0, 0, 0, 0, 1];
+  return [c, s, 0, 0, -s, c, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
+}
+
+/** A camera angle's transform functions as one matrix, applied left to right as a CSS transform list is. */
+export function cameraAngleMatrix(steps: CameraAngleStep[]): Mat4 {
+  return steps.reduce((m, step) => mul(m, stepMatrix(step)), IDENTITY);
 }
 
 /** How long a node takes to light or dim, as `CanvasGraph`'s `HOLD_MS`. */
@@ -223,6 +253,17 @@ export function emitNodeGraphCanvas(input: NodeGraphInput): NodeGraphCanvas {
   const opacityTrack = (target: string, value: (f: number) => number) => elementTracks.push({ target, property: "opacity", keyframes: linearKeyframes((f) => value(frozen(f)), 0, last) });
   const colorTrack = (target: string, property: "fill" | "stroke", value: (f: number) => string) => colorTracks.push({ target, property, keyframes: colorKeyframes((f) => value(frozen(f)), last) });
 
+  // The camera angle (CanvasGraph's `perspective` on the frame-sized outer div, about its centre, and the angle's transform
+  // functions after the camera's translate and scale on the inner one, rotating about the canvas origin): one keyframe per
+  // frame where it changes, linear between consecutive frames of one angle (the orbit turns every frame) and held across a
+  // cut. Seen through one, Chrome composites the edges' SVG and each card as layers of their own (the layers at the end).
+  const projection = projectionKeyframes((g) => {
+    const f = frozen(g);
+    const shot = shotAt(timeline, f).shot;
+    const angle = shot.cameraAngle || film.theme?.cameraAngle || "flat";
+    return { angle, ...cameraAngleView(angle, f) };
+  }, last);
+
   // Activeness and arrival of a node at a story frame (CanvasGraph's `useActiveness` and the entrance).
   const activeness = (nodeId: string, f: number): number => {
     const current = shotAt(timeline, f);
@@ -244,6 +285,7 @@ export function emitNodeGraphCanvas(input: NodeGraphInput): NodeGraphCanvas {
   // every card it passes behind.
   interface EdgeDraw { d: string; box: { x0: number; y0: number; x1: number; y1: number }; draw: (prefix: string) => string }
   const edgeDraws: EdgeDraw[] = [];
+  const edgeBody: string[] = [];
   film.canvas.edges.forEach((edge, i) => {
     const a = byId.get(edge.from);
     const b = byId.get(edge.to);
@@ -279,8 +321,11 @@ export function emitNodeGraphCanvas(input: NodeGraphInput): NodeGraphCanvas {
     const ys = coords.filter((_, j) => j % 2 === 1);
     const reach = 3 * 8 + 5;
     edgeDraws.push({ d, box: { x0: Math.min(...xs) - reach, y0: Math.min(...ys) - reach, x1: Math.max(...xs) + reach, y1: Math.max(...ys) + reach }, draw });
-    body.push(draw(""));
+    edgeBody.push(draw(""));
   });
+  // Seen through a camera angle the edges' SVG is one composited layer in Chrome, so its paths are grouped as one element.
+  if (projection) body.push(`<g id="${id("edges")}">${edgeBody.join("")}</g>`);
+  else body.push(...edgeBody);
 
   // Cards (CanvasGraph's `Node`), in canvas order.
   nodes.forEach((node, index) => {
@@ -443,14 +488,136 @@ export function emitNodeGraphCanvas(input: NodeGraphInput): NodeGraphCanvas {
     zoom: linearKeyframes((g) => cam(g).ppu * input.frameScale(g), 0, last),
     rotation: [{ frame: 0, value: 0 }],
   };
-  return { svg, elementIds: ids, elementTracks, colorTracks, opacity, camera };
+  if (!projection) return { svg, elementIds: ids, elementTracks, colorTracks, opacity, camera };
+  const layers = [
+    { element: "edges", bounds: boundsKeyframes((f) => edgesLayerBounds(film, timeline, arrivals, frozen(f)), last) },
+    // A card has a `backdrop-filter`, so Chrome draws it through a render surface of its own.
+    ...nodes.map((node, index) => ({ element: `node-${index}`, bounds: boundsKeyframes((f) => cardLayerBounds(node, live(node.id, frozen(f))), last), surface: true })),
+  ];
+  return { svg, elementIds: ids, elementTracks, colorTracks, opacity, camera, projection: { keyframes: projection, layers } };
+}
+
+/** The projection keyframes of a per-frame camera angle, or null when no frame has a perspective or a transform: linear between consecutive frames of one angle, held otherwise. */
+function projectionKeyframes(view: (f: number) => { angle: string; perspective: number | null; steps: CameraAngleStep[] }, last: number): ProjectionKeyframe[] | null {
+  const keys: Array<ProjectionKeyframe & { angle: string }> = [];
+  let any = false;
+  let previous = "";
+  for (let f = 0; f <= last; f++) {
+    const v = view(f);
+    any ||= v.perspective !== null || v.steps.length > 0;
+    const key = { frame: f, perspective: v.perspective ?? 0, matrix: cameraAngleMatrix(v.steps), angle: v.angle };
+    const text = JSON.stringify([key.perspective, key.matrix]);
+    if (text !== previous) keys.push(key);
+    previous = text;
+  }
+  if (!any) return null;
+  return keys.map(({ angle, ...k }, i) => {
+    if (i === keys.length - 1) return k;
+    const next = keys[i + 1];
+    return { ...k, ease: next.frame === k.frame + 1 && next.angle === angle ? ("linear" as const) : ("hold" as const) };
+  });
+}
+
+/** A layer's bounds in canvas units: Chrome's whole-pixel layer rect. */
+interface LayerRect { x: number; y: number; width: number; height: number }
+
+/** Held bounds keyframes of a per-frame layer rect: one at frame 0 and one at every change. */
+function boundsKeyframes(rect: (f: number) => LayerRect, last: number): Array<LayerRect & { frame: number }> {
+  const keys: Array<LayerRect & { frame: number }> = [];
+  let previous = "";
+  for (let f = 0; f <= last; f++) {
+    const r = rect(f);
+    const text = `${r.x},${r.y},${r.width},${r.height}`;
+    if (text !== previous) keys.push({ frame: f, ...r });
+    previous = text;
+  }
+  return keys;
+}
+
+/** How far CSS box shadows reach past a box, as Blink's ink overflow takes them: 1.5 times the blur radius (three deviations), moved by the offset. */
+function shadowOutsets(shadows: Array<{ dx: number; dy: number; blur: number }>): { top: number; right: number; bottom: number; left: number } {
+  const out = { top: 0, right: 0, bottom: 0, left: 0 };
+  for (const s of shadows) {
+    const r = 1.5 * s.blur;
+    out.top = Math.max(out.top, r - s.dy);
+    out.bottom = Math.max(out.bottom, r + s.dy);
+    out.left = Math.max(out.left, r - s.dx);
+    out.right = Math.max(out.right, r + s.dx);
+  }
+  return out;
+}
+
+/** The composited layer of a card: its border box and the outer box shadows it paints (the lit card's drop shadow and glow, the resting card's drop shadow), in whole canvas units. */
+function cardLayerBounds(node: { x: number; y: number; w: number; h: number }, isLive: boolean): LayerRect {
+  const o = shadowOutsets(isLive ? [{ dx: 0, dy: 16, blur: 40 }, { dx: 0, dy: 0, blur: 28 }] : [{ dx: 0, dy: 8, blur: 24 }]);
+  const x0 = Math.floor(node.x - o.left);
+  const y0 = Math.floor(node.y - o.top);
+  return { x: x0, y: y0, width: Math.ceil(node.x + node.w + o.right) - x0, height: Math.ceil(node.y + node.h + o.bottom) - y0 };
+}
+
+/** The tight box of a path of M and C commands (each cubic's extremes, as Skia's tight bounds). */
+function pathBox(d: string): { x0: number; y0: number; x1: number; y1: number } {
+  const nums = (d.match(/-?\d+(\.\d+)?/g) ?? []).map(Number);
+  const pts: Array<[number, number]> = [];
+  for (let i = 0; i + 1 < nums.length; i += 2) pts.push([nums[i], nums[i + 1]]);
+  const box = { x0: Infinity, y0: Infinity, x1: -Infinity, y1: -Infinity };
+  const add = (x: number, y: number) => { box.x0 = Math.min(box.x0, x); box.y0 = Math.min(box.y0, y); box.x1 = Math.max(box.x1, x); box.y1 = Math.max(box.y1, y); };
+  add(...pts[0]);
+  for (let i = 1; i + 2 < pts.length; i += 3) {
+    const [p0, p1, p2, p3] = [pts[i - 1], pts[i], pts[i + 1], pts[i + 2]];
+    add(...p3);
+    for (const axis of [0, 1]) {
+      // The roots of the cubic's derivative on this axis.
+      const a = -p0[axis] + 3 * p1[axis] - 3 * p2[axis] + p3[axis];
+      const b = 2 * (p0[axis] - 2 * p1[axis] + p2[axis]);
+      const c = p1[axis] - p0[axis];
+      const roots = Math.abs(a) < 1e-12 ? (Math.abs(b) < 1e-12 ? [] : [-c / b]) : (() => { const disc = b * b - 4 * a * c; return disc < 0 ? [] : [(-b + Math.sqrt(disc)) / (2 * a), (-b - Math.sqrt(disc)) / (2 * a)]; })();
+      for (const t of roots) {
+        if (t <= 0 || t >= 1) continue;
+        const m = 1 - t;
+        add(...([0, 1].map((k) => m * m * m * p0[k] + 3 * m * m * t * p1[k] + 3 * m * t * t * p2[k] + t * t * t * p3[k]) as [number, number]));
+      }
+    }
+  }
+  return box;
+}
+
+/**
+ * The composited layer of the edges' `<svg>` at a story frame: its own box (the canvas extent plus 80 by 140, as `Edges`
+ * sizes it) joined with every path it paints then, each as Blink bounds a stroked path (its tight box grown by half the
+ * stroke width times the miter limit of 4) and a filtered one also by its filter region, in whole canvas units.
+ */
+function edgesLayerBounds(film: Film, timeline: TimedShot[], arrivals: Map<string, number>, f: number): LayerRect {
+  const nodes = film.canvas.nodes;
+  const extent = nodes.reduce((acc, n) => ({ w: Math.max(acc.w, n.x + n.w), h: Math.max(acc.h, n.y + n.h) }), { w: 0, h: 0 });
+  let box = { x0: 0, y0: 0, x1: extent.w + 80, y1: extent.h + 140 };
+  const join = (b: { x0: number; y0: number; x1: number; y1: number }) => { box = { x0: Math.min(box.x0, b.x0), y0: Math.min(box.y0, b.y0), x1: Math.max(box.x1, b.x1), y1: Math.max(box.y1, b.y1) }; };
+  const byId = new Map(nodes.map((nd) => [nd.id, nd]));
+  const current = shotAt(timeline, f).shot;
+  for (const edge of film.canvas.edges) {
+    const a = byId.get(edge.from);
+    const b = byId.get(edge.to);
+    if (!a || !b) continue;
+    const tight = pathBox(edgePath(a, b));
+    const arrival = arrivals.get(edge.to) ?? Infinity;
+    const seen = Number.isFinite(arrival) && f >= arrival;
+    const isLive = looksAt(current, edge.to);
+    const strokes = [2, isLive ? 2.5 : 1.5, ...(isLive ? [5] : []), ...(seen ? [isLive ? 3 : 2] : [])];
+    const grow = Math.max(...strokes) / 2 * 4;
+    join({ x0: tight.x0 - grow, y0: tight.y0 - grow, x1: tight.x1 + grow, y1: tight.y1 + grow });
+    if (isLive) {
+      const [w, h] = [tight.x1 - tight.x0, tight.y1 - tight.y0];
+      join({ x0: tight.x0 - 0.3 * w, y0: tight.y0 - 0.3 * h, x1: tight.x1 + 0.3 * w, y1: tight.y1 + 0.3 * h });
+    }
+  }
+  const x0 = Math.floor(box.x0);
+  const y0 = Math.floor(box.y0);
+  return { x: x0, y: y0, width: Math.ceil(box.x1) - x0, height: Math.ceil(box.y1) - y0 };
 }
 
 /** Reasons a node-graph film's canvas cannot be drawn natively yet (empty when it can). */
 export function nodeGraphCanvasReasons(film: Film): string[] {
   const reasons: string[] = [];
-  const angles = new Set([film.theme?.cameraAngle ?? "flat", ...film.shots.map((s) => s.cameraAngle ?? film.theme?.cameraAngle ?? "flat")]);
-  for (const a of angles) if (a !== "flat" && a !== "top-down") reasons.push(`the node-graph camera angle "${a}" (a CSS 3D perspective) is Phase 2 step P2.3`);
   if (film.canvas.nodes.length === 0) reasons.push("a node-graph film with no nodes has no canvas to draw");
   // A card over an earlier card: Chrome's backdrop-filter blurs that card into it, and the canvas's backdrop copy carries
   // only the canvas colour and the edges (measured 0.990 against Remotion). The lit card's 2% lift counts as overlap.

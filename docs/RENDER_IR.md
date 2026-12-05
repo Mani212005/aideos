@@ -1,8 +1,8 @@
 <!--
-File Description: Reference for the Render IR `aideos.render/1`, its supersets through `aideos.render/9` (Three stage, pictures, 2D effects, colour and dash offset tracks, native transitions and particles, the underlay, svg nodes in the overlay, footage and the text shadow): the versioned, data-only boundary for the native renderer - its model, versioning and rejection rules, the stage3d node, the mesh file and the reference pose, the image node, colour tracks and the dash offset track, the `/6` transition and particles, the `/9` video asset, video node and text shadow, issue codes, shared fixtures, and commands for the TypeScript and Rust sides.
+File Description: Reference for the Render IR `aideos.render/1`, its supersets through `aideos.render/10` (Three stage, pictures, 2D effects, colour and dash offset tracks, native transitions and particles, the underlay, svg nodes in the overlay, footage and the text shadow, the 3D projection of a stage svg node): the versioned, data-only boundary for the native renderer - its model, versioning and rejection rules, the stage3d node, the mesh file and the reference pose, the image node, colour tracks and the dash offset track, the `/6` transition and particles, the `/9` video asset, video node and text shadow, the `/10` projection, issue codes, shared fixtures, and commands for the TypeScript and Rust sides.
 -->
 
-# Render IR (`aideos.render/1` through `aideos.render/9`)
+# Render IR (`aideos.render/1` through `aideos.render/10`)
 
 The Render IR is the document boundary between the authoring layer (`film.json`, `design.json`,
 the scene compiler, the layout modules) and the native renderer. It carries everything a frame depends
@@ -54,6 +54,11 @@ node that draws one of its frames in frame space, and an optional `shadow` (a CS
 writes `/9` only for a film that plays footage (a full-screen footage hero); every other film is written as before. See
 [Footage](#footage-aideosrender9).
 
+P2.3 of Phase 2 added `aideos.render/10`: a strict superset of `/9` whose stage svg nodes may carry a `projection`, the CSS
+3D perspective and transform a node-graph camera angle puts the canvas through, with the elements Chrome composites as
+layers of their own under it. The emitter writes `/10` only for a node-graph film seen through a camera angle other than
+`flat` or `top-down`; every other film is written as before. See [The 3D projection](#the-3d-projection-aideosrender10).
+
 ## Where things live
 
 | Piece | Path |
@@ -61,10 +66,10 @@ writes `/9` only for a film that plays footage (a full-screen footage hero); eve
 | Structural contract (zod, the single source, every version) | `backend/renderIr/schema.ts` |
 | TypeScript load, version gate and cross-reference rules | `backend/renderIr/validate.ts` |
 | JSON Schema generator | `backend/renderIr/jsonSchema.ts`, `scripts/render_ir_schema.ts` |
-| Committed JSON Schemas (embedded by the Rust crate) | `native/aideos-render-ir/schema/aideos.render.1.schema.json` through `aideos.render.9.schema.json`, one per version |
+| Committed JSON Schemas (embedded by the Rust crate) | `native/aideos-render-ir/schema/aideos.render.1.schema.json` through `aideos.render.10.schema.json`, one per version |
 | Rust workspace and loader crate | `native/Cargo.toml`, `native/aideos-render-ir/` |
 | Mesh file codec (triangle, points and lines parts) | `backend/renderIr/mesh.ts` (write and read), `native/aideos-render-ir/src/mesh.rs` (read) |
-| Node-graph canvas emitter (`/5`) | `backend/renderIr/emitNodeGraph.ts` |
+| Node-graph canvas emitter (`/5`, and `/10` for a camera angle) | `backend/renderIr/emitNodeGraph.ts` |
 | Theme texture emitter (the `/7` underlay) | `backend/renderIr/emitThemeTexture.ts` |
 | Footage emitter (the `/9` hero: which shots, Blink's cover rect, Remotion's frame choice) and the clip probe | `backend/renderIr/emitFootage.ts`, `backend/nativeRenderer.ts` (`probeFootage`) |
 | Stage3d emitter and reference pose | `backend/renderIr/emitStage3d.ts`, `backend/renderIr/stage3d.ts` |
@@ -77,19 +82,19 @@ writes `/9` only for a film that plays footage (a full-screen footage hero); eve
 
 ## Versioning and rejection
 
-A document starts with a supported `schema` from `aideos.render/1` through `aideos.render/9`.
+A document starts with a supported `schema` from `aideos.render/1` through `aideos.render/10`.
 The loader reads that field first:
 
 1. Not JSON: refused as `not_json`.
 2. Not an object, or no string `schema` field: refused as `invalid_document` with a `schema` issue.
-3. A string other than exactly `aideos.render/1`, `aideos.render/2`, `aideos.render/3`, `aideos.render/4`, `aideos.render/5`, `aideos.render/6`, `aideos.render/7`, `aideos.render/8` or `aideos.render/9`
-   (including `aideos.render/10`, `aideos.render/1.1` or a different case): refused as `unsupported_version` carrying the
-   string found and the versions this build reads (`supported`: `aideos.render/1, aideos.render/2, aideos.render/3, aideos.render/4, aideos.render/5, aideos.render/6, aideos.render/7, aideos.render/8, aideos.render/9`),
+3. A string other than exactly `aideos.render/1`, `aideos.render/2`, `aideos.render/3`, `aideos.render/4`, `aideos.render/5`, `aideos.render/6`, `aideos.render/7`, `aideos.render/8`, `aideos.render/9` or `aideos.render/10`
+   (including `aideos.render/11`, `aideos.render/1.1` or a different case): refused as `unsupported_version` carrying the
+   string found and the versions this build reads (`supported`: `aideos.render/1, aideos.render/2, aideos.render/3, aideos.render/4, aideos.render/5, aideos.render/6, aideos.render/7, aideos.render/8, aideos.render/9, aideos.render/10`),
    **before** the rest of the document is read, because a later version may have a different shape.
 4. Right version, wrong shape (a missing or unknown field, a wrong type, a bad colour, a frame that is
    not a whole number): refused as `invalid_document`, every issue listed. Each version is checked against
    its own schema, so a `/1` document that uses a `stage3d` node or a `mesh` asset, a `/2` document that uses
-   an `image` node, a `/3` or `/4` document that uses `colorTracks` or a `dashOffset` track, a document before `/7` with an `underlay`, or a document before `/9` with a `video` asset or node or a text `shadow`, is refused here (an svg node in the overlay of a document before `/8` is refused at step 5).
+   an `image` node, a `/3` or `/4` document that uses `colorTracks` or a `dashOffset` track, a document before `/7` with an `underlay`, a document before `/9` with a `video` asset or node or a text `shadow`, or a document before `/10` with a `projection`, is refused here (an svg node in the overlay of a document before `/8` is refused at step 5).
 5. Right shape, broken references or ranges: refused as `invalid_document`, every issue listed.
 
 The shape is closed: an unknown field is an error, never ignored. There are no defaults in the wire
@@ -353,12 +358,12 @@ cross-reference rules, identical in both languages:
 | `duplicate_asset_id`, `duplicate_node_id`, `duplicate_audio_id`, `duplicate_element_id` | an id used twice |
 | `unsafe_asset_path` | an asset path leaves the package or is absolute |
 | `unknown_asset`, `asset_kind_mismatch` | a reference to a missing asset, or to one of the wrong kind |
-| `unknown_element` | an element or colour track targets an id the SVG asset does not declare, or an image node's track targets anything but its `element` |
+| `unknown_element` | an element or colour track, or a projection layer, targets an id the SVG asset does not declare, or an image node's track targets anything but its `element` |
 | `property_not_allowed` | an image node's element track drives `drawOn`, `x1`, `y1`, `x2` or `y2` |
 | `image_unpinned` | an image node draws an image asset that carries no `sha256` |
 | `duplicate_track` | one property (of one element) driven by two tracks, or one paint of one element by two colour tracks |
 | `origin_misplaced`, `origin_conflict` | an origin on a property that takes none, or two origins for one element |
-| `keyframes_unordered`, `ease_missing`, `ease_on_last`, `frame_out_of_range` | keyframe frames must strictly increase and may not exceed the film duration, every keyframe but the last has an ease, caption placement starts must be before the film duration, a rail's `progressFrames` may not exceed it |
+| `keyframes_unordered`, `ease_missing`, `ease_on_last`, `frame_out_of_range` | keyframe frames must strictly increase and may not exceed the film duration (projection keyframes included; a projection layer's bounds frames must strictly increase too), every keyframe but the last has an ease, caption placement starts must be before the film duration, a rail's `progressFrames` may not exceed it |
 | `value_out_of_range` | opacity and drawOn outside 0 to 1, element scale or camera zoom not above 0, gain outside 0 to 4, a video node's source frame outside its clip |
 | `invalid_span` | a span that ends before it starts or runs past the film |
 | `chapters_unordered`, `words_unordered`, `spans_unordered`, `stops_unordered` | rail chapters, caption words, placement spans or gradient stop offsets out of order |
@@ -370,6 +375,7 @@ cross-reference rules, identical in both languages:
 | `unknown_group`, `dots_incomplete` | a drawable naming a treatment group the stage lacks; a drawable with a dots look and no group, or a document with a dots look whose drawable has no `order` |
 | `unknown_node`, `unknown_part`, `unknown_texture`, `unknown_program` | a parent not listed before its child, or a channel or drawable naming a missing node; a drawable naming a part its mesh lacks; a face material naming a missing texture; a texture naming a missing program |
 | `sample_count_mismatch` | a channel or a texture's `programs` that is not `sampleFrames` samples long |
+| `projection_misplaced`, `duplicate_layer` | a `projection` on an svg node outside the stage (`/10`); one element named by two projection layers |
 
 `invalid_span` also covers a treatment span; `duplicate_track` also covers two channels for one stage3d node; `value_out_of_range` a channel scale not above
 0 and a far plane not beyond the near one; `frame_out_of_range` a `sampleFrames` past the film.
@@ -430,7 +436,11 @@ documents carrying the `/5` additions, and `color-tracks.json` breaks every colo
 `/9` example (a footage plate in the underlay, a drifting hero group in the overlay with a video node and a shadowed caption);
 `v8-video.json` is the same document as `/8`, `video-unpinned.json` drops a video asset's pin (both refused by the schema), and
 `video-references.json` breaks the video rules once each (a video node on the stage, one naming a font, a missing format
-placement, a source frame past the clip).
+placement, a source frame past the clip). `valid/projection.json` is the `/10` example (a projection that holds an isometric
+matrix with a perspective, then cuts to none, with a card layer drawn through a render surface whose bounds change and a
+second layer); `v9-projection.json` is the same document as `/9` (refused by the schema), and `projection-references.json`
+breaks the projection rules once each (a missing ease, a layer naming an absent element, unordered bounds, an element named
+twice, a projection on an svg node in the overlay).
 
 `fixtures/expectations.json` states the verdict for every file. Both test suites assert the same
 thing: a structural failure has the code `schema` (a JSON Schema validator and zod word and locate those
@@ -523,3 +533,35 @@ The emitter writes it for a full-screen footage hero (`backend/renderIr/emitFoot
 the frame `<OffthreadVideo>` shows at each film frame, and its box is where Blink paints the frame image under `object-fit:
 cover`. Fixtures: `valid/video-footage.json`, `invalid/v8-video.json`, `invalid/video-unpinned.json`,
 `invalid/video-references.json`, and `invalid/unsupported-version.json`, whose example moved from `/9` to `/10`.
+
+## The 3D projection (`aideos.render/10`)
+
+`/10` lets a stage svg node be seen through a CSS 3D camera angle (native Phase 2 step P2.3, CanvasGraph's `perspective` and
+`transform`):
+
+```
+svg node  projection?: { keyframes: [{ frame, perspective, matrix[16], ease? }], layers?: [{ element, bounds: [{ frame, x, y, width, height }], surface? }] }
+```
+
+- **The keyframes** give, at each frame, the CSS `perspective` distance in frame pixels (`0`: none) and the 3D transform the
+  asset's own coordinates go through first, as CSS `matrix3d()` lists it (16 numbers, column-major). A point goes through that
+  matrix, then the node's placement and the stage camera (unchanged, 2D, leaving z alone), then the perspective about the
+  frame centre. Between keyframes each number moves linearly (`linear`) or holds (`hold`); before the first and after the
+  last it holds. The emitter writes one keyframe per frame where the angle changes: the orbit turns every frame (linear),
+  the other angles hold across a cut.
+- **The layers** name top-level elements of the asset that Chrome composites as layers of their own under the perspective.
+  A layer is rastered flat over its bounds at that frame (asset units, held until the next bounds keyframe) at Chrome's
+  whole-number raster scale for a layer under a perspective (`cc::LayerImpl::GetIdealContentsScale`: the larger side of
+  the projected unit square at the layer's origin, capped so five 256 pixel tiles cover the layer, rounded, at least 1),
+  then drawn through the projection with bilinear sampling, at its element's opacity and under its element's transform
+  (which the raster leaves out). With `surface` the layer is drawn through a render surface of its own (Chrome gives one to
+  a `backdrop-filter`), which under a perspective has one pixel per unit: the texture goes through that surface first,
+  unless its visible part lies in one raster tile, where viz draws the tile directly (render pass bypass). Elements no layer
+  names are drawn as vectors through the projection.
+- **Where it may be**: only on an svg node in the stage (`projection_misplaced` elsewhere); a layer names an element the
+  asset declares (`unknown_element`), each element at most once (`duplicate_layer`); the keyframes follow the keyframe rules.
+
+The emitter writes it for a node-graph film seen through a camera angle (`backend/renderIr/emitNodeGraph.ts`): the edges as
+one layer, each card as a layer with a surface, their bounds as Chrome lays them out (see NATIVE_RENDERER.md, P2.3).
+Fixtures: `valid/projection.json`, `invalid/v9-projection.json`, `invalid/projection-references.json`, and
+`invalid/unsupported-version.json`, whose example moved from `/10` to `/11`.
