@@ -11,7 +11,7 @@
 
 import * as path from "path";
 import { shotFrames } from "./timing";
-import { midShotPicks, renderNativeReviewStills, renderReviewStills, type StillPick } from "./reviewStills";
+import { logStillsOnRemotion, midShotPicks, renderNativeReviewStills, renderReviewStills, type StillPick } from "./reviewStills";
 import { readFilm } from "../pipeline/filmStore";
 import { readVoiceoverTiming } from "./voiceover";
 
@@ -24,7 +24,7 @@ export async function reviewFilmFrames(slug: string, frames: number[] = [], scal
   const film = readFilm(slug);
   const refusals = film ? await renderNativeReviewStills(film, picks, outDir, scale) : ["the film package has no film.json"];
   if (refusals === null) return outDir;
-  console.log(`[${slug}] stills on Remotion, the native renderer does not draw it (${refusals.slice(0, 3).join("; ")}${refusals.length > 3 ? `; and ${refusals.length - 3} more` : ""})`);
+  logStillsOnRemotion(slug, refusals);
   return renderReviewStills(picks, outDir, scale);
 }
 

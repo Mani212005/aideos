@@ -14,7 +14,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import type { Film } from "../../src/dl/schema";
-import { checkRenderPackage, emitFilmIr, nativeBinaryProblem, nativeRendererBinary, stageRenderPackage } from "../nativeRenderer";
+import { checkRenderPackage, emitFilmIr, nativeBinaryProblem, nativeRendererBinary, stageRenderPackage, summarizeRefusals } from "../nativeRenderer";
 import { NativeUnsupportedError, nativeSupport, type NativeFormat } from "../renderIr/emit";
 import { stagePublicDir } from "../pipeline/render";
 
@@ -52,6 +52,11 @@ function nativeStillRefusals(film: Film, formats: NativeFormat[], binary: string
 /** Resamples a full-size PNG to `scale` of its size with a box filter (the stills were once rendered at that scale). */
 async function resampleStill(input: string, output: string, scale: number): Promise<void> {
   await execute("ffmpeg", ["-v", "error", "-y", "-i", input, "-vf", `scale=trunc(iw*${scale}/2+0.5)*2:trunc(ih*${scale}/2+0.5)*2:flags=area`, output], { timeout: 60_000 });
+}
+
+// Logs, in one wording, that a film's stills fall back to Remotion because the native renderer refused it.
+export function logStillsOnRemotion(label: string, refusals: string[]): void {
+  console.log(`[${label}] stills on Remotion, the native renderer does not draw it (${summarizeRefusals(refusals)})`);
 }
 
 /**

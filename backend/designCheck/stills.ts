@@ -16,16 +16,10 @@ import fs from "node:fs";
 import { parseFilm } from "../../src/dl/schema";
 import { readActiveFilmSource, restoreActiveFilmSource, setActiveFilm } from "../pipeline/filmStore";
 import { FPS } from "../sceneKit";
-import { midShotPicks, renderNativeReviewStills, renderReviewStills, type StillPick } from "../sceneKit/reviewStills";
+import { logStillsOnRemotion, midShotPicks, renderNativeReviewStills, renderReviewStills, type StillPick } from "../sceneKit/reviewStills";
 import { resolvePackageDir } from "../videoPackageLoader";
 
 const REPO_ROOT = repositoryRoot;
-
-// Names the first refusals of the native renderer and counts the rest, so a film with dozens of reasons stays readable.
-function summarizeRefusals(refusals: string[]): string {
-  const unique = [...new Set(refusals)];
-  return unique.length <= 3 ? unique.join("; ") : `${unique.slice(0, 3).join("; ")}; and ${unique.length - 3} more`;
-}
 
 // Renders a film's review stills into .frames/<id>/ and returns that directory.
 export async function renderFilmReviewStills(filmId: string, scale = 0.5): Promise<string> {
@@ -49,7 +43,7 @@ export async function renderFilmReviewStills(filmId: string, scale = 0.5): Promi
   const outDir = path.join(REPO_ROOT, ".frames", filmId);
   const refusals = await renderNativeReviewStills(film, picks, outDir, scale);
   if (refusals === null) return outDir;
-  console.log(`[design-check] ${filmId}: stills on Remotion, the native renderer does not draw it (${summarizeRefusals(refusals)})`);
+  logStillsOnRemotion(`design-check ${filmId}`, refusals);
   const previous = readActiveFilmSource();
   setActiveFilm(filmId);
   try {

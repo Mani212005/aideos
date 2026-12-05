@@ -33,6 +33,12 @@ export function nativeRendererBinary(env: NodeJS.ProcessEnv = environment): stri
   return env.AIDEOS_RENDER_BIN || path.join(REPO_ROOT, "native", "target", "release", "aideos-render");
 }
 
+/** Names the first three distinct reasons the native renderer refused a film and counts the rest, so dozens of reasons stay readable. */
+export function summarizeRefusals(refusals: string[]): string {
+  const unique = [...new Set(refusals)];
+  return unique.length <= 3 ? unique.join("; ") : `${unique.slice(0, 3).join("; ")}; and ${unique.length - 3} more`;
+}
+
 /** Why the native binary cannot run here, or null when it can. */
 export function nativeBinaryProblem(binary = nativeRendererBinary()): string | null {
   try {

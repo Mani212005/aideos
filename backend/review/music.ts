@@ -14,7 +14,7 @@ import { normalizeFilmSoundtrack, type Film } from "../../src/dl/schema";
 import { deliveryTimeline, type DeliveryFormat } from "../../src/dl/delivery";
 import { stagePublicDir } from "../pipeline/render";
 import { nativeSupport, resolveAudio } from "../renderIr/emit";
-import { nativeBinaryProblem, nativeRendererBinary, resolveRepoPath } from "../nativeRenderer";
+import { nativeBinaryProblem, nativeRendererBinary, resolveRepoPath, summarizeRefusals } from "../nativeRenderer";
 import {
   ACTIVITY_FRAME_SEC, activeRunsFromLevels, buildVoiceTimeline, isActiveLevel, rollupLevels, speechWindowFlags,
 } from "../../src/dl/audio/voiceActivity";
@@ -99,7 +99,7 @@ function nativeStemBlocker(film: Film, format: DeliveryFormat, binary = nativeRe
   if (problem) return problem;
   if (!fs.existsSync(encodeBinary(binary))) return `the native encoder binary is not built (${encodeBinary(binary)})`;
   const reasons = nativeSupport(film, format);
-  return reasons.length ? `the native renderer does not draw this film (${reasons.slice(0, 3).join("; ")}${reasons.length > 3 ? `; and ${reasons.length - 3} more` : ""})` : null;
+  return reasons.length ? `the native renderer does not draw this film (${summarizeRefusals(reasons)})` : null;
 }
 
 // Finds the aideos-encode binary, which `cargo build` places beside the renderer.
