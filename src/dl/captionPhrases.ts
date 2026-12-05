@@ -16,6 +16,8 @@ export type CaptionPhrase = {
   placement: CaptionPlacement & { source?: "shot" | "film" | "default" };
   lineBreaks: number[];
   unfittableWords: CaptionWord[];
+  // Hugging card width in px for a content-sized card whose text wraps; undefined when it fits one row or is not measured.
+  hugWidth?: number;
 };
 // Produces a stable key for the shot mapping that phrase starts resolve against.
 export function captionTimelineLayoutKey(
@@ -71,6 +73,49 @@ export function fitCaptionWordToRow(
           rowWidth: innerWidth,
           maxWidth: Math.max(0, innerWidth - 12),
         };
+}
+// Horizontal padding (28 px each side) plus the 1 px border each side: the fixed inset between the text rows and the card edge.
+export const CAPTION_CARD_INSET_X = 58;
+// Splits word row widths into rows the way CSS `text-wrap: balance` does: one row when it fits, else the most even two rows, else greedy rows.
+export function captionBalancedRows(widths: number[], inner: number): number[][] {
+  const n = widths.length;
+  const total = widths.reduce((sum, w) => sum + w, 0);
+  let breaks: number[] = [];
+  if (total > inner && n >= 2) {
+    let best: { index: number; widest: number } | undefined;
+    for (let i = 1; i < n; i++) {
+      const a = widths.slice(0, i).reduce((sum, w) => sum + w, 0);
+      const b = total - a;
+      if (a <= inner && b <= inner && (!best || Math.max(a, b) < best.widest))
+        best = { index: i, widest: Math.max(a, b) };
+    }
+    if (best) breaks = [best.index];
+    else {
+      let used = 0;
+      widths.forEach((w, i) => {
+        if (used > 0 && used + w > inner) {
+          breaks.push(i);
+          used = 0;
+        }
+        used += w;
+      });
+    }
+  }
+  const rows: number[][] = [];
+  let from = 0;
+  for (const to of [...breaks, n]) {
+    if (to > from) rows.push(widths.slice(from, to));
+    from = to;
+  }
+  return rows;
+}
+// Returns the width a content-sized card takes when its text wraps: the widest row plus the fixed horizontal inset, rounded up so the row still fits. Undefined when the text needs one row or a width is not measured.
+export function captionHugWidth(widths: number[], inner: number): number | undefined {
+  if (!widths.length || !widths.every(Number.isFinite)) return undefined;
+  const rows = captionBalancedRows(widths, inner);
+  if (rows.length < 2) return undefined;
+  const widest = Math.max(...rows.map((row) => row.reduce((sum, w) => sum + w, 0)));
+  return Math.ceil(widest + CAPTION_CARD_INSET_X);
 }
 // Keeps the legacy split for implicit widescreen defaults and enforces the two-line limit for saved cards and 9:16 reels.
 export function buildCaptionPhrases({
@@ -137,6 +182,16 @@ export function buildCaptionPhrases({
             (word) => fitCaptionWordToRow(word.text, inner, measure).kind === "unfittable",
           )
         : [],
+      ...(customWidth
+        ? {}
+        : {
+            hugWidth: chunk.every((word) => Number.isFinite(measure(word.text)))
+              ? captionHugWidth(
+                  chunk.map((word) => fitCaptionWordToRow(word.text, inner, measure).rowWidth),
+                  inner,
+                )
+              : undefined,
+          }),
     });
     start = end + 1;
   }

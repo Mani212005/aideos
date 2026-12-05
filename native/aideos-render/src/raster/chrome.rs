@@ -431,13 +431,15 @@ pub fn draw_captions<'n>(canvas: &Canvas, ctx: &OverlayCtx, node: &'n CaptionsNo
                 .fold(base_row_h, f64::max)
         })
         .collect();
-    // A shrink-to-fit card is as wide as its words on one row, capped at 92% of the placement width: `text-wrap: balance`
-    // evens the rows out but never narrows the box, so a phrase that wraps keeps the capped width.
-    let one_row: f64 = boxes.iter().sum();
+    // A content-sized card hugs its text: one row is as wide as its words, and a phrase that wraps is as wide as its
+    // widest balanced row, rounded up (src/dl/captionPhrases.ts `captionHugWidth`), plus the fixed horizontal padding and
+    // border. It never exceeds 92% of the placement width.
+    let widest_row = row_widths.iter().copied().fold(0.0, f64::max);
     let card_w = if card.fixed {
         card.width
     } else {
-        (one_row + 2.0 * CAPTION_PAD_X + 2.0).min(card.width * 0.92)
+        let hug = if rows.len() > 1 { widest_row.ceil() } else { widest_row };
+        (hug + 2.0 * CAPTION_PAD_X + 2.0).min(card.width * 0.92)
     };
     let card_h = 2.0 * CAPTION_PAD_Y + 2.0 + row_heights.iter().sum::<f64>();
     let left = span.x * w - card_w / 2.0;
