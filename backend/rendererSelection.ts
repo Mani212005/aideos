@@ -11,7 +11,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 import type { Film } from "../src/dl/schema";
-import { nativeSupport, type NativeFormat } from "./renderIr/emit";
+import { nativeSupport, NativeUnsupportedError, type NativeFormat } from "./renderIr/emit";
 import { nativeBinaryProblem, NativeLoadRefusal } from "./nativeRenderer";
 import type { Renderer, RenderRequest } from "./renderJob";
 
@@ -154,7 +154,8 @@ export function createSelectedRenderer(options: {
           options.onChoice?.(choice, describeChoice(choice, request.film, request.format));
           return;
         } catch (error) {
-          if (!(error instanceof NativeLoadRefusal)) throw error;
+          // Layout refuses what only the measurer can see (a Distribution taller than its panel) the same way the loader refuses a document.
+          if (!(error instanceof NativeLoadRefusal) && !(error instanceof NativeUnsupportedError)) throw error;
           await chosen.cleanup?.();
           choice = { name: "remotion", renderer: options.remotion(), fallbackReason: `the native loader refused it: ${error.message}` };
           chosen = choice.renderer;

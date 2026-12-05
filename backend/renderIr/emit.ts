@@ -37,6 +37,10 @@ import { prettyLines, type WordPosition } from "./bodyWrap";
 import { plotAsset, PLOT_HEIGHT, PLOT_WIDTH, type PlotBlock } from "./emitPlot";
 import { scaleBarAsset, SCALE_BAR_HEIGHT, SCALE_BAR_WIDTH, type ScaleBarBlock } from "./emitScaleBar";
 import { attentionArcsAsset, ATTENTION_ARCS_HEIGHT, ATTENTION_ARCS_WIDTH, type AttentionArcsBlock } from "./emitAttentionArcs";
+import { mathChildren, mathLayout, mathTextProblem, SERIF_FONT_ID } from "./emitMath";
+import { vectorSpaceAsset, vectorSpaceProblem, VECTOR_SPACE_HEIGHT, VECTOR_SPACE_WIDTH, type VectorSpaceBlock } from "./emitVectorSpace";
+import { matrixGridLayout, matrixGridNode, matrixGridProblem } from "./emitMatrixGrid";
+import { distributionHeight, distributionNode, distributionProblem } from "./emitDistribution";
 
 export { cssColor, hexAlpha, linearKeyframes };
 import { emitStage3d, stage3dCarryReasons, STAGE_MESH_PATH, type EmittedStage3d } from "./emitStage3d";
@@ -53,7 +57,7 @@ export const FORMAT_SIZE: Record<NativeFormat, { width: number; height: number }
 };
 
 /** The vendored variable fonts (repo-relative); see native/fonts/README.md. */
-export const NATIVE_FONT_FILES = { sans: "native/fonts/Geist-latin.ttf", mono: "native/fonts/JetBrainsMono-latin.ttf" } as const;
+export const NATIVE_FONT_FILES = { sans: "native/fonts/Geist-latin.ttf", mono: "native/fonts/JetBrainsMono-latin.ttf", serif: "native/fonts/SourceSerif4-Italic-latin.ttf" } as const;
 
 /** One font file for the measurer: an id, a file, a family and the weight its variable axis is set to. */
 export interface MeasureFont {
@@ -128,7 +132,7 @@ export class NativeUnsupportedError extends Error {
 }
 
 /** Block kinds the emitter lays out (the text cards of Phase 1). */
-const SUPPORTED_BLOCKS = new Set(["TextReveal", "StatCounter", "Body", "TokenStrip", "LayerStack", "Plot", "ScaleBar", "AttentionArcs"]);
+const SUPPORTED_BLOCKS = new Set(["TextReveal", "StatCounter", "Body", "TokenStrip", "LayerStack", "Plot", "ScaleBar", "AttentionArcs", "Math", "Distribution", "MatrixGrid", "VectorSpace"]);
 /** The shared IR identifier rule applied to generated asset and node identifiers. */
 const IR_ID = new RegExp(ID_PATTERN);
 
@@ -213,12 +217,12 @@ export function nativeSupport(film: Film, format: NativeFormat): string[] {
       // the first shot, or a shot that opens on a camera move.
       if (!film.scene) reasons.push(`shot ${shot.id}: stage "inset" panels in a node-graph film (no scene) are not measured against Remotion yet`);
       if (shot.blocks.length === 0) reasons.push(`shot ${shot.id}: a stage "inset" panel with no block is not measured against Remotion yet`);
-      if (shot.blocks.some((b) => b.c !== "StatCounter" && b.c !== "TokenStrip" && b.c !== "LayerStack" && b.c !== "Plot" && b.c !== "ScaleBar" && b.c !== "AttentionArcs")) reasons.push(`shot ${shot.id}: stage "inset" panels hold only a StatCounter, a TokenStrip, a LayerStack, a Plot, a ScaleBar or an AttentionArcs natively`);
+      if (shot.blocks.some((b) => b.c !== "StatCounter" && b.c !== "TokenStrip" && b.c !== "LayerStack" && b.c !== "Plot" && b.c !== "ScaleBar" && b.c !== "AttentionArcs" && b.c !== "Distribution" && b.c !== "MatrixGrid" && b.c !== "VectorSpace")) reasons.push(`shot ${shot.id}: stage "inset" panels hold only a StatCounter, a TokenStrip, a LayerStack, a Plot, a ScaleBar, an AttentionArcs, a Distribution, a MatrixGrid or a VectorSpace natively`);
     } else if (shot.stage !== "frame") reasons.push(`shot ${shot.id}: stage "${shot.stage}" panels are Phase 2`);
     // P2.5a and P2.5b: the measured columns are the compiler's text card (a headline then its support copy, design.ts
     // `buildTextBlocks`) and its device card (a headline then a TokenStrip, `buildBlocksForShotVisual`).
-    const headlinePair = shot.blocks.length === 2 && shot.blocks[0].c === "TextReveal" && (shot.blocks[1].c === "Body" || shot.blocks[1].c === "TokenStrip" || shot.blocks[1].c === "LayerStack" || shot.blocks[1].c === "Plot" || shot.blocks[1].c === "ScaleBar" || shot.blocks[1].c === "AttentionArcs");
-    if (shot.blocks.length > 1 && !headlinePair) reasons.push(`shot ${shot.id}: more than one block in a shot is not laid out natively (only a TextReveal followed by a Body, a TokenStrip, a LayerStack, a Plot, a ScaleBar or an AttentionArcs is)`);
+    const headlinePair = shot.blocks.length === 2 && shot.blocks[0].c === "TextReveal" && (shot.blocks[1].c === "Body" || shot.blocks[1].c === "TokenStrip" || shot.blocks[1].c === "LayerStack" || shot.blocks[1].c === "Plot" || shot.blocks[1].c === "ScaleBar" || shot.blocks[1].c === "AttentionArcs" || shot.blocks[1].c === "Math" || shot.blocks[1].c === "Distribution" || shot.blocks[1].c === "MatrixGrid" || shot.blocks[1].c === "VectorSpace");
+    if (shot.blocks.length > 1 && !headlinePair) reasons.push(`shot ${shot.id}: more than one block in a shot is not laid out natively (only a TextReveal followed by a Body, a TokenStrip, a LayerStack, a Plot, a ScaleBar, an AttentionArcs, a Math, a Distribution, a MatrixGrid or a VectorSpace is)`);
     if (shot.blocks.length === 1 && shot.blocks[0].c === "AttentionArcs" && shot.stage !== "inset") reasons.push(`shot ${shot.id}: an AttentionArcs on its own outside an inset panel is not measured against Remotion yet (only under a TextReveal, or in an inset)`);
     if (shot.blocks.length === 1 && shot.blocks[0].c === "ScaleBar" && shot.stage !== "inset") reasons.push(`shot ${shot.id}: a ScaleBar on its own outside an inset panel is not measured against Remotion yet (only under a TextReveal, or in an inset)`);
     if (shot.blocks.length === 1 && shot.blocks[0].c === "Plot" && shot.stage !== "inset") reasons.push(`shot ${shot.id}: a Plot on its own outside an inset panel is not measured against Remotion yet (only under a TextReveal, or in an inset)`);
@@ -231,6 +235,15 @@ export function nativeSupport(film: Film, format: NativeFormat): string[] {
     if (arcs?.c === "AttentionArcs" && arcs.note && FORMAT_SIZE[format]) {
       const wide = tokenStripTooWide({ caption: arcs.note }, layoutFor(FORMAT_SIZE[format].width, FORMAT_SIZE[format].height, theme), format, shot.stage === "inset", film.subtitles !== false && film.captions !== "off");
       if (wide) reasons.push(`shot ${shot.id}: ${wide.replace("a TokenStrip caption", "an AttentionArcs note")}`);
+    }
+    for (const block of shot.blocks) {
+      const problem = block.c === "Math" ? mathTextProblem(block.text) : block.c === "VectorSpace" ? vectorSpaceProblem(block) : block.c === "MatrixGrid" ? matrixGridProblem(block) : block.c === "Distribution" && FORMAT_SIZE[format] ? distributionProblem(block, layoutFor(FORMAT_SIZE[format].width, FORMAT_SIZE[format].height, theme).type("caption").fontSize) : undefined;
+      if (problem) reasons.push(`shot ${shot.id}: ${problem}`);
+      // A Distribution note is a label-style line like a TokenStrip caption: one that would wrap is not measured.
+      if (block.c === "Distribution" && block.note && FORMAT_SIZE[format]) {
+        const wide = tokenStripTooWide({ caption: block.note }, layoutFor(FORMAT_SIZE[format].width, FORMAT_SIZE[format].height, theme), format, shot.stage === "inset", film.subtitles !== false && film.captions !== "off");
+        if (wide) reasons.push(`shot ${shot.id}: ${wide.replace("a TokenStrip caption", "a Distribution note")}`);
+      }
     }
     const strip = shot.blocks.find((b) => b.c === "TokenStrip");
     if (strip?.c === "TokenStrip" && FORMAT_SIZE[format]) {
@@ -389,6 +402,13 @@ const monoId = (weight: number) => `mono-${weight}`;
 const SANS_WEIGHTS = [400, 500, 600, 700];
 const MONO_WEIGHTS = [400, 500, 700];
 
+/** Block kinds whose text is set in the italic serif. */
+const SERIF_BLOCKS = new Set(["Math", "Distribution", "MatrixGrid", "VectorSpace"]);
+/** Whether any shot of the film sets text in the italic serif, so its font asset is declared (and measured). */
+function usesSerif(film: Film): boolean {
+  return film.shots.some((shot) => shot.blocks.some((block) => SERIF_BLOCKS.has(block.c)));
+}
+
 /** Ease-out-expo progress through `[from, from + duration]` at a frame (motion.ts `useProgress`). */
 function progressAt(f: number, from: number, duration: number): number {
   return EXPO(Math.max(0, Math.min(1, (f - from) / duration)));
@@ -462,7 +482,7 @@ function columnTops(ctx: LayoutCtx, headline: { text: string; size?: "display" |
   const rect = stageRect(ctx);
   const first = textRevealLayout(ctx, headline).blockH;
   const gap = ctx.layout.grid * 2.5;
-  const secondH = second.c === "Body" ? bodyLayout(ctx, second).height : second.c === "TokenStrip" ? tokenStripLayout(ctx, second, rect).height : second.c === "ScaleBar" ? scaleBarHeight(ctx, rect.h - first - gap) : 0;
+  const secondH = second.c === "Body" ? bodyLayout(ctx, second).height : second.c === "TokenStrip" ? tokenStripLayout(ctx, second, rect).height : second.c === "ScaleBar" ? scaleBarHeight(ctx, rect.h - first - gap) : second.c === "Math" ? mathLayout(ctx, second, rect).height : second.c === "Distribution" ? distributionHeight(ctx, second, rect.w) : second.c === "MatrixGrid" ? matrixGridLayout(ctx, second).height : 0;
   const total = first + gap + secondH;
   const top = rect.y + (rect.h - total) / 2;
   return [top, top + first + gap];
@@ -629,6 +649,21 @@ function attentionArcsNodes(ctx: LayoutCtx, id: string, block: AttentionArcsBloc
     });
   }
   return node;
+}
+
+/**
+ * Lays out a VectorSpace (devices.tsx `VectorSpace`, native serif slice) in `box`, the height its column leaves it (`flex: 1`):
+ * its SVG (520 x 320 units) fits the box as `preserveAspectRatio` meet does and its arrow draws on with the shot's sweep
+ * (backend/renderIr/emitVectorSpace.ts); the block enters as one.
+ */
+function vectorSpaceNodes(ctx: LayoutCtx, id: string, block: VectorSpaceBlock, start: number, index: number, box: { x: number; y: number; w: number; h: number }, duration: number, span: { from: number; to: number }): Node {
+  const fit = meetFit(box, VECTOR_SPACE_WIDTH, VECTOR_SPACE_HEIGHT);
+  const from = start + frames(MS.stagger * index, ctx.fps);
+  const sweepFrom = start + frames(MS.enter, ctx.fps);
+  const sweepSpan = Math.max(1, duration - frames(MS.enter + MS.move, ctx.fps));
+  const sweep = (f: number) => Math.max(0, Math.min(1, (f - sweepFrom) / sweepSpan));
+  const colours = { axes: ctx.tokens.rule(2), point: ctx.tokens.rule(2.8), muted: rgbHex(ctx.tokens.muted), faint: ctx.tokens.faint, accent: ctx.accent, mono: "JetBrains Mono", serif: "Source Serif 4" };
+  return svgDeviceNode(ctx, id, from, fit, vectorSpaceAsset(block, colours, sweep, span.from, span.to, fit.viewport));
 }
 
 /** A ScaleBar's height in its column: `flex: 1` up to its 260 px `max-height`, never more than the column leaves. */
@@ -826,6 +861,19 @@ function tokenStripNodes(ctx: LayoutCtx, id: string, block: { tokens: string[]; 
     kind: "group", id, x: 0, y: 0, scale: 1, rotation: 0,
     tracks: [motionTrack("opacity", enter, from, from + enterFrames), motionTrack("y", (f) => (1 - enter(f)) * rise, from, from + enterFrames)],
     children,
+  };
+}
+
+/** Lays out a Math block (primitives.tsx `MathLine`) from `top`, the row entering as one (rise and fade). */
+function mathNodes(ctx: LayoutCtx, id: string, block: { text: string }, start: number, index: number, top: number, rect: { x: number; w: number }): Node {
+  const from = start + frames(MS.stagger * index, ctx.fps);
+  const enterFrames = frames(MS.enter, ctx.fps);
+  const rise = ctx.layout.px(12);
+  const enter = (f: number) => progressAt(f, from, enterFrames);
+  return {
+    kind: "group", id, x: 0, y: 0, scale: 1, rotation: 0,
+    tracks: [motionTrack("opacity", enter, from, from + enterFrames), motionTrack("y", (f) => (1 - enter(f)) * rise, from, from + enterFrames)],
+    children: mathChildren(ctx, id, block, rect, top),
   };
 }
 
@@ -1186,10 +1234,10 @@ function textCards(ctx: LayoutCtx, timeline: TimedShot[], storyFrames: number, t
     const content: Node[] = [];
     const contentStart = motion ? motion.contentStart : t.from;
     // A headline and its support copy stack in the panel's centred column (Film.tsx: `gap` 2.5 grid, `justify-content: center`).
-    const column = shot.blocks.length === 2 && shot.blocks[0].c === "TextReveal" && (shot.blocks[1].c === "Body" || shot.blocks[1].c === "TokenStrip" || shot.blocks[1].c === "ScaleBar") ? columnTops(ctx, shot.blocks[0], shot.blocks[1]) : undefined;
+    const column = shot.blocks.length === 2 && shot.blocks[0].c === "TextReveal" && (shot.blocks[1].c === "Body" || shot.blocks[1].c === "TokenStrip" || shot.blocks[1].c === "ScaleBar" || shot.blocks[1].c === "Math" || shot.blocks[1].c === "Distribution" || shot.blocks[1].c === "MatrixGrid") ? columnTops(ctx, shot.blocks[0], shot.blocks[1]) : undefined;
     // A LayerStack grows (`flex: 1`) into all the height its column leaves, so the column has no free space to centre: a
     // headline sits at the top and the stack fills the rest below the 2.5-grid gap.
-    const fillTop = shot.blocks.length === 2 && shot.blocks[0].c === "TextReveal" && (shot.blocks[1].c === "LayerStack" || shot.blocks[1].c === "Plot" || shot.blocks[1].c === "AttentionArcs") ? stageRect(ctx).y : undefined;
+    const fillTop = shot.blocks.length === 2 && shot.blocks[0].c === "TextReveal" && (shot.blocks[1].c === "LayerStack" || shot.blocks[1].c === "Plot" || shot.blocks[1].c === "AttentionArcs" || shot.blocks[1].c === "VectorSpace") ? stageRect(ctx).y : undefined;
     shot.blocks.forEach((block, i) => {
       if (block.c === "TextReveal") content.push(...textRevealNodes(ctx, `${id}-b${i}`, block, contentStart, i, column?.[i] ?? fillTop));
       else if (block.c === "AttentionArcs") {
@@ -1214,6 +1262,31 @@ function textCards(ctx: LayoutCtx, timeline: TimedShot[], storyFrames: number, t
         content.push(layerStackNodes(ctx, `${id}-b${i}`, block, contentStart, i, { x: rect.x, y: rect.y + above, w: rect.w, h: rect.h - above }, t.to - t.from, span));
       }
       else if (block.c === "Body" && column) content.push(bodyNodes(ctx, `${id}-b${i}`, block, contentStart, i, column[i]));
+      else if (block.c === "VectorSpace") {
+        // A VectorSpace grows (`flex: 1`) into the height its column leaves, like a Plot.
+        const rect = inset ? insetContentRect(ctx) : stageRect(ctx);
+        const above = fillTop !== undefined && shot.blocks[0].c === "TextReveal" ? textRevealLayout(ctx, shot.blocks[0]).blockH + ctx.layout.grid * 2.5 : 0;
+        content.push(vectorSpaceNodes(ctx, `${id}-b${i}`, block, contentStart, i, { x: rect.x, y: rect.y + above, w: rect.w, h: rect.h - above }, t.to - t.from, span));
+      } else if (block.c === "MatrixGrid") {
+        // A MatrixGrid is one flex row (the "A", the grid, its labels) of its natural size, centred in the panel.
+        const rect = inset ? insetContentRect(ctx) : stageRect(ctx);
+        const L = matrixGridLayout(ctx, block);
+        if (L.width > rect.w || L.height > rect.h) throw new NativeUnsupportedError([`shot ${shot.id}: a MatrixGrid ${Math.round(L.width)} x ${Math.round(L.height)} px does not fit the ${Math.round(rect.w)} x ${Math.round(rect.h)} px panel (Chrome shrinks or clips it, which is not drawn natively)`]);
+        const top = column ? column[i] : rect.y + (rect.h - L.height) / 2;
+        content.push(matrixGridNode(ctx, `${id}-b${i}`, block, { start: contentStart, index: i, duration: t.to - t.from, span }, rect, top));
+      } else if (block.c === "Distribution") {
+        // A Distribution is a block-level column of its natural height, centred in the panel (alone, or under its headline).
+        const rect = inset ? insetContentRect(ctx) : stageRect(ctx);
+        const height = distributionHeight(ctx, block, rect.w);
+        if (height > rect.h) throw new NativeUnsupportedError([`shot ${shot.id}: a Distribution ${Math.round(height)} px tall does not fit the ${Math.round(rect.h)} px panel (Chrome clips it, which is not drawn natively)`]);
+        const top = column ? column[i] : rect.y + (rect.h - height) / 2;
+        content.push(distributionNode(ctx, `${id}-b${i}`, block, { start: contentStart, index: i, duration: t.to - t.from, span }, rect, top));
+      } else if (block.c === "Math") {
+        // The equation row is a flex item centred in the column (alone, or under its headline).
+        const rect = stageRect(ctx);
+        const top = column ? column[i] : rect.y + (rect.h - mathLayout(ctx, block, rect).height) / 2;
+        content.push(mathNodes(ctx, `${id}-b${i}`, block, contentStart, i, top, rect));
+      }
       else if (block.c === "TokenStrip") {
         const rect = inset ? insetContentRect(ctx) : stageRect(ctx);
         const top = column ? column[i] : rect.y + (rect.h - tokenStripLayout(ctx, block, rect).height) / 2;
@@ -1403,6 +1476,7 @@ function build(input: EmitInput, width_: LayoutCtx["width_"], metrics: LayoutCtx
   const fonts: Asset[] = [
     ...SANS_WEIGHTS.map((w): Asset => ({ kind: "font", id: sansId(w), path: "fonts/Geist-latin.ttf", family: "Geist", weight: w })),
     ...MONO_WEIGHTS.map((w): Asset => ({ kind: "font", id: monoId(w), path: "fonts/JetBrainsMono-latin.ttf", family: "JetBrains Mono", weight: w })),
+    ...(usesSerif(film) ? [{ kind: "font", id: SERIF_FONT_ID, path: "fonts/SourceSerif4-Italic-latin.ttf", family: "Source Serif 4", weight: 400 } as Asset] : []),
   ];
   const stagePart = scene
     ? sceneStagePart(input, scene, frozen, storyLast, last, frameScale, fonts, stage3d)
@@ -1751,6 +1825,7 @@ export function emitRenderIr(input: EmitInput): EmitResult {
   const fonts: MeasureFont[] = [
     ...SANS_WEIGHTS.map((w) => ({ id: sansId(w), path: input.resolvePath(NATIVE_FONT_FILES.sans), family: "Geist", weight: w })),
     ...MONO_WEIGHTS.map((w) => ({ id: monoId(w), path: input.resolvePath(NATIVE_FONT_FILES.mono), family: "JetBrains Mono", weight: w })),
+    ...(usesSerif(input.film) ? [{ id: SERIF_FONT_ID, path: input.resolvePath(NATIVE_FONT_FILES.serif), family: "Source Serif 4", weight: 400 }] : []),
   ];
   // Layout is pure, so it runs once to collect what it measures, then again with the answers.
   const runs = new Map<string, MeasureRun>();
@@ -1782,6 +1857,7 @@ export function emitRenderIr(input: EmitInput): EmitResult {
   const files: PackageFile[] = [
     { path: "fonts/Geist-latin.ttf", from: input.resolvePath(NATIVE_FONT_FILES.sans) },
     { path: "fonts/JetBrainsMono-latin.ttf", from: input.resolvePath(NATIVE_FONT_FILES.mono) },
+    ...(usesSerif(input.film) ? [{ path: "fonts/SourceSerif4-Italic-latin.ttf", from: input.resolvePath(NATIVE_FONT_FILES.serif) }] : []),
     ...built.files,
   ];
   for (const a of scene ? [scene.background, ...scene.props].filter(Boolean) as EnvironmentAsset[] : []) {

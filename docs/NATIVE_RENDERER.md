@@ -738,7 +738,8 @@ the fallback for everything not yet native:
 | P2.8a | Render IR `/8` (svg nodes in the overlay, a strict superset of `/7`) and the `Plot` device, alone in an inset and under a headline, behind a parity journey ([P2.8a](#p28a-render-ir-8-and-the-plot-device)) | done |
 | P2.8b | the `ScaleBar` device, alone in an inset and under a headline, its svg at its pixel-snapped box, behind a parity journey ([P2.8b](#p28b-the-scalebar-device)) | done |
 | P2.8c | the `AttentionArcs` device, alone in an inset and under a headline, behind a parity journey ([P2.8c](#p28c-the-attentionarcs-device)) | done |
-| P2.8 | the other svg devices without the serif font (ScaleBar, AttentionArcs, VectorSpace, Distribution where it sets no serif), one PR per family; MatrixGrid, Math and the serif Distribution stay refused (the italic serif is the owner's design-language decision) | planned |
+| P2.8d | the italic serif (Source Serif 4 Italic, vendored under `native/fonts/`) and the four devices that set it: `Math`, `Distribution`, `MatrixGrid` and `VectorSpace`, behind four parity journeys ([P2.8d](#p28d-the-italic-serif-and-its-four-blocks)) | done |
+| P2.8 | VectorSpace, Distribution, MatrixGrid and Math were the serif-font items; see P2.8d | done |
 | P2.7a | Render IR `/9` (the pinned `video` asset, the `video` node drawn in frame space, the text shadow) and the full-screen footage hero: ffmpeg decode with accurate seek and the compositor's own conversion, frame-exact against Remotion's `<OffthreadVideo>`, behind a parity journey ([P2.7](#p27-footage-heroes)) | done |
 | P2.7 | the editor's imported video clips (the base plate under the canvas, with trim, speed, opacity and sound), standalone overlay clips (text, image, subtitle), footage with a sound track, a still-image or frames-directory hero, the non-hero AnalogyInset | planned |
 
@@ -1010,9 +1011,39 @@ Measured against Remotion (swangle), every 4th frame through both shots plus the
 frames): all at or above 0.995, lowest 0.99751 (the inset opening). The journey `backend/journeys/attention_arcs.journey.ts`
 pins native selection and 41 frames.
 
-VectorSpace and Distribution are not drawn: VectorSpace sets its required arrow label (and any point label) and Distribution
-its "sampled" chip label in the italic serif, which the native renderer does not vendor (Firstmate decision 042: the owner's
-design-language decision).
+VectorSpace and Distribution were first refused for their italic serif; [P2.8d](#p28d-the-italic-serif-and-its-four-blocks) vendors that face and draws them.
+
+### P2.8d the italic serif and its four blocks
+
+The Chrome path sets `SERIF` (`src/dl/tokens.ts`) in Source Serif 4 italic, loaded through `@remotion/google-fonts/SourceSerif4`
+(weights 400 and 600, `latin` subset). Google serves it as one variable `woff2` (`wght` 200 to 900) for every weight; every block
+that sets it inherits weight 400. The owner chose to keep that face (option A) and bundle it: `native/fonts/SourceSerif4-Italic-latin.ttf`
+is that file unpacked to sfnt (provenance, hash and the licence in `native/fonts/README.md` and `SourceSerif4-OFL.txt`; the SIL Open
+Font License 1.1 allows bundling). A film that uses the serif declares one font asset `serif-400` (family "Source Serif 4"); a film
+that does not has an unchanged document. Chrome's advances for the face need no corrected size (unlike Geist at 33.6 px): the native
+shaper's widths gave every line break and position the first time.
+
+- **Math** (`emitMath.ts`): a flex row, the mono "MATH" label and the equation baseline-aligned (Blink floors the half leading above
+  a line to a whole pixel). The equation is shaped as one run; each word, and each `*accent*` piece of it, is placed at the prefix
+  width of the whole run (kerning across pieces included), and lines break greedily at spaces where a line would overrun the room
+  the label leaves (`emitSerifFlow.ts`). Alone, or under a headline, on the frame stage.
+- **Distribution** (`emitDistribution.ts`): the serif prompt (the blank in ink), the bar rows, the "sampled" chip (label and serif
+  winner baseline-aligned) and the note. Blink snaps every box, so each growing fill is one snapped rect per distinct width, shown
+  for the frames that width lasts. In an inset, under a headline, or alone.
+- **MatrixGrid** (`emitMatrixGrid.ts`): the serif "A", the cells (each drawn unlit then lit at its sweep frame, snapped) between two
+  rule borders, and the labels column, one flex row centred in its panel.
+- **VectorSpace** (`emitVectorSpace.ts`): a generated svg like Plot (520 x 320 units, meet fit, snapped box); the point and arrow
+  labels are serif svg text, the arrow draws on by its dash offset.
+
+Refused, with the reason in `nativeSupport`: any text outside printable ASCII (the vendored face is the latin subset and font
+fallback is off), a Math or prompt word with an internal hyphen or slash (Chrome's UAX 14 breaker may wrap inside it), a Distribution
+label wider than its 90 px column, a Distribution note that would wrap, ragged MatrixGrid rows. Refused at layout (a
+`NativeUnsupportedError`, which `auto` renders on Remotion): a Distribution or MatrixGrid that does not fit its panel (Chrome clips it).
+
+Measured against Remotion (swangle), the stage crop, journeys `math_lines`, `distribution_bars`, `matrix_grids` and `vector_spaces`
+(each 31 frames per format: the cards entering and settled, the shots around them and the end card; fixtures `math-lines`,
+`distributions`, `matrix-grids`, `vector-spaces`): Math lowest 0.99852, Distribution 0.99831, MatrixGrid 0.99835,
+VectorSpace 0.99832; a tight crop of the device region alone stays at or above 0.9986.
 
 ### P2.6a the inset panel
 
