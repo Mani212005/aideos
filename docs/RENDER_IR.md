@@ -170,7 +170,12 @@ refuses a file that resolves outside it. Fonts are vendored files, never fetched
 **Audio.** An audio clip plays its asset from `sourceStartMs` at film frame `startFrame` for
 `durationFrames`. Its `gainEnvelope` keyframes are in **film frames**, like every other track (a clip that
 starts at frame 900 keys its envelope from frame 900, not 0), so they are checked against the film duration
-and the mixer reads them on the film clock. The gain is held before the first and after the last keyframe.
+and the mixer reads them on the film clock. The gain is held before the first and after the last keyframe. A mono
+asset plays on both channels at -3.01 dB each (the pan law of ffmpeg's `-ac 2`, which Remotion's `<Audio>` tag plays
+through; it keeps the loudness the file measured); a stereo asset plays as it is. The emitter writes every gain the
+Remotion soundtrack applies into the envelope, one value per film frame joined linearly; Remotion's Audio tag rounds
+each value to a step of 1/97 and holds it for a whole decoder packet from the packet's start, so its fades land up to a
+packet (about 43 ms) away.
 
 **Not in `/1`.** Transitions and effect stacks (paper curl, blur, masks, blend modes), springs and
 particles, footage clips, Lottie, 3D and the Three-stage character films. They arrive with the phases

@@ -28,7 +28,8 @@ import {
 } from "../../src/dl/fullScreenHeroLayout";
 import { getRetimedAudioRelPath } from "../../src/dl/audio/retime";
 import { buildVoiceTimeline } from "../../src/dl/audio/voiceActivity";
-import { dbGain, effectDuckGain, effectGain, mixSections, sectionEnvelope, soundtrackItem, soundtrackItemSrc, speechGain, usesSectionMixer } from "../../src/dl/audio/sectionMixer";
+import { compositionMusicVolume, dbGain, effectDuckGain, effectGain, isLibrarySource, LEGACY_EFFECT_SEC, mixSections, sectionEnvelope, soundtrackItem, soundtrackItemSrc, speechGain, usesSectionMixer } from "../../src/dl/audio/sectionMixer";
+import { calculateDuckingVolume, voiceLevel } from "../../src/dl/audio/ducking";
 import { RENDER_IR_VERSION, RENDER_IR_VERSION_2, RENDER_IR_VERSION_3, RENDER_IR_VERSION_5, RENDER_IR_VERSION_7, RENDER_IR_VERSION_8, RENDER_IR_VERSION_9, RENDER_IR_VERSION_10, ELEMENT_PROPERTIES, IMAGE_ELEMENT_PROPERTIES, ID_PATTERN, type Keyframe, type Node, type RenderIr, type Asset } from "./schema";
 import { rasterElementIds } from "../../src/dl/scene/raster";
 import { validateRenderIr } from "./validate";
@@ -194,9 +195,7 @@ export function nativeSupport(film: Film, format: NativeFormat): string[] {
   if (film.scene?.renderer === "three" && theme.gridType !== "none") {
     reasons.push(`the ${theme.id} theme's ${theme.gridType} texture over a Three stage has not been measured against Remotion yet`);
   }
-  if (film.music || film.audio || film.sfx?.length || film.audioClips?.length) reasons.push("legacy music, effects and timeline audio clips are not mixed natively (library soundtracks are)");
-  const soundtrack = normalizeFilmSoundtrack(film);
-  if ((soundtrack.sections.length || soundtrack.sfx.length) && !usesSectionMixer(soundtrack)) reasons.push("path-only legacy soundtrack sections are not mixed natively (library soundtracks are)");
+  reasons.push(...audioReasons(film));
   const frameSize = FORMAT_SIZE[format];
   const frameLayout = frameSize ? layoutFor(frameSize.width, frameSize.height, theme) : undefined;
   for (const shot of film.shots) {
@@ -1746,11 +1745,41 @@ export interface ResolvedAudio {
 }
 
 /**
- * Resolves the soundtrack exactly as Soundtrack.tsx plays it in the delivered format: the narration with its
- * head and tail ramps (`voiceLevel`), the end card's spoken line, each library music section with its gain,
- * equal-power envelope and speech ducking (`mixSections`, `sectionEnvelope`, `speechGain`), and each library
- * effect at its capped gain (`effectGain`), a transition effect ducked under the same measured speech (`effectDuckGain`). Every clip has gain 1 and carries its level in the envelope, so it
- * reads the same whether a mixer multiplies the envelope by the gain or takes it as the gain.
+ * Why the film's audio cannot be mixed natively: imported footage sound (the P2.7b follow-up), and music sections that
+ * name a file inside a library section mix (`mixSections` resolves every section as a library item, so Remotion's
+ * soundtrack cannot play such a film either).
+ */
+function audioReasons(film: Film): string[] {
+  const reasons: string[] = [];
+  const footage = (film.audioClips ?? []).filter((clip) => clip.linkedClipId);
+  if (footage.length) reasons.push(`imported footage sound (audio clips ${footage.map((clip) => clip.id).join(", ")}) is not mixed natively yet`);
+  const soundtrack = normalizeFilmSoundtrack(film);
+  if (usesSectionMixer(soundtrack)) {
+    const loose = soundtrack.sections.filter((section) => !isLibrarySource(section));
+    if (loose.length) reasons.push(`music sections that name a file (${loose.map((section) => section.item).join(", ")}) inside a library soundtrack cannot be mixed`);
+  }
+  return reasons;
+}
+
+/** The IR id of a timeline audio clip: its channel names the review bus it belongs to (see backend/review/music.ts). */
+function audioClipIrId(channel: string, index: number): string {
+  return `${channel === "voiceover" ? "voice" : channel}-clip-${index}`;
+}
+
+/**
+ * Resolves the soundtrack exactly as Soundtrack.tsx plays it in the delivered format, with the props the delivered
+ * compositions pass (src/dl/runtime.ts: the film's voiceover, its legacy music source and `compositionMusicVolume`).
+ * The narration spine with its head and tail ramps (`voiceLevel`), unless voiceover clips replace it; the end card's
+ * spoken line; each library music section with its gain, equal-power envelope and speech ducking (`mixSections`,
+ * `sectionEnvelope`, `speechGain`), or else the legacy bed (`film.music`, `film.audio` or the first path-only section)
+ * from frame 0 under `calculateDuckingVolume`; each timeline audio clip (`film.audioClips`) in its Sequence, trimmed and
+ * retimed as Remotion plays it, music ducked under the legacy speech and every other channel on the narration ramps;
+ * each library effect at its capped gain (`effectGain`), a transition effect ducked under the measured speech
+ * (`effectDuckGain`); and each legacy effect at its own volume. Every clip has gain 1 and carries its level in the
+ * envelope, so it reads the same whether a mixer multiplies the envelope by the gain or takes it as the gain. The
+ * envelope joins the per-frame values linearly; Remotion's Audio tag rounds each to a step of 1/97 and holds it for a
+ * whole decoder packet from the packet's start, so its ramps (head, tail and duck) land up to a packet away
+ * (legacy_audio_native.journey.ts measures both).
  */
 export function resolveAudio(film: Film, delivery: ReturnType<typeof deliveryTimeline>): ResolvedAudio {
   const fps = film.fps;
@@ -1766,39 +1795,99 @@ export function resolveAudio(film: Film, delivery: ReturnType<typeof deliveryTim
   };
   const envelope = (gainAt: (filmFrame: number) => number, from: number, to: number) => linearKeyframes((f) => Math.min(4, Math.max(0, gainAt(f))), from, to);
   const level = film.voiceover?.volume ?? 1;
-  if (film.voiceover?.src) {
-    const voice = (f: number) => level * Math.min(1, f / 6) * Math.min(1, Math.max(0, story - f) / 12);
-    add("voiceover", voiceoverSource(film), { startFrame: 0, durationFrames: story, sourceStartMs: 0, gainEnvelope: envelope(voice, 0, story) });
+  const soundtrack = normalizeFilmSoundtrack(film);
+  const sectionMix = usesSectionMixer(soundtrack);
+  const effectMix = Boolean(film.soundtrack?.sfx.some(isLibrarySource));
+  const primarySection = soundtrack.sections[0];
+  const musicSrc = (film.music?.src ?? film.audio?.src ?? "").trim() || primarySection?.src || primarySection?.item || "";
+  const musicVolume = compositionMusicVolume(film);
+  const timelineClips = film.audioClips ?? [];
+  const voiceClips = timelineClips.filter((clip) => (clip.channel ?? "voiceover") === "voiceover");
+  // A primary music clip that repeats the legacy bed plays once (as the bed).
+  const duplicateBedId = timelineClips.find((clip) =>
+    (clip.id === "clip-music-main" || clip.id === "clip-music-section-0") && clip.channel === "music" &&
+    clip.src === musicSrc && clip.position === 0 && (clip.start ?? 0) === 0)?.id;
+
+  if (film.voiceover?.src && !voiceClips.length) {
+    add("voiceover", voiceoverSource(film), { startFrame: 0, durationFrames: story, sourceStartMs: 0, gainEnvelope: envelope((f) => voiceLevel(f, level, story), 0, story) });
   }
   if (card && film.endCardVoice?.src && card.lineFrom !== null && card.lineFrom < card.to) {
     add("end-card-voice", film.endCardVoice.src, { startFrame: card.lineFrom, durationFrames: card.to - card.lineFrom, sourceStartMs: 0, gainEnvelope: envelope(() => level, card.lineFrom, card.lineFrom) });
   }
-  const soundtrack = normalizeFilmSoundtrack(film);
-  if (!usesSectionMixer(soundtrack)) return out;
-  // The voice the music and library effects duck under: the measured speech, plus the end card's line.
-  const voiceRuns = [
+
+  // The voice the library music and effects duck under: the measured speech, plus the end card's line.
+  const measuredVoice = buildVoiceTimeline([
     ...soundtrack.speech.map((i) => ({ startSec: i.startSec, endSec: Math.min(i.endSec, story / fps) })),
     ...(card && film.endCardVoice && card.lineFrom !== null
       ? [{ startSec: card.lineFrom / fps, endSec: Math.min(card.to / fps, card.lineFrom / fps + film.endCardVoice.durationSec) }]
       : []),
-  ];
-  const voice = buildVoiceTimeline(voiceRuns);
-  mixSections(soundtrack, delivery).forEach((section, i) => {
-    const gain = (f: number) => section.gain * sectionEnvelope(section, f - section.from) *
-      (section.duck ? speechGain(f / fps, voice, soundtrack.mix, story / fps) : dbGain(soundtrack.mix.musicOnlyGainDb));
-    add(`music-${i}`, section.src, {
-      startFrame: section.from, durationFrames: section.durationInFrames, sourceStartMs: (section.trimBefore / fps) * 1000,
-      gainEnvelope: envelope(gain, section.from, section.from + section.durationInFrames),
+  ]);
+  // The voice the legacy bed and music clips duck under: the measured speech, else the voiceover clips, else the narrated shots; plus the end card's line.
+  const legacySpeech = soundtrack.speech.length ? [...soundtrack.speech]
+    : voiceClips.length ? voiceClips.map((clip) => ({ startSec: clip.position, endSec: clip.position + (clip.end - (clip.start ?? 0)) / (clip.speed ?? 1) }))
+    : buildTimeline(film).filter((t) => Boolean(t.shot.scriptText)).map((t) => ({ startSec: t.from / fps, endSec: t.to / fps }));
+  if (card && film.endCardVoice && card.lineFrom !== null) {
+    legacySpeech.push({ startSec: card.lineFrom / fps, endSec: card.lineFrom / fps + film.endCardVoice.durationSec });
+  }
+  const legacyVoice = buildVoiceTimeline(legacySpeech);
+  const legacyMusicGain = (f: number, musicLevel: number, duck: boolean) =>
+    calculateDuckingVolume({ frame: f, fps, totalFrames: total, musicVolume: musicLevel, duckUnderVoiceover: duck, voice: legacyVoice });
+
+  if (sectionMix) {
+    mixSections(soundtrack, delivery).forEach((section, i) => {
+      // The native mixer upmixes a mono source at -3.01 dB itself, so the same factor folded into the section's gain for frame audio comes out.
+      const sectionLevel = section.gain * (section.sourceChannels === 1 ? Math.SQRT2 : 1);
+      const gain = (f: number) => sectionLevel * sectionEnvelope(section, f - section.from) *
+        (section.duck ? speechGain(f / fps, measuredVoice, soundtrack.mix, story / fps) : dbGain(soundtrack.mix.musicOnlyGainDb));
+      add(`music-${i}`, section.src, {
+        startFrame: section.from, durationFrames: section.durationInFrames, sourceStartMs: (section.trimBefore / fps) * 1000,
+        gainEnvelope: envelope(gain, section.from, section.from + section.durationInFrames),
+      });
+    });
+  } else if (musicSrc) {
+    // An unsequenced Audio tag: it plays from frame 0 to the end of the delivered video (or of its source).
+    const duck = primarySection?.duckUnderVoiceover ?? film.music?.duckUnderVoiceover ?? true;
+    const trimBefore = Math.round((primarySection?.offsetSec ?? film.audio?.trimBefore ?? 0) * fps);
+    add("music-bed", musicSrc, { startFrame: 0, durationFrames: total, sourceStartMs: (trimBefore / fps) * 1000, gainEnvelope: envelope((f) => legacyMusicGain(f, musicVolume, duck), 0, total) });
+  }
+
+  timelineClips.forEach((clip, i) => {
+    const channel = clip.channel ?? "voiceover";
+    if (clip.id === duplicateBedId || (sectionMix && channel === "music") || (effectMix && channel === "sfx")) return;
+    const speed = clip.speed ?? 1;
+    const start = clip.start ?? 0;
+    const startFrame = Math.round(clip.position * fps);
+    const music = channel === "music";
+    // A music clip that reaches the end of the story plays on under the end card to the end of the delivered video.
+    const sequenceFrames = music && card && clip.position + (clip.end - start) >= story / fps - 0.05
+      ? Math.round(total) - startFrame
+      : Math.max(1, Math.round(clip.end * fps) - Math.round(start * fps));
+    const frames = Math.min(sequenceFrames, total - startFrame);
+    if (frames <= 0) return;
+    const clipLevel = (clip.volume ?? 1) * (music ? musicVolume : level);
+    const src = Math.abs(speed - 1) > 0.001 ? clip.retimedSrc || getRetimedAudioRelPath(clip.src, speed) : clip.src;
+    const gain = music ? (f: number) => legacyMusicGain(f, clipLevel, true) : (f: number) => voiceLevel(f, clipLevel, story);
+    add(audioClipIrId(channel, i), src, {
+      startFrame, durationFrames: frames, sourceStartMs: (Math.round(start * fps) / fps) * 1000,
+      gainEnvelope: envelope(gain, startFrame, startFrame + frames),
     });
   });
+
   const narrationPeakDb = (soundtrack.narrationPeakDb ?? -1) + 20 * Math.log10(level || 1e-10);
   soundtrack.sfx.forEach((sfx, i) => {
-    const item = soundtrackItem(sfx.item, sfx.sha256);
     const startFrame = Math.round(sfx.timeSec * fps);
     if (startFrame >= total) return;
+    if (!isLibrarySource(sfx)) {
+      // A legacy effect plays its own file at its own volume for its stated length (1 s when it states none).
+      const frames = Math.min(Math.max(1, Math.ceil((sfx.durationSec ?? LEGACY_EFFECT_SEC) * fps)), total - startFrame);
+      const volume = sfx.volume ?? 1;
+      add(`sfx-${i}`, sfx.src || sfx.item, { startFrame, durationFrames: frames, sourceStartMs: 0, gainEnvelope: envelope(() => volume, startFrame, startFrame + frames) });
+      return;
+    }
+    const item = soundtrackItem(sfx.item, sfx.sha256);
     const frames = Math.min(Math.max(1, Math.ceil(item.durationSec * fps)), total - startFrame);
     const g = effectGain(sfx, soundtrack.mix, narrationPeakDb);
-    const gain = (f: number) => g * effectDuckGain(sfx, f / fps, voice, soundtrack.mix);
+    const gain = (f: number) => g * effectDuckGain(sfx, f / fps, measuredVoice, soundtrack.mix);
     add(`sfx-${i}`, sfx.src || soundtrackItemSrc(item), { startFrame, durationFrames: frames, sourceStartMs: 0, gainEnvelope: envelope(gain, startFrame, startFrame + frames) });
   });
   return out;

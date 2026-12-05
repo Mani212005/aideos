@@ -293,12 +293,13 @@ test("a film the native renderer cannot draw is refused with every reason", () =
     captions: "auto",
     subtitles: true,
     voiceover: { src: "videos/native-probe/voiceover.wav", volume: 1, words: [] },
-    music: { src: "videos/native-probe/music.mp3", volume: 0.5 },
+    // Imported footage sound stays refused (P2.7b); legacy music played this role until native mixed it.
+    audioClips: [{ id: "clip-footage-audio", src: "videos/native-probe/footage.mp4", position: 0, start: 0, end: 2, volume: 1, channel: "external", linkedClipId: "clip-footage" }],
     // AnalogyInset stays refused; Plot is drawn since P2.8a and MatrixGrid since the serif slice (the italic serif is vendored).
     shots: [{ ...base.shots[0], stage: "inset", blocks: [{ c: "AnalogyInset", caption: "A picture" }] }, ...base.shots.slice(1)],
   });
   const reasons = nativeSupport(unsupported, "long");
-  assert.ok(reasons.some((r) => r.includes("music")), reasons.join("\n"));
+  assert.ok(reasons.some((r) => r.includes("footage sound")), reasons.join("\n"));
   assert.ok(reasons.some((r) => r.includes('stage "inset"')), reasons.join("\n"));
   assert.ok(reasons.some((r) => r.includes("AnalogyInset blocks")), reasons.join("\n"));
   assert.throws(

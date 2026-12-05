@@ -10,7 +10,7 @@ use std::sync::Arc;
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use aideos_encode::audio::{AudioClip, AudioPlan, EnvelopePoint, MixSettings, Role};
+use aideos_encode::audio::{AudioClip, AudioPlan, EnvelopePoint, MixSettings, MonoUpmix, Role};
 use aideos_encode::{
     encode, BackendChoice, EncodeOptions, EncodeReport, Fps, FrameSource, FrameSpec, PixelFormat,
     Profile, SourceError,
@@ -141,6 +141,8 @@ pub fn audio_plan(ir: &RenderIr, package: &Path, first: u32, last: u32) -> Resul
             continue;
         }
         let mut c = AudioClip::new(real, Role::Voice);
+        // An IR clip is played as Remotion's Audio tag plays it: a mono source at -3.01 dB on each channel (docs/RENDER_IR.md).
+        c.mono_upmix = MonoUpmix::PanLaw;
         c.start_sec = start;
         c.duration_sec = Some(duration);
         c.source_start_sec = source_start;
