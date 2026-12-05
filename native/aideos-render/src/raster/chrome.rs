@@ -67,6 +67,114 @@ fn box_shadow(canvas: &Canvas, rr: &RRect, dy: f64, blur: f64, color: Rgba) {
     canvas.restore();
 }
 
+/// The key of a cached Gaussian shadow mask: the rounded rect's size, corner radius and fractional position, and the deviation, in 1/64 px.
+type ShadowKey = (i64, i64, i64, i64, i64, i64);
+
+thread_local! {
+    /// The Gaussian shadow images drawn most recently (a caption card keeps its size for a whole phrase).
+    static SHADOW_MASKS: std::cell::RefCell<Vec<(ShadowKey, skia_safe::Image)>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Draws a CSS outer box shadow the way Chrome's GPU raster draws it: the rounded rect's anti-aliased coverage blurred by an
+/// exact Gaussian (deviation blur / 2, the kernel to three deviations, normalized), offset by `dy`, in `color`, and not
+/// painted under the box. Skia's CPU mask blur approximates the Gaussian with three box passes, whose tails differ from
+/// Chrome's by a few levels; that is invisible over a plain canvas but not over footage (the caption card over a footage
+/// hero). The blurred image is cached per shape; a canvas that is not a pure translation keeps the mask blur.
+fn gaussian_box_shadow(canvas: &Canvas, rr: &RRect, dy: f64, blur: f64, color: Rgba) {
+    let m = canvas.local_to_device_as_3x3();
+    if blur <= 0.0 || !m.is_translate() {
+        box_shadow(canvas, rr, dy, blur, color);
+        return;
+    }
+    let sigma = blur / 2.0;
+    let reach = (3.0 * sigma).ceil() as i32;
+    let rect = rr.rect().with_offset((0.0, dy as f32));
+    let (fx, fy) = (f64::from(rect.left()).fract(), f64::from(rect.top()).fract());
+    let (w, h) = (f64::from(rect.width()), f64::from(rect.height()));
+    let radius = f64::from(rr.radii(skia_safe::rrect::Corner::UpperLeft).x);
+    let lu = |v: f64| (v * 64.0).round() as i64;
+    let key: ShadowKey = (lu(w), lu(h), lu(radius), lu(fx), lu(fy), lu(sigma));
+    let c = to_color(color);
+    let image = SHADOW_MASKS.with(|cache| {
+        if let Some((_, img)) = cache.borrow().iter().find(|(k, _)| *k == key) {
+            return Some(img.clone());
+        }
+        let img = gaussian_shadow_image(w, h, radius, fx, fy, sigma, reach, c)?;
+        let mut cache = cache.borrow_mut();
+        if cache.len() >= 8 {
+            cache.remove(0);
+        }
+        cache.push((key, img.clone()));
+        Some(img)
+    });
+    let Some(image) = image else {
+        box_shadow(canvas, rr, dy, blur, color);
+        return;
+    };
+    canvas.save();
+    canvas.clip_rrect(*rr, ClipOp::Difference, true);
+    let origin = (rect.left().floor() - reach as f32, rect.top().floor() - reach as f32);
+    canvas.draw_image(&image, origin, Some(&super::rounding_layer_paint(1.0)));
+    canvas.restore();
+}
+
+/// Builds the premultiplied image of one Gaussian box shadow: the rounded rect (w x h, its top-left at the fraction fx, fy
+/// of a pixel past `reach`) rasterized with anti-aliasing, blurred by the separable normalized Gaussian of deviation `sigma`
+/// out to `reach` pixels, times the shadow colour, each pixel rounded to 8 bits.
+#[allow(clippy::too_many_arguments)]
+fn gaussian_shadow_image(w: f64, h: f64, radius: f64, fx: f64, fy: f64, sigma: f64, reach: i32, c: skia_safe::Color) -> Option<skia_safe::Image> {
+    let (iw, ih) = ((w + fx).ceil() as i32 + 2 * reach, (h + fy).ceil() as i32 + 2 * reach);
+    let info = skia_safe::ImageInfo::new_a8((iw, ih));
+    let mut surface = skia_safe::surfaces::raster(&info, None, None)?;
+    let mut p = Paint::default();
+    p.set_anti_alias(true);
+    let shape = Rect::from_xywh((f64::from(reach) + fx) as f32, (f64::from(reach) + fy) as f32, w as f32, h as f32);
+    surface.canvas().draw_rrect(RRect::new_rect_xy(shape, radius as f32, radius as f32), &p);
+    let (uw, uh) = (iw as usize, ih as usize);
+    let mut cover = vec![0u8; uw * uh];
+    if !surface.read_pixels(&info, &mut cover, uw, (0, 0)) {
+        return None;
+    }
+    let kernel: Vec<f64> = (-reach..=reach).map(|x| (-(f64::from(x) * f64::from(x)) / (2.0 * sigma * sigma)).exp()).collect();
+    let total: f64 = kernel.iter().sum();
+    let kernel: Vec<f64> = kernel.iter().map(|k| k / total).collect();
+    let r = reach as usize;
+    let mut rows = vec![0f64; uw * uh];
+    for y in 0..uh {
+        for x in 0..uw {
+            let mut acc = 0.0;
+            for (i, k) in kernel.iter().enumerate() {
+                let sx = x as isize + i as isize - r as isize;
+                if sx >= 0 && (sx as usize) < uw {
+                    acc += k * f64::from(cover[y * uw + sx as usize]);
+                }
+            }
+            rows[y * uw + x] = acc / 255.0;
+        }
+    }
+    let (ca, cr, cg, cb) = (f64::from(c.a()) / 255.0, f64::from(c.r()), f64::from(c.g()), f64::from(c.b()));
+    let rgba = skia_safe::ColorType::N32 == skia_safe::ColorType::RGBA8888;
+    let mut pixels = vec![0u8; uw * uh * 4];
+    for y in 0..uh {
+        for x in 0..uw {
+            let mut acc = 0.0;
+            for (i, k) in kernel.iter().enumerate() {
+                let sy = y as isize + i as isize - r as isize;
+                if sy >= 0 && (sy as usize) < uh {
+                    acc += k * rows[sy as usize * uw + x];
+                }
+            }
+            let a = acc * ca;
+            let q = |v: f64| (v * a).round().clamp(0.0, 255.0) as u8;
+            let (pr, pg, pb, pa) = (q(cr), q(cg), q(cb), q(255.0));
+            let o = (y * uw + x) * 4;
+            pixels[o..o + 4].copy_from_slice(&if rgba { [pr, pg, pb, pa] } else { [pb, pg, pr, pa] });
+        }
+    }
+    let out = skia_safe::ImageInfo::new((iw, ih), skia_safe::ColorType::N32, skia_safe::AlphaType::Premul, None);
+    skia_safe::images::raster_from_data(&out, skia_safe::Data::new_copy(&pixels), uw * 4)
+}
+
 /// Draws the chapter rail: its scrim, the chapter label and timestamp, and the chapter bar.
 pub fn draw_rail(canvas: &Canvas, ctx: &OverlayCtx, node: &RailNode) {
     if !eval::is_visible(node.visible.as_ref(), ctx.frame) || node.chapters.is_empty() {
@@ -353,7 +461,7 @@ pub fn draw_captions<'n>(canvas: &Canvas, ctx: &OverlayCtx, node: &'n CaptionsNo
     );
     let opacity = cf.opacity * node.opacity.unwrap_or(1.0);
     super::with_opacity(canvas, opacity, || {
-        box_shadow(
+        gaussian_box_shadow(
             canvas,
             &rr,
             12.0,
@@ -365,11 +473,14 @@ pub fn draw_captions<'n>(canvas: &Canvas, ctx: &OverlayCtx, node: &'n CaptionsNo
                 a: 0.45,
             },
         );
-        // Chrome's backdrop blur sees the stage only when no partial opacity isolates the card.
+        // Chrome's backdrop blur sees the stage only when no partial opacity isolates the card, and it blurs only what lies
+        // inside the card's border box, mirrored across its edges (as measured for the node-graph cards' backdrop): over a
+        // plain canvas that is the same as blurring everything behind, over footage it is not.
         if opacity >= 1.0 {
             canvas.save();
             canvas.clip_rrect(rr, ClipOp::Intersect, true);
-            if let Some(blur) = image_filters::blur((16.0, 16.0), TileMode::Clamp, None, None) {
+            let inside = image_filters::crop(rr.rect(), TileMode::Mirror, None);
+            if let Some(blur) = image_filters::blur((16.0, 16.0), TileMode::Decal, inside, None) {
                 canvas.save_layer(&SaveLayerRec::default().backdrop(&blur));
                 canvas.restore();
             }
