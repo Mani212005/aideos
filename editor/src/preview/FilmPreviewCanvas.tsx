@@ -98,7 +98,8 @@ export function FilmPreviewCanvas({
   const [frame, setFrame] = useState(controller.getCurrentFrame());
   const [muted, setMuted] = useState(controller.isMuted());
   const size = FORMAT_SIZE[format];
-  const live = session?.supported ? session : null;
+  // A session drawn in the other format is not this preview's: until the requested format opens, nothing of it (its picture, its caption cards, its timing) is shown as this one's.
+  const live = session?.supported && session.format === format ? session : null;
 
   // Puts the playhead on the initial frame once, at mount: a seek made before the film is staged then still wins.
   useLayoutEffect(() => {
@@ -355,7 +356,7 @@ export function FilmPreviewCanvas({
           />
           {/* The caption cards the renderer drew, as composition-pixel boxes: what the caption object rings and measures. */}
           <div aria-hidden className="pointer-events-none absolute left-0 top-0" style={{ width: size.width, height: size.height, transform: `scale(${box.scale})`, transformOrigin: "0 0" }}>
-            {status ? null : captions.map((card, i) => (
+            {status || !live ? null : captions.map((card, i) => (
               <div key={i} data-caption-card className="absolute overflow-hidden text-transparent" style={{ left: card.left, top: card.top, width: card.right - card.left, height: card.bottom - card.top }}>
                 <span data-caption-phrase>{card.text}</span>
               </div>
