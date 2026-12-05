@@ -86,6 +86,9 @@ export function simpleBlockProblem(block: SimpleBlock): string | undefined {
   for (const [what, text] of texts) {
     if (text !== undefined && !(block.c === "CodeBlock" && what === "CodeBlock code" ? /^[\x20-\x7e\n]*$/.test(text) : isAscii(text))) return `${what} holds a character outside printable ASCII, which is not measured against Chrome (the vendored fonts are the latin subsets and font fallback is off)`;
   }
+  for (const [what, text] of texts) {
+    if (what !== "CodeBlock code" && text !== undefined && text !== "" && text.trim() === "") return `${what} is only white space, which Chrome lays out as an empty box that is not measured against it`;
+  }
   if (block.c === "Card" && !block.tag) return "a Card with no tag shows the default tag, which opens with a symbol glyph that Chrome takes from a fallback font the native renderer does not carry";
   if (block.c === "CodeBlock") {
     if (block.code.endsWith("\n")) return "a CodeBlock whose code ends with a newline is not measured against Chrome";
@@ -202,9 +205,11 @@ function codeLayout(ctx: CardsCtx, block: CodeBlockBlock) {
   const lineN = blinkNormalLineHeight(ctx.metrics(MONO, size));
   const lines = block.code.split("\n");
   const codeW = Math.max(...lines.map((l) => (l ? ctx.width_({ text: l, font: MONO, size, letterSpacing: 0 }) : 0)));
-  const caption = block.caption ? { text: block.caption, width: ctx.width_({ text: block.caption, font: MONO, size, letterSpacing: 0 }), lineN } : undefined;
+  const captionText = block.caption ? collapse(block.caption) : "";
+  const caption = captionText ? { text: captionText, width: ctx.width_({ text: captionText, font: MONO, size, letterSpacing: 0 }), lineN } : undefined;
   const langSize = 10;
-  const language = block.language ? { text: block.language.toUpperCase(), width: ctx.width_({ text: block.language.toUpperCase(), font: MONO, size: langSize, letterSpacing: 0 }), lineN: blinkNormalLineHeight(ctx.metrics(MONO, langSize)), size: langSize } : undefined;
+  const languageText = block.language ? collapse(block.language).toUpperCase() : "";
+  const language = languageText ? { text: languageText, width: ctx.width_({ text: languageText, font: MONO, size: langSize, letterSpacing: 0 }), lineN: blinkNormalLineHeight(ctx.metrics(MONO, langSize)), size: langSize } : undefined;
   const headerH = caption || language ? Math.max(caption?.lineN ?? 0, language?.lineN ?? 0) : 0;
   const headerW = (caption?.width ?? 0) + (language?.width ?? 0);
   const padX = g * 2;
