@@ -1171,7 +1171,7 @@ the job actually renders (after the studio's preparation), and is read from `AID
 
 | `AIDEOS_RENDERER` | Behaviour |
 | --- | --- |
-| unset or `auto` (default) | native when `nativeSupport` accepts the film in that format, the binary is built (`native/target/release/aideos-render`, or `AIDEOS_RENDER_BIN`) and the native loader accepts the staged package (`aideos-render check`, asked while the job prepares); otherwise Remotion renders it exactly as before, and the log names every reason, including the loader's own refusal |
+| unset or `auto` (default) | native when `nativeSupport` accepts the film in that format, the binary is built (`native/target/release/aideos-render`, or `AIDEOS_RENDER_BIN`) and the native loader accepts the staged package (`aideos-render check`, asked while the job prepares) and layout fits it (a `NativeUnsupportedError` while preparing, such as a Distribution taller than its panel); otherwise Remotion renders it exactly as before, and the log names every reason, including the loader's own refusal |
 | `remotion` | the kill switch: every film on Remotion |
 | `native` | native is required: a film it cannot draw, or a missing binary, fails the job with every reason |
 
