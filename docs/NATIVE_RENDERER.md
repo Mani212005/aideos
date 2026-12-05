@@ -41,7 +41,7 @@ Version `/6` adds native-only SkSL fade and wipe transitions and seeded scene-sp
 | Whole-film render: worker threads, RGBA to I420, in-order hand-off to the R3 encoder, audio plan from the IR | `native/aideos-render/src/video.rs` |
 | Text measurement for the emitter | `native/aideos-render/src/measure.rs` |
 | CLI (`<ir> --frame`, `video`, `measure`, `check`) | `native/aideos-render/src/main.rs` |
-| Vendored variable fonts (Geist, JetBrains Mono) used by every emitted film | `native/fonts/` (provenance in its README) |
+| Vendored variable fonts (Geist, JetBrains Mono, and Source Serif 4 Italic for films that set the serif) | `native/fonts/` (provenance in its README) |
 | The IR emitter (film.json to `aideos.render/1`, `/2` for a Three-stage film, `/3` for a film with pictures, `/9` for a film with a footage hero) | `backend/renderIr/emit.ts`, `backend/renderIr/emitStage3d.ts`, `backend/renderIr/emitFootage.ts` |
 | RenderJob adapter and the renderer flag | `backend/nativeRenderer.ts`, `backend/rendererSelection.ts` |
 | Linux fontconfig link shim | `native/aideos-render/build.rs` |
@@ -168,7 +168,7 @@ in the IR (a new field, never a quiet change) where parity with the Remotion ren
 
 A font asset whose file is a variable font with a `wght` axis is instantiated at the asset's `weight`
 (clamped to the axis), as a browser does for `font-weight`. The emitter declares one asset per weight, all
-pointing at the same vendored file in `native/fonts/`: the exact Geist and JetBrains Mono `latin` files the
+pointing at the same vendored file in `native/fonts/`: the exact Geist, JetBrains Mono and Source Serif 4 Italic `latin` files the
 Remotion render loads from Google Fonts, unpacked from `woff2` because Skia's FreeType cannot read it.
 
 Every typeface comes from a `font` asset of the IR (a vendored file in the package). On Linux they load
@@ -405,8 +405,8 @@ differ per format.
 Text is measured with `aideos-render measure`, so layout and drawing share one set of metrics. The emitter
 refuses (with every reason, `nativeSupport`) a node-graph film with a CSS 3D camera angle (a flat one is drawn since P2.2c), an actor scene, sub-group
 rotation, a scene asset with no SVG source, a chapter with no shots, imported video clips (the editor's base plate) and overlay clips, any AnalogyInset but a full-screen one playing a video on a `frame` stage (P2.7; on a `none` stage it is not drawn, except the frames-directory hero, which stays refused), a textured theme over a Three stage (the blueprint grid and the dot matrix since P2.4a and the paper grain since P2.4b are drawn for node-graph films; a 2D vector scene film uses the plain theme canvas since P2.4c, in both renderers), legacy (non-library)
-music and audio clips, panels other than `frame` and `none` (except an `inset` panel holding one StatCounter, TokenStrip, LayerStack, Plot, ScaleBar or AttentionArcs in a film with a scene, P2.6a, P2.6b, P2.5b, P2.5c and P2.8a to P2.8c), more than one block per shot (except a `TextReveal` followed by a `Body`, a `TokenStrip` or a `LayerStack`, P2.5a to P2.5c) and blocks other than
-`TextReveal`, `StatCounter`, `Body`, `TokenStrip`, `LayerStack`, `Plot`, `ScaleBar` and `AttentionArcs` (a `Plot`, `ScaleBar` or `AttentionArcs` only under a headline or alone in an inset, an AttentionArcs note on one line; a `Body` only under a headline, at a measured body size, made of measured word shapes; a `TokenStrip` only under a headline or alone in an inset, with a caption that fits on one line; a `LayerStack` only under a headline or alone in an inset, with no prompt, a label column that fits beside the stack and bar text that fits one line). Blocks on a `none` stage are not drawn by `Film.tsx` and do not count (P2.5e), except an `AnalogyInset`. Those stay on Remotion until their phase.
+music and audio clips, panels other than `frame` and `none` (except an `inset` panel holding one StatCounter, TokenStrip, LayerStack, Plot, ScaleBar, AttentionArcs, Distribution, MatrixGrid or VectorSpace in a film with a scene, P2.6a, P2.6b, P2.5b, P2.5c and P2.8a to P2.8d), more than one block per shot (except a `TextReveal` followed by a `Body`, a `TokenStrip`, a `LayerStack`, a `Plot`, a `ScaleBar`, an `AttentionArcs`, a `Math`, a `Distribution`, a `MatrixGrid` or a `VectorSpace`, P2.5a to P2.5c and P2.8a to P2.8d) and blocks other than
+`TextReveal`, `StatCounter`, `Body`, `TokenStrip`, `LayerStack`, `Plot`, `ScaleBar`, `AttentionArcs`, `Math`, `Distribution`, `MatrixGrid` and `VectorSpace` (a `Plot`, `ScaleBar` or `AttentionArcs` only under a headline or alone in an inset, the P2.8d serif blocks as listed under [P2.8d](#p28d-the-italic-serif-and-its-four-blocks), an AttentionArcs note on one line; a `Body` only under a headline, at a measured body size, made of measured word shapes; a `TokenStrip` only under a headline or alone in an inset, with a caption that fits on one line; a `LayerStack` only under a headline or alone in an inset, with no prompt, a label column that fits beside the stack and bar text that fits one line). Blocks on a `none` stage are not drawn by `Film.tsx` and do not count (P2.5e), except an `AnalogyInset`. Those stay on Remotion until their phase.
 
 The film-only check also reports invalid scene animation timelines, picture animation properties the IR cannot
 carry, asset IDs that cannot form IR IDs, and asset IDs shared by more than one asset. A rejected invalid
@@ -756,7 +756,8 @@ the fallback for everything not yet native:
 | P2.8a | Render IR `/8` (svg nodes in the overlay, a strict superset of `/7`) and the `Plot` device, alone in an inset and under a headline, behind a parity journey ([P2.8a](#p28a-render-ir-8-and-the-plot-device)) | done |
 | P2.8b | the `ScaleBar` device, alone in an inset and under a headline, its svg at its pixel-snapped box, behind a parity journey ([P2.8b](#p28b-the-scalebar-device)) | done |
 | P2.8c | the `AttentionArcs` device, alone in an inset and under a headline, behind a parity journey ([P2.8c](#p28c-the-attentionarcs-device)) | done |
-| P2.8 | the other svg devices without the serif font (ScaleBar, AttentionArcs, VectorSpace, Distribution where it sets no serif), one PR per family; MatrixGrid, Math and the serif Distribution stay refused (the italic serif is the owner's design-language decision) | planned |
+| P2.8d | the italic serif (Source Serif 4 Italic, vendored under `native/fonts/`) and the four devices that set it: `Math`, `Distribution`, `MatrixGrid` and `VectorSpace`, behind four parity journeys ([P2.8d](#p28d-the-italic-serif-and-its-four-blocks)) | done |
+| P2.8 | VectorSpace, Distribution, MatrixGrid and Math were the serif-font items; see P2.8d | done |
 | P2.7a | Render IR `/9` (the pinned `video` asset, the `video` node drawn in frame space, the text shadow) and the full-screen footage hero: ffmpeg decode with accurate seek and the compositor's own conversion, frame-exact against Remotion's `<OffthreadVideo>`, behind a parity journey ([P2.7](#p27-footage-heroes)) | done |
 | P2.7 | the editor's imported video clips (the base plate under the canvas, with trim, speed, opacity and sound), standalone overlay clips (text, image, subtitle), footage with a sound track, a still-image or frames-directory hero, the non-hero AnalogyInset | planned |
 
@@ -1028,9 +1029,39 @@ Measured against Remotion (swangle), every 4th frame through both shots plus the
 frames): all at or above 0.995, lowest 0.99751 (the inset opening). The journey `backend/journeys/attention_arcs.journey.ts`
 pins native selection and 41 frames.
 
-VectorSpace and Distribution are not drawn: VectorSpace sets its required arrow label (and any point label) and Distribution
-its "sampled" chip label in the italic serif, which the native renderer does not vendor (Firstmate decision 042: the owner's
-design-language decision).
+VectorSpace and Distribution were first refused for their italic serif; [P2.8d](#p28d-the-italic-serif-and-its-four-blocks) vendors that face and draws them.
+
+### P2.8d the italic serif and its four blocks
+
+The Chrome path sets `SERIF` (`src/dl/tokens.ts`) in Source Serif 4 italic, loaded through `@remotion/google-fonts/SourceSerif4`
+(weights 400 and 600, `latin` subset). Google serves it as one variable `woff2` (`wght` 200 to 900) for every weight; every block
+that sets it inherits weight 400. The owner chose to keep that face (option A) and bundle it: `native/fonts/SourceSerif4-Italic-latin.ttf`
+is that file unpacked to sfnt (provenance, hash and the licence in `native/fonts/README.md` and `SourceSerif4-OFL.txt`; the SIL Open
+Font License 1.1 allows bundling). A film that uses the serif declares one font asset `serif-400` (family "Source Serif 4"); a film
+that does not has an unchanged document. Chrome's advances for the face need no corrected size (unlike Geist at 33.6 px): the native
+shaper's widths gave every line break and position the first time.
+
+- **Math** (`emitMath.ts`): a flex row, the mono "MATH" label and the equation baseline-aligned (Blink floors the half leading above
+  a line to a whole pixel). The equation is shaped as one run; each word, and each `*accent*` piece of it, is placed at the prefix
+  width of the whole run (kerning across pieces included), and lines break greedily at spaces where a line would overrun the room
+  the label leaves (`emitSerifFlow.ts`). Alone, or under a headline, on the frame stage.
+- **Distribution** (`emitDistribution.ts`): the serif prompt (the blank in ink), the bar rows, the "sampled" chip (label and serif
+  winner baseline-aligned) and the note. Blink snaps every box, so each growing fill is one snapped rect per distinct width, shown
+  for the frames that width lasts. In an inset, under a headline, or alone.
+- **MatrixGrid** (`emitMatrixGrid.ts`): the serif "A", the cells (each drawn unlit then lit at its sweep frame, snapped) between two
+  rule borders, and the labels column, one flex row centred in its panel.
+- **VectorSpace** (`emitVectorSpace.ts`): a generated svg like Plot (520 x 320 units, meet fit, snapped box); the point and arrow
+  labels are serif svg text, the arrow draws on by its dash offset.
+
+Refused, with the reason in `nativeSupport`: any text outside printable ASCII (the vendored face is the latin subset and font
+fallback is off), a Math or prompt word with an internal hyphen or slash (Chrome's UAX 14 breaker may wrap inside it), a Distribution
+label wider than its 90 px column, a Distribution note that would wrap, ragged MatrixGrid rows. Refused at layout (a
+`NativeUnsupportedError`, which `auto` renders on Remotion): a Distribution or MatrixGrid that does not fit its panel (Chrome clips it).
+
+Measured against Remotion (swangle), the stage crop, journeys `math_lines`, `distribution_bars`, `matrix_grids` and `vector_spaces`
+(each 31 frames per format: the cards entering and settled, the shots around them and the end card; fixtures `math-lines`,
+`distributions`, `matrix-grids`, `vector-spaces`): Math lowest 0.99852, Distribution 0.99831, MatrixGrid 0.99835,
+VectorSpace 0.99832; a tight crop of the device region alone stays at or above 0.9986.
 
 ### P2.6a the inset panel
 
@@ -1158,7 +1189,7 @@ the job actually renders (after the studio's preparation), and is read from `AID
 
 | `AIDEOS_RENDERER` | Behaviour |
 | --- | --- |
-| unset or `auto` (default) | native when `nativeSupport` accepts the film in that format, the binary is built (`native/target/release/aideos-render`, or `AIDEOS_RENDER_BIN`) and the native loader accepts the staged package (`aideos-render check`, asked while the job prepares); otherwise Remotion renders it exactly as before, and the log names every reason, including the loader's own refusal |
+| unset or `auto` (default) | native when `nativeSupport` accepts the film in that format, the binary is built (`native/target/release/aideos-render`, or `AIDEOS_RENDER_BIN`) and the native loader accepts the staged package (`aideos-render check`, asked while the job prepares) and layout fits it (a `NativeUnsupportedError` while preparing, such as a Distribution taller than its panel); otherwise Remotion renders it exactly as before, and the log names every reason, including the loader's own refusal |
 | `remotion` | the kill switch: every film on Remotion |
 | `native` | native is required: a film it cannot draw, or a missing binary, fails the job with every reason |
 
