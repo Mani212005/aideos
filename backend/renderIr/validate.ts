@@ -1,10 +1,10 @@
 /**
- * File Description: Loads and checks a Render IR document (`aideos.render/1`, its supersets through `aideos.render/9`): rejects bad JSON, an unknown version or a structurally invalid document (each version against its own schema), then runs the cross-reference and range rules a schema cannot express (known assets, ordered keyframes, one origin per element, per-format placement, spans inside the film, for the Three stage its graph, tracks, parts, textures and face programs, for a picture its image asset, its one element and the properties that element may animate, for colour tracks their elements, one track per paint and their keyframes, and for a video node its frame space, its video asset and source frames inside the clip). The Rust loader in native/aideos-render-ir implements the same rules with the same issue codes and is tested against the same fixture files.
+ * File Description: Loads and checks a Render IR document (`aideos.render/1`, its supersets through `aideos.render/10`): rejects bad JSON, an unknown version or a structurally invalid document (each version against its own schema), then runs the cross-reference and range rules a schema cannot express (known assets, ordered keyframes, one origin per element, per-format placement, spans inside the film, for the Three stage its graph, tracks, parts, textures and face programs, for a picture its image asset, its one element and the properties that element may animate, for colour tracks their elements, one track per paint and their keyframes, for a video node its frame space, its video asset and source frames inside the clip, and for a `/10` projection its place on the stage, its keyframes and its layers' elements and bounds). The Rust loader in native/aideos-render-ir implements the same rules with the same issue codes and is tested against the same fixture files.
  * Inputs and outputs: JSON text or an already parsed value -> a typed RenderIr, or a failure of kind not_json, unsupported_version or invalid_document with every issue found.
  * Used by: backend/renderIr/emit.ts (checks every emitted document), backend/renderIr/renderIr.test.ts, backend/renderIr/stage3d.test.ts.
  */
 
-import { RENDER_IR_VERSION_5, RENDER_IR_VERSION_7, RENDER_IR_VERSION_8, RENDER_IR_VERSION_9, renderIrSchemaEffects, renderIrSchemaV7, renderIrSchemaV8, renderIrSchemaV9, IMAGE_ELEMENT_PROPERTIES, RENDER_IR_VERSION, RENDER_IR_VERSION_2, RENDER_IR_VERSION_3, RENDER_IR_VERSION_4, RENDER_IR_VERSIONS, renderIrSchema, renderIrSchemaV2, renderIrSchemaV3, renderIrSchemaV4, renderIrSchemaV5, type Asset, type FormatName, type Node, type RenderIr, type Stage3dNode } from "./schema";
+import { RENDER_IR_VERSION_5, RENDER_IR_VERSION_7, RENDER_IR_VERSION_8, RENDER_IR_VERSION_9, RENDER_IR_VERSION_10, renderIrSchemaV10, renderIrSchemaEffects, renderIrSchemaV7, renderIrSchemaV8, renderIrSchemaV9, IMAGE_ELEMENT_PROPERTIES, RENDER_IR_VERSION, RENDER_IR_VERSION_2, RENDER_IR_VERSION_3, RENDER_IR_VERSION_4, RENDER_IR_VERSIONS, renderIrSchema, renderIrSchemaV2, renderIrSchemaV3, renderIrSchemaV4, renderIrSchemaV5, type Asset, type FormatName, type Node, type RenderIr, type Stage3dNode } from "./schema";
 
 /** The versions this build reads, as the `supported` text of an unsupported_version failure. */
 export const SUPPORTED_VERSIONS_TEXT = RENDER_IR_VERSIONS.join(", ");
@@ -59,7 +59,7 @@ export function validateRenderIr(value: unknown): LoadResult {
     return { ok: false, error: { kind: "unsupported_version", found, supported: SUPPORTED_VERSIONS_TEXT } };
   }
   // Each version is checked against its own shape, so an older document cannot carry a later version's addition.
-  const parsed = (found === RENDER_IR_VERSION ? renderIrSchema : found === RENDER_IR_VERSION_2 ? renderIrSchemaV2 : found === RENDER_IR_VERSION_3 ? renderIrSchemaV3 : found === RENDER_IR_VERSION_4 ? renderIrSchemaV4 : found === RENDER_IR_VERSION_5 ? renderIrSchemaV5 : found === RENDER_IR_VERSION_7 ? renderIrSchemaV7 : found === RENDER_IR_VERSION_8 ? renderIrSchemaV8 : found === RENDER_IR_VERSION_9 ? renderIrSchemaV9 : renderIrSchemaEffects).safeParse(value);
+  const parsed = (found === RENDER_IR_VERSION ? renderIrSchema : found === RENDER_IR_VERSION_2 ? renderIrSchemaV2 : found === RENDER_IR_VERSION_3 ? renderIrSchemaV3 : found === RENDER_IR_VERSION_4 ? renderIrSchemaV4 : found === RENDER_IR_VERSION_5 ? renderIrSchemaV5 : found === RENDER_IR_VERSION_7 ? renderIrSchemaV7 : found === RENDER_IR_VERSION_8 ? renderIrSchemaV8 : found === RENDER_IR_VERSION_9 ? renderIrSchemaV9 : found === RENDER_IR_VERSION_10 ? renderIrSchemaV10 : renderIrSchemaEffects).safeParse(value);
   if (!parsed.success) {
     return invalid(parsed.error.issues.map((i) => ({
       code: "schema",
@@ -178,7 +178,7 @@ export function checkSemantics(ir: RenderIr): Issue[] {
       // The underlay holds what the stage holds except the Three stage: svg, image and group nodes, drawn in frame space.
       // The overlay holds the 2D overlay kinds, and from `/8` svg nodes too. A video node (`/9`) is drawn in frame space only:
       // the overlay or the underlay, never the stage.
-      const overlaySvg = (ir.schema === RENDER_IR_VERSION_8 || ir.schema === RENDER_IR_VERSION_9) && node.kind === "svg";
+      const overlaySvg = (ir.schema === RENDER_IR_VERSION_8 || ir.schema === RENDER_IR_VERSION_9 || ir.schema === RENDER_IR_VERSION_10) && node.kind === "svg";
       const allowed = node.kind === "stage3d" ? space === "stage" && top
         : node.kind === "video" ? space !== "stage"
         : space !== "overlay" ? node.kind === "svg" || node.kind === "image" || node.kind === "group"
@@ -236,6 +236,23 @@ export function checkSemantics(ir: RenderIr): Issue[] {
               paints.add(key);
               checkKeyframes(at(tp, "keyframes"), t.keyframes);
             });
+            // A projection (`/10`) is drawn under the stage camera, so it sits on a stage svg node; its keyframes follow the
+            // keyframe rules, and each layer names a distinct element the asset declares.
+            if (node.projection) {
+              const pp = at(p, "projection");
+              if (space !== "stage") add("projection_misplaced", pp, `a projection is drawn under the stage camera, not in the ${space}`);
+              checkKeyframes(at(pp, "keyframes"), node.projection.keyframes);
+              const layered = new Set<string>();
+              node.projection.layers?.forEach((l, j) => {
+                const lp = at(pp, "layers", j, "element");
+                if (asset?.kind === "svg" && !asset.elementIds.includes(l.element)) add("unknown_element", lp, `asset ${node.asset} declares no element ${l.element}`);
+                if (layered.has(l.element)) add("duplicate_layer", lp, `element ${l.element} is already a layer`);
+                layered.add(l.element);
+                l.bounds.forEach((b, k) => {
+                  if (k > 0 && b.frame <= l.bounds[k - 1].frame) add("keyframes_unordered", at(pp, "layers", j, "bounds", k, "frame"), "keyframe frames must strictly increase");
+                });
+              });
+            }
           }
           break;
         }

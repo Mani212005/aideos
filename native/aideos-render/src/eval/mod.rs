@@ -1,4 +1,4 @@
-//! File Description: The frame evaluator: resolves everything a frame depends on from the Render IR as a pure function of (IR, format, frame number), with no clocks and no state carried between frames, so frames can be evaluated in any order. It covers the camera, node and element tracks (with `aideos.render/5`'s colour tracks and dash offset), visibility, the chapter rail, the end card's entrances and press, and (in `captions`) the kinetic caption phrases.
+//! File Description: The frame evaluator: resolves everything a frame depends on from the Render IR as a pure function of (IR, format, frame number), with no clocks and no state carried between frames, so frames can be evaluated in any order. It covers the camera, node and element tracks (with `aideos.render/5`'s colour tracks and dash offset, and `aideos.render/10`'s projection keyframes), visibility, the chapter rail, the end card's entrances and press, and (in `captions`) the kinetic caption phrases.
 //! Inputs and outputs: a loaded `RenderIr`, an integer or fractional frame time and a format -> plain value structs (camera pose, transforms, element states, rail and end card state).
 //! Used by: crate::raster (drawing), crate::renderer, and the evaluator tests in tests/evaluator.rs.
 
@@ -293,6 +293,44 @@ pub fn sample_color(keyframes: &[ColorKeyframe], frame: f64) -> Rgba {
     let t = ((frame - f64::from(k0.frame.0)) / f64::from(k1.frame.0 - k0.frame.0)) as f32;
     let mix = |a: f32, b: f32| a + (b - a) * t;
     Rgba { r: mix(c0.r, c1.r), g: mix(c0.g, c1.g), b: mix(c0.b, c1.b), a: mix(c0.a, c1.a) }
+}
+
+/// A stage svg node's 3D projection at one time (`aideos.render/10`): the CSS perspective distance in frame pixels (0: none)
+/// and the asset's 3D transform, column-major as CSS `matrix3d()` lists it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ProjectionPose {
+    pub perspective: f64,
+    pub matrix: [f64; 16],
+}
+
+/// Samples a projection at an integer or fractional frame time: held before the first and after the last keyframe; between
+/// two, held or each number (the perspective and the sixteen matrix entries) moved linearly.
+pub fn projection_at(keyframes: &[aideos_render_ir::types::ProjectionKeyframe], frame: f64) -> Option<ProjectionPose> {
+    let pose = |k: &aideos_render_ir::types::ProjectionKeyframe| {
+        let mut matrix = [0.0; 16];
+        for (m, v) in matrix.iter_mut().zip(&k.matrix) {
+            *m = *v;
+        }
+        ProjectionPose { perspective: k.perspective, matrix }
+    };
+    let (first, last) = (keyframes.first()?, keyframes.last()?);
+    if keyframes.len() == 1 || frame <= f64::from(first.frame.0) {
+        return Some(pose(first));
+    }
+    if frame >= f64::from(last.frame.0) {
+        return Some(pose(last));
+    }
+    let next = keyframes.iter().position(|k| f64::from(k.frame.0) > frame).unwrap_or(keyframes.len() - 1);
+    let (k0, k1) = (pose(&keyframes[next - 1]), pose(&keyframes[next]));
+    if keyframes[next - 1].ease != Some(ColorEase::Linear) {
+        return Some(k0);
+    }
+    let t = (frame - f64::from(keyframes[next - 1].frame.0)) / f64::from(keyframes[next].frame.0 - keyframes[next - 1].frame.0);
+    let mut matrix = [0.0; 16];
+    for (i, m) in matrix.iter_mut().enumerate() {
+        *m = k0.matrix[i] + (k1.matrix[i] - k0.matrix[i]) * t;
+    }
+    Some(ProjectionPose { perspective: k0.perspective + (k1.perspective - k0.perspective) * t, matrix })
 }
 
 /// Evaluates a list of element tracks (an svg node's, or an image node's tracks on its one element) at a frame, keyed by element id.
