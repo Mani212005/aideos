@@ -1,6 +1,6 @@
 /**
- * File Description: Enforces J5 three-character production, J3 real Player/export parity and J8 unavailable-WebGL refusal on one short shared stage production. The export side of J3 is a Remotion export (`openFilm`), not the native production render: the Player stays on three.js, so a native export would compare two engines, and the captain decided (P4.5) that a Remotion export stays the oracle until a WASM preview exists. The native frames of this film family are checked against the native goldens by native_character_goldens.journey.ts.
- * Inputs and outputs: Iona, Pip and Marlo specs plus the receive fixture -> both-format clips, independent contact ownership, matching Player pixels and named graphics errors.
+ * File Description: Enforces J5 three-character production, J3 native preview/export parity and J8 unavailable-WebGL behaviour on one short shared stage production. The Studio preview is drawn by the native renderer (slice 8), so the export side of J3 is the native export path (a cold `aideos-render` frame), the engine the preview must equal: the P4.5 decision kept a Remotion export as the oracle only while the preview ran three.js. The native frames of this film family are checked against the native goldens by native_character_goldens.journey.ts.
+ * Inputs and outputs: Iona, Pip and Marlo specs plus the receive fixture -> both-format clips, independent contact ownership, matching preview pixels, the named Remotion export refusal without WebGL, and a native preview that needs no WebGL.
  * Used by: npm run test:journeys and npm run ci journeys; concurrency 2 and short frame ranges only.
  */
 import assert from "node:assert/strict";
@@ -10,7 +10,7 @@ import { ensureBrowser } from "@remotion/renderer";
 import { journey, decodeFrame, frameDiff, probeVideo, type Rgb } from "./harness";
 import { produceIona } from "./ionaFilm";
 import { openFilm } from "./remotionFrames";
-import { openPlayer } from "./playerFrames";
+import { openNativeExport, openPlayer, previewSsim, PREVIEW_SSIM_MIN } from "./playerFrames";
 import { readFilm } from "../pipeline/filmStore";
 import { checkLookPlanById } from "../lookPlan/check";
 import { THREE_CHARACTERS, copyCharacterSpecs, editDesignForThreeCharacters, editLookForThreeCharacters } from "../testSupport/characterFilms";
@@ -135,41 +135,43 @@ journey("J5 three distinct characters pass look, design, compile and short wide/
   }
 });
 
-journey("J3 the real Remotion Player matches exported pixels at the same absolute frames in both formats", async (ctx) => {
+journey("J3 the native Studio preview matches exported pixels at the same absolute frames in both formats", async (ctx) => {
   const { contactFrame } = await produced();
-  const exported = await openFilm(SLUG);
-  try {
-    for (const composition of ["Long", "Reel"] as const) {
-      const coldPlayer = await openPlayer(SLUG, composition, { initialFrame: contactFrame });
-      try {
-        const preview = path.join(ctx.workDir, `${composition}-player-cold-${contactFrame}.png`);
-        const output = path.join(ctx.workDir, `${composition}-export-cold-${contactFrame}.png`);
+  const exported = openNativeExport(SLUG, ctx.workDir);
+  for (const composition of ["Long", "Reel"] as const) {
+    const coldPlayer = await openPlayer(SLUG, composition, { initialFrame: contactFrame });
+    try {
+      const preview = path.join(ctx.workDir, `${composition}-player-cold-${contactFrame}.png`);
+      const output = path.join(ctx.workDir, `${composition}-export-cold-${contactFrame}.png`);
+      ctx.keep(preview); ctx.keep(output);
+      await coldPlayer.snapshot(contactFrame, preview, false);
+      exported.still(composition, contactFrame, output);
+      const diff = frameDiff(decodeFrame(preview), decodeFrame(output), 1);
+      assert.ok(diff.changedShare < 0.0001, `${composition} cold absolute frame ${contactFrame}: preview/export differ in ${(diff.changedShare * 100).toFixed(5)}% of pixels`);
+      const score = previewSsim(preview, output);
+      assert.ok(score >= PREVIEW_SSIM_MIN, `${composition} cold absolute frame ${contactFrame}: preview/export SSIM ${score} is under ${PREVIEW_SSIM_MIN}`);
+      assert.deepEqual(coldPlayer.errors, []);
+    } finally { await coldPlayer.close(); }
+    const player = await openPlayer(SLUG, composition);
+    try {
+      // Seek forwards, backwards, then repeat contact; the preview remains mounted throughout.
+      for (const frame of [contactFrame, contactFrame + 4, contactFrame - 4, contactFrame]) {
+        const preview = path.join(ctx.workDir, `${composition}-player-${frame}.png`);
+        const output = path.join(ctx.workDir, `${composition}-export-${frame}.png`);
         ctx.keep(preview); ctx.keep(output);
-        await coldPlayer.snapshot(contactFrame, preview, false);
-        await exported.still(composition, contactFrame, output);
+        await player.snapshot(frame, preview);
+        exported.still(composition, frame, output);
         const diff = frameDiff(decodeFrame(preview), decodeFrame(output), 1);
-        assert.ok(diff.changedShare < 0.0001, `${composition} cold absolute frame ${contactFrame}: Player/export differ in ${(diff.changedShare * 100).toFixed(5)}% of pixels`);
-        assert.deepEqual(coldPlayer.errors, []);
-      } finally { await coldPlayer.close(); }
-      const player = await openPlayer(SLUG, composition);
-      try {
-        // Seek forwards, backwards, then repeat contact; the Player remains mounted throughout.
-        for (const frame of [contactFrame, contactFrame + 4, contactFrame - 4, contactFrame]) {
-          const preview = path.join(ctx.workDir, `${composition}-player-${frame}.png`);
-          const output = path.join(ctx.workDir, `${composition}-export-${frame}.png`);
-          ctx.keep(preview); ctx.keep(output);
-          await player.snapshot(frame, preview);
-          await exported.still(composition, frame, output);
-          const diff = frameDiff(decodeFrame(preview), decodeFrame(output), 1);
-          assert.ok(diff.changedShare < 0.0001, `${composition} absolute frame ${frame}: Player/export differ in ${(diff.changedShare * 100).toFixed(5)}% of pixels`);
-        }
-        assert.deepEqual(player.errors, []);
-      } finally { await player.close(); }
-    }
-  } finally { await exported.close(); }
+        assert.ok(diff.changedShare < 0.0001, `${composition} absolute frame ${frame}: preview/export differ in ${(diff.changedShare * 100).toFixed(5)}% of pixels`);
+        const score = previewSsim(preview, output);
+        assert.ok(score >= PREVIEW_SSIM_MIN, `${composition} absolute frame ${frame}: preview/export SSIM ${score} is under ${PREVIEW_SSIM_MIN}`);
+      }
+      assert.deepEqual(player.errors, []);
+    } finally { await player.close(); }
+  }
 });
 
-journey("J8 no WebGL gives a named export refusal and visible Player error, never a blank successful frame", async (ctx) => {
+journey("J8 no WebGL gives a named export refusal, never a blank successful frame, and the native preview still draws the exact frame", async (ctx) => {
   const { contactFrame } = await produced();
   const chrome = await ensureBrowser();
   assert.ok("path" in chrome, "Remotion's pinned browser must be available");
@@ -183,9 +185,15 @@ journey("J8 no WebGL gives a named export refusal and visible Player error, neve
     await assert.rejects(exported.still("Long", contactFrame, output), /Three stage .*WebGL could not start/);
     assert.equal(fs.existsSync(output), false, "an unavailable stage must not emit a successful image");
   } finally { await exported.close(); }
-  const player = await openPlayer(SLUG, "Long", { browserExecutable: executable });
+  // The Studio preview is drawn by the native renderer on the server, so a browser without WebGL shows the exact frame.
+  const player = await openPlayer(SLUG, "Long", { browserExecutable: executable, initialFrame: contactFrame });
   try {
-    await player.waitForFailure();
-    assert.match(await player.status(), /Scene graphics unavailable: WebGL could not start/);
+    const preview = path.join(ctx.workDir, "no-webgl-preview.png");
+    const reference = path.join(ctx.workDir, "no-webgl-export.png");
+    ctx.keep(preview); ctx.keep(reference);
+    await player.snapshot(contactFrame, preview, false);
+    openNativeExport(SLUG, ctx.workDir).still("Long", contactFrame, reference);
+    assert.ok(frameDiff(decodeFrame(preview), decodeFrame(reference), 1).changedShare < 0.0001, "the preview without WebGL differs from the export");
+    assert.equal(await player.status(), "", "the preview without WebGL shows a status instead of the frame");
   } finally { await player.close(); }
 });

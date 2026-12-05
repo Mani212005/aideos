@@ -1,6 +1,6 @@
 //! File Description: Draws the film chrome of the overlay: the chapter rail (Film.tsx `Rail`), the kinetic captions (KineticSubtitles.tsx: a blurred-backdrop card with word karaoke, glow and the active word's spring settle) and the like-and-subscribe end card (EndCard.tsx: the dim, the staggered entrances, the chips and the subscribe press). Geometry comes from the IR's per-format placement and layout; the end card's surface, hairline and muted colours come from the IR when it carries them and are otherwise derived from its colours, as documented in docs/NATIVE_RENDERER.md.
-//! Inputs and outputs: a canvas, the overlay context and a rail, captions or end card node -> pixels on the canvas.
-//! Used by: crate::raster (overlay drawing).
+//! Inputs and outputs: a canvas, the overlay context and a rail, captions or end card node -> pixels on the canvas; a captions node at a frame -> its card layout (the drawn card rectangle and phrase) and its words' widths, for the Studio preview.
+//! Used by: crate::raster (overlay drawing, caption cards and caption word widths).
 
 use aideos_render_ir::types::{CaptionsNode, EndCardNode, RailNode};
 use skia_safe::canvas::SaveLayerRec;
@@ -221,20 +221,45 @@ const CAPTION_PAD_X: f64 = 28.0;
 /// Caption line height as a multiple of the font size (SUBTITLE_LINE_HEIGHT).
 const CAPTION_LINE_HEIGHT: f64 = 1.35;
 
-/// Draws the kinetic captions' visible phrase, if any, at the frame.
-pub fn draw_captions<'n>(canvas: &Canvas, ctx: &OverlayCtx, node: &'n CaptionsNode) {
-    if !eval::is_visible(node.visible.as_ref(), ctx.frame) {
-        return;
+/// The kinetic captions' card laid out at one frame: everything drawing the card reads, computed once by the same
+/// code for the pixels and for the preview's caption box, so the box the editor rings is the card that was drawn.
+pub(crate) struct CaptionLayout {
+    cf: captions::CaptionFrame,
+    size: f64,
+    primary: Rgba,
+    highlight: Rgba,
+    word_widths: Vec<f64>,
+    wrapped_words: Vec<String>,
+    boxes: Vec<f64>,
+    rows: Vec<(usize, usize)>,
+    row_widths: Vec<f64>,
+    row_heights: Vec<f64>,
+    card_w: f64,
+    left: f64,
+    box_top: f64,
+    rr: RRect,
+    /// The shown phrase's first and last frame (inclusive) and its words as one line of text.
+    pub phrase_start_frame: u32,
+    pub phrase_end_frame: u32,
+    pub phrase_text: String,
+}
+
+impl CaptionLayout {
+    /// The card's drawn rectangle in frame pixels (left, top, right, bottom), after Chrome's pixel snapping.
+    pub fn card_rect(&self) -> (f32, f32, f32, f32) {
+        let r = self.rr.rect();
+        (r.left, r.top, r.right, r.bottom)
     }
-    let Some(placement) = ctx.format.pick(&node.placement) else {
-        return;
-    };
-    let Some(phrases) = ctx.l.phrases.get(&(node.id.clone(), ctx.format)) else {
-        return;
-    };
-    let Some(cf) = captions::caption_frame(&node.words, phrases, ctx.fps(), ctx.frame) else {
-        return;
-    };
+}
+
+/// Lays out the kinetic captions' visible phrase at the frame, or None when no card shows.
+pub(crate) fn caption_layout<'n>(ctx: &OverlayCtx, node: &'n CaptionsNode) -> Option<CaptionLayout> {
+    if !eval::is_visible(node.visible.as_ref(), ctx.frame) {
+        return None;
+    }
+    let placement = ctx.format.pick(&node.placement)?;
+    let phrases = ctx.l.phrases.get(&(node.id.clone(), ctx.format))?;
+    let cf = captions::caption_frame(&node.words, phrases, ctx.fps(), ctx.frame)?;
     let phrase = &phrases[cf.phrase_index];
     let span = &placement.spans[phrase.span_index];
     let (w, h) = (f64::from(ctx.width), f64::from(ctx.height));
@@ -351,6 +376,60 @@ pub fn draw_captions<'n>(canvas: &Canvas, ctx: &OverlayCtx, node: &'n CaptionsNo
         16.0,
         16.0,
     );
+    let phrase_text = (phrase.start_index..=phrase.end_index)
+        .map(|i| node.words[i].text.as_str())
+        .collect::<Vec<_>>()
+        .join(" ");
+    Some(CaptionLayout {
+        phrase_start_frame: phrase.start_frame,
+        phrase_end_frame: phrase.end_frame,
+        phrase_text,
+        cf,
+        size,
+        primary,
+        highlight,
+        word_widths,
+        wrapped_words,
+        boxes,
+        rows,
+        row_widths,
+        row_heights,
+        card_w,
+        left,
+        box_top,
+        rr,
+    })
+}
+
+/// The natural single-line width of each text in a captions node's font at its size in one format, measured by the
+/// fonts that draw the captions: the widths the editor's caption object lays phrases out with. None when the node has no placement in the format.
+pub(crate) fn caption_word_widths(fonts: &super::text::Fonts, node: &CaptionsNode, format: Format, texts: &[String]) -> Option<Vec<f64>> {
+    let placement = format.pick(&node.placement)?;
+    Some(
+        texts
+            .iter()
+            .map(|text| {
+                fonts.measure(&TextSpec {
+                    text,
+                    font: &node.font,
+                    size: placement.font_size,
+                    color: ir_color(&node.color),
+                    letter_spacing: 0.0,
+                    line_height: Some(CAPTION_LINE_HEIGHT),
+                    align: TextAlign::Left,
+                    shadows: Vec::new(),
+                })
+            })
+            .collect(),
+    )
+}
+
+/// Draws the kinetic captions' visible phrase, if any, at the frame.
+pub fn draw_captions(canvas: &Canvas, ctx: &OverlayCtx, node: &CaptionsNode) {
+    let Some(layout) = caption_layout(ctx, node) else {
+        return;
+    };
+    let CaptionLayout { cf, size, primary, highlight, word_widths, wrapped_words, boxes, rows, row_widths, row_heights, card_w, left, box_top, rr, .. } = layout;
     let opacity = cf.opacity * node.opacity.unwrap_or(1.0);
     super::with_opacity(canvas, opacity, || {
         box_shadow(

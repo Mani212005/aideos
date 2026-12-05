@@ -1,0 +1,11 @@
+/**
+ * File Description: The styles of the composition-sized preview page: the editor's tokens and Tailwind layers (FilmPreviewCanvas is styled with them), without the editor's web font import, so the page loads nothing from the network.
+ * Inputs and outputs: the editor tokens and Tailwind directives -> the page stylesheet.
+ * Used by: editor/journeys/player.tsx.
+ */
+
+@import "../src/styles/tokens.css";
+
+@tailwind base;
+@tailwind components;
+@tailwind utilities;

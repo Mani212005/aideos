@@ -316,6 +316,25 @@ inside an SVG asset (`<image>`) is still refused at load, as before; the design 
   the GPU frame to stay within a mean channel difference of 1/255 of the CPU frame, with under 1% of pixels
   more than 8/255 apart (measured on the Intel Iris Xe laptop: mean 0.11, 0.03% of pixels).
 
+## The Studio preview
+
+The Studio editor's film preview is drawn by this renderer (slice 8 of the Remotion removal; the owner's decision: the
+preview is native and the Studio requires its backend, hosted too). `aideos-render preview` (`src/preview.rs`) is a
+long-lived worker on its own stdin and stdout: one JSON request line in, one JSON header line plus the bytes it
+announces out. It loads a film once (`load`), draws any frame (`frame`: a lossless PNG, the export's own pixels, or a
+scaled JPEG) or a run of frames in parallel on a pool of render threads that each hold their own renderer with the
+shared assets (`frames`, for playback; one thread per core up to six, or `AIDEOS_PREVIEW_THREADS` on a small host), reports the caption cards each frame draws from the drawing code's own layout,
+mixes the film's audio with the export's audio plan and mixer (`audio`) and measures caption words in the captions'
+font (`captionWidths`).
+
+`backend/preview/` owns the worker (restarted after a crash), the sessions (a film as the editor shows it, in one
+format, emitted by the export's emitter and staged in the server process's own temp directory) and the
+`/api/preview/*` routes. A film `nativeSupport` or the loader refuses shows "cannot be previewed natively yet" with the
+reasons; there is no fallback. `editor/src/preview/` holds `FilmPreviewCanvas` and the `PreviewController` (play,
+pause, seek, frame events; the soundtrack, played through Web Audio, is the clock). The J3, J13, studio-edit and smoke
+journeys hold the preview's canvas to the native export (at most 0.01% of pixels differing, SSIM at least 0.995, caption
+ink within 2 px).
+
 ## The Skia dependency
 
 **Crate:** `skia-safe` pinned to exactly `=0.157.0` (Skia milestone of that release, `skia-bindings`
@@ -698,7 +717,7 @@ checks stay and the native ones are added beside them.
 | --- | --- | --- |
 | J1 "J3 determinism" (`j1_pipeline.journey.ts`) | a concurrent, out-of-order Remotion image sequence against each frame rendered cold by Remotion | unchanged, and a new native journey beside it: the real export job (`createNativeRenderer`) over the contact window at one raster thread and at three gives the same decoded frames (difference 0), and each is within 38 dB PSNR (the bar of `tests/video.rs`; measured 44.99 dB or more) of the same frame drawn cold and lossless by `aideos-render --frame`, with scrambled order and a repeated frame byte-identical |
 | `character_pixels` Pip and Marlo stage stills | the Remotion stage at contact against the committed Remotion stills in both formats | unchanged (it checks the Remotion stage), and `native_character_goldens.journey.ts` holds the native raster of the same contact frames to the native goldens |
-| J3 and J3/J4 Player against export (`j3_j5_stage`, `j3_j4_dots`) | the Player against a Remotion export | unchanged: the Remotion export stays the oracle until a WASM preview exists; their production renders are native and are checked for size, frames, motion and crops only |
+| J3 and J3/J4 Player against export (`j3_j5_stage`, `j3_j4_dots`) | the Player against a Remotion export | unchanged at P4.5: the Remotion export stayed the oracle while the Player ran three.js. Since slice 8 the preview is native ([The Studio preview](#the-studio-preview)) and the oracle is the native export |
 | Native goldens (new, `native_character_goldens.journey.ts`) | not covered through the emitter | iona-receive, Pip, Marlo, the J5 film and the dots film, long and reel, every golden frame: built from the package, emitted, drawn by the binary and compared at the strict tolerance; the contact frame must be among the goldens |
 
 The native goldens for Pip, Marlo, the J5 film and the dots film were added with P4.3 and P4.4 to the native golden set
@@ -740,7 +759,7 @@ the fallback for everything not yet native:
 | P2.7 | imported footage and overlay clips (ffmpeg decode with accurate seek) | planned |
 
 The paper-rip transition every node-graph film names by default is a retired no-op (`PaperRip.tsx`), so it needs no
-native work. The editor preview (WASM) and the Node addon are the later Remotion-removal step, not Phase 2 here.
+native work. The editor preview is native since slice 8 ([The Studio preview](#the-studio-preview)).
 
 ### P2.2b the node-graph canvas
 
@@ -1106,8 +1125,7 @@ studio's progress bar reads the binary's `frames D/T` lines (a frame counts once
 Three-stage character film, since P4.3 the cel films with several performers (Pip, Marlo and the J5 film) and since P4.4
 the dots-v1 films (the J3 and J4 film). Node-graph films and the other
 refusals listed in [The emitter](#the-emitter-r4) stay on Remotion. A journey's render job takes the native path when
-the release binary is built (the CI journeys job builds it); the Player-versus-export journeys keep a Remotion export
-as their oracle until a WASM preview exists ([P4.5 journeys](#p45-journeys-and-goldens)).
+the release binary is built (the CI journeys job builds it); the preview-versus-export journeys compare the native preview with the native export ([The Studio preview](#the-studio-preview)).
 
 ## Not yet native
 

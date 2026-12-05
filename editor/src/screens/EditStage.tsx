@@ -1,6 +1,6 @@
 /**
  * File Description: Cut lens for Aideos Studio.
- * The non-linear editing surface: a preview player sitting in the one dark matte the product
+ * The non-linear editing surface: the native film preview sitting in the one dark matte the product
  * allows (so footage exposure reads true), a resizable split, and the layer-model timeline below
  * it. Also owns the format switcher, the media bin that feeds drag and drop into the timeline, and
  * the guidance shown before a voiceover exists to lock the timeline to.
@@ -11,13 +11,10 @@
 
 import { DEFAULT_FPS } from "../../../src/dl/defaults";
 
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Player, type PlayerRef } from "@remotion/player";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { EyeOff, FileText, GripHorizontal, Mic, RefreshCw, Clapperboard, Subtitles } from "lucide-react";
 import type { Film } from "../../../src/dl/schema";
-import { FilmView } from "../../../src/dl/Film";
 import { buildTimeline } from "../../../src/dl/camera";
-import { captionWordsForFilm } from "../../../src/dl/captionsParser";
 import { deliveryTimeline } from "../../../src/dl/delivery";
 import type { FilmProject } from "../state/useFilmProject";
 import type { LayeredTimelineApi } from "../state/useLayeredTimeline";
@@ -31,6 +28,8 @@ import { OnCanvasAiEditor } from "../components/OnCanvasAiEditor";
 import { ClipInspector } from "../components/ClipInspector";
 import { editCaptionWord, type CaptionWordEdit } from "../components/captions/captionWordEdit";
 import { FORMATS, type Format } from "../formats";
+import { FilmPreviewCanvas } from "../preview/FilmPreviewCanvas";
+import type { PreviewController } from "../preview/previewController";
 
 /** Bounds for the draggable split between the preview and the timeline. */
 const MIN_TIMELINE_PX = 160;
@@ -43,8 +42,8 @@ export interface EditStageProps {
   accent: string;
   format: Format;
   onFormatChange: (format: Format) => void;
-  playerRef: React.RefObject<PlayerRef | null>;
-  onPlayerMount: (player: PlayerRef | null) => void;
+  /** The open film's playhead, which the native preview draws. */
+  preview: PreviewController;
   currentFrame: number;
   isPlaying: boolean;
   onSeekFrame: (frame: number) => void;
@@ -63,8 +62,7 @@ export function EditStage({
   accent,
   format,
   onFormatChange,
-  playerRef,
-  onPlayerMount,
+  preview,
   currentFrame,
   isPlaying,
   onSeekFrame,
@@ -101,11 +99,6 @@ export function EditStage({
   // A different film or format has a different caption, so nothing stays selected across the switch.
   useEffect(() => changeCaptionSelection(false), [film.id, format, changeCaptionSelection]);
 
-  const captionWords = useMemo(
-    () => captionWordsForFilm(api.renderFilm),
-    [api.renderFilm],
-  );
-
   // The preview plays exactly what an export would produce, so hidden lanes disappear from it and
   // muted lanes go silent rather than only looking different on the timeline.
   const previewTimeline = useMemo(() => {
@@ -116,30 +109,17 @@ export function EditStage({
     }
   }, [api.renderFilm]);
 
-  // The preview runs the delivered length: the story plus this format's end card.
+  // The timeline marks this format's end card: the delivered length is the story plus the card.
   const previewDelivery = useMemo(
     () => (previewTimeline ? deliveryTimeline(api.renderFilm, format, { timeline: previewTimeline }) : null),
     [api.renderFilm, format, previewTimeline],
   );
-  const previewFrames = previewDelivery ? previewDelivery.totalFrames : project.durationFrames;
   const endCardSpan = useMemo(
     () =>
       previewDelivery?.card
         ? { startSec: previewDelivery.card.from / previewDelivery.fps, endSec: previewDelivery.card.to / previewDelivery.fps }
         : null,
     [previewDelivery],
-  );
-
-  const playerInputProps = useMemo(
-    () => ({
-      film: previewFilm,
-      timeline: previewTimeline ?? [],
-      accent,
-      showGrid: film.theme?.videoType === "case-study",
-      showRail: true,
-      captionWords,
-    }),
-    [accent, previewFilm, captionWords, film.theme?.videoType, previewTimeline],
   );
 
   // Drag the horizontal split between the preview and the timeline.
@@ -217,7 +197,7 @@ export function EditStage({
             </div>
           }
         />
-        {reelOpen ? <ReelPanel key={film.id} filmId={film.id} onClose={() => setReelOpen(false)} onPreviewStart={() => playerRef.current?.pause()} /> : null}
+        {reelOpen ? <ReelPanel key={film.id} filmId={film.id} onClose={() => setReelOpen(false)} onPreviewStart={() => preview.pause()} /> : null}
       </div>
     );
   }
@@ -249,7 +229,7 @@ export function EditStage({
             tone={captionsSelected ? "select" : "default"}
             active={captionsSelected}
             aria-pressed={captionsSelected}
-            onClick={() => { playerRef.current?.pause(); changeCaptionSelection(!captionsSelected); }}
+            onClick={() => { preview.pause(); changeCaptionSelection(!captionsSelected); }}
             title="Drag captions to move them."
           >
             <Subtitles className="h-3.5 w-3.5" />
@@ -266,8 +246,8 @@ export function EditStage({
         </ToolbarGroup>
 
         <div className="ml-auto flex gap-2">
-          <Button size="sm" active={reelOpen} onClick={() => { playerRef.current?.pause(); setMixOpen(false); setReelOpen((open) => !open); }} title="Reel cut, checks and vertical preview"><Clapperboard className="h-3.5 w-3.5" />Reel</Button>
-          <Button size="sm" active={mixOpen} onClick={() => { playerRef.current?.pause(); setReelOpen(false); setMixOpen((open) => !open); setMixSection(null); }} title="Music sections, sound effects and credits">Mix</Button>
+          <Button size="sm" active={reelOpen} onClick={() => { preview.pause(); setMixOpen(false); setReelOpen((open) => !open); }} title="Reel cut, checks and vertical preview"><Clapperboard className="h-3.5 w-3.5" />Reel</Button>
+          <Button size="sm" active={mixOpen} onClick={() => { preview.pause(); setReelOpen(false); setMixOpen((open) => !open); setMixSection(null); }} title="Music sections, sound effects and credits">Mix</Button>
           <Button size="sm" active={binOpen} onClick={() => setBinOpen((p) => !p)} title="Show or hide the media bin">
             Media bin
           </Button>
@@ -296,19 +276,13 @@ export function EditStage({
               </div>
             ) : previewTimeline ? (
               <>
-                <Player
-                  ref={onPlayerMount}
-                  key={previewKey}
-                  component={FilmView}
-                  inputProps={playerInputProps}
-                  durationInFrames={Math.max(1, previewFrames)}
-                  fps={film.fps}
-                  compositionWidth={FORMATS[format].width}
-                  compositionHeight={FORMATS[format].height}
-                  style={{ width: "100%", height: "100%", maxHeight: "100%" }}
+                <FilmPreviewCanvas
+                  controller={preview}
+                  film={previewFilm}
+                  format={format}
                   controls
                   clickToPlay={!captionsSelected}
-                  acknowledgeRemotionLicense
+                  refreshKey={previewKey}
                 />
                 <OnCanvasAiEditor film={film} onUpdateFilm={(next) => project.commit(next, "On-canvas AI edit")} accent={accent} folded={captionsSelected} avoidRect={captionRect} yieldToCaption={captionHot} />
               </>
@@ -319,7 +293,7 @@ export function EditStage({
             )}
           </div>
 
-          {api.hasVisibleVisuals && previewTimeline ? <CaptionObject key={`${film.id}-${format}`} film={film} previewFilm={previewFilm} previewTimeline={previewTimeline} format={format} frame={currentFrame} playerRef={playerRef} host={previewHost} selected={captionsSelected} onSelectedChange={changeCaptionSelection} onDraft={setCaptionDraft} onCommit={project.commit} onTargetRect={setCaptionRect} onHotChange={setCaptionHot} /> : null}
+          {api.hasVisibleVisuals && previewTimeline ? <CaptionObject key={`${film.id}-${format}`} film={film} previewFilm={previewFilm} previewTimeline={previewTimeline} format={format} frame={currentFrame} preview={preview} host={previewHost} selected={captionsSelected} onSelectedChange={changeCaptionSelection} onDraft={setCaptionDraft} onCommit={project.commit} onTargetRect={setCaptionRect} onHotChange={setCaptionHot} /> : null}
 
           <div
             role="separator"
@@ -351,7 +325,7 @@ export function EditStage({
               onUndo={project.undo}
               onRedo={project.redo}
               onReject={onReject}
-              onMusicSection={(index) => { playerRef.current?.pause(); setReelOpen(false); setMixSection({ index }); setMixOpen(true); }}
+              onMusicSection={(index) => { preview.pause(); setReelOpen(false); setMixSection({ index }); setMixOpen(true); }}
             />
           </div>
         </div>
@@ -367,8 +341,8 @@ export function EditStage({
             />
           </aside>
         ) : null}
-        {mixOpen ? <SoundtrackPanel key={film.id} film={film} selectedSection={mixSection} onCommit={project.commit} onClose={() => setMixOpen(false)} onPreview={() => playerRef.current?.pause()} /> : null}
-        {reelOpen ? <ReelPanel key={film.id} filmId={film.id} onClose={() => setReelOpen(false)} onPreviewStart={() => playerRef.current?.pause()} /> : null}
+        {mixOpen ? <SoundtrackPanel key={film.id} film={film} selectedSection={mixSection} onCommit={project.commit} onClose={() => setMixOpen(false)} onPreview={() => preview.pause()} /> : null}
+        {reelOpen ? <ReelPanel key={film.id} filmId={film.id} onClose={() => setReelOpen(false)} onPreviewStart={() => preview.pause()} /> : null}
       </div>
     </div>
   );

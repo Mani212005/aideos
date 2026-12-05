@@ -1,0 +1,426 @@
+/**
+ * File Description: The editor's film preview, drawn by the native renderer. It opens a native preview session of the film as the editor shows it (re-opened, debounced, after every edit), draws the controller's current frame on a canvas (the exact lossless frame when paused or scrubbed, the export's own pixels; parallel JPEG frames prefetched ahead of the clock while playing), plays the session's mixed soundtrack through the controller's Web Audio graph, and lays the drawn caption cards out as invisible composition-pixel boxes for the caption object. A film the native renderer cannot draw yet shows a clear "cannot be previewed natively yet" state with the reasons, never another renderer.
+ * Inputs and outputs: a PreviewController, a film and a format (plus loop range, controls and test visibility) -> a letterboxed canvas, optional play controls, the soundtrack element and status messages.
+ * Used by: editor/src/screens/EditStage.tsx, editor/src/components/LookAsk.tsx, editor/src/components/ReelPanel.tsx, editor/journeys/player.tsx.
+ */
+
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { AlertTriangle, Loader2, Pause, Play, Volume2, VolumeX } from "lucide-react";
+import type { Film } from "../../../src/dl/schema";
+import { cn } from "../components/ui";
+import type { PreviewController } from "./previewController";
+import {
+  fetchExactFrame,
+  fetchPlaybackFrames,
+  openPreviewSession,
+  PreviewSessionGoneError,
+  previewAudioUrl,
+  type PreviewBitmap,
+  type PreviewCaptionCard,
+  type PreviewFormat,
+  type PreviewSession,
+} from "./previewClient";
+
+/** How long the film must stay unchanged before the preview stages it again (ms). */
+const RESTAGE_DEBOUNCE_MS = 150;
+/** Frames one playback request draws (the worker draws them in parallel). */
+const PLAYBACK_BATCH = 8;
+/** How many frames ahead of the playhead playback may buffer before it stops fetching. */
+const PLAYBACK_AHEAD = 48;
+/** The first guess of how long a playback batch takes (ms), before one has been measured. */
+const FIRST_BATCH_MS = 400;
+
+/** The composition sizes of the two formats. */
+const FORMAT_SIZE: Record<PreviewFormat, { width: number; height: number }> = {
+  long: { width: 1920, height: 1080 },
+  reel: { width: 1080, height: 1920 },
+};
+
+export interface FilmPreviewCanvasProps {
+  controller: PreviewController;
+  film: Film;
+  format: PreviewFormat;
+  /** First and last frame (inclusive) playback stays in, and whether it loops there. */
+  inFrame?: number;
+  outFrame?: number;
+  loop?: boolean;
+  /** The frame the playhead is put on when the preview mounts (default: where the controller already is). */
+  initialFrame?: number;
+  /** Shows the play, time, seek and sound controls over the picture. */
+  controls?: boolean;
+  /** A click on the picture plays or pauses. */
+  clickToPlay?: boolean;
+  /** Changing it stages the film again even when nothing changed (the Refresh preview button). */
+  refreshKey?: string | number;
+  /** Hides one stage object (journey checks only); each new object redraws the frame, even when equal by value. */
+  visibility?: { character?: string; prop?: string };
+  className?: string;
+}
+
+/** Formats seconds as mm:ss. */
+function clock(seconds: number): string {
+  const s = Math.max(0, Math.floor(seconds));
+  return `${String(Math.floor(s / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`;
+}
+
+/** Compares two caption card lists by value, so an unchanged frame does not re-render the overlay. */
+function sameCards(a: PreviewCaptionCard[], b: PreviewCaptionCard[]): boolean {
+  return a.length === b.length && a.every((c, i) => c.left === b[i].left && c.top === b[i].top && c.right === b[i].right && c.bottom === b[i].bottom && c.text === b[i].text);
+}
+
+/** The native preview of a film in one format, driven by a PreviewController. */
+export function FilmPreviewCanvas({
+  controller,
+  film,
+  format,
+  inFrame,
+  outFrame,
+  loop = false,
+  initialFrame,
+  controls = false,
+  clickToPlay = false,
+  refreshKey,
+  visibility,
+  className,
+}: FilmPreviewCanvasProps) {
+  const containerRef = useRef<HTMLDivElement>(null);
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const audioRef = useRef<HTMLAudioElement>(null);
+  const [session, setSession] = useState<PreviewSession | null>(null);
+  const [staging, setStaging] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [reopen, setReopen] = useState(0);
+  const [captions, setCaptions] = useState<PreviewCaptionCard[]>([]);
+  // The exact frame of the current session that is on the canvas now, or null while none is (staging, seeking, playing).
+  const [exactShown, setExactShown] = useState<{ session: string; frame: number } | null>(null);
+  const [box, setBox] = useState<{ left: number; top: number; scale: number } | null>(null);
+  const [playing, setPlaying] = useState(controller.isPlaying());
+  const [frame, setFrame] = useState(controller.getCurrentFrame());
+  const [muted, setMuted] = useState(controller.isMuted());
+  const size = FORMAT_SIZE[format];
+  const live = session?.supported ? session : null;
+
+  // Puts the playhead on the initial frame once, at mount: a seek made before the film is staged then still wins.
+  useLayoutEffect(() => {
+    if (initialFrame !== undefined) controller.seekToFrame(initialFrame);
+    // Only the first value counts; a later change of the prop is not a seek.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [controller]);
+
+  // Hands the container to the controller (the caption object measures the letterboxed picture inside it).
+  useLayoutEffect(() => {
+    controller.bind.setContainer(containerRef.current);
+    return () => controller.bind.setContainer(null);
+  }, [controller]);
+
+  // Fits the composition inside the container, centred, and follows resizes.
+  useLayoutEffect(() => {
+    const node = containerRef.current;
+    if (!node) return;
+    const fit = () => {
+      const rect = node.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) return;
+      const scale = Math.min(rect.width / size.width, rect.height / size.height);
+      setBox({ left: (rect.width - size.width * scale) / 2, top: (rect.height - size.height * scale) / 2, scale });
+    };
+    fit();
+    const observer = new ResizeObserver(fit);
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [size.width, size.height]);
+
+  // Opens the native session for the film as shown now; a quick follow-up edit replaces a pending one.
+  useEffect(() => {
+    const abort = new AbortController();
+    setStaging(true);
+    const timer = window.setTimeout(
+      () => {
+        openPreviewSession(film, format, { refresh: refreshKey === undefined ? undefined : String(refreshKey), visibility, signal: abort.signal })
+          .then((opened) => {
+            if (abort.signal.aborted) return;
+            setSession(opened);
+            setError(null);
+            setStaging(false);
+          })
+          .catch((reason: unknown) => {
+            if (abort.signal.aborted) return;
+            setError(reason instanceof Error ? reason.message : String(reason));
+            setStaging(false);
+          });
+      },
+      session ? RESTAGE_DEBOUNCE_MS : 0,
+    );
+    return () => {
+      window.clearTimeout(timer);
+      abort.abort();
+    };
+    // `session` only picks the debounce; it must not reopen the session by itself. A new visibility object asks again even
+    // when it is equal by value, and the reply (a new session object) redraws the frame, as a test override expects.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [film, format, refreshKey, visibility, reopen]);
+
+  // Gives the controller the open film's timing and session, and the initial frame on the first one.
+  useEffect(() => {
+    if (!live) {
+      controller.bind.setSession(null);
+      return;
+    }
+    controller.bind.setTiming({ fps: live.fps, durationFrames: live.durationFrames, inFrame, outFrame, loop });
+    controller.bind.setSession(live.session);
+  }, [controller, live, inFrame, outFrame, loop]);
+  useEffect(() => () => controller.bind.setSession(null), [controller]);
+
+  // Hands the soundtrack element to the controller, which plays it through its Web Audio graph.
+  const audioKey = live?.audio ?? null;
+  useEffect(() => {
+    controller.bind.setAudio(audioKey ? audioRef.current : null);
+    return () => controller.bind.setAudio(null);
+  }, [controller, audioKey]);
+
+  // Mirrors the controller's state for the controls.
+  useEffect(() => {
+    const offs = [
+      controller.onPlay(() => setPlaying(true)),
+      controller.onPause(() => setPlaying(false)),
+      controller.onEnded(() => setPlaying(false)),
+      controls ? controller.onFrameUpdate((f) => setFrame(f)) : () => undefined,
+    ];
+    setPlaying(controller.isPlaying());
+    setFrame(controller.getCurrentFrame());
+    return () => offs.forEach((off) => off());
+  }, [controller, controls]);
+
+  // Stops playback when the preview goes away (a lens switch), so no sound plays from an unmounted picture.
+  useEffect(() => () => controller.pause(), [controller]);
+
+  // Draws frames for the open session: exact frames when paused or seeking, prefetched playback frames while playing.
+  const playbackWidth = box ? Math.min(size.width, Math.max(64, Math.ceil((size.width * box.scale * (window.devicePixelRatio || 1)) / 16) * 16)) : size.width;
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    const context = canvas?.getContext("2d");
+    if (!live || !canvas || !context) return;
+    const sessionId = live.session;
+    // A frame of the previous session is not this session's frame: nothing exact (and no caption card) is shown until this one paints.
+    delete canvas.dataset.stageFrame;
+    setExactShown(null);
+    setCaptions([]);
+    const abort = new AbortController();
+    const cache = new Map<number, PreviewBitmap>();
+    let drawn: { frame: number; exact: boolean } | null = null;
+    let exactBusy = false;
+    let exactWanted = -1;
+    let batchBusy = false;
+    let batchMs = FIRST_BATCH_MS;
+
+    // Paints a frame and publishes its caption cards; only an exact frame marks the canvas with its number.
+    const paint = (shown: PreviewBitmap) => {
+      context.drawImage(shown.bitmap, 0, 0, canvas.width, canvas.height);
+      drawn = { frame: shown.frame, exact: shown.exact };
+      if (shown.exact) canvas.dataset.stageFrame = String(shown.frame);
+      else delete canvas.dataset.stageFrame;
+      setExactShown(shown.exact ? { session: sessionId, frame: shown.frame } : null);
+      setCaptions((previous) => (sameCards(previous, shown.captions) ? previous : shown.captions));
+    };
+    // Reports a failure; a session the server no longer holds is opened again.
+    const fail = (reason: unknown) => {
+      if (abort.signal.aborted) return;
+      if (reason instanceof PreviewSessionGoneError) setReopen((n) => n + 1);
+      else setError(reason instanceof Error ? reason.message : String(reason));
+    };
+    // Draws the exact frame the playhead is on, coalescing seeks: only the latest wanted frame is fetched next.
+    const requestExact = (target: number) => {
+      exactWanted = target;
+      if (exactBusy || (drawn?.exact && drawn.frame === target)) return;
+      exactBusy = true;
+      fetchExactFrame(sessionId, target, abort.signal)
+        .then((shown) => {
+          exactBusy = false;
+          if (abort.signal.aborted) return shown.bitmap.close();
+          if (!controller.isPlaying() && controller.getCurrentFrame() === shown.frame) paint(shown);
+          shown.bitmap.close();
+          setError(null);
+          if (!controller.isPlaying() && exactWanted !== shown.frame) requestExact(exactWanted);
+        })
+        .catch((reason) => {
+          exactBusy = false;
+          fail(reason);
+        });
+    };
+    // Drops cached playback frames behind the playhead.
+    const evict = (before: number) => {
+      for (const [f, b] of cache) {
+        if (f < before) {
+          b.bitmap.close();
+          cache.delete(f);
+        }
+      }
+    };
+    // Fetches the next run of playback frames, starting where the playhead will be when they land (the last run's
+    // latency ahead), unless enough frames are already buffered. On a slow machine frames land late; the newest of them
+    // is still shown, so playback degrades to a lower frame rate instead of freezing.
+    const prefetch = (at: number) => {
+      if (batchBusy || !controller.isPlaying()) return;
+      const fps = controller.getFps() || 30;
+      const last = controller.getDurationFrames() - 1;
+      let firstMissing = at + 1;
+      while (cache.has(firstMissing)) firstMissing++;
+      if (firstMissing - at > PLAYBACK_AHEAD) return;
+      const start = Math.min(last, Math.max(firstMissing, at + Math.ceil((batchMs / 1000) * fps)));
+      if (start <= at) return;
+      const count = Math.min(PLAYBACK_BATCH, last - start + 1);
+      batchBusy = true;
+      const began = performance.now();
+      fetchPlaybackFrames(sessionId, start, count, playbackWidth, abort.signal)
+        .then((frames) => {
+          batchBusy = false;
+          batchMs = performance.now() - began;
+          const now = controller.getCurrentFrame();
+          let late: PreviewBitmap | undefined;
+          for (const b of frames) {
+            if (abort.signal.aborted || !controller.isPlaying()) b.bitmap.close();
+            else if (b.frame >= now) cache.set(b.frame, b);
+            else if (!late || b.frame > late.frame) {
+              late?.bitmap.close();
+              late = b;
+            } else b.bitmap.close();
+          }
+          if (late) {
+            if (!drawn || late.frame > drawn.frame) paint(late);
+            late.bitmap.close();
+          }
+          if (!abort.signal.aborted) prefetch(controller.getCurrentFrame());
+        })
+        .catch((reason) => {
+          batchBusy = false;
+          fail(reason);
+        });
+    };
+    // Follows the playhead.
+    const onFrame = (at: number) => {
+      if (drawn?.exact && drawn.frame !== at) setExactShown(null);
+      if (!controller.isPlaying()) {
+        requestExact(at);
+        return;
+      }
+      let best: PreviewBitmap | undefined = cache.get(at);
+      if (!best) for (const [f, b] of cache) if (f <= at && (!best || f > best.frame)) best = b;
+      if (best && best.frame !== drawn?.frame) paint(best);
+      evict(best ? best.frame : at);
+      prefetch(at);
+    };
+    // A pause shows the exact frame where playback stopped.
+    const onStop = () => {
+      evict(Number.POSITIVE_INFINITY);
+      requestExact(controller.getCurrentFrame());
+    };
+    const offs = [controller.onFrameUpdate(onFrame), controller.onPlay(() => prefetch(controller.getCurrentFrame())), controller.onPause(onStop), controller.onEnded(onStop)];
+    if (controller.isPlaying()) prefetch(controller.getCurrentFrame());
+    else requestExact(controller.getCurrentFrame());
+    return () => {
+      abort.abort();
+      offs.forEach((off) => off());
+      evict(Number.POSITIVE_INFINITY);
+    };
+  }, [controller, live, playbackWidth]);
+
+  /** Plays or pauses from a click on the picture. */
+  const onPictureClick = useCallback(() => {
+    if (clickToPlay && live) controller.toggle();
+  }, [clickToPlay, controller, live]);
+
+  const status = useMemo(() => {
+    if (session && !session.supported) return session;
+    return null;
+  }, [session]);
+  const durationFrames = live?.durationFrames ?? 0;
+  // What the preview is doing, for anything that must wait until the picture matches the film (journeys, the caption object).
+  const previewState = status ? "unsupported" : error ? "error" : staging || !live ? "staging" : exactShown?.session === live.session && exactShown.frame === controller.getCurrentFrame() ? "ready" : "drawing";
+  const fps = live?.fps ?? film.fps ?? 30;
+
+  return (
+    <div ref={containerRef} data-film-preview data-preview-state={previewState} className={cn("group relative h-full w-full select-none overflow-hidden bg-matte", className)}>
+      {box ? (
+        <div
+          className="absolute"
+          style={{ left: box.left, top: box.top, width: size.width * box.scale, height: size.height * box.scale }}
+          onClick={onPictureClick}
+        >
+          <canvas
+            ref={canvasRef}
+            width={size.width}
+            height={size.height}
+            aria-label="Film preview"
+            role="img"
+            className={cn("block h-full w-full", status ? "invisible" : null)}
+          />
+          {/* The caption cards the renderer drew, as composition-pixel boxes: what the caption object rings and measures. */}
+          <div aria-hidden className="pointer-events-none absolute left-0 top-0" style={{ width: size.width, height: size.height, transform: `scale(${box.scale})`, transformOrigin: "0 0" }}>
+            {status ? null : captions.map((card, i) => (
+              <div key={i} data-caption-card className="absolute overflow-hidden text-transparent" style={{ left: card.left, top: card.top, width: card.right - card.left, height: card.bottom - card.top }}>
+                <span data-caption-phrase>{card.text}</span>
+              </div>
+            ))}
+          </div>
+        </div>
+      ) : null}
+
+      {status ? (
+        <div role="status" className="absolute inset-0 flex items-center justify-center p-6">
+          <div className="flex max-w-md flex-col items-center gap-2 text-center text-matte-text">
+            <AlertTriangle className="h-5 w-5" />
+            <p className="font-sans text-xs font-semibold">{status.kind === "unsupported" ? "This film cannot be previewed natively yet" : "The native preview is not available"}</p>
+            <ul className="space-y-1 font-mono text-xs leading-relaxed opacity-80">
+              {status.reasons.map((reason, i) => <li key={i}>{reason}</li>)}
+            </ul>
+          </div>
+        </div>
+      ) : null}
+
+      {error && !status ? (
+        <div role="alert" className="absolute left-2 right-2 top-2 flex items-start gap-2 border border-danger bg-matte p-2 font-mono text-xs text-matte-text">
+          <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+          <span className="min-w-0 flex-1">Preview failed: {error}</span>
+          <button type="button" className="shrink-0 underline" onClick={() => { setError(null); setReopen((n) => n + 1); }}>Retry</button>
+        </div>
+      ) : null}
+
+      {staging && !status ? (
+        <div role="status" aria-label={live ? "Updating the preview" : "Opening the preview"} className="pointer-events-none absolute right-2 top-2 flex items-center gap-1.5 font-mono text-xs text-matte-text">
+          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+          {live ? null : "Opening preview"}
+        </div>
+      ) : null}
+
+      {audioKey ? <audio ref={audioRef} src={previewAudioUrl(audioKey)} preload="auto" className="hidden" /> : null}
+
+      {controls && live && box ? (
+        <div
+          className={cn(
+            "absolute flex items-center gap-2 bg-matte px-2 py-1 font-mono text-xs text-matte-text transition-opacity",
+            playing ? "opacity-0 focus-within:opacity-100 group-hover:opacity-100" : "opacity-100",
+          )}
+          style={{ left: box.left, width: size.width * box.scale, top: box.top + size.height * box.scale - 32, height: 32 }}
+        >
+          <button type="button" title={playing ? "Pause video" : "Play video"} aria-label={playing ? "Pause video" : "Play video"} onClick={() => controller.toggle()} className="flex h-6 w-6 items-center justify-center">
+            {playing ? <Pause className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}
+          </button>
+          <span className="shrink-0 tabular-nums">{clock(frame / fps)} / {clock(durationFrames / fps)}</span>
+          <input
+            type="range"
+            aria-label="Seek"
+            min={0}
+            max={Math.max(0, durationFrames - 1)}
+            value={Math.min(frame, Math.max(0, durationFrames - 1))}
+            onChange={(e) => controller.seekToFrame(Number(e.target.value))}
+            className="h-1 min-w-0 flex-1 accent-current"
+          />
+          {audioKey ? (
+            <button type="button" title={muted ? "Unmute sound" : "Mute sound"} aria-label={muted ? "Unmute sound" : "Mute sound"} onClick={() => { controller.setMuted(!muted); setMuted(!muted); }} className="flex h-6 w-6 items-center justify-center">
+              {muted ? <VolumeX className="h-3.5 w-3.5" /> : <Volume2 className="h-3.5 w-3.5" />}
+            </button>
+          ) : null}
+        </div>
+      ) : null}
+    </div>
+  );
+}

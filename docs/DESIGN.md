@@ -13,7 +13,7 @@ File Description: System architecture and design specification for the Aideos We
 
 **Aideos Web Editor** is an enterprise-grade interactive web application designed for authoring, staging, timing, and rendering high-production explainer videos as structured data. Rather than traditional timeline video editors that rely on manual keyframing and opaque video tracks, Aideos treats video as a **single infinite spatial canvas with continuous camera motion, generative SVG animations, and deterministic 2D rendering**.
 
-The editor UI runs locally on Vite (`http://localhost:3001` for dev, `http://localhost:3002` for stable), connecting a React 19 single-page application directly to `@remotion/player`, the non-linear layer engine (`backend/timeline/`), and the backend production pipeline.
+The editor UI runs locally on Vite (`http://localhost:3001` for dev, `http://localhost:3002` for stable), connecting a React 19 single-page application to the native film preview (`editor/src/preview/`, frames drawn by `aideos-render preview` behind `/api/preview/*`), the non-linear layer engine (`backend/timeline/`), and the backend production pipeline.
 
 ### Architectural Directives
 1. **Single Canvas Model**: 2D infinite spatial canvas with continuous camera panning, zoom-in payoffs, and anchor tracking across two responsive aspect ratios (`Long` 1920x1080 and `Reel` 1080x1920).
@@ -73,7 +73,7 @@ Every lens reads and writes the film through one state layer, described in `edit
 
 ## 💻 Tech Stack Summary
 
-- **Frontend Shell**: React 19, Vite, TailwindCSS, Lucide Icons, `@remotion/player`.
+- **Frontend Shell**: React 19, Vite, TailwindCSS, Lucide Icons, and `FilmPreviewCanvas` (the native preview).
 - **UI Design System**: Strip tokens (`tokens.css`), custom UI primitives (`src/components/ui/`), light grey and white palette with one accent.
 - **Timeline Engine**: Pure TypeScript non-linear geometry (`backend/timeline/`), pure drag state machine (`drag_machine.ts`), sticky snapping (`snap.ts`).
 - **Vector Graphics**: Pure SVG scene engine (`src/dl/scene/`).
@@ -108,8 +108,9 @@ Every lens reads and writes the film through one state layer, described in `edit
   the paper-grain/blueprint-grid/dot textures) whenever any exist, so the existing canvas/shot content
   composites on top of the user's own footage instead of hiding it. `film.overlayClips` render above
   that as simple text/image cards. Both are no-ops on a film with neither array, so every pre-existing
-  film renders unchanged. This is the one render tree both the editor's `<Player>` preview and the
-  Remotion CLI export (`Video.tsx` wraps `FilmView`) share, so a compositor change here reaches both.
+  film renders unchanged. This is the render tree of the Remotion CLI export (`Video.tsx` wraps `FilmView`). The
+  editor preview no longer uses it: `FilmPreviewCanvas` shows frames the native renderer draws
+  (`backend/preview/`), the same frames the native export draws.
 - `backend/timeline/layer_engine.ts`'s `importMediaAssetToLayeredFilm` always creates/uses a dedicated
   `layer-audio-footage` lane for imported footage audio; it must never fall back to matching
   `layer-audio-spine`, or the collision resolver ripples the import behind an existing voiceover clip.

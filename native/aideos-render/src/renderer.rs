@@ -1,6 +1,6 @@
 //! File Description: The public renderer: loads a Render IR and its package's assets once (SVG artwork parsed into the retained model, vendored fonts, caption phrases per format), checks what the IR loader cannot (asset files exist inside the package, declared element ids exist in the artwork, every SVG text resolves to a vendored font), then renders any frame of either format on Skia's CPU rasterizer, the deterministic reference, with Chrome's text contrast and gamma. A frame is a pure function of (IR, assets, format, frame number), so frames render in any order and a cold render is byte-identical to a warm one.
-//! Inputs and outputs: an IR file or `RenderIr` plus the package directory -> `Renderer`; (format, frame) -> `RenderedFrame` (straight-alpha RGBA8) and its PNG bytes. A `stage3d` node (the Three stage, `aideos.render/2`) loads its mesh asset here and is drawn by the CPU rasterizer in `raster::stage3d`; an `image` node (a picture, `aideos.render/3`) has its image decoded here once, refused unless its bytes match the pinned sha256 and its size the declared one.
-//! Used by: the `aideos-render` CLI (src/main.rs), tests/*.rs, and later the encode stage (R3) and the RenderJob runner.
+//! Inputs and outputs: an IR file or `RenderIr` plus the package directory -> `Renderer`; (format, frame) -> `RenderedFrame` (straight-alpha RGBA8) and its PNG bytes; (format, frame) -> the caption cards that frame draws; caption words -> their widths in the captions' font. A `stage3d` node (the Three stage, `aideos.render/2`) loads its mesh asset here and is drawn by the CPU rasterizer in `raster::stage3d`; an `image` node (a picture, `aideos.render/3`) has its image decoded here once, refused unless its bytes match the pinned sha256 and its size the declared one.
+//! Used by: the `aideos-render` CLI (src/main.rs), the video encoder (src/video.rs), the Studio preview worker (src/preview.rs) and tests/*.rs.
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -440,6 +440,18 @@ impl Renderer {
     pub fn draw(&self, canvas: &Canvas, format: Format, frame: u32) -> Result<(), RenderError> {
         let (w, h) = self.check(format, frame)?;
         raster::draw_frame(canvas, &self.loaded, format, frame, w, h)
+    }
+
+    /// The caption cards a frame draws, laid out by the drawing code itself (frame pixels), for the editor preview's caption object.
+    pub fn caption_cards(&self, format: Format, frame: u32) -> Result<Vec<raster::CaptionCard>, RenderError> {
+        let (w, h) = self.check(format, frame)?;
+        Ok(raster::caption_cards(&self.loaded, format, frame, w, h))
+    }
+
+    /// The widths of `texts` in the film's captions font and size (frame pixels), or None when the film shows no captions in the format.
+    pub fn caption_word_widths(&self, format: Format, texts: &[String]) -> Result<Option<Vec<f64>>, RenderError> {
+        self.frame_size(format)?;
+        Ok(raster::caption_word_widths(&self.loaded, format, texts))
     }
 
     /// Renders a frame on Skia's CPU rasterizer, the deterministic reference.

@@ -1,0 +1,419 @@
+/**
+ * File Description: The Studio preview engine. A preview session is one film (as the editor shows it, drafts included) in one format: its Render IR is emitted by the same emitter the export uses, staged as a render package in this process's own temp directory, and loaded once into the native preview worker, so every frame the editor shows is the frame the mp4 export draws. A film the native renderer cannot draw yet comes back as an unsupported session with the emitter's or the loader's reasons, never a fallback. The engine also mixes a session's audio once (the export's own audio plan and mixer, transcoded to MP3 for the browser) and measures caption words in the font that draws them.
+ * Inputs and outputs: a film, a format and options -> session facts or the reasons it cannot be previewed; (session, frame) -> PNG or JPEG bytes plus the caption cards drawn; (audio key) -> the mixed MP3 path; (session, texts) -> widths.
+ * Used by: backend/preview/previewRoutes.ts (the /api/preview routes of the Studio server).
+ */
+
+import { execFile } from "node:child_process";
+import crypto from "node:crypto";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { promisify } from "node:util";
+import type { Film } from "../../src/dl/schema";
+import { REPO_ROOT } from "../paths";
+import { emitFilmIr, nativeBinaryProblem, nativeRendererBinary, stageRenderPackage } from "../nativeRenderer";
+import { NativeUnsupportedError, type EmitResult, type NativeFormat } from "../renderIr/emit";
+import { getAudioLibraryCacheDir, getVideosDir } from "../videoPackageLoader";
+import { createPreviewWorker, PreviewWorkerRefusal, type PreviewWorker } from "./previewWorker";
+
+const execFileAsync = promisify(execFile);
+
+/** Changes whenever what a session key covers changes, so an old staged package is never reused for a new meaning. */
+const SESSION_VERSION = 1;
+/** Staged sessions kept on disk; the worker keeps fewer loaded and reloads an evicted one on demand. */
+const MAX_SESSIONS = 8;
+/** Emitted Render IRs kept in memory, so a test visibility change re-stages without emitting the film again. */
+const MAX_EMITTED = 4;
+/** Mixed audio tracks kept on disk. */
+const MAX_AUDIO = 4;
+/** Time limits (ms) of the worker requests. */
+const TIMEOUT_MS = { load: 120_000, frame: 30_000, audio: 300_000, widths: 15_000 } as const;
+/**
+ * The preview soundtrack's MP3 bitrate: transparent for narration and music, small enough for a remote Studio. MP3 (not AAC)
+ * because every current browser decodes it, Linux Chromium builds without proprietary codecs included, and its LAME header
+ * lets the browser trim the encoder delay, so the track stays on the frame clock.
+ */
+const AUDIO_BITRATE = "192k";
+
+/** One stage object a test hides in the preview (the Three stage's cast member ids). */
+export interface PreviewVisibility {
+  character?: string;
+  prop?: string;
+}
+
+/** What the editor needs to draw a session, or why it cannot. */
+export type PreviewSessionInfo =
+  | {
+      supported: true;
+      session: string;
+      film: string;
+      format: NativeFormat;
+      width: number;
+      height: number;
+      fps: number;
+      durationFrames: number;
+      /** The key of the session's mixed soundtrack (the same for every session with the same audio), or null when the film is silent. */
+      audio: string | null;
+    }
+  | {
+      supported: false;
+      /** `unsupported`: this film uses something the native renderer does not draw yet; `unavailable`: no native renderer here. */
+      kind: "unsupported" | "unavailable";
+      reasons: string[];
+    };
+
+/** One drawn caption card in frame pixels, with the phrase it shows. */
+export interface PreviewCaptionCard {
+  left: number;
+  top: number;
+  right: number;
+  bottom: number;
+  phraseStartFrame: number;
+  phraseEndFrame: number;
+  text: string;
+}
+
+/** One encoded frame and what the worker reported about it. */
+export interface PreviewFrame {
+  bytes: Buffer;
+  contentType: "image/png" | "image/jpeg";
+  frame: number;
+  width: number;
+  height: number;
+  captions: PreviewCaptionCard[];
+}
+
+/** How a frame is encoded: the lossless full-size PNG (scrubbing, pause) or a smaller JPEG (playback over a remote hop). */
+export interface FrameEncoding {
+  encoding: "png" | "jpeg";
+  width?: number;
+  quality?: number;
+}
+
+/** A staged session. */
+interface Session {
+  id: string;
+  dir: string;
+  irPath: string;
+  format: NativeFormat;
+  emitted: EmitResult;
+  /** The content key of the session's audio, or null when the film is silent. */
+  audioKey: string | null;
+  /** The facts the editor was given when the session opened. */
+  info?: Extract<PreviewSessionInfo, { supported: true }>;
+}
+
+export interface PreviewEngineOptions {
+  /** The renderer binary; default the release build (or AIDEOS_RENDER_BIN). */
+  binary?: string;
+  /** The worker client; default one that runs `<binary> preview`. */
+  worker?: PreviewWorker;
+  /** Emits a film's Render IR; default the export's own emitter. */
+  emit?: (film: Film, format: NativeFormat) => EmitResult;
+  /** ffmpeg, which transcodes the mixed soundtrack. */
+  ffmpeg?: string;
+}
+
+/** A content key: sha256 of a JSON value. */
+function keyOf(value: unknown): string {
+  return crypto.createHash("sha256").update(JSON.stringify(value)).digest("hex").slice(0, 32);
+}
+
+/** True when `child` is `root` or inside it. */
+function inside(root: string, child: string): boolean {
+  const relative = path.relative(root, child);
+  return relative === "" || (!relative.startsWith("..") && !path.isAbsolute(relative));
+}
+
+/** The folders a preview may read a film's media from: the project, the videos folder and the shared audio library cache in it. */
+function sourceRoots(): string[] {
+  return [REPO_ROOT, getVideosDir(), getAudioLibraryCacheDir()];
+}
+
+/**
+ * Refuses a staged source file outside the project, the videos folder and the audio library cache, or under a hidden or
+ * dependency folder of the deepest of those that holds it: a session's film comes from a browser, so its media paths must
+ * not reach configuration, git data or arbitrary disk.
+ */
+export function checkSourceFile(from: string, roots: string[] = sourceRoots()): string | null {
+  let real: string;
+  try {
+    real = fs.realpathSync(from);
+  } catch {
+    return `a file the film uses does not exist: ${from}`;
+  }
+  const realRoots = roots.flatMap((root) => {
+    try {
+      return [fs.realpathSync(root)];
+    } catch {
+      return [];
+    }
+  });
+  const root = realRoots.filter((r) => inside(r, real)).sort((a, b) => b.length - a.length)[0];
+  if (!root) return `a file the film uses is outside the project and its videos: ${from}`;
+  const segments = path.relative(root, real).split(path.sep);
+  if (segments.some((s) => s.startsWith(".") || s === "node_modules")) return `a file the film uses is in a hidden or dependency folder: ${from}`;
+  return null;
+}
+
+/** The content key of an emitted film's audio: its clips, their assets and the size and age of each source file, so a re-recorded narration mixes again. */
+function audioKeyOf(emitted: EmitResult): string | null {
+  const ir = emitted.ir;
+  if (!ir.audio.length) return null;
+  const sources = emitted.files
+    .filter((file) => file.path.startsWith("audio/"))
+    .map((file) => {
+      const stat = "from" in file ? fs.statSync(file.from) : null;
+      return { path: file.path, size: stat?.size ?? null, mtime: stat?.mtimeMs ?? null, text: "text" in file ? keyOf(file.text) : null };
+    });
+  return keyOf({ v: SESSION_VERSION, audio: ir.audio, assets: ir.assets.filter((a) => a.kind === "audio"), fps: ir.film.fps, frames: ir.film.durationFrames, sources });
+}
+
+/** Hides one cast member of the Three stage by dropping its drawables (their ids start with the cast id), as the Player's test visibility hid its object. */
+function hideStageObjects(emitted: EmitResult, visibility: PreviewVisibility): EmitResult {
+  const hidden = [visibility.character, visibility.prop].filter((id): id is string => typeof id === "string" && id.length > 0);
+  if (!hidden.length) return emitted;
+  let found = 0;
+  const stage = emitted.ir.stage.map((node) => {
+    if (node.kind !== "stage3d") return node;
+    const drawables = node.drawables.filter((d) => !hidden.some((id) => d.id.startsWith(`${id}.`)));
+    found += node.drawables.length - drawables.length;
+    return { ...node, drawables };
+  });
+  if (!found) throw new Error(`no stage object of ${hidden.join(", ")} is drawn in this film`);
+  return { ...emitted, ir: { ...emitted.ir, stage } as EmitResult["ir"] };
+}
+
+/** Creates a preview engine with its own temp directory; `close` stops the worker and removes the directory. */
+export function createPreviewEngine(options: PreviewEngineOptions = {}) {
+  const binary = options.binary ?? nativeRendererBinary();
+  const worker = options.worker ?? createPreviewWorker(binary);
+  const emit = options.emit ?? ((film: Film, format: NativeFormat) => emitFilmIr(film, format, binary));
+  const ffmpeg = options.ffmpeg ?? "ffmpeg";
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "aideos-preview-"));
+  const sessions = new Map<string, Session>();
+  const opening = new Map<string, Promise<PreviewSessionInfo>>();
+  const audioFiles = new Map<string, string>();
+  const mixing = new Map<string, Promise<string>>();
+  const emittedFilms = new Map<string, EmitResult>();
+  let closed = false;
+
+  // Marks a session most recently used and drops the oldest beyond the cap, from the worker and the disk.
+  const remember = (session: Session) => {
+    sessions.delete(session.id);
+    sessions.set(session.id, session);
+    while (sessions.size > MAX_SESSIONS) {
+      const [oldest] = sessions.values();
+      sessions.delete(oldest.id);
+      void worker.request({ op: "unload", key: oldest.id }, TIMEOUT_MS.widths).catch(() => undefined);
+      fs.rmSync(oldest.dir, { recursive: true, force: true });
+    }
+  };
+
+  // Finds a staged session or explains that the editor must open it again.
+  const need = (id: string): Session => {
+    const session = sessions.get(id);
+    if (!session) throw new PreviewSessionGone(id);
+    remember(session);
+    return session;
+  };
+
+  // Loads a session into the worker.
+  const load = (session: Session) => worker.request({ op: "load", key: session.id, ir: session.irPath, package: session.dir }, TIMEOUT_MS.load);
+
+  // Runs a request on a loaded session, loading it again once when the worker dropped it (evicted or restarted).
+  const onLoaded = async (session: Session, message: Record<string, unknown>, timeoutMs: number) => {
+    try {
+      return await worker.request({ ...message, key: session.id }, timeoutMs);
+    } catch (error) {
+      if (!(error instanceof PreviewWorkerRefusal) || !/no film is loaded/.test(error.message)) throw error;
+      await load(session);
+      return worker.request({ ...message, key: session.id }, timeoutMs);
+    }
+  };
+
+  // Emits, stages and loads a film in one format.
+  const open = async (id: string, film: Film, format: NativeFormat, visibility: PreviewVisibility, refresh: string | null): Promise<PreviewSessionInfo> => {
+    const problem = nativeBinaryProblem(binary);
+    if (problem) return { supported: false, kind: "unavailable", reasons: [problem] };
+    let emitted: EmitResult;
+    try {
+      // The emitted IR of the film as shown is reused across visibility changes (a test hiding one stage object).
+      const filmKey = keyOf({ v: SESSION_VERSION, film, format, refresh });
+      let whole = emittedFilms.get(filmKey);
+      if (!whole) {
+        whole = emit(film, format);
+        emittedFilms.set(filmKey, whole);
+        while (emittedFilms.size > MAX_EMITTED) emittedFilms.delete(emittedFilms.keys().next().value as string);
+      }
+      emitted = hideStageObjects(whole, visibility);
+    } catch (error) {
+      if (error instanceof NativeUnsupportedError) return { supported: false, kind: "unsupported", reasons: error.reasons };
+      throw error;
+    }
+    for (const file of emitted.files) {
+      if (!("from" in file)) continue;
+      const refused = checkSourceFile(file.from);
+      if (refused) throw new PreviewRequestError(refused);
+    }
+    const dir = path.join(root, id);
+    fs.rmSync(dir, { recursive: true, force: true });
+    const irPath = stageRenderPackage(emitted, dir);
+    const session: Session = { id, dir, irPath, format, emitted, audioKey: audioKeyOf(emitted) };
+    let header: Record<string, unknown>;
+    try {
+      header = (await load(session)).header;
+    } catch (error) {
+      fs.rmSync(dir, { recursive: true, force: true });
+      if (error instanceof PreviewWorkerRefusal) return { supported: false, kind: "unsupported", reasons: [error.message] };
+      throw error;
+    }
+    if (closed) throw new Error("the preview engine was closed");
+    const size = (header.formats as Record<string, [number, number] | null> | undefined)?.[format];
+    if (!size) throw new Error(`the emitted Render IR declares no ${format} format`);
+    session.info = {
+      supported: true,
+      session: id,
+      film: film.id,
+      format,
+      width: size[0],
+      height: size[1],
+      fps: Number(header.fps),
+      durationFrames: Number(header.durationFrames),
+      audio: session.audioKey,
+    };
+    remember(session);
+    return session.info;
+  };
+
+  return {
+    /** The engine's temp directory (staged packages and mixed audio). */
+    root,
+
+    /** Opens (or reuses) the session of a film in one format; `refresh` stages it again even when nothing changed. */
+    openSession(film: Film, format: NativeFormat, opts: { visibility?: PreviewVisibility; refresh?: string } = {}): Promise<PreviewSessionInfo> {
+      if (closed) return Promise.reject(new Error("the preview engine was closed"));
+      const visibility = opts.visibility ?? {};
+      const id = keyOf({ v: SESSION_VERSION, film, format, visibility, refresh: opts.refresh ?? null });
+      const staged = sessions.get(id);
+      if (staged?.info) {
+        remember(staged);
+        return Promise.resolve(staged.info);
+      }
+      let running = opening.get(id);
+      if (!running) {
+        running = open(id, film, format, visibility, opts.refresh ?? null).finally(() => opening.delete(id));
+        opening.set(id, running);
+      }
+      return running;
+    },
+
+    /** Draws one frame of a session. */
+    async frame(sessionId: string, frame: number, encoding: FrameEncoding): Promise<PreviewFrame> {
+      const session = need(sessionId);
+      const reply = await onLoaded(session, { op: "frame", format: session.format, frame, encoding: encoding.encoding, ...(encoding.width ? { width: encoding.width } : {}), ...(encoding.quality ? { quality: encoding.quality } : {}) }, TIMEOUT_MS.frame);
+      const h = reply.header;
+      return {
+        bytes: reply.body,
+        contentType: encoding.encoding === "png" ? "image/png" : "image/jpeg",
+        frame: Number(h.frame),
+        width: Number(h.width),
+        height: Number(h.height),
+        captions: (h.captions as PreviewCaptionCard[] | undefined) ?? [],
+      };
+    },
+
+    /** Draws several frames of a session in parallel on the worker's render threads (playback), in the order asked. */
+    async frames(sessionId: string, frames: number[], encoding: FrameEncoding): Promise<PreviewFrame[]> {
+      const session = need(sessionId);
+      const reply = await onLoaded(session, { op: "frames", format: session.format, frames, encoding: encoding.encoding, ...(encoding.width ? { width: encoding.width } : {}), ...(encoding.quality ? { quality: encoding.quality } : {}) }, TIMEOUT_MS.frame);
+      const headers = (reply.header.frames as Array<Record<string, unknown>> | undefined) ?? [];
+      let offset = 0;
+      return headers.map((h) => {
+        const length = Number(h.bytes);
+        const bytes = reply.body.subarray(offset, offset + length);
+        offset += length;
+        return {
+          bytes,
+          contentType: encoding.encoding === "png" ? "image/png" : "image/jpeg",
+          frame: Number(h.frame),
+          width: Number(h.width),
+          height: Number(h.height),
+          captions: (h.captions as PreviewCaptionCard[] | undefined) ?? [],
+        } satisfies PreviewFrame;
+      });
+    },
+
+    /** The mixed soundtrack with this audio key as an MP3 file, mixed once through a session that has it; throws PreviewSessionGone when no open session has that audio. */
+    async audio(audioKey: string): Promise<string> {
+      const ready = audioFiles.get(audioKey);
+      if (ready && fs.existsSync(ready)) return ready;
+      let running = mixing.get(audioKey);
+      if (!running) {
+        const session = [...sessions.values()].reverse().find((s) => s.audioKey === audioKey);
+        if (!session) throw new PreviewSessionGone(audioKey);
+        remember(session);
+        running = (async () => {
+          const dir = path.join(root, "audio");
+          fs.mkdirSync(dir, { recursive: true });
+          const wav = path.join(dir, `${audioKey}.wav`);
+          const partial = path.join(dir, `${audioKey}.partial.mp3`);
+          const out = path.join(dir, `${audioKey}.mp3`);
+          try {
+            await onLoaded(session, { op: "audio", out: wav }, TIMEOUT_MS.audio);
+            await execFileAsync(ffmpeg, ["-nostdin", "-v", "error", "-y", "-i", wav, "-c:a", "libmp3lame", "-b:a", AUDIO_BITRATE, "-f", "mp3", partial], { timeout: TIMEOUT_MS.audio, killSignal: "SIGKILL" });
+            fs.renameSync(partial, out);
+          } finally {
+            fs.rmSync(wav, { force: true });
+            fs.rmSync(partial, { force: true });
+          }
+          audioFiles.set(audioKey, out);
+          while (audioFiles.size > MAX_AUDIO) {
+            const [oldestKey, oldestPath] = audioFiles.entries().next().value as [string, string];
+            audioFiles.delete(oldestKey);
+            fs.rmSync(oldestPath, { force: true });
+          }
+          return out;
+        })().finally(() => mixing.delete(audioKey));
+        mixing.set(audioKey, running);
+      }
+      return running;
+    },
+
+    /** The widths of caption words in the font and size the session's captions are drawn in; null when it shows no captions. */
+    async captionWidths(sessionId: string, texts: string[]): Promise<number[] | null> {
+      const session = need(sessionId);
+      const reply = await onLoaded(session, { op: "captionWidths", format: session.format, texts }, TIMEOUT_MS.widths);
+      return (reply.header.widths as number[] | null) ?? null;
+    },
+
+    /** Stops the worker and removes every staged package and mixed track. */
+    close(): void {
+      if (closed) return;
+      closed = true;
+      worker.close();
+      sessions.clear();
+      emittedFilms.clear();
+      fs.rmSync(root, { recursive: true, force: true });
+    },
+  };
+}
+
+export type PreviewEngine = ReturnType<typeof createPreviewEngine>;
+
+/** A session the engine no longer holds (evicted or from before a restart): the editor opens it again. */
+export class PreviewSessionGone extends Error {
+  constructor(id: string) {
+    super(`preview session ${id} is not open; open the film again`);
+    this.name = "PreviewSessionGone";
+  }
+}
+
+/** A request the engine refuses on its own terms (a bad path, a bad frame), answered as a client error. */
+export class PreviewRequestError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "PreviewRequestError";
+  }
+}
