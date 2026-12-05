@@ -13,6 +13,9 @@
 
 import { DEVICE_BLOCKS, type Film } from "../../src/dl/schema";
 import type { CameraTrack, EnvironmentAsset, RasterSource, Scene } from "../../src/dl/scene/types";
+import { compileCameraTrack } from "../../src/dl/scene/cameraTrack";
+import { stageViewport } from "../../src/dl/scene/projection";
+import { adjustStageCameraForFormat, INSET_FORMAT_FRAMES } from "../../src/dl/fullScreenHeroLayout";
 import { FPS, SCENE_SIZE, Timeline, createCues, type Cues, type NarrationTiming } from "../sceneKit";
 import { resolveCue, collapsedCueShot } from "./cues";
 import type { DesignSpec, SpecCamera, SpecClip } from "./spec";
@@ -118,6 +121,31 @@ function compileCamera(inputPoses: SpecCamera[], cues: Cues, errors: string[], s
     prev = { id, frame, pose };
   });
   return timeline.buildCamera();
+}
+
+// Fits one fixed, proportionally scaled plate over the camera's entire view in both formats.
+function coverPlate(plate: RasterSource, camera: CameraTrack | undefined, frames: number, fps: number) {
+  const track = compileCameraTrack(camera, Math.max(1, frames), SCENE_SIZE, fps);
+  let left = Infinity, top = Infinity, right = -Infinity, bottom = -Infinity;
+  for (const { width, height } of Object.values(INSET_FORMAT_FRAMES)) {
+    const { halfWidth, halfHeight } = stageViewport(width, height, SCENE_SIZE);
+    for (const pose of track) {
+      const { center, zoom, rotation } = adjustStageCameraForFormat(pose, width, height, SCENE_SIZE);
+      // Rotate the viewport back into scene space and enclose its four corners.
+      const radians = rotation * Math.PI / 180;
+      const cos = Math.abs(Math.cos(radians)), sin = Math.abs(Math.sin(radians));
+      const xRadius = (halfWidth * cos + halfHeight * sin) / zoom;
+      const yRadius = (halfWidth * sin + halfHeight * cos) / zoom;
+      left = Math.min(left, center.x - xRadius);
+      right = Math.max(right, center.x + xRadius);
+      top = Math.min(top, center.y - yRadius);
+      bottom = Math.max(bottom, center.y + yRadius);
+    }
+  }
+  return {
+    position: { x: (left + right) / 2, y: (top + bottom) / 2 },
+    scale: Math.max((right - left) / plate.width, (bottom - top) / plate.height),
+  };
 }
 
 // Compiles a spec onto a film. Returns the new film, or every error found (never a partial film).
@@ -290,12 +318,17 @@ export function compileDesign(
 
   const plate = spec.background && "picture" in spec.background ? pictureSource("background", spec.background.picture) : undefined;
   if (errors.length) return { errors };
+  const placement = plate && spec.background && "fit" in spec.background
+    ? coverPlate(plate, camera, cues.durationFrames, fps)
+    : {
+      position: { x: SCENE_SIZE.w / 2, y: SCENE_SIZE.h / 2 },
+      scale: spec.background && "scale" in spec.background ? spec.background.scale : 4.8,
+    };
   const background: EnvironmentAsset = {
     assetId: "background",
     ...(plate ? { raster: plate } : { svgSource: `${pkg}/${spec.background && "file" in spec.background ? spec.background.file : DEFAULT_BACKGROUND_FILE}` }),
     layer: 0,
-    position: { x: SCENE_SIZE.w / 2, y: SCENE_SIZE.h / 2 },
-    scale: spec.background && "scale" in spec.background ? spec.background.scale : 4.8,
+    ...placement,
     rotation: 0,
     opacity: 1,
   };

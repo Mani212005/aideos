@@ -1,17 +1,18 @@
 /**
  * File Description: Journey for the illustrated stage, phase 1, encoding the captain's acceptance (option A of the mixed-media research): the synthetic picture fixture film (pictures-stage: a plate and two objects with alpha, pinned through the picture cache, SVG labels and captions over them) is built through the real design build, emitted as `aideos.render/3`, drawn by the release `aideos-render` binary and compared with its committed native golden frames under the strict golden tolerance; the same frames rendered by Remotion match the native frames on the stage (SSIM at least 0.995, the bar of the earlier native parity reports); a picture film whose reel must be cut (a long past the 179 s cap) builds its reel cut with the same pinned pictures and draws it natively matching Remotion; and the latent fault the research measured is reproduced end to end and shown fixed: a PNG wrapped inside SVG artwork is refused by the design check, and when a render is asked for anyway the renderer choice falls back to Remotion visibly, naming the native loader's refusal, instead of failing.
- * Inputs and outputs: test_fixtures/packages/pictures-stage, the native golden frames, the release binary and Remotion -> pass, or a failure naming the film, format and frame with both frames and the difference saved under .ci-artifacts/.
+ * Inputs and outputs: the pictures-stage fixture, native goldens, the release binary and Remotion -> coverage, golden and parity assertions.
  * Used by: npm run test:journeys and the CI journeys job (which builds the binary and installs tesseract first). Skips when the binary is not built unless CI or AIDEOS_NATIVE_TESTS_REQUIRED=1.
  */
 
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
-import { decodeFrame, frameDiff, journey } from "./harness";
+import { decodeFrame, frameDiff, journey, type JourneyContext } from "./harness";
 import { TOLERANCE } from "./goldenCompare";
 import { STAGE_CROP, STAGE_SSIM_MIN, boxAverage, nativeJourneyProblem, nativeJourneysRequired, renderNativeFrame, ssim, stageNativePackage } from "./nativeFrames";
 import { openFilm } from "./remotionFrames";
 import { buildDesign } from "../designSpec/build";
+import { groundGaps } from "../deliveryGround";
 import { readFilm } from "../pipeline/filmStore";
 import { reelForRender } from "../reelCut/store";
 import { checkFilmDesign } from "../designCheck/designCheck";
@@ -48,6 +49,50 @@ function goldenFrames(format: NativeFormat): number[] {
   return found.frames;
 }
 
+// Proves that both renderers draw the pinned plate at the Reel's lower edge through the portrait crop.
+async function checkPortraitPlate(ctx: JourneyContext) {
+  const slug = "pictures-stage-cover";
+  const { pkg, long } = picturePackage(slug);
+  const original = long.scene?.background.raster;
+  assert.ok(original, "the fixture has a pinned backdrop");
+  silentWav(path.join(pkg, "voiceover.wav"), 10);
+  const designFile = path.join(pkg, "design/design.json");
+  const design = JSON.parse(fs.readFileSync(designFile, "utf8"));
+  // Rebuilds identical source art with the requested framing.
+  const writeBackground = (framing: { scale: number } | { fit: "cover" }) => {
+    fs.writeFileSync(designFile, JSON.stringify({ ...design, background: { picture: design.background.picture, ...framing } }));
+    const built = buildDesign(slug, "hand-built");
+    assert.equal(built.state, "passed", JSON.stringify(built.errors.concat(built.findings.filter((f) => f.severity === "error").map((f) => f.message))));
+    return readFilm(slug)!;
+  };
+  const undersized = writeBackground({ scale: 1080 / original.height });
+  assert.match(groundGaps(undersized, "reel")[0]?.message ?? "", /camera sees past the edge/);
+
+  const covered = writeBackground({ fit: "cover" });
+  assert.deepEqual(covered.scene?.background.raster, original);
+  assert.deepEqual(groundGaps(covered, "long"), []);
+  assert.deepEqual(groundGaps(covered, "reel"), []);
+  const staged = stageNativePackage(covered, "reel", path.join(ctx.workDir, "pkg-reel-cover"), { pictureOnly: true, showRail: false });
+  const nativePng = path.join(ctx.workDir, "native-reel-cover.png");
+  const remotionPng = path.join(ctx.workDir, "remotion-reel-cover.png");
+  const film = await openFilm(slug, { inputProps: { showRail: false } });
+  try {
+    renderNativeFrame(staged, "reel", 0, nativePng);
+    ctx.keep(nativePng);
+    await film.still("Reel", 0, remotionPng);
+    ctx.keep(remotionPng);
+    for (const png of [nativePng, remotionPng]) {
+      const { data, width, height } = decodeFrame(png);
+      const bottomRow = data.subarray((height - 1) * width * 3);
+      assert.ok(bottomRow.some((value, index) => value !== bottomRow[index % 3]), `${path.basename(png)} shows grain at the bottom edge`);
+    }
+    const score = ssim(nativePng, remotionPng, "crop=1080:300:0:1620");
+    assert.ok(score >= STAGE_SSIM_MIN, `the lower Reel backdrop matches at SSIM ${score.toFixed(5)}`);
+  } finally {
+    await film.close();
+  }
+}
+
 journey("pictures stage: native frames match the native goldens and the Remotion frames on the stage", async (ctx) => {
   if (skip) return;
   const films = buildFixture();
@@ -75,6 +120,7 @@ journey("pictures stage: native frames match the native goldens and the Remotion
   } finally {
     await film.close();
   }
+  await checkPortraitPlate(ctx);
 });
 
 journey("pictures stage: a PNG wrapped inside SVG fails the design check, and a render falls back to Remotion visibly instead of failing", async (ctx) => {
