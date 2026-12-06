@@ -44,7 +44,8 @@ export type DesignRule =
   | "callout-anchor"
   | "picture-cover"
   | "ground"
-  | "voice-of-choice";
+  | "voice-of-choice"
+  | "rights";
 
 /** One problem found in a film's design. Errors block shipping; warnings are worth a look. */
 export interface DesignFinding {

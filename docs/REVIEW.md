@@ -87,7 +87,7 @@ measured. The writing rule it enforces is the [Reel hook](DIRECTOR_GUIDE.md#reel
 
 The check also enforces the real-image hook (owner answer 2026-12-01, Q3: every reel). It reads the film's
 image overlays, footage clips and scene-film pictures (the `raster` assets of `film.scene`; `readPictureSpans` in `backend/review/source.ts`) and the rights records in
-`evidence/hook-rights.json` beside the package (`{ "pictures": { "<src>": { "rights": "green" | "amber" | "red" } } }`).
+`evidence/hook-rights.json` beside the package (`{ "pictures": { "<src>": { "rights": "green" | "amber" | "red" } } }`). Entries for user assets are derived from the asset rights log (`docs/USER_ASSETS.md`, section Rights); the others are written by hand.
 Pictures on screen before `THRESHOLDS.hook.imageWindowSec` (3 s) are judged:
 
 - No real picture: the hook passes and the summary carries a fallback line that names what is missing (no green-list image in the opening) and what to do (add one and record it, or keep the plain fact hook). The review never blocks a reel silently on a missing image.

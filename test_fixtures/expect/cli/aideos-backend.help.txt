@@ -11,7 +11,8 @@ Commands:
   pictures-exhibit [options] <film> <exhibit> <file>  Store an original local PNG with its source record, and print the sha256 pin for design.json exhibits
   pictures-status <film>                              List a film's declared pictures: fingerprint, and whether each is cached, pinned or still to make (with its prompt)
   pictures-add [options] <film> <picture> <file>      Store a PNG made elsewhere as one of a film's declared pictures, byte for byte, with its record
-  assets-add [options] <film> <files...>              Add video and image files to a film as assets: the original is kept byte for byte, with a clean master, sound, poster, contact sheet, proxy and record
+  assets-add [options] <film> <files...>              Add video and image files to a film as assets: the original is kept byte for byte, with a clean master, sound, poster, contact sheet, proxy and record. Rights are unknown (never rendered) unless --rights says otherwise
+  assets-rights [options] <film> <assetId>            Declare or show the rights of one asset. With --rights it appends a line to the rights log (who, when, why); without it, it prints the asset's rights history. Only own and green material renders
   assets-list [options] <film>                        List a film's assets (the cards the director reads); retired assets only with --all
   assets-retire <film> <assetId>                      Take an asset out of use: sets retired in its record and deletes nothing
   produce [options]                                   Produce an audio-first Aideos film from a narration script
