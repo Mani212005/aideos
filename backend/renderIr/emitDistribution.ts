@@ -112,12 +112,12 @@ export function distributionLayout(ctx: FlowCtx, block: DistributionBlock, width
   return { g, px, caption, labelSize, sorted, promptSize, serifN, flow, promptH, promptTop, labelN, valueSize, valueN, rowH, rowTops, chipTop, chipH, chipBaseline: baseline, chipLabelM, winnerSize, winnerM, noteN, noteLineH, noteLines, noteRefusal, noteTop, height: y };
 }
 
-/** The result of laying a Distribution out: its height, and a builder for its nodes at a top. */
 /** Why a Distribution's note cannot be wrapped natively in a column `width` wide, or undefined. */
 export function distributionNoteRefusal(ctx: FlowCtx, block: DistributionBlock, width: number): string | undefined {
   return distributionLayout(ctx, block, width).noteRefusal;
 }
 
+/** A Distribution's height in a column `width` wide. */
 export function distributionHeight(ctx: FlowCtx, block: DistributionBlock, width: number): number {
   return distributionLayout(ctx, block, width).height;
 }

@@ -745,8 +745,8 @@ function layerStackTooWide(block: { count?: number; bottomLabel?: string; topLab
 /**
  * Why a named LayerStack cannot be laid out natively by its height, or undefined: its bars' minimum heights (28 px with a 6 px
  * gap) must fit the panel's content height (else the panel clips the overflow). This is the bound for a stack that has the
- * panel to itself; a stack sharing its column is checked against its own share when the column is laid out. An anonymous
- * stack (3 px bars, 3 px gaps, at most 48 rows) always fits.
+ * panel to itself; any stack (named or anonymous, whose bars are 3 px with 3 px gaps) is also checked against its own share
+ * when the column is laid out.
  */
 function layerStackTooTall(block: { layers?: Array<string | { label: string; dim?: string }> }, layout: DLLayout, format: NativeFormat, inset: boolean, captions: boolean): string | undefined {
   const rows = (block.layers ?? []).length;
@@ -931,15 +931,14 @@ function layerStackNodes(ctx: LayoutCtx, id: string, block: { count?: number; bo
   const promptLines = promptText ? wrapCaption(ctx, promptText, outer.w, monoId(400), promptSize) : [];
   const promptH = promptLines.length * promptLineH;
   const box = promptText ? { x: outer.x, y: outer.y + promptH + g, w: outer.w, h: outer.h - promptH - g } : outer;
-  // Named bars are at least 28 px tall with a 6 px gap: a stack whose share of the column is smaller overflows it, which Chrome draws and this does not.
-  const namedRows = (block.layers ?? []).length;
-  const namedNeeded = namedRows * px(28) + Math.max(0, namedRows - 1) * px(6);
-  if (namedRows > 0 && namedNeeded > box.h) throw new NativeUnsupportedError([`a LayerStack of ${namedRows} named bars needs ${Math.round(namedNeeded)} px of height but its share of the column is ${Math.round(box.h)} px, so its bars overflow it (not drawn natively)`]);
+  // Bars have a minimum height (28 px named, 3 px anonymous) and a gap (6 px named, 3 px anonymous): a stack whose share of the column is smaller overflows it, which Chrome draws and this does not.
   const named = (block.layers ?? []).map((e) => (typeof e === "string" ? { label: e, dim: undefined as string | undefined } : { label: e.label, dim: e.dim }));
   const rows = named.length > 0 ? named.length : block.count ?? 32;
-  const shown = [...named].reverse();
   const gapPx = px(named.length > 0 ? 6 : 3);
   const minH = px(named.length > 0 ? 28 : 3);
+  const needed = rows * minH + Math.max(0, rows - 1) * gapPx;
+  if (needed > box.h) throw new NativeUnsupportedError([`a LayerStack of ${rows} ${named.length > 0 ? "named" : "anonymous"} bars needs ${Math.round(needed)} px of height but its share of the column is ${Math.round(box.h)} px, so its bars overflow it (not drawn natively)`]);
+  const shown = [...named].reverse();
   // The label column: label-style mono, as wide as its widest line; empty labels take no height.
   const labelSize = Number(ctx.layout.label().fontSize);
   const font = monoId(400);
