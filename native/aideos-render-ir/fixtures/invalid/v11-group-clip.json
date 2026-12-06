@@ -1,0 +1,115 @@
+{
+  "schema": "aideos.render/11",
+  "film": {
+    "id": "v11-group-clip",
+    "fps": 30,
+    "durationFrames": 30
+  },
+  "scene": {
+    "width": 1920,
+    "height": 1920
+  },
+  "formats": {
+    "long": {
+      "width": 1920,
+      "height": 1080
+    },
+    "reel": {
+      "width": 1080,
+      "height": 1920
+    }
+  },
+  "background": "#0A0A0B",
+  "assets": [],
+  "underlay": [],
+  "stage": [],
+  "overlay": [
+    {
+      "kind": "group",
+      "id": "hero-panel",
+      "visible": {
+        "fromFrame": 0,
+        "toFrame": 30
+      },
+      "x": 0,
+      "y": 0,
+      "scale": 1,
+      "rotation": 0,
+      "tracks": [
+        {
+          "property": "opacity",
+          "keyframes": [
+            {
+              "frame": 0,
+              "value": 0,
+              "ease": "linear"
+            },
+            {
+              "frame": 10,
+              "value": 1
+            }
+          ]
+        }
+      ],
+      "clip": {
+        "long": {
+          "x": 1152,
+          "y": 96,
+          "w": 672,
+          "h": 703
+        },
+        "reel": {
+          "x": 64,
+          "y": 518,
+          "w": 952,
+          "h": 384
+        }
+      },
+      "children": [
+        {
+          "kind": "rect",
+          "id": "hero-panel-ground",
+          "fill": "#0A0A0B",
+          "radius": 0,
+          "tracks": [],
+          "placement": {
+            "long": {
+              "x": 1152,
+              "y": 96,
+              "w": 672,
+              "h": 703
+            },
+            "reel": {
+              "x": 64,
+              "y": 518,
+              "w": 952,
+              "h": 384
+            }
+          }
+        },
+        {
+          "kind": "rect",
+          "id": "hero-panel-wide",
+          "fill": "#635BFF",
+          "radius": 0,
+          "tracks": [],
+          "placement": {
+            "long": {
+              "x": 0,
+              "y": 0,
+              "w": 1920,
+              "h": 1080
+            },
+            "reel": {
+              "x": 0,
+              "y": 0,
+              "w": 1080,
+              "h": 1920
+            }
+          }
+        }
+      ]
+    }
+  ],
+  "audio": []
+}

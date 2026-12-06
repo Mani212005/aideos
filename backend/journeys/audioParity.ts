@@ -1,7 +1,7 @@
 /**
  * File Description: The audio parity measures of the native renderer journeys (slice 4 and slice 1b of the Remotion removal): renders a delivered composition's audio with Remotion and the delivered mp4 with `aideos-render video`, and compares the two tracks on sample peak, integrated loudness and RMS (within 0.5 dB), on the RMS of every audible half second (a steady one within 0.5 dB, one holding a ramp within 1.5 dB, because Remotion holds each frame's volume for a whole decoder packet and rounds it to steps of 1/97) and on the correlation of their 10 ms level envelopes; the sample correlation at the best lag within 1 ms is reported for the record.
  * Inputs and outputs: a film, a format, a staging directory and the two rendered files -> the comparison and the list of measures outside the bar.
- * Used by: backend/journeys/legacy_audio_native.journey.ts, backend/journeys/imported_footage.journey.ts.
+ * Used by: backend/journeys/legacy_audio_native.journey.ts, backend/journeys/imported_footage.journey.ts, backend/journeys/footage_stages.journey.ts.
  */
 
 import { execFileSync } from "node:child_process";

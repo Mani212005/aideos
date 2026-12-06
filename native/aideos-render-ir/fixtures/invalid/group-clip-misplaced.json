@@ -1,0 +1,72 @@
+{
+  "schema": "aideos.render/12",
+  "film": {
+    "id": "group-clip-misplaced",
+    "fps": 30,
+    "durationFrames": 30
+  },
+  "scene": {
+    "width": 1920,
+    "height": 1920
+  },
+  "formats": {
+    "long": {
+      "width": 1920,
+      "height": 1080
+    },
+    "reel": {
+      "width": 1080,
+      "height": 1920
+    }
+  },
+  "background": "#0A0A0B",
+  "assets": [],
+  "underlay": [
+    {
+      "kind": "group",
+      "id": "underlay-panel",
+      "visible": {
+        "fromFrame": 0,
+        "toFrame": 30
+      },
+      "x": 0,
+      "y": 0,
+      "scale": 1,
+      "rotation": 0,
+      "tracks": [
+        {
+          "property": "opacity",
+          "keyframes": [
+            {
+              "frame": 0,
+              "value": 0,
+              "ease": "linear"
+            },
+            {
+              "frame": 10,
+              "value": 1
+            }
+          ]
+        }
+      ],
+      "clip": {
+        "long": {
+          "x": 1152,
+          "y": 96,
+          "w": 672,
+          "h": 703
+        },
+        "reel": {
+          "x": 64,
+          "y": 518,
+          "w": 952,
+          "h": 384
+        }
+      },
+      "children": []
+    }
+  ],
+  "stage": [],
+  "overlay": [],
+  "audio": []
+}

@@ -745,6 +745,9 @@ pub struct GroupNode {
     pub scale: f64,
     pub rotation: f64,
     pub tracks: Vec<NodeTrack>,
+    /// `/12`: the box, per format and in the group's own coordinates, outside which its children are not drawn (absent: no clip).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub clip: Option<PerFormat<Rect>>,
     pub children: Vec<Node>,
 }
 
