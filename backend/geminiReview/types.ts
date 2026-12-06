@@ -68,6 +68,32 @@ export interface DeterministicVideoFacts {
   rawSummaryText: string;
 }
 
+/** One of the five yes/no points of the retention check as the tool counted it. */
+export interface RetentionPointResult {
+  /** What the reviewer answered (true only for an explicit boolean true). */
+  answer: boolean;
+  /** The timestamp the reviewer cited for this point, when it gave a valid one. */
+  timestamp: string | null;
+  /** True only when the reviewer answered yes AND cited a timestamp: a yes with no timestamp counts as false. */
+  holds: boolean;
+}
+
+/** The supplemental, report-only retention check (criterion 17). It sits outside criteria[], so it never moves the 12-criterion mean, the 9.0 bar, the 6 hard gates or the verdict. */
+export interface RetentionCheck {
+  /** "scored" when the reviewer returned the check, "skipped" when it did not (a skipped check never counts as a pass). */
+  status: "scored" | "skipped";
+  /** Always true: the check is reported and never gates. */
+  reportOnly: true;
+  /** The five points as counted (all false and without timestamps when skipped). */
+  points: Record<"a_open_loop" | "b_build" | "c_payoff" | "d_worth_it" | "e_closed", RetentionPointResult>;
+  /** How many of the five points hold. */
+  score: number;
+  /** Computed by the tool: score >= 4 AND c_payoff AND d_worth_it. Always false when skipped. */
+  passed: boolean;
+  /** Plain words on why the check passed, failed or was skipped. */
+  note: string;
+}
+
 /** One draw of the reviewer model over the same video bytes. */
 export interface ReviewDrawReport {
   /** 1 for the first draw, 2 for the one extra draw the verdict policy allows. */
@@ -81,6 +107,8 @@ export interface ReviewDrawReport {
   /** What this draw alone would have been: ACCEPT only at the bar with gates and timestamps held. */
   verdict: "ACCEPT" | "REVISE";
   criteria: CriterionEvaluation[];
+  /** This draw's supplemental retention check (report-only). Absent in reports written before the check existed. */
+  retentionCheck?: RetentionCheck;
   evaluatedAt: string;
 }
 
@@ -97,6 +125,8 @@ export interface GeminiReviewReport {
   summary: string;
   criteria: CriterionEvaluation[];
   feedback: ReviewFeedbackItem[];
+  /** The supplemental, report-only retention check (criterion 17) of the first draw. It is not part of criteria[] and never moves the criteria mean, the 9.0 bar, the hard gates or the verdict. Absent in reports written before the check existed. */
+  retentionCheck?: RetentionCheck;
   model: string;
   evaluatedAt: string;
   videoHash?: string;
