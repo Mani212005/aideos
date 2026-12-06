@@ -228,7 +228,7 @@ export function FilmPreviewCanvas({
       if (reason instanceof PreviewSessionGoneError) setReopen((n) => n + 1);
       else setError(reason instanceof Error ? reason.message : String(reason));
     };
-    // Draws the exact frame the playhead is on, coalescing seeks: only the latest wanted frame is fetched next.
+    // Draws the exact frame the playhead is on, coalescing seeks: one request in flight, and only the latest wanted frame is fetched next.
     const requestExact = (target: number) => {
       exactWanted = target;
       if (exactBusy || (drawn?.exact && drawn.frame === target)) return;
@@ -237,7 +237,9 @@ export function FilmPreviewCanvas({
         .then((shown) => {
           exactBusy = false;
           if (abort.signal.aborted) return shown.bitmap.close();
-          if (!controller.isPlaying() && controller.getCurrentFrame() === shown.frame) paint(shown);
+          // Every exact frame that lands while paused is shown, so a continuous scrub keeps moving; the canvas's frame number
+          // and the ready state still name the frame actually drawn, and the latest wanted frame is fetched next.
+          if (!controller.isPlaying()) paint(shown);
           shown.bitmap.close();
           setError(null);
           if (!controller.isPlaying() && exactWanted !== shown.frame) requestExact(exactWanted);
