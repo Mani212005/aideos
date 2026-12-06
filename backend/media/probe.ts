@@ -92,13 +92,15 @@ export interface FrameTimes {
   timeBase: [number, number];
   /** Every frame's presentation timestamp in the time base, sorted (presentation order). */
   pts: number[];
+  /** Whether the file also holds a sound track (any audio stream). */
+  sound: boolean;
 }
 
-// Reads a footage clip's first video stream: size, pixel format and colour tags, time base and every frame's presentation time (from the packets, without decoding).
+// Reads a footage clip's first video stream: size, pixel format and colour tags, time base and every frame's presentation time (from the packets, without decoding), and whether the file has a sound track.
 export function probeFrameTimes(file: string): FrameTimes {
   if (!fs.existsSync(file)) throw new Error(`no video at ${file}`);
-  const run = (args: string[]) => {
-    const r = spawnSyncBounded("ffprobe", ["-v", "error", "-select_streams", "v:0", ...args, "-of", "json", file], { encoding: "utf8", maxBuffer: 256 * 1024 * 1024 });
+  const run = (args: string[], streams = "v:0") => {
+    const r = spawnSyncBounded("ffprobe", ["-v", "error", "-select_streams", streams, ...args, "-of", "json", file], { encoding: "utf8", maxBuffer: 256 * 1024 * 1024 });
     if (r.error) throw new Error(`could not run ffprobe: ${r.error.message}. Install ffmpeg to probe videos.`);
     if (r.status !== 0) throw new Error(`ffprobe could not read ${file}: ${String(r.stderr).trim().slice(0, 300)}`);
     return JSON.parse(r.stdout) as { streams?: Array<Record<string, unknown>>; packets?: Array<{ pts?: number }> };
@@ -118,5 +120,6 @@ export function probeFrameTimes(file: string): FrameTimes {
     colorSpace: tag("color_space"),
     timeBase: [timeBase[0], timeBase[1]],
     pts: packets.map((p) => p.pts as number).sort((a, b) => a - b),
+    sound: (run(["-show_entries", "stream=index"], "a").streams ?? []).length > 0,
   };
 }

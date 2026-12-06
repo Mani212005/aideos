@@ -1,7 +1,7 @@
 /**
  * File Description: Footage in the Render IR emitter (native Phase 2 step P2.7): which shots hold a full-screen footage hero (the AnalogyInset `footageWiring.ts` wires a finished B-roll or an imported clip into), why a hero form is not drawn natively yet, where Blink paints the hero's `object-fit: cover` frame image (LayoutUnit arithmetic and pixel snapping), which source frame Remotion's `<OffthreadVideo>` shows at a film frame (its time, then the compositor's nearest presentation time), and the video asset a probed clip becomes. Pure functions; the clip's probe comes from the caller.
  * Inputs and outputs: shots, films, frame sizes and a clip's probe -> refusal reasons, the hero block, a pixel-snapped media rect, source frame indices and the `/9` video asset.
- * Used by: backend/renderIr/emit.ts (nativeSupport and the text cards), backend/nativeRenderer.ts (the probe's shape), backend/renderIr/emitFootage.test.ts.
+ * Used by: backend/renderIr/emit.ts (nativeSupport and the text cards), backend/renderIr/emitClipLanes.ts (footage sound), backend/nativeRenderer.ts (the probe's shape), backend/renderIr/emitFootage.test.ts.
  */
 
 import type { Block, Film, Shot } from "../../src/dl/schema";
@@ -24,6 +24,8 @@ export interface FootageProbe {
   timeBase: [number, number];
   /** The colour conversion Remotion's compositor applies to it. */
   color: { matrix: "bt601" | "bt709"; range: "limited" | "full" };
+  /** Whether the file holds a sound track, which Remotion mixes into the film wherever an `<OffthreadVideo>` plays it unmuted (P2.7b). */
+  sound: boolean;
 }
 
 /** Reads a clip's probe by its repo-relative path; throws when the clip cannot be drawn natively (the caller's refusal). */

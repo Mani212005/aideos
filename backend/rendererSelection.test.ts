@@ -39,8 +39,8 @@ function factories(options: { nativeFails?: boolean; nativeRefusesAtLoad?: strin
   return { made, remotion: make("remotion"), native: make("native") };
 }
 
-/** A film part native still refuses (imported footage sound, P2.7b); legacy music played this role until native mixed it. */
-const FOOTAGE_SOUND = { id: "clip-footage-audio", src: "videos/native-probe/footage.mp4", position: 0, start: 0, end: 2, volume: 1, channel: "external", linkedClipId: "clip-footage" };
+/** A film part native still refuses (a lower-third overlay card, P2.7b); imported footage sound and legacy music played this role until native mixed them. */
+const LOWER_THIRD = { id: "clip-lower-third", kind: "text", position: 0, start: 0, end: 2, opacity: 1, payload: { text: "A name", subtitle: "A role", size: "kicker", lowerThird: true } } as const;
 
 /** Stub delivery services so a RenderJob runs without ffmpeg. */
 const services: RenderServices = {
@@ -102,10 +102,10 @@ test("auto draws a supported film natively when the binary is built", () => {
 
 test("auto renders a refused film on Remotion with every reason native cannot draw it", () => {
   const f = factories();
-  const film = nativeSceneFilm({ audioClips: [FOOTAGE_SOUND] });
+  const film = nativeSceneFilm({ overlayClips: [LOWER_THIRD] });
   const choice = selectRenderer(film, "long", "auto", f, { binaryProblem: () => "the native renderer binary is not built" });
   assert.equal(choice.name, "remotion");
-  assert.match(choice.fallbackReason ?? "", /footage sound/);
+  assert.match(choice.fallbackReason ?? "", /lower-third/);
   assert.match(choice.fallbackReason ?? "", /binary is not built/);
   assert.deepEqual(f.made, ["remotion"], "the native renderer is never constructed");
 });
@@ -153,10 +153,10 @@ test("remotion is the kill switch: a supported film stays on Remotion", () => {
 
 test("native is required when asked for: a film it cannot draw is refused with every reason and nothing renders", () => {
   const f = factories();
-  const film = nativeSceneFilm({ audioClips: [FOOTAGE_SOUND] });
+  const film = nativeSceneFilm({ overlayClips: [LOWER_THIRD] });
   assert.throws(
     () => selectRenderer(film, "long", "native", f, { binaryProblem: () => "the native renderer binary is not built" }),
-    (error: Error) => /AIDEOS_RENDERER=native/.test(error.message) && /footage sound/.test(error.message) && /binary is not built/.test(error.message),
+    (error: Error) => /AIDEOS_RENDERER=native/.test(error.message) && /lower-third/.test(error.message) && /binary is not built/.test(error.message),
   );
   assert.deepEqual(f.made, []);
 });
@@ -164,7 +164,7 @@ test("native is required when asked for: a film it cannot draw is refused with e
 test("a render job chooses on the film it actually renders and records the renderer in its sidecar", async (t) => {
   for (const [label, prepared, expected] of [
     ["supported", nativeSceneFilm(), "native"],
-    ["refused after preparation", nativeSceneFilm({ audioClips: [FOOTAGE_SOUND] }), "remotion"],
+    ["refused after preparation", nativeSceneFilm({ overlayClips: [LOWER_THIRD] }), "remotion"],
   ] as const) {
     const f = factories();
     const messages: string[] = [];
@@ -178,7 +178,7 @@ test("a render job chooses on the film it actually renders and records the rende
     assert.equal(sidecar.renderer, expected, label);
     assert.equal(sidecar.profileSettingsApplied.codec, true, `${label}: the chosen renderer's applied settings are recorded`);
     assert.equal(messages.length, 1, label);
-    if (expected === "remotion") assert.match(messages[0], /Remotion renders "native-probe"; the native renderer cannot: .*footage sound/);
+    if (expected === "remotion") assert.match(messages[0], /Remotion renders "native-probe"; the native renderer cannot: .*lower-third/);
     else assert.match(messages[0], /native renderer draws "native-probe"/);
   }
 });

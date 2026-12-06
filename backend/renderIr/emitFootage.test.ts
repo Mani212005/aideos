@@ -12,7 +12,7 @@ import { compositorColor } from "../nativeRenderer";
 /** A constant-frame-rate probe the way ffprobe reports an mp4 written by x264 (time base 1/(fps x 1024)). */
 function cfrProbe(fps: number, frames: number): FootageProbe {
   const den = Math.round(fps * 1024);
-  return { sha256: "0".repeat(64), width: 320, height: 240, pts: Array.from({ length: frames }, (_, i) => i * 1024), timeBase: [1, den], color: { matrix: "bt601", range: "limited" } };
+  return { sha256: "0".repeat(64), width: 320, height: 240, pts: Array.from({ length: frames }, (_, i) => i * 1024), timeBase: [1, den], color: { matrix: "bt601", range: "limited" }, sound: false };
 }
 
 test("the source frame at each film frame is the one Remotion's compositor returned", () => {

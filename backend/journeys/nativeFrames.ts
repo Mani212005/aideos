@@ -1,7 +1,7 @@
 /**
  * File Description: Helpers for the journeys that check the native renderer (P4.5): stage a film's emitted Render IR package, draw one cold frame with the `aideos-render` binary (one process, nothing carried over from any other frame), average a frame down to the native golden scale, measure an exported video frame against a lossless frame, and measure the SSIM of a native frame against a Remotion frame on the stage (the parity bar of the native reports). Nothing here touches Remotion, Chrome or the Player.
  * Inputs and outputs: a film, a format and frame numbers, plus the release binary -> PNG files and raw RGB frames that the journeys compare.
- * Used by: backend/journeys/j1_pipeline.journey.ts (native determinism), backend/journeys/native_character_goldens.journey.ts, backend/journeys/pictures_stage.journey.ts, backend/journeys/svg_filters.journey.ts, backend/journeys/rail_off.journey.ts, backend/journeys/footage_hero.journey.ts.
+ * Used by: backend/journeys/j1_pipeline.journey.ts (native determinism), backend/journeys/native_character_goldens.journey.ts, backend/journeys/pictures_stage.journey.ts, backend/journeys/svg_filters.journey.ts, backend/journeys/rail_off.journey.ts, backend/journeys/footage_hero.journey.ts, backend/journeys/imported_footage.journey.ts.
  */
 
 import { execFileSync, spawnSync } from "node:child_process";

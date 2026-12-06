@@ -981,7 +981,7 @@ export function retimeAudioSync(
   return { filePath: outPath, durationSec };
 }
 
-/** Pre-renders all retimed audio tracks in a film so Remotion CLI can access them statically. */
+/** Pre-renders all retimed audio tracks in a film (the voiceover, timeline clips and the sound of sped up or slowed imported video clips) so either renderer can read them statically. */
 export function ensureRetimedAudio(film: Film): void {
   if (film.voiceover?.src && film.voiceover.speed && Math.abs(film.voiceover.speed - 1.0) > 0.001) {
     try {
@@ -998,6 +998,16 @@ export function ensureRetimedAudio(film: Film): void {
         } catch {
           // Best-effort pre-render
         }
+      }
+    }
+  }
+  // The native mixer plays an imported clip's own sound track at its speed from this copy (backend/renderIr/emitClipLanes.ts).
+  for (const clip of film.videoClips ?? []) {
+    if (clip.src && !clip.muted && clip.speed && Math.abs(clip.speed - 1.0) > 0.001) {
+      try {
+        retimeAudioSync(clip.src, clip.speed);
+      } catch {
+        // Best-effort pre-render: a clip with no sound track has nothing to retime
       }
     }
   }

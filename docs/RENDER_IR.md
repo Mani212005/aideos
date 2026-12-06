@@ -1,8 +1,8 @@
 <!--
-File Description: Reference for the Render IR `aideos.render/1`, its supersets through `aideos.render/10` (Three stage, pictures, 2D effects, colour and dash offset tracks, native transitions and particles, the underlay, svg nodes in the overlay, footage and the text shadow, the 3D projection of a stage svg node): the versioned, data-only boundary for the native renderer - its model, versioning and rejection rules, the stage3d node, the mesh file and the reference pose, the image node, colour tracks and the dash offset track, the `/6` transition and particles, the `/9` video asset, video node and text shadow, the `/10` projection, issue codes, shared fixtures, and commands for the TypeScript and Rust sides.
+File Description: Reference for the Render IR `aideos.render/1`, its supersets through `aideos.render/11` (Three stage, pictures, 2D effects, colour and dash offset tracks, native transitions and particles, the underlay, svg nodes in the overlay, footage and the text shadow, the 3D projection of a stage svg node, image nodes in the overlay): the versioned, data-only boundary for the native renderer - its model, versioning and rejection rules, the stage3d node, the mesh file and the reference pose, the image node, colour tracks and the dash offset track, the `/6` transition and particles, the `/9` video asset, video node and text shadow, the `/10` projection, the `/11` overlay picture, issue codes, shared fixtures, and commands for the TypeScript and Rust sides.
 -->
 
-# Render IR (`aideos.render/1` through `aideos.render/10`)
+# Render IR (`aideos.render/1` through `aideos.render/11`)
 
 The Render IR is the document boundary between the authoring layer (`film.json`, `design.json`,
 the scene compiler, the layout modules) and the native renderer. It carries everything a frame depends
@@ -59,6 +59,10 @@ P2.3 of Phase 2 added `aideos.render/10`: a strict superset of `/9` whose stage 
 layers of their own under it. The emitter writes `/10` only for a node-graph film seen through a camera angle other than
 `flat` or `top-down`; every other film is written as before. See [The 3D projection](#the-3d-projection-aideosrender10).
 
+P2.7b of Phase 2 added `aideos.render/11`: `/10`'s structure, with the overlay allowed to hold `image` nodes, drawn in frame
+space. The emitter writes `/11` only for a film with an image overlay clip (the editor's `film.overlayClips`); every other film
+is written as before. See [Pictures in the overlay](#pictures-in-the-overlay-aideosrender11).
+
 ## Where things live
 
 | Piece | Path |
@@ -72,6 +76,7 @@ layers of their own under it. The emitter writes `/10` only for a node-graph fil
 | Node-graph canvas emitter (`/5`, and `/10` for a camera angle) | `backend/renderIr/emitNodeGraph.ts` |
 | Theme texture emitter (the `/7` underlay) | `backend/renderIr/emitThemeTexture.ts` |
 | Footage emitter (the `/9` hero: which shots, Blink's cover rect, Remotion's frame choice) and the clip probe | `backend/renderIr/emitFootage.ts`, `backend/nativeRenderer.ts` (`probeFootage`) |
+| The editor's clip lanes (`/11` image overlays and the text overlays, the imported video clips' sound and every footage sound clip) and the image probe | `backend/renderIr/emitOverlayClips.ts`, `backend/renderIr/emitClipLanes.ts`, `backend/renderIr/imageFacts.ts`, `backend/nativeRenderer.ts` (`probeImage`) |
 | Stage3d emitter and reference pose | `backend/renderIr/emitStage3d.ts`, `backend/renderIr/stage3d.ts` |
 | Shared fixtures and their expected verdicts | `native/aideos-render-ir/fixtures/` (`valid/`, `invalid/`, `expectations.json`, `mesh/`) |
 | TypeScript tests | `backend/renderIr/renderIr.test.ts`, `mesh.test.ts`, `stage3d.test.ts`, `dots.test.ts` (dots-v1, P4.4) |
@@ -82,19 +87,19 @@ layers of their own under it. The emitter writes `/10` only for a node-graph fil
 
 ## Versioning and rejection
 
-A document starts with a supported `schema` from `aideos.render/1` through `aideos.render/10`.
+A document starts with a supported `schema` from `aideos.render/1` through `aideos.render/11`.
 The loader reads that field first:
 
 1. Not JSON: refused as `not_json`.
 2. Not an object, or no string `schema` field: refused as `invalid_document` with a `schema` issue.
-3. A string other than exactly `aideos.render/1`, `aideos.render/2`, `aideos.render/3`, `aideos.render/4`, `aideos.render/5`, `aideos.render/6`, `aideos.render/7`, `aideos.render/8`, `aideos.render/9` or `aideos.render/10`
-   (including `aideos.render/11`, `aideos.render/1.1` or a different case): refused as `unsupported_version` carrying the
-   string found and the versions this build reads (`supported`: `aideos.render/1, aideos.render/2, aideos.render/3, aideos.render/4, aideos.render/5, aideos.render/6, aideos.render/7, aideos.render/8, aideos.render/9, aideos.render/10`),
+3. A string other than exactly `aideos.render/1`, `aideos.render/2`, `aideos.render/3`, `aideos.render/4`, `aideos.render/5`, `aideos.render/6`, `aideos.render/7`, `aideos.render/8`, `aideos.render/9`, `aideos.render/10` or `aideos.render/11`
+   (including `aideos.render/12`, `aideos.render/1.1` or a different case): refused as `unsupported_version` carrying the
+   string found and the versions this build reads (`supported`: `aideos.render/1, aideos.render/2, aideos.render/3, aideos.render/4, aideos.render/5, aideos.render/6, aideos.render/7, aideos.render/8, aideos.render/9, aideos.render/10, aideos.render/11`),
    **before** the rest of the document is read, because a later version may have a different shape.
 4. Right version, wrong shape (a missing or unknown field, a wrong type, a bad colour, a frame that is
    not a whole number): refused as `invalid_document`, every issue listed. Each version is checked against
    its own schema, so a `/1` document that uses a `stage3d` node or a `mesh` asset, a `/2` document that uses
-   an `image` node, a `/3` or `/4` document that uses `colorTracks` or a `dashOffset` track, a document before `/7` with an `underlay`, a document before `/9` with a `video` asset or node or a text `shadow`, or a document before `/10` with a `projection`, is refused here (an svg node in the overlay of a document before `/8` is refused at step 5).
+   an `image` node, a `/3` or `/4` document that uses `colorTracks` or a `dashOffset` track, a document before `/7` with an `underlay`, a document before `/9` with a `video` asset or node or a text `shadow`, or a document before `/10` with a `projection`, is refused here (an svg node in the overlay of a document before `/8`, or an image node in the overlay of one before `/11`, is refused at step 5).
 5. Right shape, broken references or ranges: refused as `invalid_document`, every issue listed.
 
 The shape is closed: an unknown field is an error, never ignored. There are no defaults in the wire
@@ -445,7 +450,9 @@ placement, a source frame past the clip). `valid/projection.json` is the `/10` e
 matrix with a perspective, then cuts to none, with a card layer drawn through a render surface whose bounds change and a
 second layer); `v9-projection.json` is the same document as `/9` (refused by the schema), and `projection-references.json`
 breaks the projection rules once each (a missing ease, a layer naming an absent element, unordered bounds, an element named
-twice, a projection on an svg node in the overlay).
+twice, a projection on an svg node in the overlay). `valid/overlay-image.json` is the `/11` example (an image overlay clip: a
+pushed group in the overlay holding a faded group with an image node); `v10-overlay-image.json` is the same document as `/10`
+(refused at the image node's `kind`).
 
 `fixtures/expectations.json` states the verdict for every file. Both test suites assert the same
 thing: a structural failure has the code `schema` (a JSON Schema validator and zod word and locate those
@@ -570,3 +577,16 @@ The emitter writes it for a node-graph film seen through a camera angle (`backen
 one layer, each card as a layer with a surface, their bounds as Chrome lays them out (see NATIVE_RENDERER.md, P2.3).
 Fixtures: `valid/projection.json`, `invalid/v9-projection.json`, `invalid/projection-references.json`, and
 `invalid/unsupported-version.json`, whose example moved from `/10` to `/11`.
+
+## Pictures in the overlay (`aideos.render/11`)
+
+`/11` has `/10`'s structure; what changes is the cross-reference rule: the overlay may also hold `image` nodes, drawn in frame
+space (render pixels, no camera) where they sit in the overlay's order, placed, scaled, rotated and faded as a stage picture is,
+with the same pin and size checks on their asset. A `stage3d` node there is still refused. In a document before `/11` an image
+node in the overlay is refused as `node_not_allowed` at its `kind`.
+
+The emitter uses it for the editor's image overlay clips (native Phase 2 step P2.7b, `backend/renderIr/emitOverlayClips.ts`):
+each a group at the clip's opacity, shown over its Sequence, holding an image node over the pinned PNG or JPEG at the size
+Chrome gives the `<img>` (its natural size fitted inside 60% of the frame) and its payload's `scale`, all in one group pushed by
+the end card. Fixtures: `valid/overlay-image.json`, `invalid/v10-overlay-image.json`, and `invalid/unsupported-version.json`,
+whose example moved from `/11` to `/12`.
