@@ -6,6 +6,7 @@
 
 import path from "node:path";
 import type { Command } from "commander";
+import { environment } from "../env";
 import { callerWorkingDirectory } from "../paths";
 import { AssetRefusal, formatBytes } from "./limits";
 import { writablePackageDir } from "./package";
@@ -22,7 +23,7 @@ export function describeAsset(record: AssetRecord): string {
 
 /** The directory relative file arguments resolve against: the shell directory bin/aideos was started from (AIDEOS_CALLER_CWD), else the process directory. */
 function callerDirectory(): string {
-  return process.env.AIDEOS_CALLER_CWD || callerWorkingDirectory();
+  return environment.AIDEOS_CALLER_CWD || callerWorkingDirectory();
 }
 
 /** Registers `assets-add`, `assets-list` and `assets-retire` on the backend CLI. */
