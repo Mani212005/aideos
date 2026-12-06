@@ -511,7 +511,7 @@ function blockColumn(ctx: LayoutCtx, blocks: Block[], rect: { x: number; y: numb
   const items: ColumnItem[] = blocks.map((block) => {
     switch (block.c) {
       case "TextReveal": return { height: textRevealLayout(ctx, block, rect).blockH };
-      case "Body": return { height: bodyLayout(ctx, block).height };
+      case "Body": return { height: bodyLayout(ctx, block, rect).height };
       case "TokenStrip": return { height: tokenStripLayout(ctx, block, rect).height };
       case "Math": return { height: mathLayout(ctx, block, rect).height };
       case "Distribution": return { height: distributionHeight(ctx, block, rect.w) };
@@ -546,16 +546,15 @@ function bodySizes(layout: DLLayout): { fs: number; advance: number | undefined 
 
 /**
  * A Body block's layout (primitives.tsx `Body`, P2.5a): Geist at the body size in the muted colour, left-aligned (no panel
- * gives a centred `AlignContext`) in a box as wide as its text up to its measure (680 px on the long frame, the stage on the
- * reel) and centred in the stage, broken into lines as Chrome breaks `text-wrap: pretty` (backend/renderIr/bodyWrap.ts) on
+ * gives a centred `AlignContext`) in a box as wide as its text up to its measure (680 px on the long frame, its panel on the
+ * reel) and centred in its panel (the stage card for a frame shot), broken into lines as Chrome breaks `text-wrap: pretty` (backend/renderIr/bodyWrap.ts) on
  * Chrome's advances, each line `line-height` 1.5 (in 1/64 px). Words are placed one by one at Chrome's positions.
  */
-function bodyLayout(ctx: LayoutCtx, block: { text: string }) {
+function bodyLayout(ctx: LayoutCtx, block: { text: string }, rect: { x: number; y: number; w: number; h: number }) {
   const type = ctx.layout.type("body");
   const { fs, advance } = bodySizes(ctx.layout);
   const em = parseFloat(type.letterSpacing) || 0;
   const font = sansId(type.fontWeight);
-  const rect = stageRect(ctx);
   const measure = ctx.format === "long" ? ctx.layout.px(680) : rect.w;
   // CSS collapses runs of white space into one space between words. A line may end after a word, or inside one after a hyphen
   // or before a bracket (Chrome's break table, lineBreaks.ts): the paragraph is laid out in the pieces between those breaks.
@@ -576,8 +575,8 @@ function bodyLayout(ctx: LayoutCtx, block: { text: string }) {
 }
 
 /** Lays out a Body block from `top`: one text node per word at Chrome's positions, the block entering as one (rise and fade). */
-function bodyNodes(ctx: LayoutCtx, id: string, block: { text: string }, start: number, index: number, top: number): Node {
-  const { fs, em, font, rect, words, own, positions, boxW, starts, lineH } = bodyLayout(ctx, block);
+function bodyNodes(ctx: LayoutCtx, id: string, block: { text: string }, start: number, index: number, top: number, rect: { x: number; y: number; w: number; h: number }): Node {
+  const { fs, em, font, words, own, positions, boxW, starts, lineH } = bodyLayout(ctx, block, rect);
   const boxX = rect.x + (rect.w - boxW) / 2;
   const children: Node[] = [];
   starts.forEach((first, line) => {
@@ -1361,7 +1360,7 @@ function panelBlocks(ctx: LayoutCtx, t: TimedShot, id: string, panel: { x: numbe
     else if (block.c === "Plot") content.push(plotNodes(ctx, `${id}-b${i}`, block, contentStart, i, slot, span));
     else if (block.c === "LayerStack") content.push(layerStackNodes(ctx, `${id}-b${i}`, block, contentStart, i, slot, t.to - t.from, span));
     else if (block.c === "VectorSpace") content.push(vectorSpaceNodes(ctx, `${id}-b${i}`, block, contentStart, i, slot, t.to - t.from, span));
-    else if (block.c === "Body") content.push(bodyNodes(ctx, `${id}-b${i}`, block, contentStart, i, top));
+    else if (block.c === "Body") content.push(bodyNodes(ctx, `${id}-b${i}`, block, contentStart, i, top, panel));
     else if (isSimpleBlock(block)) {
       const size = simpleBlockLayout(ctx, block, panel.w);
       if (size.tooWide) throw new NativeUnsupportedError([`shot ${shot.id}: ${size.tooWide}`]);
