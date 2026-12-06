@@ -766,6 +766,7 @@ the fallback for everything not yet native:
 | P2.8d | the italic serif (Source Serif 4 Italic, vendored under `native/fonts/`) and the four devices that set it: `Math`, `Distribution`, `MatrixGrid` and `VectorSpace`, behind four parity journeys ([P2.8d](#p28d-the-italic-serif-and-its-four-blocks)) | done |
 | P2.8 | VectorSpace, Distribution, MatrixGrid and Math were the serif-font items; see P2.8d | done |
 | P2.8e | overlapping node-graph cards (a later card's backdrop blur over the earlier card laid under it) and the remaining SVG filters (P2.1b: none needed, so none added), behind `backend/journeys/node_graph_blur.journey.ts` ([P2.8e](#p28e-overlapping-node-graph-cards-and-the-remaining-svg-filters)); Render IR stays `/12` | done |
+| P2.8f | overlapping node-graph cards under the isometric, orbit, cinematic-tilt and low-angle cameras, and a chain of three overlapping cards on a flat or top-down camera, behind `backend/journeys/node_graph_blur.journey.ts`; the later card lit alone over its resting earlier card stays refused (measured and explained) ([P2.8f](#p28f-overlapping-cards-under-camera-angles-and-the-overlap-chain)); Render IR stays `/12` | done |
 | P2.7a | Render IR `/9` (the pinned `video` asset, the `video` node drawn in frame space, the text shadow) and the full-screen footage hero: ffmpeg decode with accurate seek and the compositor's own conversion, frame-exact against Remotion's `<OffthreadVideo>`, behind a parity journey ([P2.7](#p27-footage-heroes)) | done |
 | P2.7b | Render IR `/11` (image nodes in the overlay) and the editor's clip lanes: imported video clips in a 2D scene film (hidden under the scene's canvas, their sound mixed with trim, speed and volume), linked footage audio clips, footage heroes with sound, image overlays, headline and caption-size text overlays and standalone subtitle cues, behind a parity journey of picture and sound ([P2.7b](#p27b-clip-lanes-and-footage-sound)) | done |
 | P2.7c | Render IR `/12` (the group clip) and a footage hero on an `anchor` stage (the anchored panel growing from its seed and closing, over a scene and over a node graph), imported video clips under a Three stage (hidden under its ground plane, their sound mixed), behind a parity journey of picture and sound ([P2.7c](#p27c-anchored-heroes-and-clips-under-a-three-stage)) | done |
@@ -1156,7 +1157,7 @@ over an earlier card blurs that card. The emitter already drew the canvas colour
 box and mirrored at its edges, blurred, cut to the rounded box). `emitNodeGraphCanvas` now draws each card through
 `drawCard(index, prefix)`, and an earlier card that overlaps a later one (the lit card's 2% lift counts) is drawn into the later
 card's backdrop copy as well, whole (its shadows, backdrop, surface, border, chip and text, with its own entrance and lift tracks
-under an id prefix, as the edges already were), one overlapped earlier card at most per card (see below). Only the first drawing of a
+under an id prefix, as the edges already were), one overlapped earlier card at most per card in P2.8e ([P2.8f](#p28f-overlapping-cards-under-camera-angles-and-the-overlap-chain) owns the current limits). Only the first drawing of a
 card defines the filters, clips and gradients; its copies share them. The copy is also un-lifted: the lit card's 2% scale carries
 its clip and mirror lines but not what lies behind it (Chrome blurs the canvas as it is), so the copy carries the inverse scale
 about the card's centre. No Skia `save_layer` backdrop is needed: the SVG clip, mirror and `feGaussianBlur` that already draw the
@@ -1167,29 +1168,52 @@ out of the backdrop and the lit frames of the overlap fixture measured 0.9906 to
 under a Decoder card, then the Encoder lit alone, with the end card) compares the stage with Remotion's `swangle` Chrome at
 45, 120, 135, 195, 225, 255, 285, 315, 345, 405 and 440 in both formats, and asserts the renderer choice is native for both. Lowest
 scores: long 0.99552 (frame 120, a shot without the overlap), 0.99593 on the overlap frames; reel 0.99644. The same layout seen
-through a perspective angle (isometric and orbit) measured 0.9965 to 0.9984 in scratch runs only, which no committed journey repeats, so it is
-not claimed (see below).
+through a perspective angle (isometric and orbit) measured 0.9965 to 0.9984 in scratch runs only, which no committed journey repeated then, so it was
+not claimed ([P2.8f](#p28f-overlapping-cards-under-camera-angles-and-the-overlap-chain) measures it).
 
-**Still refused, with its reason.** Overlapping cards under any camera angle other than flat and top-down (isometric, orbit,
-cinematic-tilt, low-angle), whether set by the film theme or by a shot's `cameraAngle`, are refused until a journey measures them
-against Remotion at 0.995 or better: `nodeGraphCanvasReasons` names both cards, the shot and the angle, and the film stays on
-Remotion. A later card lit alone over its resting earlier card on a flat camera (a shot whose `look`
-names the later card and not the earlier one, with the cards overlapping) measured 0.9945 to 0.9947 against Remotion, below the
-0.995 bar, where the same layout with the cards apart measures 0.9954 to 0.9956. `nodeGraphCanvasReasons` names the later card,
-the earlier card and the shot, and the film stays on Remotion. Lighting the earlier card alone, or both, measured 0.9959 and up.
-
-A card that lies over more than one earlier card, or over an earlier card that itself overlaps an earlier card, is refused too. `nodeGraphCanvasReasons` bounds the
-card drawings each card expands to (itself plus, for every earlier card it overlaps, 9 copies of that card's own drawings: the box and its
-8 mirrors): one overlapped earlier card costs 10 drawings, the deepest nesting measured against Remotion, and a card whose
-bound exceeds 10 (`MAX_CARD_DRAWINGS`) stays on Remotion. That refuses three mutually overlapping cards (100), a chain of three
-where each overlaps only its neighbour (91) and a card over two earlier cards (19), until a depth-2 fixture is measured at 0.995 or
-better (a follow-up). The reason names the card.
+**Still refused.** P2.8e drew a card over one earlier card on a flat or top-down camera only. The cases it left on Remotion (overlap under the other camera angles, the later card lit alone over its resting earlier card, a card over more than one earlier card, a chain of three) are measured, drawn or refused with their reasons in [P2.8f](#p28f-overlapping-cards-under-camera-angles-and-the-overlap-chain), which owns the current rules.
 
 **SVG filters (P2.1b).** The filter subset is unchanged: `feGaussianBlur`, `feOffset`, `feFlood`, `feComposite` and `feMerge`. No
 scene, primitive or device in the repository needs `feColorMatrix`, `feBlend` or `feTurbulence`: the only use is the paper grain
 of `Film.tsx`, which Chrome draws as a flat darkening and `emitThemeTexture.ts` already lowers (P2.4b), and `svgDocument.ts` merely
 allows the tags in a scene asset (no committed asset uses them; the renderer's own refusal tests use `feColorMatrix` and
 `feTurbulence` on purpose). None was added speculatively; an asset that uses one is still refused by the loader with its reason.
+
+### P2.8f overlapping cards under camera angles and the overlap chain
+
+Slice 5d of the Remotion removal: the overlap cases P2.8e left on Remotion, measured one by one. The emitter is unchanged
+(`drawCard` already drew a card's backdrop copy, nested, under any projection); only `nodeGraphCanvasReasons` changed, and it
+admits exactly the shapes a committed journey measures. `native/aideos-render` and the Render IR (`/12`) are unchanged.
+
+**Camera angles.** `node_graph_blur.journey.ts` adds `test_fixtures/packages/node-graph-overlap-isometric`, `-orbit`,
+`-cinematic-tilt` and `-low-angle` (the `node-graph-overlap` film under each theme angle) and compares the stage with Remotion's
+`swangle` Chrome at 45, 135, 195, 210, 225, 255, 270, 285, 315, 330, 345, 360, 405 and 440 in both formats: every shot's midpoint,
+the overlap shot's arrival and hold, the lowest frames of a sweep of every 15th frame and one frame of the end card. The sweep
+(every 15th frame of both formats, 312 frames over the four angles) found no frame under 0.995; its lowest were 0.99652
+(cinematic-tilt reel 360, the cut into the end shot) and 0.99684 (cinematic-tilt long 330). Overlapping cards are drawn under
+every angle, whether the theme or a shot sets it.
+
+**The overlap chain.** `test_fixtures/packages/node-graph-overlap-chain` adds a Head card over the Decoder card, which lies over
+the Encoder card, and a shot that lights all three, so the Head card's backdrop draws the Decoder card with its own backdrop of
+the Encoder card (91 card drawings, a 3.7 MB long IR). It is measured at 45, 120, 135, 150, 225, 285, 315, 330, 345, 405, 450, 495
+and 530 in both formats; the sweep of every 15th frame found no frame under 0.995 (lowest 0.99552 at long 120, a shot without
+the overlap, as on the flat fixture; 0.99604 on the chain shot). `nodeGraphCanvasReasons` now refuses by shape instead of the
+`MAX_CARD_DRAWINGS` count of P2.8e: a card over more than one earlier card (naming them), a chain of more than three cards, and
+a chain of three seen through any angle other than flat or top-down (measured on a flat camera only).
+
+**The later card lit alone stays refused.** A shot that lights the later card alone over its resting earlier card measures, on
+the flat close-up of `node-graph-overlap` with the `back-lit` shot looking at the Decoder instead, 0.99474, 0.99512, 0.99491 and
+0.99466 at long 285, 315, 330 and 345 (reel 0.99687 and up); the same shot with the cards apart measures 0.99624 to 0.99633. The
+cause is not the backdrop's geometry: a blur deviation 2% smaller (the lift taken out of it) or the copy left un-lifted moves
+the score by under 0.0001, and leaving the copy's resting shadow out lowers it. Region by region, the loss sits in the resting
+Encoder card's own 145 degree gradient where the close-up zooms it to about 7 pixels per unit (0.9936 against 0.9988 for the
+canvas there with the cards apart) and in the blurred Encoder seen through the lit Decoder's 6 to 18% accent fill (0.9922 against
+0.9951). Both are smooth ramps where the two rasters differ by about one 8-bit level in a different pattern: Chrome's GPU raster
+dithers each gradient with its ordered matrix in the card's own render surface before compositing it, and blurs a backdrop of
+this radius (a deviation near 85 pixels) at a downscaled resolution and scales it back bilinearly, while the native raster
+dithers on the frame and blurs at full resolution. Matching that is a change to how the Rust raster draws every gradient and
+large blur, which every measured film depends on, so it is not made here: `nodeGraphCanvasReasons` keeps refusing that shot
+under every angle with the cards, the shot and the measured numbers named, and the film stays on Remotion.
 
 ### P2.6a the inset panel
 
@@ -1440,7 +1464,7 @@ as their oracle until a WASM preview exists ([P4.5 journeys](#p45-journeys-and-g
 
 ## Not yet native
 
-Node-graph films with overlapping cards under an isometric, orbit, cinematic-tilt or low-angle camera (not measured against Remotion yet), whose shot lights a later card alone over its resting earlier card on a flat camera, or with a card over more than one earlier card or over an earlier card that itself overlaps an earlier card (flat and angled node-graph films are native since P2.2c and P2.3, overlapping cards on a flat or top-down camera since [P2.8e](#p28e-overlapping-node-graph-cards-and-the-remaining-svg-filters)), devices other than the TokenStrip and the LayerStack ([P2.5b](#p25b-the-tokenstrip-device), [P2.5c](#p25c-the-layerstack-device)), inset forms other than the measured ones ([P2.6a](#p26a-the-inset-panel), [P2.6b](#p26b-the-inset-panel-on-a-camera-move)), panel stages and footage other than the full-screen and anchored hero and the clip lanes ([P2.7](#p27-footage-heroes) draws that one, [P2.7b](#p27b-clip-lanes-and-footage-sound) the clip lanes and footage sound and [P2.7c](#p27c-anchored-heroes-and-clips-under-a-three-stage) the anchored hero and the clips under a Three stage; Phase 2; its first steps, P2.1
+Node-graph films whose shot lights a later card alone over its resting earlier card (measured under the bar, see [P2.8f](#p28f-overlapping-cards-under-camera-angles-and-the-overlap-chain)), with a card over more than one earlier card or a chain of more than three overlapping cards, or with a chain of three seen through a perspective angle (flat and angled node-graph films are native since P2.2c and P2.3, overlapping cards on a flat or top-down camera since [P2.8e](#p28e-overlapping-node-graph-cards-and-the-remaining-svg-filters), under every angle and as a chain of three since P2.8f), devices other than the TokenStrip and the LayerStack ([P2.5b](#p25b-the-tokenstrip-device), [P2.5c](#p25c-the-layerstack-device)), inset forms other than the measured ones ([P2.6a](#p26a-the-inset-panel), [P2.6b](#p26b-the-inset-panel-on-a-camera-move)), panel stages and footage other than the full-screen and anchored hero and the clip lanes ([P2.7](#p27-footage-heroes) draws that one, [P2.7b](#p27b-clip-lanes-and-footage-sound) the clip lanes and footage sound and [P2.7c](#p27c-anchored-heroes-and-clips-under-a-three-stage) the anchored hero and the clips under a Three stage; Phase 2; its first steps, P2.1
 and P2.2a, draw the SVG filter subset of glows and drop shadows and the colour and dash offset tracks of `aideos.render/5`; P2.2b emits the flat-camera node-graph canvas, P2.2c draws flat node-graph films natively and P2.3 their camera angles, see [Phase 2](#phase-2-node-graph-films-and-the-rest)), GPU encoding of
 whole films (the GPU path renders stills), the editor preview, the Node addon, effects such as the paper curl,
 and nothing of the Three stage any more: the cel stage with any number of performers is carried by
