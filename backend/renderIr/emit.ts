@@ -145,9 +145,14 @@ const SUPPORTED_BLOCKS = new Set(["TextReveal", "StatCounter", "Body", "TokenStr
 /** The shared IR identifier rule applied to generated asset and node identifiers. */
 const IR_ID = new RegExp(ID_PATTERN);
 
+/** Body copy with CSS white space (space, tab, newline) collapsed to single spaces and trimmed; other Unicode spaces stay inside their word. */
+function collapseCssSpace(text: string): string {
+  return text.replace(/[ \t\r\n]+/g, " ").replace(/^ | $/g, "");
+}
+
 /** The first character of Body copy whose line breaks are not known (anything but printable ASCII, see lineBreaks.ts), or undefined when all are. */
 function firstUnmeasuredBodyChar(text: string): string | undefined {
-  return firstUnsupportedBreakChar(text.trim().replace(/\s+/g, " "));
+  return firstUnsupportedBreakChar(collapseCssSpace(text));
 }
 
 /**
@@ -537,7 +542,7 @@ function bodyLayout(ctx: LayoutCtx, block: { text: string }) {
   const measure = ctx.format === "long" ? ctx.layout.px(680) : rect.w;
   // CSS collapses runs of white space into one space between words. A line may end after a word, or inside one after a hyphen
   // or before a bracket (Chrome's break table, lineBreaks.ts): the paragraph is laid out in the pieces between those breaks.
-  const paragraph = block.text.trim().split(/\s+/).filter(Boolean).join(" ");
+  const paragraph = collapseCssSpace(block.text);
   // (A paragraph with a character outside printable ASCII is refused by nativeSupport; here it is split at its spaces only.)
   const pieces = firstUnsupportedBreakChar(paragraph) === undefined ? breakPieces(paragraph) : paragraph.split(" ").map((w, i, all) => ({ text: w, start: all.slice(0, i).reduce((n, v) => n + v.length + 1, 0) }));
   const words = pieces.map((piece) => piece.text);
