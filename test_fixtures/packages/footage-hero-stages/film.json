@@ -1,0 +1,244 @@
+{
+  "schemaVersion": "1.0.0",
+  "id": "footage-hero-stages",
+  "title": "Footage hero on inset and anchor stages (synthetic test fixture)",
+  "fps": 30,
+  "accent": "#635BFF",
+  "theme": {
+    "background": "smooth-dark",
+    "fontFamily": "geist",
+    "accent": "#635BFF"
+  },
+  "chapters": [
+    "Rack"
+  ],
+  "canvas": {
+    "nodes": [
+      {
+        "id": "rack",
+        "label": "Rack",
+        "x": 160,
+        "y": 200,
+        "w": 280,
+        "h": 124
+      },
+      {
+        "id": "work",
+        "label": "Work",
+        "x": 590,
+        "y": 200,
+        "w": 280,
+        "h": 124
+      }
+    ],
+    "edges": [
+      {
+        "from": "rack",
+        "to": "work"
+      }
+    ]
+  },
+  "shots": [
+    {
+      "id": "rack",
+      "ch": "Rack",
+      "dur": 1.5,
+      "stage": "none",
+      "look": "all",
+      "move": "cut",
+      "drift": false,
+      "zoom": 1,
+      "scriptText": "One rack holds the work.",
+      "speed": 1,
+      "blocks": []
+    },
+    {
+      "id": "anchor-pan",
+      "ch": "Rack",
+      "dur": 3.0,
+      "stage": "anchor",
+      "look": "rack",
+      "move": "pan",
+      "drift": false,
+      "zoom": 1,
+      "scriptText": "An anchored panel grows around the footage.",
+      "speed": 1,
+      "blocks": [
+        {
+          "c": "AnalogyInset",
+          "caption": "Test pattern",
+          "src": "videos/footage-hero/footage/broll-16fps.mp4",
+          "fullScreenHero": true
+        }
+      ],
+      "needsFootage": true
+    },
+    {
+      "id": "card",
+      "ch": "Rack",
+      "dur": 2.0,
+      "stage": "frame",
+      "look": "all",
+      "move": "pan",
+      "drift": false,
+      "zoom": 1,
+      "scriptText": "The rack holds the work.",
+      "speed": 1,
+      "blocks": [
+        {
+          "c": "TextReveal",
+          "text": "The rack holds the work",
+          "size": "headline",
+          "accentWord": "work"
+        }
+      ]
+    },
+    {
+      "id": "anchor-cut",
+      "ch": "Rack",
+      "dur": 2.5,
+      "stage": "anchor",
+      "look": "work",
+      "move": "cut",
+      "drift": false,
+      "zoom": 1,
+      "scriptText": "An anchored clip cuts straight in.",
+      "speed": 1,
+      "blocks": [
+        {
+          "c": "AnalogyInset",
+          "caption": "Generated signal",
+          "src": "videos/footage-hero/footage/clip-24fps-bt709.mp4",
+          "fullScreenHero": true
+        }
+      ],
+      "needsFootage": true
+    },
+    {
+      "id": "spine",
+      "ch": "Rack",
+      "dur": 1.5,
+      "stage": "none",
+      "look": "rack",
+      "move": "pan",
+      "drift": false,
+      "zoom": 1,
+      "scriptText": "Back to the rack.",
+      "speed": 1,
+      "blocks": []
+    },
+    {
+      "id": "anchor-end",
+      "ch": "Rack",
+      "dur": 2.5,
+      "stage": "anchor",
+      "look": "work",
+      "move": "pan",
+      "drift": false,
+      "zoom": 1,
+      "scriptText": "And an anchored clip ends the film.",
+      "speed": 1,
+      "blocks": [
+        {
+          "c": "AnalogyInset",
+          "caption": "Synthetic B-roll",
+          "src": "videos/footage-hero/footage/clip-24fps-bt709.mp4",
+          "fullScreenHero": true
+        }
+      ],
+      "needsFootage": true
+    }
+  ],
+  "scene": {
+    "schemaVersion": "1.0.0",
+    "sceneId": "footage-hero-stages",
+    "fps": 30,
+    "durationFrames": 390,
+    "sceneSize": {
+      "w": 1920,
+      "h": 1920
+    },
+    "background": {
+      "assetId": "background",
+      "svgSource": "videos/footage-hero-stages/visuals/canvas.svg",
+      "layer": 0,
+      "position": {
+        "x": 960,
+        "y": 960
+      },
+      "scale": 4.8,
+      "rotation": 0,
+      "opacity": 1
+    },
+    "props": [
+      {
+        "assetId": "rack",
+        "svgSource": "videos/footage-hero-stages/visuals/rack.svg",
+        "layer": 1,
+        "position": {
+          "x": 760,
+          "y": 700
+        },
+        "scale": 1.1,
+        "rotation": 0,
+        "opacity": 1,
+        "animation": {
+          "timelineId": "rack-motion",
+          "clips": [
+            {
+              "clipId": "rack-in",
+              "targets": [
+                "rack"
+              ],
+              "property": "opacity",
+              "from": 0,
+              "to": 1,
+              "startFrame": 0,
+              "durationFrames": 24,
+              "easing": "expoOut"
+            },
+            {
+              "clipId": "tile-a-move",
+              "targets": [
+                "tile-a"
+              ],
+              "property": "translateX",
+              "from": 0,
+              "to": 300,
+              "startFrame": 20,
+              "durationFrames": 60,
+              "easing": "expoInOut"
+            },
+            {
+              "clipId": "tile-b-move",
+              "targets": [
+                "tile-b"
+              ],
+              "property": "translateX",
+              "from": 0,
+              "to": 200,
+              "startFrame": 150,
+              "durationFrames": 80,
+              "easing": "expoInOut"
+            },
+            {
+              "clipId": "tile-c-move",
+              "targets": [
+                "tile-c"
+              ],
+              "property": "translateX",
+              "from": 0,
+              "to": 240,
+              "startFrame": 300,
+              "durationFrames": 80,
+              "easing": "expoInOut"
+            }
+          ]
+        }
+      }
+    ],
+    "actors": [],
+    "audioSource": "none",
+    "audioDurationMs": 13000
+  }
+}

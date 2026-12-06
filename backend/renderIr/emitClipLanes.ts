@@ -2,7 +2,7 @@
  * File Description: The editor's imported video clips and footage sound in the Render IR emitter (native Phase 2 step P2.7b).
  * Imported video clips (`film.videoClips`, Film.tsx `ImportedVideoLayer`: the base plate behind the canvas, each clip an
  * `<OffthreadVideo>` in its own Sequence, trimmed and played at its speed) never show in a 2D scene
- * film, whose SceneView paints its opaque canvas over the whole frame; under a node-graph canvas they do show, and a card's
+ * film, whose SceneView paints its opaque canvas over the whole frame, nor under a Three stage, whose ground plane does the same; under a node-graph canvas they do show, and a card's
  * `backdrop-filter` blurs them, which the canvas emitter cannot draw, so those films stay on Remotion. The sound Remotion mixes
  * from footage becomes IR audio clips: each unmuted imported clip's own sound track (its `<OffthreadVideo>` at its volume and
  * playback rate) and each full-screen footage hero's (its `<OffthreadVideo>` at full volume). Pure functions; each clip's probe
@@ -42,14 +42,16 @@ export function videoClipSoundSpan(clip: NonNullable<Film["videoClips"]>[number]
   return to > from ? { from, to } : null;
 }
 
-/** Why the film's imported video clips are not drawn natively, or none (a 2D scene film hides them under its canvas). */
+/**
+ * Why the film's imported video clips are not drawn natively, or none. A 2D scene film hides them under its canvas; so does a
+ * Three stage (P2.7c): `SceneStage` draws its ground plane, the scene SVG with its opaque canvas fill covering the whole frame,
+ * under the Three canvas, so the clips never show there either, in either renderer, and only their sound is mixed.
+ */
 export function videoClipReasons(film: Film): string[] {
   if (!film.videoClips?.length) return [];
   // A node-graph card blurs what lies behind it (`backdrop-filter`), which the canvas emitter draws as its opaque canvas colour
   // and edges; over footage that backdrop is the footage itself, which the canvas cannot see.
-  if (!film.scene) return ["imported video clips under a node-graph canvas are not drawn natively yet (a card's backdrop blur over the footage)"];
-  // A Three stage draws through its own surface; footage under it has not been measured against Remotion.
-  if (film.scene.renderer === "three") return ["imported video clips under a Three stage are not measured against Remotion yet"];
+  if (!film.scene) return ["imported video clips under a node-graph canvas are not drawn natively yet: the footage shows through the canvas and each card's backdrop-filter blurs it, which needs native backdrop blur (the node-graph blur slice)"];
   return [];
 }
 

@@ -44,7 +44,7 @@ test("invalid fixtures are refused with the verdict the Rust loader also gives",
     assert.equal(result.error.kind, want.kind, rel);
     if (want.kind === "unsupported_version" && result.error.kind === "unsupported_version") {
       assert.equal(result.error.found, want.found, rel);
-      assert.equal(result.error.supported, "aideos.render/1, aideos.render/2, aideos.render/3, aideos.render/4, aideos.render/5, aideos.render/6, aideos.render/7, aideos.render/8, aideos.render/9, aideos.render/10, aideos.render/11");
+      assert.equal(result.error.supported, "aideos.render/1, aideos.render/2, aideos.render/3, aideos.render/4, aideos.render/5, aideos.render/6, aideos.render/7, aideos.render/8, aideos.render/9, aideos.render/10, aideos.render/11, aideos.render/12");
     }
     if (want.kind === "invalid_document" && result.error.kind === "invalid_document") {
       const structural = want.issues.every((i) => i.path === undefined);
@@ -59,7 +59,7 @@ test("invalid fixtures are refused with the verdict the Rust loader also gives",
 });
 
 test("only the exact supported version string is read, and the rest of the document is not consulted for another", () => {
-  for (const found of ["aideos.render/0", "aideos.render/1.1", "aideos.render/12", "AIDEOS.RENDER/1", ""]) {
+  for (const found of ["aideos.render/0", "aideos.render/1.1", "aideos.render/13", "AIDEOS.RENDER/1", ""]) {
     const result = validateRenderIr({ schema: found });
     assert.ok(!result.ok && result.error.kind === "unsupported_version" && result.error.found === found, found);
   }

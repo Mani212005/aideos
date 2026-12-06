@@ -1,5 +1,5 @@
 /**
- * File Description: The Render IR emitter (R4 of the native renderer plan, P4.1 to P4.3 for the Three stage): turns one format of a scene film (film.json, its scene and SVG artwork, the delivery timeline and the layout tokens) into an `aideos.render/1` document the native renderer draws, an `aideos.render/2` document when the film has a Three stage (its stage3d node and mesh file come from emitStage3d.ts), or an `aideos.render/3` document when it places pictures (the illustrated stage: each raster asset becomes an image node over its pinned PNG). A node-graph film (no scene) has its canvas emitted as an `aideos.render/5` document (emitNodeGraph.ts, Phase 2 P2.2b, on for render jobs since P2.2c) under the flat camera, or as an `aideos.render/10` document with the canvas's 3D projection when a shot is seen through a CSS 3D camera angle (P2.3). A film whose card draws a Plot is written as `aideos.render/8` (an svg node in the overlay, emitPlot.ts, P2.8a); a film with footage as `aideos.render/9` (emitFootage.ts, P2.7); a film with an image overlay clip as `aideos.render/11` (an image node in the overlay, emitOverlayClips.ts, P2.7b), and the sound of imported video clips and footage heroes is mixed with the rest (emitClipLanes.ts, P2.7b). Every number is resolved here from the same modules the Remotion render reads (scene compiler clip semantics, camera track, `layoutFor`, `getEndCardLayout`, `deliveryTimeline`, motion constants), so the native picture follows the authored film rather than a second description of it. Text is measured with the native renderer's own fonts through an injected measurer, so layout and drawing share one set of metrics. Films that use something the native renderer does not draw yet are refused with every reason listed (`nativeSupport`), which is what lets callers fall back to Remotion.
+ * File Description: The Render IR emitter (R4 of the native renderer plan, P4.1 to P4.3 for the Three stage): turns one format of a scene film (film.json, its scene and SVG artwork, the delivery timeline and the layout tokens) into an `aideos.render/1` document the native renderer draws, an `aideos.render/2` document when the film has a Three stage (its stage3d node and mesh file come from emitStage3d.ts), or an `aideos.render/3` document when it places pictures (the illustrated stage: each raster asset becomes an image node over its pinned PNG). A node-graph film (no scene) has its canvas emitted as an `aideos.render/5` document (emitNodeGraph.ts, Phase 2 P2.2b, on for render jobs since P2.2c) under the flat camera, or as an `aideos.render/10` document with the canvas's 3D projection when a shot is seen through a CSS 3D camera angle (P2.3). A film whose card draws a Plot is written as `aideos.render/8` (an svg node in the overlay, emitPlot.ts, P2.8a); a film with footage as `aideos.render/9` (emitFootage.ts, P2.7); a film with an image overlay clip as `aideos.render/11` (an image node in the overlay, emitOverlayClips.ts, P2.7b); a film whose footage hero sits on an anchored panel that is not the whole frame as `aideos.render/12` (the panel's group clip, P2.7c), and the sound of imported video clips and footage heroes is mixed with the rest (emitClipLanes.ts, P2.7b). Every number is resolved here from the same modules the Remotion render reads (scene compiler clip semantics, camera track, `layoutFor`, `getEndCardLayout`, `deliveryTimeline`, motion constants), so the native picture follows the authored film rather than a second description of it. Text is measured with the native renderer's own fonts through an injected measurer, so layout and drawing share one set of metrics. Films that use something the native renderer does not draw yet are refused with every reason listed (`nativeSupport`), which is what lets callers fall back to Remotion.
  * Inputs and outputs: a Film, a format, the scene's SVG sources, a text measurer and whether the chapter rail shows (`showRail`, default true) -> a validated RenderIr plus the package files it references (fonts, artwork, audio) and the reasons a film is not supported.
  * Used by: backend/nativeRenderer.ts (prepare), backend/rendererSelection.ts (nativeSupport), backend/renderIr/emit.test.ts, backend/renderIr/emitNodeGraph.test.ts, backend/renderIr/stage3d.test.ts.
  */
@@ -30,7 +30,7 @@ import { getRetimedAudioRelPath } from "../../src/dl/audio/retime";
 import { buildVoiceTimeline } from "../../src/dl/audio/voiceActivity";
 import { compositionMusicVolume, dbGain, effectDuckGain, effectGain, isLibrarySource, LEGACY_EFFECT_SEC, mixSections, sectionEnvelope, soundtrackItem, soundtrackItemSrc, speechGain, usesSectionMixer } from "../../src/dl/audio/sectionMixer";
 import { calculateDuckingVolume, voiceLevel } from "../../src/dl/audio/ducking";
-import { RENDER_IR_VERSION, RENDER_IR_VERSION_2, RENDER_IR_VERSION_3, RENDER_IR_VERSION_5, RENDER_IR_VERSION_7, RENDER_IR_VERSION_8, RENDER_IR_VERSION_9, RENDER_IR_VERSION_10, RENDER_IR_VERSION_11, ELEMENT_PROPERTIES, IMAGE_ELEMENT_PROPERTIES, ID_PATTERN, type Keyframe, type Node, type RenderIr, type Asset } from "./schema";
+import { RENDER_IR_VERSION, RENDER_IR_VERSION_2, RENDER_IR_VERSION_3, RENDER_IR_VERSION_5, RENDER_IR_VERSION_7, RENDER_IR_VERSION_8, RENDER_IR_VERSION_9, RENDER_IR_VERSION_10, RENDER_IR_VERSION_11, RENDER_IR_VERSION_12, ELEMENT_PROPERTIES, IMAGE_ELEMENT_PROPERTIES, ID_PATTERN, type Keyframe, type Node, type RenderIr, type Asset } from "./schema";
 import { rasterElementIds } from "../../src/dl/scene/raster";
 import { validateRenderIr } from "./validate";
 import { cssColor, hexAlpha, linearKeyframes, rgbHex } from "./irValues";
@@ -48,7 +48,7 @@ export { cssColor, hexAlpha, linearKeyframes };
 import { emitStage3d, stage3dCarryReasons, STAGE_MESH_PATH, type EmittedStage3d } from "./emitStage3d";
 import { emitNodeGraphCanvas, nodeGraphCanvasReasons } from "./emitNodeGraph";
 import { canvasBehindGraph, themeTexture } from "./emitThemeTexture";
-import { analogyInsetReasons, footageAsset, footagePackagePath, heroBlockOf, heroMediaRect, isFootageHeroShot, sourceFrameAt, type FootageProber } from "./emitFootage";
+import { analogyInsetReasons, footageAsset, footagePackagePath, heroBlockOf, heroMediaRect, heroPanelAt, isFootageHeroShot, snappedPanelRect, sourceFrameAt, type FootageProber, type PanelRect } from "./emitFootage";
 import { footageSounds, videoClipReasons } from "./emitClipLanes";
 import { overlayClipLayer, overlayClipReasons, overlayTextBox, type ImageProber } from "./emitOverlayClips";
 
@@ -205,12 +205,14 @@ export function nativeSupport(film: Film, format: NativeFormat): string[] {
   reasons.push(...audioReasons(film));
   const frameSize = FORMAT_SIZE[format];
   const frameLayout = frameSize ? layoutFor(frameSize.width, frameSize.height, theme) : undefined;
-  for (const shot of film.shots) {
-    // P2.7: a full-screen AnalogyInset playing a video on a `frame` stage (the footage hero `footageWiring.ts` wires a B-roll
-    // or an imported clip into) is drawn natively; it covers the whole frame, so the shot's other blocks are never seen and
-    // are not checked. Every other AnalogyInset form stays on Remotion. A shot marked `needsFootage` with no clip wired in
-    // yet draws as any other shot (Film.tsx never reads the flag).
-    if (frameLayout) reasons.push(...analogyInsetReasons(film, shot, format, Number(frameLayout.label(14).fontSize), frameLayout.margin.left, frameSize.width));
+  const shotTimeline = buildTimeline(film);
+  for (const t of shotTimeline) {
+    const shot = t.shot;
+    // P2.7 and P2.7c: a full-screen AnalogyInset playing a video (the footage hero `footageWiring.ts` wires a B-roll or an
+    // imported clip into) on a `frame` or `anchor` stage is drawn natively; it covers its whole panel (z-index 50, clipped by
+    // the panel), so the shot's other blocks are never seen and are not checked. Every other AnalogyInset form stays
+    // on Remotion. A shot marked `needsFootage` with no clip wired in yet draws as any other shot (Film.tsx never reads the flag).
+    if (frameLayout && (format === "long" || format === "reel")) reasons.push(...analogyInsetReasons(film, shotTimeline, t, format, Number(frameLayout.label(14).fontSize), frameLayout.margin.left, frameSize));
     if (shot.stage === "none") {
       // P2.5e: Film.tsx's `Stage` draws nothing for a `none` stage, so its blocks never reach the frame (the screenplay
       // compiler leaves primitive blocks on such shots). The one exception, a full-screen AnalogyInset hero played from a
@@ -1228,14 +1230,15 @@ function textCards(ctx: LayoutCtx, timeline: TimedShot[], storyFrames: number, t
   for (const t of timeline) {
     const shot: Shot = t.shot;
     const inset = shot.stage === "inset";
-    if ((shot.stage !== "frame" && !inset) || (!inset && shot.blocks.length === 0)) continue;
+    const hero = isFootageHeroShot(shot);
+    if (!hero && ((shot.stage !== "frame" && !inset) || (!inset && shot.blocks.length === 0))) continue;
     // The last shot stays on screen under the end card (Film.tsx freezes the story's last frame).
     const span = { from: t.from, to: t.to >= storyFrames ? total : Math.min(t.to, total) };
     if (span.to <= span.from) continue;
     const id = `card-${t.index}`;
-    // P2.7: a footage hero covers the whole frame (and so the shot's other blocks and the scene's text scrim).
-    if (isFootageHeroShot(shot)) {
-      cards.push({ kind: "group", id, visible: { fromFrame: span.from, toFrame: span.to }, x: 0, y: 0, scale: 1, rotation: 0, tracks: [], children: footageHeroNodes(ctx, id, t, span, storyFrames) });
+    // P2.7 and P2.7c: a footage hero covers its whole panel (and so the shot's other blocks and the scene's text scrim).
+    if (hero) {
+      cards.push(...footageHeroGroups(ctx, id, timeline, t, span, storyFrames));
       continue;
     }
     // A card printed onto a scene has a scrim band behind its type; a node-graph film's frame panel has none (Film.tsx).
@@ -1332,14 +1335,53 @@ function textCards(ctx: LayoutCtx, timeline: TimedShot[], storyFrames: number, t
 }
 
 /**
- * The full-screen footage hero (devices.tsx AnalogyInset with `fullScreenHero` and a video `src`, inside Film.tsx's frame
- * panel): the canvas colour, the clip's frame at Blink's `object-fit: cover` rect (`object-position: 50% 45%`, pixel-snapped)
- * as a video node whose frames track is the frame `<OffthreadVideo>` shows (its Sequence starts with the shot; through the end
- * card the story's last frame holds), and `getFullScreenHeroLayout`'s scrim and caption: the uppercase mono label with its text
- * shadow, placed against the burned-in caption card of the shot (nativeSupport refuses a hero whose caption card could change
- * sides inside the shot).
+ * A footage hero's shot as overlay groups. On a `frame` stage the hero fills the frame (P2.7): one group, as before. On an `anchor`
+ * stage (P2.7c) it fills Film.tsx's panel (`heroPanelAt`), which clips it (`overflow: hidden`) and fades it open and closed off a
+ * cut. The frames are cut into runs over which the panel's box holds (the panel grows frame by frame over its open, holds the
+ * whole frame, and shrinks frame by frame over its close), each run one group, the panel's opacity as a track over the run, and
+ * clipped to the panel's pixel-snapped box by a `/12` group clip unless that box is the whole frame.
  */
-function footageHeroNodes(ctx: LayoutCtx, id: string, t: TimedShot, span: { from: number; to: number }, storyFrames: number): Node[] {
+function footageHeroGroups(ctx: LayoutCtx, id: string, timeline: TimedShot[], t: TimedShot, span: { from: number; to: number }, storyFrames: number): Node[] {
+  const { width, height } = ctx;
+  const visible = (from: number, to: number) => ({ fromFrame: from, toFrame: to });
+  if (t.shot.stage === "frame") {
+    return [{ kind: "group", id, visible: visible(span.from, span.to), x: 0, y: 0, scale: 1, rotation: 0, tracks: [], children: footageHeroNodes(ctx, id, t, span, storyFrames, { x: 0, y: 0, w: width, h: height }) }];
+  }
+  const panelAt = (f: number) => heroPanelAt(ctx.film, timeline, t, f, { width, height });
+  const runs: Array<{ from: number; to: number; rect: PanelRect }> = [];
+  for (let f = span.from; f < span.to; f++) {
+    const rect = panelAt(f).rect;
+    const last = runs[runs.length - 1];
+    if (last && last.rect.x === rect.x && last.rect.y === rect.y && last.rect.w === rect.w && last.rect.h === rect.h) last.to = f + 1;
+    else runs.push({ from: f, to: f + 1, rect });
+  }
+  return runs.map((run, k) => {
+    const gid = runs.length === 1 ? id : `${id}-p${k}`;
+    const opacities = Array.from({ length: run.to - run.from }, (_, i) => panelAt(run.from + i).opacity);
+    const fading = opacities.some((o) => o !== 1);
+    // One frame's panel holds one opacity; a longer run carries the panel's fade as a per-frame track.
+    const fade = !fading ? {} : run.to - run.from === 1 ? { opacity: opacities[0] } : { tracks: [motionTrack("opacity", (f) => panelAt(Math.min(f, run.to - 1)).opacity, run.from, run.to - 1)] };
+    const clip = snappedPanelRect(run.rect);
+    const whole = clip.x <= 0 && clip.y <= 0 && clip.x + clip.w >= width && clip.y + clip.h >= height;
+    return {
+      kind: "group" as const, id: gid, visible: visible(run.from, run.to), x: 0, y: 0, scale: 1, rotation: 0, tracks: [],
+      ...fade,
+      ...(whole ? {} : { clip: { [ctx.format]: clip } }),
+      children: footageHeroNodes(ctx, gid, t, run, storyFrames, run.rect),
+    };
+  });
+}
+
+/**
+ * The full-screen footage hero (devices.tsx AnalogyInset with `fullScreenHero` and a video `src`) filling its panel (`panel`,
+ * render pixels: the whole frame on a `frame` stage): the canvas colour over the panel's snapped box, the clip's frame at
+ * Blink's `object-fit: cover` rect in the panel (`object-position: 50% 45%`, pixel-snapped) as a video node whose frames track
+ * is the frame `<OffthreadVideo>` shows (its Sequence starts with the shot; through the end card the story's last frame holds),
+ * and `getFullScreenHeroLayout`'s scrim over the panel and caption from the panel's corner: the uppercase mono label with its
+ * text shadow, placed against the burned-in caption card of the shot (nativeSupport refuses a hero whose caption card could
+ * change sides inside the shot).
+ */
+function footageHeroNodes(ctx: LayoutCtx, id: string, t: TimedShot, span: { from: number; to: number }, storyFrames: number, panel: PanelRect): Node[] {
   const hero = heroBlockOf(t.shot)!;
   if (!ctx.probeFootage) throw new Error(`shot ${t.shot.id} plays footage, and the emitter was given no way to read it`);
   const src = hero.src!;
@@ -1351,7 +1393,7 @@ function footageHeroNodes(ctx: LayoutCtx, id: string, t: TimedShot, span: { from
   }
   const { width, height, layout } = ctx;
   const canvas = ctx.tokens.canvas;
-  const full = { [ctx.format]: { x: 0, y: 0, w: width, h: height } };
+  const full = { [ctx.format]: snappedPanelRect(panel) };
   const storyLast = Math.max(0, storyFrames - 1);
   const frames = linearKeyframes((f) => sourceFrameAt(probe, Math.min(f, storyLast) - t.from, ctx.fps), span.from, span.to - 1);
   const size = Number(layout.label(14).fontSize);
@@ -1363,7 +1405,7 @@ function footageHeroNodes(ctx: LayoutCtx, id: string, t: TimedShot, span: { from
   });
   const nodes: Node[] = [
     { kind: "rect", id: `${id}-ground`, fill: canvas, radius: 0, tracks: [], placement: full },
-    { kind: "video", id: `${id}-video`, asset: assetId, frames, tracks: [], placement: { [ctx.format]: heroMediaRect(width, height, probe.width, probe.height) } },
+    { kind: "video", id: `${id}-video`, asset: assetId, frames, tracks: [], placement: { [ctx.format]: heroMediaRect(panel.w, panel.h, probe.width, probe.height, panel.x, panel.y) } },
     {
       // `heroScrimGradient` writes each stop at a whole percent.
       kind: "rect", id: `${id}-scrim`, radius: 0, tracks: [],
@@ -1379,7 +1421,7 @@ function footageHeroNodes(ctx: LayoutCtx, id: string, t: TimedShot, span: { from
     nodes.push({
       kind: "text", id: `${id}-caption`, text, font, color: hexAlpha(ctx.tokens.ink, 0.72), align: "left", lineHeight: lineH / size, letterSpacing: 0.14, tracks: [],
       shadow: { dx: 0, dy: layout.px(2), blur: layout.px(12), color: hexAlpha(canvas, 0.9) },
-      placement: { [ctx.format]: { x: heroLayout.caption.left, y: top, w: ctx.width_({ text, font, size, letterSpacing: 0.14 * size }) + size, h: lineH, fontSize: size } },
+      placement: { [ctx.format]: { x: panel.x + heroLayout.caption.left, y: panel.y + top, w: ctx.width_({ text, font, size, letterSpacing: 0.14 * size }) + size, h: lineH, fontSize: size } },
     });
   }
   return nodes;
@@ -1620,8 +1662,10 @@ function build(input: EmitInput, width_: LayoutCtx["width_"], metrics: LayoutCtx
   const overlaySvg = ctx.extras.assets.length > 0;
   // An image overlay puts an image node in the overlay, which `/11` adds (a strict superset of `/10`).
   const overlayImage = overlayClips !== null;
+  // A footage hero in an inset or anchored panel is clipped to it by a group clip, which `/12` adds (a strict superset of `/11`).
+  const clipped = hasGroupClip(overlay);
   const ir: RenderIr = {
-    schema: overlayImage ? RENDER_IR_VERSION_11 : stagePart.schema === RENDER_IR_VERSION_10 ? RENDER_IR_VERSION_10 : footage ? RENDER_IR_VERSION_9 : overlaySvg ? RENDER_IR_VERSION_8 : texture ? RENDER_IR_VERSION_7 : stagePart.schema,
+    schema: clipped ? RENDER_IR_VERSION_12 : overlayImage ? RENDER_IR_VERSION_11 : stagePart.schema === RENDER_IR_VERSION_10 ? RENDER_IR_VERSION_10 : footage ? RENDER_IR_VERSION_9 : overlaySvg ? RENDER_IR_VERSION_8 : texture ? RENDER_IR_VERSION_7 : stagePart.schema,
     film: { id: film.id, fps, durationFrames: total },
     scene: stagePart.sceneSize,
     formats: { [format]: { width, height } },
@@ -1635,6 +1679,11 @@ function build(input: EmitInput, width_: LayoutCtx["width_"], metrics: LayoutCtx
     audio: audio.clips,
   };
   return { ir, files: [...stagePart.files, ...(texture ? [texture.file] : []), ...ctx.extras.files] };
+}
+
+/** Whether any group in a node tree clips its children (a `/12` group clip). */
+function hasGroupClip(nodes: Node[]): boolean {
+  return nodes.some((n) => n.kind === "group" && (n.clip !== undefined || hasGroupClip(n.children)));
 }
 
 /** One build of a document, with the generated package files its stage needs (a node-graph film's canvas artwork). */
