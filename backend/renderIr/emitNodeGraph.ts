@@ -642,8 +642,8 @@ function liftedBoxesOverlap(a: { x: number; y: number; w: number; h: number }, b
   return p.x0 < q.x1 && q.x0 < p.x1 && p.y0 < q.y1 && q.y0 < p.y1;
 }
 
-/** Most card drawings one card may expand to (itself plus its nested backdrop copies): two mutually overlapping cards need 10, three need 100. */
-const MAX_CARD_DRAWINGS = 100;
+/** Most card drawings one card may expand to (itself plus its nested backdrop copies): one overlapped earlier card needs 10, the deepest nesting measured against Remotion; deeper clusters (three mutually overlapping cards, a chain of three) stay on Remotion until a depth-2 fixture is measured. */
+const MAX_CARD_DRAWINGS = 10;
 
 /** Upper bound on the card drawings `drawCard` makes for each card: itself plus, for every earlier card it overlaps, the 9 backdrop copies (the box and its 8 mirrors) of that card's own drawings. */
 function cardDrawingCounts(nodes: ReadonlyArray<{ x: number; y: number; w: number; h: number }>): number[] {
@@ -675,6 +675,6 @@ export function nodeGraphCanvasReasons(film: Film): string[] {
     }
   }));
   const tooDeep = cardDrawingCounts(nodes).findIndex((count) => count > MAX_CARD_DRAWINGS);
-  if (tooDeep >= 0) reasons.push(`the node-graph card "${nodes[tooDeep].id}" lies over so many overlapping earlier cards that its backdrop blur would draw more than ${MAX_CARD_DRAWINGS} card copies, so it is not drawn natively`);
+  if (tooDeep >= 0) reasons.push(`the node-graph card "${nodes[tooDeep].id}" lies over overlapping earlier cards nested deeper than one (its backdrop blur would draw more than ${MAX_CARD_DRAWINGS} card drawings), a depth that is not measured against Remotion, so it is not drawn natively`);
   return reasons;
 }

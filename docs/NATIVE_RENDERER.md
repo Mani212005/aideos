@@ -1174,10 +1174,12 @@ names the later card and not the earlier one, with the cards overlapping) measur
 0.995 bar, where the same layout with the cards apart measures 0.9954 to 0.9956. `nodeGraphCanvasReasons` names the later card,
 the earlier card and the shot, and the film stays on Remotion. Lighting the earlier card alone, or both, measured 0.9959 and up.
 
-A card that lies over so many overlapping earlier cards that its nested backdrop copies would exceed 100 card drawings
-(`MAX_CARD_DRAWINGS`) is refused too: each earlier card it overlaps is drawn 9 times (the box and its 8 mirrors), so two
-mutually overlapping cards cost 10 drawings, three cost 100 and four cost 1000. `nodeGraphCanvasReasons` names the card and
-the film stays on Remotion rather than emit a huge SVG.
+A card that lies over overlapping earlier cards nested deeper than one is refused too. `nodeGraphCanvasReasons` bounds the
+card drawings each card expands to (itself plus, for every earlier card it overlaps, 9 copies of that card's own drawings: the box and its
+8 mirrors): one overlapped earlier card costs 10 drawings, the deepest nesting measured against Remotion, and a card whose
+bound exceeds 10 (`MAX_CARD_DRAWINGS`) stays on Remotion. That refuses three mutually overlapping cards (100), a chain of three
+where each overlaps only its neighbour (91) and a card over two earlier cards (19), until a depth-2 fixture is measured at 0.995 or
+better (a follow-up). The reason names the card.
 
 **SVG filters (P2.1b).** The filter subset is unchanged: `feGaussianBlur`, `feOffset`, `feFlood`, `feComposite` and `feMerge`. No
 scene, primitive or device in the repository needs `feColorMatrix`, `feBlend` or `feTurbulence`: the only use is the paper grain
@@ -1434,7 +1436,7 @@ as their oracle until a WASM preview exists ([P4.5 journeys](#p45-journeys-and-g
 
 ## Not yet native
 
-Node-graph films whose shot lights a later card alone over its resting earlier card on a flat camera, or with four or more mutually overlapping cards (flat and angled node-graph films are native since P2.2c and P2.3, overlapping cards since [P2.8e](#p28e-overlapping-node-graph-cards-and-the-remaining-svg-filters)), devices other than the TokenStrip and the LayerStack ([P2.5b](#p25b-the-tokenstrip-device), [P2.5c](#p25c-the-layerstack-device)), inset forms other than the measured ones ([P2.6a](#p26a-the-inset-panel), [P2.6b](#p26b-the-inset-panel-on-a-camera-move)), panel stages and footage other than the full-screen and anchored hero and the clip lanes ([P2.7](#p27-footage-heroes) draws that one, [P2.7b](#p27b-clip-lanes-and-footage-sound) the clip lanes and footage sound and [P2.7c](#p27c-anchored-heroes-and-clips-under-a-three-stage) the anchored hero and the clips under a Three stage; Phase 2; its first steps, P2.1
+Node-graph films whose shot lights a later card alone over its resting earlier card on a flat camera, or with a card over overlapping earlier cards nested deeper than one (flat and angled node-graph films are native since P2.2c and P2.3, overlapping cards since [P2.8e](#p28e-overlapping-node-graph-cards-and-the-remaining-svg-filters)), devices other than the TokenStrip and the LayerStack ([P2.5b](#p25b-the-tokenstrip-device), [P2.5c](#p25c-the-layerstack-device)), inset forms other than the measured ones ([P2.6a](#p26a-the-inset-panel), [P2.6b](#p26b-the-inset-panel-on-a-camera-move)), panel stages and footage other than the full-screen and anchored hero and the clip lanes ([P2.7](#p27-footage-heroes) draws that one, [P2.7b](#p27b-clip-lanes-and-footage-sound) the clip lanes and footage sound and [P2.7c](#p27c-anchored-heroes-and-clips-under-a-three-stage) the anchored hero and the clips under a Three stage; Phase 2; its first steps, P2.1
 and P2.2a, draw the SVG filter subset of glows and drop shadows and the colour and dash offset tracks of `aideos.render/5`; P2.2b emits the flat-camera node-graph canvas, P2.2c draws flat node-graph films natively and P2.3 their camera angles, see [Phase 2](#phase-2-node-graph-films-and-the-rest)), GPU encoding of
 whole films (the GPU path renders stills), the editor preview, the Node addon, effects such as the paper curl,
 and nothing of the Three stage any more: the cel stage with any number of performers is carried by
