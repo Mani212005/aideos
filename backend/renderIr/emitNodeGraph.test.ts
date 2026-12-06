@@ -139,10 +139,10 @@ test("overlapping node-graph cards are drawn, except a later card lit alone over
   // Without a shot that lights the later card alone, the overlapping cards are drawn.
   const drawn = JSON.parse(fs.readFileSync(path.resolve(__dirname, "../../test_fixtures/packages/node-graph-overlap/film.json"), "utf8")) as Film;
   for (const format of ["long", "reel"] as const) assert.deepEqual(nativeSupport(drawn, format), []);
-  // A card over overlapping earlier cards nested deeper than one is not drawn: no depth-2 cluster is measured against Remotion.
+  // A card over more than one earlier card, or over an earlier card that itself overlaps an earlier card, is not drawn: no such cluster is measured against Remotion.
   const nested = { ...drawn, canvas: { ...drawn.canvas, nodes: [...drawn.canvas.nodes, { id: "top", label: "Head", sub: "Final", x: 120, y: 120, w: 220, h: 100 }] } } as Film;
   for (const format of ["long", "reel"] as const) {
     const reasons = nativeSupport(nested, format);
-    assert.deepEqual(reasons, ['the node-graph card "top" lies over overlapping earlier cards nested deeper than one (its backdrop blur would draw more than 10 card drawings), a depth that is not measured against Remotion, so it is not drawn natively']);
+    assert.deepEqual(reasons, ['the node-graph card "top" lies over more than one earlier card, or over an earlier card that itself overlaps an earlier card (its backdrop blur would draw more than 10 card drawings), a case that is not measured against Remotion, so it is not drawn natively']);
   }
 });

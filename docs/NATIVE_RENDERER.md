@@ -1156,7 +1156,7 @@ over an earlier card blurs that card. The emitter already drew the canvas colour
 box and mirrored at its edges, blurred, cut to the rounded box). `emitNodeGraphCanvas` now draws each card through
 `drawCard(index, prefix)`, and an earlier card that overlaps a later one (the lit card's 2% lift counts) is drawn into the later
 card's backdrop copy as well, whole (its shadows, backdrop, surface, border, chip and text, with its own entrance and lift tracks
-under an id prefix, as the edges already were), nested when that card is itself over an earlier one. Only the first drawing of a
+under an id prefix, as the edges already were), one overlapped earlier card at most per card (see below). Only the first drawing of a
 card defines the filters, clips and gradients; its copies share them. The copy is also un-lifted: the lit card's 2% scale carries
 its clip and mirror lines but not what lies behind it (Chrome blurs the canvas as it is), so the copy carries the inverse scale
 about the card's centre. No Skia `save_layer` backdrop is needed: the SVG clip, mirror and `feGaussianBlur` that already draw the
@@ -1174,7 +1174,7 @@ names the later card and not the earlier one, with the cards overlapping) measur
 0.995 bar, where the same layout with the cards apart measures 0.9954 to 0.9956. `nodeGraphCanvasReasons` names the later card,
 the earlier card and the shot, and the film stays on Remotion. Lighting the earlier card alone, or both, measured 0.9959 and up.
 
-A card that lies over overlapping earlier cards nested deeper than one is refused too. `nodeGraphCanvasReasons` bounds the
+A card that lies over more than one earlier card, or over an earlier card that itself overlaps an earlier card, is refused too. `nodeGraphCanvasReasons` bounds the
 card drawings each card expands to (itself plus, for every earlier card it overlaps, 9 copies of that card's own drawings: the box and its
 8 mirrors): one overlapped earlier card costs 10 drawings, the deepest nesting measured against Remotion, and a card whose
 bound exceeds 10 (`MAX_CARD_DRAWINGS`) stays on Remotion. That refuses three mutually overlapping cards (100), a chain of three
@@ -1436,7 +1436,7 @@ as their oracle until a WASM preview exists ([P4.5 journeys](#p45-journeys-and-g
 
 ## Not yet native
 
-Node-graph films whose shot lights a later card alone over its resting earlier card on a flat camera, or with a card over overlapping earlier cards nested deeper than one (flat and angled node-graph films are native since P2.2c and P2.3, overlapping cards since [P2.8e](#p28e-overlapping-node-graph-cards-and-the-remaining-svg-filters)), devices other than the TokenStrip and the LayerStack ([P2.5b](#p25b-the-tokenstrip-device), [P2.5c](#p25c-the-layerstack-device)), inset forms other than the measured ones ([P2.6a](#p26a-the-inset-panel), [P2.6b](#p26b-the-inset-panel-on-a-camera-move)), panel stages and footage other than the full-screen and anchored hero and the clip lanes ([P2.7](#p27-footage-heroes) draws that one, [P2.7b](#p27b-clip-lanes-and-footage-sound) the clip lanes and footage sound and [P2.7c](#p27c-anchored-heroes-and-clips-under-a-three-stage) the anchored hero and the clips under a Three stage; Phase 2; its first steps, P2.1
+Node-graph films whose shot lights a later card alone over its resting earlier card on a flat camera, or with a card over more than one earlier card or over an earlier card that itself overlaps an earlier card (flat and angled node-graph films are native since P2.2c and P2.3, overlapping cards since [P2.8e](#p28e-overlapping-node-graph-cards-and-the-remaining-svg-filters)), devices other than the TokenStrip and the LayerStack ([P2.5b](#p25b-the-tokenstrip-device), [P2.5c](#p25c-the-layerstack-device)), inset forms other than the measured ones ([P2.6a](#p26a-the-inset-panel), [P2.6b](#p26b-the-inset-panel-on-a-camera-move)), panel stages and footage other than the full-screen and anchored hero and the clip lanes ([P2.7](#p27-footage-heroes) draws that one, [P2.7b](#p27b-clip-lanes-and-footage-sound) the clip lanes and footage sound and [P2.7c](#p27c-anchored-heroes-and-clips-under-a-three-stage) the anchored hero and the clips under a Three stage; Phase 2; its first steps, P2.1
 and P2.2a, draw the SVG filter subset of glows and drop shadows and the colour and dash offset tracks of `aideos.render/5`; P2.2b emits the flat-camera node-graph canvas, P2.2c draws flat node-graph films natively and P2.3 their camera angles, see [Phase 2](#phase-2-node-graph-films-and-the-rest)), GPU encoding of
 whole films (the GPU path renders stills), the editor preview, the Node addon, effects such as the paper curl,
 and nothing of the Three stage any more: the cel stage with any number of performers is carried by
