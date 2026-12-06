@@ -411,7 +411,7 @@ differ per format.
 Text is measured with `aideos-render measure`, so layout and drawing share one set of metrics. The emitter
 refuses (with every reason, `nativeSupport`) an actor scene, sub-group
 rotation, a scene asset with no SVG source, a chapter with no shots, imported video clips under a node-graph canvas or a Three stage (P2.7b: under a 2D scene's opaque canvas they never show, so only their sound is mixed), lower-third, kicker- and body-size text overlay clips (P2.7b), any AnalogyInset but a full-screen one playing a video on a `frame` stage (P2.7; on a `none` stage it is not drawn, except the frames-directory hero, which stays refused), a textured theme over a Three stage (the blueprint grid and the dot matrix since P2.4a and the paper grain since P2.4b are drawn for node-graph films; a 2D vector scene film uses the plain theme canvas since P2.4c, in both renderers), path-only music sections inside a library soundtrack (Remotion cannot play them either), panels other than `frame` and `none` (except an `inset` panel holding one StatCounter, TokenStrip, LayerStack, Plot, ScaleBar, AttentionArcs, Distribution, MatrixGrid or VectorSpace in a film with a scene, P2.6a, P2.6b, P2.5b, P2.5c and P2.8a to P2.8d), more than one block per shot is drawn since P2.5g (any number of the blocks below, in any order, in the centred flex column of the panel), and blocks other than
-`TextReveal`, `StatCounter`, `Body`, `TokenStrip`, `LayerStack`, `Plot`, `ScaleBar`, `AttentionArcs`, `Math`, `Distribution`, `MatrixGrid`, `VectorSpace`, `Kicker`, `Divider`, `IconLabel`, `ProgressBar`, `CodeBlock` and `Card` (the P2.8d serif blocks as listed under [P2.8d](#p28d-the-italic-serif-and-its-four-blocks); a `Body` of printable ASCII at a measured body size (P2.5g); a `TokenStrip` caption, an `AttentionArcs` note and a `Distribution` note of printable ASCII, wrapped to their column (P2.5g); a `LayerStack` whose label column fits beside the stack and whose bar text fits one line, with a prompt of printable ASCII, and whose named bars (28 px with a 6 px gap) fit its share of the column (P2.5g); the six P2.5f primitives as listed under [P2.5f](#p25f-the-structure-primitives-and-standalone-devices): printable ASCII text that fits its column on one line, a `Card` with its own tag, a `CodeBlock` with no tab and no trailing newline). Blocks on a `none` stage are not drawn by `Film.tsx` and do not count (P2.5e), except an `AnalogyInset`. Those stay on Remotion until their phase.
+`TextReveal`, `StatCounter`, `Body`, `TokenStrip`, `LayerStack`, `Plot`, `ScaleBar`, `AttentionArcs`, `Math`, `Distribution`, `MatrixGrid`, `VectorSpace`, `Kicker`, `Divider`, `IconLabel`, `ProgressBar`, `CodeBlock` and `Card` (the P2.8d serif blocks as listed under [P2.8d](#p28d-the-italic-serif-and-its-four-blocks); a `Body` of printable ASCII at a measured body size (P2.5g); a `TokenStrip` caption, an `AttentionArcs` note and a `Distribution` note of printable ASCII, wrapped to their column (P2.5g); a `LayerStack` whose label column fits beside the stack and whose bar text fits one line, with a prompt of printable ASCII, and whose bars (named: 28 px with a 6 px gap; anonymous: 3 px with a 3 px gap) fit its share of the column (P2.5g); the six P2.5f primitives as listed under [P2.5f](#p25f-the-structure-primitives-and-standalone-devices): printable ASCII text that fits its column on one line, a `Card` with its own tag, a `CodeBlock` with no tab and no trailing newline). Blocks on a `none` stage are not drawn by `Film.tsx` and do not count (P2.5e), except an `AnalogyInset`. Those stay on Remotion until their phase.
 
 The film-only check also reports invalid scene animation timelines, picture animation properties the IR cannot
 carry, asset IDs that cannot form IR IDs, and asset IDs shared by more than one asset. A rejected invalid
@@ -954,15 +954,12 @@ ends), and the block enters as one, 70 ms after the headline. The fixture `test_
 has three cards: copy the pretty pass re-breaks in both formats, a wrapping headline over four lines of copy, and one line of
 copy. Measured against Remotion (swangle), 86 frames over both formats (every 10th frame across the cards, the shots around
 them and the end card): all at or above 0.995, lowest 0.99848. The journey `backend/journeys/text_cards.journey.ts` pins native
-selection and 27 of those frames. A `Body` on its own on the frame stage is native since [P2.5f](#p25f-the-structure-primitives-and-standalone-devices); other block pairs stay refused. Only white-space
-line breaks between measured word shapes are drawn: each word (the copy split at white space) must be an optional opening `(`,
-`"` or `'`, then a lone `&` or ASCII letters and digits with optional internal groups of one `.`, `,` or `'` followed by more
-letters or digits (`1,000`, `3.5`, `model's`), then an optional closing `)`, `"` or `'`, then an optional single trailing
-`. , ; : ! ?`. A `Body` with any other word (a hyphen, slash, dash, soft hyphen, zero-width space or non-breaking space, or
-punctuation glued to the next word, any other break opportunity of Chrome's UAX 14 breaker) is refused with a reason naming
-the shot and the first such word, and the film stays with Remotion. Those shapes are what two differentials measured (400
-generated sentences of letters, and 400 more with digits and the punctuation, 397 carrying at least one): every word-prefix
-width within 1/64 px and the same line breaks in both formats.
+selection and 27 of those frames. A `Body` on its own on the frame stage is native since [P2.5f](#p25f-the-structure-primitives-and-standalone-devices); any number of blocks per shot is native since [P2.5g](#p25g-multi-block-shots-and-the-wrapping-guards). The first version drew only white-space
+line breaks between measured word shapes (each word, the copy split at white space, an optional opening `(`, `"` or `'`, then
+letters and digits with optional internal groups of one `.`, `,` or `'`, then an optional closing mark and an optional single
+trailing `. , ; : ! ?`), found by two differentials (400 generated sentences of letters, and 400 more with digits and the
+punctuation, 397 carrying at least one: every word-prefix width within 1/64 px and the same line breaks in both formats). Since
+P2.5g the Body breaks at Chrome's full break table for printable ASCII, so that word-shape refusal is gone.
 
 ### P2.5b the TokenStrip device
 
@@ -979,8 +976,8 @@ rising fill as an opacity track. Two Blink details measured on the way:
 - Blink's `line-height: normal` is the rounded ascent plus the rounded descent: 28 px for JetBrains Mono at the reel's 21.6 px,
   where the native line metrics round the sum (29). With both, the lowest frame went from 0.99553 to 0.99833.
 
-JetBrains Mono gives every Latin glyph a 0.6 em advance, so `nativeSupport` computes a caption's width without measuring and
-refuses a caption that would wrap. The fixture `test_fixtures/packages/token-strips` (a scene film) has a TokenStrip alone in an
+JetBrains Mono gives every Latin glyph a 0.6 em advance, so `nativeSupport` computes a caption's width without measuring.
+A caption that would wrap was refused here and is drawn line by line since P2.5g. The fixture `test_fixtures/packages/token-strips` (a scene film) has a TokenStrip alone in an
 inset that opens on a pan (eight chips, three `lit`, wrapping to two rows on the long frame) and a headline over a TokenStrip on
 the frame stage. Measured against Remotion (swangle), 114 frames over both formats (every 6th frame through both strips, the
 shots around them and the end card): all at or above 0.995, lowest 0.99833. The journey
@@ -1007,8 +1004,9 @@ letter spacing) exceed the column, because Remotion then shrinks the stack, and 
 its dimension (mono at 0.85 of the body size) exceed the bar's content width, because the text overflows or wraps; neither is
 measured against Remotion. A LayerStack of 10 or more bars whose counter gains a digit at 10 was refused here and is drawn since P2.5d. A named LayerStack in an inset whose bars' minimum heights (28 px each with a 6 px gap) exceed
 the panel's content height (the region less the border and 3 grid of padding on each side) is refused, because Remotion's panel
-clips the overflow, and so is a named LayerStack under a headline on the frame stage (no producer, not measured); an
-anonymous `count` stack (3 px bars with 3 px gaps) stays native everywhere. `emit.test.ts` asserts each refusal by its reason.
+clips the overflow. A named LayerStack under a headline on the frame stage is drawn since P2.5g. Since P2.5g every LayerStack,
+named or anonymous (a `count` stack: 3 px bars with 3 px gaps), is also checked against its share of the panel's column, and one whose
+minimum height exceeds it is refused (its bars would overflow into the next block). `emit.test.ts` asserts each refusal by its reason.
 
 ### P2.5d the LayerStack counter gaining a digit
 
@@ -1048,7 +1046,7 @@ as node-graph-flat itself measures. The journey `backend/journeys/node_graph_nat
 | `CodeBlock` | the surface, the 1 px `rgba(245, 245, 245, 0.10)` border (radius inner + 4), the optional caption (muted, caption size) and language (accent, fixed 10 px, uppercase; alone it sits at the start) header and one mono line per code line. Remotion paints the code in the ink colour alone, so there are no syntax token colours to draw |
 | `Card` | its CSS box shadows as a generated svg (the P2.1 outer shadow filters, the glow under the drop shadow for an active card), the surface (an active card an accent wash), the border (Chrome draws the `1.5px` border at 1 px), the 9 px bold mono tag chip, the 600 weight title and the optional muted body |
 
-Refused, with a reason, instead of guessed: text outside printable ASCII (Chrome would use a fallback face), a `Card` with no `tag` (its default tag opens with a symbol glyph from a fallback font), a block wider than its column (Chrome would wrap or clip it, found when the emitter measures), a `CodeBlock` with a tab or a trailing newline, text of white space only (Chrome lays it out as an empty box; a `CodeBlock`'s code is exempt), and more than 12 chapters. A `CodeBlock` caption and language are collapsed and trimmed as Chrome does. The device blocks that stood alone were refused as "not measured": a `Body`, a `TokenStrip`, an unnamed `LayerStack`, a `Plot`, a `ScaleBar` and an `AttentionArcs` on their own on the frame stage are measured now and drawn (a named `LayerStack` on the frame stage stays refused).
+Refused, with a reason, instead of guessed: text outside printable ASCII (Chrome would use a fallback face), a `Card` with no `tag` (its default tag opens with a symbol glyph from a fallback font), a block wider than its column (Chrome would wrap or clip it, found when the emitter measures), a `CodeBlock` with a tab or a trailing newline, text of white space only (Chrome lays it out as an empty box; a `CodeBlock`'s code is exempt), and more than 12 chapters. A `CodeBlock` caption and language are collapsed and trimmed as Chrome does. The device blocks that stood alone were refused as "not measured": a `Body`, a `TokenStrip`, an unnamed `LayerStack`, a `Plot`, a `ScaleBar` and an `AttentionArcs` on their own on the frame stage are measured now and drawn (a named `LayerStack` on the frame stage was refused here and is drawn since P2.5g).
 
 `src/dl/primitives.tsx`'s `CodeBlock` set its code in the `code` element, whose user-agent `monospace` family replaced the `pre`'s JetBrains Mono, so Remotion drew it in whichever fixed-width face the host's fontconfig names. The element now sets the design language's mono (`MONO`), the face the native renderer draws; before that the two differed in glyph shapes (stage SSIM 0.9973, centre 0.9924 on the multi-line block) and the result depended on the host.
 
@@ -1056,7 +1054,7 @@ The fixture `test_fixtures/packages/code-cards` has one frame shot for each of t
 
 ### P2.5g multi-block shots and the wrapping guards
 
-Film.tsx puts a panel's blocks in one flex column (centred, `gap` 2.5 grid, children centred across). `backend/renderIr/emitColumn.ts` solves it for any number of blocks in any order: a block of natural height (TextReveal, Body, TokenStrip, Math, Distribution, MatrixGrid, StatCounter, the six P2.5f primitives) keeps it, and a `flex: 1` block (LayerStack, Plot, AttentionArcs, VectorSpace, and the ScaleBar with its 260 px cap) takes an equal share of what is left, a capped one stopping at its cap. A column of natural blocks taller than the panel (Chrome overflows it both ways), a MatrixGrid or Distribution larger than its panel and a named LayerStack whose 28 px bars do not fit its share are refused when the shot is emitted (`NativeUnsupportedError`, so the film stays on Remotion). The emitted IR of every earlier fixture is byte-identical.
+Film.tsx puts a panel's blocks in one flex column (centred, `gap` 2.5 grid, children centred across). `backend/renderIr/emitColumn.ts` solves it for any number of blocks in any order: a block of natural height (TextReveal, Body, TokenStrip, Math, Distribution, MatrixGrid, StatCounter, the six P2.5f primitives) keeps it, and a `flex: 1` block (LayerStack, Plot, AttentionArcs, VectorSpace, and the ScaleBar with its 260 px cap) takes an equal share of what is left, a capped one stopping at its cap. A column of natural blocks taller than the panel (Chrome overflows it both ways), a MatrixGrid or Distribution larger than its panel and a LayerStack whose bars (28 px with a 6 px gap when named, 3 px with a 3 px gap when anonymous) do not fit its share are refused when the shot is emitted (`NativeUnsupportedError`, so the film stays on Remotion). The emitted IR of every earlier fixture is byte-identical.
 
 Body copy breaks at Chrome's break table, `backend/renderIr/lineBreaks.ts`: between two non-space printable ASCII characters a line may end only after `?` (before anything but a closing or terminal mark, a quote or `/`), after `-` (before anything but a terminal or closing mark, `/` or `$`; before a digit only when a letter or digit precedes the hyphen), and after a closing or other mark before an opening bracket or `<`; a line always may end after a space and never before one. The table was read off Chrome's own layout (a 1 px wide box makes every break opportunity end a line) over every ASCII pair and triple, 25000 four-character strings and 15000 word-shape strings, 434179 pairs with no difference. The Body lays out the pieces between those breaks (a hyphenated word may break after its hyphen, `text-wrap: pretty` unchanged), so the measured-word-shape refusal is gone; text outside printable ASCII stays refused. The body sizes are the two a format has (24 and 33.6 px), both measured, so the size guard cannot fire.
 
@@ -1082,7 +1080,7 @@ asset clips its content to the element's box in plot units (a `clipPath`). The f
 film) has a Plot alone in an inset that opens on a pan and a headline over a Plot on the frame stage. Measured against Remotion
 (swangle), every 4th frame through both draw-ons plus the shots around them and the end card: all at or above 0.995, lowest
 0.99831 (re-measured on 120 frames after P2.8b put the svg's box on a whole pixel, see [P2.8b](#p28b-the-scalebar-device); 0.99834
-before). The journey `backend/journeys/plots.journey.ts` pins native selection and 39 frames. A Plot alone on the frame stage is native since P2.5f; one with another block stays refused.
+before). The journey `backend/journeys/plots.journey.ts` pins native selection and 39 frames. A Plot alone on the frame stage is native since P2.5f, and with any other blocks since P2.5g.
 
 ### P2.8b the ScaleBar device
 
@@ -1360,7 +1358,7 @@ as their oracle until a WASM preview exists ([P4.5 journeys](#p45-journeys-and-g
 
 ## Not yet native
 
-Node-graph films with overlapping cards (flat and angled node-graph films are native since P2.2c and P2.3), block combinations beyond a headline and one companion, devices other than the TokenStrip and the LayerStack ([P2.5b](#p25b-the-tokenstrip-device), [P2.5c](#p25c-the-layerstack-device)), inset forms other than the measured ones ([P2.6a](#p26a-the-inset-panel), [P2.6b](#p26b-the-inset-panel-on-a-camera-move)), panel stages and footage other than the full-screen hero and the clip lanes ([P2.7](#p27-footage-heroes) draws that one and [P2.7b](#p27b-clip-lanes-and-footage-sound) the clip lanes and footage sound; Phase 2; its first steps, P2.1
+Node-graph films with overlapping cards (flat and angled node-graph films are native since P2.2c and P2.3), devices other than the TokenStrip and the LayerStack ([P2.5b](#p25b-the-tokenstrip-device), [P2.5c](#p25c-the-layerstack-device)), inset forms other than the measured ones ([P2.6a](#p26a-the-inset-panel), [P2.6b](#p26b-the-inset-panel-on-a-camera-move)), panel stages and footage other than the full-screen hero and the clip lanes ([P2.7](#p27-footage-heroes) draws that one and [P2.7b](#p27b-clip-lanes-and-footage-sound) the clip lanes and footage sound; Phase 2; its first steps, P2.1
 and P2.2a, draw the SVG filter subset of glows and drop shadows and the colour and dash offset tracks of `aideos.render/5`; P2.2b emits the flat-camera node-graph canvas, P2.2c draws flat node-graph films natively and P2.3 their camera angles, see [Phase 2](#phase-2-node-graph-films-and-the-rest)), GPU encoding of
 whole films (the GPU path renders stills), the editor preview, the Node addon, effects such as the paper curl,
 and nothing of the Three stage any more: the cel stage with any number of performers is carried by
