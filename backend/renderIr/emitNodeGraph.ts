@@ -362,8 +362,8 @@ export function emitNodeGraphCanvas(input: NodeGraphInput): NodeGraphCanvas {
     // The earlier cards that overlap this one (Chrome paints them before this card, so its backdrop blurs them too), each with
     // the box its whole drawing covers (its lifted border box and its shadows).
     const behindCards = nodes.slice(0, index).flatMap((other, j) => {
-      const [a, b] = [liftedBox(other), liftedBox(node)];
-      if (!(a.x0 < b.x1 && b.x0 < a.x1 && a.y0 < b.y1 && b.y0 < a.y1)) return [];
+      if (!liftedBoxesOverlap(other, node)) return [];
+      const a = liftedBox(other);
       const o = shadowOutsets([{ dx: 0, dy: 16, blur: 40 }, { dx: 0, dy: 0, blur: 28 }]);
       return [{ index: j, box: { x0: a.x0 - o.left, y0: a.y0 - o.top, x1: a.x1 + o.right, y1: a.y1 + o.bottom } }];
     });
@@ -636,6 +636,24 @@ function liftedBox(nd: { x: number; y: number; w: number; h: number }): { x0: nu
   return { x0: nd.x - 0.01 * nd.w, y0: nd.y - 0.01 * nd.h, x1: nd.x + 1.01 * nd.w, y1: nd.y + 1.01 * nd.h };
 }
 
+/** Whether two cards' lifted boxes overlap, so the later one's backdrop blurs the earlier one. */
+function liftedBoxesOverlap(a: { x: number; y: number; w: number; h: number }, b: { x: number; y: number; w: number; h: number }): boolean {
+  const [p, q] = [liftedBox(a), liftedBox(b)];
+  return p.x0 < q.x1 && q.x0 < p.x1 && p.y0 < q.y1 && q.y0 < p.y1;
+}
+
+/** Most card drawings one card may expand to (itself plus its nested backdrop copies): two mutually overlapping cards need 10, three need 100. */
+const MAX_CARD_DRAWINGS = 100;
+
+/** Upper bound on the card drawings `drawCard` makes for each card: itself plus, for every earlier card it overlaps, the 9 backdrop copies (the box and its 8 mirrors) of that card's own drawings. */
+function cardDrawingCounts(nodes: ReadonlyArray<{ x: number; y: number; w: number; h: number }>): number[] {
+  const counts: number[] = [];
+  nodes.forEach((node, i) => {
+    counts.push(1 + nodes.slice(0, i).reduce((sum, other, j) => sum + (liftedBoxesOverlap(other, node) ? 9 * counts[j] : 0), 0));
+  });
+  return counts;
+}
+
 /** Reasons a node-graph film's canvas cannot be drawn natively yet (empty when it can). */
 export function nodeGraphCanvasReasons(film: Film): string[] {
   const reasons: string[] = [];
@@ -646,8 +664,7 @@ export function nodeGraphCanvasReasons(film: Film): string[] {
   // perspective angle the same frames measure 0.9965 and up.
   const nodes = film.canvas.nodes;
   nodes.forEach((a, i) => nodes.slice(i + 1).forEach((b) => {
-    const [p, q] = [liftedBox(a), liftedBox(b)];
-    if (!(p.x0 < q.x1 && q.x0 < p.x1 && p.y0 < q.y1 && q.y0 < p.y1)) return;
+    if (!liftedBoxesOverlap(a, b)) return;
     for (const shot of film.shots) {
       const angle = shot.cameraAngle || film.theme?.cameraAngle || "flat";
       if (angle !== "flat" && angle !== "top-down") continue;
@@ -657,5 +674,7 @@ export function nodeGraphCanvasReasons(film: Film): string[] {
       }
     }
   }));
+  const tooDeep = cardDrawingCounts(nodes).findIndex((count) => count > MAX_CARD_DRAWINGS);
+  if (tooDeep >= 0) reasons.push(`the node-graph card "${nodes[tooDeep].id}" lies over so many overlapping earlier cards that its backdrop blur would draw more than ${MAX_CARD_DRAWINGS} card copies, so it is not drawn natively`);
   return reasons;
 }
