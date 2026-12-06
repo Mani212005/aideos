@@ -1157,7 +1157,7 @@ over an earlier card blurs that card. The emitter already drew the canvas colour
 box and mirrored at its edges, blurred, cut to the rounded box). `emitNodeGraphCanvas` now draws each card through
 `drawCard(index, prefix)`, and an earlier card that overlaps a later one (the lit card's 2% lift counts) is drawn into the later
 card's backdrop copy as well, whole (its shadows, backdrop, surface, border, chip and text, with its own entrance and lift tracks
-under an id prefix, as the edges already were), one overlapped earlier card at most per card (see below). Only the first drawing of a
+under an id prefix, as the edges already were), one overlapped earlier card at most per card in P2.8e ([P2.8f](#p28f-overlapping-cards-under-camera-angles-and-the-overlap-chain) owns the current limits). Only the first drawing of a
 card defines the filters, clips and gradients; its copies share them. The copy is also un-lifted: the lit card's 2% scale carries
 its clip and mirror lines but not what lies behind it (Chrome blurs the canvas as it is), so the copy carries the inverse scale
 about the card's centre. No Skia `save_layer` backdrop is needed: the SVG clip, mirror and `feGaussianBlur` that already draw the
@@ -1168,23 +1168,10 @@ out of the backdrop and the lit frames of the overlap fixture measured 0.9906 to
 under a Decoder card, then the Encoder lit alone, with the end card) compares the stage with Remotion's `swangle` Chrome at
 45, 120, 135, 195, 225, 255, 285, 315, 345, 405 and 440 in both formats, and asserts the renderer choice is native for both. Lowest
 scores: long 0.99552 (frame 120, a shot without the overlap), 0.99593 on the overlap frames; reel 0.99644. The same layout seen
-through a perspective angle (isometric and orbit) measured 0.9965 to 0.9984 in scratch runs only, which no committed journey repeats, so it is
-not claimed (see below).
+through a perspective angle (isometric and orbit) measured 0.9965 to 0.9984 in scratch runs only, which no committed journey repeated then, so it was
+not claimed ([P2.8f](#p28f-overlapping-cards-under-camera-angles-and-the-overlap-chain) measures it).
 
-**Still refused, with its reason** (as of P2.8e; [P2.8f](#p28f-overlapping-cards-under-camera-angles-and-the-overlap-chain) measures and draws the angled overlap and the chain of three, and replaces the drawing count below by the measured shapes). Overlapping cards under any camera angle other than flat and top-down (isometric, orbit,
-cinematic-tilt, low-angle), whether set by the film theme or by a shot's `cameraAngle`, are refused until a journey measures them
-against Remotion at 0.995 or better: `nodeGraphCanvasReasons` names both cards, the shot and the angle, and the film stays on
-Remotion. A later card lit alone over its resting earlier card on a flat camera (a shot whose `look`
-names the later card and not the earlier one, with the cards overlapping) measured 0.9945 to 0.9947 against Remotion, below the
-0.995 bar, where the same layout with the cards apart measures 0.9954 to 0.9956. `nodeGraphCanvasReasons` names the later card,
-the earlier card and the shot, and the film stays on Remotion. Lighting the earlier card alone, or both, measured 0.9959 and up.
-
-A card that lies over more than one earlier card, or over an earlier card that itself overlaps an earlier card, is refused too. `nodeGraphCanvasReasons` bounds the
-card drawings each card expands to (itself plus, for every earlier card it overlaps, 9 copies of that card's own drawings: the box and its
-8 mirrors): one overlapped earlier card costs 10 drawings, the deepest nesting measured against Remotion, and a card whose
-bound exceeds 10 (`MAX_CARD_DRAWINGS`) stays on Remotion. That refuses three mutually overlapping cards (100), a chain of three
-where each overlaps only its neighbour (91) and a card over two earlier cards (19), until a depth-2 fixture is measured at 0.995 or
-better (a follow-up). The reason names the card.
+**Still refused.** P2.8e drew a card over one earlier card on a flat or top-down camera only. The cases it left on Remotion (overlap under the other camera angles, the later card lit alone over its resting earlier card, a card over more than one earlier card, a chain of three) are measured, drawn or refused with their reasons in [P2.8f](#p28f-overlapping-cards-under-camera-angles-and-the-overlap-chain), which owns the current rules.
 
 **SVG filters (P2.1b).** The filter subset is unchanged: `feGaussianBlur`, `feOffset`, `feFlood`, `feComposite` and `feMerge`. No
 scene, primitive or device in the repository needs `feColorMatrix`, `feBlend` or `feTurbulence`: the only use is the paper grain
