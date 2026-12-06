@@ -1167,9 +1167,13 @@ out of the backdrop and the lit frames of the overlap fixture measured 0.9906 to
 under a Decoder card, then the Encoder lit alone, with the end card) compares the stage with Remotion's `swangle` Chrome at
 45, 120, 135, 195, 225, 255, 285, 315, 345, 405 and 440 in both formats, and asserts the renderer choice is native for both. Lowest
 scores: long 0.99552 (frame 120, a shot without the overlap), 0.99593 on the overlap frames; reel 0.99644. The same layout seen
-through a perspective angle (isometric and orbit) measured 0.9965 to 0.9984.
+through a perspective angle (isometric and orbit) measured 0.9965 to 0.9984 in scratch runs only, which no committed journey repeats, so it is
+not claimed (see below).
 
-**Still refused, with its reason.** A later card lit alone over its resting earlier card on a flat camera (a shot whose `look`
+**Still refused, with its reason.** Overlapping cards under any camera angle other than flat and top-down (isometric, orbit,
+cinematic-tilt, low-angle), whether set by the film theme or by a shot's `cameraAngle`, are refused until a journey measures them
+against Remotion at 0.995 or better: `nodeGraphCanvasReasons` names both cards, the shot and the angle, and the film stays on
+Remotion. A later card lit alone over its resting earlier card on a flat camera (a shot whose `look`
 names the later card and not the earlier one, with the cards overlapping) measured 0.9945 to 0.9947 against Remotion, below the
 0.995 bar, where the same layout with the cards apart measures 0.9954 to 0.9956. `nodeGraphCanvasReasons` names the later card,
 the earlier card and the shot, and the film stays on Remotion. Lighting the earlier card alone, or both, measured 0.9959 and up.
@@ -1436,7 +1440,7 @@ as their oracle until a WASM preview exists ([P4.5 journeys](#p45-journeys-and-g
 
 ## Not yet native
 
-Node-graph films whose shot lights a later card alone over its resting earlier card on a flat camera, or with a card over more than one earlier card or over an earlier card that itself overlaps an earlier card (flat and angled node-graph films are native since P2.2c and P2.3, overlapping cards since [P2.8e](#p28e-overlapping-node-graph-cards-and-the-remaining-svg-filters)), devices other than the TokenStrip and the LayerStack ([P2.5b](#p25b-the-tokenstrip-device), [P2.5c](#p25c-the-layerstack-device)), inset forms other than the measured ones ([P2.6a](#p26a-the-inset-panel), [P2.6b](#p26b-the-inset-panel-on-a-camera-move)), panel stages and footage other than the full-screen and anchored hero and the clip lanes ([P2.7](#p27-footage-heroes) draws that one, [P2.7b](#p27b-clip-lanes-and-footage-sound) the clip lanes and footage sound and [P2.7c](#p27c-anchored-heroes-and-clips-under-a-three-stage) the anchored hero and the clips under a Three stage; Phase 2; its first steps, P2.1
+Node-graph films with overlapping cards under an isometric, orbit, cinematic-tilt or low-angle camera (not measured against Remotion yet), whose shot lights a later card alone over its resting earlier card on a flat camera, or with a card over more than one earlier card or over an earlier card that itself overlaps an earlier card (flat and angled node-graph films are native since P2.2c and P2.3, overlapping cards on a flat or top-down camera since [P2.8e](#p28e-overlapping-node-graph-cards-and-the-remaining-svg-filters)), devices other than the TokenStrip and the LayerStack ([P2.5b](#p25b-the-tokenstrip-device), [P2.5c](#p25c-the-layerstack-device)), inset forms other than the measured ones ([P2.6a](#p26a-the-inset-panel), [P2.6b](#p26b-the-inset-panel-on-a-camera-move)), panel stages and footage other than the full-screen and anchored hero and the clip lanes ([P2.7](#p27-footage-heroes) draws that one, [P2.7b](#p27b-clip-lanes-and-footage-sound) the clip lanes and footage sound and [P2.7c](#p27c-anchored-heroes-and-clips-under-a-three-stage) the anchored hero and the clips under a Three stage; Phase 2; its first steps, P2.1
 and P2.2a, draw the SVG filter subset of glows and drop shadows and the colour and dash offset tracks of `aideos.render/5`; P2.2b emits the flat-camera node-graph canvas, P2.2c draws flat node-graph films natively and P2.3 their camera angles, see [Phase 2](#phase-2-node-graph-films-and-the-rest)), GPU encoding of
 whole films (the GPU path renders stills), the editor preview, the Node addon, effects such as the paper curl,
 and nothing of the Three stage any more: the cel stage with any number of performers is carried by

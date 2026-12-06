@@ -139,6 +139,13 @@ test("overlapping node-graph cards are drawn, except a later card lit alone over
   // Without a shot that lights the later card alone, the overlapping cards are drawn.
   const drawn = JSON.parse(fs.readFileSync(path.resolve(__dirname, "../../test_fixtures/packages/node-graph-overlap/film.json"), "utf8")) as Film;
   for (const format of ["long", "reel"] as const) assert.deepEqual(nativeSupport(drawn, format), []);
+  // Overlapping cards under a camera angle other than flat and top-down are not drawn: no committed journey measures them, set on the theme or on a shot.
+  const refusedAngle = (angle: string, shot: string) => `the node-graph cards "back" and "front" overlap in shot "${shot}" under the "${angle}" camera: overlapping cards under an isometric, orbit, cinematic-tilt or low-angle camera are not measured against Remotion yet, so they are not drawn natively`;
+  for (const angle of ["isometric", "orbit", "cinematic-tilt", "low-angle"]) {
+    const themed = { ...drawn, theme: { ...drawn.theme, cameraAngle: angle } } as Film;
+    const perShot = { ...drawn, shots: drawn.shots.map((s) => (s.id === "overlap" ? { ...s, cameraAngle: angle } : s)) } as Film;
+    for (const [film, shot] of [[themed, "count"], [perShot, "overlap"]] as const) for (const format of ["long", "reel"] as const) assert.deepEqual(nativeSupport(film, format), [refusedAngle(angle, shot)]);
+  }
   // A card over more than one earlier card, or over an earlier card that itself overlaps an earlier card, is not drawn: no such cluster is measured against Remotion.
   const nested = { ...drawn, canvas: { ...drawn.canvas, nodes: [...drawn.canvas.nodes, { id: "top", label: "Head", sub: "Final", x: 120, y: 120, w: 220, h: 100 }] } } as Film;
   for (const format of ["long", "reel"] as const) {

@@ -658,16 +658,19 @@ function cardDrawingCounts(nodes: ReadonlyArray<{ x: number; y: number; w: numbe
 export function nodeGraphCanvasReasons(film: Film): string[] {
   const reasons: string[] = [];
   if (film.canvas.nodes.length === 0) reasons.push("a node-graph film with no nodes has no canvas to draw");
-  // Overlapping cards are drawn (a later card's backdrop blurs the earlier card laid under it), except a later card lit alone
-  // over its resting earlier card on a flat camera: those frames measured 0.9945 to 0.9947 against Remotion (the same layout
-  // with the cards apart measures 0.9954 to 0.9956), under the 0.995 bar, so that shot stays on Remotion. Seen through a
-  // perspective angle the same frames measure 0.9965 and up.
+  // Overlapping cards are drawn on a flat or top-down camera (a later card's backdrop blurs the earlier card laid under it),
+  // except a later card lit alone over its resting earlier card: those frames measured 0.9945 to 0.9947 against Remotion (the
+  // same layout with the cards apart measures 0.9954 to 0.9956), under the 0.995 bar, so that shot stays on Remotion. Under any
+  // other camera angle no overlap is measured by a committed journey, so overlapping cards stay on Remotion there.
   const nodes = film.canvas.nodes;
   nodes.forEach((a, i) => nodes.slice(i + 1).forEach((b) => {
     if (!liftedBoxesOverlap(a, b)) return;
     for (const shot of film.shots) {
       const angle = shot.cameraAngle || film.theme?.cameraAngle || "flat";
-      if (angle !== "flat" && angle !== "top-down") continue;
+      if (angle !== "flat" && angle !== "top-down") {
+        reasons.push(`the node-graph cards "${a.id}" and "${b.id}" overlap in shot "${shot.id}" under the "${angle}" camera: overlapping cards under an isometric, orbit, cinematic-tilt or low-angle camera are not measured against Remotion yet, so they are not drawn natively`);
+        return;
+      }
       if (looksAt(shot, b.id) && !looksAt(shot, a.id)) {
         reasons.push(`the node-graph card "${b.id}" is lit alone over the overlapped card "${a.id}" in shot "${shot.id}" on a flat camera: its backdrop blur over that card measured 0.9945 to 0.9947 SSIM against Remotion, below the 0.995 bar, so it is not drawn natively`);
         return;
