@@ -7,9 +7,10 @@
 import { CaptionRegionContext } from "./captionRegionContext";
 import { captionCardRect, resolveCaptionPlacement } from "./captionPlacement";
 import React from "react";
-import { AbsoluteFill, Freeze, OffthreadVideo, interpolate, useCurrentFrame, useVideoConfig, Img, staticFile, Sequence } from "remotion";
+import { AbsoluteFill, Freeze, OffthreadVideo, useCurrentFrame, useVideoConfig, Img, staticFile, Sequence } from "remotion";
 import { accentAt, useLayout, useTokens, BACKGROUND_THEMES, resolveFont, ThemeContext, MONO, SANS } from "./tokens";
-import { SUBTITLE_FONT_RATIO, getFullScreenHeroLayout, getInsetRegion, getStageCardRect, heroScrimGradient } from "./fullScreenHeroLayout";
+import { SUBTITLE_FONT_RATIO, getFullScreenHeroLayout, heroScrimGradient } from "./fullScreenHeroLayout";
+import { PANEL_GAP_GRID, PANEL_SHADOW, panelPadding, stagePanelAt } from "./stagePanel";
 import { DRIFT, easeExpo, frames, MotionContext, MS } from "./motion";
 import { AccentContext, useAccent } from "./accent";
 import { BlockView } from "./Block";
@@ -26,8 +27,6 @@ import { Kicker, TextReveal, Body } from "./primitives";
 import {
   buildTimeline,
   camAt,
-  lookBox,
-  projectBox,
   shotAt,
   activeShotAt,
   totalFrames,
@@ -49,9 +48,6 @@ import type { Film, Block, TextPayload, ImagePayload, SubtitlePayload } from "./
  * a device is never somewhere else, it is *inside* something they have already
  * seen on the map.
  */
-
-/** How long the panel takes to shrink back into its node. Exit beats entrance. */
-const CLOSE_MS = 420;
 
 /**
  * The imported-footage base plate. Mirrors how `audioClips` already map straight to
@@ -232,7 +228,7 @@ const OverlayLayer: React.FC<{ film: Film; fps: number }> = ({ film, fps }) => {
 
 const Stage: React.FC<{ film: Film; timeline: TimedShot[] }> = ({ film, timeline }) => {
   const frame = useCurrentFrame();
-  const { fps, width, height } = useVideoConfig();
+  const { width, height } = useVideoConfig();
   const layout = useLayout();
   const palette = useTokens();
   const active = activeShotAt(timeline, frame);
@@ -245,60 +241,12 @@ const Stage: React.FC<{ film: Film; timeline: TimedShot[] }> = ({ film, timeline
 
   if (shot.stage === "none") return null;
 
-  const openFrames = frames(MS.move, fps);
-  const closeFrames = frames(CLOSE_MS, fps);
-
-  const isCut = shot.move === "cut" || current.index === 0 || shot.stage === "frame";
-  const open = isCut ? 1 : easeExpo((frame - current.from) / openFrames);
-  const close = isCut ? 0 : easeExpo((frame - (current.to - closeFrames)) / closeFrames);
-
-  // A shot containing a full-screen hero plate has no panel to speak of: the plate
-  // is the station. Keeping the usual margins around it framed the footage as a small
-  // letterboxed rectangle floating on black, which is what a stock-footage slideshow looks
-  // like. It runs to the frame edge instead.
-  const hasHero =
-    shot.blocks.some((b: Block) => b.c === "AnalogyInset" && Boolean(b.fullScreenHero));
-
-  const captionsEnabled = film.subtitles !== false && film.captions !== "off";
-  const target = hasHero
-    ? { x: 0, y: 0, w: width, h: height }
-    : getStageCardRect(layout.format, width, height, layout.margin, captionsEnabled);
-
-  // An inset device lives in the format's fixed region and shares the stage: the scene around it is
-  // neither dimmed nor covered, and the region itself is kept free of art by the design check.
+  // The panel's box, opacity and content timing (src/dl/stagePanel.ts, which the native renderer reads too). A shot
+  // containing a full-screen hero plate has no panel to speak of: the plate is the station, so it runs to the frame edge
+  // instead of framing the footage as a small letterboxed rectangle. An inset device lives in the format's fixed region and
+  // shares the stage, neither dimming nor covering the scene around it (the design check keeps that region free of art).
+  const { rect, opacity, contentIn, contentStart, hasHero } = stagePanelAt(film, timeline, current, frame, { width, height, format: layout.format, margin: layout.margin });
   const isInset = shot.stage === "inset";
-  let rect = isInset ? getInsetRegion(layout.format, width, height) : target;
-  const opacity = isCut
-    ? 1
-    : Math.max(0, Math.min(1, open * 1.4)) * (1 - Math.max(0, Math.min(1, close)));
-
-  if (shot.stage === "anchor") {
-    // The node this panel grew out of, in screen pixels under the shot's camera. A scene film has
-    // no visible node graph (its canvas is the scene), so a seed projected from the hidden nodes
-    // would grow the panel from an empty spot; there the panel grows from its own centre instead.
-    const cam = camAt(film, timeline, current.to - 1, { width, height });
-    const seed = film.scene
-      ? { x: target.x + target.w * 0.04, y: target.y + target.h * 0.04, w: target.w * 0.92, h: target.h * 0.92 }
-      : projectBox(lookBox(film, shot), cam, { width, height });
-    const grow = Math.max(0, Math.min(1, open)) * (1 - Math.max(0, Math.min(1, close)));
-    const mix = (a: number, b: number) => a + (b - a) * grow;
-    rect = {
-      x: mix(seed.x, target.x),
-      y: mix(seed.y, target.y),
-      w: mix(seed.w, target.w),
-      h: mix(seed.h, target.h),
-    };
-  }
-
-  const contentIn = isCut || hasHero
-    ? 1
-    : interpolate(
-        frame,
-        [current.from + openFrames * 0.55, current.from + openFrames],
-        [0, 1],
-        { extrapolateLeft: "clamp", extrapolateRight: "clamp" },
-      );
-  const contentStart = isCut || hasHero ? current.from : current.from + Math.round(openFrames * 0.55);
 
   return (
     <div
@@ -312,7 +260,7 @@ const Stage: React.FC<{ film: Film; timeline: TimedShot[] }> = ({ film, timeline
         borderRadius: hasHero ? 0 : layout.radius.card,
         background:
           shot.stage === "frame" || hasHero ? "transparent" : bgTheme.surface,
-        boxShadow: shot.stage === "frame" || hasHero || isInset ? "none" : "0 16px 40px rgba(0, 0, 0, 0.35)",
+        boxShadow: shot.stage === "frame" || hasHero || isInset ? "none" : `${PANEL_SHADOW.dx}px ${PANEL_SHADOW.dy}px ${PANEL_SHADOW.blur}px ${PANEL_SHADOW.color}`,
         opacity,
         overflow: "hidden",
         display: "flex",
@@ -340,7 +288,7 @@ const Stage: React.FC<{ film: Film; timeline: TimedShot[] }> = ({ film, timeline
         style={{
           flex: 1,
           position: "relative",
-          padding: shot.stage === "frame" || hasHero ? 0 : layout.grid * (isInset ? 3 : 5),
+          padding: panelPadding(shot.stage, hasHero, layout.grid),
           display: "flex",
           flexDirection: "column",
           // Centred, always. Spreading two blocks to the top and bottom of a full-frame
@@ -348,7 +296,7 @@ const Stage: React.FC<{ film: Film; timeline: TimedShot[] }> = ({ film, timeline
           // it introduces, which reads as a layout accident rather than a composition.
           justifyContent: "center",
           alignItems: "center",
-          gap: layout.grid * 2.5,
+          gap: layout.grid * PANEL_GAP_GRID,
           opacity: contentIn,
           minWidth: 0,
           width: "100%",

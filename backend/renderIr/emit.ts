@@ -45,6 +45,8 @@ import { vectorSpaceAsset, vectorSpaceProblem, VECTOR_SPACE_HEIGHT, VECTOR_SPACE
 import { matrixGridLayout, matrixGridNode, matrixGridProblem } from "./emitMatrixGrid";
 import { distributionHeight, distributionNode, distributionNoteRefusal, distributionProblem } from "./emitDistribution";
 import { layoutColumn, type ColumnItem, type ColumnLayout } from "./emitColumn";
+import { panelBorderBox, panelClipBox, panelFace, panelScrim, panelShadow } from "./emitPanel";
+import { CONTENT_FADE_START, PANEL_GAP_GRID, panelPadding, stagePanelAt, type PanelFrame, type StagePanel } from "../../src/dl/stagePanel";
 import { chromeMonoAdvanceSize, isSimpleBlock, simpleBlockLayout, simpleBlockNode, simpleBlockProblem, SIMPLE_BLOCK_KINDS } from "./emitCards";
 
 export { cssColor, hexAlpha, linearKeyframes };
@@ -172,12 +174,11 @@ export function nativeSupport(film: Film, format: NativeFormat): string[] {
   if (!scene) reasons.push(...nodeGraphCanvasReasons(film));
   else {
     if (scene.renderer === "three") reasons.push(...stage3dCarryReasons(scene));
-    if (scene.actors && scene.actors.length > 0) reasons.push("scene actors (character rigs) are not drawn natively");
+    // Legacy 2D actors and SVG sub-group rotation are retired: the scene schema refuses both (src/dl/scene/README.md), so no film reaches here with either.
     const seenAssetIds = new Set<string>();
     for (const asset of [scene.background, ...scene.props].filter(Boolean) as EnvironmentAsset[]) {
       if (seenAssetIds.has(asset.assetId)) reasons.push(`asset ${asset.assetId}: its id is used by more than one asset`);
       seenAssetIds.add(asset.assetId);
-      if (asset.subGroups && asset.subGroups.length > 0) reasons.push(`asset ${asset.assetId}: sub-group rotation is not drawn natively`);
       if (!asset.svgSource && !asset.raster) reasons.push(`asset ${asset.assetId} has no SVG source`);
       if (!IR_ID.test(`asset-${asset.assetId}`)) reasons.push(`asset ${asset.assetId}: its id cannot be used in the native Render IR`);
       if (asset.animation) {
@@ -202,11 +203,9 @@ export function nativeSupport(film: Film, format: NativeFormat): string[] {
   reasons.push(...overlayClipReasons(film));
   const theme = BACKGROUND_THEMES[film.theme?.background ?? "paper-white"] ?? BACKGROUND_THEMES["paper-white"];
   // Every theme texture (the blueprint grid and the dot matrix since P2.4a, the paper grain since P2.4b) is lowered into the
-  // `/7` underlay of a node-graph film, under the stage as Film.tsx draws it. A vector scene uses the plain theme
-  // canvas. Theme textures over a Three stage still lack parity measurements.
-  if (film.scene?.renderer === "three" && theme.gridType !== "none") {
-    reasons.push(`the ${theme.id} theme's ${theme.gridType} texture over a Three stage has not been measured against Remotion yet`);
-  }
+  // `/7` underlay of a node-graph film, under the stage as Film.tsx draws it. Over a vector scene and over a Three stage
+  // (P2.4d) Film.tsx draws the texture too, but the scene's ground plane paints the opaque theme canvas over the whole frame,
+  // so the texture never shows and the plain theme canvas is the picture (measured by the anchor_inset journey).
   reasons.push(...audioReasons(film));
   const frameSize = FORMAT_SIZE[format];
   const frameLayout = frameSize ? layoutFor(frameSize.width, frameSize.height, theme) : undefined;
@@ -228,10 +227,14 @@ export function nativeSupport(film: Film, format: NativeFormat): string[] {
     if (shot.stage === "inset") {
       // P2.6a and P2.6b: the measured inset forms are drawn: a scene film's inset holding exactly one StatCounter, on a cut,
       // the first shot, or a shot that opens on a camera move.
-      if (!film.scene) reasons.push(`shot ${shot.id}: stage "inset" panels in a node-graph film (no scene) are not measured against Remotion yet`);
+      // The film schema keeps the inset stage for scene films (src/dl/schema.ts), so a node-graph film with one never parses and
+      // Remotion cannot render it either: there is nothing to draw.
+      if (!film.scene) reasons.push(`shot ${shot.id}: stage "inset" panels in a node-graph film (no scene) are not a valid film (the film schema keeps the inset stage for scene films), so Remotion cannot render one either`);
       if (shot.blocks.length === 0) reasons.push(`shot ${shot.id}: a stage "inset" panel with no block is not measured against Remotion yet`);
       if (shot.blocks.some((b) => b.c !== "StatCounter" && b.c !== "TokenStrip" && b.c !== "LayerStack" && b.c !== "Plot" && b.c !== "ScaleBar" && b.c !== "AttentionArcs" && b.c !== "Distribution" && b.c !== "MatrixGrid" && b.c !== "VectorSpace")) reasons.push(`shot ${shot.id}: stage "inset" panels hold only a StatCounter, a TokenStrip, a LayerStack, a Plot, a ScaleBar, an AttentionArcs, a Distribution, a MatrixGrid or a VectorSpace natively`);
-    } else if (shot.stage !== "frame") reasons.push(`shot ${shot.id}: stage "${shot.stage}" panels are Phase 2`);
+    } else if (shot.stage !== "frame" && shot.stage !== "anchor") reasons.push(`shot ${shot.id}: stage "${shot.stage}" panels are not drawn natively`);
+    // P2.4: an `anchor` panel (the panel that grows out of the node a node-graph shot looks at, or out of a scene film's frame) is
+    // drawn natively, its box, fade and content frame by frame as Film.tsx lays them out, clipped by a `/12` group clip.
     // P2.5a to P2.5f and P2.8a to P2.8d measured each block in the panel's centred flex column; the column solver
     // (emitColumn.ts) lays any number of them out in any order (a column too tall for its panel is refused when emitted).
     for (const block of shot.blocks) {
@@ -242,7 +245,7 @@ export function nativeSupport(film: Film, format: NativeFormat): string[] {
       if (problem) reasons.push(`shot ${shot.id}: ${problem}`);
       // A Distribution note is a label-style line like a TokenStrip caption: one that would wrap is not measured.
       if (block.c === "Distribution" && block.note && FORMAT_SIZE[format]) {
-        const wide = tokenStripTooWide({ caption: block.note }, layoutFor(FORMAT_SIZE[format].width, FORMAT_SIZE[format].height, theme), format, shot.stage === "inset", film.subtitles !== false && film.captions !== "off", true);
+        const wide = tokenStripTooWide({ caption: block.note }, layoutFor(FORMAT_SIZE[format].width, FORMAT_SIZE[format].height, theme), format, shot.stage, film.subtitles !== false && film.captions !== "off", true);
         if (wide) reasons.push(`shot ${shot.id}: ${wide.replace("a TokenStrip caption", "a Distribution note")}`);
       }
     }
@@ -252,15 +255,15 @@ export function nativeSupport(film: Film, format: NativeFormat): string[] {
       if (!shotLayout) break;
       if (block.c === "AttentionArcs" && block.note) {
         // An AttentionArcs note is a label-style line like a TokenStrip caption: one that would wrap is not measured.
-        const wide = tokenStripTooWide({ caption: block.note }, shotLayout, format, shot.stage === "inset", captions, true);
+        const wide = tokenStripTooWide({ caption: block.note }, shotLayout, format, shot.stage, captions, true);
         if (wide) reasons.push(`shot ${shot.id}: ${wide.replace("a TokenStrip caption", "an AttentionArcs note")}`);
       } else if (block.c === "TokenStrip") {
-        const wide = tokenStripTooWide(block, shotLayout, format, shot.stage === "inset", captions, true);
+        const wide = tokenStripTooWide(block, shotLayout, format, shot.stage, captions, true);
         if (wide) reasons.push(`shot ${shot.id}: ${wide}`);
       } else if (block.c === "LayerStack") {
-        const wide = layerStackTooWide(block, shotLayout, format, shot.stage === "inset", captions);
+        const wide = layerStackTooWide(block, shotLayout, format, shot.stage, captions);
         if (wide) reasons.push(`shot ${shot.id}: ${wide}`);
-        const tall = layerStackTooTall(block, shotLayout, format, shot.stage === "inset", captions);
+        const tall = layerStackTooTall(block, shotLayout, format, shot.stage, captions);
         if (tall) reasons.push(`shot ${shot.id}: ${tall}`);
       }
     }
@@ -447,40 +450,55 @@ function insetPanel(ctx: LayoutCtx, id: string): Node[] {
   ];
 }
 
-/**
- * Where an inset panel's content is centred: Film.tsx's inner column fills the panel inside its 1 px border, border-box, so its
- * content box is the region less the border and its padding (3 grid) on every side (measured: the counter is centred in the
- * region, as this gives).
- */
-function insetContentRect(ctx: LayoutCtx): { x: number; y: number; w: number; h: number } {
-  const r = getInsetRegion(ctx.format, ctx.width, ctx.height);
-  const pad = ctx.layout.grid * 3;
-  return { x: r.x + 1 + pad, y: r.y + 1 + pad, w: r.w - 2 - 2 * pad, h: r.h - 2 - 2 * pad };
+/** The frame a shot's panel is laid out in (src/dl/stagePanel.ts): the format's size and the layout's margins. */
+function panelFrame(ctx: LayoutCtx): PanelFrame {
+  return { width: ctx.width, height: ctx.height, format: ctx.format, margin: ctx.layout.margin };
 }
 
 /**
- * The open and close of an inset panel on a shot that is not a cut (Film.tsx `Stage`, P2.6b): the panel's opacity is
- * `min(1, 1.4 * open) * (1 - close)`, `open` the ease-out-expo over the camera move from the shot's start and `close` the same
- * ease over the shot's last 420 ms; its content column fades in linearly from 55% of the move to its end, and the blocks start
- * their own entrance when that fade starts.
+ * The content box of a panel whose border box is `border`: Film.tsx's inner column fills the panel inside its 1 px border,
+ * border-box, so its content box is the box less the border and its padding on every side (a `frame` stage has neither: its
+ * content box is its box).
  */
-function insetMotion(ctx: LayoutCtx, t: TimedShot): { panelTrack: ReturnType<typeof motionTrack>; contentTrack: ReturnType<typeof motionTrack>; contentStart: number } {
+function panelContentBox(border: { x: number; y: number; w: number; h: number }, stage: Shot["stage"], grid: number): { x: number; y: number; w: number; h: number } {
+  if (stage === "frame") return border;
+  const pad = panelPadding(stage, false, grid);
+  return { x: border.x + 1 + pad, y: border.y + 1 + pad, w: border.w - 2 - 2 * pad, h: border.h - 2 - 2 * pad };
+}
+
+/**
+ * The column box a shot's blocks are laid out in once its panel stands at its target (measured: an inset's counter is centred in
+ * the region, as this gives): the stage card on a `frame` stage, the inset region less its border and 3 grid padding on an
+ * `inset` stage, and the stage card less its border and 5 grid padding on an `anchor` stage. The width and height checks of
+ * nativeSupport read it before anything is measured.
+ */
+function panelColumnBox(layout: DLLayout, format: NativeFormat, stage: Shot["stage"], captions: boolean): { x: number; y: number; w: number; h: number } {
+  const { width, height } = FORMAT_SIZE[format];
+  const border = stage === "inset" ? getInsetRegion(format, width, height) : getStageCardRect(format, width, height, layout.margin, captions);
+  return panelContentBox(border, stage, layout.grid);
+}
+
+/** Where an inset panel's content is centred: the inset region's content box. */
+function insetContentRect(ctx: LayoutCtx): { x: number; y: number; w: number; h: number } {
+  return panelContentBox(getInsetRegion(ctx.format, ctx.width, ctx.height), "inset", ctx.layout.grid);
+}
+
+/**
+ * The open and close of an inset panel on a shot that is not a cut (Film.tsx `Stage`, P2.6b, read from src/dl/stagePanel.ts):
+ * the panel's opacity is `min(1, 1.4 * open) * (1 - close)`, `open` the ease-out-expo over the camera move from the shot's start
+ * and `close` the same ease over the shot's last 420 ms; its content column fades in linearly from 55% of the move to its end, and
+ * the blocks start their own entrance when that fade starts. Past the shot's last frame (the last shot, held under the end card)
+ * the panel stays as Film.tsx froze it.
+ */
+function insetMotion(ctx: LayoutCtx, timeline: TimedShot[], t: TimedShot): { panelTrack: ReturnType<typeof motionTrack>; contentTrack: ReturnType<typeof motionTrack>; contentStart: number } {
+  const at = (f: number) => stagePanelAt(ctx.film, timeline, t, Math.min(f, t.to - 1), panelFrame(ctx));
   const openFrames = frames(MS.move, ctx.fps);
-  const closeFrames = frames(INSET_CLOSE_MS, ctx.fps);
-  const clamp01 = (v: number) => Math.max(0, Math.min(1, v));
-  const ease = (v: number) => EXPO(clamp01(v));
-  // Past the shot's last frame (the last shot, held under the end card) the panel stays as Film.tsx froze it.
-  const panel = (frame: number) => {
-    const f = Math.min(frame, t.to - 1);
-    return clamp01(ease((f - t.from) / openFrames) * 1.4) * (1 - clamp01(ease((f - (t.to - closeFrames)) / closeFrames)));
-  };
-  const fadeFrom = t.from + openFrames * 0.55;
+  const fadeFrom = t.from + openFrames * CONTENT_FADE_START;
   const fadeTo = t.from + openFrames;
-  const contentIn = (f: number) => clamp01((f - fadeFrom) / (fadeTo - fadeFrom));
   return {
-    panelTrack: motionTrack("opacity", panel, t.from, t.to),
-    contentTrack: motionTrack("opacity", contentIn, fadeFrom, fadeTo),
-    contentStart: t.from + Math.round(openFrames * 0.55),
+    panelTrack: motionTrack("opacity", (f) => at(f).opacity, t.from, t.to),
+    contentTrack: motionTrack("opacity", (f) => at(f).contentIn, fadeFrom, fadeTo),
+    contentStart: at(t.from).contentStart,
   };
 }
 
@@ -504,11 +522,8 @@ function blockColumn(ctx: LayoutCtx, blocks: Block[], rect: { x: number; y: numb
       default: return isSimpleBlock(block) ? { height: simpleBlockLayout(ctx, block, rect.w).height } : { height: 0 };
     }
   });
-  return layoutColumn(items, rect, ctx.layout.grid * 2.5);
+  return layoutColumn(items, rect, ctx.layout.grid * PANEL_GAP_GRID);
 }
-
-/** Film.tsx's `CLOSE_MS`: how long a panel takes to fade out at the end of its shot. */
-const INSET_CLOSE_MS = 420;
 
 /** A shot's text-card box: the frame inside its margins (Film.tsx `Stage` for a `frame` stage). */
 function stageRect(ctx: LayoutCtx) {
@@ -703,13 +718,11 @@ const MONO_ADVANCE_EM = 0.6;
  * Why a TokenStrip cannot be laid out natively in its panel, or undefined: its caption must fit on one line in the column (a
  * caption that wraps is not measured). Uses the mono advance, so it runs before any measuring.
  */
-function tokenStripTooWide(block: { caption?: string }, layout: DLLayout, format: NativeFormat, inset: boolean, captions: boolean, wraps = false): string | undefined {
+function tokenStripTooWide(block: { caption?: string }, layout: DLLayout, format: NativeFormat, stage: Shot["stage"], captions: boolean, wraps = false): string | undefined {
   if (!block.caption) return undefined;
   // A caption that wraps is drawn line by line when its characters' breaks are measured (printable ASCII); else it is refused.
   if (wraps && firstUnsupportedBreakChar(block.caption.toUpperCase()) === undefined) return undefined;
-  const { width, height } = FORMAT_SIZE[format];
-  const region = inset ? getInsetRegion(format, width, height) : getStageCardRect(format, width, height, layout.margin, captions);
-  const available = inset ? region.w - 2 - 6 * layout.grid : region.w;
+  const available = panelColumnBox(layout, format, stage, captions).w;
   const size = Number(layout.label().fontSize);
   const captionW = block.caption.length * (MONO_ADVANCE_EM + 0.14) * size;
   return captionW > available ? `a TokenStrip caption ${Math.round(captionW)} px wide wraps in its ${Math.round(available)} px column, which is not measured against Remotion yet` : undefined;
@@ -721,10 +734,8 @@ function tokenStripTooWide(block: { caption?: string }, layout: DLLayout, format
  * (else the text overflows or wraps). Neither is measured, so both are refused. Uses the mono advance, so it runs before any measuring.
  * (A counter that gains a digit, moving the centred stack, is drawn since P2.5d.)
  */
-function layerStackTooWide(block: { count?: number; bottomLabel?: string; topLabel?: string; layers?: Array<string | { label: string; dim?: string }> }, layout: DLLayout, format: NativeFormat, inset: boolean, captions: boolean): string | undefined {
-  const { width, height } = FORMAT_SIZE[format];
-  const region = inset ? getInsetRegion(format, width, height) : getStageCardRect(format, width, height, layout.margin, captions);
-  const available = inset ? region.w - 2 - 6 * layout.grid : region.w;
+function layerStackTooWide(block: { count?: number; bottomLabel?: string; topLabel?: string; layers?: Array<string | { label: string; dim?: string }> }, layout: DLLayout, format: NativeFormat, stage: Shot["stage"], captions: boolean): string | undefined {
+  const available = panelColumnBox(layout, format, stage, captions).w;
   const named = block.layers ?? [];
   const rows = named.length > 0 ? named.length : block.count ?? 32;
   const stackW = Math.min(layout.px(named.length > 0 ? 640 : 460), (named.length > 0 ? 0.8 : 0.6) * available);
@@ -750,11 +761,10 @@ function layerStackTooWide(block: { count?: number; bottomLabel?: string; topLab
  * panel to itself; any stack (named or anonymous, whose bars are 3 px with 3 px gaps) is also checked against its own share
  * when the column is laid out.
  */
-function layerStackTooTall(block: { layers?: Array<string | { label: string; dim?: string }> }, layout: DLLayout, format: NativeFormat, inset: boolean, captions: boolean): string | undefined {
+function layerStackTooTall(block: { layers?: Array<string | { label: string; dim?: string }> }, layout: DLLayout, format: NativeFormat, stage: Shot["stage"], captions: boolean): string | undefined {
   const rows = (block.layers ?? []).length;
   if (rows === 0) return undefined;
-  const { width, height } = FORMAT_SIZE[format];
-  const available = inset ? getInsetRegion(format, width, height).h - 2 - 6 * layout.grid : getStageCardRect(format, width, height, layout.margin, captions).h;
+  const available = panelColumnBox(layout, format, stage, captions).h;
   const needed = rows * layout.px(28) + (rows - 1) * layout.px(6);
   return needed > available ? `a LayerStack of ${rows} named bars needs ${Math.round(needed)} px of height but its panel leaves ${Math.round(available)} px, so Remotion clips the overflow, which is not measured against Remotion yet` : undefined;
 }
@@ -1279,7 +1289,10 @@ function statCounterNodes(ctx: LayoutCtx, id: string, block: { to: number; label
   };
 }
 
-/** The text cards of every `frame` shot: a scrim band and the block, visible while the shot is on screen. */
+/**
+ * The text cards of every shot with a panel: a `frame` shot's blocks (over a scrim band on a scene), an `inset` shot's panel and
+ * its blocks, and an `anchor` shot's growing panel (anchorPanel), each visible while the shot is on screen.
+ */
 function textCards(ctx: LayoutCtx, timeline: TimedShot[], storyFrames: number, total: number): Node[] {
   const cards: Node[] = [];
   const rect = stageRect(ctx);
@@ -1287,8 +1300,10 @@ function textCards(ctx: LayoutCtx, timeline: TimedShot[], storyFrames: number, t
   for (const t of timeline) {
     const shot: Shot = t.shot;
     const inset = shot.stage === "inset";
+    const anchor = shot.stage === "anchor";
     const hero = isFootageHeroShot(shot);
-    if (!hero && ((shot.stage !== "frame" && !inset) || (!inset && shot.blocks.length === 0))) continue;
+    // A `frame` shot with no block draws nothing; an inset or anchored panel is a box of its own, drawn even when empty (Film.tsx).
+    if (!hero && ((shot.stage !== "frame" && !inset && !anchor) || (shot.stage === "frame" && shot.blocks.length === 0))) continue;
     // The last shot stays on screen under the end card (Film.tsx freezes the story's last frame).
     const span = { from: t.from, to: t.to >= storyFrames ? total : Math.min(t.to, total) };
     if (span.to <= span.from) continue;
@@ -1296,6 +1311,11 @@ function textCards(ctx: LayoutCtx, timeline: TimedShot[], storyFrames: number, t
     // P2.7 and P2.7c: a footage hero covers its whole panel (and so the shot's other blocks and the scene's text scrim).
     if (hero) {
       cards.push(...footageHeroGroups(ctx, id, timeline, t, span, storyFrames));
+      continue;
+    }
+    // P2.4: an anchored panel grows, fades and clips its content frame by frame.
+    if (anchor) {
+      cards.push(anchorPanel(ctx, timeline, t, span, id));
       continue;
     }
     // A card printed onto a scene has a scrim band behind its type; a node-graph film's frame panel has none (Film.tsx).
@@ -1311,50 +1331,107 @@ function textCards(ctx: LayoutCtx, timeline: TimedShot[], storyFrames: number, t
     ] : [];
     // Film.tsx draws a non-frame panel on a shot that is not a cut (and not the first) with its open and close fade, and its
     // content later, fading in on its own (P2.6b); a cut or the first shot is drawn still.
-    const motion = inset && shot.move !== "cut" && t.index !== 0 ? insetMotion(ctx, t) : undefined;
-    const content: Node[] = [];
+    const motion = inset && shot.move !== "cut" && t.index !== 0 ? insetMotion(ctx, timeline, t) : undefined;
     const contentStart = motion ? motion.contentStart : t.from;
-    // The panel's blocks stack in its centred flex column (Film.tsx: `gap` 2.5 grid, `justify-content: center`): blocks of
-    // natural height keep it, and a LayerStack, Plot, AttentionArcs, VectorSpace or ScaleBar grows into what the others leave.
-    const panel = inset ? insetContentRect(ctx) : stageRect(ctx);
-    const column = blockColumn(ctx, shot.blocks, panel);
-    if (column.overflow) throw new NativeUnsupportedError([`shot ${shot.id}: the ${shot.blocks.length} blocks of this shot are taller than the ${Math.round(panel.h)} px panel (Chrome overflows the column both ways, which is not drawn natively)`]);
-    shot.blocks.forEach((block, i) => {
-      const top = column.tops[i];
-      const slot = { x: panel.x, y: top, w: panel.w, h: column.heights[i] };
-      if (block.c === "TextReveal") content.push(...textRevealNodes(ctx, `${id}-b${i}`, block, contentStart, i, top));
-      else if (block.c === "AttentionArcs") content.push(attentionArcsNodes(ctx, `${id}-b${i}`, block, contentStart, i, slot, t.to - t.from, span));
-      else if (block.c === "ScaleBar") content.push(scaleBarNodes(ctx, `${id}-b${i}`, block, contentStart, i, slot, t.to - t.from, span));
-      else if (block.c === "Plot") content.push(plotNodes(ctx, `${id}-b${i}`, block, contentStart, i, slot, span));
-      else if (block.c === "LayerStack") content.push(layerStackNodes(ctx, `${id}-b${i}`, block, contentStart, i, slot, t.to - t.from, span));
-      else if (block.c === "VectorSpace") content.push(vectorSpaceNodes(ctx, `${id}-b${i}`, block, contentStart, i, slot, t.to - t.from, span));
-      else if (block.c === "Body") content.push(bodyNodes(ctx, `${id}-b${i}`, block, contentStart, i, top));
-      else if (isSimpleBlock(block)) {
-        const size = simpleBlockLayout(ctx, block, panel.w);
-        if (size.tooWide) throw new NativeUnsupportedError([`shot ${shot.id}: ${size.tooWide}`]);
-        const node = simpleBlockNode(ctx, `${id}-b${i}`, block, { start: contentStart, index: i, span }, panel, top);
-        if (node) content.push(node);
-      } else if (block.c === "MatrixGrid") {
-        // A MatrixGrid is one flex row (the "A", the grid, its labels) of its natural size.
-        const L = matrixGridLayout(ctx, block);
-        if (L.width > panel.w || L.height > panel.h) throw new NativeUnsupportedError([`shot ${shot.id}: a MatrixGrid ${Math.round(L.width)} x ${Math.round(L.height)} px does not fit the ${Math.round(panel.w)} x ${Math.round(panel.h)} px panel (Chrome shrinks or clips it, which is not drawn natively)`]);
-        content.push(matrixGridNode(ctx, `${id}-b${i}`, block, { start: contentStart, index: i, duration: t.to - t.from, span }, panel, top));
-      } else if (block.c === "Distribution") {
-        // A Distribution is a block-level column of its natural height.
-        const noteRefusal = distributionNoteRefusal(ctx, block, panel.w);
-        if (noteRefusal) throw new NativeUnsupportedError([`shot ${shot.id}: ${noteRefusal}`]);
-        const height = distributionHeight(ctx, block, panel.w);
-        if (height > panel.h) throw new NativeUnsupportedError([`shot ${shot.id}: a Distribution ${Math.round(height)} px tall does not fit the ${Math.round(panel.h)} px panel (Chrome clips it, which is not drawn natively)`]);
-        content.push(distributionNode(ctx, `${id}-b${i}`, block, { start: contentStart, index: i, duration: t.to - t.from, span }, panel, top));
-      } else if (block.c === "Math") content.push(mathNodes(ctx, `${id}-b${i}`, block, contentStart, i, top, panel));
-      else if (block.c === "TokenStrip") content.push(tokenStripNodes(ctx, `${id}-b${i}`, block, contentStart, i, top, panel, t.to - t.from, span));
-      else if (block.c === "StatCounter") content.push(statCounterNodes(ctx, `${id}-b${i}`, block, contentStart, i, span, panel, top));
-    });
+    const content = panelBlocks(ctx, t, id, inset ? insetContentRect(ctx) : stageRect(ctx), contentStart, span, false);
     if (motion) children.push({ kind: "group", id: `${id}-content`, x: 0, y: 0, scale: 1, rotation: 0, tracks: [motion.contentTrack], children: content });
     else children.push(...content);
     cards.push({ kind: "group", id, visible: { fromFrame: span.from, toFrame: span.to }, x: 0, y: 0, scale: 1, rotation: 0, tracks: motion ? [motion.panelTrack] : [], children });
   }
   return cards;
+}
+
+/**
+ * A shot's blocks laid out in a panel's content box (`panel`): they stack in its centred flex column (Film.tsx: `gap` 2.5 grid,
+ * `justify-content: center`), blocks of natural height keeping it, and a LayerStack, Plot, AttentionArcs, VectorSpace or ScaleBar
+ * growing into what the others leave. A column taller than its panel overflows it both ways in Chrome: refused unless the panel
+ * clips its content (`clipped`, an anchored panel), where the overflow is laid out as Chrome lays it out and the clip cuts it.
+ */
+function panelBlocks(ctx: LayoutCtx, t: TimedShot, id: string, panel: { x: number; y: number; w: number; h: number }, contentStart: number, span: { from: number; to: number }, clipped: boolean): Node[] {
+  const shot = t.shot;
+  const content: Node[] = [];
+  const column = blockColumn(ctx, shot.blocks, panel);
+  if (column.overflow && !clipped) throw new NativeUnsupportedError([`shot ${shot.id}: the ${shot.blocks.length} blocks of this shot are taller than the ${Math.round(panel.h)} px panel (Chrome overflows the column both ways, which is not drawn natively)`]);
+  shot.blocks.forEach((block, i) => {
+    const top = column.tops[i];
+    const slot = { x: panel.x, y: top, w: panel.w, h: column.heights[i] };
+    if (block.c === "TextReveal") content.push(...textRevealNodes(ctx, `${id}-b${i}`, block, contentStart, i, top, panel));
+    else if (block.c === "AttentionArcs") content.push(attentionArcsNodes(ctx, `${id}-b${i}`, block, contentStart, i, slot, t.to - t.from, span));
+    else if (block.c === "ScaleBar") content.push(scaleBarNodes(ctx, `${id}-b${i}`, block, contentStart, i, slot, t.to - t.from, span));
+    else if (block.c === "Plot") content.push(plotNodes(ctx, `${id}-b${i}`, block, contentStart, i, slot, span));
+    else if (block.c === "LayerStack") content.push(layerStackNodes(ctx, `${id}-b${i}`, block, contentStart, i, slot, t.to - t.from, span));
+    else if (block.c === "VectorSpace") content.push(vectorSpaceNodes(ctx, `${id}-b${i}`, block, contentStart, i, slot, t.to - t.from, span));
+    else if (block.c === "Body") content.push(bodyNodes(ctx, `${id}-b${i}`, block, contentStart, i, top));
+    else if (isSimpleBlock(block)) {
+      const size = simpleBlockLayout(ctx, block, panel.w);
+      if (size.tooWide) throw new NativeUnsupportedError([`shot ${shot.id}: ${size.tooWide}`]);
+      const node = simpleBlockNode(ctx, `${id}-b${i}`, block, { start: contentStart, index: i, span }, panel, top);
+      if (node) content.push(node);
+    } else if (block.c === "MatrixGrid") {
+      // A MatrixGrid is one flex row (the "A", the grid, its labels) of its natural size.
+      const L = matrixGridLayout(ctx, block);
+      if (L.width > panel.w || L.height > panel.h) throw new NativeUnsupportedError([`shot ${shot.id}: a MatrixGrid ${Math.round(L.width)} x ${Math.round(L.height)} px does not fit the ${Math.round(panel.w)} x ${Math.round(panel.h)} px panel (Chrome shrinks or clips it, which is not drawn natively)`]);
+      content.push(matrixGridNode(ctx, `${id}-b${i}`, block, { start: contentStart, index: i, duration: t.to - t.from, span }, panel, top));
+    } else if (block.c === "Distribution") {
+      // A Distribution is a block-level column of its natural height.
+      const noteRefusal = distributionNoteRefusal(ctx, block, panel.w);
+      if (noteRefusal) throw new NativeUnsupportedError([`shot ${shot.id}: ${noteRefusal}`]);
+      const height = distributionHeight(ctx, block, panel.w);
+      if (height > panel.h) throw new NativeUnsupportedError([`shot ${shot.id}: a Distribution ${Math.round(height)} px tall does not fit the ${Math.round(panel.h)} px panel (Chrome clips it, which is not drawn natively)`]);
+      content.push(distributionNode(ctx, `${id}-b${i}`, block, { start: contentStart, index: i, duration: t.to - t.from, span }, panel, top));
+    } else if (block.c === "Math") content.push(mathNodes(ctx, `${id}-b${i}`, block, contentStart, i, top, panel));
+    else if (block.c === "TokenStrip") content.push(tokenStripNodes(ctx, `${id}-b${i}`, block, contentStart, i, top, panel, t.to - t.from, span));
+    else if (block.c === "StatCounter") content.push(statCounterNodes(ctx, `${id}-b${i}`, block, contentStart, i, span, panel, top));
+  });
+  return content;
+}
+
+/** Whether two panel boxes are the same box. */
+function sameBox(a: { x: number; y: number; w: number; h: number }, b: { x: number; y: number; w: number; h: number }): boolean {
+  return a.x === b.x && a.y === b.y && a.w === b.w && a.h === b.h;
+}
+
+/**
+ * An `anchor` shot's panel (Film.tsx `Stage`, P2.4): the box src/dl/stagePanel.ts gives it at each frame, painted as Chrome paints
+ * it (its drop shadow, surface fill and hairline border in Blink's snapped border box, emitPanel.ts) with a scene film's text scrim
+ * and the shot's blocks laid out in its content box (5 grid inside the border), all clipped to its padding box (`overflow:
+ * hidden`). Off a cut the panel grows from its seed over the camera move and shrinks back over the shot's last 420 ms, and its
+ * content fades in over the move's last 45%, so the frames are cut into runs over which the box and the content's fade hold
+ * (frame by frame while it moves, one run while it stands), each run one group whose blocks are laid out in that run's box. The
+ * panel's opacity (`min(1, 1.4 * open) * (1 - close)`) is one track on the whole panel, which composites as one layer, as CSS
+ * opacity does. Past the shot's last frame (the last shot, held under the end card) the panel stays as Film.tsx froze it.
+ */
+function anchorPanel(ctx: LayoutCtx, timeline: TimedShot[], t: TimedShot, span: { from: number; to: number }, id: string): Node {
+  const shot = t.shot;
+  const theme = BACKGROUND_THEMES[ctx.film.theme?.background ?? "paper-white"] ?? BACKGROUND_THEMES["paper-white"];
+  const radius = ctx.layout.radius.card;
+  const at = (f: number) => stagePanelAt(ctx.film, timeline, t, Math.min(f, t.to - 1), panelFrame(ctx));
+  const runs: Array<{ from: number; to: number; panel: StagePanel }> = [];
+  for (let f = span.from; f < span.to; f++) {
+    const panel = at(f);
+    const last = runs[runs.length - 1];
+    if (last && sameBox(last.panel.rect, panel.rect) && last.panel.contentIn === panel.contentIn) last.to = f + 1;
+    else runs.push({ from: f, to: f + 1, panel });
+  }
+  const contentStart = at(t.from).contentStart;
+  const children: Node[] = runs.map((run, k): Node => {
+    const rid = runs.length === 1 ? `${id}-panel` : `${id}-p${k}`;
+    const border = panelBorderBox(run.panel.rect);
+    const shadow = panelShadow(`${rid}-shadow`, border, radius);
+    ctx.extras.assets.push(shadow.asset);
+    ctx.extras.files.push(shadow.file);
+    // Film.tsx's text scrim sits under the type of a scene film's panel; the content is drawn once it starts fading in.
+    const inner: Node[] = ctx.film.scene && shot.blocks.length > 0 ? [panelScrim(`${rid}-scrim`, run.panel.rect, ctx.tokens.canvas, ctx.format)] : [];
+    if (run.panel.contentIn > 0 && shot.blocks.length > 0) {
+      const content = panelBlocks(ctx, t, rid, panelContentBox(run.panel.rect, "anchor", ctx.layout.grid), contentStart, span, true);
+      if (run.panel.contentIn < 1) inner.push({ kind: "group", id: `${rid}-content`, opacity: run.panel.contentIn, x: 0, y: 0, scale: 1, rotation: 0, tracks: [], children: content });
+      else inner.push(...content);
+    }
+    const clip: Node[] = inner.length ? [{ kind: "group", id: `${rid}-clip`, x: 0, y: 0, scale: 1, rotation: 0, tracks: [], clip: { [ctx.format]: panelClipBox(border) }, children: inner }] : [];
+    return { kind: "group", id: rid, visible: { fromFrame: run.from, toFrame: run.to }, x: 0, y: 0, scale: 1, rotation: 0, tracks: [], children: [shadow.node, ...panelFace(rid, border, radius, theme, ctx.format), ...clip] };
+  });
+  const fades = runs.some((run) => run.panel.opacity !== 1);
+  return { kind: "group", id, visible: { fromFrame: span.from, toFrame: span.to }, x: 0, y: 0, scale: 1, rotation: 0, tracks: fades ? [motionTrack("opacity", (f) => at(f).opacity, span.from, span.to - 1)] : [], children };
 }
 
 /**
@@ -1669,8 +1746,8 @@ function build(input: EmitInput, width_: LayoutCtx["width_"], metrics: LayoutCtx
   });
 
   // The theme texture under a node-graph canvas (Film.tsx draws it under the stage, pushed with it by the end card but not
-  // drifted), in the `/7` underlay. A 2D scene uses the plain theme canvas wherever the scene leaves the frame bare.
-  // nativeSupport refuses a Three stage on a textured theme.
+  // drifted), in the `/7` underlay. A 2D scene and a Three stage cover it with their ground plane's opaque theme canvas, so
+  // neither draws it.
   const texture = film.videoClips?.length || film.scene ? null : themeTexture(theme, width, height, holdScale, last);
 
   // P2.7b: imported video clips (Film.tsx `ImportedVideoLayer`) lie under the stage, and a 2D scene's SceneView paints its

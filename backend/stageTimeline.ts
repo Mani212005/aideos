@@ -83,7 +83,7 @@ export function stageTimeline(film: Film, format: DeliveryFormat, options: { com
     return projectedSvgParts(entity, matrix, undefined, { includeAncestry: true, minOpacity: VISIBLE_OPACITY_MIN, targets })
       .filter((part) => part.bounds.x1 > 0 && part.bounds.y1 > 0 && part.bounds.x0 < width && part.bounds.y0 < height)
       .map((part) => ({ ...part, signature: JSON.stringify([part.bounds, entity.transform.opacity,
-        (part.ancestors ?? []).map((id) => [entity.elementStates?.[id], entity.subGroupRotations?.find((s) => s.elementId === id)])]) }));
+        (part.ancestors ?? []).map((id) => entity.elementStates?.[id])]) }));
   };
   // A picture is measured by its own visible (alpha-trimmed) box, like SVG artwork, when its file is there.
   const artworkFile = (entity: CompiledEntity) => entity.raster?.src ?? entity.svgSource;
@@ -117,16 +117,14 @@ export function stageTimeline(film: Film, format: DeliveryFormat, options: { com
       const before = current.entities[index], after = next.entities.find((entity) => entity.entityId === before.entityId)!;
       if (!elementVisible(before.transform.opacity) && !elementVisible(after.transform.opacity)) continue;
       const transformed = JSON.stringify(before.transform) !== JSON.stringify(after.transform);
-      const candidates = new Set((before.subGroupRotations ?? []).map((s) => s.elementId));
+      const candidates = new Set<string>();
       for (const clip of assets.get(before.entityId)?.animation?.clips ?? []) {
         clip.targets.forEach((target, index) => {
           const start = clip.startFrame + index * (clip.staggerFrames ?? 0);
           if (n >= start && f <= start + clip.durationFrames) candidates.add(target);
         });
       }
-      const targets = new Set([...candidates].filter((id) =>
-        JSON.stringify([before.elementStates?.[id], before.subGroupRotations?.find((s) => s.elementId === id)]) !==
-        JSON.stringify([after.elementStates?.[id], after.subGroupRotations?.find((s) => s.elementId === id)])));
+      const targets = new Set([...candidates].filter((id) => JSON.stringify(before.elementStates?.[id]) !== JSON.stringify(after.elementStates?.[id])));
       if (!transformed && !targets.size) continue;
       moving = JSON.stringify(inkAt(before, f, transformed ? undefined : targets)) !== JSON.stringify(inkAt(after, n, transformed ? undefined : targets));
     }
