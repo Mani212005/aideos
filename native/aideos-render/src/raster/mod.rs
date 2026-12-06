@@ -636,6 +636,11 @@ fn draw_overlay_node(canvas: &Canvas, ctx: &OverlayCtx, node: &Node) -> Result<(
             let t = group_transform(g, time, ctx.dur());
             canvas.save();
             apply_placement(canvas, &t);
+            // From `/12` a group may clip its children to a box in its own coordinates (a footage hero's inset or anchored
+            // panel, Film.tsx's `overflow: hidden`).
+            if let Some(b) = g.clip.as_ref().and_then(|c| ctx.format.pick(c)) {
+                canvas.clip_rect(Rect::from_xywh(b.x as f32, b.y as f32, b.w as f32, b.h as f32), skia_safe::ClipOp::Intersect, true);
+            }
             let mut result = Ok(());
             with_opacity(canvas, t.opacity, || {
                 for child in &g.children {

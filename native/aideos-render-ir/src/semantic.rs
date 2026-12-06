@@ -1,4 +1,4 @@
-//! File Description: The cross-reference and range rules a JSON Schema cannot express (known assets, ordered keyframes, one origin per element, per-format placement, spans inside the film, the Three stage's graph, channels, parts, textures and face programs, a picture's pinned image asset, its one element and the properties that element may animate, colour tracks' elements, one track per paint and their keyframes, and a `/10` projection's place on the stage, its keyframes and its layers' elements and bounds). Implements the same rules, issue codes and JSON Pointers as backend/renderIr/validate.ts; both are tested against the same fixtures.
+//! File Description: The cross-reference and range rules a JSON Schema cannot express (known assets, ordered keyframes, one origin per element, per-format placement, spans inside the film, the Three stage's graph, channels, parts, textures and face programs, a picture's pinned image asset, its one element and the properties that element may animate, colour tracks' elements, one track per paint and their keyframes, a `/10` projection's place on the stage, its keyframes and its layers' elements and bounds, and a `/12` group clip's formats and its place in the overlay). Implements the same rules, issue codes and JSON Pointers as backend/renderIr/validate.ts; both are tested against the same fixtures.
 //! Inputs and outputs: a structurally valid `RenderIr` -> every `Issue` found, in document order.
 //! Used by: crate::load.
 
@@ -203,6 +203,13 @@ impl<'a> Checker<'a> {
             match node {
                 Node::Group(n) => {
                     self.check_node_tracks(&p, &n.tracks);
+                    // `/12`: a group's clip box names each declared format, like a placement, and is drawn only in the overlay.
+                    if let Some(clip) = &n.clip {
+                        self.check_formats(&at(&p, &[&"clip"]), clip);
+                        if !matches!(space, Space::Overlay) {
+                            self.add("clip_misplaced", at(&p, &[&"clip"]), "a group clip is drawn only in the overlay".into());
+                        }
+                    }
                     self.walk(&n.children, &at(&p, &[&"children"]), space, false);
                 }
                 Node::Stage3d(n) => {
@@ -595,8 +602,8 @@ pub fn check(ir: &RenderIr) -> Vec<Issue> {
         ids: HashSet::new(),
         stage3d_count: 0,
         shutter: ir.shutter.is_some(),
-        overlay_svg: ir.schema == crate::VERSION_8 || ir.schema == crate::VERSION_9 || ir.schema == crate::VERSION_10 || ir.schema == crate::VERSION_11,
-        overlay_image: ir.schema == crate::VERSION_11,
+        overlay_svg: ir.schema == crate::VERSION_8 || ir.schema == crate::VERSION_9 || ir.schema == crate::VERSION_10 || ir.schema == crate::VERSION_11 || ir.schema == crate::VERSION_12,
+        overlay_image: ir.schema == crate::VERSION_11 || ir.schema == crate::VERSION_12,
     };
     if !c.declared_long && !c.declared_reel {
         c.add("no_formats", "/formats".into(), "declare at least one of long or reel".into());

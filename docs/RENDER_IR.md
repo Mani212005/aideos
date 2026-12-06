@@ -1,8 +1,8 @@
 <!--
-File Description: Reference for the Render IR `aideos.render/1`, its supersets through `aideos.render/11` (Three stage, pictures, 2D effects, colour and dash offset tracks, native transitions and particles, the underlay, svg nodes in the overlay, footage and the text shadow, the 3D projection of a stage svg node, image nodes in the overlay): the versioned, data-only boundary for the native renderer - its model, versioning and rejection rules, the stage3d node, the mesh file and the reference pose, the image node, colour tracks and the dash offset track, the `/6` transition and particles, the `/9` video asset, video node and text shadow, the `/10` projection, the `/11` overlay picture, issue codes, shared fixtures, and commands for the TypeScript and Rust sides.
+File Description: Reference for the Render IR `aideos.render/1`, its supersets through `aideos.render/12` (Three stage, pictures, 2D effects, colour and dash offset tracks, native transitions and particles, the underlay, svg nodes in the overlay, footage and the text shadow, the 3D projection of a stage svg node, image nodes in the overlay, the group clip): the versioned, data-only boundary for the native renderer - its model, versioning and rejection rules, the stage3d node, the mesh file and the reference pose, the image node, colour tracks and the dash offset track, the `/6` transition and particles, the `/9` video asset, video node and text shadow, the `/10` projection, the `/11` overlay picture, the `/12` group clip, issue codes, shared fixtures, and commands for the TypeScript and Rust sides.
 -->
 
-# Render IR (`aideos.render/1` through `aideos.render/11`)
+# Render IR (`aideos.render/1` through `aideos.render/12`)
 
 The Render IR is the document boundary between the authoring layer (`film.json`, `design.json`,
 the scene compiler, the layout modules) and the native renderer. It carries everything a frame depends
@@ -63,6 +63,11 @@ P2.7b of Phase 2 added `aideos.render/11`: `/10`'s structure, with the overlay a
 space. The emitter writes `/11` only for a film with an image overlay clip (the editor's `film.overlayClips`); every other film
 is written as before. See [Pictures in the overlay](#pictures-in-the-overlay-aideosrender11).
 
+P2.7c of Phase 2 added `aideos.render/12`: a strict superset of `/11` whose groups may carry a `clip`, the box outside which
+their children are not drawn. The emitter writes `/12` only for a film with a footage hero on an anchored panel that is not
+the whole frame at some frame (its open or close off a cut); every other film is written as before. See
+[The group clip](#the-group-clip-aideosrender12).
+
 ## Where things live
 
 | Piece | Path |
@@ -87,19 +92,19 @@ is written as before. See [Pictures in the overlay](#pictures-in-the-overlay-aid
 
 ## Versioning and rejection
 
-A document starts with a supported `schema` from `aideos.render/1` through `aideos.render/11`.
+A document starts with a supported `schema` from `aideos.render/1` through `aideos.render/12`.
 The loader reads that field first:
 
 1. Not JSON: refused as `not_json`.
 2. Not an object, or no string `schema` field: refused as `invalid_document` with a `schema` issue.
-3. A string other than exactly `aideos.render/1`, `aideos.render/2`, `aideos.render/3`, `aideos.render/4`, `aideos.render/5`, `aideos.render/6`, `aideos.render/7`, `aideos.render/8`, `aideos.render/9`, `aideos.render/10` or `aideos.render/11`
+3. A string other than exactly `aideos.render/1`, `aideos.render/2`, `aideos.render/3`, `aideos.render/4`, `aideos.render/5`, `aideos.render/6`, `aideos.render/7`, `aideos.render/8`, `aideos.render/9`, `aideos.render/10`, `aideos.render/11` or `aideos.render/12`
    (including `aideos.render/12`, `aideos.render/1.1` or a different case): refused as `unsupported_version` carrying the
-   string found and the versions this build reads (`supported`: `aideos.render/1, aideos.render/2, aideos.render/3, aideos.render/4, aideos.render/5, aideos.render/6, aideos.render/7, aideos.render/8, aideos.render/9, aideos.render/10, aideos.render/11`),
+   string found and the versions this build reads (`supported`: `aideos.render/1, aideos.render/2, aideos.render/3, aideos.render/4, aideos.render/5, aideos.render/6, aideos.render/7, aideos.render/8, aideos.render/9, aideos.render/10, aideos.render/11, aideos.render/12`),
    **before** the rest of the document is read, because a later version may have a different shape.
 4. Right version, wrong shape (a missing or unknown field, a wrong type, a bad colour, a frame that is
    not a whole number): refused as `invalid_document`, every issue listed. Each version is checked against
    its own schema, so a `/1` document that uses a `stage3d` node or a `mesh` asset, a `/2` document that uses
-   an `image` node, a `/3` or `/4` document that uses `colorTracks` or a `dashOffset` track, a document before `/7` with an `underlay`, a document before `/9` with a `video` asset or node or a text `shadow`, or a document before `/10` with a `projection`, is refused here (an svg node in the overlay of a document before `/8`, or an image node in the overlay of one before `/11`, is refused at step 5).
+   an `image` node, a `/3` or `/4` document that uses `colorTracks` or a `dashOffset` track, a document before `/7` with an `underlay`, a document before `/9` with a `video` asset or node or a text `shadow`, a document before `/10` with a `projection`, or a document before `/12` with a group `clip`, is refused here (an svg node in the overlay of a document before `/8`, or an image node in the overlay of one before `/11`, is refused at step 5).
 5. Right shape, broken references or ranges: refused as `invalid_document`, every issue listed.
 
 The shape is closed: an unknown field is an error, never ignored. There are no defaults in the wire
@@ -386,6 +391,7 @@ cross-reference rules, identical in both languages:
 | `unknown_node`, `unknown_part`, `unknown_texture`, `unknown_program` | a parent not listed before its child, or a channel or drawable naming a missing node; a drawable naming a part its mesh lacks; a face material naming a missing texture; a texture naming a missing program |
 | `sample_count_mismatch` | a channel or a texture's `programs` that is not `sampleFrames` samples long |
 | `projection_misplaced`, `duplicate_layer` | a `projection` on an svg node outside the stage (`/10`); one element named by two projection layers |
+| `clip_misplaced` | a group `clip` outside the overlay (`/12`) |
 
 `invalid_span` also covers a treatment span; `duplicate_track` also covers two channels for one stage3d node; `value_out_of_range` a channel scale not above
 0 and a far plane not beyond the near one; `frame_out_of_range` a `sampleFrames` past the film.
@@ -452,7 +458,9 @@ second layer); `v9-projection.json` is the same document as `/9` (refused by the
 breaks the projection rules once each (a missing ease, a layer naming an absent element, unordered bounds, an element named
 twice, a projection on an svg node in the overlay). `valid/overlay-image.json` is the `/11` example (an image overlay clip: a
 pushed group in the overlay holding a faded group with an image node); `v10-overlay-image.json` is the same document as `/10`
-(refused at the image node's `kind`).
+(refused at the image node's `kind`). `valid/group-clip.json` is the `/12` example (a fading group in the overlay clipped to a
+panel in each format, holding a rect that fills the panel and one that fills the frame); `v11-group-clip.json` is the same
+document as `/11` (refused by the schema), and `group-clip-misplaced.json` puts a clipped group in the underlay.
 
 `fixtures/expectations.json` states the verdict for every file. Both test suites assert the same
 thing: a structural failure has the code `schema` (a JSON Schema validator and zod word and locate those
@@ -590,3 +598,18 @@ each a group at the clip's opacity, shown over its Sequence, holding an image no
 Chrome gives the `<img>` (its natural size fitted inside 60% of the frame) and its payload's `scale`, all in one group pushed by
 the end card. Fixtures: `valid/overlay-image.json`, `invalid/v10-overlay-image.json`, and `invalid/unsupported-version.json`,
 whose example moved from `/11` to `/12`.
+
+## The group clip (`aideos.render/12`)
+
+`/12` adds one optional field to the group node: `clip`, a per-format box (`x`, `y`, `w`, `h`) in the group's own coordinates,
+that is after the group's placement and tracks. The group's children are drawn only inside it (Skia's `clipRect`, antialiased,
+before the group's opacity layer), so a clip under a group that scales or moves follows it. Like a placement it must name
+every declared format (`missing_format_entry`, `undeclared_format`), and it is drawn only in the overlay (`clip_misplaced` on
+the stage or in the underlay). In a document before `/12` a group carrying `clip` is refused by the schema.
+
+The emitter uses it for a footage hero on an `anchor` stage (native Phase 2 step P2.7c, `footageHeroGroups` in
+`backend/renderIr/emit.ts`): Film.tsx's anchored panel grows from its seed to the whole frame over the camera move and back over
+the shot's last 420 ms, and its `overflow: hidden` clips the hero's `object-fit: cover` frame image, scrim and caption. Each run
+of frames over which the panel's box holds is one group, clipped to the panel's pixel-snapped box (omitted when that box is
+the whole frame) with the panel's opacity as a track. Fixtures: `valid/group-clip.json`, `invalid/v11-group-clip.json`,
+`invalid/group-clip-misplaced.json`, and `invalid/unsupported-version.json`, whose example moved from `/12` to `/13`.
