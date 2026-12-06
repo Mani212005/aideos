@@ -55,7 +55,7 @@ export interface RightsAssessment {
 }
 
 /** An asset path inside a film string: `assets/a-<12 hex>/`, optionally led by `videos/<slug>/`. */
-const ASSET_PATH = /(?:(?:^|\/)videos\/([a-z0-9][a-z0-9-]*)\/)?(?:^|\/)assets\/(a-[0-9a-f]{12})\//;
+const ASSET_PATH = /(?:(?:^|\/)videos\/([a-z0-9][a-z0-9-]*))?(?:^|\/)assets\/(a-[0-9a-f]{12})\//;
 
 /** A string that is exactly an asset id. */
 const BARE_ID = /^a-[0-9a-f]{12}$/;

@@ -19,7 +19,7 @@ import { AssetRefusal } from "./limits";
 import { declareRights, headEntry, readRightsLog, rightsLogPath, RIGHTS_CLASSES, type RightsDeclaration } from "./rights";
 import { assessFilmRights } from "./rightsGate";
 import { buildRightsManifest, deriveHookRights, rightsManifestPath } from "./rightsOutputs";
-import { readAsset } from "./store";
+import { readAsset, retireAsset } from "./store";
 
 const ROOT = path.resolve(__dirname, "../..");
 
@@ -210,6 +210,61 @@ test("hook-rights.json keeps hand-written entries and follows the asset rights",
   fs.writeFileSync(path.join(pkg, "evidence", "hook-rights.json"), "{ not json");
   assert.match(deriveHookRights(film).problem ?? "", /not valid JSON/);
   assert.equal(fs.readFileSync(path.join(pkg, "evidence", "hook-rights.json"), "utf8"), "{ not json", "a file that cannot be read is left as it is");
+});
+
+// Review of slice 2: a declare never writes a stale copy of asset.json over a retire that landed after it first read the record.
+test("declaring rights keeps an asset retired when the retire lands after the declare began", () => {
+  const pkg = makeRightsPackage("rights-retire-race");
+  const asset = addFakeAsset(pkg, "race");
+  const result = declareRights(pkg, asset.id, DECLARATIONS.own, () => {
+    retireAsset(pkg, asset.id);
+    return new Date("2026-12-06T09:00:00Z");
+  });
+  assert.equal(result.changed, true);
+  assert.equal(result.record.retired, true);
+  assert.equal(readAsset(pkg, asset.id)?.retired, true);
+  assert.equal(readAsset(pkg, asset.id)?.rights.class, "own");
+});
+
+// Review of slice 2: a film may name an asset of another film by `videos/<slug>/assets/...` (with or without a leading slash or a public/ prefix) and the right is read from that film's package.
+test("a path that names another film's asset is assessed against that film", () => {
+  const home = makeRightsPackage("rights-home");
+  makeRightsPackage("rights-guest");
+  const asset = addFakeAsset(home, "shared");
+  declareRights(home, asset.id, DECLARATIONS.own);
+  const master = `assets/${asset.id}/master.mp4`;
+  for (const src of [`videos/rights-home/${master}`, `/videos/rights-home/${master}`, `public/videos/rights-home/${master}`]) {
+    const film = { id: "rights-guest", shots: [{ id: "s1", blocks: [{ src }] }] };
+    const assessment = assessFilmRights(film);
+    assert.deepEqual(assessment.refusals, [], src);
+    assert.equal(assessment.assets[0].slug, "rights-home", src);
+    assert.equal(assessment.assets[0].state, "own", src);
+  }
+  const own = assessFilmRights({ id: "rights-guest", shots: [{ id: "s1", blocks: [{ src: master }] }] });
+  assert.equal(own.assets[0].slug, "rights-guest");
+  assert.equal(own.assets[0].refusal?.kind, "missing");
+});
+
+// Review of slice 2: criterion 15 never reads green for an asset the gate refuses, and entries of assets a film no longer uses are dropped.
+test("hook-rights.json skips refused assets and drops derived entries when the film stops using assets", () => {
+  const pkg = makeRightsPackage("rights-hook-clean");
+  const assets = [addFakeAsset(pkg, "a"), addFakeAsset(pkg, "b")];
+  declareRights(pkg, assets[0].id, DECLARATIONS.own);
+  declareRights(pkg, assets[1].id, DECLARATIONS.own);
+  retireAsset(pkg, assets[1].id);
+  const film = filmUsingAssets("rights-hook-clean", assets);
+  const file = path.join(pkg, "evidence", "hook-rights.json");
+  const read = () => JSON.parse(fs.readFileSync(file, "utf8")).pictures;
+  const key = (id: string) => `videos/rights-hook-clean/assets/${id}/master.mp4`;
+  deriveHookRights(film);
+  assert.equal(read()[key(assets[0].id)].rights, "green");
+  assert.equal(key(assets[1].id) in read(), false, "a retired asset has no green entry");
+  const without = filmUsingAssets("rights-hook-clean", []);
+  assert.equal(deriveHookRights(without).written, true);
+  assert.deepEqual(read(), {});
+  const text = fs.readFileSync(file, "utf8");
+  assert.equal(deriveHookRights(without).written, false);
+  assert.equal(fs.readFileSync(file, "utf8"), text);
 });
 
 // Captain's decision, user-assets slice 2: a film without user assets is unaffected, and the gate reads nothing from disk for it.

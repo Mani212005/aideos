@@ -152,7 +152,7 @@ const SERVICES: RenderServices = {
     const assessment = assertFilmRights(film);
     const manifest = buildRightsManifest(film.id, assessment);
     // Criterion 15 reads evidence/hook-rights.json, so it is refreshed from the same rights the gate just cleared.
-    if (manifest) deriveHookRights(film, assessment);
+    deriveHookRights(film, assessment);
     return manifest;
   },
   checkBroll: assertBrollReady,

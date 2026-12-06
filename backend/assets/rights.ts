@@ -205,8 +205,15 @@ function sameDeclaration(a: Pick<RightsEntry, "class" | "reason" | "source">, b:
   return a.class === b.class && a.reason === b.reason && JSON.stringify(a.source) === JSON.stringify(b.source);
 }
 
-/** Rewrites asset.json with the rights copy, by a temporary file and one rename so a reader never sees half a record. */
-function writeRecordCopy(pkg: string, record: AssetRecord, entry: RightsEntry): AssetRecord {
+/**
+ * Rewrites asset.json with the rights copy, by a temporary file and one rename so a reader never sees half a record. It reads the
+ * record again right before writing (the caller holds the log lock), so a retire that landed earlier is never overwritten with
+ * `retired: false`. The opposite race, a retire overwriting a just-declared right with the stale record, fails safe: the right then
+ * falls back to unknown (the log decides, the copy does not), and unknown never renders.
+ */
+function writeRecordCopy(pkg: string, assetId: string, entry: RightsEntry): AssetRecord {
+  const record = readAsset(pkg, assetId);
+  if (!record) throw new AssetRefusal("unknown-asset", `this film has no asset ${assetId}`);
   const next = assetRecordSchema.parse({ ...record, rights: { class: entry.class, seq: entry.seq } });
   const file = path.join(pkg, assetFiles(record.id, record.extension, record.kind).record);
   const temp = `${file}.${crypto.randomBytes(4).toString("hex")}.tmp`;
@@ -233,16 +240,17 @@ function lockLog(pkg: string): () => void {
  */
 export function declareRights(pkg: string, assetId: string, declaration: RightsDeclaration, now: () => Date = () => new Date()): DeclareResult {
   const fields = parseDeclaration(declaration);
-  const record = readAsset(pkg, assetId);
-  if (!record) throw new AssetRefusal("unknown-asset", `this film has no asset ${assetId}`);
+  if (!readAsset(pkg, assetId)) throw new AssetRefusal("unknown-asset", `this film has no asset ${assetId}`);
   fs.mkdirSync(path.dirname(rightsLogPath(pkg)), { recursive: true });
   const release = lockLog(pkg);
   try {
+    const record = readAsset(pkg, assetId);
+    if (!record) throw new AssetRefusal("unknown-asset", `this film has no asset ${assetId}`);
     const log = readRightsLog(pkg);
     if (log.problem) throw new AssetRefusal("rights-log-damaged", `the rights log of this film is damaged: ${log.problem}. Nothing was written; restore assets/rights-log.jsonl from a copy before declaring more rights`);
     const head = headEntry(log.entries, assetId);
     if (head && head.sha256 === record.sha256 && sameDeclaration(head, fields)) {
-      const synced = record.rights.class === head.class && record.rights.seq === head.seq ? record : writeRecordCopy(pkg, record, head);
+      const synced = record.rights.class === head.class && record.rights.seq === head.seq ? record : writeRecordCopy(pkg, assetId, head);
       return { entry: head, changed: false, record: synced };
     }
     const text = fs.existsSync(rightsLogPath(pkg)) ? fs.readFileSync(rightsLogPath(pkg), "utf8") : "";
@@ -257,7 +265,7 @@ export function declareRights(pkg: string, assetId: string, declaration: RightsD
       prev: lastLine === null ? GENESIS : lineHash(lastLine),
     });
     fs.appendFileSync(rightsLogPath(pkg), `${JSON.stringify(entry)}\n`, { flag: "a" });
-    return { entry, changed: true, record: writeRecordCopy(pkg, record, entry) };
+    return { entry, changed: true, record: writeRecordCopy(pkg, assetId, entry) };
   } finally {
     release();
   }

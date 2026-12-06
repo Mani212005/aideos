@@ -101,9 +101,10 @@ export function writeRightsManifest(file: string, manifest: RightsManifest): voi
 /** The hook-rights entry for an asset's state, or null when the state has none (unknown reads as "rights unclear"). */
 function hookEntry(asset: AssessedAsset): { rights: PictureRight; note: string } | null {
   const entry = asset.entry;
+  if (asset.state === "blocked") return { rights: "red", note: `blocked: ${entry?.reason ?? "declared not usable"}` };
+  if (asset.refusal) return null;
   if (asset.state === "own") return { rights: "green", note: `own: ${entry?.reason ?? "declared own"} (declared by ${entry?.by} on ${entry?.at.slice(0, 10)})` };
   if (asset.state === "green" && entry?.source) return { rights: "green", note: `${entry.source.basis}: ${entry.source.credit}${entry.source.license ? `, ${entry.source.license}` : ""} (${entry.source.url})` };
-  if (asset.state === "blocked") return { rights: "red", note: `blocked: ${entry?.reason ?? "declared not usable"}` };
   return null;
 }
 
@@ -142,8 +143,12 @@ export function deriveHookRights(film: unknown, assessment: RightsAssessment = a
     }
   }
   const kept: Record<string, Entry> = {};
+  let dropped = 0;
   for (const [src, entry] of Object.entries(existing.pictures ?? {})) {
-    if (entry && typeof entry === "object" && (entry as Entry).derivedFrom === DERIVED_MARKER) continue;
+    if (entry && typeof entry === "object" && (entry as Entry).derivedFrom === DERIVED_MARKER) {
+      dropped += 1;
+      continue;
+    }
     kept[src] = entry;
   }
   const derived: Record<string, Entry> = {};
@@ -152,10 +157,10 @@ export function deriveHookRights(film: unknown, assessment: RightsAssessment = a
     if (!entry) continue;
     for (const use of asset.uses) if (use.src) derived[use.src] = { ...entry, derivedFrom: DERIVED_MARKER };
   }
+  if (Object.keys(derived).length === 0 && dropped === 0) return { written: false, problem: null };
   const next = { ...existing, pictures: { ...kept, ...derived } };
   const nextText = `${JSON.stringify(next, null, 2)}\n`;
   if (fs.existsSync(file) && fs.readFileSync(file, "utf8") === nextText) return { written: false, problem: null };
-  if (Object.keys(derived).length === 0 && !fs.existsSync(file)) return { written: false, problem: null };
   fs.mkdirSync(path.dirname(file), { recursive: true });
   const temp = `${file}.${crypto.randomBytes(4).toString("hex")}.tmp`;
   fs.writeFileSync(temp, nextText);
