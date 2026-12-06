@@ -55,7 +55,8 @@ export function assetFiles(id: string, extension: string, kind: "video" | "image
   };
 }
 
-const text = (max: number) => z.string().min(1).max(max).refine((value) => !/[\p{Cc}\p{Cf}]/u.test(value), "use a single line of text");
+/** A single line of text of 1 to `max` characters with no control or format characters. */
+export const singleLine = (max: number) => z.string().min(1).max(max).refine((value) => !/[\p{Cc}\p{Cf}]/u.test(value), "use a single line of text");
 
 /** What was measured of the original, as the intake probe saw it before any conversion. */
 const sourceSchema = z.strictObject({
@@ -100,13 +101,13 @@ export const assetRecordSchema = z.strictObject({
   schema: z.literal(ASSET_SCHEMA),
   id: assetIdSchema,
   sha256: sha256Schema,
-  originalName: text(255),
+  originalName: singleLine(255),
   /** The original's lowercase extension, so `assets/<id>/original.<extension>` names the file. */
   extension: z.string().regex(/^[a-z0-9]{2,5}$/),
   bytes: z.number().int().min(1),
   kind: z.enum(["video", "image"]),
   addedAt: z.iso.datetime(),
-  addedBy: text(64),
+  addedBy: singleLine(64),
   /** True when the owner took the asset out of use. Its files stay until the owner deletes the package. */
   retired: z.boolean(),
   retiredAt: z.iso.datetime().optional(),
@@ -119,8 +120,8 @@ export const assetRecordSchema = z.strictObject({
   segments: z.array(z.strictObject({ in: z.number().min(0), out: z.number().min(0), poster: z.string() })),
   /** Model-written or owner-written descriptions and tags (the tagging pass writes them). */
   tags: z.array(z.string().max(80)),
-  /** Rights state; every asset starts `unknown` and the rights gate (a later slice) decides what it may do. */
-  rights: z.strictObject({ class: z.literal("unknown") }),
+  /** The rights state, copied from the head of `assets/rights-log.jsonl` (the log is the authority; this copy is for cards and listings). Every asset starts `unknown`, which never renders. */
+  rights: z.strictObject({ class: z.enum(["own", "green", "unknown", "blocked"]), seq: z.number().int().min(1).optional() }),
 });
 
 export type AssetRecord = z.infer<typeof assetRecordSchema>;

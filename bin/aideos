@@ -201,15 +201,16 @@ if [ "$#" -gt 0 ]; then
       esac
       ;;
     assets)
-      # aideos assets add <film> <files...> | aideos assets list <film> [--all] [--json] | aideos assets retire <film> <assetId>
+      # aideos assets add <film> <files...> [--rights <class>] | aideos assets rights <film> <assetId> [--rights <class>] | aideos assets list <film> [--all] [--json] | aideos assets retire <film> <assetId>
       SUB="${1:-}"
       shift || true
       case "$SUB" in
-        add|list|retire)
+        add|list|retire|rights)
           cd "$AIDEOS_DIR" && AIDEOS_CALLER_CWD="${AIDEOS_CALLER_CWD:-$OLDPWD}" exec npx tsx backend/cli.ts "assets-$SUB" "$@"
           ;;
         *)
-          echo "Usage: aideos assets add <film> <video-or-image...> [--json]" >&2
+          echo "Usage: aideos assets add <film> <video-or-image...> [--rights own|green|blocked|unknown] [--json]" >&2
+          echo "       aideos assets rights <film> <assetId> [--rights own|green|blocked|unknown] [--why text]" >&2
           echo "       aideos assets list <film> [--all] [--json]" >&2
           echo "       aideos assets retire <film> <assetId>" >&2
           exit 1
@@ -336,7 +337,7 @@ if [ "$#" -gt 0 ]; then
       echo "  aideos design check|brief|build <film>  Check, brief or build a film's bespoke design (aideos design --help)"
       echo "  aideos pictures status|add <film>  List a film's generated pictures, or store one made on the Mac (docs/GOOD_VIDEO.md)"
       echo "  aideos pictures exhibit <film>     Store a local original PNG and its source record"
-      echo "  aideos assets add|list|retire <film>  Put your own videos and images into a film (originals kept byte for byte)"
+      echo "  aideos assets add|rights|list|retire <film>  Put your own videos and images into a film (originals kept byte for byte; only own and green-listed rights render)"
       echo "  aideos connect <code>       Link the studio to the coding agent in this terminal"
       echo "  aideos mcp                  Serve the production tools over MCP (stdio)"
       echo "  aideos engine-test          Run the backend engine self-test"

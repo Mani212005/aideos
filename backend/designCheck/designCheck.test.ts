@@ -16,6 +16,9 @@ import { TEST_VIDEOS_DIR } from "../testSupport/fixtureVideosDir";
 import { checkFilmDesign, checkFilmDesignById, foreignAccentColours, offPaletteColours, type DesignRule } from "./designCheck";
 import { Mesh, MeshBasicMaterial, BoxGeometry, Color } from "three";
 import { undeclaredMaterialColours } from "../../src/dl/scene/stageGeometry";
+import { assetFiles } from "../assets/schema";
+import { declareRights, readRightsLog, rightsLogPath, type RightsDeclaration } from "../assets/rights";
+import { addFakeAsset, filmUsingAssets, GREEN_SOURCE, makeRightsPackage } from "../testSupport/rightsFixtures";
 
 const ROOT = path.resolve(__dirname, "../..");
 const TMP = path.join(ROOT, ".tmp_design_check");
@@ -825,4 +828,89 @@ test("DesignCheck: a carried change still counts as held while the camera slowly
   film.scene.camera = { keyframes, holdPush: 0.03 };
   const report = checkFilmDesign(film, { lookPlan: plan });
   assert.equal(report.findings.some((f) => f.rule === "carry-over"), false, JSON.stringify(report.findings));
+});
+
+// The rights findings of a film (the one rule these tests read), as "where: message" lines.
+function rightsFindings(film: unknown): Array<{ where: string; message: string; severity: string }> {
+  return checkFilmDesign(film).findings.filter((f) => f.rule === "rights");
+}
+
+// Declares rights for the single asset of a fresh package and returns its film and asset.
+function filmWithAsset(slug: string, declaration: RightsDeclaration | null) {
+  const pkg = makeRightsPackage(slug);
+  const asset = addFakeAsset(pkg, "clip");
+  if (declaration) declareRights(pkg, asset.id, declaration);
+  return { pkg, asset, film: filmUsingAssets(slug, [asset]) };
+}
+
+// Captain's decision, user-assets slice 2 (version 1 allows only the owner's own material and green-list material): an asset whose rights are unknown never passes the design check, and the refusal names the asset, the shot and what to do.
+test("DesignCheck rights: an asset with unknown rights fails, naming the asset, the shot and the way to declare it", () => {
+  const { asset, film } = filmWithAsset("rights-dc-unknown", null);
+  const found = rightsFindings(film);
+  assert.equal(found.length, 1);
+  assert.equal(found[0].severity, "error");
+  assert.equal(found[0].where, `asset ${asset.id}`);
+  const shot = film.shots[0].id;
+  assert.equal(
+    found[0].message,
+    `Asset ${asset.id} ("clip.mp4") is used in shot ${shot} (shots[0].blocks[${film.shots[0].blocks.length - 1}].src); videoClips[0].src but its rights are unknown: nothing declares it as your own material or as green-listed licensed material, and only those render. Declare it with: aideos assets rights rights-dc-unknown ${asset.id} --rights own (or --rights green with --basis, --license, --credit and --url), or take it out of the film.`,
+  );
+  const explicit = filmWithAsset("rights-dc-unknown-set", { class: "unknown" });
+  assert.match(rightsFindings(explicit.film)[0].message, /its rights are unknown/, "declaring unknown is the same as declaring nothing");
+});
+
+// Captain's decision, user-assets slice 2 (never film, TV, music or news agency clips): a blocked asset never passes, whatever else is true of the film.
+test("DesignCheck rights: a blocked asset fails with the reason, who set it and when", () => {
+  const { asset, film } = filmWithAsset("rights-dc-blocked", { class: "blocked", reason: "a clip from a TV show", by: "the owner" });
+  const found = rightsFindings(film);
+  assert.equal(found.length, 1);
+  const today = new Date().toISOString().slice(0, 10);
+  assert.equal(
+    found[0].message,
+    `Asset ${asset.id} ("clip.mp4") is used in shot ${film.shots[0].id} (shots[0].blocks[${film.shots[0].blocks.length - 1}].src); videoClips[0].src but its rights are blocked (a clip from a TV show; set by the owner on ${today}). Blocked material never renders. Take it out of the film.`,
+  );
+});
+
+// Captain's decision, user-assets slice 2: own and green are the two states that render, so neither adds a finding.
+test("DesignCheck rights: an own asset and a green asset pass", () => {
+  assert.deepEqual(rightsFindings(filmWithAsset("rights-dc-own", { class: "own", reason: "I filmed it" }).film), []);
+  assert.deepEqual(rightsFindings(filmWithAsset("rights-dc-green", { class: "green", source: GREEN_SOURCE }).film), []);
+});
+
+// Captain's decision, user-assets slice 2: the rights log decides. A forged copy in asset.json, a changed file, a retired asset, a missing asset and a damaged log all fail.
+test("DesignCheck rights: a forged record, a changed master, a retired asset, a missing asset and a damaged log all fail", () => {
+  // The record claims own but the log never said so.
+  const forged = filmWithAsset("rights-dc-forged", null);
+  const recordFile = path.join(forged.pkg, assetFiles(forged.asset.id, "mp4", "video").record);
+  fs.writeFileSync(recordFile, JSON.stringify({ ...forged.asset, rights: { class: "own" } }));
+  assert.match(rightsFindings(forged.film)[0].message, /its rights are unknown \(asset\.json says own, but only the rights log counts\)/);
+
+  // The master that would render is not the file that was cleared.
+  const changed = filmWithAsset("rights-dc-changed", { class: "own" });
+  fs.writeFileSync(path.join(changed.pkg, assetFiles(changed.asset.id, "mp4", "video").master), "swapped bytes");
+  assert.match(rightsFindings(changed.film)[0].message, /its working copy assets\/a-[0-9a-f]{12}\/master\.mp4 differs from the sha256 in its record/);
+
+  // Retired, even though it was cleared.
+  const retired = filmWithAsset("rights-dc-retired", { class: "own" });
+  const retiredFile = path.join(retired.pkg, assetFiles(retired.asset.id, "mp4", "video").record);
+  fs.writeFileSync(retiredFile, JSON.stringify({ ...JSON.parse(fs.readFileSync(retiredFile, "utf8")), retired: true, retiredAt: "2026-12-06T10:00:00.000Z" }));
+  assert.match(rightsFindings(retired.film)[0].message, /but it is retired \(taken out of use\)\. Take it out of the film\.$/);
+
+  // A film that names an asset the package does not hold.
+  const missing = filmWithAsset("rights-dc-missing", { class: "own" });
+  fs.rmSync(path.join(missing.pkg, assetFiles(missing.asset.id, "mp4", "video").folder), { recursive: true });
+  assert.match(rightsFindings(missing.film)[0].message, /holds no such asset, so it has no rights record/);
+
+  // A log with a line edited after it was written clears nothing.
+  const damaged = filmWithAsset("rights-dc-damaged", { class: "own", reason: "I filmed it" });
+  declareRights(damaged.pkg, damaged.asset.id, { class: "own", reason: "I filmed it again" });
+  fs.writeFileSync(rightsLogPath(damaged.pkg), fs.readFileSync(rightsLogPath(damaged.pkg), "utf8").replace("I filmed it\"", "I did not film it\""));
+  assert.notEqual(readRightsLog(damaged.pkg).problem, null);
+  assert.match(rightsFindings(damaged.film)[0].message, /the rights log of film "rights-dc-damaged" is damaged \(line 2 does not follow the line before it/);
+});
+
+// Captain's decision, user-assets slice 2: a film without user assets is unaffected by the rights rule.
+test("DesignCheck rights: a film without user assets has no rights finding", () => {
+  assert.deepEqual(rightsFindings(stillTalking()), []);
+  assert.deepEqual(rightsFindings(filmUsingAssets("rights-dc-none", [])), []);
 });
