@@ -1208,7 +1208,7 @@ Remotion's own pieces:
   conversion differ from the IR, a pixel format other than 8-bit 4:2:0, an HDR or other non-SDR transfer, primaries or matrix (Remotion tone-maps them), a
   rotation, a non-square sample aspect ratio, an odd size, more than one video stream, a first frame not at time 0.
   `nativeSupport` refuses the hero forms not measured: a still image or a frames directory as its source, a `delayFrames`
-  start, a hero on a stage other than `frame`, two AnalogyInsets in a shot, a caption that would wrap, and a caption that
+  start, a hero on a stage other than `frame` or `anchor` (an `inset` hero is not a valid film), two AnalogyInsets in a shot, a caption that would wrap, and a caption that
   would change margins inside its shot.
 
 Over footage the burned-in caption card showed two approximations that a plain canvas hides: its `box-shadow` (`0 12px 32px`
