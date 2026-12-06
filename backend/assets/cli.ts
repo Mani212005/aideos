@@ -20,6 +20,11 @@ export function describeAsset(record: AssetRecord): string {
   return [record.id, record.kind, size, length, sound, formatBytes(record.bytes), record.retired ? "retired" : "", `"${record.originalName}"`].filter(Boolean).join("  ");
 }
 
+/** The directory relative file arguments resolve against: the shell directory bin/aideos was started from (AIDEOS_CALLER_CWD), else the process directory. */
+function callerDirectory(): string {
+  return process.env.AIDEOS_CALLER_CWD || callerWorkingDirectory();
+}
+
 /** Registers `assets-add`, `assets-list` and `assets-retire` on the backend CLI. */
 export function registerAssetCommands(program: Command): void {
   program
@@ -34,7 +39,7 @@ export function registerAssetCommands(program: Command): void {
         const pkg = writablePackageDir(film);
         for (const file of files) {
           try {
-            const { record, created } = await addAsset(pkg, path.resolve(callerWorkingDirectory(), file), { addedBy: "cli" });
+            const { record, created } = await addAsset(pkg, path.resolve(callerDirectory(), file), { addedBy: "cli" });
             if (options.json) console.log(JSON.stringify({ file, ok: true, created, asset: record }));
             else console.log(`${created ? "added" : "already there"}  ${describeAsset(record)}`);
           } catch (error) {
