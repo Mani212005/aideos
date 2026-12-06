@@ -1186,8 +1186,7 @@ Remotion's own pieces:
   image: without the scrim and the chrome the long frame matched at SSIM 0.99995 and the reel at 0.9998 (Mitchell, Catmull-Rom
   and nearest measured further off).
 - **Refused at load** (the film goes to Remotion with the reason): a file whose bytes, size, frame count or colour
-  conversion differ from the IR, a sound track (Remotion mixes a hero's sound into the film; native footage plays none yet),
-  a pixel format other than 8-bit 4:2:0, an HDR or other non-SDR transfer, primaries or matrix (Remotion tone-maps them), a
+  conversion differ from the IR, a pixel format other than 8-bit 4:2:0, an HDR or other non-SDR transfer, primaries or matrix (Remotion tone-maps them), a
   rotation, a non-square sample aspect ratio, an odd size, more than one video stream, a first frame not at time 0.
   `nativeSupport` refuses the hero forms not measured: a still image or a frames directory as its source, a `delayFrames`
   start, a hero on a stage other than `frame`, two AnalogyInsets in a shot, a caption that would wrap, and a caption that
@@ -1229,7 +1228,7 @@ has a sound track are drawn and mixed natively. Each part was read from what Rem
   clips too), from the trim's place in it. A full-screen footage hero's `<OffthreadVideo>` is the same at volume 1, from its
   shot's first frame. A footage audio clip linked to a video clip (the editor's import puts the sound on the footage audio lane
   too) is a timeline clip like any other, so a clip's sound plays twice when its lane and its picture both play it, as it does on
-  Remotion (see the follow-ups of P2.7b's change).
+  Remotion (a known Remotion behaviour, kept for parity).
 - **Under the end card.** Film.tsx freezes the story at its last frame (`<Freeze>`). Remotion clears the registered media after
   every frame and an `<OffthreadVideo>` registers again only when a value it reads changes, which under the freeze none does:
   footage sound stops where the end card starts. With several browser tabs, a tab that reaches an end card frame from an
