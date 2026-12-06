@@ -5,19 +5,17 @@
  */
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Player } from "@remotion/player";
 import { CheckCircle2, CircleAlert, Loader2, Play, RefreshCw, X } from "lucide-react";
 import type { Film } from "../../../src/dl/schema";
-import { captionWordsForFilm } from "../../../src/dl/captionsParser";
 import { buildTimeline } from "../../../src/dl/camera";
 import { deliveryTimeline } from "../../../src/dl/delivery";
 import type { ReelCut } from "../../../backend/reelCut/schema";
 import type { ReelCheckReport } from "../../../backend/reelCut/check";
 import type { DesignFinding } from "../../../backend/designCheck/designCheck";
-import { FilmView } from "../../../src/dl/Film";
-import { previewAccent } from "../../../src/projectTheme";
 import { Button, Badge, Stat } from "./ui";
 import { formatTimecode } from "../utils/time";
+import { FilmPreviewCanvas } from "../preview/FilmPreviewCanvas";
+import { usePreviewController } from "../preview/previewController";
 
 interface ReelPanelData {
   filmId: string;
@@ -48,6 +46,8 @@ export function ReelPanel({ filmId, onClose, onPreviewStart }: { filmId: string;
   const [busy, setBusy] = useState(false);
   const [previewing, setPreviewing] = useState(false);
   const [error, setError] = useState("");
+  // The vertical preview's own playhead.
+  const reelPlayhead = usePreviewController();
 
   // Loads the package's current cut and check state without copying it into the long film.
   const refresh = useCallback(async (): Promise<void> => {
@@ -87,7 +87,6 @@ export function ReelPanel({ filmId, onClose, onPreviewStart }: { filmId: string;
     if (!preview) return null;
     try { return buildTimeline(preview, preview.voiceover?.durationSec); } catch { return null; }
   }, [preview]);
-  const words = useMemo(() => preview ? captionWordsForFilm(preview) : [], [preview]);
   const durationFrames = useMemo(() => {
     if (!preview || !timeline) return 1;
     return deliveryTimeline(preview, "reel", { timeline }).totalFrames;
@@ -130,18 +129,13 @@ export function ReelPanel({ filmId, onClose, onPreviewStart }: { filmId: string;
           {previewing && preview && timeline ? <section aria-label="Reel format preview" className="space-y-2">
             <div className="flex items-center justify-between"><h3 className="text-xs font-semibold">9:16 preview</h3><span className="font-mono text-xs text-ink-mute">{formatTimecode(data.durationSec ?? 0)}</span></div>
             <div className="mx-auto aspect-[9/16] w-full max-w-[220px] overflow-hidden border border-line bg-matte">
-              <Player
-                component={FilmView}
-                inputProps={{ film: preview, timeline, accent: previewAccent(preview), showGrid: preview.theme?.videoType === "case-study", showRail: true, captionWords: words }}
-                durationInFrames={Math.max(1, durationFrames)}
+              <FilmPreviewCanvas
+                controller={reelPlayhead}
+                film={preview}
+                format="reel"
                 initialFrame={Math.min(preview.fps, Math.max(0, durationFrames - 1))}
-                fps={preview.fps}
-                compositionWidth={1080}
-                compositionHeight={1920}
-                style={{ width: "100%", height: "100%" }}
                 controls
                 clickToPlay
-                acknowledgeRemotionLicense
               />
             </div>
           </section> : null}

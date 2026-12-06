@@ -1,6 +1,6 @@
 /**
  * File Description: Browser smoke check and scrub-save-reload journey (J3) for the Aideos Studio.
- * Starts the editor dev server on a throwaway videos folder holding a film made by the real pipeline, loads the studio in headless Chrome and fails when the page does not render or throws. Then does what a user does in the Cut lens: jump to the end, step and scrub backwards and forwards with the keyboard (the frame readout must move by exactly the frames pressed), return to a frame and require the identical preview picture, split a clip, undo and redo a second split one step per key press, wait for the autosave, reload the page and require the edit to have survived.
+ * Starts the editor dev server on a throwaway videos folder holding a film made by the real pipeline, loads the studio in headless Chrome and fails when the page does not render or throws. Then does what a user does in the Cut lens: jump to the end, step and scrub backwards and forwards with the keyboard (the frame readout must move by exactly the frames pressed), return to a frame and require the identical preview picture and that picture to match the native export of the same frame (the preview is drawn by the native renderer), split a clip, undo and redo a second split one step per key press, wait for the autosave, reload the page and require the edit to have survived.
  * Unit tests run in Node and cannot see a crash that only happens in the browser bundle (for example a Node-only import leaking into client code, which blanked the studio after #43), so this loads the real page the way a user does.
  * Inputs and outputs: none -> launches dev server and headless Chrome, returns exit code 0 on success.
  * Used by: npm run smoke:studio, npm run ci (journeys job).
@@ -16,6 +16,7 @@ import { spawnSyncBounded } from "../backend/proc";
 import { findChromeBinary } from "../backend/scene/renderStill";
 import { startEditor, StudioPage } from "../backend/testSupport/studioDriver";
 import { installVoiceOfChoiceForTests } from "../backend/testSupport/fakeVcd";
+import { captureStudioCanvas, openNativeExport, previewSsim, PREVIEW_SSIM_MIN } from "../backend/journeys/playerFrames";
 
 // Narrate in the voice of choice (the owner voice) through the deterministic fake voice service, even when this file runs alone.
 installVoiceOfChoiceForTests();
@@ -79,15 +80,17 @@ async function pressShortcut(page: StudioPage, key: string, shift: boolean): Pro
  * The preview picture, the part of the page that must be a pure function of the frame; kept under .ci-artifacts/studio/ so a failing run can be looked at.
  * The picture is only a function of the frame once its web fonts have arrived: a first capture taken before JetBrains Mono loaded drew the node tag
  * "01 / 02" in a fallback face and failed the equality check against the same frame later (a 1.5% pixel difference). So the capture waits for the
- * fonts, then for two captures 200 ms apart to be identical (a seek is also drawn asynchronously).
+ * fonts and for the native preview to report the exact frame drawn, then for two captures 200 ms apart to be identical.
  */
 async function previewShot(page: StudioPage, name: string): Promise<string> {
   await page.waitFor(`document.fonts.status === "loaded"`, "the web fonts to finish loading", 15000);
+  // The native preview stages the film and draws a seek asynchronously: it says when the exact frame is on the canvas.
+  await page.waitFor(`document.querySelector('[data-film-preview]')?.getAttribute('data-preview-state') === 'ready'`, `the preview to draw the exact frame for "${name}"`, 60000);
   const deadline = Date.now() + 10000;
-  let png = await page.screenshot(".__remotion-player");
+  let png = await page.screenshot("[data-film-preview]");
   for (;;) {
     await new Promise((r) => setTimeout(r, 200));
-    const next = await page.screenshot(".__remotion-player");
+    const next = await page.screenshot("[data-film-preview]");
     if (next.equals(png)) break;
     if (Date.now() > deadline) throw new Error(`the preview picture "${name}" kept changing for 10 s on a fixed frame`);
     png = next;
@@ -100,7 +103,7 @@ async function previewShot(page: StudioPage, name: string): Promise<string> {
 }
 
 /**
- * Share of pixels that differ between two same-size PNGs. The Player draws its own seek bar over the
+ * Share of pixels that differ between two same-size PNGs. The preview draws its own seek bar over the
  * picture and rounds the played portion by a pixel or two, so equality is "no more than 0.05%".
  */
 function changedShare(a: string, b: string): number {
@@ -132,7 +135,7 @@ async function scrubSaveReload(page: StudioPage, url: string, filmFile: string):
   await page.eval(`localStorage.setItem('aideos_active_film_id', ${JSON.stringify(SLUG)})`);
   await page.goto(`${url}#cut`);
   await page.reload();
-  await page.waitFor(`document.querySelector('.__remotion-player')`, "the preview player");
+  await page.waitFor(`document.querySelector('[data-film-preview]')`, "the preview player");
   await page.waitFor(`document.body.innerText.includes(${JSON.stringify(SLUG)}) || document.querySelector('select, [role=combobox]')`, "the project switcher");
   const { total } = await readFrames(page, fps);
   if (total < fps * 5) problems.push(`the opened film is only ${total} frames; the narrated fixture should be longer`);
@@ -142,6 +145,15 @@ async function scrubSaveReload(page: StudioPage, url: string, filmFile: string):
   for (let i = 0; i < 45; i++) await page.key("ArrowRight");
   await expectFrame(page, fps, 45, "45 ArrowRight presses");
   const atFrame45 = await previewShot(page, "frame-45-first");
+  // The preview is the native renderer's own frame: its exact canvas pixels must match the native export of that frame.
+  const parityDir = path.join(environment.AIDEOS_CI_ARTIFACTS ?? path.join(ROOT, ".ci-artifacts"), "studio");
+  fs.mkdirSync(parityDir, { recursive: true });
+  const canvas45 = path.join(parityDir, "frame-45-canvas.png");
+  const export45 = path.join(parityDir, "frame-45-native-export.png");
+  await captureStudioCanvas(page, 45, canvas45);
+  openNativeExport(SLUG, parityDir).still("Long", 45, export45);
+  const parity = previewSsim(canvas45, export45);
+  if (parity < PREVIEW_SSIM_MIN) problems.push(`the preview at frame 45 does not match the native export (SSIM ${parity}, under ${PREVIEW_SSIM_MIN}; compare ${canvas45} with ${export45})`);
 
   // Away to the end and back by different routes, then onto the same frame again.
   await page.clickButton("Go to end");
@@ -184,7 +196,7 @@ async function scrubSaveReload(page: StudioPage, url: string, filmFile: string):
   await page.waitFor(`[...document.querySelectorAll('button')].some((b) => (b.getAttribute('title') || '').startsWith('Save the project') && /saved/i.test(b.textContent))`, "the autosave after undo", 15000);
 
   await page.reload();
-  await page.waitFor(`document.querySelector('.__remotion-player')`, "the preview player after reload");
+  await page.waitFor(`document.querySelector('[data-film-preview]')`, "the preview player after reload");
   await expectFrame(page, fps, 0, "a reloaded studio starts at frame 0");
   await page.waitFor(`document.querySelector('[data-testid="cut-footer"]')`, "the Cut footer after reload");
   const reloaded = await clipCount(page);

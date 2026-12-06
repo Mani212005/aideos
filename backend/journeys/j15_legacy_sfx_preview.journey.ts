@@ -1,5 +1,5 @@
 /**
- * File Description: Real studio journey for a film whose legacy sfx entries carry durationSec: the preview must play through them without mounting more Html5Audio tags than the Player allows.
+ * File Description: Real studio journey for a film whose legacy sfx entries carry durationSec: the preview must play through them without mounting more Html5Audio tags than the Player allows. Since slice 8 the preview is drawn by the native renderer, which mixes legacy music and effects into one soundtrack, so the journey holds the native preview to the same bar: it keeps advancing past the last effect with no browser error.
  * Inputs and outputs: short film with voiceover, music and eight legacy sfx, played in headless Chrome -> no Html5Audio mount error and a preview that keeps advancing.
  * Used by: npm run test:journeys (the CI journeys job).
  */

@@ -981,11 +981,11 @@ export function retimeAudioSync(
   return { filePath: outPath, durationSec };
 }
 
-/** Pre-renders all retimed audio tracks in a film (the voiceover, timeline clips and the sound of sped up or slowed imported video clips) so either renderer can read them statically. */
-export function ensureRetimedAudio(film: Film): void {
+/** Pre-renders all retimed audio tracks in a film (the voiceover, timeline clips and the sound of sped up or slowed imported video clips) so either renderer can read them statically; `cacheDir` writes them to that folder instead of the working directory's `.tmp_audio`. */
+export function ensureRetimedAudio(film: Film, options: { cacheDir?: string } = {}): void {
   if (film.voiceover?.src && film.voiceover.speed && Math.abs(film.voiceover.speed - 1.0) > 0.001) {
     try {
-      retimeAudioSync(film.voiceover.src, film.voiceover.speed);
+      retimeAudioSync(film.voiceover.src, film.voiceover.speed, options);
     } catch {
       // Best-effort pre-render
     }
@@ -994,7 +994,7 @@ export function ensureRetimedAudio(film: Film): void {
     for (const clip of film.audioClips) {
       if (clip.src && clip.speed && Math.abs(clip.speed - 1.0) > 0.001) {
         try {
-          retimeAudioSync(clip.src, clip.speed);
+          retimeAudioSync(clip.src, clip.speed, options);
         } catch {
           // Best-effort pre-render
         }
@@ -1005,7 +1005,7 @@ export function ensureRetimedAudio(film: Film): void {
   for (const clip of film.videoClips ?? []) {
     if (clip.src && !clip.muted && clip.speed && Math.abs(clip.speed - 1.0) > 0.001) {
       try {
-        retimeAudioSync(clip.src, clip.speed);
+        retimeAudioSync(clip.src, clip.speed, options);
       } catch {
         // Best-effort pre-render: a clip with no sound track has nothing to retime
       }

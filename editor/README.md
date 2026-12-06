@@ -2,7 +2,7 @@
 
 # Aideos Web Editor
 
-The Aideos Web Editor is an interactive web studio for authoring, arranging, timing, and previewing motion-graphic explainer films as pure data documents. It connects a React 19 single-page application directly to the Remotion preview player, the non-linear timeline layer engine, and the backend production pipeline.
+The Aideos Web Editor is an interactive web studio for authoring, arranging, timing, and previewing motion-graphic explainer films as pure data documents. It connects a React 19 single-page application directly to the native-renderer preview (`backend/preview/`, see `docs/NATIVE_RENDERER.md`, section "The Studio preview"), the non-linear timeline layer engine, and the backend production pipeline.
 
 ---
 

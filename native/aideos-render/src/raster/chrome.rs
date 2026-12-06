@@ -1,6 +1,6 @@
 //! File Description: Draws the film chrome of the overlay: the chapter rail (Film.tsx `Rail`), the kinetic captions (KineticSubtitles.tsx: a blurred-backdrop card with word karaoke, glow and the active word's spring settle) and the like-and-subscribe end card (EndCard.tsx: the dim, the staggered entrances, the chips and the subscribe press). Geometry comes from the IR's per-format placement and layout; the end card's surface, hairline and muted colours come from the IR when it carries them and are otherwise derived from its colours, as documented in docs/NATIVE_RENDERER.md.
-//! Inputs and outputs: a canvas, the overlay context and a rail, captions or end card node -> pixels on the canvas.
-//! Used by: crate::raster (overlay drawing).
+//! Inputs and outputs: a canvas, the overlay context and a rail, captions or end card node -> pixels on the canvas; a captions node at a frame -> its card layout (the drawn card rectangle and phrase) and its words' widths, for the Studio preview.
+//! Used by: crate::raster (overlay drawing, caption cards and caption word widths).
 
 use aideos_render_ir::types::{CaptionsNode, EndCardNode, RailNode};
 use skia_safe::canvas::SaveLayerRec;
@@ -329,20 +329,77 @@ const CAPTION_PAD_X: f64 = 28.0;
 /// Caption line height as a multiple of the font size (SUBTITLE_LINE_HEIGHT).
 const CAPTION_LINE_HEIGHT: f64 = 1.35;
 
-/// Draws the kinetic captions' visible phrase, if any, at the frame.
-pub fn draw_captions<'n>(canvas: &Canvas, ctx: &OverlayCtx, node: &'n CaptionsNode) {
-    if !eval::is_visible(node.visible.as_ref(), ctx.frame) {
-        return;
+/// The kinetic captions' card laid out at one frame: everything drawing the card reads, computed once by the same
+/// code for the pixels and for the preview's caption box, so the box the editor rings is the card that was drawn.
+pub(crate) struct CaptionLayout {
+    cf: captions::CaptionFrame,
+    size: f64,
+    primary: Rgba,
+    highlight: Rgba,
+    word_widths: Vec<f64>,
+    wrapped_words: Vec<String>,
+    boxes: Vec<f64>,
+    rows: Vec<(usize, usize)>,
+    row_widths: Vec<f64>,
+    row_heights: Vec<f64>,
+    card_w: f64,
+    left: f64,
+    box_top: f64,
+    rr: RRect,
+    /// The shown phrase's first and last frame (inclusive) and its words as one line of text.
+    pub phrase_start_frame: u32,
+    pub phrase_end_frame: u32,
+    pub phrase_text: String,
+    /// The shown phrase's words, in order, and the card's opacity (its fade times the node's opacity).
+    pub word_texts: Vec<String>,
+    pub opacity: f64,
+}
+
+impl CaptionLayout {
+    /// The card's drawn rectangle in frame pixels (left, top, right, bottom), after Chrome's pixel snapping.
+    pub fn card_rect(&self) -> (f32, f32, f32, f32) {
+        let r = self.rr.rect();
+        (r.left, r.top, r.right, r.bottom)
     }
-    let Some(placement) = ctx.format.pick(&node.placement) else {
-        return;
-    };
-    let Some(phrases) = ctx.l.phrases.get(&(node.id.clone(), ctx.format)) else {
-        return;
-    };
-    let Some(cf) = captions::caption_frame(&node.words, phrases, ctx.fps(), ctx.frame) else {
-        return;
-    };
+
+    /// Where each word of the shown phrase is painted: its left edge and the top of its line, in frame pixels, in word
+    /// order. Drawing places the words from it and the preview reports its word boxes from it, so the two never disagree.
+    fn word_origins(&self) -> Vec<(f64, f64)> {
+        let content_left = self.left + 1.0 + CAPTION_PAD_X;
+        let content_w = self.card_w - 2.0 - 2.0 * CAPTION_PAD_X;
+        let mut out = vec![(0.0, 0.0); self.cf.words.len()];
+        let mut row_top = self.box_top + 1.0 + CAPTION_PAD_Y;
+        for (r, (a, b)) in self.rows.iter().enumerate() {
+            let mut x = content_left + (content_w - self.row_widths[r]) / 2.0;
+            // A row keeps its fractional offset below the snapped card top; `Text::paint` rounds the baseline, as Blink does.
+            let y = row_top + 4.0;
+            for i in *a..*b {
+                out[i] = (x + captions::WORD_MARGIN_X / 2.0, y);
+                x += self.boxes[i];
+            }
+            row_top += self.row_heights[r];
+        }
+        out
+    }
+
+    /// Each word's box as painted before its spring scale (left, top, right, bottom in frame pixels), in word order.
+    pub fn word_boxes(&self) -> Vec<(f32, f32, f32, f32)> {
+        self.word_origins()
+            .iter()
+            .zip(&self.word_widths)
+            .map(|(&(x, y), &w)| (x as f32, y as f32, (x + w) as f32, (y + self.size * CAPTION_LINE_HEIGHT) as f32))
+            .collect()
+    }
+}
+
+/// Lays out the kinetic captions' visible phrase at the frame, or None when no card shows.
+pub(crate) fn caption_layout<'n>(ctx: &OverlayCtx, node: &'n CaptionsNode) -> Option<CaptionLayout> {
+    if !eval::is_visible(node.visible.as_ref(), ctx.frame) {
+        return None;
+    }
+    let placement = ctx.format.pick(&node.placement)?;
+    let phrases = ctx.l.phrases.get(&(node.id.clone(), ctx.format))?;
+    let cf = captions::caption_frame(&node.words, phrases, ctx.fps(), ctx.frame)?;
     let phrase = &phrases[cf.phrase_index];
     let span = &placement.spans[phrase.span_index];
     let (w, h) = (f64::from(ctx.width), f64::from(ctx.height));
@@ -461,6 +518,65 @@ pub fn draw_captions<'n>(canvas: &Canvas, ctx: &OverlayCtx, node: &'n CaptionsNo
         16.0,
         16.0,
     );
+    let phrase_text = (phrase.start_index..=phrase.end_index)
+        .map(|i| node.words[i].text.as_str())
+        .collect::<Vec<_>>()
+        .join(" ");
+    let word_texts = cf.words.iter().map(|wf| node.words[wf.index].text.clone()).collect();
+    let opacity = cf.opacity * node.opacity.unwrap_or(1.0);
+    Some(CaptionLayout {
+        word_texts,
+        opacity,
+        phrase_start_frame: phrase.start_frame,
+        phrase_end_frame: phrase.end_frame,
+        phrase_text,
+        cf,
+        size,
+        primary,
+        highlight,
+        word_widths,
+        wrapped_words,
+        boxes,
+        rows,
+        row_widths,
+        row_heights,
+        card_w,
+        left,
+        box_top,
+        rr,
+    })
+}
+
+/// The natural single-line width of each text in a captions node's font at its size in one format, measured by the
+/// fonts that draw the captions: the widths the editor's caption object lays phrases out with. None when the node has no placement in the format.
+pub(crate) fn caption_word_widths(fonts: &super::text::Fonts, node: &CaptionsNode, format: Format, texts: &[String]) -> Option<Vec<f64>> {
+    let placement = format.pick(&node.placement)?;
+    Some(
+        texts
+            .iter()
+            .map(|text| {
+                fonts.measure(&TextSpec {
+                    text,
+                    font: &node.font,
+                    size: placement.font_size,
+                    color: ir_color(&node.color),
+                    letter_spacing: 0.0,
+                    line_height: Some(CAPTION_LINE_HEIGHT),
+                    align: TextAlign::Left,
+                    shadows: Vec::new(),
+                })
+            })
+            .collect(),
+    )
+}
+
+/// Draws the kinetic captions' visible phrase, if any, at the frame.
+pub fn draw_captions(canvas: &Canvas, ctx: &OverlayCtx, node: &CaptionsNode) {
+    let Some(layout) = caption_layout(ctx, node) else {
+        return;
+    };
+    let origins = layout.word_origins();
+    let CaptionLayout { cf, size, primary, highlight, word_widths, wrapped_words, rows, rr, .. } = layout;
     let opacity = cf.opacity * node.opacity.unwrap_or(1.0);
     super::with_opacity(canvas, opacity, || {
         gaussian_box_shadow(
@@ -501,20 +617,14 @@ pub fn draw_captions<'n>(canvas: &Canvas, ctx: &OverlayCtx, node: &'n CaptionsNo
                 1.0,
             ),
         );
-        let content_left = left + 1.0 + CAPTION_PAD_X;
-        let content_w = card_w - 2.0 - 2.0 * CAPTION_PAD_X;
         // The words are clipped to the card, not to its content box: the active word's spring scale and glow reach into the
         // padding as they do in Chrome, but an oversized word can never leave the card (a glow that Chrome lets past the card
         // edge is cut there, which is a few levels at most).
         canvas.save();
         canvas.clip_rrect(rr, ClipOp::Intersect, true);
-        let mut row_top = box_top + 1.0 + CAPTION_PAD_Y;
-        for (r, (a, b)) in rows.iter().enumerate() {
-            let mut x = content_left + (content_w - row_widths[r]) / 2.0;
-            let row_h = row_heights[r];
-            // A row keeps its fractional offset below the snapped card top; `Text::paint` rounds the baseline, as Blink does.
-            let y = row_top + 4.0;
+        for (a, b) in rows.iter() {
             for i in *a..*b {
+                let (wx, y) = origins[i];
                 let wf = cf.words[i];
                 let (color, shadows) = match wf.role {
                     captions::WordRole::Active => (
@@ -566,7 +676,7 @@ pub fn draw_captions<'n>(canvas: &Canvas, ctx: &OverlayCtx, node: &'n CaptionsNo
                     shadows,
                 };
                 let paragraph = ctx.l.fonts.paragraph(&spec, word_widths[i] as f32);
-                let (wx, ww) = (x + captions::WORD_MARGIN_X / 2.0, word_widths[i]);
+                let ww = word_widths[i];
                 canvas.save();
                 // The word scales about its own centre, as a CSS transform on an inline block does.
                 let (cx, cy) = (
@@ -578,9 +688,7 @@ pub fn draw_captions<'n>(canvas: &Canvas, ctx: &OverlayCtx, node: &'n CaptionsNo
                 canvas.translate((-cx, -cy));
                 paragraph.paint(canvas, (wx as f32, y as f32));
                 canvas.restore();
-                x += boxes[i];
             }
-            row_top += row_h;
         }
         canvas.restore();
     });

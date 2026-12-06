@@ -92,7 +92,7 @@ reserve the full 86% default band; the Studio selection ring hugs the card that 
 Explicit `w` values from 0 through 1 are clamped to the format's minimum and maximum. An omitted
 `w` remains auto-sized. Existing saved widths remain fixed, including an explicit width of 86%.
 `captionPhrases.ts` fixes each phrase's placement at its first word and splits a narrowed card
-into at most two measured lines. The font size stays fixed. The studio overlay is outside FilmView;
+into at most two measured lines. The font size stays fixed. The studio overlay is outside the preview canvas;
 its drafts and the export use the same composition.
 For CanvasGraph films, the design check reports that owner-positioned cards were not checked against
 graph art because its 3D projection is deliberately out of scope for the collision geometry. Review

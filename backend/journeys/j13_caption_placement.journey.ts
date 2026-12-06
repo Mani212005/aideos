@@ -2,12 +2,13 @@
  * File Description: Real studio journeys for caption click-select, drag, edge resize, lock, undo, reset and reload in both formats.
  * Captain decision 6 (movable captions as a direct object: click selects, drag moves for the whole video): the old
  * Move-captions mode, scope-tab, wide-outline and locked-drag steps are replaced by click-select-drag steps. The save, undo,
- * reload, lock-persistence, AI-panel and preview-equals-export (2 px) checks are unchanged. Owner feedback on V10 (caption box hugs its text): every caption phrase of the film is measured in both formats, no row overflows the card and an auto-width card keeps the fixed 29 px inset on both sides within 1 px.
+ * reload, lock-persistence, AI-panel and preview-equals-export (2 px) checks are unchanged. Owner feedback on V10 (caption box hugs its text): every caption phrase of the film is measured in both formats, no row overflows the card and an auto-width card keeps the fixed 29 px inset on both sides within 1 px. Slice 8: the Studio preview is drawn by the native
+ * renderer, so the export side of preview-equals-export is the native export (a cold `aideos-render` still and an `aideos-render video` mp4),
+ * the preview must also match the native still at the SSIM parity bar, and the caption-hug check measures the word boxes the native renderer painted.
  * Inputs and outputs: deterministic short narrated film and native Chrome pointer events -> saved independent placements and matching preview/export pixels.
  * Used by: npm run test:journeys and the journeys CI job.
  */
 import assert from "node:assert/strict";
-import fs from "node:fs";
 import path from "node:path";
 import { journey, decodeFrame } from "./harness";
 import { findChromeBinary } from "../scene/renderStill";
@@ -15,9 +16,11 @@ import { startEditor, StudioPage } from "../testSupport/studioDriver";
 import { runProduction } from "../pipeline/run";
 import { readFilm, writeFilm } from "../pipeline/filmStore";
 import { getVideosDir } from "../videoPackageLoader";
-import { renderFormat } from "../pipeline/render";
+import { execFileSync } from "node:child_process";
+import { nativeRendererBinary } from "../nativeRenderer";
+import { stageNativePackage } from "./nativeFrames";
+import { captureStudioCanvas, openNativeExport, previewSsim, PREVIEW_SSIM_MIN } from "./playerFrames";
 import { captionCardRect, DEFAULT_CAPTION_PLACEMENT_WIDTH_BY_FORMAT } from "../../src/dl/captionPlacement";
-import { openFilm } from "./remotionFrames";
 import { buildTimeline, totalFrames } from "../../src/dl/camera";
 import { resolveCaptionPlacement } from "../../src/dl/captionPlacement";
 import { installVoiceOfChoiceForTests } from "../testSupport/fakeVcd";
@@ -70,7 +73,8 @@ async function drag(
     clickCount: 1,
   });
 }
-// Waits for the real autosave before inspecting disk or reloading.
+// Waits for the real autosave before inspecting disk or reloading, and for the native preview to have drawn the saved
+// film (it stages each edit asynchronously, where the Remotion Player re-rendered in the same commit).
 async function saved(page: StudioPage): Promise<void> {
   await page.eval(
     "new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))",
@@ -79,6 +83,10 @@ async function saved(page: StudioPage): Promise<void> {
     `[...document.querySelectorAll('button')].some((b) => (b.title || '').startsWith('Save the project') && /saved/i.test(b.textContent))`,
     "caption autosave",
     15000,
+  );
+  await page.waitFor(
+    `document.querySelector('[data-preview-host] [data-film-preview]')?.getAttribute('data-preview-state') === 'ready'`,
+    "the preview to draw the saved film",
   );
 }
 // Selects geometry from the active preview rather than another mounted editor surface.
@@ -106,7 +114,7 @@ async function assertRingHugsCard(page: StudioPage): Promise<void> {
   for (let i = 0; i < 4; i++)
     assert.ok(Math.abs(boxes.ring[i] - boxes.card[i]) <= 1, `selection ring must hug the rendered card: ${boxes.ring.join(",")} vs ${boxes.card.join(",")}`);
 }
-// Seeks the parity Player every few frames and measures each visible caption phrase's rows against its card: no row may overflow the card, and for a content-sized card the widest row's margin on both sides equals the fixed horizontal inset (28 px padding + 1 px border) within 1 px.
+// Seeks the parity preview page every few frames and measures each visible caption phrase's rows against its card: no row may overflow the card, and for a content-sized card the widest row's margin on both sides equals the fixed horizontal inset (28 px padding + 1 px border) within 1 px.
 async function assertCaptionCardsHugText(
   page: StudioPage,
   format: "long" | "reel",
@@ -270,7 +278,7 @@ journey(
       await page.waitFor(`document.querySelector('[data-testid="story-editor"]')`, "the film opened in Words");
       await page.clickButton("Cut", { exact: true });
       await page.waitFor(
-        `document.querySelector('.__remotion-player')`,
+        `document.querySelector('[data-film-preview]')`,
         "late mounted player",
       );
       await page.waitFor(
@@ -279,7 +287,7 @@ journey(
       );
       await drag(page, 'button[title="Play video"]', 0, 0);
       await page.waitFor(
-        `document.querySelector('.__remotion-player').innerText.includes('00:01')`,
+        `document.querySelector('[data-film-preview]').innerText.includes('00:01')`,
         "player progress",
       );
       const clock = await page.eval<string>(
@@ -392,7 +400,7 @@ journey(
         console.info("[caption-journey] reload", format);
         await page.reload();
         await page.waitFor(
-          `document.querySelector('.__remotion-player')`,
+          `document.querySelector('[data-film-preview]')`,
           "reloaded preview",
         );
         if (format === "reel") await page.clickButton("Reel");
@@ -407,8 +415,8 @@ journey(
         await saved(page);
         assert.equal(film().shots[0].captionPlacement?.[format], undefined);
         assert.equal(film().captionPlacement?.[format], undefined);
-        // Leave a real placement for the independent native Player/export comparison. A resize now starts from the
-        // visible card, so widening keeps a card wide enough for the Player page and the export to wrap identically.
+        // Leave a real placement for the independent native preview/export comparison. A resize now starts from the
+        // visible card, so widening keeps a card wide enough for the preview page and the export to wrap identically.
         await drag(page, "[data-caption-object]", 0, -45);
         await saved(page);
         await drag(page, 'button[aria-label="Resize caption right edge"]', 300, 0);
@@ -428,7 +436,7 @@ journey(
       server.stop();
     }
 
-    const exported = await openFilm(SLUG);
+    const exported = openNativeExport(SLUG, ctx.workDir);
     const comparisonServer = await startEditor(getVideosDir());
     const comparison = await StudioPage.open(chrome);
     try {
@@ -447,7 +455,7 @@ journey(
           `${comparisonServer.url}journeys/player.html?film=${SLUG}&format=${composition}&frame=45`,
         );
         await comparison.waitFor(
-          `document.querySelector('[data-caption-card]')`,
+          `document.querySelector('[data-caption-card]') && document.querySelector('canvas[data-stage-frame]')?.getAttribute('data-stage-frame') === '45'`,
           "caption at absolute frame",
         );
         await comparison.eval("document.fonts.ready");
@@ -462,16 +470,15 @@ journey(
           ctx.workDir,
           `${composition}-caption-export.png`,
         );
-        fs.writeFileSync(
-          preview,
-          await comparison.screenshot(".__remotion-player"),
-        );
-        await exported.still(composition, 45, output);
+        // The canvas's own composition-size pixels: what the preview drew, independent of the page's scroll bar and scale.
+        await captureStudioCanvas(comparison, 45, preview);
+        exported.still(composition, 45, output);
         ctx.keep(preview);
         ctx.keep(output);
         const mp4 = path.join(ctx.workDir, `${composition}-caption-export.mp4`);
         const format = composition === "Long" ? "long" : "reel";
-        await renderFormat(format, mp4, { frames: [45, 45], concurrency: 2 });
+        const staged = stageNativePackage(film(), format, path.join(ctx.workDir, `native-video-${format}`), { pictureOnly: true });
+        execFileSync(nativeRendererBinary(), ["video", staged.irPath, "--package", staged.packageDir, "--format", format, "--out", mp4, "--frames", "45-45", "--threads", "2"], { stdio: ["ignore", "pipe", "pipe"], maxBuffer: 16 * 1024 * 1024 });
         ctx.keep(mp4);
         const rect = captionCardRect(
           format,
@@ -504,11 +511,13 @@ journey(
           Math.abs(renderedCardWidth - rect.w) <= 1,
           `${composition} visible caption card width differs from its collision rectangle`,
         );
+        const score = previewSsim(preview, output);
+        assert.ok(score >= PREVIEW_SSIM_MIN, `${composition} preview/export SSIM ${score} is under ${PREVIEW_SSIM_MIN}`);
         const previewBounds = brightBounds(decodeFrame(preview), rect);
         const stillBounds = brightBounds(decodeFrame(output), rect);
         assert.ok(
           previewBounds && stillBounds,
-          "caption words must be present in Player and exported PNG",
+          "caption words must be present in preview and exported PNG",
         );
         for (let i = 0; i < previewBounds.length; i++)
           assert.ok(
@@ -530,7 +539,6 @@ journey(
     } finally {
       await comparison.close();
       comparisonServer.stop();
-      await exported.close();
     }
   },
 );

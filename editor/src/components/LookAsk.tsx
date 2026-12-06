@@ -4,17 +4,13 @@
  * Used by: editor/src/screens/LookStage.tsx.
  */
 
-import { DEFAULT_FPS } from "../../../src/dl/defaults";
-
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Player } from "@remotion/player";
 import { Bot, RotateCcw } from "lucide-react";
 import type { Film } from "../../../src/dl/schema";
-import { FilmView } from "../../../src/dl/Film";
 import { buildTimeline } from "../../../src/dl/camera";
-import { captionWordsForFilm } from "../../../src/dl/captionsParser";
-import { previewAccent } from "../../../src/projectTheme";
 import { Badge, Button, Input, Panel, PanelBody, Select, Spinner, type NoteTone } from "./ui";
+import { FilmPreviewCanvas } from "../preview/FilmPreviewCanvas";
+import { usePreviewController } from "../preview/previewController";
 
 interface AskRequest {
   id: string;
@@ -54,7 +50,6 @@ export function LookAsk({ film, shotId, onShotChange, notify }: LookAskProps) {
   const [requests, setRequests] = useState<AskRequest[]>([]);
   const [sending, setSending] = useState(false);
   const [agent, setAgent] = useState<{ online: boolean; label?: string } | null>(null);
-  const fps = film.fps || DEFAULT_FPS;
 
   const timeline = useMemo(() => {
     try {
@@ -64,7 +59,8 @@ export function LookAsk({ film, shotId, onShotChange, notify }: LookAskProps) {
     }
   }, [film]);
   const timed = timeline?.find((t) => t.shot.id === shotId);
-  const captionWords = useMemo(() => captionWordsForFilm(film), [film]);
+  // The shot's own playhead: the loop below plays only this shot.
+  const preview = usePreviewController();
 
   // Reads the Ask log of this film. A failed read keeps the last list.
   const loadRequests = useCallback(async () => {
@@ -173,30 +169,20 @@ export function LookAsk({ film, shotId, onShotChange, notify }: LookAskProps) {
 
         <div className="flex items-center justify-center bg-matte">
           {timeline && timed ? (
-            <Player
-              key={`${film.id}-${shotId}`}
-              component={FilmView}
-              inputProps={{
-                film,
-                timeline,
-                accent: previewAccent(film),
-                showGrid: film.theme?.videoType === "case-study",
-                showRail: true,
-                captionWords,
-              }}
-              durationInFrames={Math.max(1, timeline[timeline.length - 1].to)}
-              inFrame={timed.from}
-              outFrame={Math.max(timed.from, timed.to - 1)}
-              initialFrame={timed.from}
-              fps={fps}
-              compositionWidth={1920}
-              compositionHeight={1080}
-              style={{ width: "100%", aspectRatio: "16 / 9" }}
-              controls
-              loop
-              clickToPlay
-              acknowledgeRemotionLicense
-            />
+            <div className="aspect-video w-full">
+              <FilmPreviewCanvas
+                key={`${film.id}-${shotId}`}
+                controller={preview}
+                film={film}
+                format="long"
+                inFrame={timed.from}
+                outFrame={Math.max(timed.from, timed.to - 1)}
+                initialFrame={timed.from}
+                loop
+                controls
+                clickToPlay
+              />
+            </div>
           ) : (
             <p className="p-6 font-mono text-xs text-matte-text">No picture.</p>
           )}
