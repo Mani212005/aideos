@@ -142,7 +142,8 @@ const EXTRA_CHECKS: Record<string, (record: AssetRecord, source: string) => void
 for (const form of INTAKE_FORMS) {
   test(`intake of ${form.name} makes a master the native footage loader draws and keeps the original`, async () => {
     const source = makeIntakeForm(media, form);
-    if (form.spec.interlaced) assert.equal(probeMedia(source).video?.fieldOrder, "tt", "the fixture really is interlaced");
+    // ffmpeg builds differ in which interlaced order they report (tt locally, tb on CI); the intake treats all four as interlaced.
+    if (form.spec.interlaced) assert.match(probeMedia(source).video?.fieldOrder ?? "", /^(tt|bb|tb|bt)$/, "the fixture really is interlaced");
     const sourceFrames = probeFrameTimes(source).pts.length;
     const before = probeMedia(source);
     const pkg = freshPackage();
