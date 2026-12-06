@@ -370,14 +370,15 @@ function stackFilm(blocks: unknown[], stage: "inset" | "frame" = "inset") {
 
 const NAMED_LAYERS = ["Cache", { label: "Router", dim: "x4" }, "Queue", { label: "Model", dim: "8 GPU" }, "Reply"];
 
-test("a named LayerStack that is too tall for its inset, or sits under a headline on the frame stage, is refused by its reason (P2.5c)", () => {
+test("a named LayerStack that is too tall for its inset is refused by its reason, and one under a headline on the frame stage is drawn since slice 5b (P2.5c)", () => {
   for (const format of ["long", "reel"] as const) {
     assert.deepEqual(nativeSupport(stackFilm([{ c: "LayerStack", bottomLabel: "Request", topLabel: "Reply", layers: NAMED_LAYERS }]), format), [], `${format}: fixture inset shape`);
     assert.deepEqual(nativeSupport(stackFilm([{ c: "TextReveal", text: "Eight layers deep", size: "headline", accentWord: "layers" }, { c: "LayerStack", count: 8, bottomLabel: "Input", topLabel: "Output" }], "frame"), format), [], `${format}: fixture headline shape`);
     const tall = nativeSupport(stackFilm([{ c: "LayerStack", layers: Array.from({ length: 24 }, (_, i) => `L${i}`) }]), format);
     assert.ok(tall.some((r) => r.includes("24 named bars") && r.includes("clips the overflow")), `${format}: ${tall.join("; ")}`);
     const named = nativeSupport(stackFilm([{ c: "TextReveal", text: "Five layers", size: "headline", accentWord: "layers" }, { c: "LayerStack", layers: NAMED_LAYERS }], "frame"), format);
-    assert.ok(named.some((r) => r.includes("named LayerStack under a headline on the frame stage")), `${format}: ${named.join("; ")}`);
+    // Slice 5b measured a named stack under a headline (multi_block.journey.ts): its share of the column is checked when the column is laid out.
+    assert.deepEqual(named, [], `${format}: ${named.join("; ")}`);
   }
 });
 

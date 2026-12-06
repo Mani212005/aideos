@@ -45,6 +45,7 @@ export const JOURNEY_WEIGHTS_SECONDS: Readonly<Record<string, number>> = {
   "matrix_grids.journey.ts": 120,
   "vector_spaces.journey.ts": 120,
   "code_cards.journey.ts": 150,
+  "multi_block.journey.ts": 400,
   "rail_off.journey.ts": 35,
   "footage_hero.journey.ts": 180,
   "user_asset_masters.journey.ts": 45,

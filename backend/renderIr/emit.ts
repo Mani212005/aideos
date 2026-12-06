@@ -35,13 +35,16 @@ import { rasterElementIds } from "../../src/dl/scene/raster";
 import { validateRenderIr } from "./validate";
 import { cssColor, hexAlpha, linearKeyframes, rgbHex } from "./irValues";
 import { prettyLines, type WordPosition } from "./bodyWrap";
+import { breakPieces, firstUnsupportedBreakChar } from "./lineBreaks";
+import { wrapLabel, type LabelLine } from "./labelWrap";
 import { plotAsset, PLOT_HEIGHT, PLOT_WIDTH, type PlotBlock } from "./emitPlot";
 import { scaleBarAsset, SCALE_BAR_HEIGHT, SCALE_BAR_WIDTH, type ScaleBarBlock } from "./emitScaleBar";
 import { attentionArcsAsset, ATTENTION_ARCS_HEIGHT, ATTENTION_ARCS_WIDTH, type AttentionArcsBlock } from "./emitAttentionArcs";
 import { mathChildren, mathLayout, mathTextProblem, SERIF_FONT_ID } from "./emitMath";
 import { vectorSpaceAsset, vectorSpaceProblem, VECTOR_SPACE_HEIGHT, VECTOR_SPACE_WIDTH, type VectorSpaceBlock } from "./emitVectorSpace";
 import { matrixGridLayout, matrixGridNode, matrixGridProblem } from "./emitMatrixGrid";
-import { distributionHeight, distributionNode, distributionProblem } from "./emitDistribution";
+import { distributionHeight, distributionNode, distributionNoteRefusal, distributionProblem } from "./emitDistribution";
+import { layoutColumn, type ColumnItem, type ColumnLayout } from "./emitColumn";
 import { chromeMonoAdvanceSize, isSimpleBlock, simpleBlockLayout, simpleBlockNode, simpleBlockProblem, SIMPLE_BLOCK_KINDS } from "./emitCards";
 
 export { cssColor, hexAlpha, linearKeyframes };
@@ -142,12 +145,14 @@ const SUPPORTED_BLOCKS = new Set(["TextReveal", "StatCounter", "Body", "TokenStr
 /** The shared IR identifier rule applied to generated asset and node identifiers. */
 const IR_ID = new RegExp(ID_PATTERN);
 
-/** The word shapes whose line breaks were measured against Chrome: optional opening mark, a lone & or letters and digits with internal . , ' groups, optional closing mark, optional one trailing . , ; : ! ?. */
-const MEASURED_BODY_WORD = /^[("']?(?:&|[A-Za-z0-9]+(?:[.,'][A-Za-z0-9]+)*)[)"']?[.,;:!?]?$/;
+/** Body copy with CSS white space (space, tab, newline) collapsed to single spaces and trimmed; other Unicode spaces stay inside their word. */
+function collapseCssSpace(text: string): string {
+  return text.replace(/[ \t\r\n]+/g, " ").replace(/^ | $/g, "");
+}
 
-/** The first white-space separated word of Body copy outside the measured shapes (one Chrome's UAX 14 breaker may break inside), or undefined when all are measured. */
-function firstUnmeasuredBodyWord(text: string): string | undefined {
-  return text.split(/[ \t\r\n]+/).find((word) => word !== "" && !MEASURED_BODY_WORD.test(word));
+/** The first character of Body copy whose line breaks are not known (anything but printable ASCII, see lineBreaks.ts), or undefined when all are. */
+function firstUnmeasuredBodyChar(text: string): string | undefined {
+  return firstUnsupportedBreakChar(collapseCssSpace(text));
 }
 
 /**
@@ -227,45 +232,45 @@ export function nativeSupport(film: Film, format: NativeFormat): string[] {
       if (shot.blocks.length === 0) reasons.push(`shot ${shot.id}: a stage "inset" panel with no block is not measured against Remotion yet`);
       if (shot.blocks.some((b) => b.c !== "StatCounter" && b.c !== "TokenStrip" && b.c !== "LayerStack" && b.c !== "Plot" && b.c !== "ScaleBar" && b.c !== "AttentionArcs" && b.c !== "Distribution" && b.c !== "MatrixGrid" && b.c !== "VectorSpace")) reasons.push(`shot ${shot.id}: stage "inset" panels hold only a StatCounter, a TokenStrip, a LayerStack, a Plot, a ScaleBar, an AttentionArcs, a Distribution, a MatrixGrid or a VectorSpace natively`);
     } else if (shot.stage !== "frame") reasons.push(`shot ${shot.id}: stage "${shot.stage}" panels are Phase 2`);
-    // P2.5a and P2.5b: the measured columns are the compiler's text card (a headline then its support copy, design.ts
-    // `buildTextBlocks`) and its device card (a headline then a TokenStrip, `buildBlocksForShotVisual`).
-    const headlinePair = shot.blocks.length === 2 && shot.blocks[0].c === "TextReveal" && (shot.blocks[1].c === "Body" || shot.blocks[1].c === "TokenStrip" || shot.blocks[1].c === "LayerStack" || shot.blocks[1].c === "Plot" || shot.blocks[1].c === "ScaleBar" || shot.blocks[1].c === "AttentionArcs" || shot.blocks[1].c === "Math" || shot.blocks[1].c === "Distribution" || shot.blocks[1].c === "MatrixGrid" || shot.blocks[1].c === "VectorSpace" || isSimpleBlock(shot.blocks[1]));
-    if (shot.blocks.length > 1 && !headlinePair) reasons.push(`shot ${shot.id}: more than one block in a shot is not laid out natively (only a TextReveal followed by a Body, a TokenStrip, a LayerStack, a Plot, a ScaleBar, an AttentionArcs, a Math, a Distribution, a MatrixGrid, a VectorSpace, a Kicker, a Divider, an IconLabel, a ProgressBar, a CodeBlock or a Card is)`);
-    if (shot.blocks.some((b) => b.c === "LayerStack" && b.prompt !== undefined)) reasons.push(`shot ${shot.id}: a LayerStack prompt is not measured against Remotion yet`);
-    // An AttentionArcs note is a label-style line like a TokenStrip caption: one that would wrap is not measured.
-    const arcs = shot.blocks.find((b) => b.c === "AttentionArcs");
-    if (arcs?.c === "AttentionArcs" && arcs.note && FORMAT_SIZE[format]) {
-      const wide = tokenStripTooWide({ caption: arcs.note }, layoutFor(FORMAT_SIZE[format].width, FORMAT_SIZE[format].height, theme), format, shot.stage === "inset", film.subtitles !== false && film.captions !== "off");
-      if (wide) reasons.push(`shot ${shot.id}: ${wide.replace("a TokenStrip caption", "an AttentionArcs note")}`);
+    // P2.5a to P2.5f and P2.8a to P2.8d measured each block in the panel's centred flex column; the column solver
+    // (emitColumn.ts) lays any number of them out in any order (a column too tall for its panel is refused when emitted).
+    for (const block of shot.blocks) {
+      if (block.c === "LayerStack" && block.prompt !== undefined && firstUnsupportedBreakChar(block.prompt) !== undefined) reasons.push(`shot ${shot.id}: a LayerStack prompt with a character outside printable ASCII is not measured against Chrome`);
     }
     for (const block of shot.blocks) {
       const problem = isSimpleBlock(block) ? simpleBlockProblem(block) : block.c === "Math" ? mathTextProblem(block.text) : block.c === "VectorSpace" ? vectorSpaceProblem(block) : block.c === "MatrixGrid" ? matrixGridProblem(block) : block.c === "Distribution" && FORMAT_SIZE[format] ? distributionProblem(block, layoutFor(FORMAT_SIZE[format].width, FORMAT_SIZE[format].height, theme).type("caption").fontSize) : undefined;
       if (problem) reasons.push(`shot ${shot.id}: ${problem}`);
       // A Distribution note is a label-style line like a TokenStrip caption: one that would wrap is not measured.
       if (block.c === "Distribution" && block.note && FORMAT_SIZE[format]) {
-        const wide = tokenStripTooWide({ caption: block.note }, layoutFor(FORMAT_SIZE[format].width, FORMAT_SIZE[format].height, theme), format, shot.stage === "inset", film.subtitles !== false && film.captions !== "off");
+        const wide = tokenStripTooWide({ caption: block.note }, layoutFor(FORMAT_SIZE[format].width, FORMAT_SIZE[format].height, theme), format, shot.stage === "inset", film.subtitles !== false && film.captions !== "off", true);
         if (wide) reasons.push(`shot ${shot.id}: ${wide.replace("a TokenStrip caption", "a Distribution note")}`);
       }
     }
-    const strip = shot.blocks.find((b) => b.c === "TokenStrip");
-    if (strip?.c === "TokenStrip" && FORMAT_SIZE[format]) {
-      const wide = tokenStripTooWide(strip, layoutFor(FORMAT_SIZE[format].width, FORMAT_SIZE[format].height, theme), format, shot.stage === "inset", film.subtitles !== false && film.captions !== "off");
-      if (wide) reasons.push(`shot ${shot.id}: ${wide}`);
-    }
-    const stack = shot.blocks.find((b) => b.c === "LayerStack");
-    if (stack?.c === "LayerStack" && FORMAT_SIZE[format]) {
-      const wide = layerStackTooWide(stack, layoutFor(FORMAT_SIZE[format].width, FORMAT_SIZE[format].height, theme), format, shot.stage === "inset", film.subtitles !== false && film.captions !== "off");
-      if (wide) reasons.push(`shot ${shot.id}: ${wide}`);
-      const tall = layerStackTooTall(stack, layoutFor(FORMAT_SIZE[format].width, FORMAT_SIZE[format].height, theme), format, shot.stage === "inset");
-      if (tall) reasons.push(`shot ${shot.id}: ${tall}`);
+    const captions = film.subtitles !== false && film.captions !== "off";
+    const shotLayout = FORMAT_SIZE[format] ? layoutFor(FORMAT_SIZE[format].width, FORMAT_SIZE[format].height, theme) : undefined;
+    for (const block of shot.blocks) {
+      if (!shotLayout) break;
+      if (block.c === "AttentionArcs" && block.note) {
+        // An AttentionArcs note is a label-style line like a TokenStrip caption: one that would wrap is not measured.
+        const wide = tokenStripTooWide({ caption: block.note }, shotLayout, format, shot.stage === "inset", captions, true);
+        if (wide) reasons.push(`shot ${shot.id}: ${wide.replace("a TokenStrip caption", "an AttentionArcs note")}`);
+      } else if (block.c === "TokenStrip") {
+        const wide = tokenStripTooWide(block, shotLayout, format, shot.stage === "inset", captions, true);
+        if (wide) reasons.push(`shot ${shot.id}: ${wide}`);
+      } else if (block.c === "LayerStack") {
+        const wide = layerStackTooWide(block, shotLayout, format, shot.stage === "inset", captions);
+        if (wide) reasons.push(`shot ${shot.id}: ${wide}`);
+        const tall = layerStackTooTall(block, shotLayout, format, shot.stage === "inset", captions);
+        if (tall) reasons.push(`shot ${shot.id}: ${tall}`);
+      }
     }
     for (const block of shot.blocks) {
       if (!SUPPORTED_BLOCKS.has(block.c)) reasons.push(`shot ${shot.id}: ${block.c} blocks are Phase 2`);
       const size = block.c === "Body" && FORMAT_SIZE[format] ? bodySizes(layoutFor(FORMAT_SIZE[format].width, FORMAT_SIZE[format].height, theme)) : undefined;
       if (size && size.advance === undefined) reasons.push(`shot ${shot.id}: Body copy at ${size.fs} px has no measured Chrome advance size`);
-      const unmeasured = block.c === "Body" ? firstUnmeasuredBodyWord(block.text) : undefined;
+      const unmeasured = block.c === "Body" ? firstUnmeasuredBodyChar(block.text) : undefined;
       if (unmeasured !== undefined) {
-        reasons.push(`shot ${shot.id}: Body copy word ${JSON.stringify(unmeasured)} is not a measured word shape; only white-space line breaks between measured word shapes (letters and digits, with an optional opening or closing ( ) " ' mark, internal . , ' groups and one trailing . , ; : ! ?) are measured against Chrome`);
+        reasons.push(`shot ${shot.id}: Body copy character ${JSON.stringify(unmeasured)} is not a measured character; only printable ASCII, whose line breaks were measured against Chrome (lineBreaks.ts), is drawn natively`);
       }
     }
   }
@@ -479,15 +484,27 @@ function insetMotion(ctx: LayoutCtx, t: TimedShot): { panelTrack: ReturnType<typ
   };
 }
 
-/** The tops of a headline and the block under it (Body copy or a TokenStrip) in the stage's centred column: their heights and the 2.5-grid gap, centred as a whole. */
-function columnTops(ctx: LayoutCtx, headline: { text: string; size?: "display" | "headline" | "subhead"; accentWord?: string }, second: Block): [number, number] {
-  const rect = stageRect(ctx);
-  const first = textRevealLayout(ctx, headline).blockH;
-  const gap = ctx.layout.grid * 2.5;
-  const secondH = second.c === "Body" ? bodyLayout(ctx, second).height : second.c === "TokenStrip" ? tokenStripLayout(ctx, second, rect).height : second.c === "ScaleBar" ? scaleBarHeight(ctx, rect.h - first - gap) : second.c === "Math" ? mathLayout(ctx, second, rect).height : second.c === "Distribution" ? distributionHeight(ctx, second, rect.w) : second.c === "MatrixGrid" ? matrixGridLayout(ctx, second).height : isSimpleBlock(second) ? simpleBlockLayout(ctx, second, rect.w).height : 0;
-  const total = first + gap + secondH;
-  const top = rect.y + (rect.h - total) / 2;
-  return [top, top + first + gap];
+/**
+ * The blocks of a panel as flex items of its column (Film.tsx: `gap` 2.5 grid, centred): a block of natural height keeps its own
+ * height, and a Plot, a LayerStack, an AttentionArcs, a VectorSpace and a ScaleBar (`flex: 1`, the ScaleBar capped at 260 px)
+ * share the rest. Any number of blocks in any order; a column that overflows its panel is refused by the caller.
+ */
+function blockColumn(ctx: LayoutCtx, blocks: Block[], rect: { x: number; y: number; w: number; h: number }): ColumnLayout {
+  const items: ColumnItem[] = blocks.map((block) => {
+    switch (block.c) {
+      case "TextReveal": return { height: textRevealLayout(ctx, block, rect).blockH };
+      case "Body": return { height: bodyLayout(ctx, block).height };
+      case "TokenStrip": return { height: tokenStripLayout(ctx, block, rect).height };
+      case "Math": return { height: mathLayout(ctx, block, rect).height };
+      case "Distribution": return { height: distributionHeight(ctx, block, rect.w) };
+      case "MatrixGrid": return { height: matrixGridLayout(ctx, block).height };
+      case "StatCounter": return { height: statCounterHeight(ctx) };
+      case "ScaleBar": return { grow: true, max: ctx.layout.px(260) };
+      case "LayerStack": case "Plot": case "AttentionArcs": case "VectorSpace": return { grow: true };
+      default: return isSimpleBlock(block) ? { height: simpleBlockLayout(ctx, block, rect.w).height } : { height: 0 };
+    }
+  });
+  return layoutColumn(items, rect, ctx.layout.grid * 2.5);
 }
 
 /** Film.tsx's `CLOSE_MS`: how long a panel takes to fade out at the end of its shot. */
@@ -525,11 +542,15 @@ function bodyLayout(ctx: LayoutCtx, block: { text: string }) {
   const font = sansId(type.fontWeight);
   const rect = stageRect(ctx);
   const measure = ctx.format === "long" ? ctx.layout.px(680) : rect.w;
-  // CSS collapses runs of white space into one space between words.
-  const words = block.text.trim().split(/\s+/).filter(Boolean);
+  // CSS collapses runs of white space into one space between words. A line may end after a word, or inside one after a hyphen
+  // or before a bracket (Chrome's break table, lineBreaks.ts): the paragraph is laid out in the pieces between those breaks.
+  const paragraph = collapseCssSpace(block.text);
+  // (A paragraph with a character outside printable ASCII is refused by nativeSupport; here it is split at its spaces only.)
+  const pieces = firstUnsupportedBreakChar(paragraph) === undefined ? breakPieces(paragraph) : paragraph.split(" ").map((w, i, all) => ({ text: w, start: all.slice(0, i).reduce((n, v) => n + v.length + 1, 0) }));
+  const words = pieces.map((piece) => piece.text);
   const width = (text: string) => ctx.width_({ text, font, size: advance ?? fs, letterSpacing: em * fs });
-  // Each word's end is the paragraph's width up to it; the next word starts where its own width ends the next prefix.
-  const ends = words.map((_, i) => width(words.slice(0, i + 1).join(" ")));
+  // Each piece's end is the paragraph's width up to it; the next piece starts where its own width ends the next prefix.
+  const ends = pieces.map((piece) => width(paragraph.slice(0, piece.start + piece.text.length)));
   const own = words.map((w) => width(w));
   const positions: WordPosition[] = ends.map((end, i) => ({ end, next: i + 1 < words.length ? ends[i + 1] - own[i + 1] : end }));
   const maxContent = ends.length ? ends[ends.length - 1] : 0;
@@ -622,7 +643,10 @@ function attentionArcsNodes(ctx: LayoutCtx, id: string, block: AttentionArcsBloc
   const labelSize = Number(ctx.layout.label().fontSize);
   const font = monoId(400);
   const labelLineH = blinkNormalLineHeight(ctx.metrics(font, labelSize));
-  const svgH = box.h - (block.note ? g + labelLineH : 0);
+  // The note is a label-style block under the SVG, as wide as the column: one that does not fit wraps to more lines.
+  const noteText = block.note ? block.note.toUpperCase() : "";
+  const noteLines = noteText ? wrapCaption(ctx, noteText, box.w, font, labelSize) : [];
+  const svgH = box.h - (noteText ? g + labelLineH * noteLines.length : 0);
   const fit = meetFit({ x: box.x, y: box.y, w: box.w, h: svgH }, ATTENTION_ARCS_WIDTH, ATTENTION_ARCS_HEIGHT);
   const from = start + frames(MS.stagger * index, ctx.fps);
   const sweepFrom = start + frames(MS.enter, ctx.fps);
@@ -630,11 +654,12 @@ function attentionArcsNodes(ctx: LayoutCtx, id: string, block: AttentionArcsBloc
   const sweep = (f: number) => Math.max(0, Math.min(1, (f - sweepFrom) / sweepSpan));
   const colours = { rule: ctx.tokens.rule(), ruleStrong: ctx.tokens.rule(2.2), accent: ctx.accent, muted: rgbHex(ctx.tokens.muted), font: "JetBrains Mono" };
   const node = svgDeviceNode(ctx, id, from, fit, attentionArcsAsset(block, colours, sweep, span.from, span.to, fit.viewport));
-  if (block.note && node.kind === "group") {
-    const note = block.note.toUpperCase();
-    node.children.push({
-      kind: "text", id: `${id}-note`, text: note, font, color: rgbHex(ctx.tokens.muted), align: "left", lineHeight: labelLineH / labelSize, letterSpacing: 0.14, tracks: [],
-      placement: { [ctx.format]: { x: box.x, y: box.y + svgH + g, w: ctx.width_({ text: note, font, size: labelSize, letterSpacing: 0.14 * labelSize }) + labelSize, h: labelLineH, fontSize: labelSize } },
+  if (noteText && node.kind === "group") {
+    noteLines.forEach((line, k) => {
+      node.children.push({
+        kind: "text", id: k === 0 ? `${id}-note` : `${id}-note-${k}`, text: line.text, font, color: rgbHex(ctx.tokens.muted), align: "left", lineHeight: labelLineH / labelSize, letterSpacing: 0.14, tracks: [],
+        placement: { [ctx.format]: { x: box.x, y: box.y + svgH + g + k * labelLineH, w: (noteLines.length === 1 ? ctx.width_({ text: noteText, font, size: labelSize, letterSpacing: 0.14 * labelSize }) : line.width) + labelSize, h: labelLineH, fontSize: labelSize } },
+      });
     });
   }
   return node;
@@ -653,11 +678,6 @@ function vectorSpaceNodes(ctx: LayoutCtx, id: string, block: VectorSpaceBlock, s
   const sweep = (f: number) => Math.max(0, Math.min(1, (f - sweepFrom) / sweepSpan));
   const colours = { axes: ctx.tokens.rule(2), point: ctx.tokens.rule(2.8), muted: rgbHex(ctx.tokens.muted), faint: ctx.tokens.faint, accent: ctx.accent, mono: "JetBrains Mono", serif: "Source Serif 4" };
   return svgDeviceNode(ctx, id, from, fit, vectorSpaceAsset(block, colours, sweep, span.from, span.to, fit.viewport));
-}
-
-/** A ScaleBar's height in its column: `flex: 1` up to its 260 px `max-height`, never more than the column leaves. */
-function scaleBarHeight(ctx: LayoutCtx, available: number): number {
-  return Math.min(ctx.layout.px(260), available);
 }
 
 /**
@@ -683,8 +703,10 @@ const MONO_ADVANCE_EM = 0.6;
  * Why a TokenStrip cannot be laid out natively in its panel, or undefined: its caption must fit on one line in the column (a
  * caption that wraps is not measured). Uses the mono advance, so it runs before any measuring.
  */
-function tokenStripTooWide(block: { caption?: string }, layout: DLLayout, format: NativeFormat, inset: boolean, captions: boolean): string | undefined {
+function tokenStripTooWide(block: { caption?: string }, layout: DLLayout, format: NativeFormat, inset: boolean, captions: boolean, wraps = false): string | undefined {
   if (!block.caption) return undefined;
+  // A caption that wraps is drawn line by line when its characters' breaks are measured (printable ASCII); else it is refused.
+  if (wraps && firstUnsupportedBreakChar(block.caption.toUpperCase()) === undefined) return undefined;
   const { width, height } = FORMAT_SIZE[format];
   const region = inset ? getInsetRegion(format, width, height) : getStageCardRect(format, width, height, layout.margin, captions);
   const available = inset ? region.w - 2 - 6 * layout.grid : region.w;
@@ -723,18 +745,30 @@ function layerStackTooWide(block: { count?: number; bottomLabel?: string; topLab
 }
 
 /**
- * Why a named LayerStack cannot be laid out natively by its height, or undefined: in an inset the bars' minimum heights (28 px
- * with a 6 px gap) must fit the panel's content height (else the panel clips the overflow), and a named stack under a headline
- * on the frame stage is not measured at all. An anonymous stack (3 px bars, 3 px gaps, at most 48 rows) always fits.
+ * Why a named LayerStack cannot be laid out natively by its height, or undefined: its bars' minimum heights (28 px with a 6 px
+ * gap) must fit the panel's content height (else the panel clips the overflow). This is the bound for a stack that has the
+ * panel to itself; any stack (named or anonymous, whose bars are 3 px with 3 px gaps) is also checked against its own share
+ * when the column is laid out.
  */
-function layerStackTooTall(block: { layers?: Array<string | { label: string; dim?: string }> }, layout: DLLayout, format: NativeFormat, inset: boolean): string | undefined {
+function layerStackTooTall(block: { layers?: Array<string | { label: string; dim?: string }> }, layout: DLLayout, format: NativeFormat, inset: boolean, captions: boolean): string | undefined {
   const rows = (block.layers ?? []).length;
   if (rows === 0) return undefined;
-  if (!inset) return "a named LayerStack under a headline on the frame stage is not measured against Remotion yet";
   const { width, height } = FORMAT_SIZE[format];
-  const available = getInsetRegion(format, width, height).h - 2 - 6 * layout.grid;
+  const available = inset ? getInsetRegion(format, width, height).h - 2 - 6 * layout.grid : getStageCardRect(format, width, height, layout.margin, captions).h;
   const needed = rows * layout.px(28) + (rows - 1) * layout.px(6);
-  return needed > available ? `a LayerStack of ${rows} named bars needs ${Math.round(needed)} px of height but its inset panel leaves ${Math.round(available)} px, so Remotion clips the overflow, which is not measured against Remotion yet` : undefined;
+  return needed > available ? `a LayerStack of ${rows} named bars needs ${Math.round(needed)} px of height but its panel leaves ${Math.round(available)} px, so Remotion clips the overflow, which is not measured against Remotion yet` : undefined;
+}
+
+/**
+ * The lines an uppercase mono label (a TokenStrip caption, an AttentionArcs or Distribution note) wraps to in a column `available`
+ * wide: its widths are Chrome's (the mono advance Chrome uses at this size) with the 0.14 em letter spacing after every glyph.
+ * A text that does not fit one line and has a character whose breaks are not known is refused when emitted.
+ */
+function wrapCaption(ctx: LayoutCtx, text: string, available: number, font: string, size: number): LabelLine[] {
+  const measure = (t: string) => ctx.width_({ text: t, font, size: chromeMonoAdvanceSize(size), letterSpacing: 0.14 * size });
+  const lines = wrapLabel(text, available, (n) => measure(text.slice(0, n)), measure);
+  if (!lines) throw new NativeUnsupportedError([`the label ${JSON.stringify(text)} is wider than its ${Math.round(available)} px column and has a character whose line breaks are not measured (only printable ASCII is)`]);
+  return lines;
 }
 
 /**
@@ -779,8 +813,11 @@ function tokenStripLayout(ctx: LayoutCtx, block: { tokens: string[]; caption?: s
     x += chip.w + g;
   }
   const rowsH = y + chipH;
-  const height = rowsH + (caption ? 2 * g + labelM.height : 0);
-  return { g, size, font, m, chipH, chips: placed, labelSize, labelM, caption, captionW, rowsH, width, height };
+  // A caption wider than the block wraps in it, line by line as Chrome breaks it (a caption that fits is one line as before).
+  const wrapped = caption ? wrapCaption(ctx, caption, width, font, labelSize) : [];
+  const lines = wrapped.length === 1 ? [{ text: caption, width: captionW }] : wrapped;
+  const height = rowsH + (caption ? 2 * g + labelM.height * lines.length : 0);
+  return { g, size, font, m, chipH, chips: placed, labelSize, labelM, caption, captionW, captionLines: lines, rowsH, width, height };
 }
 
 /**
@@ -836,12 +873,12 @@ function tokenStripNodes(ctx: LayoutCtx, id: string, block: { tokens: string[]; 
         children: chipNodes(`${key}-on`, chip, accent, onBorder, rgbHex(ctx.tokens.ink), [motionTrack("opacity", landing, on, Math.min(span.to, Math.ceil(sweepFrom + ((i + 1) / block.tokens.length) * sweepSpan) + 1))]) });
     }
   });
-  if (L.caption) {
+  L.captionLines.forEach((line, k) => {
     children.push({
-      kind: "text", id: `${id}-caption`, text: L.caption, font: L.font, color: rgbHex(ctx.tokens.muted), align: "left", lineHeight: L.labelM.height / L.labelSize, letterSpacing: 0.14, tracks: [],
-      placement: { [ctx.format]: { x: x0, y: top + L.rowsH + 2 * L.g, w: L.captionW + L.labelSize, h: L.labelM.height, fontSize: L.labelSize } },
+      kind: "text", id: k === 0 ? `${id}-caption` : `${id}-caption-${k}`, text: line.text, font: L.font, color: rgbHex(ctx.tokens.muted), align: "left", lineHeight: L.labelM.height / L.labelSize, letterSpacing: 0.14, tracks: [],
+      placement: { [ctx.format]: { x: x0, y: top + L.rowsH + 2 * L.g + k * L.labelM.height, w: line.width + L.labelSize, h: L.labelM.height, fontSize: L.labelSize } },
     });
-  }
+  });
   const from = start + frames(MS.stagger * index, ctx.fps);
   const enterFrames = frames(MS.enter, ctx.fps);
   const rise = ctx.layout.px(12);
@@ -886,14 +923,24 @@ function snapBox(x: number, y: number, w: number, h: number): { x: number; y: nu
  * `useSweep`) lights one bar at a time (from the bottom for named layers, from the top otherwise), marked by a small accent tab
  * to its left. Named bars carry their label and dimension in mono. Each bar is drawn unlit outside its lit step, lit within it.
  */
-function layerStackNodes(ctx: LayoutCtx, id: string, block: { count?: number; bottomLabel?: string; topLabel?: string; layers?: Array<string | { label: string; dim?: string }> }, start: number, index: number, box: { x: number; y: number; w: number; h: number }, duration: number, span: { from: number; to: number }): Node {
+function layerStackNodes(ctx: LayoutCtx, id: string, block: { count?: number; bottomLabel?: string; topLabel?: string; prompt?: string; layers?: Array<string | { label: string; dim?: string }> }, start: number, index: number, outer: { x: number; y: number; w: number; h: number }, duration: number, span: { from: number; to: number }): Node {
   const px = ctx.layout.px;
   const g = ctx.layout.grid;
+  // An optional prompt is a label-style block above the stack (the root column's first item, a grid above the stack row); one too wide for the column wraps.
+  const promptSize = Number(ctx.layout.label().fontSize);
+  const promptLineH = blinkNormalLineHeight(ctx.metrics(monoId(400), promptSize));
+  const promptText = block.prompt ? block.prompt.toUpperCase() : "";
+  const promptLines = promptText ? wrapCaption(ctx, promptText, outer.w, monoId(400), promptSize) : [];
+  const promptH = promptLines.length * promptLineH;
+  const box = promptText ? { x: outer.x, y: outer.y + promptH + g, w: outer.w, h: outer.h - promptH - g } : outer;
+  // Bars have a minimum height (28 px named, 3 px anonymous) and a gap (6 px named, 3 px anonymous): a stack whose share of the column is smaller overflows it, which Chrome draws and this does not.
   const named = (block.layers ?? []).map((e) => (typeof e === "string" ? { label: e, dim: undefined as string | undefined } : { label: e.label, dim: e.dim }));
   const rows = named.length > 0 ? named.length : block.count ?? 32;
-  const shown = [...named].reverse();
   const gapPx = px(named.length > 0 ? 6 : 3);
   const minH = px(named.length > 0 ? 28 : 3);
+  const needed = rows * minH + Math.max(0, rows - 1) * gapPx;
+  if (needed > box.h) throw new NativeUnsupportedError([`a LayerStack of ${rows} ${named.length > 0 ? "named" : "anonymous"} bars needs ${Math.round(needed)} px of height but its share of the column is ${Math.round(box.h)} px, so its bars overflow it (not drawn natively)`]);
+  const shown = [...named].reverse();
   // The label column: label-style mono, as wide as its widest line; empty labels take no height.
   const labelSize = Number(ctx.layout.label().fontSize);
   const font = monoId(400);
@@ -948,7 +995,10 @@ function layerStackNodes(ctx: LayoutCtx, id: string, block: { count?: number; bo
   const heights = items.map((it) => (it.key === "counter" || it.text ? labelLineH : 0));
   const free = stackH - heights.reduce((a, b) => a + b, 0);
   const itemTop = (k: number) => box.y + heights.slice(0, k).reduce((a, b) => a + b, 0) + (free / 2) * k;
-  const children: Node[] = [];
+  const children: Node[] = promptLines.map((line, k) => ({
+    kind: "text" as const, id: k === 0 ? `${id}-prompt` : `${id}-prompt-${k}`, text: line.text, font: monoId(400), color: rgbHex(ctx.tokens.muted), align: "left" as const, lineHeight: promptLineH / promptSize, letterSpacing: 0.14, tracks: [],
+    placement: { [ctx.format]: { x: outer.x, y: outer.y + k * promptLineH, w: (promptLines.length === 1 ? ctx.width_({ text: promptText, font: monoId(400), size: promptSize, letterSpacing: 0.14 * promptSize }) : line.width) + promptSize, h: promptLineH, fontSize: promptSize } },
+  }));
   variants.forEach((v, n) => {
     // One stack drawn at the left its label column width gives, over that width's frames (the id is unchanged with one width).
     const pid = variants.length === 1 ? id : `${id}-v${n}`;
@@ -1153,8 +1203,15 @@ function counterText(value: number, to: number, format: "plain" | "compact"): st
   return (to >= 1900 && to <= 2100) || format === "plain" ? String(value) : value.toLocaleString("en-US");
 }
 
+/** The height of a StatCounter (a number line, a one-grid gap and its label line), which depends on the format only. */
+function statCounterHeight(ctx: LayoutCtx): number {
+  const numSize = ctx.layout.type("headline").fontSize * 0.9;
+  const labelSize = 16 * (ctx.format === "long" ? 1.4 : 1) * ctx.layout.k * 0.75;
+  return ctx.metrics(monoId(700), numSize).height + ctx.layout.grid + ctx.metrics(monoId(400), labelSize).height;
+}
+
 /** Lays out a StatCounter block: one group per displayed value (number, suffix, label) inside the block's entrance. */
-function statCounterNodes(ctx: LayoutCtx, id: string, block: { to: number; label: string; format: "plain" | "compact"; suffix?: string }, start: number, index: number, span: { from: number; to: number }, rect: { x: number; y: number; w: number; h: number }): Node {
+function statCounterNodes(ctx: LayoutCtx, id: string, block: { to: number; label: string; format: "plain" | "compact"; suffix?: string }, start: number, index: number, span: { from: number; to: number }, rect: { x: number; y: number; w: number; h: number }, columnTop?: number): Node {
   const numSize = ctx.layout.type("headline").fontSize * 0.9;
   const numFont = monoId(700);
   const numLs = -0.03 * numSize;
@@ -1173,7 +1230,7 @@ function statCounterNodes(ctx: LayoutCtx, id: string, block: { to: number; label
   const suffixTrim = suffix.replace(/^\s+/, "");
   const suffixLead = suffix ? suffixW - ctx.width_({ text: suffixTrim || suffix, font: numFont, size: suffixSize, letterSpacing: numLs }) : 0;
   const blockH = numM.height + gap + labM.height;
-  const top = rect.y + (rect.h - blockH) / 2;
+  const top = columnTop ?? rect.y + (rect.h - blockH) / 2;
   const from = start + frames(MS.stagger * index, ctx.fps);
   const countFrames = frames(900, ctx.fps);
   const value = (f: number) => Math.round(block.to * progressAt(f, from, countFrames));
@@ -1257,75 +1314,41 @@ function textCards(ctx: LayoutCtx, timeline: TimedShot[], storyFrames: number, t
     const motion = inset && shot.move !== "cut" && t.index !== 0 ? insetMotion(ctx, t) : undefined;
     const content: Node[] = [];
     const contentStart = motion ? motion.contentStart : t.from;
-    // A headline and its support copy stack in the panel's centred column (Film.tsx: `gap` 2.5 grid, `justify-content: center`).
-    const column = shot.blocks.length === 2 && shot.blocks[0].c === "TextReveal" && (shot.blocks[1].c === "Body" || shot.blocks[1].c === "TokenStrip" || shot.blocks[1].c === "ScaleBar" || shot.blocks[1].c === "Math" || shot.blocks[1].c === "Distribution" || shot.blocks[1].c === "MatrixGrid" || isSimpleBlock(shot.blocks[1])) ? columnTops(ctx, shot.blocks[0], shot.blocks[1]) : undefined;
-    // A LayerStack grows (`flex: 1`) into all the height its column leaves, so the column has no free space to centre: a
-    // headline sits at the top and the stack fills the rest below the 2.5-grid gap.
-    const fillTop = shot.blocks.length === 2 && shot.blocks[0].c === "TextReveal" && (shot.blocks[1].c === "LayerStack" || shot.blocks[1].c === "Plot" || shot.blocks[1].c === "AttentionArcs" || shot.blocks[1].c === "VectorSpace") ? stageRect(ctx).y : undefined;
+    // The panel's blocks stack in its centred flex column (Film.tsx: `gap` 2.5 grid, `justify-content: center`): blocks of
+    // natural height keep it, and a LayerStack, Plot, AttentionArcs, VectorSpace or ScaleBar grows into what the others leave.
+    const panel = inset ? insetContentRect(ctx) : stageRect(ctx);
+    const column = blockColumn(ctx, shot.blocks, panel);
+    if (column.overflow) throw new NativeUnsupportedError([`shot ${shot.id}: the ${shot.blocks.length} blocks of this shot are taller than the ${Math.round(panel.h)} px panel (Chrome overflows the column both ways, which is not drawn natively)`]);
     shot.blocks.forEach((block, i) => {
-      if (block.c === "TextReveal") content.push(...textRevealNodes(ctx, `${id}-b${i}`, block, contentStart, i, column?.[i] ?? fillTop));
-      else if (block.c === "AttentionArcs") {
-        // AttentionArcs grows (`flex: 1`) into the height its column leaves, like a Plot.
-        const rect = inset ? insetContentRect(ctx) : stageRect(ctx);
-        const above = fillTop !== undefined && shot.blocks[0].c === "TextReveal" ? textRevealLayout(ctx, shot.blocks[0]).blockH + ctx.layout.grid * 2.5 : 0;
-        content.push(attentionArcsNodes(ctx, `${id}-b${i}`, block, contentStart, i, { x: rect.x, y: rect.y + above, w: rect.w, h: rect.h - above }, t.to - t.from, span));
-      } else if (block.c === "ScaleBar") {
-        // A ScaleBar grows up to its 260 px cap and the column centres it (with its headline, if any).
-        const rect = inset ? insetContentRect(ctx) : stageRect(ctx);
-        const top = column ? column[i] : rect.y + (rect.h - scaleBarHeight(ctx, rect.h)) / 2;
-        const h = column ? scaleBarHeight(ctx, rect.y + rect.h - top) : scaleBarHeight(ctx, rect.h);
-        content.push(scaleBarNodes(ctx, `${id}-b${i}`, block, contentStart, i, { x: rect.x, y: top, w: rect.w, h }, t.to - t.from, span));
-      } else if (block.c === "Plot") {
-        // A Plot grows (`flex: 1`) into the height its column leaves, like a LayerStack.
-        const rect = inset ? insetContentRect(ctx) : stageRect(ctx);
-        const above = fillTop !== undefined && shot.blocks[0].c === "TextReveal" ? textRevealLayout(ctx, shot.blocks[0]).blockH + ctx.layout.grid * 2.5 : 0;
-        content.push(plotNodes(ctx, `${id}-b${i}`, block, contentStart, i, { x: rect.x, y: rect.y + above, w: rect.w, h: rect.h - above }, span));
-      } else if (block.c === "LayerStack") {
-        const rect = inset ? insetContentRect(ctx) : stageRect(ctx);
-        const above = fillTop !== undefined && shot.blocks[0].c === "TextReveal" ? textRevealLayout(ctx, shot.blocks[0]).blockH + ctx.layout.grid * 2.5 : 0;
-        content.push(layerStackNodes(ctx, `${id}-b${i}`, block, contentStart, i, { x: rect.x, y: rect.y + above, w: rect.w, h: rect.h - above }, t.to - t.from, span));
-      }
-      else if (block.c === "Body") content.push(bodyNodes(ctx, `${id}-b${i}`, block, contentStart, i, column ? column[i] : stageRect(ctx).y + (stageRect(ctx).h - bodyLayout(ctx, block).height) / 2));
+      const top = column.tops[i];
+      const slot = { x: panel.x, y: top, w: panel.w, h: column.heights[i] };
+      if (block.c === "TextReveal") content.push(...textRevealNodes(ctx, `${id}-b${i}`, block, contentStart, i, top));
+      else if (block.c === "AttentionArcs") content.push(attentionArcsNodes(ctx, `${id}-b${i}`, block, contentStart, i, slot, t.to - t.from, span));
+      else if (block.c === "ScaleBar") content.push(scaleBarNodes(ctx, `${id}-b${i}`, block, contentStart, i, slot, t.to - t.from, span));
+      else if (block.c === "Plot") content.push(plotNodes(ctx, `${id}-b${i}`, block, contentStart, i, slot, span));
+      else if (block.c === "LayerStack") content.push(layerStackNodes(ctx, `${id}-b${i}`, block, contentStart, i, slot, t.to - t.from, span));
+      else if (block.c === "VectorSpace") content.push(vectorSpaceNodes(ctx, `${id}-b${i}`, block, contentStart, i, slot, t.to - t.from, span));
+      else if (block.c === "Body") content.push(bodyNodes(ctx, `${id}-b${i}`, block, contentStart, i, top));
       else if (isSimpleBlock(block)) {
-        // A block of natural height, centred in the column (alone, or under its headline).
-        const rect = stageRect(ctx);
-        const size = simpleBlockLayout(ctx, block, rect.w);
+        const size = simpleBlockLayout(ctx, block, panel.w);
         if (size.tooWide) throw new NativeUnsupportedError([`shot ${shot.id}: ${size.tooWide}`]);
-        const top = column ? column[i] : rect.y + (rect.h - size.height) / 2;
-        const node = simpleBlockNode(ctx, `${id}-b${i}`, block, { start: contentStart, index: i, span }, rect, top);
+        const node = simpleBlockNode(ctx, `${id}-b${i}`, block, { start: contentStart, index: i, span }, panel, top);
         if (node) content.push(node);
-      }
-      else if (block.c === "VectorSpace") {
-        // A VectorSpace grows (`flex: 1`) into the height its column leaves, like a Plot.
-        const rect = inset ? insetContentRect(ctx) : stageRect(ctx);
-        const above = fillTop !== undefined && shot.blocks[0].c === "TextReveal" ? textRevealLayout(ctx, shot.blocks[0]).blockH + ctx.layout.grid * 2.5 : 0;
-        content.push(vectorSpaceNodes(ctx, `${id}-b${i}`, block, contentStart, i, { x: rect.x, y: rect.y + above, w: rect.w, h: rect.h - above }, t.to - t.from, span));
       } else if (block.c === "MatrixGrid") {
-        // A MatrixGrid is one flex row (the "A", the grid, its labels) of its natural size, centred in the panel.
-        const rect = inset ? insetContentRect(ctx) : stageRect(ctx);
+        // A MatrixGrid is one flex row (the "A", the grid, its labels) of its natural size.
         const L = matrixGridLayout(ctx, block);
-        if (L.width > rect.w || L.height > rect.h) throw new NativeUnsupportedError([`shot ${shot.id}: a MatrixGrid ${Math.round(L.width)} x ${Math.round(L.height)} px does not fit the ${Math.round(rect.w)} x ${Math.round(rect.h)} px panel (Chrome shrinks or clips it, which is not drawn natively)`]);
-        const top = column ? column[i] : rect.y + (rect.h - L.height) / 2;
-        content.push(matrixGridNode(ctx, `${id}-b${i}`, block, { start: contentStart, index: i, duration: t.to - t.from, span }, rect, top));
+        if (L.width > panel.w || L.height > panel.h) throw new NativeUnsupportedError([`shot ${shot.id}: a MatrixGrid ${Math.round(L.width)} x ${Math.round(L.height)} px does not fit the ${Math.round(panel.w)} x ${Math.round(panel.h)} px panel (Chrome shrinks or clips it, which is not drawn natively)`]);
+        content.push(matrixGridNode(ctx, `${id}-b${i}`, block, { start: contentStart, index: i, duration: t.to - t.from, span }, panel, top));
       } else if (block.c === "Distribution") {
-        // A Distribution is a block-level column of its natural height, centred in the panel (alone, or under its headline).
-        const rect = inset ? insetContentRect(ctx) : stageRect(ctx);
-        const height = distributionHeight(ctx, block, rect.w);
-        if (height > rect.h) throw new NativeUnsupportedError([`shot ${shot.id}: a Distribution ${Math.round(height)} px tall does not fit the ${Math.round(rect.h)} px panel (Chrome clips it, which is not drawn natively)`]);
-        const top = column ? column[i] : rect.y + (rect.h - height) / 2;
-        content.push(distributionNode(ctx, `${id}-b${i}`, block, { start: contentStart, index: i, duration: t.to - t.from, span }, rect, top));
-      } else if (block.c === "Math") {
-        // The equation row is a flex item centred in the column (alone, or under its headline).
-        const rect = stageRect(ctx);
-        const top = column ? column[i] : rect.y + (rect.h - mathLayout(ctx, block, rect).height) / 2;
-        content.push(mathNodes(ctx, `${id}-b${i}`, block, contentStart, i, top, rect));
-      }
-      else if (block.c === "TokenStrip") {
-        const rect = inset ? insetContentRect(ctx) : stageRect(ctx);
-        const top = column ? column[i] : rect.y + (rect.h - tokenStripLayout(ctx, block, rect).height) / 2;
-        content.push(tokenStripNodes(ctx, `${id}-b${i}`, block, contentStart, i, top, rect, t.to - t.from, span));
-      }
-      else if (block.c === "StatCounter") content.push(statCounterNodes(ctx, `${id}-b${i}`, block, contentStart, i, span, inset ? insetContentRect(ctx) : stageRect(ctx)));
+        // A Distribution is a block-level column of its natural height.
+        const noteRefusal = distributionNoteRefusal(ctx, block, panel.w);
+        if (noteRefusal) throw new NativeUnsupportedError([`shot ${shot.id}: ${noteRefusal}`]);
+        const height = distributionHeight(ctx, block, panel.w);
+        if (height > panel.h) throw new NativeUnsupportedError([`shot ${shot.id}: a Distribution ${Math.round(height)} px tall does not fit the ${Math.round(panel.h)} px panel (Chrome clips it, which is not drawn natively)`]);
+        content.push(distributionNode(ctx, `${id}-b${i}`, block, { start: contentStart, index: i, duration: t.to - t.from, span }, panel, top));
+      } else if (block.c === "Math") content.push(mathNodes(ctx, `${id}-b${i}`, block, contentStart, i, top, panel));
+      else if (block.c === "TokenStrip") content.push(tokenStripNodes(ctx, `${id}-b${i}`, block, contentStart, i, top, panel, t.to - t.from, span));
+      else if (block.c === "StatCounter") content.push(statCounterNodes(ctx, `${id}-b${i}`, block, contentStart, i, span, panel, top));
     });
     if (motion) children.push({ kind: "group", id: `${id}-content`, x: 0, y: 0, scale: 1, rotation: 0, tracks: [motion.contentTrack], children: content });
     else children.push(...content);
