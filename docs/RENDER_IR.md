@@ -43,7 +43,7 @@ particles may appear in one document. No emitter writes `/6` either. See
 
 P2.4a of Phase 2 added `aideos.render/7`: a strict superset of `/6` that adds the `underlay`, frame-space nodes drawn
 between the background and the stage. The emitter writes `/7` only for a node-graph film whose theme has a texture it lowers there
-(the `blueprint-grid` and `subtle-dots` patterns, and since P2.4b the `paper-fibers` grain, which Chrome draws as a flat darkening; a 2D vector scene film has no underlay, because both renderers use the plain theme canvas under a 2D scene, see P2.4c in docs/NATIVE_RENDERER.md; a Three stage or character film on a textured theme is refused until it is measured); every other film is written as before. See [The underlay](#the-underlay-aideosrender7).
+(the `blueprint-grid` and `subtle-dots` patterns, and since P2.4b the `paper-fibers` grain, which Chrome draws as a flat darkening; a 2D vector scene film has no underlay, because both renderers use the plain theme canvas under a 2D scene, see P2.4c in docs/NATIVE_RENDERER.md; a Three stage has none either since P2.4d, because its ground plane paints the opaque theme canvas over the texture); every other film is written as before. See [The underlay](#the-underlay-aideosrender7).
 
 P2.8a of Phase 2 added `aideos.render/8`: a strict superset of `/7` with the same structure, whose overlay may also hold
 `svg` nodes (a device drawn in a card, such as a Plot). The emitter writes `/8` only for a film whose card draws such a
@@ -65,7 +65,8 @@ is written as before. See [Pictures in the overlay](#pictures-in-the-overlay-aid
 
 P2.7c of Phase 2 added `aideos.render/12`: a strict superset of `/11` whose groups may carry a `clip`, the box outside which
 their children are not drawn. The emitter writes `/12` only for a film with a footage hero on an anchored panel that is not
-the whole frame at some frame (its open or close off a cut); every other film is written as before. See
+the whole frame at some frame (its open or close off a cut), or with any anchored text panel (P2.4d, whose content is always
+clipped to its padding box); every other film is written as before. See
 [The group clip](#the-group-clip-aideosrender12).
 
 ## Where things live
@@ -611,5 +612,7 @@ The emitter uses it for a footage hero on an `anchor` stage (native Phase 2 step
 `backend/renderIr/emit.ts`): Film.tsx's anchored panel grows from its seed to the whole frame over the camera move and back over
 the shot's last 420 ms, and its `overflow: hidden` clips the hero's `object-fit: cover` frame image, scrim and caption. Each run
 of frames over which the panel's box holds is one group, clipped to the panel's pixel-snapped box (omitted when that box is
-the whole frame) with the panel's opacity as a track. Fixtures: `valid/group-clip.json`, `invalid/v11-group-clip.json`,
+the whole frame) with the panel's opacity as a track. Since P2.4d it also clips an anchored text panel's scrim and blocks to
+the panel's snapped padding box (`anchorPanel` in `emit.ts`): a column taller than a shrinking panel overflows both ways and
+the clip cuts it, as Chrome's `overflow: hidden` does. Fixtures: `valid/group-clip.json`, `invalid/v11-group-clip.json`,
 `invalid/group-clip-misplaced.json`, and `invalid/unsupported-version.json`, whose example moved from `/12` to `/13`.

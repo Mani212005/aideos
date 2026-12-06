@@ -2,8 +2,8 @@
  * File Description: Node-runtime asset verifier for Aideos Scene Graphs.
  * Extends the pure validateScene validator with filesystem checks the pure layer cannot make:
  * that every asset's SVG exists and parses, that every picture's PNG exists, decodes at its declared size and
- * still has its pinned sha256, and that every element id referenced by a rotating
- * sub-group (D1) or by a custom animation clip is actually declared in that SVG document.
+ * still has its pinned sha256, and that every element id referenced by a custom animation clip is actually declared
+ * in that SVG document.
  * Inputs and outputs: Scene data and asset directory -> filesystem existence checks and asset validation.
  * Used by: backend/designCheck/designCheck.ts, test_fixtures/stillTalking/buildFilm.ts, backend/scene/scene.test.ts.
  */
@@ -75,18 +75,6 @@ export function validateSceneWithNodeAssets(sceneInput: Scene): ValidationResult
     }
 
     const declared = new Set(declaredIds);
-
-    // Rule 16: every D1 rotating sub-group must name an element that exists in the document.
-    for (const sub of asset.subGroups ?? []) {
-      if (sub.elementId && !declared.has(sub.elementId)) {
-        result.isValid = false;
-        result.errors.push({
-          rule: 16,
-          entityId: asset.assetId,
-          message: `RotatingSubGroup elementId "${sub.elementId}" not found in SVG source "${asset.svgSource}"`,
-        });
-      }
-    }
 
     // Rule 20: every custom animation clip must target an element that exists in the document.
     for (const clip of asset.animation?.clips ?? []) {

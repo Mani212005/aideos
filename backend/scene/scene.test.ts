@@ -1,6 +1,6 @@
 /**
  * File Description: Comprehensive test suite for Phase 1 Scene Graph Data Model.
- * Verifies the valid scene, pure JSON round-trip serialization, and the negative cases for the validation rules covered here (rules 1, 11, 14, 15, 16 and 21).
+ * Verifies the valid scene, pure JSON round-trip serialization, and the negative cases for the validation rules covered here (rules 1, 11, 14, 15 and 21; rules 15 and 21 refuse the retired SVG sub-groups and 2D actors).
  * Inputs and outputs: scene data models and validation rules -> test assertions.
  * Used by: npm test.
  */
@@ -39,18 +39,6 @@ function makeValidScene(): Scene {
         scale: 1.0,
         rotation: 0,
         opacity: 1.0,
-        subGroups: [
-          {
-            elementId: "wheel-front",
-            pivot: { x: 100, y: 100 },
-            degreesPerSecond: 360,
-          },
-          {
-            elementId: "wheel-rear",
-            pivot: { x: 300, y: 100 },
-            degreesPerSecond: 360,
-          },
-        ],
       },
     ],
     actors: [],
@@ -142,45 +130,17 @@ test("S-2 Negative Case 14 (S-6): Rule 14 rejects audio mismatch > 50ms (51ms fa
   assert.equal(resPass.errors.length, 0);
 });
 
-test("S-2 Negative Case 15 (S-7): Rule 15 rejects RotatingSubGroup specifying both or neither", () => {
+// Rule 15 refuses SVG sub-group rotation outright since it was retired (owner decision 2 of the Remotion removal, option A),
+// whatever shape the sub-group has; the old shape checks (rule 15) and SVG target check (rule 16) went with the feature.
+test("S-2 Negative Case 15 (S-7): Rule 15 rejects any retired RotatingSubGroup and names the migration", () => {
   const scene = makeValidScene();
-  // Both degreesPerSecond AND track -> Rejected
-  scene.props[0].subGroups = [
-    {
-      elementId: "wheel-front",
-      pivot: { x: 100, y: 100 },
-      degreesPerSecond: 360,
-      track: { trackId: "rot", keyframes: [{ frame: 0, value: 0 }] },
-    },
-  ];
-  const resBoth = validateScene(scene);
-  assert.equal(resBoth.isValid, false);
-  assert.ok(resBoth.errors.some((e) => e.rule === 15));
-
-  // Neither -> Rejected
-  scene.props[0].subGroups = [
-    {
-      elementId: "wheel-front",
-      pivot: { x: 100, y: 100 },
-    },
-  ];
-  const resNeither = validateScene(scene);
-  assert.equal(resNeither.isValid, false);
-  assert.ok(resNeither.errors.some((e) => e.rule === 15));
-});
-
-test("S-2 Negative Case 16: Rule 16 rejects elementId not found in SVG document", () => {
-  const scene = makeValidScene();
-  scene.props[0].subGroups = [
-    {
-      elementId: "non-existent-subgroup-id",
-      pivot: { x: 100, y: 100 },
-      degreesPerSecond: 180,
-    },
-  ];
+  scene.props[0].subGroups = [{ elementId: "wheel-front", pivot: { x: 100, y: 100 }, degreesPerSecond: 360 }];
   const res = validateScene(scene);
   assert.equal(res.isValid, false);
-  assert.ok(res.errors.some((e) => e.rule === 16));
+  const err = res.errors.find((e) => e.rule === 15);
+  assert.ok(err);
+  assert.equal(err.entityId, "prop-bicycle");
+  assert.match(err.message, /SVG sub-group rotation \(subGroups\) is retired: rotate the element with a linear "rotate" clip in the asset's animation, its origin at the old pivot/);
 });
 
 // S-5: Round-trip pure JSON serialization deep-equality

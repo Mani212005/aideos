@@ -409,8 +409,7 @@ differ per format.
 | Legacy and timeline audio (slice 4): `film.music` / `film.audio` beds, path-only soundtrack sections and effects, `film.sfx`, `film.audioClips` | audio clips with the same per-frame envelopes, resolved as `Soundtrack.tsx` plays them with the delivered compositions' props (`compositionMusicVolume`): the bed (the legacy music source, else the first path-only section) from frame 0 to the end of the video, `trimBefore` into its source, under `calculateDuckingVolume` (its 24-frame head, 45-frame tail and 0.25 duck under the legacy speech: the measured speech, else the voiceover clips, else the narrated shots, plus the end card's line); each timeline clip in its Sequence (`start` trims into the source, a retimed clip plays its `retimedSrc`), a music clip ducked the same way and run on under the end card when it reaches the story's end, every other channel on `voiceLevel`'s ramps at the narration volume; voiceover clips replace the spine; a primary music clip that repeats the bed plays once; a legacy effect at its own volume for its `durationSec` (1 s by default). Clip ids name the review bus (`voice-clip-`, `music-`) |
 
 Text is measured with `aideos-render measure`, so layout and drawing share one set of metrics. The emitter
-refuses (with every reason, `nativeSupport`) an actor scene, sub-group
-rotation, a scene asset with no SVG source, a chapter with no shots, imported video clips under a node-graph canvas (P2.7b and P2.7c: under a 2D scene's opaque canvas and under a Three stage's ground plane they never show, so only their sound is mixed; under a node-graph canvas they show through the cards' backdrop blur, which needs native backdrop blur), lower-third, kicker- and body-size text overlay clips (P2.7b), any AnalogyInset but a full-screen one playing a video on a `frame` or `anchor` stage (P2.7 and P2.7c; on a `none` stage it is not drawn, except the frames-directory hero, which stays refused; a hero on an `inset` stage is not a valid film), a textured theme over a Three stage (the blueprint grid and the dot matrix since P2.4a and the paper grain since P2.4b are drawn for node-graph films; a 2D vector scene film uses the plain theme canvas since P2.4c, in both renderers), path-only music sections inside a library soundtrack (Remotion cannot play them either), panels other than `frame` and `none` (except an `inset` panel holding one StatCounter, TokenStrip, LayerStack, Plot, ScaleBar, AttentionArcs, Distribution, MatrixGrid or VectorSpace in a film with a scene, P2.6a, P2.6b, P2.5b, P2.5c and P2.8a to P2.8d), more than one block per shot is drawn since P2.5g (any number of the blocks below, in any order, in the centred flex column of the panel), and blocks other than
+refuses (with every reason, `nativeSupport`) a scene asset with no SVG source, a chapter with no shots, imported video clips under a node-graph canvas (P2.7b and P2.7c: under a 2D scene's opaque canvas and under a Three stage's ground plane they never show, so only their sound is mixed; under a node-graph canvas they show through the cards' backdrop blur, which needs native backdrop blur), lower-third, kicker- and body-size text overlay clips (P2.7b), any AnalogyInset but a full-screen one playing a video on a `frame` or `anchor` stage (P2.7 and P2.7c; on a `none` stage it is not drawn, except the frames-directory hero, which stays refused; a hero on an `inset` stage is not a valid film), path-only music sections inside a library soundtrack (Remotion cannot play them either), an `inset` panel other than one holding one StatCounter, TokenStrip, LayerStack, Plot, ScaleBar, AttentionArcs, Distribution, MatrixGrid or VectorSpace in a film with a scene (P2.6a, P2.6b, P2.5b, P2.5c and P2.8a to P2.8d; the film schema refuses an inset in a node-graph film, so no such film exists; `anchor` panels are drawn since [P2.4d](#p24d-anchored-panels-and-a-three-stage-on-a-textured-theme)), more than one block per shot is drawn since P2.5g (any number of the blocks below, in any order, in the centred flex column of the panel), and blocks other than
 `TextReveal`, `StatCounter`, `Body`, `TokenStrip`, `LayerStack`, `Plot`, `ScaleBar`, `AttentionArcs`, `Math`, `Distribution`, `MatrixGrid`, `VectorSpace`, `Kicker`, `Divider`, `IconLabel`, `ProgressBar`, `CodeBlock` and `Card` (the P2.8d serif blocks as listed under [P2.8d](#p28d-the-italic-serif-and-its-four-blocks); a `Body` of printable ASCII at a measured body size (P2.5g); a `TokenStrip` caption, an `AttentionArcs` note and a `Distribution` note of printable ASCII, wrapped to their column (P2.5g); a `LayerStack` whose label column fits beside the stack and whose bar text fits one line, with a prompt of printable ASCII, and whose bars (named: 28 px with a 6 px gap; anonymous: 3 px with a 3 px gap) fit its share of the column (P2.5g); the six P2.5f primitives as listed under [P2.5f](#p25f-the-structure-primitives-and-standalone-devices): printable ASCII text that fits its column on one line, a `Card` with its own tag, a `CodeBlock` with no tab and no trailing newline). Blocks on a `none` stage are not drawn by `Film.tsx` and do not count (P2.5e), except an `AnalogyInset`. Those stay on Remotion until their phase.
 
 The film-only check also reports invalid scene animation timelines, picture animation properties the IR cannot
@@ -756,10 +755,10 @@ the fallback for everything not yet native:
 | P2.5e | blocks on a `none` stage (never drawn by `Film.tsx`) no longer refuse a film, behind the node-graph journey ([P2.5e](#p25e-blocks-on-a-none-stage)) | done |
 | P2.5f | the six simple structure primitives (Kicker, Divider, IconLabel, ProgressBar, CodeBlock, Card) alone or under a headline on the frame stage, and a Body, a TokenStrip, an unnamed LayerStack, a Plot, a ScaleBar and an AttentionArcs standing alone there, behind a parity journey ([P2.5f](#p25f-the-structure-primitives-and-standalone-devices)) | done |
 | P2.5g | multi-block shots and the wrapping guards: the blocks of a panel stack in its flex column in any number and order (`emitColumn.ts`: natural blocks keep their height, a LayerStack, Plot, AttentionArcs, VectorSpace and ScaleBar share the rest), Body copy breaks lines at Chrome's break table for printable ASCII (`lineBreaks.ts`: hyphens, slashes, brackets, `?`), a TokenStrip caption, an AttentionArcs note and a Distribution note wrap to their column (`labelWrap.ts`), a LayerStack takes a prompt and a named stack sits on the frame stage, behind `backend/journeys/multi_block.journey.ts` ([P2.5g](#p25g-multi-block-shots-and-the-wrapping-guards)) | done |
-| P2.5 | panels other than `frame` | planned |
+| P2.4d | `anchor` panels over a scene and over a node-graph canvas (still, growing out of their seed, standing, shrinking back with their content clipped by a `/12` group clip, and under the end card), and a Three stage on a textured theme, behind a parity journey ([P2.4d](#p24d-anchored-panels-and-a-three-stage-on-a-textured-theme)) | done |
 | P2.6a | the `inset` panel holding exactly one StatCounter on a cut shot that is not the first, in a film with a scene, behind a parity journey ([P2.6a](#p26a-the-inset-panel)) | done |
 | P2.6b | the `inset` panel on the first shot, and one that opens on a camera move (its open and close fade, its content's delayed fade and entrance), behind the same journey ([P2.6b](#p26b-the-inset-panel-on-a-camera-move)) | done |
-| P2.6 | devices in the inset, an inset with no block, an inset in a node-graph film | planned |
+| P2.6 | devices in the inset, an inset with no block (an inset in a node-graph film is not a valid film: the film schema keeps the inset stage for scene films) | planned |
 | P2.8a | Render IR `/8` (svg nodes in the overlay, a strict superset of `/7`) and the `Plot` device, alone in an inset and under a headline, behind a parity journey ([P2.8a](#p28a-render-ir-8-and-the-plot-device)) | done |
 | P2.8b | the `ScaleBar` device, alone in an inset and under a headline, its svg at its pixel-snapped box, behind a parity journey ([P2.8b](#p28b-the-scalebar-device)) | done |
 | P2.8c | the `AttentionArcs` device, alone in an inset and under a headline, behind a parity journey ([P2.8c](#p28c-the-attentionarcs-device)) | done |
@@ -913,8 +912,8 @@ behind it, so for these themes its copy starts from the darkened canvas, not the
 paper-white long 285 from 0.965 to 0.995). Every 15th frame of `node-graph-paper` and `node-graph-charcoal`, long and reel:
 all at or above 0.995 (lowest 0.99513 and 0.99559).
 
-Native theme textures apply to node-graph films. A [2D scene](#p24c-theme-textures-over-a-scene) uses the plain
-theme canvas. Native support for a Three stage on a textured theme still requires parity measurements.
+Native theme textures apply to node-graph films. A [2D scene](#p24c-theme-textures-over-a-scene) and a
+[Three stage](#p24d-anchored-panels-and-a-three-stage-on-a-textured-theme) use the plain theme canvas.
 
 ### P2.4c theme textures over a scene
 
@@ -931,6 +930,54 @@ a minimum of 0.99847 across 118 frames. The journey also compares captioned scen
 raster on a 1920 x 1920 stage in `paper-white` and `charcoal`. The fixed crops (1920 x 780 for Long,
 1080 x 1400 for Reel) include exposed canvas. The Reel crop includes the default caption card and rejects a
 render with captions switched off. Every sampled native and Remotion pair must reach SSIM 0.995.
+
+### P2.4d anchored panels and a Three stage on a textured theme
+
+An `anchor` panel is the panel `Film.tsx`'s `Stage` grows out of the node a shot looks at (a node-graph film: the node's box
+projected through the camera at the shot's last frame) or out of a scene film's frame (the stage card shrunk by 4% each side).
+Its geometry and timing now live in one module, `src/dl/stagePanel.ts`, which `Film.tsx` and the emitter both read: the
+border box at a frame (the stage card at rest; off a cut it grows from its seed with the ease-out-expo `open` over the camera
+move and shrinks back with `close` over the shot's last 420 ms), its opacity (`min(1, 1.4 * open) * (1 - close)`), and its
+content's fade (linear over the move's last 45%) and start. The footage hero's panel (P2.7c) reads the same module.
+
+The emitter (`anchorPanel` in `emit.ts`, chrome in `emitPanel.ts`) cuts the shot's frames into runs over which the box and
+the content's fade hold: one group per frame while the panel moves, one group while it stands. Each run paints the panel as
+Chrome paints it, in Blink's pixel-snapped border box: the CSS drop shadow `0 16px 40px rgba(0, 0, 0, 0.35)` as a generated
+SVG asset (the node-graph cards' outer-shadow filter: blurred at half the blur radius, offset and cut out of the rounded box),
+the surface fill and the 1 px hairline border, then a scene film's text scrim and the shot's blocks laid out in that run's
+content box (5 grid inside the border), all inside a `/12` group clip at the padding box (`overflow: hidden`). A column taller
+than a shrinking panel overflows both ways, as Chrome's centred flex column does, and the clip cuts it. The panel's opacity is
+one track on the whole panel, so shadow, face and content composite as one layer, as CSS opacity does. An anchored panel with
+no block is drawn as its empty box.
+
+Under an anchored panel a node-graph canvas dims to 0.28 (`canvasOpacity`), which made one more Chrome rule visible: an
+element with `opacity` below 1 is the backdrop root of the `backdrop-filter`s inside it (CSS Filter Effects 2). While the canvas
+is dimmed, a card's backdrop holds only what the canvas painted before it (the edges), not the colour under the canvas, so the
+edge under a card shows through around its blurred copy. `emitNodeGraph.ts` hides the flat base of each backdrop copy on every
+frame the canvas opacity is below 1 (before this, the shrinking `unet` panel of the fixture measured 0.9940 to 0.9954 on the
+frames where it uncovers its node; after it, 0.9985 and above). Under a `frame` panel the canvas dims to 0.03, where the
+difference is below one level.
+
+A Three stage draws its ground plane (`SceneStage`'s first SVG plane, `transparentBackground` false) with the opaque theme
+canvas over the whole frame, so the theme texture `Film.tsx` draws under it never shows: the native emitter writes no
+underlay and the Three stage on a textured theme is drawn natively with the plain theme canvas, like a 2D scene
+([P2.4c](#p24c-theme-textures-over-a-scene)).
+
+An `inset` panel in a node-graph film stays refused: the film schema keeps the inset stage for scene films, so such a film
+never parses and Remotion cannot render it either.
+
+The journey `backend/journeys/anchor_inset.journey.ts` asks the renderer choice for both formats of three fixtures (native
+must be chosen) and compares their frames with Remotion's stills (swangle) at the stage bar 0.995, none left out:
+`test_fixtures/packages/anchor-panels` (a scene film: an anchored headline on the first shot, and a headline over a counter
+growing on a pan, standing and shrinking back), `node-graph-anchors` (node-graph-flat with three anchored panels: a headline
+over Body copy growing out of its node on a pan, a counter on a cut, and the last shot's headline growing on a zoom-out and
+shrinking under the end card) and `three-blueprint` (the legacy-iona-p0 Three stage on the `blueprint` theme).
+Measured against Remotion (swangle) on all 124 journey frames (43, 65 and 16): all at or above 0.995, lowest 0.99847 for
+`anchor-panels` (long 264, the panel shrinking), 0.99609 for `node-graph-anchors` (long 90, the shot's first frame) and 0.99920
+for `three-blueprint`. Two gaps found on the way lie outside this step and stay open: the headline "It used to be a U-Net."
+measures 0.9914 against Chrome on a plain `frame` stage too (its words sit about a pixel left of Chrome's: headline
+measurement), and a node-graph camera on the `payoff` node of node-graph-flat with no panel at all measures about 0.995 where
+a lit curved edge crosses the card (the node-graph canvas). The fixture uses a measured headline and looks elsewhere.
 
 ### P2.5a Body copy under a headline
 
@@ -1464,7 +1511,7 @@ as their oracle until a WASM preview exists ([P4.5 journeys](#p45-journeys-and-g
 
 ## Not yet native
 
-Node-graph films whose shot lights a later card alone over its resting earlier card (measured under the bar, see [P2.8f](#p28f-overlapping-cards-under-camera-angles-and-the-overlap-chain)), with a card over more than one earlier card or a chain of more than three overlapping cards, or with a chain of three seen through a perspective angle (flat and angled node-graph films are native since P2.2c and P2.3, overlapping cards on a flat or top-down camera since [P2.8e](#p28e-overlapping-node-graph-cards-and-the-remaining-svg-filters), under every angle and as a chain of three since P2.8f), devices other than the TokenStrip and the LayerStack ([P2.5b](#p25b-the-tokenstrip-device), [P2.5c](#p25c-the-layerstack-device)), inset forms other than the measured ones ([P2.6a](#p26a-the-inset-panel), [P2.6b](#p26b-the-inset-panel-on-a-camera-move)), panel stages and footage other than the full-screen and anchored hero and the clip lanes ([P2.7](#p27-footage-heroes) draws that one, [P2.7b](#p27b-clip-lanes-and-footage-sound) the clip lanes and footage sound and [P2.7c](#p27c-anchored-heroes-and-clips-under-a-three-stage) the anchored hero and the clips under a Three stage; Phase 2; its first steps, P2.1
+Node-graph films whose shot lights a later card alone over its resting earlier card (measured under the bar, see [P2.8f](#p28f-overlapping-cards-under-camera-angles-and-the-overlap-chain)), with a card over more than one earlier card or a chain of more than three overlapping cards, or with a chain of three seen through a perspective angle (flat and angled node-graph films are native since P2.2c and P2.3, overlapping cards on a flat or top-down camera since [P2.8e](#p28e-overlapping-node-graph-cards-and-the-remaining-svg-filters), under every angle and as a chain of three since P2.8f), devices other than the TokenStrip and the LayerStack ([P2.5b](#p25b-the-tokenstrip-device), [P2.5c](#p25c-the-layerstack-device)), inset forms other than the measured ones ([P2.6a](#p26a-the-inset-panel), [P2.6b](#p26b-the-inset-panel-on-a-camera-move)), panel stages other than `frame`, `anchor` ([P2.4d](#p24d-anchored-panels-and-a-three-stage-on-a-textured-theme)) and the measured inset, and footage other than the full-screen and anchored hero and the clip lanes ([P2.7](#p27-footage-heroes) draws that one, [P2.7b](#p27b-clip-lanes-and-footage-sound) the clip lanes and footage sound and [P2.7c](#p27c-anchored-heroes-and-clips-under-a-three-stage) the anchored hero and the clips under a Three stage; Phase 2; its first steps, P2.1
 and P2.2a, draw the SVG filter subset of glows and drop shadows and the colour and dash offset tracks of `aideos.render/5`; P2.2b emits the flat-camera node-graph canvas, P2.2c draws flat node-graph films natively and P2.3 their camera angles, see [Phase 2](#phase-2-node-graph-films-and-the-rest)), GPU encoding of
 whole films (the GPU path renders stills), the editor preview, the Node addon, effects such as the paper curl,
 and nothing of the Three stage any more: the cel stage with any number of performers is carried by
