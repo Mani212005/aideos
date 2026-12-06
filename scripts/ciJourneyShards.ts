@@ -31,6 +31,7 @@ export const JOURNEY_WEIGHTS_SECONDS: Readonly<Record<string, number>> = {
   "j3_j4_dots.journey.ts": 197,
   "j1_pipeline.journey.ts": 174,
   "node_graph_native.journey.ts": 450,
+  "node_graph_blur.journey.ts": 150,
   "theme_textures.journey.ts": 230,
   "inset_panel.journey.ts": 75,
   "text_cards.journey.ts": 45,
