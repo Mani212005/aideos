@@ -11,7 +11,7 @@ import { frameTiming, probeFrameTimes, probeMedia, type MediaFacts } from "../me
 import { buildImageMaster, buildVideoMaster, hostFilters, planVideoMaster, verifyVideoMaster, type HostFilters } from "./master";
 import { AssetRefusal, ASSET_LIMITS, checkFileBytes, formatBytes, freeDiskBytes, type AssetLimits } from "./limits";
 import { buildContactSheet, buildPoster, buildProxy } from "./previews";
-import { ASSETS_DIR, assetFiles, assetIdFor, assetRecordSchema, IMAGE_EXTENSIONS, parseAssetRecord, VIDEO_EXTENSIONS, type AssetRecord } from "./schema";
+import { ASSETS_DIR, assetFiles, assetIdFor, assetIdSchema, assetRecordSchema, IMAGE_EXTENSIONS, parseAssetRecord, VIDEO_EXTENSIONS, type AssetRecord } from "./schema";
 import { buildSound, measureLoudness } from "./sound";
 
 /** What the caller may set when adding an asset. Every field has a default for real use; tests and the studio pass their own. */
@@ -90,8 +90,9 @@ export function acceptedExtension(name: string): { extension: string; kind: "vid
   throw new AssetRefusal("unsupported-type", `"${recordName(name)}" is not a video or image intake accepts (videos: ${VIDEO_EXTENSIONS.join(", ")}; images: ${IMAGE_EXTENSIONS.join(", ")})`);
 }
 
-// Reads a stored asset record by id, or null when the asset's folder has none.
+// Reads a stored asset record by id, or null when the id is malformed or the asset's folder has no record.
 export function readAsset(pkg: string, id: string): AssetRecord | null {
+  if (!assetIdSchema.safeParse(id).success) return null;
   const file = path.join(pkg, assetFiles(id, "mp4", "video").record);
   if (!fs.existsSync(file)) return null;
   return parseAssetRecord(fs.readFileSync(file, "utf8"), file);
@@ -127,6 +128,12 @@ function checkRoom(pkg: string, originalBytes: number, copyBytes: number, second
   if (free < needed) {
     throw new AssetRefusal("disk-full", `not enough free disk: this needs about ${formatBytes(needed)} (including ${formatBytes(limits.diskReserveBytes)} kept free) and ${formatBytes(free)} is free`);
   }
+}
+
+// Whether a file sits under a folder (so a sum over that folder already counts it).
+function isInside(dir: string, file: string): boolean {
+  const relative = path.relative(path.resolve(dir), path.resolve(file));
+  return relative !== "" && !relative.startsWith("..") && !path.isAbsolute(relative);
 }
 
 // Moves a file to a new path, falling back to copy then remove across disks (only used for the caller's own temporary upload).
@@ -181,7 +188,8 @@ export async function addAsset(pkg: string, source: string, options: AddAssetOpt
   classify(facts, kind, extension, name, limits);
   const video = facts.video as NonNullable<MediaFacts["video"]>;
   const seconds = kind === "video" ? Math.max(facts.container.durationSec, video.durationSec ?? 0) : 0;
-  checkRoom(pkg, stats.size, options.consume ? 0 : stats.size, seconds, limits, freeBytes);
+  const inFlight = options.consume === true && isInside(assetsDir(pkg), source);
+  checkRoom(pkg, inFlight ? 0 : stats.size, options.consume ? 0 : stats.size, seconds, limits, freeBytes);
   const plan = kind === "video" ? planVideoMaster(video, limits, options.host ?? hostFilters()) : null;
 
   const root = assetsDir(pkg);
