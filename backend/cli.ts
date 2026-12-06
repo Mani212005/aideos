@@ -1,5 +1,5 @@
 /**
- * File Description: Command-line interface for producing, directing, look planning, designing (including the illustrated stage's picture cache), reviewing, rendering Aideos films and checking characters.
+ * File Description: Command-line interface for producing, directing, look planning, designing (including the illustrated stage's picture cache), reviewing, rendering Aideos films, adding user assets and checking characters.
  * Inputs and outputs: CLI arguments and subcommands -> runs production pipeline, review, or inspection commands.
  * Used by: bin/aideos, npm run backend (entry point), backend/pipeline/pipeline.test.ts.
  */
@@ -28,6 +28,7 @@ import { registerReelCommands } from "./reelCut/cli";
 import { registerCompareCommands } from "./compare/cli";
 import { registerStudyCommands } from "./study/cli";
 import { registerPictureCommands } from "./pictures/cli";
+import { registerAssetCommands } from "./assets/cli";
 
 dotenv.config({ quiet: true });
 
@@ -39,6 +40,7 @@ const ACTIVE_FILM_PATH = path.join(ROOT, "src/dl/activeFilm.ts");
 const program = new Command();
 registerReelCommands(program);
 registerPictureCommands(program);
+registerAssetCommands(program);
 program
   .name("aideos-backend")
   .description("Generate and render Aideos films from natural language")

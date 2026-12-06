@@ -11,6 +11,9 @@ Commands:
   pictures-exhibit [options] <film> <exhibit> <file>  Store an original local PNG with its source record, and print the sha256 pin for design.json exhibits
   pictures-status <film>                              List a film's declared pictures: fingerprint, and whether each is cached, pinned or still to make (with its prompt)
   pictures-add [options] <film> <picture> <file>      Store a PNG made elsewhere as one of a film's declared pictures, byte for byte, with its record
+  assets-add [options] <film> <files...>              Add video and image files to a film as assets: the original is kept byte for byte, with a clean master, sound, poster, contact sheet, proxy and record
+  assets-list [options] <film>                        List a film's assets (the cards the director reads); retired assets only with --all
+  assets-retire <film> <assetId>                      Take an asset out of use: sets retired in its record and deletes nothing
   produce [options]                                   Produce an audio-first Aideos film from a narration script
   film [options]                                      One call from a script to a draft film (narration, design, GPU b-roll); --final-export also renders and verifies the mp4s
   end-card <slug> <state>                             The call to action end card is compulsory on every video; "on" re-stamps it, "off" is refused

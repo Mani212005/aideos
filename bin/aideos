@@ -66,11 +66,11 @@ fi
 # Reject unknown commands before resolving a checkout or touching Studio state.
 if [ "$#" -gt 0 ]; then
   case "$1" in
-    version|--version|which|exit|stop|down|kill|validate|review|study|compare|verdict|all-check|connect|design|look|pictures|character|render|render:reel|reel|studio|test|lint|produce|engine-test|film|direct|mcp|gemini-review|audio|end-card|help|--help|-h)
+    version|--version|which|exit|stop|down|kill|validate|review|study|compare|verdict|all-check|connect|design|look|pictures|assets|character|render|render:reel|reel|studio|test|lint|produce|engine-test|film|direct|mcp|gemini-review|audio|end-card|help|--help|-h)
       ;;
     *)
       echo "Error: unknown aideos command '$1'." >&2
-      echo "Commands: exit (stop/down/kill), validate, review, study, compare, verdict, all-check, connect, design, look, pictures, character, render, reel, studio, test, lint, produce, engine-test, film, direct, mcp, gemini-review, audio, help" >&2
+      echo "Commands: exit (stop/down/kill), validate, review, study, compare, verdict, all-check, connect, design, look, pictures, assets, character, render, reel, studio, test, lint, produce, engine-test, film, direct, mcp, gemini-review, audio, help" >&2
       echo "Run 'aideos help' for usage." >&2
       exit 2
       ;;
@@ -200,6 +200,22 @@ if [ "$#" -gt 0 ]; then
           ;;
       esac
       ;;
+    assets)
+      # aideos assets add <film> <files...> | aideos assets list <film> [--all] [--json] | aideos assets retire <film> <assetId>
+      SUB="${1:-}"
+      shift || true
+      case "$SUB" in
+        add|list|retire)
+          cd "$AIDEOS_DIR" && AIDEOS_CALLER_CWD="${AIDEOS_CALLER_CWD:-$OLDPWD}" exec npx tsx backend/cli.ts "assets-$SUB" "$@"
+          ;;
+        *)
+          echo "Usage: aideos assets add <film> <video-or-image...> [--json]" >&2
+          echo "       aideos assets list <film> [--all] [--json]" >&2
+          echo "       aideos assets retire <film> <assetId>" >&2
+          exit 1
+          ;;
+      esac
+      ;;
     character)
       # aideos character check|sheet <spec...>
       SUB="${1:-}"
@@ -320,6 +336,7 @@ if [ "$#" -gt 0 ]; then
       echo "  aideos design check|brief|build <film>  Check, brief or build a film's bespoke design (aideos design --help)"
       echo "  aideos pictures status|add <film>  List a film's generated pictures, or store one made on the Mac (docs/GOOD_VIDEO.md)"
       echo "  aideos pictures exhibit <film>     Store a local original PNG and its source record"
+      echo "  aideos assets add|list|retire <film>  Put your own videos and images into a film (originals kept byte for byte)"
       echo "  aideos connect <code>       Link the studio to the coding agent in this terminal"
       echo "  aideos mcp                  Serve the production tools over MCP (stdio)"
       echo "  aideos engine-test          Run the backend engine self-test"
