@@ -1,0 +1,1364 @@
+{
+  "schemaVersion": "1.0.0",
+  "id": "multi-blocks",
+  "title": "Multi blocks",
+  "fps": 30,
+  "accent": "#635BFF",
+  "theme": {
+    "background": "smooth-dark",
+    "fontFamily": "geist",
+    "accent": "#635BFF"
+  },
+  "chapters": [
+    "Rack"
+  ],
+  "canvas": {
+    "nodes": [
+      {
+        "id": "rack",
+        "label": "Rack",
+        "x": 160,
+        "y": 200,
+        "w": 280,
+        "h": 124
+      },
+      {
+        "id": "work",
+        "label": "Work",
+        "x": 590,
+        "y": 200,
+        "w": 280,
+        "h": 124
+      }
+    ],
+    "edges": [
+      {
+        "from": "rack",
+        "to": "work"
+      }
+    ]
+  },
+  "shots": [
+    {
+      "id": "open",
+      "ch": "Rack",
+      "dur": 3.0,
+      "stage": "none",
+      "look": "all",
+      "move": "cut",
+      "drift": false,
+      "zoom": 1,
+      "scriptText": "Shot open.",
+      "speed": 1,
+      "blocks": []
+    },
+    {
+      "id": "text-body-strip",
+      "ch": "Rack",
+      "dur": 3.0,
+      "stage": "frame",
+      "look": "all",
+      "move": "pan",
+      "drift": false,
+      "zoom": 1,
+      "scriptText": "Shot text-body-strip.",
+      "speed": 1,
+      "blocks": [
+        {
+          "c": "TextReveal",
+          "text": "The rack pulls work.",
+          "size": "headline",
+          "accentWord": "pulls"
+        },
+        {
+          "c": "Body",
+          "text": "Servers pull the next request when they are free, so work never waits for a busy rack."
+        },
+        {
+          "c": "TokenStrip",
+          "tokens": [
+            "The",
+            "rack",
+            "pulls",
+            "work"
+          ],
+          "lit": [
+            0,
+            1
+          ],
+          "caption": "Four tokens in flight"
+        }
+      ]
+    },
+    {
+      "id": "kicker-text-body",
+      "ch": "Rack",
+      "dur": 3.0,
+      "stage": "frame",
+      "look": "all",
+      "move": "pan",
+      "drift": false,
+      "zoom": 1,
+      "scriptText": "Shot kicker-text-body.",
+      "speed": 1,
+      "blocks": [
+        {
+          "c": "Kicker",
+          "text": "Native cards"
+        },
+        {
+          "c": "TextReveal",
+          "text": "Work never waits.",
+          "size": "headline",
+          "accentWord": "never"
+        },
+        {
+          "c": "Body",
+          "text": "Servers pull the next request when they are free, so work never waits for a busy rack."
+        }
+      ]
+    },
+    {
+      "id": "text-body-stack",
+      "ch": "Rack",
+      "dur": 3.0,
+      "stage": "frame",
+      "look": "all",
+      "move": "pan",
+      "drift": false,
+      "zoom": 1,
+      "scriptText": "Shot text-body-stack.",
+      "speed": 1,
+      "blocks": [
+        {
+          "c": "TextReveal",
+          "text": "Twelve layers deep.",
+          "size": "headline",
+          "accentWord": "layers"
+        },
+        {
+          "c": "Body",
+          "text": "Each layer reads the one below it."
+        },
+        {
+          "c": "LayerStack",
+          "count": 12,
+          "bottomLabel": "Input",
+          "topLabel": "Output"
+        }
+      ]
+    },
+    {
+      "id": "text-plot-scale",
+      "ch": "Rack",
+      "dur": 3.0,
+      "stage": "frame",
+      "look": "all",
+      "move": "pan",
+      "drift": false,
+      "zoom": 1,
+      "scriptText": "Shot text-plot-scale.",
+      "speed": 1,
+      "blocks": [
+        {
+          "c": "TextReveal",
+          "text": "Growth and ceiling.",
+          "size": "headline",
+          "accentWord": "ceiling"
+        },
+        {
+          "c": "Plot",
+          "points": [
+            [
+              0,
+              0.02
+            ],
+            [
+              0.2,
+              0.06
+            ],
+            [
+              0.4,
+              0.16
+            ],
+            [
+              0.6,
+              0.34
+            ],
+            [
+              0.8,
+              0.63
+            ],
+            [
+              1,
+              0.92
+            ]
+          ],
+          "xLabel": "Training Steps",
+          "yLabel": "Gate",
+          "endLabel": "Learned Scale"
+        },
+        {
+          "c": "ScaleBar",
+          "ticks": [
+            "64px",
+            "256px",
+            "1024px",
+            "4096px"
+          ],
+          "value": 0.3,
+          "label": "Resolution Ceiling"
+        }
+      ]
+    },
+    {
+      "id": "text-math-body",
+      "ch": "Rack",
+      "dur": 3.0,
+      "stage": "frame",
+      "look": "all",
+      "move": "pan",
+      "drift": false,
+      "zoom": 1,
+      "scriptText": "Shot text-math-body.",
+      "speed": 1,
+      "blocks": [
+        {
+          "c": "TextReveal",
+          "text": "The loss in one line.",
+          "size": "headline",
+          "accentWord": "loss"
+        },
+        {
+          "c": "Math",
+          "text": "L = *sum* (y - f(x))^2"
+        },
+        {
+          "c": "Body",
+          "text": "Smaller is better."
+        }
+      ]
+    },
+    {
+      "id": "stat-strip",
+      "ch": "Rack",
+      "dur": 3.0,
+      "stage": "frame",
+      "look": "all",
+      "move": "pan",
+      "drift": false,
+      "zoom": 1,
+      "scriptText": "Shot stat-strip.",
+      "speed": 1,
+      "blocks": [
+        {
+          "c": "StatCounter",
+          "to": 12000,
+          "label": "tokens per request",
+          "format": "plain"
+        },
+        {
+          "c": "TokenStrip",
+          "tokens": [
+            "The",
+            "rack",
+            "pulls",
+            "work"
+          ],
+          "lit": [
+            0,
+            1
+          ],
+          "caption": "Four tokens in flight"
+        }
+      ]
+    },
+    {
+      "id": "text-divider-code",
+      "ch": "Rack",
+      "dur": 3.0,
+      "stage": "frame",
+      "look": "all",
+      "move": "pan",
+      "drift": false,
+      "zoom": 1,
+      "scriptText": "Shot text-divider-code.",
+      "speed": 1,
+      "blocks": [
+        {
+          "c": "TextReveal",
+          "text": "One call.",
+          "size": "headline",
+          "accentWord": "call"
+        },
+        {
+          "c": "Divider"
+        },
+        {
+          "c": "CodeBlock",
+          "lang": "python",
+          "code": "model.denoise(x)"
+        }
+      ]
+    },
+    {
+      "id": "card-progress",
+      "ch": "Rack",
+      "dur": 3.0,
+      "stage": "frame",
+      "look": "all",
+      "move": "pan",
+      "drift": false,
+      "zoom": 1,
+      "scriptText": "Shot card-progress.",
+      "speed": 1,
+      "blocks": [
+        {
+          "c": "Card",
+          "title": "Rack holds the work",
+          "body": "Servers pull the next request when free.",
+          "tag": "System spec",
+          "state": "idle"
+        },
+        {
+          "c": "ProgressBar",
+          "value": 0.72,
+          "label": "Queue drained",
+          "chapters": 6
+        }
+      ]
+    },
+    {
+      "id": "text-matrix-body",
+      "ch": "Rack",
+      "dur": 3.0,
+      "stage": "frame",
+      "look": "all",
+      "move": "pan",
+      "drift": false,
+      "zoom": 1,
+      "scriptText": "Shot text-matrix-body.",
+      "speed": 1,
+      "blocks": [
+        {
+          "c": "TextReveal",
+          "text": "Who looks at whom.",
+          "size": "headline",
+          "accentWord": "whom"
+        },
+        {
+          "c": "MatrixGrid",
+          "values": [
+            [
+              0.82,
+              0.1,
+              0.35
+            ],
+            [
+              0.2,
+              0.67,
+              0.05
+            ],
+            [
+              0.44,
+              0.31,
+              0.9
+            ]
+          ],
+          "rowLabel": "Tokens",
+          "colLabel": "Heads",
+          "valueLabel": "Weights",
+          "sweep": "row"
+        },
+        {
+          "c": "Body",
+          "text": "Each row sums to one."
+        }
+      ]
+    },
+    {
+      "id": "text-dist-strip",
+      "ch": "Rack",
+      "dur": 3.0,
+      "stage": "frame",
+      "look": "all",
+      "move": "pan",
+      "drift": false,
+      "zoom": 1,
+      "scriptText": "Shot text-dist-strip.",
+      "speed": 1,
+      "blocks": [
+        {
+          "c": "TextReveal",
+          "text": "The next word.",
+          "size": "headline",
+          "accentWord": "next"
+        },
+        {
+          "c": "Distribution",
+          "prompt": "The capital of France is ___",
+          "items": [
+            {
+              "label": "Paris",
+              "p": 0.62
+            },
+            {
+              "label": "Lyon",
+              "p": 0.14
+            },
+            {
+              "label": "Nice",
+              "p": 0.09
+            },
+            {
+              "label": "Rome",
+              "p": 0.05
+            }
+          ],
+          "note": "Next token odds"
+        },
+        {
+          "c": "TokenStrip",
+          "tokens": [
+            "The",
+            "rack",
+            "pulls",
+            "work"
+          ],
+          "lit": [
+            0,
+            1
+          ],
+          "caption": "Four tokens in flight"
+        }
+      ]
+    },
+    {
+      "id": "text-arcs-strip",
+      "ch": "Rack",
+      "dur": 3.0,
+      "stage": "frame",
+      "look": "all",
+      "move": "pan",
+      "drift": false,
+      "zoom": 1,
+      "scriptText": "Shot text-arcs-strip.",
+      "speed": 1,
+      "blocks": [
+        {
+          "c": "TextReveal",
+          "text": "Every patch looks.",
+          "size": "headline",
+          "accentWord": "looks"
+        },
+        {
+          "c": "AttentionArcs",
+          "tokens": [
+            "p1",
+            "p2",
+            "p3",
+            "p4",
+            "p5",
+            "p6",
+            "p7"
+          ],
+          "focus": 3,
+          "links": [
+            0,
+            1,
+            5,
+            6
+          ],
+          "note": "Global self-attention"
+        },
+        {
+          "c": "TokenStrip",
+          "tokens": [
+            "The",
+            "rack",
+            "pulls",
+            "work"
+          ],
+          "lit": [
+            0,
+            1
+          ],
+          "caption": "Four tokens in flight"
+        }
+      ]
+    },
+    {
+      "id": "text-vector-body",
+      "ch": "Rack",
+      "dur": 3.0,
+      "stage": "frame",
+      "look": "all",
+      "move": "pan",
+      "drift": false,
+      "zoom": 1,
+      "scriptText": "Shot text-vector-body.",
+      "speed": 1,
+      "blocks": [
+        {
+          "c": "TextReveal",
+          "text": "Meaning has a place.",
+          "size": "headline",
+          "accentWord": "place"
+        },
+        {
+          "c": "VectorSpace",
+          "points": [
+            {
+              "x": 0.2,
+              "y": 0.3,
+              "label": "man"
+            },
+            {
+              "x": 0.25,
+              "y": 0.7,
+              "label": "woman"
+            },
+            {
+              "x": 0.7,
+              "y": 0.35,
+              "label": "king"
+            },
+            {
+              "x": 0.78,
+              "y": 0.78,
+              "label": "queen"
+            },
+            {
+              "x": 0.5,
+              "y": 0.5
+            }
+          ]
+        },
+        {
+          "c": "Body",
+          "text": "Near words mean near things."
+        }
+      ]
+    },
+    {
+      "id": "text-text",
+      "ch": "Rack",
+      "dur": 3.0,
+      "stage": "frame",
+      "look": "all",
+      "move": "pan",
+      "drift": false,
+      "zoom": 1,
+      "scriptText": "Shot text-text.",
+      "speed": 1,
+      "blocks": [
+        {
+          "c": "TextReveal",
+          "text": "First this.",
+          "size": "headline",
+          "accentWord": "this"
+        },
+        {
+          "c": "TextReveal",
+          "text": "Then that.",
+          "size": "headline",
+          "accentWord": "that"
+        }
+      ]
+    },
+    {
+      "id": "icon-text-body-progress",
+      "ch": "Rack",
+      "dur": 3.0,
+      "stage": "frame",
+      "look": "all",
+      "move": "pan",
+      "drift": false,
+      "zoom": 1,
+      "scriptText": "Shot icon-text-body-progress.",
+      "speed": 1,
+      "blocks": [
+        {
+          "c": "IconLabel",
+          "text": "Queue state"
+        },
+        {
+          "c": "TextReveal",
+          "text": "Almost drained.",
+          "size": "headline",
+          "accentWord": "drained"
+        },
+        {
+          "c": "Body",
+          "text": "Servers pull the next request when they are free, so work never waits for a busy rack."
+        },
+        {
+          "c": "ProgressBar",
+          "value": 0.72,
+          "label": "Queue drained",
+          "chapters": 6
+        }
+      ]
+    },
+    {
+      "id": "text-named-stack",
+      "ch": "Rack",
+      "dur": 3.0,
+      "stage": "frame",
+      "look": "all",
+      "move": "pan",
+      "drift": false,
+      "zoom": 1,
+      "scriptText": "Shot text-named-stack.",
+      "speed": 1,
+      "blocks": [
+        {
+          "c": "TextReveal",
+          "text": "Five layers.",
+          "size": "headline",
+          "accentWord": "layers"
+        },
+        {
+          "c": "LayerStack",
+          "bottomLabel": "Request",
+          "topLabel": "Reply",
+          "layers": [
+            "Cache",
+            {
+              "label": "Router",
+              "dim": "x4"
+            },
+            "Queue",
+            {
+              "label": "Model",
+              "dim": "8 GPU"
+            },
+            "Reply"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "plot-scale",
+      "ch": "Rack",
+      "dur": 3.0,
+      "stage": "frame",
+      "look": "all",
+      "move": "pan",
+      "drift": false,
+      "zoom": 1,
+      "scriptText": "Shot plot-scale.",
+      "speed": 1,
+      "blocks": [
+        {
+          "c": "Plot",
+          "points": [
+            [
+              0,
+              0.02
+            ],
+            [
+              0.2,
+              0.06
+            ],
+            [
+              0.4,
+              0.16
+            ],
+            [
+              0.6,
+              0.34
+            ],
+            [
+              0.8,
+              0.63
+            ],
+            [
+              1,
+              0.92
+            ]
+          ],
+          "xLabel": "Training Steps",
+          "yLabel": "Gate",
+          "endLabel": "Learned Scale"
+        },
+        {
+          "c": "ScaleBar",
+          "ticks": [
+            "64px",
+            "256px",
+            "1024px",
+            "4096px"
+          ],
+          "value": 0.3,
+          "label": "Resolution Ceiling"
+        }
+      ]
+    },
+    {
+      "id": "body-body",
+      "ch": "Rack",
+      "dur": 3.0,
+      "stage": "frame",
+      "look": "all",
+      "move": "pan",
+      "drift": false,
+      "zoom": 1,
+      "scriptText": "Shot body-body.",
+      "speed": 1,
+      "blocks": [
+        {
+          "c": "Body",
+          "text": "Servers pull the next request when they are free, so work never waits for a busy rack."
+        },
+        {
+          "c": "Body",
+          "text": "Then the next one arrives."
+        }
+      ]
+    },
+    {
+      "id": "text-strip-scale",
+      "ch": "Rack",
+      "dur": 3.0,
+      "stage": "frame",
+      "look": "all",
+      "move": "pan",
+      "drift": false,
+      "zoom": 1,
+      "scriptText": "Shot text-strip-scale.",
+      "speed": 1,
+      "blocks": [
+        {
+          "c": "TextReveal",
+          "text": "Tokens against the ceiling.",
+          "size": "headline",
+          "accentWord": "ceiling"
+        },
+        {
+          "c": "TokenStrip",
+          "tokens": [
+            "The",
+            "rack",
+            "pulls",
+            "work"
+          ],
+          "lit": [
+            0,
+            1
+          ],
+          "caption": "Four tokens in flight"
+        },
+        {
+          "c": "ScaleBar",
+          "ticks": [
+            "64px",
+            "256px",
+            "1024px",
+            "4096px"
+          ],
+          "value": 0.3,
+          "label": "Resolution Ceiling"
+        }
+      ]
+    },
+    {
+      "id": "text-stack-strip",
+      "ch": "Rack",
+      "dur": 3.0,
+      "stage": "frame",
+      "look": "all",
+      "move": "pan",
+      "drift": false,
+      "zoom": 1,
+      "scriptText": "Shot text-stack-strip.",
+      "speed": 1,
+      "blocks": [
+        {
+          "c": "TextReveal",
+          "text": "Layers and tokens.",
+          "size": "headline",
+          "accentWord": "tokens"
+        },
+        {
+          "c": "LayerStack",
+          "count": 12,
+          "bottomLabel": "Input",
+          "topLabel": "Output"
+        },
+        {
+          "c": "TokenStrip",
+          "tokens": [
+            "The",
+            "rack",
+            "pulls",
+            "work"
+          ],
+          "lit": [
+            0,
+            1
+          ],
+          "caption": "Four tokens in flight"
+        }
+      ]
+    },
+    {
+      "id": "kicker-text-arcs",
+      "ch": "Rack",
+      "dur": 3.0,
+      "stage": "frame",
+      "look": "all",
+      "move": "pan",
+      "drift": false,
+      "zoom": 1,
+      "scriptText": "Shot kicker-text-arcs.",
+      "speed": 1,
+      "blocks": [
+        {
+          "c": "Kicker",
+          "text": "Attention"
+        },
+        {
+          "c": "TextReveal",
+          "text": "Who attends.",
+          "size": "headline",
+          "accentWord": "attends"
+        },
+        {
+          "c": "AttentionArcs",
+          "tokens": [
+            "p1",
+            "p2",
+            "p3",
+            "p4",
+            "p5",
+            "p6",
+            "p7"
+          ],
+          "focus": 3,
+          "links": [
+            0,
+            1,
+            5,
+            6
+          ],
+          "note": "Global self-attention"
+        }
+      ]
+    },
+    {
+      "id": "body-hyphen",
+      "ch": "Rack",
+      "dur": 3.0,
+      "stage": "frame",
+      "look": "all",
+      "move": "pan",
+      "drift": false,
+      "zoom": 1,
+      "scriptText": "Shot body-hyphen.",
+      "speed": 1,
+      "blocks": [
+        {
+          "c": "TextReveal",
+          "text": "Hyphens inside words.",
+          "size": "headline",
+          "accentWord": "Hyphens"
+        },
+        {
+          "c": "Body",
+          "text": "A state-of-the-art, well-known, long-running model reads input-output pairs and back-propagates a loss-gradient through twelve well-defined, multi-head, cross-attention layers (see Fig. 3)."
+        }
+      ]
+    },
+    {
+      "id": "body-slash",
+      "ch": "Rack",
+      "dur": 3.0,
+      "stage": "frame",
+      "look": "all",
+      "move": "pan",
+      "drift": false,
+      "zoom": 1,
+      "scriptText": "Shot body-slash.",
+      "speed": 1,
+      "blocks": [
+        {
+          "c": "TextReveal",
+          "text": "Slashes and paths.",
+          "size": "headline",
+          "accentWord": "paths"
+        },
+        {
+          "c": "Body",
+          "text": "The encoder/decoder splits and/or merges key/value caches, then writes the result to /var/log/model.log and http://example.com/a/b?c=d on a read/write basis."
+        }
+      ]
+    },
+    {
+      "id": "body-marks",
+      "ch": "Rack",
+      "dur": 3.0,
+      "stage": "frame",
+      "look": "all",
+      "move": "pan",
+      "drift": false,
+      "zoom": 1,
+      "scriptText": "Shot body-marks.",
+      "speed": 1,
+      "blocks": [
+        {
+          "c": "TextReveal",
+          "text": "Brackets and quotes.",
+          "size": "headline",
+          "accentWord": "quotes"
+        },
+        {
+          "c": "Body",
+          "text": "Use [brackets], {braces}, <angles> and (parentheses): 'single' or \"double\" quotes, 50% of $5.00 at 3.14 or -5 degrees, #tag @user & more (e.g., a+b=c)."
+        }
+      ]
+    },
+    {
+      "id": "body-question",
+      "ch": "Rack",
+      "dur": 3.0,
+      "stage": "frame",
+      "look": "all",
+      "move": "pan",
+      "drift": false,
+      "zoom": 1,
+      "scriptText": "Shot body-question.",
+      "speed": 1,
+      "blocks": [
+        {
+          "c": "TextReveal",
+          "text": "Questions run on.",
+          "size": "headline",
+          "accentWord": "run"
+        },
+        {
+          "c": "Body",
+          "text": "Why? Because it works...really? Yes!Maybe? No.(Sure) fine;ok? Then-what? Next (soon) [later] {never} then (again), stop."
+        }
+      ]
+    },
+    {
+      "id": "caption-strip",
+      "ch": "Rack",
+      "dur": 3.0,
+      "stage": "frame",
+      "look": "all",
+      "move": "pan",
+      "drift": false,
+      "zoom": 1,
+      "scriptText": "Shot caption-strip.",
+      "speed": 1,
+      "blocks": [
+        {
+          "c": "TextReveal",
+          "text": "A caption that wraps.",
+          "size": "headline",
+          "accentWord": "wraps"
+        },
+        {
+          "c": "TokenStrip",
+          "tokens": [
+            "The",
+            "rack",
+            "pulls",
+            "work"
+          ],
+          "lit": [
+            0,
+            1
+          ],
+          "caption": "Four tokens in flight, read left-to-right by every layer"
+        }
+      ]
+    },
+    {
+      "id": "note-arcs",
+      "ch": "Rack",
+      "dur": 3.0,
+      "stage": "frame",
+      "look": "all",
+      "move": "pan",
+      "drift": false,
+      "zoom": 1,
+      "scriptText": "Shot note-arcs.",
+      "speed": 1,
+      "blocks": [
+        {
+          "c": "TextReveal",
+          "text": "A note that wraps.",
+          "size": "headline",
+          "accentWord": "wraps"
+        },
+        {
+          "c": "AttentionArcs",
+          "tokens": [
+            "p1",
+            "p2",
+            "p3",
+            "p4",
+            "p5",
+            "p6",
+            "p7"
+          ],
+          "focus": 3,
+          "links": [
+            0,
+            1,
+            5,
+            6
+          ],
+          "note": "Global self-attention across every patch at once, always"
+        }
+      ]
+    },
+    {
+      "id": "note-dist",
+      "ch": "Rack",
+      "dur": 3.0,
+      "stage": "frame",
+      "look": "all",
+      "move": "pan",
+      "drift": false,
+      "zoom": 1,
+      "scriptText": "Shot note-dist.",
+      "speed": 1,
+      "blocks": [
+        {
+          "c": "TextReveal",
+          "text": "Odds with a long note.",
+          "size": "headline",
+          "accentWord": "odds"
+        },
+        {
+          "c": "Distribution",
+          "prompt": "The capital of France is ___",
+          "items": [
+            {
+              "label": "Paris",
+              "p": 0.62
+            },
+            {
+              "label": "Lyon",
+              "p": 0.14
+            },
+            {
+              "label": "Nice",
+              "p": 0.09
+            },
+            {
+              "label": "Rome",
+              "p": 0.05
+            }
+          ],
+          "note": "Next token odds, straight off the last layer after softmax"
+        }
+      ]
+    },
+    {
+      "id": "body-numbers",
+      "ch": "Rack",
+      "dur": 3.0,
+      "stage": "frame",
+      "look": "all",
+      "move": "pan",
+      "drift": false,
+      "zoom": 1,
+      "scriptText": "Shot body-numbers.",
+      "speed": 1,
+      "blocks": [
+        {
+          "c": "TextReveal",
+          "text": "Ranges and counts.",
+          "size": "headline",
+          "accentWord": "Ranges"
+        },
+        {
+          "c": "Body",
+          "text": "In 2024-2025 the 10-20 range grew 3-fold; a-1 and 1-1 and x--y and 5-4-3-2-1 countdown, step-1 then step-2, plus 1,000,000 or 3.5%-4.5% either way."
+        }
+      ]
+    },
+    {
+      "id": "gap-0",
+      "ch": "Rack",
+      "dur": 3.0,
+      "stage": "none",
+      "look": "all",
+      "move": "pan",
+      "drift": false,
+      "zoom": 1,
+      "scriptText": "Shot open.",
+      "speed": 1,
+      "blocks": []
+    },
+    {
+      "id": "inset-strip-caption",
+      "ch": "Rack",
+      "dur": 5.0,
+      "stage": "inset",
+      "look": "all",
+      "move": "pan",
+      "drift": false,
+      "zoom": 1,
+      "scriptText": "Shot inset-strip-caption.",
+      "speed": 1,
+      "blocks": [
+        {
+          "c": "TokenStrip",
+          "tokens": [
+            "t+1",
+            "t+2",
+            "t+3",
+            "t+4",
+            "t+5",
+            "t+6",
+            "t+7",
+            "t+8"
+          ],
+          "lit": [
+            0,
+            1,
+            2
+          ],
+          "caption": "Accepted to the first mismatch, then the draft restarts here"
+        }
+      ]
+    },
+    {
+      "id": "gap-1",
+      "ch": "Rack",
+      "dur": 3.0,
+      "stage": "none",
+      "look": "all",
+      "move": "pan",
+      "drift": false,
+      "zoom": 1,
+      "scriptText": "Shot open.",
+      "speed": 1,
+      "blocks": []
+    },
+    {
+      "id": "inset-arcs-note",
+      "ch": "Rack",
+      "dur": 5.0,
+      "stage": "inset",
+      "look": "all",
+      "move": "pan",
+      "drift": false,
+      "zoom": 1,
+      "scriptText": "Shot inset-arcs-note.",
+      "speed": 1,
+      "blocks": [
+        {
+          "c": "AttentionArcs",
+          "tokens": [
+            "p1",
+            "p2",
+            "p3",
+            "p4",
+            "p5",
+            "p6",
+            "p7"
+          ],
+          "focus": 3,
+          "links": [
+            0,
+            1,
+            5,
+            6
+          ],
+          "note": "Global self-attention across every patch at once, always"
+        }
+      ]
+    },
+    {
+      "id": "gap-2",
+      "ch": "Rack",
+      "dur": 3.0,
+      "stage": "none",
+      "look": "all",
+      "move": "pan",
+      "drift": false,
+      "zoom": 1,
+      "scriptText": "Shot open.",
+      "speed": 1,
+      "blocks": []
+    },
+    {
+      "id": "inset-dist-note",
+      "ch": "Rack",
+      "dur": 5.0,
+      "stage": "inset",
+      "look": "all",
+      "move": "pan",
+      "drift": false,
+      "zoom": 1,
+      "scriptText": "Shot inset-dist-note.",
+      "speed": 1,
+      "blocks": [
+        {
+          "c": "Distribution",
+          "items": [
+            {
+              "label": "Paris",
+              "p": 0.62
+            },
+            {
+              "label": "Lyon",
+              "p": 0.14
+            },
+            {
+              "label": "Nice",
+              "p": 0.09
+            }
+          ],
+          "note": "Next token odds, straight off the last layer after softmax"
+        }
+      ]
+    },
+    {
+      "id": "gap-3",
+      "ch": "Rack",
+      "dur": 3.0,
+      "stage": "none",
+      "look": "all",
+      "move": "pan",
+      "drift": false,
+      "zoom": 1,
+      "scriptText": "Shot open.",
+      "speed": 1,
+      "blocks": []
+    },
+    {
+      "id": "inset-stack-prompt",
+      "ch": "Rack",
+      "dur": 5.0,
+      "stage": "inset",
+      "look": "all",
+      "move": "pan",
+      "drift": false,
+      "zoom": 1,
+      "scriptText": "Shot inset-stack-prompt.",
+      "speed": 1,
+      "blocks": [
+        {
+          "c": "LayerStack",
+          "count": 8,
+          "bottomLabel": "Input",
+          "topLabel": "Output",
+          "prompt": "Eight layers, bottom to top, each reading the one below"
+        }
+      ]
+    },
+    {
+      "id": "after",
+      "ch": "Rack",
+      "dur": 3.0,
+      "stage": "none",
+      "look": "all",
+      "move": "zoom-out",
+      "drift": false,
+      "zoom": 1,
+      "scriptText": "Shot after.",
+      "speed": 1,
+      "blocks": []
+    }
+  ],
+  "scene": {
+    "schemaVersion": "1.0.0",
+    "sceneId": "multi-blocks",
+    "fps": 30,
+    "durationFrames": 3660,
+    "sceneSize": {
+      "w": 1920,
+      "h": 1920
+    },
+    "background": {
+      "assetId": "background",
+      "svgSource": "videos/multi-blocks/visuals/canvas.svg",
+      "layer": 0,
+      "position": {
+        "x": 960,
+        "y": 960
+      },
+      "scale": 4.8,
+      "rotation": 0,
+      "opacity": 1
+    },
+    "props": [
+      {
+        "assetId": "rack",
+        "svgSource": "videos/multi-blocks/visuals/rack.svg",
+        "layer": 1,
+        "position": {
+          "x": 760,
+          "y": 700
+        },
+        "scale": 1.1,
+        "rotation": 0,
+        "opacity": 1,
+        "animation": {
+          "timelineId": "rack-motion",
+          "clips": [
+            {
+              "clipId": "rack-in",
+              "targets": [
+                "rack"
+              ],
+              "property": "opacity",
+              "from": 0,
+              "to": 1,
+              "startFrame": 0,
+              "durationFrames": 24,
+              "easing": "expoOut"
+            },
+            {
+              "clipId": "tile-a-move",
+              "targets": [
+                "tile-a"
+              ],
+              "property": "translateX",
+              "from": 0,
+              "to": 300,
+              "startFrame": 20,
+              "durationFrames": 60,
+              "easing": "expoInOut"
+            },
+            {
+              "clipId": "tile-b-move",
+              "targets": [
+                "tile-b"
+              ],
+              "property": "translateX",
+              "from": 0,
+              "to": 200,
+              "startFrame": 150,
+              "durationFrames": 80,
+              "easing": "expoInOut"
+            },
+            {
+              "clipId": "tile-c-move",
+              "targets": [
+                "tile-c"
+              ],
+              "property": "translateX",
+              "from": 0,
+              "to": 250,
+              "startFrame": 3570,
+              "durationFrames": 60,
+              "easing": "expoInOut"
+            }
+          ]
+        }
+      }
+    ],
+    "actors": [],
+    "audioSource": "none",
+    "audioDurationMs": 122000
+  }
+}

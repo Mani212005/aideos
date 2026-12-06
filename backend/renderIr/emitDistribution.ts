@@ -7,6 +7,8 @@
 import { EXPO, MS, frames } from "../../src/dl/motion";
 import { cssColor, hexAlpha, linearKeyframes } from "./irValues";
 import { blinkNormalLineHeight, flowNodes, SERIF_FONT_ID, serifFlow, serifTextProblem, type FlowCtx } from "./emitSerifFlow";
+import { chromeMonoAdvanceSize } from "./emitCards";
+import { wrapLabel } from "./labelWrap";
 import type { Node } from "./schema";
 
 /** A Distribution block as the film schema holds it. */
@@ -85,7 +87,15 @@ export function distributionLayout(ctx: FlowCtx, block: DistributionBlock, width
   const baseline = Math.max(chipLabelAscent, winnerAscent);
   const innerH = baseline + Math.max(blinkNormalLineHeight(chipLabelM) - chipLabelAscent, blinkNormalLineHeight(winnerM) - winnerAscent);
   const chipH = innerH + 2 * 1.5 * g + 2;
-  const noteN = block.note ? blinkNormalLineHeight(chipLabelM) : 0;
+  // The note is a label-style block as wide as the column: one that does not fit wraps to more lines (a text with a character
+  // whose breaks are not known is `noteRefusal`, which the caller refuses).
+  const noteText = block.note ? block.note.toUpperCase() : "";
+  const noteMeasure = (t: string) => ctx.width_({ text: t, font: MONO, size: chromeMonoAdvanceSize(labelSize), letterSpacing: 0.14 * labelSize });
+  const wrappedNote = noteText ? wrapLabel(noteText, width, (n) => noteMeasure(noteText.slice(0, n)), noteMeasure) : [];
+  const noteLines = wrappedNote ?? [{ text: noteText, width: noteMeasure(noteText) }];
+  const noteRefusal = wrappedNote ? undefined : `the Distribution note ${JSON.stringify(noteText)} is wider than its ${Math.round(width)} px column and has a character whose line breaks are not measured`;
+  const noteLineH = block.note ? blinkNormalLineHeight(chipLabelM) : 0;
+  const noteN = noteLineH * noteLines.length;
   const gap = 1.5 * g;
   let y = 0;
   const promptTop = y;
@@ -99,10 +109,15 @@ export function distributionLayout(ctx: FlowCtx, block: DistributionBlock, width
   y = chipTop + chipH;
   const noteTop = y + gap;
   if (block.note) y = noteTop + noteN;
-  return { g, px, caption, labelSize, sorted, promptSize, serifN, flow, promptH, promptTop, labelN, valueSize, valueN, rowH, rowTops, chipTop, chipH, chipBaseline: baseline, chipLabelM, winnerSize, winnerM, noteN, noteTop, height: y };
+  return { g, px, caption, labelSize, sorted, promptSize, serifN, flow, promptH, promptTop, labelN, valueSize, valueN, rowH, rowTops, chipTop, chipH, chipBaseline: baseline, chipLabelM, winnerSize, winnerM, noteN, noteLineH, noteLines, noteRefusal, noteTop, height: y };
 }
 
 /** The result of laying a Distribution out: its height, and a builder for its nodes at a top. */
+/** Why a Distribution's note cannot be wrapped natively in a column `width` wide, or undefined. */
+export function distributionNoteRefusal(ctx: FlowCtx, block: DistributionBlock, width: number): string | undefined {
+  return distributionLayout(ctx, block, width).noteRefusal;
+}
+
 export function distributionHeight(ctx: FlowCtx, block: DistributionBlock, width: number): number {
   return distributionLayout(ctx, block, width).height;
 }
@@ -193,11 +208,13 @@ export function distributionNode(ctx: FlowCtx, id: string, block: DistributionBl
   });
   children.push(...chipNodes(ctx, id, L, timing, box, top));
   if (block.note) {
-    const noteW = ctx.width_({ text: block.note.toUpperCase(), font: MONO, size: L.labelSize, letterSpacing: 0.14 * L.labelSize });
-    children.push({
-      kind: "text", id: `${id}-note`, text: block.note.toUpperCase(), font: MONO, color: ctx.tokens.muted, align: "left",
-      lineHeight: L.noteN / L.labelSize, letterSpacing: 0.14, tracks: [],
-      placement: { [fmt]: { x: box.x, y: top + L.noteTop, w: noteW + L.labelSize, h: L.noteN, fontSize: L.labelSize } },
+    L.noteLines.forEach((line, k) => {
+      const noteW = L.noteLines.length === 1 ? ctx.width_({ text: line.text, font: MONO, size: L.labelSize, letterSpacing: 0.14 * L.labelSize }) : line.width;
+      children.push({
+        kind: "text", id: k === 0 ? `${id}-note` : `${id}-note-${k}`, text: line.text, font: MONO, color: ctx.tokens.muted, align: "left",
+        lineHeight: L.noteLineH / L.labelSize, letterSpacing: 0.14, tracks: [],
+        placement: { [fmt]: { x: box.x, y: top + L.noteTop + k * L.noteLineH, w: noteW + L.labelSize, h: L.noteLineH, fontSize: L.labelSize } },
+      });
     });
   }
   const from = timing.start + frames(MS.stagger * timing.index, ctx.fps);
