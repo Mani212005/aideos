@@ -1,5 +1,5 @@
 /**
- * File Description: The node-graph canvas of the Render IR emitter (native renderer Phase 2, P2.2b): lowers `CanvasGraph.tsx` into one generated SVG asset in canvas units plus the tracks that animate it, and gives the camera `camAt` solves as IR camera keyframes. Every number is read from the modules the Remotion render reads (`camera.ts` for the timeline, camera, arrivals and edge paths, `motion.ts` for the entrance curve, `tokens.ts` for the accent and muted colours), and each piece of the component is drawn as Chrome draws it: a card is its 145 degree gradient under its border (Chrome draws the `1.5px` border at 1 px, centred on its own band so the rounded corners match), its CSS `box-shadow` list becomes SVG filter shadows (blur radius / 2 as the deviation, outer shadows cut out of the box, inset ones kept inside the padding box), its text is laid out as the flex column lays it out (packed from the top when it overflows, as Chrome does), and the live state, the entrance, the beacon pulse, the breathing glow and the travelling packets are element, colour and dash offset tracks sampled per frame. Remotion's `interpolateColors` rounding is reproduced so a border's colour matches frame for frame. The card's `backdrop-filter` is drawn as Chrome draws it: a copy of what lies behind it (the canvas colour and the edges that pass under it) clipped to its box and mirrored at the box's edges, blurred and cut to the rounded box. Cards that overlap are refused (`nodeGraphCanvasReasons`): a card's backdrop over another card is not drawn. Seen through a CSS 3D camera angle (P2.3: `isometric`, `cinematic-tilt`, `low-angle`, `orbit`), the canvas also gets an `aideos.render/10` projection: the angle's perspective and transform functions (`cameraAngleView` of camera.ts) as a 4 x 4 per frame where it changes, with the edges grouped as one composited layer and each card as a layer drawn through its render surface, their bounds laid out as Chrome lays them out (a card's border box grown by its box shadows; the edges' `<svg>` box joined with each painted path's stroke bounds).
+ * File Description: The node-graph canvas of the Render IR emitter (native renderer Phase 2, P2.2b): lowers `CanvasGraph.tsx` into one generated SVG asset in canvas units plus the tracks that animate it, and gives the camera `camAt` solves as IR camera keyframes. Every number is read from the modules the Remotion render reads (`camera.ts` for the timeline, camera, arrivals and edge paths, `motion.ts` for the entrance curve, `tokens.ts` for the accent and muted colours), and each piece of the component is drawn as Chrome draws it: a card is its 145 degree gradient under its border (Chrome draws the `1.5px` border at 1 px, centred on its own band so the rounded corners match), its CSS `box-shadow` list becomes SVG filter shadows (blur radius / 2 as the deviation, outer shadows cut out of the box, inset ones kept inside the padding box), its text is laid out as the flex column lays it out (packed from the top when it overflows, as Chrome does), and the live state, the entrance, the beacon pulse, the breathing glow and the travelling packets are element, colour and dash offset tracks sampled per frame. Remotion's `interpolateColors` rounding is reproduced so a border's colour matches frame for frame. The card's `backdrop-filter` is drawn as Chrome draws it: a copy of what lies behind it (the canvas colour and the edges that pass under it) clipped to its box and mirrored at the box's edges, blurred and cut to the rounded box. A card that overlaps an earlier card blurs it too: each card is drawn by `drawCard` under an id prefix, and the earlier cards it overlaps are drawn into its backdrop copy (un-lifted; one overlapped earlier card at most, a card over more than one earlier card or over a card that itself overlaps an earlier one stays on Remotion). A later card lit alone over its resting earlier card on a flat camera is refused (`nodeGraphCanvasReasons`): it measured under the 0.995 bar. Seen through a CSS 3D camera angle (P2.3: `isometric`, `cinematic-tilt`, `low-angle`, `orbit`), the canvas also gets an `aideos.render/10` projection: the angle's perspective and transform functions (`cameraAngleView` of camera.ts) as a 4 x 4 per frame where it changes, with the edges grouped as one composited layer and each card as a layer drawn through its render surface, their bounds laid out as Chrome lays them out (a card's border box grown by its box shadows; the edges' `<svg>` box joined with each painted path's stroke bounds).
  * Inputs and outputs: a node-graph film, its timeline, a format, the text measurer and the frame clock -> the canvas SVG source, its element ids, element and colour tracks, the canvas opacity track, the camera keyframes and, for a camera angle, the projection with its layers.
  * Used by: backend/renderIr/emit.ts (build, for every node-graph film).
  */
@@ -328,8 +328,13 @@ export function emitNodeGraphCanvas(input: NodeGraphInput): NodeGraphCanvas {
   else body.push(...edgeBody);
 
   // Cards (CanvasGraph's `Node`), in canvas order.
-  nodes.forEach((node, index) => {
+  /** Draws one card (CanvasGraph's `Node`) with its tracks under an id prefix: on the canvas (no prefix), or as a copy inside the backdrop of a later card it lies under. */
+  const drawCard = (index: number, prefix: string): string => {
+    const node = nodes[index];
+    // Only the card's own drawing defines the filters, clips and gradients; a copy of it inside a later card's backdrop shares them.
+    const own = prefix === "";
     const k = `node-${index}`;
+    const p = `${prefix}${k}`;
     const box = { x: node.x, y: node.y, w: node.w, h: node.h };
     const padBox = { x: box.x + BORDER, y: box.y + BORDER, w: box.w - 2 * BORDER, h: box.h - 2 * BORDER };
     const rect = (b: typeof box, r: number) => `x="${n(b.x)}" y="${n(b.y)}" width="${n(b.w)}" height="${n(b.h)}" rx="${n(r)}"`;
@@ -337,15 +342,15 @@ export function emitNodeGraphCanvas(input: NodeGraphInput): NodeGraphCanvas {
     const parts: string[] = [];
 
     // Shadows, the bottom of the list first: the live glow under the live drop shadow; the resting drop shadow.
-    defs.push(outerShadowFilter(`${k}-glow-f`, box, 0, 0, 28, accent));
-    parts.push(`<rect id="${id(`${k}-glow`)}" ${rect(box, RADIUS)} fill="#000000" filter="url(#${k}-glow-f)" opacity="0.35"/>`);
-    opacityTrack(`${k}-glow`, (f) => (live(node.id, f) ? 0.35 * (0.5 + 0.5 * Math.sin((f / fps) * 3.0)) : 0));
-    defs.push(outerShadowFilter(`${k}-shadow-live-f`, box, 0, 16, 40, "rgba(0, 0, 0, 0.6)"));
-    parts.push(`<rect id="${id(`${k}-shadow-live`)}" ${rect(box, RADIUS)} fill="#000000" filter="url(#${k}-shadow-live-f)"/>`);
-    opacityTrack(`${k}-shadow-live`, (f) => (live(node.id, f) ? 1 : 0));
-    defs.push(outerShadowFilter(`${k}-shadow-f`, box, 0, 8, 24, "rgba(0, 0, 0, 0.4)"));
-    parts.push(`<rect id="${id(`${k}-shadow`)}" ${rect(box, RADIUS)} fill="#000000" filter="url(#${k}-shadow-f)"/>`);
-    opacityTrack(`${k}-shadow`, (f) => (live(node.id, f) ? 0 : 1));
+    if (own) defs.push(outerShadowFilter(`${k}-glow-f`, box, 0, 0, 28, accent));
+    parts.push(`<rect id="${id(`${p}-glow`)}" ${rect(box, RADIUS)} fill="#000000" filter="url(#${k}-glow-f)" opacity="0.35"/>`);
+    opacityTrack(`${p}-glow`, (f) => (live(node.id, f) ? 0.35 * (0.5 + 0.5 * Math.sin((f / fps) * 3.0)) : 0));
+    if (own) defs.push(outerShadowFilter(`${k}-shadow-live-f`, box, 0, 16, 40, "rgba(0, 0, 0, 0.6)"));
+    parts.push(`<rect id="${id(`${p}-shadow-live`)}" ${rect(box, RADIUS)} fill="#000000" filter="url(#${k}-shadow-live-f)"/>`);
+    opacityTrack(`${p}-shadow-live`, (f) => (live(node.id, f) ? 1 : 0));
+    if (own) defs.push(outerShadowFilter(`${k}-shadow-f`, box, 0, 8, 24, "rgba(0, 0, 0, 0.4)"));
+    parts.push(`<rect id="${id(`${p}-shadow`)}" ${rect(box, RADIUS)} fill="#000000" filter="url(#${k}-shadow-f)"/>`);
+    opacityTrack(`${p}-shadow`, (f) => (live(node.id, f) ? 0 : 1));
 
     // The backdrop (`backdrop-filter: blur(12px)`): what lies behind the card, blurred and cut to its box. Chrome blurs only
     // what is inside the card's border box, with mirrored edges (light just outside the box never reaches it, and the box's
@@ -354,13 +359,23 @@ export function emitNodeGraphCanvas(input: NodeGraphInput): NodeGraphCanvas {
     // under it; a card no edge reaches needs none (blurring a flat colour changes nothing).
     const reach = 3 * BACKDROP_BLUR;
     const behind = edgeDraws.filter((e) => e.box.x0 < box.x + box.w && e.box.x1 > box.x && e.box.y0 < box.y + box.h && e.box.y1 > box.y);
-    if (behind.length) {
+    // The earlier cards that overlap this one (Chrome paints them before this card, so its backdrop blurs them too), each with
+    // the box its whole drawing covers (its lifted border box and its shadows).
+    const behindCards = nodes.slice(0, index).flatMap((other, j) => {
+      if (!liftedBoxesOverlap(other, node)) return [];
+      const a = liftedBox(other);
+      const o = shadowOutsets([{ dx: 0, dy: 16, blur: 40 }, { dx: 0, dy: 0, blur: 28 }]);
+      return [{ index: j, box: { x0: a.x0 - o.left, y0: a.y0 - o.top, x1: a.x1 + o.right, y1: a.y1 + o.bottom } }];
+    });
+    if (behind.length || behindCards.length) {
       const region = { x0: box.x - reach, y0: box.y - reach, x1: box.x + box.w + reach, y1: box.y + box.h + reach };
-      defs.push(`<clipPath id="${k}-clip"><rect ${rect(box, RADIUS)}/></clipPath>`);
-      defs.push(`<clipPath id="${k}-bd-box"><rect x="${n(box.x)}" y="${n(box.y)}" width="${n(box.w)}" height="${n(box.h)}"/></clipPath>`);
-      defs.push(`<filter id="${k}-backdrop-f" filterUnits="userSpaceOnUse" x="${n(region.x0)}" y="${n(region.y0)}" width="${n(region.x1 - region.x0)}" height="${n(region.y1 - region.y0)}" color-interpolation-filters="sRGB"><feGaussianBlur stdDeviation="${BACKDROP_BLUR}"/></filter>`);
-      const inBox = (prefix: string, edges: EdgeDraw[]) => `<g clip-path="url(#${k}-bd-box)"><rect x="${n(box.x)}" y="${n(box.y)}" width="${n(box.w)}" height="${n(box.h)}" fill="${input.canvasColor}"/>${edges.map((e) => e.draw(prefix)).join("")}</g>`;
-      // A mirror copy only reaches the filter region from the band of the box next to its reflecting edge (`reach` wide, the whole side on a kept axis); content deeper inside mirrors beyond the region and is cropped, so keeping only the edges in that band is exact.
+      if (own) defs.push(`<clipPath id="${k}-clip"><rect ${rect(box, RADIUS)}/></clipPath>`);
+      if (own) defs.push(`<clipPath id="${k}-bd-box"><rect x="${n(box.x)}" y="${n(box.y)}" width="${n(box.w)}" height="${n(box.h)}"/></clipPath>`);
+      if (own) defs.push(`<filter id="${k}-backdrop-f" filterUnits="userSpaceOnUse" x="${n(region.x0)}" y="${n(region.y0)}" width="${n(region.x1 - region.x0)}" height="${n(region.y1 - region.y0)}" color-interpolation-filters="sRGB"><feGaussianBlur stdDeviation="${BACKDROP_BLUR}"/></filter>`);
+      // What lies behind the card is not lifted with it: Chrome blurs the canvas as it is, and the card's clip and mirrors alone follow the lift, so the copy is un-scaled about the card's centre.
+      const unlift = (prefix2: string) => elementTracks.push({ target: `${prefix2}unlift`, property: "scale", origin: centre, keyframes: linearKeyframes((f) => (live(node.id, frozen(f)) ? 1 / 1.02 : 1), 0, last) });
+      const inBox = (prefix2: string, edges: EdgeDraw[], cards: typeof behindCards) => (unlift(prefix2), `<g clip-path="url(#${k}-bd-box)"><rect x="${n(box.x)}" y="${n(box.y)}" width="${n(box.w)}" height="${n(box.h)}" fill="${input.canvasColor}"/><g id="${id(`${prefix2}unlift`)}">${edges.map((e) => e.draw(prefix2)).join("")}${cards.map((c) => drawCard(c.index, prefix2)).join("")}</g></g>`);
+      // A mirror copy only reaches the filter region from the band of the box next to its reflecting edge (`reach` wide, the whole side on a kept axis); content deeper inside mirrors beyond the region and is cropped, so keeping only the edges and cards in that band is exact.
       const band = (s: number, lo: number, size: number): [number, number] => (s < 0 ? [lo, lo + reach] : s > 0 ? [lo + size - reach, lo + size] : [lo, lo + size]);
       // A reflection across the left or right edge (sx -1 or 1) and the top or bottom edge (sy -1 or 1); 0 keeps the axis.
       const mirror = (sx: number, sy: number) => {
@@ -368,12 +383,12 @@ export function emitNodeGraphCanvas(input: NodeGraphInput): NodeGraphCanvas {
         const ey = sy < 0 ? box.y : box.y + box.h;
         return `matrix(${sx ? -1 : 1} 0 0 ${sy ? -1 : 1} ${n(sx ? 2 * ex : 0)} ${n(sy ? 2 * ey : 0)})`;
       };
-      const copies = [inBox(`${k}-bd-`, behind)];
+      const copies = [inBox(`${p}-bd-`, behind, behindCards)];
       for (const [sx, sy] of [[-1, 0], [1, 0], [0, -1], [0, 1], [-1, -1], [1, -1], [-1, 1], [1, 1]] as const) {
         const [bx0, bx1] = band(sx, box.x, box.w);
         const [by0, by1] = band(sy, box.y, box.h);
-        const reaching = behind.filter((e) => e.box.x0 < bx1 && e.box.x1 > bx0 && e.box.y0 < by1 && e.box.y1 > by0);
-        copies.push(`<g transform="${mirror(sx, sy)}">${inBox(`${k}-bd${sx + 1}${sy + 1}-`, reaching)}</g>`);
+        const reaches = (b: { x0: number; y0: number; x1: number; y1: number }) => b.x0 < bx1 && b.x1 > bx0 && b.y0 < by1 && b.y1 > by0;
+        copies.push(`<g transform="${mirror(sx, sy)}">${inBox(`${p}-bd${sx + 1}${sy + 1}-`, behind.filter((e) => reaches(e.box)), behindCards.filter((c) => reaches(c.box)))}</g>`);
       }
       parts.push(`<g clip-path="url(#${k}-clip)"><g filter="url(#${k}-backdrop-f)">${copies.join("")}</g></g>`);
     }
@@ -381,24 +396,24 @@ export function emitNodeGraphCanvas(input: NodeGraphInput): NodeGraphCanvas {
     // The background, its 145 degree gradient: resting and lit.
     const line = cssGradientLine(box, 145);
     const grad = (gid: string, from: string, to: string) => `<linearGradient id="${gid}" gradientUnits="userSpaceOnUse" x1="${n(line.x1)}" y1="${n(line.y1)}" x2="${n(line.x2)}" y2="${n(line.y2)}">${stop(0, from)}${stop(1, to)}</linearGradient>`;
-    defs.push(grad(`${k}-bg-g`, "rgba(22, 26, 36, 0.88)", "rgba(12, 14, 20, 0.96)"));
-    defs.push(grad(`${k}-bg-live-g`, accentAt(accent, 0.18), accentAt(accent, 0.06)));
-    parts.push(`<rect id="${id(`${k}-bg`)}" ${rect(box, RADIUS)} fill="url(#${k}-bg-g)"/>`);
-    opacityTrack(`${k}-bg`, (f) => (live(node.id, f) ? 0 : 1));
-    parts.push(`<rect id="${id(`${k}-bg-live`)}" ${rect(box, RADIUS)} fill="url(#${k}-bg-live-g)"/>`);
-    opacityTrack(`${k}-bg-live`, (f) => (live(node.id, f) ? 1 : 0));
+    if (own) defs.push(grad(`${k}-bg-g`, "rgba(22, 26, 36, 0.88)", "rgba(12, 14, 20, 0.96)"));
+    if (own) defs.push(grad(`${k}-bg-live-g`, accentAt(accent, 0.18), accentAt(accent, 0.06)));
+    parts.push(`<rect id="${id(`${p}-bg`)}" ${rect(box, RADIUS)} fill="url(#${k}-bg-g)"/>`);
+    opacityTrack(`${p}-bg`, (f) => (live(node.id, f) ? 0 : 1));
+    parts.push(`<rect id="${id(`${p}-bg-live`)}" ${rect(box, RADIUS)} fill="url(#${k}-bg-live-g)"/>`);
+    opacityTrack(`${p}-bg-live`, (f) => (live(node.id, f) ? 1 : 0));
 
     // The inset top highlight, inside the padding box: resting and lit.
     for (const [suffix, color, on] of [["inset", "rgba(255, 255, 255, 0.08)", false], ["inset-live", "rgba(255, 255, 255, 0.35)", true]] as const) {
-      defs.push(insetShadowFilter(`${k}-${suffix}-f`, padBox, 0, 1, 1, color));
-      parts.push(`<rect id="${id(`${k}-${suffix}`)}" ${rect(padBox, RADIUS - BORDER)} fill="#000000" filter="url(#${k}-${suffix}-f)"/>`);
-      opacityTrack(`${k}-${suffix}`, (f) => (live(node.id, f) === on ? 1 : 0));
+      if (own) defs.push(insetShadowFilter(`${k}-${suffix}-f`, padBox, 0, 1, 1, color));
+      parts.push(`<rect id="${id(`${p}-${suffix}`)}" ${rect(padBox, RADIUS - BORDER)} fill="#000000" filter="url(#${k}-${suffix}-f)"/>`);
+      opacityTrack(`${p}-${suffix}`, (f) => (live(node.id, f) === on ? 1 : 0));
     }
 
     // The border, centred on its own band so its outer and inner corners are CSS's.
     const borderBox = { x: box.x + BORDER / 2, y: box.y + BORDER / 2, w: box.w - BORDER, h: box.h - BORDER };
-    parts.push(`<rect id="${id(`${k}-border`)}" ${rect(borderBox, RADIUS - BORDER / 2)} fill="none" stroke="#FFFFFF" stroke-width="${BORDER}"/>`);
-    colorTrack(`${k}-border`, "stroke", (f) => mixColors(activeness(node.id, f), mixColors(arrivedAt(node.id, f), "rgba(255, 255, 255, 0.08)", "rgba(255, 255, 255, 0.16)"), accent));
+    parts.push(`<rect id="${id(`${p}-border`)}" ${rect(borderBox, RADIUS - BORDER / 2)} fill="none" stroke="#FFFFFF" stroke-width="${BORDER}"/>`);
+    colorTrack(`${p}-border`, "stroke", (f) => mixColors(activeness(node.id, f), mixColors(arrivedAt(node.id, f), "rgba(255, 255, 255, 0.08)", "rgba(255, 255, 255, 0.16)"), accent));
 
     // The content: a flex column of the tag row, the label and the sub line, packed from the top when it overflows.
     const font = (t: { family: "sans" | "mono"; weight: number }) => input.fontId(t.family, t.weight);
@@ -429,43 +444,44 @@ export function emitNodeGraphCanvas(input: NodeGraphInput): NodeGraphCanvas {
     // Blink paints a box at whole pixels (its edges rounded), so the chip's fractional width (its text run) is snapped.
     const snap = (b: { x: number; y: number; w: number; h: number }) => ({ x: Math.round(b.x), y: Math.round(b.y), w: Math.round(b.x + b.w) - Math.round(b.x), h: Math.round(b.y + b.h) - Math.round(b.y) });
     const chipBox = snap({ x: contentX, y: tops[0] + (rowH - chipH) / 2, w: chipW, h: chipH });
-    parts.push(`<rect id="${id(`${k}-chip`)}" ${rect(chipBox, 6)} fill="#FFFFFF" fill-opacity="1"/>`);
-    colorTrack(`${k}-chip`, "fill", (f) => (live(node.id, f) ? accentAt(accent, 0.16) : "rgba(255, 255, 255, 0.06)"));
+    parts.push(`<rect id="${id(`${p}-chip`)}" ${rect(chipBox, 6)} fill="#FFFFFF" fill-opacity="1"/>`);
+    colorTrack(`${p}-chip`, "fill", (f) => (live(node.id, f) ? accentAt(accent, 0.16) : "rgba(255, 255, 255, 0.06)"));
     const chipBorder = { x: chipBox.x + 0.5, y: chipBox.y + 0.5, w: chipBox.w - 1, h: chipBox.h - 1 };
-    parts.push(`<rect id="${id(`${k}-chip-border`)}" ${rect(chipBorder, 5.5)} fill="none" stroke="#FFFFFF" stroke-width="1"/>`);
-    colorTrack(`${k}-chip-border`, "stroke", (f) => (live(node.id, f) ? accentAt(accent, 0.3) : "rgba(255, 255, 255, 0.08)"));
-    parts.push(`<text id="${id(`${k}-chip-text`)}" x="${n(chipBox.x + 1 + 8)}" y="${n(Math.round(chipBox.y + 1 + 2 + baselineIn(chipM, chipM.height)))}" font-family="${familyName(CHIP.family)}" font-size="${CHIP.size}" font-weight="${CHIP.weight}" letter-spacing="${n(CHIP.spacingEm * CHIP.size)}" fill="#FFFFFF">${xml(chipText)}</text>`);
-    colorTrack(`${k}-chip-text`, "fill", (f) => (live(node.id, f) ? accent : "rgba(255, 255, 255, 0.5)"));
+    parts.push(`<rect id="${id(`${p}-chip-border`)}" ${rect(chipBorder, 5.5)} fill="none" stroke="#FFFFFF" stroke-width="1"/>`);
+    colorTrack(`${p}-chip-border`, "stroke", (f) => (live(node.id, f) ? accentAt(accent, 0.3) : "rgba(255, 255, 255, 0.08)"));
+    parts.push(`<text id="${id(`${p}-chip-text`)}" x="${n(chipBox.x + 1 + 8)}" y="${n(Math.round(chipBox.y + 1 + 2 + baselineIn(chipM, chipM.height)))}" font-family="${familyName(CHIP.family)}" font-size="${CHIP.size}" font-weight="${CHIP.weight}" letter-spacing="${n(CHIP.spacingEm * CHIP.size)}" fill="#FFFFFF">${xml(chipText)}</text>`);
+    colorTrack(`${p}-chip-text`, "fill", (f) => (live(node.id, f) ? accent : "rgba(255, 255, 255, 0.5)"));
     const beacon = { x: contentX + contentW - 10, y: tops[0] + (rowH - 10) / 2 };
     const bc = { x: beacon.x + 5, y: beacon.y + 5 };
     // The pulse ring: a 10 px circle with a 1.5 px border (drawn 1 px), its stroke centred on the border's band.
     const ring = cssBorder(1.5);
-    parts.push(`<circle id="${id(`${k}-pulse`)}" cx="${n(bc.x)}" cy="${n(bc.y)}" r="${n(5 - ring / 2)}" fill="none" stroke="${accent}" stroke-width="${ring}"/>`);
-    opacityTrack(`${k}-pulse`, (f) => (live(node.id, f) ? Math.max(0, 1 - (f % 30) / 30) : 0));
-    elementTracks.push({ target: `${k}-pulse`, property: "scale", origin: bc, keyframes: linearKeyframes((f) => 1 + 0.8 * ((frozen(f) % 30) / 30), 0, last) });
-    defs.push(outerShadowFilter(`${k}-dot-glow-f`, { x: bc.x - 3, y: bc.y - 3, w: 6, h: 6 }, 0, 0, 8, accent));
-    parts.push(`<circle id="${id(`${k}-dot-glow`)}" cx="${n(bc.x)}" cy="${n(bc.y)}" r="3" fill="#000000" filter="url(#${k}-dot-glow-f)"/>`);
-    opacityTrack(`${k}-dot-glow`, (f) => (live(node.id, f) ? 1 : 0));
-    parts.push(`<circle id="${id(`${k}-dot`)}" cx="${n(bc.x)}" cy="${n(bc.y)}" r="3" fill="#FFFFFF"/>`);
-    colorTrack(`${k}-dot`, "fill", (f) => (live(node.id, f) ? accent : "rgba(255, 255, 255, 0.2)"));
+    parts.push(`<circle id="${id(`${p}-pulse`)}" cx="${n(bc.x)}" cy="${n(bc.y)}" r="${n(5 - ring / 2)}" fill="none" stroke="${accent}" stroke-width="${ring}"/>`);
+    opacityTrack(`${p}-pulse`, (f) => (live(node.id, f) ? Math.max(0, 1 - (f % 30) / 30) : 0));
+    elementTracks.push({ target: `${p}-pulse`, property: "scale", origin: bc, keyframes: linearKeyframes((f) => 1 + 0.8 * ((frozen(f) % 30) / 30), 0, last) });
+    if (own) defs.push(outerShadowFilter(`${k}-dot-glow-f`, { x: bc.x - 3, y: bc.y - 3, w: 6, h: 6 }, 0, 0, 8, accent));
+    parts.push(`<circle id="${id(`${p}-dot-glow`)}" cx="${n(bc.x)}" cy="${n(bc.y)}" r="3" fill="#000000" filter="url(#${k}-dot-glow-f)"/>`);
+    opacityTrack(`${p}-dot-glow`, (f) => (live(node.id, f) ? 1 : 0));
+    parts.push(`<circle id="${id(`${p}-dot`)}" cx="${n(bc.x)}" cy="${n(bc.y)}" r="3" fill="#FFFFFF"/>`);
+    colorTrack(`${p}-dot`, "fill", (f) => (live(node.id, f) ? accent : "rgba(255, 255, 255, 0.2)"));
 
     // The label: lines of 1.2 times the size, lit white or arriving from the muted colour.
     const labelBase = baselineIn(labelM, labelLine);
     const labelTexts = labelLines.map((t, i) => `<text x="${n(contentX)}" y="${n(Math.round(tops[1] + i * labelLine + labelBase))}">${xml(t)}</text>`).join("");
-    parts.push(`<g id="${id(`${k}-label`)}" font-family="${familyName(LABEL.family)}" font-size="${LABEL.size}" font-weight="${LABEL.weight}" letter-spacing="${n(LABEL.spacingEm * LABEL.size)}" fill="#FFFFFF">${labelTexts}</g>`);
-    colorTrack(`${k}-label`, "fill", (f) => (live(node.id, f) ? "#FFFFFF" : mixColors(arrivedAt(node.id, f), input.muted, "#E2E8F0")));
+    parts.push(`<g id="${id(`${p}-label`)}" font-family="${familyName(LABEL.family)}" font-size="${LABEL.size}" font-weight="${LABEL.weight}" letter-spacing="${n(LABEL.spacingEm * LABEL.size)}" fill="#FFFFFF">${labelTexts}</g>`);
+    colorTrack(`${p}-label`, "fill", (f) => (live(node.id, f) ? "#FFFFFF" : mixColors(arrivedAt(node.id, f), input.muted, "#E2E8F0")));
     if (node.sub) {
       const subBase = baselineIn(subM, subM.height);
       const subTexts = subLines.map((t, i) => `<text x="${n(contentX)}" y="${n(Math.round(tops[2] + i * subM.height + subBase))}">${xml(t)}</text>`).join("");
-      parts.push(`<g id="${id(`${k}-sub`)}" font-family="${familyName(SUB.family)}" font-size="${SUB.size}" font-weight="${SUB.weight}" letter-spacing="${n(SUB.spacingEm * SUB.size)}" fill="#FFFFFF">${subTexts}</g>`);
-      colorTrack(`${k}-sub`, "fill", (f) => (live(node.id, f) ? "rgba(255, 255, 255, 0.85)" : "#8E8E98"));
+      parts.push(`<g id="${id(`${p}-sub`)}" font-family="${familyName(SUB.family)}" font-size="${SUB.size}" font-weight="${SUB.weight}" letter-spacing="${n(SUB.spacingEm * SUB.size)}" fill="#FFFFFF">${subTexts}</g>`);
+      colorTrack(`${p}-sub`, "fill", (f) => (live(node.id, f) ? "rgba(255, 255, 255, 0.85)" : "#8E8E98"));
     }
 
     // The whole card: its entrance opacity and the lit card's 2% lift about its centre.
-    body.push(`<g id="${id(k)}">${parts.join("")}</g>`);
-    opacityTrack(k, (f) => 0.35 + 0.65 * Math.max(0, Math.min(1, arrivedAt(node.id, f))));
-    elementTracks.push({ target: k, property: "scale", origin: centre, keyframes: linearKeyframes((f) => (live(node.id, frozen(f)) ? 1.02 : 1), 0, last) });
-  });
+    opacityTrack(p, (f) => 0.35 + 0.65 * Math.max(0, Math.min(1, arrivedAt(node.id, f))));
+    elementTracks.push({ target: p, property: "scale", origin: centre, keyframes: linearKeyframes((f) => (live(node.id, frozen(f)) ? 1.02 : 1), 0, last) });
+    return `<g id="${id(p)}">${parts.join("")}</g>`;
+  };
+  nodes.forEach((_, index) => body.push(drawCard(index, "")));
 
   const svg = `<svg xmlns="http://www.w3.org/2000/svg"><defs>${defs.join("")}</defs>${body.join("")}</svg>\n`;
 
@@ -615,16 +631,53 @@ function edgesLayerBounds(film: Film, timeline: TimedShot[], arrivals: Map<strin
   return { x: x0, y: y0, width: Math.ceil(box.x1) - x0, height: Math.ceil(box.y1) - y0 };
 }
 
+/** A card's border box grown by the lit card's 2% lift (1% of its size on each side), as the box the card can cover. */
+function liftedBox(nd: { x: number; y: number; w: number; h: number }): { x0: number; y0: number; x1: number; y1: number } {
+  return { x0: nd.x - 0.01 * nd.w, y0: nd.y - 0.01 * nd.h, x1: nd.x + 1.01 * nd.w, y1: nd.y + 1.01 * nd.h };
+}
+
+/** Whether two cards' lifted boxes overlap, so the later one's backdrop blurs the earlier one. */
+function liftedBoxesOverlap(a: { x: number; y: number; w: number; h: number }, b: { x: number; y: number; w: number; h: number }): boolean {
+  const [p, q] = [liftedBox(a), liftedBox(b)];
+  return p.x0 < q.x1 && q.x0 < p.x1 && p.y0 < q.y1 && q.y0 < p.y1;
+}
+
+/** Most card drawings one card may expand to (itself plus its nested backdrop copies): one overlapped earlier card needs 10, the deepest nesting measured against Remotion; deeper clusters (three mutually overlapping cards, a chain of three) stay on Remotion until a depth-2 fixture is measured. */
+const MAX_CARD_DRAWINGS = 10;
+
+/** Upper bound on the card drawings `drawCard` makes for each card: itself plus, for every earlier card it overlaps, the 9 backdrop copies (the box and its 8 mirrors) of that card's own drawings. */
+function cardDrawingCounts(nodes: ReadonlyArray<{ x: number; y: number; w: number; h: number }>): number[] {
+  const counts: number[] = [];
+  nodes.forEach((node, i) => {
+    counts.push(1 + nodes.slice(0, i).reduce((sum, other, j) => sum + (liftedBoxesOverlap(other, node) ? 9 * counts[j] : 0), 0));
+  });
+  return counts;
+}
+
 /** Reasons a node-graph film's canvas cannot be drawn natively yet (empty when it can). */
 export function nodeGraphCanvasReasons(film: Film): string[] {
   const reasons: string[] = [];
   if (film.canvas.nodes.length === 0) reasons.push("a node-graph film with no nodes has no canvas to draw");
-  // A card over an earlier card: Chrome's backdrop-filter blurs that card into it, and the canvas's backdrop copy carries
-  // only the canvas colour and the edges (measured 0.990 against Remotion). The lit card's 2% lift counts as overlap.
-  const lifted = (nd: { x: number; y: number; w: number; h: number }) => ({ x0: nd.x - 0.01 * nd.w, y0: nd.y - 0.01 * nd.h, x1: nd.x + 1.01 * nd.w, y1: nd.y + 1.01 * nd.h });
-  film.canvas.nodes.forEach((a, i) => film.canvas.nodes.slice(i + 1).forEach((b) => {
-    const [p, q] = [lifted(a), lifted(b)];
-    if (p.x0 < q.x1 && q.x0 < p.x1 && p.y0 < q.y1 && q.y0 < p.y1) reasons.push(`the node-graph cards "${a.id}" and "${b.id}" overlap: a card's backdrop blur over another card is not drawn natively`);
+  // Overlapping cards are drawn on a flat or top-down camera (a later card's backdrop blurs the earlier card laid under it),
+  // except a later card lit alone over its resting earlier card: those frames measured 0.9945 to 0.9947 against Remotion (the
+  // same layout with the cards apart measures 0.9954 to 0.9956), under the 0.995 bar, so that shot stays on Remotion. Under any
+  // other camera angle no overlap is measured by a committed journey, so overlapping cards stay on Remotion there.
+  const nodes = film.canvas.nodes;
+  nodes.forEach((a, i) => nodes.slice(i + 1).forEach((b) => {
+    if (!liftedBoxesOverlap(a, b)) return;
+    for (const shot of film.shots) {
+      const angle = shot.cameraAngle || film.theme?.cameraAngle || "flat";
+      if (angle !== "flat" && angle !== "top-down") {
+        reasons.push(`the node-graph cards "${a.id}" and "${b.id}" overlap in shot "${shot.id}" under the "${angle}" camera: overlapping cards under an isometric, orbit, cinematic-tilt or low-angle camera are not measured against Remotion yet, so they are not drawn natively`);
+        return;
+      }
+      if (looksAt(shot, b.id) && !looksAt(shot, a.id)) {
+        reasons.push(`the node-graph card "${b.id}" is lit alone over the overlapped card "${a.id}" in shot "${shot.id}" on a flat camera: its backdrop blur over that card measured 0.9945 to 0.9947 SSIM against Remotion, below the 0.995 bar, so it is not drawn natively`);
+        return;
+      }
+    }
   }));
+  const tooDeep = cardDrawingCounts(nodes).findIndex((count) => count > MAX_CARD_DRAWINGS);
+  if (tooDeep >= 0) reasons.push(`the node-graph card "${nodes[tooDeep].id}" lies over more than one earlier card, or over an earlier card that itself overlaps an earlier card (its backdrop blur would draw more than ${MAX_CARD_DRAWINGS} card drawings), a case that is not measured against Remotion, so it is not drawn natively`);
   return reasons;
 }
