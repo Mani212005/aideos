@@ -586,6 +586,18 @@
               "startFrame": 150,
               "durationFrames": 80,
               "easing": "expoInOut"
+            },
+            {
+              "clipId": "tile-c-move",
+              "targets": [
+                "tile-c"
+              ],
+              "property": "translateX",
+              "from": 0,
+              "to": 250,
+              "startFrame": 1890,
+              "durationFrames": 60,
+              "easing": "expoInOut"
             }
           ]
         }
