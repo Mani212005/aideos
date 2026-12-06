@@ -93,6 +93,30 @@ The pivot and the twist are judged by the model review.
 
 ---
 
+## Anticipation and payoff
+
+Added 2026-12-05. This adds to the story algorithm and reel hook without changing any existing rule.
+
+Golden rule: never make the viewer wait without a reason. Make them curious enough to stay, and reward them for staying.
+
+1. **Open a loop early.** Give the viewer a compelling reason to keep watching near the start: an interesting question, promise, challenge, mystery or outcome they want resolved. In a Short or reel, establish it in sentence 1 (the fact or paradox) or the bridge (sentence 2 or 3). In a long film, establish the main loop in the opening beat. Never copy a stock tease phrase across films.
+2. **Build anticipation with substance.** Reveal the answer in stages: show partial results, raise the stakes, and remind the viewer of the payoff when it sharpens the story. Every section must either raise curiosity or deliver concrete value; cut any section that does neither.
+3. **Deliver a real payoff.** Fulfil the opening promise clearly and before the end card with real value: a discovery, technique, demonstration, insight or concrete result. In a reel, the short twist comes after the payoff and never replaces it.
+4. **Never stall or over-promise.** Never delay information artificially just to raise watch time, never pad with hype or filler ("wait until you see", "here is the crazy part"), and never withhold a fact the viewer needs to understand the current beat. Clarity beats mystery; every tease must be matched by what the video actually proves.
+5. **Fit the format.** Shorts and reels open curiosity fast and pay off fast on one focused loop. Long-form films build in layers with smaller reveals along the way and a strong final payoff that closes the main loop.
+
+### Viewer retention test (before finalising a script)
+
+Before showing a script to the owner for recording, answer these five questions above the script and quote the supporting script line for each (when running `aideos direct`, verify all five silently before outputting the screenplay markdown only). A blank or a "no" means the script is not ready:
+
+1. What makes someone watch past the first seconds?
+2. What unanswered question keeps them watching? (one sentence)
+3. Does every section either raise curiosity or deliver value? (one brief check per section)
+4. Is the payoff worth the time it takes to reach it? (what real value does the viewer get)
+5. Does the ending fulfil the opening promise?
+
+---
+
 ## 3. Reference Links & Tooling
 
 - **Good Video Standard**: See [`docs/GOOD_VIDEO.md`](GOOD_VIDEO.md) for the 12-criterion quality rubric and pass bar.

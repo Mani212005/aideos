@@ -21,6 +21,7 @@ import { formatDurationSec } from "../formatDurationSec";
 import { resolvePackageDir } from "../videoPackageLoader";
 import { extractDeterministicFacts } from "./facts";
 import { runAgyProcess } from "./agyProcess";
+import { scoreRetentionCheck } from "./retentionCheck";
 import { errorMessage } from "../fsErrors";
 import {
   PAIRWISE_EXCHANGE_JSON_SCHEMA,
@@ -54,6 +55,7 @@ import type {
   PairwiseRunReport,
   ReviewDrawReport,
   ReviewFeedbackItem,
+  RetentionCheck,
   WatchReport,
 } from "./types";
 import { execFileSyncBounded } from "../proc";
@@ -386,6 +388,8 @@ interface DrawOutcome {
   timestampsValid: boolean;
   summary: string;
   feedback: ReviewFeedbackItem[];
+  /** The supplemental, report-only retention check of this draw. It never reaches the score, the gates or the verdict. */
+  retentionCheck: RetentionCheck;
   evaluatedAt: string;
 }
 
@@ -417,6 +421,7 @@ async function decideWithDraws(
     timestampsValid: outcome.timestampsValid,
     verdict: reachesBar(outcome.score) && outcome.gatesPassed && outcome.timestampsValid ? "ACCEPT" : "REVISE",
     criteria: outcome.criteria,
+    retentionCheck: outcome.retentionCheck,
     evaluatedAt: outcome.evaluatedAt,
   }));
   // The report body is the lowest-scoring draw (the first on a tie), so a REVISE always shows the evidence that caused it.
@@ -438,6 +443,8 @@ async function decideWithDraws(
     summary: shown.summary || (verdict === "ACCEPT" ? "Meets quality standards." : "Revisions required."),
     criteria: shown.criteria,
     feedback,
+    // Report-only and never part of criteria[]: the first draw's check is the one reported, every draw's is kept in draws[].
+    retentionCheck: outcomes[0].retentionCheck,
     model: context.modelName,
     evaluatedAt: new Date().toISOString(),
     videoHash: context.hash,
@@ -646,6 +653,7 @@ export async function reviewVideo(
           timestampsValid: timestampCheck.valid,
           summary: typeof parsed.summary === "string" ? parsed.summary : "",
           feedback: Array.isArray(parsed.feedback) ? parsed.feedback : [],
+          retentionCheck: scoreRetentionCheck((parsed as { retentionCheck?: unknown }).retentionCheck),
           evaluatedAt: new Date().toISOString(),
         };
       } catch (parseErr) {
@@ -796,6 +804,15 @@ export function formatReviewSummary(report: GeminiReviewReport): string {
     const ts = crit.evidenceTimestamps.length > 0 ? ` (${crit.evidenceTimestamps.join(", ")})` : "";
     lines.push(`  ${gateLabel} ${status} - ${crit.title}: ${crit.score.toFixed(1)}/10${ts}`);
     lines.push(`         Reason: ${crit.reason}`);
+  }
+
+  if (report.retentionCheck) {
+    const check = report.retentionCheck;
+    lines.push(``, `Retention Check (criterion 17, report-only; changes no score or verdict): ${check.status === "skipped" ? "SKIPPED" : check.passed ? "PASS" : "FAIL"} (${check.score}/5 points hold)`);
+    for (const [key, point] of Object.entries(check.points)) {
+      lines.push(`  ${point.holds ? "yes" : "no "} - ${key}${point.timestamp ? ` (${point.timestamp})` : ""}`);
+    }
+    lines.push(`  ${check.note}`);
   }
 
   if (report.feedback.length > 0) {
