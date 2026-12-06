@@ -1160,7 +1160,7 @@ under an id prefix, as the edges already were), nested when that card is itself 
 card defines the filters, clips and gradients; its copies share them. The copy is also un-lifted: the lit card's 2% scale carries
 its clip and mirror lines but not what lies behind it (Chrome blurs the canvas as it is), so the copy carries the inverse scale
 about the card's centre. No Skia `save_layer` backdrop is needed: the SVG clip, mirror and `feGaussianBlur` that already draw the
-edges draw the card too, so `native/aideos-render` and the Render IR (still `/11`) are unchanged. Before it, the card was left
+edges draw the card too, so `native/aideos-render` and the Render IR (still `/12`) are unchanged. Before it, the card was left
 out of the backdrop and the lit frames of the overlap fixture measured 0.9906 to 0.9914; with it 0.9947 and up in the worst case.
 
 `backend/journeys/node_graph_blur.journey.ts` (fixture `test_fixtures/packages/node-graph-overlap`: an Encoder card 140 units tall
@@ -1173,6 +1173,11 @@ through a perspective angle (isometric and orbit) measured 0.9965 to 0.9984.
 names the later card and not the earlier one, with the cards overlapping) measured 0.9945 to 0.9947 against Remotion, below the
 0.995 bar, where the same layout with the cards apart measures 0.9954 to 0.9956. `nodeGraphCanvasReasons` names the later card,
 the earlier card and the shot, and the film stays on Remotion. Lighting the earlier card alone, or both, measured 0.9959 and up.
+
+A card that lies over so many overlapping earlier cards that its nested backdrop copies would exceed 100 card drawings
+(`MAX_CARD_DRAWINGS`) is refused too: each earlier card it overlaps is drawn 9 times (the box and its 8 mirrors), so two
+mutually overlapping cards cost 10 drawings, three cost 100 and four cost 1000. `nodeGraphCanvasReasons` names the card and
+the film stays on Remotion rather than emit a huge SVG.
 
 **SVG filters (P2.1b).** The filter subset is unchanged: `feGaussianBlur`, `feOffset`, `feFlood`, `feComposite` and `feMerge`. No
 scene, primitive or device in the repository needs `feColorMatrix`, `feBlend` or `feTurbulence`: the only use is the paper grain
@@ -1429,7 +1434,7 @@ as their oracle until a WASM preview exists ([P4.5 journeys](#p45-journeys-and-g
 
 ## Not yet native
 
-Node-graph films whose shot lights a later card alone over its resting earlier card on a flat camera (flat and angled node-graph films are native since P2.2c and P2.3, overlapping cards since [P2.8e](#p28e-overlapping-node-graph-cards-and-the-remaining-svg-filters)), devices other than the TokenStrip and the LayerStack ([P2.5b](#p25b-the-tokenstrip-device), [P2.5c](#p25c-the-layerstack-device)), inset forms other than the measured ones ([P2.6a](#p26a-the-inset-panel), [P2.6b](#p26b-the-inset-panel-on-a-camera-move)), panel stages and footage other than the full-screen and anchored hero and the clip lanes ([P2.7](#p27-footage-heroes) draws that one, [P2.7b](#p27b-clip-lanes-and-footage-sound) the clip lanes and footage sound and [P2.7c](#p27c-anchored-heroes-and-clips-under-a-three-stage) the anchored hero and the clips under a Three stage; Phase 2; its first steps, P2.1
+Node-graph films whose shot lights a later card alone over its resting earlier card on a flat camera, or with four or more mutually overlapping cards (flat and angled node-graph films are native since P2.2c and P2.3, overlapping cards since [P2.8e](#p28e-overlapping-node-graph-cards-and-the-remaining-svg-filters)), devices other than the TokenStrip and the LayerStack ([P2.5b](#p25b-the-tokenstrip-device), [P2.5c](#p25c-the-layerstack-device)), inset forms other than the measured ones ([P2.6a](#p26a-the-inset-panel), [P2.6b](#p26b-the-inset-panel-on-a-camera-move)), panel stages and footage other than the full-screen and anchored hero and the clip lanes ([P2.7](#p27-footage-heroes) draws that one, [P2.7b](#p27b-clip-lanes-and-footage-sound) the clip lanes and footage sound and [P2.7c](#p27c-anchored-heroes-and-clips-under-a-three-stage) the anchored hero and the clips under a Three stage; Phase 2; its first steps, P2.1
 and P2.2a, draw the SVG filter subset of glows and drop shadows and the colour and dash offset tracks of `aideos.render/5`; P2.2b emits the flat-camera node-graph canvas, P2.2c draws flat node-graph films natively and P2.3 their camera angles, see [Phase 2](#phase-2-node-graph-films-and-the-rest)), GPU encoding of
 whole films (the GPU path renders stills), the editor preview, the Node addon, effects such as the paper curl,
 and nothing of the Three stage any more: the cel stage with any number of performers is carried by
