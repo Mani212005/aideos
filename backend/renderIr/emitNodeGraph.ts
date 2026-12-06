@@ -203,7 +203,7 @@ function baselineIn(m: CanvasLineMetrics, lineHeight: number): number {
 }
 
 /** An SVG filter of one outer CSS box shadow on the element's own shape: blurred, offset, coloured and cut out of the shape. */
-function outerShadowFilter(id: string, box: { x: number; y: number; w: number; h: number }, dx: number, dy: number, blur: number, color: string): string {
+export function outerShadowFilter(id: string, box: { x: number; y: number; w: number; h: number }, dx: number, dy: number, blur: number, color: string): string {
   const [r, g, b, a] = parseColor(color);
   const sigma = blur / 2;
   const pad = 4 * sigma + 2;
