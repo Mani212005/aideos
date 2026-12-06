@@ -16,6 +16,8 @@ import { resolveRepoAssetPath } from "./videoPackageLoader";
 import type { Film } from "../src/dl/schema";
 import { emitRenderIr, type EmitResult, type MeasureReport, type MeasureRequest, type NativeFormat } from "./renderIr/emit";
 import type { FootageProbe } from "./renderIr/emitFootage";
+import type { ImageProbe } from "./renderIr/emitOverlayClips";
+import { imageFacts } from "./renderIr/imageFacts";
 import { probeFrameTimes, type FrameTimes } from "./media/probe";
 import { runRenderCommand, RENDER_RESERVE_BYTES, type RenderProcessDeps } from "./renderProcess";
 import type { Renderer, RenderProfileSetting, RenderRequest } from "./renderJob";
@@ -135,9 +137,10 @@ export function compositorColor(fullRange: boolean, colorSpace: string, height: 
 }
 
 /**
- * Reads what the emitter needs of a footage clip: its pin, size, frame times and colour conversion. A clip ffprobe cannot read
- * is a `NativeLoadRefusal` (the film goes to Remotion, which reports its own error); every other form the native renderer
- * does not draw (sound, other pixel formats, HDR, rotation) is refused by the loader's own probe at `check`.
+ * Reads what the emitter needs of a footage clip: its pin, size, frame times, colour conversion and whether it has a sound track
+ * (the emitter mixes it as Remotion does). A clip ffprobe cannot read is a `NativeLoadRefusal` (the film goes to Remotion, which
+ * reports its own error); every other form the native renderer does not draw (other pixel formats, HDR, rotation) is refused
+ * by the loader's own probe at `check`.
  */
 export function probeFootage(repoRelative: string): FootageProbe {
   const file = resolveRepoPath(repoRelative);
@@ -155,13 +158,29 @@ export function probeFootage(repoRelative: string): FootageProbe {
     pts: facts.pts,
     timeBase: facts.timeBase,
     color: compositorColor(full, facts.colorSpace, facts.height),
+    sound: facts.sound,
   };
+}
+
+/**
+ * Reads what the emitter needs of an image overlay's file: its pin and its format and size from the file's header (a PNG or JPEG
+ * that Chrome would colour-manage, rotate or animate is reported as not drawn natively). A file that cannot be read is a
+ * `NativeLoadRefusal` (the film goes to Remotion, which reports its own error).
+ */
+export function probeImage(repoRelative: string): ImageProbe {
+  let bytes: Buffer;
+  try {
+    bytes = fs.readFileSync(resolveRepoPath(repoRelative));
+  } catch (error) {
+    throw new NativeLoadRefusal(`the image ${repoRelative} cannot be read: ${(error as Error).message}`);
+  }
+  return { sha256: crypto.createHash("sha256").update(bytes).digest("hex"), facts: imageFacts(bytes) };
 }
 
 /** Emits the Render IR of one format of a film, reading its scene artwork and any footage from disk; `showRail` false leaves the chapter rail out (Remotion's prop of that name). */
 export function emitFilmIr(film: Film, format: NativeFormat, binary = nativeRendererBinary(), options: { showRail?: boolean } = {}): EmitResult {
   const svgSources = film.scene ? loadSceneAssets(film.scene).svgSources : {};
-  return emitRenderIr({ film, format, svgSources, measure: binaryMeasurer(binary), resolvePath: resolveRepoPath, showRail: options.showRail, probeFootage });
+  return emitRenderIr({ film, format, svgSources, measure: binaryMeasurer(binary), resolvePath: resolveRepoPath, showRail: options.showRail, probeFootage, probeImage });
 }
 
 /** Writes an emitted IR and its files into `dir` (hard links for large files where the filesystem allows). */

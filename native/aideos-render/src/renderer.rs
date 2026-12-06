@@ -1,5 +1,5 @@
 //! File Description: The public renderer: loads a Render IR and its package's assets once (SVG artwork parsed into the retained model, vendored fonts, caption phrases per format), checks what the IR loader cannot (asset files exist inside the package, declared element ids exist in the artwork, every SVG text resolves to a vendored font), then renders any frame of either format on Skia's CPU rasterizer, the deterministic reference, with Chrome's text contrast and gamma. A frame is a pure function of (IR, assets, format, frame number), so frames render in any order and a cold render is byte-identical to a warm one.
-//! Inputs and outputs: an IR file or `RenderIr` plus the package directory -> `Renderer`; (format, frame) -> `RenderedFrame` (straight-alpha RGBA8) and its PNG bytes; (format, frame) -> the caption cards that frame draws; caption words -> their widths in the captions' font. A `stage3d` node (the Three stage, `aideos.render/2`) loads its mesh asset here and is drawn by the CPU rasterizer in `raster::stage3d`; an `image` node (a picture, `aideos.render/3`) has its image decoded here once, refused unless its bytes match the pinned sha256 and its size the declared one.
+//! Inputs and outputs: an IR file or `RenderIr` plus the package directory -> `Renderer`; (format, frame) -> `RenderedFrame` (straight-alpha RGBA8) and its PNG bytes; (format, frame) -> the caption cards that frame draws; caption words -> their widths in the captions' font. A `stage3d` node (the Three stage, `aideos.render/2`) loads its mesh asset here and is drawn by the CPU rasterizer in `raster::stage3d`; an `image` node (a picture, `aideos.render/3`, on the stage or the underlay, and from `aideos.render/11` in the overlay) has its image decoded here once, refused unless its bytes match the pinned sha256 and its size the declared one.
 //! Used by: the `aideos-render` CLI (src/main.rs), the video encoder (src/video.rs), the Studio preview worker (src/preview.rs) and tests/*.rs.
 
 use std::collections::BTreeMap;
@@ -351,6 +351,8 @@ impl Renderer {
                 if let Some(underlay) = &ir.underlay {
                     walk(underlay, &mut stage_nodes);
                 }
+                // From `/11` the overlay draws pictures too (image overlay clips).
+                walk(&ir.overlay, &mut stage_nodes);
                 let mut images: BTreeMap<String, Image> = BTreeMap::new();
                 for node in stage_nodes {
                     let Node::Image(n) = node else { continue };

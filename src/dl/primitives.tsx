@@ -373,7 +373,9 @@ export const CodeBlock: React.FC<
           wordBreak: "break-word",
         }}
       >
-        <code>{code}</code>
+        {/* A `code` element's own user-agent `monospace` family would override the `pre`'s JetBrains Mono, so the code was set in
+            whichever fixed-width face the host's fontconfig names. It is given the design language's mono again. */}
+        <code style={{ fontFamily: MONO }}>{code}</code>
       </pre>
     </div>
   );

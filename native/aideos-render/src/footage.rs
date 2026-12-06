@@ -1,5 +1,5 @@
 //! File Description: Pinned footage for the video node (`aideos.render/9`, native Phase 2 step P2.7): opens a video asset (its sha256 pin, an ffprobe of its one video stream checked against what the IR declares and what this renderer draws exactly), decodes its frames with ffmpeg as a subprocess (raw 4:2:0 planes, the decoder's own bit-exact output, with an accurate seek for a frame out of order), and converts them to RGB with the exact integer arithmetic of the swscale path Remotion's compositor uses, so a frame here is pixel for pixel the frame `<OffthreadVideo>` hands to Chrome.
-//! Inputs and outputs: a video asset and its file in the package -> `Footage`, which returns the Skia image of a source frame index; refuses (at load) a file that does not match its pin or declaration, or whose form is not drawn natively.
+//! Inputs and outputs: a video asset and its file in the package -> `Footage`, which returns the Skia image of a source frame index; refuses (at load) a file that does not match its pin or declaration, or whose form is not drawn natively. A sound track is not read here: the emitter writes it into the IR's audio clips (P2.7b), which the encoder mixes.
 //! Used by: crate::renderer (loading, shared between the worker threads of a film), crate::raster (drawing a video node).
 
 use std::collections::VecDeque;
@@ -216,9 +216,6 @@ impl Footage {
         let [stream] = video.as_slice() else {
             return Err(format!("it holds {} video streams; native footage reads exactly one", video.len()));
         };
-        if streams.iter().any(|s| field(s, "codec_type") == "audio") {
-            return Err("it has a sound track, which Remotion mixes into the film; footage with sound is not mixed natively yet".into());
-        }
         let (width, height) = (stream.get("width").and_then(Value::as_u64).unwrap_or(0) as u32, stream.get("height").and_then(Value::as_u64).unwrap_or(0) as u32);
         if (width, height) != (asset.width.0, asset.height.0) {
             return Err(format!("it is {width} x {height} pixels, the IR declares {} x {}", asset.width.0, asset.height.0));

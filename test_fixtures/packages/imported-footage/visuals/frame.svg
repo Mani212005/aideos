@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-300 -200 600 400" preserveAspectRatio="xMidYMid meet">
+  <g id="frame" fill="none" stroke="#F5F5F5" stroke-opacity="0.35" stroke-width="1.5">
+    <line id="rule-top" x1="-280" y1="-150" x2="280" y2="-150"/>
+    <line id="rule-bottom" x1="-280" y1="150" x2="280" y2="150"/>
+  </g>
+</svg>

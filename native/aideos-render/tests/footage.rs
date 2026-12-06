@@ -164,7 +164,8 @@ fn a_clip_the_renderer_does_not_draw_exactly_is_refused_with_the_reason() {
     assert!(refused(&plain, &wrong_color).contains("colour conversion"), "a conversion other than the compositor's is refused");
 
     let sound = generated_clip(&dir, "sound.mp4", &["-f", "lavfi", "-i", "sine=frequency=440:duration=0.5"], &["-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest"]);
-    assert!(refused(&sound, &asset_for(&sound, MODES[0])).contains("sound track"), "footage with sound stays on Remotion");
+    // P2.7b: the picture of footage with sound opens; its sound is mixed from the IR's own audio clips, as Remotion mixes it.
+    assert!(Footage::open(&sound, &asset_for(&sound, MODES[0])).is_ok(), "footage with sound opens (its sound is an IR audio clip)");
     let full_chroma = generated_clip(&dir, "yuv444.mp4", &[], &["-c:v", "libx264", "-pix_fmt", "yuv444p"]);
     assert!(refused(&full_chroma, &asset_for(&full_chroma, MODES[0])).contains("pixel format"), "a pixel format other than 8-bit 4:2:0 is refused");
 }
