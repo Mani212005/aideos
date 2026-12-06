@@ -42,6 +42,7 @@ import { mathChildren, mathLayout, mathTextProblem, SERIF_FONT_ID } from "./emit
 import { vectorSpaceAsset, vectorSpaceProblem, VECTOR_SPACE_HEIGHT, VECTOR_SPACE_WIDTH, type VectorSpaceBlock } from "./emitVectorSpace";
 import { matrixGridLayout, matrixGridNode, matrixGridProblem } from "./emitMatrixGrid";
 import { distributionHeight, distributionNode, distributionProblem } from "./emitDistribution";
+import { chromeMonoAdvanceSize, isSimpleBlock, simpleBlockLayout, simpleBlockNode, simpleBlockProblem, SIMPLE_BLOCK_KINDS } from "./emitCards";
 
 export { cssColor, hexAlpha, linearKeyframes };
 import { emitStage3d, stage3dCarryReasons, STAGE_MESH_PATH, type EmittedStage3d } from "./emitStage3d";
@@ -137,7 +138,7 @@ export class NativeUnsupportedError extends Error {
 }
 
 /** Block kinds the emitter lays out (the text cards of Phase 1). */
-const SUPPORTED_BLOCKS = new Set(["TextReveal", "StatCounter", "Body", "TokenStrip", "LayerStack", "Plot", "ScaleBar", "AttentionArcs", "Math", "Distribution", "MatrixGrid", "VectorSpace"]);
+const SUPPORTED_BLOCKS = new Set(["TextReveal", "StatCounter", "Body", "TokenStrip", "LayerStack", "Plot", "ScaleBar", "AttentionArcs", "Math", "Distribution", "MatrixGrid", "VectorSpace", ...SIMPLE_BLOCK_KINDS]);
 /** The shared IR identifier rule applied to generated asset and node identifiers. */
 const IR_ID = new RegExp(ID_PATTERN);
 
@@ -226,15 +227,9 @@ export function nativeSupport(film: Film, format: NativeFormat): string[] {
     } else if (shot.stage !== "frame") reasons.push(`shot ${shot.id}: stage "${shot.stage}" panels are Phase 2`);
     // P2.5a and P2.5b: the measured columns are the compiler's text card (a headline then its support copy, design.ts
     // `buildTextBlocks`) and its device card (a headline then a TokenStrip, `buildBlocksForShotVisual`).
-    const headlinePair = shot.blocks.length === 2 && shot.blocks[0].c === "TextReveal" && (shot.blocks[1].c === "Body" || shot.blocks[1].c === "TokenStrip" || shot.blocks[1].c === "LayerStack" || shot.blocks[1].c === "Plot" || shot.blocks[1].c === "ScaleBar" || shot.blocks[1].c === "AttentionArcs" || shot.blocks[1].c === "Math" || shot.blocks[1].c === "Distribution" || shot.blocks[1].c === "MatrixGrid" || shot.blocks[1].c === "VectorSpace");
-    if (shot.blocks.length > 1 && !headlinePair) reasons.push(`shot ${shot.id}: more than one block in a shot is not laid out natively (only a TextReveal followed by a Body, a TokenStrip, a LayerStack, a Plot, a ScaleBar, an AttentionArcs, a Math, a Distribution, a MatrixGrid or a VectorSpace is)`);
-    if (shot.blocks.length === 1 && shot.blocks[0].c === "AttentionArcs" && shot.stage !== "inset") reasons.push(`shot ${shot.id}: an AttentionArcs on its own outside an inset panel is not measured against Remotion yet (only under a TextReveal, or in an inset)`);
-    if (shot.blocks.length === 1 && shot.blocks[0].c === "ScaleBar" && shot.stage !== "inset") reasons.push(`shot ${shot.id}: a ScaleBar on its own outside an inset panel is not measured against Remotion yet (only under a TextReveal, or in an inset)`);
-    if (shot.blocks.length === 1 && shot.blocks[0].c === "Plot" && shot.stage !== "inset") reasons.push(`shot ${shot.id}: a Plot on its own outside an inset panel is not measured against Remotion yet (only under a TextReveal, or in an inset)`);
-    if (shot.blocks.length === 1 && shot.blocks[0].c === "LayerStack" && shot.stage !== "inset") reasons.push(`shot ${shot.id}: a LayerStack on its own outside an inset panel is not measured against Remotion yet (only under a TextReveal, or in an inset)`);
+    const headlinePair = shot.blocks.length === 2 && shot.blocks[0].c === "TextReveal" && (shot.blocks[1].c === "Body" || shot.blocks[1].c === "TokenStrip" || shot.blocks[1].c === "LayerStack" || shot.blocks[1].c === "Plot" || shot.blocks[1].c === "ScaleBar" || shot.blocks[1].c === "AttentionArcs" || shot.blocks[1].c === "Math" || shot.blocks[1].c === "Distribution" || shot.blocks[1].c === "MatrixGrid" || shot.blocks[1].c === "VectorSpace" || isSimpleBlock(shot.blocks[1]));
+    if (shot.blocks.length > 1 && !headlinePair) reasons.push(`shot ${shot.id}: more than one block in a shot is not laid out natively (only a TextReveal followed by a Body, a TokenStrip, a LayerStack, a Plot, a ScaleBar, an AttentionArcs, a Math, a Distribution, a MatrixGrid, a VectorSpace, a Kicker, a Divider, an IconLabel, a ProgressBar, a CodeBlock or a Card is)`);
     if (shot.blocks.some((b) => b.c === "LayerStack" && b.prompt !== undefined)) reasons.push(`shot ${shot.id}: a LayerStack prompt is not measured against Remotion yet`);
-    if (shot.blocks.length === 1 && shot.blocks[0].c === "Body") reasons.push(`shot ${shot.id}: a Body block on its own is not measured against Remotion yet (only under a TextReveal)`);
-    if (shot.blocks.length === 1 && shot.blocks[0].c === "TokenStrip" && shot.stage !== "inset") reasons.push(`shot ${shot.id}: a TokenStrip on its own outside an inset panel is not measured against Remotion yet (only under a TextReveal, or in an inset)`);
     // An AttentionArcs note is a label-style line like a TokenStrip caption: one that would wrap is not measured.
     const arcs = shot.blocks.find((b) => b.c === "AttentionArcs");
     if (arcs?.c === "AttentionArcs" && arcs.note && FORMAT_SIZE[format]) {
@@ -242,7 +237,7 @@ export function nativeSupport(film: Film, format: NativeFormat): string[] {
       if (wide) reasons.push(`shot ${shot.id}: ${wide.replace("a TokenStrip caption", "an AttentionArcs note")}`);
     }
     for (const block of shot.blocks) {
-      const problem = block.c === "Math" ? mathTextProblem(block.text) : block.c === "VectorSpace" ? vectorSpaceProblem(block) : block.c === "MatrixGrid" ? matrixGridProblem(block) : block.c === "Distribution" && FORMAT_SIZE[format] ? distributionProblem(block, layoutFor(FORMAT_SIZE[format].width, FORMAT_SIZE[format].height, theme).type("caption").fontSize) : undefined;
+      const problem = isSimpleBlock(block) ? simpleBlockProblem(block) : block.c === "Math" ? mathTextProblem(block.text) : block.c === "VectorSpace" ? vectorSpaceProblem(block) : block.c === "MatrixGrid" ? matrixGridProblem(block) : block.c === "Distribution" && FORMAT_SIZE[format] ? distributionProblem(block, layoutFor(FORMAT_SIZE[format].width, FORMAT_SIZE[format].height, theme).type("caption").fontSize) : undefined;
       if (problem) reasons.push(`shot ${shot.id}: ${problem}`);
       // A Distribution note is a label-style line like a TokenStrip caption: one that would wrap is not measured.
       if (block.c === "Distribution" && block.note && FORMAT_SIZE[format]) {
@@ -487,7 +482,7 @@ function columnTops(ctx: LayoutCtx, headline: { text: string; size?: "display" |
   const rect = stageRect(ctx);
   const first = textRevealLayout(ctx, headline).blockH;
   const gap = ctx.layout.grid * 2.5;
-  const secondH = second.c === "Body" ? bodyLayout(ctx, second).height : second.c === "TokenStrip" ? tokenStripLayout(ctx, second, rect).height : second.c === "ScaleBar" ? scaleBarHeight(ctx, rect.h - first - gap) : second.c === "Math" ? mathLayout(ctx, second, rect).height : second.c === "Distribution" ? distributionHeight(ctx, second, rect.w) : second.c === "MatrixGrid" ? matrixGridLayout(ctx, second).height : 0;
+  const secondH = second.c === "Body" ? bodyLayout(ctx, second).height : second.c === "TokenStrip" ? tokenStripLayout(ctx, second, rect).height : second.c === "ScaleBar" ? scaleBarHeight(ctx, rect.h - first - gap) : second.c === "Math" ? mathLayout(ctx, second, rect).height : second.c === "Distribution" ? distributionHeight(ctx, second, rect.w) : second.c === "MatrixGrid" ? matrixGridLayout(ctx, second).height : isSimpleBlock(second) ? simpleBlockLayout(ctx, second, rect.w).height : 0;
   const total = first + gap + secondH;
   const top = rect.y + (rect.h - total) / 2;
   return [top, top + first + gap];
@@ -508,19 +503,6 @@ function stageRect(ctx: LayoutCtx) {
  * advances as 33.585 px (all 2402 prefixes within 1/64 px; at 33.6 px only 37 are). Line breaking needs Chrome's widths.
  */
 const CHROME_BODY_ADVANCE_SIZE = new Map<number, number>([[24, 24], [33.599999999999994, 33.585]]);
-
-/**
- * The font size whose shaped advances equal Chrome's for JetBrains Mono 400 at the label sizes (Remotion's Chrome, 300-glyph
- * runs): 12 px advances as 12 px, but 16.8 px (the long frame's label size) advances as 16.7813 px, 0.09% narrower. Where a
- * label's width decides a centred layout's pixel snapping (the LayerStack label column, P2.5d) its width is measured at this size;
- * an unlisted size is measured as itself.
- */
-const CHROME_MONO_ADVANCE_SIZE = new Map<number, number>([[12, 12], [16.799999999999997, 16.7813]]);
-
-/** The size to measure a mono run at so its width is Chrome's (see `CHROME_MONO_ADVANCE_SIZE`). */
-function chromeMonoAdvanceSize(size: number): number {
-  return CHROME_MONO_ADVANCE_SIZE.get(size) ?? size;
-}
 
 /** The body size of a format, and the size Chrome's advances at that size are measured at (nativeSupport refuses any other). */
 function bodySizes(layout: DLLayout): { fs: number; advance: number | undefined } {
@@ -1273,7 +1255,7 @@ function textCards(ctx: LayoutCtx, timeline: TimedShot[], storyFrames: number, t
     const content: Node[] = [];
     const contentStart = motion ? motion.contentStart : t.from;
     // A headline and its support copy stack in the panel's centred column (Film.tsx: `gap` 2.5 grid, `justify-content: center`).
-    const column = shot.blocks.length === 2 && shot.blocks[0].c === "TextReveal" && (shot.blocks[1].c === "Body" || shot.blocks[1].c === "TokenStrip" || shot.blocks[1].c === "ScaleBar" || shot.blocks[1].c === "Math" || shot.blocks[1].c === "Distribution" || shot.blocks[1].c === "MatrixGrid") ? columnTops(ctx, shot.blocks[0], shot.blocks[1]) : undefined;
+    const column = shot.blocks.length === 2 && shot.blocks[0].c === "TextReveal" && (shot.blocks[1].c === "Body" || shot.blocks[1].c === "TokenStrip" || shot.blocks[1].c === "ScaleBar" || shot.blocks[1].c === "Math" || shot.blocks[1].c === "Distribution" || shot.blocks[1].c === "MatrixGrid" || isSimpleBlock(shot.blocks[1])) ? columnTops(ctx, shot.blocks[0], shot.blocks[1]) : undefined;
     // A LayerStack grows (`flex: 1`) into all the height its column leaves, so the column has no free space to centre: a
     // headline sits at the top and the stack fills the rest below the 2.5-grid gap.
     const fillTop = shot.blocks.length === 2 && shot.blocks[0].c === "TextReveal" && (shot.blocks[1].c === "LayerStack" || shot.blocks[1].c === "Plot" || shot.blocks[1].c === "AttentionArcs" || shot.blocks[1].c === "VectorSpace") ? stageRect(ctx).y : undefined;
@@ -1300,7 +1282,16 @@ function textCards(ctx: LayoutCtx, timeline: TimedShot[], storyFrames: number, t
         const above = fillTop !== undefined && shot.blocks[0].c === "TextReveal" ? textRevealLayout(ctx, shot.blocks[0]).blockH + ctx.layout.grid * 2.5 : 0;
         content.push(layerStackNodes(ctx, `${id}-b${i}`, block, contentStart, i, { x: rect.x, y: rect.y + above, w: rect.w, h: rect.h - above }, t.to - t.from, span));
       }
-      else if (block.c === "Body" && column) content.push(bodyNodes(ctx, `${id}-b${i}`, block, contentStart, i, column[i]));
+      else if (block.c === "Body") content.push(bodyNodes(ctx, `${id}-b${i}`, block, contentStart, i, column ? column[i] : stageRect(ctx).y + (stageRect(ctx).h - bodyLayout(ctx, block).height) / 2));
+      else if (isSimpleBlock(block)) {
+        // A block of natural height, centred in the column (alone, or under its headline).
+        const rect = stageRect(ctx);
+        const size = simpleBlockLayout(ctx, block, rect.w);
+        if (size.tooWide) throw new NativeUnsupportedError([`shot ${shot.id}: ${size.tooWide}`]);
+        const top = column ? column[i] : rect.y + (rect.h - size.height) / 2;
+        const node = simpleBlockNode(ctx, `${id}-b${i}`, block, { start: contentStart, index: i, span }, rect, top);
+        if (node) content.push(node);
+      }
       else if (block.c === "VectorSpace") {
         // A VectorSpace grows (`flex: 1`) into the height its column leaves, like a Plot.
         const rect = inset ? insetContentRect(ctx) : stageRect(ctx);
