@@ -56,7 +56,10 @@ export type AssetRefusalCode =
   | "conflict"
   | "unknown-asset"
   | "bad-package"
-  | "interrupted";
+  | "interrupted"
+  | "bad-rights"
+  | "rights-log-damaged"
+  | "busy";
 
 /** A refusal of intake: the file or the package cannot take this asset, for the reason in the message. */
 export class AssetRefusal extends Error {
