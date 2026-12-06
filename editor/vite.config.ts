@@ -88,6 +88,11 @@ import {
 } from '../backend/scriptIntake.ts'
 import { narrationLines } from '../backend/storyScript.ts'
 import { checkVoiceoverIntake } from '../backend/voiceoverIntake.ts'
+import { AssetRefusal, type AssetRefusalCode } from '../backend/assets/limits.ts'
+import { writablePackageDir } from '../backend/assets/package.ts'
+import { listAssets } from '../backend/assets/store.ts'
+import { receiveAssetUpload } from '../backend/assets/upload.ts'
+import { storeUploadedMedia } from '../backend/media/uploadStore.ts'
 import { bodyLimitFor, declaredBodyTooLarge, isSafeId, readJsonBody, resolveInside, safeDecodeURIComponent, SAFE_ID } from '../backend/studioRequest.ts'
 import { readNarrationLog, readScriptText, syncNarrationLog } from '../backend/narrationLog.ts'
 import { recordedStatus, synthesizeLines, resampleLinear, voiceLinesDir, pacedVoiceKey, unpacedVoiceKey, narratingVoiceKey, type SpokenLine } from '../backend/voiceLines.ts'
@@ -652,6 +657,26 @@ async function handleAgentLink(req: IncomingMessage, res: ServerResponse, url: s
     return;
   }
   sendJson(res, 404, { error: `${req.method} ${url} is not an agent link route` });
+}
+
+/** The HTTP status of an asset intake refusal: too large 413, no room 507, a name or file of the wrong kind 415, a missing film or asset 404, a clash 409, anything else 422. */
+function assetRefusalStatus(code: AssetRefusalCode): number {
+  switch (code) {
+    case 'too-large':
+      return 413;
+    case 'disk-full':
+    case 'package-full':
+      return 507;
+    case 'unsupported-type':
+      return 415;
+    case 'bad-package':
+    case 'unknown-asset':
+      return 404;
+    case 'conflict':
+      return 409;
+    default:
+      return 422;
+  }
 }
 
 // Registers all API routes, static video package streaming, audio retiming, and CORS middlewares.
@@ -1480,15 +1505,16 @@ function setupApiMiddlewares(server: { middlewares: any }): void {
               sendJson(res, 400, { error: 'filename must name a file' });
               return;
             }
-            const filePath = path.join(mediaDir, safeName);
-            const buffer = Buffer.from(base64Data, 'base64');
-            fs.writeFileSync(filePath, buffer);
+            // Never overwrite: the same bytes reuse the file, different bytes under a taken name get a versioned name.
+            const stored = storeUploadedMedia(mediaDir, safeName, Buffer.from(base64Data, 'base64'));
+            const storedName = stored.name;
+            const filePath = path.join(mediaDir, storedName);
 
             let duration = 5.0;
             let width: number | undefined;
             let height: number | undefined;
             let fps: number | undefined;
-            const ext = path.extname(safeName).toLowerCase();
+            const ext = path.extname(storedName).toLowerCase();
             const isVideo = ['.mp4', '.mov', '.webm'].includes(ext);
             const isAudio = ['.mp3', '.wav', '.aac'].includes(ext);
 
@@ -1533,10 +1559,11 @@ function setupApiMiddlewares(server: { middlewares: any }): void {
             sendJson(res, 200, {
               ok: true,
               asset: {
-                id: safeName,
-                filename: safeName,
-                src: `media/${safeName}`,
+                id: storedName,
+                filename: storedName,
+                src: `media/${storedName}`,
                 type: isVideo ? 'video' : isAudio ? 'audio' : 'image',
+                versioned: stored.versioned,
                 duration,
                 ...(width ? { width } : {}),
                 ...(height ? { height } : {}),
@@ -1544,6 +1571,40 @@ function setupApiMiddlewares(server: { middlewares: any }): void {
               },
             });
           }).catch((err) => sendJson(res, 500, { error: String(err) }));
+          return;
+        }
+
+        // Handle POST /api/assets/upload?film=<slug>&filename=<name> (a streamed upload of one user video or image into the film package's assets/)
+        if (url === '/api/assets/upload' && req.method === 'POST') {
+          const qs = new URL(req.url ?? '/', 'http://localhost').searchParams;
+          void (async () => {
+            try {
+              const pkg = writablePackageDir(qs.get('film') ?? '');
+              const declared = Number(req.headers['content-length']);
+              const result = await receiveAssetUpload(req, { pkg, filename: qs.get('filename') ?? '', declaredBytes: Number.isFinite(declared) ? declared : undefined });
+              sendJson(res, result.created ? 201 : 200, { ok: true, created: result.created, asset: result.record });
+            } catch (err) {
+              if (err instanceof AssetRefusal) {
+                res.setHeader('Connection', 'close');
+                sendJson(res, assetRefusalStatus(err.code), { error: err.message, code: err.code });
+              } else {
+                sendJson(res, 500, { error: String(err) });
+              }
+            }
+          })();
+          return;
+        }
+
+        // Handle GET /api/assets/list?film=<slug>[&all=1] (the asset cards of a film: records only, no media)
+        if (url === '/api/assets/list' && req.method === 'GET') {
+          try {
+            const qs = new URL(req.url ?? '/', 'http://localhost').searchParams;
+            const listed = listAssets(writablePackageDir(qs.get('film') ?? ''), { includeRetired: qs.get('all') === '1' });
+            sendJson(res, 200, { ok: true, assets: listed.assets, problems: listed.problems });
+          } catch (err) {
+            if (err instanceof AssetRefusal) sendJson(res, assetRefusalStatus(err.code), { error: err.message, code: err.code });
+            else sendJson(res, 500, { error: String(err) });
+          }
           return;
         }
 

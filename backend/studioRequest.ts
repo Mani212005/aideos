@@ -6,6 +6,7 @@
 
 import path from "node:path";
 import type { IncomingHttpHeaders } from "node:http";
+import { ASSET_UPLOAD_BODY_LIMIT_BYTES } from "./assets/limits";
 
 /** The pattern every film id, shot id and project id follows (the same one `src/dl/schema.ts` enforces on films and shots). */
 export const SAFE_ID = /^[a-z0-9-]+$/;
@@ -51,9 +52,10 @@ export class BodyTooLargeError extends Error {
   }
 }
 
-/** The body cap of a request URL: uploads get the large cap, everything else the default. */
+/** The body cap of a request URL: a base64 media upload gets the large cap, a streamed asset upload the per-file asset limit, everything else the default. */
 export function bodyLimitFor(requestUrl: string | undefined): number {
   const pathname = (requestUrl ?? "").split("?")[0];
+  if (pathname === "/api/assets/upload") return ASSET_UPLOAD_BODY_LIMIT_BYTES;
   return pathname === "/api/media/upload" ? UPLOAD_BODY_LIMIT_BYTES : DEFAULT_BODY_LIMIT_BYTES;
 }
 
