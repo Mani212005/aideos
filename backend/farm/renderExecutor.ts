@@ -23,6 +23,8 @@ export interface RenderExecutorOptions {
 /** Services that were already run at submission: the farm renders packages, not live films. */
 const SUBMITTED_CHECKS: Partial<RenderServices> = {
   checkDeliverable: () => {},
+  // The rights gate ran at submission (submitFilmTask); the worker has no film package to read the rights log from.
+  checkRights: () => null,
   checkBroll: () => {},
   retimeAudio: () => {},
 };

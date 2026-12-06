@@ -15,6 +15,8 @@ import { ensureRetimedAudio } from "./audio";
 import { assertVideoDeliverable, declaredPlainGround } from "./deliveryGround";
 import { masterAudio, type MasterResult } from "./masterAudio";
 import { describeVideo } from "./pipeline/render";
+import { assertFilmRights } from "./assets/rightsGate";
+import { buildRightsManifest, deriveHookRights, rightsManifestPath, writeRightsManifest, type RightsManifest } from "./assets/rightsOutputs";
 
 export type RenderState =
   | "queued"
@@ -115,6 +117,8 @@ export interface Renderer {
 
 export interface RenderServices {
   checkDeliverable: (request: RenderRequest) => void;
+  /** Refuses a film that uses a user asset whose rights are not own or green; returns the rights manifest to write beside the output, or null when the film uses no user asset. */
+  checkRights?: (film: Film) => RightsManifest | null;
   checkBroll: (film: Film) => void;
   retimeAudio: (film: Film) => void;
   master: (
@@ -144,6 +148,13 @@ export function assertBrollReady(film: Film): void {
 
 const SERVICES: RenderServices = {
   checkDeliverable: ({ film, format }) => assertVideoDeliverable([{ film, format }]),
+  checkRights: (film) => {
+    const assessment = assertFilmRights(film);
+    const manifest = buildRightsManifest(film.id, assessment);
+    // Criterion 15 reads evidence/hook-rights.json, so it is refreshed from the same rights the gate just cleared.
+    deriveHookRights(film, assessment);
+    return manifest;
+  },
   checkBroll: assertBrollReady,
   retimeAudio: ensureRetimedAudio,
   master: masterAudio,
@@ -292,6 +303,7 @@ export function createRenderJob(
         request.film = structuredClone(await options.prepareFilm(request.film));
       checkCancelled();
       services.checkDeliverable(request);
+      const rightsManifest = services.checkRights?.(request.film) ?? null;
       services.checkBroll(request.film);
       services.retimeAudio(request.film);
       fs.mkdirSync(path.dirname(request.outPath), { recursive: true });
@@ -353,6 +365,7 @@ export function createRenderJob(
           2,
         ) + "\n",
       );
+      if (rightsManifest) writeRightsManifest(rightsManifestPath(attemptRequest.outPath), rightsManifest);
       await cleanup();
       checkCancelled();
       const releasePublication = await acquirePublicationLock(
@@ -365,6 +378,10 @@ export function createRenderJob(
         if (fs.existsSync(attemptMasterReport))
           fs.renameSync(attemptMasterReport, `${request.outPath}.master.json`);
         else fs.rmSync(`${request.outPath}.master.json`, { force: true });
+        // A render that uses user assets leaves the list of what was cleared beside it; one that does not leaves no stale list from an earlier render.
+        if (rightsManifest)
+          fs.renameSync(rightsManifestPath(attemptRequest.outPath), rightsManifestPath(request.outPath));
+        else fs.rmSync(rightsManifestPath(request.outPath), { force: true });
         fs.renameSync(
           `${attemptRequest.outPath}.render.json`,
           `${request.outPath}.render.json`,
