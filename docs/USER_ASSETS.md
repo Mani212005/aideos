@@ -8,7 +8,7 @@ A user puts their own videos and images into a film. This first slice only store
 - `aideos assets add <film> <files...>` stores each file as an asset (video: mp4, mov, m4v, webm, mkv; image: png, jpg, jpeg, webp, and heic, heif, avif when the host ffmpeg decodes them). Exit code 1 when any file is refused; the reason is printed.
 - `aideos assets list <film> [--all] [--json]` prints the asset cards. Retired assets show only with `--all`.
 - `aideos assets retire <film> <assetId>` sets `retired: true` in the record. No file is ever deleted by intake.
-- Studio: `POST /api/assets/upload?film=<slug>&filename=<name>` takes the raw file bytes as the body (streamed to disk, no base64) and `GET /api/assets/list?film=<slug>` lists the records. `POST /api/media/upload` (the timeline media bin) now refuses to overwrite: the same bytes reuse the file, different bytes under a taken name are stored as `<stem>-<8 hex of sha256>.<ext>`.
+- Studio: `POST /api/assets/upload?film=<slug>&filename=<name>` takes the raw file bytes as the body (streamed to disk, no base64) and `GET /api/assets/list?film=<slug>[&all=1]` lists the records (retired ones only with `all=1`). `POST /api/media/upload` (the timeline media bin) now refuses to overwrite: the same bytes reuse the file, different bytes under a taken name are stored as `<stem>-<8 hex of sha256>.<ext>`.
 
 ## What is stored
 

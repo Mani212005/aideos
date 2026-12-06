@@ -116,7 +116,9 @@ Every lens reads and writes the film through one state layer, described in `edit
 - `/api/media/upload` (`editor/vite.config.ts`) probes width/height/fps for a video via a second
   `ffprobe` call and returns them alongside `duration`; `AssetBin`'s `MediaAsset` and `EditStage`'s
   `insertAsset` thread `width`/`height` through to `importMediaAssetToLayeredFilm` so an imported
-  video's dimensions are known without re-probing.
+  video's dimensions are known without re-probing. The route never overwrites a file: a taken name
+  with different bytes is stored under a versioned name that the response returns as `id` and
+  `filename` (see `docs/USER_ASSETS.md`).
 
 ### Editor state and the timeline layer model
 
