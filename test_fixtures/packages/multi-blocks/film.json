@@ -248,7 +248,7 @@
       "move": "pan",
       "drift": false,
       "zoom": 1,
-      "scriptText": "Shot stat-strip.",
+      "scriptText": "12000 tokens per request.",
       "speed": 1,
       "blocks": [
         {
@@ -1086,7 +1086,7 @@
     {
       "id": "gap-0",
       "ch": "Rack",
-      "dur": 3.0,
+      "dur": 2.0,
       "stage": "none",
       "look": "all",
       "move": "pan",
@@ -1132,7 +1132,7 @@
     {
       "id": "gap-1",
       "ch": "Rack",
-      "dur": 3.0,
+      "dur": 2.0,
       "stage": "none",
       "look": "all",
       "move": "pan",
@@ -1179,7 +1179,7 @@
     {
       "id": "gap-2",
       "ch": "Rack",
-      "dur": 3.0,
+      "dur": 2.0,
       "stage": "none",
       "look": "all",
       "move": "pan",
@@ -1224,7 +1224,7 @@
     {
       "id": "gap-3",
       "ch": "Rack",
-      "dur": 3.0,
+      "dur": 2.0,
       "stage": "none",
       "look": "all",
       "move": "pan",
@@ -1273,7 +1273,7 @@
     "schemaVersion": "1.0.0",
     "sceneId": "multi-blocks",
     "fps": 30,
-    "durationFrames": 3660,
+    "durationFrames": 3540,
     "sceneSize": {
       "w": 1920,
       "h": 1920
@@ -1349,7 +1349,7 @@
               "property": "translateX",
               "from": 0,
               "to": 250,
-              "startFrame": 3570,
+              "startFrame": 3450,
               "durationFrames": 60,
               "easing": "expoInOut"
             }
@@ -1359,6 +1359,6 @@
     ],
     "actors": [],
     "audioSource": "none",
-    "audioDurationMs": 122000
+    "audioDurationMs": 118000
   }
 }
