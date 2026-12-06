@@ -8,5 +8,6 @@ export * from "./types";
 export * from "./rubric";
 export * from "./geminiReview";
 export * from "./verdictPolicy";
+export * from "./retentionCheck";
 export * from "./render";
 export * from "./facts";
