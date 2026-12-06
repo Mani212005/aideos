@@ -12,6 +12,8 @@ import path from "node:path";
 import { promisify } from "node:util";
 import type { Film } from "../../src/dl/schema";
 import { REPO_ROOT } from "../paths";
+import { ensureRetimedAudio } from "../audio";
+import { getRetimedAudioRelPath } from "../../src/dl/audio/retime";
 import { emitFilmIr, nativeBinaryProblem, nativeRendererBinary, stageRenderPackage } from "../nativeRenderer";
 import { NativeUnsupportedError, type EmitResult, type NativeFormat } from "../renderIr/emit";
 import { getAudioLibraryCacheDir, getVideosDir, resolveRepoAssetPath } from "../videoPackageLoader";
@@ -25,6 +27,8 @@ const SESSION_VERSION = 1;
 const MAX_SESSIONS = 8;
 /** Emitted Render IRs kept in memory, so a test visibility change re-stages without emitting the film again. */
 const MAX_EMITTED = 4;
+/** The folder the emitter reads retimed audio from (a sped up or slowed voiceover, audio clip or imported clip's sound): `.tmp_audio` in the repository, as `getRetimedAudioRelPath` names it. */
+const RETIMED_AUDIO_DIR = path.join(REPO_ROOT, path.dirname(getRetimedAudioRelPath("clip.wav", 2)));
 /** Mixed audio tracks kept on disk. */
 const MAX_AUDIO = 4;
 /** Time limits (ms) of the worker requests. */
@@ -135,9 +139,9 @@ function inside(root: string, child: string): boolean {
   return relative === "" || (!relative.startsWith("..") && !path.isAbsolute(relative));
 }
 
-/** The folders a preview may read a film's media from: the project, the videos folder and the shared audio library cache in it. */
+/** The folders a preview may read a film's media from: the project, the videos folder, the shared audio library cache in it and the retimed audio cache. */
 function sourceRoots(): string[] {
-  return [REPO_ROOT, getVideosDir(), getAudioLibraryCacheDir()];
+  return [REPO_ROOT, getVideosDir(), getAudioLibraryCacheDir(), RETIMED_AUDIO_DIR];
 }
 
 /**
@@ -288,6 +292,8 @@ export function createPreviewEngine(options: PreviewEngineOptions = {}) {
       if (!whole || stampOf(whole.sources) !== whole.stamp) {
         const result = emit(film, format);
         const files = [...sceneFiles, ...result.files.flatMap((file) => ("from" in file ? [file.from] : []))];
+        // A retimed copy the film plays is written once, where the emitter reads it, as the export's render job does first.
+        if (files.some((file) => !fs.existsSync(file) && inside(RETIMED_AUDIO_DIR, path.resolve(file)))) ensureRetimedAudio(film, { cacheDir: RETIMED_AUDIO_DIR });
         whole = { emitted: result, sources: files, stamp: stampOf(files) };
         emittedFilms.delete(filmKey);
         emittedFilms.set(filmKey, whole);
