@@ -1,5 +1,5 @@
 /**
- * File Description: The node-graph canvas of the Render IR emitter (native renderer Phase 2, P2.2b): lowers `CanvasGraph.tsx` into one generated SVG asset in canvas units plus the tracks that animate it, and gives the camera `camAt` solves as IR camera keyframes. Every number is read from the modules the Remotion render reads (`camera.ts` for the timeline, camera, arrivals and edge paths, `motion.ts` for the entrance curve, `tokens.ts` for the accent and muted colours), and each piece of the component is drawn as Chrome draws it: a card is its 145 degree gradient under its border (Chrome draws the `1.5px` border at 1 px, centred on its own band so the rounded corners match), its CSS `box-shadow` list becomes SVG filter shadows (blur radius / 2 as the deviation, outer shadows cut out of the box, inset ones kept inside the padding box), its text is laid out as the flex column lays it out (packed from the top when it overflows, as Chrome does), and the live state, the entrance, the beacon pulse, the breathing glow and the travelling packets are element, colour and dash offset tracks sampled per frame. Remotion's `interpolateColors` rounding is reproduced so a border's colour matches frame for frame. The card's `backdrop-filter` is drawn as Chrome draws it: a copy of what lies behind it (the canvas colour and the edges that pass under it) clipped to its box and mirrored at the box's edges, blurred and cut to the rounded box. A card that overlaps an earlier card blurs it too: each card is drawn by `drawCard` under an id prefix, and the earlier cards it overlaps are drawn into its backdrop copy (un-lifted; one overlapped earlier card at most, a card over more than one earlier card or over a card that itself overlaps an earlier one stays on Remotion). A later card lit alone over its resting earlier card on a flat camera is refused (`nodeGraphCanvasReasons`): it measured under the 0.995 bar. Seen through a CSS 3D camera angle (P2.3: `isometric`, `cinematic-tilt`, `low-angle`, `orbit`), the canvas also gets an `aideos.render/10` projection: the angle's perspective and transform functions (`cameraAngleView` of camera.ts) as a 4 x 4 per frame where it changes, with the edges grouped as one composited layer and each card as a layer drawn through its render surface, their bounds laid out as Chrome lays them out (a card's border box grown by its box shadows; the edges' `<svg>` box joined with each painted path's stroke bounds).
+ * File Description: The node-graph canvas of the Render IR emitter (native renderer Phase 2, P2.2b): lowers `CanvasGraph.tsx` into one generated SVG asset in canvas units plus the tracks that animate it, and gives the camera `camAt` solves as IR camera keyframes. Every number is read from the modules the Remotion render reads (`camera.ts` for the timeline, camera, arrivals and edge paths, `motion.ts` for the entrance curve, `tokens.ts` for the accent and muted colours), and each piece of the component is drawn as Chrome draws it: a card is its 145 degree gradient under its border (Chrome draws the `1.5px` border at 1 px, centred on its own band so the rounded corners match), its CSS `box-shadow` list becomes SVG filter shadows (blur radius / 2 as the deviation, outer shadows cut out of the box, inset ones kept inside the padding box), its text is laid out as the flex column lays it out (packed from the top when it overflows, as Chrome does), and the live state, the entrance, the beacon pulse, the breathing glow and the travelling packets are element, colour and dash offset tracks sampled per frame. Remotion's `interpolateColors` rounding is reproduced so a border's colour matches frame for frame. The card's `backdrop-filter` is drawn as Chrome draws it: a copy of what lies behind it (the canvas colour and the edges that pass under it) clipped to its box and mirrored at the box's edges, blurred and cut to the rounded box. A card that overlaps an earlier card blurs it too: each card is drawn by `drawCard` under an id prefix, and the earlier cards it overlaps are drawn into its backdrop copy (un-lifted, each with its own backdrop; the measured shapes are a card over one earlier card under any camera angle and a chain of three on a flat or top-down camera, every other cluster stays on Remotion). A later card lit alone over its resting earlier card is refused (`nodeGraphCanvasReasons`): it measured under the 0.995 bar. Seen through a CSS 3D camera angle (P2.3: `isometric`, `cinematic-tilt`, `low-angle`, `orbit`), the canvas also gets an `aideos.render/10` projection: the angle's perspective and transform functions (`cameraAngleView` of camera.ts) as a 4 x 4 per frame where it changes, with the edges grouped as one composited layer and each card as a layer drawn through its render surface, their bounds laid out as Chrome lays them out (a card's border box grown by its box shadows; the edges' `<svg>` box joined with each painted path's stroke bounds).
  * Inputs and outputs: a node-graph film, its timeline, a format, the text measurer and the frame clock -> the canvas SVG source, its element ids, element and colour tracks, the canvas opacity track, the camera keyframes and, for a camera angle, the projection with its layers.
  * Used by: backend/renderIr/emit.ts (build, for every node-graph film).
  */
@@ -642,42 +642,51 @@ function liftedBoxesOverlap(a: { x: number; y: number; w: number; h: number }, b
   return p.x0 < q.x1 && q.x0 < p.x1 && p.y0 < q.y1 && q.y0 < p.y1;
 }
 
-/** Most card drawings one card may expand to (itself plus its nested backdrop copies): one overlapped earlier card needs 10, the deepest nesting measured against Remotion; deeper clusters (three mutually overlapping cards, a chain of three) stay on Remotion until a depth-2 fixture is measured. */
-const MAX_CARD_DRAWINGS = 10;
+/** The deepest overlap chain measured against Remotion: a card over one earlier card that itself lies over one earlier card (node_graph_blur.journey.ts, the `node-graph-overlap-chain` fixture, flat camera). */
+const MAX_OVERLAP_DEPTH = 2;
 
-/** Upper bound on the card drawings `drawCard` makes for each card: itself plus, for every earlier card it overlaps, the 9 backdrop copies (the box and its 8 mirrors) of that card's own drawings. */
-function cardDrawingCounts(nodes: ReadonlyArray<{ x: number; y: number; w: number; h: number }>): number[] {
-  const counts: number[] = [];
-  nodes.forEach((node, i) => {
-    counts.push(1 + nodes.slice(0, i).reduce((sum, other, j) => sum + (liftedBoxesOverlap(other, node) ? 9 * counts[j] : 0), 0));
-  });
-  return counts;
+/** Whether a camera angle draws as the flat camera (no perspective): the angles the overlap chain is measured under. */
+function flatAngle(angle: string): boolean {
+  return angle === "flat" || angle === "top-down";
 }
 
 /** Reasons a node-graph film's canvas cannot be drawn natively yet (empty when it can). */
 export function nodeGraphCanvasReasons(film: Film): string[] {
   const reasons: string[] = [];
   if (film.canvas.nodes.length === 0) reasons.push("a node-graph film with no nodes has no canvas to draw");
-  // Overlapping cards are drawn on a flat or top-down camera (a later card's backdrop blurs the earlier card laid under it),
-  // except a later card lit alone over its resting earlier card: those frames measured 0.9945 to 0.9947 against Remotion (the
-  // same layout with the cards apart measures 0.9954 to 0.9956), under the 0.995 bar, so that shot stays on Remotion. Under any
-  // other camera angle no overlap is measured by a committed journey, so overlapping cards stay on Remotion there.
+  // Overlapping cards are drawn under every camera angle (a later card's backdrop blurs the earlier card laid under it; the
+  // flat, isometric, orbit, cinematic-tilt and low-angle fixtures of node_graph_blur.journey.ts measure 0.995 and up), except a
+  // later card lit alone over its resting earlier card: on a flat camera those close-up frames measured 0.9945 to 0.9949
+  // against Remotion, under the 0.995 bar (the same shot with the cards apart measures 0.9962 to 0.9963; the backdrop's
+  // geometry matches, and the loss is Chrome's GPU raster of the zoomed gradients: its ordered dither and its downscaled
+  // large-radius blur differ from the native raster by about one 8-bit level in a different pattern), so that shot stays on
+  // Remotion under every angle.
   const nodes = film.canvas.nodes;
   nodes.forEach((a, i) => nodes.slice(i + 1).forEach((b) => {
     if (!liftedBoxesOverlap(a, b)) return;
     for (const shot of film.shots) {
-      const angle = shot.cameraAngle || film.theme?.cameraAngle || "flat";
-      if (angle !== "flat" && angle !== "top-down") {
-        reasons.push(`the node-graph cards "${a.id}" and "${b.id}" overlap in shot "${shot.id}" under the "${angle}" camera: overlapping cards under an isometric, orbit, cinematic-tilt or low-angle camera are not measured against Remotion yet, so they are not drawn natively`);
-        return;
-      }
       if (looksAt(shot, b.id) && !looksAt(shot, a.id)) {
-        reasons.push(`the node-graph card "${b.id}" is lit alone over the overlapped card "${a.id}" in shot "${shot.id}" on a flat camera: its backdrop blur over that card measured 0.9945 to 0.9947 SSIM against Remotion, below the 0.995 bar, so it is not drawn natively`);
+        reasons.push(`the node-graph card "${b.id}" is lit alone over the overlapped card "${a.id}" in shot "${shot.id}": on a flat camera its backdrop blur over that card measured 0.9945 to 0.9949 SSIM against Remotion, below the 0.995 bar (no other camera angle is measured), so it is not drawn natively`);
         return;
       }
     }
   }));
-  const tooDeep = cardDrawingCounts(nodes).findIndex((count) => count > MAX_CARD_DRAWINGS);
-  if (tooDeep >= 0) reasons.push(`the node-graph card "${nodes[tooDeep].id}" lies over more than one earlier card, or over an earlier card that itself overlaps an earlier card (its backdrop blur would draw more than ${MAX_CARD_DRAWINGS} card drawings), a case that is not measured against Remotion, so it is not drawn natively`);
+  // Each card's backdrop draws the earlier cards it overlaps, each with its own backdrop: the measured shapes are a card over
+  // one earlier card, under any angle, and a chain of three (a card over one earlier card that lies over one earlier card) on
+  // a flat or top-down camera, at most 91 card drawings (1 + 9 x (1 + 9)). A card over two or more earlier cards, a longer
+  // chain, or a chain of three under another angle is not measured, so it stays on Remotion.
+  const depth: number[] = [];
+  nodes.forEach((node, i) => {
+    const under = nodes.slice(0, i).flatMap((other, j) => (liftedBoxesOverlap(other, node) ? [j] : []));
+    depth.push(under.length ? depth[under[0]] + 1 : 0);
+    if (under.length > 1) {
+      reasons.push(`the node-graph card "${node.id}" lies over more than one earlier card (${under.map((j) => `"${nodes[j].id}"`).join(", ")}), a case that is not measured against Remotion, so it is not drawn natively`);
+    } else if (depth[i] > MAX_OVERLAP_DEPTH) {
+      reasons.push(`the node-graph card "${node.id}" ends a chain of more than ${MAX_OVERLAP_DEPTH + 1} overlapping cards, a case that is not measured against Remotion, so it is not drawn natively`);
+    } else if (depth[i] === MAX_OVERLAP_DEPTH) {
+      const angled = film.shots.map((shot) => shot.cameraAngle || film.theme?.cameraAngle || "flat").find((angle) => !flatAngle(angle));
+      if (angled) reasons.push(`the node-graph card "${node.id}" ends a chain of three overlapping cards seen through the "${angled}" camera: a chain of three is measured against Remotion on a flat or top-down camera only, so it is not drawn natively`);
+    }
+  });
   return reasons;
 }
