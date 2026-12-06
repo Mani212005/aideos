@@ -186,7 +186,7 @@
       "move": "cut",
       "drift": false,
       "zoom": 1,
-      "scriptText": "Then it was replaced by patches.",
+      "scriptText": "Then it was replaced by 256 patches.",
       "blocks": [
         {
           "c": "StatCounter",
