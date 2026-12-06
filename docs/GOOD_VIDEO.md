@@ -167,6 +167,8 @@ The owner approved this one algorithm for every reel (2026-12-01). The full craf
 7. Last line: a short twist that recasts the opening claim.
 8. Last 3 to 4 s: the end card.
 
+The retention rule (open a loop early, build with substance, deliver a real payoff) adds to these steps without changing them: see [Anticipation and payoff](DIRECTOR_GUIDE.md#anticipation-and-payoff). Its review check, criterion 17, is report-only (see [REVIEW.md](REVIEW.md)).
+
 Criterion 15 gates steps 2 and 3. Green-list images only: own screen recordings, a public chart or release post with credit, your own chart redrawn from published numbers, openly licensed media. Anything else (news photos of named people, social screenshots, film, TV, music or news agency clips) needs the owner's yes through the main firstmate and is never used silently. With no green-list image, the reel keeps the plain fact hook and the review says so.
 
 ## Pass Bar
