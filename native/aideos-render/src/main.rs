@@ -1,6 +1,6 @@
-//! File Description: The `aideos-render` command line: renders one frame of a Render IR file to a PNG on the deterministic CPU rasterizer (or, built with the `gpu` feature and given `--gpu`, on an EGL OpenGL surface); `video` renders a whole film or a frame range to an mp4 through the R3 encoder; `measure` reports text widths and line metrics with the renderer's own fonts; `check` loads a film and its assets exactly as a render would and draws nothing (the renderer choice asks it before rendering).
-//! Inputs and outputs: `aideos-render <ir.json> --frame N [--format long|reel] [--package DIR] [--gpu] --out frame.png` -> the PNG and one line on stdout; `aideos-render video <ir.json> --format F --out x.mp4 [...]` -> the mp4, progress lines and a JSON report; `aideos-render measure <request.json>` -> JSON on stdout; `aideos-render check <ir.json> [--package DIR]` -> `ok ...` or the refusal. Exit 0 on success, 1 when loading, rendering or encoding fails, 2 on a usage error.
-//! Used by: people and agents rendering stills, backend/nativeRenderer.ts (including text measurement for backend/renderIr/emit.ts), tests/cli.rs, tests/video.rs and tests/measure.rs.
+//! File Description: The `aideos-render` command line: renders one frame of a Render IR file to a PNG on the deterministic CPU rasterizer (or, built with the `gpu` feature and given `--gpu`, on an EGL OpenGL surface); `video` renders a whole film or a frame range to an mp4 through the R3 encoder; `measure` reports text widths and line metrics with the renderer's own fonts; `check` loads a film and its assets exactly as a render would and draws nothing (the renderer choice asks it before rendering); `preview` runs the Studio preview worker on stdin and stdout.
+//! Inputs and outputs: `aideos-render <ir.json> --frame N [--format long|reel] [--package DIR] [--gpu] --out frame.png` -> the PNG and one line on stdout; `aideos-render video <ir.json> --format F --out x.mp4 [...]` -> the mp4, progress lines and a JSON report; `aideos-render measure <request.json>` -> JSON on stdout; `aideos-render check <ir.json> [--package DIR]` -> `ok ...` or the refusal; `aideos-render preview` -> one reply per request line until stdin closes (src/preview.rs). Exit 0 on success, 1 when loading, rendering or encoding fails, 2 on a usage error.
+//! Used by: people and agents rendering stills, backend/nativeRenderer.ts (including text measurement for backend/renderIr/emit.ts), backend/preview/previewWorker.ts (the Studio preview), tests/cli.rs, tests/video.rs and tests/measure.rs.
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -38,7 +38,12 @@ Prints the single-line width of each run and the line metrics of each face as JS
 
 Loads the Render IR and every asset it draws (SVG artwork, pictures with their pinned sha256, fonts, the
 Three stage mesh) exactly as a render does, and draws nothing. Prints `ok <film> (<version>)`, or exits 1
-naming what this renderer refuses.";
+naming what this renderer refuses.
+
+       aideos-render preview
+
+Runs the Studio preview worker: reads one JSON request per line on stdin (load, frame, audio, captionWidths, unload) and answers each
+with one JSON header line and the raw bytes it announces on stdout, until stdin closes.";
 
 /// Parsed command line arguments.
 struct Args {
@@ -325,6 +330,22 @@ fn main() -> ExitCode {
         Some("check") => {
             raw.remove(0);
             return finish(parse_check_args(raw).map(run_check));
+        }
+        Some("preview") => {
+            raw.remove(0);
+            if !raw.is_empty() {
+                let help = raw.iter().any(|a| a == "-h" || a == "--help");
+                return finish(Err(if help { String::new() } else { "preview takes no arguments".into() }));
+            }
+            let stdin = std::io::stdin().lock();
+            let stdout = std::io::stdout().lock();
+            return match aideos_render::preview::serve(stdin, stdout) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(message) => {
+                    eprintln!("aideos-render: {message}");
+                    ExitCode::from(1)
+                }
+            };
         }
         Some("measure") => {
             raw.remove(0);

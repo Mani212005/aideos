@@ -25,7 +25,7 @@ Aideos runs as a decoupled two-service architecture:
 +-------------------------------------------------------------+
 |                  Render (Backend & Compiler)                |
 |  - Docker Container running Node.js 22 on Debian Bookworm   |
-|  - Pre-installed Chromium, FFmpeg, and Asian/Emoji fonts    |
+|  - Chromium, FFmpeg, native renderer, Asian/Emoji fonts     |
 |  - Google GenAI Agent Compiler & Script Intake              |
 |  - Remotion video rendering and waveform extraction engine  |
 |  - Health check endpoint: /api/health                       |
@@ -147,6 +147,7 @@ Before deploying, ensure you have:
 - CORS is allowlist-only (never `*`): a local Studio page gets its own loopback origin, and hosted deployments get the origins in `AIDEOS_ALLOWED_ORIGINS` and `AIDEOS_PUBLIC_API_URL` plus their own HTTPS origin. Other preflights get 403 `origin_not_allowed`.
 - Every non-GET API route except OPTIONS is refused with 403 `local_studio_required` unless the request is a same-origin loopback Studio page. This covers writes, voice synthesis and exports. GET and HEAD stay open.
 - Agent link `claim`, `result`, `pair`, `DELETE /api/agent-link`, `/api/mcp` and the acceptance check stay reachable on hosted deployments (foreign browser origins are refused).
+- The native preview POST routes (`/api/preview/session`, `/api/preview/caption-widths`) stay reachable on hosted deployments for an allowed browser origin; a request with no `Origin` header is refused with 403 `origin_not_allowed`. The hosted Studio requires the backend and the native renderer (`aideos-render`, built into the Docker image) because the Studio preview is drawn by it.
 - Non-local write, export, upload, voice synthesis and edit requests are refused with 403 `local_studio_required`. This includes the routes that dispatch tasks to a linked agent (`/api/prompt-agent`, `/api/ai-edit`, project design and shot motion routes). The hosted access model is an open decision, so no hosted route beyond the list above is opened by this guard.
 
 ---

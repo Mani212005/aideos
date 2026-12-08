@@ -143,8 +143,7 @@ rendering frames, so another renderer can use the same acceptance policy.
 Music and sound effects are compulsory on every video, and so is the end card (see [Compulsory finishing steps](WORKFLOW.md#compulsory-finishing-steps-every-video)). `runProduction` checks every requested format before the first frame renders and refuses, with a `ProductionError` at the render stage whose message names what is missing and the command that fixes it. The design stage warns when it could not assign the default music and effects (for example when the audio library is not cached).
 
 `Film.soundtrack` records music sections, measured narration intervals, mix levels,
-sound effects, and credits. `src/dl/Soundtrack.tsx` is shared by the Studio preview and Remotion
-render. The [workflow soundtrack overview](WORKFLOW.md#2-soundtrack-mixing) links to the full
+sound effects, and credits. `src/dl/Soundtrack.tsx` is used by the Remotion render. The Studio preview mixes the same audio plan natively (`docs/NATIVE_RENDERER.md`, section "The Studio preview"). The [workflow soundtrack overview](WORKFLOW.md#2-soundtrack-mixing) links to the full
 [Audio Library and Management Commands](AUDIO_LIBRARY.md#2-soundtrack-mixing) reference. Use
 `aideos audio fetch` to download listed assets, `aideos audio verify` to check the cache, and
 `aideos audio import <id> <file>` to import a manual asset. Manifest entries can include SHA256

@@ -39,6 +39,8 @@ const SAFE_HTTP_METHODS = new Set(["GET", "HEAD"]);
 const ACCEPTANCE_ROUTE = /^\/api\/acceptance\/[a-z0-9-]+$/;
 const REEL_ROUTE = /^\/api\/reel\/[a-z0-9-]+$/;
 const EXPORT_ROUTE = /^\/api\/export(?:\/[a-z0-9-]+\/cancel)?$/;
+/** The native preview's POST routes: they spend CPU and temp disk (they emit a film, stage a temporary render package and load it into the native worker) and write nothing the owner keeps. */
+const PREVIEW_POST_ROUTES = new Set(["/api/preview/session", "/api/preview/caption-widths"]);
 
 // Reads a single-valued HTTP header as a trimmed string, or undefined when absent.
 function singleHeader(headers: IncomingHttpHeaders, name: string): string | undefined {
@@ -335,14 +337,25 @@ export function guardStudioApiRequest(
     return { allow: true };
   }
 
-  // Hosted-safe browser routes (agent pairing/disconnect and read-only acceptance hash check) stay functional
-  // on hosted Studio (Render/Vercel) while refusing foreign origins on both local and hosted deployments.
+  // Hosted-safe browser routes (agent pairing/disconnect, the read-only acceptance hash check and the native preview, which
+  // the hosted Studio needs to show any picture) stay functional on hosted Studio (Render/Vercel) while refusing foreign
+  // origins on both local and hosted deployments. The preview POST routes spend CPU and temp disk, so they also refuse a
+  // request with no Origin header (a browser always sends one on a POST).
   const isHostedSafeBrowserRoute =
     (method === "POST" && pathname === "/api/agent-link/pair") ||
     (method === "DELETE" && pathname === "/api/agent-link") ||
-    (method === "POST" && ACCEPTANCE_ROUTE.test(pathname));
+    (method === "POST" && ACCEPTANCE_ROUTE.test(pathname)) ||
+    (method === "POST" && PREVIEW_POST_ROUTES.has(pathname));
 
   if (isHostedSafeBrowserRoute) {
+    if (PREVIEW_POST_ROUTES.has(pathname) && !singleHeader(req.headers, "origin")) {
+      return {
+        allow: false,
+        status: 403,
+        code: "origin_not_allowed",
+        error: "Origin is not allowed by Aideos Studio.",
+      };
+    }
     const allowed = isLoopbackHostRequest(req)
       ? isLocalStudioRequest(req)
       : isAllowedHostedStudioBrowserRequest(req, env);

@@ -9,8 +9,7 @@
  * Used by: editor/src/main.tsx.
  */
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { PlayerRef } from "@remotion/player";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   Bot,
   Download,
@@ -39,6 +38,7 @@ import { useExportJob } from "./state/useExportJob";
 import type { ExportJobSnapshot } from "../../backend/exportJobTypes";
 import type { Format } from "./formats";
 import { previewAccent } from "../../src/projectTheme";
+import { usePreviewController } from "./preview/previewController";
 
 /**
  * The project list comes from the dev server at runtime. The editor deliberately does not import
@@ -94,16 +94,8 @@ export default function App() {
   const [selectedClipIds, setSelectedClipIds] = useState<string[]>([]);
   const [currentFrame, setCurrentFrame] = useState(0);
   const [isPlaying, setIsPlaying] = useState(false);
-  const playerRef = useRef<PlayerRef>(null);
-  const [mountedPlayer, setMountedPlayer] = useState<PlayerRef | null>(null);
-  // Lets a newly mounted Player start where the timeline already is, instead of at frame 0.
-  const currentFrameRef = useRef(currentFrame);
-  currentFrameRef.current = currentFrame;
-  // Attach playback observers whenever a Player mounts or is replaced.
-  const attachPlayer = useCallback((player: PlayerRef | null) => {
-    playerRef.current = player;
-    setMountedPlayer(player);
-  }, []);
+  // The one playhead of the open film: the native preview draws it, the timeline and the shortcuts drive it.
+  const preview = usePreviewController();
 
   /** Surface a rejected timeline edit as a readable, non-blocking message. */
   const handleReject = useCallback((message: string) => notify("warn", message), [notify]);
@@ -129,52 +121,29 @@ export default function App() {
     }
   }, [film, format, project.durationFrames]);
 
-  /** Seek the preview player and keep the timeline playhead in step. */
+  /** Seek the preview and keep the timeline playhead in step. */
   const seekFrame = useCallback(
     (frame: number) => {
       const clamped = Math.max(0, Math.min(deliveredFrames - 1, Math.round(frame)));
       setCurrentFrame(clamped);
-      playerRef.current?.seekTo(clamped);
+      preview.seekToFrame(clamped);
     },
-    [deliveredFrames],
+    [deliveredFrames, preview],
   );
 
   /** Toggle preview playback from anywhere in the shell. */
-  const togglePlay = useCallback(() => {
-    const player = playerRef.current;
-    if (!player) return;
-    if (player.isPlaying()) {
-      player.pause();
-      setIsPlaying(false);
-    } else {
-      player.play();
-      setIsPlaying(true);
-    }
-  }, []);
+  const togglePlay = useCallback(() => preview.toggle(), [preview]);
 
-  // Keep the shell's frame and playing state in step with the Remotion player.
+  // Keep the shell's frame and playing state in step with the preview's playhead.
   useEffect(() => {
-    const player = mountedPlayer;
-    if (!player) return;
-
-    const onFrame = (e: { detail: { frame: number } }) => setCurrentFrame(e.detail.frame);
-    const onPlay = () => setIsPlaying(true);
-    const onPause = () => setIsPlaying(false);
-    const onEnded = () => setIsPlaying(false);
-
-    player.addEventListener("frameupdate", onFrame);
-    player.addEventListener("play", onPlay);
-    player.addEventListener("pause", onPause);
-    player.addEventListener("ended", onEnded);
-    // A Player remounted by a stage switch or a preview refresh shows frame 0 until told otherwise.
-    if (currentFrameRef.current > 0) player.seekTo(currentFrameRef.current);
-    return () => {
-      player.removeEventListener("frameupdate", onFrame);
-      player.removeEventListener("play", onPlay);
-      player.removeEventListener("pause", onPause);
-      player.removeEventListener("ended", onEnded);
-    };
-  }, [mountedPlayer]);
+    const offs = [
+      preview.onFrameUpdate((frame) => setCurrentFrame(frame)),
+      preview.onPlay(() => setIsPlaying(true)),
+      preview.onPause(() => setIsPlaying(false)),
+      preview.onEnded(() => setIsPlaying(false)),
+    ];
+    return () => offs.forEach((off) => off());
+  }, [preview]);
 
   // Global shortcuts that are not timeline-specific.
   useEffect(() => {
@@ -373,8 +342,7 @@ export default function App() {
                 accent={accent}
                 format={format}
                 onFormatChange={setFormat}
-                playerRef={playerRef}
-                onPlayerMount={attachPlayer}
+                preview={preview}
                 currentFrame={currentFrame}
                 isPlaying={isPlaying}
                 onSeekFrame={seekFrame}

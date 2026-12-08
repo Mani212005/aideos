@@ -53,7 +53,7 @@ Aideos solves this with **Video as Pure Data**:
 
 - **Audio-First Master Clock**: Narration is the single source of truth for time. Pluggable speech backends (My voice via the local `vcd` voice-clone service is the voice of choice and the default; offline Kokoro-82M ONNX, Google Cloud TTS and macOS say exist only for the captain's explicit choice) synthesize narration per shot. Silence trimming and sample-domain assembly guarantee that visual transitions align to speech within +-50ms.
 - **Word-Level Kinetic Subtitles**: Phrase-locked captions reveal words in sync with voiceover audio, using active semantic theme tokens. Caption placement can be repositioned and locked per format in the Studio preview.
-- **Aideos Studio Web Editor**: Interactive web app (React 19 + Tailwind CSS + Remotion Player) running locally. Features 4 dedicated stages: Words (script) authoring, Look styling with Ask, Non-linear multi-track Cut (edit) with caption words, and Check (gates, fix list and Export). When it detects a concurrent film change, it offers the choice to keep the open version or use the newer version.
+- **Aideos Studio Web Editor**: Interactive web app (React 19 + Tailwind CSS + the native renderer's preview) running locally. Features 4 dedicated stages: Words (script) authoring, Look styling with Ask, Non-linear multi-track Cut (edit) with caption words, and Check (gates, fix list and Export). When it detects a concurrent film change, it offers the choice to keep the open version or use the newer version.
 - **Non-Linear Timeline Geometry**: OpenShot-grade timeline with transaction-grouped edits, magnetic ripple editing (toggle via `R` key), sticky boundary snapping, audio waveforms, and atomic undo/redo (`Cmd + Z`).
 - **Soundtrack Mixing & Voice Activity Ducking**: Multi-track audio mixer uses a shared voice activity timeline for music ducking and review measurements. Audio assets and sound effects are cached and hash-locked (`aideos audio fetch`, `aideos audio verify`). See [soundtrack mixing](docs/AUDIO_LIBRARY.md#2-soundtrack-mixing).
 - **Configurable End Cards**: Automatically appends a branded like-and-subscribe card (6 seconds on Long, 3 seconds on Reel; handles and copy set in `aideos.config.json`). The end card is compulsory and cannot be turned off for a film.
@@ -186,7 +186,7 @@ aideos gemini-review videos/my-video/renders/long.mp4
 
 ## Aideos Studio Web Editor
 
-The Aideos Studio (`editor/`) is a web application built with React 19, Tailwind CSS, and `@remotion/player`:
+The Aideos Studio (`editor/`) is a web application built with React 19 and Tailwind CSS; its film preview is drawn by the native renderer (`aideos-render preview` behind the Studio server's `/api/preview/*` routes), so the Studio needs its backend and the release binary:
 
 | Stage | Name | Key Functionality |
 | :--- | :--- | :--- |

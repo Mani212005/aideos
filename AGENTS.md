@@ -242,7 +242,7 @@ File Description: This file defines the core guidelines, coding principles, and 
 - Keep `linkedClipId` symmetric between a video clip and its footage audio clip.
 - Never write a derived subtitle clip (id `clip-sub-<n>-...`) out.
 - `FilmView` renders `videoClips` behind everything and `overlayClips` above.
-- One render tree serves the editor preview and the Remotion CLI export.
+- The editor preview is drawn by the native renderer (`backend/preview/`), the same frames the native export draws.
 - In `importMediaAssetToLayeredFilm`, always use the `layer-audio-footage` lane for footage audio.
 - Never fall back to `layer-audio-spine`.
 - `/api/media/upload` probes width, height and fps with a second `ffprobe` call.
