@@ -1,7 +1,7 @@
 /**
  * File Description: Comprehensive test suite for Phase 3 Scene Compiler (C-1 through C-14).
  * Covers dense frame generation, layer sorting, deterministic compilation, C-6 hand-computed kinematics,
- * D1 rotating sub-groups, D5 depth crossing, C-14 rest-hold gap anchoring, and Phase 0 performance benchmarks.
+ * the refusal of retired SVG sub-groups, D5 depth crossing, C-14 rest-hold gap anchoring, and Phase 0 performance benchmarks.
  * Inputs and outputs: scene graph structures and keyframes -> compile output test assertions.
  * Used by: npm test.
  */
@@ -40,18 +40,6 @@ function makeValidScene(): Scene {
         scale: 1.0,
         rotation: 0,
         opacity: 1.0,
-        subGroups: [
-          {
-            elementId: "wheel-front",
-            pivot: { x: 100, y: 100 },
-            degreesPerSecond: 360,
-          },
-          {
-            elementId: "wheel-rear",
-            pivot: { x: 300, y: 100 },
-            degreesPerSecond: 360,
-          },
-        ],
       },
     ],
     actors: [],
@@ -116,45 +104,12 @@ test("C-3: Compilation is deterministic: two compiles of the same scene are deep
 // C-10: D5 Depth Crossing: Actor moving in Y crossing static actor swaps render order at EXACT crossing frame
 
 
-// C-11: D1 Constant Rotation: asset with degreesPerSecond: 360 reaches 360° after exactly fps frames
-test("C-11: D1 Constant Rotation: asset with degreesPerSecond: 360 reaches 360° after exactly fps (30) frames", () => {
+// C-11: SVG sub-group rotation (D1) is retired (owner decision 2 of the Remotion removal, option A): compiling a scene that
+// still carries one fails with the migration to a `rotate` animation clip, never silently without the motion.
+test("C-11: a scene with a retired SVG sub-group fails to compile and names the migration", () => {
   const scene = makeValidScene();
-  const compiled = compileScene(scene);
-
-  const frame0 = compiled.frames[0].entities.find((e) => e.entityId === "prop-bicycle")!;
-  const wheel0 = frame0.subGroupRotations!.find((s) => s.elementId === "wheel-front")!;
-  assert.equal(wheel0.degrees, 0);
-
-  const frame30 = compiled.frames[30].entities.find((e) => e.entityId === "prop-bicycle")!;
-  const wheel30 = frame30.subGroupRotations!.find((s) => s.elementId === "wheel-front")!;
-  assert.equal(wheel30.degrees, 360, "Must reach exactly 360 deg after 30 frames (1 second)");
-});
-
-// C-12: D1 Keyframed Rotation: asset with track produces interpolated values at sampled frames
-test("C-12: D1 Keyframed Rotation: asset with keyframed track produces exact interpolated values", () => {
-  const scene = makeValidScene();
-  scene.props[0].subGroups = [
-    {
-      elementId: "wheel-front",
-      pivot: { x: 100, y: 100 },
-      track: {
-        trackId: "rot",
-        keyframes: [
-          { frame: 0, value: 0 },
-          { frame: 45, value: 180 },
-          { frame: 89, value: 0 },
-        ],
-      },
-    },
-  ];
-
-  const compiled = compileScene(scene);
-  const frame45 = compiled.frames[45].entities.find((e) => e.entityId === "prop-bicycle")!;
-  const wheel45 = frame45.subGroupRotations!.find((s) => s.elementId === "wheel-front")!;
-  assert.ok(
-    Math.abs(wheel45.degrees - 180) < 1e-3,
-    `Keyframed rotation at frame 45 must equal 180 deg (got: ${wheel45.degrees})`,
-  );
+  scene.props[0].subGroups = [{ elementId: "wheel-front", pivot: { x: 100, y: 100 }, degreesPerSecond: 360 }];
+  assert.throws(() => compileScene(scene), /SCENE_VALIDATION_FAILED: \[Rule 15\] Asset "prop-bicycle": SVG sub-group rotation \(subGroups\) is retired: rotate the element with a linear "rotate" clip/);
 });
 
 // C-13: D5 DOM Key Stability: Entity IDs remain invariant and uniquely keyed across depth crossings

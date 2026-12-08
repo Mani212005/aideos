@@ -110,9 +110,26 @@ conflict with no correct answer, so it fails rather than picking a winner.
 an id the document does not declare. Pass `loadSceneAssets(scene).elementIdsByAssetId` to
 `compileScene` as `assetElementIds` to get the same check at compile time.
 
-`validateScene` also rejects any scene containing actors (Rule 21): character rigs are not
-supported by the renderer, which currently supports SVG backgrounds and props only. The film schema
-(`schema.ts`) refuses them first, so a parsed film never carries one.
+`validateScene` also rejects any scene containing actors (Rule 21) or an asset with `subGroups`
+(Rule 15). The film schema (`schema.ts`) refuses both first, so a parsed film never carries one. See
+"Retired scene fields" below for why and how to migrate.
+
+## Retired scene fields
+
+The legacy 2D actor rigs (`scene.actors`) and SVG sub-group rotation (`asset.subGroups`) are
+retired (owner decision 2 of the Remotion removal, option A, December 2026). No shipped film,
+template or fixture used either, and neither is drawn by the native renderer. The fields stay in
+the schema only so that an old film fails with a message that names the migration, instead of
+losing the motion silently.
+
+- **`scene.actors`**: put characters in `cast` plus `performances` on a Three stage
+  (`scene.renderer: "three"`, see `docs/CHARACTER_ENGINE.md`). An empty `actors: []` still parses.
+- **`asset.subGroups`**: spin the element with a clip in the asset's `animation` timeline. A
+  sub-group `{ elementId, pivot, degreesPerSecond }` becomes
+  `{ clipId, targets: [elementId], property: "rotate", origin: pivot, from: 0, to: degreesPerSecond * durationFrames / fps, startFrame: 0, durationFrames, easing: "linear" }`.
+  A keyframed sub-group `track` becomes one `rotate` clip per keyframe segment, each from the
+  previous key's value to the next (the old track ran a Catmull-Rom spline through the keys; pick
+  each clip's easing to taste).
 
 ## Scene camera
 

@@ -121,25 +121,6 @@ export const SceneView: React.FC<SceneViewProps> = ({
     }
 
     if (doc) {
-      // Sub-group rotation (D1) rides on top of the compiled element states so an asset can spin
-      // one of its own groups while its other elements run custom animation clips.
-      const elementStates = { ...(entity.elementStates ?? {}) };
-      for (const sg of entity.subGroupRotations ?? []) {
-        const existing = elementStates[sg.elementId];
-        elementStates[sg.elementId] = {
-          translateX: existing?.translateX ?? 0,
-          translateY: existing?.translateY ?? 0,
-          scaleX: existing?.scaleX ?? 1,
-          scaleY: existing?.scaleY ?? 1,
-          rotate: (existing?.rotate ?? 0) + sg.degrees,
-          opacity: existing?.opacity ?? 1,
-          drawOn: existing?.drawOn ?? 1,
-          opacityDriven: existing?.opacityDriven ?? false,
-          originX: existing?.originX ?? 0,
-          originY: existing?.originY ?? 0,
-        };
-      }
-
       return (
         <g
           key={entity.entityId}
@@ -150,7 +131,7 @@ export const SceneView: React.FC<SceneViewProps> = ({
         >
           {renderSvgNodes(doc.children, {
             instanceId: entity.entityId,
-            elementStates,
+            elementStates: entity.elementStates ?? {},
           })}
         </g>
       );
@@ -170,7 +151,7 @@ export const SceneView: React.FC<SceneViewProps> = ({
     }
 
     // No usable artwork: draw the neutral placeholder prop so a missing asset is visible in the
-    // frame rather than silently absent, and still honours its transform and sub-rotations.
+    // frame rather than silently absent, and still honours its transform.
     return (
       <g
         key={entity.entityId}
@@ -182,18 +163,6 @@ export const SceneView: React.FC<SceneViewProps> = ({
         <rect x="-4" y="-180" width="8" height="180" fill={palette.muted} />
         <circle cx="0" cy="0" r="35" fill={palette.surface} stroke={palette.ink} strokeWidth="4" />
         <circle cx="0" cy="0" r="14" fill={accentColor} />
-
-        {entity.subGroupRotations?.map((sg) => (
-          <g
-            key={sg.elementId}
-            id={`subgroup-${entity.entityId}-${sg.elementId}`}
-            transform={`rotate(${sg.degrees})`}
-          >
-            <path d="M0 -15 L15 -70 Q0 -90 -15 -70 Z" fill={accentColor} stroke={palette.ink} strokeWidth="2" />
-            <path d="M0 -15 L15 -70 Q0 -90 -15 -70 Z" transform="rotate(120)" fill={accentColor} stroke={palette.ink} strokeWidth="2" />
-            <path d="M0 -15 L15 -70 Q0 -90 -15 -70 Z" transform="rotate(240)" fill={accentColor} stroke={palette.ink} strokeWidth="2" />
-          </g>
-        ))}
       </g>
     );
   };

@@ -1,7 +1,8 @@
 /**
  * File Description: Pure deterministic compiler for the Aideos 2D Scene Graph (Phase 3).
- * Compiles background and prop assets, environment sub-rotation (D1), custom
- * element-level SVG animation timelines, per-frame derived layering (D5), and camera tracks into dense execution data. Character rigs are not supported.
+ * Compiles background and prop assets, custom element-level SVG animation timelines, per-frame derived
+ * layering (D5), and camera tracks into dense execution data. The legacy 2D actors and SVG sub-group rotation are retired
+ * (the scene schema refuses both).
  * Inputs and outputs: raw Scene data and animation tracks -> compiled dense per-frame animation state.
  * Used by: src/dl/scene/SceneClip.tsx, backend/scene/compile.test.ts.
  */
@@ -33,7 +34,6 @@ export interface CompiledEntity {
   resolvedLayer: number;
   layerSource: "explicit" | "derived";
   transform: CompiledEntityTransform;
-  subGroupRotations?: Array<{ elementId: string; degrees: number }>; // D1
   /** Resolved custom SVG animation state for this frame, keyed by element id inside the asset. */
   elementStates?: Record<string, SvgElementState>;
 }
@@ -100,7 +100,7 @@ export function compileScene(scene: Scene, options: CompileOptions = {}): Compil
 
   // 3. Pre-compile Asset Transforms
 
-  // assetId -> { x: number[], y: number[], scale: number[], rotation: number[], opacity: number[], subGroups: ... }
+  // assetId -> { x: number[], y: number[], scale: number[], rotation: number[], opacity: number[] }
   const assetCurves: Map<
     string,
     {
@@ -109,7 +109,6 @@ export function compileScene(scene: Scene, options: CompileOptions = {}): Compil
       scale: number[];
       rotation: number[];
       opacity: number[];
-      subGroups?: Array<{ elementId: string; angles: number[] }>;
     }
   > = new Map();
 
@@ -145,44 +144,12 @@ export function compileScene(scene: Scene, options: CompileOptions = {}): Compil
     const rotCurve = interpolateTrack("rotation", asset.rotation ?? 0);
     const opCurve = interpolateTrack("opacity", asset.opacity ?? 1.0);
 
-    // D1 Subgroups
-    let subGroupCurves: Array<{ elementId: string; angles: number[] }> | undefined;
-    if (asset.subGroups && asset.subGroups.length > 0) {
-      subGroupCurves = [];
-      for (const sg of asset.subGroups) {
-        const angles = new Array<number>(totalFrames);
-        if (typeof sg.degreesPerSecond === "number") {
-          // Constant velocity: angle = (frame / fps) * degPerSec
-          for (let f = 0; f < totalFrames; f++) {
-            angles[f] = (f / fps) * sg.degreesPerSecond;
-          }
-        } else if (sg.track && sg.track.keyframes.length > 0) {
-          const splineKnots = sg.track.keyframes.map((k) => ({
-            t: totalFrames > 1 ? k.frame / (totalFrames - 1) : 0,
-            val: k.value,
-          }));
-          if (splineKnots[0].t > 0) splineKnots.unshift({ t: 0, val: splineKnots[0].val });
-          if (splineKnots[splineKnots.length - 1].t < 1) {
-            splineKnots.push({ t: 1, val: splineKnots[splineKnots.length - 1].val });
-          }
-          for (let f = 0; f < totalFrames; f++) {
-            const normT = totalFrames > 1 ? f / (totalFrames - 1) : 0;
-            angles[f] = evaluateCatmullRomSpline(splineKnots, normT);
-          }
-        } else {
-          angles.fill(0);
-        }
-        subGroupCurves.push({ elementId: sg.elementId, angles });
-      }
-    }
-
     assetCurves.set(asset.assetId, {
       x: xCurve,
       y: yCurve,
       scale: scaleCurve,
       rotation: rotCurve,
       opacity: opCurve,
-      subGroups: subGroupCurves,
     });
   }
 
@@ -234,10 +201,6 @@ export function compileScene(scene: Scene, options: CompileOptions = {}): Compil
           rotation: ac.rotation[f],
           opacity: ac.opacity[f],
         },
-        subGroupRotations: ac.subGroups?.map((sg) => ({
-          elementId: sg.elementId,
-          degrees: sg.angles[f],
-        })),
         elementStates: assetElementStates.get(scene.background.assetId)?.[f],
       });
     }
@@ -264,10 +227,6 @@ export function compileScene(scene: Scene, options: CompileOptions = {}): Compil
             rotation: ac.rotation[f],
             opacity: ac.opacity[f],
           },
-          subGroupRotations: ac.subGroups?.map((sg) => ({
-            elementId: sg.elementId,
-            degrees: sg.angles[f],
-          })),
           elementStates: assetElementStates.get(prop.assetId)?.[f],
         });
       }

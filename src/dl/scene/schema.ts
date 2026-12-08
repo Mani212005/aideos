@@ -3,7 +3,8 @@
  * assets and pictures, driven by declarative animation clips and a camera track). `scene/types.ts` derives
  * every scene type from these schemas, so the shape a film is parsed to and the shape the compiler and
  * renderers read cannot drift apart. Structure lives here; the semantic rules (frame order, track ids,
- * sub-group targets, resources) stay in validateScene.ts and validateStage.ts.
+ * resources) stay in validateScene.ts and validateStage.ts. The retired legacy fields (2D `actors` and SVG
+ * `subGroups`) stay in the schema only to refuse a film that still carries them, with the migration in the message.
  * Inputs and outputs: raw scene JSON -> parsed scene data (sceneSchema) and the schemas its parts are built from.
  * Used by: src/dl/schema.ts (film.scene), src/dl/scene/types.ts (derived types).
  */
@@ -59,17 +60,11 @@ export const trackSchema = z.object({
   continuity: z.enum(["C0", "C1"]).optional(),
 });
 
-/** D1: One rotating sub-group per environment asset (wheels, fans, cogs). */
-export const rotatingSubGroupSchema = z.object({
-  /** SVG element id within this asset's document. */
-  elementId: z.string(),
-  /** Rotation pivot in the asset's local coordinate space. */
-  pivot: vec2Schema,
-  /** Constant angular velocity in degrees per second. Use this OR track, not both. */
-  degreesPerSecond: z.number().optional(),
-  /** Keyframed rotation in degrees. Use this OR degreesPerSecond, not both. */
-  track: trackSchema.optional(),
-});
+/**
+ * Why a scene asset may not carry `subGroups` any more (retired with the legacy 2D actors, owner decision 2 of the Remotion
+ * removal, option A): spin an element with a `rotate` clip in the asset's `animation` instead (src/dl/scene/README.md).
+ */
+export const RETIRED_SUB_GROUPS_MESSAGE = "SVG sub-group rotation (subGroups) is retired: rotate the element with a linear \"rotate\" clip in the asset's animation, its origin at the old pivot (src/dl/scene/README.md, Retired scene fields)";
 
 /** A stable directory name for a supplied picture's original and source record. */
 export const exhibitIdSchema = z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/).max(64);
@@ -112,8 +107,8 @@ export const environmentAssetSchema = z.object({
   opacity: z.number().min(0).max(1),
   /** Track ids: "x" | "y" | "scale" | "rotation" | "opacity". */
   tracks: z.array(trackSchema).optional(),
-  /** D1: Multiple rotating sub-groups per asset (e.g. front + rear bicycle wheels). */
-  subGroups: z.array(rotatingSubGroupSchema).optional(),
+  /** Retired (see RETIRED_SUB_GROUPS_MESSAGE): kept only so a film that still carries sub-groups fails with the migration, not silently. */
+  subGroups: z.array(z.unknown()).max(0, RETIRED_SUB_GROUPS_MESSAGE).optional(),
   /**
    * Custom element-level SVG animation for this asset: which elements of its SVG document move,
    * along which property, over which frames. See svgAnimation.ts for the clip format.
@@ -156,6 +151,6 @@ export const sceneSchema = z.object({
   camera: cameraTrackSchema.optional(),
   background: environmentAssetSchema,
   props: z.array(environmentAssetSchema),
-  /** Legacy 2D actors: no rig renders them, so a scene carries none. Characters are `cast` plus `performances`. */
-  actors: z.array(z.unknown()).max(0, "2D actors are not rendered; put characters in cast and performances (src/dl/scene/README.md)").default([]),
+  /** Retired legacy 2D actors: no rig renders them, so a scene carries none. Characters are `cast` plus `performances`. */
+  actors: z.array(z.unknown()).max(0, "2D actors are retired and not rendered; put characters in cast and performances on a Three stage (src/dl/scene/README.md, Retired scene fields)").default([]),
 }).strict();

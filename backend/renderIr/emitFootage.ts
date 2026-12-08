@@ -6,9 +6,9 @@
 
 import type { Block, Film, Shot } from "../../src/dl/schema";
 import { resolveCaptionPlacement } from "../../src/dl/captionPlacement";
-import { camAt, lookBox, projectBox, type TimedShot } from "../../src/dl/camera";
+import type { TimedShot } from "../../src/dl/camera";
 import type { Format } from "../../src/dl/fullScreenHeroLayout";
-import { easeExpo, frames, MS } from "../../src/dl/motion";
+import { stagePanelAt, type PanelRect } from "../../src/dl/stagePanel";
 import type { Asset } from "./schema";
 
 /** The AnalogyInset block. */
@@ -92,13 +92,8 @@ export function analogyInsetReasons(film: Film, timeline: TimedShot[], t: TimedS
   return reasons;
 }
 
-/** A rectangle in render pixels. */
-export interface PanelRect {
-  x: number;
-  y: number;
-  w: number;
-  h: number;
-}
+/** A rectangle in render pixels (the shared stage panel's box type). */
+export type { PanelRect };
 
 /** The panel a footage hero fills at one film frame: its box in render pixels (Film.tsx's unsnapped `left`, `top`, `width`, `height`) and the panel's opacity. */
 export interface HeroPanel {
@@ -106,37 +101,19 @@ export interface HeroPanel {
   opacity: number;
 }
 
-/** Film.tsx's `CLOSE_MS`: how long a panel takes to close at the end of its shot. */
-const PANEL_CLOSE_MS = 420;
+/** A hero's panel ignores the margins (it fills the frame, or grows to fill it), so it is read with none. */
+const NO_MARGIN = { top: 0, right: 0, bottom: 0, left: 0 };
 
 /**
- * The panel Film.tsx's `Stage` gives a footage hero's shot at a film frame (`hasHero`): the whole frame on a `frame` stage; on an
- * `anchor` stage a panel that grows from its seed (a scene film: the frame
- * shrunk by 4% each side; a node-graph film: the box of the nodes the shot looks at, projected through the camera at the
- * shot's last frame) to the whole frame with the ease-out-expo `open` over the camera move and back over the shot's last
- * 420 ms (`close`). Off a cut (a `cut` move, the first shot or a `frame` stage) the panel's opacity is
- * `min(1, 1.4 * open) * (1 - close)`. Past the shot's last frame (the last shot, held under the end card) the panel stays as
- * Film.tsx froze it.
+ * The panel Film.tsx's `Stage` gives a footage hero's shot at a film frame (`hasHero`), read from the shared stage panel
+ * (src/dl/stagePanel.ts): the whole frame on a `frame` stage; on an `anchor` stage a panel that grows from its seed to the whole
+ * frame over the camera move and back over the shot's last 420 ms, fading open and closed off a cut. Past the shot's last frame
+ * (the last shot, held under the end card) the panel stays as Film.tsx froze it.
  */
 export function heroPanelAt(film: Film, timeline: TimedShot[], t: TimedShot, frame: number, size: { width: number; height: number }): HeroPanel {
-  const shot = t.shot;
-  const { width, height } = size;
-  const target = { x: 0, y: 0, w: width, h: height };
-  const f = Math.min(frame, t.to - 1);
-  const isCut = shot.move === "cut" || t.index === 0 || shot.stage === "frame";
-  const openFrames = frames(MS.move, film.fps);
-  const closeFrames = frames(PANEL_CLOSE_MS, film.fps);
-  const open = isCut ? 1 : easeExpo((f - t.from) / openFrames);
-  const close = isCut ? 0 : easeExpo((f - (t.to - closeFrames)) / closeFrames);
-  const clamp01 = (v: number) => Math.max(0, Math.min(1, v));
-  const opacity = isCut ? 1 : clamp01(open * 1.4) * (1 - clamp01(close));
-  if (shot.stage !== "anchor") return { rect: target, opacity };
-  const seed = film.scene
-    ? { x: target.x + target.w * 0.04, y: target.y + target.h * 0.04, w: target.w * 0.92, h: target.h * 0.92 }
-    : projectBox(lookBox(film, shot), camAt(film, timeline, t.to - 1, size), size);
-  const grow = clamp01(open) * (1 - clamp01(close));
-  const mix = (a: number, b: number) => a + (b - a) * grow;
-  return { rect: { x: mix(seed.x, target.x), y: mix(seed.y, target.y), w: mix(seed.w, target.w), h: mix(seed.h, target.h) }, opacity };
+  const format = size.width < size.height ? "reel" : "long";
+  const { rect, opacity } = stagePanelAt(film, timeline, t, Math.min(frame, t.to - 1), { ...size, format, margin: NO_MARGIN });
+  return { rect, opacity };
 }
 
 /**

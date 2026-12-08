@@ -1,14 +1,15 @@
 /**
  * File Description: Comprehensive semantic validator for Aideos Scene Graph data (Phase 1).
- * Rejects unsupported actor rigs before applying scene integrity rules, custom SVG animation
- * timeline rules (Rule 20), and picture assets (Rule 11 with src/dl/scene/raster.ts: one pinned PNG, its one element
- * moved by placement, scale, rotation and opacity clips only).
+ * Rejects the retired legacy fields (2D actor rigs, Rule 21; SVG sub-group rotation, Rule 15) before or alongside the
+ * scene integrity rules, custom SVG animation timeline rules (Rule 20), and picture assets (Rule 11 with
+ * src/dl/scene/raster.ts: one pinned PNG, its one element moved by placement, scale, rotation and opacity clips only).
  * 100% pure TypeScript validator with zero Node runtime dependencies.
  * Inputs and outputs: Scene data object -> validation diagnostics and errors.
  * Used by: backend/scene/validateSceneNode.ts, backend/scene/scene.test.ts.
  */
 
 import type { Scene, EnvironmentAsset, Track } from "./types";
+import { RETIRED_SUB_GROUPS_MESSAGE } from "./schema";
 import { validateSvgTimeline } from "./svgAnimation";
 import { validateStage } from "./validateStage";
 import { rasterSourceProblems, rasterElementIds } from "./raster";
@@ -57,14 +58,14 @@ export function validateScene(scene: Scene): ValidationResult {
     });
   }
 
-  // Actor tracks have no renderer yet, so reject them before validating or compiling the rest of the scene.
+  // Legacy 2D actors are retired (no renderer draws them), so reject them before validating or compiling the rest of the scene.
   if (Array.isArray(scene.actors) && scene.actors.length > 0) {
     return {
       isValid: false,
       errors: scene.actors.map(actorInstanceId).map((instanceId) => ({
         rule: UNSUPPORTED_ACTOR_RULE,
         entityId: instanceId,
-        message: `Actor "${instanceId || "(missing instanceId)"}" cannot be rendered: character rigs are not supported; scene rendering currently supports SVG backgrounds and props only.`,
+        message: `Actor "${instanceId || "(missing instanceId)"}" cannot be rendered: character rigs are not supported; scene rendering currently supports SVG backgrounds and props only. Legacy 2D actors are retired: put characters in cast and performances on a Three stage (src/dl/scene/README.md, Retired scene fields).`,
       })),
       warnings,
     };
@@ -145,7 +146,7 @@ export function validateScene(scene: Scene): ValidationResult {
     }
   };
 
-  // Rule 10, 11, 15, 16: Validate environment assets
+  // Rule 10, 11, 15: Validate environment assets
   for (const asset of allAssets) {
     // Rule 10: opacity in [0, 1], scale > 0
     if (asset.opacity !== undefined && (asset.opacity < 0 || asset.opacity > 1 || isNaN(asset.opacity))) {
@@ -173,9 +174,6 @@ export function validateScene(scene: Scene): ValidationResult {
         });
       }
       for (const message of rasterSourceProblems(asset.assetId, asset.raster)) errors.push({ rule: 11, entityId: asset.assetId, message });
-      if (asset.subGroups?.length) {
-        errors.push({ rule: 11, entityId: asset.assetId, message: `Asset "${asset.assetId}" is a picture, which has no sub-groups to rotate` });
-      }
     } else if (!asset.svgSource) {
       errors.push({
         rule: 11,
@@ -195,41 +193,9 @@ export function validateScene(scene: Scene): ValidationResult {
       for (const tr of asset.tracks) validateTrack(tr, asset.assetId, tr.trackId);
     }
 
-    // Rules 15, 16: D1 RotatingSubGroups
-    if (asset.subGroups && Array.isArray(asset.subGroups)) {
-      const subGroupElementIds = new Set<string>();
-      for (const sg of asset.subGroups) {
-        // Rule 15: Exactly one of degreesPerSecond or track
-        const hasDegPerSec = typeof sg.degreesPerSecond === "number";
-        const hasTrack = Boolean(sg.track);
-        if ((hasDegPerSec && hasTrack) || (!hasDegPerSec && !hasTrack)) {
-          errors.push({
-            rule: 15,
-            entityId: asset.assetId,
-            message: `RotatingSubGroup "${sg.elementId}" on asset "${asset.assetId}" must specify exactly one of degreesPerSecond or track`,
-          });
-        }
-        if (sg.track) {
-          validateTrack(sg.track, asset.assetId, `subGroup-${sg.elementId}`);
-        }
-
-        // Rule 16: Unique elementId within asset and exists in SVG document
-        if (!sg.elementId) {
-          errors.push({
-            rule: 16,
-            entityId: asset.assetId,
-            message: `RotatingSubGroup on asset "${asset.assetId}" missing required elementId`,
-          });
-        } else if (subGroupElementIds.has(sg.elementId)) {
-          errors.push({
-            rule: 16,
-            entityId: asset.assetId,
-            message: `Duplicate RotatingSubGroup elementId "${sg.elementId}" on asset "${asset.assetId}"`,
-          });
-        } else {
-          subGroupElementIds.add(sg.elementId);
-        }
-      }
+    // Rule 15: SVG sub-group rotation is retired (the scene schema refuses it too); a scene built in code still says why.
+    if (Array.isArray(asset.subGroups) && asset.subGroups.length > 0) {
+      errors.push({ rule: 15, entityId: asset.assetId, message: `Asset "${asset.assetId}": ${RETIRED_SUB_GROUPS_MESSAGE}` });
     }
 
     // Rule 20: Custom element-level SVG animation timeline is internally consistent.
