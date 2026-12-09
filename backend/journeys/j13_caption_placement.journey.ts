@@ -4,7 +4,8 @@
  * Move-captions mode, scope-tab, wide-outline and locked-drag steps are replaced by click-select-drag steps. The save, undo,
  * reload, lock-persistence, AI-panel and preview-equals-export (2 px) checks are unchanged. Owner feedback on V10 (caption box hugs its text): every caption phrase of the film is measured in both formats, no row overflows the card and an auto-width card keeps the fixed 29 px inset on both sides within 1 px. Slice 8: the Studio preview is drawn by the native
  * renderer, so the export side of preview-equals-export is the native export (a cold `aideos-render` still and an `aideos-render video` mp4),
- * the preview must also match the native still at the SSIM parity bar, and the caption-hug check measures the word boxes the native renderer painted.
+ * the preview must also match the native still at the SSIM parity bar, and the caption-hug check measures the word boxes the native renderer painted,
+ * reading each sampled frame only once the preview has drawn that exact frame (the native preview draws asynchronously).
  * Inputs and outputs: deterministic short narrated film and native Chrome pointer events -> saved independent placements and matching preview/export pixels.
  * Used by: npm run test:journeys and the journeys CI job.
  */
@@ -114,7 +115,24 @@ async function assertRingHugsCard(page: StudioPage): Promise<void> {
   for (let i = 0; i < 4; i++)
     assert.ok(Math.abs(boxes.ring[i] - boxes.card[i]) <= 1, `selection ring must hug the rendered card: ${boxes.ring.join(",")} vs ${boxes.card.join(",")}`);
 }
-// Seeks the parity preview page every few frames and measures each visible caption phrase's rows against its card: no row may overflow the card, and for a content-sized card the widest row's margin on both sides equals the fixed horizontal inset (28 px padding + 1 px border) within 1 px.
+// Seeks the parity preview page with its own button and resolves once the native preview has drawn that exact frame and
+// committed its caption cards. The native preview fetches each exact frame (and the caption boxes that come with it)
+// asynchronously and coalesces seeks, so the caption DOM read right after a seek belongs to an older frame; on a slow
+// runner a whole sweep then sees only one or two drawn frames. Waits on animation frames in the page, not by polling, and
+// under the 30 s DevTools command timeout.
+async function seekDrawn(page: StudioPage, frame: number): Promise<void> {
+  const drawn = await page.eval<boolean>(
+    `(() => {
+      document.getElementById("frame").value = ${frame};
+      document.getElementById("seek").click();
+      const deadline = performance.now() + 25000;
+      const done = () => document.querySelector("canvas[data-stage-frame]")?.getAttribute("data-stage-frame") === "${frame}" && document.querySelector("[data-film-preview]")?.getAttribute("data-preview-state") === "ready";
+      return new Promise((resolve) => { const check = () => done() ? resolve(true) : performance.now() > deadline ? resolve(false) : requestAnimationFrame(check); check(); });
+    })()`,
+  );
+  assert.ok(drawn, `the preview did not draw the exact frame ${frame} within 25 s`);
+}
+// Seeks the parity preview page every few frames, waits until each exact frame is drawn, and measures each visible caption phrase's rows against its card: no row may overflow the card, and for a content-sized card the widest row's margin on both sides equals the fixed horizontal inset (28 px padding + 1 px border) within 1 px.
 async function assertCaptionCardsHugText(
   page: StudioPage,
   format: "long" | "reel",
@@ -123,9 +141,7 @@ async function assertCaptionCardsHugText(
   const frameCount = totalFrames(buildTimeline(film(), film().voiceover?.durationSec));
   const seen = new Map<string, { rows: number }>();
   for (let frame = 0; frame < frameCount; frame += 5) {
-    await page.eval(
-      `(() => { document.getElementById("frame").value = ${frame}; document.getElementById("seek").click(); return new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))); })()`,
-    );
+    await seekDrawn(page, frame);
     const measured = await page.eval<{
       text: string; card: [number, number]; rows: Array<[number, number]>;
     } | null>(

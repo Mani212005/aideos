@@ -63,9 +63,26 @@ function clock(seconds: number): string {
   return `${String(Math.floor(s / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`;
 }
 
-/** Compares two caption card lists by value, so an unchanged frame does not re-render the overlay. */
+/** Compares two caption card lists by every value the overlay renders (box, text, fade opacity and word boxes), so an unchanged frame does not re-render the overlay. Opacity must count: a phrase first drawn mid-fade keeps its box and text on later frames, and would otherwise keep that faded opacity for its whole run. */
 function sameCards(a: PreviewCaptionCard[], b: PreviewCaptionCard[]): boolean {
-  return a.length === b.length && a.every((c, i) => c.left === b[i].left && c.top === b[i].top && c.right === b[i].right && c.bottom === b[i].bottom && c.text === b[i].text);
+  return (
+    a.length === b.length &&
+    a.every((c, i) => {
+      const d = b[i];
+      return (
+        c.left === d.left &&
+        c.top === d.top &&
+        c.right === d.right &&
+        c.bottom === d.bottom &&
+        c.text === d.text &&
+        c.opacity === d.opacity &&
+        c.phraseStartFrame === d.phraseStartFrame &&
+        c.phraseEndFrame === d.phraseEndFrame &&
+        c.words.length === d.words.length &&
+        c.words.every((w, j) => w.left === d.words[j].left && w.top === d.words[j].top && w.right === d.words[j].right && w.bottom === d.words[j].bottom && w.text === d.words[j].text)
+      );
+    })
+  );
 }
 
 /** The native preview of a film in one format, driven by a PreviewController. */
