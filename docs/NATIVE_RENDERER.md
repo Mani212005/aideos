@@ -803,7 +803,7 @@ painted box (the tag chip) is snapped to whole pixels, `box-shadow` is a Gaussia
 40 px shadow and 13.75 for 28 px against Remotion's Chrome), an outer shadow is cut out of the box and an inset one kept in
 the padding box, and `backdrop-filter: blur(12px)` is a blurred copy (deviation 12) of what lies behind the card, the
 canvas colour and the edges that pass under it, cut to the card (a lit card is 6 to 18% opaque, so it shows; since P2.2c only what is inside the card, mirrored at its edges, see below). The chip
-asks for JetBrains Mono 600, which `tokens.ts` does not load, so Chrome draws 700 and so does the canvas. Remotion's
+asks for JetBrains Mono 600, which `remotionTokens.ts` does not load, so Chrome draws 700 and so does the canvas. Remotion's
 `interpolateColors` (channels rounded, alpha to three decimals) is reproduced, one hold keyframe per change.
 
 Every render job uses it for a node-graph film (the flat camera since P2.2c, every camera angle since P2.3; see below). Measured on
