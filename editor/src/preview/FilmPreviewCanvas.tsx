@@ -63,9 +63,9 @@ function clock(seconds: number): string {
   return `${String(Math.floor(s / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`;
 }
 
-/** Compares two caption card lists by value, so an unchanged frame does not re-render the overlay. */
+/** Compares two caption card lists by value, so an unchanged frame does not re-render the overlay. The opacity counts: a phrase fades in and out while its text and box stay put. */
 function sameCards(a: PreviewCaptionCard[], b: PreviewCaptionCard[]): boolean {
-  return a.length === b.length && a.every((c, i) => c.left === b[i].left && c.top === b[i].top && c.right === b[i].right && c.bottom === b[i].bottom && c.text === b[i].text);
+  return a.length === b.length && a.every((c, i) => c.left === b[i].left && c.top === b[i].top && c.right === b[i].right && c.bottom === b[i].bottom && c.text === b[i].text && c.opacity === b[i].opacity);
 }
 
 /** The native preview of a film in one format, driven by a PreviewController. */
