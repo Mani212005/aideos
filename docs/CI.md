@@ -57,7 +57,7 @@ The seven character and Three-stage suites run unchanged under `backend/journeys
 | `backend/review/stageTruth.test.ts` | `backend/journeys/stage_review_truth.journey.ts` |
 | `backend/pipeline/characterResume.test.ts` | `backend/journeys/character_resume.journey.ts` |
 
-Both `test:journeys` and `scripts/ci.ts` select every `backend/journeys/**/*.journey.ts` serially, and the workflow journeys job invokes that same CI job on every PR and main push, now as three parallel shards that together select the same files. Their assertions, thresholds and timeouts are preserved.
+Both `test:journeys` and `scripts/ci.ts` select every `backend/journeys/**/*.journey.ts` serially, and the workflow journeys job invokes that same CI job on every main push and every PR that is not skipped by the `changes` job (see [Changed files and skipped jobs](#changed-files-and-skipped-jobs)), now as three parallel shards that together select the same files. Their assertions, thresholds and timeouts are preserved.
 
 ### Journeys shards
 
