@@ -169,6 +169,6 @@ test("all-green is still the one required check and fails unless the aggregate j
   assert.equal(allGreen.if, "always()");
   const text = JSON.stringify(allGreen);
   assert.match(text, /needs\.journeys\.result/);
-  assert.match(text, /test \\"\$\{RESULTS\}\\" = \\"success success success success success\\"/);
+  // The exact pass and skip rules of the all-green script are run in scripts/ci.test.ts.
   assert.ok(!Object.keys(ci.jobs).some((k) => /^journeys-/.test(k)), "no second journeys job name that branch protection would have to learn");
 });

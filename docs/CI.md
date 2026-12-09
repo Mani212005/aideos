@@ -27,13 +27,13 @@ runs the npm form. See [Toolchain switch (bun or npm)](#toolchain-switch-bun-or-
 
 | Job | Steps | Runs |
 | --- | --- | --- |
-| `changes` | `scripts/ciChanges.mjs`: lists changed files grouped by area, computes shadow mode decisions and reasons for journeys and legacy, and reports shadow PR risk rating | every PR and push to main |
+| `changes` | `scripts/ciChanges.mjs`: lists changed files grouped by area, decides whether `journeys` and `legacy` are needed on a pull request and why, and reports a shadow PR risk rating | every PR and push to main |
 | `static` | file headers, every test file is wired, eslint (src, backend, scripts, `editor/src`, `editor/vite.config.ts`, `test_fixtures/stillTalking`), `tsc` root (`scripts/typecheck_tracked.ts`: the root tsconfig's own files and options, narrowed to git-tracked files, so untracked or gitignored scratch such as film packages under `videos/` never fails lint, CI or a release), oxlint editor, editor build (`tsc -b` plus vite), `ruff check`, `ruff format --check` | every PR and push to main |
 | `unit` | warm the system Chrome (`scripts/warmChrome.ts`), `bun run test` (every `*.test.ts` under `backend/` and `scripts/`, found by glob), native Render IR and renderer tests (`cargo test --locked --manifest-path native/Cargo.toml`), `validate` on the example film, `design:check` on the fixture packages, `eval:look` (every committed look plan parses), `eval:visuals`, `performance:check` | every PR and push to main |
-| `journeys` (3 shards) | each shard: install ffmpeg, tesseract and the browser libraries (the pictures journey needs tesseract for the OCR design rule), restore the Rust cache and build the release `aideos-render` (the render jobs of the Three-stage journeys, cel or dots-v1, one performer or several, draw natively), warm the system Chrome (`scripts/warmChrome.ts`), `bun run test:journeys` (real pipeline, character and Three-stage checks, and real renders, including browser journeys for AI edit apply, new-project script save, and screenplay input gating; any todo case fails the job) and `bun run smoke:studio` (real studio: scrub, split, undo and redo, autosave, reload); the three shards split these between them (see [Journeys shards](#journeys-shards)) | every PR and push to main |
-| `legacy` | `bun run test:legacy`: golden frames of the films that existed before the 3D work; compares committed Linux baselines | every PR and push to main, Linux only |
+| `journeys` (3 shards) | each shard: install ffmpeg, tesseract and the browser libraries (the pictures journey needs tesseract for the OCR design rule), restore the Rust cache and build the release `aideos-render` (the render jobs of the Three-stage journeys, cel or dots-v1, one performer or several, draw natively), warm the system Chrome (`scripts/warmChrome.ts`), `bun run test:journeys` (real pipeline, character and Three-stage checks, and real renders, including browser journeys for AI edit apply, new-project script save, and screenplay input gating; any todo case fails the job) and `bun run smoke:studio` (real studio: scrub, split, undo and redo, autosave, reload); the three shards split these between them (see [Journeys shards](#journeys-shards)) | every push to main, and every PR except one that only changes docs, skills or license |
+| `legacy` | `bun run test:legacy`: golden frames of the films that existed before the 3D work; compares committed Linux baselines | every push to main, and every PR except one that only changes docs, skills, license, `editor/` or `native/` (Linux only) |
 | `nightly` | `scripts/nightly_budget.ts`: the whole Iona film, wide and reel, with budgets on wall time, peak memory, peak temp disk and bundle size | 03:17 UTC and on demand, never on a PR |
-| `all-green` | fails unless all five jobs above succeeded (for `journeys`, every shard: the job result is the aggregate of its legs) | the one check to require |
+| `all-green` | fails unless `changes`, `static` and `unit` succeeded and `journeys` and `legacy` succeeded or were skipped because `changes` said they are not needed (for `journeys`, every shard: the job result is the aggregate of its legs) | every PR and push, the one check to require |
 
 Reviewers that need a login (agy, Gemini, the all-check loop) are not part of CI. Their gate is
 the measured `aideos review` and the Gemini round described in [REVIEW.md](REVIEW.md), run by the
@@ -248,16 +248,29 @@ Where Node or npm stays, and why:
 | `backend/testSupport/studioDriver.ts` | `npx vite` (and `npm --prefix editor ci` when editor/ has no node_modules) | the studio smoke and journeys start the studio the way a user does, on Node |
 | the `changes` job | `node scripts/ciChanges.mjs` | dependency free and needs no install; Node is on every runner |
 
-## Changed files (shadow mode)
+## Changed files and skipped jobs
 
 The first job in `.github/workflows/ci.yml` is `changes`. It runs `scripts/ciChanges.mjs` (a dependency-free
 script) to inspect pull request changes using `git diff --name-only --no-renames "$BASE_SHA...$HEAD_SHA"`.
 
 * **Area-grouped summary**: Changed files are grouped by area (backend, editor, src, docs, scripts,
   .github, root) with file counts and path lists published to the GitHub Actions job summary.
-* **Shadow mode decisions**: Classifies which test suites (`journeys`, `legacy`) would be required based
-  on dependency closures. In shadow mode, these decisions are logged in the summary as "would run" or
-  "would skip", but all jobs run regardless. No job is skipped in shadow mode.
+* **Job decisions (gating)**: Classifies which test suites (`journeys`, `legacy`) a pull request needs, and
+  `ci.yml` skips a suite the classifier marks `false` (the `journeys` and `legacy` jobs have `needs: changes` and
+  `if: needs.changes.outputs.<job> == 'true'`). `static`, `unit` and `changes` always run. A job is skippable only
+  when its result cannot depend on the changed paths:
+  * `journeys` skips only for documentation (`*.md` other than the runtime-read `docs/DIRECTOR_GUIDE.md`,
+    `characters/README.md` and anything under `test_fixtures/`, `examples/`, `backend/journeys/`), `LICENSE` and
+    `.agents/skills/`. `backend/allCheck/` and `backend/geminiReview/` do **not** skip it: the journeys import
+    `backend/geminiReview/facts`.
+  * `legacy` skips for the same files plus `editor/` and `native/` (the legacy job has no cargo step and no release
+    binary, and its closure has no editor file). `backend/allCheck/` and `backend/geminiReview/` do not skip it either:
+    the golden test imports `allCheck/types`, `allCheck/herdr` and `geminiReview/verdictPolicy`.
+  * Pushes to main, manual runs, a git error, an empty diff and diffs over 300 files run everything, as does any
+    unknown path and any change under `.github/` or to a lockfile.
+  * `all-green` still runs on every run (`if: always()`), requires `changes`, `static` and `unit` to succeed, and
+    accepts a skipped `journeys` or `legacy` only when the `changes` output for that job is `false`. A skipped job
+    with no such output, a failed or cancelled job, or a failed `changes` job fails it.
 * **PR risk rating (D5 shadow mode)**: Classifies the risk level of the pull request into `High`,
   `Medium`, or `Low` and reports the rating along with specific triggered reasons in the job summary.
   The rating is computed from rules and operates in shadow mode alongside no-mistakes: it does not
@@ -436,7 +449,7 @@ default branch again. Review and merge its pull request like any other change.
 
 ## Branch protection (proposal, not applied)
 
-Require the single check **`all-green`** (it fails unless all five jobs above succeeded, every journeys shard included).
+Require the single check **`all-green`** (it fails unless every job above succeeded, every journeys shard included, or was skipped by the `changes` job because nothing it covers changed).
 The nightly and update-goldens workflows are not checks. Branch protection is a
 repository setting and is left to the captain.
 
