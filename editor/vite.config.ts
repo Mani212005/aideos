@@ -25,6 +25,7 @@ import { defineConfig } from 'vite'
 import type { Plugin } from 'vite'
 import react from '@vitejs/plugin-react'
 import type { IncomingMessage, ServerResponse } from 'node:http'
+import type { AddressInfo } from 'node:net'
 import fs from 'node:fs'
 import path from 'node:path'
 import { pipeline } from 'node:stream'
@@ -571,7 +572,7 @@ function assetRefusalStatus(code: AssetRefusalCode): number {
 }
 
 // Registers all API routes, static video package streaming, audio retiming, and CORS middlewares.
-function setupApiMiddlewares(server: { middlewares: any }): void {
+function setupApiMiddlewares(server: { middlewares: any; httpServer?: { address(): unknown } | null }): void {
   startFilmWatcher();
   server.middlewares.use((req: IncomingMessage, res: ServerResponse, next: () => void) => {
     const url = (req.url ?? '').split('?')[0];
@@ -588,8 +589,8 @@ function setupApiMiddlewares(server: { middlewares: any }): void {
       return;
     }
 
-    // The agent the studio runs reaches its MCP endpoint at the address this server is reached on.
-    if (url.startsWith('/api/')) agentRunner().noteStudioAddress(req.socket.localAddress, req.socket.localPort);
+    // The agent the studio runs reaches its MCP endpoint at the address this server is bound to.
+    if (url.startsWith('/api/')) agentRunner().noteStudioAddress(server.httpServer?.address() as AddressInfo | string | null | undefined);
 
     // Fail-closed guard: refuse writes, exports, voice synthesis, and foreign browser mutations before routing.
     const guard = guardStudioApiRequest(req, url);

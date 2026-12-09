@@ -71,7 +71,7 @@ async function harness(t: test.TestContext, agents: string[] = ["claude", "agy",
   const server = http.createServer((req, res) => void handleMcpRequest(req, res, runner));
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   const { port } = server.address() as AddressInfo;
-  runner.noteStudioAddress("127.0.0.1", port);
+  runner.noteStudioAddress({ address: "127.0.0.1", port, family: "IPv4" });
   env.FAKE_AGY_URL = runner.mcpUrl()!;
   t.after(() => {
     runner.cancel();
@@ -194,7 +194,7 @@ test("AgentRun: a cancel during the Antigravity registration reports cancelled, 
 test("AgentRun: an agent that ignores the stop signal is killed after the grace period and the queue moves on", async (t) => {
   const { runner: base, env, root, port } = await harness(t);
   const runner = new AgentRunner(path.join(root, "agent-stubborn.json"), { env, tmpDir: root, killGraceMs: 20 });
-  runner.noteStudioAddress("127.0.0.1", port);
+  runner.noteStudioAddress({ address: "127.0.0.1", port, family: "IPv4" });
   runner.choose("claude");
   let ready!: () => void;
   const started = new Promise<void>((resolve) => (ready = resolve));
@@ -218,7 +218,7 @@ test("AgentRun: an agent that ignores the stop signal is killed after the grace 
 test("AgentRun: a scratch folder that cannot be made fails that task and never wedges the queue", async (t) => {
   const { env, root, port } = await harness(t);
   const runner = new AgentRunner(path.join(root, "agent-notmp.json"), { env, tmpDir: path.join(root, "missing", "deeper") });
-  runner.noteStudioAddress("127.0.0.1", port);
+  runner.noteStudioAddress({ address: "127.0.0.1", port, family: "IPv4" });
   runner.choose("claude");
   send(runner, "task-notmp-1");
   send(runner, "task-notmp-2");
@@ -229,18 +229,23 @@ test("AgentRun: a scratch folder that cannot be made fails that task and never w
   assert.equal(runner.status().lastResult?.ok, false);
 });
 
-test("AgentRun: agents are always given the loopback address of the studio, whichever interface the first request used", () => {
-  const cases: Array<[string, string]> = [
-    ["192.168.1.5", "http://127.0.0.1:3000/api/mcp"],
-    ["::ffff:10.0.0.2", "http://127.0.0.1:3000/api/mcp"],
-    ["fe80::1%eth0", "http://[::1]:3000/api/mcp"],
-    ["::1", "http://[::1]:3000/api/mcp"],
+test("AgentRun: agents reach the studio on loopback for a wildcard or loopback bind and on the bound address for a specific interface", () => {
+  const cases: Array<[string, "IPv4" | "IPv6", string]> = [
+    ["0.0.0.0", "IPv4", "http://127.0.0.1:3000/api/mcp"],
+    ["::", "IPv6", "http://[::1]:3000/api/mcp"],
+    ["127.0.0.1", "IPv4", "http://127.0.0.1:3000/api/mcp"],
+    ["::1", "IPv6", "http://[::1]:3000/api/mcp"],
+    ["192.168.1.5", "IPv4", "http://192.168.1.5:3000/api/mcp"],
+    ["fd00::5", "IPv6", "http://[fd00::5]:3000/api/mcp"],
   ];
-  for (const [address, expected] of cases) {
+  for (const [address, family, expected] of cases) {
     const runner = new AgentRunner(path.join(os.tmpdir(), "agent-url-unused.json"), { env: { PATH: "" } });
-    assert.equal(runner.mcpUrl(), null, "unknown until a request is served");
-    runner.noteStudioAddress(address, 3000);
-    runner.noteStudioAddress("10.9.9.9", 4000);
+    assert.equal(runner.mcpUrl(), null, "unknown until the studio is bound");
+    runner.noteStudioAddress(null);
+    runner.noteStudioAddress("/tmp/studio.sock");
+    assert.equal(runner.mcpUrl(), null, "a missing or pipe address is not a studio address");
+    runner.noteStudioAddress({ address, port: 3000, family });
+    runner.noteStudioAddress({ address: "10.9.9.9", port: 4000, family: "IPv4" });
     assert.equal(runner.mcpUrl(), expected, address);
   }
 });

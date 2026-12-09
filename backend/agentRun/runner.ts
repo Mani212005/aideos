@@ -14,6 +14,7 @@ import { environment } from "../env";
 
 import { spawn, type ChildProcess } from "node:child_process";
 import fs from "node:fs";
+import type { AddressInfo } from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { taskQueue } from "../agentBridge/taskQueue";
@@ -86,10 +87,12 @@ export interface RunnerDeps {
   killGraceMs?: number;
 }
 
-// The loopback host for a socket address: [::1] when the studio is reached over IPv6, 127.0.0.1 otherwise (IPv4-mapped IPv6 included).
-function loopbackHost(address: string): string {
+// The host agents reach the studio on: loopback for a wildcard or loopback bind, the bound address itself for a specific interface.
+function studioHost(address: string): string {
   const plain = address.replace(/^::ffff:/, "");
-  return plain.includes(":") ? "[::1]" : "127.0.0.1";
+  if (plain === "0.0.0.0") return "127.0.0.1";
+  if (plain === "::") return "[::1]";
+  return plain.includes(":") ? `[${plain}]` : plain;
 }
 
 // Keeps the last `max` characters of a growing text.
@@ -153,10 +156,10 @@ export class AgentRunner {
     fs.writeFileSync(this.file, JSON.stringify(this.choice, null, 2) + "\n", { mode: 0o600 });
   }
 
-  /** Remembers the loopback address of this studio and its listening port, from the socket of a request it served; the first one wins. */
-  noteStudioAddress(localAddress: string | undefined, localPort: number | undefined): void {
-    if (this.studioUrl || !localAddress || !localPort) return;
-    this.studioUrl = `http://${loopbackHost(localAddress)}:${localPort}`;
+  /** Remembers where this studio listens, from the address its HTTP server is bound to; the first call with a TCP address wins. */
+  noteStudioAddress(bound: AddressInfo | string | null | undefined): void {
+    if (this.studioUrl || !bound || typeof bound === "string") return;
+    this.studioUrl = `http://${studioHost(bound.address)}:${bound.port}`;
   }
 
   /** The MCP endpoint the agents use, once the studio address is known. */
