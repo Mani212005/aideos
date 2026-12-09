@@ -124,8 +124,15 @@ async function assertCaptionCardsHugText(
   const seen = new Map<string, { rows: number }>();
   for (let frame = 0; frame < frameCount; frame += 5) {
     await page.eval(
-      `(() => { document.getElementById("frame").value = ${frame}; document.getElementById("seek").click(); return new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))); })()`,
+      `(() => { document.getElementById("frame").value = ${frame}; document.getElementById("seek").click(); })()`,
     );
+    // The native preview draws the exact frame asynchronously; measure only once the canvas carries it, or a slow draw leaves the previous phrase on screen.
+    await page.waitFor(
+      `document.querySelector('canvas[data-stage-frame]')?.getAttribute('data-stage-frame') === '${frame}'`,
+      `the preview to draw absolute frame ${frame}`,
+      120000,
+    );
+    await page.eval("new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))");
     const measured = await page.eval<{
       text: string; card: [number, number]; rows: Array<[number, number]>;
     } | null>(
