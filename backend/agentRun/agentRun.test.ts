@@ -31,8 +31,12 @@ const args = process.argv.slice(2);
 const log = process.env.FAKE_AGENT_LOG;
 if (log) fs.appendFileSync(log, JSON.stringify({ name, args, cwd: process.cwd() }) + "\\n");
 const mode = process.env.FAKE_AGENT_MODE || "work";
-if (name === "agy" && args[0] === "mcp") process.exit(0);
-if (mode === "hang") setInterval(() => {}, 1000);
+if (name === "agy" && args[0] === "mcp") { if (mode === "register-hang") setInterval(() => {}, 1000); else process.exit(0); }
+else if (mode === "stubborn") {
+  process.on("SIGTERM", () => {});
+  fetch(process.env.FAKE_READY_URL).then(() => setInterval(() => {}, 1000));
+}
+else if (mode === "hang") setInterval(() => {}, 1000);
 else if (mode === "fail") { console.error("Error: invalid api key"); process.exit(1); }
 else {
   let url;
@@ -173,6 +177,72 @@ test("AgentRun: a failed run fails the task and says what to fix; a cancel stops
   assert.equal(runner.status().lastResult?.cancelled, true);
   assert.equal(taskQueue.getTask("task-cancel-1")!.status, "failed");
   assert.equal(runner.cancel(), false, "nothing left to cancel");
+});
+
+test("AgentRun: a cancel during the Antigravity registration reports cancelled, not a registration failure", async (t) => {
+  const { runner, env, calls } = await harness(t);
+  runner.choose("agy");
+  env.FAKE_AGENT_MODE = "register-hang";
+  send(runner, "task-cancel-register");
+  assert.equal(runner.cancel(), true);
+  await runner.whenIdle();
+  assert.equal(runner.status().lastResult?.cancelled, true);
+  assert.doesNotMatch(runner.status().lastResult!.summary, /could not register/);
+  assert.equal(calls().filter((c) => c.name === "agy").length, 1, "the run itself never started");
+});
+
+test("AgentRun: an agent that ignores the stop signal is killed after the grace period and the queue moves on", async (t) => {
+  const { runner: base, env, root, port } = await harness(t);
+  const runner = new AgentRunner(path.join(root, "agent-stubborn.json"), { env, tmpDir: root, killGraceMs: 20 });
+  runner.noteStudioAddress("127.0.0.1", port);
+  runner.choose("claude");
+  let ready!: () => void;
+  const started = new Promise<void>((resolve) => (ready = resolve));
+  const readyServer = http.createServer((_req, res) => {
+    res.end("ok");
+    ready();
+  });
+  await new Promise<void>((resolve) => readyServer.listen(0, "127.0.0.1", resolve));
+  t.after(() => readyServer.close());
+  env.FAKE_READY_URL = `http://127.0.0.1:${(readyServer.address() as AddressInfo).port}/`;
+  env.FAKE_AGENT_MODE = "stubborn";
+  send(runner, "task-stubborn-1");
+  await started;
+  assert.equal(runner.cancel(), true);
+  await runner.whenIdle();
+  assert.equal(runner.status().lastResult?.cancelled, true);
+  assert.equal(taskQueue.getTask("task-stubborn-1")!.status, "failed");
+  assert.equal(base.status().running, undefined);
+});
+
+test("AgentRun: a scratch folder that cannot be made fails that task and never wedges the queue", async (t) => {
+  const { env, root, port } = await harness(t);
+  const runner = new AgentRunner(path.join(root, "agent-notmp.json"), { env, tmpDir: path.join(root, "missing", "deeper") });
+  runner.noteStudioAddress("127.0.0.1", port);
+  runner.choose("claude");
+  send(runner, "task-notmp-1");
+  send(runner, "task-notmp-2");
+  await runner.whenIdle();
+  assert.equal(runner.status().running, undefined);
+  assert.equal(runner.status().queued, 0);
+  for (const id of ["task-notmp-1", "task-notmp-2"]) assert.equal(taskQueue.getTask(id)!.status, "failed", id);
+  assert.equal(runner.status().lastResult?.ok, false);
+});
+
+test("AgentRun: agents are always given the loopback address of the studio, whichever interface the first request used", () => {
+  const cases: Array<[string, string]> = [
+    ["192.168.1.5", "http://127.0.0.1:3000/api/mcp"],
+    ["::ffff:10.0.0.2", "http://127.0.0.1:3000/api/mcp"],
+    ["fe80::1%eth0", "http://[::1]:3000/api/mcp"],
+    ["::1", "http://[::1]:3000/api/mcp"],
+  ];
+  for (const [address, expected] of cases) {
+    const runner = new AgentRunner(path.join(os.tmpdir(), "agent-url-unused.json"), { env: { PATH: "" } });
+    assert.equal(runner.mcpUrl(), null, "unknown until a request is served");
+    runner.noteStudioAddress(address, 3000);
+    runner.noteStudioAddress("10.9.9.9", 4000);
+    assert.equal(runner.mcpUrl(), expected, address);
+  }
 });
 
 test("AgentRun: removing the agent fails the tasks still waiting", async (t) => {
