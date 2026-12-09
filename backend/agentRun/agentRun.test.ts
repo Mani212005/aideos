@@ -110,6 +110,22 @@ test("AgentRun: a chosen agent runs a task at once through the studio's MCP tool
   assert.ok(!fs.existsSync(run.cwd), "the scratch folder is removed after the run");
 });
 
+test("AgentRun: only design tasks are taken; reel cuts and frame reviews stay with the other channels", async (t) => {
+  const { runner, calls } = await harness(t);
+  runner.choose("claude");
+  for (const eventType of ["reel_cut", "frame_review"] as const) {
+    const id = `task-skip-${eventType}`;
+    taskQueue.createTask({ id, eventType, filmId: "demo", filmTitle: "Demo", prompt: "do it", context: { filmId: "demo", filmTitle: "Demo" }, dispatchedChannels: ["mcp_queue"], timeoutMs: 1000 });
+    assert.equal(runner.enqueue({ id, eventType, filmId: "demo", prompt: "do it" }), false, `${eventType} is not taken`);
+    assert.equal(taskQueue.getTask(id)!.status, "pending");
+  }
+  assert.equal(runner.status().running, undefined);
+  assert.equal(send(runner, "task-skip-design"), true, "a design task is taken");
+  await runner.whenIdle();
+  assert.equal(taskQueue.getTask("task-skip-design")!.status, "completed");
+  assert.equal(calls().filter((c) => c.name === "claude").length, 1, "the agent ran once, for the design task only");
+});
+
 test("AgentRun: tasks run one at a time in order, and the choice outlives a studio restart", async (t) => {
   const { runner, env, root, calls } = await harness(t);
   runner.choose("opencode", "anthropic/claude-sonnet-4-5");
