@@ -23,7 +23,8 @@ import { runTaskPrompt } from "./prompt";
 import { AgentRunner } from "./runner";
 
 // The stand-in agent: finds the studio MCP url the way each real agent is given it, makes real MCP calls, prints a summary.
-const FAKE_AGENT = `#!/usr/bin/env node
+// The script runs on whatever JavaScript runtime runs the tests (node or bun), so its first line is built per run.
+const FAKE_AGENT_BODY = `
 const fs = require("node:fs");
 const path = require("node:path");
 const name = path.basename(process.argv[1]);
@@ -58,6 +59,7 @@ else {
   })().catch((err) => { console.error(String(err)); process.exit(2); });
 }
 `;
+const FAKE_AGENT = `#!${process.execPath}${FAKE_AGENT_BODY}`;
 
 // A runner with stand-in agents on PATH and the real MCP endpoint on a loopback port.
 async function harness(t: test.TestContext, agents: string[] = ["claude", "agy", "opencode"]) {
