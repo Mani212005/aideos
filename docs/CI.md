@@ -115,7 +115,7 @@ and nowhere else. `scripts/ciJourneyShards.ts` plans the split and is the single
   are cached across runs under `/home/runner/.apt-cache` with retry-hardened installs through one composite action, `.github/actions/setup-apt` (detailed under
   [Runner hardening and red-main alert](#runner-hardening-and-red-main-alert)).
 * The `unit` job restores the Remotion browser cache, runs `remotion browser ensure` before tests,
-  restores the Cargo registry and `native/target` cache keyed by `native/Cargo.lock`, builds the release
+  restores the Cargo registry and `native/target` cache through the `.github/actions/restore-rust-cache` composite action (key: OS, the exact `rustc` version and `native/Cargo.lock`; the `journeys` shards share one `release` cache, `unit` has its own `test` cache because it also holds the debug test build), builds the release
   `aideos-render` and `aideos-encode` (the review and design-check helpers measure caption words, draw design-check stills and mix D6 stems with them, falling back to Chrome and Remotion without them), runs the Rust
   Render IR and renderer tests, and installs `tesseract-ocr` so OCR features run without skipping.
 * The `unit` job and every `journeys` shard start by warming the system Chrome (`scripts/warmChrome.ts`): it reads
@@ -286,6 +286,7 @@ script) to inspect pull request changes using `git diff --name-only --no-renames
   timeouts, increasing 20/40-second backoff, and `-o Acquire::Retries=3`. When the runner's mirror list
   uses Azure's Ubuntu archive, the step adds `archive.ubuntu.com` as a lower-priority fallback. Each
   apt step has its own `timeout-minutes: 10`, which fits the 540-second worst-case retry budget.
+  The action ends by giving the cache directory back to the runner user: apt runs as root and left a root-owned `lock` and `partial/`, which made the post-job cache save fail with `tar: Permission denied` so the apt cache never saved.
 * **Red-main alert**: `.github/workflows/main-red-alert.yml` runs on `workflow_run` when the CI workflow
   completes on the main branch. On failure, timed_out, or cancelled conclusions it opens or updates a single
   GitHub issue (`CI: main branch failure`) naming the failing run URL and commit SHA, preventing unnoticed red builds.

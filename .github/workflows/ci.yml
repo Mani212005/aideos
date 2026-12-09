@@ -124,14 +124,11 @@ jobs:
           else
             bun x --no-install remotion browser ensure
           fi
+      # Keyed on the exact rustc version as well as Cargo.lock, so a runner image that bumps Rust rebuilds once and saves again.
       - name: Restore the Rust build cache
-        uses: actions/cache@v4
+        uses: ./.github/actions/restore-rust-cache
         with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            native/target
-          key: cargo-native-${{ runner.os }}-${{ hashFiles('native/Cargo.lock') }}
+          kind: test
       # The review and design-check helpers (caption word measurement, the design check's stills, the D6 music stems)
       # run on the release binaries; without them they would fall back to headless Chrome and Remotion.
       - name: Build the native renderer and encoder
@@ -195,14 +192,11 @@ jobs:
           fi
       # The render jobs of the journeys draw every film the native renderer supports (the one-performer Three-stage
       # films since P4.2) with the release binary; without it they would fall back to Remotion.
+      # All three shards share one release cache: the first run on a new key saves it, every later shard and run reuses it.
       - name: Restore the Rust build cache
-        uses: actions/cache@v4
+        uses: ./.github/actions/restore-rust-cache
         with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            native/target
-          key: cargo-native-release-${{ runner.os }}-${{ hashFiles('native/Cargo.lock') }}
+          kind: release
       - name: Build the native renderer
         run: cargo build --locked --release --manifest-path native/Cargo.toml -p aideos-render -p aideos-encode
       # Includes the character and Three-stage suites selected by backend/journeys/**/*.journey.ts.

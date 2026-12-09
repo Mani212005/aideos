@@ -1,0 +1,35 @@
+# File Description: Composite action that restores and (in its post step) saves the Rust build cache of the native renderer, keyed on the runner OS, the exact rustc version and native/Cargo.lock so a toolchain bump on the runner image never reuses stale compiled artifacts.
+# Inputs and outputs: a `kind` that names the build shape (`release` or `test`) -> ~/.cargo/registry, ~/.cargo/git and native/target restored from the newest matching cache, saved after the job when the exact key was a miss.
+# Used by: .github/workflows/ci.yml (unit and journeys jobs). Documented in docs/CI.md.
+name: Restore Rust build cache
+description: Restore the native Rust build cache keyed on the exact rustc version and native/Cargo.lock; the post step saves it on a miss.
+
+inputs:
+  kind:
+    description: "Build shape the cache serves: `release` (release binaries only) or `test` (release binaries plus the debug test build). They hold different artifacts, so each has its own key."
+    required: true
+
+runs:
+  using: composite
+  steps:
+    # The runner image ships its own Rust. A key without its version kept hitting artifacts built by an older compiler, which
+    # `cargo build` then recompiled from scratch and never re-saved (an exact key hit saves nothing).
+    - name: Read the Rust compiler version
+      id: rustc
+      shell: bash
+      run: |
+        version="$(rustc --version --verbose | sha256sum | cut -c1-16)"
+        echo "fingerprint=${version}" >> "$GITHUB_OUTPUT"
+        rustc --version
+    - name: Restore the Rust build cache
+      id: cache
+      uses: actions/cache@v4
+      with:
+        path: |
+          ~/.cargo/registry
+          ~/.cargo/git
+          native/target
+        key: cargo-native-${{ inputs.kind }}-${{ runner.os }}-${{ steps.rustc.outputs.fingerprint }}-${{ hashFiles('native/Cargo.lock') }}
+        # Same compiler, older lockfile: cargo recompiles only the crates that changed. Never another compiler's artifacts.
+        restore-keys: |
+          cargo-native-${{ inputs.kind }}-${{ runner.os }}-${{ steps.rustc.outputs.fingerprint }}-

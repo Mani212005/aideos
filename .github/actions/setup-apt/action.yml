@@ -40,3 +40,6 @@ runs:
           echo "apt attempt $attempt failed; sleeping ${delay}s before retry"
           sleep "$delay"
         done
+        # apt ran as root, so it left a root-owned `lock` (mode 0640) and `partial/` in the cache directory. The post-job save of
+        # actions/cache runs `tar` as the runner user and failed on them ("Permission denied", exit 2), so the apt cache never saved.
+        sudo chown -R "$(id -u):$(id -g)" /home/runner/.apt-cache
