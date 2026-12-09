@@ -12,9 +12,9 @@ behavior, identity deliveries, and delivered-length limits, see the
 
 | Spec section          | Here                                            |
 | --------------------- | ----------------------------------------------- |
-| §01 Color             | `tokens.ts` - `useTokens()`, `PALETTE` + derivation helpers |
-| §02 Type              | `tokens.ts` - `SCALE`, `useLayout().type()`    |
-| §03 Motion grammar    | `motion.ts` - `EXPO`, `MS`, `useEntrance`        |
+| §01 Color             | `tokens.ts` - `PALETTE`, themes + derivation helpers (pure); `theme.ts` - `useTokens()` |
+| §02 Type              | `tokens.ts` - `SCALE`, `layoutFor().type()` (pure); `remotionTokens.ts` - font loading, `useLayout()` |
+| §03 Motion grammar    | `motion.ts` - `EXPO`, `MS` (pure); `motionHooks.ts` - `useEntrance`, `useProgress` |
 | §04 Primitives        | `primitives.tsx`                                 |
 | §05 Stations          | `Film.tsx` - `Stage`                             |
 | §06 Camera/continuity | `camera.ts` + `CanvasGraph.tsx` / `SceneStage.tsx` |

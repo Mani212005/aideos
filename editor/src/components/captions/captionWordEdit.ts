@@ -7,7 +7,7 @@
 import { DEFAULT_FPS } from "../../../../src/dl/defaults";
 
 import type { Film } from "../../../../src/dl/schema";
-import type { CaptionWord } from "../../../../src/dl/KineticSubtitles";
+import type { CaptionWord } from "../../../../src/dl/captionPhrases";
 import { captionWordsToVtt, generateWordsFromFilm } from "../../../../src/dl/captionsParser";
 
 const MAX_WORDS_PER_CUE = 5;

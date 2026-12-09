@@ -1,13 +1,11 @@
 /**
- * File Description: One persistent orthographic cel stage shared by editor Player and Remotion export.
+ * File Description: One persistent orthographic cel stage drawn by plain three.js on the Remotion render path: a WebGLRenderer the stage creates on its own canvas (no React Three Fiber, no @remotion/three), driven imperatively once per frame.
  * Inputs and outputs: resolved scene, absolute frame and viewport -> fully drawn deterministic stage pixels.
- * Used by: SceneStage within FilmView. Captures wait for shader preparation and exact frame draw. Any character spec renders here.
+ * Used by: SceneStage within FilmView (the Remotion fallback and kill switch, and the Remotion-oracle journeys). Captures wait for shader preparation and exact frame draw. Any character spec renders here. The native renderer draws the same stage from backend/renderIr/emitStage3d.ts.
  */
 import React from "react";
-import { ThreeCanvas } from "@remotion/three";
-import { useThree } from "@react-three/fiber";
 import { AbsoluteFill, useCurrentFrame, useDelayRender, useBufferState, useRemotionEnvironment } from "remotion";
-import { Group, NoToneMapping, OrthographicCamera, SRGBColorSpace } from "three";
+import { Group, NoToneMapping, OrthographicCamera, Scene as World, SRGBColorSpace, WebGLRenderer } from "three";
 import { createPerformanceEvaluator } from "../performance/evaluate";
 import { rigFromCharacter } from "../characters/rig";
 import { addCelLights, buildCharacter } from "./characters/build";
@@ -27,26 +25,8 @@ export interface TestStageVisibility { character?: string; prop?: string }
 
 interface Props { scene: Scene; width: number; height: number; testVisibility?: TestStageVisibility }
 
-interface CanvasErrorBoundaryProps { onError: (error: Error) => void; children: React.ReactNode }
-interface CanvasErrorBoundaryState { failed: boolean }
-
-// Catches renderer creation failures without adding a wrapper to the successful canvas tree.
-class CanvasErrorBoundary extends React.Component<CanvasErrorBoundaryProps, CanvasErrorBoundaryState> {
-  state: CanvasErrorBoundaryState = { failed: false };
-
-  // Switches to the empty failure branch after a descendant throws during mounting.
-  static getDerivedStateFromError(): CanvasErrorBoundaryState { return { failed: true }; }
-
-  // Reports the caught failure to the stage's readiness and error path.
-  componentDidCatch(error: Error): void { this.props.onError(error); }
-
-  // Leaves successful children untouched and removes a failed canvas from the frame.
-  render(): React.ReactNode { return this.state.failed ? null : this.props.children; }
-}
-
 // Commits complete absolute state, prepares shaders and draws before releasing each frame's capture barrier.
-function FrameCommit({ scene: manifest, frame, width, height, ready, testVisibility }: Props & { frame: number; ready: (error?: string) => void }) {
-  const { gl, scene: world, set } = useThree();
+function FrameCommit({ scene: manifest, frame, width, height, ready, testVisibility, gl, world }: Props & { frame: number; ready: (error?: string) => void; gl: WebGLRenderer; world: World }) {
   const { delayRender, continueRender, cancelRender } = useDelayRender();
   const { delayPlayback } = useBufferState();
   const generation = React.useRef(0);
@@ -80,7 +60,6 @@ function FrameCommit({ scene: manifest, frame, width, height, ready, testVisibil
       return { actorId: p.actor, propId: p.prop, actorTreatment: resolvedActor.treatment, propTreatment: propCast.treatment, dots, art, prop, evaluate: createPerformanceEvaluator(rigFromCharacter(character), p.data) };
     });
     world.add(root);
-    set({ camera });
     gl.setPixelRatio(CEL_TREATMENT.dpr);
     gl.setSize(width, height, false);
     gl.outputColorSpace = SRGBColorSpace;
@@ -88,7 +67,7 @@ function FrameCommit({ scene: manifest, frame, width, height, ready, testVisibil
     gl.toneMappingExposure = CEL_TREATMENT.exposure;
     gl.setClearColor(0, 0);
     return { camera, root, entries, cameraFrames: compileCameraTrack(manifest.camera, manifest.durationFrames, manifest.sceneSize, manifest.fps), compiled: false };
-  }, [manifest, world, set, gl, width, height]);
+  }, [manifest, world, gl, width, height]);
 
   React.useLayoutEffect(() => {
     const currentGeneration = generation;
@@ -150,6 +129,9 @@ function FrameCommit({ scene: manifest, frame, width, height, ready, testVisibil
   return null;
 }
 
+/** The renderer and world one mounted stage canvas owns. */
+interface StageGraphics { gl: WebGLRenderer; world: World }
+
 // Reads film time once and keeps the host outside shot sequences with canonical DPR and viewport.
 export const ThreeStage: React.FC<Props> = ({ scene, width, height, testVisibility }) => {
   const current = useCurrentFrame();
@@ -157,34 +139,50 @@ export const ThreeStage: React.FC<Props> = ({ scene, width, height, testVisibili
   const { delayRender, continueRender, cancelRender } = useDelayRender();
   const [handle] = React.useState(() => delayRender(`Three stage ${scene.sceneId} initial readiness`));
   const [status, setStatus] = React.useState<string | null>("Loading scene...");
-  const [graphicsReady, setGraphicsReady] = React.useState(false);
+  const [graphics, setGraphics] = React.useState<StageGraphics | null>(null);
+  const [failed, setFailed] = React.useState(false);
+  const canvas = React.useRef<HTMLCanvasElement>(null);
   const { isPlayer } = useRemotionEnvironment();
   // Signals first complete draw and leaves explicit errors visible in the preview.
   const ready = React.useCallback((error?: string) => { setStatus(error ?? null); continueRender(handle); }, [handle, continueRender]);
-  // Converts a canvas mount failure into a visible preview status or a named export error.
+  // Converts a renderer creation failure into a visible preview status or a named export error, and removes the canvas.
   const canvasFailed = React.useCallback((error: Error) => {
-    setGraphicsReady(false);
+    setGraphics(null);
+    setFailed(true);
     reportThreeStageInitializationFailure(error, scene.sceneId, isPlayer, (message) => ready(message), cancelRender);
   }, [cancelRender, isPlayer, ready, scene.sceneId]);
-  // Refuses unavailable WebGL2 before R3F's asynchronous renderer creation can bypass React's error boundary.
+  const onFailure = React.useRef(canvasFailed);
+  // Keeps the creation effect's failure route current without recreating the renderer.
+  React.useLayoutEffect(() => { onFailure.current = canvasFailed; }, [canvasFailed]);
+  // Refuses unavailable WebGL2 with a named reason, then creates the stage's one renderer on its own canvas, once per
+  // mount, with the context attributes the stage has always drawn with. The cleanup frees the renderer's GPU resources;
+  // the context goes with the canvas, so a StrictMode re-run reuses a live context rather than a forcibly lost one.
   React.useLayoutEffect(() => {
-    const probe = document.createElement("canvas");
+    const element = canvas.current;
+    if (!element) return;
+    let gl: WebGLRenderer;
     try {
+      const probe = document.createElement("canvas");
       const context = probe.getContext("webgl2");
       if (!context) throw new Error("WebGL2 context is unavailable; enable graphics support or use a render host with software GL");
       context.getExtension("WEBGL_lose_context")?.loseContext();
-      setGraphicsReady(true);
+      gl = new WebGLRenderer({ canvas: element, powerPreference: "high-performance", antialias: CEL_TREATMENT.antialias, alpha: true, preserveDrawingBuffer: true });
     } catch (error) {
-      canvasFailed(error instanceof Error ? error : new Error(String(error)));
+      onFailure.current(error instanceof Error ? error : new Error(String(error)));
+      return;
     }
-  }, [canvasFailed]);
+    setGraphics({ gl, world: new World() });
+    return () => {
+      setGraphics(null);
+      gl.dispose();
+    };
+  }, []);
   React.useEffect(() => () => continueRender(handle), [handle, continueRender]);
   return <AbsoluteFill>
-    {graphicsReady ? <CanvasErrorBoundary onError={canvasFailed}>
-      <ThreeCanvas width={width} height={height} dpr={CEL_TREATMENT.dpr} frameloop="never" gl={{ antialias: CEL_TREATMENT.antialias, alpha: true, preserveDrawingBuffer: true }}>
-        <FrameCommit scene={scene} frame={frame} width={width} height={height} ready={ready} testVisibility={testVisibility} />
-      </ThreeCanvas>
-    </CanvasErrorBoundary> : null}
+    {failed ? null : <div style={{ position: "relative", width, height, overflow: "hidden" }}>
+      <canvas ref={canvas} style={{ display: "block", width, height }} />
+      {graphics ? <FrameCommit scene={scene} frame={frame} width={width} height={height} ready={ready} testVisibility={testVisibility} gl={graphics.gl} world={graphics.world} /> : null}
+    </div>}
     {isPlayer && status ? <AbsoluteFill role="status" style={{ alignItems: "center", justifyContent: "center", color: "white" }}>{status}</AbsoluteFill> : null}
   </AbsoluteFill>;
 };

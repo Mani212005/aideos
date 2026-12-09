@@ -101,7 +101,7 @@ export interface DeliveryTimeline {
   cardWords: CardWord[];
 }
 
-// The format a frame size renders, by the same rule as tokens.ts useLayout.
+// The format a frame size renders, by the same rule as tokens.ts layoutFor.
 export function formatForSize(width: number, height: number): DeliveryFormat {
   return width < height ? "reel" : "long";
 }

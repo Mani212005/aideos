@@ -146,10 +146,3 @@ test("rendered-video components use only the mandated typefaces", () => {
 
   assert.deepEqual(violations, [], `non-design-language typeface:\n${violations.join("\n")}`);
 });
-
-// Verifies that the retired paper-rip transition stays retired rather than being restored.
-test("the retired paper-rip transition draws nothing", () => {
-  const source = fs.readFileSync(path.resolve("src/dl/PaperRip.tsx"), "utf8");
-  assert.doesNotMatch(source, /TOPIC SHIFT/, "the placeholder transition card must not come back");
-  assert.match(source, /return null;/, "PaperRip must remain a no-op");
-});

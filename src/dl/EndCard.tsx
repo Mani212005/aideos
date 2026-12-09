@@ -11,10 +11,13 @@ import React from "react";
 import { AbsoluteFill, Audio, Sequence, staticFile, useCurrentFrame, useVideoConfig } from "remotion";
 import { useAccent } from "./accent";
 import { DELIVERY_CONFIG, type CardWord, type EndCardConfig, type EndCardSpan } from "./delivery";
-import { getEndCardLayout, readableInkOn, subscribePressFrame, type CardRect } from "./endCardLayout";
-import { easeExpo, frames, useEntrance } from "./motion";
+import { getEndCardLayout, pressDepth, readableInkOn, subscribePressFrame, type CardRect } from "./endCardLayout";
+import { easeExpo, frames } from "./motion";
+import { useEntrance } from "./motionHooks";
 import type { Film } from "./schema";
-import { accentAt, MONO, SANS, useLayout, useTokens } from "./tokens";
+import { accentAt, MONO, SANS } from "./tokens";
+import { useTokens } from "./theme";
+import { useLayout } from "./remotionTokens";
 
 /** How dark the held stage ends up under the card: 0.55 of the canvas over it leaves it at about 45%. */
 const DIM_ALPHA = 0.55;
@@ -22,8 +25,6 @@ const DIM_ALPHA = 0.55;
 const DIM_MS = 600;
 /** The card's first part enters this long after the card starts, once the dim is under way. */
 const ENTER_DELAY_MS = 150;
-/** One press of the SUBSCRIBE pill: down fast, back on the curve. */
-const PRESS_MS = 360;
 /** How far the pill sinks at the bottom of its press. */
 const PRESS_DEPTH = 0.06;
 
@@ -35,16 +36,6 @@ export type EndCardProps = {
   avoid?: CardRect[];
   copy?: EndCardConfig;
 };
-
-// The press frame lives with the card's other pure geometry, so the native emitter reads the same beat.
-export { subscribePressFrame };
-
-// Depth 0..1 of the press at a frame: a quick dip then a release on the expo curve.
-export function pressDepth(frame: number, pressFrame: number, fps: number): number {
-  const t = (frame - pressFrame) / frames(PRESS_MS, fps);
-  if (t < 0 || t > 1) return 0;
-  return t < 0.25 ? easeExpo(t / 0.25) : 1 - easeExpo((t - 0.25) / 0.75);
-}
 
 /** Outline thumbs-up, drawn on a 24 unit grid in the current colour. */
 const ThumbsUp: React.FC<{ size: number }> = ({ size }) => (

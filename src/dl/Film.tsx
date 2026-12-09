@@ -1,22 +1,24 @@
 /**
  * File Description: Core Remotion film renderer assembling canvas graph, spatial camera movements, staged devices, subtitles, audio tracks and the compulsory end card (the story's last frame held under it).
  * Inputs and outputs: Film manifest, current frame, and player props -> composite Remotion video composition.
- * Used by: src/dl/Video.tsx, src/Root.tsx, editor Remotion Player.
+ * Used by: src/dl/Video.tsx (the Long and Reel compositions src/Root.tsx registers for the Remotion renderer), backend/insetStage.test.ts.
  */
 
 import { CaptionRegionContext } from "./captionRegionContext";
 import { captionCardRect, resolveCaptionPlacement } from "./captionPlacement";
 import React from "react";
 import { AbsoluteFill, Freeze, OffthreadVideo, useCurrentFrame, useVideoConfig, Img, staticFile, Sequence } from "remotion";
-import { accentAt, useLayout, useTokens, BACKGROUND_THEMES, resolveFont, ThemeContext, MONO, SANS } from "./tokens";
+import { accentAt, BACKGROUND_THEMES, resolveFont, MONO, SANS } from "./tokens";
+import { ThemeContext, useTokens } from "./theme";
+import { useLayout } from "./remotionTokens";
 import { SUBTITLE_FONT_RATIO, getFullScreenHeroLayout, heroScrimGradient } from "./fullScreenHeroLayout";
 import { PANEL_GAP_GRID, PANEL_SHADOW, panelPadding, stagePanelAt } from "./stagePanel";
-import { DRIFT, easeExpo, frames, MotionContext, MS } from "./motion";
+import { DRIFT, easeExpo, frames, MS } from "./motion";
+import { MotionContext } from "./motionHooks";
 import { AccentContext, useAccent } from "./accent";
 import { BlockView } from "./Block";
 import { CanvasGraph } from "./CanvasGraph";
 import { SceneStage, type TestStageVisibility } from "./SceneStage";
-import { PaperRip } from "./PaperRip";
 import { KineticSubtitles, type CaptionWord } from "./KineticSubtitles";
 import { buildCaptionPhrases, captionPhraseAtFrame } from "./captionPhrases";
 import { measureText } from "@remotion/layout-utils";
@@ -431,7 +433,6 @@ export type FilmViewProps = {
   showGrid: boolean;
   showRail: boolean;
   captionWords?: CaptionWord[];
-  transitionType?: string;
   includeAudio?: boolean;
   testVisibility?: TestStageVisibility;
 };
@@ -519,7 +520,6 @@ export const FilmView: React.FC<FilmViewProps> = ({
   showGrid,
   showRail,
   captionWords,
-  transitionType,
   includeAudio = true,
   testVisibility,
 }) => {
@@ -589,16 +589,9 @@ export const FilmView: React.FC<FilmViewProps> = ({
   const canvasOpacity =
     current.shot.stage === "frame" ? 1 - 0.97 * panelOpen : 1 - 0.72 * panelOpen;
 
-  // Paper rip transition between mind-map nodes (Enam Al-Amin paper tear style)
-  const transitionFrames = frames(600, fps);
-  const relFrame = frame - current.from;
-  const isTransitioning = relFrame >= 0 && relFrame <= transitionFrames && current.index > 0;
-  const transitionProgress = isTransitioning ? relFrame / transitionFrames : 0;
-
   const bgPreset = film.theme?.background || "paper-white";
   const bgTheme = BACKGROUND_THEMES[bgPreset] || BACKGROUND_THEMES["paper-white"];
   const fontFamily = resolveFont(film.theme?.fontFamily);
-  const activeTransition = current.shot.transition || transitionType || "paper-rip";
 
   // An imported video is the base plate: the canvas/shot panel composites on top of it with a
   // transparent background instead of the usual opaque paper/dark fill, so the footage stays
@@ -696,9 +689,6 @@ export const FilmView: React.FC<FilmViewProps> = ({
 
         {/* Full-Screen Dynamic 3D Hero Spotlight Overlay */}
         <Dynamic3DHeroOverlay frame={frame} timeline={timeline} />
-        {activeTransition === "paper-rip" && (
-          <PaperRip active={isTransitioning} progress={transitionProgress} frame={frame} />
-        )}
         </AbsoluteFill>
         </MotionContext.Provider>
         </Freeze>

@@ -419,7 +419,7 @@ function usesSerif(film: Film): boolean {
   return film.shots.some((shot) => shot.blocks.some((block) => SERIF_BLOCKS.has(block.c)));
 }
 
-/** Ease-out-expo progress through `[from, from + duration]` at a frame (motion.ts `useProgress`). */
+/** Ease-out-expo progress through `[from, from + duration]` at a frame (motionHooks.ts `useProgress`). */
 function progressAt(f: number, from: number, duration: number): number {
   return EXPO(Math.max(0, Math.min(1, (f - from) / duration)));
 }

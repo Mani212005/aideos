@@ -5,14 +5,11 @@
  */
 
 import React from "react";
-import {
-  accentAt,
-  useTokens,
-  MONO,
-  SERIF,
-  useLayout,
-} from "./tokens";
-import { frames, MS, useEntrance, useMotionTiming, useProgress } from "./motion";
+import { accentAt, MONO, SERIF } from "./tokens";
+import { useTokens } from "./theme";
+import { useLayout } from "./remotionTokens";
+import { frames, MS } from "./motion";
+import { useEntrance, useMotionTiming, useProgress } from "./motionHooks";
 import { useAccent } from "./accent";
 import { useAlign } from "./align";
 import { compactNumber } from "./numberFormat";
