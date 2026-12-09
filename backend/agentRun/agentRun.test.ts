@@ -31,7 +31,7 @@ const args = process.argv.slice(2);
 const log = process.env.FAKE_AGENT_LOG;
 if (log) fs.appendFileSync(log, JSON.stringify({ name, args, cwd: process.cwd() }) + "\\n");
 const mode = process.env.FAKE_AGENT_MODE || "work";
-if (name === "agy" && args[0] === "mcp") { if (mode === "register-hang") setInterval(() => {}, 1000); else process.exit(0); }
+if (name === "agy" && args[0] === "mcp") { if (mode === "register-hang") fetch(process.env.FAKE_READY_URL).then(() => setInterval(() => {}, 1000)); else process.exit(0); }
 else if (mode === "stubborn") {
   process.on("SIGTERM", () => {});
   fetch(process.env.FAKE_READY_URL).then(() => setInterval(() => {}, 1000));
@@ -183,7 +183,18 @@ test("AgentRun: a cancel during the Antigravity registration reports cancelled, 
   const { runner, env, calls } = await harness(t);
   runner.choose("agy");
   env.FAKE_AGENT_MODE = "register-hang";
+  // Wait until the registration process is really up (it tells us), so the cancel lands during registration, not before the process starts.
+  let ready!: () => void;
+  const started = new Promise<void>((resolve) => (ready = resolve));
+  const readyServer = http.createServer((_req, res) => {
+    res.end("ok");
+    ready();
+  });
+  await new Promise<void>((resolve) => readyServer.listen(0, "127.0.0.1", resolve));
+  t.after(() => readyServer.close());
+  env.FAKE_READY_URL = `http://127.0.0.1:${(readyServer.address() as AddressInfo).port}/`;
   send(runner, "task-cancel-register");
+  await started;
   assert.equal(runner.cancel(), true);
   await runner.whenIdle();
   assert.equal(runner.status().lastResult?.cancelled, true);
