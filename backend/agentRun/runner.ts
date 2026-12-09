@@ -23,6 +23,7 @@ import { agentCommand, agyServerCommand, installedAgents, isRunAgent, runFailure
 export const RUN_TIMEOUT_MS = 30 * 60 * 1000;
 /** Longest the Antigravity server registration may take. */
 const REGISTER_TIMEOUT_MS = 60 * 1000;
+const KILL_GRACE_MS = 5000;
 const ACTIVITY_KEEP = 60;
 const CONFINED_EVENT_TYPES: ReadonlySet<string> = new Set(["design_film"]);
 const OUTPUT_KEEP = 4000;
@@ -81,12 +82,14 @@ export interface RunnerDeps {
   /** Folder that scratch folders are made in. */
   tmpDir?: string;
   timeoutMs?: number;
+  /** How long a stopped agent has to exit after SIGTERM before it is killed. */
+  killGraceMs?: number;
 }
 
-// Formats a socket address as a URL host (IPv6 in brackets, IPv4-mapped IPv6 as IPv4).
-function urlHost(address: string): string {
+// The loopback host for a socket address: [::1] when the studio is reached over IPv6, 127.0.0.1 otherwise (IPv4-mapped IPv6 included).
+function loopbackHost(address: string): string {
   const plain = address.replace(/^::ffff:/, "");
-  return plain.includes(":") ? `[${plain}]` : plain;
+  return plain.includes(":") ? "[::1]" : "127.0.0.1";
 }
 
 // Keeps the last `max` characters of a growing text.
@@ -94,12 +97,20 @@ function tail(text: string, max: number): string {
   return text.length > max ? text.slice(-max) : text;
 }
 
+// The task being run, its process and whether the owner cancelled it.
+interface Running {
+  task: RunTask;
+  startedAt: string;
+  child?: ChildProcess;
+  cancelled: boolean;
+}
+
 /** The agent the studio runs for its tasks. */
 export class AgentRunner {
   private choice: Choice | null;
   private studioUrl: string | null = null;
   private queue: RunTask[] = [];
-  private current: { task: RunTask; startedAt: string; child?: ChildProcess; cancelled: boolean } | null = null;
+  private current: Running | null = null;
   private last: RunResult | undefined;
   private activities: RunActivity[] = [];
   private seq = 0;
@@ -109,6 +120,7 @@ export class AgentRunner {
   private readonly env: NodeJS.ProcessEnv;
   private readonly tmpDir: string;
   private readonly timeoutMs: number;
+  private readonly killGraceMs: number;
 
   // Plain fields rather than parameter properties: the editor build allows only erasable syntax.
   constructor(file: string, deps: RunnerDeps = {}) {
@@ -116,6 +128,7 @@ export class AgentRunner {
     this.env = deps.env ?? { ...environment };
     this.tmpDir = deps.tmpDir ?? os.tmpdir();
     this.timeoutMs = deps.timeoutMs ?? RUN_TIMEOUT_MS;
+    this.killGraceMs = deps.killGraceMs ?? KILL_GRACE_MS;
     this.choice = this.load();
   }
 
@@ -140,10 +153,10 @@ export class AgentRunner {
     fs.writeFileSync(this.file, JSON.stringify(this.choice, null, 2) + "\n", { mode: 0o600 });
   }
 
-  /** Remembers where this studio listens, from the socket of a request it served; the first one wins. */
+  /** Remembers the loopback address of this studio and its listening port, from the socket of a request it served; the first one wins. */
   noteStudioAddress(localAddress: string | undefined, localPort: number | undefined): void {
     if (this.studioUrl || !localAddress || !localPort) return;
-    this.studioUrl = `http://${urlHost(localAddress)}:${localPort}`;
+    this.studioUrl = `http://${loopbackHost(localAddress)}:${localPort}`;
   }
 
   /** The MCP endpoint the agents use, once the studio address is known. */
@@ -207,7 +220,7 @@ export class AgentRunner {
   cancel(): boolean {
     if (!this.current) return false;
     this.current.cancelled = true;
-    this.current.child?.kill("SIGTERM");
+    if (this.current.child) this.terminate(this.current.child);
     return true;
   }
 
@@ -246,21 +259,22 @@ export class AgentRunner {
     }
     const choice = this.choice!;
     const startedAt = new Date().toISOString();
-    this.current = { task, startedAt, cancelled: false };
-    const queued = taskQueue.getTask(task.id);
-    if (queued?.status === "pending") taskQueue.claimTask(task.id, `studio:${choice.agent}`);
-    this.record(`started ${task.eventType} for ${task.filmId}`);
-
-    const scratch = fs.mkdtempSync(path.join(this.tmpDir, "aideos-task-"));
+    const current: Running = { task, startedAt, cancelled: false };
+    this.current = current;
+    let scratch: string | undefined;
     let result: RunResult;
     try {
+      const queued = taskQueue.getTask(task.id);
+      if (queued?.status === "pending") taskQueue.claimTask(task.id, `studio:${choice.agent}`);
+      this.record(`started ${task.eventType} for ${task.filmId}`);
+      scratch = fs.mkdtempSync(path.join(this.tmpDir, "aideos-task-"));
       const mcpUrl = this.mcpUrl()!;
       if (choice.agent === "agy") {
         const registered = await this.exec(agyServerCommand(mcpUrl), scratch, REGISTER_TIMEOUT_MS);
-        if (registered.code !== 0) throw new Error(`could not register the studio with Antigravity: ${registered.output.trim().split("\n").slice(-3).join(" ")}`);
+        if (registered.code !== 0 && !current.cancelled) throw new Error(`could not register the studio with Antigravity: ${registered.output.trim().split("\n").slice(-3).join(" ")}`);
       }
-      const ran = this.current.cancelled ? { code: null, output: "" } : await this.exec(agentCommand(choice.agent, task.prompt, { mcpUrl, scratch, model: choice.model }), scratch, this.timeoutMs);
-      const cancelled = this.current.cancelled;
+      const ran = current.cancelled ? { code: null, output: "" } : await this.exec(agentCommand(choice.agent, task.prompt, { mcpUrl, scratch, model: choice.model }), scratch, this.timeoutMs);
+      const cancelled = current.cancelled;
       const ok = ran.code === 0 && !cancelled;
       const hint = ok || cancelled ? null : runFailureHint(choice.agent, ran.output, choice.model);
       const lines = ran.output.trim().split("\n").slice(-8).join("\n");
@@ -276,14 +290,29 @@ export class AgentRunner {
     } catch (err) {
       result = { taskId: task.id, ok: false, exitCode: null, summary: err instanceof Error ? err.message : String(err), endedAt: new Date().toISOString() };
     } finally {
-      fs.rmSync(scratch, { recursive: true, force: true });
+      if (scratch) fs.rmSync(scratch, { recursive: true, force: true });
     }
 
-    this.last = result;
-    this.settle(task, result.ok, result.hint ? `${result.summary}\n${result.hint}` : result.summary);
-    this.record(result.ok ? "task finished" : result.cancelled ? "task cancelled" : "task failed");
-    this.current = null;
-    void this.pump();
+    try {
+      this.last = result;
+      this.settle(task, result.ok, result.hint ? `${result.summary}\n${result.hint}` : result.summary);
+      this.record(result.ok ? "task finished" : result.cancelled ? "task cancelled" : "task failed");
+    } finally {
+      this.current = null;
+      void this.pump();
+    }
+  }
+
+  // Stops a process: SIGTERM now, SIGKILL after the grace period, closing its pipes so a grandchild holding them cannot keep the run open.
+  private terminate(child: ChildProcess): void {
+    child.kill("SIGTERM");
+    const timer = setTimeout(() => {
+      child.kill("SIGKILL");
+      child.stdout?.destroy();
+      child.stderr?.destroy();
+    }, this.killGraceMs);
+    timer.unref();
+    child.once("close", () => clearTimeout(timer));
   }
 
   // Runs one process to the end, keeping the tail of its output.
@@ -305,7 +334,7 @@ export class AgentRunner {
       child.stderr?.on("data", keep);
       const timer = setTimeout(() => {
         output = tail(`${output}\nstopped after ${Math.round(timeoutMs / 60000)} min`, OUTPUT_KEEP);
-        child.kill("SIGTERM");
+        this.terminate(child);
       }, timeoutMs);
       child.on("error", (err) => {
         clearTimeout(timer);
