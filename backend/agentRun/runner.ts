@@ -24,6 +24,7 @@ export const RUN_TIMEOUT_MS = 30 * 60 * 1000;
 /** Longest the Antigravity server registration may take. */
 const REGISTER_TIMEOUT_MS = 60 * 1000;
 const ACTIVITY_KEEP = 60;
+const CONFINED_EVENT_TYPES: ReadonlySet<string> = new Set(["design_film"]);
 const OUTPUT_KEEP = 4000;
 
 /** A task handed to the agent. */
@@ -193,8 +194,9 @@ export class AgentRunner {
     };
   }
 
-  /** Queues a task for the chosen agent and starts it when the agent is free. False when no agent is chosen. */
+  /** Queues a task for the chosen agent and starts it when the agent is free. False when no agent is chosen or the confined toolset cannot finish the task's event type. */
   enqueue(task: RunTask): boolean {
+    if (!CONFINED_EVENT_TYPES.has(task.eventType)) return false;
     if (!this.choice || !this.mcpUrl()) return false;
     this.queue.push(task);
     void this.pump();
