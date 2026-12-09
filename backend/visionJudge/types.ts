@@ -22,8 +22,6 @@ export interface JudgeOptions extends SampleOptions {
   skipAgent?: boolean;
   agentTimeoutMs?: number;
   pollMs?: number;
-  /** Studio owner key, so the task reaches the owner's agent connected through `aideos connect`. */
-  ownerKey?: string;
   /** Overrides where the score comes from; by default it is the coding model's own report. */
   embed?: EmbedFn;
   jevOptions?: JevDecisionOptions;

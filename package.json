@@ -83,7 +83,6 @@
     "performance:check": "node scripts/run.mjs scripts/performance_check.ts",
     "render-ir:schema": "node scripts/run.mjs scripts/render_ir_schema.ts",
     "design:check": "tsx backend/cli.ts design-check",
-    "connect": "node scripts/aideos-connect.mjs",
     "test:visual": "RUN_VISUAL_TESTS=1 node scripts/run.mjs scripts/runTests.ts backend/live/svgAnimation.live.ts",
     "render": "tsx scripts/render_active.ts Long",
     "render:reel": "tsx scripts/render_active.ts Reel",

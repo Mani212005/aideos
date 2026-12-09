@@ -8,7 +8,7 @@ import { environment } from "../env";
 import fs from "node:fs";
 import path from "node:path";
 import { generationCallerOrNull } from "../aideosConfig";
-import { dispatchTask } from "../agentBridge/dispatcher";
+import { dispatchTask, reachedAgent } from "../agentBridge/dispatcher";
 import type { DesignLlmCaller, ReelDeliveryMode } from "../pipeline/deliveryTypes";
 import type { LineSynthesizer } from "../endCard/voice";
 import { parseFilm, type Film } from "../../src/dl/schema";
@@ -25,7 +25,6 @@ export interface ReelWriterOptions {
   llmCaller?: DesignLlmCaller | null;
   synthesize?: LineSynthesizer;
   skipAgent?: boolean;
-  ownerKey?: string;
   agentTimeoutMs?: number;
   pollMs?: number;
   onProgress?: (message: string) => void;
@@ -74,10 +73,9 @@ export async function deliverReel(slug: string, opts: ReelWriterOptions = {}): P
     for (let attempt = 1; attempt <= 3; attempt++) {
       const requestedAt = Date.now();
       const dispatch = await dispatchTask({ eventType: "reel_cut", filmId: slug, filmTitle: long.title, enableFallback: false,
-        ...(opts.ownerKey ? { ownerKey: opts.ownerKey } : {}),
         customInstruction: `Read ${briefFile}. Write only reel/cut.json, then run aideos reel check ${slug}. Keep voice, speed, picture and caption placement. Do not record captain approval. Attempt ${attempt}/3.\nFix these failures:\n${failure}`,
       });
-      if (!dispatch.channels.some((c) => ["agent_link", "tmux", "firstmate_inbox"].includes(c))) throw new ProductionError("reel", "agent reel mode requires a connected coding agent");
+      if (!reachedAgent(dispatch.channels)) throw new ProductionError("reel", "agent reel mode requires a connected coding agent");
       opts.onProgress?.(`reel task delivered (${dispatch.channels.join(", ")}); waiting for cut.json`);
       const deadline = Date.now() + (opts.agentTimeoutMs ?? 20 * 60 * 1000);
       let received = false;

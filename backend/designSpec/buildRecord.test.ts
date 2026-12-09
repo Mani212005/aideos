@@ -61,7 +61,7 @@ async function designWithFakeAgent(agentWork: (spec: string) => void, spec: stri
           ok: true,
           taskId: "t-1",
           task: {} as DispatchResult["task"],
-          channels: ["agent_link"],
+          channels: ["agent_run"],
           prompt: "",
           fallbackScheduled: false,
           fallbackTimeoutMs: 0,

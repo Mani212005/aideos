@@ -134,7 +134,6 @@ test("aideos launcher help exits 0 and the top-level help lists look and design"
       "character sheet",
       "look brief|check",
       "design check|brief|build",
-      "connect",
       "mcp",
       "engine-test",
       "lint",

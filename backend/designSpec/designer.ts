@@ -13,7 +13,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { parseFilm } from "../../src/dl/schema";
 import { readFilm, writeFilm } from "../pipeline/filmStore";
-import { dispatchTask } from "../agentBridge/dispatcher";
+import { dispatchTask, reachedAgent } from "../agentBridge/dispatcher";
 import { buildDesign, designDir, formatBuildStatus, readDesignStatus, readCheckedLookPlan, type DesignBuildStatus } from "./build";
 import { closeBuildRequest, fileDigest, openBuildRequest } from "./buildRecord";
 import { renderDesignBrief, writeDesignBrief } from "./brief";
@@ -60,8 +60,6 @@ export interface DesignFilmOptions {
   maxServerAttempts?: number;
   /** Progress messages for the pipeline's log. */
   onProgress?: (message: string) => void;
-  /** Studio owner key, so the task reaches the owner's agent connected through `aideos connect`. */
-  ownerKey?: string;
   /** Sends the agent task; injectable so tests never reach a live agent session. */
   dispatch?: typeof dispatchTask;
   /** Vision-judge settings, or false to skip it. It is off under the Node test runner unless given here. */
@@ -97,9 +95,8 @@ async function tryAgent<T>(
     eventType: "design_film", filmId, filmTitle: film?.title, enableFallback: false,
     customInstruction: `${task}${instruction ? `\n${instruction}` : ""}`,
     ...(request ? { metadata: { requestId: request.requestId } } : {}),
-    ...(opts.ownerKey ? { ownerKey: opts.ownerKey } : {}),
   });
-  const delivered = dispatch.channels.some((c) => c === "agent_link" || c === "tmux" || c === "firstmate_inbox");
+  const delivered = reachedAgent(dispatch.channels);
   if (!delivered) {
     finish();
     if (opts.mode === "agent") throw new Error("agent mode requires a delivered coding agent; no agent is listening");
@@ -285,7 +282,7 @@ async function judgeDesign(filmId: string, outcome: DesignOutcome, opts: DesignF
     note: `${outcome.note}; visual judgment unavailable: ${reason}` });
   if (!opts.judgeRunner && readFilm(filmId)?.scene?.renderer === "three") return skipped("Three craft unmeasured by SVG-only vision judge. Review actual FilmView renders.");
   if (!opts.judgeRunner && (opts.judge === false || (opts.judge === undefined && environment.NODE_TEST_CONTEXT))) return skipped("vision judge disabled");
-  const judgeOptions: JudgeOptions = { skipAgent: opts.skipAgent, ownerKey: opts.ownerKey, onProgress: opts.onProgress, ...(opts.judge ?? {}) };
+  const judgeOptions: JudgeOptions = { skipAgent: opts.skipAgent, onProgress: opts.onProgress, ...(opts.judge ?? {}) };
   const repair = async (errors: string): Promise<boolean> => {
     if (outcome.source === "agent") return (await tryAgent(filmId, opts, "design", () => {
       const status = readDesignStatus(filmId);

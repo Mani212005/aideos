@@ -228,7 +228,6 @@ export async function runProduction(
     mode, skipAgent: request.skipAgent ?? Boolean(environment.NODE_TEST_CONTEXT),
     agentTimeoutMs: request.designAgentTimeoutMs, llmCaller: request.designLlmCaller,
     judgeRunner: request.designJudgeRunner,
-    ...(request.ownerKey ? { ownerKey: request.ownerKey } : {}),
   };
 
   // B-roll is opt-in, and deliberately so: a clip costs roughly ten minutes of shared GPU

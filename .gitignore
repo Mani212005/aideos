@@ -94,7 +94,7 @@ examples/*/run-state.json
 examples/*/narration.json
 examples/*/footage/
 
-# Agent link pairings (hashed secrets) for aideos connect.
+# The coding agent the local studio runs for its tasks (backend/agentRun/runner.ts).
 .aideos/
 
 # Gemini video review reports and round state

@@ -94,7 +94,7 @@ the check command, and the instruction to rerun. Both `film` and `direct` exit w
 
 | Mode | Behavior |
 | --- | --- |
-| `inline` (default) | Deliver through agent link, a recorded tmux pane, or steering inbox and wait for validated output. With no listener or a timeout, return the authoring stop to the invoking agent. |
+| `inline` (default) | Deliver through the studio-run agent, a recorded tmux pane, or steering inbox and wait for validated output. With no listener or a timeout, return the authoring stop to the invoking agent. |
 | `agent` | Require a delivered coding agent; missing delivery or a timeout fails the stage. |
 | `server` | Ask the film's recorded originating Claude session model (else the optional `videoModels.generation` override) for JSON, validate, and feed errors back for bounded retries. An exhausted retry returns an authoring stop. When the recorded harness is not Claude, its model is unusable, or no model is known, server-side generation is unavailable: one notice line is printed and delivery falls back to the session (agent or inline stop) instead of failing. See [REVIEW.md](REVIEW.md#5-video-model-policy). |
 | `templates` | Explicitly compile a node-graph template film, stamped `design.source = "templates"`. |
@@ -440,7 +440,6 @@ Tools:
 | `aideos_design_check`    | Run design checks (schema, palette, accent, typography, pacing, honest numbers). |
 | `aideos_frame_stills`    | Fetch sampled 1920x1080 review stills as images with frame metadata.       |
 | `aideos_submit_frame_review` | Submit notes, suggestions, and image-text similarity scores.           |
-| `aideos_wait_for_task`   | Wait for and receive the next studio task (remote agent-link sessions).    |
 
 `aideos_produce_film` (and its CLI forms `aideos film` and `aideos direct`, whose flag is `--final-export`) is a draft by default: without `finalExport: true` the run stops after the `assemble` stage, and the agent checks its work with stills. Set `finalExport` only when the user explicitly asked for the final export in the terminal; the user otherwise exports from the studio (Export, then Start, with Cancel available at any time and an explicit Download button when it finishes).
 

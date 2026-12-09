@@ -18,7 +18,7 @@ import { buildDesign, readDesignStatus } from "./build";
 import { designInputHash, readOpenBuildRequest } from "./buildRecord";
 import { buildSvgSources } from "../scene/buildSvgSources";
 import { buildDirectingPrompt } from "../agentBridge/contextBuilder";
-import { remoteTaskPrompt } from "../agentLink/prompt";
+import { runTaskPrompt } from "../agentRun/prompt";
 import type { DispatchOptions } from "../agentBridge/types";
 
 const ROOT = path.resolve(__dirname, "../..");
@@ -50,7 +50,7 @@ function teardown() {
   buildSvgSources();
 }
 
-const agentDispatch = async () => ({ taskId: "task-1", channels: ["mcp_queue", "agent_link"] });
+const agentDispatch = async () => ({ taskId: "task-1", channels: ["mcp_queue", "agent_run"] });
 const nobody = async () => ({ taskId: "task-2", channels: ["mcp_queue", "file_inbox"] });
 
 test("MotionRequests: an agent request is settled by the next design build", async () => {
@@ -161,7 +161,7 @@ test("MotionRequests: only a build that carries the request's id settles it", as
   try {
     let dispatchedInstruction = "";
     const r = await requestMotion(film, "beat-02", "drop a tile per word", {
-      dispatch: async (input) => { dispatchedInstruction = remoteTaskPrompt("task-1", buildDirectingPrompt(input as DispatchOptions)); return agentDispatch(); },
+      dispatch: async (input) => { dispatchedInstruction = runTaskPrompt("task-1", buildDirectingPrompt(input as DispatchOptions)); return agentDispatch(); },
     });
     assert.equal(readOpenBuildRequest(ID)?.requestId, r.id, "the request is open before the agent is asked");
     assert.match(dispatchedInstruction, new RegExp(`request ${r.id}`));

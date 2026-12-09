@@ -15,8 +15,7 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 
 import { buildDirectingPrompt, DESIGN_INVARIANTS } from "./agentBridge/contextBuilder";
 import type { AgentEventType } from "./agentBridge/types";
-import { remoteTaskPrompt } from "./agentLink/prompt";
-import { AGENT_LINK_PROMPT } from "./agentLink/connectInstructions";
+import { runTaskPrompt } from "./agentRun/prompt";
 import { createMcpServer } from "./mcp/server";
 import { generateAgentPrompt, generateDirectorTaskDocument, STORY_SCRIPT_RULES } from "./scriptIntake";
 
@@ -60,12 +59,11 @@ test("every Auto-Prompt event carries no ask to reformat the user's narration, a
   }
 });
 
-test("the copy-paste prompt, the director task document, the linked-agent preamble and the invariants never ask for a reformat", () => {
+test("the copy-paste prompt, the director task document, the studio-run agent preamble and the invariants never ask for a reformat", () => {
   const texts = [
     generateAgentPrompt({ projectId: "demo", filmTitle: "Demo", shotCount: 3, durationSec: 20 }),
     generateDirectorTaskDocument({ projectId: "demo", filmTitle: "Demo", shotCount: 3, durationSec: 20, spokenWordCount: 40 }),
-    remoteTaskPrompt("task-1", "design the picture"),
-    AGENT_LINK_PROMPT,
+    runTaskPrompt("task-1", "design the picture"),
     DESIGN_INVARIANTS.join("\n"),
   ];
   for (const text of texts) {

@@ -1,0 +1,129 @@
+/**
+ * File Description: The coding agents the studio can run for a task, and how to run each one headless and confined to the
+ * studio's aideos MCP tools: which of them are installed, the exact command line for one task, and a plain hint when a run
+ * fails for a model or credential reason.
+ * Inputs and outputs: agent id, task prompt, studio MCP url, scratch folder, optional model, PATH -> spawnable command lines,
+ * the installed agent list and failure hints.
+ * Used by: backend/agentRun/runner.ts, backend/agentRun/agentRun.test.ts.
+ */
+
+import { environment } from "../env";
+
+import fs from "node:fs";
+import path from "node:path";
+
+/** Agents the studio knows how to run headless. */
+export const RUN_AGENTS = ["claude", "codex", "agy", "opencode"] as const;
+export type RunAgent = (typeof RUN_AGENTS)[number];
+
+/** Display names for the studio. */
+export const RUN_AGENT_LABEL: Record<RunAgent, string> = {
+  claude: "Claude Code",
+  codex: "Codex",
+  agy: "Antigravity",
+  opencode: "OpenCode",
+};
+
+/** True for a known agent id. */
+export function isRunAgent(value: unknown): value is RunAgent {
+  return typeof value === "string" && (RUN_AGENTS as readonly string[]).includes(value);
+}
+
+/** One process to start: the program, its arguments and the extra environment it needs. */
+export interface AgentCommand {
+  cmd: string;
+  args: string[];
+  env: Record<string, string>;
+}
+
+/** Options for one run. */
+export interface AgentCommandOptions {
+  /** The studio's aideos MCP endpoint, for example http://127.0.0.1:3001/api/mcp. */
+  mcpUrl: string;
+  /** An empty folder the run works in; per-run config files are written here. */
+  scratch: string;
+  /** provider/model or model id; the agent's own default applies when omitted. */
+  model?: string;
+}
+
+// Writes a per-run config file the agent reads, readable only by this user.
+function writeConfig(scratch: string, name: string, value: unknown): string {
+  const file = path.join(scratch, name);
+  fs.writeFileSync(file, JSON.stringify(value), { mode: 0o600 });
+  return file;
+}
+
+/**
+ * The command that runs one task through an agent, confined to the aideos MCP tools: no shell, no file edits, and an empty
+ * scratch folder as its working directory. Antigravity keeps MCP servers only in its global config, so its run relies on
+ * `agyServerCommand` having registered the studio endpoint first.
+ */
+export function agentCommand(agent: RunAgent, prompt: string, options: AgentCommandOptions): AgentCommand {
+  const { mcpUrl, scratch, model } = options;
+  const modelArgs = model ? ["--model", model] : [];
+  if (agent === "claude") {
+    const config = writeConfig(scratch, "aideos-mcp.json", { mcpServers: { aideos: { type: "http", url: mcpUrl } } });
+    // No built-in tools at all, every aideos tool pre-approved, anything else refused.
+    return {
+      cmd: "claude",
+      args: ["-p", prompt, "--mcp-config", config, "--strict-mcp-config", "--tools", "", "--allowedTools", "mcp__aideos", "--permission-mode", "dontAsk", ...modelArgs],
+      env: {},
+    };
+  }
+  if (agent === "codex") {
+    return {
+      cmd: "codex",
+      args: ["exec", "--skip-git-repo-check", "--sandbox", "read-only", "-c", `mcp_servers.aideos.url=${JSON.stringify(mcpUrl)}`, ...modelArgs, prompt],
+      env: {},
+    };
+  }
+  if (agent === "agy") {
+    return { cmd: "agy", args: ["-p", prompt, "--sandbox", "--dangerously-skip-permissions", ...modelArgs], env: {} };
+  }
+  const config = writeConfig(scratch, "opencode.json", {
+    mcp: { aideos: { type: "remote", url: mcpUrl, enabled: true } },
+    permission: { edit: "deny", bash: "deny", webfetch: "deny" },
+  });
+  return { cmd: "opencode", args: ["run", ...modelArgs, "--dir", scratch, prompt], env: { OPENCODE_CONFIG: config } };
+}
+
+/** The command that points Antigravity's global "aideos" MCP server at this studio. It carries no secret, so it never goes stale. */
+export function agyServerCommand(mcpUrl: string): AgentCommand {
+  return { cmd: "agy", args: ["mcp", "add", "aideos", mcpUrl], env: {} };
+}
+
+/** The agents whose program is on PATH, in the studio's display order. */
+export function installedAgents(pathValue: string | undefined = environment.PATH): RunAgent[] {
+  const dirs = (pathValue ?? "").split(path.delimiter).filter(Boolean);
+  return RUN_AGENTS.filter((agent) =>
+    dirs.some((dir) => {
+      try {
+        fs.accessSync(path.join(dir, agent), fs.constants.X_OK);
+        return true;
+      } catch {
+        return false;
+      }
+    }),
+  );
+}
+
+/**
+ * Explains a failed run in actionable terms, or null when its output shows no known cause. The common case: OpenCode's
+ * free-tier default model refuses headless runs, so the owner picks a usable model in the Agent sheet.
+ */
+export function runFailureHint(agent: RunAgent, output: string, model: string | undefined): string | null {
+  if (/free tier|can only be used from within/i.test(output)) {
+    const list = agent === "agy" ? "agy models" : agent === "opencode" ? "opencode models" : null;
+    return (
+      `the ${RUN_AGENT_LABEL[agent]} model${model ? ` ${model}` : ""} refused a headless run: free-tier models only work inside the agent's own app. ` +
+      `Set a usable model in the Agent sheet${list ? ` (see \`${list}\`)` : ""}.`
+    );
+  }
+  if (/usage limit|rate limit|quota/i.test(output)) {
+    return `${RUN_AGENT_LABEL[agent]} hit its account's usage limit. Wait for it to reset, or pick another agent in the Agent sheet.`;
+  }
+  if (/unauthorized|invalid api key|authentication|not logged in|no model|model not found/i.test(output)) {
+    return `this looks like a model or login problem with ${RUN_AGENT_LABEL[agent]}. Check that it is logged in, or set a usable model in the Agent sheet.`;
+  }
+  return null;
+}

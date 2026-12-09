@@ -30,7 +30,7 @@ export interface CorsHeaderOptions {
 const DEFAULT_STUDIO_HOST = "127.0.0.1";
 const DEFAULT_CORS_METHODS = "GET, POST, PUT, DELETE, OPTIONS, HEAD";
 const DEFAULT_CORS_HEADERS =
-  "Content-Type, Range, Authorization, Accept, X-Requested-With, X-Aideos-Owner, Mcp-Session-Id, Mcp-Protocol-Version";
+  "Content-Type, Range, Authorization, Accept, X-Requested-With";
 
 const IPV4_LOOPBACK = /^127(?:\.(?:25[0-5]|2[0-4]\d|1?\d?\d)){3}$/;
 const IPV6_MAPPED_LOOPBACK = /^::ffff:127(?:\.(?:25[0-5]|2[0-4]\d|1?\d?\d)){3}$/;
@@ -161,6 +161,13 @@ function matchesConfiguredHost(hostname: string, env: NodeJS.ProcessEnv): boolea
 function isLoopbackHostRequest(req: StudioGuardRequest): boolean {
   const hostOrigin = parseHostHeader(singleHeader(req.headers, "host"), "http:");
   return hostOrigin !== null && isLoopbackHostname(hostOrigin.hostname);
+}
+
+// True when a request reached the studio on its own machine by a loopback address, with no proxy in between: the page is a
+// local Studio page, so its writes (choosing an agent, sending it work) are allowed. Unlike isLocalStudioRequest it needs no
+// Origin header, so it also answers for a GET, which a browser sends without one.
+export function isLocalStudioPage(req: StudioGuardRequest): boolean {
+  return isLoopbackIp(req.socket?.remoteAddress) && !hasProxyForwardingHeaders(req) && isLoopbackHostRequest(req);
 }
 
 // Checks that a request comes directly from a loopback Studio page on the exact same local origin.
@@ -320,12 +327,9 @@ export function guardStudioApiRequest(
     return { allow: true };
   }
 
-  // Token- or pairing-code-authenticated agent-link CLI and MCP endpoints must remain reachable by `aideos connect`
-  // and paired MCP agents (which send no Origin), while still rejecting foreign browser Origins.
-  if (
-    method === "POST" &&
-    (pathname === "/api/agent-link/claim" || pathname === "/api/agent-link/result" || pathname === "/api/mcp")
-  ) {
+  // The aideos MCP endpoint is called by agent processes (which send no Origin). Its route answers only a process on the
+  // studio's own machine (backend/agentRun/mcpRoute.ts); here a foreign browser Origin is refused as well.
+  if (method === "POST" && pathname === "/api/mcp") {
     if (singleHeader(req.headers, "origin") && resolveAllowedCorsOrigin(req, env) === null) {
       return {
         allow: false,
@@ -337,13 +341,11 @@ export function guardStudioApiRequest(
     return { allow: true };
   }
 
-  // Hosted-safe browser routes (agent pairing/disconnect, the read-only acceptance hash check and the native preview, which
+  // Hosted-safe browser routes (the read-only acceptance hash check and the native preview, which
   // the hosted Studio needs to show any picture) stay functional on hosted Studio (Render/Vercel) while refusing foreign
   // origins on both local and hosted deployments. The preview POST routes spend CPU and temp disk, so they also refuse a
   // request with no Origin header (a browser always sends one on a POST).
   const isHostedSafeBrowserRoute =
-    (method === "POST" && pathname === "/api/agent-link/pair") ||
-    (method === "DELETE" && pathname === "/api/agent-link") ||
     (method === "POST" && ACCEPTANCE_ROUTE.test(pathname)) ||
     (method === "POST" && PREVIEW_POST_ROUTES.has(pathname));
 

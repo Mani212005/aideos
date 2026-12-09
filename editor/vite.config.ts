@@ -5,7 +5,7 @@
  */
 
 import { environment, resolveStudioPort } from "../backend/env.ts";
-import { DEFAULT_FPS, DEFAULT_STUDIO_PORT } from "../src/dl/defaults.ts";
+import { DEFAULT_FPS } from "../src/dl/defaults.ts";
 
 import { z } from 'zod';
 import { createHash } from 'node:crypto';
@@ -41,12 +41,14 @@ import { getVideosDir, getExamplesDir, listVideoPackages, resolvePackageDir } fr
 import { DEFAULT_PRONUNCIATION_LEXICON, isNarrationDeliveryError, lexiconVoiceKey, verifyAndPublishNarration, splitSentencesForTTS, stripSpokenMarkup, toSpokenForm, trimSilence, resolveAudioSourcePath, buildCaptionsVtt } from '../backend/audio.ts'
 import { setActiveFilm } from '../backend/pipeline/generatedFiles.ts';
 import { handlePreviewRoute } from '../backend/preview/previewRoutes.ts';
+import { agentRunner } from '../backend/agentRun/runner.ts';
 import { ensureEndCardVoice } from '../backend/endCard/voice.ts'
 import { createExportJobs } from '../backend/exportJobs.ts'
 import { pruneStudioExports } from '../backend/exportRetention.ts'
 import {
   applyStudioCorsHeaders,
   guardStudioApiRequest,
+  isLocalStudioPage,
   resolveAllowedHosts,
   resolveResourcePolicy,
   resolveStudioHost,
@@ -247,26 +249,6 @@ const writeScriptWithLog = (pkgDir: string, text: string) => {
   syncNarrationLog(pkgDir, 'agent');
   fs.writeFileSync(path.join(pkgDir, 'script.md'), text, 'utf8');
   syncNarrationLog(pkgDir, 'user');
-};
-
-// Reads the studio owner key a browser sends with every request once it has paired an agent.
-const ownerOf = (req: IncomingMessage): string | undefined => {
-  const v = req.headers['x-aideos-owner'];
-  return typeof v === 'string' && v.length >= 32 ? v : undefined;
-};
-
-// Reads a connector's bearer token.
-const bearerOf = (req: IncomingMessage): string | undefined => {
-  const m = /^Bearer (.+)$/.exec(String(req.headers.authorization ?? ''));
-  return m ? m[1] : undefined;
-};
-
-// The URL a connector should dial: the configured public API URL, else the one this request reached.
-const publicApiUrl = (req: IncomingMessage): string => {
-  if (environment.AIDEOS_PUBLIC_API_URL) return environment.AIDEOS_PUBLIC_API_URL.replace(/\/$/, '');
-  const proto = String(req.headers['x-forwarded-proto'] ?? 'http').split(',')[0];
-  const host = String(req.headers['x-forwarded-host'] ?? req.headers.host ?? `localhost:${DEFAULT_STUDIO_PORT}`).split(',')[0];
-  return `${proto}://${host}`;
 };
 
 /** Reads the request's JSON body, refusing more than the route's byte cap (see backend/studioRequest.ts). */
@@ -537,127 +519,35 @@ function filmApiPlugin(): Plugin {
   };
 }
 
-// Answers a refused agent token with why it ended (replaced, disconnected, tab closed, or unknown).
-function sendEnded(res: ServerResponse, link: { replacementNote(t?: string): any; endReason(t?: string): string }, token: string | undefined): void {
-  const replacedBy = link.replacementNote(token);
-  const reason = replacedBy ? 'replaced' : link.endReason(token);
-  const error =
-    reason === 'replaced' && replacedBy
-      ? `this connection was replaced by ${replacedBy.agentLabel} (${replacedBy.machine}); that agent now gets the work`
-      : reason === 'disconnected'
-        ? 'you disconnected this agent in the studio'
-        : reason === 'tab-closed'
-          ? 'the studio tab was closed, so the link ended; open the studio and connect again'
-          : 'this connection is not recognised by the studio; connect again from the Agent button in the studio';
-  sendJson(res, 401, { error, reason, ...(replacedBy ? { replacedBy } : {}) });
-}
+// Serves the studio-run agent (backend/agentRun/): which agent runs the studio's tasks, its live status, cancelling a run,
+// and the aideos MCP endpoint that agent works through.
+async function handleAgentRoutes(req: IncomingMessage, res: ServerResponse, url: string): Promise<void> {
+  const runner = agentRunner();
 
-// Summarises an MCP tools/call request as one activity line (tool name and the file it touches), or null.
-function describeToolCall(body: unknown): string | null {
-  const b = body as { method?: string; params?: { name?: string; arguments?: Record<string, unknown> } } | null;
-  if (b?.method !== 'tools/call' || !b.params?.name || b.params.name === 'aideos_wait_for_task') return null;
-  const args = b.params.arguments ?? {};
-  const target = [args.path, args.filmId, args.film, args.title].find((v) => typeof v === 'string');
-  return `${b.params.name.replace(/^aideos_/, '')}${target ? ` ${String(target).slice(0, 120)}` : ''}`;
-}
-
-// Serves the agent link: pairing, the connector's task poll and results, status, and the remote MCP tools.
-async function handleAgentLink(req: IncomingMessage, res: ServerResponse, url: string): Promise<void> {
-  const { agentLink, LINK_AGENTS } = await import('../backend/agentLink/store.ts');
-  const link = agentLink();
-
-  if (url === '/api/agent-link/connect.mjs' && req.method === 'GET') {
-    res.setHeader('Content-Type', 'text/javascript; charset=utf-8');
-    res.end(fs.readFileSync(path.resolve(__dirname, '../scripts/aideos-connect.mjs'), 'utf8'));
-    return;
-  }
-  if (url === '/api/agent-link/pair' && req.method === 'POST') {
-    const body = (await readBody(req).catch(() => ({}))) as { agent?: string; mode?: string };
-    const agent = (LINK_AGENTS.includes(body?.agent as never) ? body.agent : 'claude') as (typeof LINK_AGENTS)[number];
-    const apiUrl = publicApiUrl(req);
-    if (body?.mode === 'agent') {
-      const { buildAgentInstructions } = await import('../backend/agentLink/connectInstructions.ts');
-      const linked = link.startAgentPairing(ownerOf(req), agent);
-      return sendJson(res, 200, { ownerKey: linked.ownerKey, apiUrl, mode: 'agent', ...buildAgentInstructions(agent, apiUrl, linked.token) });
-    }
-    const pairing = link.startPairing(ownerOf(req));
-    return sendJson(res, 200, {
-      ownerKey: pairing.ownerKey,
-      code: pairing.code,
-      expiresAt: pairing.expiresAt,
-      mode: 'connector',
-      apiUrl,
-      command: `curl -fsSL ${apiUrl}/api/agent-link/connect.mjs -o aideos-connect.mjs && node aideos-connect.mjs ${pairing.pairingToken} --agent ${agent} --url ${apiUrl}`,
-    });
-  }
-  if (url === '/api/agent-link/claim' && req.method === 'POST') {
-    const body = (await readBody(req)) as { code?: string; agent?: string; machine?: string };
-    if (!LINK_AGENTS.includes(body?.agent as never)) return sendJson(res, 400, { error: `agent must be one of ${LINK_AGENTS.join(', ')}` });
-    const claimed = link.claim(String(body.code ?? ''), body.agent as (typeof LINK_AGENTS)[number], String(body.machine ?? ''));
-    if (!claimed) return sendJson(res, 404, { error: 'that pairing code is wrong or has expired; make a new one with the Agent button in the studio' });
-    return sendJson(res, 200, claimed);
-  }
-  if (url === '/api/agent-link/next' && req.method === 'GET') {
-    const task = await link.next(bearerOf(req));
-    if (task === 'unauthorized') return sendEnded(res, link, bearerOf(req));
-    if (!task) {
-      res.statusCode = 204;
-      res.end();
-      return;
-    }
-    return sendJson(res, 200, task);
-  }
-  if (url === '/api/agent-link/result' && req.method === 'POST') {
-    const body = (await readBody(req)) as { taskId?: string; ok?: boolean; summary?: string };
-    const ok = link.report(bearerOf(req), { taskId: String(body?.taskId ?? ''), ok: body?.ok === true, summary: String(body?.summary ?? '') });
-    return sendJson(res, ok ? 200 : 401, { ok });
-  }
-  if (url === '/api/agent-link/activity' && req.method === 'GET') {
-    const since = Number(new URL(req.url ?? '', 'http://x').searchParams.get('since') ?? 0) || 0;
-    const lines = link.activity(bearerOf(req), since);
-    if (!lines) return sendEnded(res, link, bearerOf(req));
-    return sendJson(res, 200, { activity: lines });
-  }
-  if (url === '/api/agent-link/status' && req.method === 'GET') {
-    // The browser polling this is its heartbeat: the link ends when the tab stops asking.
-    return sendJson(res, 200, link.status(ownerOf(req)));
-  }
-  if (url === '/api/agent-link' && req.method === 'DELETE') {
-    return sendJson(res, 200, { ok: link.disconnect(ownerOf(req)) });
-  }
   if (url === '/api/mcp') {
-    // Only a paired agent may use the tools. Stateless: one server and transport per request.
-    const token = bearerOf(req);
-    const auth = link.authenticate(token);
-    if (!('conn' in auth)) return sendEnded(res, link, token);
-    if (req.method !== 'POST') return sendJson(res, 405, { error: 'the aideos MCP endpoint is stateless; use POST' });
-    const [{ createMcpServer }, { StreamableHTTPServerTransport }] = await Promise.all([
-      import('../backend/mcp/server.ts'),
-      import('@modelcontextprotocol/sdk/server/streamableHttp.js'),
-    ]);
-    const body = await readBody(req);
-    const call = describeToolCall(body);
-    if (call) link.recordActivity(token, call);
-    const server = createMcpServer({
-      remote: true,
-      link: {
-        waitForTask: async (holdMs) => {
-          const task = await link.next(token, holdMs);
-          return task === 'unauthorized' ? 'ended' : task;
-        },
-        complete: (taskId, summary, ok) => void link.report(token, { taskId, ok, summary: summary ?? '' }),
-      },
-    });
-    const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
-    res.on('close', () => {
-      void transport.close();
-      void server.close();
-    });
-    await server.connect(transport);
-    await transport.handleRequest(req, res, body);
-    return;
+    const { handleMcpRequest } = await import('../backend/agentRun/mcpRoute.ts');
+    return handleMcpRequest(req, res, runner);
   }
-  sendJson(res, 404, { error: `${req.method} ${url} is not an agent link route` });
+  if (url === '/api/agent' && req.method === 'GET') {
+    return sendJson(res, 200, { ...runner.status(), local: isLocalStudioPage(req) });
+  }
+  if (url === '/api/agent' && req.method === 'PUT') {
+    const body = (await readBody(req).catch(() => ({}))) as { agent?: unknown; model?: unknown };
+    try {
+      runner.choose(body?.agent, body?.model);
+    } catch (err) {
+      return sendJson(res, 400, { error: err instanceof Error ? err.message : String(err) });
+    }
+    return sendJson(res, 200, { ...runner.status(), local: true });
+  }
+  if (url === '/api/agent' && req.method === 'DELETE') {
+    runner.clear();
+    return sendJson(res, 200, { ...runner.status(), local: true });
+  }
+  if (url === '/api/agent/cancel' && req.method === 'POST') {
+    return sendJson(res, 200, { cancelled: runner.cancel() });
+  }
+  sendJson(res, 404, { error: `${req.method} ${url} is not an agent route` });
 }
 
 /** The HTTP status of an asset intake refusal: too large 413, no room 507, a name or file of the wrong kind 415, a missing film or asset 404, a clash 409, anything else 422. */
@@ -697,6 +587,9 @@ function setupApiMiddlewares(server: { middlewares: any }): void {
       res.end();
       return;
     }
+
+    // The agent the studio runs reaches its MCP endpoint at the address this server is reached on.
+    if (url.startsWith('/api/')) agentRunner().noteStudioAddress(req.socket.localAddress, req.socket.localPort);
 
     // Fail-closed guard: refuse writes, exports, voice synthesis, and foreign browser mutations before routing.
     const guard = guardStudioApiRequest(req, url);
@@ -830,10 +723,10 @@ function setupApiMiddlewares(server: { middlewares: any }): void {
       return;
     }
 
-    // Handle /api/agent-link/* (pairing the owner's own coding agent through `aideos connect`) and
-    // /api/mcp (the aideos tools that agent works through). See backend/agentLink/store.ts.
-    if (url.startsWith('/api/agent-link') || url === '/api/mcp') {
-      void handleAgentLink(req, res, url).catch((err) => {
+    // Handle /api/agent (the agent the studio runs for its tasks) and /api/mcp (the aideos tools that agent works
+    // through). See backend/agentRun/runner.ts.
+    if (url === '/api/agent' || url === '/api/agent/cancel' || url === '/api/mcp') {
+      void handleAgentRoutes(req, res, url).catch((err) => {
         if (!res.headersSent) sendJson(res, 500, { error: err instanceof Error ? err.message : String(err) });
       });
       return;
@@ -1333,7 +1226,6 @@ function setupApiMiddlewares(server: { middlewares: any }): void {
 
             // Automatically prompt and dispatch to connected coding agent across channels
             const dispatch = await dispatchTask({
-              ownerKey: ownerOf(req),
               eventType: "auto_build_scenes",
               filmId: projectId,
               filmTitle,
@@ -1380,7 +1272,6 @@ function setupApiMiddlewares(server: { middlewares: any }): void {
           void readBody(req).then(async (body: any) => {
             const { filmId = "kvcache", filmTitle = "Film", event = "custom_directive", customInstruction, script } = body || {};
             const dispatch = await dispatchTask({
-              ownerKey: ownerOf(req),
               eventType: event as any || "custom_directive",
               filmId,
               filmTitle,
@@ -1695,7 +1586,6 @@ function setupApiMiddlewares(server: { middlewares: any }): void {
 
               // Automatically prompt and dispatch to connected coding agent across channels
               const dispatch = await dispatchTask({
-              ownerKey: ownerOf(req),
                 eventType: "ai_edit",
                 filmId,
                 filmTitle: film.title || filmId,
@@ -2108,7 +1998,6 @@ function setupApiMiddlewares(server: { middlewares: any }): void {
 
               // Automatically prompt and dispatch to connected coding agent across channels
               const dispatch = await dispatchTask({
-              ownerKey: ownerOf(req),
                 eventType: "voiceover_ready",
                 filmId: projectId,
                 filmTitle: taskOpts.filmTitle,
@@ -2314,7 +2203,7 @@ function setupApiMiddlewares(server: { middlewares: any }): void {
             const film = posted?.success ? posted.data : fs.existsSync(file) ? filmSchema.parse(JSON.parse(fs.readFileSync(file, 'utf8'))) : null;
             if (!film) return sendJson(res, 404, { error: `Film "${filmId}" not found` });
             const { serverDesignCaller } = await import('../backend/designSpec/designer.ts');
-            const request = await motion.requestMotion(film, shotId, String(body?.prompt ?? ''), { ownerKey: ownerOf(req), llmCaller: await serverDesignCaller(filmId) });
+            const request = await motion.requestMotion(film, shotId, String(body?.prompt ?? ''), { llmCaller: await serverDesignCaller(filmId) });
             sendJson(res, 200, { ok: true, request });
           })().catch((err) => sendJson(res, 400, { error: err instanceof Error ? err.message : String(err) }));
           return;
@@ -2342,7 +2231,7 @@ function setupApiMiddlewares(server: { middlewares: any }): void {
               const film = loadFilm(body?.film);
               if (!film) return sendJson(res, 404, { error: `Film "${filmId}" not found` });
               const { requestFilmDesign } = await import('../backend/designSpec/shotTools.ts');
-              const dispatch = await requestFilmDesign(film, ownerOf(req));
+              const dispatch = await requestFilmDesign(film);
               sendJson(res, 200, { ok: true, channels: dispatch.channels, taskId: dispatch.taskId, message: dispatch.message });
             }).catch(err => sendJson(res, 500, { error: String(err) }));
             return;

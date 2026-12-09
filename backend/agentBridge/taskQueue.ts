@@ -169,11 +169,12 @@ export class TaskQueue {
 /** Global singleton task queue instance shared across the Aideos backend process. */
 export const taskQueue = new TaskQueue();
 
-// Automatically report task queue lifecycle transitions into the unified trace bus
+// Reports each task on the unified trace bus as one step that moves through its lifecycle (dispatched, claimed, then
+// completed, failed or timed out), so the studio shows its current state rather than a stale row per transition.
 taskQueue.addListener((event, task) => {
   if (event === "created") {
     traceBus.recordStep({
-      id: `task-create-${task.id}`,
+      id: `task-${task.id}`,
       phase: "dispatch",
       source: "bridge",
       filmId: task.filmId,
@@ -188,7 +189,7 @@ taskQueue.addListener((event, task) => {
     });
   } else if (event === "claimed") {
     traceBus.recordStep({
-      id: `task-claim-${task.id}`,
+      id: `task-${task.id}`,
       phase: "dispatch",
       source: "agent",
       filmId: task.filmId,
@@ -202,7 +203,7 @@ taskQueue.addListener((event, task) => {
     });
   } else if (event === "completed") {
     traceBus.recordStep({
-      id: `task-complete-${task.id}`,
+      id: `task-${task.id}`,
       phase: "complete",
       source: "agent",
       filmId: task.filmId,
@@ -213,7 +214,7 @@ taskQueue.addListener((event, task) => {
     });
   } else if (event === "timed_out") {
     traceBus.recordStep({
-      id: `task-timeout-${task.id}`,
+      id: `task-${task.id}`,
       phase: "dispatch",
       source: "bridge",
       filmId: task.filmId,
@@ -223,7 +224,7 @@ taskQueue.addListener((event, task) => {
     });
   } else if (event === "failed") {
     traceBus.recordStep({
-      id: `task-fail-${task.id}`,
+      id: `task-${task.id}`,
       phase: "dispatch",
       source: "bridge",
       filmId: task.filmId,

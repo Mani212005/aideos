@@ -66,11 +66,11 @@ fi
 # Reject unknown commands before resolving a checkout or touching Studio state.
 if [ "$#" -gt 0 ]; then
   case "$1" in
-    version|--version|which|exit|stop|down|kill|validate|review|study|compare|verdict|all-check|connect|design|look|pictures|assets|character|render|render:reel|reel|studio|test|lint|produce|engine-test|film|direct|mcp|gemini-review|audio|end-card|help|--help|-h)
+    version|--version|which|exit|stop|down|kill|validate|review|study|compare|verdict|all-check|design|look|pictures|assets|character|render|render:reel|reel|studio|test|lint|produce|engine-test|film|direct|mcp|gemini-review|audio|end-card|help|--help|-h)
       ;;
     *)
       echo "Error: unknown aideos command '$1'." >&2
-      echo "Commands: exit (stop/down/kill), validate, review, study, compare, verdict, all-check, connect, design, look, pictures, assets, character, render, reel, studio, test, lint, produce, engine-test, film, direct, mcp, gemini-review, audio, help" >&2
+      echo "Commands: exit (stop/down/kill), validate, review, study, compare, verdict, all-check, design, look, pictures, assets, character, render, reel, studio, test, lint, produce, engine-test, film, direct, mcp, gemini-review, audio, help" >&2
       echo "Run 'aideos help' for usage." >&2
       exit 2
       ;;
@@ -159,12 +159,6 @@ if [ "$#" -gt 0 ]; then
       # Runs the whole video check (render long and reel, measured and Gemini review, fix, repeat); the agent
       # session it is run from does the fixing (a replacement agent only when no session is running). Also: all-check status|wait|round|frames|rollback|finish <slug>.
       cd "$AIDEOS_DIR" && exec npx tsx backend/cli.ts all-check "$@"
-      ;;
-    connect)
-      # aideos connect <PAIRING-CODE> --agent claude|agy|codex|opencode [--url <studio api url>]
-      # Links a studio to the agent in this terminal (defaults to the local studio).
-      case " $* " in *" --url "*) exec node "$AIDEOS_DIR/scripts/aideos-connect.mjs" "$@" ;; esac
-      exec node "$AIDEOS_DIR/scripts/aideos-connect.mjs" "$@" --url "http://localhost:$AIDEOS_PORT"
       ;;
     design)
       # aideos design check|brief|build <film>
@@ -338,7 +332,6 @@ if [ "$#" -gt 0 ]; then
       echo "  aideos pictures status|add <film>  List a film's generated pictures, or store one made on the Mac (docs/GOOD_VIDEO.md)"
       echo "  aideos pictures exhibit <film>     Store a local original PNG and its source record"
       echo "  aideos assets add|rights|list|retire <film>  Put your own videos and images into a film (originals kept byte for byte; only own and green-listed rights render)"
-      echo "  aideos connect <code>       Link the studio to the coding agent in this terminal"
       echo "  aideos mcp                  Serve the production tools over MCP (stdio)"
       echo "  aideos engine-test          Run the backend engine self-test"
       echo "  aideos lint                 Run the lint gate"

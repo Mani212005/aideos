@@ -15,7 +15,7 @@ import {
   generateStepId,
   type TraceStep,
 } from "./traceBus";
-import { TaskQueue } from "./taskQueue";
+import { taskQueue } from "./taskQueue";
 import { createMcpServer } from "../mcp/server";
 import { planEdits } from "../editPlanner/planner";
 import { applyEditProgram } from "../editPlanner/interpreter";
@@ -128,44 +128,10 @@ test("TraceBus filters steps by filmId, phase, source, and limit", () => {
   assert.equal(limited[1].title, "B1");
 });
 
-// Test 5: TaskQueue lifecycle automatically emits trace steps
-test("TaskQueue lifecycle events record steps on the unified trace bus", () => {
+// Test 5: the real task queue reports each task as one trace step that follows its lifecycle
+test("TaskQueue lifecycle keeps one trace step per task that shows its current state", () => {
   traceBus.clear();
-  const queue = new TaskQueue();
-
-  // Attach listener mirroring taskQueue.ts
-  queue.addListener((event, task) => {
-    if (event === "created") {
-      traceBus.recordStep({
-        id: `task-create-${task.id}`,
-        phase: "dispatch",
-        source: "bridge",
-        filmId: task.filmId,
-        title: `Task Dispatched: ${task.eventType}`,
-        status: "pending",
-      });
-    } else if (event === "claimed") {
-      traceBus.recordStep({
-        id: `task-claim-${task.id}`,
-        phase: "dispatch",
-        source: "agent",
-        filmId: task.filmId,
-        title: `Task Claimed by ${task.claimedBy}`,
-        status: "running",
-      });
-    } else if (event === "completed") {
-      traceBus.recordStep({
-        id: `task-complete-${task.id}`,
-        phase: "complete",
-        source: "agent",
-        filmId: task.filmId,
-        title: `Task Completed: ${task.eventType}`,
-        status: "done",
-      });
-    }
-  });
-
-  const task = queue.createTask({
+  const task = taskQueue.createTask({
     eventType: "auto_build_scenes",
     filmId: "film-trace-test",
     filmTitle: "Trace Test Film",
@@ -180,17 +146,17 @@ test("TaskQueue lifecycle events record steps on the unified trace bus", () => {
   assert.equal(steps[0].title, "Task Dispatched: auto_build_scenes");
   assert.equal(steps[0].status, "pending");
 
-  queue.claimTask(task.id, "crewmate-bot");
+  taskQueue.claimTask(task.id, "crewmate-bot");
   steps = traceBus.getRecentSteps({ filmId: "film-trace-test" });
-  assert.equal(steps.length, 2);
-  assert.equal(steps[1].title, "Task Claimed by crewmate-bot");
-  assert.equal(steps[1].status, "running");
+  assert.equal(steps.length, 1, "the claim updates the task's step instead of adding a row");
+  assert.equal(steps[0].title, "Task Claimed by crewmate-bot");
+  assert.equal(steps[0].status, "running");
 
-  queue.completeTask(task.id, { summary: "Built 6 scenes" });
+  taskQueue.completeTask(task.id, { summary: "Built 6 scenes" });
   steps = traceBus.getRecentSteps({ filmId: "film-trace-test" });
-  assert.equal(steps.length, 3);
-  assert.equal(steps[2].title, "Task Completed: auto_build_scenes");
-  assert.equal(steps[2].status, "done");
+  assert.equal(steps.length, 1, "no stale running row is left behind");
+  assert.equal(steps[0].title, "Task Completed: auto_build_scenes");
+  assert.equal(steps[0].status, "done");
 });
 
 // Test 6: MCP Server registers aideos_report_step and records steps

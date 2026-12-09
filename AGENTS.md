@@ -276,18 +276,14 @@ File Description: This file defines the core guidelines, coding principles, and 
 - `AIDEOS_SMOKE_REQUIRED=1` makes a missing Chrome a failure.
 - Detail: `docs/DESIGN.md`, section "Editor rules detail (moved from AGENTS.md)", and `docs/CI.md`.
 
-## Edit planner, agent bridge and agent link
+## Edit planner, agent bridge and studio-run agent
 
 - `EditOp` in `backend/editPlanner/schema.ts` is a closed union. Reject unknown op kinds.
 - `backend/agentBridge/` is the single hub for outbound dispatch to connected agents.
-- The studio reaches the coding agent of the user through `backend/agentLink/store.ts`.
-- This is the only way that the hosted studio has an agent.
-- Send a task to the connected agent only when the request carried the owner key.
-- Pass `ownerKey: ownerOf(req)` from every new dispatching route in `editor/vite.config.ts`.
-- Confine the linked agent to the aideos MCP tools at `POST /api/mcp`.
-- Keep new link state derivable from a token or the owner key. Never keep it in memory or on disk.
-- The connector treats any 5xx, timeout or 404 as transient. It never exits on those.
-- Never add a second concurrent agent per owner without a routing design. Tasks must not run twice.
+- The studio runs the user's coding agent itself, once per task, through `backend/agentRun/runner.ts`.
+- The owner picks the agent in the Agent sheet. Only a local Studio can run one.
+- Confine that agent to the aideos MCP tools at `POST /api/mcp`. The endpoint answers only a process on the studio's machine.
+- Run one task at a time. Tasks must not run twice.
 - Keep the studio stage in the URL hash.
 - `buildSvgSources` rewrites the generated index only when artwork changed.
 - Keep backend code valid for `bun run --cwd editor build` (`tsc -b` over `editor/tsconfig.node.json`).
