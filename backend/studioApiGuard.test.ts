@@ -1,6 +1,6 @@
 /**
  * File Description: Unit and end-to-end behavioural tests for the Studio local API guard, loopback host default, and CORS allowlist.
- * Inputs and outputs: synthetic HTTP requests and a live local Studio dev server -> assertions verifying foreign/non-local writes are refused and local/agent-link flows work.
+ * Inputs and outputs: synthetic HTTP requests and a live local Studio dev server -> assertions verifying foreign/non-local writes are refused and local Studio writes and the local agent routes work.
  * Used by: npm test, npm run ci (unit job).
  */
 
@@ -138,7 +138,7 @@ test("resolveAllowedCorsOrigin never echoes foreign origins or Render origins ag
   );
 });
 
-test("guardStudioApiRequest refuses non-local callers on every mutating, voiceover, and export route while keeping agent-link and hosted-safe routes working", () => {
+test("guardStudioApiRequest refuses non-local callers on every mutating, voiceover, and export route while keeping the MCP endpoint and hosted-safe routes working", () => {
   const guardedRoutes: Array<[string, string]> = [
     ["POST", "/api/generate-voiceover"],
     ["POST", "/api/export"],
@@ -151,6 +151,9 @@ test("guardStudioApiRequest refuses non-local callers on every mutating, voiceov
     ["POST", "/api/media/upload"],
     ["POST", "/api/broll/generate"],
     ["POST", "/api/prompt-agent"],
+    ["PUT", "/api/agent"],
+    ["DELETE", "/api/agent"],
+    ["POST", "/api/agent/cancel"],
     ["DELETE", "/api/agent/trace"],
     ["POST", "/api/edit-log"],
     ["POST", "/api/ai-edit"],
@@ -189,8 +192,9 @@ test("guardStudioApiRequest refuses non-local callers on every mutating, voiceov
     assert.equal(local.allow, true, `expected local Studio ${method} ${pathname} to be allowed`);
   }
 
-  // Agent-link connector and MCP endpoints keep working from CLI/agent clients without an Origin header (including hosted).
-  for (const pathname of ["/api/agent-link/claim", "/api/agent-link/result", "/api/mcp"]) {
+  // The MCP endpoint is reached by agent processes without an Origin header; its route then answers only the studio's own
+  // machine (backend/agentRun/mcpRoute.ts), and the guard refuses a foreign browser Origin.
+  for (const pathname of ["/api/mcp"]) {
     assert.equal(
       guardStudioApiRequest(
         fakeReq({ method: "POST", remoteAddress: "10.0.0.5", headers: { host: "aideos-backend.onrender.com" } }),
@@ -209,10 +213,8 @@ test("guardStudioApiRequest refuses non-local callers on every mutating, voiceov
     );
   }
 
-  // Hosted Vercel rewrite (same-origin HTTPS via X-Forwarded-Host) stays working for pairing, disconnect, and read-only acceptance checks.
+  // Hosted Vercel rewrite (same-origin HTTPS via X-Forwarded-Host) stays working for read-only acceptance checks.
   for (const [method, pathname] of [
-    ["POST", "/api/agent-link/pair"],
-    ["DELETE", "/api/agent-link"],
     ["POST", "/api/acceptance/hello-scene"],
   ] as const) {
     assert.equal(
@@ -246,7 +248,7 @@ test("guardStudioApiRequest refuses non-local callers on every mutating, voiceov
   }
 });
 
-test("Live Studio server refuses foreign-origin mutations, strips wildcard CORS, allows local Studio writes, and keeps agent-link working", async () => {
+test("Live Studio server refuses foreign-origin mutations, strips wildcard CORS, allows local Studio writes, and serves the local agent routes", async () => {
   const videosDir = fs.mkdtempSync(path.join(os.tmpdir(), "aideos-guard-e2e-"));
   const server = await startEditor(videosDir);
   const localOrigin = new URL(server.url).origin;
@@ -290,7 +292,7 @@ test("Live Studio server refuses foreign-origin mutations, strips wildcard CORS,
       ["/api/films/blocked-film", {}, /Write requests are only available/i],
       ["/api/scripts/blocked-script", { script: "Should not be written." }, /Write requests are only available/i],
       ["/api/media/upload", { filename: "x.txt", base64Data: "aGk=" }, /Write requests are only available/i],
-      ["/api/agent-link/pair", { agent: "claude" }, /Origin is not allowed/i],
+      ["/api/agent/cancel", {}, /Write requests are only available/i],
     ];
     for (const [route, payload, pattern] of blockedRequests) {
       const res = await fetch(new URL(route, server.url), {
@@ -323,30 +325,36 @@ test("Live Studio server refuses foreign-origin mutations, strips wildcard CORS,
     assert.equal(foreignAsset.headers.get("access-control-allow-origin"), null);
     assert.equal(foreignAsset.headers.get("cross-origin-resource-policy"), "same-origin");
 
-    // 8. Agent-link end-to-end flow: pair from local Studio -> claim from CLI (no Origin) -> disconnect from local Studio.
-    const pairRes = await fetch(new URL("/api/agent-link/pair", server.url), {
-      method: "POST",
-      headers: { "content-type": "application/json", origin: localOrigin },
+    // 8. The studio-run agent: the local page reads and changes it, a foreign page cannot, and the MCP endpoint serves an
+    // agent process on this machine but not a browser page.
+    const agentRes = await fetch(new URL("/api/agent", server.url));
+    assert.equal(agentRes.status, 200);
+    const agentJson = (await agentRes.json()) as { local: boolean; installed: string[]; queued: number };
+    assert.equal(agentJson.local, true, "a loopback page is a local Studio page");
+    assert.ok(Array.isArray(agentJson.installed));
+
+    const foreignChoose = await fetch(new URL("/api/agent", server.url), {
+      method: "PUT",
+      headers: { "content-type": "application/json", origin: foreignOrigin },
       body: JSON.stringify({ agent: "claude" }),
     });
-    assert.equal(pairRes.status, 200);
-    const pairJson = (await pairRes.json()) as { ownerKey: string; code: string };
-    assert.ok(pairJson.ownerKey && pairJson.code);
+    assert.equal(foreignChoose.status, 403);
 
-    const claimRes = await fetch(new URL("/api/agent-link/claim", server.url), {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ code: pairJson.code, agent: "claude", machine: "guard-test" }),
+    const badChoose = await fetch(new URL("/api/agent", server.url), {
+      method: "PUT",
+      headers: { "content-type": "application/json", origin: localOrigin },
+      body: JSON.stringify({ agent: "not-an-agent" }),
     });
-    assert.equal(claimRes.status, 200);
-    const claimJson = (await claimRes.json()) as { token: string };
-    assert.ok(claimJson.token);
+    assert.equal(badChoose.status, 400);
+    assert.match(((await badChoose.json()) as { error: string }).error, /agent must be one of/);
 
-    const disconnectRes = await fetch(new URL("/api/agent-link", server.url), {
-      method: "DELETE",
-      headers: { origin: localOrigin, "x-aideos-owner": pairJson.ownerKey },
-    });
-    assert.equal(disconnectRes.status, 200);
+    const initialize = JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "guard-test", version: "1" } } });
+    const mcpHeaders = { "content-type": "application/json", accept: "application/json, text/event-stream" };
+    const mcpAgent = await fetch(new URL("/api/mcp", server.url), { method: "POST", headers: mcpHeaders, body: initialize });
+    assert.equal(mcpAgent.status, 200);
+    assert.equal(((await mcpAgent.json()) as { result: { serverInfo: { name: string } } }).result.serverInfo.name, "aideos");
+    const mcpPage = await fetch(new URL("/api/mcp", server.url), { method: "POST", headers: { ...mcpHeaders, origin: localOrigin }, body: initialize });
+    assert.equal(mcpPage.status, 403, "a browser page cannot drive the agent tools");
   } finally {
     server.stop();
     fs.rmSync(videosDir, { recursive: true, force: true });

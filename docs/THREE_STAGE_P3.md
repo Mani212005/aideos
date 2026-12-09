@@ -89,7 +89,7 @@ CI (part 3) keep their owners.
 
 ## Known gaps (skipped by scope)
 
-- A remote MCP agent (`aideos connect`) has no shell and cannot write `characters/<id>.character.json`,
+- The agent the studio runs for a task (confined to the aideos MCP tools) has no shell and cannot write `characters/<id>.character.json`,
   so it can name library or package characters but not author new ones; authoring stays a shell task
   (`aideos character check|sheet`).
 - A decisive phrase spoken more than once in its shot is refused by the look check and design build

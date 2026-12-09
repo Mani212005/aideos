@@ -24,13 +24,9 @@ services:
         sync: false
       # AIDEOS_GEMINI_MODEL (the Gemini text model of screenplay intake, the director and the edit planner)
       # is left unset on purpose: backend/modelClient.ts owns its default. It is not the video review model.
-      # The address a paired `aideos connect` dials (the studio shows it in its pairing command).
+      # The backend's public address; its origin is allowed by the Studio API CORS allowlist.
       - key: AIDEOS_PUBLIC_API_URL
         value: https://aideos-backend.onrender.com
-      # Signs agent-link tokens so a paired agent survives every restart (the free plan wipes the
-      # filesystem). Optional: without it the key is derived from GEMINI_API_KEY, which is also stable.
-      - key: AIDEOS_LINK_SECRET
-        generateValue: true
       - key: WAN_GPU_HOST
         sync: false
       - key: WAN_GPU_USER

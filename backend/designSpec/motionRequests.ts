@@ -13,7 +13,7 @@ import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
 import type { Film } from "../../src/dl/schema";
-import { dispatchTask } from "../agentBridge/dispatcher";
+import { dispatchTask, reachedAgent } from "../agentBridge/dispatcher";
 import { taskQueue } from "../agentBridge/taskQueue";
 import { shotLookContext } from "../agentBridge/contextBuilder";
 import { readFilm, writeFilm } from "../pipeline/filmStore";
@@ -125,7 +125,6 @@ export function listMotionRequests(filmId: string, now: () => number = Date.now)
 
 /** Options for a request. */
 export interface MotionRequestOptions {
-  ownerKey?: string;
   /** Server model for when no agent is connected; null for none. */
   llmCaller?: DesignLlmCaller | null;
   /** Runs the server-model fallback; injectable for tests. */
@@ -169,14 +168,13 @@ export async function requestMotion(film: Film, shotId: string, prompt: string, 
     customInstruction: request.prompt,
     metadata: { shotId, requestId: id, says: shot.scriptText ?? "", motion: true, ...(look ? { treatment: look.treatment, cast: look.cast } : {}) },
     enableFallback: false,
-    ...(options.ownerKey ? { ownerKey: options.ownerKey } : {}),
   });
   request.taskId = dispatch.taskId;
-  const delivered = dispatch.channels.some((c) => c === "agent_link" || c === "tmux" || c === "firstmate_inbox");
+  const delivered = reachedAgent(dispatch.channels);
 
   if (delivered) {
     request.by = "agent";
-    request.message = dispatch.channels.includes("agent_link") ? "sent to your connected agent" : "sent to the agent in your terminal";
+    request.message = dispatch.channels.includes("agent_run") ? "sent to the agent the studio runs" : "sent to the agent in your terminal";
     writeLog(film.id, [request, ...readLog(film.id)]);
     return request;
   }

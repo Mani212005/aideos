@@ -1,6 +1,6 @@
 /**
  * File Description: MCP tools for planning the look and designing a film without a shell or a checkout.
- * A connected agent (local or reaching a hosted studio through `aideos connect`) reads the look brief,
+ * The agent the studio runs for a task (backend/agentRun/runner.ts) reads the look brief,
  * writes and checks look.json, reads the design brief, writes design.json and its SVG artwork, then
  * builds and checks, all through these tools. Writes are confined to a film's look plan, design spec
  * and visuals folder, so an agent can never touch anything else on the studio server; the build still

@@ -1,0 +1,92 @@
+/**
+ * File Description: The studio's aideos MCP endpoint (POST /api/mcp) for coding agents on the studio's own machine. It
+ * serves the confined toolset statelessly, one server and transport per request, and needs no token: it answers only a
+ * process on this machine (a loopback peer, or the studio's own address when it binds a network interface) that sends no
+ * browser Origin and no proxy forwarding headers. That is the trust boundary the local studio's other writes already have,
+ * and its URL never changes, so an agent's MCP config never goes stale. A hosted deployment refuses it.
+ * Inputs and outputs: an HTTP request with an MCP JSON-RPC body -> the MCP response, and one activity line per tool call
+ * for the running task.
+ * Used by: editor/vite.config.ts, backend/agentRun/agentRun.test.ts.
+ */
+
+import type { IncomingMessage, ServerResponse } from "node:http";
+import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
+import { createMcpServer } from "../mcp/server";
+import { hasProxyForwardingHeaders, isLoopbackIp } from "../studioApiGuard";
+import type { AgentRunner } from "./runner";
+
+const MAX_BODY_BYTES = 8 * 1024 * 1024;
+
+/** True when the request comes from a program on the studio's own machine rather than a browser page or a proxy. */
+export function isSameMachineAgentRequest(req: IncomingMessage): boolean {
+  if (req.headers.origin !== undefined) return false;
+  if (hasProxyForwardingHeaders(req)) return false;
+  const remote = req.socket?.remoteAddress;
+  if (!remote) return false;
+  return isLoopbackIp(remote) || remote === req.socket?.localAddress;
+}
+
+/** Summarises an MCP tools/call request as one activity line (tool name and the film or file it touches), or null. */
+export function describeToolCall(body: unknown): string | null {
+  const b = body as { method?: string; params?: { name?: string; arguments?: Record<string, unknown> } } | null;
+  if (b?.method !== "tools/call" || !b.params?.name) return null;
+  const args = b.params.arguments ?? {};
+  const target = [args.path, args.filmId, args.film, args.slug, args.title].find((v) => typeof v === "string");
+  return `${b.params.name.replace(/^aideos_/, "")}${target ? ` ${String(target).slice(0, 120)}` : ""}`;
+}
+
+// Writes a JSON error reply.
+function refuse(res: ServerResponse, status: number, error: string): void {
+  res.statusCode = status;
+  res.setHeader("Content-Type", "application/json");
+  res.end(JSON.stringify({ error }));
+}
+
+// Reads and parses the JSON request body, refusing one that is too large or not JSON.
+function readJson(req: IncomingMessage): Promise<unknown> {
+  return new Promise((resolve, reject) => {
+    const chunks: Buffer[] = [];
+    let size = 0;
+    req.on("data", (chunk: Buffer) => {
+      size += chunk.length;
+      if (size > MAX_BODY_BYTES) {
+        reject(new Error("request body too large"));
+        req.destroy();
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on("end", () => {
+      try {
+        resolve(JSON.parse(Buffer.concat(chunks).toString("utf8")));
+      } catch {
+        reject(new Error("the request body is not JSON"));
+      }
+    });
+    req.on("error", reject);
+  });
+}
+
+/** Serves one MCP request from an agent on this machine. */
+export async function handleMcpRequest(req: IncomingMessage, res: ServerResponse, runner: AgentRunner): Promise<void> {
+  if (!isSameMachineAgentRequest(req)) {
+    return refuse(res, 403, "the aideos MCP endpoint serves only coding agents on the studio's own machine");
+  }
+  if (req.method !== "POST") return refuse(res, 405, "the aideos MCP endpoint is stateless; use POST");
+  let body: unknown;
+  try {
+    body = await readJson(req);
+  } catch (err) {
+    return refuse(res, 400, err instanceof Error ? err.message : String(err));
+  }
+  const call = describeToolCall(body);
+  if (call) runner.recordToolCall(call);
+  const server = createMcpServer({ remote: true });
+  const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
+  res.on("close", () => {
+    void transport.close();
+    void server.close();
+  });
+  await server.connect(transport);
+  await transport.handleRequest(req, res, body);
+}

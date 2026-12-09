@@ -1,5 +1,5 @@
 /**
- * File Description: The Ask box of the Look stage. It shows the chosen shot as a looping picture and one input under it. The text goes to the connected coding agent (the existing agent link, falling back to the server model when none is connected) as a design task for that shot. The agent edits the film's own design, and the change reaches the film only when it passes the design check. The last Ask for the shot shows its state, with Undo.
+ * File Description: The Ask box of the Look stage. It shows the chosen shot as a looping picture and one input under it. The text goes to the coding agent the studio runs (falling back to the server model when none is chosen) as a design task for that shot. The agent edits the film's own design, and the change reaches the film only when it passes the design check. The last Ask for the shot shows its state, with Undo.
  * Inputs and outputs: film, chosen shot, request text -> a design request for that shot, the request state and the looping shot picture.
  * Used by: editor/src/screens/LookStage.tsx.
  */
@@ -81,13 +81,13 @@ export function LookAsk({ film, shotId, onShotChange, notify }: LookAskProps) {
     return () => window.clearInterval(timer);
   }, [loadRequests, working]);
 
-  // Check whether an agent is connected.
+  // Check whether the studio has an agent to run.
   useEffect(() => {
     const check = async () => {
       try {
-        const res = await fetch("/api/agent-link/status");
+        const res = await fetch("/api/agent");
         const status = await res.json();
-        setAgent({ online: Boolean(status.connected && status.online), label: status.agentLabel });
+        setAgent({ online: Boolean(res.ok && status.agent), label: status.agentLabel });
       } catch {
         setAgent(null);
       }
@@ -161,7 +161,7 @@ export function LookAsk({ film, shotId, onShotChange, notify }: LookAskProps) {
               {agent.label ?? "Agent"}
             </Badge>
           ) : (
-            <Badge tone="warn" icon={<Bot className="h-3 w-3" />} title="Connect an agent in the header.">
+            <Badge tone="warn" icon={<Bot className="h-3 w-3" />} title="Pick an agent with the Agent button in the header.">
               No agent
             </Badge>
           )}

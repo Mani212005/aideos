@@ -1,0 +1,234 @@
+/**
+ * File Description: Tests for the studio-run agent. The real runner starts stand-in agent programs (small Node scripts named
+ * claude, agy, opencode, placed on a temporary PATH) with the exact command line it gives the real agents; the stand-ins
+ * call the real aideos MCP endpoint served on a loopback port. The tests check what the owner sees (status, activity, the
+ * last result and its hint), how the task queue follows the process, cancelling, that the endpoint refuses browser and
+ * proxied callers, and the per-agent confinement flags and design file rules.
+ * Inputs and outputs: stand-in agent scripts and a loopback HTTP server -> runner status, task states and HTTP replies.
+ * Used by: npm test.
+ */
+
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import http from "node:http";
+import os from "node:os";
+import path from "node:path";
+import test from "node:test";
+import type { AddressInfo } from "node:net";
+import { taskQueue } from "../agentBridge/taskQueue";
+import { resolveFilmFile } from "../mcp/designTools";
+import { agentCommand, installedAgents, runFailureHint } from "./agents";
+import { handleMcpRequest } from "./mcpRoute";
+import { runTaskPrompt } from "./prompt";
+import { AgentRunner } from "./runner";
+
+// The stand-in agent: finds the studio MCP url the way each real agent is given it, makes real MCP calls, prints a summary.
+const FAKE_AGENT = `#!/usr/bin/env node
+const fs = require("node:fs");
+const path = require("node:path");
+const name = path.basename(process.argv[1]);
+const args = process.argv.slice(2);
+const log = process.env.FAKE_AGENT_LOG;
+if (log) fs.appendFileSync(log, JSON.stringify({ name, args, cwd: process.cwd() }) + "\\n");
+const mode = process.env.FAKE_AGENT_MODE || "work";
+if (name === "agy" && args[0] === "mcp") process.exit(0);
+if (mode === "hang") setInterval(() => {}, 1000);
+else if (mode === "fail") { console.error("Error: invalid api key"); process.exit(1); }
+else {
+  let url;
+  if (name === "claude") url = JSON.parse(fs.readFileSync(args[args.indexOf("--mcp-config") + 1], "utf8")).mcpServers.aideos.url;
+  else if (name === "opencode") url = JSON.parse(fs.readFileSync(process.env.OPENCODE_CONFIG, "utf8")).mcp.aideos.url;
+  else url = process.env.FAKE_AGY_URL;
+  const call = async (id, method, params) => {
+    const res = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json", Accept: "application/json, text/event-stream" }, body: JSON.stringify({ jsonrpc: "2.0", id, method, params }) });
+    if (!res.ok) throw new Error(method + " HTTP " + res.status);
+    return res.json();
+  };
+  (async () => {
+    await call(1, "initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name, version: "1" } });
+    const tools = await call(2, "tools/list", {});
+    const names = tools.result.tools.map((t) => t.name);
+    await call(3, "tools/call", { name: "aideos_report_step", arguments: { title: "stand-in step", filmId: "demo" } });
+    console.log("tools: " + names.length + (names.includes("aideos_produce_film") ? " with produce" : " confined"));
+    console.log("done: stand-in changed nothing");
+  })().catch((err) => { console.error(String(err)); process.exit(2); });
+}
+`;
+
+// A runner with stand-in agents on PATH and the real MCP endpoint on a loopback port.
+async function harness(t: test.TestContext, agents: string[] = ["claude", "agy", "opencode"]) {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "agent-run-"));
+  const bin = path.join(root, "bin");
+  fs.mkdirSync(bin);
+  for (const name of agents) fs.writeFileSync(path.join(bin, name), FAKE_AGENT, { mode: 0o755 });
+  const log = path.join(root, "calls.jsonl");
+  const env: NodeJS.ProcessEnv = { PATH: `${bin}${path.delimiter}${path.dirname(process.execPath)}`, FAKE_AGENT_LOG: log };
+  const runner = new AgentRunner(path.join(root, "agent.json"), { env, tmpDir: root });
+  const server = http.createServer((req, res) => void handleMcpRequest(req, res, runner));
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const { port } = server.address() as AddressInfo;
+  runner.noteStudioAddress("127.0.0.1", port);
+  env.FAKE_AGY_URL = runner.mcpUrl()!;
+  t.after(() => {
+    runner.cancel();
+    server.close();
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+  const calls = () => (fs.existsSync(log) ? fs.readFileSync(log, "utf8").trim().split("\n").map((l) => JSON.parse(l) as { name: string; args: string[]; cwd: string }) : []);
+  return { runner, env, root, port, calls };
+}
+
+// Puts a task in the queue the way the dispatcher does and hands it to the runner.
+function send(runner: AgentRunner, id: string, prompt = "design the film"): boolean {
+  taskQueue.createTask({ id, eventType: "design_film", filmId: "demo", filmTitle: "Demo", prompt, context: { filmId: "demo", filmTitle: "Demo" }, dispatchedChannels: ["agent_run"], timeoutMs: 1000 });
+  return runner.enqueue({ id, eventType: "design_film", filmId: "demo", prompt });
+}
+
+test("AgentRun: a chosen agent runs a task at once through the studio's MCP tools, and the task ends with the process", async (t) => {
+  const { runner, calls } = await harness(t);
+  assert.deepEqual(runner.status().installed, ["claude", "agy", "opencode"], "only agents on PATH are offered");
+  assert.equal(send(runner, "task-run-none"), false, "nothing is taken while no agent is chosen");
+  assert.equal(taskQueue.getTask("task-run-none")!.status, "pending", "it stays with the other channels");
+
+  runner.choose("claude");
+  assert.equal(send(runner, "task-run-1"), true);
+  assert.equal(runner.status().running?.taskId, "task-run-1", "the task starts at once");
+  assert.equal(taskQueue.getTask("task-run-1")!.status, "claimed");
+  await runner.whenIdle();
+
+  const status = runner.status();
+  assert.equal(status.running, undefined);
+  assert.equal(status.lastResult?.ok, true, String(status.lastResult?.summary));
+  assert.match(status.lastResult!.summary, /tools: \d+ confined/, "the agent gets the confined toolset");
+  assert.match(status.lastResult!.summary, /done: stand-in changed nothing/);
+  assert.equal(taskQueue.getTask("task-run-1")!.status, "completed");
+  assert.ok(status.activity.some((a) => a.text === "report_step demo"), JSON.stringify(status.activity));
+  assert.deepEqual(status.activity.map((a) => a.text).filter((x) => /^(started|task)/.test(x)), ["started design_film for demo", "task finished"]);
+
+  const run = calls().find((c) => c.name === "claude")!;
+  assert.ok(run.args.includes("--strict-mcp-config") && run.args[run.args.indexOf("--tools") + 1] === "", "no built-in tools");
+  assert.ok(!fs.existsSync(run.cwd), "the scratch folder is removed after the run");
+});
+
+test("AgentRun: tasks run one at a time in order, and the choice outlives a studio restart", async (t) => {
+  const { runner, env, root, calls } = await harness(t);
+  runner.choose("opencode", "anthropic/claude-sonnet-4-5");
+  send(runner, "task-order-1", "first");
+  send(runner, "task-order-2", "second");
+  assert.equal(runner.status().queued, 1, "the second waits for the first");
+  await runner.whenIdle();
+  const runs = calls().filter((c) => c.name === "opencode");
+  assert.deepEqual(runs.map((c) => c.args[c.args.length - 1]), ["first", "second"]);
+  assert.deepEqual(runs[0].args.slice(1, 3), ["--model", "anthropic/claude-sonnet-4-5"]);
+  assert.equal(taskQueue.getTask("task-order-2")!.status, "completed");
+
+  const restarted = new AgentRunner(path.join(root, "agent.json"), { env, tmpDir: root });
+  assert.deepEqual(restarted.chosen(), { agent: "opencode", model: "anthropic/claude-sonnet-4-5" });
+});
+
+test("AgentRun: Antigravity is pointed at the studio endpoint with no secret before its run", async (t) => {
+  const { runner, calls } = await harness(t);
+  runner.choose("agy");
+  send(runner, "task-agy-1");
+  await runner.whenIdle();
+  const agy = calls().filter((c) => c.name === "agy");
+  assert.deepEqual(agy[0].args, ["mcp", "add", "aideos", runner.mcpUrl()]);
+  assert.ok(agy[1].args.includes("--sandbox"));
+  assert.equal(runner.status().lastResult?.ok, true, String(runner.status().lastResult?.summary));
+});
+
+test("AgentRun: a failed run fails the task and says what to fix; a cancel stops the run", async (t) => {
+  const { runner, env } = await harness(t);
+  runner.choose("claude");
+  env.FAKE_AGENT_MODE = "fail";
+  send(runner, "task-fail-1");
+  await runner.whenIdle();
+  const failed = runner.status().lastResult!;
+  assert.equal(failed.ok, false);
+  assert.equal(failed.exitCode, 1);
+  assert.match(failed.hint ?? "", /model or login problem with Claude Code/);
+  assert.equal(taskQueue.getTask("task-fail-1")!.status, "failed");
+
+  env.FAKE_AGENT_MODE = "hang";
+  send(runner, "task-cancel-1");
+  assert.equal(runner.status().running?.taskId, "task-cancel-1");
+  assert.equal(runner.cancel(), true);
+  await runner.whenIdle();
+  assert.equal(runner.status().lastResult?.cancelled, true);
+  assert.equal(taskQueue.getTask("task-cancel-1")!.status, "failed");
+  assert.equal(runner.cancel(), false, "nothing left to cancel");
+});
+
+test("AgentRun: removing the agent fails the tasks still waiting", async (t) => {
+  const { runner, env } = await harness(t);
+  runner.choose("claude");
+  env.FAKE_AGENT_MODE = "hang";
+  send(runner, "task-clear-1");
+  send(runner, "task-clear-2");
+  runner.clear();
+  await runner.whenIdle();
+  assert.equal(taskQueue.getTask("task-clear-2")!.status, "failed");
+  assert.match(taskQueue.getTask("task-clear-2")!.error ?? "", /removed in the studio/);
+  assert.equal(runner.chosen(), null);
+});
+
+test("AgentRun: an agent that is not installed cannot be chosen", async (t) => {
+  const { runner } = await harness(t, ["claude"]);
+  assert.throws(() => runner.choose("codex"), /Codex is not installed on this machine/);
+  assert.throws(() => runner.choose("gpt"), /agent must be one of/);
+  assert.equal(runner.chosen(), null);
+  assert.deepEqual(installedAgents(""), []);
+});
+
+test("AgentRun: the MCP endpoint refuses browser pages and proxied callers", async (t) => {
+  const { port } = await harness(t);
+  const body = JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "t", version: "1" } } });
+  const post = (headers: Record<string, string>) =>
+    fetch(`http://127.0.0.1:${port}/api/mcp`, { method: "POST", headers: { "Content-Type": "application/json", Accept: "application/json, text/event-stream", ...headers }, body });
+  assert.equal((await post({})).status, 200, "an agent process on this machine is served");
+  assert.equal((await post({ Origin: `http://127.0.0.1:${port}` })).status, 403, "a browser page is not");
+  assert.equal((await post({ "X-Forwarded-For": "203.0.113.9" })).status, 403, "a proxied (hosted) caller is not");
+  assert.equal((await fetch(`http://127.0.0.1:${port}/api/mcp`)).status, 405);
+});
+
+test("AgentRun: every agent command is confined to the aideos MCP tools", () => {
+  const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "agent-cmd-"));
+  const opts = { mcpUrl: "http://127.0.0.1:3001/api/mcp", scratch };
+  const claude = agentCommand("claude", "do it", opts);
+  assert.deepEqual(JSON.parse(fs.readFileSync(claude.args[claude.args.indexOf("--mcp-config") + 1], "utf8")), { mcpServers: { aideos: { type: "http", url: opts.mcpUrl } } });
+  assert.deepEqual(claude.args.slice(claude.args.indexOf("--allowedTools"), claude.args.indexOf("--allowedTools") + 2), ["--allowedTools", "mcp__aideos"]);
+  const codex = agentCommand("codex", "do it", opts);
+  assert.deepEqual(codex.args.slice(codex.args.indexOf("--sandbox"), codex.args.indexOf("--sandbox") + 2), ["--sandbox", "read-only"]);
+  assert.ok(codex.args.includes(`mcp_servers.aideos.url="${opts.mcpUrl}"`));
+  assert.equal(codex.args[codex.args.length - 1], "do it", "the prompt stays the last arg");
+  assert.ok(agentCommand("agy", "do it", opts).args.includes("--sandbox"));
+  const oc = agentCommand("opencode", "do it", opts);
+  assert.deepEqual(JSON.parse(fs.readFileSync(oc.env.OPENCODE_CONFIG, "utf8")).permission, { edit: "deny", bash: "deny", webfetch: "deny" });
+  assert.ok(!agentCommand("claude", "x", opts).args.includes("--model"), "no model flag without a model");
+  fs.rmSync(scratch, { recursive: true, force: true });
+});
+
+test("AgentRun: a free-tier refusal and a spent usage limit are explained, an unrelated crash is not guessed at", () => {
+  const refusal = "Error: Error from provider (Console): OpenCode's free tier can only be used from within OpenCode";
+  assert.match(runFailureHint("opencode", refusal, undefined)!, /free-tier models only work inside .*opencode models/);
+  assert.match(runFailureHint("codex", "ERROR: You've hit your usage limit. Upgrade to Pro", undefined)!, /Codex hit its account's usage limit/);
+  assert.equal(runFailureHint("opencode", "some unrelated crash", undefined), null);
+});
+
+test("AgentRun: task prompts map shell steps onto the aideos tools", () => {
+  const p = runTaskPrompt("t-9", "Run `aideos design build demo` until PASS.");
+  assert.match(p, /task t-9/);
+  assert.match(p, /aideos_design_build/);
+  assert.match(p, /Run `aideos design build demo` until PASS\.$/);
+});
+
+test("AgentRun: design tools only touch a film's design spec and visuals", () => {
+  const writable = /^(design\/design\.json|visuals\/[a-z0-9-]+\.svg)$/;
+  assert.match(resolveFilmFile("speculative-decoding-designed", "design/design.json", writable), /speculative-decoding-designed\/design\/design\.json$/);
+  assert.match(resolveFilmFile("speculative-decoding-designed", "./visuals/road-2.svg", writable), /visuals\/road-2\.svg$/);
+  for (const bad of ["film.json", "../../package.json", "visuals/../film.json", "visuals/Road.svg", "design/base-film.json"]) {
+    assert.throws(() => resolveFilmFile("speculative-decoding-designed", bad, writable), /not a file this tool may touch/, bad);
+  }
+  assert.throws(() => resolveFilmFile("../etc", "design/design.json", writable), /not a film id/);
+  assert.throws(() => resolveFilmFile("no-such-film", "design/design.json", writable), /no film/);
+});
