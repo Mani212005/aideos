@@ -1,5 +1,5 @@
 /**
- * File Description: Classifies changed files in CI to determine test suite requirements and compute a rule-based PR risk rating in shadow mode.
+ * File Description: Classifies changed files in CI to decide whether the journeys and legacy jobs must run (ci.yml skips them when the answer is false) and computes a rule-based PR risk rating in shadow mode.
  * Inputs and outputs: git diff or PR file list -> journeys and legacy run decisions, risk rating, reasons, and Markdown summary.
  * Used by: .github/workflows/ci.yml (changes job) and scripts/ciChanges.test.ts.
  */
@@ -28,10 +28,8 @@ export function isJourneysSkippable(file) {
   if (normalized === "LICENSE") return true;
   if (normalized.startsWith(".agents/skills/")) return true;
 
-  // Tier 2 directories proven outside the journeys closure
-  if (normalized.startsWith("backend/allCheck/")) return true;
-  if (normalized.startsWith("backend/geminiReview/")) return true;
-
+  // backend/allCheck/ and backend/geminiReview/ are NOT skippable: the journeys import backend/geminiReview/facts and the
+  // golden test imports backend/allCheck/types, backend/allCheck/herdr and backend/geminiReview/verdictPolicy.
   return false;
 }
 
@@ -50,6 +48,9 @@ export function isLegacySkippable(file) {
 
   // Editor changes do not affect legacy golden renders
   if (normalized.startsWith("editor/")) return true;
+
+  // The legacy job never builds the Rust workspace (no cargo step, no release binary), so native/ cannot change its result.
+  if (normalized.startsWith("native/")) return true;
 
   return false;
 }
@@ -303,10 +304,10 @@ export function groupFilesByArea(files) {
   return groups;
 }
 
-// Formats a Markdown job summary with changed files by area and shadow mode decisions.
+// Formats a Markdown job summary with changed files by area and the job decisions.
 export function formatJobSummary({ files, classification, event, error }) {
   const lines = [];
-  lines.push("## Changed Files Analysis (Shadow Mode)");
+  lines.push("## Changed Files Analysis");
   lines.push("");
 
   if (error) {
@@ -347,23 +348,23 @@ export function formatJobSummary({ files, classification, event, error }) {
   lines.push("*Note: In shadow mode, this rating is for observation only and does not gate or block PRs.*");
   lines.push("");
 
-  lines.push("### Job decisions (shadow mode)");
+  lines.push("### Job decisions");
   lines.push("");
   lines.push("| Job | Decision | Reason |");
   lines.push("| --- | --- | --- |");
 
-  const journeysDecision = classification.journeys === "false" ? "would skip" : "would run";
-  const legacyDecision = classification.legacy === "false" ? "would skip" : "would run";
+  const journeysDecision = classification.journeys === "false" ? "skip" : "run";
+  const legacyDecision = classification.legacy === "false" ? "skip" : "run";
 
   const journeysReason = classification.reasons.find((r) => r.startsWith("journeys:")) ||
-    classification.reasons[0] || "shadow mode evaluation";
+    classification.reasons[0] || "classifier decision";
   const legacyReason = classification.reasons.find((r) => r.startsWith("legacy:")) ||
-    classification.reasons[0] || "shadow mode evaluation";
+    classification.reasons[0] || "classifier decision";
 
   lines.push(`| journeys | ${journeysDecision} | ${journeysReason.replace(/^journeys:\s*/, "")} |`);
   lines.push(`| legacy | ${legacyDecision} | ${legacyReason.replace(/^legacy:\s*/, "")} |`);
   lines.push("");
-  lines.push("*Note: In shadow mode, all CI jobs run regardless of these decisions. No jobs are skipped.*");
+  lines.push("*Note: ci.yml skips a job marked skip. static and unit always run, and all-green reports on every run.*");
 
   return lines.join("\n");
 }

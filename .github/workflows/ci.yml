@@ -1,4 +1,4 @@
-# File Description: Pull request and main CI. A first changes job classifies changed files in shadow mode, four parallel jobs (static, unit, journeys, legacy) each run one `bun scripts/ci.ts <job>` (journeys as three parallel shards), and a final all-green job gives branch protection a single check to require. AIDEOS_TOOLCHAIN picks bun (the default) or npm for every job (scripts/toolchain.ts): a manual run's `toolchain` input, else the repository variable AIDEOS_TOOLCHAIN, else bun.
+# File Description: Pull request and main CI. A first changes job classifies changed files, four parallel jobs (static, unit, journeys, legacy) each run one `bun scripts/ci.ts <job>` (journeys as three parallel shards; journeys and legacy are skipped on a pull request whose changed files cannot affect them), and a final all-green job gives branch protection a single check to require. AIDEOS_TOOLCHAIN picks bun (the default) or npm for every job (scripts/toolchain.ts): a manual run's `toolchain` input, else the repository variable AIDEOS_TOOLCHAIN, else bun.
 # Inputs and outputs: pull requests, pushes to main, manual runs (optional toolchain input), the AIDEOS_TOOLCHAIN repository variable -> changed files analysis, job results, a timing table in each job summary, failing frames and reports as artifacts.
 # Used by: GitHub Actions. Documented in docs/CI.md.
 name: CI
@@ -146,6 +146,10 @@ jobs:
   # so a failing shard never cancels the others and every shard keeps its own evidence.
   journeys:
     name: journeys (shard ${{ matrix.shard }}/${{ strategy.job-total }})
+    # Skipped only when scripts/ciChanges.mjs proves every changed file is outside the journeys (docs, skills, license). Pushes to
+    # main, manual runs and any doubt classify as true. If `changes` fails this job is skipped too and all-green fails.
+    needs: changes
+    if: needs.changes.outputs.journeys == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     strategy:
@@ -219,6 +223,9 @@ jobs:
 
   legacy:
     name: legacy
+    # Skipped only when scripts/ciChanges.mjs proves the golden frames cannot change (docs, skills, license, editor/, native/).
+    needs: changes
+    if: needs.changes.outputs.legacy == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -276,8 +283,9 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
 
-  # One name for branch protection to require: it fails if any job above failed, was cancelled or was skipped.
-  # The journeys result is the aggregate of every shard: any failed or cancelled shard makes it non-success.
+  # One name for branch protection to require: it runs on every pull request and push, and fails if any job above failed or
+  # was cancelled. static, unit and changes must always succeed. journeys (the aggregate of every shard) and legacy must
+  # succeed too, unless `changes` classified them as not needed (output "false"): only then is "skipped" accepted.
   all-green:
     name: all-green
     if: always()
@@ -287,7 +295,26 @@ jobs:
     steps:
       - name: Require every job to have passed
         env:
-          RESULTS: ${{ needs.changes.result }} ${{ needs.static.result }} ${{ needs.unit.result }} ${{ needs.journeys.result }} ${{ needs.legacy.result }}
+          CHANGES: ${{ needs.changes.result }}
+          STATIC: ${{ needs.static.result }}
+          UNIT: ${{ needs.unit.result }}
+          JOURNEYS: ${{ needs.journeys.result }}
+          LEGACY: ${{ needs.legacy.result }}
+          RUN_JOURNEYS: ${{ needs.changes.outputs.journeys }}
+          RUN_LEGACY: ${{ needs.changes.outputs.legacy }}
         run: |
-          echo "changes static unit journeys legacy: ${RESULTS}"
-          test "${RESULTS}" = "success success success success success"
+          echo "changes=${CHANGES} static=${STATIC} unit=${UNIT} journeys=${JOURNEYS} (needed: ${RUN_JOURNEYS}) legacy=${LEGACY} (needed: ${RUN_LEGACY})"
+          failed=0
+          for pair in "changes:${CHANGES}" "static:${STATIC}" "unit:${UNIT}"; do
+            [ "${pair#*:}" = success ] || { echo "::error::${pair%%:*} is ${pair#*:}, not success"; failed=1; }
+          done
+          for triple in "journeys:${JOURNEYS}:${RUN_JOURNEYS}" "legacy:${LEGACY}:${RUN_LEGACY}"; do
+            name="${triple%%:*}"; rest="${triple#*:}"; result="${rest%%:*}"; needed="${rest#*:}"
+            if [ "${result}" = success ]; then continue; fi
+            if [ "${result}" = skipped ] && [ "${needed}" = false ] && [ "${CHANGES}" = success ]; then
+              echo "${name} skipped: the changes job found nothing it covers"
+              continue
+            fi
+            echo "::error::${name} is ${result}, not success"; failed=1
+          done
+          exit "${failed}"

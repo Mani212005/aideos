@@ -169,16 +169,24 @@ test("editor changes run journeys but skip legacy", () => {
   assert.equal(result.legacy, "false");
 });
 
-test("tier 2 proven decoupled directories skip journeys and legacy", () => {
+// Decision (captain, 2026-12-08): never skip a check that guards behaviour. The journeys import backend/geminiReview/facts and the
+// golden test imports backend/allCheck and backend/geminiReview modules, so a change there must run both jobs.
+test("allCheck and geminiReview changes run journeys and legacy", () => {
   const result = classify({
     event: "pull_request",
-    files: [
-      "backend/geminiReview/eval.ts",
-      "backend/geminiReview/reviewCriteria.ts",
-      "backend/allCheck/runner.ts",
-    ],
+    files: ["backend/geminiReview/eval.ts", "backend/allCheck/runner.ts"],
   });
-  assert.equal(result.journeys, "false");
+  assert.equal(result.journeys, "true");
+  assert.equal(result.legacy, "true");
+});
+
+// The legacy job has no cargo step and no release binary, so native/ cannot change its result; the journeys render with it.
+test("native changes run journeys but skip legacy", () => {
+  const result = classify({
+    event: "pull_request",
+    files: ["native/aideos-render/src/lib.rs"],
+  });
+  assert.equal(result.journeys, "true");
   assert.equal(result.legacy, "false");
 });
 
@@ -211,11 +219,11 @@ test("formatJobSummary includes area counts and job decisions", () => {
   const classification = classify({ event: "pull_request", files });
   const summary = formatJobSummary({ files, classification, event: "pull_request", error: null });
 
-  assert.match(summary, /## Changed Files Analysis \(Shadow Mode\)/);
+  assert.match(summary, /## Changed Files Analysis/);
   assert.match(summary, /- \*\*docs\*\* \(2 files\):/);
-  assert.match(summary, /\| journeys \| would skip \|/);
-  assert.match(summary, /\| legacy \| would skip \|/);
-  assert.match(summary, /No jobs are skipped/);
+  assert.match(summary, /\| journeys \| skip \|/);
+  assert.match(summary, /\| legacy \| skip \|/);
+  assert.match(summary, /all-green reports on every run/);
 });
 
 test("run takes fail-safe path when BASE_SHA or HEAD_SHA is missing even if branch refs exist", async () => {
@@ -244,8 +252,8 @@ test("run takes fail-safe path when BASE_SHA or HEAD_SHA is missing even if bran
     const summaryContent = fs.readFileSync(summaryFile, "utf8");
     assert.match(summaryContent, /Missing BASE_SHA or HEAD_SHA environment variable/);
     assert.match(summaryContent, /All CI jobs will run as a fail-safe default/);
-    assert.match(summaryContent, /\| journeys \| would run \|/);
-    assert.match(summaryContent, /\| legacy \| would run \|/);
+    assert.match(summaryContent, /\| journeys \| run \|/);
+    assert.match(summaryContent, /\| legacy \| run \|/);
   } finally {
     console.log = origLog;
     for (const key of Object.keys(process.env)) {

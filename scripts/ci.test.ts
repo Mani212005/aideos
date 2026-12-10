@@ -206,11 +206,33 @@ test("ci.yml changes job is pinned by full SHA, has no if condition, and all-gre
   );
   const requireStep = allGreen.steps?.find((s) => s.name === "Require every job to have passed");
   assert.ok(requireStep?.run, "all-green must have step to require every job");
-  assert.match(
-    requireStep.run,
-    /test "\$\{RESULTS\}" = "success success success success success"/,
-    "all-green must require all five jobs to succeed",
-  );
+});
+
+// Decision (captain, 2026-12-08): path filters may skip journeys and legacy, but all-green must still report on every run
+// and a skip counts as a pass only when the changes job said that job is not needed. This runs the real all-green script.
+test("all-green accepts a skipped journeys or legacy only when changes said it is not needed", () => {
+  const ci = YAML.parse(fs.readFileSync(path.join(workflowDir, "ci.yml"), "utf8")) as WorkflowDocument;
+  const step = ci.jobs?.["all-green"]?.steps?.find((s) => s.name === "Require every job to have passed");
+  assert.ok(step?.run, "all-green must have the require step");
+  const exitCode = (env: Record<string, string>): number | null =>
+    spawnSync("bash", ["-e", "-c", step.run!], {
+      env: { PATH: process.env.PATH ?? "", ...env },
+      encoding: "utf8",
+    }).status;
+  const green = { CHANGES: "success", STATIC: "success", UNIT: "success", JOURNEYS: "success", LEGACY: "success", RUN_JOURNEYS: "true", RUN_LEGACY: "true" };
+  assert.equal(exitCode(green), 0, "every job green passes");
+  assert.equal(exitCode({ ...green, JOURNEYS: "skipped", LEGACY: "skipped", RUN_JOURNEYS: "false", RUN_LEGACY: "false" }), 0, "both skipped as not needed passes");
+  assert.equal(exitCode({ ...green, LEGACY: "skipped", RUN_LEGACY: "false" }), 0, "legacy skipped as not needed passes");
+  assert.notEqual(exitCode({ ...green, JOURNEYS: "skipped", RUN_JOURNEYS: "true" }), 0, "journeys skipped although needed fails");
+  assert.notEqual(exitCode({ ...green, JOURNEYS: "skipped", RUN_JOURNEYS: "" }), 0, "journeys skipped with no classification fails");
+  assert.notEqual(exitCode({ ...green, CHANGES: "failure", JOURNEYS: "skipped", LEGACY: "skipped", RUN_JOURNEYS: "", RUN_LEGACY: "" }), 0, "a failed changes job fails");
+  assert.notEqual(exitCode({ ...green, JOURNEYS: "failure" }), 0, "a failed journeys shard fails");
+  assert.notEqual(exitCode({ ...green, JOURNEYS: "cancelled", RUN_JOURNEYS: "false" }), 0, "cancelled is never a pass");
+  assert.notEqual(exitCode({ ...green, LEGACY: "failure", RUN_LEGACY: "false" }), 0, "a failed legacy fails even when not needed");
+  for (const job of ["STATIC", "UNIT"]) {
+    assert.notEqual(exitCode({ ...green, [job]: "skipped" }), 0, `${job} is never allowed to skip`);
+    assert.notEqual(exitCode({ ...green, [job]: "failure" }), 0, `${job} failing fails`);
+  }
 });
 
 test("every apt install in the workflows goes through the setup-apt action, which retries with timeouts", () => {
