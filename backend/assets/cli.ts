@@ -10,11 +10,14 @@ import type { Command } from "commander";
 import { environment } from "../env";
 import { callerWorkingDirectory } from "../paths";
 import { AssetRefusal, formatBytes } from "./limits";
-import { writablePackageDir } from "./package";
-import { declareRights, GREEN_BASES, historyOf, parseDeclaration, parseRightsClass, readRightsLog, type RightsDeclaration, type RightsEntry } from "./rights";
-import { deriveHookRights } from "./rightsOutputs";
-import { addAsset, listAssets, readAsset, retireAsset } from "./store";
-import type { AssetRecord } from "./schema";
+import type { RightsDeclaration, RightsEntry } from "./rights";
+import { GREEN_BASES, type AssetRecord } from "./schema";
+
+/** Loads the asset store and rights modules only when an assets command runs, so every other command starts without them. */
+async function loadAssets() {
+  const [pkg, rights, outputs, store] = await Promise.all([import("./package"), import("./rights"), import("./rightsOutputs"), import("./store")]);
+  return { ...pkg, ...rights, ...outputs, ...store };
+}
 
 /** One line of an asset card: id, kind, size, length, sound and state. */
 export function describeAsset(record: AssetRecord): string {
@@ -50,7 +53,8 @@ function withRightsFlags(command: Command): Command {
 }
 
 /** Builds the declaration the rights flags describe, or null when `--rights` was not given. The source flags are read only for green so a stray flag is refused, not ignored. */
-function declarationFrom(options: RightsOptions, via: "cli"): RightsDeclaration | null {
+async function declarationFrom(options: RightsOptions, via: "cli"): Promise<RightsDeclaration | null> {
+  const { parseDeclaration, parseRightsClass } = await loadAssets();
   const sourceFlags = [options.basis, options.license, options.credit, options.url, options.capturedOn];
   if (options.rights === undefined) {
     if (options.why !== undefined || options.by !== undefined || sourceFlags.some((flag) => flag !== undefined)) {
@@ -71,7 +75,8 @@ function declarationFrom(options: RightsOptions, via: "cli"): RightsDeclaration 
 }
 
 /** Brings evidence/hook-rights.json in line with the asset rights after a change (criterion 15 reads it). A film that cannot be read leaves the file as it is and says so. */
-function refreshHookRights(pkg: string): void {
+async function refreshHookRights(pkg: string): Promise<void> {
+  const { deriveHookRights } = await loadAssets();
   try {
     const file = path.join(pkg, "film.json");
     const result = deriveHookRights(JSON.parse(fs.readFileSync(file, "utf8")));
@@ -102,16 +107,17 @@ export function registerAssetCommands(program: Command): void {
     .option("--json", "print one JSON result per file")
     .action(async (film: string, files: string[], options: RightsOptions & { json?: boolean }) => {
       let failed = 0;
+      const { addAsset, declareRights, writablePackageDir } = await loadAssets();
       try {
         const pkg = writablePackageDir(film);
         // The rights flags are checked before any file is taken in, so a bad flag leaves nothing behind.
-        const declaration = declarationFrom(options, "cli");
+        const declaration = await declarationFrom(options, "cli");
         for (const file of files) {
           try {
             const added = await addAsset(pkg, path.resolve(callerDirectory(), file), { addedBy: "cli" });
             const declared = declaration ? declareRights(pkg, added.record.id, declaration) : null;
             const record = declared?.record ?? added.record;
-            if (declared?.changed) refreshHookRights(pkg);
+            if (declared?.changed) await refreshHookRights(pkg);
             if (options.json) console.log(JSON.stringify({ file, ok: true, created: added.created, asset: record }));
             else console.log(`${added.created ? "added" : "already there"}  ${describeAsset(record)}`);
           } catch (error) {
@@ -135,13 +141,14 @@ export function registerAssetCommands(program: Command): void {
     .argument("<film>", "film id under videos/")
     .argument("<assetId>", "the asset id, a- and 12 hex digits"))
     .option("--json", "print the history as JSON")
-    .action((film: string, assetId: string, options: RightsOptions & { json?: boolean }) => {
+    .action(async (film: string, assetId: string, options: RightsOptions & { json?: boolean }) => {
+      const { declareRights, historyOf, readAsset, readRightsLog, writablePackageDir } = await loadAssets();
       try {
         const pkg = writablePackageDir(film);
-        const declaration = declarationFrom(options, "cli");
+        const declaration = await declarationFrom(options, "cli");
         if (declaration) {
           const { entry, changed, record } = declareRights(pkg, assetId, declaration);
-          if (changed) refreshHookRights(pkg);
+          if (changed) await refreshHookRights(pkg);
           if (options.json) console.log(JSON.stringify({ ok: true, changed, entry }));
           else console.log(`${changed ? "rights set" : "rights unchanged"}  ${describeAsset(record)}\n  ${describeRightsEntry(entry)}`);
           return;
@@ -171,7 +178,8 @@ export function registerAssetCommands(program: Command): void {
     .argument("<film>", "film id under videos/")
     .option("--all", "include retired assets")
     .option("--json", "print the records as JSON")
-    .action((film: string, options: { all?: boolean; json?: boolean }) => {
+    .action(async (film: string, options: { all?: boolean; json?: boolean }) => {
+      const { listAssets, writablePackageDir } = await loadAssets();
       try {
         const { assets, problems } = listAssets(writablePackageDir(film), { includeRetired: options.all });
         if (options.json) console.log(JSON.stringify({ assets, problems }, null, 2));
@@ -193,7 +201,8 @@ export function registerAssetCommands(program: Command): void {
     .description("Take an asset out of use: sets retired in its record and deletes nothing")
     .argument("<film>", "film id under videos/")
     .argument("<assetId>", "the asset id, a- and 12 hex digits")
-    .action((film: string, assetId: string) => {
+    .action(async (film: string, assetId: string) => {
+      const { retireAsset, writablePackageDir } = await loadAssets();
       try {
         const record = retireAsset(writablePackageDir(film), assetId);
         console.log(`retired  ${describeAsset(record)} (its files stay in videos/${film}/assets/${record.id}/)`);

@@ -11,7 +11,9 @@ import { exhibitIdSchema, rasterSourceSchema } from "../../src/dl/scene/schema";
 import type { RasterSource } from "../../src/dl/scene/types";
 import { decodePng, rasterFileProblems, readPngHeader, sha256Hex } from "./png";
 
-export const exhibitRights = ["own", "public-release-chart", "open-license", "owner-approved-amber"] as const;
+import { exhibitRights } from "./exhibitRights";
+
+export { exhibitRights };
 
 const sourceSchema = z.strictObject({
   url: z.url({ protocol: /^https?$/ }),

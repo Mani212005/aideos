@@ -10,18 +10,10 @@ import { formatDurationSec } from "../formatDurationSec";
 import fs from "node:fs";
 import path from "node:path";
 import type { Command } from "commander";
-import {
-  getAudioItemCachePath,
-  getDefaultLibraryPath,
-  verifyAudioItem,
-  loadAudioLibrary,
-  verifyAudioLibrary,
-  fetchAudioLibrary,
-  importManualAudioItem,
-  type AudioLibraryVerifyReport,
-  type AudioFetchItemResult,
-} from "./library";
-import { measureMusicProfile } from "./musicProfile";
+import type { AudioLibraryVerifyReport, AudioFetchItemResult } from "./library";
+
+/** Loads the audio library implementation only when an audio command runs, so every other command starts without it. */
+const loadLibrary = () => import("./library");
 
 // Formats a byte count into a human-readable string.
 function formatBytes(bytes: number): string {
@@ -81,6 +73,7 @@ export function registerAudioCommands(program: Command): void {
         force?: boolean;
         json?: boolean;
       }) => {
+        const { loadAudioLibrary, fetchAudioLibrary } = await loadLibrary();
         const library = loadAudioLibrary();
 
         const report = await fetchAudioLibrary(library, {
@@ -126,7 +119,8 @@ export function registerAudioCommands(program: Command): void {
     .description("Verify cached audio assets against library SHA256 hash locks")
     .option("--json", "print verification report as JSON")
     .option("--item <id>", "verify a single item by id")
-    .action((options: { json?: boolean; item?: string }) => {
+    .action(async (options: { json?: boolean; item?: string }) => {
+      const { loadAudioLibrary, verifyAudioLibrary } = await loadLibrary();
       const library = loadAudioLibrary();
       const filteredLibrary = options.item
         ? {
@@ -158,6 +152,8 @@ export function registerAudioCommands(program: Command): void {
     .option("--item <id>", "profile a single music item by id")
     .option("--write", "store the measured profiles on the manifest (audio/library.json)")
     .action(async (options: { item?: string; write?: boolean }) => {
+      const { loadAudioLibrary, verifyAudioItem, getAudioItemCachePath, getDefaultLibraryPath } = await loadLibrary();
+      const { measureMusicProfile } = await import("./musicProfile");
       const library = loadAudioLibrary();
       const music = library.items.filter((item) => item.kind === "music" && (!options.item || item.id === options.item));
       if (options.item && music.length === 0) throw new Error(`Music item "${options.item}" not found in library manifest`);
@@ -189,7 +185,8 @@ export function registerAudioCommands(program: Command): void {
     .description("Import a manual audio file (e.g. YouTube Audio Library) into the shared cache")
     .argument("<id>", "Audio library item ID")
     .argument("<file>", "Local file path to the audio file")
-    .action((id: string, file: string) => {
+    .action(async (id: string, file: string) => {
+      const { importManualAudioItem } = await loadLibrary();
       const imported = importManualAudioItem(id, file);
       console.log(`Successfully imported ${imported.item.id} (${imported.item.title}) into cache.`);
       console.log(`Path: ${imported.cachePath}`);

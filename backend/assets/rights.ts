@@ -11,7 +11,7 @@ import path from "node:path";
 import lockfile from "proper-lockfile";
 import { z } from "zod";
 import { AssetRefusal } from "./limits";
-import { assetFiles, assetIdSchema, assetRecordSchema, singleLine, type AssetRecord } from "./schema";
+import { assetFiles, assetIdSchema, assetRecordSchema, GREEN_BASES, singleLine, type AssetRecord } from "./schema";
 import { readAsset } from "./store";
 
 /** The schema tag every rights log line carries. */
@@ -30,7 +30,7 @@ export function rendersRights(state: RightsClass): boolean {
 }
 
 /** Why a green item is green: an open licence, or a public release or chart the owner credits (stills only). */
-export const GREEN_BASES = ["open-license", "public-release-chart"] as const;
+export { GREEN_BASES };
 export type GreenBasis = (typeof GREEN_BASES)[number];
 
 /** The hash a log's first line chains to. */

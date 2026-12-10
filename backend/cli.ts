@@ -12,22 +12,18 @@ import path from "path";
 import { execFileSyncBounded } from "./proc";
 import dotenv from "dotenv";
 import type { Film } from "../src/dl/schema";
-import { getVideosDir } from "./videoPackageLoader";
-import { produceAudioPipeline, buildFilmFromAudioResult } from "./audio";
-import { createEngine } from "./engine";
-import { runProduction } from "./pipeline/run";
 import { draftStopAfter, type DesignMode, type ProductionFormat, type ProductionProgress, type ProductionStage, type ProductionRequest } from "./pipeline/types";
-import { runDirector, type DirectorRequest } from "./pipeline/director";
+import type { DirectorRequest } from "./pipeline/director";
 import type { TtsBackendName } from "./tts";
 import type { VcdLanguagePreference } from "./vcdClient";
 import { registerAllCheckCommands, rewriteAllCheckArgv } from "./allCheck/cli";
 import { registerVerdictCommands } from "./lessons/cli";
 import { registerAudioCommands } from "./audioLibrary/cli";
-import { registerCharacterCommands } from "./characters/cli";
+import { registerCharacterCommands } from "./characters/commands";
 import { registerReelCommands } from "./reelCut/cli";
 import { registerCompareCommands } from "./compare/cli";
 import { registerStudyCommands } from "./study/cli";
-import { registerPictureCommands } from "./pictures/cli";
+import { registerPictureCommands } from "./pictures/commands";
 import { registerAssetCommands } from "./assets/cli";
 
 dotenv.config({ quiet: true });
@@ -88,8 +84,6 @@ const generatedModule = (film: Film) =>
 export const generatedFilm: Film = ${JSON.stringify(film, null, 2)};
 `;
 
-import { runPreRenderSyncGate } from "./ideation/segmentSync";
-
 program
   .command("produce")
   .description("Produce an audio-first Aideos film from a narration script")
@@ -120,6 +114,8 @@ program
         throw new Error("A shot with no narration is not allowed mid-script in v1");
       }
 
+      const { produceAudioPipeline, buildFilmFromAudioResult } = await import("./audio");
+      const { runPreRenderSyncGate } = await import("./ideation/segmentSync");
       const outDir = path.resolve(ROOT, options.out);
       console.log(`[Audio-First Pipeline] Synthesizing script into audio timing spine...`);
 
@@ -311,6 +307,7 @@ program
         : options.script;
       if (!script) throw new Error("pass either --script or --script-file");
 
+      const { runProduction } = await import("./pipeline/run");
       const result = await runProduction(
         buildFilmProductionRequest(script, options),
         (event) => console.log(formatProgress(event)),
@@ -457,6 +454,7 @@ program
       prompt: string,
       options: DirectCliOptions,
     ) => {
+      const { runDirector } = await import("./pipeline/director");
       const result = await runDirector(
         buildDirectorRequest(prompt, options),
         (event) => console.log(formatProgress(event)),
@@ -516,6 +514,7 @@ program
   .option("--out <dir>", "where to write the fetched clip", "out/gpu-test")
   .action(
     async (prompt: string, options: { engine: string; seconds: string; seed?: string; out: string }) => {
+      const { createEngine } = await import("./engine");
       const engine = createEngine(options.engine);
       const spec = {
         prompt,
@@ -632,6 +631,7 @@ program
   .action(async (films: string[], options: { all?: boolean; stills?: boolean; json?: boolean }) => {
     const { checkFilmDesignById, formatDesignReport } = await import("./designCheck/designCheck");
     const { readdirSync, existsSync } = await import("node:fs");
+    const { getVideosDir } = await import("./videoPackageLoader");
     const videosDir = getVideosDir();
     const ids = options.all ? readdirSync(videosDir).filter((d) => existsSync(path.join(videosDir, d, "film.json"))) : films;
     if (ids.length === 0) throw new Error("name at least one film id, or pass --all");

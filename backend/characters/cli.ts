@@ -1,14 +1,13 @@
 /**
- * File Description: `aideos character check|sheet`: validates, stamps and draws aideos.character/1 specs for agents and people.
- * Inputs and outputs: spec files or library ids -> per-field findings, stamped hash, rig/receive summary and sheet PNGs; exit 1 on any error.
- * Used by: backend/cli.ts (registerCharacterCommands) and the character journey tests (checkCharacterFile).
+ * File Description: The `aideos character check` implementation: validates, stamps and measures aideos.character/1 specs for agents and people.
+ * Inputs and outputs: spec files -> per-field findings, stamped hash and rig/receive summary reports.
+ * Used by: backend/characters/commands.ts (the `aideos character` commands) and the character journey tests (checkCharacterFile).
  */
 
 import { callerWorkingDirectory } from "../paths";
 import fs from "node:fs";
 import path from "node:path";
 import { Box3 } from "three";
-import type { Command } from "commander";
 import { actionCompatibility, formatIssues, parseCharacter } from "../../src/dl/characters/validate";
 import { characterHash, characterRigId } from "../../src/dl/characters/hash";
 import { triangleCount } from "../../src/dl/characters/expand";
@@ -16,8 +15,6 @@ import { buildCharacter } from "../../src/dl/scene/characters/build";
 import { RECEIVE_NEEDS } from "../../src/dl/scene/validateStage";
 import { fitReceiveSpan } from "../performance/bindReceive";
 import { formatSpecJson, withHash } from "./format";
-import { stageTreatmentSchema, type StageTreatment } from "../../src/dl/scene/materials/treatment";
-import { renderCharacterSheet, resolveSpecArgument } from "./sheet";
 
 /** Everything `aideos character check` learns about one spec. */
 export interface CharacterReport {
@@ -83,44 +80,4 @@ export function formatCharacterReport(report: CharacterReport): string {
   if (s) lines.push(`  ${s.rig}  hash ${s.hash.slice(0, 16)}  ${s.joints} joints  ${s.meshes} meshes  ${s.triangles} triangles  ${s.drawCalls} draw calls  ${s.heightUnits} units tall (${s.headsTall} heads)`, `  expressions: ${s.expressions.join(", ")}`);
   if (report.receive?.ok) lines.push(`  receive-v1: retargets within limits${report.receive.warnings.length ? ` (${report.receive.warnings.join("; ")})` : ""}`);
   return lines.join("\n");
-}
-
-// Parses "x,y,units" into a stage placement.
-function placementOption(value: string): { position: [number, number]; unitsToStage: number } {
-  const [x, y, units] = value.split(",").map(Number);
-  if (![x, y, units].every(Number.isFinite) || units <= 0) throw new Error(`--placement needs x,y,units (for example 940,1210,85), got "${value}"`);
-  return { position: [x, y], unitsToStage: units };
-}
-
-// Registers the character command group on the aideos CLI.
-export function registerCharacterCommands(program: Command): void {
-  const character = program.command("character").description("Check, stamp and draw aideos.character/1 specs (characters are data; see characters/README.md)");
-  character
-    .command("check")
-    .description("Validate character specs, naming every bad field; --stamp writes the content hash")
-    .argument("<specs...>", "spec files or library character ids")
-    .option("--stamp", "write the current content hash into each spec that is otherwise valid")
-    .option("--json", "print the reports as JSON")
-    .action((specs: string[], options: { stamp?: boolean; json?: boolean }) => {
-      const reports = specs.map((arg) => {
-        try { return checkCharacterFile(resolveSpecArgument(arg), options); } catch (err) { return { file: arg, ok: false, stamped: false, errors: [err instanceof Error ? err.message : String(err)], warnings: [], notes: [] } satisfies CharacterReport; }
-      });
-      console.log(options.json ? JSON.stringify(reports, null, 2) : reports.map(formatCharacterReport).join("\n\n"));
-      if (reports.some((r) => !r.ok)) process.exitCode = 1;
-    });
-  character
-    .command("sheet")
-    .description("Render the model sheet, expression sheet and receive stills (wide, reel, phase strip) in headless Chrome")
-    .argument("<spec>", "spec file or library character id")
-    .option("--out <dir>", "output directory (default .frames/characters/<id>)")
-    .option("--placement <x,y,units>", "stage placement for the receive stills", placementOption)
-    .option("--treatment <id>", "cel-v1 (default) or dots-v1", (value: string) => stageTreatmentSchema.parse(value))
-    .option("--clamp", "clamp the receive to the character's limits instead of refusing it")
-    .action(async (spec: string, options: { out?: string; placement?: { position: [number, number]; unitsToStage: number }; clamp?: boolean; treatment?: StageTreatment }) => {
-      const result = await renderCharacterSheet(resolveSpecArgument(spec), { outDir: options.out, treatment: options.treatment, placement: options.placement, policy: options.clamp ? "clamp" : "fail" });
-      console.log(`${result.hashStatus}`);
-      if (!result.retarget.ok) console.log(`receive-v1 not drawn: ${result.retarget.error}`);
-      for (const w of result.retarget.warnings) console.log(`warn  ${w}`);
-      for (const file of result.files) console.log(`wrote ${path.relative(callerWorkingDirectory(), file)}`);
-    });
 }

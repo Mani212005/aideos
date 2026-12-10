@@ -6,14 +6,6 @@
 
 import path from "node:path";
 import type { Command } from "commander";
-import { resolvePackageDir } from "../videoPackageLoader";
-import { hashFileOrNull } from "../filmAcceptance/store";
-import {
-  formatOwnerVerdict,
-  ownerVerdictPath,
-  readOwnerVerdict,
-  recordOwnerVerdict,
-} from "./verdict";
 
 // Collects repeatable --note flags into a list.
 function collectNote(value: string, previous: string[]): string[] {
@@ -35,11 +27,15 @@ export function registerVerdictCommands(program: Command): void {
     .option("-n, --note <text>", "owner note to store with the verdict (repeatable)", collectNote, [])
     .option("--json", "print the verdict record as JSON")
     .action(
-      (
+      async (
         slug: string,
         decision: string | undefined,
         options: { note: string[]; json?: boolean },
       ) => {
+        // Loaded here so other commands start without the verdict store.
+        const { resolvePackageDir } = await import("../videoPackageLoader");
+        const { hashFileOrNull } = await import("../filmAcceptance/store");
+        const { formatOwnerVerdict, ownerVerdictPath, readOwnerVerdict, recordOwnerVerdict } = await import("./verdict");
         const pkgDir = resolvePackageDir(slug);
         const currentHash = hashFileOrNull(path.join(pkgDir, "film.json"));
 
