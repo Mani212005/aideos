@@ -17,7 +17,7 @@ The editor UI runs locally on Vite (`http://localhost:3001` for dev, `http://loc
 
 ### Architectural Directives
 1. **Single Canvas Model**: 2D infinite spatial canvas with continuous camera panning, zoom-in payoffs, and anchor tracking across two responsive aspect ratios (`Long` 1920x1080 and `Reel` 1080x1920).
-2. **Audio-First Pipeline**: Audio narration duration locks the story timeline; each delivered video always appends its configured end card, and delivery refuses a video without music, sound effects or the end card. Kinetic word-level subtitles measure their words with `@remotion/layout-utils` `measureText` (the Remotion renderer measures the same way; the caption checks measure with `aideos-render measure`, see [REVIEW.md](REVIEW.md)).
+2. **Audio-First Pipeline**: Audio narration duration locks the story timeline; each delivered video always appends its configured end card, and delivery refuses a video without music, sound effects or the end card. Kinetic word-level subtitles measure their words with `aideos-render measure` (the renderer and the caption checks share it, see [REVIEW.md](REVIEW.md)).
 3. **Dual Design System Separation**:
    - **Rendered Video Design System (`src/dl/README.md`)**: The output video is strictly governed by a per-film declared palette with a measured contrast floor, Geist + JetBrains Mono typography, and `ease-out-expo` motion.
    - **Editor Chrome Design System, direction "Strip" (`editor/src/styles/tokens.css`)**: The editor application is a pure light-themed interface: a light grey ground (`--nb-paper`), white surfaces (`--nb-paper-2`, `--nb-paper-3`), 1px hairline borders in `--nb-line`, an 8px corner radius, one accent (`--nb-select`) and one 1px shadow, under the picture (`--nb-shadow-frame`). Type scale is 12, 13, 15, 20 and 28 px in Geist, with JetBrains Mono for numbers. The only dark surface is `--nb-matte`, reserved for the video canvas matte behind the preview player. The `nb` token prefix is a historical name and has no style meaning.
@@ -104,7 +104,7 @@ Every lens reads and writes the film through one state layer, described in `edit
   audio counterpart in `audioClips`. A derived subtitle clip (from the voiceover words) is recognized
   by its synthesized id (`clip-sub-<n>-...`) and never written out; only a standalone caption cue is.
 - The native emitter (`backend/renderIr/emitClipLanes.ts`, `emitOverlayClips.ts`) draws `film.videoClips` as full-bleed
-  layers *behind* everything else, as the Remotion `FilmView` did, so the existing canvas/shot content composites on top
+  layers *behind* everything else, so the existing canvas/shot content composites on top
   of the user's own footage where the canvas leaves it visible. `film.overlayClips` draw above that as simple text/image
   cards. Both are no-ops on a film with neither array, so every pre-existing film renders unchanged. The editor preview
   (`FilmPreviewCanvas`) shows frames the native renderer draws (`backend/preview/`), the same frames the native export

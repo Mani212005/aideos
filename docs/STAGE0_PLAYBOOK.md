@@ -11,7 +11,7 @@ Owner decisions behind this (28 Nov 2026): run stage 0 on the next fresh release
 Run on 1 Dec 2026 on a disposable 10 second film, with a real benchmark chart from a lab's release post (a 2400 by 593 picture converted to PNG), laid over 0:00 to 0:05 of the 9:16 cut with the editor's image overlay.
 
 - Studio offered Start in Check, Export at 1080 by 1920, 30 fps. The server's delivery check (`assertVideoDeliverable`) passed on the saved film. Verdict: export checks accept the overlay.
-- Auto renderer selection chose Remotion and named the standalone overlay as a reason for falling back. A native-only export refuses the overlay.
+- At the time, auto renderer selection chose Remotion and named the standalone overlay as a reason for falling back. Remotion has since been removed, so the native renderer draws every export.
 - Limits: the chart ran at 60% of the reel's width, so its numbers are too small for a phone; the quick Add button put the image on the Music lane and moved its clip from 0:00 to 0:05 (use a dedicated visual lane and check the mix). The measured review, Gemini acceptance and a final export were not run (nothing rendered).
 
 So the no-code route works but is weak for numbers. Prefer the exhibit route below.

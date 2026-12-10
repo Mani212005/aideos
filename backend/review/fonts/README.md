@@ -5,8 +5,8 @@ Chrome fallback for a machine without the built binary. That measuring page embe
 `fonts.gstatic.com`. See [review documentation](../../../docs/REVIEW.md)
 for the browser startup and timeout behavior.
 
-Each file is the upstream Google Fonts file for Geist weight 700 (the one `@remotion/google-fonts/Geist` listed while
-Remotion rendered), named `<subset>-<upstream file name>`. `GEIST_700_SUBSETS` in `../captionMeasurements.ts` lists
+Each file is the upstream Google Fonts file for Geist weight 700 (the one the former Remotion renderer
+loaded), named `<subset>-<upstream file name>`. `GEIST_700_SUBSETS` in `../captionMeasurements.ts` lists
 every file with the unicode range it serves; measuring throws naming a file that is missing here.
 
 Geist is licensed under the SIL Open Font License 1.1, see `OFL.txt`.

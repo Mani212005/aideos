@@ -115,7 +115,7 @@ and nowhere else. `scripts/ciJourneyShards.ts` plans the split and is the single
   [Runner hardening and red-main alert](#runner-hardening-and-red-main-alert)).
 * The `unit` job restores the Remotion browser cache, runs `remotion browser ensure` before tests,
   restores the Cargo registry and `native/target` cache through the `.github/actions/restore-rust-cache` composite action (key: OS, the exact `rustc` version and `native/Cargo.lock`; the `journeys` shards share one `release` cache, `unit` has its own `test` cache because it also holds the debug test build), builds the release
-  `aideos-render` and `aideos-encode` (the review and design-check helpers measure caption words, draw design-check stills and mix D6 stems with them, falling back to Chrome and Remotion without them), runs the Rust
+  `aideos-render` and `aideos-encode` (the review and design-check helpers measure caption words, draw design-check stills and mix D6 stems with them), runs the Rust
   Render IR and renderer tests, and installs `tesseract-ocr` so OCR features run without skipping.
 * The `unit` job and every `journeys` shard start by warming the system Chrome (`scripts/warmChrome.ts`): it reads
   Chrome's install folder once and makes one headless launch, and prints both timings. On a fresh
@@ -168,7 +168,7 @@ through `scripts/runTests.ts`, which runs the test command of the active toolcha
 `node --test`). The npm forms in `scripts/ci.ts` and the workflows spell the program out (`npx tsx <file>`, the
 `node --test` command of `scripts/toolchain.ts`) and keep working as before. The scripts
 of the product runtime (`backend`, `validate`, `review`, `design:check`, `render`, `render:reel`, `studio`,
-`bundle`, `farm`, `release`) run on Node through `tsx` or the Remotion CLI under either runner, and so do the
+`bundle`, `farm`, `release`) run on Node through `tsx` under either runner, and so do the
 editor's `dev` and `build` pre-hooks.
 
 What the bun path changes, step by step:
@@ -431,7 +431,7 @@ separate studio smoke journey covers ordinary editing and persistence. It does n
 for audio mixing or every optional overlay/media combination.
 
 Unavailable WebGL is covered by the real Chrome `--disable-webgl` journey in
-`j3_j5_stage.journey.ts`; it checks the Remotion export refusal and that the native preview, which
+`j3_j5_stage.journey.ts`; it checks that the native preview, which
 needs no WebGL, draws the exact frame. The stage's
 readiness and failure contract is documented in [THREE_STAGE_P0.md](THREE_STAGE_P0.md).
 

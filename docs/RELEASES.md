@@ -41,8 +41,7 @@ as before. `backend/aideosLauncherMenuFirst.test.ts` holds this order in a real 
   prints its channel and absolute checkout path. The same commands work with `aideos-dev`.
 - Studio shows no channel badge, top strip or channel tab title. To see which checkout runs, use
   `aideos which` or `aideos version`.
-- Editor ports default to 3002 for stable and 3001 for dev. Remotion Studio defaults to 3102 and
-  3101 respectively. Busy ports fail instead of silently switching channels. `aideos exit` stops
+- Editor ports default to 3002 for stable and 3001 for dev. Busy ports fail instead of silently switching channels. `aideos exit` stops
   only its channel's editor, after checking the server's working directory.
 
 Identity is derived from Git. Only a clean checkout on branch `stable` whose HEAD is exactly a

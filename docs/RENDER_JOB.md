@@ -11,17 +11,14 @@ and removes the partial video, render sidecar and mastering report. Cleanup runs
 The job copies its input film, checks delivery requirements and pending B-roll, prepares retimed
 audio, asks the backend to check its disk budget, renders, masters audio, probes the finished file,
 then writes `<output>.render.json`. That sidecar records the prepared film's canonical SHA-256 hash,
-requested profile policy, the renderer that drew the file (`renderer`: `native` or `remotion`), a per-setting `profileSettingsApplied` map, and probed video stream facts
+requested profile policy, the renderer that drew the file (`renderer`: `native`), a per-setting `profileSettingsApplied` map, and probed video stream facts
 (codec, pixel format and color range). This is input provenance, not an acceptance verdict or a hash
 of external footage, fonts or audio assets.
 
 `RENDER_PROFILES` is the shared policy table for `draft`, `review` and `final`. All currently request
 lossless intermediates, H.264 CRF 16, limited-range yuv420p and AAC at 320 kbps. The native
-renderer consumes this data directly ([NATIVE_ENCODE.md](NATIVE_ENCODE.md)). The Remotion adapter expresses that policy for every caller
-through `FINAL_ENCODE_FLAGS` in `backend/pipeline/render.ts` (PNG frames, h264, CRF 16, yuv420p,
-AAC 320k), so its sidecar reports `profileSettingsApplied` true for each setting, alongside the
-actual probed stream facts. Extra arguments passed to `bun run render` follow those flags and can
-override them without the sidecar noticing.
+renderer consumes this data directly ([NATIVE_ENCODE.md](NATIVE_ENCODE.md)), so its sidecar reports `profileSettingsApplied` true for each setting, alongside the
+actual probed stream facts.
 
 The `Renderer` interface accepts film data, a format, output path, profile and optional frame range.
 Its context contains an `AbortSignal` and an output callback. It prepares backend resources, checks
@@ -51,7 +48,7 @@ Behavior changes:
 - Studio export, review and manual renders now encode with the pipeline's final flags, so they
   produce limited-range yuv420p rather than the full-range yuvj420p the old studio command made.
 
-This change does not tune Remotion capture, change GL selection, or add an active-film pointer
+This change does not change the renderer, or add an active-film pointer
 lock. The known cross-process pointer race remains part of the legacy backend.
 
 The render farm ([FARM.md](FARM.md)) runs this same job in a worker from a persisted queue: it leases a task, renders a stored
