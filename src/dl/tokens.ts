@@ -13,9 +13,8 @@ import type { BackgroundPreset } from "./schema";
  * ---------------------------------------------------------------------------
  * Implements §01 Color and §02 Type of the Video Design Language.
  *
- * The family names are the faces' CSS names. The Remotion render loads the
- * faces themselves (src/dl/remotionTokens.ts, which checks it loads exactly
- * these names); the native renderer draws them from native/fonts.
+ * The family names are the faces' CSS names. The native renderer draws the
+ * faces themselves from native/fonts.
  */
 
 /** Geist speaks. Everything a human reads as a sentence. */
@@ -241,7 +240,7 @@ export type DLLayout = {
   px: (n: number) => number;
 };
 
-/** The layout of a frame of this size in one background theme, outside React (the pure core of `useLayout` in src/dl/remotionTokens.ts). */
+/** The layout of a frame of this size in one background theme, outside React (pure, no React). */
 export function layoutFor(width: number, height: number, theme: BackgroundTheme): DLLayout {
   const format: Format = width < height ? "reel" : "long";
   const k = width / REFERENCE_WIDTH[format];
