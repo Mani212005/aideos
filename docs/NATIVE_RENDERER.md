@@ -1,5 +1,5 @@
 <!--
-File Description: Reference for the native renderer `native/aideos-render` (R2 and R4 of Phase 1 of the native renderer plan): what it draws, how a frame is evaluated, the semantics it gives the parts of the Render IR that the IR leaves open, the SVG subset it supports, whole-film rendering and text measurement, the TypeScript emitter and the renderer choice every render job makes (native for supported films, Remotion otherwise, the kill switch), the Three stage's Phase 4 steps (P4.1 carries it in `aideos.render/2`, P4.2 draws it for one performer in the cel treatment with the CPU rasterizer in `raster/stage3d/`, P4.3 draws several performers, Pip and Marlo, P4.4 draws the dots-v1 treatment), pictures (the illustrated stage, phase 1, `aideos.render/3`: drawing, the pin, the load check and fallback, parity and speed), opt-in 2D effects (`aideos.render/4`: glyph tracks and the shutter), Phase 2 (its steps; P2.1 draws the SVG filter subset of glows and drop shadows, with its parity; P2.2a carries colour and dash offset tracks in `aideos.render/5`, P2.2b emits the node-graph canvas, P2.2c draws flat node-graph films natively; P2.3 draws their camera angles, `aideos.render/10`; P2.7 draws footage, `aideos.render/9`, P2.7b the editor's clip lanes and footage sound, `aideos.render/11`, and P2.7c the anchored footage hero, `aideos.render/12`, and imported clips under a Three stage), determinism, the exact Skia dependency (pinned feature set, prebuilt binary, CI cache, source-build fallback) and the commands that build, test and run it.
+File Description: Reference for the native renderer `native/aideos-render` (R2 and R4 of Phase 1 of the native renderer plan): what it draws, how a frame is evaluated, the semantics it gives the parts of the Render IR that the IR leaves open, the SVG subset it supports, whole-film rendering and text measurement, the TypeScript emitter and the renderer every render job uses (native only, a film it cannot draw fails with every reason), the Three stage's Phase 4 steps (P4.1 carries it in `aideos.render/2`, P4.2 draws it for one performer in the cel treatment with the CPU rasterizer in `raster/stage3d/`, P4.3 draws several performers, Pip and Marlo, P4.4 draws the dots-v1 treatment), pictures (the illustrated stage, phase 1, `aideos.render/3`: drawing, the pin, the load check and fallback, parity and speed), opt-in 2D effects (`aideos.render/4`: glyph tracks and the shutter), Phase 2 (its steps; P2.1 draws the SVG filter subset of glows and drop shadows, with its parity; P2.2a carries colour and dash offset tracks in `aideos.render/5`, P2.2b emits the node-graph canvas, P2.2c draws flat node-graph films natively; P2.3 draws their camera angles, `aideos.render/10`; P2.7 draws footage, `aideos.render/9`, P2.7b the editor's clip lanes and footage sound, `aideos.render/11`, and P2.7c the anchored footage hero, `aideos.render/12`, and imported clips under a Three stage), determinism, the exact Skia dependency (pinned feature set, prebuilt binary, CI cache, source-build fallback) and the commands that build, test and run it.
 -->
 
 # Native renderer (`native/aideos-render`)
@@ -94,20 +94,20 @@ metrics, in whole pixels as browsers round them.
 
 ## Review and design-check helpers (Slice 7 of the Remotion removal)
 
-Four helpers that once shelled out to Remotion or headless Chrome run on the native tools. Each keeps its old route as a
-fallback for a machine without the built binaries, and the two that depend on a film also for a film `nativeSupport`
-refuses, so a later slice can delete the fallback once nothing needs it.
+Four helpers that once shelled out to Remotion or headless Chrome run on the native tools. Remotion is gone; the two
+width measurers keep headless Chrome as a fallback for a machine without the built binaries, and the two that depend on a
+film have no fallback.
 
-| Helper | Native route | Fallback (until removed) |
+| Helper | Native route | Fallback |
 | --- | --- | --- |
-| `backend/review/captionMeasurements.ts` (caption word widths for owner-placed phrases) | `aideos-render measure` on `Geist-latin.ttf` at weight 700; each width is rounded up to 1/64 px as Chrome's layout units do | headless Chrome with the Remotion layout utility and `backend/review/fonts/` |
+| `backend/review/captionMeasurements.ts` (caption word widths for owner-placed phrases) | `aideos-render measure` on `Geist-latin.ttf` at weight 700; each width is rounded up to 1/64 px as Chrome's layout units do | one bounded headless Chrome batch on the Geist files in `backend/review/fonts/` |
 | `backend/sceneKit/measureWords.ts` (the `wordWidths.json` table) | `aideos-render measure` at 1000 px, weights 500 and 800 | headless Chrome canvas on the Google Fonts Geist |
-| `backend/review/music.ts` (D6 narration and music stems) | `resolveAudio` split into two buses, mixed by `aideos-encode --mix-wav` | `npx remotion render src/dl/reviewAudio.tsx` |
-| `backend/designCheck/stills.ts`, `backend/sceneKit/reviewStills.ts` (`aideos design check --stills`) | `aideos-render <ir> --frame N` on the emitted IR, resampled to the still scale with ffmpeg | the Remotion bundle and `renderStill` |
+| `backend/review/music.ts` (D6 narration and music stems) | `resolveAudio` split into two buses, mixed by `aideos-encode --mix-wav` | none: the result is unavailable with the reason |
+| `backend/designCheck/stills.ts`, `backend/sceneKit/reviewStills.ts` (`aideos design check --stills`) | `aideos-render <ir> --frame N` on the emitted IR, resampled to the still scale with ffmpeg | none: the render throws, naming why |
 
 The stems and stills use the native route only for a film the native renderer draws (`nativeSupport` accepts it in that
-format), because those are the files the film ships as. A film it refuses is delivered by Remotion, so it is reviewed on
-Remotion's own stems and stills, and the log names the refusals. Since slice 4 both mixers play a mono source at -3.01 dB
+format), because those are the files the film ships as. A film it refuses is not delivered at all, so it has no stems
+or stills, and the log names the refusals. Since slice 4 both mixers play a mono source at -3.01 dB
 per channel (see [NATIVE_ENCODE.md](NATIVE_ENCODE.md#audio-plan)), so a native stem pair reads the narration as the
 Remotion pair does.
 
@@ -447,7 +447,7 @@ Phase 4 report (a native prototype drew the real iona-receive film at 3.5x to 6.
 SSIM 0.998). The captain's answers to its decisions: the parity gate is the strict golden tolerance against
 **native** goldens, plus a per-frame SSIM report against Remotion as evidence (bar 0.995); a Remotion export stays
 the oracle of the J3 Player-versus-export journeys until a WASM preview exists; no look change and no draft tier.
-Remotion stays the default and the kill switch for everything not yet native. The work lands in steps:
+Remotion was the default and the kill switch for everything not yet native until slice 10 of the Remotion removal. The work landed in steps:
 
 | Step | What | State |
 | --- | --- | --- |
@@ -1210,7 +1210,7 @@ shaper's widths gave every line break and position the first time.
 Refused, with the reason in `nativeSupport`: any text outside printable ASCII (the vendored face is the latin subset and font
 fallback is off), a Math or prompt word with an internal hyphen or slash (Chrome's UAX 14 breaker may wrap inside it), a Distribution
 label wider than its 90 px column, a Distribution note that would wrap, ragged MatrixGrid rows. Refused at layout (a
-`NativeUnsupportedError`, which `auto` renders on Remotion): a Distribution or MatrixGrid that does not fit its panel (Chrome clips it).
+`NativeUnsupportedError`, which fails the render job): a Distribution or MatrixGrid that does not fit its panel (Chrome clips it).
 
 Measured against Remotion (swangle), the stage crop, journeys `math_lines`, `distribution_bars`, `matrix_grids` and `vector_spaces`
 (each 31 frames per format: the cards entering and settled, the shots around them and the end card; fixtures `math-lines`,

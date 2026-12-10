@@ -10,7 +10,7 @@ on and nothing else: no scripts or clocks; particle seeds are explicit data. A f
 number, format)`, so any frame can be rendered in any order. R1 of Phase 1 of the native renderer plan
 provides its schema and loaders; R2 the evaluator and raster; R3 the encoder and audio mux; R4 the
 emitter (`backend/renderIr/emit.ts`, which writes one document per film and format) and the renderer
-flag, see [NATIVE_RENDERER.md](NATIVE_RENDERER.md). The IR is not coupled to Remotion or to the
+adapter, see [NATIVE_RENDERER.md](NATIVE_RENDERER.md). The IR is not coupled to Remotion or to the
 `RenderJob` state machine: the native adapter hands the renderer an IR path, a package and a format.
 
 R4 added, for Still Talking's text cards and chrome: `rect.gradient`, the `scaleX` and `scaleY` node
@@ -191,7 +191,7 @@ packet (about 43 ms) away.
 **Not in `/1`.** Transitions and effect stacks (paper curl, blur, masks, blend modes), springs and
 particles, footage clips, Lottie, 3D and the Three-stage character films. They arrive with the phases
 that need them, as a new version. `/2` carries the Three stage; the native renderer draws it in the cel treatment with any number of performers
-(P4.2 one performer, P4.3 several), and the dots-v1 films keep rendering through Remotion until P4.4. Footage arrived in `/9`.
+(P4.2 one performer, P4.3 several), and P4.4 added the dots-v1 films. Footage arrived in `/9`.
 
 ## Effects (`aideos.render/4`)
 
