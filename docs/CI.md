@@ -136,12 +136,9 @@ and nowhere else. `scripts/ciJourneyShards.ts` plans the split and is the single
   the timing summary and job summary, not as passes.
 * Renders use **software GL** (`AIDEOS_GL=swangle`, read by `backend/pipeline/render.ts`'s `glFlag`).
   This avoids GPU-dependent rendering on CI. On a Mac the default stays `angle`.
-* The journey frame harness uses Remotion's view capture (`DISABLE_FROM_SURFACE=1`). Chromium's
-  fractional-device-pixel-ratio surface capture produced two raster variants of Still Talking
-  frame 2773, including in a frozen SVG with no fonts, external assets, scripts or animation. More paint
-  delays and software rasterization did not remove the variation. View capture keeps device pixel
-  ratio at 1 and scales through viewport emulation instead. J9 still requires four independent cold
-  renders at 480x270 to have exactly zero changed pixels; no retry or tolerance is involved.
+* J9 requires four independent cold native renders of Still Talking Long frame 2773 (each from its own staged
+  package and process) to have exactly zero changed pixels; no retry or tolerance is involved. The old Chromium
+  frame harness (Remotion view capture) that once produced two raster variants of that frame is gone.
 * `ruff` is pinned (`RUFF_VERSION` in `scripts/ci.ts` and in `ci.yml`); locally the step uses an
   installed `ruff`, `python3 -m ruff` or `uvx ruff@<pinned>`, and is skipped with a reason (never
   silently passed) when none exists. CI always runs it.
