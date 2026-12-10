@@ -61,38 +61,56 @@ pub struct VideoReport {
 
 /// Converts straight RGBA8 (opaque) to planar I420, limited-range BT.709, with 2x2 averaged chroma.
 pub fn rgba_to_i420(rgba: &[u8], width: u32, height: u32, out: &mut [u8]) {
+    pixels_to_i420::<0, 2>(rgba, width, height, out);
+}
+
+/// Converts opaque BGRA8 (Skia's N32 on little-endian hosts, where premultiplied and straight are the same) to I420,
+/// exactly as `rgba_to_i420` converts the same pixels in RGBA order.
+pub fn bgra_to_i420(bgra: &[u8], width: u32, height: u32, out: &mut [u8]) {
+    pixels_to_i420::<2, 0>(bgra, width, height, out);
+}
+
+/// Luma of one pixel: Kr = 0.2126, Kb = 0.0722, scaled to 16..235 in 16-bit fixed point.
+#[inline(always)]
+fn luma(r: i32, g: i32, b: i32) -> u8 {
+    ((11_966 * r + 40_254 * g + 4_064 * b + (16 << 16) + 32_768) >> 16) as u8
+}
+
+/// The I420 conversion over 4-byte pixels with red at byte `R` and blue at byte `B` (green at 1). Luma is per pixel; each
+/// chroma sample averages a 2x2 block (kept at 4x for precision) and is scaled to 16..240. An odd last row or column has
+/// luma but no chroma of its own, as the plane sizes `w / 2` by `h / 2` say. Rows are walked in pairs so each source row is
+/// read once while it is in cache.
+fn pixels_to_i420<const R: usize, const B: usize>(px: &[u8], width: u32, height: u32, out: &mut [u8]) {
     let (w, h) = (width as usize, height as usize);
     let (cw, ch) = (w / 2, h / 2);
     let (y_plane, rest) = out.split_at_mut(w * h);
     let (u_plane, v_plane) = rest.split_at_mut(cw * ch);
-    // Kr = 0.2126, Kb = 0.0722; luma scaled to 16..235, chroma to 16..240, in 16-bit fixed point.
-    for (row, y_row) in y_plane.chunks_exact_mut(w).enumerate() {
-        let src = &rgba[row * w * 4..(row + 1) * w * 4];
-        for (x, y) in y_row.iter_mut().enumerate() {
-            let (r, g, b) = (
-                i32::from(src[x * 4]),
-                i32::from(src[x * 4 + 1]),
-                i32::from(src[x * 4 + 2]),
-            );
-            *y = ((11_966 * r + 40_254 * g + 4_064 * b + (16 << 16) + 32_768) >> 16) as u8;
+    let rgb = |p: &[u8]| (i32::from(p[R]), i32::from(p[1]), i32::from(p[B]));
+    let luma_row = |src: &[u8], dst: &mut [u8]| {
+        for (p, y) in src.chunks_exact(4).zip(dst.iter_mut()) {
+            let (r, g, b) = rgb(p);
+            *y = luma(r, g, b);
+        }
+    };
+    for cy in 0..ch {
+        let top = &px[cy * 2 * w * 4..(cy * 2 + 1) * w * 4];
+        let bottom = &px[(cy * 2 + 1) * w * 4..(cy * 2 + 2) * w * 4];
+        luma_row(top, &mut y_plane[cy * 2 * w..(cy * 2 + 1) * w]);
+        luma_row(bottom, &mut y_plane[(cy * 2 + 1) * w..(cy * 2 + 2) * w]);
+        let (u_row, v_row) = (&mut u_plane[cy * cw..(cy + 1) * cw], &mut v_plane[cy * cw..(cy + 1) * cw]);
+        for (((t, b), u), v) in top.chunks_exact(8).zip(bottom.chunks_exact(8)).zip(u_row.iter_mut()).zip(v_row.iter_mut()) {
+            let (r0, g0, b0) = rgb(&t[..4]);
+            let (r1, g1, b1) = rgb(&t[4..]);
+            let (r2, g2, b2) = rgb(&b[..4]);
+            let (r3, g3, b3) = rgb(&b[4..]);
+            let (r, g, bl) = (r0 + r1 + r2 + r3, g0 + g1 + g2 + g3, b0 + b1 + b2 + b3);
+            *u = ((-6_596 * r - 22_189 * g + 28_784 * bl + (128 << 18) + (1 << 17)) >> 18).clamp(0, 255) as u8;
+            *v = ((28_784 * r - 26_145 * g - 2_639 * bl + (128 << 18) + (1 << 17)) >> 18).clamp(0, 255) as u8;
         }
     }
-    for cy in 0..ch {
-        for cx in 0..cw {
-            let mut sum = [0i32; 3];
-            for (dy, dx) in [(0, 0), (0, 1), (1, 0), (1, 1)] {
-                let i = ((cy * 2 + dy) * w + cx * 2 + dx) * 4;
-                for c in 0..3 {
-                    sum[c] += i32::from(rgba[i + c]);
-                }
-            }
-            // Averages of the four pixels, kept at 4x for precision.
-            let (r, g, b) = (sum[0], sum[1], sum[2]);
-            let u = (-6_596 * r - 22_189 * g + 28_784 * b + (128 << 18) + (1 << 17)) >> 18;
-            let v = (28_784 * r - 26_145 * g - 2_639 * b + (128 << 18) + (1 << 17)) >> 18;
-            u_plane[cy * cw + cx] = u.clamp(0, 255) as u8;
-            v_plane[cy * cw + cx] = v.clamp(0, 255) as u8;
-        }
+    // An odd height leaves one last row of luma with no chroma row of its own.
+    if h % 2 == 1 {
+        luma_row(&px[(h - 1) * w * 4..h * w * 4], &mut y_plane[(h - 1) * w..h * w]);
     }
 }
 
@@ -193,6 +211,8 @@ impl ParallelSource {
             let (tx, counter, window, cancel) = (tx.clone(), counter.clone(), window.clone(), opts.cancel.clone());
             let (ir_path, package, format, stage) = (ir_path.to_path_buf(), package.to_path_buf(), opts.format, stage.clone());
             workers.push(std::thread::spawn(move || {
+                // The raster surface is kept between this worker's frames (see `Renderer::render_frame_i420`).
+                let mut scratch: Option<skia_safe::Surface> = None;
                 let renderer = match Renderer::open_shared(&ir_path, Some(&package), stage) {
                     Ok(r) => r,
                     Err(e) => {
@@ -215,11 +235,8 @@ impl ParallelSource {
                         }
                         std::thread::sleep(Duration::from_micros(200));
                     }
-                    let result = renderer.render_frame(format, frame).map(|f| {
-                        let mut yuv = vec![0u8; PixelFormat::I420.frame_bytes(f.width, f.height)];
-                        rgba_to_i420(&f.rgba, f.width, f.height, &mut yuv);
-                        yuv
-                    });
+                    let mut yuv = vec![0u8; PixelFormat::I420.frame_bytes(size.0, size.1)];
+                    let result = renderer.render_frame_i420(format, frame, &mut scratch, &mut yuv).map(|()| yuv);
                     if tx.send((frame, result.map_err(|e: RenderError| e.to_string()))).is_err() {
                         return;
                     }

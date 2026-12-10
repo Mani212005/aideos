@@ -501,6 +501,50 @@ impl Renderer {
         raster::draw_frame(surface.canvas(), &self.loaded, format, frame, w, h)?;
         read_rgba(&mut surface, w, h)
     }
+
+    /// Renders a frame on the CPU rasterizer straight into I420 (`out` holds `width * height * 3 / 2` bytes), the same bytes as
+    /// `render_frame` followed by `video::rgba_to_i420`. `scratch` keeps the raster surface between calls, cleared to the
+    /// transparent black a new surface starts as, and an opaque frame is converted from the surface's own pixels instead of
+    /// an unpremultiplied copy (premultiplied and straight are the same at full alpha).
+    pub fn render_frame_i420(&self, format: Format, frame: u32, scratch: &mut Option<skia_safe::Surface>, out: &mut [u8]) -> Result<(), RenderError> {
+        let (w, h) = self.check(format, frame)?;
+        if scratch.as_ref().is_none_or(|s| (s.width(), s.height()) != (w as i32, h as i32)) {
+            let info = ImageInfo::new_n32_premul((w as i32, h as i32), None);
+            let surface = surfaces::raster(&info, None, Some(&frame_surface_props()))
+                .ok_or_else(|| RenderError::Skia(format!("cannot create a {w}x{h} raster surface")))?;
+            *scratch = Some(surface);
+        }
+        let Some(surface) = scratch.as_mut() else {
+            return Err(RenderError::Skia("the raster surface is missing".into()));
+        };
+        let canvas = surface.canvas();
+        canvas.restore_to_count(1);
+        canvas.reset_matrix();
+        canvas.clear(skia_safe::Color::TRANSPARENT);
+        raster::draw_frame(canvas, &self.loaded, format, frame, w, h)?;
+        if let Some(pixmap) = surface.peek_pixels() {
+            let order = match pixmap.color_type() {
+                ColorType::BGRA8888 => Some(true),
+                ColorType::RGBA8888 => Some(false),
+                _ => None,
+            };
+            let bytes = pixmap.bytes().filter(|b| pixmap.row_bytes() == w as usize * 4 && b.len() == w as usize * h as usize * 4);
+            if let (Some(bgra), Some(bytes)) = (order, bytes) {
+                if bytes.chunks_exact(4).all(|p| p[3] == 255) {
+                    if bgra {
+                        crate::video::bgra_to_i420(bytes, w, h, out);
+                    } else {
+                        crate::video::rgba_to_i420(bytes, w, h, out);
+                    }
+                    return Ok(());
+                }
+            }
+        }
+        // A frame with translucent pixels (or a surface that cannot be read in place) goes through the straight-alpha copy.
+        let rendered = read_rgba(surface, w, h)?;
+        crate::video::rgba_to_i420(&rendered.rgba, w, h, out);
+        Ok(())
+    }
 }
 
 /// Refuses a glyph track whose shaped index does not exist in every declared output format.

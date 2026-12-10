@@ -39,7 +39,7 @@ Version `/6` adds native-only SkSL fade and wipe transitions and seeded scene-sp
 | Footage (`/9`): pin and probe check, ffmpeg decode with accurate seek, the shared frame cache, the compositor's YUV to RGB conversion | `native/aideos-render/src/footage.rs` |
 | The `/10` projection (a node-graph camera angle): the 4 x 4 through Skia's `M44`, Chrome's layer raster scale, tile grid and render pass bypass | `native/aideos-render/src/raster/projection.rs` |
 | Optional GPU path (feature `gpu`) | `native/aideos-render/src/gpu.rs` |
-| Whole-film render: worker threads, RGBA to I420, in-order hand-off to the R3 encoder, audio plan from the IR | `native/aideos-render/src/video.rs` |
+| Whole-film render: worker threads, frames drawn straight to I420 on a reused raster surface, in-order hand-off to the R3 encoder, audio plan from the IR | `native/aideos-render/src/video.rs` |
 | Text measurement for the emitter | `native/aideos-render/src/measure.rs` |
 | CLI (`<ir> --frame`, `video`, `measure`, `check`) | `native/aideos-render/src/main.rs` |
 | Vendored variable fonts (Geist, JetBrains Mono, and Source Serif 4 Italic for films that set the serif) | `native/fonts/` (provenance in its README) |
@@ -75,7 +75,7 @@ usage mistake. `--package` defaults to the IR file's directory; every asset path
 
 `video` loads the film once on the calling thread (so a bad document or asset fails before anything
 starts), then N worker threads (default: the machine's parallelism) each open their own `Renderer`, draw
-frames on the CPU reference raster, convert them to limited-range BT.709 I420 (2x2 averaged chroma) and
+frames on the CPU reference raster (each worker keeps its raster surface between frames), convert them to limited-range BT.709 I420 (2x2 averaged chroma; an opaque frame is converted from the surface's own pixels, a frame with translucent pixels through the straight-alpha copy, with the same bytes either way) and
 hand them through a bounded reorder buffer to `aideos_encode::encode`, which pipes them to ffmpeg while
 the next frames draw. The profile is the R3 policy: `final` is x264 CRF 16; `draft` and `review` use
 VAAPI (or VideoToolbox) after the R3 conformance probe, else x264. The audio plan is built from the IR's
