@@ -27,7 +27,7 @@ public/gpu_robot_arm/
 !/videos/README.md
 
 # Generated from the packages on disk by scripts/ensure_generated.ts (npm postinstall and the
-# pre-hooks of test, lint, studio, render): per-film TS shadows for Remotion's CLI bundle, the
+# pre-hooks of test, lint, studio, render): per-film TS shadows of each film.json, the
 # bundled SVG source map and the pointer at the film that renders.
 /src/dl/films/*
 !/src/dl/films/README.md
