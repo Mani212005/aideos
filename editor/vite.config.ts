@@ -2465,9 +2465,40 @@ function audioLibraryOverridePlugin(): Plugin {
   }
 }
 
+// The public entries a build leaves out: `videos` is the tracked symlink to the video packages (personal films, gitignored),
+// which Vite's own public copy follows, so every build used to copy every package into dist. Nothing reads them there: the
+// dev and preview servers serve /videos/* from disk through setupApiMiddlewares, and the hosted frontend rewrites /videos/*
+// to the backend (vercel.json).
+const PUBLIC_BUILD_EXCLUDES = new Set(['videos'])
+
+// Copies public/ into the build output as Vite's own copy does (following symlinks), minus PUBLIC_BUILD_EXCLUDES.
+function publicDirWithoutVideosPlugin(): Plugin {
+  let publicDir = ''
+  let outDir = ''
+  return {
+    name: 'aideos-public-without-videos',
+    apply: 'build',
+    configResolved(config) {
+      publicDir = config.publicDir
+      outDir = path.resolve(config.root, config.build.outDir)
+    },
+    writeBundle() {
+      if (!publicDir || !fs.existsSync(publicDir)) return
+      for (const entry of fs.readdirSync(publicDir)) {
+        if (PUBLIC_BUILD_EXCLUDES.has(entry)) continue
+        fs.cpSync(path.join(publicDir, entry), path.join(outDir, entry), { recursive: true, dereference: true })
+      }
+    },
+  }
+}
+
 export default defineConfig({
-  plugins: [react(), filmApiPlugin(), audioLibraryOverridePlugin()],
+  plugins: [react(), filmApiPlugin(), audioLibraryOverridePlugin(), publicDirWithoutVideosPlugin()],
   publicDir: path.resolve(__dirname, '../public'),
+  build: {
+    // publicDirWithoutVideosPlugin copies public/ instead, without the video packages.
+    copyPublicDir: false,
+  },
   server: {
     port: resolveStudioPort(releaseChannel(path.resolve(__dirname, '..')).port),
     // Bind loopback (127.0.0.1) by default so LAN peers cannot reach the local Studio API.
