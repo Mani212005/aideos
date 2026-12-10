@@ -10,7 +10,8 @@
 
 import React from "react";
 import type { CompiledFrame, CompiledEntity } from "./compile";
-import { PALETTE, useTokens } from "../tokens";
+import { PALETTE } from "../tokens";
+import { useTokens } from "../theme";
 import { useAccent } from "../accent";
 import { parseSvgDocument, type SvgDocument } from "./svgDocument";
 import { createDocumentCache } from "./documentCache";

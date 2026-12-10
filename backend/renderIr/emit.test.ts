@@ -11,7 +11,7 @@ import assert from "node:assert/strict";
 import { compileScene } from "../../src/dl/scene/compile";
 import type { Scene } from "../../src/dl/scene/types";
 import { buildTimeline } from "../../src/dl/camera";
-import { voiceLevel } from "../../src/dl/Soundtrack";
+import { voiceLevel } from "../../src/dl/audio/ducking";
 import { buildVoiceTimeline } from "../../src/dl/audio/voiceActivity";
 import { dbGain, effectDuckGain, effectGain, mixSections, sectionEnvelope, speechGain } from "../../src/dl/audio/sectionMixer";
 import { normalizeFilmSoundtrack } from "../../src/dl/schema";

@@ -64,7 +64,7 @@ File Description: This file defines the core guidelines, coding principles, and 
 - Motion: use ease-out-expo `cubic-bezier(0.16, 1, 0.3, 1)` for all transitions.
 - The 7 animated primitives are TextReveal, StatCounter, CodeBlock, Card, Divider, IconLabel and ProgressBar.
 - Canvas: one 2D infinite spatial canvas with continuous camera motion and wide payoff zooms.
-- Read colour through `useTokens()` from `src/dl/tokens.ts`.
+- Read colour through `useTokens()` from `src/dl/theme.ts`.
 - Do not use the module-level `PALETTE` or `rule()` constants.
 - Keep `src/dl/camera.ts` rounding the cumulative timeline position, not single shot durations.
 - Keep `transform-origin: 0 0` on the `CanvasGraph` camera transform.

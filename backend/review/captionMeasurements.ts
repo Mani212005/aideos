@@ -1,5 +1,5 @@
 /**
- * File Description: Measures caption words in Geist 700, the render's caption face, for exact review phrase boundaries. The words are measured by `aideos-render measure` on the vendored native Geist (the metrics the native renderer draws captions with); no browser starts. A machine without the built native binary keeps the previous route as a fallback: one bounded headless Chrome batch with the Remotion layout utility on the Geist files vendored in ./fonts (never fetched).
+ * File Description: Measures caption words in Geist 700, the render's caption face, for exact review phrase boundaries. The words are measured by `aideos-render measure` on the vendored native Geist (the metrics the native renderer draws captions with); no browser starts. A machine without the built native binary keeps the previous route as a fallback: one bounded headless Chrome batch with the Remotion layout utility on the Geist files vendored in ./fonts (never fetched); only that fallback loads a Remotion package, at run time.
  * Inputs and outputs: words and font size -> measured widths, from one native measure call (or one bounded Chrome batch on the fallback).
  * Used by: prepareCaptionReview for films with owner caption placement.
  */
@@ -11,7 +11,6 @@ import path from "node:path";
 import { createRequire } from "node:module";
 import { spawn, spawnSync } from "node:child_process";
 import { z } from "zod";
-import { getInfo } from "@remotion/google-fonts/Geist";
 import { findChromeBinary } from "../scene/renderStill";
 import { binaryMeasurer, binaryMeasurerAsync, nativeBinaryProblem, resolveRepoPath } from "../nativeRenderer";
 import { NATIVE_FONT_FILES, type MeasureReport, type MeasureRequest } from "../renderIr/emit";
@@ -20,6 +19,11 @@ const requirePackage = createRequire(
 );
 const FONT_DIR = path.resolve(__dirname, "fonts");
 const widthsSchema = z.record(z.string(), z.number().finite().nonnegative());
+// The part of the Geist font metadata the Chrome fallback reads: the 700 weight's subset files and their unicode ranges.
+const geistInfoSchema = z.object({
+  unicodeRanges: z.record(z.string(), z.string()),
+  fonts: z.object({ normal: z.object({ "700": z.record(z.string(), z.string()) }) }),
+});
 const cache = new Map<number, Record<string, number>>();
 
 type MeasurementPlan =
@@ -35,9 +39,17 @@ type MeasurementPlan =
       file: string;
     };
 
+// Reads the Geist metadata from the Remotion font package, loaded only when the Chrome fallback runs, so no other caller
+// of this module touches Remotion.
+function geistFontInfo(): z.infer<typeof geistInfoSchema> {
+  const geist = requirePackage("@remotion/google-fonts/Geist") as { getInfo?: unknown };
+  if (typeof geist.getInfo !== "function") throw new Error("@remotion/google-fonts/Geist has no getInfo(): the caption measuring fallback cannot find the Geist font files");
+  return geistInfoSchema.parse(geist.getInfo());
+}
+
 // Builds the Geist 700 @font-face rules from the vendored files so measuring never waits on the font CDN.
 function geistFontFaceCss(): string {
-  const info = getInfo();
+  const info = geistFontInfo();
   return Object.entries(info.fonts.normal["700"])
     .map(([subset, url]) => {
       const file = path.join(
@@ -49,7 +61,7 @@ function geistFontFaceCss(): string {
           `Vendored Geist font missing for subset "${subset}": expected ${file} (upstream ${url}). See backend/review/fonts/README.md.`,
         );
       const data = fs.readFileSync(file).toString("base64");
-      return `@font-face{font-family:Geist;font-style:normal;font-weight:700;src:url(data:font/woff2;base64,${data}) format("woff2");unicode-range:${info.unicodeRanges[subset as keyof typeof info.unicodeRanges]}}`;
+      return `@font-face{font-family:Geist;font-style:normal;font-weight:700;src:url(data:font/woff2;base64,${data}) format("woff2");unicode-range:${info.unicodeRanges[subset]}}`;
     })
     .join("");
 }

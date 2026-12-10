@@ -5,7 +5,7 @@ File Description: Provenance of the three variable fonts the native renderer set
 # Native renderer fonts
 
 The Remotion render loads Geist, JetBrains Mono and Source Serif 4 Italic from Google Fonts through `@remotion/google-fonts`
-(`src/dl/tokens.ts`). Each is served as one variable `woff2` file per Unicode subset, the same file for
+(`src/dl/remotionTokens.ts`). Each is served as one variable `woff2` file per Unicode subset, the same file for
 every weight. The native renderer must never fetch fonts, so it reads these vendored copies of exactly
 those files instead. The emitter (`backend/renderIr/emit.ts`) declares one font asset per weight it uses,
 all pointing at the same file, and the renderer sets the variable font's `wght` axis to that weight, as a

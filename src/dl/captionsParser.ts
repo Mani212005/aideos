@@ -7,7 +7,7 @@
 import { DEFAULT_FPS } from "./defaults";
 
 import type { Film } from "./schema";
-import type { CaptionWord } from "./KineticSubtitles";
+import type { CaptionWord } from "./captionPhrases";
 
 // Parses timestamp format "00:01:23.456" or "01:23.456" into total fractional seconds.
 function timeToSeconds(timeStr: string): number {

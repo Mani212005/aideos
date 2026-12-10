@@ -1,16 +1,9 @@
 /**
- * File Description: Video design language tokens defining color palettes, typography loaders, layout metrics, and theme contexts.
- * Inputs and outputs: theme presets and options -> loaded fonts, theme tokens, and layout helpers.
- * Used by: src/dl/Film.tsx, src/dl/Block.tsx, src/dl/CanvasGraph.tsx, and dl visual primitives.
+ * File Description: Video design language tokens as plain data: the font families, the background themes and colour palette, the theme token and accent helpers, and the type scale and frame layout. Pure (no React hooks, no Remotion), so the native emitter, the design check and the editor read the same tokens in plain Node; the React theme context lives in src/dl/theme.ts and the Remotion font loading and composition layout hook in src/dl/remotionTokens.ts.
+ * Inputs and outputs: theme presets, colours and frame sizes -> font family names, theme tokens and layouts.
+ * Used by: backend/renderIr/emit*.ts, backend/designCheck, backend/deliveryGround.ts, editor/src/components/LookChoices.tsx, src/dl/accent.ts, src/dl/runtime.ts, src/dl/theme.ts, src/dl/remotionTokens.ts and the Remotion components in src/dl.
  */
 
-import { createContext, useContext } from "react";
-import { loadFont as loadGeist } from "@remotion/google-fonts/Geist";
-import { loadFont as loadMono } from "@remotion/google-fonts/JetBrainsMono";
-import { loadFont as loadSerif } from "@remotion/google-fonts/SourceSerif4";
-import { loadFont as loadSpaceGrotesk } from "@remotion/google-fonts/SpaceGrotesk";
-import { loadFont as loadInter } from "@remotion/google-fonts/Inter";
-import { useVideoConfig } from "remotion";
 import { getFrameMargins } from "./fullScreenHeroLayout";
 import type { BackgroundPreset, FontPreset } from "./schema";
 
@@ -20,43 +13,28 @@ import type { BackgroundPreset, FontPreset } from "./schema";
  * ---------------------------------------------------------------------------
  * Implements §01 Color and §02 Type of the Video Design Language.
  *
- * Loaded at module scope so Remotion blocks the render until the faces are
- * ready; without this, headless Chrome falls back to Helvetica mid-render and
- * every measurement in this file becomes a lie.
+ * The family names are the faces' CSS names. The Remotion render loads the
+ * faces themselves (src/dl/remotionTokens.ts, which checks it loads exactly
+ * these names); the native renderer draws them from native/fonts.
  */
 
 /** Geist speaks. Everything a human reads as a sentence. */
-export const { fontFamily: SANS, waitUntilDone: waitForSansFont } = loadGeist("normal", {
-  weights: ["300", "400", "500", "600"],
-  subsets: ["latin"],
-});
+export const SANS = "Geist";
 
 /** Mono measures. Every number, axis label, dimension and timecode. */
-export const { fontFamily: MONO } = loadMono("normal", {
-  weights: ["400", "500", "700"],
-  subsets: ["latin"],
-});
+export const MONO = "JetBrains Mono";
 
 /**
  * Italic serif holds the maths. This is the one register that says "explainer"
  * rather than "dev tooling", which is why it is never used for prose.
  */
-export const { fontFamily: SERIF } = loadSerif("italic", {
-  weights: ["400", "600"],
-  subsets: ["latin"],
-});
+export const SERIF = "Source Serif Four";
 
 /** Space Grotesk for modernist / expressive technical typography. */
-export const { fontFamily: SPACE_GROTESK } = loadSpaceGrotesk("normal", {
-  weights: ["400", "600", "700"],
-  subsets: ["latin"],
-});
+export const SPACE_GROTESK = "Space Grotesk";
 
 /** Inter for clean functional typography. */
-export const { fontFamily: INTER } = loadInter("normal", {
-  weights: ["400", "500", "600"],
-  subsets: ["latin"],
-});
+export const INTER = "Inter";
 
 /** Resolves font family by preset name. */
 export const resolveFont = (preset?: FontPreset): string => {
@@ -162,10 +140,6 @@ export const BACKGROUND_THEMES: Record<BackgroundPreset, BackgroundTheme> = {
   },
 };
 
-/** Theme Context and Hook for full reactive theme token styling */
-export const ThemeContext = createContext<BackgroundTheme>(BACKGROUND_THEMES["paper-white"]);
-export const useTheme = (): BackgroundTheme => useContext(ThemeContext);
-
 /** Default palette (Archival White Paper) */
 export const PALETTE = {
   canvas: BACKGROUND_THEMES["paper-white"].canvas,
@@ -212,19 +186,7 @@ function hexChannels(hex: string): [number, number, number] {
 /** Splits a #rrggbb string into its three channel values as a CSS list. */
 const channels = (hex: string): string => hexChannels(hex).join(", ");
 
-/**
- * The palette of the theme currently rendering.
- *
- * The module-level `PALETTE`, `ink` and `rule` constants are all derived from
- * the paper-white theme, so a component that reads them paints archival-paper ink no matter what
- * canvas it is sitting on. On the dark themes every film in this repository actually uses, that
- * put #111827 text on a #0A0A0B background and hairlines at an alpha of black on near-black -
- * headlines that were technically drawn and practically invisible. Reading through the theme
- * context instead makes each component correct on whichever canvas it lands.
- */
-export const useTokens = (): ThemeTokens => tokensFor(useTheme());
-
-/** The theme tokens of one background theme, outside React (the pure core of `useTokens`). */
+/** The theme tokens of one background theme, outside React (the pure core of `useTokens` in src/dl/theme.ts). */
 export function tokensFor(theme: BackgroundTheme): ThemeTokens {
   const inkAt = (alpha: number) => `rgba(${channels(theme.ink)}, ${alpha})`;
   return {
@@ -304,21 +266,7 @@ export type DLLayout = {
   px: (n: number) => number;
 };
 
-export const useLayout = (): DLLayout => {
-  const theme = useTheme();
-  let width = 1920;
-  let height = 1080;
-  try {
-    const config = useVideoConfig();
-    width = config.width;
-    height = config.height;
-  } catch {
-    // Fallback when rendered outside Remotion composition context
-  }
-  return layoutFor(width, height, theme);
-};
-
-/** The layout of a frame of this size in one background theme, outside React (the pure core of `useLayout`). */
+/** The layout of a frame of this size in one background theme, outside React (the pure core of `useLayout` in src/dl/remotionTokens.ts). */
 export function layoutFor(width: number, height: number, theme: BackgroundTheme): DLLayout {
   const format: Format = width < height ? "reel" : "long";
   const k = width / REFERENCE_WIDTH[format];

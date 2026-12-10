@@ -425,7 +425,7 @@ pub struct Entrance {
     pub rise: f64,
 }
 
-/// The one entrance (motion.ts `useEntrance`): 400 ms on ease-out-expo, staggered 70 ms per index, rising 12 px.
+/// The one entrance (motionHooks.ts `useEntrance`): 400 ms on ease-out-expo, staggered 70 ms per index, rising 12 px.
 pub fn entrance(frame: u32, start: f64, index: u32, fps: f64) -> Entrance {
     let from = start + 0.070 * fps * f64::from(index);
     let p = ease_expo_out((f64::from(frame) - from) / (0.400 * fps));

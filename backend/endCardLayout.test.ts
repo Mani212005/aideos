@@ -1,6 +1,6 @@
 /**
- * File Description: Covers the end card's pure geometry (src/dl/endCardLayout.ts) and its press timing
- * (src/dl/EndCard.tsx): centred in each format's stage safe area by default, moved to the upper slot
+ * File Description: Covers the end card's pure geometry and its press timing (both src/dl/endCardLayout.ts):
+ * centred in each format's stage safe area by default, moved to the upper slot
  * when the captions sit in the middle, never into the reel's action-button strip, always inside the
  * frame margins and clear of the caption card, with an accent ink that reads.
  * Inputs and outputs: format frame sizes and caption rectangles -> end card layout assertions.
@@ -14,12 +14,13 @@ import {
   contrastRatio,
   defaultCaptionRect,
   getEndCardLayout,
+  pressDepth,
   readableInkOn,
   rectsIntersect,
   reelActionZoneRect,
+  subscribePressFrame,
   type CardRect,
 } from "../src/dl/endCardLayout";
-import { pressDepth, subscribePressFrame } from "../src/dl/EndCard";
 
 const FORMATS = [
   { format: "long" as const, width: 1920, height: 1080 },

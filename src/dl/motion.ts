@@ -1,11 +1,10 @@
 /**
- * File Description: Motion grammar constants, cubic-bezier expo easing curves, and duration helpers for film animations.
- * Inputs and outputs: frame counts, durations, and progress values -> eased interpolation progress numbers.
- * Used by: src/dl/camera.ts, src/dl/Film.tsx, src/dl/CanvasGraph.tsx, src/dl/EndCard.tsx, src/dl/KineticSubtitles.tsx, src/dl/devices.tsx, src/dl/primitives.tsx.
+ * File Description: Motion grammar constants, the cubic-bezier expo easing curve, and duration helpers for film animations. Pure: no React and no Remotion, so the camera solver, the native emitter and the review tools read the same grammar in plain Node; the React entrance and progress hooks live in src/dl/motionHooks.ts.
+ * Inputs and outputs: frame counts, durations, and progress values -> eased progress numbers.
+ * Used by: src/dl/camera.ts, src/dl/stagePanel.ts, src/dl/motionHooks.ts, the Remotion components in src/dl (Film, CanvasGraph, EndCard, KineticSubtitles, devices, primitives), src/dl/endCardLayout.ts, backend/renderIr/emit*.ts, backend/reelCut, backend/review/source.ts.
  */
 
-import { createContext, useContext } from "react";
-import { Easing, interpolate } from "remotion";
+import { bezier } from "./bezier";
 
 /**
  * ---------------------------------------------------------------------------
@@ -24,7 +23,7 @@ import { Easing, interpolate } from "remotion";
  * reads as a UI responding rather than an object falling. No springs, no
  * bounce - overshoot implies mass, and none of this has mass.
  */
-export const EXPO = Easing.bezier(0.16, 1, 0.3, 1);
+export const EXPO = bezier(0.16, 1, 0.3, 1);
 
 /** Fixed durations, in milliseconds. Nothing in the system invents its own. */
 export const MS = {
@@ -46,59 +45,9 @@ export const RISE = 12;
 /** The whole frame drifts 100% → 104% across a held shot, and never further. */
 export const DRIFT = 1.04;
 
+/** A duration in milliseconds as a (fractional) frame count at `fps`. */
 export const frames = (milliseconds: number, fps: number) =>
   (milliseconds / 1000) * fps;
-
-export type Entrance = { opacity: number; transform: string };
-
-/** Frame and rate for motion primitives, with a stable still outside a composition. */
-export const MotionContext = createContext({ frame: 30, fps: 30 });
-
-// Reads the composition timing supplied by FilmView, or the static preview default.
-export const useMotionTiming = () => useContext(MotionContext);
-
-/**
- * The one entrance in the system: invisible, sitting 12px low, fading up into
- * place over 400ms on the curve. Never a slide across the screen - horizontal
- * entrances imply the thing came from somewhere, and on a canvas where position
- * carries meaning that is a lie.
- *
- * `index` is the element's position among its siblings, which is the only thing
- * that decides its delay.
- */
-export const useEntrance = (
-  startFrame: number,
-  index = 0,
-  risePx = RISE,
-): Entrance => {
-  const { frame, fps } = useMotionTiming();
-  const from = startFrame + frames(MS.stagger * index, fps);
-  const p = interpolate(frame, [from, from + frames(MS.enter, fps)], [0, 1], {
-    extrapolateLeft: "clamp",
-    extrapolateRight: "clamp",
-    easing: EXPO,
-  });
-  return { opacity: p, transform: `translateY(${(1 - p) * risePx}px)` };
-};
-
-/**
- * Progress 0..1 through a timed move that begins at `startFrame`, on the curve.
- * Used for anything that is not an entrance - camera moves, bars growing, edges
- * drawing, counters counting.
- */
-export const useProgress = (
-  startFrame: number,
-  durationMs: number,
-  delayMs = 0,
-): number => {
-  const { frame, fps } = useMotionTiming();
-  const from = startFrame + frames(delayMs, fps);
-  return interpolate(frame, [from, from + frames(durationMs, fps)], [0, 1], {
-    extrapolateLeft: "clamp",
-    extrapolateRight: "clamp",
-    easing: EXPO,
-  });
-};
 
 /** Pure form of the same easing, for values computed outside a hook. */
 export const easeExpo = (t: number) => EXPO(Math.max(0, Math.min(1, t)));
