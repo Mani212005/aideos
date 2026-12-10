@@ -12,7 +12,6 @@ export interface ClassifyInput {
 
 export interface ClassifyOutput {
   journeys: "true" | "false";
-  legacy: "true" | "false";
   reasons: string[];
   risk: "High" | "Medium" | "Low";
   riskReasons: string[];
@@ -34,9 +33,6 @@ export const MAX_FILES_THRESHOLD: number;
 
 /** Checks whether a changed file can safely skip the journeys test suite. */
 export function isJourneysSkippable(file: string): boolean;
-
-/** Checks whether a changed file can safely skip the legacy golden test suite. */
-export function isLegacySkippable(file: string): boolean;
 
 /** Checks whether a changed file touches render code. */
 export function isRenderFile(file: string): boolean;
@@ -62,7 +58,7 @@ export function isDocFile(file: string): boolean;
 /** Computes a rule-based PR risk rating in shadow mode. */
 export function computeRisk(input: RiskInput): RiskOutput;
 
-/** Classifies changed files for journeys and legacy suites and computes risk rating. */
+/** Classifies changed files for the journeys suite and computes risk rating. */
 export function classify(input: ClassifyInput): ClassifyOutput;
 
 /** Groups changed files by top-level repository area. */

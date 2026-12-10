@@ -1,4 +1,4 @@
-//! File Description: Native golden frames: the CPU raster's own reference frames of the films in `fixtures/golden/cases.json` (hello-scene, still-talking, the Three-stage films and pictures-stage, the illustrated stage's picture fixture; long and reel), rendered from the committed Render IR documents in `fixtures/golden/`, downscaled 4x4 to the Chrome goldens' quarter scale and compared with the committed PNGs under the same strict tolerance as backend/journeys/goldenCompare.ts (mean difference at most 0.05, at most 0.1% of pixels changed by more than 8). `AIDEOS_NATIVE_GOLDEN_UPDATE=1` renders every frame twice, requires identical pixels, and rewrites the PNGs and MANIFEST.json.
+//! File Description: Native golden frames: the CPU raster's own reference frames of the films in `fixtures/golden/cases.json` (hello-scene, still-talking, the Three-stage films and pictures-stage, the illustrated stage's picture fixture; long and reel), rendered from the committed Render IR documents in `fixtures/golden/`, downscaled 4x4 to quarter scale and compared with the committed PNGs under the same strict tolerance as backend/journeys/nativeGoldens.ts (mean difference at most 0.05, at most 0.1% of pixels changed by more than 8). `AIDEOS_NATIVE_GOLDEN_UPDATE=1` renders every frame twice, requires identical pixels, and rewrites the PNGs and MANIFEST.json.
 //! Inputs and outputs: fixtures/golden/cases.json, <film>/render.<format>.json, <film>/visuals/*.svg, native/fonts and frames/<film>/<format>-<frame>.png -> a passing or failing comparison per frame, or (update mode) new frames and a manifest.
 //! Used by: `cargo test --manifest-path native/Cargo.toml` (the CI unit job's cargo step), docs/NATIVE_RENDERER.md.
 
@@ -11,12 +11,12 @@ use aideos_render_ir::types::Asset;
 use serde::{Deserialize, Serialize};
 use skia_safe::{AlphaType, ColorType, Data, Image, ImageInfo};
 
-/// The same tolerance as the Chrome goldens (backend/journeys/goldenCompare.ts): never loosen it.
+/// The same tolerance as the journeys' native goldens (backend/journeys/nativeGoldens.ts): never loosen it.
 const MEAN_ABS_MAX: f64 = 0.05;
 const CHANGED_SHARE_MAX: f64 = 0.001;
 /// A pixel counts as changed when any channel differs by more than this.
 const CHANGED_THRESHOLD: u8 = 8;
-/// The golden scale: every frame is box-averaged 4x4, like the Chrome goldens' 0.25.
+/// The golden scale: every frame is box-averaged 4x4 (a quarter of each side).
 const SHRINK: u32 = 4;
 
 /// One IR document and the frames kept from it.

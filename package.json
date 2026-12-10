@@ -72,9 +72,7 @@
     "test": "node scripts/run.mjs scripts/runTests.ts \"backend/**/*.test.ts\" \"scripts/**/*.test.ts\"",
     "test:journeys": "node scripts/run.mjs scripts/runTests.ts --tap \"backend/journeys/**/*.journey.ts\"",
     "test:live": "RUN_TTS_TESTS=1 RUN_VISUAL_TESTS=1 node scripts/run.mjs scripts/runTests.ts \"backend/live/**/*.live.ts\"",
-    "test:legacy": "node scripts/run.mjs scripts/runTests.ts \"backend/journeys/**/*.golden.ts\"",
     "goldens:native:ir": "node scripts/run.mjs scripts/native_golden_ir.ts",
-    "goldens:update": "AIDEOS_GOLDEN_UPDATE=1 node scripts/run.mjs scripts/runTests.ts \"backend/journeys/**/*.golden.ts\"",
     "ci": "node scripts/run.mjs scripts/ci.ts",
     "farm": "tsx scripts/farm.ts",
     "performance:filmstrip": "node scripts/run.mjs scripts/performance_filmstrip.ts",
@@ -99,11 +97,7 @@
     "prevalidate": "tsx scripts/ensure_generated.ts",
     "pretest:journeys": "node scripts/run.mjs scripts/ensure_generated.ts",
     "pretest:live": "node scripts/run.mjs scripts/ensure_generated.ts",
-    "pretest:legacy": "node scripts/run.mjs scripts/ensure_generated.ts",
-    "pregoldens:update": "node scripts/run.mjs scripts/ensure_generated.ts",
     "prebundle": "tsx scripts/ensure_generated.ts",
-    "posttest:journeys": "node scripts/run.mjs scripts/ensure_generated.ts",
-    "posttest:legacy": "node scripts/run.mjs scripts/ensure_generated.ts",
-    "postgoldens:update": "node scripts/run.mjs scripts/ensure_generated.ts"
+    "posttest:journeys": "node scripts/run.mjs scripts/ensure_generated.ts"
   }
 }

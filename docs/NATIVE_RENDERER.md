@@ -230,10 +230,8 @@ the package directory (including through a symlink).
 
 ## Native golden frames
 
-`native/aideos-render/tests/golden.rs` holds the CPU raster's own reference frames, separate from the Chrome
-goldens in `backend/journeys/goldens/` (those still guard the default Remotion render and are untouched). The set
-covers the native-supported fixture films, `hello-scene`, `still-talking`, the Three-stage character films `iona-receive`, `pixels-stage-pip`, `pixels-stage-marlo` and `journey-three-characters` (the J5 film: Iona, Pip and Marlo, each with a glider) and `journey-j3-j4-dots` (the dots-v1 film), and `pictures-stage` (the illustrated stage's synthetic picture film, `/3`, its pinned PNGs in `<film>/pictures/`), in long and reel, at the same frames
-and the same quarter scale as the Chrome goldens (`fixtures/golden/frames/<film>/<format>-<frame>.png`, 480 x 270
+`native/aideos-render/tests/golden.rs` holds the CPU raster's own reference frames. The set
+covers the native-supported fixture films, `hello-scene`, `still-talking`, the Three-stage character films `iona-receive`, `pixels-stage-pip`, `pixels-stage-marlo` and `journey-three-characters` (the J5 film: Iona, Pip and Marlo, each with a glider) and `journey-j3-j4-dots` (the dots-v1 film), and `pictures-stage` (the illustrated stage's synthetic picture film, `/3`, its pinned PNGs in `<film>/pictures/`), in long and reel, at quarter scale (`fixtures/golden/frames/<film>/<format>-<frame>.png`, 480 x 270
 or 270 x 480, a 4 x 4 box average of the 1920 x 1080 CPU frame). `fixtures/golden/<film>/render.<format>.json` are
 the emitter's IR for those films with the audio clips dropped (the frame raster never opens audio), with the
 artwork in `<film>/visuals/`; fonts come from `native/fonts/`. `MANIFEST.json` records the platform, the renderer
@@ -241,16 +239,21 @@ version, the Skia pin and the tolerance.
 
 The test (run by `cargo test`, so by the CI unit job) renders each frame and requires a mean channel difference of
 at most 0.05 and at most 0.1% of pixels more than 8 apart, the same strict tolerance as
-`backend/journeys/goldenCompare.ts`. It is verified on Linux only (macOS glyphs are CoreText's). To remake the set
+`backend/journeys/nativeGoldens.ts`. It is verified on Linux only (macOS glyphs are CoreText's). To remake the set
 after an intended change: `bun run goldens:native:ir` (needs the release binary; re-emits the IR) then
 `AIDEOS_NATIVE_GOLDEN_UPDATE=1 cargo test --locked --manifest-path native/Cargo.toml -p aideos-render --test golden`,
 which renders every frame twice and refuses to write a frame whose two renders differ. Never loosen the constants
 in the test; the manifest check fails if they change without a new set.
 
-The set is separate because the Chrome goldens record Remotion's pixels and the native renderer is a different
-raster, so one reference cannot serve both. It was re-baselined on the native CPU reference after parity was shown
-on the Phase 1 proof film (below), with the same strict tolerance and never a looser one. No Chrome golden,
-tolerance or workflow is changed.
+The set was re-baselined on the native CPU reference after parity with Remotion was shown on the Phase 1 proof film
+(below), with the same strict tolerance and never a looser one.
+
+The parity journeys (attention arcs, text cards, plots, footage and the rest) compared every measured frame with a live
+Remotion render until Remotion was removed. Their frames were then frozen as native goldens in `backend/journeys/goldens/`
+from the last Remotion parity run, where every frame scored at least 0.995 SSIM against Remotion on the stage, and the
+journeys now hold each frame to its golden at the same scale and strict tolerance (`backend/journeys/nativeGoldens.ts`;
+remake with `AIDEOS_NATIVE_GOLDEN_UPDATE=1 bun run test:journeys` after a reviewed change). The audio parity journeys
+hold the delivered track to the frozen measures of the last Remotion mix the same way (`backend/journeys/audioParity.ts`).
 
 The cargo test draws the committed IR. `backend/journeys/native_character_goldens.journey.ts` (P4.5) reaches the same frames the way a user does: it builds each character film of the set (iona-receive, Pip, Marlo, the J5 film and the dots film) from its package, emits the IR with the production emitter, draws it with the release binary, box-averages 4 x 4 as the golden test does and compares with the committed frames at the strict tolerance, so an emitter change that moves a picture fails there even though the committed IR still renders.
 

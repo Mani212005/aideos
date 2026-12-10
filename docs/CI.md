@@ -10,7 +10,7 @@ definitions in `scripts/ci.ts`; the local validation tool (`.no-mistakes.yaml`) 
 Add a check to `scripts/ci.ts` and it becomes part of the matching job everywhere that job runs.
 
 ```bash
-bun run ci                      # what a pull request runs: static, unit, journeys, legacy
+bun run ci                      # what a pull request runs: static, unit, journeys
 bun run ci static unit          # named jobs only
 bun run ci --list               # every job and the exact command of every step
 bun run ci journeys --bail      # stop at the first failing step instead of running them all
@@ -27,13 +27,12 @@ runs the npm form. See [Toolchain switch (bun or npm)](#toolchain-switch-bun-or-
 
 | Job | Steps | Runs |
 | --- | --- | --- |
-| `changes` | `scripts/ciChanges.mjs`: lists changed files grouped by area, decides whether `journeys` and `legacy` are needed on a pull request and why, and reports a shadow PR risk rating | every PR and push to main |
+| `changes` | `scripts/ciChanges.mjs`: lists changed files grouped by area, decides whether `journeys` is needed on a pull request and why, and reports a shadow PR risk rating | every PR and push to main |
 | `static` | file headers, every test file is wired, eslint (src, backend, scripts, `editor/src`, `editor/vite.config.ts`, `test_fixtures/stillTalking`), `tsc` root (`scripts/typecheck_tracked.ts`: the root tsconfig's own files and options, narrowed to git-tracked files, so untracked or gitignored scratch such as film packages under `videos/` never fails lint, CI or a release), oxlint editor, editor build (`tsc -b` plus vite), `ruff check`, `ruff format --check` | every PR and push to main |
 | `unit` | warm the system Chrome (`scripts/warmChrome.ts`), `bun run test` (every `*.test.ts` under `backend/` and `scripts/`, found by glob), native Render IR and renderer tests (`cargo test --locked --manifest-path native/Cargo.toml`), `validate` on the example film, `design:check` on the fixture packages, `eval:look` (every committed look plan parses), `eval:visuals`, `performance:check` | every PR and push to main |
 | `journeys` (3 shards) | each shard: install ffmpeg, tesseract and the browser libraries (the pictures journey needs tesseract for the OCR design rule), restore the Rust cache and build the release `aideos-render` (the render jobs of the Three-stage journeys, cel or dots-v1, one performer or several, draw natively), warm the system Chrome (`scripts/warmChrome.ts`), `bun run test:journeys` (real pipeline, character and Three-stage checks, and real renders, including browser journeys for AI edit apply, new-project script save, and screenplay input gating; any todo case fails the job) and `bun run smoke:studio` (real studio: scrub, split, undo and redo, autosave, reload); the three shards split these between them (see [Journeys shards](#journeys-shards)) | every push to main, and every PR except one that only changes docs, skills or license |
-| `legacy` | `bun run test:legacy`: golden frames of the films that existed before the 3D work; compares committed Linux baselines | every push to main, and every PR except one that only changes docs, skills, license, `editor/` or `native/` (Linux only) |
 | `nightly` | `scripts/nightly_budget.ts`: the whole Iona film, wide and reel, with budgets on wall time, peak memory, peak temp disk and bundle size | 03:17 UTC and on demand, never on a PR |
-| `all-green` | fails unless `changes`, `static` and `unit` succeeded and `journeys` and `legacy` succeeded or were skipped because `changes` said they are not needed (for `journeys`, every shard: the job result is the aggregate of its legs) | every PR and push, the one check to require |
+| `all-green` | fails unless `changes`, `static` and `unit` succeeded and `journeys` succeeded or was skipped because `changes` said it is not needed (every shard: the job result is the aggregate of its legs) | every PR and push, the one check to require |
 
 Reviewers that need a login (agy, Gemini, the all-check loop) are not part of CI. Their gate is
 the measured `aideos review` and the Gemini round described in [REVIEW.md](REVIEW.md), run by the
@@ -136,11 +135,7 @@ and nowhere else. `scripts/ciJourneyShards.ts` plans the split and is the single
 * Skipped tests in any test runner are captured and reported honestly as `NOT COVERED (skipped)` in
   the timing summary and job summary, not as passes.
 * Renders use **software GL** (`AIDEOS_GL=swangle`, read by `backend/pipeline/render.ts`'s `glFlag`).
-  This avoids GPU-dependent rendering on CI. Goldens remain pinned to the CI platform, and the
-  update workflow renders them twice on that platform before accepting them. On a Mac the default
-  stays `angle`. The legacy golden job also pins Fontconfig to RGB subpixel text antialiasing
-  (`FONTCONFIG_FILE=scripts/golden-fonts.conf`) so Linux machines with differing default font setups
-  rasterize text identically.
+  This avoids GPU-dependent rendering on CI. On a Mac the default stays `angle`.
 * The journey frame harness uses Remotion's view capture (`DISABLE_FROM_SURFACE=1`). Chromium's
   fractional-device-pixel-ratio surface capture produced two raster variants of Still Talking
   frame 2773, including in a frozen SVG with no fonts, external assets, scripts or animation. More paint
@@ -152,7 +147,7 @@ and nowhere else. `scripts/ciJourneyShards.ts` plans the split and is the single
   silently passed) when none exists. CI always runs it.
 * Failing frames, reports and studio screenshots land under `.ci-artifacts/`. Artifact uploads use
   `include-hidden-files: true` so `.ci-artifacts` directories are uploaded reliably. The journeys artifact
-  uploads on failure, one artifact per shard (`journeys-evidence-1` to `journeys-evidence-3`); legacy evidence and the nightly budget report upload on every run.
+  uploads on failure, one artifact per shard (`journeys-evidence-1` to `journeys-evidence-3`); the nightly budget report uploads on every run.
 
 ## Toolchain switch (bun or npm)
 
@@ -164,11 +159,11 @@ and a plain shell or CI step takes Bun. `bun` and `npm` force one path. The npm 
 | Where | Back to npm | Return to bun |
 | --- | --- | --- |
 | GitHub CI, every run | repository variable `AIDEOS_TOOLCHAIN=npm` (Settings, Secrets and variables, Actions, Variables) | delete the variable or set it to `bun` |
-| GitHub CI, one run | Actions, CI (or Nightly render budget, or Update goldens), Run workflow, `toolchain: npm` | the input defaults to `bun` |
+| GitHub CI, one run | Actions, CI (or Nightly render budget), Run workflow, `toolchain: npm` | the input defaults to `bun` |
 | A laptop | `npm ci`, then `npm run ci -- <job>` (or `AIDEOS_TOOLCHAIN=npm npx tsx scripts/ci.ts <job>`) | `bun install`, then `bun run ci <job>` |
 | The local validation tool | `.no-mistakes.yaml` runs the bun form, and the npm form (with a message) on a machine without bun | |
 
-The package.json toolchain scripts (`ci`, `lint`, `test*`, `goldens:*`, `eval:*`, `performance:*`, `typecheck`,
+The package.json toolchain scripts (`ci`, `lint`, `test*`, `goldens:native:ir`, `eval:*`, `performance:*`, `typecheck`,
 `smoke:studio`, `ensure:generated` and their pre-hooks) start `node scripts/run.mjs <file.ts>`, which runs the file on
 Bun under `bun run` and on `tsx` under `npm run`, so neither runner needs the other installed. The test scripts go
 through `scripts/runTests.ts`, which runs the test command of the active toolchain (`bun run test` runs
@@ -198,9 +193,8 @@ What the bun path changes, step by step:
   not reach `editor/`, and a plain `bun install --cwd editor` would write `editor/bun.lock`.
 * **Scripts.** Every `npx tsx <file>` step runs `bun <file>` on the Bun runtime; eslint, `tsc -b` and
   `vite build` run through `bun x --bun --no-install`. The editor build is two steps on this path (`tsc -b`,
-  then `vite build`). The `ensure generated files` steps (before the studio smoke, in the shard that runs it,
-  and first in the legacy job) run on both paths, where the npm path used to run the `presmoke:studio` and
-  `test:legacy` pre-hooks. `bunfig.toml` turns off bun's automatic `.env` loading (Node never loads it; the CLI
+  then `vite build`). The `ensure generated files` steps (before the studio smoke, in the shard that runs it)
+  run on both paths, where the npm path used to run the `presmoke:studio` pre-hook. `bunfig.toml` turns off bun's automatic `.env` loading (Node never loads it; the CLI
   loads its own) and its auto-install of missing packages.
 * **Tests.** `bun test` is not a drop-in for `node --test`, so the bun path runs every test command through
   `scripts/bunTest.ts`. It expands the same globs (`backend/**/*.test.ts` and `scripts/**/*.test.ts`, the
@@ -255,21 +249,18 @@ script) to inspect pull request changes using `git diff --name-only --no-renames
 
 * **Area-grouped summary**: Changed files are grouped by area (backend, editor, src, docs, scripts,
   .github, root) with file counts and path lists published to the GitHub Actions job summary.
-* **Job decisions (gating)**: Classifies which test suites (`journeys`, `legacy`) a pull request needs, and
-  `ci.yml` skips a suite the classifier marks `false` (the `journeys` and `legacy` jobs have `needs: changes` and
-  `if: needs.changes.outputs.<job> == 'true'`). `static`, `unit` and `changes` always run. A job is skippable only
+* **Job decisions (gating)**: Classifies whether a pull request needs the `journeys` suite, and
+  `ci.yml` skips it when the classifier marks it `false` (the `journeys` job has `needs: changes` and
+  `if: needs.changes.outputs.journeys == 'true'`). `static`, `unit` and `changes` always run. A job is skippable only
   when its result cannot depend on the changed paths:
   * `journeys` skips only for documentation (`*.md` other than the runtime-read `docs/DIRECTOR_GUIDE.md`,
     `characters/README.md` and anything under `test_fixtures/`, `examples/`, `backend/journeys/`), `LICENSE` and
     `.agents/skills/`. `backend/allCheck/` and `backend/geminiReview/` do **not** skip it: the journeys import
     `backend/geminiReview/facts`.
-  * `legacy` skips for the same files plus `editor/` and `native/` (the legacy job has no cargo step and no release
-    binary, and its closure has no editor file). `backend/allCheck/` and `backend/geminiReview/` do not skip it either:
-    the golden test imports `allCheck/types`, `allCheck/herdr` and `geminiReview/verdictPolicy`.
   * Pushes to main, manual runs, a git error, an empty diff and diffs over 300 files run everything, as does any
     unknown path and any change under `.github/` or to a lockfile.
   * `all-green` still runs on every run (`if: always()`), requires `changes`, `static` and `unit` to succeed, and
-    accepts a skipped `journeys` or `legacy` only when the `changes` output for that job is `false`. A skipped job
+    accepts a skipped `journeys` only when the `changes` output for it is `false`. A skipped job
     with no such output, a failed or cancelled job, or a failed `changes` job fails it.
 * **PR risk rating (D5 shadow mode)**: Classifies the risk level of the pull request into `High`,
   `Medium`, or `Low` and reports the rating along with specific triggered reasons in the job summary.
@@ -278,7 +269,7 @@ script) to inspect pull request changes using `git diff --name-only --no-renames
   * **High risk triggers**:
     * Touches render code: `backend/pipeline/render*`, `native/**`
     * Touches stage or scene code: `src/dl/scene/**`, `src/dl/Scene*`, `test_fixtures/stillTalking/**`
-    * Touches golden regression code or baselines: `backend/journeys/goldens/**`, `backend/journeys/legacy.golden.ts`, `backend/journeys/goldenResult.ts`
+    * Touches golden regression code or baselines: `backend/journeys/goldens/**`, `backend/journeys/nativeGoldens.ts`
     * Touches CI workflows: `.github/**`
     * Touches dependencies or lockfiles: `package.json`, `package-lock.json`, `editor/package.json`, `editor/package-lock.json`
     * Touches security-sensitive server routes in `editor/vite.config.ts`
@@ -293,7 +284,7 @@ script) to inspect pull request changes using `git diff --name-only --no-renames
 
 ## Runner hardening and red-main alert
 
-* **APT caching and retry with timeouts**: Every apt install in `ci.yml`, `nightly.yml` and `update-goldens.yml` goes through the one `.github/actions/setup-apt` composite action (input: `packages`). The workflow restores
+* **APT caching and retry with timeouts**: Every apt install in `ci.yml` and `nightly.yml` goes through the one `.github/actions/setup-apt` composite action (input: `packages`). The workflow restores
   and saves `/home/runner/.apt-cache` via `actions/cache@v4`; the action installs with `-o Dir::Cache::Archives=/home/runner/.apt-cache`.
   The action uses three attempts, 80-second per-command timeouts, 20-second HTTP and HTTPS request
   timeouts, increasing 20/40-second backoff, and `-o Acquire::Retries=3`. When the runner's mirror list
@@ -332,18 +323,18 @@ no override variable: tests inject a fake sampler and `statfs`.
 
 | Journey | Protected by | Layer |
 | --- | --- | --- |
-| J1 make a film with a character end to end | `j1_pipeline.journey.ts`: the PR journey runs the real `runProduction` with the iona-receive fixture, renders wide and reel around the contact frame, and checks output metadata and a drawn frame; a frame is a pure function of its frame number for the Remotion render and for the native export (one and three raster threads give the same frames, each within 38 dB of the frame drawn cold); `native_character_goldens.journey.ts` draws every character film of the native golden set from its package through the emitter and compares it with the committed native frames at the strict tolerance; nightly renders the full film with budgets | journey, nightly |
+| J1 make a film with a character end to end | `j1_pipeline.journey.ts`: the PR journey runs the real `runProduction` with the iona-receive fixture, renders wide and reel around the contact frame, and checks output metadata and a drawn frame; a frame of the native export is a pure function of its frame number (one and three raster threads give the same frames, each within 38 dB of the frame drawn cold); `native_character_goldens.journey.ts` draws every character film of the native golden set from its package through the emitter and compares it with the committed native frames at the strict tolerance; nightly renders the full film with budgets | journey, nightly |
 | J2 narration changes after design, stale work not reused | `j2_retime.journey.ts`: the real pipeline re-narrates with words inserted before "catches", the compiled contact follows the new word, design and render rerun into a new reel and the measured review finds the contact on the word; `backend/journeys/stage_review_truth.journey.ts` (a contact off its word fails adherence even if the recorded cue frame is edited); `backend/pipeline/pipeline.test.ts` (retime refreshes base-film, forced upstream reopens downstream) | journey, feature |
 | J3 scrub, save, reload, preview equals export | `scripts/smoke_studio.ts` (keyboard scrub forwards and back with exact frame readout, same picture on return, split, one undo or redo per Cmd/Ctrl+Z, autosave, reload keeps the edit); `j3_studio_edit.journey.ts` (real Chrome: the AI edit Apply Edits gesture applies, saves, is logged and survives a reload, with only the model-backed `/api/ai-edit` answered by the test; a new project's script saves and survives a reload; story inputs remain unavailable until the stored script has loaded); `backend/editPlanner/browserSafety.test.ts` (the apply path bundles for a browser and runs with no Node built-ins, and the real studio bundle has no externalized Node module); export-versus-cold equality (wide and reel); `j3_j5_stage.journey.ts` compares a fresh native Studio preview's first contact-frame draw and later seeks with natively exported PNGs in both formats (at most 0.01% of pixels differing and SSIM at least 0.995; the preview is drawn by the native renderer, see [NATIVE_RENDERER.md](NATIVE_RENDERER.md#the-studio-preview)); the smoke and `j3_studio_edit` hold the Studio's own preview canvas to the native export of the same frame at SSIM 0.995 | journey |
 | J4 reel crop keeps character and prop clear of captions | `j1_pipeline.journey.ts`: projected character and prop bounds, every frame from approach to recovery, inside the frame and above the caption band in wide and reel; glider attached at the decisive frame; `j4_character_crops.journey.ts` covers Iona, Pip and Marlo with inset and out-of-bounds negatives, and committed Pip and Marlo wide/reel stills are checked by `backend/journeys/character_pixels.journey.ts` | journey, browser pixels |
 | J5 second and third character, same action | `j3_j5_stage.journey.ts` runs Iona, Pip and Marlo together through look check, design build, compilation and 13-frame wide/reel production renders; same-frame preview captures hide each object in turn and require attributable pixel changes inside its projected bounds in both formats. Negative checks reject missing props and actor pixels that overlap a hidden prop crop. Unit/property coverage remains in `backend/characters/` | unit, journey |
 | J6 resume reopens exactly the right stages | `j6_resume.journey.ts`: an unchanged rerun reuses every production stage and the reel byte for byte, a package character edit reruns design through verify and the new art is in the pixels; `backend/journeys/character_resume.journey.ts` (look hash and design fingerprint carry the character); `pipeline.test.ts`; `renderFrames` is part of the render fingerprint | journey, feature |
 | J7 reviews see the 3D stage truthfully | `j7_review_truth.journey.ts`: film facts and shared stage truth project the whole film timeline into wide and reel crops, with contact on the word, camera in that crop and unmeasured craft; `backend/journeys/stage_review_truth.journey.ts` (per-format presence and camera, hidden cast, plain-word facts); `stage_contracts.journey.ts`; `geminiReview.test.ts` | journey, feature |
-| J8 failures give a named error | `j8_failures.journey.ts`: a phrase not spoken, an unknown shot and missing artwork are each named and write no film; a failed design stops the run with no mp4; unreachable targets fail the build and leave finite evaluator output; missing character resources and duplicate decisive phrases are refused by name; `j3_j5_stage.journey.ts` disables WebGL in real Chrome and checks the Remotion export refusal, and that the native preview still draws the exact frame | journey |
-| J9 existing SVG and template films render unchanged | `j9_template.journey.ts` (real pipeline, templates), `j9_svg_repeatability.journey.ts` (exact cold-render equality of Still Talking frame 2773), and `legacy.golden.ts` (golden frames of four films; committed Linux baselines) | journey, golden |
+| J8 failures give a named error | `j8_failures.journey.ts`: a phrase not spoken, an unknown shot and missing artwork are each named and write no film; a failed design stops the run with no mp4; unreachable targets fail the build and leave finite evaluator output; missing character resources and duplicate decisive phrases are refused by name; `j3_j5_stage.journey.ts` disables WebGL in real Chrome and checks that the native preview still draws the exact frame (the native export needs no WebGL) | journey |
+| J9 existing SVG and template films render unchanged | `j9_template.journey.ts` (real pipeline, templates), `j9_svg_repeatability.journey.ts` (exact equality of Still Talking frame 2773 across cold native renders), and the native goldens (`cargo test` golden set and `backend/journeys/goldens/`) | journey, golden |
 | J10 an agent authors from the docs, bad input names the field | `j8_failures.journey.ts` checks bad values in design.json, look.json and character specs through their public validators; `schemaIssues.test.ts` covers nested unions, unknown fields, required values and version tags | unit, journey |
 | J11 a contributor opens a PR and the suite reproduces locally | `bun run ci`, `scripts/ci.test.ts` (workflows only call real jobs, every job is run by a workflow, least privilege) | static |
-| J12 a long render never fills the disk | `assertRenderDiskBudget` and `checkRenderDiskBudget` (`renderDiskBudget.test.ts`), the estimate against a real render's peak temp (`j12_render_disk.journey.ts`), temp-leak and size assertions in `j1_pipeline.journey.ts`, `stagePublicDir` cleanup never follows a symlink (`harness.test.ts`), nightly peak-temp budget | unit, journey, nightly |
+| J12 a long render never fills the disk | `assertRenderDiskBudget` and `checkRenderDiskBudget` (`renderDiskBudget.test.ts`), the native estimate against a real native render's peak bytes and its refusal on a disk too small (`j12_render_disk.journey.ts`), temp-leak and size assertions in `j1_pipeline.journey.ts`, `stagePublicDir` cleanup never follows a symlink (`harness.test.ts`), nightly peak-temp budget | unit, journey, nightly |
 | J13 captions: click-select, move, resize, lock, undo, default position, reload, preview equals export | `j13_caption_placement.journey.ts`: clicks the captions (selects, does not play), checks the ring hugs the rendered card, drags for the whole video, resizes, locks (owner can still drag), undoes, restores the default position and reloads in both formats, then checks the native preview's caption ink bounds against the native PNG and MP4 export within 2 px and the whole preview frame against the native PNG at SSIM 0.995 | journey |
 
 ### Risks and the check that watches them
@@ -351,7 +342,7 @@ no override variable: tests inject a fake sampler and `statfs`.
 | Risk | Check |
 | --- | --- |
 | overfitting to Iona | `backend/journeys/character_retarget.journey.ts` checks named characters and randomized proportions through the same action (J5); the J4 crop journey checks full evaluated silhouettes for Iona, Pip and Marlo; see [the character-engine risk plan](CHARACTER_ENGINE.md#risks-this-part-must-hold) |
-| pixel tests flaky across machines | software GL everywhere in CI; Fontconfig pinned to RGB subpixel rendering for legacy goldens (`scripts/golden-fonts.conf`); goldens made only on the CI platform and validated by rendering twice; manifest records the platform and the test refuses a mismatch |
+| pixel tests flaky across machines | the native goldens are drawn on the CPU reference raster, made and verified on Linux, and validated by drawing every frame twice before it is written |
 | out-of-order frame rendering | J3 seek-order test: concurrent export frames equal cold single-frame renders |
 | blank first frame / resource races | J1 asserts the contact frame is drawn (luma spread), not flat; unit `J8` cases name the missing resource |
 | preview versus export drift | studio picture equality on return (smoke); export-vs-cold equality, including scrambled repeated frame requests (J3); composition-sized preview-vs-export comparison in both formats, including a cold first contact frame and forward, reverse and repeated seeks (J3) |
@@ -388,8 +379,9 @@ journey("J99 what the user does, in words", async (ctx) => {
   contact frame plus and minus N, so a journey costs seconds. `ionaFilm.ts` also exports
   `journeyRequest` (the request every journey shares), `writeIonaDesign` (write the fixture look
   and design, with an edit hook for breaking them) and `retargetShotIds`.
-* For exact pixels use `openFilm(slug)` from `remotionFrames.ts`: cold `still()` per frame and a
-  concurrent `sequence()`, both lossless PNG.
+* For exact pixels use `stageNativePackage` and `renderNativeFrame` from `nativeFrames.ts` (one cold
+  `aideos-render` frame per process, lossless PNG), and hold a frame to a committed golden with
+  `matchNativeGolden` from `nativeGoldens.ts`.
 * Renders use Remotion's downloaded headless shell; on a host without it, set
   `AIDEOS_BROWSER_EXECUTABLE` to a local Chrome and `journeyRequest` passes it to the render.
 * Prefer structural assertions (bounds, ownership, counts, error text naming the field) over image
@@ -404,53 +396,31 @@ journey("J99 what the user does, in words", async (ctx) => {
 * Never paste a real narration, key or personal video into a fixture; add small fixtures under
   `test_fixtures/`.
 
-## Golden frames (legacy regression)
+## Golden frames
 
-The committed `backend/journeys/goldens/MANIFEST.json` and PNGs protect J9 on Linux. Baselines
-are generated only on the CI platform. If the manifest is ever absent, the legacy job says
-**NOT COVERED**, never "passed". The real-pipeline template journey also runs.
+Two committed golden sets hold the native renderer, the engine every export uses:
 
-`backend/journeys/legacy.golden.ts` renders quarter-size PNGs of four films that predate the
-character work (`hello-scene`, `sample-explainer`, `inset-stage`, `still-talking`) and compares
-them with `backend/journeys/goldens/`. A golden made on a Mac would not match Linux, so goldens are
-**only** produced by the **Update goldens** workflow on the CI platform, and the comparison is
-skipped (with a message saying so, never a pass) on any other platform. The legacy CI job
-(`bun run ci legacy`) pins `FONTCONFIG_FILE` to `scripts/golden-fonts.conf` (`rgba` set to `rgb`),
-ensuring Linux hosts lacking an explicit Fontconfig `rgba` setting reproduce the RGB subpixel text
-antialiasing used in the committed baselines.
+* `native/aideos-render/tests/golden.rs` (`cargo test`, in the `unit` job) draws the committed Render IR of hello-scene,
+  still-talking, the Three-stage films and the pictures fixture, described in
+  [NATIVE_RENDERER.md](NATIVE_RENDERER.md#native-golden-frames).
+* `backend/journeys/goldens/` holds the frames of the parity journeys (attention arcs, text cards, plots, footage and
+  the rest), which once compared every measured frame with a live Remotion render. They were frozen from the last
+  Remotion parity run, where every frame scored at least 0.995 SSIM against Remotion on the stage (the bar of the
+  native parity reports); the numbers are in the pull request that froze them. Each journey now emits its film with the
+  production emitter, draws every measured frame with the release binary, box-averages it 4 x 4 and holds it to its
+  golden at the strict golden tolerance (`backend/journeys/nativeGoldens.ts`: mean difference at most 0.05, at most
+  0.1% of pixels changed by more than 8). The audio parity journeys hold the delivered mp4's track to the committed
+  measures of the last Remotion mix (`<case>/<format>.audio.json`, `backend/journeys/audioParity.ts`) at the slice 4 bars.
 
-The native renderer has its own, separate golden set that `cargo test` checks (`native/aideos-render/tests/golden.rs`,
-described in [NATIVE_RENDERER.md](NATIVE_RENDERER.md#native-golden-frames)); it does not use the **Update goldens** workflow.
-
-What the legacy job reports:
-
-| Situation | Status in the `bun run ci` output and job summary | Exit code |
-| --- | --- | --- |
-| no `MANIFEST.json` committed | **NOT COVERED**: a `NOT COVERED` line in the table, a GitHub warning annotation and a note in the job summary; the frames it rendered are uploaded as `candidate-goldens` | 0, so the first PR can merge |
-| manifest present, every frame matches | `passed` | 0 |
-| manifest present and a frame changed, a listed golden is missing, the frame set differs or the platform differs | `failed`, with `golden.png`, `actual.png` and `diff.png` for each changed frame | 1 |
-| the golden test exits 0 but leaves no verdict | `failed` (nothing is known to have been checked) | 1 |
-
-The golden test leaves its verdict in `.ci-artifacts/legacy/result.json` (`backend/journeys/goldenResult.ts`),
-which `scripts/ci.ts` reads; a result from an earlier run is cleared first.
-
-### Bootstrap (do this once, after this suite is merged)
-
-1. Dispatch **Update goldens** on the default branch: `gh workflow run update-goldens.yml --ref main`.
-   The workflow rejects any other ref, renders every frame twice on Linux with software GL, refuses
-   any frame the platform does not reproduce exactly, then opens a pull request containing the PNGs
-   and `MANIFEST.json`.
-2. Review the generated PNGs (look at each one: layout, type, colour) and merge that pull request.
-3. Once the manifest is committed, a missing or changed golden is a **hard failure** on CI, and
-   the legacy job no longer reports NOT COVERED.
-
-After bootstrap, when a legitimate rendering change moves pixels, dispatch the workflow on the
-default branch again. Review and merge its pull request like any other change.
+Both sets are made and verified on Linux (macOS glyphs are CoreText's). After a reviewed picture or sound change, remake
+the journey goldens with `AIDEOS_NATIVE_GOLDEN_UPDATE=1 bun run test:journeys` (every frame is drawn twice and must
+match exactly before it is written; each case folder is rewritten whole) and commit them with the change. Never
+loosen the tolerance to make a run green.
 
 ## Branch protection (proposal, not applied)
 
 Require the single check **`all-green`** (it fails unless every job above succeeded, every journeys shard included, or was skipped by the `changes` job because nothing it covers changed).
-The nightly and update-goldens workflows are not checks. Branch protection is a
+The nightly workflow is not a check. Branch protection is a
 repository setting and is left to the captain.
 
 ## Cost

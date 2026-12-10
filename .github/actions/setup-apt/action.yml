@@ -1,6 +1,6 @@
 # File Description: Composite action that installs apt packages on a GitHub runner with the retry-hardened recipe every job shares: apt cache directory, mirror priority fix, a bounded `apt-get update` and `install`, and three attempts with a growing delay.
 # Inputs and outputs: a space separated `packages` list -> those packages installed through the runner apt cache at /home/runner/.apt-cache.
-# Used by: .github/workflows/ci.yml (unit, journeys and legacy jobs), nightly.yml and update-goldens.yml. Documented in docs/CI.md.
+# Used by: .github/workflows/ci.yml (unit and journeys jobs) and nightly.yml. Documented in docs/CI.md.
 name: Install apt packages
 description: Install apt packages with the retry-hardened recipe shared by every job (mirror priority, bounded apt calls, three attempts).
 

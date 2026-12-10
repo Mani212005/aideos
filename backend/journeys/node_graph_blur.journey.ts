@@ -1,14 +1,14 @@
 /**
- * File Description: Journey for slices 5c and 5d (P2.8) of the native renderer: a node-graph film whose cards overlap (a later card's `backdrop-filter: blur(12px)` blurs the earlier card laid under it) is drawn natively instead of falling back to Remotion, and looks the same as the Remotion render on the stage at every measured frame, in both formats: on a flat camera, seen through the isometric, orbit, cinematic-tilt and low-angle cameras, and as a chain of three overlapping cards.
- * Inputs and outputs: test_fixtures/packages/node-graph-overlap (and its -isometric, -orbit, -cinematic-tilt, -low-angle and -chain variants), the release binary and Remotion (swangle) -> one pass or fail naming every frame below the 0.995 stage SSIM bar.
+ * File Description: Journey for slices 5c and 5d (P2.8) of the native renderer: a node-graph film whose cards overlap (a later card's `backdrop-filter: blur(12px)` blurs the earlier card laid under it) is drawn natively instead of falling back to Remotion, and matches its committed native goldens (frozen from the last Remotion parity run, where every one met the 0.995 SSIM stage bar of the native parity reports) at the strict golden tolerance at every measured frame, in both formats: on a flat camera, seen through the isometric, orbit, cinematic-tilt and low-angle cameras, and as a chain of three overlapping cards.
+ * Inputs and outputs: test_fixtures/packages/node-graph-overlap (and its -isometric, -orbit, -cinematic-tilt, -low-angle and -chain variants), the release binary and the committed goldens in backend/journeys/goldens/ -> one pass or fail naming every frame that changed, with the frame and its golden saved under .ci-artifacts/.
  * Used by: npm run test:journeys and the CI journeys job (which builds the binary first). Skips when the binary is not built unless CI or AIDEOS_NATIVE_TESTS_REQUIRED=1.
  */
 
 import assert from "node:assert/strict";
 import path from "node:path";
 import { journey } from "./harness";
-import { STAGE_CROP, STAGE_SSIM_MIN, nativeJourneyProblem, nativeJourneysRequired, renderNativeFrame, ssim, stageNativePackage } from "./nativeFrames";
-import { openFilm } from "./remotionFrames";
+import { nativeJourneyProblem, nativeJourneysRequired, renderNativeFrame, stageNativePackage } from "./nativeFrames";
+import { matchNativeGolden } from "./nativeGoldens";
 import { createSelectedRenderer } from "../rendererSelection";
 import { createNativeRenderer } from "../nativeRenderer";
 import { readFilm } from "../pipeline/filmStore";
@@ -34,9 +34,9 @@ const FIXTURES: Array<{ slug: string; frames: Record<NativeFormat, number[]> }> 
 const problem = nativeJourneyProblem();
 const skip = problem && !nativeJourneysRequired() ? problem : false;
 
-journey("node-graph films with overlapping cards: the backdrop blur over another card is drawn natively and matches Remotion on the stage at every measured frame", async (ctx) => {
+journey("node-graph films with overlapping cards: the backdrop blur over another card is drawn natively and matches its native goldens at every measured frame", async (ctx) => {
   if (skip) return;
-  const below: string[] = [];
+  const changed: string[] = [];
   for (const { slug, frames } of FIXTURES) {
     const film = readFilm(slug);
     assert.ok(film, `the ${slug} fixture package is missing`);
@@ -54,26 +54,13 @@ journey("node-graph films with overlapping cards: the backdrop blur over another
     assert.deepEqual(messages, [`long: native renderer draws "${slug}"`, `reel: native renderer draws "${slug}"`]);
 
     // Every measured frame of both formats is compared; the failures are collected so one run names them all.
-    const remotionFilm = await openFilm(slug);
-    try {
-      for (const format of ["long", "reel"] as const) {
-        const staged = stageNativePackage(film, format, path.join(ctx.workDir, slug, `pkg-${format}`), { pictureOnly: true });
-        for (const frame of frames[format]) {
-          const nativePng = path.join(ctx.workDir, slug, `native-${format}-${frame}.png`);
-          const remotionPng = path.join(ctx.workDir, slug, `remotion-${format}-${frame}.png`);
-          renderNativeFrame(staged, format, frame, nativePng);
-          await remotionFilm.still(format === "long" ? "Long" : "Reel", frame, remotionPng);
-          const score = ssim(nativePng, remotionPng, STAGE_CROP[format]);
-          if (score < STAGE_SSIM_MIN) {
-            ctx.keep(nativePng);
-            ctx.keep(remotionPng);
-            below.push(`${slug} ${format} frame ${frame}: SSIM ${score.toFixed(5)}`);
-          }
-        }
+    for (const format of ["long", "reel"] as const) {
+      const staged = stageNativePackage(film, format, path.join(ctx.workDir, slug, `pkg-${format}`), { pictureOnly: true });
+      for (const frame of frames[format]) {
+        const problem = matchNativeGolden(ctx, `node-graph-blur/${slug}-${format}-${frame}`, (out) => renderNativeFrame(staged, format, frame, out));
+        if (problem) changed.push(problem);
       }
-    } finally {
-      await remotionFilm.close();
     }
   }
-  assert.deepEqual(below, [], `native node-graph frames below the stage bar ${STAGE_SSIM_MIN}:\n${below.join("\n")}`);
+  assert.deepEqual(changed, [], `native node-graph frames that no longer match their native goldens:\n${changed.join("\n")}`);
 });

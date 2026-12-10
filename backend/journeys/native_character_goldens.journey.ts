@@ -10,7 +10,7 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { decodeFrame, frameDiff, journey } from "./harness";
-import { TOLERANCE } from "./goldenCompare";
+import { TOLERANCE } from "./nativeGoldens";
 import { boxAverage, nativeJourneyProblem, nativeJourneysRequired, renderNativeFrame, stageNativePackage } from "./nativeFrames";
 import { buildDesign } from "../designSpec/build";
 import { buildCharacterFilm, CHARACTER_FILM_SLUGS, type CharacterFilmSlug } from "../testSupport/characterFilms";

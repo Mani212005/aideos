@@ -1,5 +1,5 @@
 /**
- * File Description: The captain-approved D6 golden soundtrack check using identifiable tone stems and the real shared mixer.
+ * File Description: The captain-approved D6 golden soundtrack check using identifiable tone stems and the real shared mixer: the emitter's resolved audio of each format mixed by the native encoder (`aideos-encode --mix-wav`, the mixer the delivered mp4's audio goes through).
  * Inputs and outputs: Generated tone fixture -> measured normalization, ducking, chapter crossfades and end-card audio assertions.
  * Used by: npm test (decision D6, report step 5).
  */
@@ -10,14 +10,19 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { execFileSync, spawnSync } from "node:child_process";
-import { bundle } from "@remotion/bundler";
-import { renderMedia, selectComposition } from "@remotion/renderer";
 import { loadFixtureFilm } from "./testSupport/fixtureFilms";
 import { prepareSoundtrack } from "./soundtrack";
 import { parseFilm } from "../src/dl/schema";
 import { deliveryTimeline, type DeliveryFormat } from "../src/dl/delivery";
 import { soundtrackItem } from "../src/dl/audio/sectionMixer";
 import { resolvePackageDir } from "./videoPackageLoader";
+import { mixFilmAudioNatively } from "./review/music";
+import { nativeBinaryProblem } from "./nativeRenderer";
+import { nativeJourneysRequired } from "./journeys/nativeFrames";
+
+// The mix comes from the release binaries; a machine without them skips with the reason, CI (which builds them) fails instead.
+const problem = nativeBinaryProblem();
+const skip = problem && !nativeJourneysRequired() ? problem : false;
 
 // Produces mono tone assets at the library item's recorded loudness, with an identifiable real ending.
 function tone(file: string, frequency: number, duration: number, lufs: number, gate?: string): void {
@@ -53,13 +58,12 @@ function near(actual: number, expected: number, tolerance: number, message: stri
   assert.ok(Math.abs(actual - expected) <= tolerance, `D6 ${message}: ${actual.toFixed(2)}, expected ${expected} +/- ${tolerance}`);
 }
 
-test("D6 golden soundtrack: normalized sections, 18 dB duck, centered crossfade and end-card resolve", { timeout: 180000 }, async () => {
+test("D6 golden soundtrack: normalized sections, 18 dB duck, centered crossfade and end-card resolve", { skip, timeout: 180000 }, async () => {
   const work = fs.mkdtempSync(path.join(os.tmpdir(), "aideos-soundtrack-d6-"));
   const slug = "soundtrack-golden-d6";
   const pkg = resolvePackageDir(slug);
-  const publicDir = path.join(work, "public");
-  const assets = path.join(publicDir, "videos", slug);
-  fs.mkdirSync(assets, { recursive: true });
+  // The film's sources live in its package, where the native mixer resolves `videos/<slug>/...`.
+  const assets = pkg;
   fs.mkdirSync(pkg, { recursive: true });
   try {
     const a = soundtrackItem("mk-1167");
@@ -73,9 +77,6 @@ test("D6 golden soundtrack: normalized sections, 18 dB duck, centered crossfade 
     tone(path.join(assets, "voice.wav"), 440, 60, -16,
       "gte(t,0.5)*lt(t,59.5)*(1-between(t,2.5,2.8))*(1-between(t,29.55,30.45))*(1-between(t,45,46.2))");
     tone(path.join(assets, "card.wav"), 440, 1.2, -16);
-    fs.copyFileSync(path.join(assets, "voice.wav"), path.join(pkg, "voice.wav"));
-    fs.copyFileSync(path.join(assets, "a.wav"), path.join(pkg, "a.wav"));
-    fs.copyFileSync(path.join(assets, "b.wav"), path.join(pkg, "b.wav"));
     // The effect's fixture peak matches the manifest, allowing its narration-relative peak cap to be measured.
     const effect = soundtrackItem("card-arrive");
     execFileSync("ffmpeg", ["-v", "error", "-y", "-f", "lavfi", "-i",
@@ -94,18 +95,14 @@ test("D6 golden soundtrack: normalized sections, 18 dB duck, centered crossfade 
     assert.equal(prepareSoundtrack(film), film, "D6 unchanged narration reuses the measured intervals");
     assert.ok(film.soundtrack?.speech.some((s) => s.startSec < 2.5 && s.endSec > 2.8), "D6 word gaps are merged");
     assert.ok(!film.soundtrack?.speech.some((s) => s.startSec < 30 && s.endSec > 30), "D6 chapter breath remains a real pause");
-    const serveUrl = await bundle({ entryPoint: path.resolve(__dirname, "../test_fixtures/soundtrack/index.tsx"),
-      outDir: path.join(work, "bundle"), publicDir });
     const refA = rms(path.join(assets, "a.wav"), 1, 2, 1000);
     const refB = rms(path.join(assets, "b.wav"), 1, 2, 2000) + (-16 - b.loudness.integratedLufs);
     const refEnding = rms(path.join(assets, "b.wav"), b.durationSec - 0.7, b.durationSec - 0.3, 2500) +
       (-16 - b.loudness.integratedLufs);
     const metrics = [];
     for (const format of ["long", "reel"] satisfies DeliveryFormat[]) {
-      const inputProps = { film, format };
-      const composition = await selectComposition({ serveUrl, id: "Soundtrack", inputProps });
       const wav = path.join(work, `${format}.wav`);
-      await renderMedia({ serveUrl, composition, inputProps, outputLocation: wav, codec: "wav", concurrency: 2 });
+      await mixFilmAudioNatively(film, format, wav, work);
       const voice = rms(wav, 1, 2, 440);
       const bedA = rms(wav, 1, 2, 1000);
       const bedB = rms(wav, 33, 34, 2000);

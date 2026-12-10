@@ -1,5 +1,5 @@
 /**
- * File Description: Behavioural check that a library sound effect running into narration ducks under the measured speech, through the real Remotion soundtrack mixer.
+ * File Description: Behavioural check that a library sound effect running into narration ducks under the measured speech, through the real soundtrack mixer: the emitter's resolved audio mixed by the native encoder (`aideos-encode --mix-wav`, the mixer the delivered mp4's audio goes through).
  * Inputs and outputs: Synthetic tone stems (speech-like gated tone, effect tones, music tone) -> measured effect levels in gaps and under speech, and the speech-to-effect ratio.
  * Used by: npm test (owner feedback 2026-11-22 item 2b: the narration must stay clear over the soundtrack).
  */
@@ -10,14 +10,19 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { execFileSync, spawnSync } from "node:child_process";
-import { bundle } from "@remotion/bundler";
-import { renderMedia, selectComposition } from "@remotion/renderer";
 import { loadFixtureFilm } from "./testSupport/fixtureFilms";
 import { prepareSoundtrack } from "./soundtrack";
 import { THRESHOLDS as T } from "./review/thresholds";
 import { normalizeFilmSoundtrack, parseFilm } from "../src/dl/schema";
 import { effectGain, soundtrackItem } from "../src/dl/audio/sectionMixer";
 import { resolvePackageDir } from "./videoPackageLoader";
+import { mixFilmAudioNatively } from "./review/music";
+import { nativeBinaryProblem } from "./nativeRenderer";
+import { nativeJourneysRequired } from "./journeys/nativeFrames";
+
+// The mix comes from the release binaries; a machine without them skips with the reason, CI (which builds them) fails instead.
+const problem = nativeBinaryProblem();
+const skip = problem && !nativeJourneysRequired() ? problem : false;
 
 // Writes a mono 48 kHz tone, optionally gated by an ffmpeg expression and normalized to a loudness.
 function tone(file: string, frequency: number, duration: number, options: { gate?: string; lufs?: number; amplitude?: number } = {}): void {
@@ -47,13 +52,12 @@ function near(actual: number, expected: number, tolerance: number, message: stri
   assert.ok(Math.abs(actual - expected) <= tolerance, `${message}: ${actual.toFixed(2)}, expected ${expected} +/- ${tolerance}`);
 }
 
-test("a chapter-cut transition that runs into narration ducks under the speech and keeps its level in the gap, while a UI cue is never ducked", { timeout: 180000 }, async () => {
+test("a chapter-cut transition that runs into narration ducks under the speech and keeps its level in the gap, while a UI cue is never ducked", { skip, timeout: 180000 }, async () => {
   const work = fs.mkdtempSync(path.join(os.tmpdir(), "aideos-effect-duck-"));
   const slug = "soundtrack-effect-duck";
   const pkg = resolvePackageDir(slug);
-  const publicDir = path.join(work, "public");
-  const assets = path.join(publicDir, "videos", slug);
-  fs.mkdirSync(assets, { recursive: true });
+  // The film's sources live in its package, where the native mixer resolves `videos/<slug>/...`.
+  const assets = pkg;
   fs.mkdirSync(pkg, { recursive: true });
   try {
     const bed = soundtrackItem("mk-1167");
@@ -72,7 +76,6 @@ test("a chapter-cut transition that runs into narration ducks under the speech a
     tone(path.join(assets, "cut-in-phrase.wav"), 3000, sweep.durationSec, { amplitude: 0.98 });
     tone(path.join(assets, "cut-in-gap.wav"), 5000, sweep.durationSec, { amplitude: 0.98 });
     tone(path.join(assets, "ui-cue.wav"), 7000, select.durationSec, { amplitude: 0.98 });
-    for (const file of ["voice.wav", "bed.wav"]) fs.copyFileSync(path.join(assets, file), path.join(pkg, file));
     const base = loadFixtureFilm("fixture-canvas-a");
     const film = prepareSoundtrack(parseFilm({
       ...base, id: slug, voiceover: { src: `videos/${slug}/voice.wav`, volume: 1 },
@@ -89,12 +92,8 @@ test("a chapter-cut transition that runs into narration ducks under the speech a
     const soundtrack = normalizeFilmSoundtrack(film);
     assert.ok(soundtrack.speech.some((s) => s.startSec < 4.0 && s.endSec > 4.3), "the 0.3 s pause stays inside the phrase");
     assert.ok(!soundtrack.speech.some((s) => s.startSec < 7 && s.endSec > 7), "the 1.5 s silence is a gap");
-    const serveUrl = await bundle({ entryPoint: path.resolve(__dirname, "../test_fixtures/soundtrack/index.tsx"),
-      outDir: path.join(work, "bundle"), publicDir });
-    const inputProps = { film, format: "long" };
-    const composition = await selectComposition({ serveUrl, id: "Soundtrack", inputProps });
     const wav = path.join(work, "long.wav");
-    await renderMedia({ serveUrl, composition, inputProps, outputLocation: wav, codec: "wav", concurrency: 2 });
+    await mixFilmAudioNatively(film, "long", wav, work);
 
     const capDb = 20 * Math.log10(effectGain(film.soundtrack!.sfx[1], soundtrack.mix, soundtrack.narrationPeakDb ?? -1));
     const reference = rms(path.join(assets, "cut-in-gap.wav"), 0.3, 0.75, 5000) + capDb;

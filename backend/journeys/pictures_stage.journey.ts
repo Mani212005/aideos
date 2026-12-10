@@ -1,6 +1,6 @@
 /**
- * File Description: Journey for the illustrated stage, phase 1, encoding the captain's acceptance (option A of the mixed-media research): the synthetic picture fixture film (pictures-stage: a plate and two objects with alpha, pinned through the picture cache, SVG labels and captions over them) is built through the real design build, emitted as `aideos.render/3`, drawn by the release `aideos-render` binary and compared with its committed native golden frames under the strict golden tolerance; the same frames rendered by Remotion match the native frames on the stage (SSIM at least 0.995, the bar of the earlier native parity reports); a picture film whose reel must be cut (a long past the 179 s cap) builds its reel cut with the same pinned pictures and draws it natively matching Remotion; and the latent fault the research measured is reproduced end to end and shown fixed: a PNG wrapped inside SVG artwork is refused by the design check, and when a render is asked for anyway the renderer choice falls back to Remotion visibly, naming the native loader's refusal, instead of failing.
- * Inputs and outputs: the pictures-stage fixture, native goldens, the release binary and Remotion -> coverage, golden and parity assertions.
+ * File Description: Journey for the illustrated stage, phase 1, encoding the captain's acceptance (option A of the mixed-media research): the synthetic picture fixture film (pictures-stage: a plate and two objects with alpha, pinned through the picture cache, SVG labels and captions over them) is built through the real design build, emitted as `aideos.render/3`, drawn by the release `aideos-render` binary and compared with its committed native golden frames under the strict golden tolerance; those frames met the 0.995 SSIM stage bar of the native parity reports against Remotion in the last Remotion parity run; a picture film whose reel must be cut (a long past the 179 s cap) builds its reel cut with the same pinned pictures and draws it natively matching its native goldens (frozen from the last Remotion parity run at the same bar), as does the portrait cover of the plate at the Reel's lower edge; and the latent fault the research measured is reproduced end to end and shown fixed: a PNG wrapped inside SVG artwork is refused by the design check, and when a render is asked for anyway the renderer choice falls back to Remotion visibly, naming the native loader's refusal, instead of failing.
+ * Inputs and outputs: the pictures-stage fixture, the native goldens (native/aideos-render/fixtures/golden and backend/journeys/goldens/pictures-stage/) and the release binary -> coverage and golden assertions.
  * Used by: npm run test:journeys and the CI journeys job (which builds the binary and installs tesseract first). Skips when the binary is not built unless CI or AIDEOS_NATIVE_TESTS_REQUIRED=1.
  */
 
@@ -8,9 +8,8 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { decodeFrame, frameDiff, journey, type JourneyContext } from "./harness";
-import { TOLERANCE } from "./goldenCompare";
-import { STAGE_CROP, STAGE_SSIM_MIN, boxAverage, nativeJourneyProblem, nativeJourneysRequired, renderNativeFrame, ssim, stageNativePackage } from "./nativeFrames";
-import { openFilm } from "./remotionFrames";
+import { boxAverage, nativeJourneyProblem, nativeJourneysRequired, renderNativeFrame, stageNativePackage } from "./nativeFrames";
+import { TOLERANCE, matchNativeGolden } from "./nativeGoldens";
 import { buildDesign } from "../designSpec/build";
 import { groundGaps } from "../deliveryGround";
 import { readFilm } from "../pipeline/filmStore";
@@ -49,7 +48,7 @@ function goldenFrames(format: NativeFormat): number[] {
   return found.frames;
 }
 
-// Proves that both renderers draw the pinned plate at the Reel's lower edge through the portrait crop.
+// Proves that the native renderer draws the pinned plate at the Reel's lower edge through the portrait crop, as its golden holds it.
 async function checkPortraitPlate(ctx: JourneyContext) {
   const slug = "pictures-stage-cover";
   const { pkg, long } = picturePackage(slug);
@@ -74,51 +73,30 @@ async function checkPortraitPlate(ctx: JourneyContext) {
   assert.deepEqual(groundGaps(covered, "reel"), []);
   const staged = stageNativePackage(covered, "reel", path.join(ctx.workDir, "pkg-reel-cover"), { pictureOnly: true, showRail: false });
   const nativePng = path.join(ctx.workDir, "native-reel-cover.png");
-  const remotionPng = path.join(ctx.workDir, "remotion-reel-cover.png");
-  const film = await openFilm(slug, { inputProps: { showRail: false } });
-  try {
-    renderNativeFrame(staged, "reel", 0, nativePng);
-    ctx.keep(nativePng);
-    await film.still("Reel", 0, remotionPng);
-    ctx.keep(remotionPng);
-    for (const png of [nativePng, remotionPng]) {
-      const { data, width, height } = decodeFrame(png);
-      const bottomRow = data.subarray((height - 1) * width * 3);
-      assert.ok(bottomRow.some((value, index) => value !== bottomRow[index % 3]), `${path.basename(png)} shows grain at the bottom edge`);
-    }
-    const score = ssim(nativePng, remotionPng, "crop=1080:300:0:1620");
-    assert.ok(score >= STAGE_SSIM_MIN, `the lower Reel backdrop matches at SSIM ${score.toFixed(5)}`);
-  } finally {
-    await film.close();
-  }
+  renderNativeFrame(staged, "reel", 0, nativePng);
+  ctx.keep(nativePng);
+  const { data, width, height } = decodeFrame(nativePng);
+  const bottomRow = data.subarray((height - 1) * width * 3);
+  assert.ok(bottomRow.some((value, index) => value !== bottomRow[index % 3]), `${path.basename(nativePng)} shows grain at the bottom edge`);
+  assert.equal(matchNativeGolden(ctx, "pictures-stage/cover-reel-0", (out) => renderNativeFrame(staged, "reel", 0, out)), null);
 }
 
-journey("pictures stage: native frames match the native goldens and the Remotion frames on the stage", async (ctx) => {
+journey("pictures stage: native frames match the native goldens", async (ctx) => {
   if (skip) return;
   const films = buildFixture();
-  const film = await openFilm(SLUG);
-  try {
-    for (const format of ["long", "reel"] as const) {
-      const staged = stageNativePackage(films[format], format, path.join(ctx.workDir, `pkg-${format}`), { pictureOnly: true });
-      const ir = JSON.parse(fs.readFileSync(staged.irPath, "utf8")) as { schema: string; stage: Array<{ kind: string }> };
-      assert.equal(ir.schema, "aideos.render/3", "a film with pictures is emitted as aideos.render/3");
-      assert.equal(ir.stage.filter((n) => n.kind === "image").length, 3, "the plate and both objects are image nodes");
-      for (const frame of goldenFrames(format)) {
-        const nativePng = path.join(ctx.workDir, `native-${format}-${frame}.png`);
-        const remotionPng = path.join(ctx.workDir, `remotion-${format}-${frame}.png`);
-        renderNativeFrame(staged, format, frame, nativePng);
-        ctx.keep(nativePng);
-        const golden = path.join(GOLDEN_ROOT, "frames", SLUG, `${format}-${frame}.png`);
-        const diff = frameDiff(boxAverage(decodeFrame(nativePng)), decodeFrame(golden));
-        assert.ok(diff.meanAbs <= TOLERANCE.meanAbs && diff.changedShare <= TOLERANCE.changedShare, `${format} frame ${frame} differs from its native golden: mean ${diff.meanAbs.toFixed(4)}, changed ${(diff.changedShare * 100).toFixed(3)}%`);
-        await film.still(format === "long" ? "Long" : "Reel", frame, remotionPng);
-        ctx.keep(remotionPng);
-        const score = ssim(nativePng, remotionPng, STAGE_CROP[format]);
-        assert.ok(score >= STAGE_SSIM_MIN, `${format} frame ${frame}: the native stage matches Remotion at SSIM ${score.toFixed(5)}, below ${STAGE_SSIM_MIN}`);
-      }
+  for (const format of ["long", "reel"] as const) {
+    const staged = stageNativePackage(films[format], format, path.join(ctx.workDir, `pkg-${format}`), { pictureOnly: true });
+    const ir = JSON.parse(fs.readFileSync(staged.irPath, "utf8")) as { schema: string; stage: Array<{ kind: string }> };
+    assert.equal(ir.schema, "aideos.render/3", "a film with pictures is emitted as aideos.render/3");
+    assert.equal(ir.stage.filter((n) => n.kind === "image").length, 3, "the plate and both objects are image nodes");
+    for (const frame of goldenFrames(format)) {
+      const nativePng = path.join(ctx.workDir, `native-${format}-${frame}.png`);
+      renderNativeFrame(staged, format, frame, nativePng);
+      ctx.keep(nativePng);
+      const golden = path.join(GOLDEN_ROOT, "frames", SLUG, `${format}-${frame}.png`);
+      const diff = frameDiff(boxAverage(decodeFrame(nativePng)), decodeFrame(golden));
+      assert.ok(diff.meanAbs <= TOLERANCE.meanAbs && diff.changedShare <= TOLERANCE.changedShare, `${format} frame ${frame} differs from its native golden: mean ${diff.meanAbs.toFixed(4)}, changed ${(diff.changedShare * 100).toFixed(3)}%`);
     }
-  } finally {
-    await film.close();
   }
   await checkPortraitPlate(ctx);
 });
@@ -151,7 +129,7 @@ journey("pictures stage: a PNG wrapped inside SVG fails the design check, and a 
   }
 });
 
-journey("pictures stage: a cut reel of a picture film draws its pinned pictures natively and matches Remotion on the stage", async (ctx) => {
+journey("pictures stage: a cut reel of a picture film draws its pinned pictures natively and matches its native goldens", async (ctx) => {
   if (skip) return;
   const slug = "pictures-stage-cut";
   const { long } = picturePackage(slug);
@@ -162,20 +140,8 @@ journey("pictures stage: a cut reel of a picture film draws its pinned pictures 
   const ir = JSON.parse(fs.readFileSync(staged.irPath, "utf8")) as { schema: string; stage: Array<{ kind: string }> };
   assert.equal(ir.schema, "aideos.render/3", "the cut reel is emitted as aideos.render/3");
   assert.equal(ir.stage.filter((n) => n.kind === "image").length, 3, "the cut reel draws the plate and both objects");
-  const film = await openFilm(slug);
-  try {
-    // The orb has arrived at frame 150 and the chip has joined it by frame 270 of the cut reel.
-    for (const frame of [150, 270]) {
-      const nativePng = path.join(ctx.workDir, `native-cut-${frame}.png`);
-      const remotionPng = path.join(ctx.workDir, `remotion-cut-${frame}.png`);
-      renderNativeFrame(staged, "reel", frame, nativePng);
-      ctx.keep(nativePng);
-      await film.still("Reel", frame, remotionPng);
-      ctx.keep(remotionPng);
-      const score = ssim(nativePng, remotionPng, STAGE_CROP.reel);
-      assert.ok(score >= STAGE_SSIM_MIN, `cut reel frame ${frame}: the native stage matches Remotion at SSIM ${score.toFixed(5)}, below ${STAGE_SSIM_MIN}`);
-    }
-  } finally {
-    await film.close();
+  // The orb has arrived at frame 150 and the chip has joined it by frame 270 of the cut reel.
+  for (const frame of [150, 270]) {
+    assert.equal(matchNativeGolden(ctx, `pictures-stage/cut-reel-${frame}`, (out) => renderNativeFrame(staged, "reel", frame, out)), null);
   }
 });

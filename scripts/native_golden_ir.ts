@@ -17,7 +17,7 @@ import type { NativeFormat } from "../backend/renderIr/emit";
 
 const OUT = path.resolve(__dirname, "../native/aideos-render/fixtures/golden");
 
-/** One film and the frames (as fractions of its story length) kept per format, the same picks as the Chrome goldens. */
+/** One film and the frames (as fractions of its story length) kept per format. */
 const SPECS: Array<{ slug: string; frames: Record<NativeFormat, number[]>; build?: () => void }> = [
   { slug: "hello-scene", frames: { long: [0.1, 0.5, 0.9], reel: [0.5] } },
   { slug: "still-talking", frames: { long: [0.2, 0.6], reel: [0.4] } },

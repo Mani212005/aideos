@@ -1,0 +1,77 @@
+/**
+ * File Description: The committed native golden frames of the journeys that once compared the native renderer with a live Remotion render. They were frozen from the last Remotion parity run (every frame then scored at least 0.995 SSIM against Remotion on the stage, the bar of the native parity reports) and are now the reference: a frame drawn by the release binary is box-averaged 4 x 4 to the golden scale and held to its golden at the strict golden tolerance, native against native, never loosened. With AIDEOS_NATIVE_GOLDEN_UPDATE=1 (the switch of the cargo golden test) the frame is drawn twice, the two must be identical, and the golden is rewritten; each case folder is cleared once per run so no golden outlives its frame.
+ * Inputs and outputs: a golden name (`<case>/<file>`, one case folder per journey) and a callback that draws the frame to a PNG -> null or one failure line; golden PNGs (and the audio references of backend/journeys/audioParity.ts) under backend/journeys/goldens/.
+ * Used by: the native parity journeys in backend/journeys/, backend/journeys/audioParity.ts and backend/journeys/native_character_goldens.journey.ts (the tolerance).
+ */
+
+import { execFileSync } from "node:child_process";
+import fs from "node:fs";
+import path from "node:path";
+import { decodeFrame, frameDiff, type JourneyContext, type Rgb } from "./harness";
+import { boxAverage } from "./nativeFrames";
+
+/** The strict golden tolerance (the same in native/aideos-render/tests/golden.rs): a changed layout moves far more than this. Never loosen it. */
+export const TOLERANCE = { meanAbs: 0.05, changedShare: 0.001 };
+
+/** Where the journeys' native goldens live: `<case>/<format>-<frame>.png`. */
+export const JOURNEY_GOLDEN_ROOT = path.resolve(__dirname, "goldens");
+
+/** Case folders already cleared by this run in update mode. */
+const cleared = new Set<string>();
+
+/** Whether this run rewrites the goldens instead of comparing against them. */
+export function nativeGoldenUpdate(env: NodeJS.ProcessEnv = process.env): boolean {
+  return env.AIDEOS_NATIVE_GOLDEN_UPDATE === "1";
+}
+
+/**
+ * The committed file of golden `name` (`<case>/<file>`) with its suffix. In update mode the case folder is cleared the first
+ * time this run asks for one of its files, so a golden whose frame or track is no longer measured is not left behind.
+ */
+export function goldenFile(name: string, suffix: string): string {
+  if (!/^[a-z0-9-]+\/[a-z0-9-]+$/.test(name)) throw new Error(`golden name ${JSON.stringify(name)} must be "<case>/<file>" in lowercase letters, digits and hyphens`);
+  const file = path.join(JOURNEY_GOLDEN_ROOT, `${name}${suffix}`);
+  const caseDir = path.dirname(file);
+  if (nativeGoldenUpdate() && !cleared.has(caseDir)) {
+    fs.rmSync(caseDir, { recursive: true, force: true });
+    cleared.add(caseDir);
+  }
+  return file;
+}
+
+/** Writes a raw RGB frame as a PNG through ffmpeg. */
+function writeRgbPng(frame: Rgb, out: string): void {
+  fs.mkdirSync(path.dirname(out), { recursive: true });
+  execFileSync("ffmpeg", ["-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", `${frame.width}x${frame.height}`, "-i", "-", "-frames:v", "1", out], { input: frame.data });
+}
+
+/**
+ * Draws one frame through `draw` and holds it to its committed golden at the golden scale and tolerance (or rewrites the golden
+ * in update mode). Returns null when it matches, else one line naming the golden and what changed; the frame and the golden are
+ * kept as failure evidence.
+ */
+export function matchNativeGolden(ctx: JourneyContext, name: string, draw: (out: string) => void): string | null {
+  const golden = goldenFile(name, ".png");
+  const full = path.join(ctx.workDir, `golden-${name.replace("/", "-")}.png`);
+  draw(full);
+  const small = boxAverage(decodeFrame(full));
+  if (nativeGoldenUpdate()) {
+    const again = path.join(ctx.workDir, `golden-${name.replace("/", "-")}-again.png`);
+    draw(again);
+    if (!boxAverage(decodeFrame(again)).data.equals(small.data)) {
+      ctx.keep(full);
+      ctx.keep(again);
+      return `${name}: two draws of the same frame differ, so it cannot be a golden`;
+    }
+    writeRgbPng(small, golden);
+    return null;
+  }
+  if (!fs.existsSync(golden)) return `${name}: no committed golden ${path.relative(process.cwd(), golden)} (make it with AIDEOS_NATIVE_GOLDEN_UPDATE=1 after the picture change is reviewed)`;
+  const diff = frameDiff(decodeFrame(golden), small, 8);
+  if (diff.meanAbs > TOLERANCE.meanAbs || diff.changedShare > TOLERANCE.changedShare) {
+    ctx.keep(full);
+    ctx.keep(golden);
+    return `${name}: ${(diff.changedShare * 100).toFixed(3)}% of pixels changed, mean difference ${diff.meanAbs.toFixed(3)}`;
+  }
+  return null;
+}

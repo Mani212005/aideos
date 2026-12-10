@@ -1,7 +1,7 @@
 /**
  * File Description: Measures the music-to-narration gap from isolated production mixer stems during speech, as the shared voice activity machine defines it. The stems come from the native mixer: the emitter's own audio resolution (`resolveAudio`, the one description of every gain and duck the delivered film carries, legacy music, timeline clips and effects included) is split into a narration bus and a music bus and mixed by `aideos-encode --mix-wav` with the delivered film's mono upmix, with no Remotion and no browser. A film the native renderer does not draw (nativeSupport refuses it) is delivered by Remotion, so it, and any machine without the built native binaries, keeps the Remotion ReviewAudio render as its fallback.
  * Inputs and outputs: Film and delivery format -> measured 400 ms speech-window level gaps or an explicit unavailable reason.
- * Used by: backend/review/review.ts and backend/review/music.test.ts (D6).
+ * Used by: backend/review/review.ts, backend/review/music.test.ts (D6), backend/soundtrack.golden.test.ts and backend/soundtrackEffectDuck.test.ts (the D6 mixer measurements).
  */
 
 import { REPO_ROOT as repositoryRoot } from "../paths";
@@ -113,10 +113,19 @@ function belongsToStem(clipId: string, stem: Stem): boolean {
 
 // Mixes one bus of the emitter's resolved audio to a stereo float WAV with aideos-encode, the way the delivered mp4's audio is mixed.
 async function mixStemNatively(film: Film, format: DeliveryFormat, stem: Stem, output: string, work: string): Promise<void> {
+  await mixFilmAudioNatively(film, format, output, work, { keep: (clipId) => belongsToStem(clipId, stem), name: stem });
+}
+
+/**
+ * Mixes the emitter's resolved audio of one format (every clip, or those `keep` admits) to a stereo float WAV with
+ * `aideos-encode --mix-wav`: the native mixer the delivered mp4's audio goes through, with the same envelopes and mono upmix.
+ */
+export async function mixFilmAudioNatively(film: Film, format: DeliveryFormat, output: string, work: string, options: { keep?: (clipId: string) => boolean; name?: string } = {}): Promise<void> {
   const delivery = deliveryTimeline(film, format);
   const audio = resolveAudio(film, delivery);
   const fps = film.fps;
-  const clips = audio.clips.filter((clip) => belongsToStem(clip.id, stem)).map((clip) => {
+  const keep = options.keep ?? (() => true);
+  const clips = audio.clips.filter((clip) => keep(clip.id)).map((clip) => {
     const source = audio.sources.find((entry) => entry.path === audio.assets.find((asset) => asset.id === clip.asset)?.path);
     if (!source) throw new Error(`emitted audio clip ${clip.id} has no source file`);
     return {
@@ -132,7 +141,7 @@ async function mixStemNatively(film: Film, format: DeliveryFormat, stem: Stem, o
     };
   });
   // Every gain and duck is already in each clip's envelope, so no speech needs measuring and nothing ducks twice.
-  const plan = path.join(work, `${stem}-plan.json`);
+  const plan = path.join(work, `${options.name ?? "mix"}-plan.json`);
   fs.writeFileSync(plan, JSON.stringify({ speech: [], clips }));
   await execute(encodeBinary(nativeRendererBinary()), ["--mix-wav", output, "--audio-plan", plan,
     "--duration-sec", String(delivery.totalFrames / fps)], { maxBuffer: 4 * 1024 * 1024, timeout: 10 * 60 * 1000 });

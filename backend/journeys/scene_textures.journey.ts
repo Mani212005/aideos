@@ -1,15 +1,15 @@
 /**
- * File Description: Checks native selection and Native/Remotion stage parity on 2D scenes. Two SVG scenes exercise the inset counter and end card. Two captioned raster scenes compare the ground, exposed canvas and Reel caption card on light and dark themes.
- * Inputs and outputs: scene-paper-white and scene-blueprint fixture packages, synthetic landscape rasters, the release binary and Remotion -> each sampled stage pair meets the SSIM bar, with frames saved under .ci-artifacts/ on failure.
+ * File Description: Checks native selection and the native goldens of 2D scenes on textured themes (frozen from the last Remotion parity run, where every frame met the 0.995 SSIM stage bar of the native parity reports). Two SVG scenes exercise the inset counter and end card. Two captioned raster scenes hold the ground, exposed canvas and Reel caption card on light and dark themes, and a Reel frame with captions off must fail against its captioned golden.
+ * Inputs and outputs: scene-paper-white and scene-blueprint fixture packages, synthetic landscape rasters, the release binary and the committed goldens in backend/journeys/goldens/scene-textures/ -> every sampled frame matches its golden at the strict golden tolerance, with the frames and goldens saved under .ci-artifacts/ on failure.
  * Used by: npm run test:journeys and the CI journeys job (which builds the binary first). Skips when the binary is not built unless CI or AIDEOS_NATIVE_TESTS_REQUIRED=1.
  */
 
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
-import { decodeFrame, journey } from "./harness";
-import { STAGE_CROP, STAGE_SSIM_MIN, nativeJourneyProblem, nativeJourneysRequired, renderNativeFrame, ssim, stageNativePackage } from "./nativeFrames";
-import { openFilm } from "./remotionFrames";
+import { decodeFrame, frameDiff, journey } from "./harness";
+import { boxAverage, nativeJourneyProblem, nativeJourneysRequired, renderNativeFrame, stageNativePackage } from "./nativeFrames";
+import { TOLERANCE, goldenFile, matchNativeGolden } from "./nativeGoldens";
 import { createSelectedRenderer } from "../rendererSelection";
 import { createNativeRenderer } from "../nativeRenderer";
 import { readFilm, writeFilm } from "../pipeline/filmStore";
@@ -95,9 +95,9 @@ function checkRasterEdge(file: string, format: NativeFormat, theme: RasterTheme)
 const problem = nativeJourneyProblem();
 const skip = problem && !nativeJourneysRequired() ? problem : false;
 
-journey("scene textures: vector scene films on the textured paper-white and blueprint themes are drawn natively without a texture underlay, as Chrome draws them, and match Remotion on the stage at every measured frame", async (ctx) => {
+journey("scene textures: vector scene films on the textured paper-white and blueprint themes are drawn natively without a texture underlay, as Chrome draws them, and match their native goldens at every measured frame", async (ctx) => {
   if (skip) return;
-  const below: string[] = [];
+  const changed: string[] = [];
   const paper = readFilm("scene-paper-white");
   const blueprint = readFilm("scene-blueprint");
   assert.ok(paper, "the scene-paper-white fixture package is missing");
@@ -124,42 +124,30 @@ journey("scene textures: vector scene films on the textured paper-white and blue
     assert.deepEqual(messages, [`long: native renderer draws "${slug}"`, `reel: native renderer draws "${slug}"`]);
 
     // Every measured frame of both formats is compared; the failures are collected so one run names them all.
-    const remotionFilm = await openFilm(slug);
-    try {
-      for (const format of ["long", "reel"] as const) {
-        const staged = stageNativePackage(film, format, path.join(ctx.workDir, slug, `pkg-${format}`), { pictureOnly: true });
-        for (const frame of rasterTheme ? RASTER_FRAMES : FRAMES[format]) {
+    for (const format of ["long", "reel"] as const) {
+      const staged = stageNativePackage(film, format, path.join(ctx.workDir, slug, `pkg-${format}`), { pictureOnly: true });
+      for (const frame of rasterTheme ? RASTER_FRAMES : FRAMES[format]) {
+        const problem = matchNativeGolden(ctx, `scene-textures/${slug}-${format}-${frame}`, (out) => renderNativeFrame(staged, format, frame, out));
+        if (problem) {
+          changed.push(problem);
+        } else if (rasterTheme) {
           const nativePng = path.join(ctx.workDir, slug, `${slug}-native-${format}-${frame}.png`);
-          const remotionPng = path.join(ctx.workDir, slug, `${slug}-remotion-${format}-${frame}.png`);
           renderNativeFrame(staged, format, frame, nativePng);
-          await remotionFilm.still(format === "long" ? "Long" : "Reel", frame, remotionPng);
-          const score = ssim(nativePng, remotionPng, STAGE_CROP[format]);
-          if (rasterTheme || score < STAGE_SSIM_MIN) {
-            ctx.keep(nativePng);
-            ctx.keep(remotionPng);
-          }
-          if (score < STAGE_SSIM_MIN) {
-            below.push(`${slug} ${format} frame ${frame}: SSIM ${score.toFixed(5)}`);
-          } else if (rasterTheme) {
-            checkRasterEdge(nativePng, format, rasterTheme);
-            checkRasterEdge(remotionPng, format, rasterTheme);
-          }
-        }
-        if (rasterTheme === "paper-white" && format === "reel") {
-          // A real render with captions off must fail on the same region and at the same bar.
-          const frame = RASTER_FRAMES[0];
-          const captionless = stageNativePackage({ ...film, subtitles: false }, format, path.join(ctx.workDir, slug, "pkg-reel-captionless"), { pictureOnly: true });
-          const png = path.join(ctx.workDir, slug, `${slug}-native-reel-${frame}-captionless.png`);
-          renderNativeFrame(captionless, format, frame, png);
-          ctx.keep(png);
-          const captioned = path.join(ctx.workDir, slug, `${slug}-remotion-reel-${frame}.png`);
-          const score = ssim(png, captioned, STAGE_CROP.reel);
-          assert.ok(score < STAGE_SSIM_MIN, `the Reel crop must detect missing captions (SSIM ${score.toFixed(5)})`);
+          ctx.keep(nativePng);
+          checkRasterEdge(nativePng, format, rasterTheme);
         }
       }
-    } finally {
-      await remotionFilm.close();
+      if (rasterTheme === "paper-white" && format === "reel") {
+        // A real render with captions off must fail against the captioned golden at the golden tolerance.
+        const frame = RASTER_FRAMES[0];
+        const captionless = stageNativePackage({ ...film, subtitles: false }, format, path.join(ctx.workDir, slug, "pkg-reel-captionless"), { pictureOnly: true });
+        const png = path.join(ctx.workDir, slug, `${slug}-native-reel-${frame}-captionless.png`);
+        renderNativeFrame(captionless, format, frame, png);
+        ctx.keep(png);
+        const diff = frameDiff(decodeFrame(goldenFile(`scene-textures/${slug}-reel-${frame}`, ".png")), boxAverage(decodeFrame(png)), 8);
+        assert.ok(diff.meanAbs > TOLERANCE.meanAbs || diff.changedShare > TOLERANCE.changedShare, `the golden comparison must detect missing captions (${(diff.changedShare * 100).toFixed(3)}% of pixels changed, mean difference ${diff.meanAbs.toFixed(3)})`);
+      }
     }
   }
-  assert.deepEqual(below, [], `native frames of vector scene films on textured themes (drawn without a texture underlay) below the Remotion stage bar ${STAGE_SSIM_MIN}:\n${below.join("\n")}`);
+  assert.deepEqual(changed, [], `native frames of vector scene films on textured themes (drawn without a texture underlay) that no longer match their native goldens:\n${changed.join("\n")}`);
 });

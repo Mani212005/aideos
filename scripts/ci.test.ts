@@ -11,7 +11,7 @@ import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import YAML from "yaml";
-import { JOBS, PR_JOBS, TOOLCHAIN, jobsFor, knownGapNotices, notCoveredNotices, notLinux, resolveRuff, runJobs, runStep, summaryTable } from "./ci";
+import { JOBS, PR_JOBS, TOOLCHAIN, jobsFor, knownGapNotices, notCoveredNotices, resolveRuff, runJobs, runStep, summaryTable } from "./ci";
 import { testCommand, withTapReporter } from "./toolchain";
 
 const ROOT = path.resolve(__dirname, "..");
@@ -145,21 +145,10 @@ test("workflows are least-privilege and pin a runner image", () => {
   }
 });
 
-test("golden updates run only from default-branch dispatch and keep write access away from PR code", () => {
+test("workflows keep write access away from PR code", () => {
   assert.equal(hasWritePermission("write-all"), true);
   assert.equal(hasWritePermission("read-all"), false);
   assert.equal(hasWritePermission({ contents: "write" }), true);
-  const update = YAML.parse(fs.readFileSync(path.join(workflowDir, "update-goldens.yml"), "utf8")) as WorkflowDocument;
-  const triggers = Object.keys(update.on ?? {});
-  assert.deepEqual(triggers, ["workflow_dispatch"]);
-  const guard = update.jobs?.generate?.steps?.find((step) => step.name === "Require the default branch");
-  assert.ok(guard?.run && guard.env?.DEFAULT_BRANCH && guard.env.REF_NAME);
-  const runGuard = (ref: string) => spawnSync("bash", ["-e", "-c", guard.run!], {
-    env: { ...process.env, DEFAULT_BRANCH: "main", REF_NAME: ref },
-    stdio: "ignore",
-  }).status;
-  assert.equal(runGuard("main"), 0);
-  assert.notEqual(runGuard("feature"), 0);
 
   for (const file of workflows) {
     const doc = YAML.parse(fs.readFileSync(path.join(workflowDir, file), "utf8")) as WorkflowDocument;
@@ -201,16 +190,16 @@ test("ci.yml changes job is pinned by full SHA, has no if condition, and all-gre
   assert.equal(allGreen.if, "always()", "all-green must have if: always()");
   assert.deepEqual(
     allGreen.needs,
-    ["changes", "static", "unit", "journeys", "legacy"],
-    "all-green must need changes, static, unit, journeys, and legacy",
+    ["changes", "static", "unit", "journeys"],
+    "all-green must need changes, static, unit and journeys",
   );
   const requireStep = allGreen.steps?.find((s) => s.name === "Require every job to have passed");
   assert.ok(requireStep?.run, "all-green must have step to require every job");
 });
 
-// Decision (captain, 2026-12-08): path filters may skip journeys and legacy, but all-green must still report on every run
+// Decision (captain, 2026-12-08): path filters may skip journeys, but all-green must still report on every run
 // and a skip counts as a pass only when the changes job said that job is not needed. This runs the real all-green script.
-test("all-green accepts a skipped journeys or legacy only when changes said it is not needed", () => {
+test("all-green accepts a skipped journeys only when changes said it is not needed", () => {
   const ci = YAML.parse(fs.readFileSync(path.join(workflowDir, "ci.yml"), "utf8")) as WorkflowDocument;
   const step = ci.jobs?.["all-green"]?.steps?.find((s) => s.name === "Require every job to have passed");
   assert.ok(step?.run, "all-green must have the require step");
@@ -219,16 +208,14 @@ test("all-green accepts a skipped journeys or legacy only when changes said it i
       env: { PATH: process.env.PATH ?? "", ...env },
       encoding: "utf8",
     }).status;
-  const green = { CHANGES: "success", STATIC: "success", UNIT: "success", JOURNEYS: "success", LEGACY: "success", RUN_JOURNEYS: "true", RUN_LEGACY: "true" };
+  const green = { CHANGES: "success", STATIC: "success", UNIT: "success", JOURNEYS: "success", RUN_JOURNEYS: "true" };
   assert.equal(exitCode(green), 0, "every job green passes");
-  assert.equal(exitCode({ ...green, JOURNEYS: "skipped", LEGACY: "skipped", RUN_JOURNEYS: "false", RUN_LEGACY: "false" }), 0, "both skipped as not needed passes");
-  assert.equal(exitCode({ ...green, LEGACY: "skipped", RUN_LEGACY: "false" }), 0, "legacy skipped as not needed passes");
+  assert.equal(exitCode({ ...green, JOURNEYS: "skipped", RUN_JOURNEYS: "false" }), 0, "journeys skipped as not needed passes");
   assert.notEqual(exitCode({ ...green, JOURNEYS: "skipped", RUN_JOURNEYS: "true" }), 0, "journeys skipped although needed fails");
   assert.notEqual(exitCode({ ...green, JOURNEYS: "skipped", RUN_JOURNEYS: "" }), 0, "journeys skipped with no classification fails");
-  assert.notEqual(exitCode({ ...green, CHANGES: "failure", JOURNEYS: "skipped", LEGACY: "skipped", RUN_JOURNEYS: "", RUN_LEGACY: "" }), 0, "a failed changes job fails");
+  assert.notEqual(exitCode({ ...green, CHANGES: "failure", JOURNEYS: "skipped", RUN_JOURNEYS: "" }), 0, "a failed changes job fails");
   assert.notEqual(exitCode({ ...green, JOURNEYS: "failure" }), 0, "a failed journeys shard fails");
   assert.notEqual(exitCode({ ...green, JOURNEYS: "cancelled", RUN_JOURNEYS: "false" }), 0, "cancelled is never a pass");
-  assert.notEqual(exitCode({ ...green, LEGACY: "failure", RUN_LEGACY: "false" }), 0, "a failed legacy fails even when not needed");
   for (const job of ["STATIC", "UNIT"]) {
     assert.notEqual(exitCode({ ...green, [job]: "skipped" }), 0, `${job} is never allowed to skip`);
     assert.notEqual(exitCode({ ...green, [job]: "failure" }), 0, `${job} failing fails`);
@@ -243,7 +230,7 @@ test("every apt install in the workflows goes through the setup-apt action, whic
 
   // The retry recipe lives in the action alone: no workflow may call apt-get inline and drift from it.
   const aptSteps: { file: string; job: string; step: WorkflowStep }[] = [];
-  for (const file of ["ci.yml", "nightly.yml", "update-goldens.yml"]) {
+  for (const file of ["ci.yml", "nightly.yml"]) {
     const workflow = YAML.parse(fs.readFileSync(path.join(workflowDir, file), "utf8")) as WorkflowDocument;
     for (const [jobKey, job] of Object.entries(workflow.jobs ?? {})) {
       for (const step of job.steps ?? []) {
@@ -252,7 +239,7 @@ test("every apt install in the workflows goes through the setup-apt action, whic
       }
     }
   }
-  assert.ok(aptSteps.filter((s) => s.file === "ci.yml").length >= 3, "expected at least 3 setup-apt steps in ci.yml (unit, journeys, legacy)");
+  assert.ok(aptSteps.filter((s) => s.file === "ci.yml").length >= 2, "expected at least 2 setup-apt steps in ci.yml (unit, journeys)");
 
   for (const { file, job, step } of aptSteps) {
     assert.ok(step["timeout-minutes"], `${file} ${job} step "${step.name}" must have its own timeout-minutes`);
@@ -381,14 +368,6 @@ test("W10 main-red-alert resolve job closes the open alert issue only when the g
   }
 });
 
-test("golden comparison skips on non-Linux platforms with a clear message and has no force flag", () => {
-  if (process.platform !== "linux") {
-    assert.equal(notLinux(), "golden frames are verified on the Linux CI platform only");
-  } else {
-    assert.equal(notLinux(), null);
-  }
-});
-
 test("runStep reports failed, passed and skipped honestly, and runJobs rejects an unknown job", async () => {
   await assert.rejects(runJobs(["no-such-job"]), /unknown job "no-such-job"/);
   const job = { id: "t", title: "t", steps: [] };
@@ -441,41 +420,6 @@ test("resolveRuff picks the first launcher that answers and returns null when no
   assert.equal(resolveRuff(() => false), null);
 });
 
-test("the legacy step reports NOT COVERED (exit 0), passed or failed from what the golden test wrote, and a silent exit 0 is a failure", async () => {
-  const legacy = JOBS.find((j) => j.id === "legacy")!;
-  const real = legacy.steps.find((step) => step.name === "golden frames")!;
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "aideos-ci-verdict-"));
-  const before = process.env.AIDEOS_CI_ARTIFACTS;
-  process.env.AIDEOS_CI_ARTIFACTS = dir;
-  /** The real step with its command replaced by one that writes the given outcome (or nothing) and exits 0, off any platform. */
-  const stepWriting = (outcome: unknown) => ({
-    ...real,
-    skip: undefined,
-    cmd: ["node", "-e", `const fs=require("fs");const f=${JSON.stringify(path.join(dir, "legacy", "result.json"))};${outcome === undefined ? "" : `fs.mkdirSync(require("path").dirname(f),{recursive:true});fs.writeFileSync(f,${JSON.stringify(JSON.stringify(outcome))});`}`],
-  });
-  try {
-    const stale = path.join(dir, "legacy", "result.json");
-    fs.mkdirSync(path.dirname(stale), { recursive: true });
-    fs.writeFileSync(stale, JSON.stringify({ status: "passed", frames: 9 }));
-    const silent = await runStep(legacy, stepWriting(undefined));
-    assert.equal(silent.status, "failed", "an old result must never be mistaken for this run's");
-    assert.match(silent.note ?? "", /left no verdict/);
-
-    const notCovered = await runStep(legacy, stepWriting({ status: "not-covered", reason: "no goldens committed" }));
-    assert.equal(notCovered.status, "not-covered");
-    assert.match(summaryTable([notCovered]), /\| legacy \| golden frames \| NOT COVERED \|/);
-    assert.deepEqual(notCoveredNotices([notCovered]), ["legacy / golden frames is NOT COVERED: no goldens committed"]);
-    assert.doesNotMatch(summaryTable([notCovered]), /\| passed \|/);
-
-    assert.equal((await runStep(legacy, stepWriting({ status: "passed", frames: 3 }))).status, "passed");
-    assert.equal((await runStep(legacy, stepWriting({ status: "failed", failures: ["x"] }))).status, "failed");
-  } finally {
-    if (before === undefined) delete process.env.AIDEOS_CI_ARTIFACTS;
-    else process.env.AIDEOS_CI_ARTIFACTS = before;
-    fs.rmSync(dir, { recursive: true, force: true });
-  }
-});
-
 test("decision D0: ci.yml evidence uploads specify include-hidden-files: true", () => {
   const ci = YAML.parse(fs.readFileSync(path.join(workflowDir, "ci.yml"), "utf8")) as WorkflowDocument;
   const uploadSteps: WorkflowStep[] = [];
@@ -486,7 +430,7 @@ test("decision D0: ci.yml evidence uploads specify include-hidden-files: true", 
       }
     }
   }
-  assert.ok(uploadSteps.length >= 2, "expected at least 2 upload-artifact steps in ci.yml");
+  assert.ok(uploadSteps.length >= 1, "expected the journeys evidence upload-artifact step in ci.yml");
   for (const step of uploadSteps) {
     assert.equal(step.with?.["include-hidden-files"], true, `${step.name} must specify include-hidden-files: true`);
   }

@@ -1,14 +1,14 @@
 /**
- * File Description: Journey for Phase 2 steps P2.2c and P2.3 of the native renderer: a node-graph film (no scene) is drawn natively instead of falling back to Remotion, and looks the same, at every camera angle (`flat`, and since P2.3 `top-down`, `isometric`, `cinematic-tilt`, `low-angle` and `orbit`, CanvasGraph's CSS 3D perspective). For each node-graph fixture the renderer choice in `auto` must pick native in both formats, and its native frames must match the Remotion frames on the stage at the SSIM bar of the native parity reports on every measured frame, none left out. node-graph-flat: the frames 20, 60, 100, 150, 250, 330, 420 and 520, every shot's midpoint (45, 255, 345, 435, 525) and one end-card frame. node-graph-cases (the cases node-graph-flat does not reach: a bright accent, small nodes at a zoom above 9, cards close together, a StatCounter over the canvas): every shot's midpoint, the frames that measured lowest in a sweep of every 15th frame, and one end-card frame. node-graph-quiet-blocks (P2.5e: CodeBlock, ProgressBar, Kicker, Divider and IconLabel blocks on `none` shots, which Film.tsx never draws, no longer send the film to Remotion): each such shot's midpoint, the sweep's lowest frames and one end-card frame. node-graph-isometric, -cinematic-tilt, -low-angle and -orbit (P2.3, node-graph-flat seen through each angle): every shot's midpoint, the lowest frames of a sweep of every 30th frame, a close-up whose lit card spans several raster tiles (240), the zoom transitions (90 and 485) and one end-card frame. node-graph-top-down (drawn as flat): the sweep's lowest frame, a midpoint each side of it and the payoff.
- * Inputs and outputs: test_fixtures/packages/node-graph-flat, node-graph-cases, node-graph-quiet-blocks, node-graph-top-down, node-graph-isometric, node-graph-cinematic-tilt, node-graph-low-angle and node-graph-orbit, the release binary and Remotion -> pass, or a failure naming every film, format and frame under the bar with both frames saved under .ci-artifacts/.
+ * File Description: Journey for Phase 2 steps P2.2c and P2.3 of the native renderer: a node-graph film (no scene) is drawn natively instead of falling back to Remotion, and looks the same, at every camera angle (`flat`, and since P2.3 `top-down`, `isometric`, `cinematic-tilt`, `low-angle` and `orbit`, CanvasGraph's CSS 3D perspective). For each node-graph fixture the renderer choice in `auto` must pick native in both formats, and its native frames must match their committed native goldens (frozen from the last Remotion parity run, where every one met the 0.995 SSIM stage bar of the native parity reports) at the strict golden tolerance on every measured frame, none left out. node-graph-flat: the frames 20, 60, 100, 150, 250, 330, 420 and 520, every shot's midpoint (45, 255, 345, 435, 525) and one end-card frame. node-graph-cases (the cases node-graph-flat does not reach: a bright accent, small nodes at a zoom above 9, cards close together, a StatCounter over the canvas): every shot's midpoint, the frames that measured lowest in a sweep of every 15th frame, and one end-card frame. node-graph-quiet-blocks (P2.5e: CodeBlock, ProgressBar, Kicker, Divider and IconLabel blocks on `none` shots, which Film.tsx never draws, no longer send the film to Remotion): each such shot's midpoint, the sweep's lowest frames and one end-card frame. node-graph-isometric, -cinematic-tilt, -low-angle and -orbit (P2.3, node-graph-flat seen through each angle): every shot's midpoint, the lowest frames of a sweep of every 30th frame, a close-up whose lit card spans several raster tiles (240), the zoom transitions (90 and 485) and one end-card frame. node-graph-top-down (drawn as flat): the sweep's lowest frame, a midpoint each side of it and the payoff.
+ * Inputs and outputs: test_fixtures/packages/node-graph-flat, node-graph-cases, node-graph-quiet-blocks, node-graph-top-down, node-graph-isometric, node-graph-cinematic-tilt, node-graph-low-angle and node-graph-orbit, the release binary and the committed goldens in backend/journeys/goldens/ -> pass, or a failure naming every film, format and frame that changed, with the frame and its golden saved under .ci-artifacts/.
  * Used by: npm run test:journeys and the CI journeys job (which builds the binary first). Skips when the binary is not built unless CI or AIDEOS_NATIVE_TESTS_REQUIRED=1.
  */
 
 import assert from "node:assert/strict";
 import path from "node:path";
 import { journey } from "./harness";
-import { STAGE_CROP, STAGE_SSIM_MIN, nativeJourneyProblem, nativeJourneysRequired, renderNativeFrame, ssim, stageNativePackage } from "./nativeFrames";
-import { openFilm } from "./remotionFrames";
+import { nativeJourneyProblem, nativeJourneysRequired, renderNativeFrame, stageNativePackage } from "./nativeFrames";
+import { matchNativeGolden } from "./nativeGoldens";
 import { createSelectedRenderer } from "../rendererSelection";
 import { createNativeRenderer } from "../nativeRenderer";
 import { readFilm } from "../pipeline/filmStore";
@@ -38,9 +38,9 @@ const FIXTURES: Array<{ slug: string; frames: Record<NativeFormat, number[]> }> 
 const problem = nativeJourneyProblem();
 const skip = problem && !nativeJourneysRequired() ? problem : false;
 
-journey("node-graph films: the canvas is drawn natively at every camera angle and matches Remotion on the stage at every measured frame", async (ctx) => {
+journey("node-graph films: the canvas is drawn natively at every camera angle and matches its native goldens at every measured frame", async (ctx) => {
   if (skip) return;
-  const below: string[] = [];
+  const changed: string[] = [];
   for (const { slug, frames } of FIXTURES) {
     const film = readFilm(slug);
     assert.ok(film, `the ${slug} fixture package is missing`);
@@ -58,26 +58,13 @@ journey("node-graph films: the canvas is drawn natively at every camera angle an
     assert.deepEqual(messages, [`long: native renderer draws "${slug}"`, `reel: native renderer draws "${slug}"`]);
 
     // Every measured frame of both formats is compared; the failures are collected so one run names them all.
-    const remotionFilm = await openFilm(slug);
-    try {
-      for (const format of ["long", "reel"] as const) {
-        const staged = stageNativePackage(film, format, path.join(ctx.workDir, slug, `pkg-${format}`), { pictureOnly: true });
-        for (const frame of frames[format]) {
-          const nativePng = path.join(ctx.workDir, slug, `native-${format}-${frame}.png`);
-          const remotionPng = path.join(ctx.workDir, slug, `remotion-${format}-${frame}.png`);
-          renderNativeFrame(staged, format, frame, nativePng);
-          await remotionFilm.still(format === "long" ? "Long" : "Reel", frame, remotionPng);
-          const score = ssim(nativePng, remotionPng, STAGE_CROP[format]);
-          if (score < STAGE_SSIM_MIN) {
-            ctx.keep(nativePng);
-            ctx.keep(remotionPng);
-            below.push(`${slug} ${format} frame ${frame}: SSIM ${score.toFixed(5)}`);
-          }
-        }
+    for (const format of ["long", "reel"] as const) {
+      const staged = stageNativePackage(film, format, path.join(ctx.workDir, slug, `pkg-${format}`), { pictureOnly: true });
+      for (const frame of frames[format]) {
+        const problem = matchNativeGolden(ctx, `node-graph-native/${slug}-${format}-${frame}`, (out) => renderNativeFrame(staged, format, frame, out));
+        if (problem) changed.push(problem);
       }
-    } finally {
-      await remotionFilm.close();
     }
   }
-  assert.deepEqual(below, [], `native node-graph frames below the stage bar ${STAGE_SSIM_MIN}:\n${below.join("\n")}`);
+  assert.deepEqual(changed, [], `native node-graph frames that no longer match their native goldens:\n${changed.join("\n")}`);
 });

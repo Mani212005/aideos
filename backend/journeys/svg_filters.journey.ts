@@ -1,6 +1,6 @@
 /**
- * File Description: Journey for the first slice of Phase 2 of the native renderer: SVG artwork with a filter (the glow and drop shadow the node-graph canvas draws) is drawn natively instead of falling back to Remotion, and looks the same. A fresh copy of the synthetic picture fixture gets, in its label artwork, the node-graph edge's neon glow (two Gaussian blurs merged under the source, as `CanvasGraph.tsx` defines it) on a curve and a drop shadow (blurred alpha, offset, flooded and composited) under a card; the renderer choice in `auto` must pick native for it (the loader refused `filter` before), and the native frames must match the Remotion frames on the stage at the SSIM bar of the native parity reports.
- * Inputs and outputs: test_fixtures/packages/pictures-stage copied to a new package, the release binary and Remotion -> pass, or a failure naming the format and frame with both frames saved under .ci-artifacts/.
+ * File Description: Journey for the first slice of Phase 2 of the native renderer: SVG artwork with a filter (the glow and drop shadow the node-graph canvas draws) is drawn natively instead of falling back to Remotion, and looks the same. A fresh copy of the synthetic picture fixture gets, in its label artwork, the node-graph edge's neon glow (two Gaussian blurs merged under the source, as `CanvasGraph.tsx` defines it) on a curve and a drop shadow (blurred alpha, offset, flooded and composited) under a card; the renderer choice in `auto` must pick native for it (the loader refused `filter` before), and the native frames must match their committed native goldens (frozen from the last Remotion parity run, where every one met the 0.995 SSIM stage bar of the native parity reports) at the strict golden tolerance.
+ * Inputs and outputs: test_fixtures/packages/pictures-stage copied to a new package, the release binary and the committed goldens in backend/journeys/goldens/svg-filters/ -> pass, or a failure naming the format and frame, with the frame and its golden saved under .ci-artifacts/.
  * Used by: npm run test:journeys and the CI journeys job (which builds the binary first). Skips when the binary is not built unless CI or AIDEOS_NATIVE_TESTS_REQUIRED=1.
  */
 
@@ -8,8 +8,8 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { journey } from "./harness";
-import { STAGE_CROP, STAGE_SSIM_MIN, nativeJourneyProblem, nativeJourneysRequired, renderNativeFrame, ssim, stageNativePackage } from "./nativeFrames";
-import { openFilm } from "./remotionFrames";
+import { nativeJourneyProblem, nativeJourneysRequired, renderNativeFrame, stageNativePackage } from "./nativeFrames";
+import { matchNativeGolden } from "./nativeGoldens";
 import { createSelectedRenderer } from "../rendererSelection";
 import { createNativeRenderer } from "../nativeRenderer";
 import { picturePackage, silentWav } from "../testSupport/pictureReelCut";
@@ -41,7 +41,7 @@ const FILTERED_ART = `
   <rect id="glow-card" x="-80" y="-190" width="160" height="70" rx="14" fill="#2A3150" stroke="#635BFF" stroke-width="1.5" filter="url(#drop)"/>
 `;
 
-journey("svg filters: artwork with the node-graph glow and a drop shadow is drawn natively and matches Remotion on the stage", async (ctx) => {
+journey("svg filters: artwork with the node-graph glow and a drop shadow is drawn natively and matches its native goldens", async (ctx) => {
   if (skip) return;
   const { pkg, long } = picturePackage(SLUG);
   // The copy keeps the fixture's narration path, and the fixture package has no recording: a render job stages one.
@@ -60,21 +60,9 @@ journey("svg filters: artwork with the node-graph glow and a drop shadow is draw
   assert.deepEqual(messages, [`long: native renderer draws "${SLUG}"`]);
   await renderer.cleanup?.();
 
-  const film = await openFilm(SLUG);
-  try {
-    // The card and the glowing edge are on the stage from the first frame; the camera has pushed in by 135 and settled by 285.
-    for (const [format, frame] of [["long", 135], ["long", 285], ["reel", 285]] as const) {
-      const staged = stageNativePackage(long, format, path.join(ctx.workDir, `pkg-${format}`), { pictureOnly: true });
-      const nativePng = path.join(ctx.workDir, `native-${format}-${frame}.png`);
-      const remotionPng = path.join(ctx.workDir, `remotion-${format}-${frame}.png`);
-      renderNativeFrame(staged, format, frame, nativePng);
-      ctx.keep(nativePng);
-      await film.still(format === "long" ? "Long" : "Reel", frame, remotionPng);
-      ctx.keep(remotionPng);
-      const score = ssim(nativePng, remotionPng, STAGE_CROP[format]);
-      assert.ok(score >= STAGE_SSIM_MIN, `${format} frame ${frame}: the native stage with filters matches Remotion at SSIM ${score.toFixed(5)}, below ${STAGE_SSIM_MIN}`);
-    }
-  } finally {
-    await film.close();
+  // The card and the glowing edge are on the stage from the first frame; the camera has pushed in by 135 and settled by 285.
+  for (const [format, frame] of [["long", 135], ["long", 285], ["reel", 285]] as const) {
+    const staged = stageNativePackage(long, format, path.join(ctx.workDir, `pkg-${format}`), { pictureOnly: true });
+    assert.equal(matchNativeGolden(ctx, `svg-filters/${format}-${frame}`, (out) => renderNativeFrame(staged, format, frame, out)), null);
   }
 });
