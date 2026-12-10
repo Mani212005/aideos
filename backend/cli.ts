@@ -1,7 +1,7 @@
 /**
  * File Description: Command-line interface for producing, directing, look planning, designing (including the illustrated stage's picture cache), reviewing, rendering Aideos films, adding user assets and checking characters.
  * Inputs and outputs: CLI arguments and subcommands -> runs production pipeline, review, or inspection commands.
- * Used by: bin/aideos, npm run backend (entry point), backend/pipeline/pipeline.test.ts.
+ * Used by: bin/aideos (which leaves the channel banner of a backend command to this process), npm run backend (entry point), backend/pipeline/pipeline.test.ts.
  */
 
 import { REPO_ROOT as repositoryRoot } from "./paths";
@@ -25,6 +25,16 @@ import { registerCompareCommands } from "./compare/cli";
 import { registerStudyCommands } from "./study/cli";
 import { registerPictureCommands } from "./pictures/commands";
 import { registerAssetCommands } from "./assets/cli";
+import { environment } from "./env";
+import { channelBanner, releaseChannel } from "./releaseChannel";
+
+// bin/aideos leaves the channel banner of a backend command to this process, so a call starts one Node process instead
+// of two. It names the checkout in AIDEOS_CHANNEL_BANNER, which is cleared here so no child process prints it again.
+const channelBannerRoot = environment.AIDEOS_CHANNEL_BANNER;
+if (channelBannerRoot) {
+  delete environment.AIDEOS_CHANNEL_BANNER;
+  console.error(channelBanner(releaseChannel(channelBannerRoot), environment.NO_COLOR !== undefined));
+}
 
 dotenv.config({ quiet: true });
 

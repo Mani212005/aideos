@@ -54,14 +54,43 @@ if [ -z "$AIDEOS_DIR" ]; then
   fi
 fi
 
-# Derive identity from Git on every invocation; labels cannot be selected by environment.
-if [ -x "$AIDEOS_DIR/node_modules/.bin/tsx" ] && [ -f "$AIDEOS_DIR/scripts/channel.ts" ]; then
-  AIDEOS_PORT="$("$AIDEOS_DIR/node_modules/.bin/tsx" "$AIDEOS_DIR/scripts/channel.ts" "$AIDEOS_DIR")"
-else
-  # Help remains usable before npm install; an unverifiable checkout always announces DEV.
-  echo "AIDEOS DEV (install dependencies to read Git identity)" >&2
-  AIDEOS_PORT=3001
-fi
+# Identity is derived from Git on every invocation; labels cannot be selected by environment.
+AIDEOS_PORT=""
+CHANNEL_SHOWN=""
+
+# Prints the channel banner and sets AIDEOS_PORT, reading the checkout's identity from Git.
+load_channel() {
+  CHANNEL_SHOWN=1
+  if [ -x "$AIDEOS_DIR/node_modules/.bin/tsx" ] && [ -f "$AIDEOS_DIR/scripts/channel.ts" ]; then
+    AIDEOS_PORT="$("$AIDEOS_DIR/node_modules/.bin/tsx" "$AIDEOS_DIR/scripts/channel.ts" "$AIDEOS_DIR")"
+  else
+    # Help remains usable before npm install; an unverifiable checkout always announces DEV.
+    echo "AIDEOS DEV (install dependencies to read Git identity)" >&2
+    AIDEOS_PORT=3001
+  fi
+}
+
+# Runs a backend command from the checkout as `node --import tsx backend/cli.ts` (Node resolves the tsx preload there),
+# not through the tsx command, which starts a second Node process around the CLI. Unless this shell already printed the
+# channel banner, the CLI prints it first itself, so the call needs no separate channel process either.
+run_backend() {
+  [ -n "$CHANNEL_SHOWN" ] || [ -x "$AIDEOS_DIR/node_modules/.bin/tsx" ] || load_channel
+  [ -n "$CHANNEL_SHOWN" ] || export AIDEOS_CHANNEL_BANNER="$AIDEOS_DIR"
+  cd "$AIDEOS_DIR" && exec node --import tsx backend/cli.ts "$@"
+}
+
+# The banner comes first on every call. A backend command (the calls below that reach run_backend) prints it from its
+# own process; every other call, usage errors included, prints it here.
+case "${1:-}" in
+  review|study|compare|verdict|gemini-review|all-check) ;;
+  design) case "${2:-}" in check|build|brief) ;; *) load_channel ;; esac ;;
+  pictures) case "${2:-}" in status|add|exhibit) ;; *) load_channel ;; esac ;;
+  assets) case "${2:-}" in add|list|retire|rights) ;; *) load_channel ;; esac ;;
+  character) case "${2:-}" in check|sheet) ;; *) load_channel ;; esac ;;
+  look) case "${2:-}" in brief|check) ;; *) load_channel ;; esac ;;
+  audio) case "${2:-}" in fetch|verify|import) ;; *) load_channel ;; esac ;;
+  *) load_channel ;;
+esac
 
 # Reject unknown commands before resolving a checkout or touching Studio state.
 if [ "$#" -gt 0 ]; then
@@ -132,33 +161,33 @@ if [ "$#" -gt 0 ]; then
     review)
       # aideos review <slug|mp4> [--film film.json] [--words words.json|narration.txt] [--out dir] [--no-ocr] [--json]
       # Exits 1 when a gate of the good-video rubric fails, 2 when the review could not run.
-      cd "$AIDEOS_DIR" && exec "$AIDEOS_DIR/node_modules/.bin/tsx" backend/cli.ts review "$@"
+      run_backend review "$@"
       ;;
     study)
       # aideos study <reference.mp4 ...> [--name n] [--out dir] [--words file] [--into film] [--json]
       # Measures local reference videos as numbers only (two methods per pixel metric) and writes a style bible and a look seed proposal. Local files only; never downloads.
       # The caller's directory is kept so relative reference paths mean what the user typed.
-      cd "$AIDEOS_DIR" && AIDEOS_CALLER_CWD="${AIDEOS_CALLER_CWD:-$OLDPWD}" exec "$AIDEOS_DIR/node_modules/.bin/tsx" backend/cli.ts study "$@"
+      export AIDEOS_CALLER_CWD="${AIDEOS_CALLER_CWD:-$PWD}"; run_backend study "$@"
       ;;
     compare)
       # aideos compare <ours.mp4> <reference.mp4> [--out dir] [--ours-words f] [--ref-words f] [--no-sheet] [--send-to film] [--json]
       # Compares one of our videos with a local reference as numbers only: a labelled contact sheet and a metric diff. Local files only; never downloads.
-      cd "$AIDEOS_DIR" && AIDEOS_CALLER_CWD="${AIDEOS_CALLER_CWD:-$OLDPWD}" exec "$AIDEOS_DIR/node_modules/.bin/tsx" backend/cli.ts compare "$@"
+      export AIDEOS_CALLER_CWD="${AIDEOS_CALLER_CWD:-$PWD}"; run_backend compare "$@"
       ;;
     verdict)
       # aideos verdict <slug> [publish|fix|reject] [--note "..."] [--json]
       # Records or displays the owner's own watch verdict in videos/<slug>/owner-verdict.json.
-      cd "$AIDEOS_DIR" && exec "$AIDEOS_DIR/node_modules/.bin/tsx" backend/cli.ts verdict "$@"
+      run_backend verdict "$@"
       ;;
     gemini-review)
       # gemini-review --json must keep npm lifecycle banners off stdout.
-      cd "$AIDEOS_DIR" && exec "$AIDEOS_DIR/node_modules/.bin/tsx" backend/cli.ts gemini-review "$@"
+      run_backend gemini-review "$@"
       ;;
     all-check)
       # aideos all-check <slug> [--reference <mp4>] [--rounds <n>] [--target <score>] [--agent claude|agy|codex|opencode] [--model <id>] [--allow-forbidden-model] [--wait]
       # Runs the whole video check (render long and reel, measured and Gemini review, fix, repeat); the agent
       # session it is run from does the fixing (a replacement agent only when no session is running). Also: all-check status|wait|round|frames|rollback|finish <slug>.
-      cd "$AIDEOS_DIR" && exec "$AIDEOS_DIR/node_modules/.bin/tsx" backend/cli.ts all-check "$@"
+      run_backend all-check "$@"
       ;;
     connect)
       # aideos connect <PAIRING-CODE> --agent claude|agy|codex|opencode [--url <studio api url>]
@@ -172,7 +201,7 @@ if [ "$#" -gt 0 ]; then
       shift || true
       case "$SUB" in
         check|build|brief)
-          cd "$AIDEOS_DIR" && exec "$AIDEOS_DIR/node_modules/.bin/tsx" backend/cli.ts "design-$SUB" "$@"
+          run_backend "design-$SUB" "$@"
           ;;
         --help|-h|help)
           design_usage
@@ -190,7 +219,7 @@ if [ "$#" -gt 0 ]; then
       shift || true
       case "$SUB" in
         status|add|exhibit)
-          cd "$AIDEOS_DIR" && exec "$AIDEOS_DIR/node_modules/.bin/tsx" backend/cli.ts "pictures-$SUB" "$@"
+          run_backend "pictures-$SUB" "$@"
           ;;
         *)
           echo "Usage: aideos pictures status <film>" >&2
@@ -206,7 +235,7 @@ if [ "$#" -gt 0 ]; then
       shift || true
       case "$SUB" in
         add|list|retire|rights)
-          cd "$AIDEOS_DIR" && AIDEOS_CALLER_CWD="${AIDEOS_CALLER_CWD:-$OLDPWD}" exec "$AIDEOS_DIR/node_modules/.bin/tsx" backend/cli.ts "assets-$SUB" "$@"
+          export AIDEOS_CALLER_CWD="${AIDEOS_CALLER_CWD:-$PWD}"; run_backend "assets-$SUB" "$@"
           ;;
         *)
           echo "Usage: aideos assets add <film> <video-or-image...> [--rights own|green|blocked|unknown] [--json]" >&2
@@ -223,7 +252,7 @@ if [ "$#" -gt 0 ]; then
       shift || true
       case "$SUB" in
         check|sheet)
-          cd "$AIDEOS_DIR" && exec "$AIDEOS_DIR/node_modules/.bin/tsx" backend/cli.ts character "$SUB" "$@"
+          run_backend character "$SUB" "$@"
           ;;
         *)
           echo "Usage: aideos character check <spec-or-id...> [--stamp] [--json]" >&2
@@ -238,10 +267,10 @@ if [ "$#" -gt 0 ]; then
       shift || true
       case "$SUB" in
         brief)
-          cd "$AIDEOS_DIR" && exec "$AIDEOS_DIR/node_modules/.bin/tsx" backend/cli.ts "look-brief" "$@"
+          run_backend "look-brief" "$@"
           ;;
         check)
-          cd "$AIDEOS_DIR" && exec "$AIDEOS_DIR/node_modules/.bin/tsx" backend/cli.ts "look-check" "$@"
+          run_backend "look-check" "$@"
           ;;
         --help|-h|help)
           look_usage
@@ -259,7 +288,7 @@ if [ "$#" -gt 0 ]; then
       shift || true
       case "$SUB" in
         fetch|verify|import)
-          cd "$AIDEOS_DIR" && exec "$AIDEOS_DIR/node_modules/.bin/tsx" backend/cli.ts audio "$SUB" "$@"
+          run_backend audio "$SUB" "$@"
           ;;
         --help|-h|help|"")
           audio_usage
@@ -278,6 +307,7 @@ if [ "$#" -gt 0 ]; then
     reel)
       case "${1:-}" in
         brief|check|build|--help|-h|help)
+          # Runs from the caller's directory (the project root is found from it), where `node --import tsx` cannot resolve tsx.
           exec "$AIDEOS_DIR/node_modules/.bin/tsx" "$AIDEOS_DIR/backend/cli.ts" reel "$@"
           ;;
         *)
