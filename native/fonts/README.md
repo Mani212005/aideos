@@ -4,10 +4,10 @@ File Description: Provenance of the three variable fonts the native renderer set
 
 # Native renderer fonts
 
-The Remotion render loads Geist, JetBrains Mono and Source Serif 4 Italic from Google Fonts through `@remotion/google-fonts`
-(`src/dl/remotionTokens.ts`). Each is served as one variable `woff2` file per Unicode subset, the same file for
+Geist, JetBrains Mono and Source Serif 4 Italic are the Google Fonts files the Remotion render once loaded through
+`@remotion/google-fonts`. Google serves each as one variable `woff2` file per Unicode subset, the same file for
 every weight. The native renderer must never fetch fonts, so it reads these vendored copies of exactly
-those files instead. The emitter (`backend/renderIr/emit.ts`) declares one font asset per weight it uses,
+those files. The emitter (`backend/renderIr/emit.ts`) declares one font asset per weight it uses,
 all pointing at the same file, and the renderer sets the variable font's `wght` axis to that weight, as a
 browser does for `font-weight`.
 
@@ -22,8 +22,8 @@ Each `.ttf` is the upstream `woff2` unpacked losslessly to plain sfnt with fontT
 outlines, metrics and kerning are the upstream ones. Only the `latin` subset is vendored: text outside it
 has no glyph, since the renderer disables font fallback.
 
-If a Remotion upgrade changes the URLs above (see `getInfo()` of `@remotion/google-fonts/Geist` and
-`.../JetBrainsMono` and `.../SourceSerif4`, the `italic` fonts), download the new `latin` files and unpack them the same way.
+To refresh a font, download the new `latin` file from Google Fonts (the `wght` variable file of the family, the `italic`
+one for Source Serif 4) and unpack it the same way.
 
 All three fonts are licensed under the SIL Open Font License 1.1: `Geist-OFL.txt`, `JetBrainsMono-OFL.txt`, `SourceSerif4-OFL.txt`.
 Source Serif 4 is Copyright 2014 - 2023 Adobe, with Reserved Font Name 'Source'; the licence text is the upstream one

@@ -433,8 +433,8 @@ async function startBrollJob(filmId: string, shotId: string, promptText: string,
           current.finishedAt = Date.now();
 
           // Auto-wire footage into the film so it persists immediately. videos/<id>/film.json
-          // is the authoritative copy the editor Player reads; src/dl/films/<id>.ts is kept in
-          // sync too since it's what Remotion's CLI render/activeFilm bundle reads.
+          // is the authoritative copy the editor reads; the store keeps the generated
+          // src/dl/films/<id>.ts shadow in step with it.
           try {
             wireStudioFootage(filmId, shotId, relPath, promptText);
             traceBus.recordStep({
@@ -2206,7 +2206,7 @@ function setupApiMiddlewares(server: { middlewares: any }): void {
             syncNarrationLog(newPkgDir, 'user');
 
             // 2. Create videos/<id>/film.json (authoritative, read by the editor Player) and
-            // src/dl/films/<id>.ts (for Remotion's CLI render/activeFilm bundle) in one store write.
+            // its generated src/dl/films/<id>.ts shadow in one store write.
             const { film: createdFilm } = writeFilm(cleanId, newFilm);
 
             // 3. Point activeFilm.ts to new film

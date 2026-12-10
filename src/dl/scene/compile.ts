@@ -4,7 +4,7 @@
  * layering (D5), and camera tracks into dense execution data. The legacy 2D actors and SVG sub-group rotation are retired
  * (the scene schema refuses both).
  * Inputs and outputs: raw Scene data and animation tracks -> compiled dense per-frame animation state.
- * Used by: src/dl/scene/SceneClip.tsx, backend/scene/compile.test.ts.
+ * Used by: backend/renderIr/emit.ts, backend/scene/renderStill.ts, backend/stageTimeline.ts, backend/designCheck, backend/deliveryGround.ts, backend/visionJudge/sampler.ts, backend/scene/compile.test.ts.
  */
 
 import { DEFAULT_FPS } from "../defaults";

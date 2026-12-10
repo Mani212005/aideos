@@ -4,7 +4,7 @@
  * every part of it, which ink reads on the accent fill, and when and how deep the SUBSCRIBE pill presses. A plain module like
  * fullScreenHeroLayout.ts, with no Remotion imports, so it is unit testable.
  * Inputs and outputs: format, frame size, rectangles to avoid and the card copy -> EndCardLayout (card rect, slot and part sizes).
- * Used by: src/dl/EndCard.tsx, backend/renderIr/emit.ts, backend/endCardLayout.test.ts.
+ * Used by: backend/renderIr/emit.ts, backend/endCardLayout.test.ts.
  */
 
 import type { Format } from "./tokens";

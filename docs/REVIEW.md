@@ -138,12 +138,11 @@ passes but a non-gate criterion failed, it reads `GATES PASSED WITH <n> NON-GATE
 For a film with configured soundtrack music, criterion 12 measures music against narration from the
 review mixer's isolated stems, considering only 400 ms windows with any speech overlap according to
 the shared voice activity timeline documented in [Audio Library and Management Commands](AUDIO_LIBRARY.md#2-soundtrack-mixing).
-The stems are the mix the film ships with. A film the native renderer draws (`nativeSupport` accepts it) has its narration
-and music buses split from the emitter's resolved audio and mixed by `aideos-encode --mix-wav` (see
-[NATIVE_ENCODE.md](NATIVE_ENCODE.md#stems-without-a-picture---mix-wav)): no Remotion and no browser. A film `nativeSupport`
-refuses, such as one with a still-image hero, or a machine without the built native binaries, keeps the Remotion
-`ReviewAudio` render for its stems. Both mixers play a mono narration at -3.01 dB per channel (the pan law of Remotion's
-plain Audio tag), so the native and Remotion stem pairs of the same film read the narration alike. Missing or unusable stem data fails the mix criterion instead of silently passing it. A window that ffmpeg reports as `-inf` (digital silence) counts as zero energy, not as unusable data. A film with no music skips this part
+The stems are the mix the film ships with: the narration and music buses are split from the emitter's resolved audio
+and mixed by `aideos-encode --mix-wav` (see [NATIVE_ENCODE.md](NATIVE_ENCODE.md#stems-without-a-picture---mix-wav)),
+with no browser, and a mono narration plays at -3.01 dB per channel, as in the delivered film. A film `nativeSupport`
+refuses, such as one with a still-image hero, is not delivered and has no stems; it, and a machine without the built
+native binaries, gets an unavailable measurement with the reason. Missing or unusable stem data fails the mix criterion instead of silently passing it. A window that ffmpeg reports as `-inf` (digital silence) counts as zero energy, not as unusable data. A film with no music skips this part
 of the criterion. MP4 loudness and true peak are measured from the delivered file, including any
 post-render mastering. The delivery master targets -16 LUFS integrated within 0.5 LU and -1 dBTP;
 the review rubric keeps its wider -18 to -14 LUFS acceptance window.
@@ -338,11 +337,10 @@ aideos all-check status hnsw                              # rounds so far
    `launch.sh` exports the caller's `HOME`, `PATH`, `AIDEOS_VIDEOS_DIR` and review model variables before starting
    the agent. Each Gemini review remains a bounded headless `agy -p` child process.
 4. **The agent runs the loop** with these commands (all `aideos all-check <sub> <slug>`, also spelled
-   `all-check-<sub>`): `round --format long|reel|both` renders the film (natively when the native renderer supports it, else through Remotion), backs up `film.json`
+   `all-check-<sub>`): `round --format long|reel|both` renders the film natively, backs up `film.json`
    and the reel package (`all-check/backups/`), runs the measured review and the Gemini review (the measured `review.json` or `review.reel.json` is handed to
    the reviewer as context), runs the cross-review for the long cut when `--reference` was given, and extracts stills
-   every 4 s. A render that falls back to Remotion points it at the requested film package and restores the previous active-film
-   selection afterward, including when rendering fails. `frames --round N --format F --clean | --issue "..."` records the agent's own frame check;
+   every 4 s. `frames --round N --format F --clean | --issue "..."` records the agent's own frame check;
    `rollback --round N` restores a backup; `finish` closes the run. Order: long until it passes, then reel, then one
    final `round --format both`. Two rules are enforced by the tool, not the prompt: a round that scores lower than
    the best earlier round (compared on the formats both measured) restores that round's `film.json` and reel package automatically
@@ -483,7 +481,7 @@ text does not need a desktop bus. The browser still has its existing 25 second d
   Server mode uses the film's recorded agent session (claude only, headless), else the optional `videoModels.generation` override, through `backend/aideosConfig.ts`; with neither, or when the recorded harness is not Claude or its model is unusable, it prints one notice line and falls back to agent or inline delivery (`generationCallerOrNull`) rather than failing. Node tests skip live
   agent delivery while retaining the inline stop behavior; choose templates explicitly for legacy
   compiler tests. See [docs/PRODUCTION_PIPELINE.md](PRODUCTION_PIPELINE.md) for resume semantics.
-- Any module the editor dev server can reach (vite.config imports the pipeline) must be safe to bundle as ESM: no bare `require.main === module` guards (use the `typeof require` form in `backend/scene/buildSvgSources.ts`) and no Remotion bundler or renderer imports (which is why `backend/sceneKit/reviewStills.ts` is not re-exported from the kit index).
+- Any module the editor dev server can reach (vite.config imports the pipeline) must be safe to bundle as ESM: no bare `require.main === module` guards (use the `typeof require` form in `backend/scene/buildSvgSources.ts`) and no module that runs the renderer binary (which is why `backend/sceneKit/reviewStills.ts` is not re-exported from the kit index).
 - Build new scene films on `backend/sceneKit/` and add any new standard rule the captain approved to the check (with a failing case in `designCheck.test.ts`), not only to a prompt.
 - Template charts and visual blocks carry no canned data. `backend/pipeline/deviceData.ts` has a text model (Gemini, `AIDEOS_GEMINI_MODEL`) write each chart's contents from its beat in one batched request, and refuses any block that fails the schema or shows a word or number the beat never says; a refused chart leaves the beat on its text card. `buildBlocksForPrimitive` in `backend/scriptIntake.ts` never invents stand-ins (`StatCounter` requires narrated numbers, `CodeBlock` requires inline code, and `ProgressBar` requires explicit percentages, falling back to `TextReveal` otherwise). StatCounter is still read straight from the narration. Why each shot got its visual lands in `videos/<id>/design/visual-choices.json`.
 - The studio shows a film's design in Look > Design (`editor/src/components/DesignView.tsx`, from `/api/design/:id` in `backend/designSpec/shotTools.ts`, and `POST /api/design/:id` sends a `design_film` task to the connected agent; the studio has no shot inspector, so the Look lens's Ask box is its only agent box). Tests may call `dispatchTask`: the default tmux effect is disabled under tests. Inject a fake tmux runner to test pane delivery.

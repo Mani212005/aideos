@@ -3,7 +3,7 @@
  * arc length, shared by the Remotion component and the native emitter so both draw the same path and dash it the same way.
  * Pure: no React or Node imports.
  * Inputs and outputs: points in the plot's own units -> the path data, a point at a fraction of the curve, and the length.
- * Used by: src/dl/primitives.tsx (Plot), backend/renderIr/emitPlot.ts.
+ * Used by: backend/renderIr/emitPlot.ts.
  */
 
 export type Pt = { x: number; y: number };

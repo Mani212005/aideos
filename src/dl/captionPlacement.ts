@@ -1,7 +1,7 @@
 /**
  * File Description: Shared caption placement geometry and carry-forward for owner-controlled film settings.
  * Inputs and outputs: film, format, scope and pointer deltas -> safe card rectangles and updated films.
- * Used by: FilmView, studio caption controls, film writers, design checks and review.
+ * Used by: the native emitter (backend/renderIr), studio caption controls, film writers, design checks and review.
  */
 import type {
   CaptionPlacement,

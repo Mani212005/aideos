@@ -1,7 +1,7 @@
 /**
  * File Description: The Render IR emitter (R4 of the native renderer plan, P4.1 to P4.3 for the Three stage): turns one format of a scene film (film.json, its scene and SVG artwork, the delivery timeline and the layout tokens) into an `aideos.render/1` document the native renderer draws, an `aideos.render/2` document when the film has a Three stage (its stage3d node and mesh file come from emitStage3d.ts), or an `aideos.render/3` document when it places pictures (the illustrated stage: each raster asset becomes an image node over its pinned PNG). A node-graph film (no scene) has its canvas emitted as an `aideos.render/5` document (emitNodeGraph.ts, Phase 2 P2.2b, on for render jobs since P2.2c) under the flat camera, or as an `aideos.render/10` document with the canvas's 3D projection when a shot is seen through a CSS 3D camera angle (P2.3). A film whose card draws a Plot is written as `aideos.render/8` (an svg node in the overlay, emitPlot.ts, P2.8a); a film with footage as `aideos.render/9` (emitFootage.ts, P2.7); a film with an image overlay clip as `aideos.render/11` (an image node in the overlay, emitOverlayClips.ts, P2.7b); a film whose footage hero sits on an anchored panel that is not the whole frame as `aideos.render/12` (the panel's group clip, P2.7c), and the sound of imported video clips and footage heroes is mixed with the rest (emitClipLanes.ts, P2.7b). Every number is resolved here from the same modules the Remotion render reads (scene compiler clip semantics, camera track, `layoutFor`, `getEndCardLayout`, `deliveryTimeline`, motion constants), so the native picture follows the authored film rather than a second description of it. Text is measured with the native renderer's own fonts through an injected measurer, so layout and drawing share one set of metrics. Films that use something the native renderer does not draw yet are refused with every reason listed (`nativeSupport`), which is what lets callers fall back to Remotion.
  * Inputs and outputs: a Film, a format, the scene's SVG sources, a text measurer and whether the chapter rail shows (`showRail`, default true) -> a validated RenderIr plus the package files it references (fonts, artwork, audio) and the reasons a film is not supported.
- * Used by: backend/nativeRenderer.ts (prepare), backend/rendererSelection.ts (nativeSupport), backend/renderIr/emit.test.ts, backend/renderIr/emitNodeGraph.test.ts, backend/renderIr/stage3d.test.ts.
+ * Used by: backend/nativeRenderer.ts (prepare), backend/review/music.ts and backend/sceneKit/reviewStills.ts (nativeSupport), backend/renderIr/emit.test.ts, backend/renderIr/emitNodeGraph.test.ts, backend/renderIr/stage3d.test.ts.
  */
 
 import { normalizeFilmSoundtrack, type Block, type Film, type Shot } from "../../src/dl/schema";
@@ -162,7 +162,7 @@ function firstUnmeasuredBodyChar(text: string): string | undefined {
  * Phase 1 covers SVG scene films: the stage, the camera, `frame` text cards (TextReveal, StatCounter),
  * the chapter rail, the burned-in kinetic captions, the end card and the narration. Phase 4 adds the Three stage
  * (P4.1 carries it in the IR, P4.2 and P4.3 draw it in the cel treatment with any number of performers, P4.4 draws
- * the dots-v1 treatment too). Everything else stays with Remotion for now.
+ * the dots-v1 treatment too). Everything else is refused: a film with a reason here cannot be rendered.
  * This film-only check cannot predict failures that require SVG source, evaluated Three-stage data, generated IR,
  * or the native measurer's response. Those failures still surface during preparation.
  */
@@ -214,8 +214,8 @@ export function nativeSupport(film: Film, format: NativeFormat): string[] {
     const shot = t.shot;
     // P2.7 and P2.7c: a full-screen AnalogyInset playing a video (the footage hero `footageWiring.ts` wires a B-roll or an
     // imported clip into) on a `frame` or `anchor` stage is drawn natively; it covers its whole panel (z-index 50, clipped by
-    // the panel), so the shot's other blocks are never seen and are not checked. Every other AnalogyInset form stays
-    // on Remotion. A shot marked `needsFootage` with no clip wired in yet draws as any other shot (Film.tsx never reads the flag).
+    // the panel), so the shot's other blocks are never seen and are not checked. Every other AnalogyInset form is
+    // refused. A shot marked `needsFootage` with no clip wired in yet draws as any other shot (Film.tsx never reads the flag).
     if (frameLayout && (format === "long" || format === "reel")) reasons.push(...analogyInsetReasons(film, shotTimeline, t, format, Number(frameLayout.label(14).fontSize), frameLayout.margin.left, frameSize));
     if (shot.stage === "none") {
       // P2.5e: Film.tsx's `Stage` draws nothing for a `none` stage, so its blocks never reach the frame (the screenplay

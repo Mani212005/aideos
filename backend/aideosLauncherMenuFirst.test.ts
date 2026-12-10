@@ -51,7 +51,8 @@ function makeSandbox(tmp: string, channel: Channel): Sandbox {
   for (const dir of [path.join(project, "bin"), path.join(project, "editor"), path.join(project, "scripts"), path.join(project, "node_modules/.bin"), home, shims]) {
     fs.mkdirSync(dir, { recursive: true });
   }
-  fs.writeFileSync(path.join(project, "remotion.config.ts"), "");
+  fs.mkdirSync(path.join(project, "backend"), { recursive: true });
+  fs.writeFileSync(path.join(project, "backend/cli.ts"), "");
   fs.writeFileSync(path.join(project, "scripts/channel.ts"), "");
   fs.writeFileSync(path.join(project, "package.json"), JSON.stringify({ name: "fake-aideos" }));
   fs.copyFileSync(path.join(ROOT, "bin/aideos"), path.join(project, "bin/aideos"));

@@ -1,7 +1,7 @@
 /**
  * File Description: Runs an encoder subprocess with progress, disk reserve protection and process-tree cancellation.
  * Inputs and outputs: command, signal and output path -> process completion or a diagnostic error.
- * Used by: the Remotion renderer adapter and pipeline render compatibility entry point.
+ * Used by: backend/nativeRenderer.ts (every render), backend/exportJobs.ts and its test, backend/farm/worker.ts and backend/journeys/j12_render_disk.journey.ts (the reserve).
  */
 
 import { environment } from "./env";

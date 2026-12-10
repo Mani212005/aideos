@@ -51,7 +51,7 @@ function compileStageLayer(scene: Scene): CompiledScene {
   return compileScene(layer, { clockMs: 0 });
 }
 
-// Lists the frames where FilmView draws shot blocks or timed clips over or behind the stage; their animation is not compiled, so their presence counts as motion.
+// Lists the frames where the film draws shot blocks or timed clips over or behind the stage; their animation is not compiled, so their presence counts as motion.
 function overlayMotion(film: Film, shots: TimedShot[]): Array<{ from: number; to: number }> {
   const clipRange = (clip: { position: number; start: number; end: number }) => {
     const from = Math.round(clip.position * film.fps);

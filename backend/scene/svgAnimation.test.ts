@@ -1,8 +1,8 @@
 /**
- * File Description: Test suite for the declarative custom SVG animation engine (A-1 through A-17).
+ * File Description: Test suite for the declarative custom SVG animation engine (A-1 through A-17; A-16, the Remotion entry point, went with Remotion).
  * Covers the SVG document parser, timeline validation and compilation, hold-and-evolve continuity,
  * staggered staged entry, draw-on reveals, render-time element identity and id namespacing,
- * byte-for-byte render determinism, the Remotion entry point, compiled
+ * byte-for-byte render determinism and compiled
  * opacity winning over an authored opacity attribute. The opt-in frame strip lives in
  * backend/live/svgAnimation.live.ts.
  * Inputs and outputs: SVG animation clips and easing curves -> test assertions.
@@ -34,7 +34,6 @@ import { renderFrameSvgMarkup } from "./renderStill";
 import { renderSvgNodes } from "../../src/dl/scene/svgReact";
 import React from "react";
 import ReactDOMServer from "react-dom/server";
-import { SceneClip } from "../../src/dl/scene/SceneClip";
 import { SceneView } from "../../src/dl/scene/SceneView";
 
 import { DIAGRAM_SVG, makeDemoScene, makeDemoTimeline } from "../testSupport/svgAnimation";
@@ -331,40 +330,6 @@ test("A-13: rendering is frame-driven and reproducible byte for byte", () => {
     renderFrameSvgMarkup(first.frames[0], { svgSources: assets.svgSources }),
     renderFrameSvgMarkup(first.frames[70], { svgSources: assets.svgSources }),
   );
-});
-
-// A-16: The Remotion entry point renders the scene frame that the composition frame selects.
-test("A-16: SceneClip renders the scene frame for the current composition frame", () => {
-  const scene = makeDemoScene();
-  const assets = loadSceneAssets(scene);
-
-  const renderAt = (_frame: number) =>
-    ReactDOMServer.renderToStaticMarkup(
-      React.createElement(SceneClip, {
-        scene,
-        svgSources: assets.svgSources,
-        startFrame: 0,
-        width: 960,
-        height: 540,
-        compileOptions: { clockMs: 0 },
-      }),
-    );
-
-  // Outside a Remotion composition the frame falls back to 0, so this proves the scene renders
-  // at all; the frame-selection maths is asserted directly below.
-  const atZero = renderAt(0);
-  assert.ok(atZero.includes('viewBox="0 0 1920 1080"'), "Scene coordinate space must drive the viewBox");
-  assert.ok(atZero.includes('width="960"'), "Output pixel size must be independent of the scene size");
-  assert.ok(atZero.includes('id="node-model--diagram"'));
-
-  // The same scene compiled directly agrees with what SceneClip would show at each frame.
-  const compiled = compileScene(scene, { clockMs: 0 });
-  assert.equal(compiled.durationFrames, 120);
-  const clampedLocalFrame = (frame: number, startFrame: number) =>
-    Math.min(compiled.durationFrames - 1, Math.max(0, frame - startFrame));
-  assert.equal(clampedLocalFrame(0, 30), 0, "Frames before the clip starts hold the first frame");
-  assert.equal(clampedLocalFrame(45, 30), 15);
-  assert.equal(clampedLocalFrame(500, 30), 119, "Frames past the end hold the last frame");
 });
 
 // A-17: An authored opacity attribute and a clip that drives opacity must not fight each other.

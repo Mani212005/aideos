@@ -1,10 +1,8 @@
 /**
  * File Description: Review stills for the design check.
  * Renders one wide-cut still just past the middle of every shot plus the reel at the first, middle and
- * last shots. A film the native renderer draws gets them from `aideos-render` on its emitted Render IR (no
- * browser starts). A film it refuses keeps the Remotion route: the bundle is pointed at the film and then
- * whichever film was active is restored, so checking a design never changes what the studio or the CLI
- * renders by default.
+ * last shots, from `aideos-render` on the film's emitted Render IR (no browser starts). A film the native
+ * renderer cannot draw gets no stills: the render throws, naming why. The active film is never touched.
  * Inputs and outputs: video package slug -> rendered review PNG stills across wide and reel formats.
  * Used by: backend/cli.ts.
  */
@@ -14,9 +12,8 @@ import { REPO_ROOT as repositoryRoot } from "../paths";
 import path from "node:path";
 import fs from "node:fs";
 import { parseFilm } from "../../src/dl/schema";
-import { readActiveFilmSource, restoreActiveFilmSource, setActiveFilm } from "../pipeline/filmStore";
 import { FPS } from "../sceneKit";
-import { logStillsOnRemotion, midShotPicks, renderNativeReviewStills, renderReviewStills, type StillPick } from "../sceneKit/reviewStills";
+import { midShotPicks, renderReviewStills, type StillPick } from "../sceneKit/reviewStills";
 import { resolvePackageDir } from "../videoPackageLoader";
 
 const REPO_ROOT = repositoryRoot;
@@ -40,15 +37,5 @@ export async function renderFilmReviewStills(filmId: string, scale = 0.5): Promi
     picks.push({ composition: "Reel", frame: Math.round(span.from + (span.to - span.from) * 0.55), name: `reel-${i + 1}-${id}` });
   });
 
-  const outDir = path.join(REPO_ROOT, ".frames", filmId);
-  const refusals = await renderNativeReviewStills(film, picks, outDir, scale);
-  if (refusals === null) return outDir;
-  logStillsOnRemotion(`design-check ${filmId}`, refusals);
-  const previous = readActiveFilmSource();
-  setActiveFilm(filmId);
-  try {
-    return await renderReviewStills(picks, outDir, scale);
-  } finally {
-    restoreActiveFilmSource(previous);
-  }
+  return renderReviewStills(film, picks, path.join(REPO_ROOT, ".frames", filmId), scale);
 }

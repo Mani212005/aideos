@@ -29,9 +29,8 @@ CompiledFrame.camera              dense per-frame camera state
 | Scene compiler (threads timelines onto frames) | `compile.ts` |
 | Camera track compiler and motion stats | `cameraTrack.ts` |
 | Scene contract: the one Zod schema (hierarchy, tracks, camera track) and the types derived from it | `schema.ts`, `types.ts` |
-| Renderer (with camera transform) | `SceneView.tsx` |
-| Remotion entry point | `SceneClip.tsx` |
-| Whole-film stage | `../SceneStage.tsx` |
+| Still renderer (with camera transform; review stills through headless Chrome) | `SceneView.tsx` |
+| Whole-film render (the native renderer) | `../../../backend/renderIr/emit.ts` |
 | Stage camera projection & output viewports | `projection.ts` |
 | Scene-film kit (Canvas, Timeline builder, camera authoring) | `../../../backend/sceneKit/` |
 | Picture assets (the illustrated stage): element id, drawn box, declaration checks | `raster.ts` |
@@ -249,11 +248,9 @@ docs/GOOD_VIDEO.md, "Pictures" and "Supplied pictures (exhibits)".
 ## Determinism
 
 - No `Date`, no `Math.random`, no CSS transitions, no SMIL. The frame index is the only time input.
-- `SceneClip.tsx` holds Remotion capture readiness across an SVG paint boundary after each frame
-  commit. Keep this barrier for DOM paint readiness. It cannot make Chromium's fractional-DPR
-  surface readback deterministic: even a frozen SVG can rasterize its thin plate border differently
-  between captures. The journey frame harness uses Remotion's DPR-1 view capture for scaled PNGs;
-  `backend/journeys/j9_svg_repeatability.journey.ts` requires exact cold-render equality.
+- The native renderer draws every frame on its CPU reference raster, so a frame is a pure function of
+  the film and the frame index; `backend/journeys/j9_svg_repeatability.journey.ts` requires exact
+  cold-render equality.
 - All emitted numbers are quantized to 4 decimal places, and `-0` is normalized to `0`.
 - `compileScene({ clockMs })` pins the diagnostic `meta.compiledAt` / `meta.compileTimeMs`, which
   makes the whole `CompiledScene` byte-identical across runs. Without it only `meta` differs.
@@ -270,7 +267,7 @@ frame duration within 50ms of its audio duration.
 ### Scene graph and custom SVG animation
 
 - The scene engine renders a static `.svg` asset plus a separate declarative animation timeline. The clip format, its rules and the determinism contract are documented in [src/dl/scene/README.md](README.md); read that before touching `src/dl/scene/**`.
-- `src/dl/scene/**` is browser bundle code and must stay free of Node imports, because Remotion bundles it. The filesystem half lives in `backend/scene/validateSceneNode.ts` and `backend/scene/loadSceneAssets.ts`, which are the Node-only modules by design. `SceneView` therefore takes asset source text as a prop rather than reading it.
+- `src/dl/scene/**` must stay free of Node imports. The filesystem half lives in `backend/scene/validateSceneNode.ts` and `backend/scene/loadSceneAssets.ts`, which are the Node-only modules by design. `SceneView` therefore takes asset source text as a prop rather than reading it.
 - Rasterize review stills with headless Chrome via `backend/scene/renderStill.ts`, never `qlmanage`: qlmanage ignores the document aspect ratio and emits a square thumbnail, so stills made with it are a misleading record of the frame. `renderFrameStill` verifies the PNG dimensions and throws if they are wrong.
 
 ### Scene films (a film whose canvas is a scene)
@@ -291,9 +288,10 @@ frame duration within 50ms of its audio duration.
 - One `Scene` spans the whole film, not one per shot. That is what makes continuity real, because
   the engine holds each element's last value until another clip takes over. Shots then carry only
   the text cards that overlay it.
-- `SceneView` is pure and cannot read disk, so committed assets reach the Remotion bundle through
-  the generated, gitignored `src/dl/scene/assets/svgSources.generated.ts`. Regenerate it with
-  `bun run ensure:generated` whenever a `visuals/*.svg` changes.
+- `SceneView` is pure and cannot read disk, so its callers load committed assets with
+  `backend/scene/loadSceneAssets.ts` and pass their source text in. The generated, gitignored
+  `src/dl/scene/assets/svgSources.generated.ts` (regenerate it with `bun run ensure:generated` whenever a
+  `visuals/*.svg` changes) is no longer read by a renderer since Remotion's removal.
 - Compose a scene film on a **square** scene space (1920 x 1920). Each format takes a 1080-wide
   strip through the centre, so the shared safe area is the centre 1080 square; the wide cut also
   sees the left and right wings, and the reel also sees the top and bottom bands. `SceneStage`

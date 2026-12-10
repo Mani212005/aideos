@@ -1,17 +1,16 @@
 /**
- * File Description: Renders review stills of any scene film as it ships: natively when the native renderer draws the
- * film, else from its Remotion compositions.
+ * File Description: Renders review stills of any scene film as it ships, through the native renderer.
  * Run as `npx tsx backend/sceneKit/reviewFrames.ts <slug> [frame...]`. With no frames it takes one
  * frame just past the middle of every shot; otherwise it takes the frame numbers given. Unlike the
  * quick preview this goes through the full film compositor, so the chapter rail and its scrim are in
  * the picture, which is how the film actually ships. Stills land in .frames/<slug>/review.
- * Inputs and outputs: slug and frame numbers -> rendered review PNG stills (native, or Remotion for a film it refuses).
+ * Inputs and outputs: slug and frame numbers -> rendered review PNG stills (an error naming why for a film the native renderer refuses).
  * Used by: CLI entry point (npx tsx backend/sceneKit/reviewFrames.ts).
  */
 
 import * as path from "path";
 import { shotFrames } from "./timing";
-import { logStillsOnRemotion, midShotPicks, renderNativeReviewStills, renderReviewStills, type StillPick } from "./reviewStills";
+import { midShotPicks, renderReviewStills, type StillPick } from "./reviewStills";
 import { readFilm } from "../pipeline/filmStore";
 import { readVoiceoverTiming } from "./voiceover";
 
@@ -22,10 +21,8 @@ export async function reviewFilmFrames(slug: string, frames: number[] = [], scal
     frames.length > 0 ? frames.map((frame) => ({ composition: "Long", frame, name: `f${String(frame).padStart(5, "0")}` })) : midShotPicks(spans, "Long");
   const outDir = path.resolve(__dirname, "../../.frames", slug, "review");
   const film = readFilm(slug);
-  const refusals = film ? await renderNativeReviewStills(film, picks, outDir, scale) : ["the film package has no film.json"];
-  if (refusals === null) return outDir;
-  logStillsOnRemotion(slug, refusals);
-  return renderReviewStills(picks, outDir, scale);
+  if (!film) throw new Error(`the film package ${slug} has no film.json`);
+  return renderReviewStills(film, picks, outDir, scale);
 }
 
 if (typeof require !== "undefined" && require.main === module) {

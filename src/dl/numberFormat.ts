@@ -1,7 +1,7 @@
 /**
  * File Description: Formats numeric values for compact display in animated counters.
  * Inputs and outputs: numeric value -> compact magnitude label or plain digits.
- * Used by: src/dl/primitives.tsx and backend/reelCut/constraints.ts.
+ * Used by: backend/renderIr/emit.ts and backend/reelCut/constraints.ts.
  */
 
 // Formats a counter value with the compact thresholds used by the film design system.

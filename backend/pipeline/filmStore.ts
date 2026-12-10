@@ -1,7 +1,8 @@
 /**
  * File Description: Reads and writes video packages for the backend and the studio server. A film lives in two places -
  * videos/<slug>/film.json (authoritative, what the editor's Player and the package loader read)
- * and src/dl/films/<slug>.ts (the generated shadow Remotion's CLI render bundles). AGENTS.md
+ * and src/dl/films/<slug>.ts (the generated shadow made for Remotion's CLI bundle; no renderer reads it since Remotion's
+ * removal, and src/dl/activeFilm.ts still names the active film through it). AGENTS.md
  * requires the two never be written independently, so every film write goes through writeFilm here.
  * A film.json that exists but does not parse is an error (CorruptFilmError), never a silent read of the older shadow.
  * Inputs and outputs: slug and Film manifest -> writes film.json and src/dl/films shadow; slug -> Film and its revision.

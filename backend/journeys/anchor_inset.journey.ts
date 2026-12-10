@@ -1,5 +1,5 @@
 /**
- * File Description: Journey for Phase 2 step P2.4 of the native renderer (slice 6 of the Remotion removal): an anchored panel (`stage: "anchor"`, the panel Film.tsx grows out of the node a shot looks at) over a scene film and over a node-graph canvas, and a Three stage on a textured theme, are drawn natively instead of falling back to Remotion, and look the same. The anchored panels are measured still (on a cut and on the first shot) and moving (growing out of their seed over a camera move with their content fading in, standing, and shrinking back over the shot's last 420 ms, their content clipped), and under the end card. For each fixture the renderer choice in `auto` must pick native in both formats, and its native frames must match their committed native goldens (frozen from the last Remotion parity run, where every one met the 0.995 SSIM stage bar of the native parity reports) at the strict golden tolerance on every measured frame, none left out.
+ * File Description: Journey for Phase 2 step P2.4 of the native renderer (slice 6 of the Remotion removal): an anchored panel (`stage: "anchor"`, the panel Film.tsx grows out of the node a shot looks at) over a scene film and over a node-graph canvas, and a Three stage on a textured theme, are drawn natively instead of falling back to Remotion, and look the same. The anchored panels are measured still (on a cut and on the first shot) and moving (growing out of their seed over a camera move with their content fading in, standing, and shrinking back over the shot's last 420 ms, their content clipped), and under the end card. For each fixture the native renderer must prepare it in both formats (its emitter and loader accept it), and its native frames must match their committed native goldens (frozen from the last Remotion parity run, where every one met the 0.995 SSIM stage bar of the native parity reports) at the strict golden tolerance on every measured frame, none left out.
  * Inputs and outputs: test_fixtures/packages/anchor-panels, node-graph-anchors and three-blueprint, the release binary and the committed goldens in backend/journeys/goldens/ -> pass, or a failure naming every film, format and frame that changed, with the frame and its golden saved under .ci-artifacts/.
  * Used by: npm run test:journeys and the CI journeys job (which builds the binary first). Skips when the binary is not built unless CI or AIDEOS_NATIVE_TESTS_REQUIRED=1.
  */
@@ -9,11 +9,9 @@ import path from "node:path";
 import { journey } from "./harness";
 import { nativeJourneyProblem, nativeJourneysRequired, renderNativeFrame, stageNativePackage } from "./nativeFrames";
 import { matchNativeGolden } from "./nativeGoldens";
-import { createSelectedRenderer } from "../rendererSelection";
 import { createNativeRenderer } from "../nativeRenderer";
 import { readFilm } from "../pipeline/filmStore";
 import type { NativeFormat } from "../renderIr/emit";
-import type { Renderer } from "../renderJob";
 
 /** The measured frames of each fixture per format. */
 const FIXTURES: { slug: string; frames: Record<NativeFormat, number[]> }[] = [
@@ -38,17 +36,14 @@ journey("anchor panels and Three textures: anchored panels over a scene and a no
     const film = readFilm(slug);
     assert.ok(film, `the ${slug} fixture package is missing`);
 
-    // The renderer choice: before P2.4 an anchored panel or a textured Three stage sent the film to Remotion.
-    const messages: string[] = [];
-    const remotion: Renderer = { name: "remotion", prepare: () => assert.fail("Remotion must not render a film the native renderer can draw"), checkDiskBudget: async () => {}, render: async () => {} };
+    // The native renderer prepares the film (its emitter and loader accept it): before P2.4 an anchored panel or a textured Three stage sent the film to Remotion.
     const never = new AbortController().signal;
     for (const format of ["long", "reel"] as const) {
-      const renderer = createSelectedRenderer({ mode: "auto", remotion: () => remotion, native: () => createNativeRenderer(), onChoice: (_c, message) => messages.push(message) });
+      const renderer = createNativeRenderer();
       const out = path.join(ctx.workDir, slug, "renders", `${format}.mp4`);
       await renderer.prepare!({ film, format, outPath: out, profile: "draft" }, { signal: never, forceSignal: never, onOutput: () => {} });
       await renderer.cleanup?.();
     }
-    assert.deepEqual(messages, [`long: native renderer draws "${slug}"`, `reel: native renderer draws "${slug}"`]);
 
     // Every measured frame of both formats is compared; the failures are collected so one run names them all.
     for (const format of ["long", "reel"] as const) {

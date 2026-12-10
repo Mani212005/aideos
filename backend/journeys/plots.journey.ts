@@ -1,5 +1,5 @@
 /**
- * File Description: Journey for Phase 2 step P2.8a of the native renderer: a scene film whose devices are Plots (the one device of an inset panel that opens on a camera move, its y label cut by the plot's own box as Chrome clips an svg element; and a headline over a Plot on the frame stage) is drawn natively, each plot an svg node in the Render IR `/8` overlay, instead of falling back to Remotion, and looks the same as its line draws on and its dot travels. The renderer choice in `auto` must pick native for test_fixtures/packages/plots in both formats, and its native frames must match their committed native goldens (frozen from the last Remotion parity run, where every one met the 0.995 SSIM stage bar of the native parity reports) at the strict golden tolerance on every measured frame, none left out: the inset opening and its line drawing on, the device card entering and drawing on, the shots around them, and the end card.
+ * File Description: Journey for Phase 2 step P2.8a of the native renderer: a scene film whose devices are Plots (the one device of an inset panel that opens on a camera move, its y label cut by the plot's own box as Chrome clips an svg element; and a headline over a Plot on the frame stage) is drawn natively, each plot an svg node in the Render IR `/8` overlay, instead of falling back to Remotion, and looks the same as its line draws on and its dot travels. The native renderer must prepare test_fixtures/packages/plots in both formats (its emitter and loader accept it), and its native frames must match their committed native goldens (frozen from the last Remotion parity run, where every one met the 0.995 SSIM stage bar of the native parity reports) at the strict golden tolerance on every measured frame, none left out: the inset opening and its line drawing on, the device card entering and drawing on, the shots around them, and the end card.
  * Inputs and outputs: test_fixtures/packages/plots, the release binary and the committed goldens in backend/journeys/goldens/ -> pass, or a failure naming every format and frame that changed, with the frame and its golden saved under .ci-artifacts/.
  * Used by: npm run test:journeys and the CI journeys job (which builds the binary first). Skips when the binary is not built unless CI or AIDEOS_NATIVE_TESTS_REQUIRED=1.
  */
@@ -9,11 +9,9 @@ import path from "node:path";
 import { journey } from "./harness";
 import { nativeJourneyProblem, nativeJourneysRequired, renderNativeFrame, stageNativePackage } from "./nativeFrames";
 import { matchNativeGolden } from "./nativeGoldens";
-import { createSelectedRenderer } from "../rendererSelection";
 import { createNativeRenderer } from "../nativeRenderer";
 import { readFilm } from "../pipeline/filmStore";
 import type { NativeFormat } from "../renderIr/emit";
-import type { Renderer } from "../renderJob";
 
 const SLUG = "plots";
 
@@ -31,17 +29,14 @@ journey("plots: a Plot in an inset panel and under a headline is drawn natively 
   const film = readFilm(SLUG);
   assert.ok(film, `the ${SLUG} fixture package is missing`);
 
-  // The renderer choice: before P2.8a a Plot sent the film to Remotion.
-  const messages: string[] = [];
-  const remotion: Renderer = { name: "remotion", prepare: () => assert.fail("Remotion must not render a film the native renderer can draw"), checkDiskBudget: async () => {}, render: async () => {} };
+  // The native renderer prepares the film (its emitter and loader accept it): before P2.8a a Plot sent the film to Remotion.
   const never = new AbortController().signal;
   for (const format of ["long", "reel"] as const) {
-    const renderer = createSelectedRenderer({ mode: "auto", remotion: () => remotion, native: () => createNativeRenderer(), onChoice: (_c, message) => messages.push(message) });
+    const renderer = createNativeRenderer();
     const out = path.join(ctx.workDir, "renders", `${format}.mp4`);
     await renderer.prepare!({ film, format, outPath: out, profile: "draft" }, { signal: never, forceSignal: never, onOutput: () => {} });
     await renderer.cleanup?.();
   }
-  assert.deepEqual(messages, [`long: native renderer draws "${SLUG}"`, `reel: native renderer draws "${SLUG}"`]);
 
   // Every measured frame of both formats is compared; the failures are collected so one run names them all.
   const changed: string[] = [];

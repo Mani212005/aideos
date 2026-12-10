@@ -1,7 +1,7 @@
 /**
  * File Description: React context and hook managing per-film accent color overrides across rendered components.
  * Inputs and outputs: theme accent hex color string -> AccentContext provider and useAccent hook.
- * Used by: src/dl/Film.tsx, src/dl/Block.tsx, and dl visual primitives.
+ * Used by: src/dl/scene/SceneView.tsx.
  */
 
 import { createContext, useContext } from "react";

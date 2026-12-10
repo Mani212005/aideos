@@ -1,13 +1,13 @@
 /**
- * File Description: Builds the generated, gitignored files Remotion's CLI render and the Vite
- * editor need: one shadow module per video package (src/dl/films/<slug>.ts), the bundled SVG
+ * File Description: Builds the generated, gitignored files (first made for Remotion's CLI bundle, which is gone; only the
+ * active-film pointer still reads them): one shadow module per video package (src/dl/films/<slug>.ts), the bundled SVG
  * source map and src/dl/activeFilm.ts. Personal videos live in videos/ (or AIDEOS_VIDEOS_DIR) and
  * are never committed, so none of these can be committed either; `ensureGenerated` rebuilds all of
  * them from whatever packages are on disk, falling back to the committed examples/ on a fresh
  * clone. It is run by npm's postinstall and by the pre-hooks of every script that bundles them.
  * Deliberately free of the trace bus and the model clients so a bare install can run it.
  * Inputs and outputs: video package manifests and SVGs -> generated TypeScript shadow files.
- * Used by: scripts/ensure_generated.ts, scripts/render_active.ts, backend/pipeline/filmStore.ts, backend/reelCut/store.ts, backend/remotionRenderer.ts, backend/allCheck/best.ts, backend/lessons/verdict.ts, editor/vite.config.ts.
+ * Used by: scripts/ensure_generated.ts, scripts/render_active.ts, backend/pipeline/filmStore.ts, backend/reelCut/store.ts, backend/allCheck/best.ts, backend/lessons/verdict.ts, editor/vite.config.ts.
  */
 
 import { REPO_ROOT as repositoryRoot } from "../paths";

@@ -1,7 +1,7 @@
 /**
  * File Description: Implements sidechain audio ducking calculation for the music track under voiceover narration, reading the shared voice activity timeline, and the narration's head and tail ramps (`voiceLevel`).
  * Inputs and outputs: speech intervals or a voice timeline, current frame, and ducking options -> calculated music audio volume; a frame, a level and the story length -> the narration volume.
- * Used by: src/dl/Soundtrack.tsx, backend/renderIr/emit.ts (the native mix of the same rules), backend/sync.test.ts, backend/voiceActivity.test.ts, backend/timeline/bug_audit_fixes.test.ts.
+ * Used by: backend/renderIr/emit.ts (the native mix), backend/sync.test.ts, backend/voiceActivity.test.ts, backend/timeline/bug_audit_fixes.test.ts.
 */
 
 import { buildVoiceTimeline, voiceContextAt, type VoiceTimeline } from "./voiceActivity";
