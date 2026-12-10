@@ -31,7 +31,7 @@ runs the npm form. See [Toolchain switch (bun or npm)](#toolchain-switch-bun-or-
 | `static` | file headers, every test file is wired, eslint (src, backend, scripts, `editor/src`, `editor/vite.config.ts`, `test_fixtures/stillTalking`), `tsc` root (`scripts/typecheck_tracked.ts`: the root tsconfig's own files and options, narrowed to git-tracked files, so untracked or gitignored scratch such as film packages under `videos/` never fails lint, CI or a release), oxlint editor, editor build (`tsc -b` plus vite), `ruff check`, `ruff format --check` | every PR and push to main |
 | `unit` | warm the system Chrome (`scripts/warmChrome.ts`), `bun run test` (every `*.test.ts` under `backend/` and `scripts/`, found by glob), native Render IR and renderer tests (`cargo test --locked --manifest-path native/Cargo.toml`), `validate` on the example film, `design:check` on the fixture packages, `eval:look` (every committed look plan parses), `eval:visuals`, `performance:check` | every PR and push to main |
 | `journeys` (3 shards) | each shard: install ffmpeg, tesseract and the browser libraries (the pictures journey needs tesseract for the OCR design rule), restore the Rust cache and build the release `aideos-render` (the render jobs of the Three-stage journeys, cel or dots-v1, one performer or several, draw natively), warm the system Chrome (`scripts/warmChrome.ts`), `bun run test:journeys` (real pipeline, character and Three-stage checks, and real renders, including browser journeys for AI edit apply, new-project script save, and screenplay input gating; any todo case fails the job) and `bun run smoke:studio` (real studio: scrub, split, undo and redo, autosave, reload); the three shards split these between them (see [Journeys shards](#journeys-shards)) | every push to main, and every PR except one that only changes docs, skills or license |
-| `nightly` | `scripts/nightly_budget.ts`: the whole Iona film, wide and reel, with budgets on wall time, peak memory, peak temp disk and bundle size | 03:17 UTC and on demand, never on a PR |
+| `nightly` | `scripts/nightly_budget.ts`: the whole Iona film, wide and reel, drawn by the native renderer, with budgets on wall time, peak memory, peak temp disk and output size | 03:17 UTC and on demand, never on a PR |
 | `all-green` | fails unless `changes`, `static` and `unit` succeeded and `journeys` succeeded or was skipped because `changes` said it is not needed (every shard: the job result is the aggregate of its legs) | every PR and push, the one check to require |
 
 Reviewers that need a login (agy, Gemini, the all-check loop) are not part of CI. Their gate is
@@ -110,11 +110,10 @@ and nowhere else. `scripts/ciJourneyShards.ts` plans the split and is the single
   before; the cache restore plus `ensure:generated` after) over at least 3 runs. A pull request branch cannot
   read a cache that another pull request created, so its first run is a miss; caches made by `main` are
   readable everywhere. Jobs that render
-  install `ffmpeg` and the Remotion browser libraries, and cache `node_modules/.remotion`. APT packages
+  install `ffmpeg` (the journeys shards also install the headless Chrome libraries). APT packages
   are cached across runs under `/home/runner/.apt-cache` with retry-hardened installs through one composite action, `.github/actions/setup-apt` (detailed under
   [Runner hardening and red-main alert](#runner-hardening-and-red-main-alert)).
-* The `unit` job restores the Remotion browser cache, runs `remotion browser ensure` before tests,
-  restores the Cargo registry and `native/target` cache through the `.github/actions/restore-rust-cache` composite action (key: OS, the exact `rustc` version and `native/Cargo.lock`; the `journeys` shards share one `release` cache, `unit` has its own `test` cache because it also holds the debug test build), builds the release
+* The `unit` job restores the Cargo registry and `native/target` cache through the `.github/actions/restore-rust-cache` composite action (key: OS, the exact `rustc` version and `native/Cargo.lock`; the `journeys` shards share one `release` cache, `unit` has its own `test` cache because it also holds the debug test build), builds the release
   `aideos-render` and `aideos-encode` (the review and design-check helpers measure caption words, draw design-check stills and mix D6 stems with them), runs the Rust
   Render IR and renderer tests, and installs `tesseract-ocr` so OCR features run without skipping.
 * The `unit` job and every `journeys` shard start by warming the system Chrome (`scripts/warmChrome.ts`): it reads
@@ -134,8 +133,8 @@ and nowhere else. `scripts/ciJourneyShards.ts` plans the split and is the single
   confirms only after its save and edit-log record land. No journey assertion, timeout or wait changed.
 * Skipped tests in any test runner are captured and reported honestly as `NOT COVERED (skipped)` in
   the timing summary and job summary, not as passes.
-* Renders use **software GL** (`AIDEOS_GL=swangle`, read by `backend/pipeline/render.ts`'s `glFlag`).
-  This avoids GPU-dependent rendering on CI. On a Mac the default stays `angle`.
+* Renders draw on the native renderer's CPU reference raster, so their pixels do not depend on a GPU or the runner.
+  The nightly job builds the release binaries first, as the `journeys` shards do (the same `release` cache).
 * J9 requires four independent cold native renders of Still Talking Long frame 2773 (each from its own staged
   package and process) to have exactly zero changed pixels; no retry or tolerance is involved. The old Chromium
   frame harness (Remotion view capture) that once produced two raster variants of that frame is gone.
@@ -167,8 +166,8 @@ through `scripts/runTests.ts`, which runs the test command of the active toolcha
 `scripts/bunTest.ts`, never plain `bun test`, which is Bun's own runner without the aideos test setup; `npm test` runs
 `node --test`). The npm forms in `scripts/ci.ts` and the workflows spell the program out (`npx tsx <file>`, the
 `node --test` command of `scripts/toolchain.ts`) and keep working as before. The scripts
-of the product runtime (`backend`, `validate`, `review`, `design:check`, `render`, `render:reel`, `studio`,
-`bundle`, `farm`, `release`) run on Node through `tsx` under either runner, and so do the
+of the product runtime (`backend`, `validate`, `review`, `design:check`, `render`, `render:reel`,
+`farm`, `release`) run on Node through `tsx` under either runner, and so do the
 editor's `dev` and `build` pre-hooks.
 
 What the bun path changes, step by step:
@@ -179,8 +178,7 @@ What the bun path changes, step by step:
   nothing can drift. `--ignore-scripts` skips the root `postinstall` (its two commands run as above, the editor
   one frozen) and dependency install scripts, which bun does not trust anyway (`onnxruntime-node`, `protobufjs`,
   `@google/genai`; none is needed, and `.npmrc` is not read by bun). The installed tree has the same package
-  versions as npm's except npm's nested `typescript@5.7.3` under `@remotion/eslint-config-flat` and the
-  optional `@emnapi/runtime`, which bun leaves out. node_modules is cached under its own key (`bun-node-modules-...`).
+  versions as npm's except the optional `@emnapi/runtime`, which bun leaves out. node_modules is cached under its own key (`bun-node-modules-...`).
   A fresh `bun install --frozen-lockfile` gives the same tree every time (three fresh installs on the Linux
   fleet machine listed the same 696 package directories and versions).
 * **The root postinstall** (`scripts/postinstall.mjs`, plain JavaScript) installs editor/ with the package

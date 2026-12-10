@@ -372,7 +372,6 @@ export const shotSchema = z.preprocess(dropLegacyBlocks, z.object({
   /** Human or LLM visual direction notes for this shot. */
   visualDirection: z.string().optional(),
   /** Per-shot transition to use when entering this shot. */
-  // eslint-disable-next-line @remotion/non-pure-animation
   transition: z.enum(["paper-rip", "zoom-morph", "matrix-glitch", "whip-pan", "film-burn"]).optional(),
   /** Optional semantic metaphor cue for script-driven visual depictions. */
   metaphor: metaphorSchema.optional(),
