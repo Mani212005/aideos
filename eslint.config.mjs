@@ -1,16 +1,30 @@
 /**
- * File Description: ESLint flat configuration. Remotion's preset applies to the video code in src; backend, scripts, bin, root *.mjs/*.config.*, editor/src, editor/vite.config.ts and test_fixtures/stillTalking get the same base rules with Node or browser globals and without the Remotion-only rules. `npm run lint` runs the CI static job, so it checks exactly what CI checks.
- * Inputs and outputs: Remotion flat ESLint config -> exported ESLint configuration array for passed repository paths.
+ * File Description: ESLint flat configuration. Every linted file gets the ESLint recommended rules, the typescript-eslint recommended rules and the React Hooks rules (the base the Remotion preset supplied until Remotion was removed, without its Remotion-only rules); backend, scripts, bin, root *.mjs/*.config.*, editor/src, editor/vite.config.ts and test_fixtures/stillTalking add Node or browser globals. `npm run lint` runs the CI static job, so it checks exactly what CI checks.
+ * Inputs and outputs: @eslint/js, typescript-eslint and eslint-plugin-react-hooks configs -> exported ESLint configuration array for passed repository paths.
  * Used by: ESLint, which loads it by name for npm run lint and npm run ci (static job: src, backend, scripts, editor/src, the editor Vite config and test_fixtures/stillTalking).
  */
 
-import { config as remotionConfig } from "@remotion/eslint-config-flat";
+import js from "@eslint/js";
+import reactHooks from "eslint-plugin-react-hooks";
 import globals from "globals";
+import tseslint from "typescript-eslint";
 
-/** Names of every Remotion-only rule the preset turns on (they assume a Remotion composition). */
-const remotionRules = remotionConfig
-  .flatMap((entry) => Object.keys(entry.rules ?? {}))
-  .filter((name) => name.startsWith("@remotion/"));
+/** The shared base: ESLint's and typescript-eslint's recommended rules, and the two React Hooks rules. */
+const base = [
+  { ignores: ["**/build/**", "**/dist/**", "**/out/**", "eslint.config.mjs"] },
+  js.configs.recommended,
+  ...tseslint.configs.recommended,
+  {
+    plugins: { "react-hooks": reactHooks },
+    languageOptions: { parser: tseslint.parser, parserOptions: { projectService: false } },
+    rules: {
+      "react-hooks/rules-of-hooks": "error",
+      "react-hooks/exhaustive-deps": "warn",
+      "no-console": "off",
+      "@typescript-eslint/no-empty-object-type": "off",
+    },
+  },
+];
 
 /**
  * Files that still use `any`, kept as a shrink-only ledger (the same convention as KNOWN_DRIFT in
@@ -36,7 +50,7 @@ const LEGACY_ANY = [
 ];
 
 export default [
-  ...remotionConfig,
+  ...base,
   {
     ignores: ["editor/dist/**", ".frames/**", "videos/**", "public/**", "src/dl/films/**", "scripts/local/**"],
   },
@@ -60,11 +74,6 @@ export default [
   {
     files: ["editor/src/**"],
     languageOptions: { globals: { ...globals.browser } },
-  },
-  {
-    // Remotion's rules police animation purity inside compositions; they mean nothing in Node tooling or editor chrome.
-    files: ["backend/**", "scripts/**", "bin/**", "editor/**", "*.mjs", "test_fixtures/stillTalking/**"],
-    rules: Object.fromEntries(remotionRules.map((name) => [name, "off"])),
   },
   {
     // Runtime environment and caller directory access belong to their shared Node modules.

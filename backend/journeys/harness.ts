@@ -62,7 +62,7 @@ export function holdActiveFilm(): () => void {
 }
 
 /** Temp entries a render or journey may create; anything with these prefixes left behind is a leak. */
-export const TEMP_PREFIXES = ["aideos-journey-", "puppeteer_dev", "aideos-render-"];
+export const TEMP_PREFIXES = ["aideos-journey-", "aideos-render-"];
 
 /** Lists the temp-dir entries that match the prefixes, so a before/after diff shows a leak. */
 export function tempEntries(prefixes: string[] = TEMP_PREFIXES, dir = os.tmpdir()): string[] {

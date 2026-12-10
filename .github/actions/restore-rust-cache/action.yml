@@ -1,6 +1,6 @@
 # File Description: Composite action that restores and (in its post step) saves the Rust build cache of the native renderer, keyed on the runner OS, the exact rustc version and native/Cargo.lock so a toolchain bump on the runner image never reuses stale compiled artifacts.
 # Inputs and outputs: a `kind` that names the build shape (`release` or `test`) -> ~/.cargo/registry, ~/.cargo/git and native/target restored from the newest matching cache, saved after the job when the exact key was a miss.
-# Used by: .github/workflows/ci.yml (unit and journeys jobs). Documented in docs/CI.md.
+# Used by: .github/workflows/ci.yml (unit and journeys jobs), .github/workflows/nightly.yml (render-budget job). Documented in docs/CI.md.
 name: Restore Rust build cache
 description: Restore the native Rust build cache keyed on the exact rustc version and native/Cargo.lock; the post step saves it on a miss.
 
