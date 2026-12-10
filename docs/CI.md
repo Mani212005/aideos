@@ -371,8 +371,7 @@ journey("J99 what the user does, in words", async (ctx) => {
 * For exact pixels use `stageNativePackage` and `renderNativeFrame` from `nativeFrames.ts` (one cold
   `aideos-render` frame per process, lossless PNG), and hold a frame to a committed golden with
   `matchNativeGolden` from `nativeGoldens.ts`.
-* Renders use Remotion's downloaded headless shell; on a host without it, set
-  `AIDEOS_BROWSER_EXECUTABLE` to a local Chrome and `journeyRequest` passes it to the render.
+* Renders use the native renderer, so build `aideos-render` and `aideos-encode` before running a journey.
 * Prefer structural assertions (bounds, ownership, counts, error text naming the field) over image
   comparisons. A pixel assertion needs a deterministic reason to be equal.
 * Journey todos are forbidden: the structured reporter lists them by name and fails the job.
