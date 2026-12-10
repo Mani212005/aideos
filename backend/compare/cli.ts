@@ -10,7 +10,6 @@ import { callerWorkingDirectory } from "../paths";
 
 import path from "node:path";
 import type { Command } from "commander";
-import { runCompare } from "./run";
 import { COMPARE_BOUNDARY } from "./types";
 
 // Registers `compare` on the program.
@@ -29,6 +28,8 @@ export function registerCompareCommands(program: Command): void {
     .addHelpText("after", `\nBoundary: ${COMPARE_BOUNDARY}\nA delta is stated only when both videos have the metric agreed by two independent methods; a disagreement is listed as unresolved with both numbers and is not used.\nDocs: docs/COMPARE.md`)
     .action(async (ours: string, reference: string, options: { out?: string; oursWords?: string; refWords?: string; sheet?: boolean; sendTo?: string; json?: boolean }) => {
       try {
+        // Loaded here so other commands start without the measurement pipeline.
+        const { runCompare } = await import("./run");
         const result = await runCompare({
           ours,
           ref: reference,

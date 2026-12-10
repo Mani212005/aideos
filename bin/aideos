@@ -132,33 +132,33 @@ if [ "$#" -gt 0 ]; then
     review)
       # aideos review <slug|mp4> [--film film.json] [--words words.json|narration.txt] [--out dir] [--no-ocr] [--json]
       # Exits 1 when a gate of the good-video rubric fails, 2 when the review could not run.
-      cd "$AIDEOS_DIR" && exec npx tsx backend/cli.ts review "$@"
+      cd "$AIDEOS_DIR" && exec "$AIDEOS_DIR/node_modules/.bin/tsx" backend/cli.ts review "$@"
       ;;
     study)
       # aideos study <reference.mp4 ...> [--name n] [--out dir] [--words file] [--into film] [--json]
       # Measures local reference videos as numbers only (two methods per pixel metric) and writes a style bible and a look seed proposal. Local files only; never downloads.
       # The caller's directory is kept so relative reference paths mean what the user typed.
-      cd "$AIDEOS_DIR" && AIDEOS_CALLER_CWD="${AIDEOS_CALLER_CWD:-$OLDPWD}" exec npx tsx backend/cli.ts study "$@"
+      cd "$AIDEOS_DIR" && AIDEOS_CALLER_CWD="${AIDEOS_CALLER_CWD:-$OLDPWD}" exec "$AIDEOS_DIR/node_modules/.bin/tsx" backend/cli.ts study "$@"
       ;;
     compare)
       # aideos compare <ours.mp4> <reference.mp4> [--out dir] [--ours-words f] [--ref-words f] [--no-sheet] [--send-to film] [--json]
       # Compares one of our videos with a local reference as numbers only: a labelled contact sheet and a metric diff. Local files only; never downloads.
-      cd "$AIDEOS_DIR" && AIDEOS_CALLER_CWD="${AIDEOS_CALLER_CWD:-$OLDPWD}" exec npx tsx backend/cli.ts compare "$@"
+      cd "$AIDEOS_DIR" && AIDEOS_CALLER_CWD="${AIDEOS_CALLER_CWD:-$OLDPWD}" exec "$AIDEOS_DIR/node_modules/.bin/tsx" backend/cli.ts compare "$@"
       ;;
     verdict)
       # aideos verdict <slug> [publish|fix|reject] [--note "..."] [--json]
       # Records or displays the owner's own watch verdict in videos/<slug>/owner-verdict.json.
-      cd "$AIDEOS_DIR" && exec npx tsx backend/cli.ts verdict "$@"
+      cd "$AIDEOS_DIR" && exec "$AIDEOS_DIR/node_modules/.bin/tsx" backend/cli.ts verdict "$@"
       ;;
     gemini-review)
       # gemini-review --json must keep npm lifecycle banners off stdout.
-      cd "$AIDEOS_DIR" && exec npx tsx backend/cli.ts gemini-review "$@"
+      cd "$AIDEOS_DIR" && exec "$AIDEOS_DIR/node_modules/.bin/tsx" backend/cli.ts gemini-review "$@"
       ;;
     all-check)
       # aideos all-check <slug> [--reference <mp4>] [--rounds <n>] [--target <score>] [--agent claude|agy|codex|opencode] [--model <id>] [--allow-forbidden-model] [--wait]
       # Runs the whole video check (render long and reel, measured and Gemini review, fix, repeat); the agent
       # session it is run from does the fixing (a replacement agent only when no session is running). Also: all-check status|wait|round|frames|rollback|finish <slug>.
-      cd "$AIDEOS_DIR" && exec npx tsx backend/cli.ts all-check "$@"
+      cd "$AIDEOS_DIR" && exec "$AIDEOS_DIR/node_modules/.bin/tsx" backend/cli.ts all-check "$@"
       ;;
     connect)
       # aideos connect <PAIRING-CODE> --agent claude|agy|codex|opencode [--url <studio api url>]
@@ -172,7 +172,7 @@ if [ "$#" -gt 0 ]; then
       shift || true
       case "$SUB" in
         check|build|brief)
-          cd "$AIDEOS_DIR" && exec npx tsx backend/cli.ts "design-$SUB" "$@"
+          cd "$AIDEOS_DIR" && exec "$AIDEOS_DIR/node_modules/.bin/tsx" backend/cli.ts "design-$SUB" "$@"
           ;;
         --help|-h|help)
           design_usage
@@ -190,7 +190,7 @@ if [ "$#" -gt 0 ]; then
       shift || true
       case "$SUB" in
         status|add|exhibit)
-          cd "$AIDEOS_DIR" && exec npx tsx backend/cli.ts "pictures-$SUB" "$@"
+          cd "$AIDEOS_DIR" && exec "$AIDEOS_DIR/node_modules/.bin/tsx" backend/cli.ts "pictures-$SUB" "$@"
           ;;
         *)
           echo "Usage: aideos pictures status <film>" >&2
@@ -206,7 +206,7 @@ if [ "$#" -gt 0 ]; then
       shift || true
       case "$SUB" in
         add|list|retire|rights)
-          cd "$AIDEOS_DIR" && AIDEOS_CALLER_CWD="${AIDEOS_CALLER_CWD:-$OLDPWD}" exec npx tsx backend/cli.ts "assets-$SUB" "$@"
+          cd "$AIDEOS_DIR" && AIDEOS_CALLER_CWD="${AIDEOS_CALLER_CWD:-$OLDPWD}" exec "$AIDEOS_DIR/node_modules/.bin/tsx" backend/cli.ts "assets-$SUB" "$@"
           ;;
         *)
           echo "Usage: aideos assets add <film> <video-or-image...> [--rights own|green|blocked|unknown] [--json]" >&2
@@ -223,7 +223,7 @@ if [ "$#" -gt 0 ]; then
       shift || true
       case "$SUB" in
         check|sheet)
-          cd "$AIDEOS_DIR" && exec npx tsx backend/cli.ts character "$SUB" "$@"
+          cd "$AIDEOS_DIR" && exec "$AIDEOS_DIR/node_modules/.bin/tsx" backend/cli.ts character "$SUB" "$@"
           ;;
         *)
           echo "Usage: aideos character check <spec-or-id...> [--stamp] [--json]" >&2
@@ -238,10 +238,10 @@ if [ "$#" -gt 0 ]; then
       shift || true
       case "$SUB" in
         brief)
-          cd "$AIDEOS_DIR" && exec npx tsx backend/cli.ts "look-brief" "$@"
+          cd "$AIDEOS_DIR" && exec "$AIDEOS_DIR/node_modules/.bin/tsx" backend/cli.ts "look-brief" "$@"
           ;;
         check)
-          cd "$AIDEOS_DIR" && exec npx tsx backend/cli.ts "look-check" "$@"
+          cd "$AIDEOS_DIR" && exec "$AIDEOS_DIR/node_modules/.bin/tsx" backend/cli.ts "look-check" "$@"
           ;;
         --help|-h|help)
           look_usage
@@ -259,7 +259,7 @@ if [ "$#" -gt 0 ]; then
       shift || true
       case "$SUB" in
         fetch|verify|import)
-          cd "$AIDEOS_DIR" && exec npx tsx backend/cli.ts audio "$SUB" "$@"
+          cd "$AIDEOS_DIR" && exec "$AIDEOS_DIR/node_modules/.bin/tsx" backend/cli.ts audio "$SUB" "$@"
           ;;
         --help|-h|help|"")
           audio_usage

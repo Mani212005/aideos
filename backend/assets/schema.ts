@@ -6,6 +6,9 @@
 
 import { z } from "zod";
 
+/** The green-list bases a source record may cite (kept here, beside the other record shapes, so the CLI can name them without loading the rights store). */
+export const GREEN_BASES = ["open-license", "public-release-chart"] as const;
+
 /** The schema tag every asset record carries. */
 export const ASSET_SCHEMA = "aideos.asset/1";
 

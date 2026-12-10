@@ -4,11 +4,6 @@
  * Used by: backend/cli.ts and bin/aideos.
  */
 import { Command } from "commander";
-import { loadReelContext, readReelCut, writeReelBrief } from "./brief";
-import { checkReelCut, formatReelReport } from "./check";
-import { readFilm } from "../pipeline/filmStore";
-import { reelBudgetFor } from "./store";
-import { deliverReel } from "./writer";
 import {
   REEL_MAX_SEC,
   parseReelBudget,
@@ -29,7 +24,10 @@ function withBudget(command: Command): Command {
 }
 
 // Applies optional stricter CLI budgets to the configured delivery cap and this film's card span.
-function commandBudget(slug: string, options: { maxSec?: string; targetSec?: string }) {
+async function commandBudget(slug: string, options: { maxSec?: string; targetSec?: string }) {
+  // Loaded here so other commands start without the film store and reel modules.
+  const { readFilm } = await import("../pipeline/filmStore");
+  const { reelBudgetFor } = await import("./store");
   const film = readFilm(slug);
   if (!film) throw new Error(`no film for ${slug}`);
   const budget = reelBudgetFor(film);
@@ -51,11 +49,12 @@ export function registerReelCommands(program: Command): void {
         "Write a reel brief with locks, hashes and motion budgets",
       ),
   ).action(
-    (
+    async (
       film: string,
       options: { maxSec?: string; targetSec?: string },
     ) => {
-      const budget = commandBudget(film, options);
+      const budget = await commandBudget(film, options);
+      const { writeReelBrief } = await import("./brief");
       console.log(writeReelBrief(film, budget));
     },
   );
@@ -68,7 +67,7 @@ export function registerReelCommands(program: Command): void {
   )
     .option("--json", "print a structured report")
     .action(
-      (
+      async (
         film: string,
         options: {
           maxSec?: string;
@@ -77,7 +76,9 @@ export function registerReelCommands(program: Command): void {
         },
       ) => {
         try {
-          const budget = commandBudget(film, options);
+          const budget = await commandBudget(film, options);
+          const { loadReelContext, readReelCut } = await import("./brief");
+          const { checkReelCut, formatReelReport } = await import("./check");
           const context = loadReelContext(film);
           const report = checkReelCut(readReelCut(film), context, budget);
           console.log(
@@ -97,6 +98,7 @@ export function registerReelCommands(program: Command): void {
     .action(async (film: string, options: { delivery: string }) => {
       const mode = options.delivery;
       if (mode !== "inline" && mode !== "agent" && mode !== "server") throw new Error("--delivery must be inline, agent or server");
+      const { deliverReel } = await import("./writer");
       const outcome = await deliverReel(film, { mode, onProgress: (message) => console.error(message) });
       if (outcome.status === "needs_reel_cut") {
         console.log(`${outcome.status}: ${outcome.note}\n${outcome.nextSteps.join("\n")}`);

@@ -12,31 +12,14 @@ import { REPO_ROOT as repositoryRoot } from "../paths";
 
 import { formatScore } from "../geminiReview/verdictPolicy";
 import type { Command } from "commander";
-import { deliverFeedbackToOrigin } from "./feedback";
-import {
-  AllCheckError,
-  finishRun,
-  parseAllCheckOptions,
-  realRoundDeps,
-  recordFrameCheck,
-  rollbackFilm,
-  readRecords,
-  readConfig,
-  realIdleWatchdog,
-  runRound,
-  settleRound,
-  strayFiles,
-  runStatus,
-  startAllCheck,
-  waitForResult,
-  type AllCheckResult,
-  type CheckFormat,
-  type FormatRoundRecord,
-} from "./index";
+import type { AllCheckResult, CheckFormat, FormatRoundRecord } from "./index";
 
 const REPO_ROOT = repositoryRoot;
 /** Minutes of agent silence, with no round running, after which `wait` closes the run itself. */
 const DEFAULT_IDLE_MIN = 10;
+
+/** Loads the all-check implementation only when an all-check command runs, so every other command starts without it. */
+const loadAllCheck = () => import("./index");
 
 export const ALL_CHECK_SUBCOMMANDS = ["round", "frames", "finish", "status", "wait", "rollback"] as const;
 
@@ -50,7 +33,8 @@ export function rewriteAllCheckArgv(argv: string[]): string[] {
 }
 
 // Prints an error as one clear message and sets the exit code.
-function fail(err: unknown, code = 2): void {
+async function fail(err: unknown, code = 2): Promise<void> {
+  const { AllCheckError } = await import("./types");
   console.error(err instanceof Error ? err.message : String(err));
   process.exitCode = err instanceof AllCheckError ? 2 : code;
 }
@@ -93,6 +77,8 @@ interface RoundFlags {
 
 // Runs one round, delivers its review to the originating session, settles it and prints the summary; throws on bad input or a failed tool.
 async function runRoundAndReport(slug: string, o: RoundFlags): Promise<void> {
+  const { AllCheckError, realRoundDeps, runRound, settleRound, readRecords, readConfig, strayFiles } = await loadAllCheck();
+  const { deliverFeedbackToOrigin } = await import("./feedback");
   if (!["long", "reel", "both"].includes(o.format)) throw new AllCheckError(`--format must be long, reel or both (got "${o.format}")`);
   const deps = realRoundDeps((m) => console.error(m));
   const records = await runRound(
@@ -132,6 +118,7 @@ export function registerAllCheckCommands(program: Command): void {
     .option("--wait", "stay and wait for the result, then print it")
     .action(async (slug: string, flags: { reference?: string; rounds?: string; target?: string; agent?: string; model?: string; allowForbiddenModel?: boolean; wait?: boolean }) => {
       try {
+        const { parseAllCheckOptions, startAllCheck } = await loadAllCheck();
         const options = parseAllCheckOptions(slug, flags);
         const started = startAllCheck(options);
         const model = started.agent.model ?? "its own default model";
@@ -157,7 +144,7 @@ export function registerAllCheckCommands(program: Command): void {
         if (flags.wait && started.mode === "launched") await runWait(slug, 240, 20);
         else if (flags.wait) console.log("  (--wait has no effect here: no replacement agent was started, so there is nothing to wait for)");
       } catch (err) {
-        fail(err);
+        await fail(err);
       }
     });
 
@@ -174,7 +161,7 @@ export function registerAllCheckCommands(program: Command): void {
       try {
         await runRoundAndReport(slug, o);
       } catch (err) {
-        fail(err);
+        await fail(err);
       }
     });
 
@@ -186,14 +173,15 @@ export function registerAllCheckCommands(program: Command): void {
     .requiredOption("--format <format>", "long or reel")
     .option("--clean", "the stills show no clipping, overlap or off-frame content")
     .option("--issue <text>", "one problem found, with its time (repeatable)", (v: string, acc: string[] = []) => [...acc, v])
-    .action((slug: string, o: { round: string; format: string; clean?: boolean; issue?: string[] }) => {
+    .action(async (slug: string, o: { round: string; format: string; clean?: boolean; issue?: string[] }) => {
       try {
+        const { AllCheckError, recordFrameCheck } = await loadAllCheck();
         if (!["long", "reel"].includes(o.format)) throw new AllCheckError(`--format must be long or reel (got "${o.format}")`);
         if (!o.clean && !(o.issue && o.issue.length)) throw new AllCheckError("say what you saw: --clean, or one or more --issue \"<time>: <problem>\"");
         if (o.clean && o.issue?.length) throw new AllCheckError("--clean and --issue contradict each other");
         console.log(describeRecord(recordFrameCheck({ slug, round: Number(o.round), format: o.format as CheckFormat, issues: o.issue ?? [] })));
       } catch (err) {
-        fail(err);
+        await fail(err);
       }
     });
 
@@ -201,13 +189,14 @@ export function registerAllCheckCommands(program: Command): void {
     .command("all-check-finish")
     .description("(all-check agent) Close the run: verdict, final videos, report.md, result.json, notification")
     .argument("<slug>")
-    .action((slug: string) => {
+    .action(async (slug: string) => {
       try {
+        const { finishRun } = await loadAllCheck();
         const result = finishRun(slug);
         console.log(describeResult(result));
         if (result.status !== "passed") process.exitCode = 1;
       } catch (err) {
-        fail(err);
+        await fail(err);
       }
     });
 
@@ -215,14 +204,15 @@ export function registerAllCheckCommands(program: Command): void {
     .command("all-check-status")
     .description("Show the state of an all-check run and the rounds measured so far")
     .argument("<slug>")
-    .action((slug: string) => {
+    .action(async (slug: string) => {
       try {
+        const { runStatus } = await loadAllCheck();
         const s = runStatus(slug);
         console.log(`${s.state}: ${s.detail}`);
         for (const line of s.lines) console.log(`  ${line}`);
         if (s.result) console.log(describeResult(s.result));
       } catch (err) {
-        fail(err);
+        await fail(err);
       }
     });
 
@@ -237,7 +227,7 @@ export function registerAllCheckCommands(program: Command): void {
       try {
         await runWait(slug, Number(o.timeoutMin), Number(o.pollSec), Number(o.idleMin));
       } catch (err) {
-        fail(err);
+        await fail(err);
       }
     });
 
@@ -246,17 +236,19 @@ export function registerAllCheckCommands(program: Command): void {
     .description("(all-check agent) Restore film.json from the backup taken at the start of a round")
     .argument("<slug>")
     .requiredOption("--round <n>", "round whose starting film to restore")
-    .action((slug: string, o: { round: string }) => {
+    .action(async (slug: string, o: { round: string }) => {
       try {
+        const { rollbackFilm } = await loadAllCheck();
         console.log(`restored film.json from ${rollbackFilm(slug, Number(o.round))}`);
       } catch (err) {
-        fail(err);
+        await fail(err);
       }
     });
 }
 
 // Waits for a run and prints how it ended, setting the exit code.
 async function runWait(slug: string, timeoutMin: number, pollSec: number, idleMin = DEFAULT_IDLE_MIN): Promise<void> {
+  const { realIdleWatchdog, waitForResult } = await loadAllCheck();
   const out = await waitForResult(slug, {
     timeoutMs: timeoutMin * 60_000,
     pollMs: pollSec * 1000,

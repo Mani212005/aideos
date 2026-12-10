@@ -9,7 +9,6 @@ import { environment } from "../env";
 import { callerWorkingDirectory } from "../paths";
 
 import type { Command } from "commander";
-import { runStudy } from "./run";
 import { IP_BOUNDARY, type Metric } from "./types";
 
 // One summary line for a metric.
@@ -32,6 +31,8 @@ export function registerStudyCommands(program: Command): void {
     .addHelpText("after", `\nBoundary: ${IP_BOUNDARY}\nA metric is agreed only when two independent methods read it within a stated tolerance; a disagreement is recorded as unresolved and excluded from the seed.\nDocs: docs/STUDY.md`)
     .action(async (references: string[], options: { name?: string; out?: string; words?: string; into?: string; json?: boolean }) => {
       try {
+        // Loaded here so other commands start without the measurement pipeline.
+        const { runStudy } = await import("./run");
         const result = await runStudy({
           references,
           name: options.name,
