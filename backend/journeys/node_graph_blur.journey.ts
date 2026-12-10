@@ -9,11 +9,9 @@ import path from "node:path";
 import { journey } from "./harness";
 import { nativeJourneyProblem, nativeJourneysRequired, renderNativeFrame, stageNativePackage } from "./nativeFrames";
 import { matchNativeGolden } from "./nativeGoldens";
-import { createSelectedRenderer } from "../rendererSelection";
 import { createNativeRenderer } from "../nativeRenderer";
 import { readFilm } from "../pipeline/filmStore";
 import type { NativeFormat } from "../renderIr/emit";
-import type { Renderer } from "../renderJob";
 
 /** Each fixture and its measured frames per format. */
 const FIXTURES: Array<{ slug: string; frames: Record<NativeFormat, number[]> }> = [
@@ -41,17 +39,14 @@ journey("node-graph films with overlapping cards: the backdrop blur over another
     const film = readFilm(slug);
     assert.ok(film, `the ${slug} fixture package is missing`);
 
-    // The renderer choice: before slice 5c every film with overlapping cards went to Remotion.
-    const messages: string[] = [];
-    const remotion: Renderer = { name: "remotion", prepare: () => assert.fail("Remotion must not render a node-graph film the native renderer can draw"), checkDiskBudget: async () => {}, render: async () => {} };
+    // The native renderer prepares the film (its emitter and loader accept it): before slice 5c every film with overlapping cards went to Remotion.
     const never = new AbortController().signal;
     for (const format of ["long", "reel"] as const) {
-      const renderer = createSelectedRenderer({ mode: "auto", remotion: () => remotion, native: () => createNativeRenderer(), onChoice: (_c, message) => messages.push(message) });
+      const renderer = createNativeRenderer();
       const out = path.join(ctx.workDir, slug, "renders", `${format}.mp4`);
       await renderer.prepare!({ film, format, outPath: out, profile: "draft" }, { signal: never, forceSignal: never, onOutput: () => {} });
       await renderer.cleanup?.();
     }
-    assert.deepEqual(messages, [`long: native renderer draws "${slug}"`, `reel: native renderer draws "${slug}"`]);
 
     // Every measured frame of both formats is compared; the failures are collected so one run names them all.
     for (const format of ["long", "reel"] as const) {

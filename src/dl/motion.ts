@@ -1,7 +1,7 @@
 /**
- * File Description: Motion grammar constants, the cubic-bezier expo easing curve, and duration helpers for film animations. Pure: no React and no Remotion, so the camera solver, the native emitter and the review tools read the same grammar in plain Node; the React entrance and progress hooks live in src/dl/motionHooks.ts.
+ * File Description: Motion grammar constants, the cubic-bezier expo easing curve, and duration helpers for film animations. Pure: no React, so the camera solver, the native emitter and the review tools read the same grammar in plain Node.
  * Inputs and outputs: frame counts, durations, and progress values -> eased progress numbers.
- * Used by: src/dl/camera.ts, src/dl/stagePanel.ts, src/dl/motionHooks.ts, the Remotion components in src/dl (Film, CanvasGraph, EndCard, KineticSubtitles, devices, primitives), src/dl/endCardLayout.ts, backend/renderIr/emit*.ts, backend/reelCut, backend/review/source.ts.
+ * Used by: src/dl/camera.ts, src/dl/stagePanel.ts, src/dl/endCardLayout.ts, backend/renderIr/emit*.ts, backend/reelCut, backend/review/source.ts.
  */
 
 import { bezier } from "./bezier";
@@ -38,9 +38,6 @@ export const MS = {
   /** An edge drawing itself in, before its target node enters. */
   edge: 400,
 } as const;
-
-/** How far below its resting position a thing starts. Authored pixels. */
-export const RISE = 12;
 
 /** The whole frame drifts 100% → 104% across a held shot, and never further. */
 export const DRIFT = 1.04;

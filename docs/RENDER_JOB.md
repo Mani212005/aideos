@@ -30,17 +30,14 @@ can replace this interface without changing lifecycle states or importing captur
 The existing audio and probe functions are default services; tests use short synthetic services and
 encoders through the same public interface.
 
-Every caller hands the job `createSelectedRenderer` (`backend/rendererSelection.ts`), which chooses when the
-job prepares: the native renderer (`backend/nativeRenderer.ts`) for a film it supports, Remotion for every other
-film with the reasons logged; `AIDEOS_RENDERER=remotion` keeps every film on Remotion and `AIDEOS_RENDERER=native`
-requires native. A native failure fails the job. See [The renderer flag](NATIVE_RENDERER.md#the-renderer-flag).
+Every caller hands the job the native renderer (`createNativeRenderer`, `backend/nativeRenderer.ts`). A film it
+cannot draw fails the job while it prepares, with every reason, and a native failure fails the job. See
+[The renderer](NATIVE_RENDERER.md#the-renderer).
 
-`backend/remotionRenderer.ts` is the thin Remotion compatibility adapter. It keeps the old pipeline,
-studio, review and manual commands, with the shared final encode flags and each caller's existing
-GL selection and active-film pointer behavior (the pipeline alone adds `--log=error`).
-`backend/pipeline/render.ts` retains its low-level render compatibility entry point for existing frame journeys. Remotion command assembly, public-directory staging,
-frame sampling and generated active-film setup can be discarded when that backend is replaced.
-The lifecycle, profile policy, provenance, delivery checks and process cancellation survive.
+`backend/pipeline/render.ts` keeps the verification helpers the job and the pipeline share (the ffprobe facts, the
+audio report and the contact sheet). The Remotion adapter, its command assembly, public-directory staging and frame
+sampling were removed with Remotion; the lifecycle, profile policy, provenance, delivery checks and process
+cancellation are the job's own.
 
 Behavior changes:
 

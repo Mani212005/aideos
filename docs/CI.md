@@ -234,8 +234,7 @@ Where Node or npm stays, and why:
 | `scripts/postinstall.mjs` npm branch | `npm --prefix editor ci` | `npm ci` runs the root postinstall on the npm path, the Dockerfile, Vercel and the release install |
 | `Dockerfile`, `render.yaml`, `vercel.json` | `npm ci`, the editor build and the vite server on Node | the hosted studio and its deploys; the `node:22` image has no bun, and a deploy cannot be verified from a pull request |
 | `scripts/release.ts`, `scripts/releaseGateInputs.ts` | `npm ci` in the stable clone, `npm run ci` as the release gate (which, through `scripts/run.mjs` and `activeToolchain`, runs the npm path on Node with no bun) | the publish step; the gate command is part of the recorded gate configuration (`ciInputs`), so changing it stops `--resume-gates` from reusing a CI gate an earlier attempt passed |
-| `bin/aideos` (product launcher), `editor/package.json` `dev` and `build` pre-hooks | the CLI with `tsx` on Node, `npm run validate`, `render`, `studio`, `backend` and the studio server through `npm run dev` | the product runtime, not the toolchain: the shipped CLI, the studio server and Remotion run on Node; `aideos test` and `aideos lint` run `npm test` and `npm run lint` (the scripts pick the toolchain from the runner) because the stable-channel and Docker installs use `npm ci` and may have no bun on PATH |
-| `backend/remotionRenderer.ts`, `backend/pipeline/render.ts`, `backend/review/music.ts`, the j14 journey | `npx remotion render` | the Remotion CLI renders on Node |
+| `bin/aideos` (product launcher), `editor/package.json` `dev` and `build` pre-hooks | the CLI with `tsx` on Node, `npm run validate`, `render`, `backend` and the studio server through `npm run dev` | the product runtime, not the toolchain: the shipped CLI and the studio server run on Node; `aideos test` and `aideos lint` run `npm test` and `npm run lint` (the scripts pick the toolchain from the runner) because the stable-channel and Docker installs use `npm ci` and may have no bun on PATH |
 | `backend/testSupport/studioDriver.ts` | `npx vite` (and `npm --prefix editor ci` when editor/ has no node_modules) | the studio smoke and journeys start the studio the way a user does, on Node |
 | the `changes` job | `node scripts/ciChanges.mjs` | dependency free and needs no install; Node is on every runner |
 
@@ -297,24 +296,17 @@ script) to inspect pull request changes using `git diff --name-only --no-renames
 Rendering tests rewrite the generated `src/dl/activeFilm.ts`, so they run sequentially
 (`--test-concurrency=1`) and every harness restores the file afterwards. Check disk first: the
 journey harness refuses to start below 3 GiB free (`AIDEOS_JOURNEY_MIN_FREE_GIB`), and the pipeline
-refuses a render that would eat into that reserve (`RENDER_DISK_LOW`). Remotion writes every frame of a
-format to the temp dir as a PNG and deletes them only after stitching the mp4, so the guard
-(`backend/pipeline/renderDiskBudget.ts`) measures real frames in a child process. Scene films sample an
-even spread plus the densest shot and tightest camera zoom. Films with full-bleed footage sample about
-every two seconds, capped at 40 frames. The estimate uses `frames x the largest sampled frame x 2`, an
-encoded output estimate of 25% of that frame estimate capped at 8 GiB, and 128 MiB of fixed bundle and
-browser temp. The render starts only if that plus the 3 GiB reserve fits in the free space of the temp
-and output folders. During rendering, a watchdog stops the process and removes its owned temp directory
-if either disk falls below the reserve. The guard keeps typical scene films within the measured range:
-a 54 second 1080p film with 0.1 to 0.3 MB sampled frames is estimated below 1.5 GiB. The error names
-the heaviest sampled frame, estimate, free space and reserve; render a shorter range (`renderFrames`)
-or free space when it refuses. Sampling costs one extra bundle and browser start per format (about 15
-seconds), so a render job (`checkRenderJobDiskBudget`) first runs the same estimate with the largest
-PNG a frame of that format can be (`maxFramePngBytes`: 8 bytes per pixel plus 1%) in place of a
-sample. When that bound already fits with the reserve in every folder, the render is admitted without
-sampling, because no sample can exceed the bound. When it does not fit, real frames are measured and
-the refusal rests on the measurement. `checkRenderDiskBudget` always samples (J12 uses it). There is
-no override variable: tests inject a fake sampler and `statfs`.
+refuses a render that would eat into that reserve (`RENDER_DISK_LOW`). The native renderer writes no
+frame images: a render job holds only its staged package (the Render IR, artwork, fonts and narration,
+hard-linked where the filesystem allows) and the mp4 it encodes. So the disk check of the native
+renderer (`checkDiskBudget` in `backend/nativeRenderer.ts`) needs room for a bound on the encoded file
+(`estimateOutputBytes`: 40 Mbit/s for the range's length plus 64 MiB; CRF 16 at 1080p rarely exceeds
+40 Mbit/s) plus the 3 GiB reserve under the output folder, and refuses the render before it starts when
+that does not fit, naming the frames, the space needed and the space free; render a shorter range
+(`renderFrames`) or free space when it refuses. During rendering, a watchdog (`runRenderCommand` in
+`backend/renderProcess.ts`) stops the process and removes its owned temp directory if the temp or
+output disk falls below the reserve. J12 renders a real window and holds the estimate to at least the
+peak bytes the render directory reached. There is no override variable: tests inject `statfs`.
 
 ## User journeys and what protects each
 
@@ -331,7 +323,7 @@ no override variable: tests inject a fake sampler and `statfs`.
 | J9 existing SVG and template films render unchanged | `j9_template.journey.ts` (real pipeline, templates), `j9_svg_repeatability.journey.ts` (exact equality of Still Talking frame 2773 across cold native renders), and the native goldens (`cargo test` golden set and `backend/journeys/goldens/`) | journey, golden |
 | J10 an agent authors from the docs, bad input names the field | `j8_failures.journey.ts` checks bad values in design.json, look.json and character specs through their public validators; `schemaIssues.test.ts` covers nested unions, unknown fields, required values and version tags | unit, journey |
 | J11 a contributor opens a PR and the suite reproduces locally | `bun run ci`, `scripts/ci.test.ts` (workflows only call real jobs, every job is run by a workflow, least privilege) | static |
-| J12 a long render never fills the disk | `assertRenderDiskBudget` and `checkRenderDiskBudget` (`renderDiskBudget.test.ts`), the native estimate against a real native render's peak bytes and its refusal on a disk too small (`j12_render_disk.journey.ts`), temp-leak and size assertions in `j1_pipeline.journey.ts`, `stagePublicDir` cleanup never follows a symlink (`harness.test.ts`), nightly peak-temp budget | unit, journey, nightly |
+| J12 a long render never fills the disk | the native estimate against a real native render's peak bytes and its refusal on a disk too small (`j12_render_disk.journey.ts`), the refusal of an unbuilt binary and a full disk (`nativeRenderer.test.ts`), temp-leak and size assertions in `j1_pipeline.journey.ts`, nightly peak-temp budget | unit, journey, nightly |
 | J13 captions: click-select, move, resize, lock, undo, default position, reload, preview equals export | `j13_caption_placement.journey.ts`: clicks the captions (selects, does not play), checks the ring hugs the rendered card, drags for the whole video, resizes, locks (owner can still drag), undoes, restores the default position and reloads in both formats, then checks the native preview's caption ink bounds against the native PNG and MP4 export within 2 px and the whole preview frame against the native PNG at SSIM 0.995 | journey |
 
 ### Risks and the check that watches them

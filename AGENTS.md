@@ -67,8 +67,7 @@ File Description: This file defines the core guidelines, coding principles, and 
 - Read colour through `useTokens()` from `src/dl/theme.ts`.
 - Do not use the module-level `PALETTE` or `rule()` constants.
 - Keep `src/dl/camera.ts` rounding the cumulative timeline position, not single shot durations.
-- Keep `transform-origin: 0 0` on the `CanvasGraph` camera transform.
-- Both camera items are load-bearing. Read the comments at each site before you change them.
+- This camera item is load-bearing. Read the comments at its site before you change it.
 
 ## Video workflow
 
@@ -153,14 +152,14 @@ File Description: This file defines the core guidelines, coding principles, and 
 - `/api/generate-voiceover` synthesizes through `backend/voiceSynthesis.ts`.
 - Skip Kokoro on hosts under 1.5 GB. `AIDEOS_KOKORO=1` or `AIDEOS_KOKORO=0` overrides the skip.
 - Return 503 with per-provider reasons when all synthesis fails.
-- Read `docs/CI.md` for the render stage disk guard and its fixed PNG settings.
+- Read `docs/CI.md` for the render disk check and its 3 GiB reserve.
 - Read `docs/AUDIO_LIBRARY.md#2-soundtrack-mixing` for soundtrack mixing and audio commands.
 - Read `docs/PRODUCTION_PIPELINE.md` for the full pipeline.
 
 ## Scene engine and scene films
 
 - Read `src/dl/scene/README.md` before you touch `src/dl/scene/**`.
-- Keep `src/dl/scene/**` free of Node imports. Remotion bundles it.
+- Keep `src/dl/scene/**` free of Node imports.
 - `SceneView` takes asset source text as a prop. It never reads disk.
 - The Node-only modules are `backend/scene/validateSceneNode.ts` and `backend/scene/loadSceneAssets.ts`.
 - Rasterize review stills with `backend/scene/renderStill.ts` (headless Chrome). Never use `qlmanage`.
@@ -207,7 +206,7 @@ File Description: This file defines the core guidelines, coding principles, and 
 - Node tests skip live agent delivery. They keep the inline stop.
 - Keep each module that the editor dev server reaches safe to bundle as ESM.
 - Do not use a bare `require.main === module` guard. Use the `typeof require` form.
-- Do not import the Remotion bundler or renderer there. Do not re-export `backend/sceneKit/reviewStills.ts` from the kit index.
+- Do not re-export `backend/sceneKit/reviewStills.ts` (it runs the renderer binary) from the kit index.
 - Add each standard rule that the captain approves to the design check. Add a failing case in `designCheck.test.ts`. Do not add it only to a prompt.
 - Never give template charts or visual blocks canned data.
 - `deviceData.ts` refuses a block that shows a word or number the beat never says.
@@ -219,7 +218,6 @@ File Description: This file defines the core guidelines, coding principles, and 
 
 - Put all `fullScreenHero` geometry in `src/dl/fullScreenHeroLayout.ts`.
 - That file owns `SUBTITLE_BAND_TOP_RATIO` (0.78). Put new frame-safe-area geometry there.
-- Keep that file free of Remotion imports.
 - Use `stage: "inset"` for a device in a scene film. Use exactly one device or counter.
 - The inset device draws in `getInsetRegion` and never dims the scene.
 - The `inset` design check rule fails visible scene art in that region.
@@ -241,7 +239,7 @@ File Description: This file defines the core guidelines, coding principles, and 
 - `film.videoClips` and `film.overlayClips` are the authority for those clips when any exist.
 - Keep `linkedClipId` symmetric between a video clip and its footage audio clip.
 - Never write a derived subtitle clip (id `clip-sub-<n>-...`) out.
-- `FilmView` renders `videoClips` behind everything and `overlayClips` above.
+- The native emitter draws `videoClips` behind everything and `overlayClips` above.
 - The editor preview is drawn by the native renderer (`backend/preview/`), the same frames the native export draws.
 - In `importMediaAssetToLayeredFilm`, always use the `layer-audio-footage` lane for footage audio.
 - Never fall back to `layer-audio-spine`.

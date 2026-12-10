@@ -1,7 +1,7 @@
 /**
  * File Description: A short synthetic scene film for the native renderer's TypeScript tests: one SVG asset whose clips cover every case the emitter must reproduce (adjacent continuing clips, a snapping clip, staggered targets, transform origins, scale then scaleX on one element, hold and expo easings, a clip still running when the story ends), four shots with an accented headline, a counter and a wrapping line, and a fake text measurer with deterministic widths.
  * Inputs and outputs: none -> a parsed Film, its SVG sources keyed by svgSource, and a measurer.
- * Used by: backend/renderIr/emit.test.ts, backend/rendererSelection.test.ts, backend/nativeRenderer.test.ts.
+ * Used by: backend/renderIr/emit.test.ts, backend/nativeRenderer.test.ts.
  */
 
 import { parseFilm, type Film } from "../../src/dl/schema";

@@ -2,10 +2,10 @@
  * File Description: The single source of each format's delivered length: the story (the film's own
  * timeline) plus the compulsory end card, with the card's span, its spoken
  * line's word timings and the reel length budget. Uses the committed `endCard` and `reel` config
- * defaults; a film cannot opt out of the card. Pure and browser safe (no Node imports), so Remotion, the studio
+ * defaults; a film cannot opt out of the card. Pure and browser safe (no Node imports), so the native emitter, the studio
  * preview, the pipeline, review and gemini facts all agree on one number.
  * Inputs and outputs: Film manifest, format and optional prebuilt timeline -> DeliveryTimeline (story frames, card span, total frames, card words).
- * Used by: src/dl/runtime.ts, src/dl/Film.tsx, src/dl/Soundtrack.tsx, src/dl/reviewAudio.tsx, src/dl/EndCard.tsx, editor/src/screens/EditStage.tsx, editor/src/App.tsx, backend/aideosConfig.ts, backend/endCard/voice.ts, backend/pipeline/run.ts, backend/review/source.ts, backend/geminiReview/facts.ts, backend/deliveryGate.ts.
+ * Used by: editor/src/screens/EditStage.tsx, editor/src/App.tsx, backend/aideosConfig.ts, backend/endCard/voice.ts, backend/pipeline/run.ts, backend/review/source.ts, backend/geminiReview/facts.ts, backend/deliveryGate.ts.
  */
 
 import { z } from "zod";
@@ -49,7 +49,6 @@ const reelConfigSchema = z
 
 const deliveryConfigSchema = z.object({ endCard: endCardConfigSchema, reel: reelConfigSchema });
 
-export type EndCardConfig = z.infer<typeof endCardConfigSchema>;
 export type ReelConfig = z.infer<typeof reelConfigSchema>;
 export type DeliveryConfig = z.infer<typeof deliveryConfigSchema>;
 

@@ -53,7 +53,8 @@ function makeAideosProject(dir: string, branch = "main"): void {
   fs.mkdirSync(path.join(dir, "bin"), { recursive: true });
   fs.mkdirSync(path.join(dir, "editor"), { recursive: true });
   fs.mkdirSync(path.join(dir, "videos"), { recursive: true });
-  fs.writeFileSync(path.join(dir, "remotion.config.ts"), "");
+  fs.mkdirSync(path.join(dir, "backend"), { recursive: true });
+  fs.writeFileSync(path.join(dir, "backend/cli.ts"), "");
   fs.writeFileSync(path.join(dir, "package.json"), JSON.stringify({ name: "mock-aideos" }));
   fs.symlinkSync(path.join(ROOT, "node_modules"), path.join(dir, "node_modules"));
   fs.symlinkSync(path.join(ROOT, "scripts"), path.join(dir, "scripts"));

@@ -1,5 +1,5 @@
 /**
- * File Description: Unit tests for the journey harness itself (disk guard, temp accounting, pixel statistics, failure artifacts) and for the render helpers it leans on (GL flag, staged public dir), so a broken guard cannot silently turn every journey into a pass.
+ * File Description: Unit tests for the journey harness itself (disk guard, temp accounting, pixel statistics, failure artifacts), so a broken guard cannot silently turn every journey into a pass.
  * Inputs and outputs: synthetic buffers, temp folders and fake statfs results -> assertions about the harness behaviour.
  * Used by: npm test.
  */
@@ -11,7 +11,6 @@ import path from "node:path";
 import test from "node:test";
 import { DiskHeadroomError, assertDiskHeadroom, frameDiff, frameStats, freeGiB, saveArtifacts, sizeOf, tempEntries, ARTIFACT_DIR, type Rgb } from "./harness";
 import { retargetShotIds } from "./ionaFilm";
-import { glFlag, stagePublicDir } from "../pipeline/render";
 
 /** A flat RGB frame of one colour. */
 function solid(width: number, height: number, rgb: [number, number, number]): Rgb {
@@ -69,36 +68,4 @@ test("saveArtifacts copies kept evidence under .ci-artifacts/<journey> for CI to
 test("retargetShotIds rewrites fixture shot ids at any depth and leaves other strings alone", () => {
   const out = retargetShotIds({ start: "approach", decisive: { shotId: "catch", phrase: "catches" }, carries: ["approach", "receipt", "iona"] });
   assert.deepEqual(out, { start: "beat-01", decisive: { shotId: "beat-02", phrase: "catches" }, carries: ["beat-01", "beat-03", "iona"] });
-});
-
-test("glFlag defaults to angle, honours AIDEOS_GL, and rejects anything that is not a plain renderer name", () => {
-  assert.equal(glFlag({}), "--gl=angle");
-  assert.equal(glFlag({ AIDEOS_GL: "swangle" }), "--gl=swangle");
-  assert.throws(() => glFlag({ AIDEOS_GL: "angle; rm -rf /" }), /AIDEOS_GL must be/);
-});
-
-test("stagePublicDir serves moved packages through symlinks and its cleanup never touches the real folders", () => {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), "aideos-harness-test-"));
-  try {
-    const videos = path.join(root, "moved-videos");
-    const examples = path.join(root, "examples");
-    const repoPublic = path.join(root, "public");
-    for (const [pool, slug] of [[videos, "mine"], [examples, "shipped"], [videos, "shipped"]] as const) {
-      fs.mkdirSync(path.join(pool, slug), { recursive: true });
-      fs.writeFileSync(path.join(pool, slug, "film.json"), `{"from":"${path.basename(pool)}"}`);
-    }
-    fs.mkdirSync(repoPublic);
-    fs.writeFileSync(path.join(repoPublic, "favicon.png"), "x");
-    const staged = stagePublicDir(videos, examples, repoPublic);
-    assert.ok(staged);
-    assert.ok(fs.existsSync(path.join(staged.dir, "favicon.png")), "other public files must be served too");
-    assert.equal(fs.readFileSync(path.join(staged.dir, "videos/mine/film.json"), "utf8"), '{"from":"moved-videos"}');
-    assert.equal(fs.readFileSync(path.join(staged.dir, "videos/shipped/film.json"), "utf8"), '{"from":"moved-videos"}', "a moved package wins over a shipped example");
-    staged.cleanup();
-    assert.ok(!fs.existsSync(staged.dir), "the staged dir must be removed");
-    assert.ok(fs.existsSync(path.join(videos, "mine/film.json")) && fs.existsSync(path.join(examples, "shipped/film.json")) && fs.existsSync(path.join(repoPublic, "favicon.png")), "cleanup must never delete the real packages");
-    assert.equal(stagePublicDir(path.join(process.cwd(), "videos"), examples, repoPublic), null, "the default layout needs no staging");
-  } finally {
-    fs.rmSync(root, { recursive: true, force: true });
-  }
 });

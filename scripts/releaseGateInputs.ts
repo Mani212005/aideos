@@ -26,7 +26,6 @@ export interface GateEnvironment {
   node: string;
   browser: string | null;
   ttsBackend: string;
-  renderConcurrency: number;
   /** Hash of the committed video model policy and delivery settings file. */
   aideosConfig: string;
   /** The measured-review thresholds. */
@@ -44,7 +43,7 @@ export async function loadGateEnvironment(env: NodeJS.ProcessEnv = environment):
   const config = await import("../backend/aideosConfig");
   return {
     platform: process.platform, arch: process.arch, node: process.version, browser: env.AIDEOS_BROWSER_EXECUTABLE || null,
-    ttsBackend: "vcd", renderConcurrency: 2,
+    ttsBackend: "vcd",
     aideosConfig: sha256(fs.readFileSync(config.configPath(env))),
     thresholds: THRESHOLDS,
     reviewer: { agent: config.loadAideosConfig().videoModels.reviewer.agent, model: config.reviewerModel(undefined, env) },
@@ -63,7 +62,7 @@ export function productionInputs(sourcePackage: string, env: GateEnvironment): {
     film: hashTree(sourcePackage, (name) => SOURCE_EXCLUDED.includes(name)),
     config: {
       gate: "production", formats: ["long", "reel"], resume: true, force: ["render", "verify"], broll: false, skipAgent: true, design: "inline",
-      renderConcurrency: env.renderConcurrency, ttsBackend: env.ttsBackend, browser: env.browser, platform: env.platform, aideosConfig: env.aideosConfig,
+      ttsBackend: env.ttsBackend, browser: env.browser, platform: env.platform, aideosConfig: env.aideosConfig,
     },
   };
 }

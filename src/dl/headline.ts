@@ -2,7 +2,7 @@
  * File Description: Splits a headline into animatable words with their accent flags: `*marked*` spans and the
  * accent word are accented, and the markers never reach the screen. Pure: no React or Remotion imports.
  * Inputs and outputs: headline text and optional accent word -> ordered words with an accent flag each.
- * Used by: src/dl/primitives.tsx (TextReveal headline), backend/renderIr/emit.ts (render IR headline text).
+ * Used by: backend/renderIr/emit.ts (render IR headline text).
  */
 
 /** One word of a headline and whether it is drawn in the accent colour. */

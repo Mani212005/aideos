@@ -74,7 +74,7 @@ Every video is narrated with the owner's cloned voice (the local `vcd` service, 
                                        │ Compiled Film Data
                                        ▼
 ┌──────────────────────────────────────────────────────────────────────────────┐
-│  STAGE 5: REMOTION RENDER ENGINE & INTERACTIVE STUDIO                        │
+│  STAGE 5: NATIVE RENDER ENGINE & INTERACTIVE STUDIO                          │
 │  • Web Editor UI (dev: 3001, stable: 3002): Words, Look, Cut, Check lenses   │
 │  • Landscape Long Render (videos/<slug>/renders/long.mp4, 1920x1080 @ 30 FPS) │
 │  • Vertical Reel Render (videos/<slug>/renders/reel.mp4, 1080x1920 @ 30 FPS)  │
@@ -116,12 +116,12 @@ Every video is narrated with the owner's cloned voice (the local `vcd` service, 
 2. **Camera Framing**: Solves continuous camera framing and zoom targets across canvas nodes.
 3. **Package Assembly**: Assembles self-contained video package under `videos/<slug>/` (`film.json`, `script.md`, `voiceover.wav`, `voiceover_lines/`, `narration_log.json`, `footage/`, `visuals/`) loaded by `backend/videoPackageLoader.ts`.
 
-### Stage 5: Remotion Video Rendering (`src/dl/Film.tsx`)
-1. **Compositions**:
+### Stage 5: Native Video Rendering (`backend/nativeRenderer.ts`, `native/aideos-render`)
+1. **Formats**:
    - `Long`: 1920x1080 landscape video for YouTube, desktop, and documentation.
    - `Reel`: 1080x1920 vertical format for mobile, TikTok, and social shorts.
 2. **Audio Stack**:
-   - <a id="2-soundtrack-mixing"></a>`src/dl/Soundtrack.tsx` is shared by Studio preview and rendered output. The shared voice activity timeline drives music ducking and music review windows; see [Audio Library and Management Commands](AUDIO_LIBRARY.md#2-soundtrack-mixing) for its speech, pause, and gap behavior. Layered timeline conversions preserve soundtrack metadata alongside explicit audio clips.
+   - <a id="2-soundtrack-mixing"></a>The emitter's audio resolution (`resolveAudio` in `backend/renderIr/emit.ts`), mixed by `aideos-encode`, is shared by the Studio preview and rendered output. The shared voice activity timeline drives music ducking and music review windows; see [Audio Library and Management Commands](AUDIO_LIBRARY.md#2-soundtrack-mixing) for its speech, pause, and gap behavior. Layered timeline conversions preserve soundtrack metadata alongside explicit audio clips.
    - Kinetic Subtitles: Synchronized word-level karaoke text reveal across Long and Reel, using the active theme accent. Captions default to the bottom; owner placements can vary by format and shot. See [caption placement](../src/dl/README.md#owner-caption-cards). Captions can also be disabled with "off".
 
 3. **Autonomous Production Pipeline (`backend/pipeline/run.ts`, `backend/pipeline/director.ts`)**:
@@ -165,7 +165,7 @@ The Aideos Web Studio runs locally on `http://localhost:3001` for dev and `http:
 | `aideos reel check <film> [--max-sec <seconds>] [--target-sec <seconds>] [--json]` | Checks the authored reel cut without changing source data; see the [production pipeline reference](PRODUCTION_PIPELINE.md#reel-cut-delivery) for limits | Terminal report |
 | `aideos reel build <film> [--delivery <mode>]` | Compiles condensed reel cut into derived reel film and audio | `videos/<film>/reel/film.json`, `voiceover.wav`, `status.json` |
 | `aideos end-card <film> on` | Re-stamps the compulsory end card on one film (`off` is refused: every video has it) | Updated `videos/<film>/film.json` |
-| `aideos studio` | Opens native Remotion Studio UI | Remotion Studio browser tab |
+| `aideos studio` | Opens the Studio with no terminal agent | Studio browser tab (localhost:3001) |
 | `aideos test` | Executes full automated verification suite | Test TAP results |
 | `aideos produce` | Runs audio-first produce pipeline | `voiceover.wav`, `captions.vtt`, `film.ts` |
 | `aideos direct "<prompt>" [--final-export]` | Auto-prompt: LLM director plans and produces a draft film from a prompt, stopping after `assemble`; `--final-export` (only when the user explicitly asked) also renders and verifies | Draft: `videos/<slug>/film.json`, narration and design. With `--final-export`: `videos/<slug>/renders/long.mp4`, `videos/<slug>/renders/reel.mp4` (or `<outDir>/<slug>-<format>.mp4` when `--out` is set) |

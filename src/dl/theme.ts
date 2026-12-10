@@ -1,9 +1,9 @@
 /**
- * File Description: The React theme context for components that draw a film: FilmView provides the background theme
- * that is rendering, and `useTokens` resolves the six colour tokens against it. React only (no Remotion), so the scene
- * still rasterizer can render SceneView in plain Node.
+ * File Description: The React theme context for SceneView, the scene still rasterizer's view: it holds the background theme
+ * (paper white by default), and `useTokens` resolves the six colour tokens against it. React only, so the rasterizer can
+ * render SceneView in plain Node.
  * Inputs and outputs: the BackgroundTheme in ThemeContext -> that theme, or its ThemeTokens.
- * Used by: src/dl/Film.tsx (ThemeContext provider), src/dl/scene/SceneView.tsx, src/dl/CanvasGraph.tsx, src/dl/EndCard.tsx, src/dl/devices.tsx, src/dl/primitives.tsx, src/dl/remotionTokens.ts.
+ * Used by: src/dl/scene/SceneView.tsx.
  */
 
 import { createContext, useContext } from "react";
@@ -12,7 +12,7 @@ import { BACKGROUND_THEMES, tokensFor, type BackgroundTheme, type ThemeTokens } 
 /** Theme Context and Hook for full reactive theme token styling */
 export const ThemeContext = createContext<BackgroundTheme>(BACKGROUND_THEMES["paper-white"]);
 
-// Reads the background theme FilmView is rendering, or paper-white outside a film.
+// Reads the background theme a ThemeContext provider supplies, or paper-white without one.
 export const useTheme = (): BackgroundTheme => useContext(ThemeContext);
 
 /**

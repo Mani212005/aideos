@@ -608,7 +608,7 @@ export function ScriptEditor({
   };
 
   /**
-   * Parses director timestamps, on-screen text, and visual directions into Remotion shots.
+   * Parses director timestamps, on-screen text, and visual directions into film shots.
    */
   const handleAutoBuildScenes = async () => {
     if (!script.trim()) {

@@ -1,7 +1,7 @@
 /**
  * File Description: Browser-safe library resolution, section envelopes, speech ducking of music and effects, and effect gains.
  * Inputs and outputs: Recorded soundtrack and delivery timeline -> deterministic source spans and linear gains.
- * Used by: src/dl/Soundtrack.tsx, backend/renderIr/emit.ts and backend/soundtrack.ts.
+ * Used by: backend/renderIr/emit.ts and backend/soundtrack.ts.
  */
 
 import committedLibrary from "../../../audio/library.json";

@@ -13,8 +13,8 @@ encoder and audio mux (`native/aideos-encode`, [NATIVE_ENCODE.md](NATIVE_ENCODE.
 `aideos-render video` renders a whole film to an mp4 through the R3 encoder, `aideos-render measure` gives
 the TypeScript emitter the raster's own text metrics, and the emitter (`backend/renderIr/emit.ts`) turns a
 scene film into the IR. Every render job (pipeline final render, studio Export, review and all-check renders,
-`aideos render` and `aideos reel`) draws a film natively when the emitter supports it in that format and renders
-every other film on Remotion as before (see [The renderer flag](#the-renderer-flag)). The crate knows nothing of the `RenderJob` state machine: the
+`aideos render` and `aideos reel`) draws the film natively; a film the emitter or the loader refuses fails the job with
+every reason (see [The renderer](#the-renderer); Remotion, which once rendered every other film, is gone). The crate knows nothing of the `RenderJob` state machine: the
 adapter in `backend/nativeRenderer.ts` hands it an IR path, a package directory and a format.
 
 ## Opt-in 2D effects (`aideos.render/4`)
@@ -44,7 +44,7 @@ Version `/6` adds native-only SkSL fade and wipe transitions and seeded scene-sp
 | CLI (`<ir> --frame`, `video`, `measure`, `check`) | `native/aideos-render/src/main.rs` |
 | Vendored variable fonts (Geist, JetBrains Mono, and Source Serif 4 Italic for films that set the serif) | `native/fonts/` (provenance in its README) |
 | The IR emitter (film.json to `aideos.render/1`, `/2` for a Three-stage film, `/3` for a film with pictures, `/9` for a film with a footage hero, `/10` for a node-graph film seen through a camera angle) | `backend/renderIr/emit.ts`, `backend/renderIr/emitStage3d.ts`, `backend/renderIr/emitFootage.ts`, `backend/renderIr/emitNodeGraph.ts` |
-| RenderJob adapter and the renderer flag | `backend/nativeRenderer.ts`, `backend/rendererSelection.ts` |
+| RenderJob adapter | `backend/nativeRenderer.ts` |
 | Linux fontconfig link shim | `native/aideos-render/build.rs` |
 | Test package (vendored OFL fonts, artwork, IR) | `native/aideos-render/fixtures/package/` |
 | Tests | `native/aideos-render/tests/` |
@@ -63,9 +63,8 @@ native/target/release/aideos-render video <ir.json> --format long|reel --out fil
 native/target/release/aideos-render measure <request.json>
 native/target/release/aideos-render check <ir.json> [--package DIR]    # load everything a render loads, draw nothing
 
-aideos render                               # native when it can draw the film, else Remotion (the reason is printed)
-AIDEOS_RENDERER=remotion aideos render      # kill switch: every film on Remotion (or --renderer remotion)
-AIDEOS_RENDERER=native aideos render        # require native: a film it cannot draw fails (or --renderer native)
+aideos render                               # the active film, natively; a film it cannot draw fails with every reason
+aideos render --props='{"showRail":false}'  # the same without the chapter rail
 ```
 
 The CLI writes one PNG and prints one line (`wrote frame.png (1920x1080, long, frame 43, cpu) in 246 ms`).
@@ -85,8 +84,8 @@ envelope is refused. A frame range shifts the audio with it.
 It prints `frames D/T` lines and then one JSON report (frames, size, threads, encoder, wall time, fps).
 
 `check` loads the IR and every asset it draws (SVG artwork, pinned pictures, fonts, the Three stage mesh) exactly as
-a render does and draws nothing: it prints `ok <film> (<version>)` or exits 1 naming what it refuses. The renderer
-choice asks it before rendering (see [The renderer flag](#the-renderer-flag)).
+a render does and draws nothing: it prints `ok <film> (<version>)` or exits 1 naming what it refuses. Every render
+job asks it before rendering (see [The renderer](#the-renderer)).
 
 `measure` takes `{fonts: [{id, path, family, weight}], runs: [{text, font, size, letterSpacing}],
 metrics: [{font, size}]}` and prints `{widths, metrics: [{baseline, height, ascent, descent}]}`: each run's
@@ -736,9 +735,10 @@ That leaves the still-talking frames at 0.9977 or more.
 The journeys that compared one engine with another were decided one by one, following the captain's answers (the strict
 golden tolerance stays and is native against native, never loosened; a Remotion export stays the oracle of the J3
 Player-versus-export journeys until a WASM preview exists; a new baseline on the native CPU reference is approved and
-is not a looser tolerance). No existing assertion, tolerance, timeout or golden changed. Remotion is still the engine
-of every film the native renderer does not draw and the kill switch (`AIDEOS_RENDERER=remotion`), so the Remotion
-checks stay and the native ones are added beside them.
+is not a looser tolerance). No existing assertion, tolerance, timeout or golden changed. Remotion was then still the
+engine of every film the native renderer did not draw and the kill switch (`AIDEOS_RENDERER=remotion`), so the Remotion
+checks stayed and the native ones were added beside them; slice 10 of the Remotion removal froze them as native goldens
+and removed Remotion.
 
 | Journey | Compared before (Remotion) | After P4.5 |
 | --- | --- | --- |
@@ -1488,32 +1488,29 @@ and gates three frames (long 135 and 285, reel 285) at the stage SSIM bar of 0.9
 0.99752 to 0.99764, and the same frames drawn without the filters 0.99195 to 0.99259, so the gate fails if the filters
 stop being drawn.
 
-## The renderer flag
+## The renderer
 
-Every render job chooses its renderer through `createSelectedRenderer` (`backend/rendererSelection.ts`): the
+Every render job draws with the native renderer (`createNativeRenderer`, `backend/nativeRenderer.ts`): the
 pipeline's render stage (`backend/pipeline/run.ts`), the studio Export (`backend/exportJobs.ts`), the review and
-all-check render (`backend/geminiReview/render.ts`) and `aideos render` / `aideos reel`
-(`scripts/render_active.ts`, which also takes `--renderer`). The choice is made when the job prepares, on the film
-the job actually renders (after the studio's preparation), and is read from `AIDEOS_RENDERER`:
+all-check render (`backend/geminiReview/render.ts`) and `aideos render` / `aideos reel` (`scripts/render_active.ts`,
+whose `--props='{"showRail":false}'` draws the film without the chapter rail). Remotion, which rendered every film the
+native renderer refused until slice 10 of the Remotion removal, is gone, and with it the `AIDEOS_RENDERER` switch.
+While the job prepares, on the film the job actually renders (after the studio's preparation), the binary must be built
+(`native/target/release/aideos-render`, or `AIDEOS_RENDER_BIN`), `nativeSupport` and the emitter must accept the film in
+that format (a `NativeUnsupportedError` otherwise, which includes layout the measurer refuses, such as a Distribution
+taller than its panel) and the native loader must accept the staged package (`aideos-render check`; a
+`NativeLoadRefusal` otherwise). Any refusal fails the job before a frame is drawn, with every reason.
 
-| `AIDEOS_RENDERER` | Behaviour |
-| --- | --- |
-| unset or `auto` (default) | native when `nativeSupport` accepts the film in that format, the binary is built (`native/target/release/aideos-render`, or `AIDEOS_RENDER_BIN`) and the native loader accepts the staged package (`aideos-render check`, asked while the job prepares) and layout fits it (a `NativeUnsupportedError` while preparing, such as a Distribution taller than its panel); otherwise Remotion renders it exactly as before, and the log names every reason, including the loader's own refusal |
-| `remotion` | the kill switch: every film on Remotion |
-| `native` | native is required: a film it cannot draw, or a missing binary, fails the job with every reason |
-
-A failure of the native renderer on a film it accepted fails the job; it never falls back to Remotion. A refusal at
-load is not acceptance: before the illustrated stage, a PNG wrapped inside an SVG asset passed the design check, was
-sent to the native renderer and failed there with no fallback. Now the design check refuses it, and if such a film
-is rendered anyway the native loader's refusal (`unsupported element <image>`) sends it to Remotion in `auto`, with that
-reason in the log (`backend/journeys/pictures_stage.journey.ts` reproduces it end to end); `native` mode still fails it. The job
-sidecar (`<output>.render.json`) records the renderer that drew the file (`renderer`), next to the profile
-settings it applied.
+A failure of the native renderer on a film it accepted fails the job too. A refusal at load is not acceptance: before
+the illustrated stage, a PNG wrapped inside an SVG asset passed the design check, was sent to the native renderer and
+failed there. Now the design check refuses it, and if such a film is rendered anyway the native loader's refusal
+(`unsupported element <image>`) fails the job while it prepares, before any frame
+(`backend/journeys/pictures_stage.journey.ts` reproduces it end to end). The job sidecar (`<output>.render.json`)
+records the renderer that drew the file (`renderer`), next to the profile settings it applied.
 
 **Encoder policy.** The job's profile decides the encode (the R3 policy in [NATIVE_ENCODE.md](NATIVE_ENCODE.md)):
 the pipeline's render stage, the studio Export and `aideos render` are `final` (x264 CRF 16, yuv420p, limited
 range); the review and all-check render is `review` (VAAPI or VideoToolbox after the conformance probe, else x264).
-The Remotion path keeps its own unchanged flags (`FINAL_ENCODE_FLAGS`).
 
 The native adapter (`backend/nativeRenderer.ts`)
 implements the RenderJob `Renderer` interface: `prepare` emits the IR, stages the package (IR, artwork, pictures,
@@ -1527,8 +1524,8 @@ studio's progress bar reads the binary's `frames D/T` lines (a frame counts once
 **Which films are native today.** Every film `nativeSupport` accepts, which since P4.2 includes the one-performer cel
 Three-stage character film, since P4.3 the cel films with several performers (Pip, Marlo and the J5 film) and since P4.4
 the dots-v1 films (the J3 and J4 film), and since P2.2c and P2.3 node-graph films at every camera angle. The other
-refusals listed in [The emitter](#the-emitter-r4) stay on Remotion. A journey's render job takes the native path when
-the release binary is built (the CI journeys job builds it); the preview-versus-export journeys compare the native preview with the native export ([The Studio preview](#the-studio-preview)).
+refusals listed in [The emitter](#the-emitter-r4) cannot be rendered. A journey's render job needs the release binary
+built (the CI journeys job builds it); the preview-versus-export journeys compare the native preview with the native export ([The Studio preview](#the-studio-preview)).
 
 ## Not yet native
 

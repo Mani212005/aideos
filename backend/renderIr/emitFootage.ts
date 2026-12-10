@@ -66,7 +66,7 @@ function footageHeroBlockReasons(b: AnalogyInsetBlock): string[] {
  * that plays a video over its whole panel: the frame on a `frame` stage (P2.7) and the anchored panel on an `anchor` stage
  * (P2.7c); nothing of a `none` stage is drawn (P2.5e) except the frames-directory hero, which `Dynamic3DHeroOverlay` draws on any
  * stage. A hero on an `inset` stage is not a valid film (the film schema keeps the inset region for one device or counter, so
- * Remotion refuses the film too) and stays refused. Every other AnalogyInset form stays on Remotion. The hero's caption is set
+ * Remotion refused the film too) and stays refused. Every other AnalogyInset form is refused. The hero's caption is set
  * in the panel from its left margin, so one that would wrap in the narrowest panel the shot shows is not measured.
  */
 export function analogyInsetReasons(film: Film, timeline: TimedShot[], t: TimedShot, format: Format, labelFontSize: number, marginLeft: number, size: { width: number; height: number }): string[] {

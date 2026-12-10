@@ -59,7 +59,6 @@
     "backend": "tsx backend/cli.ts",
     "release": "tsx scripts/release.ts release",
     "release:setup": "tsx scripts/release.ts setup",
-    "studio": "remotion studio",
     "editor": "cd editor && node ../scripts/run.mjs ../scripts/ensure_generated.ts && ./node_modules/.bin/vite",
     "validate": "tsx scripts/validate_film.ts",
     "smoke:studio": "node scripts/run.mjs scripts/smoke_studio.ts",
@@ -85,11 +84,8 @@
     "render:reel": "tsx scripts/render_active.ts Reel",
     "typecheck": "node scripts/run.mjs scripts/typecheck_tracked.ts",
     "lint": "node scripts/run.mjs scripts/ci.ts static",
-    "bundle": "remotion bundle",
-    "upgrade": "remotion upgrade",
     "pretest": "node scripts/run.mjs scripts/ensure_generated.ts",
     "prelint": "node scripts/run.mjs scripts/ensure_generated.ts",
-    "prestudio": "tsx scripts/ensure_generated.ts",
     "prerender": "tsx scripts/ensure_generated.ts",
     "posttest": "node scripts/run.mjs scripts/ensure_generated.ts",
     "prerender:reel": "tsx scripts/ensure_generated.ts",
@@ -97,7 +93,6 @@
     "prevalidate": "tsx scripts/ensure_generated.ts",
     "pretest:journeys": "node scripts/run.mjs scripts/ensure_generated.ts",
     "pretest:live": "node scripts/run.mjs scripts/ensure_generated.ts",
-    "prebundle": "tsx scripts/ensure_generated.ts",
     "posttest:journeys": "node scripts/run.mjs scripts/ensure_generated.ts"
   }
 }

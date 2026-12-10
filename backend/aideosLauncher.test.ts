@@ -18,7 +18,8 @@ const ROOT = path.resolve(__dirname, "..");
 function makeProject(root: string): void {
   fs.mkdirSync(path.join(root, "bin"), { recursive: true });
   fs.mkdirSync(path.join(root, "editor"), { recursive: true });
-  fs.writeFileSync(path.join(root, "remotion.config.ts"), "");
+  fs.mkdirSync(path.join(root, "backend"), { recursive: true });
+  fs.writeFileSync(path.join(root, "backend/cli.ts"), "");
   fs.writeFileSync(
     path.join(root, "package.json"),
     JSON.stringify({ name: "fake-aideos", scripts: { lint: "echo CHECKOUT_DIR=$(pwd -P)" } }),

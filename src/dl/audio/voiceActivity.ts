@@ -1,7 +1,7 @@
 /**
  * File Description: The one voice activity state machine (speech, pause, gap) that defines when the narrator is speaking.
  * Inputs and outputs: Active speech runs or per-frame narration levels -> a timeline of named states, per-time state queries and per-window speech flags.
- * Used by: src/dl/audio/ducking.ts, src/dl/audio/sectionMixer.ts, src/dl/Soundtrack.tsx, backend/soundtrack.ts, backend/review/music.ts.
+ * Used by: src/dl/audio/ducking.ts, src/dl/audio/sectionMixer.ts, backend/soundtrack.ts, backend/review/music.ts.
  */
 
 // Narration level at or below which a 10 ms frame is silent; the single speech floor for the mixer and the checker.

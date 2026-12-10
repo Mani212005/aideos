@@ -3,7 +3,7 @@
  * Imported video clips (`film.videoClips`, Film.tsx `ImportedVideoLayer`: the base plate behind the canvas, each clip an
  * `<OffthreadVideo>` in its own Sequence, trimmed and played at its speed) never show in a 2D scene
  * film, whose SceneView paints its opaque canvas over the whole frame, nor under a Three stage, whose ground plane does the same; under a node-graph canvas they do show, and a card's
- * `backdrop-filter` blurs them, which the canvas emitter cannot draw, so those films stay on Remotion. The sound Remotion mixes
+ * `backdrop-filter` blurs them, which the canvas emitter cannot draw, so those films are refused. The sound Remotion mixed
  * from footage becomes IR audio clips: each unmuted imported clip's own sound track (its `<OffthreadVideo>` at its volume and
  * playback rate) and each full-screen footage hero's (its `<OffthreadVideo>` at full volume). Pure functions; each clip's probe
  * comes from the caller.

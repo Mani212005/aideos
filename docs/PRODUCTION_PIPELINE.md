@@ -67,10 +67,8 @@ package at `videos/<slug>/renders/<format>.mp4`. When `ProductionRequest.outDir`
 is written as `<outDir>/<slug>-<format>.mp4` instead.
 
 The shared render lifecycle, profile policy, cancellation behavior, and render sidecar format are
-documented in the [RenderJob reference](RENDER_JOB.md). The render stage draws a film with the native renderer
-when it supports the film in that format and with Remotion otherwise, and its progress events name the choice and
-every reason ([The renderer flag](NATIVE_RENDERER.md#the-renderer-flag); `AIDEOS_RENDERER=remotion` is the kill
-switch). The Remotion adapter retains the legacy active-film setup and renderer options.
+documented in the [RenderJob reference](RENDER_JOB.md). The render stage draws every format with the native
+renderer; a film it cannot draw fails the stage with every reason ([The renderer](NATIVE_RENDERER.md#the-renderer)).
 
 After each render, the master stage measures the delivered MP4 with `ebur128` and targets -16 LUFS
 integrated within 0.5 LU and true peak at or below -1 dBTP. If limiting is needed, it encodes an AAC
@@ -143,7 +141,7 @@ rendering frames, so another renderer can use the same acceptance policy.
 Music and sound effects are compulsory on every video, and so is the end card (see [Compulsory finishing steps](WORKFLOW.md#compulsory-finishing-steps-every-video)). `runProduction` checks every requested format before the first frame renders and refuses, with a `ProductionError` at the render stage whose message names what is missing and the command that fixes it. The design stage warns when it could not assign the default music and effects (for example when the audio library is not cached).
 
 `Film.soundtrack` records music sections, measured narration intervals, mix levels,
-sound effects, and credits. `src/dl/Soundtrack.tsx` is used by the Remotion render. The Studio preview mixes the same audio plan natively (`docs/NATIVE_RENDERER.md`, section "The Studio preview"). The [workflow soundtrack overview](WORKFLOW.md#2-soundtrack-mixing) links to the full
+sound effects, and credits. The native emitter resolves them into the audio plan `aideos-encode` mixes (`resolveAudio` in `backend/renderIr/emit.ts`), and the Studio preview mixes the same audio plan natively (`docs/NATIVE_RENDERER.md`, section "The Studio preview"). The [workflow soundtrack overview](WORKFLOW.md#2-soundtrack-mixing) links to the full
 [Audio Library and Management Commands](AUDIO_LIBRARY.md#2-soundtrack-mixing) reference. Use
 `aideos audio fetch` to download listed assets, `aideos audio verify` to check the cache, and
 `aideos audio import <id> <file>` to import a manual asset. Manifest entries can include SHA256

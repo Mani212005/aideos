@@ -2,7 +2,7 @@
  * File Description: Isomorphic Claude screenplay parser/serializer shared by the browser Script Editor UI
  * and the backend dev server. Turns timestamped, tag-based Claude scripts ([VISUAL]/[NARRATION]/[ON SCREEN],
  * plus legacy VO:/Voiceover:/Narrator:/VISUAL:/ON-SCREEN TEXT: conventions) into structured segments, back
- * into canonical markdown, into strictly-spoken narration text, and into Remotion sub-shots with on-screen
+ * into canonical markdown, into strictly-spoken narration text, and into film sub-shots with on-screen
  * TextReveal overlays. Contains no Node-only imports so it can be bundled for the browser as-is.
  * Inputs and outputs: raw script text or structured ScriptData -> bidirectional parsed segments, beats, and formatted screenplay.
  * Used by: backend/pipeline/run.ts and backend/pipeline/director.ts for parsing, backend/audio.ts and the
@@ -798,7 +798,7 @@ export async function selectScenePrimitives(
 }
 
 /**
- * Compiles a raw Claude screenplay directly into Remotion-ready sub-shots, canvas nodes/edges,
+ * Compiles a raw Claude screenplay directly into film sub-shots, canvas nodes/edges,
  * and on-screen TextReveal overlays, splitting any multi-beat segment into alternating-move
  * micro-shots driven by narration length.
  */
@@ -906,7 +906,7 @@ export function buildFilmPartsFromScript(
   return { shots, nodes, edges, spokenText, wordCount, durationSec };
 }
 
-// Compiles a raw Claude screenplay directly into Remotion-ready parts asynchronously using Jev for intelligent primitive selection.
+// Compiles a raw Claude screenplay directly into film parts asynchronously using Jev for intelligent primitive selection.
 export async function buildFilmPartsFromScriptAsync(
   raw: string,
   targetDurationSec?: number,
