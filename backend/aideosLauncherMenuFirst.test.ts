@@ -64,8 +64,8 @@ function makeSandbox(tmp: string, channel: Channel): Sandbox {
   writeShim(path.join(project, "node_modules/.bin"), "tsx", `echo "${banner}" >&2\nprintf ${port}`);
   // The server shim records its start, and whether the agent pairing was already on disk when it started.
   writeShim(shims, "npm", `touch "${started}"\necho "SERVER_START $*" >> "${events}"\nif [ -f "${project}/.aideos_session.json" ]; then echo "SESSION_FILE_AT_SERVER_START present" >> "${events}"; else echo "SESSION_FILE_AT_SERVER_START absent" >> "${events}"; fi`);
-  writeShim(shims, "lsof", `if [ -n "\${AIDEOS_TEST_FOREIGN:-}" ]; then echo "node 1 u IPv4 TCP *:${port} (LISTEN)"; exit 0; fi\nexit 1`);
-  writeShim(shims, "curl", `if [ -n "\${AIDEOS_TEST_FOREIGN:-}" ]; then echo '{"root":"/somewhere/else"}'; exit 0; fi\nif [ -f "${started}" ]; then echo '{"root":"${project}"}'; exit 0; fi\nexit 22`);
+  writeShim(shims, "lsof", `if [ -n "\${AIDEOS_TEST_FOREIGN:-}" ] || [ -n "\${AIDEOS_TEST_RUNNING:-}" ]; then echo "node 1 u IPv4 TCP *:${port} (LISTEN)"; exit 0; fi\nexit 1`);
+  writeShim(shims, "curl", `if [ -n "\${AIDEOS_TEST_FOREIGN:-}" ]; then echo '{"root":"/somewhere/else"}'; exit 0; fi\nif [ -f "${started}" ] || [ -n "\${AIDEOS_TEST_RUNNING:-}" ]; then echo '{"root":"${project}"}'; exit 0; fi\nexit 22`);
   // The launcher opens the browser with `open` on macOS and `xdg-open` elsewhere, so both record the same event.
   writeShim(shims, "open", `echo "BROWSER_OPEN $*" >> "${events}"`);
   writeShim(shims, "xdg-open", `echo "BROWSER_OPEN $*" >> "${events}"`);
@@ -192,6 +192,27 @@ test("aideos Web Studio only starts Studio and the browser after the choice and 
     assert.match(result.output, /Studio is active on http:\/\/localhost:3001\//);
     // A pairing left by an earlier launch must not keep receiving this Studio's tasks.
     assert.equal(fs.existsSync(box.session), false);
+  });
+});
+
+// `aideos studio` on an already running Studio only reopens the browser: the live agent pairing and the server stay untouched.
+test("aideos studio with a running Studio leaves the agent pairing alone and starts no server", () => {
+  withSandbox("dev", (box) => {
+    const pairing = JSON.stringify({ agent: "claude", sessionType: "tmux", tmuxSession: "aideos-3001", tmuxPane: "%99" });
+    fs.writeFileSync(box.session, pairing);
+    const result = spawnSync("bash", [path.join(box.project, "bin/aideos"), "studio"], {
+      cwd: box.project,
+      encoding: "utf8",
+      env: { ...box.env, AIDEOS_TEST_RUNNING: "1" },
+      input: "",
+      timeout: 30000,
+    });
+    assert.equal(result.status, 0, result.stderr + result.stdout);
+    assert.equal(fs.readFileSync(box.session, "utf8"), pairing);
+    const events = eventNames(box);
+    assert.equal(events.some((event) => event.startsWith("SERVER_START")), false, events.join(", "));
+    assert.equal(events.some((event) => event.startsWith("AGENT_")), false, events.join(", "));
+    indexOfEvent(events, "BROWSER_OPEN");
   });
 });
 
