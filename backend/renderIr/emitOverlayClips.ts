@@ -29,7 +29,7 @@ export interface ImageProbe {
 /** Reads an image by its repo-relative path. */
 export type ImageProber = (repoRelative: string) => ImageProbe;
 
-/** Raised when an overlay image cannot be drawn natively (the film goes to Remotion with the reason). */
+/** Raised when an overlay image cannot be drawn natively (the render is refused with the reason). */
 export type OverlayRefusal = (reasons: string[]) => Error;
 
 /** Why the film's overlay clips are not drawn natively (empty when every one is), from the film alone. */

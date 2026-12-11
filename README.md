@@ -2,12 +2,11 @@
 
 # Aideos: Programmatic Explainer Video Generator as Data
 
-Aideos turns markdown scripts into narrated explainer videos as data, rendering 16:9 landscape films and 9:16 vertical reels with Remotion and TypeScript.
+Aideos turns markdown scripts into narrated explainer videos as data, rendering 16:9 landscape films and 9:16 vertical reels with a native Rust renderer and TypeScript.
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Status: v0.5 Pre-Release](https://img.shields.io/badge/Status-v0.5%20Pre--Release-orange.svg)](docs/RELEASES.md)
 [![TypeScript](https://img.shields.io/badge/TypeScript-5.9-blue.svg)](https://www.typescriptlang.org/)
-[![Remotion](https://img.shields.io/badge/Built%20with-Remotion-purple.svg)](https://www.remotion.dev/)
 
 ![Aideos explainer video generator showing 16:9 landscape film and 9:16 vertical companion reel rendered from a script](docs/media/aideos-hero-poster.png)
 
@@ -90,7 +89,7 @@ Aideos solves this with **Video as Pure Data**:
                                        │ Authoritative film.json
                                        ▼
 ┌─────────────────────────────────────────────────────────────────────────────┐
-│ 4. REMOTION RENDER ENGINE & STUDIO                                          │
+│ 4. NATIVE RENDER ENGINE & STUDIO                                            │
 │ • Real-time interactive preview in Aideos Studio (localhost:3001)           │
 │ • Headless render: 16:9 Long (1920x1080) & 9:16 Vertical Reel (1080x1920)   │
 │ • Audio loudness mastering, contact sheets, and deterministic review        │
@@ -103,7 +102,7 @@ Aideos solves this with **Video as Pure Data**:
 
 ### 1. Prerequisites
 - **Bun**: the version in `.bun-version` (the default toolchain: installs, scripts and tests, see [docs/CI.md](docs/CI.md#toolchain-switch-bun-or-npm))
-- **Node.js**: v22.5 or higher (required for `node:sqlite`; the studio server, Remotion and the `aideos` launcher run on Node)
+- **Node.js**: v22.5 or higher (required for `node:sqlite`; the studio server and the `aideos` launcher run on Node)
 - **FFmpeg**: Required for audio normalization, waveform extraction, and video mastering
 - **Operating System**: Linux or macOS
 
@@ -243,7 +242,7 @@ Traditional video editors store video as static media slices on a timeline. Aide
 No. The 9:16 Vertical Reel is compiled from the same canvas, camera, and visual scene data as the 16:9 Landscape Film. If the film is under 179 seconds, it reuses the long narration directly. If longer, Aideos condenses the script to fit mobile limits while preserving key hooks, numbers, and decisive visual moments.
 
 #### Can I run Aideos completely offline without paid API keys?
-Yes. Speech synthesis defaults to your local cloned voice (`vcd` on `127.0.0.1:8740`, supporting English and Hindi/Hinglish), which is the voice of choice for every film. Offline Kokoro-82M ONNX and macOS `say` exist only as explicit choices that need the captain's word. Screenplays can be authored by hand in markdown, and rendering uses local Remotion and FFmpeg. Paid API keys (Google Gemini, Claude) are only required when using autonomous LLM director drafting or automated multimodal video reviews.
+Yes. Speech synthesis defaults to your local cloned voice (`vcd` on `127.0.0.1:8740`, supporting English and Hindi/Hinglish), which is the voice of choice for every film. Offline Kokoro-82M ONNX and macOS `say` exist only as explicit choices that need the captain's word. Screenplays can be authored by hand in markdown, and rendering uses the local native Rust renderer and FFmpeg. Paid API keys (Google Gemini, Claude) are only required when using autonomous LLM director drafting or automated multimodal video reviews.
 
 #### How does audio-first timing work when the script changes?
 The synthesized narration audio track serves as the master clock for the film. Total shot durations must sum to the voiceover length within +-50ms. When dialogue changes, narration is stored per line by content fingerprint (`voiceover_lines/`) so only changed lines are re-recorded. The synthesizer updates the audio spine, measures exact word boundaries, and retimes all camera transitions and subtitle reveals accordingly.

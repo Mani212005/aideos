@@ -283,7 +283,7 @@ async function judgeDesign(filmId: string, outcome: DesignOutcome, opts: DesignF
   // Makes an intentional lack of visual evidence explicit, including unsupported renderer adapters.
   const skipped = (reason: string): DesignOutcome => ({ ...outcome, judge: judgeBuiltDesign({ state: "built" }, { passed: null, skipped: reason }).judge,
     note: `${outcome.note}; visual judgment unavailable: ${reason}` });
-  if (!opts.judgeRunner && readFilm(filmId)?.scene?.renderer === "three") return skipped("Three craft unmeasured by SVG-only vision judge. Review actual FilmView renders.");
+  if (!opts.judgeRunner && readFilm(filmId)?.scene?.renderer === "three") return skipped("Three craft unmeasured by SVG-only vision judge. Review the native renders.");
   if (!opts.judgeRunner && (opts.judge === false || (opts.judge === undefined && environment.NODE_TEST_CONTEXT))) return skipped("vision judge disabled");
   const judgeOptions: JudgeOptions = { skipAgent: opts.skipAgent, ownerKey: opts.ownerKey, onProgress: opts.onProgress, ...(opts.judge ?? {}) };
   const repair = async (errors: string): Promise<boolean> => {

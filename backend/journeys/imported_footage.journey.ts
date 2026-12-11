@@ -1,5 +1,5 @@
 /**
- * File Description: Parity journey for slice 1b of the Remotion removal (native Phase 2 step P2.7b): a 2D scene film that plays imported footage is drawn and mixed natively instead of falling back to Remotion. test_fixtures/packages/imported-footage holds three imported video clips with sound (a 24 fps stereo clip trimmed and sped up 1.5 times with its linked audio clip, a 16 fps mono clip slowed to 0.75 at 70% opacity with no linked clip, the stereo clip again trimmed and linked, running past the story under the end card), a text card, a full-screen footage hero playing the mono clip with its sound as the last shot, held under the end card, and overlay clips above the stage (a PNG and a JPEG image overlay, placed and in the bottom band, one held under the end card; a bottom-band headline, a placed headline, a caption-size text and a standalone subtitle cue). The renderer choice in `auto` must pick native in both formats; the native frames must match their committed native goldens (frozen from the last Remotion parity run, where every one met the 0.995 SSIM stage bar of the native parity reports) at the strict golden tolerance on every measured frame (the clip lane lies under the scene's opaque canvas, so it never shows, in either renderer); and the delivered audio of each format (the native mp4) must agree, within the slice 4 bars of backend/journeys/audioParity.ts, with the committed measures of the last Remotion mix of the composition: every clip's own sound track at its volume and speed, each linked audio clip on the narration ramps, the hero's sound, and no footage sound under the end card (Remotion's freeze of the story drops it).
+ * File Description: Parity journey for slice 1b of the Remotion removal (native Phase 2 step P2.7b): a 2D scene film that plays imported footage is drawn and mixed natively instead of falling back to Remotion. test_fixtures/packages/imported-footage holds three imported video clips with sound (a 24 fps stereo clip trimmed and sped up 1.5 times with its linked audio clip, a 16 fps mono clip slowed to 0.75 at 70% opacity with no linked clip, the stereo clip again trimmed and linked, running past the story under the end card), a text card, a full-screen footage hero playing the mono clip with its sound as the last shot, held under the end card, and overlay clips above the stage (a PNG and a JPEG image overlay, placed and in the bottom band, one held under the end card; a bottom-band headline, a placed headline, a caption-size text and a standalone subtitle cue). The native renderer must prepare it in both formats (its emitter and loader accept it); the native frames must match their committed native goldens (frozen from the last Remotion parity run, where every one met the 0.995 SSIM stage bar of the native parity reports) at the strict golden tolerance on every measured frame (the clip lane lies under the scene's opaque canvas, so it never shows, in either renderer); and the delivered audio of each format (the native mp4) must agree, within the slice 4 bars of backend/journeys/audioParity.ts, with the committed measures of the last Remotion mix of the composition: every clip's own sound track at its volume and speed, each linked audio clip on the narration ramps, the hero's sound, and no footage sound under the end card (Remotion's freeze of the story drops it).
  * Inputs and outputs: test_fixtures/packages/imported-footage, the release binaries, ffmpeg and the committed goldens and audio references in backend/journeys/goldens/imported-footage/ -> pass, or a failure naming every format, frame and audio measure that changed, with the frames, goldens and tracks saved under .ci-artifacts/.
  * Used by: npm run test:journeys and the CI journeys job (which builds the binaries first). Skips when the binary is not built unless CI or AIDEOS_NATIVE_TESTS_REQUIRED=1.
  */
@@ -11,13 +11,11 @@ import { journey, REPO_ROOT } from "./harness";
 import { nativeJourneyProblem, nativeJourneysRequired, renderNativeFrame, stageNativePackage } from "./nativeFrames";
 import { audioReference, compare, failures, renderNative, worstGap } from "./audioParity";
 import { matchNativeGolden } from "./nativeGoldens";
-import { createSelectedRenderer } from "../rendererSelection";
 import { createNativeRenderer } from "../nativeRenderer";
 import { ensureRetimedAudio, retimeAudioSync } from "../audio";
 import { packageDir, readFilm } from "../pipeline/filmStore";
 import { getRetimedAudioRelPath } from "../../src/dl/audio/retime";
 import type { NativeFormat } from "../renderIr/emit";
-import type { Renderer } from "../renderJob";
 
 const SLUG = "imported-footage";
 
@@ -40,9 +38,7 @@ journey("imported footage: a scene film's imported clips, their sound and a foot
   const film = readFilm(SLUG);
   assert.ok(film, `the ${SLUG} fixture package is missing`);
 
-  // The renderer choice: before P2.7b imported clips and footage sound sent the film to Remotion.
-  const messages: string[] = [];
-  const remotion: Renderer = { name: "remotion", prepare: () => assert.fail("Remotion must not render a film the native renderer can draw"), checkDiskBudget: async () => {}, render: async () => {} };
+  // The native renderer prepares the film (its emitter and loader accept it): before P2.7b imported clips and footage sound sent the film to Remotion.
   const never = new AbortController().signal;
   // The retimed copies a render job writes first (`retimeAudio`): the linked clip's own (in the package, as its `retimedSrc`
   // names) and each sped up clip's sound track (beside the repository's other retimed audio).
@@ -53,12 +49,11 @@ journey("imported footage: a scene film's imported clips, their sound and a foot
   const retimed = (film.videoClips ?? []).filter((clip) => Math.abs((clip.speed ?? 1) - 1) > 0.001).map((clip) => path.join(REPO_ROOT, getRetimedAudioRelPath(clip.src, clip.speed!)));
   try {
     for (const format of ["long", "reel"] as const) {
-      const renderer = createSelectedRenderer({ mode: "auto", remotion: () => remotion, native: () => createNativeRenderer(), onChoice: (_c, message) => messages.push(message) });
+      const renderer = createNativeRenderer();
       const out = path.join(ctx.workDir, "renders", `${format}.mp4`);
       await renderer.prepare!({ film, format, outPath: out, profile: "draft" }, { signal: never, forceSignal: never, onOutput: () => {} });
       await renderer.cleanup?.();
     }
-    assert.deepEqual(messages, [`long: native renderer draws "${SLUG}"`, `reel: native renderer draws "${SLUG}"`]);
 
     // Every measured frame of both formats is compared; the failures are collected so one run names them all.
     const changed: string[] = [];

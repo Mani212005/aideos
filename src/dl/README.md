@@ -1,5 +1,5 @@
 <!--
-File Description: Documentation for the Video Design Language implementation in Remotion, covering color tokens, typography, motion grammar, and camera continuity.
+File Description: Documentation for the Video Design Language implementation (the pure modules in src/dl that the native Render IR emitter reads), covering color tokens, typography, motion grammar, and camera continuity.
 -->
 
 # Video Design Language - implementation
@@ -12,13 +12,13 @@ behavior, identity deliveries, and delivered-length limits, see the
 
 | Spec section          | Here                                            |
 | --------------------- | ----------------------------------------------- |
-| §01 Color             | `tokens.ts` - `PALETTE`, themes + derivation helpers (pure); `theme.ts` - `useTokens()` |
-| §02 Type              | `tokens.ts` - `SCALE`, `layoutFor().type()` (pure); `remotionTokens.ts` - font loading, `useLayout()` |
-| §03 Motion grammar    | `motion.ts` - `EXPO`, `MS` (pure); `motionHooks.ts` - `useEntrance`, `useProgress` |
-| §04 Primitives        | `primitives.tsx`                                 |
-| §05 Stations          | `Film.tsx` - `Stage`                             |
-| §06 Camera/continuity | `camera.ts` + `CanvasGraph.tsx` / `SceneStage.tsx` |
-| §07 Device library    | `devices.tsx`                                   |
+| §01 Color             | `tokens.ts` - `PALETTE`, themes + derivation helpers (pure); `theme.ts` - `useTokens()` for `SceneView` |
+| §02 Type              | `tokens.ts` - `SCALE`, `layoutFor().type()` (pure); the fonts are vendored in `native/fonts` |
+| §03 Motion grammar    | `motion.ts` - `EXPO`, `MS` (pure)                |
+| §04 Primitives        | drawn by the native emitter, `backend/renderIr/emit*.ts` |
+| §05 Stations          | `stagePanel.ts` (the panel the emitter draws a shot's blocks in) |
+| §06 Camera/continuity | `camera.ts` (the emitter lowers it for scene and node-graph films) |
+| §07 Device library    | drawn by the native emitter, `backend/renderIr/emit*.ts` |
 | Custom SVG animation  | `scene/` - see [scene/README.md](scene/README.md)  |
 | Sparse performances   | `performance/` - see [performance/README.md](performance/README.md) |
 | §08 Runsheet          | `schema.ts` `superRefine` + `scripts/validate_film.ts` |
@@ -50,7 +50,7 @@ validated.
 ```bash
 bun run validate        # ~2s: schema + runsheet rules, and prints the runsheet
 npx tsx backend/sceneKit/reviewFrames.ts <slug>  # review stills -> .frames/<slug>/review/
-bun run studio          # Remotion Studio
+aideos studio           # the Studio (localhost:3001) with the native preview
 ```
 
 `validate` enforces §08 as rules rather than advice: no device holds past
@@ -128,11 +128,10 @@ see [Compulsory finishing steps](../../docs/WORKFLOW.md#compulsory-finishing-ste
 
 - `src/dl/fullScreenHeroLayout.ts` owns all `fullScreenHero` geometry and is the single
   definition of `SUBTITLE_BAND_TOP_RATIO` (0.78 for widescreen 16:9, aligned with `CAPTION_SAFE_SQUARE` in the scene engine) and `REEL_CAPTION_SAFE_ZONE` (`y 40-60%`, `defaultY = 0.50`, `x 6-84%`, `centerX = 0.45`, `width = 0.78`, plus `REEL_STAGE_CENTER_Y_RATIO = 0.29` so vertical 9:16 reels shift stage art cleanly above captions and clear of Shorts/Reels/TikTok chrome). Both
-  hero paths (`AnalogyInset` in `src/dl/devices.tsx` and `Dynamic3DHeroOverlay` in
-  `src/dl/Film.tsx`), `KineticSubtitles`, `captionPlacement.ts`, the Render IR emitter, the native renderer and measured review derive their placement and exclusion zones from these constants. Put new frame-safe-area geometry
-  there rather than re-deriving it in a component: it is a plain module with no Remotion
-  imports, which is what makes it unit testable in `backend/fullScreenHeroLayout.test.ts`.
-- A device beat shares a scene film's stage instead of covering it: `stage: "inset"` (scene films only, exactly one device or counter) draws the device in `getInsetRegion(format, w, h)` (right third in the long cut, middle-upper band `y 27-47%` in the reel, floor derived from each format's caption band) and never dims the scene. The design check's `inset` rule (`backend/designCheck/insetRegion.ts`) fails any visible scene art in that region while the shot plays, measured per drawn element through the compiled scene and camera in both formats. An anchor panel in a scene film grows from its own centre, not from the hidden node graph. `test_fixtures/packages/inset-stage/` is the worked example. Every panel's box, opacity and content timing (frame, inset, anchor and full-screen hero) is defined once in `src/dl/stagePanel.ts`, which `Film.tsx`'s `Stage` and the native emitter both read: change panel geometry there, never in one renderer.
+  hero paths (the full-screen `AnalogyInset` and the frames-directory hero), the kinetic captions, `captionPlacement.ts`, the Render IR emitter, the native renderer and measured review derive their placement and exclusion zones from these constants. Put new frame-safe-area geometry
+  there rather than re-deriving it in an emitter: it is a plain module, which is what makes it unit testable in
+  `backend/fullScreenHeroLayout.test.ts`.
+- A device beat shares a scene film's stage instead of covering it: `stage: "inset"` (scene films only, exactly one device or counter) draws the device in `getInsetRegion(format, w, h)` (right third in the long cut, middle-upper band `y 27-47%` in the reel, floor derived from each format's caption band) and never dims the scene. The design check's `inset` rule (`backend/designCheck/insetRegion.ts`) fails any visible scene art in that region while the shot plays, measured per drawn element through the compiled scene and camera in both formats. An anchor panel in a scene film grows from its own centre, not from the hidden node graph. `test_fixtures/packages/inset-stage/` is the worked example. Every panel's box, opacity and content timing (frame, inset, anchor and full-screen hero) is defined once in `src/dl/stagePanel.ts`, which the native emitter reads: change panel geometry there.
 - `backend/design_language_palette.test.ts` walks `src/dl/**` and fails on colour literals
   outside the locked palette (6-digit hex, 3-digit hex and `rgb()`/`rgba()` alike) or on
   typefaces other than Geist and JetBrains Mono. Files that predate the guard are listed in its

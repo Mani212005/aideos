@@ -678,7 +678,7 @@ export function nodeGraphCanvasReasons(film: Film): string[] {
   // Each card's backdrop draws the earlier cards it overlaps, each with its own backdrop: the measured shapes are a card over
   // one earlier card, under any angle, and a chain of three (a card over one earlier card that lies over one earlier card) on
   // a flat or top-down camera, at most 91 card drawings (1 + 9 x (1 + 9)). A card over two or more earlier cards, a longer
-  // chain, or a chain of three under another angle is not measured, so it stays on Remotion.
+  // chain, or a chain of three under another angle is not measured, so it is refused.
   const depth: number[] = [];
   nodes.forEach((node, i) => {
     const under = nodes.slice(0, i).flatMap((other, j) => (liftedBoxesOverlap(other, node) ? [j] : []));

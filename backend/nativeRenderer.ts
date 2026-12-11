@@ -1,7 +1,7 @@
 /**
- * File Description: The native renderer behind the RenderJob `Renderer` interface (R4 of the native renderer plan). `prepare` emits the film's Render IR for the requested format, stages a self-contained render package (the IR, its SVG artwork and pictures, the vendored fonts and the narration) beside the job's output and asks `aideos-render check` whether the native loader accepts it (a refusal is a `NativeLoadRefusal`, which the renderer choice turns into a visible Remotion fallback); `render` runs `aideos-render video` on it through the shared, renderer-neutral subprocess runner, which owns cancellation and the disk reserve. It imports no Remotion type and never touches the Remotion path.
- * Inputs and outputs: a renderer-neutral RenderRequest (and whether the chapter rail shows, Remotion's `showRail` prop) -> an encoded mp4 at the request's output path, with the encode policy it actually applied reported through `profileSettingsApplied`.
- * Used by: backend/rendererSelection.ts (the renderer choice), backend/pipeline/run.ts, backend/exportJobs.ts, backend/geminiReview/render.ts, scripts/render_active.ts, backend/review/captionMeasurements.ts and backend/sceneKit/measureWords.ts (text measurement), backend/review/music.ts, backend/sceneKit/reviewStills.ts, backend/nativeRenderer.test.ts.
+ * File Description: The renderer behind the RenderJob `Renderer` interface, the only one every render goes through (R4 of the native renderer plan; Remotion is gone). `prepare` emits the film's Render IR for the requested format, stages a self-contained render package (the IR, its SVG artwork and pictures, the vendored fonts and the narration) beside the job's output and asks `aideos-render check` whether the native loader accepts it (a refusal is a `NativeLoadRefusal`, which fails the job before any frame with the reason, as an unsupported film's `NativeUnsupportedError` does); `render` runs `aideos-render video` on it through the shared subprocess runner, which owns cancellation and the disk reserve.
+ * Inputs and outputs: a RenderRequest (and whether the chapter rail shows, the `showRail` switch) -> an encoded mp4 at the request's output path, with the encode policy it actually applied reported through `profileSettingsApplied`.
+ * Used by: backend/pipeline/run.ts, backend/exportJobs.ts, backend/geminiReview/render.ts, scripts/render_active.ts, backend/review/captionMeasurements.ts and backend/sceneKit/measureWords.ts (text measurement), backend/review/music.ts, backend/sceneKit/reviewStills.ts, backend/nativeRenderer.test.ts.
  */
 
 import { environment } from "./env";
@@ -53,8 +53,8 @@ export function nativeBinaryProblem(binary = nativeRendererBinary()): string | n
 
 /**
  * Raised when the native renderer's own loader refuses a staged film before any frame is drawn (an SVG element or
- * attribute it does not draw, a picture it cannot decode). In `auto` the renderer choice then falls back to Remotion
- * and logs this reason; a film native accepted and then failed to render stays an error.
+ * attribute it does not draw, a picture it cannot decode). The render job fails with this reason before anything is
+ * written; a film the loader accepted that then fails to render is an error of its own.
  */
 export class NativeLoadRefusal extends Error {
   constructor(reason: string) {
@@ -138,8 +138,8 @@ export function compositorColor(fullRange: boolean, colorSpace: string, height: 
 
 /**
  * Reads what the emitter needs of a footage clip: its pin, size, frame times, colour conversion and whether it has a sound track
- * (the emitter mixes it as Remotion does). A clip ffprobe cannot read is a `NativeLoadRefusal` (the film goes to Remotion, which
- * reports its own error); every other form the native renderer does not draw (other pixel formats, HDR, rotation) is refused
+ * (the emitter mixes it as the Remotion renderer did). A clip ffprobe cannot read is a `NativeLoadRefusal` (the render
+ * fails, naming the clip); every other form the native renderer does not draw (other pixel formats, HDR, rotation) is refused
  * by the loader's own probe at `check`.
  */
 export function probeFootage(repoRelative: string): FootageProbe {
@@ -165,7 +165,7 @@ export function probeFootage(repoRelative: string): FootageProbe {
 /**
  * Reads what the emitter needs of an image overlay's file: its pin and its format and size from the file's header (a PNG or JPEG
  * that Chrome would colour-manage, rotate or animate is reported as not drawn natively). A file that cannot be read is a
- * `NativeLoadRefusal` (the film goes to Remotion, which reports its own error).
+ * `NativeLoadRefusal` (the render fails, naming the file).
  */
 export function probeImage(repoRelative: string): ImageProbe {
   let bytes: Buffer;
@@ -177,7 +177,7 @@ export function probeImage(repoRelative: string): ImageProbe {
   return { sha256: crypto.createHash("sha256").update(bytes).digest("hex"), facts: imageFacts(bytes) };
 }
 
-/** Emits the Render IR of one format of a film, reading its scene artwork and any footage from disk; `showRail` false leaves the chapter rail out (Remotion's prop of that name). */
+/** Emits the Render IR of one format of a film, reading its scene artwork and any footage from disk; `showRail` false leaves the chapter rail out. */
 export function emitFilmIr(film: Film, format: NativeFormat, binary = nativeRendererBinary(), options: { showRail?: boolean } = {}): EmitResult {
   const svgSources = film.scene ? loadSceneAssets(film.scene).svgSources : {};
   return emitRenderIr({ film, format, svgSources, measure: binaryMeasurer(binary), resolvePath: resolveRepoPath, showRail: options.showRail, probeFootage, probeImage });
@@ -227,7 +227,7 @@ export interface NativeRendererOptions {
   onReport?: (report: NativeVideoReport) => void;
   /** Supplies the emitted IR and package files instead of emitting them from the film (the farm worker renders a stored package). */
   emit?: (film: Film, format: NativeFormat) => EmitResult;
-  /** The chapter rail, Remotion's `showRail` composition prop; default true. False draws the film without it, as Remotion does. */
+  /** The chapter rail; default true. False draws the film without it (`aideos render --props='{"showRail":false}'`). */
   showRail?: boolean;
 }
 

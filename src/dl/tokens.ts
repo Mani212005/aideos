@@ -1,11 +1,11 @@
 /**
- * File Description: Video design language tokens as plain data: the font families, the background themes and colour palette, the theme token and accent helpers, and the type scale and frame layout. Pure (no React hooks, no Remotion), so the native emitter, the design check and the editor read the same tokens in plain Node; the React theme context lives in src/dl/theme.ts and the Remotion font loading and composition layout hook in src/dl/remotionTokens.ts.
+ * File Description: Video design language tokens as plain data: the font families, the background themes and colour palette, the theme token and accent helpers, and the type scale and frame layout. Pure (no React hooks), so the native emitter, the design check and the editor read the same tokens in plain Node; the React theme context lives in src/dl/theme.ts.
  * Inputs and outputs: theme presets, colours and frame sizes -> font family names, theme tokens and layouts.
- * Used by: backend/renderIr/emit*.ts, backend/designCheck, backend/deliveryGround.ts, editor/src/components/LookChoices.tsx, src/dl/accent.ts, src/dl/runtime.ts, src/dl/theme.ts, src/dl/remotionTokens.ts and the Remotion components in src/dl.
+ * Used by: backend/renderIr/emit*.ts, backend/designCheck, backend/deliveryGround.ts, editor/src/components/LookChoices.tsx, src/dl/accent.ts and src/dl/theme.ts.
  */
 
 import { getFrameMargins } from "./fullScreenHeroLayout";
-import type { BackgroundPreset, FontPreset } from "./schema";
+import type { BackgroundPreset } from "./schema";
 
 /**
  * ---------------------------------------------------------------------------
@@ -13,9 +13,8 @@ import type { BackgroundPreset, FontPreset } from "./schema";
  * ---------------------------------------------------------------------------
  * Implements §01 Color and §02 Type of the Video Design Language.
  *
- * The family names are the faces' CSS names. The Remotion render loads the
- * faces themselves (src/dl/remotionTokens.ts, which checks it loads exactly
- * these names); the native renderer draws them from native/fonts.
+ * The family names are the faces' CSS names. The native renderer draws the
+ * faces themselves from native/fonts.
  */
 
 /** Geist speaks. Everything a human reads as a sentence. */
@@ -23,31 +22,6 @@ export const SANS = "Geist";
 
 /** Mono measures. Every number, axis label, dimension and timecode. */
 export const MONO = "JetBrains Mono";
-
-/**
- * Italic serif holds the maths. This is the one register that says "explainer"
- * rather than "dev tooling", which is why it is never used for prose.
- */
-export const SERIF = "Source Serif Four";
-
-/** Space Grotesk for modernist / expressive technical typography. */
-export const SPACE_GROTESK = "Space Grotesk";
-
-/** Inter for clean functional typography. */
-export const INTER = "Inter";
-
-/** Resolves font family by preset name. */
-export const resolveFont = (preset?: FontPreset): string => {
-  switch (preset) {
-    case "mono": return MONO;
-    case "serif": return SERIF;
-    case "space-grotesk": return SPACE_GROTESK;
-    case "inter": return INTER;
-    case "geist":
-    default:
-      return SANS;
-  }
-};
 
 /**
  * Paper Background Library & Color Tokens
@@ -266,7 +240,7 @@ export type DLLayout = {
   px: (n: number) => number;
 };
 
-/** The layout of a frame of this size in one background theme, outside React (the pure core of `useLayout` in src/dl/remotionTokens.ts). */
+/** The layout of a frame of this size in one background theme, outside React (pure, no React). */
 export function layoutFor(width: number, height: number, theme: BackgroundTheme): DLLayout {
   const format: Format = width < height ? "reel" : "long";
   const k = width / REFERENCE_WIDTH[format];

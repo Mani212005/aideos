@@ -1,5 +1,5 @@
 /**
- * File Description: Journey for the chapter rail switched off: with Remotion's `showRail` composition prop false (`--props='{"showRail":false}'`), the native renderer leaves the rail out exactly as Film.tsx does, so the stage ground continues to the bottom of the frame. The film is the light textured fixture (scene-paper-white: the paper grain, the theme on which the rail failed the Readability gate). For each format the renderer choice in `auto` must still pick native, the staged Render IR must hold no rail node and otherwise equal the default document, and on every measured frame, none left out, the native frame with the rail off must match its committed native golden at the strict golden tolerance (frozen from the last Remotion parity run, where every one met the 0.995 SSIM bar of the native parity reports against the Remotion frame with the rail off, both on the stage and in the rail band at the bottom of the frame, the rail's scrim height); in that band the native frame with the rail must fall below that bar against the one without it, which shows the band measures the rail.
+ * File Description: Journey for the chapter rail switched off: with `showRail` false (`aideos render --props='{"showRail":false}'`), the native renderer leaves the rail out exactly as the Remotion Film.tsx did, so the stage ground continues to the bottom of the frame. The film is the light textured fixture (scene-paper-white: the paper grain, the theme on which the rail failed the Readability gate). For each format the native renderer must still prepare the film, the staged Render IR must hold no rail node and otherwise equal the default document, and on every measured frame, none left out, the native frame with the rail off must match its committed native golden at the strict golden tolerance (frozen from the last Remotion parity run, where every one met the 0.995 SSIM bar of the native parity reports against the Remotion frame with the rail off, both on the stage and in the rail band at the bottom of the frame, the rail's scrim height); in that band the native frame with the rail must fall below that bar against the one without it, which shows the band measures the rail.
  * Inputs and outputs: test_fixtures/packages/scene-paper-white, the release binary and the committed goldens in backend/journeys/goldens/rail-off/ -> pass, or a failure naming every format and frame that changed (with the frame and its golden saved under .ci-artifacts/) and any band that does not measure the rail.
  * Used by: npm run test:journeys and the CI journeys job (which builds the binary first). Skips when the binary is not built unless CI or AIDEOS_NATIVE_TESTS_REQUIRED=1.
  */
@@ -10,12 +10,10 @@ import path from "node:path";
 import { journey } from "./harness";
 import { STAGE_SSIM_MIN, nativeJourneyProblem, nativeJourneysRequired, renderNativeFrame, ssim, stageNativePackage } from "./nativeFrames";
 import { matchNativeGolden } from "./nativeGoldens";
-import { createSelectedRenderer } from "../rendererSelection";
 import { createNativeRenderer } from "../nativeRenderer";
 import { readFilm } from "../pipeline/filmStore";
 import type { NativeFormat } from "../renderIr/emit";
 import type { RenderIr } from "../renderIr/schema";
-import type { Renderer } from "../renderJob";
 
 /** The light textured fixture: inset-stage on the paper grain of `paper-white`. */
 const FIXTURE = "scene-paper-white";
@@ -48,19 +46,16 @@ journey("rail off: with showRail false the native renderer leaves the chapter ra
   const film = readFilm(FIXTURE);
   assert.ok(film, `the ${FIXTURE} fixture package is missing`);
 
-  // The renderer choice still picks native, and the package it stages has no rail.
-  const messages: string[] = [];
-  const remotion: Renderer = { name: "remotion", prepare: () => assert.fail("Remotion must not render a film the native renderer can draw"), checkDiskBudget: async () => {}, render: async () => {} };
+  // The native renderer prepares the film, and the package it stages has no rail.
   const never = new AbortController().signal;
   for (const format of ["long", "reel"] as const) {
-    const renderer = createSelectedRenderer({ mode: "auto", remotion: () => remotion, native: () => createNativeRenderer({ showRail: false }), onChoice: (_c, message) => messages.push(message) });
+    const renderer = createNativeRenderer({ showRail: false });
     const out = path.join(ctx.workDir, "renders", `${format}.mp4`);
     await renderer.prepare!({ film, format, outPath: out, profile: "draft" }, { signal: never, forceSignal: never, onOutput: () => {} });
     const staged = JSON.parse(fs.readFileSync(path.join(path.dirname(out), "native-package", "render.json"), "utf8")) as RenderIr;
     assert.equal(staged.overlay.filter((n) => n.kind === "rail").length, 0, `the staged ${format} package draws no rail`);
     await renderer.cleanup?.();
   }
-  assert.deepEqual(messages, [`long: native renderer draws "${FIXTURE}"`, `reel: native renderer draws "${FIXTURE}"`]);
 
   // Every measured frame of both formats is compared; the failures are collected so one run names them all.
   const changed: string[] = [];

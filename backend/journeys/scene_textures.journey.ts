@@ -10,7 +10,6 @@ import path from "node:path";
 import { decodeFrame, frameDiff, journey } from "./harness";
 import { boxAverage, nativeJourneyProblem, nativeJourneysRequired, renderNativeFrame, stageNativePackage } from "./nativeFrames";
 import { TOLERANCE, goldenFile, matchNativeGolden } from "./nativeGoldens";
-import { createSelectedRenderer } from "../rendererSelection";
 import { createNativeRenderer } from "../nativeRenderer";
 import { readFilm, writeFilm } from "../pipeline/filmStore";
 import { encodePng, sha256Hex } from "../pictures/png";
@@ -19,7 +18,6 @@ import { resolvePackageDir } from "../videoPackageLoader";
 import type { Film } from "../../src/dl/schema";
 import { BACKGROUND_THEMES } from "../../src/dl/tokens";
 import type { NativeFormat } from "../renderIr/emit";
-import type { Renderer } from "../renderJob";
 
 /** The SVG fixture frames cover the rack, the inset counter and the end card. */
 const FRAMES: Record<NativeFormat, number[]> = {
@@ -111,17 +109,14 @@ journey("scene textures: vector scene films on the textured paper-white and blue
   for (const { film, rasterTheme } of fixtures) {
     const slug = film.id;
 
-    // The renderer choice: before P2.4c a textured theme over a scene sent the film to Remotion.
-    const messages: string[] = [];
-    const remotion: Renderer = { name: "remotion", prepare: () => assert.fail("Remotion must not render a film the native renderer can draw"), checkDiskBudget: async () => {}, render: async () => {} };
+    // The native renderer prepares the film (its emitter and loader accept it): before P2.4c a textured theme over a scene sent the film to Remotion.
     const never = new AbortController().signal;
     for (const format of ["long", "reel"] as const) {
-      const renderer = createSelectedRenderer({ mode: "auto", remotion: () => remotion, native: () => createNativeRenderer(), onChoice: (_c, message) => messages.push(message) });
+      const renderer = createNativeRenderer();
       const out = path.join(ctx.workDir, slug, "renders", `${format}.mp4`);
       await renderer.prepare!({ film, format, outPath: out, profile: "draft" }, { signal: never, forceSignal: never, onOutput: () => {} });
       await renderer.cleanup?.();
     }
-    assert.deepEqual(messages, [`long: native renderer draws "${slug}"`, `reel: native renderer draws "${slug}"`]);
 
     // Every measured frame of both formats is compared; the failures are collected so one run names them all.
     for (const format of ["long", "reel"] as const) {

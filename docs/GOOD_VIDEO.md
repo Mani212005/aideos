@@ -88,7 +88,7 @@ A film may add generated pictures to its one stage. The format is fixed:
 ### Supplied pictures (exhibits)
 
 A real image someone else published (a benchmark chart from a release post, an own screen recording frame) is shown as an
-*exhibit*: the original PNG, untouched, drawn as a scene picture by both renderers (native and Remotion). Exhibits are for
+*exhibit*: the original PNG, untouched, drawn as a scene picture by the native renderer. Exhibits are for
 2D scene films; a Three stage design (`aideos.design/2`) refuses `exhibits`.
 
 - **Store it.** `aideos pictures exhibit <film> <exhibit-id> <absolute-file.png> --source <url> --owner <name> --captured-on <YYYY-MM-DD> --rights <class>`
@@ -150,8 +150,7 @@ callouts fails; while the picture is hidden, as in the plan stage, the callout m
 `picture-cover` fails a picture drawn above an SVG label or callout part that hides more than a tenth of it; and rule
 `contrast` measures each callout leader along its drawn length at the middle of every shot.
 
-Both renderers draw pictures: the native renderer natively (Render IR `aideos.render/3`, [docs/RENDER_IR.md](RENDER_IR.md)),
-Remotion through SceneView. Phase 1 places, scales, turns and fades pictures; parallax, masks, blend modes and picture
+The native renderer draws pictures (Render IR `aideos.render/3`, [docs/RENDER_IR.md](RENDER_IR.md)). Phase 1 places, scales, turns and fades pictures; parallax, masks, blend modes and picture
 motion beyond that are phase 2 and not available yet.
 
 ## The story algorithm
@@ -253,7 +252,7 @@ YouTube Shorts, Instagram Reels and TikTok paint persistent UI chrome over verti
 - Right action-button column (like, comments, save, share, remix): `x = 87%..100%`, `y = 40%..80%`
 - Bottom info block (channel handle, title, hashtags, audio/playlist chips, Analytics/Promote chips, bottom bar): `y = 62%..100%`
 
-Every 9:16 reel places burned-in captions inside `REEL_CAPTION_SAFE_ZONE` (`src/dl/fullScreenHeroLayout.ts`, shared by the native renderer, Render IR emitter, Remotion renderer, Studio editor, design check and measured review):
+Every 9:16 reel places burned-in captions inside `REEL_CAPTION_SAFE_ZONE` (`src/dl/fullScreenHeroLayout.ts`, shared by the native renderer, Render IR emitter, Studio editor, design check and measured review):
 - **Vertical band**: `y = 40%..60%` of frame height (`defaultY = 0.50`, bottom edge always `<= 60%`)
 - **Horizontal band**: `x = 6%..84%` of frame width (`centerX = 0.45`, `width = 0.78`), keeping clear of the right-hand button column
 - **Lines and type**: at most 2 lines per phrase, readable phone size (`SUBTITLE_FONT_RATIO = 0.042`, 45 px at 1080w), strong active-word highlight and dark card backing

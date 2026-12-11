@@ -182,9 +182,8 @@ async function acceptance(source: string, evidence: string, context: AcceptanceC
         const result = await runProduction({
           slug: film.id, title: film.title, script, formats: ["long", "reel"],
           resume: true, keepRecordedNarration: true, force: ["render", "verify"], broll: false, skipAgent: true,
-          design: "inline", deviceCaller: null, renderConcurrency: 2,
+          design: "inline", deviceCaller: null,
           ttsBackend: "vcd",
-          ...(runtimeEnvironment.AIDEOS_BROWSER_EXECUTABLE ? { browserExecutable: runtimeEnvironment.AIDEOS_BROWSER_EXECUTABLE } : {}),
         }, (event) => console.log(`[acceptance] ${event.stage}: ${event.message}`));
         fs.writeFileSync(path.join(evidence, "production.json"), JSON.stringify(result, null, 2));
         requireThat(result.status === "completed", `Acceptance stopped at ${result.status}: ${result.nextSteps?.join("\n") || "see production.json"}. Prepare the film before retrying.`);

@@ -1,6 +1,6 @@
 /**
- * File Description: Studio export registry mapping the shared RenderJob lifecycle to the existing UI snapshots. The native renderer draws every film it supports; Remotion renders the rest (AIDEOS_RENDERER=remotion keeps every export on Remotion), and the server log names the choice.
- * Inputs and outputs: film snapshots and cancel calls -> export progress (from Remotion's or the native renderer's frame counts), notices and download locations.
+ * File Description: Studio export registry mapping the shared RenderJob lifecycle to the existing UI snapshots. The native renderer draws every export; a film it cannot draw fails the export with the reason.
+ * Inputs and outputs: film snapshots and cancel calls -> export progress (from the native renderer's frame counts), notices and download locations.
  * Used by: editor/vite.config.ts export routes and backend/exportJobs.test.ts.
  */
 
@@ -11,9 +11,7 @@ import {
   type Renderer,
   type RenderServices,
 } from "./renderJob";
-import { createRemotionRenderer } from "./remotionRenderer";
 import { createNativeRenderer } from "./nativeRenderer";
-import { createSelectedRenderer, rendererModeFromEnv } from "./rendererSelection";
 import type { RenderProcessDeps } from "./renderProcess";
 import type { MasterResult } from "./masterAudio";
 export type { ExportStatus, ExportJobSnapshot } from "./exportJobTypes";
@@ -47,22 +45,13 @@ interface Job {
   settled: Promise<void>;
 }
 
-/** Pulls the latest "Rendered a/b" and "Encoded a/b" counts out of Remotion output, or "frames a/b" (rendered and encoded) out of the native renderer's. */
+/** Pulls the latest "frames a/b" count out of the native renderer's output; a frame is reported once it is drawn and encoded. */
 export function parseRenderProgress(text: string): {
   rendered?: number;
   encoded?: number;
   total?: number;
 } {
   const out: { rendered?: number; encoded?: number; total?: number } = {};
-  for (const m of text.matchAll(/Rendered\s+(\d+)\s*\/\s*(\d+)/g)) {
-    out.rendered = Number(m[1]);
-    out.total = Number(m[2]);
-  }
-  for (const m of text.matchAll(/Encoded\s+(\d+)\s*\/\s*(\d+)/g)) {
-    out.encoded = Number(m[1]);
-    out.total = Number(m[2]);
-  }
-  // The native renderer reports a frame once it is encoded, so it counts as rendered and encoded.
   for (const m of text.matchAll(/^frames\s+(\d+)\/(\d+)$/gm)) {
     out.rendered = Number(m[1]);
     out.encoded = Number(m[1]);
@@ -147,13 +136,7 @@ export function createExportJobs(deps: ExportJobDeps = {}) {
           outPath: input.outPath,
           profile: "final",
         },
-        deps.renderer?.() ??
-          createSelectedRenderer({
-            mode: rendererModeFromEnv(),
-            remotion: () => createRemotionRenderer({ caller: "studio" }, deps),
-            native: () => createNativeRenderer({}, deps),
-            onChoice: (_choice, message) => console.log(`[export] ${message}`),
-          }),
+        deps.renderer?.() ?? createNativeRenderer({}, deps),
         {
           prepareFilm: input.prepare,
           services: deps.services,

@@ -1,7 +1,7 @@
 /**
  * File Description: 2D spatial camera and continuity solver for canvas graphs, framing nodes and computing expo-eased transitions across timeline shots, and the CSS 3D camera angles as data (`cameraAngleView`: the perspective distance and transform functions CanvasGraph writes as CSS and the native emitter lowers to a 4 x 4).
  * Inputs and outputs: Film canvas nodes, shot specifications, and frame dimensions -> TimedShot timeline and Cam transforms.
- * Used by: src/dl/CanvasGraph.tsx, src/dl/Film.tsx, src/dl/runtime.ts, src/dl/delivery.ts, backend/stageTimeline.ts, backend/renderIr/emit.ts, backend/renderIr/emitNodeGraph.ts, editor/src/screens/EditStage.tsx.
+ * Used by: src/dl/delivery.ts, backend/stageTimeline.ts, backend/renderIr/emit.ts, backend/renderIr/emitNodeGraph.ts, editor/src/screens/EditStage.tsx.
  */
 
 import type { CanvasNode, Film, Shot, CameraAngle } from "./schema";
@@ -281,8 +281,8 @@ export type CameraAngleStep =
 
 /**
  * A camera angle as data: the CSS `perspective` distance in pixels (null: none) and the transform functions applied to the
- * canvas after the camera's translate and scale, in CSS order. `getCameraPerspective` writes them as CSS for CanvasGraph and
- * the native emitter (backend/renderIr/emitNodeGraph.ts) lowers the same data to a 4 x 4 matrix, so the two cannot disagree.
+ * canvas after the camera's translate and scale, in CSS order. The native emitter (backend/renderIr/emitNodeGraph.ts) lowers
+ * them to a 4 x 4 matrix.
  */
 export const cameraAngleView = (
   angle: CameraAngle = "flat",
@@ -305,35 +305,6 @@ export const cameraAngleView = (
     default:
       return { perspective: null, steps: [] };
   }
-};
-
-/** Dynamic 3D Camera Angles & Perspectives: `cameraAngleView` as the CSS `perspective` and `transform` values. */
-export const getCameraPerspective = (
-  angle: CameraAngle = "flat",
-  frame: number = 0,
-): { perspective: string; transform: string } => {
-  const view = cameraAngleView(angle, frame);
-  const css = (s: CameraAngleStep) => (s.fn === "translateY" ? `translateY(${s.px}px)` : `${s.fn}(${s.deg}deg)`);
-  return {
-    perspective: view.perspective === null ? "none" : `${view.perspective}px`,
-    transform: view.steps.length ? view.steps.map(css).join(" ") : "none",
-  };
-};
-
-/** The transform that puts canvas space on screen with optional 3D perspective angle. */
-export const camTransform = (
-  cam: Cam,
-  frameSize: { width: number; height: number },
-  angle: CameraAngle = "flat",
-  frame: number = 0,
-) => {
-  const cyScreen = stageCenterY(frameSize.width, frameSize.height);
-  const base = `translate(${frameSize.width / 2 - cam.cx * cam.ppu}px, ${
-    cyScreen - cam.cy * cam.ppu
-  }px) scale(${cam.ppu})`;
-  const persp = getCameraPerspective(angle, frame);
-  if (persp.transform === "none") return base;
-  return `${base} ${persp.transform}`;
 };
 
 /** Where a canvas box lands on screen under a given camera. */

@@ -78,7 +78,7 @@ export function createThemedProject(slug: string, title: string, themeId = "blue
   writeFilm(slug, buildNewProjectFilm({ id: slug, title, accent: theme.accent, theme, storyScript: "", autoCompile: false }));
 }
 
-/** The request every journey shares (the Iona screenplay unless overridden): owner voice (fake service), no engine, no live agent, no server model; AIDEOS_BROWSER_EXECUTABLE renders with a local Chrome. */
+/** The request every journey shares (the Iona screenplay unless overridden): owner voice (fake service), no engine, no live agent, no server model. */
 export function journeyRequest(slug: string, overrides: Partial<ProductionRequest> = {}): ProductionRequest {
   return {
     script: ionaScript(),
@@ -93,9 +93,6 @@ export function journeyRequest(slug: string, overrides: Partial<ProductionReques
       throw new Error("a journey must never call a server model");
     },
     syncToPreview: false,
-    renderConcurrency: 2,
-    // A host without Remotion's downloaded headless shell can point renders at a local Chrome.
-    ...(process.env.AIDEOS_BROWSER_EXECUTABLE ? { browserExecutable: process.env.AIDEOS_BROWSER_EXECUTABLE } : {}),
     ...overrides,
   };
 }

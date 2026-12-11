@@ -1,5 +1,5 @@
 /**
- * File Description: Journeys J1, J3 (seek order), J4 and J12 on one real production of the Iona receive fixture: script to rendered wide and reel mp4s through runProduction (tone narration, null engine, software GL; the render job is native since P4.2), then checks that every frame of the native export is a pure function of its frame number (P4.5), that the character and prop stay inside the frame and above the caption band, the contact frame has the glider attached, the rendered frames are drawn rather than blank, and no temp or disk is left behind.
+ * File Description: Journeys J1, J3 (seek order), J4 and J12 on one real production of the Iona receive fixture: script to rendered wide and reel mp4s through runProduction (tone narration, null engine, the native renderer), then checks that every frame of the native export is a pure function of its frame number (P4.5), that the character and prop stay inside the frame and above the caption band, the contact frame has the glider attached, the rendered frames are drawn rather than blank, and no temp or disk is left behind.
  * Inputs and outputs: the committed iona-receive look and design -> assertions about stages, outputs, projected geometry and temp hygiene; failing frames are saved under .ci-artifacts/.
  * Used by: npm run test:journeys (the CI journeys job).
  */
@@ -107,8 +107,6 @@ journey("J12 a render leaves no temp folders behind and stays small on disk", as
     assert.ok(fs.existsSync(out.path));
     assert.ok(sizeOf(out.path) < 3 * 1024 * 1024, `${out.format} 1 s clip is ${sizeOf(out.path)} bytes; a short render must stay small`);
   }
-  const staged = tempEntries(["aideos-public-", "aideos-journey-bundle-"]);
-  assert.deepEqual(staged, [], "the staged public dir or bundle was not removed");
 });
 
 const nativeProblem = nativeJourneyProblem();

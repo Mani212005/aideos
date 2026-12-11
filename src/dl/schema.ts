@@ -1,7 +1,7 @@
 /**
  * File Description: Defines the core Zod schema contracts, film data structures, block types, and theme definitions for Aideos.
  * Inputs and outputs: raw film JSON objects -> Zod validated Film, Shot, CanvasNode, and Block instances.
- * Used by: src/dl/runtime.ts, src/dl/Film.tsx, editor/vite.config.ts, backend/pipeline/run.ts.
+ * Used by: editor/vite.config.ts, backend/pipeline/run.ts, backend/renderIr/emit.ts and every module that reads a film.
  */
 
 import { z } from "zod";
@@ -257,17 +257,6 @@ const accentCost = (b: Block): number => {
   // Every device carries exactly one internal highlight by construction.
   return isDevice(b) ? 1 : 0;
 };
-
-/**
- * ---------------------------------------------------------------------------
- * THE SCENE LAYER
- * ---------------------------------------------------------------------------
- * A film's spatial canvas is either a node graph or a scene graph, never both.
- * `canvas` is the node graph; `scene` is the vector stage defined once in
- * `scene/schema.ts` (its types derive from that schema in `scene/types.ts`),
- * drawn from committed SVG assets and driven by declarative animation clips.
- */
-export type FilmScene = z.infer<typeof sceneSchema>;
 
 /**
  * How a shot's blocks sit on the film's canvas. `anchor` grows a panel out of a node, `frame` prints

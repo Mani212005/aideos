@@ -4,7 +4,7 @@ File Description: Step-by-step deployment guide for hosting Aideos on Vercel (Fr
 
 # Aideos Hosting and Deployment Runbook
 
-This runbook details how to deploy Aideos live across **Vercel** (Frontend Studio SPA) and **Render** (Backend API, Agent Compiler, and Remotion Video Pipeline).
+This runbook details how to deploy Aideos live across **Vercel** (Frontend Studio SPA) and **Render** (Backend API, Agent Compiler, and native Video Pipeline).
 
 ---
 
@@ -27,7 +27,7 @@ Aideos runs as a decoupled two-service architecture:
 |  - Docker Container running Node.js 22 on Debian Bookworm   |
 |  - Chromium, FFmpeg, native renderer, Asian/Emoji fonts     |
 |  - Google GenAI Agent Compiler & Script Intake              |
-|  - Remotion video rendering and waveform extraction engine  |
+|  - Native video rendering and waveform extraction engine    |
 |  - Health check endpoint: /api/health                       |
 +-------------------------------------------------------------+
 ```
@@ -161,7 +161,7 @@ When hosting on Render's free tier, keep the following considerations in mind:
 2. **Memory and CPU Limits**:
    - Free tier provides 512 MB RAM and 0.1 CPU.
    - **Interactive Studio, Script Intake, Audio Sync & Canvas**: Read-only browsing and the agent-link routes work on a hosted deployment. Writes, edits, uploads, exports and agent dispatch from a non-local origin are refused with 403 (see [Studio API access](#studio-api-access)).
-   - **Full Remotion MP4 Rendering**: The Studio export route is refused on a hosted deployment, so the sizing note below applies to local or self-run renders. Remotion rendering spins up headless Chromium and FFmpeg. On 512 MB RAM, rendering full-length 1080p videos may run slowly or encounter memory constraints. For heavy video rendering workloads, upgrading the Render instance to Starter (512MB-1GB) or Standard (2GB+) is recommended.
+   - **Full MP4 Rendering**: The Studio export route is refused on a hosted deployment, so the sizing note below applies to local or self-run renders. Native rendering runs `aideos-render` and FFmpeg. On 512 MB RAM, rendering full-length 1080p videos may run slowly or encounter memory constraints. For heavy video rendering workloads, upgrading the Render instance to Starter (512MB-1GB) or Standard (2GB+) is recommended.
 3. **Speech Synthesis**:
    - On a hosted deployment `/api/generate-voiceover` is refused with 403 `local_studio_required` ([Studio API access](#studio-api-access)) while the hosted access decision is open. The memory gate and fallback below apply to a Studio server reached from a local origin.
    - Local Kokoro TTS requires ~400 MB of ONNX model runtime memory, so on hosts with under 1.5 GB RAM (such as the Render 512 MB free tier), the studio voiceover synthesis route (`/api/generate-voiceover` via `backend/voiceSynthesis.ts`) automatically skips local Kokoro to prevent out-of-memory container crashes. It seamlessly falls back to cloud TTS (`DEEPGRAM_API_KEY` or `GOOGLE_API_KEY`). On memory-constrained hosts without cloud API keys, synthesis returns an HTTP 503 with per-provider failure reasons rather than an opaque 502/500 crash.

@@ -13,5 +13,5 @@
     "forceConsistentCasingInFileNames": true,
     "noUnusedLocals": true
   },
-  "exclude": ["remotion.config.ts", "editor", "src/dl/films"]
+  "exclude": ["editor", "src/dl/films"]
 }

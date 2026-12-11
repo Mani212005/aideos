@@ -1,6 +1,6 @@
 /**
  * File Description: Behavioural tests for studio export jobs, using a fake renderer process in place of a
- * full Remotion render. Pins the captain's export decisions: progress follows the renderer's real frame
+ * full native render. Pins the captain's export decisions: progress follows the renderer's real frame
  * lines, cancel mid-render stops the whole process tree and deletes the partial video, and a finished
  * job only offers a download URL.
  * Inputs and outputs: fake renderer scripts and job calls -> assertions on snapshots, files and live pids.
@@ -15,7 +15,6 @@ import path from "node:path";
 import { createExportJobs, parseRenderProgress, progressFraction } from "./exportJobs";
 import { loadFixtureFilm } from "./testSupport/fixtureFilms";
 import { runRenderCommand, type RenderProcessDeps } from "./renderProcess";
-import { createRemotionRenderer } from "./remotionRenderer";
 import type { ExportJobInput } from "./exportJobs";
 
 /** A renderer stand-in: writes a partial video, spawns a grandchild, reports frames, then waits for a release file. */
@@ -28,13 +27,13 @@ fs.writeFileSync(dir + "/attempt-output", out);
 const grandchild = spawn(process.execPath, ["-e", "setInterval(()=>{},1000)"], { stdio: "inherit" });
 fs.writeFileSync(dir + "/pids.json", JSON.stringify({ child: process.pid, grandchild: grandchild.pid }));
 if (mode === "stubborn") process.on("SIGTERM", () => {});
-if (mode === "fail") { console.log("Rendered 1/" + total); process.exit(3); }
-for (let i = 0; i <= Number(rendered); i++) console.log("Rendered " + i + "/" + total + ", time remaining: 9s");
+if (mode === "fail") { console.log("frames 1/" + total); process.exit(3); }
+for (let i = 0; i <= Number(rendered); i++) console.log("frames " + i + "/" + total);
 const wait = setInterval(() => {
   if (fs.existsSync(dir + "/release")) {
     clearInterval(wait);
     fs.writeFileSync(out, "final video");
-    console.log("Encoded " + total + "/" + total);
+    console.log("frames " + total + "/" + total);
     grandchild.kill();
     process.exit(0);
   }
@@ -101,10 +100,9 @@ function alive(pid: number): boolean {
   }
 }
 
-test("parseRenderProgress reads Remotion's own frame lines and ignores everything else", () => {
-  assert.deepEqual(parseRenderProgress("Rendered 12/60, time remaining: 4s\nRendered 13/60, time remaining: 4s"), { rendered: 13, total: 60 });
-  assert.deepEqual(parseRenderProgress("Encoded 30/60"), { encoded: 30, total: 60 });
-  assert.deepEqual(parseRenderProgress("Concurrency 2x\nComposition Long"), {});
+test("parseRenderProgress reads the native renderer's frame lines and ignores everything else", () => {
+  assert.deepEqual(parseRenderProgress("frames 12/60\nframes 13/60"), { rendered: 13, encoded: 13, total: 60 });
+  assert.deepEqual(parseRenderProgress("encoder libx264\nprofile final"), {});
   assert.equal(progressFraction(30, 0, 60), 0.25);
   assert.equal(progressFraction(60, 60, 60), 0.99);
   assert.equal(progressFraction(0, 0, 0), 0);
@@ -119,10 +117,10 @@ test("export progress follows the renderer's reported frames, not elapsed time",
     const early = jobs.get(job.id)!;
     assert.equal(early.status, "rendering");
     assert.equal(early.totalFrames, 10);
-    assert.equal(early.progress, 0.2, "4 of 10 frames rendered, none encoded: a fifth of the work");
+    assert.equal(early.progress, 0.4, "4 of 10 frames drawn and encoded: two fifths of the work");
     // Time passes with no new frame: a time estimate would move, the real progress must not.
     await new Promise((r) => setTimeout(r, 400));
-    assert.equal(jobs.get(job.id)!.progress, 0.2);
+    assert.equal(jobs.get(job.id)!.progress, 0.4);
     assert.equal(jobs.get(job.id)!.downloadUrl, undefined, "nothing to download before the render finishes");
 
     fs.writeFileSync(path.join(f.dir, "release"), "");
@@ -190,61 +188,6 @@ test("shutdown force-kills a renderer tree without waiting for graceful escalati
     await until(() => !alive(child) && !alive(grandchild), "immediate shutdown of the renderer tree");
     await until(() => jobs.get(job.id)!.status === "cancelled", "the job cancellation state");
     assert.equal(fs.existsSync(f.attemptPath()), false);
-    assert.equal(fs.existsSync(f.outPath), false);
-  } finally {
-    jobs.killAll();
-    fs.rmSync(f.dir, { recursive: true, force: true });
-  }
-});
-
-test("shutdown force-kills a stubborn frame sampler during disk preflight", async () => {
-  const f = fixture("stubborn", 2, 10);
-  const samplePath = path.join(f.dir, "sample.mp4");
-  const deps = { killGraceMs: 5000 };
-  const renderer = createRemotionRenderer(
-    { caller: "manual" },
-    {
-      ...deps,
-      checkDiskBudget: async ({ signal, forceSignal }) => {
-        await runRenderCommand(
-          {
-            command: process.execPath,
-            args: [
-              path.join(f.dir, "renderer.cjs"),
-              samplePath,
-              f.dir,
-              "stubborn",
-              "2",
-              "10",
-            ],
-            cwd: f.dir,
-          },
-          samplePath,
-          { signal, forceSignal, requireOutput: false },
-          deps,
-        );
-        return assert.fail("the forced sampler must not finish preflight");
-      },
-      run: async () => assert.fail("encoding must not start before preflight ends"),
-    },
-  );
-  const jobs = createExportJobs({
-    renderer: () => renderer,
-    services: {
-      checkDeliverable: () => {},
-      checkBroll: () => {},
-      retimeAudio: () => {},
-      master: () => ({ status: "skipped", reason: "fixture" }),
-      probe: () => ({ format: "long", path: f.outPath, width: 16, height: 16, fps: 30, durationSec: 1, sizeBytes: 1 }),
-    },
-  });
-  const { job } = jobs.start(f.input);
-  try {
-    await until(() => fs.existsSync(path.join(f.dir, "pids.json")), "the sampler process tree to start");
-    const { child, grandchild } = f.pids();
-    jobs.killAll();
-    await until(() => !alive(child) && !alive(grandchild), "forced sampler tree shutdown");
-    await until(() => jobs.get(job.id)!.status === "cancelled", "preflight cancellation");
     assert.equal(fs.existsSync(f.outPath), false);
   } finally {
     jobs.killAll();

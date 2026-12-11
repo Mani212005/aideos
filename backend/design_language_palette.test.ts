@@ -38,10 +38,7 @@ const NOT_GOVERNED_HERE = [
  * of scope for a framing fix. The ledger only ever shrinks: a file not listed here must be
  * clean, so no NEW component can reintroduce the defect.
  */
-const KNOWN_DRIFT = [
-  "src/dl/CanvasGraph.tsx",
-  "src/dl/KineticSubtitles.tsx",
-];
+const KNOWN_DRIFT: string[] = [];
 
 /**
  * Typefaces the design language allows as literal strings; anything else must come from a token.

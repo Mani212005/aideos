@@ -99,7 +99,7 @@ export interface RenderContext {
 
 /** A native renderer implements this contract without importing any capture-framework types. */
 export interface Renderer {
-  /** Which renderer drew the frames ("remotion" or "native"); recorded in the sidecar when known. */
+  /** Which renderer drew the frames ("native"); recorded in the sidecar when known. */
   readonly name?: string;
   /** Identifies profile settings this adapter actually applies to its encoded output. */
   profileSettingsApplied?: Partial<Record<RenderProfileSetting, boolean>>;

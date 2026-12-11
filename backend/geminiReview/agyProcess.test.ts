@@ -282,12 +282,22 @@ const timer = setInterval(() => {
 }
 
 for (const termination of ["SIGTERM", "exit"]) {
-  test(`review parent ${termination} kills its agy process group`, { skip: process.platform === "win32" }, async (t) => {
+  test(`review parent ${termination} kills its agy process group`, { skip: process.platform === "win32", timeout: 120000 }, async (t) => {
     const dir = fakeAgy(t, stubbornTree);
     const exitOnReady = termination === "exit" ? `const fs = require('node:fs'); setInterval(() => { if (fs.existsSync(${JSON.stringify(path.join(dir, "child.pid"))})) process.exit(0); }, 30);` : "";
     const parent = spawn(process.execPath, ["--import", "tsx", "-e", `require(${JSON.stringify(path.resolve("backend/geminiReview/geminiReview.ts"))}).defaultAgyRunner('Review', {timeoutSeconds: 60}); ${exitOnReady}`], { stdio: "ignore" });
     t.after(() => parent.kill("SIGKILL"));
-    await until(() => fs.existsSync(path.join(dir, "child.pid")));
+    // The parent cold-starts tsx before it spawns agy, so wait for the fixture markers themselves instead of a fixed delay, and fail at once if the parent dies first.
+    const ready = watchForFiles(dir, ["leader.pid", "child.pid"]);
+    const parentExit = new Promise<never>((_resolve, reject) => {
+      parent.once("exit", (code, signal) => reject(new Error(`review parent exited (${code ?? signal}) before agy was ready`)));
+    });
+    parentExit.catch(() => {});
+    try {
+      await (termination === "exit" ? ready.promise : Promise.race([ready.promise, parentExit]));
+    } finally {
+      ready.close();
+    }
     if (termination === "SIGTERM") parent.kill("SIGTERM");
     for (const name of ["leader.pid", "child.pid"]) {
       const pid = Number(fs.readFileSync(path.join(dir, name), "utf8"));

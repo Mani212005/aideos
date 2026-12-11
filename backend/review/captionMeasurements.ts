@@ -1,5 +1,5 @@
 /**
- * File Description: Measures caption words in Geist 700, the render's caption face, for exact review phrase boundaries. The words are measured by `aideos-render measure` on the vendored native Geist (the metrics the native renderer draws captions with); no browser starts. A machine without the built native binary keeps the previous route as a fallback: one bounded headless Chrome batch with the Remotion layout utility on the Geist files vendored in ./fonts (never fetched); only that fallback loads a Remotion package, at run time.
+ * File Description: Measures caption words in Geist 700, the render's caption face, for exact review phrase boundaries. The words are measured by `aideos-render measure` on the vendored native Geist (the metrics the native renderer draws captions with); no browser starts. A machine without the built native binary keeps the previous route as a fallback: one bounded headless Chrome batch that measures each word's laid-out box on the Geist files vendored in ./fonts (never fetched).
  * Inputs and outputs: words and font size -> measured widths, from one native measure call (or one bounded Chrome batch on the fallback).
  * Used by: prepareCaptionReview for films with owner caption placement.
  */
@@ -8,22 +8,21 @@ import { environment } from "../env";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { createRequire } from "node:module";
 import { spawn, spawnSync } from "node:child_process";
 import { z } from "zod";
 import { findChromeBinary } from "../scene/renderStill";
 import { binaryMeasurer, binaryMeasurerAsync, nativeBinaryProblem, resolveRepoPath } from "../nativeRenderer";
 import { NATIVE_FONT_FILES, type MeasureReport, type MeasureRequest } from "../renderIr/emit";
-const requirePackage = createRequire(
-  path.resolve(__dirname, "../../package.json"),
-);
 const FONT_DIR = path.resolve(__dirname, "fonts");
 const widthsSchema = z.record(z.string(), z.number().finite().nonnegative());
-// The part of the Geist font metadata the Chrome fallback reads: the 700 weight's subset files and their unicode ranges.
-const geistInfoSchema = z.object({
-  unicodeRanges: z.record(z.string(), z.string()),
-  fonts: z.object({ normal: z.object({ "700": z.record(z.string(), z.string()) }) }),
-});
+/** The vendored Geist 700 files of the Chrome fallback (one per Google Fonts subset) and the unicode range each serves. */
+const GEIST_700_SUBSETS: ReadonlyArray<{ file: string; unicodeRange: string }> = [
+  { file: "cyrillic-ext-gyByhwUxId8gMEwRGFWfOw.woff2", unicodeRange: "U+0460-052F, U+1C80-1C8A, U+20B4, U+2DE0-2DFF, U+A640-A69F, U+FE2E-FE2F" },
+  { file: "cyrillic-gyByhwUxId8gMEwYGFWfOw.woff2", unicodeRange: "U+0301, U+0400-045F, U+0490-0491, U+04B0-04B1, U+2116" },
+  { file: "vietnamese-gyByhwUxId8gMEwTGFWfOw.woff2", unicodeRange: "U+0102-0103, U+0110-0111, U+0128-0129, U+0168-0169, U+01A0-01A1, U+01AF-01B0, U+0300-0301, U+0303-0304, U+0308-0309, U+0323, U+0329, U+1EA0-1EF9, U+20AB" },
+  { file: "latin-ext-gyByhwUxId8gMEwSGFWfOw.woff2", unicodeRange: "U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF" },
+  { file: "latin-gyByhwUxId8gMEwcGFU.woff2", unicodeRange: "U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD" },
+];
 const cache = new Map<number, Record<string, number>>();
 
 type MeasurementPlan =
@@ -39,31 +38,14 @@ type MeasurementPlan =
       file: string;
     };
 
-// Reads the Geist metadata from the Remotion font package, loaded only when the Chrome fallback runs, so no other caller
-// of this module touches Remotion.
-function geistFontInfo(): z.infer<typeof geistInfoSchema> {
-  const geist = requirePackage("@remotion/google-fonts/Geist") as { getInfo?: unknown };
-  if (typeof geist.getInfo !== "function") throw new Error("@remotion/google-fonts/Geist has no getInfo(): the caption measuring fallback cannot find the Geist font files");
-  return geistInfoSchema.parse(geist.getInfo());
-}
-
 // Builds the Geist 700 @font-face rules from the vendored files so measuring never waits on the font CDN.
 function geistFontFaceCss(): string {
-  const info = geistFontInfo();
-  return Object.entries(info.fonts.normal["700"])
-    .map(([subset, url]) => {
-      const file = path.join(
-        FONT_DIR,
-        `${subset}-${path.basename(new URL(url).pathname)}`,
-      );
-      if (!fs.existsSync(file))
-        throw new Error(
-          `Vendored Geist font missing for subset "${subset}": expected ${file} (upstream ${url}). See backend/review/fonts/README.md.`,
-        );
-      const data = fs.readFileSync(file).toString("base64");
-      return `@font-face{font-family:Geist;font-style:normal;font-weight:700;src:url(data:font/woff2;base64,${data}) format("woff2");unicode-range:${info.unicodeRanges[subset]}}`;
-    })
-    .join("");
+  return GEIST_700_SUBSETS.map(({ file, unicodeRange }) => {
+    const full = path.join(FONT_DIR, file);
+    if (!fs.existsSync(full)) throw new Error(`Vendored Geist font missing: expected ${full}. See backend/review/fonts/README.md.`);
+    const data = fs.readFileSync(full).toString("base64");
+    return `@font-face{font-family:Geist;font-style:normal;font-weight:700;src:url(data:font/woff2;base64,${data}) format("woff2");unicode-range:${unicodeRange}}`;
+  }).join("");
 }
 
 // Creates the common page for the pinned Geist measurement utility.
@@ -81,19 +63,14 @@ function prepareMeasurement(words: string[], fontSize: number): MeasurementPlan 
       "Chrome is required to measure owner-placed caption phrases for review.",
     );
   const css = geistFontFaceCss();
-  const utility = fs.readFileSync(
-    path.join(
-      path.dirname(requirePackage.resolve("@remotion/layout-utils")),
-      "layouts/measure-text.js",
-    ),
-    "utf8",
-  );
   const directory = fs.mkdtempSync(
     path.join(os.tmpdir(), "aideos-caption-measure-"),
   );
   const file = path.join(directory, "measure.html");
   const payload = JSON.stringify(missing).replace(/</g, "\\u003c");
-  const html = `<!doctype html><meta charset="utf-8"><style>${css}</style><pre id="out">pending</pre><script>const exports={};${utility}\n(async()=>{const words=${payload}; await document.fonts.load('700 ${fontSize}px Geist',words.join(' ')); await document.fonts.ready; const result=Object.create(null); for(const text of words)result[text]=exports.measureText({text,fontFamily:'Geist',fontSize:${fontSize},fontWeight:700,validateFontIsLoaded:true}).width;document.getElementById('out').textContent='RESULT'+btoa(unescape(encodeURIComponent(JSON.stringify(result))))+'END';})().catch(e=>document.getElementById('out').textContent=String(e));</script>`;
+  // Each word is laid out alone in an off-screen inline-block span (no wrapping) and its box width read, once Geist 700 has loaded.
+  const font = `700 ${fontSize}px Geist`;
+  const html = `<!doctype html><meta charset="utf-8"><style>${css}</style><pre id="out">pending</pre><script>(async()=>{const words=${payload}; await document.fonts.load('${font}',words.join(' ')); await document.fonts.ready; if(!document.fonts.check('${font}',words.join(' ')))throw new Error('Geist 700 did not load'); const span=document.createElement('span'); span.style.cssText='position:absolute;top:-10000px;display:inline-block;white-space:pre;font-family:Geist;font-weight:700;font-size:${fontSize}px'; document.body.appendChild(span); const result=Object.create(null); for(const text of words){span.textContent=text; result[text]=span.getBoundingClientRect().width;} span.remove(); document.getElementById('out').textContent='RESULT'+btoa(unescape(encodeURIComponent(JSON.stringify(result))))+'END';})().catch(e=>document.getElementById('out').textContent=String(e));</script>`;
   try {
     fs.writeFileSync(file, html);
     return { kind: "pending", fontSize, known, missing, chrome, directory, file };
@@ -219,7 +196,7 @@ function runChromeAsync(chrome: string, file: string): Promise<string> {
   });
 }
 
-// Measures words with the render's font weight and layout utility for exact phrase planning.
+// Measures words with the render's font and weight for exact phrase planning.
 export function measureCaptionWords(
   words: string[],
   fontSize: number,

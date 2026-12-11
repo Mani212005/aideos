@@ -1,143 +1,21 @@
 /**
- * File Description: The render and verification stages. Drives Remotion's CLI to produce the long
- * and reel deliverables at broadcast-grade settings, then inspects what came out: container and
+ * File Description: The verification side of rendering. Inspects what a render produced: container and
  * stream facts from ffprobe, audio level and silence statistics, and a contact sheet of frames
  * spread across the whole duration so the output can actually be looked at rather than assumed.
- * Inputs and outputs: composition name, video slug, and format -> rendered MP4 video deliverables and technical facts.
- * Used by: backend/pipeline/run.ts.
+ * Inputs and outputs: a rendered MP4 video and its format -> technical facts, an audio report and a contact sheet.
+ * Used by: backend/pipeline/run.ts (verify stage), backend/renderJob.ts (probe).
  */
-
-import { environment } from "../env";
 
 import fs from "fs";
-import os from "os";
 import path from "path";
 import type { ProductionFormat, RenderedOutput } from "./types";
-import { ROOT } from "./filmStore";
-import { getExamplesDir, getVideosDir } from "../videoPackageLoader";
-import { runRenderCommand, type RenderProcessDeps } from "../renderProcess";
 import { execFileSyncBounded, spawnSyncBounded } from "../proc";
-export { RENDER_RESERVE_BYTES } from "../renderProcess";
 
-/** Composition id and frame size for each deliverable format. */
-export const FORMAT_SPECS: Record<ProductionFormat, { composition: string; width: number; height: number }> = {
-  long: { composition: "Long", width: 1920, height: 1080 },
-  reel: { composition: "Reel", width: 1080, height: 1920 },
+/** The frame size of each deliverable format, which the verify stage holds every rendered file to. */
+export const FORMAT_SIZES: Record<ProductionFormat, { width: number; height: number }> = {
+  long: { width: 1920, height: 1080 },
+  reel: { width: 1080, height: 1920 },
 };
-
-/**
- * Encoder settings for every Remotion mp4 (pipeline, studio export, review render, manual render),
- * shared by both formats. Tuned for text legibility, not for file size.
- */
-export const FINAL_ENCODE_FLAGS: readonly string[] = Object.freeze([
-  "--codec=h264",
-  // PNG frames rather than the default JPEG. The design language is fine hairlines and small
-  // mono type, and JPEG chroma subsampling smears both before the encoder ever sees them. It
-  // also fixes the delivery format: a JPEG frame pipeline tags the stream yuvj420p, the
-  // deprecated full-range variant, which players that assume limited range render with
-  // crushed blacks - and this film is almost entirely black. Measured cost is under two
-  // minutes on a three-minute film.
-  "--image-format=png",
-  "--crf=16",
-  "--pixel-format=yuv420p",
-  "--audio-codec=aac",
-  "--audio-bitrate=320k",
-]);
-
-/** The final encode flags plus quiet logging, as the pipeline passes them. */
-export const ENCODE_FLAGS: readonly string[] = Object.freeze([...FINAL_ENCODE_FLAGS, "--log=error"]);
-
-/**
- * The GL backend Remotion's headless Chrome uses. ANGLE is right on a Mac with a GPU. A CI runner
- * has no GPU, so `AIDEOS_GL=swangle` selects the software rasterizer, which draws the same pixels
- * on every machine and is what makes a rendered 3D frame comparable between runs.
- */
-export function glFlag(env: NodeJS.ProcessEnv = environment): string {
-  const gl = env.AIDEOS_GL?.trim() || "angle";
-  if (!/^[a-z-]+$/.test(gl)) throw new Error(`AIDEOS_GL must be a Remotion --gl value such as angle or swangle, got "${gl}"`);
-  return `--gl=${gl}`;
-}
-
-/**
- * A Remotion public dir that serves `videos/<slug>/...` from wherever the packages really are.
- * The tracked `public/videos` symlink only reaches `<repo>/videos`, so a run that moved its
- * packages with AIDEOS_VIDEOS_DIR (every test, and anyone keeping videos elsewhere) rendered 404s
- * for its own narration. Returns null when the default layout already works.
- */
-export function stagePublicDir(
-  videosDir = getVideosDir(),
-  examplesDir = getExamplesDir(),
-  repoPublic = path.join(ROOT, "public"),
-): { dir: string; cleanup: () => void } | null {
-  const defaultVideos = path.join(ROOT, "videos");
-  if (path.resolve(videosDir) === path.resolve(defaultVideos)) return null;
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "aideos-public-"));
-  const link = (target: string, name: string) => {
-    fs.rmSync(path.join(dir, name), { force: true });
-    fs.symlinkSync(target, path.join(dir, name));
-  };
-  if (fs.existsSync(repoPublic)) {
-    for (const entry of fs.readdirSync(repoPublic)) if (entry !== "videos") link(path.join(repoPublic, entry), entry);
-  }
-  // Packages in the moved dir win over the committed examples, the same precedence the loader uses.
-  const videosRoot = path.join(dir, "videos");
-  fs.mkdirSync(videosRoot);
-  for (const pool of [examplesDir, videosDir]) {
-    if (!fs.existsSync(pool)) continue;
-    for (const slug of fs.readdirSync(pool)) {
-      if (slug !== ".audio-library" && !fs.existsSync(path.join(pool, slug, "film.json"))) continue;
-      fs.rmSync(path.join(videosRoot, slug), { force: true });
-      fs.symlinkSync(path.join(pool, slug), path.join(videosRoot, slug));
-    }
-  }
-  return {
-    dir,
-    // Only symlinks live here, so each is unlinked rather than followed into the real folders.
-    cleanup: () => {
-      for (const sub of [videosRoot, dir]) {
-        for (const entry of fs.existsSync(sub) ? fs.readdirSync(sub) : []) {
-          const p = path.join(sub, entry);
-          if (fs.lstatSync(p).isSymbolicLink()) fs.unlinkSync(p);
-        }
-      }
-      fs.rmSync(videosRoot, { recursive: true, force: true });
-      fs.rmSync(dir, { recursive: true, force: true });
-    },
-  };
-}
-
-/** Anything the render or verify stage wants to say while it works. */
-export type RenderLogger = (message: string, progress?: number) => void;
-
-/** Renders one composition to an mp4, streaming progress and stopping if the disk reserve is threatened. */
-export async function renderFormat(
-  format: ProductionFormat,
-  outPath: string,
-  options?: { concurrency?: number; browserExecutable?: string; frames?: [number, number]; onLog?: RenderLogger },
-  deps: RenderProcessDeps = {},
-): Promise<RenderedOutput> {
-  const publicDir = stagePublicDir();
-  try {
-    await runRenderCommand({
-      command: "npx",
-      cwd: ROOT,
-      args: ["remotion", "render", FORMAT_SPECS[format].composition, outPath, ...ENCODE_FLAGS,
-        ...(publicDir ? [`--public-dir=${publicDir.dir}`] : []), glFlag(),
-        ...(options?.frames ? [`--frames=${options.frames[0]}-${options.frames[1]}`] : []),
-        ...(options?.concurrency ? [`--concurrency=${options.concurrency}`] : []),
-        ...(options?.browserExecutable ? [`--browser-executable=${options.browserExecutable}`] : []),
-      ],
-    }, outPath, {
-      onOutput: (text) => {
-        const match = [...text.matchAll(/(\d+)\s*\/\s*(\d+)/g)].pop();
-        if (match && Number(match[2]) > 0) options?.onLog?.(`${format}: ${match[1]}/${match[2]} frames`, Math.min(0.99, Number(match[1]) / Number(match[2])));
-      },
-    }, deps);
-    return describeVideo(format, outPath);
-  } finally {
-    publicDir?.cleanup();
-  }
-}
 
 /** Reads the real container and stream facts of a rendered file. */
 export function describeVideo(format: ProductionFormat, filePath: string): RenderedOutput {

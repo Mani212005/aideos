@@ -1,5 +1,5 @@
 /**
- * File Description: Journey for the illustrated stage, phase 1, encoding the captain's acceptance (option A of the mixed-media research): the synthetic picture fixture film (pictures-stage: a plate and two objects with alpha, pinned through the picture cache, SVG labels and captions over them) is built through the real design build, emitted as `aideos.render/3`, drawn by the release `aideos-render` binary and compared with its committed native golden frames under the strict golden tolerance; those frames met the 0.995 SSIM stage bar of the native parity reports against Remotion in the last Remotion parity run; a picture film whose reel must be cut (a long past the 179 s cap) builds its reel cut with the same pinned pictures and draws it natively matching its native goldens (frozen from the last Remotion parity run at the same bar), as does the portrait cover of the plate at the Reel's lower edge; and the latent fault the research measured is reproduced end to end and shown fixed: a PNG wrapped inside SVG artwork is refused by the design check, and when a render is asked for anyway the renderer choice falls back to Remotion visibly, naming the native loader's refusal, instead of failing.
+ * File Description: Journey for the illustrated stage, phase 1, encoding the captain's acceptance (option A of the mixed-media research): the synthetic picture fixture film (pictures-stage: a plate and two objects with alpha, pinned through the picture cache, SVG labels and captions over them) is built through the real design build, emitted as `aideos.render/3`, drawn by the release `aideos-render` binary and compared with its committed native golden frames under the strict golden tolerance; those frames met the 0.995 SSIM stage bar of the native parity reports against Remotion in the last Remotion parity run; a picture film whose reel must be cut (a long past the 179 s cap) builds its reel cut with the same pinned pictures and draws it natively matching its native goldens (frozen from the last Remotion parity run at the same bar), as does the portrait cover of the plate at the Reel's lower edge; and the latent fault the research measured is reproduced end to end and shown fixed: a PNG wrapped inside SVG artwork is refused by the design check, and when a render is asked for anyway the native renderer refuses it before any frame is drawn, naming its loader's refusal (the fallback to Remotion that once took such a film is gone with Remotion).
  * Inputs and outputs: the pictures-stage fixture, the native goldens (native/aideos-render/fixtures/golden and backend/journeys/goldens/pictures-stage/) and the release binary -> coverage and golden assertions.
  * Used by: npm run test:journeys and the CI journeys job (which builds the binary and installs tesseract first). Skips when the binary is not built unless CI or AIDEOS_NATIVE_TESTS_REQUIRED=1.
  */
@@ -15,14 +15,12 @@ import { groundGaps } from "../deliveryGround";
 import { readFilm } from "../pipeline/filmStore";
 import { reelForRender } from "../reelCut/store";
 import { checkFilmDesign } from "../designCheck/designCheck";
-import { createSelectedRenderer } from "../rendererSelection";
-import { createNativeRenderer } from "../nativeRenderer";
+import { createNativeRenderer, NativeLoadRefusal } from "../nativeRenderer";
 import { encodePng } from "../pictures/png";
 import { buildReel } from "../reelCut/build";
 import { picturePackage, silentWav, stretchPastReelCap, writePictureCut } from "../testSupport/pictureReelCut";
 import { offPalettePicture } from "../testSupport/pictureFixtures";
 import { resolvePackageDir } from "../videoPackageLoader";
-import type { Renderer } from "../renderJob";
 import type { NativeFormat } from "../renderIr/emit";
 import type { Film } from "../../src/dl/schema";
 
@@ -101,7 +99,7 @@ journey("pictures stage: native frames match the native goldens", async (ctx) =>
   await checkPortraitPlate(ctx);
 });
 
-journey("pictures stage: a PNG wrapped inside SVG fails the design check, and a render falls back to Remotion visibly instead of failing", async (ctx) => {
+journey("pictures stage: a PNG wrapped inside SVG fails the design check, and a render is refused before any frame, naming the native loader's refusal", async (ctx) => {
   if (skip) return;
   const films = buildFixture();
   const label = path.join(resolvePackageDir(SLUG), "visuals", "label.svg");
@@ -111,19 +109,19 @@ journey("pictures stage: a PNG wrapped inside SVG fails the design check, and a 
     fs.writeFileSync(label, original.replace("</g>", `<image id="sneak" x="0" y="0" width="32" height="32" href="${dataUri}"/></g>`));
     const report = checkFilmDesign(films.long);
     assert.ok(report.findings.some((f) => f.rule === "static-art" && /embeds a raster image/.test(f.message)), "the design check refuses the hidden raster");
-    // Asked to render anyway: the native loader refuses the staged film and `auto` hands it to Remotion, saying why.
+    // Asked to render anyway: the native loader refuses the staged film while the job prepares, before any frame, saying why.
     const out = path.join(ctx.workDir, "renders", "long.mp4");
     fs.mkdirSync(path.dirname(out), { recursive: true });
-    const messages: string[] = [];
-    let remotionPrepared = false;
-    const remotion: Renderer = { name: "remotion", prepare: () => { remotionPrepared = true; }, checkDiskBudget: async () => {}, render: async () => {} };
-    const renderer = createSelectedRenderer({ mode: "auto", remotion: () => remotion, native: () => createNativeRenderer(), onChoice: (_c, message) => messages.push(message) });
+    const renderer = createNativeRenderer();
     const never = new AbortController().signal;
-    await renderer.prepare!({ film: films.long, format: "long", outPath: out, profile: "draft" }, { signal: never, forceSignal: never, onOutput: () => {} });
-    assert.ok(remotionPrepared, "Remotion renders the film");
-    assert.equal(messages.length, 1);
-    assert.match(messages[0], /Remotion renders "pictures-stage"; the native renderer cannot: the native loader refused it: .*unsupported element <image>/);
-    await renderer.cleanup?.();
+    try {
+      await assert.rejects(
+        Promise.resolve().then(() => renderer.prepare!({ film: films.long, format: "long", outPath: out, profile: "draft" }, { signal: never, forceSignal: never, onOutput: () => {} })),
+        (error: unknown) => error instanceof NativeLoadRefusal && /unsupported element <image>/.test(error.message),
+      );
+    } finally {
+      await renderer.cleanup?.();
+    }
   } finally {
     fs.writeFileSync(label, original);
   }
