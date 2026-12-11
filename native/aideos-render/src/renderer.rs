@@ -1,5 +1,5 @@
 //! File Description: The public renderer: loads a Render IR and its package's assets once (SVG artwork parsed into the retained model, vendored fonts, caption phrases per format), checks what the IR loader cannot (asset files exist inside the package, declared element ids exist in the artwork, every SVG text resolves to a vendored font), then renders any frame of either format on Skia's CPU rasterizer, the deterministic reference, with Chrome's text contrast and gamma. A frame is a pure function of (IR, assets, format, frame number), so frames render in any order and a cold render is byte-identical to a warm one.
-//! Inputs and outputs: an IR file or `RenderIr` plus the package directory -> `Renderer`; (format, frame) -> `RenderedFrame` (straight-alpha RGBA8) and its PNG bytes; (format, frame) -> the caption cards that frame draws; caption words -> their widths in the captions' font. A `stage3d` node (the Three stage, `aideos.render/2`) loads its mesh asset here and is drawn by the CPU rasterizer in `raster::stage3d`; an `image` node (a picture, `aideos.render/3`, on the stage or the underlay, and from `aideos.render/11` in the overlay) has its image decoded here once, refused unless its bytes match the pinned sha256 and its size the declared one.
+//! Inputs and outputs: an IR file or `RenderIr` plus the package directory -> `Renderer`; (format, frame) -> `RenderedFrame` (straight-alpha RGBA8) and its PNG bytes, the same pixels drawn into a reused raster surface (the video encoder and the preview worker), or I420; (format, frame) -> the caption cards that frame draws; caption words -> their widths in the captions' font. A `stage3d` node (the Three stage, `aideos.render/2`) loads its mesh asset here and is drawn by the CPU rasterizer in `raster::stage3d`; an `image` node (a picture, `aideos.render/3`, on the stage or the underlay, and from `aideos.render/11` in the overlay) has its image decoded here once, refused unless its bytes match the pinned sha256 and its size the declared one.
 //! Used by: the `aideos-render` CLI (src/main.rs), the video encoder (src/video.rs), the Studio preview worker (src/preview.rs) and tests/*.rs.
 
 use std::collections::BTreeMap;
@@ -502,11 +502,9 @@ impl Renderer {
         read_rgba(&mut surface, w, h)
     }
 
-    /// Renders a frame on the CPU rasterizer straight into I420 (`out` holds `width * height * 3 / 2` bytes), the same bytes as
-    /// `render_frame` followed by `video::rgba_to_i420`. `scratch` keeps the raster surface between calls, cleared to the
-    /// transparent black a new surface starts as, and an opaque frame is converted from the surface's own pixels instead of
-    /// an unpremultiplied copy (premultiplied and straight are the same at full alpha).
-    pub fn render_frame_i420(&self, format: Format, frame: u32, scratch: &mut Option<skia_safe::Surface>, out: &mut [u8]) -> Result<(), RenderError> {
+    /// Draws a frame on the CPU rasterizer into a reused raster surface: `scratch` is made (or remade) at the format's size and
+    /// otherwise cleared to the transparent black a new surface starts as, so the pixels are the ones `render_frame` reads back.
+    pub fn draw_reused<'s>(&self, format: Format, frame: u32, scratch: &'s mut Option<skia_safe::Surface>) -> Result<&'s mut skia_safe::Surface, RenderError> {
         let (w, h) = self.check(format, frame)?;
         if scratch.as_ref().is_none_or(|s| (s.width(), s.height()) != (w as i32, h as i32)) {
             let info = ImageInfo::new_n32_premul((w as i32, h as i32), None);
@@ -522,22 +520,24 @@ impl Renderer {
         canvas.reset_matrix();
         canvas.clear(skia_safe::Color::TRANSPARENT);
         raster::draw_frame(canvas, &self.loaded, format, frame, w, h)?;
+        Ok(surface)
+    }
+
+    /// Renders a frame on the CPU rasterizer straight into I420 (`out` holds `width * height * 3 / 2` bytes), the same bytes as
+    /// `render_frame` followed by `video::rgba_to_i420`. `scratch` keeps the raster surface between calls (see `draw_reused`),
+    /// and an opaque frame is converted from the surface's own pixels instead of an unpremultiplied copy (premultiplied and
+    /// straight are the same at full alpha).
+    pub fn render_frame_i420(&self, format: Format, frame: u32, scratch: &mut Option<skia_safe::Surface>, out: &mut [u8]) -> Result<(), RenderError> {
+        let surface = self.draw_reused(format, frame, scratch)?;
+        let (w, h) = (surface.width() as u32, surface.height() as u32);
         if let Some(pixmap) = surface.peek_pixels() {
-            let order = match pixmap.color_type() {
-                ColorType::BGRA8888 => Some(true),
-                ColorType::RGBA8888 => Some(false),
-                _ => None,
-            };
-            let bytes = pixmap.bytes().filter(|b| pixmap.row_bytes() == w as usize * 4 && b.len() == w as usize * h as usize * 4);
-            if let (Some(bgra), Some(bytes)) = (order, bytes) {
-                if bytes.chunks_exact(4).all(|p| p[3] == 255) {
-                    if bgra {
-                        crate::video::bgra_to_i420(bytes, w, h, out);
-                    } else {
-                        crate::video::rgba_to_i420(bytes, w, h, out);
-                    }
-                    return Ok(());
+            if let Some((bytes, bgra)) = opaque_n32_pixels(&pixmap, w, h) {
+                if bgra {
+                    crate::video::bgra_to_i420(bytes, w, h, out);
+                } else {
+                    crate::video::rgba_to_i420(bytes, w, h, out);
                 }
+                return Ok(());
             }
         }
         // A frame with translucent pixels (or a surface that cannot be read in place) goes through the straight-alpha copy.
@@ -545,6 +545,18 @@ impl Renderer {
         crate::video::rgba_to_i420(&rendered.rgba, w, h, out);
         Ok(())
     }
+}
+
+/// A drawn surface's pixels when every one is opaque and they are tightly packed 8-bit RGBA or BGRA (premultiplied and
+/// straight alpha are the same bytes then), with whether the order is BGRA; None otherwise.
+pub(crate) fn opaque_n32_pixels<'p>(pixmap: &'p Pixmap, w: u32, h: u32) -> Option<(&'p [u8], bool)> {
+    let bgra = match pixmap.color_type() {
+        ColorType::BGRA8888 => true,
+        ColorType::RGBA8888 => false,
+        _ => return None,
+    };
+    let bytes = pixmap.bytes().filter(|b| pixmap.row_bytes() == w as usize * 4 && b.len() == w as usize * h as usize * 4)?;
+    bytes.chunks_exact(4).all(|p| p[3] == 255).then_some((bytes, bgra))
 }
 
 /// Refuses a glyph track whose shaped index does not exist in every declared output format.

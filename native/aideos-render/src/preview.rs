@@ -1,4 +1,4 @@
-//! File Description: The Studio preview worker (`aideos-render preview`): a long-lived process that loads films once and draws any frame on request, so the editor preview scrubs through the exact `Renderer::render_frame` the mp4 export calls per frame. It speaks over its own stdin and stdout: one JSON request per line in, one JSON header line plus exactly `bytes` raw bytes out per request, in order. Frames are drawn by a pool of render threads, each holding its own renderers (a renderer is not `Send`), loaded with the assets the first load decoded (`SharedAssets`), as the export's video workers do; a `frames` batch draws its frames in parallel. The worker keeps a small least-recently-used set of loaded films, reports the caption cards each frame draws with their word boxes (laid out by the drawing code), mixes a film's audio with the export's own audio plan and mixer, and measures caption words in the font that draws the captions.
+//! File Description: The Studio preview worker (`aideos-render preview`): a long-lived process that loads films once and draws any frame on request, so the editor preview scrubs through the exact `Renderer::render_frame` the mp4 export calls per frame. It speaks over its own stdin and stdout: one JSON request per line in, one JSON header line plus exactly `bytes` raw bytes out per request, in order. Frames are drawn by a pool of render threads, each holding its own renderers (a renderer is not `Send`), loaded with the assets the first load decoded (`SharedAssets`), and its own frame surface, reused from frame to frame, as the export's video workers do; an opaque frame is encoded from that surface's own pixels, and a `frames` batch draws its frames in parallel. The worker keeps a small least-recently-used set of loaded films, reports the caption cards each frame draws with their word boxes (laid out by the drawing code), mixes a film's audio with the export's own audio plan and mixer, and measures caption words in the font that draws the captions.
 //! Inputs and outputs: requests `{"op":"load","key","ir","package"?}`, `{"op":"frame","key","format","frame","encoding"?:"png"|"jpeg","width"?,"quality"?}`, `{"op":"frames",...,"frames":[N,...]}`, `{"op":"audio","key","out"}`, `{"op":"captionWidths","key","format","texts"}`, `{"op":"unload","key"}` on stdin -> a header `{"ok":true,...,"bytes":N}` (or `{"ok":false,"error"}`) and N bytes (a frame's PNG or JPEG, a batch's images back to back; nothing otherwise) on stdout.
 //! Used by: the `preview` subcommand of src/main.rs, which backend/preview/previewWorker.ts runs for the Studio preview routes.
 
@@ -13,11 +13,10 @@ use aideos_encode::audio::{mix_plan, write_wav_f32};
 use aideos_encode::tools::Tools;
 use serde::Deserialize;
 use serde_json::{json, Value};
-use skia_safe::image::CachingHint;
-use skia_safe::{images, AlphaType, ColorType, Data, FilterMode, ImageInfo, MipmapMode, Pixmap, SamplingOptions};
+use skia_safe::{AlphaType, ColorType, FilterMode, ImageInfo, MipmapMode, Pixmap, SamplingOptions, Surface};
 
 use crate::eval::Format;
-use crate::renderer::{RenderedFrame, Renderer, SharedAssets};
+use crate::renderer::{opaque_n32_pixels, read_rgba, Renderer, SharedAssets};
 use crate::video::audio_plan;
 
 /// How many loaded films the worker (and each render thread) keeps; a film holds its parsed artwork, pictures and Three stage, so the set stays small.
@@ -130,40 +129,36 @@ fn parse_format(name: &str) -> Result<Format, String> {
     Format::parse(name).ok_or_else(|| format!("format {name:?} is not long or reel"))
 }
 
-/// Encodes a frame as PNG (lossless, full size) or JPEG (optionally scaled to `width`), returning the bytes and their size.
-fn encode_frame(frame: &RenderedFrame, encoding: &Encoding) -> Result<(Vec<u8>, u32, u32), String> {
-    let info = ImageInfo::new((frame.width as i32, frame.height as i32), ColorType::RGBA8888, AlphaType::Unpremul, None);
-    let row = frame.width as usize * 4;
-    let mut pixels = frame.rgba.clone();
-    let source = Pixmap::new(&info, &mut pixels, row).ok_or("cannot wrap the frame's pixels")?;
+/// Encodes a drawn frame's pixels (`source`, `width` x `height`) as PNG (lossless, full size) or JPEG (optionally scaled to
+/// `width`), returning the bytes and their size.
+fn encode_frame(source: &Pixmap, width: u32, height: u32, encoding: &Encoding) -> Result<(Vec<u8>, u32, u32), String> {
     match encoding.kind.as_str() {
         "png" => {
-            if encoding.width.is_some_and(|w| w != frame.width) {
+            if encoding.width.is_some_and(|w| w != width) {
                 return Err("a PNG preview frame is always full size; ask for jpeg to scale".into());
             }
             let mut options = skia_safe::png_encoder::Options::default();
             options.z_lib_level = PREVIEW_PNG_ZLIB_LEVEL;
             options.filter_flags = skia_safe::png_encoder::FilterFlag::SUB;
-            let data = skia_safe::png_encoder::encode_pixmap(&source, &options).ok_or("PNG encoding failed")?;
-            Ok((data.as_bytes().to_vec(), frame.width, frame.height))
+            let data = skia_safe::png_encoder::encode_pixmap(source, &options).ok_or("PNG encoding failed")?;
+            Ok((data.as_bytes().to_vec(), width, height))
         }
         "jpeg" => {
             let quality = encoding.quality.unwrap_or(DEFAULT_JPEG_QUALITY);
             if quality == 0 || quality > 100 {
                 return Err(format!("quality {quality} is not 1 to 100"));
             }
-            let target_w = encoding.width.unwrap_or(frame.width).clamp(1, frame.width);
-            let target_h = ((f64::from(frame.height) * f64::from(target_w) / f64::from(frame.width)).round() as u32).max(1);
+            let target_w = encoding.width.unwrap_or(width).clamp(1, width);
+            let target_h = ((f64::from(height) * f64::from(target_w) / f64::from(width)).round() as u32).max(1);
             let mut scaled = vec![0u8; target_w as usize * target_h as usize * 4];
             let target_info = ImageInfo::new((target_w as i32, target_h as i32), ColorType::RGBA8888, AlphaType::Unpremul, None);
-            let scaled_pixmap = Pixmap::new(&target_info, &mut scaled, target_w as usize * 4).ok_or("cannot wrap the scaled pixels")?;
-            let target = if target_w == frame.width {
-                &source
+            let mut scaled_pixmap = Pixmap::new(&target_info, &mut scaled, target_w as usize * 4).ok_or("cannot wrap the scaled pixels")?;
+            let target = if target_w == width {
+                source
             } else {
                 // Plain bilinear: a playback frame shows for one frame time, so mipmaps would cost more than they show.
-                let image = images::raster_from_data(&info, Data::new_copy(&frame.rgba), row).ok_or("cannot wrap the frame as an image")?;
                 let sampling = SamplingOptions::new(FilterMode::Linear, MipmapMode::None);
-                if !image.scale_pixels(&scaled_pixmap, sampling, CachingHint::Disallow) {
+                if !source.scale_pixels(&mut scaled_pixmap, sampling) {
                     return Err("cannot scale the frame".into());
                 }
                 &scaled_pixmap
@@ -177,13 +172,33 @@ fn encode_frame(frame: &RenderedFrame, encoding: &Encoding) -> Result<(Vec<u8>, 
     }
 }
 
-/// Draws and encodes one frame on a loaded renderer, with the caption cards it draws.
-fn draw(renderer: &Renderer, format: Format, frame: u32, encoding: &Encoding) -> Result<Drawn, String> {
+/// Draws and encodes one frame on a loaded renderer, with the caption cards it draws. The frame is drawn into the render
+/// thread's reused surface (`scratch`) and an opaque frame is encoded from the surface's own pixels (premultiplied and
+/// straight alpha are the same bytes at full alpha); a frame with translucent pixels is read back as straight RGBA first.
+fn draw(renderer: &Renderer, format: Format, frame: u32, encoding: &Encoding, scratch: &mut Option<Surface>) -> Result<Drawn, String> {
     let started = Instant::now();
-    let rendered = renderer.render_frame(format, frame).map_err(|e| e.to_string())?;
+    let surface = renderer.draw_reused(format, frame, scratch).map_err(|e| e.to_string())?;
+    let (w, h) = (surface.width() as u32, surface.height() as u32);
+    let opaque = surface.peek_pixels().is_some_and(|p| opaque_n32_pixels(&p, w, h).is_some());
+    let mut straight = if opaque { None } else { Some(read_rgba(surface, w, h).map_err(|e| e.to_string())?) };
     let render_ms = started.elapsed().as_millis() as u64;
     let cards = renderer.caption_cards(format, frame).map_err(|e| e.to_string())?;
-    let (bytes, width, height) = encode_frame(&rendered, encoding)?;
+    let source = match straight.as_mut() {
+        None => {
+            // The surface's own bytes, labelled straight alpha (the same bytes at full alpha): Skia's scaler takes a
+            // different path for a premultiplied source, so this keeps every scaled preview byte-identical to the copy.
+            let mut pixmap = surface.peek_pixels().ok_or("cannot read the frame's pixels")?;
+            let color_type = pixmap.color_type();
+            let bytes = pixmap.bytes_mut().ok_or("cannot read the frame's pixels")?;
+            let info = ImageInfo::new((w as i32, h as i32), color_type, AlphaType::Unpremul, None);
+            Pixmap::new(&info, bytes, w as usize * 4).ok_or("cannot wrap the frame's pixels")?
+        }
+        Some(rendered) => {
+            let info = ImageInfo::new((w as i32, h as i32), ColorType::RGBA8888, AlphaType::Unpremul, None);
+            Pixmap::new(&info, &mut rendered.rgba, w as usize * 4).ok_or("cannot wrap the frame's pixels")?
+        }
+    };
+    let (bytes, width, height) = encode_frame(&source, w, h, encoding)?;
     let captions: Vec<Value> = cards
         .iter()
         .map(|c| {
@@ -198,6 +213,7 @@ fn draw(renderer: &Renderer, format: Format, frame: u32, encoding: &Encoding) ->
 /// A render thread: takes jobs from the shared queue and draws them on its own renderers until the queue closes.
 fn render_thread(jobs: Arc<Mutex<Receiver<Job>>>) {
     let mut films: Lru<Renderer> = Lru::new();
+    let mut scratch: Option<Surface> = None;
     loop {
         let job = {
             let Ok(queue) = jobs.lock() else { return };
@@ -212,10 +228,11 @@ fn render_thread(jobs: Arc<Mutex<Receiver<Job>>>) {
                 films.insert(job.key.clone(), renderer);
             }
             let renderer = films.get(&job.key).ok_or("the film was not loaded")?;
-            draw(renderer, job.format, job.frame, &job.encoding)
+            draw(renderer, job.format, job.frame, &job.encoding, &mut scratch)
         }))
         .unwrap_or_else(|_| {
             films.remove(&job.key);
+            scratch = None;
             Err("the renderer panicked on this frame".to_string())
         });
         let _ = job.reply.send((job.index, result));
