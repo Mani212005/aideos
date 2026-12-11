@@ -348,7 +348,7 @@ preview is native and the Studio requires its backend, hosted too). `aideos-rend
 long-lived worker on its own stdin and stdout: one JSON request line in, one JSON header line plus the bytes it
 announces out. It loads a film once (`load`), draws any frame (`frame`: a lossless PNG, the export's own pixels, or a
 scaled JPEG) or a run of frames in parallel on a pool of render threads that each hold their own renderer with the
-shared assets (`frames`, for playback; one thread per core up to six, or `AIDEOS_PREVIEW_THREADS` on a small host), reports the caption cards each frame draws from the drawing code's own layout,
+shared assets and a raster surface they keep between frames (`frames`, for playback; one thread per core up to six, or `AIDEOS_PREVIEW_THREADS` on a small host; `Renderer::draw_reused`, shared with the export's video workers, draws into it, and a renderer panic drops the thread's surface). An opaque frame is scaled and encoded from the surface's own bytes, wrapped as straight alpha (the same bytes at full alpha; labelling them premultiplied makes Skia's scaler take another path and changes scaled JPEGs); a frame with translucent pixels is read back as straight alpha first. The header's `renderMs` covers the draw (plus that readback), `encodeMs` the rest; both are diagnostic. The worker reports the caption cards each frame draws from the drawing code's own layout,
 mixes the film's audio with the export's audio plan and mixer (`audio`) and measures caption words in the captions'
 font (`captionWidths`).
 
