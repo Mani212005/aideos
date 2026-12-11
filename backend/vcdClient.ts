@@ -310,7 +310,7 @@ export async function resolveVcdVoiceId(
 
 /*
  * Voice resolution rule (never silently narrate as someone else):
- *  1. A configured voice id or name must match an enrolled voice exactly, otherwise it fails listing the choices.
+ *  1. A configured voice matches an exact id first, then a unique exact name. Otherwise it fails listing the choices.
  *  2. With nothing configured, exactly one voice named "my-voice" or "me" is the owner's voice.
  *  3. Anything else (several owner-named voices, or no owner-named voice) fails listing the choices.
  */
@@ -325,16 +325,25 @@ async function resolveWithin(
   const voices = await listVoicesWithin(baseUrl, fetchImpl, deadline);
 
   if (configured) {
-    const match = voices.find((v) => v.id === configured || v.name === configured);
-    if (!match) {
-      const known = voices.length > 0 ? ` Enrolled voice(s): ${describeVoices(voices)}.` : "";
+    const byId = voices.find((v) => v.id === configured);
+    if (byId) return { voiceId: byId.id, voiceName: byId.name, url: baseUrl };
+    const byName = voices.filter((v) => v.name === configured);
+    if (byName.length === 1) {
+      return { voiceId: byName[0].id, voiceName: byName[0].name, url: baseUrl };
+    }
+    if (byName.length > 1) {
       throw new VcdUnavailableError(
-        "voice_not_found",
+        "ambiguous_voice",
         baseUrl,
-        `Configured voice "${configured}" is not enrolled in the local voice service at ${baseUrl}.${known} Set voiceClone.voiceId in aideos.config.json (or AIDEOS_VCD_VOICE_ID). Do not switch to another voice without the captain's word.`,
+        `Configured voice name "${configured}" matches multiple enrollments at ${baseUrl}: ${describeVoices(byName)}. Set voiceClone.voiceId in aideos.config.json (or AIDEOS_VCD_VOICE_ID) to the exact enrolled id.`,
       );
     }
-    return { voiceId: match.id, voiceName: match.name, url: baseUrl };
+    const known = voices.length > 0 ? ` Enrolled voice(s): ${describeVoices(voices)}.` : "";
+    throw new VcdUnavailableError(
+      "voice_not_found",
+      baseUrl,
+      `Configured voice "${configured}" is not enrolled in the local voice service at ${baseUrl}.${known} Set voiceClone.voiceId in aideos.config.json (or AIDEOS_VCD_VOICE_ID). Do not switch to another voice without the captain's word.`,
+    );
   }
 
   if (voices.length === 0) {

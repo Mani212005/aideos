@@ -56,6 +56,7 @@ import {
   readContainerMemoryLimit,
   requestedVoiceKey,
   sayToWav,
+  STUDIO_KOKORO_SPEED,
   synthesizeVoiceover,
   VoiceSynthesisError,
 } from '../backend/voiceSynthesis.ts'
@@ -96,7 +97,7 @@ import { receiveAssetUpload } from '../backend/assets/upload.ts'
 import { storeUploadedMedia } from '../backend/media/uploadStore.ts'
 import { bodyLimitFor, declaredBodyTooLarge, isSafeId, readJsonBody, resolveInside, safeDecodeURIComponent, SAFE_ID } from '../backend/studioRequest.ts'
 import { readNarrationLog, readScriptText, syncNarrationLog } from '../backend/narrationLog.ts'
-import { recordedStatus, synthesizeLines, resampleLinear, voiceLinesDir, pacedVoiceKey, unpacedVoiceKey, narratingVoiceKey, type SpokenLine } from '../backend/voiceLines.ts'
+import { recordedStatus, synthesizeLines, resampleLinear, voiceLinesDir, pacedVoiceKey, unpacedVoiceKey, lineSpeakerKeys, narratingVoiceKey, studioSpeakersKey, type SpokenLine } from '../backend/voiceLines.ts'
 import { NARRATION_RATE } from '../src/dl/pacingProfile.ts'
 import { DEFAULT_KOKORO_SPEED } from '../backend/tts.ts'
 import {
@@ -141,6 +142,12 @@ for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) {
 
 // The voice the studio narrates with when a request does not name one (owner's cloned voice).
 const DEFAULT_VOICE_KEY = VCD_DEFAULT_VOICE_KEY;
+
+// Builds the same recording key for Studio cache lookups, status checks and fresh synthesis.
+function studioLineCacheKey(speakers: string[], isClonedVoice: boolean): string {
+  const voiceKey = isClonedVoice ? speakers[0] : studioSpeakersKey(speakers);
+  return pacedVoiceKey(lexiconVoiceKey(voiceKey, DEFAULT_PRONUNCIATION_LEXICON), NARRATION_RATE);
+}
 
 // Maps a stored narration backend or voiceLines voiceKey back to a Studio voice selector id.
 function mapStoredVoiceToStudioId(raw: string): string | null {
@@ -1226,7 +1233,7 @@ function setupApiMiddlewares(server: { middlewares: any }): void {
                 );
               }
             }
-            const recorded = recordedStatus(pkgDir, lines, pacedVoiceKey(lexiconVoiceKey(cacheVoiceKey, DEFAULT_PRONUNCIATION_LEXICON), NARRATION_RATE));
+            const recorded = recordedStatus(pkgDir, lines, studioLineCacheKey([cacheVoiceKey], isVcdStudioVoice(requestedVoice)));
             sendJson(res, 200, {
               ok: true,
               revision: createHash('sha1').update(text).digest('hex').slice(0, 12),
@@ -1912,12 +1919,13 @@ function setupApiMiddlewares(server: { middlewares: any }): void {
                 const sentences = splitSentencesForTTS(text, 1800);
                 const chunks: Array<{ text: string; samples: Float32Array }> = [];
                 let sampleRate = 24000;
-                let actualVoiceKey = lexiconVoiceKey(cacheVoiceKey, DEFAULT_PRONUNCIATION_LEXICON);
+                const speakers: string[] = [];
                 for (const sentence of sentences) {
                   const spoken = await synthesizeVoiceover(
                     {
                       text: toSpokenForm(sentence, DEFAULT_PRONUNCIATION_LEXICON),
                       voice,
+                      kokoroSpeed: STUDIO_KOKORO_SPEED,
                       ...(resolvedVcdUrl ? { vcdUrl: resolvedVcdUrl } : {}),
                       ...(resolvedVcdVoiceId ? { vcdVoiceId: resolvedVcdVoiceId } : {}),
                       ...(resolvedVcdLanguage ? { language: resolvedVcdLanguage } : {}),
@@ -1930,7 +1938,7 @@ function setupApiMiddlewares(server: { middlewares: any }): void {
                   );
                   const wav = decodeWav(spoken.wav);
                   sampleRate = wav.sampleRate;
-                  actualVoiceKey = lexiconVoiceKey(spoken.provider === 'vcd' ? cacheVoiceKey : spoken.voiceKey, DEFAULT_PRONUNCIATION_LEXICON);
+                  speakers.push(spoken.provider === 'vcd' ? cacheVoiceKey : spoken.voiceKey);
                   // Studio voices have no speaking-rate setting here, so every sentence is re-paced to the house rate.
                   chunks.push({
                     text: stripSpokenMarkup(sentence),
@@ -1939,19 +1947,20 @@ function setupApiMiddlewares(server: { middlewares: any }): void {
                 }
                 return {
                   audio: { sampleRate, chunks },
-                  voiceKey: pacedVoiceKey(actualVoiceKey, NARRATION_RATE),
+                  voiceKey: studioLineCacheKey(speakers, isClonedVoice),
                 };
               };
-              const requestedLineKey = pacedVoiceKey(lexiconVoiceKey(cacheVoiceKey, DEFAULT_PRONUNCIATION_LEXICON), NARRATION_RATE);
+              const requestedLineKey = studioLineCacheKey([cacheVoiceKey], isClonedVoice);
               const lineResult = await synthesizeLines({ pkgDir, texts: narrationLinesToSpeak, voiceKey: requestedLineKey, synthesize: recordLine });
               lineSummary = { total: lineResult.lines.length, recorded: lineResult.recorded, reused: lineResult.reused };
               // Lines another voice spoke because the requested one failed, so the studio can say so.
               for (const line of lineResult.lines) {
-                if (line.voiceKey === requestedLineKey) continue;
-                const voiceName = unpacedVoiceKey(line.voiceKey);
-                const entry = otherVoices.find((v) => v.voice === voiceName);
-                if (entry) entry.lines += 1;
-                else otherVoices.push({ voice: voiceName, lines: 1 });
+                for (const voiceName of lineSpeakerKeys(line.voiceKey)) {
+                  if (voiceName === cacheVoiceKey) continue;
+                  const entry = otherVoices.find((v) => v.voice === voiceName);
+                  if (entry) entry.lines += 1;
+                  else otherVoices.push({ voice: voiceName, lines: 1 });
+                }
               }
 
               const rate = lineResult.lines[0].audio.sampleRate;
