@@ -1,7 +1,7 @@
 /**
  * File Description: Derives the local release channel from Git rather than a configurable label.
- * Inputs and outputs: checkout directory -> channel, release tag, commit, dirty state and default port.
- * Used by: scripts/release.ts, scripts/channel.ts and editor/vite.config.ts.
+ * Inputs and outputs: checkout directory -> channel, release tag, commit, dirty state, default port and the channel banner text.
+ * Used by: scripts/release.ts, scripts/channel.ts, backend/cli.ts (the channel banner of a backend command) and editor/vite.config.ts.
  */
 
 import { DEFAULT_STUDIO_PORT } from "../src/dl/defaults";
@@ -35,6 +35,12 @@ export function releaseChannel(root: string) {
   const description = stable ? `AIDEOS ${label} (commit ${commit})`
     : `AIDEOS DEV ${branch}@${commit}${dirty ? " + UNCOMMITTED CHANGES" : ""}${ahead ? ` (${ahead} commits ahead of stable)` : ""}`;
   return { channel: stable ? "stable" : "dev", label, tag, commit, branch, dirty, ahead, description, root, port: stable ? 3002 : DEFAULT_STUDIO_PORT };
+}
+
+/** The channel banner bin/aideos prints first on every call: green for stable, orange for dev, uncoloured under NO_COLOR. */
+export function channelBanner(info: ReturnType<typeof releaseChannel>, noColor: boolean): string {
+  const color = noColor ? "" : info.channel === "stable" ? "\u001b[32m" : "\u001b[38;5;208m";
+  return `${color}${info.description}${color ? "\u001b[0m" : ""}`;
 }
 
 /** Describes why a version is not an eligible next release of the highest existing tag, or returns an empty string. */
