@@ -301,6 +301,7 @@ impl StageGpu {
         );
         let submission = self.queue.submit([encoder.finish()]);
         let slice = readback.slice(..);
+        let timeout = Duration::from_secs(30);
         let (send, receive) = mpsc::channel();
         slice.map_async(MapMode::Read, move |result| {
             let _ = send.send(result);
@@ -308,11 +309,11 @@ impl StageGpu {
         device
             .poll(PollType::Wait {
                 submission_index: Some(submission),
-                timeout: Some(Duration::from_secs(30)),
+                timeout: Some(timeout),
             })
             .map_err(|err| format!("waiting for stage readback: {err}"))?;
         receive
-            .try_recv()
+            .recv_timeout(timeout)
             .map_err(|err| format!("stage readback callback: {err}"))?
             .map_err(|err| format!("mapping stage pixels: {err}"))?;
         let mut rgba = Vec::with_capacity(row_bytes as usize * crop.height as usize);
