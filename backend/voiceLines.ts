@@ -113,9 +113,8 @@ export function lineSpeakerKeys(voiceKey: string): string[] {
 export function narratingVoiceKey(lines: ReadonlyArray<{ voiceKey: string }>, requestedVoiceKey: string): string {
   const counts = new Map<string, number>();
   for (const line of lines) {
-    for (const voice of lineSpeakerKeys(line.voiceKey)) {
-      counts.set(voice, (counts.get(voice) ?? 0) + 1);
-    }
+    const voice = unpacedVoiceKey(line.voiceKey);
+    counts.set(voice, (counts.get(voice) ?? 0) + 1);
   }
   if (counts.size === 0) return requestedVoiceKey;
   const requested = unpacedVoiceKey(requestedVoiceKey);
