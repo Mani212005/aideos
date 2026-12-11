@@ -35,6 +35,7 @@ Version `/6` adds native-only SkSL fade and wipe transitions and seeded scene-sp
 | SVG filter subset: the parsed filter (`svg/filter.rs`) and its Skia image filter (`raster/filter.rs`) | `native/aideos-render/src/svg/filter.rs`, `native/aideos-render/src/raster/filter.rs` |
 | Raster: stage and overlay, SVG drawing, chrome (rail, captions, end card), fonts | `native/aideos-render/src/raster/` |
 | Three stage rasterizer (graph pose, face painting, triangle setup, tile raster) | `native/aideos-render/src/raster/stage3d/` (`pose.rs`, `face.rs`, `setup.rs`, `tiles.rs`) |
+| Optional Vulkan Three stage backend (feature `wgpu-stage`) | `native/aideos-render/src/raster/stage3d/wgpu.rs`, `stage.wgsl` |
 | Public `Renderer` (asset loading, checks, picture decode and pin check, CPU render, PNG) | `native/aideos-render/src/renderer.rs`, `src/sha256.rs` |
 | Footage (`/9`): pin and probe check, ffmpeg decode with accurate seek, the shared frame cache, the compositor's YUV to RGB conversion | `native/aideos-render/src/footage.rs` |
 | The `/10` projection (a node-graph camera angle): the 4 x 4 through Skia's `M44`, Chrome's layer raster scale, tile grid and render pass bypass | `native/aideos-render/src/raster/projection.rs` |
@@ -336,9 +337,11 @@ inside an SVG asset (`<image>`) is still refused at load, as before; the design 
   requires byte-identical PNGs (long and reel), and requires a frame to render identically whatever frames
   the same renderer drew before it, and when drawn again.
 - No clock, no randomness, no system fonts, no network. Anything iterated during drawing is ordered.
-- GPU output is for speed only and is never byte-compared. `tests/gpu.rs` (with `--features gpu`) requires
+- The EGL/Skia GPU path uses a tolerance. `tests/gpu.rs` (with `--features gpu`) requires
   the GPU frame to stay within a mean channel difference of 1/255 of the CPU frame, with under 1% of pixels
   more than 8/255 apart (measured on the Intel Iris Xe laptop: mean 0.11, 0.03% of pixels).
+- The wgpu stage test also compares the composited cel frames to the committed CPU goldens at that tolerance.
+  Mesa lavapipe draws the full frame twice on independent devices and must produce identical RGBA bytes.
 
 ## The Studio preview
 
@@ -501,6 +504,22 @@ stage between its workers. The native goldens of the character films (see [Nativ
 
 **Limits.** One `stage3d` node, `cel-v1` and `dots-v1`, `dpr` 1, exposure 1, no tone mapping (the loader refuses the rest by name).
 A path in a face program is built in the user space current when it is filled, which is what the painter relies on.
+
+### Vulkan cel stage
+
+The `wgpu-stage` Cargo feature pins wgpu 30.0.2. An explicit `Renderer::with_stage_gpu` selects the Vulkan
+stage rasterizer for cel frames. It uses the same prepared pose, position snapping, culling, material order,
+toon bands and face textures as the CPU stage. A cropped RGBA8 target and depth attachment rasterize the scene
+at the stage's sample count. The resolved, premultiplied pixels enter the existing Skia compositor in the same
+place as the CPU layer, so stage opacity, the SVG planes and frame chrome use the same draw path.
+
+The reference can be exercised on Linux with Mesa's Vulkan ICD. Set `AIDEOS_STAGE_TEST_ADAPTER=hardware`
+to run the same frozen-frame comparison on a Vulkan hardware adapter.
+
+```bash
+cargo test --locked --release --manifest-path native/Cargo.toml -p aideos-render \
+  --features wgpu-stage --test golden wgpu_cel_stage_matches_frozen_cpu_frames -- --nocapture
+```
 
 ### How dots-v1 is drawn (P4.4)
 

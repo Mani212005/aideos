@@ -14,7 +14,7 @@ use aideos_render_ir::types::Side;
 const TILE: i32 = 32;
 
 /// The 8-bit sRGB to linear table three's sRGB8 texture decode gives (computed once, in f32 as the shader's formula is).
-fn srgb_to_linear_table() -> &'static [f32; 256] {
+pub(super) fn srgb_to_linear_table() -> &'static [f32; 256] {
     static TABLE: OnceLock<[f32; 256]> = OnceLock::new();
     TABLE.get_or_init(|| {
         let mut t = [0f32; 256];

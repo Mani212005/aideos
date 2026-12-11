@@ -1,12 +1,17 @@
 //! File Description: The native rasterizer of the Render IR's `stage3d` node (the Three stage, cel-v1 and dots-v1): a deterministic CPU z-buffer renderer for the orthographic, lit cel scene three.js draws in Remotion, and for its dots-v1 stipple (point sprites with the shader's density and alpha, depth bias and no depth write, prop edge lines, treatment spans, three's opaque then far-first transparent order: see `dots`). It loads the node's graph, channels, drawables, materials and lights plus the binary mesh once, poses the graph for a frame with three's f64 arithmetic (`pose`), projects every drawable through the camera, sets triangles up in 1/16-pixel fixed point (`setup`) and draws them tile by tile with a z-buffer and the SwiftShader sample rules (`tiles`): 4x MSAA with the GL sample pattern, top-left fill, shading once per pixel at its centre, LEQUAL depth, polygon offset, sRGB encode per shaded pixel and an 8-bit box resolve. Face textures are painted by Skia from the recorded Canvas 2D programs (`face`) on first use and cached per program. Draw order is the IR's drawable order, work is split into tiles that never read each other, and nothing depends on a clock, a thread or the machine, so the same frame is byte-identical on every run and at every thread count.
 //! Inputs and outputs: a `Stage3dNode`, its decoded mesh parts, a frame number, the camera pose and the frame size -> a premultiplied RGBA8 `Layer` covering the pixels the stage touches (or None when it draws nothing).
-//! Used by: crate::raster (composes the layer between the SVG planes in document order) and crate::renderer (loads the scene).
+//! Used by: crate::raster (draws and composites the CPU or wgpu stage), crate::renderer (loads the scene).
 
 mod dots;
 mod face;
 pub mod pose;
 mod setup;
 mod tiles;
+#[cfg(feature = "wgpu-stage")]
+mod wgpu;
+
+#[cfg(feature = "wgpu-stage")]
+pub use self::wgpu::{StageAdapter, StageGpu};
 
 use std::sync::{Arc, OnceLock};
 
@@ -632,9 +637,21 @@ impl Stage3dScene {
         width: u32,
         height: u32,
     ) -> Result<Option<Layer>, String> {
+        let prepared = self.prepare_frame(frame, camera, scene_size, width, height)?;
+        Ok(tiles::draw(self, &prepared, width, height))
+    }
+
+    /// Evaluates the stage geometry and material inputs for either rasterizer.
+    fn prepare_frame(
+        &self,
+        frame: u32,
+        camera: &CameraPose,
+        scene_size: (f64, f64),
+        width: u32,
+        height: u32,
+    ) -> Result<setup::Prepared, String> {
         let world = self.world_matrices(frame);
         let view = setup::View::new(camera, scene_size, width, height);
-        let prepared = setup::prepare(self, &world, &view, frame)?;
-        Ok(tiles::draw(self, &prepared, width, height))
+        setup::prepare(self, &world, &view, frame)
     }
 }

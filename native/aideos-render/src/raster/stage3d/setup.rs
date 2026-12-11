@@ -109,6 +109,9 @@ pub(crate) struct Tri {
     pub look: Look,
     /// Vertex indices into the drawable's part, in the winding the edge equations use (positive area).
     pub v: [u32; 3],
+    /// The same snapped vertices, in frame sub-pixels, for the wgpu rasterizer.
+    #[cfg(feature = "wgpu-stage")]
+    pub xy: [(i64, i64); 3],
     /// Edge i's equation is `a[i] * X + b[i] * Y + c[i]` (X and Y in 1/16 pixel), positive inside; `c` already includes the top-left tie rule, so a sample is covered when all three are not negative.
     pub a: [i64; 3],
     pub b: [i64; 3],
@@ -489,6 +492,8 @@ fn set_up(
         drawable,
         look,
         v,
+        #[cfg(feature = "wgpu-stage")]
+        xy: [(x[0], y[0]), (x[1], y[1]), (x[2], y[2])],
         a,
         b,
         c,

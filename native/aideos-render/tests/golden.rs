@@ -1,12 +1,12 @@
 //! File Description: Native golden frames: the CPU raster's own reference frames of the films in `fixtures/golden/cases.json` (hello-scene, still-talking, the Three-stage films and pictures-stage, the illustrated stage's picture fixture; long and reel), rendered from the committed Render IR documents in `fixtures/golden/`, downscaled 4x4 to quarter scale and compared with the committed PNGs under the same strict tolerance as backend/journeys/nativeGoldens.ts (mean difference at most 0.05, at most 0.1% of pixels changed by more than 8). `AIDEOS_NATIVE_GOLDEN_UPDATE=1` renders every frame twice, requires identical pixels, and rewrites the PNGs and MANIFEST.json.
 //! Inputs and outputs: fixtures/golden/cases.json, <film>/render.<format>.json, <film>/visuals/*.svg, native/fonts and frames/<film>/<format>-<frame>.png -> a passing or failing comparison per frame, or (update mode) new frames and a manifest.
-//! Used by: `cargo test --manifest-path native/Cargo.toml` (the CI unit job's cargo step), docs/NATIVE_RENDERER.md.
+//! Used by: `cargo test --manifest-path native/Cargo.toml` for CPU and `--features wgpu-stage --test golden` for the Vulkan cel stage.
 
 mod common;
 
 use std::path::{Path, PathBuf};
 
-use aideos_render::{Format, Renderer};
+use aideos_render::{Format, RenderedFrame, Renderer};
 use aideos_render_ir::types::Asset;
 use serde::{Deserialize, Serialize};
 use skia_safe::{AlphaType, ColorType, Data, Image, ImageInfo};
@@ -135,6 +135,11 @@ fn render_small(renderer: &Renderer, format: Format, frame: u32) -> (u32, u32, V
     let full = renderer
         .render_frame(format, frame)
         .expect("the frame renders");
+    shrink_frame(&full)
+}
+
+/// Box-averages the rendered pixels into the committed golden's straight RGB layout.
+fn shrink_frame(full: &RenderedFrame) -> (u32, u32, Vec<u8>) {
     assert!(
         full.width % SHRINK == 0 && full.height % SHRINK == 0,
         "frame size {}x{} is not divisible by {SHRINK}",
@@ -227,6 +232,74 @@ fn diff(a: &[u8], b: &[u8]) -> (f64, f64) {
         }
     }
     (total as f64 / (n * 3) as f64, changed as f64 / n as f64)
+}
+
+/// Compares actual GPU cel stages, composited with all their Skia planes, to the frozen CPU frames.
+#[cfg(all(feature = "wgpu-stage", target_os = "linux"))]
+#[test]
+fn wgpu_cel_stage_matches_frozen_cpu_frames() {
+    use std::sync::Arc;
+
+    use aideos_render::{StageAdapter, StageGpu};
+
+    let selection = match std::env::var("AIDEOS_STAGE_TEST_ADAPTER").as_deref() {
+        Ok("hardware") => StageAdapter::Hardware,
+        Ok("lavapipe") | Err(std::env::VarError::NotPresent) => StageAdapter::Lavapipe,
+        other => panic!("AIDEOS_STAGE_TEST_ADAPTER must be hardware or lavapipe, got {other:?}"),
+    };
+    let gpu =
+        Arc::new(StageGpu::new(selection).expect("the requested Vulkan adapter is available"));
+    let repeat = matches!(selection, StageAdapter::Lavapipe)
+        .then(|| Arc::new(StageGpu::new(selection).expect("a second lavapipe device opens")));
+    let info = gpu.adapter_info();
+    eprintln!(
+        "wgpu stage: {} ({}, {})",
+        info.name, info.driver, info.driver_info
+    );
+    for case in cases().into_iter().filter(|case| {
+        matches!(
+            case.film.as_str(),
+            "iona-receive" | "pixels-stage-pip" | "pixels-stage-marlo" | "journey-three-characters"
+        )
+    }) {
+        let format = format_of(&case);
+        let renderer = renderer_for(&case).with_stage_gpu(gpu.clone());
+        let repeat = repeat
+            .as_ref()
+            .map(|gpu| renderer_for(&case).with_stage_gpu(gpu.clone()));
+        for &frame in &case.frames {
+            let name = golden_name(&case, frame);
+            let full = renderer
+                .render_frame(format, frame)
+                .unwrap_or_else(|err| panic!("{name}: {err}"));
+            if let Some(repeat) = &repeat {
+                let second = repeat
+                    .render_frame(format, frame)
+                    .expect("lavapipe repeat renders");
+                assert!(
+                    full == second,
+                    "{name}: independent lavapipe renders differ"
+                );
+            }
+            let (w, h, rgb) = shrink_frame(&full);
+            let reference =
+                std::fs::read(golden_dir().join(&name)).expect("the frozen CPU golden exists");
+            let (gw, gh, expected) = decode_png(&reference);
+            assert_eq!((w, h), (gw, gh), "{name}: frame dimensions differ");
+            let (mean, far) = diff(&rgb, &expected);
+            // The GPU tolerance is the same as tests/gpu.rs. CPU golden checks retain their own stricter bar.
+            eprintln!(
+                "{name}: mean {mean:.5}, {:.5}% of pixels differ by more than 8",
+                far * 100.0
+            );
+            assert!(mean < 1.0, "{name}: mean channel difference {mean}");
+            assert!(
+                far < 0.01,
+                "{name}: {:.3}% of pixels differ by more than 8",
+                far * 100.0
+            );
+        }
+    }
 }
 
 /// The committed golden file of one frame.
