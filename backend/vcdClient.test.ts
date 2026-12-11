@@ -360,6 +360,40 @@ test("synthesis without a voice id submits no job when the owner voice is ambigu
   assert.equal(seenJobs.length, 0, "must not narrate as an arbitrary enrolled voice");
 });
 
+test("vcd narration refuses a shared configured name and synthesizes with an explicit id", async () => {
+  const seenJobs: Array<{ voice_id: string; language: string; text: string }> = [];
+  const fetchImpl = makeMockVcdFetch({
+    voices: [
+      { id: "voice_a", name: "narrator" },
+      { id: "voice_b", name: "narrator" },
+    ],
+    seenJobs,
+  });
+  const options = {
+    backend: "vcd" as const,
+    vcdUrl: VCD,
+    language: "en" as const,
+    vcdDeps: { fetch: fetchImpl, sleep: async () => {} },
+  };
+
+  await assert.rejects(async () => {
+    const backend = await createTtsBackend({ ...options, voice: "narrator" });
+    await backend.synthesize("Hello there.");
+  }, (err: unknown) => {
+    assert.ok(err instanceof VcdUnavailableError);
+    assert.equal(err.code, "ambiguous_voice");
+    assert.match(err.message, /narrator \(voice_a\)/);
+    assert.match(err.message, /narrator \(voice_b\)/);
+    return true;
+  });
+  assert.deepEqual(seenJobs, [], "an ambiguous name must not submit a synthesis job");
+
+  const backend = await createTtsBackend({ ...options, voice: "voice_b" });
+  const samples = await backend.synthesize("Hello there.");
+  assert.ok(samples.some((sample) => sample !== 0), "the chosen enrollment returns audible samples");
+  assert.deepEqual(seenJobs, [{ voice_id: "voice_b", language: "en", text: "Hello there." }]);
+});
+
 // Deadline: timeoutMs bounds the whole synthesis (discovery, submit and its retries, polling, audio download).
 
 /** A manual clock plus a sleep that advances it, so deadline behaviour needs no real waiting. */

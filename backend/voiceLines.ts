@@ -76,11 +76,32 @@ export function pacedVoiceKey(voiceKey: string, stretch: number): string {
 /** Separates a voice key from the pronunciation lexicon digest it was recorded under. */
 export const LEXICON_KEY_MARK = "|lex=";
 
-/** The voice key a line was recorded with, without its re-pacing suffix or lexicon digest (to recognise the voice itself). */
+const STUDIO_SPEAKERS_MARK = "|speakers=1";
+const MIXED_VOICE_PREFIX = "mixed:";
+
+/** Keys Studio recordings by their speakers in sentence order, outside the older cache that kept only the last speaker. */
+export function studioSpeakersKey(speakers: readonly string[]): string {
+  const first = speakers[0];
+  if (!first) throw new Error("Cannot cache a narration line without a speaker");
+  const key = speakers.every((speaker) => speaker === first)
+    ? first
+    : `${MIXED_VOICE_PREFIX}${speakers.map((speaker) => encodeURIComponent(speaker)).join(",")}`;
+  return `${key}${STUDIO_SPEAKERS_MARK}`;
+}
+
+/** Removes the cache-only suffixes used for pace, pronunciation and speaker tracking. */
 export function unpacedVoiceKey(voiceKey: string): string {
   const at = voiceKey.lastIndexOf(STRETCH_KEY_MARK);
   const paced = at < 0 ? voiceKey : voiceKey.slice(0, at);
-  return paced.replace(/\|lex=[0-9a-f]+/, "");
+  const spoken = paced.replace(/\|lex=[0-9a-f]+/, "");
+  return spoken.endsWith(STUDIO_SPEAKERS_MARK) ? spoken.slice(0, -STUDIO_SPEAKERS_MARK.length) : spoken;
+}
+
+/** Returns each distinct speaker on a line, in the order in which they first spoke. */
+export function lineSpeakerKeys(voiceKey: string): string[] {
+  const key = unpacedVoiceKey(voiceKey);
+  if (!key.startsWith(MIXED_VOICE_PREFIX)) return [key];
+  return [...new Set(key.slice(MIXED_VOICE_PREFIX.length).split(",").map((speaker) => decodeURIComponent(speaker)))];
 }
 
 /**
@@ -92,8 +113,9 @@ export function unpacedVoiceKey(voiceKey: string): string {
 export function narratingVoiceKey(lines: ReadonlyArray<{ voiceKey: string }>, requestedVoiceKey: string): string {
   const counts = new Map<string, number>();
   for (const line of lines) {
-    const voice = unpacedVoiceKey(line.voiceKey);
-    counts.set(voice, (counts.get(voice) ?? 0) + 1);
+    for (const voice of lineSpeakerKeys(line.voiceKey)) {
+      counts.set(voice, (counts.get(voice) ?? 0) + 1);
+    }
   }
   if (counts.size === 0) return requestedVoiceKey;
   const requested = unpacedVoiceKey(requestedVoiceKey);
