@@ -138,7 +138,7 @@ export function compositorColor(fullRange: boolean, colorSpace: string, height: 
 
 /**
  * Reads what the emitter needs of a footage clip: its pin, size, frame times, colour conversion and whether it has a sound track
- * (the emitter mixes it as Remotion does). A clip ffprobe cannot read is a `NativeLoadRefusal` (the render
+ * (the emitter mixes it as the Remotion renderer did). A clip ffprobe cannot read is a `NativeLoadRefusal` (the render
  * fails, naming the clip); every other form the native renderer does not draw (other pixel formats, HDR, rotation) is refused
  * by the loader's own probe at `check`.
  */

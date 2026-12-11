@@ -102,7 +102,7 @@ function encodeBinary(renderBinary: string): string {
   return path.join(path.dirname(renderBinary), "aideos-encode");
 }
 
-// Whether an emitted audio clip belongs to a bus, as the Remotion Soundtrack.tsx split its stems: the voiceover, the end card voice and voiceover clips are narration; library sections, the legacy bed and music clips are music; effects and external clips are neither.
+// Whether an emitted audio clip belongs to a bus, as the removed Remotion Soundtrack.tsx split its stems: the voiceover, the end card voice and voiceover clips are narration; library sections, the legacy bed and music clips are music; effects and external clips are neither.
 function belongsToStem(clipId: string, stem: Stem): boolean {
   return stem === "narration" ? clipId === "voiceover" || clipId === "end-card-voice" || clipId.startsWith("voice-clip-") : clipId.startsWith("music-");
 }
