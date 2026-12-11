@@ -7,6 +7,7 @@
 
 import test from "node:test";
 import assert from "node:assert/strict";
+import { once } from "node:events";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { createMcpServer } from "./server";
@@ -15,6 +16,7 @@ import { TEST_VIDEOS_DIR } from "../testSupport/fixtureVideosDir";
 import fs from "node:fs";
 import path from "node:path";
 import { FILMS_DIR } from "../pipeline/filmStore";
+import { runProduction } from "../pipeline/run";
 import type { ProductionRequest } from "../pipeline/types";
 
 /** Reads the text payload from one MCP call result. */
@@ -62,15 +64,22 @@ test("MCP look tools expose an executable look-first contract and produce defaul
 });
 
 test("MCP produce resumes inline after a checked fixture look and reports needs_look then needs_design", async () => {
-  const server = createMcpServer();
+  let production: ReturnType<typeof runProduction> | undefined;
+  const server = createMcpServer({
+    runProduction: (...args) => {
+      production = runProduction(...args);
+      return production;
+    },
+  });
   const client = new Client({ name: "mcp-produce-look-test", version: "1.0.0" });
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
   const filmId = `mcp-look-${Date.now().toString(36)}`;
   const packageDir = path.join(TEST_VIDEOS_DIR, filmId);
   try {
     await Promise.all([server.connect(serverTransport), client.connect(clientTransport)]);
-    // Starts and polls a public MCP production run using the deterministic fake owner voice.
+    // Starts through MCP and reads the terminal status after the real pipeline settles.
     const produce = async () => {
+      const previous = production;
       const started = await client.callTool({ name: "aideos_produce_film", arguments: {
         script: "# MCP Look Test\n\n## Opening\n[NARRATION] A cache keeps useful data close to the processor.\n\n[NARRATION] When the processor asks again, the cache answers without fetching the data from memory.\n\n[NARRATION] That saves time because the processor spends less of each cycle waiting for a slow transfer.",
         title: "MCP Look Test",
@@ -81,13 +90,17 @@ test("MCP produce resumes inline after a checked fixture look and reports needs_
         stopAfter: "design",
       } });
       const { runId } = JSON.parse(toolText(started));
-      for (let attempt = 0; attempt < 400; attempt++) {
-        const polled = await client.callTool({ name: "aideos_run_status", arguments: { runId } });
-        const record = JSON.parse(toolText(polled));
-        if (record.state === "done" || record.state === "failed") return record;
-        await new Promise((resolve) => setTimeout(resolve, 25));
-      }
-      throw new Error("MCP production run did not finish within ten seconds");
+      const running = production;
+      assert.ok(running, "the produce tool started the pipeline");
+      assert.notEqual(running, previous, "the produce tool started a new pipeline run");
+      await Promise.race([
+        Promise.allSettled([running]),
+        once(AbortSignal.timeout(10_000), "abort").then(() => assert.fail("MCP production run did not finish within ten seconds")),
+      ]);
+      const status = await client.callTool({ name: "aideos_run_status", arguments: { runId } });
+      const record = JSON.parse(toolText(status));
+      assert.ok(record.state === "done" || record.state === "failed", JSON.stringify(record));
+      return record;
     };
 
     const first = await produce();

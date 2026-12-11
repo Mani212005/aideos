@@ -9,6 +9,7 @@
 
 import test from "node:test";
 import assert from "node:assert/strict";
+import { EventEmitter, once } from "node:events";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -16,6 +17,8 @@ import { createExportJobs, parseRenderProgress, progressFraction } from "./expor
 import { loadFixtureFilm } from "./testSupport/fixtureFilms";
 import { runRenderCommand, type RenderProcessDeps } from "./renderProcess";
 import type { ExportJobInput } from "./exportJobs";
+
+const READY_LINE = "fixture renderer ready\n";
 
 /** A renderer stand-in: writes a partial video, spawns a grandchild, reports frames, then waits for a release file. */
 const FAKE_RENDERER = `
@@ -25,19 +28,27 @@ const [out, dir, mode, rendered, total] = process.argv.slice(2);
 fs.writeFileSync(out, "partial");
 fs.writeFileSync(dir + "/attempt-output", out);
 const grandchild = spawn(process.execPath, ["-e", "setInterval(()=>{},1000)"], { stdio: "inherit" });
+const grandchildExited = new Promise((resolve) => grandchild.once("exit", resolve));
 fs.writeFileSync(dir + "/pids.json", JSON.stringify({ child: process.pid, grandchild: grandchild.pid }));
-if (mode === "stubborn") process.on("SIGTERM", () => {});
 if (mode === "fail") { console.log("frames 1/" + total); process.exit(3); }
+const release = fs.watch(dir, async (_, filename) => {
+  if (filename !== "release" || !fs.existsSync(dir + "/release")) return;
+  release.close();
+  fs.writeFileSync(out, "final video");
+  console.log("frames " + total + "/" + total);
+  grandchild.kill();
+  await grandchildExited;
+  process.exit(0);
+});
+// A graceful renderer reaps its child before closing. The signal must reach the child too.
+process.on("SIGTERM", async () => {
+  if (mode === "stubborn") return;
+  release.close();
+  await grandchildExited;
+  process.exit(0);
+});
 for (let i = 0; i <= Number(rendered); i++) console.log("frames " + i + "/" + total);
-const wait = setInterval(() => {
-  if (fs.existsSync(dir + "/release")) {
-    clearInterval(wait);
-    fs.writeFileSync(out, "final video");
-    console.log("frames " + total + "/" + total);
-    grandchild.kill();
-    process.exit(0);
-  }
-}, 20);
+process.stdout.write(${JSON.stringify(READY_LINE)});
 `;
 
 /** Sets up a scratch directory and a job input that runs the fake renderer. */
@@ -46,7 +57,18 @@ function fixture(mode: "run" | "stubborn" | "fail" = "run", rendered = 4, total 
   const script = path.join(dir, "renderer.cjs");
   fs.writeFileSync(script, FAKE_RENDERER);
   const outPath = path.join(dir, "renders", "aideos_demo_long_1.mp4");
+  const events = new EventEmitter();
+  let output = "";
+  let ready = false;
   let cleanedUp = 0;
+  /** Signals readiness after the progress and PID records have been written. */
+  const observeRenderer = (text: string) => {
+    if (ready) return;
+    output += text;
+    if (!output.includes(READY_LINE)) return;
+    ready = true;
+    events.emit("ready");
+  };
   const input: ExportJobInput = {
     film: loadFixtureFilm("fixture-canvas-a"),
     filmId: "demo",
@@ -59,6 +81,7 @@ function fixture(mode: "run" | "stubborn" | "fail" = "run", rendered = 4, total 
     downloadUrl: "/api/downloads/aideos_demo_long_1.mp4",
     cleanup: () => {
       cleanedUp += 1;
+      events.emit("settled");
     },
   };
   // Exercises the actual cancellable process boundary while replacing film/media work with tiny fixture services.
@@ -70,7 +93,14 @@ function fixture(mode: "run" | "stubborn" | "fail" = "run", rendered = 4, total 
         command: process.execPath,
         args: [script, request.outPath, dir, mode, String(rendered), String(total)],
         cwd: dir,
-      }, request.outPath, { signal: context.signal, forceSignal: context.forceSignal, onOutput: context.onOutput }, deps),
+      }, request.outPath, {
+        signal: context.signal,
+        forceSignal: context.forceSignal,
+        onOutput: (text) => {
+          context.onOutput(text);
+          observeRenderer(text);
+        },
+      }, deps),
     }),
     services: {
       checkDeliverable: () => {}, checkBroll: () => {}, retimeAudio: () => {},
@@ -78,16 +108,20 @@ function fixture(mode: "run" | "stubborn" | "fail" = "run", rendered = 4, total 
       probe: (format, file) => ({ format, path: file, width: 1920, height: 1080, fps: 30, durationSec: 1, sizeBytes: fs.statSync(file).size }),
     },
   });
-  return { dir, input, outPath, jobs, cleanups: () => cleanedUp, attemptPath: () => fs.readFileSync(path.join(dir, "attempt-output"), "utf8"), pids: () => JSON.parse(fs.readFileSync(path.join(dir, "pids.json"), "utf8")) as { child: number; grandchild: number } };
-}
-
-/** Polls until the condition holds or fails the test after a few seconds. */
-async function until(condition: () => boolean, what: string): Promise<void> {
-  const deadline = Date.now() + 8000;
-  while (!condition()) {
-    if (Date.now() > deadline) assert.fail(`timed out waiting for ${what}`);
-    await new Promise((r) => setTimeout(r, 20));
-  }
+  return {
+    dir, input, outPath, jobs, observeRenderer,
+    /** Waits for the subprocess to finish reporting its initial frames. */
+    waitForRenderer: async () => {
+      if (!ready) await once(events, "ready", { signal: AbortSignal.timeout(8000) });
+    },
+    /** Waits for export teardown and result publication. */
+    waitForSettlement: async () => {
+      if (cleanedUp === 0) await once(events, "settled", { signal: AbortSignal.timeout(8000) });
+    },
+    cleanups: () => cleanedUp,
+    attemptPath: () => fs.readFileSync(path.join(dir, "attempt-output"), "utf8"),
+    pids: () => JSON.parse(fs.readFileSync(path.join(dir, "pids.json"), "utf8")) as { child: number; grandchild: number },
+  };
 }
 
 /** True while a process with this pid exists. */
@@ -108,24 +142,27 @@ test("parseRenderProgress reads the native renderer's frame lines and ignores ev
   assert.equal(progressFraction(0, 0, 0), 0);
 });
 
-test("export progress follows the renderer's reported frames, not elapsed time", async () => {
+test("export progress follows the renderer's reported frames, not elapsed time", async (t) => {
+  t.mock.timers.enable({ apis: ["Date", "setInterval"] });
   const f = fixture("run", 4, 10);
   const jobs = f.jobs();
   const { job } = jobs.start(f.input);
   try {
-    await until(() => jobs.get(job.id)!.renderedFrames === 4, "the renderer's fourth frame");
+    await f.waitForRenderer();
     const early = jobs.get(job.id)!;
+    assert.equal(early.renderedFrames, 4);
     assert.equal(early.status, "rendering");
     assert.equal(early.totalFrames, 10);
     assert.equal(early.progress, 0.4, "4 of 10 frames drawn and encoded: two fifths of the work");
     // Time passes with no new frame: a time estimate would move, the real progress must not.
-    await new Promise((r) => setTimeout(r, 400));
+    t.mock.timers.tick(400);
     assert.equal(jobs.get(job.id)!.progress, 0.4);
     assert.equal(jobs.get(job.id)!.downloadUrl, undefined, "nothing to download before the render finishes");
 
     fs.writeFileSync(path.join(f.dir, "release"), "");
-    await until(() => jobs.get(job.id)!.status === "done", "the render to finish");
+    await f.waitForSettlement();
     const done = jobs.get(job.id)!;
+    assert.equal(done.status, "done");
     assert.equal(done.progress, 1);
     assert.equal(done.downloadUrl, f.input.downloadUrl);
     assert.equal(fs.readFileSync(f.outPath, "utf8"), "final video");
@@ -142,7 +179,9 @@ test("cancel mid-render deletes the partial video and leaves no orphan process",
   const jobs = f.jobs();
   const { job } = jobs.start(f.input);
   try {
-    await until(() => jobs.get(job.id)!.renderedFrames === 4 && fs.existsSync(f.attemptPath()), "a partial video on disk");
+    await f.waitForRenderer();
+    assert.equal(jobs.get(job.id)!.renderedFrames, 4);
+    assert.ok(fs.existsSync(f.attemptPath()), "a partial video on disk");
     const { child, grandchild } = f.pids();
     assert.ok(alive(child) && alive(grandchild), "the render tree is running before the cancel");
 
@@ -151,7 +190,7 @@ test("cancel mid-render deletes the partial video and leaves no orphan process",
     assert.equal(cancelled!.status, "cancelled");
     assert.equal(cancelled!.downloadUrl, undefined);
     assert.equal(fs.existsSync(f.outPath), false, "the partial video is deleted");
-    await until(() => !alive(child) && !alive(grandchild), "the whole process tree to exit");
+    assert.ok(!alive(child) && !alive(grandchild), "the whole process tree exited");
     assert.equal(jobs.current(), undefined, "no job is left in flight");
     assert.equal(f.cleanups(), 1);
   } finally {
@@ -165,12 +204,14 @@ test("cancel still ends a renderer that ignores SIGTERM, and removes its partial
   const jobs = f.jobs({ killGraceMs: 150 });
   const { job } = jobs.start(f.input);
   try {
-    await until(() => jobs.get(job.id)!.renderedFrames === 2 && fs.existsSync(f.attemptPath()), "the stubborn renderer to start");
+    await f.waitForRenderer();
+    assert.equal(jobs.get(job.id)!.renderedFrames, 2);
+    assert.ok(fs.existsSync(f.attemptPath()), "the stubborn renderer wrote a partial video");
     const { child, grandchild } = f.pids();
     const cancelled = await jobs.cancel(job.id);
     assert.equal(cancelled!.status, "cancelled");
     assert.equal(fs.existsSync(f.attemptPath()), false);
-    await until(() => !alive(child) && !alive(grandchild), "SIGKILL to take the tree down");
+    assert.ok(!alive(child) && !alive(grandchild), "SIGKILL took the tree down");
   } finally {
     jobs.killAll();
     fs.rmSync(f.dir, { recursive: true, force: true });
@@ -182,11 +223,13 @@ test("shutdown force-kills a renderer tree without waiting for graceful escalati
   const jobs = f.jobs({ killGraceMs: 5000 });
   const { job } = jobs.start(f.input);
   try {
-    await until(() => jobs.get(job.id)!.renderedFrames === 2 && fs.existsSync(f.attemptPath()), "the stubborn renderer to start");
+    await f.waitForRenderer();
+    assert.equal(jobs.get(job.id)!.renderedFrames, 2);
+    assert.ok(fs.existsSync(f.attemptPath()), "the stubborn renderer wrote a partial video");
     const { child, grandchild } = f.pids();
     jobs.killAll();
-    await until(() => !alive(child) && !alive(grandchild), "immediate shutdown of the renderer tree");
-    await until(() => jobs.get(job.id)!.status === "cancelled", "the job cancellation state");
+    await f.waitForSettlement();
+    assert.ok(!alive(child) && !alive(grandchild), "immediate shutdown of the renderer tree");
     assert.equal(fs.existsSync(f.attemptPath()), false);
     assert.equal(fs.existsSync(f.outPath), false);
   } finally {
@@ -200,8 +243,9 @@ test("a render that exits with an error fails the job, reports the output and de
   const jobs = f.jobs();
   const { job } = jobs.start(f.input);
   try {
-    await until(() => jobs.get(job.id)!.status === "failed", "the failure");
+    await f.waitForSettlement();
     const failed = jobs.get(job.id)!;
+    assert.equal(failed.status, "failed");
     assert.match(failed.error ?? "", /exited with code 3/);
     assert.equal(failed.downloadUrl, undefined);
     assert.equal(fs.existsSync(f.outPath), false);

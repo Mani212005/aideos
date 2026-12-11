@@ -93,17 +93,22 @@ test("MotionRequests: with no agent it uses the server model, or says it was not
     assert.match(none.message ?? "", /Agent button in the header/);
 
     let told = "";
+    let finishModel!: (result: { state: string; errors: string[] }) => void;
+    const modelResult = new Promise<{ state: string; errors: string[] }>((resolve) => {
+      finishModel = resolve;
+    });
     const r = await requestMotion(film, "beat-02", "pulse it", {
       dispatch: nobody,
       llmCaller: async () => "{}",
-      runServerModel: async (_id, instruction) => {
+      runServerModel: (_id, instruction) => {
         told = instruction;
-        return { state: "passed", errors: [] };
+        return modelResult;
       },
     });
     assert.equal(r.by, "server-model");
-    await new Promise((resolve) => setTimeout(resolve, 20));
     assert.match(told, /shot beat-02/);
+    finishModel({ state: "passed", errors: [] });
+    await modelResult;
     assert.equal(listMotionRequests(ID).find((x) => x.id === r.id)?.state, "passed");
     await assert.rejects(requestMotion(film, "beat-99", "x", { dispatch: nobody }), /no shot/);
     await assert.rejects(requestMotion(film, "beat-02", "  ", { dispatch: nobody }), /describe what should move/);
@@ -126,7 +131,6 @@ test("MotionRequests: the described-motion task carries the checked shot treatme
       },
     });
     assert.equal(r.by, "server-model");
-    await new Promise((resolve) => setTimeout(resolve, 20));
     assert.match(told, /planned treatment is/);
     assert.match(told, /carried cast is/);
     assert.match(told, /editing design\/look\.json and passing aideos look check first/);

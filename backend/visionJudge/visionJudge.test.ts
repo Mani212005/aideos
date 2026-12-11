@@ -34,6 +34,7 @@ import { readFilm } from "../pipeline/filmStore";
 import { readAgentReview, writeAgentReview } from "./agentReview";
 import { judgeAndRepair, judgeFilm } from "./judge";
 import { clampStride, describeFrame, sampleFrameNumbers } from "./sampler";
+import type { JudgeOptions } from "./types";
 
 const ROOT = path.resolve(__dirname, "../..");
 const DEMO = path.join(TEST_VIDEOS_DIR, "speculative-decoding-designed");
@@ -262,7 +263,35 @@ test("Judge: with an injected embedder judging proceeds without an agent", async
   }
 });
 
-test("Judge: the agent's critique and scores reach Jev, and a failed frame carries its exact error", async () => {
+// Starts the judge's real report waiter, then advances its clock after the first poll.
+async function judgeWithAgentClock(
+  t: test.TestContext,
+  options: JudgeOptions,
+  elapsedMs: number,
+  submitReport?: () => void,
+) {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+  let notifyPolling!: () => void;
+  const polling = new Promise<void>((resolve) => {
+    notifyPolling = resolve;
+  });
+  const judging = judgeFilm(ID, {
+    ...options,
+    onProgress: (line) => {
+      if (line.startsWith("frame review sent to the coding agent")) notifyPolling();
+      options.onProgress?.(line);
+    },
+  });
+  await Promise.race([polling, judging.then(() => assert.fail("judge returned before waiting for the report"))]);
+  if (submitReport) {
+    t.mock.timers.tick(1);
+    submitReport();
+  }
+  t.mock.timers.tick(submitReport ? elapsedMs - 1 : elapsedMs);
+  return await judging;
+}
+
+test("Judge: the agent's critique and scores reach Jev, and a failed frame carries its exact error", async (t) => {
   freshPackage();
   try {
     const seen: FrameVerdictState[] = [];
@@ -280,17 +309,16 @@ test("Judge: the agent's critique and scores reach Jev, and a failed frame carri
     const dispatched: any[] = [];
     const dispatch = async (opts: any) => {
       dispatched.push(opts);
-      // The agent answers a moment after the task is sent, scoring the first sample low.
-      setTimeout(() => {
-        writeAgentReview(ID, {
-          samples: sampledFrames.map((frame, index) => index === 0
-            ? { frame, note: "the picture shows the wrong chart", suggestions: ["swap the token strip for a single growing bar"], similarity: 0.2 }
-            : { frame, note: "fine", similarity: 0.9 }),
-        });
-      }, 10);
       return { ok: true, taskId: "t", channels: ["mcp_queue", "firstmate_inbox"], prompt: "", fallbackScheduled: false, fallbackTimeoutMs: 0, message: "" } as any;
     };
-    const result = await judgeFilm(ID, { skipAgent: false, dispatch, renderStill: fakeRender, maxSamples: 2, pollMs: 20, agentTimeoutMs: 3000 });
+    const pollMs = 20;
+    const result = await judgeWithAgentClock(t, { skipAgent: false, dispatch, renderStill: fakeRender, maxSamples: 2, pollMs, agentTimeoutMs: 3000 }, pollMs, () => {
+      writeAgentReview(ID, {
+        samples: sampledFrames.map((frame, index) => index === 0
+          ? { frame, note: "the picture shows the wrong chart", suggestions: ["swap the token strip for a single growing bar"], similarity: 0.2 }
+          : { frame, note: "fine", similarity: 0.9 }),
+      });
+    });
     assert.equal(dispatched[0].eventType, "frame_review");
     assert.equal(dispatched[0].metadata.stills.length, 2);
     assert.equal(result.agentRound, "reported");
@@ -328,14 +356,14 @@ test("Judge: with no image-capable agent the vision pass skips cleanly", async (
   }
 });
 
-test("Judge: a partial image review cannot accept frames the agent did not review", async () => {
+test("Judge: a partial image review cannot accept frames the agent did not review", async (t) => {
   freshPackage();
   try {
-    const dispatch = async () => {
-      setTimeout(() => writeAgentReview(ID, { samples: [{ frame: 3, note: "looks fine" }] }), 10);
-      return { ok: true, taskId: "t", channels: ["firstmate_inbox"], prompt: "", fallbackScheduled: false, fallbackTimeoutMs: 0, message: "" } as any;
-    };
-    const result = await judgeFilm(ID, { skipAgent: false, dispatch, renderStill: fakeRender, maxSamples: 2, pollMs: 20, agentTimeoutMs: 3000 });
+    const dispatch = async () => ({ ok: true, taskId: "t", channels: ["firstmate_inbox"], prompt: "", fallbackScheduled: false, fallbackTimeoutMs: 0, message: "" }) as any;
+    const pollMs = 20;
+    const result = await judgeWithAgentClock(t, { skipAgent: false, dispatch, renderStill: fakeRender, maxSamples: 2, pollMs, agentTimeoutMs: 3000 }, pollMs, () => {
+      writeAgentReview(ID, { samples: [{ frame: 3, note: "looks fine" }] });
+    });
     assert.equal(result.agentRound, "reported");
     assert.match(result.skipped ?? "", /did not review sampled frames/);
     assert.equal(result.passed, null);
@@ -345,12 +373,16 @@ test("Judge: a partial image review cannot accept frames the agent did not revie
   }
 });
 
-test("Judge: when the coding agent times out the vision pass skips cleanly", async () => {
+test("Judge: when the coding agent times out the vision pass skips cleanly", async (t) => {
   freshPackage();
   try {
     const progress: string[] = [];
     const dispatch = async () => ({ ok: true, taskId: "t", channels: ["firstmate_inbox"], prompt: "", fallbackScheduled: false, fallbackTimeoutMs: 0, message: "" }) as any;
-    const result = await judgeFilm(ID, { skipAgent: false, dispatch, renderStill: fakeRender, maxSamples: 2, agentTimeoutMs: 10, pollMs: 5, onProgress: (line) => progress.push(line), jevOptions: { apiKey: "" } });
+    const agentTimeoutMs = 10;
+    const result = await judgeWithAgentClock(t, {
+      skipAgent: false, dispatch, renderStill: fakeRender, maxSamples: 2, agentTimeoutMs, pollMs: 5,
+      onProgress: (line) => progress.push(line), jevOptions: { apiKey: "" },
+    }, agentTimeoutMs);
     assert.equal(result.agentRound, "skipped");
     assert.match(result.skipped ?? "", /did not report on the frames in time/);
     assert.equal(result.samples.length, 0);

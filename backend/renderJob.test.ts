@@ -7,6 +7,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
+import { once } from "node:events";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -375,25 +376,27 @@ test("a failed concurrent attempt cannot remove another job's published artifact
 
 test("separate render processes publish matching artifacts with a stale lock file", async (t) => {
   const f = fixture(t);
-  const release = path.join(path.dirname(f.outPath), "release-publishers");
   const lockPath = `${path.resolve(f.outPath)}.publish.lock`;
   fs.writeFileSync(lockPath, "");
   const stale = new Date(Date.now() - 5000);
   fs.utimesSync(lockPath, stale, stale);
   const worker = `
     import fs from "node:fs";
+    import { once } from "node:events";
     import { createRenderJob } from "./backend/renderJob.ts";
     import { loadFixtureFilm } from "./backend/testSupport/fixtureFilms.ts";
-    const [outPath, name, dir] = process.argv.slice(1);
+    const [outPath, name] = process.argv.slice(1);
     const film = loadFixtureFilm("fixture-canvas-a");
     film.title = name;
     const renderer = {
       checkDiskBudget: async () => {},
       render: async (request) => {
         fs.writeFileSync(request.outPath, name);
-        fs.writeFileSync(dir + "/ready-" + name, "ready");
-        while (!fs.existsSync(dir + "/release-publishers"))
-          await new Promise((resolve) => setTimeout(resolve, 5));
+        const release = once(process, "message");
+        process.send("ready");
+        const [message] = await release;
+        if (message !== "publish") throw new Error("unexpected publication signal");
+        process.disconnect();
       },
     };
     const services = {
@@ -410,8 +413,8 @@ test("separate render processes publish matching artifacts with a stale lock fil
   const children = (["alpha", "beta"] as const).map((name) =>
     spawn(
       process.execPath,
-      ["--import", "tsx", "--input-type=module", "-e", worker, f.outPath, name, path.dirname(f.outPath)],
-      { cwd: process.cwd(), stdio: ["ignore", "ignore", "inherit"] },
+      ["--import", "tsx", "--input-type=module", "-e", worker, f.outPath, name],
+      { cwd: process.cwd(), stdio: ["ignore", "ignore", "inherit", "ipc"] },
     ),
   );
   t.after(() => {
@@ -424,16 +427,13 @@ test("separate render processes publish matching artifacts with a stale lock fil
         child.once("close", (code) => resolve(code)),
       ),
   );
-  const deadline = Date.now() + 8000;
-  while (
-    !["alpha", "beta"].every((name) =>
-      fs.existsSync(path.join(path.dirname(f.outPath), `ready-${name}`)),
-    )
-  ) {
-    if (Date.now() > deadline) assert.fail("render processes did not reach publication");
-    await new Promise((resolve) => setTimeout(resolve, 20));
-  }
-  fs.writeFileSync(release, "release");
+  const deadline = AbortSignal.timeout(8000);
+  const ready = await Promise.all(children.map(async (child) => {
+    const [message] = await once(child, "message", { signal: deadline });
+    return message;
+  }));
+  assert.deepEqual(ready, ["ready", "ready"], "both render processes reached publication");
+  for (const child of children) child.send("publish");
   const codes = await Promise.all(closed);
   assert.deepEqual(codes, [0, 0]);
 
