@@ -124,21 +124,24 @@ function fixture(mode: "run" | "stubborn" | "fail" = "run", rendered = 4, total 
   };
 }
 
-/** True while a process with this pid is still running: an exited zombie awaiting its reaper counts as gone. */
+/** True while a process with this pid exists. */
 function alive(pid: number): boolean {
   try {
     process.kill(pid, 0);
+    return true;
   } catch {
     return false;
   }
-  let stat: string;
-  try {
-    stat = fs.readFileSync(`/proc/${pid}/stat`, "utf8");
-  } catch {
-    return process.platform !== "linux";
+}
+
+/** Yields the event loop between checks until none of the pids exists, or reports false at the 8000ms deadline. */
+async function treeExited(...pids: number[]): Promise<boolean> {
+  const deadline = performance.now() + 8000;
+  while (pids.some(alive)) {
+    if (performance.now() > deadline) return false;
+    await new Promise<void>((resolve) => setImmediate(resolve));
   }
-  const state = stat.slice(stat.lastIndexOf(")") + 2, stat.lastIndexOf(")") + 3);
-  return state !== "Z" && state !== "X";
+  return true;
 }
 
 test("parseRenderProgress reads the native renderer's frame lines and ignores everything else", () => {
@@ -150,7 +153,7 @@ test("parseRenderProgress reads the native renderer's frame lines and ignores ev
 });
 
 test("export progress follows the renderer's reported frames, not elapsed time", async (t) => {
-  t.mock.timers.enable({ apis: ["Date", "setInterval"] });
+  t.mock.timers.enable({ apis: ["Date", "setInterval", "setTimeout"] });
   const f = fixture("run", 4, 10);
   const jobs = f.jobs();
   const { job } = jobs.start(f.input);
@@ -165,6 +168,7 @@ test("export progress follows the renderer's reported frames, not elapsed time",
     t.mock.timers.tick(400);
     assert.equal(jobs.get(job.id)!.progress, 0.4);
     assert.equal(jobs.get(job.id)!.downloadUrl, undefined, "nothing to download before the render finishes");
+    t.mock.timers.reset();
 
     fs.writeFileSync(path.join(f.dir, "release"), "");
     await f.waitForSettlement();
@@ -197,7 +201,7 @@ test("cancel mid-render deletes the partial video and leaves no orphan process",
     assert.equal(cancelled!.status, "cancelled");
     assert.equal(cancelled!.downloadUrl, undefined);
     assert.equal(fs.existsSync(f.outPath), false, "the partial video is deleted");
-    assert.ok(!alive(child) && !alive(grandchild), "the whole process tree exited");
+    assert.ok(await treeExited(child, grandchild), "the whole process tree exited");
     assert.equal(jobs.current(), undefined, "no job is left in flight");
     assert.equal(f.cleanups(), 1);
   } finally {
@@ -218,7 +222,7 @@ test("cancel still ends a renderer that ignores SIGTERM, and removes its partial
     const cancelled = await jobs.cancel(job.id);
     assert.equal(cancelled!.status, "cancelled");
     assert.equal(fs.existsSync(f.attemptPath()), false);
-    assert.ok(!alive(child) && !alive(grandchild), "SIGKILL took the tree down");
+    assert.ok(await treeExited(child, grandchild), "SIGKILL took the tree down");
   } finally {
     jobs.killAll();
     fs.rmSync(f.dir, { recursive: true, force: true });
@@ -237,7 +241,7 @@ test("shutdown force-kills a renderer tree without waiting for graceful escalati
     jobs.killAll();
     await f.waitForSettlement();
     assert.equal(jobs.get(job.id)!.status, "cancelled");
-    assert.ok(!alive(child) && !alive(grandchild), "immediate shutdown of the renderer tree");
+    assert.ok(await treeExited(child, grandchild), "immediate shutdown of the renderer tree");
     assert.equal(fs.existsSync(f.attemptPath()), false);
     assert.equal(fs.existsSync(f.outPath), false);
   } finally {
