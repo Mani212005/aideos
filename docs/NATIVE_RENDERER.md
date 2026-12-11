@@ -1,5 +1,5 @@
 <!--
-File Description: Reference for the native renderer `native/aideos-render` (R2 and R4 of Phase 1 of the native renderer plan): what it draws, how a frame is evaluated, the semantics it gives the parts of the Render IR that the IR leaves open, the SVG subset it supports, whole-film rendering and text measurement, the TypeScript emitter and the renderer every render job uses (native only, a film it cannot draw fails with every reason), the Three stage's Phase 4 steps (P4.1 carries it in `aideos.render/2`, P4.2 draws it for one performer in the cel treatment with the CPU rasterizer in `raster/stage3d/`, P4.3 draws several performers, Pip and Marlo, P4.4 draws the dots-v1 treatment; the optional Vulkan cel stage behind the `wgpu-stage` feature), pictures (the illustrated stage, phase 1, `aideos.render/3`: drawing, the pin, the load check and fallback, parity and speed), opt-in 2D effects (`aideos.render/4`: glyph tracks and the shutter), Phase 2 (its steps; P2.1 draws the SVG filter subset of glows and drop shadows, with its parity; P2.2a carries colour and dash offset tracks in `aideos.render/5`, P2.2b emits the node-graph canvas, P2.2c draws flat node-graph films natively; P2.3 draws their camera angles, `aideos.render/10`; P2.7 draws footage, `aideos.render/9`, P2.7b the editor's clip lanes and footage sound, `aideos.render/11`, and P2.7c the anchored footage hero, `aideos.render/12`, and imported clips under a Three stage), determinism, the exact Skia dependency (pinned feature set, prebuilt binary, CI cache, source-build fallback) and the commands that build, test and run it.
+File Description: Reference for the native renderer `native/aideos-render` (R2 and R4 of Phase 1 of the native renderer plan): what it draws, how a frame is evaluated, the semantics it gives the parts of the Render IR that the IR leaves open, the SVG subset it supports, whole-film rendering and text measurement, the TypeScript emitter and the renderer every render job uses (native only, a film it cannot draw fails with every reason), the Three stage's Phase 4 steps (P4.1 carries it in `aideos.render/2`, P4.2 draws it for one performer in the cel treatment with the CPU rasterizer in `raster/stage3d/`, P4.3 draws several performers, Pip and Marlo, P4.4 draws the dots-v1 treatment; the optional Vulkan stage behind the `wgpu-stage` feature), pictures (the illustrated stage, phase 1, `aideos.render/3`: drawing, the pin, the load check and fallback, parity and speed), opt-in 2D effects (`aideos.render/4`: glyph tracks and the shutter), Phase 2 (its steps; P2.1 draws the SVG filter subset of glows and drop shadows, with its parity; P2.2a carries colour and dash offset tracks in `aideos.render/5`, P2.2b emits the node-graph canvas, P2.2c draws flat node-graph films natively; P2.3 draws their camera angles, `aideos.render/10`; P2.7 draws footage, `aideos.render/9`, P2.7b the editor's clip lanes and footage sound, `aideos.render/11`, and P2.7c the anchored footage hero, `aideos.render/12`, and imported clips under a Three stage), determinism, the exact Skia dependency (pinned feature set, prebuilt binary, CI cache, source-build fallback) and the commands that build, test and run it.
 -->
 
 # Native renderer (`native/aideos-render`)
@@ -340,9 +340,9 @@ inside an SVG asset (`<image>`) is still refused at load, as before; the design 
 - The EGL/Skia GPU path uses a tolerance. `tests/gpu.rs` (with `--features gpu`) requires
   the GPU frame to stay within a mean channel difference of 1/255 of the CPU frame, with under 1% of pixels
   more than 8/255 apart (measured on the Intel Iris Xe laptop: mean 0.11, 0.03% of pixels).
-- The wgpu stage test (`tests/golden.rs`, with `--features wgpu-stage`) holds the Vulkan cel stage to that same
-  tolerance at full resolution: every frame of the four character golden cases (Iona, Pip, Marlo and the three
-  characters, long and reel) is composited through wgpu and compared with a fresh CPU render of the same frame.
+- The wgpu stage test (`tests/golden.rs`, with `--features wgpu-stage`) holds the Vulkan stage to that same
+  tolerance at full resolution. It uses the frame selections from the cel and dots character goldens in both
+  formats, composites each through wgpu, and compares it with a fresh CPU render of the same frame.
   On Mesa lavapipe it also draws each frame on two independent devices and requires identical RGBA bytes. The
   quarter-scale committed goldens stay a CPU-only check under their own stricter bar.
 
@@ -508,13 +508,19 @@ stage between its workers. The native goldens of the character films (see [Nativ
 **Limits.** One `stage3d` node, `cel-v1` and `dots-v1`, `dpr` 1, exposure 1, no tone mapping (the loader refuses the rest by name).
 A path in a face program is built in the user space current when it is filled, which is what the painter relies on.
 
-### Vulkan cel stage
+### Vulkan stage
 
 The `wgpu-stage` Cargo feature pins wgpu 30.0.2. An explicit `Renderer::with_stage_gpu` selects the Vulkan
-stage rasterizer for cel frames; a `dots-v1` stage on that renderer fails with an error instead of falling back to the CPU. It uses the same prepared pose, position snapping, culling, material order,
-toon bands and face textures as the CPU stage. A cropped RGBA8 target and depth attachment rasterize the scene
-at the stage's sample count. The resolved, premultiplied pixels enter the existing Skia compositor in the same
-place as the CPU layer, so stage opacity, the SVG planes and frame chrome use the same draw path.
+stage rasterizer for cel-v1 and dots-v1. It uses the same prepared pose, position snapping, culling, material order,
+toon bands, painted faces and point sprites as the CPU stage. A cropped RGBA8 target and depth attachment rasterize
+the scene at the stage's sample count. The opaque draw covers cel, dots paper and prop edge lines, then instanced
+sprites blend in their prepared far-first order using the stage's depth buffer with depth writes disabled. The fragment
+shader computes each dot's radius and edge from the full-frame GL quad position. The resolved, premultiplied pixels
+enter the existing Skia compositor at the stage node, so stage opacity, the SVG planes and frame chrome use the
+same draw path.
+
+The Vulkan target is flipped in y to align its sample coverage with the GL pattern. Depth interpolation follows the
+Vulkan rasterizer. The CPU raster's SwiftShader depth rule for dots is documented below.
 
 The test runs on Linux with Mesa's lavapipe Vulkan ICD by default. Set `AIDEOS_STAGE_TEST_ADAPTER=hardware`
 to run the same full-resolution CPU comparison on a Vulkan hardware adapter. The Mesa and LLVM versions are not
@@ -523,7 +529,7 @@ slices. Today only a Rust caller selects the wgpu stage.
 
 ```bash
 cargo test --locked --release --manifest-path native/Cargo.toml -p aideos-render \
-  --features wgpu-stage --test golden wgpu_cel_stage_matches_the_cpu_reference -- --nocapture
+  --features wgpu-stage --test golden wgpu_stage_matches_the_cpu_reference -- --nocapture
 ```
 
 ### How dots-v1 is drawn (P4.4)
