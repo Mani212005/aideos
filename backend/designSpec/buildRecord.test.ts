@@ -1,8 +1,8 @@
 /**
  * File Description: Behavioural tests for how the pipeline waits for an agent's design: the wait ends
  * on a build that carries the open request's id, and a build from any other cause, however new its
- * file, does not end it. Dispatch is faked, so no live agent session is reached; the agent's work is
- * a build run from inside the fake dispatch.
+ * file, does not end it. Dispatch is faked, so no live agent session is reached; once the design task
+ * is reported delivered, the agent's work runs as a build and the test advances the poll clock by hand.
  * Inputs and outputs: a throwaway copy of the designed demo package -> test assertions.
  * Used by: npm test.
  */

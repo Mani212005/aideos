@@ -109,7 +109,7 @@ function fixture(mode: "run" | "stubborn" | "fail" = "run", rendered = 4, total 
     },
   });
   return {
-    dir, input, outPath, jobs, observeRenderer,
+    dir, input, outPath, jobs,
     /** Waits for the subprocess to finish reporting its initial frames. */
     waitForRenderer: async () => {
       if (!ready) await once(events, "ready", { signal: AbortSignal.timeout(8000) });
@@ -124,14 +124,21 @@ function fixture(mode: "run" | "stubborn" | "fail" = "run", rendered = 4, total 
   };
 }
 
-/** True while a process with this pid exists. */
+/** True while a process with this pid is still running: an exited zombie awaiting its reaper counts as gone. */
 function alive(pid: number): boolean {
   try {
     process.kill(pid, 0);
-    return true;
   } catch {
     return false;
   }
+  let stat: string;
+  try {
+    stat = fs.readFileSync(`/proc/${pid}/stat`, "utf8");
+  } catch {
+    return process.platform !== "linux";
+  }
+  const state = stat.slice(stat.lastIndexOf(")") + 2, stat.lastIndexOf(")") + 3);
+  return state !== "Z" && state !== "X";
 }
 
 test("parseRenderProgress reads the native renderer's frame lines and ignores everything else", () => {
@@ -229,6 +236,7 @@ test("shutdown force-kills a renderer tree without waiting for graceful escalati
     const { child, grandchild } = f.pids();
     jobs.killAll();
     await f.waitForSettlement();
+    assert.equal(jobs.get(job.id)!.status, "cancelled");
     assert.ok(!alive(child) && !alive(grandchild), "immediate shutdown of the renderer tree");
     assert.equal(fs.existsSync(f.attemptPath()), false);
     assert.equal(fs.existsSync(f.outPath), false);
