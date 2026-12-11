@@ -286,9 +286,11 @@ test("writeFirstmateInboxMessage degrades cleanly when no inbox directory is con
 });
 
 // Test 9: Hybrid Fallback executes when no agent claims before timeout
-test("dispatchTask triggers hybrid fallback handler when task is unclaimed at timeout", async () => {
+test("dispatchTask triggers hybrid fallback handler when task is unclaimed at timeout", async (t) => {
   clearAllFallbackTimers();
   taskQueue.clear();
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  t.after(clearAllFallbackTimers);
 
   let fallbackCalled = false;
   let fallbackTaskId = "";
@@ -309,8 +311,7 @@ test("dispatchTask triggers hybrid fallback handler when task is unclaimed at ti
   assert.equal(res.fallbackScheduled, true);
   assert.equal(res.fallbackTimeoutMs, 50);
 
-  // Wait for timeout to trigger
-  await new Promise((resolve) => setTimeout(resolve, 80));
+  t.mock.timers.tick(res.fallbackTimeoutMs);
 
   assert.equal(fallbackCalled, true);
   assert.equal(fallbackTaskId, res.taskId);
@@ -320,9 +321,11 @@ test("dispatchTask triggers hybrid fallback handler when task is unclaimed at ti
 });
 
 // Test 10: Hybrid Fallback is defused when agent claims task in time
-test("dispatchTask cancels hybrid fallback when agent claims the task before timeout", async () => {
+test("dispatchTask cancels hybrid fallback when agent claims the task before timeout", async (t) => {
   clearAllFallbackTimers();
   taskQueue.clear();
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  t.after(clearAllFallbackTimers);
 
   let fallbackCalled = false;
 
@@ -340,8 +343,7 @@ test("dispatchTask cancels hybrid fallback when agent claims the task before tim
   // Agent claims task immediately
   taskQueue.claimTask(res.taskId, "autonomous-crewmate");
 
-  // Wait past the timeout duration
-  await new Promise((resolve) => setTimeout(resolve, 90));
+  t.mock.timers.tick(90);
 
   assert.equal(fallbackCalled, false);
   const task = taskQueue.getTask(res.taskId);

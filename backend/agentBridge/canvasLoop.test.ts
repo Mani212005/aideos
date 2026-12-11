@@ -342,7 +342,9 @@ test("External agent film.json modification triggers studio hot-reload notificat
 });
 
 // Test 6: Hybrid fallback execution when no external agent claims task
-test("Hybrid Fallback executes in-process fallback handler when timeout expires", async () => {
+test("Hybrid Fallback executes in-process fallback handler when timeout expires", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  t.after(clearAllFallbackTimers);
   const film = createTestFilm("fallback-test-film");
   let fallbackExecuted = false;
   let fallbackTaskId = "";
@@ -363,8 +365,7 @@ test("Hybrid Fallback executes in-process fallback handler when timeout expires"
   assert.ok(dispatch.ok);
   assert.equal(dispatch.fallbackScheduled, true);
 
-  // Wait for fallback timeout to trigger
-  await new Promise((resolve) => setTimeout(resolve, 80));
+  t.mock.timers.tick(80);
 
   assert.equal(fallbackExecuted, true);
   assert.equal(fallbackTaskId, dispatch.taskId);

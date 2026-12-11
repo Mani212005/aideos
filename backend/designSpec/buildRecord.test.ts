@@ -1,8 +1,8 @@
 /**
  * File Description: Behavioural tests for how the pipeline waits for an agent's design: the wait ends
  * on a build that carries the open request's id, and a build from any other cause, however new its
- * file, does not end it. Dispatch is faked, so no live agent session is reached; the agent's work is
- * a build run from inside the fake dispatch.
+ * file, does not end it. Dispatch is faked, so no live agent session is reached; once the design task
+ * is reported delivered, the agent's work runs as a build and the test advances the poll clock by hand.
  * Inputs and outputs: a throwaway copy of the designed demo package -> test assertions.
  * Used by: npm test.
  */
@@ -47,40 +47,60 @@ function teardown(): void {
   buildSvgSources();
 }
 
-// Runs designFilm as if an agent were connected: the fake dispatch is the agent's work.
-async function designWithFakeAgent(agentWork: (spec: string) => void, spec: string, timeoutMs: number) {
+// Runs the real design waiter and lets the fake agent advance its polling clock.
+async function designWithFakeAgent(
+  t: test.TestContext,
+  spec: string,
+  timeoutMs: number,
+  agentWork: (advancePoll: (elapsedMs?: number) => Promise<void>) => Promise<void>,
+) {
+  const pollMs = 15;
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+  let notifyPolling!: () => void;
+  const polling = new Promise<void>((resolve) => {
+    notifyPolling = resolve;
+  });
+  // Lets the waiter read a new build record after advancing its clock.
+  const advancePoll = async (elapsedMs = pollMs): Promise<void> => {
+    t.mock.timers.tick(elapsedMs);
+    await Promise.resolve();
+  };
   const before = process.env.NODE_TEST_CONTEXT;
   delete process.env.NODE_TEST_CONTEXT;
   try {
-    return await designFilm(ID, {
-      mode: "inline", judge: false, pollMs: 15, agentTimeoutMs: timeoutMs,
-      dispatch: async () => {
-        // The agent answers a moment after the task is delivered.
-        setTimeout(() => { fs.writeFileSync(path.join(PKG, "design/design.json"), spec); agentWork(spec); }, 40);
-        return {
-          ok: true,
-          taskId: "t-1",
-          task: {} as DispatchResult["task"],
-          channels: ["agent_link"],
-          prompt: "",
-          fallbackScheduled: false,
-          fallbackTimeoutMs: 0,
-          message: "",
-        };
+    const design = designFilm(ID, {
+      mode: "inline", judge: false, pollMs, agentTimeoutMs: timeoutMs,
+      onProgress: (message) => {
+        if (message.startsWith("design task delivered")) notifyPolling();
       },
+      dispatch: async () => ({
+        ok: true,
+        taskId: "t-1",
+        task: {} as DispatchResult["task"],
+        channels: ["agent_link"],
+        prompt: "",
+        fallbackScheduled: false,
+        fallbackTimeoutMs: 0,
+        message: "",
+      }),
     });
+    await Promise.race([polling, design.then(() => assert.fail("design returned before waiting for the agent"))]);
+    fs.writeFileSync(path.join(PKG, "design/design.json"), spec);
+    await agentWork(advancePoll);
+    return await design;
   } finally {
     if (before !== undefined) process.env.NODE_TEST_CONTEXT = before;
   }
 }
 
-test("BuildRecord: the wait ends on a build for its own request", async () => {
+test("BuildRecord: the wait ends on a build for its own request", async (t) => {
   const spec = setup();
   try {
-    const outcome = await designWithFakeAgent(() => {
+    const outcome = await designWithFakeAgent(t, spec, 4000, async (advancePoll) => {
       const requestId = readOpenBuildRequest(ID)?.requestId;
       buildDesign(ID, "agent", requestId ? { requestId } : {});
-    }, spec, 4000);
+      await advancePoll();
+    });
     assert.equal(outcome.source, "agent");
     assert.equal(outcome.status?.state, "passed");
     assert.ok(outcome.status?.requestId, "the build is attributed to the request");
@@ -90,10 +110,20 @@ test("BuildRecord: the wait ends on a build for its own request", async () => {
   }
 });
 
-test("BuildRecord: a passing build from another cause, newer than the request, does not end the wait", async () => {
+test("BuildRecord: a passing build from another cause, newer than the request, does not end the wait", async (t) => {
   const spec = setup();
   try {
-    const outcome = await designWithFakeAgent(() => { buildDesign(ID, "hand-built"); }, spec, 500);
+    const timeoutMs = 500;
+    const outcome = await designWithFakeAgent(t, spec, timeoutMs, async (advancePoll) => {
+      const request = readOpenBuildRequest(ID);
+      assert.ok(request);
+      await advancePoll();
+      const build = buildDesign(ID, "hand-built");
+      assert.ok(Date.parse(build.at) > Date.parse(request.openedAt), "the unrelated build is newer than the request");
+      await advancePoll();
+      assert.ok(readOpenBuildRequest(ID), "the unrelated build did not close the open request");
+      await advancePoll(timeoutMs);
+    });
     assert.equal(outcome.source, "needs_design", "no build carried the request id, so the agent never answered");
     assert.equal(readDesignStatus(ID)?.state, "passed", "the other build did pass");
     assert.equal(readDesignStatus(ID)?.requestId, null);
@@ -103,11 +133,11 @@ test("BuildRecord: a passing build from another cause, newer than the request, d
   }
 });
 
-test("BuildRecord: polling a failed request does not rebuild files while the agent edits them", async () => {
+test("BuildRecord: polling a failed request does not rebuild files while the agent edits them", async (t) => {
   const spec = setup();
   let filmChangedBeforeAgentBuild: boolean | undefined;
   try {
-    const outcome = await designWithFakeAgent(() => {
+    const outcome = await designWithFakeAgent(t, spec, 4000, async (advancePoll) => {
       const requestId = readOpenBuildRequest(ID)?.requestId;
       assert.ok(requestId);
       const designFile = path.join(PKG, "design/design.json");
@@ -115,14 +145,13 @@ test("BuildRecord: polling a failed request does not rebuild files while the age
       const filmBefore = fs.readFileSync(filmFile, "utf8");
       fs.writeFileSync(designFile, JSON.stringify({ schema: "invalid" }));
       assert.equal(buildDesign(ID, "agent", { requestId }).state, "failed");
-      setTimeout(() => {
-        fs.writeFileSync(designFile, spec);
-        setTimeout(() => {
-          filmChangedBeforeAgentBuild = fs.readFileSync(filmFile, "utf8") !== filmBefore;
-          buildDesign(ID, "agent", { requestId });
-        }, 100);
-      }, 40);
-    }, spec, 4000);
+      await advancePoll();
+      fs.writeFileSync(designFile, spec);
+      await advancePoll();
+      filmChangedBeforeAgentBuild = fs.readFileSync(filmFile, "utf8") !== filmBefore;
+      buildDesign(ID, "agent", { requestId });
+      await advancePoll();
+    });
     assert.equal(outcome.status?.state, "passed");
     assert.equal(filmChangedBeforeAgentBuild, false, "the waiter only reads the failed build while the agent is editing");
   } finally {
