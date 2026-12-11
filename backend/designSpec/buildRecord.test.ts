@@ -115,7 +115,11 @@ test("BuildRecord: a passing build from another cause, newer than the request, d
   try {
     const timeoutMs = 500;
     const outcome = await designWithFakeAgent(t, spec, timeoutMs, async (advancePoll) => {
-      buildDesign(ID, "hand-built");
+      const request = readOpenBuildRequest(ID);
+      assert.ok(request);
+      await advancePoll();
+      const build = buildDesign(ID, "hand-built");
+      assert.ok(Date.parse(build.at) > Date.parse(request.openedAt), "the unrelated build is newer than the request");
       await advancePoll();
       assert.ok(readOpenBuildRequest(ID), "the unrelated build did not close the open request");
       await advancePoll(timeoutMs);
