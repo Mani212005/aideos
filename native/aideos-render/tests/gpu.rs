@@ -16,24 +16,6 @@ fn the_gpu_frame_matches_the_cpu_reference() {
     for format in [Format::Long, Format::Reel] {
         let g = gpu.render_frame(&renderer, format, 43).expect("gpu render");
         let c = renderer.render_frame(format, 43).expect("cpu render");
-        assert_eq!((g.width, g.height), (c.width, c.height));
-        let diffs: Vec<u8> = g
-            .rgba
-            .iter()
-            .zip(&c.rgba)
-            .map(|(a, b)| a.abs_diff(*b))
-            .collect();
-        let mean = diffs.iter().map(|d| f64::from(*d)).sum::<f64>() / diffs.len() as f64;
-        let far = diffs
-            .chunks(4)
-            .filter(|px| px.iter().any(|d| *d > 8))
-            .count() as f64
-            / (diffs.len() / 4) as f64;
-        assert!(mean < 1.0, "{format:?}: mean channel difference {mean}");
-        assert!(
-            far < 0.01,
-            "{format:?}: {:.3}% of pixels differ by more than 8",
-            far * 100.0
-        );
+        common::assert_gpu_matches_cpu(&format!("{format:?}"), &g, &c);
     }
 }

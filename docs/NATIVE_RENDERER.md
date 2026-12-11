@@ -340,8 +340,11 @@ inside an SVG asset (`<image>`) is still refused at load, as before; the design 
 - The EGL/Skia GPU path uses a tolerance. `tests/gpu.rs` (with `--features gpu`) requires
   the GPU frame to stay within a mean channel difference of 1/255 of the CPU frame, with under 1% of pixels
   more than 8/255 apart (measured on the Intel Iris Xe laptop: mean 0.11, 0.03% of pixels).
-- The wgpu stage test also compares the composited cel frames to the committed CPU goldens at that tolerance.
-  Mesa lavapipe draws the full frame twice on independent devices and must produce identical RGBA bytes.
+- The wgpu stage test (`tests/golden.rs`, with `--features wgpu-stage`) holds the Vulkan cel stage to that same
+  tolerance at full resolution: every frame of the four character golden cases (Iona, Pip, Marlo and the three
+  characters, long and reel) is composited through wgpu and compared with a fresh CPU render of the same frame.
+  On Mesa lavapipe it also draws each frame on two independent devices and requires identical RGBA bytes. The
+  quarter-scale committed goldens stay a CPU-only check under their own stricter bar.
 
 ## The Studio preview
 
@@ -513,12 +516,14 @@ toon bands and face textures as the CPU stage. A cropped RGBA8 target and depth 
 at the stage's sample count. The resolved, premultiplied pixels enter the existing Skia compositor in the same
 place as the CPU layer, so stage opacity, the SVG planes and frame chrome use the same draw path.
 
-The reference can be exercised on Linux with Mesa's Vulkan ICD. Set `AIDEOS_STAGE_TEST_ADAPTER=hardware`
-to run the same frozen-frame comparison on a Vulkan hardware adapter.
+The test runs on Linux with Mesa's lavapipe Vulkan ICD by default. Set `AIDEOS_STAGE_TEST_ADAPTER=hardware`
+to run the same full-resolution CPU comparison on a Vulkan hardware adapter. The Mesa and LLVM versions are not
+pinned yet: a pinned lavapipe CI job, and the renderer selection for the CLI, video export and preview, are later
+slices. Today only a Rust caller selects the wgpu stage.
 
 ```bash
 cargo test --locked --release --manifest-path native/Cargo.toml -p aideos-render \
-  --features wgpu-stage --test golden wgpu_cel_stage_matches_frozen_cpu_frames -- --nocapture
+  --features wgpu-stage --test golden wgpu_cel_stage_matches_the_cpu_reference -- --nocapture
 ```
 
 ### How dots-v1 is drawn (P4.4)
