@@ -3,9 +3,10 @@
  * cloned voice is the default voice for every film, test and run). They prove the deterministic fake
  * voice service speaks the real vcd protocol so the real client, backend name and cache key come out
  * as production's, that tests default to the owner voice, and that the design check fails a package
- * narrated by another voice unless the override is set, and that Studio records the voice that spoke as the
- * narrator of record in narration.json.
- * Inputs and outputs: the fake voice service, the real vcd client and a fixture film -> narrator, cache key and design check assertions.
+ * narrated by another voice unless the override is set, that Studio records the voice that spoke as the
+ * narrator of record in narration.json, and that a Studio re-recording in a Kokoro voice keeps the pipeline's
+ * narration.json so the reel build and end card still read its voice.
+ * Inputs and outputs: the fake voice service, the fake Kokoro model, the real vcd client and a fixture film -> narrator, cache key, narration record and design check assertions.
  * Used by: npm test.
  */
 
@@ -20,6 +21,12 @@ import { checkFilmDesign, checkFilmDesignById } from "./designCheck/designCheck"
 import { PCM_SAMPLE_RATE, createTtsBackend } from "./tts";
 import { resolveVcdVoiceId, synthesizeWithVcd, VcdUnavailableError } from "./vcdClient";
 import { isVoiceOfChoiceNarrator, narratorKind, OTHER_VOICE_OVERRIDE_ENV, voiceOfChoiceFinding } from "./voiceOfChoice";
+import type { ProduceAudioResult } from "./audio";
+import { ensureEndCardVoice, readNarrationVoice, type LineSynthesizer } from "./endCard/voice";
+import { writeFilm } from "./pipeline/filmStore";
+import { FILMS_DIR } from "./pipeline/generatedFiles";
+import { loadFixtureFilm } from "./testSupport/fixtureFilms";
+import { getVideosDir } from "./videoPackageLoader";
 
 // Loads a fresh copy of the reference film the design check tests use.
 function referenceFilm(): unknown {
@@ -221,5 +228,63 @@ test("Studio narration status still detects a Hindi project whose stored line ke
     else process.env.NODE_OPTIONS = previousOptions;
     server?.stop();
     fs.rmSync(videosDir, { recursive: true, force: true });
+  }
+});
+
+test("Studio re-recording a pipeline-narrated package in a Kokoro voice keeps its narration.json, so the reel build and end card still read the voice", async () => {
+  const slug = `studio-kokoro-rerecord-${process.pid}`;
+  const pkgDir = path.join(getVideosDir(), slug);
+  writeFilm(slug, { ...loadFixtureFilm("fixture-canvas-a"), id: slug, voiceover: { src: `videos/${slug}/voiceover.wav`, volume: 1, durationSec: 20 } });
+  // What the production pipeline records after narrating in Kokoro: the backend, voice and speed of the narration.
+  const pipelineNarration = JSON.stringify(
+    { segments: [], shotDurations: [20], totalAudioDuration: 20, words: [], ttsBackend: "kokoro:af_heart", voice: "af_heart", speed: 1 },
+    null,
+    2,
+  );
+  fs.writeFileSync(path.join(pkgDir, "narration.json"), pipelineNarration, "utf8");
+  const pipelineVoice = { backend: "kokoro", voice: "af_heart", speed: 1 };
+  assert.deepEqual(readNarrationVoice(pkgDir), pipelineVoice);
+
+  // The dev server and the Kokoro worker it spawns speak through the deterministic fake model, never the real one.
+  const childEnv = voiceOfChoiceChildEnv();
+  const fakeKokoro = path.join(__dirname, "testSupport", "fakeKokoroPreload.mjs");
+  const previousOptions = process.env.NODE_OPTIONS;
+  const previousKokoro = process.env.AIDEOS_KOKORO;
+  process.env.NODE_OPTIONS = `${childEnv.NODE_OPTIONS} --import ${JSON.stringify(fakeKokoro)}`;
+  process.env.AIDEOS_KOKORO = "1";
+  let server: Awaited<ReturnType<typeof startEditor>> | undefined;
+  try {
+    server = await startEditor(getVideosDir());
+    const response = await fetch(new URL("/api/generate-voiceover", server.url), {
+      method: "POST",
+      headers: { "content-type": "application/json", origin: new URL(server.url).origin },
+      body: JSON.stringify({ projectId: slug, voice: "kokoro-af_heart", spokenTextOverride: "First line of the story.\n\nSecond line of the story." }),
+    });
+    assert.equal(response.status, 200, await response.clone().text());
+    const body = (await response.json()) as { lines: { recorded: number }; otherVoices: unknown[] };
+    assert.equal(body.lines.recorded, 2);
+    assert.deepEqual(body.otherVoices, [], "the requested Kokoro voice spoke every line");
+
+    assert.equal(fs.readFileSync(path.join(pkgDir, "narration.json"), "utf8"), pipelineNarration, "a Studio Kokoro recording leaves the pipeline narration record as it was");
+    assert.deepEqual(readNarrationVoice(pkgDir), pipelineVoice, "the reel build still reads the long narration's voice and speed");
+
+    const calls: Array<{ text: string; options: unknown }> = [];
+    const synthesize: LineSynthesizer = async (text, outDir, options) => {
+      calls.push({ text, options });
+      fs.mkdirSync(outDir, { recursive: true });
+      fs.writeFileSync(path.join(outDir, "voiceover.wav"), "wav");
+      return { ttsBackend: `${options.backend}:${options.voice ?? ""}`, totalAudioDuration: 1.5, words: [] } as unknown as ProduceAudioResult;
+    };
+    const endCard = await ensureEndCardVoice(slug, { write: false, synthesize });
+    assert.equal(endCard.state, "spoken", endCard.notice ?? "the end card line is spoken");
+    assert.deepEqual(calls.map((call) => call.options), [{ backend: "kokoro", voice: "af_heart", speed: 1 }], "the end card line is spoken in the narration's voice");
+  } finally {
+    if (previousOptions === undefined) delete process.env.NODE_OPTIONS;
+    else process.env.NODE_OPTIONS = previousOptions;
+    if (previousKokoro === undefined) delete process.env.AIDEOS_KOKORO;
+    else process.env.AIDEOS_KOKORO = previousKokoro;
+    server?.stop();
+    fs.rmSync(pkgDir, { recursive: true, force: true });
+    fs.rmSync(path.join(FILMS_DIR, `${slug}.ts`), { force: true });
   }
 });

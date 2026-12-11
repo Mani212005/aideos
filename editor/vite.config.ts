@@ -1988,7 +1988,6 @@ function setupApiMiddlewares(server: { middlewares: any }): void {
               console.log(`[TTS] flow check: ${narrationChecks.flowCheck.summary}`);
               console.log(`[TTS] pronunciation check (${narrationChecks.pronunciationCheck.status}): ${narrationChecks.pronunciationCheck.reason ?? narrationChecks.pronunciationCheck.method}`);
 
-              let timingMetadata;
               if (isClonedVoice) {
                 // Write word timings, WebVTT captions, and narration metadata so the master clock,
                 // captions, and end card stay in sync with Studio-recorded audio.
@@ -1998,25 +1997,31 @@ function setupApiMiddlewares(server: { middlewares: any }): void {
                 const vttContent = buildCaptionsVtt(absoluteWords);
                 fs.writeFileSync(path.join(pkgDir, 'captions.vtt'), vttContent, 'utf8');
                 fs.writeFileSync(path.join(pkgDir, 'voiceover_words.json'), JSON.stringify({ words: absoluteWords }, null, 2), 'utf8');
-                timingMetadata = {
-                  segments,
-                  shotDurations,
-                  captionsPath: path.join(pkgDir, 'captions.vtt'),
-                  captionsVttContent: vttContent,
-                  words: absoluteWords,
-                  wordsPath: path.join(pkgDir, 'voiceover_words.json'),
-                  voice: resolvedVcdVoiceId,
-                  speed: null,
-                };
+                fs.writeFileSync(
+                  path.join(pkgDir, 'narration.json'),
+                  JSON.stringify(
+                    {
+                      segments,
+                      shotDurations,
+                      totalAudioDuration: assembled.totalSec,
+                      voiceoverPath: publicPath,
+                      captionsPath: path.join(pkgDir, 'captions.vtt'),
+                      captionsVttContent: vttContent,
+                      words: absoluteWords,
+                      wordsPath: path.join(pkgDir, 'voiceover_words.json'),
+                      // The voice that actually spoke (not the requested one) is the narrator of record.
+                      ttsBackend: narratingVoiceKey(lineResult.lines, cacheVoiceKey),
+                      voice: resolvedVcdVoiceId,
+                      speed: null,
+                      lines: { recorded: lineSummary.recorded, reused: lineSummary.reused },
+                      ...narrationChecks,
+                    },
+                    null,
+                    2,
+                  ),
+                  'utf8',
+                );
               }
-              fs.writeFileSync(path.join(pkgDir, 'narration.json'), JSON.stringify({
-                ...timingMetadata,
-                totalAudioDuration: assembled.totalSec,
-                voiceoverPath: publicPath,
-                ttsBackend: narratingVoiceKey(lineResult.lines, cacheVoiceKey),
-                lines: { recorded: lineSummary.recorded, reused: lineSummary.reused },
-                ...narrationChecks,
-              }, null, 2), 'utf8');
 
               generated = true;
               console.log(`[TTS] voiceover: ${lineSummary.recorded} line(s) recorded, ${lineSummary.reused} reused (${cleanText.length} chars)`);
