@@ -1,6 +1,6 @@
 /**
- * File Description: Parity journey for slice 4 of the Remotion removal: films with timeline audio (legacy `film.music` and `film.audio` beds, `film.audioClips` on every channel with trims, volumes, retiming and the end card run-on, legacy `film.sfx`, and path-only soundtrack sections and effects) are mixed by the native renderer instead of falling back to Remotion. Each tone fixture, in the j14 soundtrack style, is rendered by Remotion (the delivered Long or Reel composition, as a WAV) and by `aideos-render video` (the delivered mp4). The two audio tracks must agree within 0.5 dB on sample peak, integrated loudness and RMS, and on the RMS of every steady audible half second; a half second holding a ramp (a head or tail fade, a duck) within 1.5 dB, because Remotion holds each frame's volume for a whole decoder packet (about 43 ms of a mono 16-bit WAV) at the packet's starting value and rounds it to steps of 1/97, where the native mixer applies the per-frame curve to every sample; and their 10 ms level envelopes must correlate. Samples are not correlated one by one: Remotion starts an Audio tag whose first audible frame is not on a whole millisecond up to 0.5 ms early (its `adelay` is rounded to milliseconds), so two clips of one mix can be offset differently; the log reports the sample correlation at the best lag within 1 ms for the record.
- * Inputs and outputs: sine tone stems written with ffmpeg, examples/hello-scene, the release binaries and Remotion -> pass, or a failure naming every fixture and measure outside the bar with both tracks saved under .ci-artifacts/.
+ * File Description: Parity journey for slice 4 of the Remotion removal: films with timeline audio (legacy `film.music` and `film.audio` beds, `film.audioClips` on every channel with trims, volumes, retiming and the end card run-on, legacy `film.sfx`, and path-only soundtrack sections and effects) are mixed by the native renderer instead of falling back to Remotion. Each tone fixture, in the j14 soundtrack style, is rendered by `aideos-render video` (the delivered mp4), and its audio track is held to the committed measures of the last Remotion render of the same composition (`backend/journeys/goldens/legacy-audio/`, frozen from the last Remotion parity run). The two must agree within 0.5 dB on sample peak, integrated loudness and RMS, and on the RMS of every steady audible half second; a half second holding a ramp (a head or tail fade, a duck) within 1.5 dB, because Remotion held each frame's volume for a whole decoder packet (about 43 ms of a mono 16-bit WAV) at the packet's starting value and rounded it to steps of 1/97, where the native mixer applies the per-frame curve to every sample; and their 10 ms level envelopes must correlate. Samples are not correlated one by one: Remotion started an Audio tag whose first audible frame is not on a whole millisecond up to 0.5 ms early (its `adelay` was rounded to milliseconds), so two clips of one mix could be offset differently.
+ * Inputs and outputs: sine tone stems written with ffmpeg, examples/hello-scene, the release binaries and the committed audio references -> pass, or a failure naming every fixture and measure outside the bar with the native track saved under .ci-artifacts/.
  * Used by: npm run test:journeys and the CI journeys job (which builds the binaries first). Skips when the binary is not built unless CI or AIDEOS_NATIVE_TESTS_REQUIRED=1.
  */
 
@@ -10,8 +10,8 @@ import fs from "node:fs";
 import path from "node:path";
 import { journey, REPO_ROOT } from "./harness";
 import { nativeJourneyProblem, nativeJourneysRequired } from "./nativeFrames";
-import { compare, failures, RATE, renderNative, renderRemotion, worstGap } from "./audioParity";
-import { ensureGenerated, packageDir, setActiveFilm, writeFilm } from "../pipeline/filmStore";
+import { audioReference, compare, failures, RATE, renderNative, worstGap } from "./audioParity";
+import { ensureGenerated, packageDir, writeFilm } from "../pipeline/filmStore";
 import { retimeAudioSync } from "../audio";
 import { nativeSupport, type NativeFormat } from "../renderIr/emit";
 import { parseFilm, type Film } from "../../src/dl/schema";
@@ -86,10 +86,9 @@ function tone(file: string, frequency: number, seconds = 20): void {
   execFileSync("ffmpeg", ["-v", "error", "-y", "-f", "lavfi", "-i", `sine=frequency=${frequency}:sample_rate=${RATE}:duration=${seconds}`, "-c:a", "pcm_s16le", file]);
 }
 
-journey("legacy audio: timeline clips, legacy music beds, legacy effects and path-only soundtracks are mixed natively and match Remotion's mix", async (ctx) => {
+journey("legacy audio: timeline clips, legacy music beds, legacy effects and path-only soundtracks are mixed natively and match the frozen measures of Remotion's mix", async (ctx) => {
   if (skip) return;
   const pkgDir = packageDir(SLUG);
-  const publicDir = path.join(ctx.workDir, "public");
   const helloScene = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, "examples/hello-scene/film.json"), "utf8")) as Film;
   try {
     fs.mkdirSync(pkgDir, { recursive: true });
@@ -99,24 +98,19 @@ journey("legacy audio: timeline clips, legacy music beds, legacy effects and pat
     }
     const src = (file: string) => `videos/${SLUG}/${file}`;
     retimeAudioSync(src("narration_440.wav"), 1.25, { outPath: path.join(pkgDir, "narration_440.x1.25.wav") });
-    fs.cpSync(pkgDir, path.join(publicDir, "videos", SLUG), { recursive: true });
 
     const problems: string[] = [];
     for (const fixture of FIXTURES) {
       const film = parseFilm({ ...helloScene, id: SLUG, ...fixture.film(src) });
       writeFilm(SLUG, film);
-      setActiveFilm(SLUG);
       for (const format of fixture.formats) {
         const label = `${fixture.name} (${format})`;
         assert.deepEqual(nativeSupport(film, format), [], `${label}: the native renderer must draw the film, audio included`);
-        const remotionWav = path.join(ctx.workDir, `${fixture.name}-${format}-remotion.wav`);
         const nativeMp4 = path.join(ctx.workDir, `${fixture.name}-${format}-native.mp4`);
-        renderRemotion(format === "long" ? "Long" : "Reel", remotionWav, publicDir);
         renderNative(film, format, path.join(ctx.workDir, `${fixture.name}-${format}-package`), nativeMp4);
-        ctx.keep(remotionWav);
         ctx.keep(nativeMp4);
-        const c = compare(remotionWav, nativeMp4);
-        console.log(`# ${label}: peak ${c.peakDb.map((v) => v.toFixed(2)).join(" / ")} dBFS, LUFS ${c.lufs.map((v) => v.toFixed(2)).join(" / ")}, RMS ${c.rmsDb.map((v) => v.toFixed(2)).join(" / ")} dBFS (Remotion / native); worst steady half second ${worstGap(c, true)} dB, worst ramp half second ${worstGap(c, false)} dB; envelope correlation ${c.envelopeCorrelation.toFixed(5)}; sample correlation ${c.sampleCorrelation.value.toFixed(5)} at ${c.sampleCorrelation.lag} samples`);
+        const c = compare(audioReference(`legacy-audio/${fixture.name}-${format}`, nativeMp4), nativeMp4);
+        console.log(`# ${label}: peak ${c.peakDb.map((v) => v.toFixed(2)).join(" / ")} dBFS, LUFS ${c.lufs.map((v) => v.toFixed(2)).join(" / ")}, RMS ${c.rmsDb.map((v) => v.toFixed(2)).join(" / ")} dBFS (reference / native); worst steady half second ${worstGap(c, true)} dB, worst ramp half second ${worstGap(c, false)} dB; envelope correlation ${c.envelopeCorrelation.toFixed(5)}`);
         problems.push(...failures(label, c));
       }
     }

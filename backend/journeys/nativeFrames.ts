@@ -1,7 +1,7 @@
 /**
- * File Description: Helpers for the journeys that check the native renderer (P4.5): stage a film's emitted Render IR package, draw one cold frame with the `aideos-render` binary (one process, nothing carried over from any other frame), average a frame down to the native golden scale, measure an exported video frame against a lossless frame, and measure the SSIM of a native frame against a Remotion frame on the stage (the parity bar of the native reports). Nothing here touches Remotion, Chrome or the Player.
+ * File Description: Helpers for the journeys that check the native renderer (P4.5): stage a film's emitted Render IR package, draw one cold frame with the `aideos-render` binary (one process, nothing carried over from any other frame), average a frame down to the native golden scale, measure an exported video frame against a lossless frame, and measure the SSIM of two frames over a crop. Nothing here touches Chrome or the Player.
  * Inputs and outputs: a film, a format and frame numbers, plus the release binary -> PNG files and raw RGB frames that the journeys compare.
- * Used by: backend/journeys/j1_pipeline.journey.ts (native determinism), backend/journeys/native_character_goldens.journey.ts, backend/journeys/pictures_stage.journey.ts, backend/journeys/svg_filters.journey.ts, backend/journeys/rail_off.journey.ts, backend/journeys/footage_hero.journey.ts, backend/journeys/imported_footage.journey.ts, backend/journeys/footage_stages.journey.ts.
+ * Used by: backend/journeys/nativeGoldens.ts and the native journeys in backend/journeys/ (the parity journeys, j1_pipeline.journey.ts's native determinism, native_character_goldens.journey.ts), backend/journeys/playerFrames.ts.
  */
 
 import { execFileSync, spawnSync } from "node:child_process";
@@ -11,10 +11,8 @@ import type { NativeFormat } from "../renderIr/emit";
 import type { Film } from "../../src/dl/schema";
 import type { Rgb } from "./harness";
 
-/** Native against Remotion on the stage: the bar of the native parity reports in docs/NATIVE_RENDERER.md. */
+/** The SSIM bar of the native parity reports in docs/NATIVE_RENDERER.md (the bar the journey goldens were frozen at). */
 export const STAGE_SSIM_MIN = 0.995;
-/** The fixed stage crop for each format. Both exclude the chapter rail. The Reel crop includes the default caption card. */
-export const STAGE_CROP: Record<NativeFormat, string> = { long: "crop=1920:780:0:0", reel: "crop=1080:1400:0:0" };
 
 /** The golden scale of the native frame set: every frame is box-averaged 4 x 4 (`native/aideos-render/tests/golden.rs`). */
 export const GOLDEN_SHRINK = 4;

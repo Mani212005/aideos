@@ -1,7 +1,7 @@
 /**
- * File Description: Journey covering studio soundtrack scenarios under decision D6 (add music while narration exists, insert audio asset lane routing, music lane ducking through end card, and multi-music persistence) measured by the bandpass RMS tone method.
- * Inputs and outputs: Tone narration and music fixtures -> Remotion rendered audio measurements and assertions.
- * Used by: npm run test:journeys (the CI journeys job).
+ * File Description: Journey covering studio soundtrack scenarios under decision D6 (add music while narration exists, insert audio asset lane routing, music lane ducking through end card, and multi-music persistence) measured by the bandpass RMS tone method on the delivered Long mix (the emitter's resolved audio mixed by the native encoder, the mixer the delivered mp4's audio goes through).
+ * Inputs and outputs: Tone narration and music fixtures and the release binaries -> natively mixed audio measurements and assertions.
+ * Used by: npm run test:journeys (the CI journeys job, which builds the binaries first). Skips when the binary is not built unless CI or AIDEOS_NATIVE_TESTS_REQUIRED=1.
  */
 
 import assert from "node:assert/strict";
@@ -9,7 +9,9 @@ import fs from "node:fs";
 import path from "node:path";
 import { execSync } from "node:child_process";
 import { journey, REPO_ROOT } from "./harness";
-import { writeFilm, setActiveFilm, ensureGenerated, packageDir } from "../pipeline/filmStore";
+import { nativeJourneyProblem, nativeJourneysRequired } from "./nativeFrames";
+import { writeFilm, readFilm, ensureGenerated, packageDir } from "../pipeline/filmStore";
+import { mixFilmAudioNatively } from "../review/music";
 import { convertFilmToLayeredFilm, convertLayeredFilmToFilm } from "../../src/dl/convertFilm";
 import { importMediaAssetToLayeredFilm } from "../timeline/layer_engine";
 import type { Film } from "../../src/dl/schema";
@@ -34,29 +36,24 @@ function measureBandpassRms(wavPath: string, startSec: number, endSec: number, f
   return match[1] === "-inf" ? -Infinity : parseFloat(match[1]);
 }
 
-// Renders the active film's Long composition using an isolated public asset directory.
-function renderAudioWav(outWav: string, publicDir: string): void {
-  try {
-    execSync(`npx remotion render src/index.ts Long "${outWav}" --codec=wav --public-dir="${publicDir}"`, {
-      cwd: REPO_ROOT,
-      stdio: "pipe",
-    });
-  } catch (err: unknown) {
-    const renderError = err as { stderr?: Buffer; stdout?: Buffer };
-    console.error("remotion render failed. stderr:", renderError.stderr?.toString());
-    console.error("stdout:", renderError.stdout?.toString());
-    throw err;
-  }
+// Mixes the saved film's delivered Long audio with the native encoder, as its mp4 is mixed.
+async function renderAudioWav(slug: string, outWav: string, workDir: string): Promise<void> {
+  const film = readFilm(slug);
+  assert.ok(film, `the ${slug} package has no film`);
+  await mixFilmAudioNatively(film, "long", outWav, workDir);
 }
 
+const problem = nativeJourneyProblem();
+const skip = problem && !nativeJourneysRequired() ? problem : false;
+
 journey("decision D6: studio soundtrack journey covers narration retention, asset insertion lane, music ducking through end card, and multi-music persistence", async (ctx) => {
+  if (skip) return;
   const slug = "journey-soundtrack-d6";
   const pkgDir = packageDir(slug);
   fs.mkdirSync(pkgDir, { recursive: true });
   fs.cpSync(path.join(REPO_ROOT, "examples/hello-scene/visuals"), path.join(pkgDir, "visuals"), { recursive: true });
 
   const tonesDir = path.join(ctx.workDir, "tones");
-  const publicDir = path.join(ctx.workDir, "public");
   const t440 = path.join(tonesDir, "narration_440.wav");
   const t1000 = path.join(tonesDir, "music_a_1000.wav");
   const t2000 = path.join(tonesDir, "music_b_2000.wav");
@@ -67,7 +64,6 @@ journey("decision D6: studio soundtrack journey covers narration retention, asse
   fs.copyFileSync(t440, path.join(pkgDir, "voiceover.wav"));
   fs.copyFileSync(t1000, path.join(pkgDir, "music-a.wav"));
   fs.copyFileSync(t2000, path.join(pkgDir, "music-b.wav"));
-  fs.cpSync(pkgDir, path.join(publicDir, "videos", slug), { recursive: true });
 
   const helloScenePath = path.join(REPO_ROOT, "examples/hello-scene/film.json");
   const baseFilm: Film = JSON.parse(fs.readFileSync(helloScenePath, "utf8"));
@@ -92,9 +88,8 @@ journey("decision D6: studio soundtrack journey covers narration retention, asse
     ];
 
     writeFilm(slug, filmS1);
-    setActiveFilm(slug);
     const wavS1 = path.join(ctx.workDir, "out-s1.wav");
-    renderAudioWav(wavS1, publicDir);
+    await renderAudioWav(slug, wavS1, ctx.workDir);
     ctx.keep(wavS1);
 
     const s1Narration = measureBandpassRms(wavS1, 1, 4, 440);
@@ -154,9 +149,8 @@ journey("decision D6: studio soundtrack journey covers narration retention, asse
     ];
 
     writeFilm(slug, filmS3);
-    setActiveFilm(slug);
     const wavS3 = path.join(ctx.workDir, "out-s3.wav");
-    renderAudioWav(wavS3, publicDir);
+    await renderAudioWav(slug, wavS3, ctx.workDir);
     ctx.keep(wavS3);
 
     const s3MusicDucked = measureBandpassRms(wavS3, 1, 4, 1000);
@@ -198,9 +192,8 @@ journey("decision D6: studio soundtrack journey covers narration retention, asse
     );
 
     writeFilm(slug, savedFilmS4);
-    setActiveFilm(slug);
     const wavS4 = path.join(ctx.workDir, "out-s4.wav");
-    renderAudioWav(wavS4, publicDir);
+    await renderAudioWav(slug, wavS4, ctx.workDir);
     ctx.keep(wavS4);
 
     const s4MusicA = measureBandpassRms(wavS4, 1, 4, 1000);

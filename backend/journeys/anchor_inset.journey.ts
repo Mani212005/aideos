@@ -1,14 +1,14 @@
 /**
- * File Description: Journey for Phase 2 step P2.4 of the native renderer (slice 6 of the Remotion removal): an anchored panel (`stage: "anchor"`, the panel Film.tsx grows out of the node a shot looks at) over a scene film and over a node-graph canvas, and a Three stage on a textured theme, are drawn natively instead of falling back to Remotion, and look the same. The anchored panels are measured still (on a cut and on the first shot) and moving (growing out of their seed over a camera move with their content fading in, standing, and shrinking back over the shot's last 420 ms, their content clipped), and under the end card. For each fixture the renderer choice in `auto` must pick native in both formats, and its native frames must match the Remotion frames on the stage at the SSIM bar of the native parity reports on every measured frame, none left out.
- * Inputs and outputs: test_fixtures/packages/anchor-panels, node-graph-anchors and three-blueprint, the release binary and Remotion -> pass, or a failure naming every film, format and frame under the bar with both frames saved under .ci-artifacts/.
+ * File Description: Journey for Phase 2 step P2.4 of the native renderer (slice 6 of the Remotion removal): an anchored panel (`stage: "anchor"`, the panel Film.tsx grows out of the node a shot looks at) over a scene film and over a node-graph canvas, and a Three stage on a textured theme, are drawn natively instead of falling back to Remotion, and look the same. The anchored panels are measured still (on a cut and on the first shot) and moving (growing out of their seed over a camera move with their content fading in, standing, and shrinking back over the shot's last 420 ms, their content clipped), and under the end card. For each fixture the renderer choice in `auto` must pick native in both formats, and its native frames must match their committed native goldens (frozen from the last Remotion parity run, where every one met the 0.995 SSIM stage bar of the native parity reports) at the strict golden tolerance on every measured frame, none left out.
+ * Inputs and outputs: test_fixtures/packages/anchor-panels, node-graph-anchors and three-blueprint, the release binary and the committed goldens in backend/journeys/goldens/ -> pass, or a failure naming every film, format and frame that changed, with the frame and its golden saved under .ci-artifacts/.
  * Used by: npm run test:journeys and the CI journeys job (which builds the binary first). Skips when the binary is not built unless CI or AIDEOS_NATIVE_TESTS_REQUIRED=1.
  */
 
 import assert from "node:assert/strict";
 import path from "node:path";
 import { journey } from "./harness";
-import { STAGE_CROP, STAGE_SSIM_MIN, nativeJourneyProblem, nativeJourneysRequired, renderNativeFrame, ssim, stageNativePackage } from "./nativeFrames";
-import { openFilm } from "./remotionFrames";
+import { nativeJourneyProblem, nativeJourneysRequired, renderNativeFrame, stageNativePackage } from "./nativeFrames";
+import { matchNativeGolden } from "./nativeGoldens";
 import { createSelectedRenderer } from "../rendererSelection";
 import { createNativeRenderer } from "../nativeRenderer";
 import { readFilm } from "../pipeline/filmStore";
@@ -31,9 +31,9 @@ const FIXTURES: { slug: string; frames: Record<NativeFormat, number[]> }[] = [
 const problem = nativeJourneyProblem();
 const skip = problem && !nativeJourneysRequired() ? problem : false;
 
-journey("anchor panels and Three textures: anchored panels over a scene and a node graph (still, growing, standing, shrinking and under the end card) and a Three stage on a textured theme are drawn natively and match Remotion on the stage at every measured frame", async (ctx) => {
+journey("anchor panels and Three textures: anchored panels over a scene and a node graph (still, growing, standing, shrinking and under the end card) and a Three stage on a textured theme are drawn natively and match their native goldens at every measured frame", async (ctx) => {
   if (skip) return;
-  const below: string[] = [];
+  const changed: string[] = [];
   for (const { slug, frames } of FIXTURES) {
     const film = readFilm(slug);
     assert.ok(film, `the ${slug} fixture package is missing`);
@@ -51,26 +51,13 @@ journey("anchor panels and Three textures: anchored panels over a scene and a no
     assert.deepEqual(messages, [`long: native renderer draws "${slug}"`, `reel: native renderer draws "${slug}"`]);
 
     // Every measured frame of both formats is compared; the failures are collected so one run names them all.
-    const remotionFilm = await openFilm(slug);
-    try {
-      for (const format of ["long", "reel"] as const) {
-        const staged = stageNativePackage(film, format, path.join(ctx.workDir, slug, `pkg-${format}`), { pictureOnly: true });
-        for (const frame of frames[format]) {
-          const nativePng = path.join(ctx.workDir, slug, `native-${format}-${frame}.png`);
-          const remotionPng = path.join(ctx.workDir, slug, `remotion-${format}-${frame}.png`);
-          renderNativeFrame(staged, format, frame, nativePng);
-          await remotionFilm.still(format === "long" ? "Long" : "Reel", frame, remotionPng);
-          const score = ssim(nativePng, remotionPng, STAGE_CROP[format]);
-          if (score < STAGE_SSIM_MIN) {
-            ctx.keep(nativePng);
-            ctx.keep(remotionPng);
-            below.push(`${slug} ${format} frame ${frame}: SSIM ${score.toFixed(5)}`);
-          }
-        }
+    for (const format of ["long", "reel"] as const) {
+      const staged = stageNativePackage(film, format, path.join(ctx.workDir, slug, `pkg-${format}`), { pictureOnly: true });
+      for (const frame of frames[format]) {
+        const problem = matchNativeGolden(ctx, `anchor-inset/${slug}-${format}-${frame}`, (out) => renderNativeFrame(staged, format, frame, out));
+        if (problem) changed.push(problem);
       }
-    } finally {
-      await remotionFilm.close();
     }
   }
-  assert.deepEqual(below, [], `native anchor-panel and Three-texture frames below the stage bar ${STAGE_SSIM_MIN}:\n${below.join("\n")}`);
+  assert.deepEqual(changed, [], `native anchor-panel and Three-texture frames that no longer match their native goldens:\n${changed.join("\n")}`);
 });

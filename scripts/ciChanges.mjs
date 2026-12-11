@@ -1,6 +1,6 @@
 /**
- * File Description: Classifies changed files in CI to decide whether the journeys and legacy jobs must run (ci.yml skips them when the answer is false) and computes a rule-based PR risk rating in shadow mode.
- * Inputs and outputs: git diff or PR file list -> journeys and legacy run decisions, risk rating, reasons, and Markdown summary.
+ * File Description: Classifies changed files in CI to decide whether the journeys job must run (ci.yml skips it when the answer is false) and computes a rule-based PR risk rating in shadow mode.
+ * Inputs and outputs: git diff or PR file list -> the journeys run decision, risk rating, reasons, and Markdown summary.
  * Used by: .github/workflows/ci.yml (changes job) and scripts/ciChanges.test.ts.
  */
 
@@ -28,30 +28,7 @@ export function isJourneysSkippable(file) {
   if (normalized === "LICENSE") return true;
   if (normalized.startsWith(".agents/skills/")) return true;
 
-  // backend/allCheck/ and backend/geminiReview/ are NOT skippable: the journeys import backend/geminiReview/facts and the
-  // golden test imports backend/allCheck/types, backend/allCheck/herdr and backend/geminiReview/verdictPolicy.
-  return false;
-}
-
-// Determines whether a changed file can safely skip the legacy golden test suite.
-export function isLegacySkippable(file) {
-  const normalized = file.trim().replace(/^\.\//, "").replace(/^\/+/, "");
-
-  // Files that directly affect legacy golden regression
-  if (normalized === "backend/journeys/legacy.golden.ts") return false;
-  if (normalized.startsWith("backend/journeys/goldens/")) return false;
-  if (normalized.startsWith("test_fixtures/")) return false;
-  if (normalized.startsWith("examples/")) return false;
-
-  // If skippable for journeys, also skippable for legacy
-  if (isJourneysSkippable(normalized)) return true;
-
-  // Editor changes do not affect legacy golden renders
-  if (normalized.startsWith("editor/")) return true;
-
-  // The legacy job never builds the Rust workspace (no cargo step, no release binary), so native/ cannot change its result.
-  if (normalized.startsWith("native/")) return true;
-
+  // backend/allCheck/ and backend/geminiReview/ are NOT skippable: the journeys import backend/geminiReview/facts.
   return false;
 }
 
@@ -81,11 +58,8 @@ export function isStageFile(file) {
 // Checks if a changed file is considered golden code or baseline.
 export function isGoldenFile(file) {
   const normalized = file.trim().replace(/^\.\//, "").replace(/^\/+/, "");
-  if (normalized === "backend/journeys/legacy.golden.ts") return true;
-  if (normalized.startsWith("backend/journeys/goldenCompare")) return true;
-  if (normalized.startsWith("backend/journeys/goldenResult")) return true;
+  if (normalized.startsWith("backend/journeys/nativeGoldens")) return true;
   if (normalized.startsWith("backend/journeys/goldens/")) return true;
-  if (normalized === ".github/workflows/update-goldens.yml") return true;
   return false;
 }
 
@@ -209,14 +183,13 @@ export function computeRisk({ event, files, error, threshold = MAX_FILES_THRESHO
   };
 }
 
-// Pure classifier that determines whether journeys and legacy suites would run or skip, and computes risk rating.
+// Pure classifier that determines whether the journeys suite would run or skip, and computes risk rating.
 export function classify({ event, files, error }) {
   // Fail-safe 1: Git diff error
   if (error) {
     const errorMsg = error instanceof Error ? error.message : String(error);
     return {
       journeys: "true",
-      legacy: "true",
       risk: "High",
       riskReasons: [`git error: ${errorMsg}`],
       reasons: [`git error: ${errorMsg}`],
@@ -227,7 +200,6 @@ export function classify({ event, files, error }) {
   if (event !== "pull_request") {
     return {
       journeys: "true",
-      legacy: "true",
       risk: "High",
       riskReasons: [`non-pull_request event: ${event || "unknown"}`],
       reasons: [`non-pull_request event: ${event || "unknown"}`],
@@ -238,7 +210,6 @@ export function classify({ event, files, error }) {
   if (!files || !Array.isArray(files) || files.length === 0) {
     return {
       journeys: "true",
-      legacy: "true",
       risk: "High",
       riskReasons: ["empty or missing changed files list"],
       reasons: ["empty or missing changed files list"],
@@ -249,7 +220,6 @@ export function classify({ event, files, error }) {
   if (files.length > 300) {
     return {
       journeys: "true",
-      legacy: "true",
       risk: "High",
       riskReasons: [`more than 300 files changed (${files.length})`],
       reasons: [`more than 300 files changed (${files.length})`],
@@ -257,10 +227,8 @@ export function classify({ event, files, error }) {
   }
 
   const journeysTriggers = files.filter((f) => !isJourneysSkippable(f));
-  const legacyTriggers = files.filter((f) => !isLegacySkippable(f));
 
   const journeysRun = journeysTriggers.length > 0;
-  const legacyRun = legacyTriggers.length > 0;
 
   const reasons = [];
   if (journeysRun) {
@@ -270,18 +238,10 @@ export function classify({ event, files, error }) {
     reasons.push("journeys: all changed files are documentation or outside journeys closure");
   }
 
-  if (legacyRun) {
-    const sample = legacyTriggers.slice(0, 3).join(", ");
-    reasons.push(`legacy: triggered by ${legacyTriggers.length} file(s) (${sample}${legacyTriggers.length > 3 ? ", ..." : ""})`);
-  } else {
-    reasons.push("legacy: all changed files are documentation or outside legacy closure");
-  }
-
   const risk = computeRisk({ event, files, error });
 
   return {
     journeys: journeysRun ? "true" : "false",
-    legacy: legacyRun ? "true" : "false",
     risk: risk.risk,
     riskReasons: risk.reasons,
     reasons,
@@ -354,17 +314,13 @@ export function formatJobSummary({ files, classification, event, error }) {
   lines.push("| --- | --- | --- |");
 
   const journeysDecision = classification.journeys === "false" ? "skip" : "run";
-  const legacyDecision = classification.legacy === "false" ? "skip" : "run";
 
   const journeysReason = classification.reasons.find((r) => r.startsWith("journeys:")) ||
     classification.reasons[0] || "classifier decision";
-  const legacyReason = classification.reasons.find((r) => r.startsWith("legacy:")) ||
-    classification.reasons[0] || "classifier decision";
 
   lines.push(`| journeys | ${journeysDecision} | ${journeysReason.replace(/^journeys:\s*/, "")} |`);
-  lines.push(`| legacy | ${legacyDecision} | ${legacyReason.replace(/^legacy:\s*/, "")} |`);
   lines.push("");
-  lines.push("*Note: ci.yml skips a job marked skip. static and unit always run, and all-green reports on every run.*");
+  lines.push("*Note: ci.yml skips the journeys job when it is marked skip. static and unit always run, and all-green reports on every run.*");
 
   return lines.join("\n");
 }
@@ -402,7 +358,7 @@ export async function run() {
   if (process.env.GITHUB_OUTPUT) {
     fs.appendFileSync(
       process.env.GITHUB_OUTPUT,
-      `journeys=${classification.journeys}\nlegacy=${classification.legacy}\nrisk=${classification.risk}\n`,
+      `journeys=${classification.journeys}\nrisk=${classification.risk}\n`,
     );
   }
 
@@ -416,7 +372,7 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.a
     console.error(err instanceof Error ? err.message : String(err));
     if (process.env.GITHUB_OUTPUT) {
       try {
-        fs.appendFileSync(process.env.GITHUB_OUTPUT, "journeys=true\nlegacy=true\nrisk=High\n");
+        fs.appendFileSync(process.env.GITHUB_OUTPUT, "journeys=true\nrisk=High\n");
       } catch {
         // Ignore output write failure on error exit
       }

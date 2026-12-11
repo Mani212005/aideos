@@ -1,5 +1,5 @@
 /**
- * File Description: Journey J9 through the real pipeline: a film made with the explicit template path (no character, no 3D stage, no look plan) still produces a valid, drawn mp4, so the character work cannot break the films that existed before it. Pixel-level regression for the same films lives in legacy.golden.ts.
+ * File Description: Journey J9 through the real pipeline: a film made with the explicit template path (no character, no 3D stage, no look plan) still produces a valid, drawn mp4, so the character work cannot break the films that existed before it. Pixel-level regression for the films that existed before it lives in the native goldens (hello-scene and still-talking in native/aideos-render/fixtures/golden, the parity journeys' frames in backend/journeys/goldens).
  * Inputs and outputs: a three-beat screenplay with owner-voice narration (fake voice service) and design "templates" -> a rendered long mp4 whose size, frame count, audio and picture are checked.
  * Used by: npm run test:journeys (the CI journeys job).
  */

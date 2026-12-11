@@ -70,7 +70,7 @@ export default [
     // Runtime environment and caller directory access belong to their shared Node modules.
     // Standalone .mjs entry points run without a TypeScript loader; tests control process state directly.
     files: ["backend/**/*.{ts,tsx}", "scripts/**/*.{ts,tsx}", "src/**/*.{ts,tsx}", "editor/**/*.{ts,tsx}"],
-    ignores: ["backend/env.ts", "backend/paths.ts", "**/*.test.ts", "**/*.journey.ts", "**/*.golden.ts", "**/*.live.ts", "backend/testSupport/**", "backend/journeys/**"],
+    ignores: ["backend/env.ts", "backend/paths.ts", "**/*.test.ts", "**/*.journey.ts", "**/*.live.ts", "backend/testSupport/**", "backend/journeys/**"],
     rules: {
       "no-restricted-syntax": ["error",
         { selector: "MemberExpression[object.name='process'][property.name='env']", message: "Use environment from backend/env.ts." },
@@ -88,7 +88,7 @@ export default [
   {
     // Production backend modules cannot depend on scripts or fixture data.
     files: ["backend/**/*.{ts,tsx}"],
-    ignores: ["**/*.test.ts", "**/*.journey.ts", "**/*.golden.ts", "**/*.live.ts", "backend/testSupport/**", "backend/journeys/**"],
+    ignores: ["**/*.test.ts", "**/*.journey.ts", "**/*.live.ts", "backend/testSupport/**", "backend/journeys/**"],
     rules: { "no-restricted-imports": ["error", { patterns: [{ group: ["**/scripts/**", "**/test_fixtures/**"], message: "Keep production backend code independent of scripts and fixtures." }] }] },
   },
   {

@@ -1,6 +1,6 @@
 /**
  * File Description: Unit tests for the CI changed-files classifier and summary generator.
- * Inputs and outputs: changed file fixtures -> assertions on journeys and legacy decisions, reasons, and summaries.
+ * Inputs and outputs: changed file fixtures -> assertions on journeys decisions, reasons, and summaries.
  * Used by: npm test.
  */
 
@@ -16,22 +16,16 @@ import {
   groupFilesByArea,
   isDocFile,
   isJourneysSkippable,
-  isLegacySkippable,
   isStageFile,
   isWorkflowFile,
   run,
 } from "./ciChanges.mjs";
 
-test("isJourneysSkippable and isLegacySkippable check specific file types", () => {
+test("isJourneysSkippable checks specific file types", () => {
   assert.equal(isJourneysSkippable("docs/CI.md"), true);
   assert.equal(isJourneysSkippable("docs/DIRECTOR_GUIDE.md"), false);
   assert.equal(isJourneysSkippable("characters/README.md"), false);
   assert.equal(isJourneysSkippable("src/dl/Film.tsx"), false);
-
-  assert.equal(isLegacySkippable("docs/CI.md"), true);
-  assert.equal(isLegacySkippable("editor/src/App.tsx"), true);
-  assert.equal(isLegacySkippable("src/dl/Film.tsx"), false);
-  assert.equal(isLegacySkippable("backend/journeys/legacy.golden.ts"), false);
 
   assert.equal(isStageFile("src/dl/scene/compile.ts"), true);
   assert.equal(isStageFile("test_fixtures/stillTalking/scene.ts"), true);
@@ -45,56 +39,50 @@ test("isJourneysSkippable and isLegacySkippable check specific file types", () =
   assert.equal(isDocFile("src/dl/Film.tsx"), false);
 });
 
-test("docs-only skips journeys and legacy", () => {
+test("docs-only skips journeys", () => {
   const result = classify({
     event: "pull_request",
     files: ["docs/CI.md", "README.md", "docs/REVIEW.md"],
   });
   assert.equal(result.journeys, "false");
-  assert.equal(result.legacy, "false");
   assert.ok(result.reasons.some((r: string) => r.includes("documentation")));
 });
 
-test("one code file runs journeys and legacy", () => {
+test("one code file runs journeys", () => {
   const result = classify({
     event: "pull_request",
     files: ["src/dl/Film.tsx"],
   });
   assert.equal(result.journeys, "true");
-  assert.equal(result.legacy, "true");
   assert.ok(result.reasons.some((r: string) => r.includes("src/dl/Film.tsx")));
 });
 
-test("a runtime doc runs journeys and legacy", () => {
+test("a runtime doc runs journeys", () => {
   const directorResult = classify({
     event: "pull_request",
     files: ["docs/DIRECTOR_GUIDE.md"],
   });
   assert.equal(directorResult.journeys, "true");
-  assert.equal(directorResult.legacy, "true");
 
   const characterResult = classify({
     event: "pull_request",
     files: ["characters/README.md"],
   });
   assert.equal(characterResult.journeys, "true");
-  assert.equal(characterResult.legacy, "true");
 
   const fixtureResult = classify({
     event: "pull_request",
     files: ["test_fixtures/packages/still-talking/README.md"],
   });
   assert.equal(fixtureResult.journeys, "true");
-  assert.equal(fixtureResult.legacy, "true");
 });
 
-test("an unknown path runs journeys and legacy", () => {
+test("an unknown path runs journeys", () => {
   const result = classify({
     event: "pull_request",
     files: ["some/unknown/path/config.xyz"],
   });
   assert.equal(result.journeys, "true");
-  assert.equal(result.legacy, "true");
 });
 
 test("a git error, push or dispatch runs everything", () => {
@@ -104,7 +92,6 @@ test("a git error, push or dispatch runs everything", () => {
     error: new Error("git diff execution failed"),
   });
   assert.equal(errorResult.journeys, "true");
-  assert.equal(errorResult.legacy, "true");
   assert.ok(errorResult.reasons.some((r: string) => r.includes("git error")));
 
   const pushResult = classify({
@@ -112,7 +99,6 @@ test("a git error, push or dispatch runs everything", () => {
     files: ["docs/CI.md"],
   });
   assert.equal(pushResult.journeys, "true");
-  assert.equal(pushResult.legacy, "true");
   assert.ok(pushResult.reasons.some((r: string) => r.includes("non-pull_request")));
 
   const dispatchResult = classify({
@@ -120,7 +106,6 @@ test("a git error, push or dispatch runs everything", () => {
     files: ["docs/CI.md"],
   });
   assert.equal(dispatchResult.journeys, "true");
-  assert.equal(dispatchResult.legacy, "true");
   assert.ok(dispatchResult.reasons.some((r: string) => r.includes("non-pull_request")));
 });
 
@@ -131,7 +116,6 @@ test("more than 300 files runs everything", () => {
     files,
   });
   assert.equal(result.journeys, "true");
-  assert.equal(result.legacy, "true");
   assert.ok(result.reasons.some((r: string) => r.includes("more than 300 files")));
 });
 
@@ -141,62 +125,55 @@ test("empty or missing file list runs everything", () => {
     files: [],
   });
   assert.equal(emptyResult.journeys, "true");
-  assert.equal(emptyResult.legacy, "true");
 
   const nullResult = classify({
     event: "pull_request",
     files: null,
   });
   assert.equal(nullResult.journeys, "true");
-  assert.equal(nullResult.legacy, "true");
 });
 
-test("a rename across the boundary runs journeys and legacy", () => {
+test("a rename across the boundary runs journeys", () => {
   const result = classify({
     event: "pull_request",
     files: ["docs/old_notes.md", "backend/pipeline/new_feature.ts"],
   });
   assert.equal(result.journeys, "true");
-  assert.equal(result.legacy, "true");
 });
 
-test("editor changes run journeys but skip legacy", () => {
+test("editor changes run journeys", () => {
   const result = classify({
     event: "pull_request",
     files: ["editor/src/components/Timeline.tsx", "editor/src/App.tsx"],
   });
   assert.equal(result.journeys, "true");
-  assert.equal(result.legacy, "false");
 });
 
-// Decision (captain, 2026-12-08): never skip a check that guards behaviour. The journeys import backend/geminiReview/facts and the
-// golden test imports backend/allCheck and backend/geminiReview modules, so a change there must run both jobs.
-test("allCheck and geminiReview changes run journeys and legacy", () => {
+// Decision (captain, 2026-12-08): never skip a check that guards behaviour. The journeys import backend/geminiReview/facts,
+// so a change there must run the journeys.
+test("allCheck and geminiReview changes run journeys", () => {
   const result = classify({
     event: "pull_request",
     files: ["backend/geminiReview/eval.ts", "backend/allCheck/runner.ts"],
   });
   assert.equal(result.journeys, "true");
-  assert.equal(result.legacy, "true");
 });
 
-// The legacy job has no cargo step and no release binary, so native/ cannot change its result; the journeys render with it.
-test("native changes run journeys but skip legacy", () => {
+// The journeys render with the release binary, so a native/ change runs them.
+test("native changes run journeys", () => {
   const result = classify({
     event: "pull_request",
     files: ["native/aideos-render/src/lib.rs"],
   });
   assert.equal(result.journeys, "true");
-  assert.equal(result.legacy, "false");
 });
 
-test("skills and license skip journeys and legacy", () => {
+test("skills and license skip journeys", () => {
   const result = classify({
     event: "pull_request",
     files: [".agents/skills/all-check/SKILL.md", "LICENSE"],
   });
   assert.equal(result.journeys, "false");
-  assert.equal(result.legacy, "false");
 });
 
 test("groupFilesByArea groups files by top level directory", () => {
@@ -222,7 +199,6 @@ test("formatJobSummary includes area counts and job decisions", () => {
   assert.match(summary, /## Changed Files Analysis/);
   assert.match(summary, /- \*\*docs\*\* \(2 files\):/);
   assert.match(summary, /\| journeys \| skip \|/);
-  assert.match(summary, /\| legacy \| skip \|/);
   assert.match(summary, /all-green reports on every run/);
 });
 
@@ -247,13 +223,11 @@ test("run takes fail-safe path when BASE_SHA or HEAD_SHA is missing even if bran
 
     const outputContent = fs.readFileSync(outputFile, "utf8");
     assert.match(outputContent, /journeys=true/);
-    assert.match(outputContent, /legacy=true/);
 
     const summaryContent = fs.readFileSync(summaryFile, "utf8");
     assert.match(summaryContent, /Missing BASE_SHA or HEAD_SHA environment variable/);
     assert.match(summaryContent, /All CI jobs will run as a fail-safe default/);
     assert.match(summaryContent, /\| journeys \| run \|/);
-    assert.match(summaryContent, /\| legacy \| run \|/);
   } finally {
     console.log = origLog;
     for (const key of Object.keys(process.env)) {
@@ -276,7 +250,7 @@ test("computeRisk rates High for render, stage, golden, workflows, dependencies,
   assert.equal(computeRisk({ event: "pull_request", files: ["src/dl/scene/ThreeStage.tsx"] }).risk, "High");
   assert.equal(computeRisk({ event: "pull_request", files: ["src/dl/scene/compile.ts"] }).risk, "High");
   assert.equal(computeRisk({ event: "pull_request", files: ["test_fixtures/stillTalking/scene.ts"] }).risk, "High");
-  assert.equal(computeRisk({ event: "pull_request", files: ["backend/journeys/legacy.golden.ts"] }).risk, "High");
+  assert.equal(computeRisk({ event: "pull_request", files: ["backend/journeys/nativeGoldens.ts"] }).risk, "High");
   assert.equal(computeRisk({ event: "pull_request", files: [".github/workflows/ci.yml"] }).risk, "High");
   assert.equal(computeRisk({ event: "pull_request", files: [".github/dependabot.yml"] }).risk, "High");
   assert.equal(computeRisk({ event: "pull_request", files: ["package.json"] }).risk, "High");

@@ -1,7 +1,7 @@
 /**
- * File Description: Browser pixel tests: spec-built Iona equals the frozen legacy art, every character draws in both crops, Pip and Marlo match committed stage stills (drawn by the Remotion stage, which is the kill-switch engine and no longer the default export; the native raster of the same contact frames is held to the native goldens by native_character_goldens.journey.ts), and the sheet command works end to end.
- * Inputs and outputs: committed specs, legacy stage performances and PNG evidence -> headless Chrome (software GL) pixel comparisons and sheet files.
- * Used by: npm run test:journeys and the CI journeys job. Skips when no Chrome is installed unless AIDEOS_BROWSER_TESTS_REQUIRED=1.
+ * File Description: Browser pixel tests: spec-built Iona equals the frozen legacy art, every character draws in both crops, Pip and Marlo at contact match committed stage stills drawn by the native renderer (the export engine; the same contact frames are also held to the native goldens at golden scale by native_character_goldens.journey.ts), and the sheet command works end to end.
+ * Inputs and outputs: committed specs, legacy stage performances and PNG evidence, and the release binary -> headless Chrome (software GL) pixel comparisons and sheet files.
+ * Used by: npm run test:journeys and the CI journeys job. Skips when no Chrome is installed unless AIDEOS_BROWSER_TESTS_REQUIRED=1, and when the native binary is not built unless CI or AIDEOS_NATIVE_TESTS_REQUIRED=1.
  */
 import "../testSupport/fixtureVideosDir";
 import test from "node:test";
@@ -22,13 +22,16 @@ import type { Scene } from "../../src/dl/scene/types";
 import type { StageCast } from "../../src/dl/scene/stageContract";
 import { buildDesign } from "../designSpec/build";
 import { readFilm } from "../pipeline/filmStore";
-import { holdActiveFilm } from "../journeys/harness";
-import { openFilm } from "../journeys/remotionFrames";
+import { reelForRender } from "../reelCut/store";
+import { holdActiveFilm } from "./harness";
+import { nativeJourneyProblem, nativeJourneysRequired, renderNativeFrame, stageNativePackage } from "./nativeFrames";
 
 const GOLDEN = path.join(__dirname, "../../test_fixtures/characters/golden/iona-contact.png");
 const STAGE_STILLS = path.join(__dirname, "../../test_fixtures/characters/stage-stills");
 const required = process.env.AIDEOS_BROWSER_TESTS_REQUIRED === "1";
 const skip = !chromeAvailable() && !required ? "no Chrome or Chromium installed (set AIDEOS_CHROME_PATH, or AIDEOS_BROWSER_TESTS_REQUIRED=1 to fail instead)" : false;
+const nativeProblem = nativeJourneyProblem();
+const nativeSkip = nativeProblem && !nativeJourneysRequired() ? nativeProblem : false;
 let stageFixtureSerial = 0;
 
 // Builds the receive package with one selected character and returns its isolated slug.
@@ -36,8 +39,8 @@ function packageWithCharacter(character: "pip" | "marlo"): string {
   return writeCharacterPackage(`pixels-stage-${character}-${++stageFixtureSerial}`, character);
 }
 
-// Renders each compiled character performance at contact through the Remotion stage (the engine the committed stage stills were made with).
-async function productionCharacterStills(outDir: string): Promise<Array<PixelRequest["cast"][number]>> {
+// Renders each compiled character performance at contact through the native renderer (the export engine the committed stage stills are made with).
+function productionCharacterStills(outDir: string): Array<PixelRequest["cast"][number]> {
   const results: Array<PixelRequest["cast"][number]> = [];
   for (const character of ["pip", "marlo"] as const) {
     const slug = packageWithCharacter(character);
@@ -46,16 +49,13 @@ async function productionCharacterStills(outDir: string): Promise<Array<PixelReq
     const scene = readFilm(slug)!.scene as Scene;
     const frame = scene.performances![0].decisive.frame;
     const stills: PixelRequest["cast"][number]["stills"] = [];
-    const opened = await openFilm(slug);
-    try {
-      for (const [format, composition] of [["wide", "Long"], ["reel", "Reel"]] as const) {
-        const file = path.join(outDir, `${character}-${format}.png`);
-        await opened.still(composition, frame, file);
-        const reference = path.join(STAGE_STILLS, `${character}-${format}.png`);
-        stills.push({ format, rendered: `data:image/png;base64,${fs.readFileSync(file).toString("base64")}`, reference: `data:image/png;base64,${fs.readFileSync(reference).toString("base64")}` });
-      }
-    } finally {
-      await opened.close();
+    for (const [format, nativeFormat] of [["wide", "long"], ["reel", "reel"]] as const) {
+      const film = nativeFormat === "reel" ? reelForRender(slug) : readFilm(slug)!;
+      const staged = stageNativePackage(film, nativeFormat, path.join(outDir, `${character}-${nativeFormat}-pkg`), { pictureOnly: true });
+      const file = path.join(outDir, `${character}-${format}.png`);
+      renderNativeFrame(staged, nativeFormat, frame, file);
+      const reference = path.join(STAGE_STILLS, `${character}-${format}.png`);
+      stills.push({ format, rendered: `data:image/png;base64,${fs.readFileSync(file).toString("base64")}`, reference: `data:image/png;base64,${fs.readFileSync(reference).toString("base64")}` });
     }
     results.push({ id: character, stills });
   }
@@ -74,12 +74,12 @@ async function runPixelPage(request: PixelRequest): Promise<PixelResult> {
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 }
 
-test("pixels: spec-built Iona matches legacy pixels and compiled Pip and Marlo stage stills in both crops", { skip }, async () => {
+test("pixels: spec-built Iona matches legacy pixels and compiled Pip and Marlo stage stills in both crops", { skip: skip || nativeSkip }, async () => {
   const restoreActiveFilm = holdActiveFilm();
   const renderDir = fs.mkdtempSync(path.join(os.tmpdir(), "aideos-production-character-stills-"));
   try {
   const iona = loadSpec("iona");
-  const cast = await productionCharacterStills(renderDir);
+  const cast = productionCharacterStills(renderDir);
   const update = process.env.AIDEOS_UPDATE_GOLDENS === "1";
   const legacyFilm = parseFilm(JSON.parse(fs.readFileSync(path.join(__dirname, "../../test_fixtures/packages/legacy-iona-p0/film.json"), "utf8")));
   const legacyScene = legacyFilm.scene as Scene;

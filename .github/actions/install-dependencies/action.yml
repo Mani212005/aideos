@@ -1,6 +1,6 @@
 # File Description: Composite action that installs root and editor dependencies for every CI job with the toolchain AIDEOS_TOOLCHAIN names (scripts/toolchain.ts): bun (the default, also when unset) installs Bun (pinned by .bun-version), restores both node_modules trees from one cache and runs `bun install --frozen-lockfile` from the package-lock.json files only on a miss; npm does the same with `npm ci`.
 # Inputs and outputs: a checked-out repo with Node on PATH and AIDEOS_TOOLCHAIN in the environment -> root `node_modules` and `editor/node_modules` ready (bun on PATH on the bun path), generated film shadows written, `cache-hit` output.
-# Used by: .github/workflows/ci.yml (static, unit, journeys and legacy jobs), nightly.yml and update-goldens.yml. Documented in docs/CI.md.
+# Used by: .github/workflows/ci.yml (static, unit and journeys jobs) and nightly.yml. Documented in docs/CI.md.
 name: Install dependencies
 description: Restore node_modules from a cache keyed on the toolchain, both lockfiles, both package.json files, the toolchain settings, the OS, the CPU and the exact Node (and Bun) version, or install and save it.
 

@@ -1,5 +1,5 @@
 /**
- * File Description: Journeys J1, J3 (seek order), J4 and J12 on one real production of the Iona receive fixture: script to rendered wide and reel mp4s through runProduction (tone narration, null engine, software GL; the render job is native since P4.2), then checks that every frame is a pure function of its frame number (twice: the Remotion render, which draws every film the native renderer does not and is the kill switch, and the native export, P4.5), that the character and prop stay inside the frame and above the caption band, the contact frame has the glider attached, the rendered frames are drawn rather than blank, and no temp or disk is left behind.
+ * File Description: Journeys J1, J3 (seek order), J4 and J12 on one real production of the Iona receive fixture: script to rendered wide and reel mp4s through runProduction (tone narration, null engine, software GL; the render job is native since P4.2), then checks that every frame of the native export is a pure function of its frame number (P4.5), that the character and prop stay inside the frame and above the caption band, the contact frame has the glider attached, the rendered frames are drawn rather than blank, and no temp or disk is left behind.
  * Inputs and outputs: the committed iona-receive look and design -> assertions about stages, outputs, projected geometry and temp hygiene; failing frames are saved under .ci-artifacts/.
  * Used by: npm run test:journeys (the CI journeys job).
  */
@@ -9,7 +9,6 @@ import fs from "node:fs";
 import path from "node:path";
 import { journey, decodeFrame, extractFramePng, frameDiff, frameStats, probeVideo, sizeOf, tempEntries } from "./harness";
 import { produceIona, type IonaProduction } from "./ionaFilm";
-import { openFilm } from "./remotionFrames";
 import { nativeJourneyProblem, nativeJourneysRequired, psnrDb, renderNativeFrame, stageNativePackage } from "./nativeFrames";
 import { readFilm } from "../pipeline/filmStore";
 import { FAKE_OWNER_BACKEND_NAME } from "../testSupport/fakeVcd";
@@ -110,34 +109,6 @@ journey("J12 a render leaves no temp folders behind and stays small on disk", as
   }
   const staged = tempEntries(["aideos-public-", "aideos-journey-bundle-"]);
   assert.deepEqual(staged, [], "the staged public dir or bundle was not removed");
-});
-
-journey("J3 a frame is a pure function of its frame number: a concurrent out-of-order render equals each frame rendered cold", async (ctx) => {
-  const { run } = await produced();
-  const film = await openFilm(SLUG);
-  try {
-    const around: [number, number] = [run.contactFrame - 3, run.contactFrame + 3];
-    for (const composition of ["Long", "Reel"] as const) {
-      // Two workers pull frames in whatever order they finish: this is how an export renders.
-      const sequenceDir = path.join(ctx.workDir, `${composition}-sequence`);
-      const sequence = await film.sequence(composition, around, sequenceDir, 2);
-      assert.equal(sequence.length, 7, `${composition} sequence must hold every requested frame`);
-      const first = decodeFrame(sequence[0]);
-      const last = decodeFrame(sequence[6]);
-      assert.ok(frameDiff(first, last, 0).changedShare > 0, `${composition}: frames ${around[0]} and ${around[1]} are identical, so the equality below would prove nothing`);
-      ctx.keep(sequenceDir);
-      // Cold frames in a deliberately scrambled order, each in a fresh page with nothing carried over.
-      for (const frame of [around[0] + 3, around[1], around[0], around[0] + 3, around[0] + 1]) {
-        const cold = path.join(ctx.workDir, `${composition}-cold-${frame}.png`);
-        await film.still(composition, frame, cold);
-        const exported = sequence[frame - around[0]];
-        const diff = frameDiff(decodeFrame(cold), decodeFrame(exported), 1);
-        assert.ok(diff.changedShare < 0.0001, `${composition} frame ${frame}: the cold render differs from the export render in ${(diff.changedShare * 100).toFixed(4)}% of pixels (${exported})`);
-      }
-    }
-  } finally {
-    await film.close();
-  }
 });
 
 const nativeProblem = nativeJourneyProblem();

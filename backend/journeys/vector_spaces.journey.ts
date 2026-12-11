@@ -1,14 +1,14 @@
 /**
- * File Description: Journey for the native serif slice (VectorSpace) of the native renderer: a scene film whose cards hold a VectorSpace (an inset panel with an arrow, under a headline, and alone without an arrow) is drawn natively, in the italic serif the Chrome path loads (Source Serif 4, vendored under native/fonts), instead of falling back to Remotion. The renderer choice in `auto` must pick native for test_fixtures/packages/vector-spaces in both formats, and its native frames must match the Remotion frames on the stage at the SSIM bar of the native parity reports on every measured frame, none left out: each card entering and settled, the shots around them, and the end card.
- * Inputs and outputs: test_fixtures/packages/vector-spaces, the release binary and Remotion -> pass, or a failure naming every format and frame under the bar with both frames saved under .ci-artifacts/.
+ * File Description: Journey for the native serif slice (VectorSpace) of the native renderer: a scene film whose cards hold a VectorSpace (an inset panel with an arrow, under a headline, and alone without an arrow) is drawn natively, in the italic serif the Chrome path loads (Source Serif 4, vendored under native/fonts), instead of falling back to Remotion. The renderer choice in `auto` must pick native for test_fixtures/packages/vector-spaces in both formats, and its native frames must match their committed native goldens (frozen from the last Remotion parity run, where every one met the 0.995 SSIM stage bar of the native parity reports) at the strict golden tolerance on every measured frame, none left out: each card entering and settled, the shots around them, and the end card.
+ * Inputs and outputs: test_fixtures/packages/vector-spaces, the release binary and the committed goldens in backend/journeys/goldens/ -> pass, or a failure naming every format and frame that changed, with the frame and its golden saved under .ci-artifacts/.
  * Used by: npm run test:journeys and the CI journeys job (which builds the binary first). Skips when the binary is not built unless CI or AIDEOS_NATIVE_TESTS_REQUIRED=1.
  */
 
 import assert from "node:assert/strict";
 import path from "node:path";
 import { journey } from "./harness";
-import { STAGE_CROP, STAGE_SSIM_MIN, nativeJourneyProblem, nativeJourneysRequired, renderNativeFrame, ssim, stageNativePackage } from "./nativeFrames";
-import { openFilm } from "./remotionFrames";
+import { nativeJourneyProblem, nativeJourneysRequired, renderNativeFrame, stageNativePackage } from "./nativeFrames";
+import { matchNativeGolden } from "./nativeGoldens";
 import { createSelectedRenderer } from "../rendererSelection";
 import { createNativeRenderer } from "../nativeRenderer";
 import { readFilm } from "../pipeline/filmStore";
@@ -26,7 +26,7 @@ const FRAMES: Record<NativeFormat, number[]> = {
 const problem = nativeJourneyProblem();
 const skip = problem && !nativeJourneysRequired() ? problem : false;
 
-journey("vector spaces: a VectorSpace in an inset panel, under a headline and alone is drawn natively (italic serif point and arrow labels, the arrow drawing on) and matches Remotion on the stage at every measured frame", async (ctx) => {
+journey("vector spaces: a VectorSpace in an inset panel, under a headline and alone is drawn natively (italic serif point and arrow labels, the arrow drawing on) and matches its native goldens at every measured frame", async (ctx) => {
   if (skip) return;
   const film = readFilm(SLUG);
   assert.ok(film, `the ${SLUG} fixture package is missing`);
@@ -44,26 +44,13 @@ journey("vector spaces: a VectorSpace in an inset panel, under a headline and al
   assert.deepEqual(messages, [`long: native renderer draws "${SLUG}"`, `reel: native renderer draws "${SLUG}"`]);
 
   // Every measured frame of both formats is compared; the failures are collected so one run names them all.
-  const below: string[] = [];
-  const remotionFilm = await openFilm(SLUG);
-  try {
-    for (const format of ["long", "reel"] as const) {
-      const staged = stageNativePackage(film, format, path.join(ctx.workDir, `pkg-${format}`), { pictureOnly: true });
-      for (const frame of FRAMES[format]) {
-        const nativePng = path.join(ctx.workDir, `native-${format}-${frame}.png`);
-        const remotionPng = path.join(ctx.workDir, `remotion-${format}-${frame}.png`);
-        renderNativeFrame(staged, format, frame, nativePng);
-        await remotionFilm.still(format === "long" ? "Long" : "Reel", frame, remotionPng);
-        const score = ssim(nativePng, remotionPng, STAGE_CROP[format]);
-        if (score < STAGE_SSIM_MIN) {
-          ctx.keep(nativePng);
-          ctx.keep(remotionPng);
-          below.push(`${format} frame ${frame}: SSIM ${score.toFixed(5)}`);
-        }
-      }
+  const changed: string[] = [];
+  for (const format of ["long", "reel"] as const) {
+    const staged = stageNativePackage(film, format, path.join(ctx.workDir, `pkg-${format}`), { pictureOnly: true });
+    for (const frame of FRAMES[format]) {
+      const problem = matchNativeGolden(ctx, `vector-spaces/${format}-${frame}`, (out) => renderNativeFrame(staged, format, frame, out));
+      if (problem) changed.push(problem);
     }
-  } finally {
-    await remotionFilm.close();
   }
-  assert.deepEqual(below, [], `native vector-spaces frames below the stage bar ${STAGE_SSIM_MIN}:\n${below.join("\n")}`);
+  assert.deepEqual(changed, [], `native vector-spaces frames that no longer match their native goldens:\n${changed.join("\n")}`);
 });

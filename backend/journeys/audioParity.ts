@@ -1,32 +1,46 @@
 /**
- * File Description: The audio parity measures of the native renderer journeys (slice 4 and slice 1b of the Remotion removal): renders a delivered composition's audio with Remotion and the delivered mp4 with `aideos-render video`, and compares the two tracks on sample peak, integrated loudness and RMS (within 0.5 dB), on the RMS of every audible half second (a steady one within 0.5 dB, one holding a ramp within 1.5 dB, because Remotion holds each frame's volume for a whole decoder packet and rounds it to steps of 1/97) and on the correlation of their 10 ms level envelopes; the sample correlation at the best lag within 1 ms is reported for the record.
- * Inputs and outputs: a film, a format, a staging directory and the two rendered files -> the comparison and the list of measures outside the bar.
+ * File Description: The audio parity measures of the native renderer journeys (slice 4 and slice 1b of the Remotion removal): the delivered mp4 of a format, rendered with `aideos-render video`, is compared with the committed reference measures of its track, frozen from the last Remotion render of the same composition (`goldens/<case>/<file>.audio.json`): sample peak, integrated loudness and RMS (within 0.5 dB), the RMS of every audible half second (a steady one within 0.5 dB, one holding a ramp within 1.5 dB, because Remotion held each frame's volume for a whole decoder packet and rounded it to steps of 1/97) and the correlation of the two 10 ms level envelopes. With AIDEOS_NATIVE_GOLDEN_UPDATE=1 the reference is remade from the native track, after an intended change has been reviewed.
+ * Inputs and outputs: a reference name, a film, a format, a staging directory and the rendered mp4 -> the comparison and the list of measures outside the bar; reference JSON files under backend/journeys/goldens/.
  * Used by: backend/journeys/legacy_audio_native.journey.ts, backend/journeys/imported_footage.journey.ts, backend/journeys/footage_stages.journey.ts.
  */
 
 import { execFileSync } from "node:child_process";
-import { REPO_ROOT } from "./harness";
+import fs from "node:fs";
+import path from "node:path";
+import { goldenFile, nativeGoldenUpdate } from "./nativeGoldens";
 import { emitFilmIr, nativeRendererBinary, stageRenderPackage } from "../nativeRenderer";
 import { measureLoudness } from "../review/media";
 import type { NativeFormat } from "../renderIr/emit";
 import type { Film } from "../../src/dl/schema";
 
-/** The parity bar of slice 4: peak, loudness and RMS within 0.5 dB of Remotion. */
+/** The parity bar of slice 4: peak, loudness and RMS within 0.5 dB of the reference. */
 const LEVEL_DB_MAX = 0.5;
-/** A half second holding a ramp: Remotion's packet-held, 1/97-stepped volume moves a fade by up to a packet. */
+/** A half second holding a ramp: Remotion's packet-held, 1/97-stepped volume moved a fade by up to a packet. */
 const RAMP_WINDOW_DB_MAX = 1.5;
-/** A half second whose Remotion level is within this of both neighbours is steady (no fade or duck in it). */
+/** A half second whose reference level is within this of both neighbours is steady (no fade or duck in it). */
 const STEADY_DB = 0.25;
 /** Waveform agreement: the Pearson correlation of the two tracks' 10 ms RMS envelopes. */
 const ENVELOPE_CORRELATION_MIN = 0.98;
-/** Half-second windows quieter than this in the Remotion track are not compared (silence). */
+/** Half-second windows quieter than this in the reference track are not compared (silence). */
 const WINDOW_FLOOR_DB = -60;
 /** The sample rate both tracks are compared at. */
 export const RATE = 48_000;
+/** Interleaved stereo samples in one 10 ms envelope block. */
+const ENVELOPE_BLOCK = RATE / 50;
 
-// Renders a delivered composition's audio with Remotion, as j14 does; `concurrency` pins the number of browser tabs (Remotion's default when absent).
-export function renderRemotion(composition: "Long" | "Reel", out: string, publicDir: string, concurrency?: number): void {
-  execFileSync("npx", ["remotion", "render", "src/index.ts", composition, out, "--codec=wav", `--public-dir=${publicDir}`, "--log=error", ...(concurrency ? [`--concurrency=${concurrency}`] : [])], { cwd: REPO_ROOT, stdio: "pipe", maxBuffer: 16 * 1024 * 1024 });
+/** The committed measures of a reference track: everything the comparison reads from it. */
+export interface AudioReference {
+  /** Which renderer's track the measures were taken from: the last Remotion render, or a reviewed native re-baseline. */
+  source: "remotion" | "native";
+  /** Interleaved stereo 48 kHz samples in the track. */
+  samples: number;
+  peakDb: number;
+  lufs: number;
+  rmsDb: number;
+  /** The RMS level in dBFS of every consecutive half second. */
+  halfSecondDb: number[];
+  /** The RMS amplitude of every consecutive 10 ms block. */
+  envelope: number[];
 }
 
 // Renders the delivered mp4 with the native renderer from the film's emitted Render IR.
@@ -47,11 +61,11 @@ function db(meanSquare: number): number {
 }
 
 // The Pearson correlation of two equally long series.
-function pearson(x: ArrayLike<number>, y: ArrayLike<number>, n = Math.min(x.length, y.length), dx = 0, dy = 0): number {
+function pearson(x: ArrayLike<number>, y: ArrayLike<number>, n = Math.min(x.length, y.length)): number {
   let sx = 0, sy = 0, sxy = 0, sxx = 0, syy = 0;
   for (let i = 0; i < n; i++) {
-    const a = x[i + dx];
-    const b = y[i + dy];
+    const a = x[i];
+    const b = y[i];
     sx += a; sy += b; sxy += a * b; sxx += a * a; syy += b * b;
   }
   return (n * sxy - sx * sy) / Math.sqrt((n * sxx - sx * sx) * (n * syy - sy * sy));
@@ -68,77 +82,95 @@ function blockPower(x: Float32Array, n: number, size: number): number[] {
   return out;
 }
 
+/** Measures a track over its first `limit` samples (all of it by default): what a reference records and what is compared with one. */
+export function measureTrack(file: string, source: AudioReference["source"], limit = Number.POSITIVE_INFINITY): AudioReference {
+  const x = samples(file);
+  const n = Math.min(x.length, limit);
+  let peak = 0, sq = 0;
+  for (let i = 0; i < n; i++) {
+    peak = Math.max(peak, Math.abs(x[i]));
+    sq += x[i] * x[i];
+  }
+  const loudness = measureLoudness(file);
+  if (!loudness) throw new Error(`no loudness measurement for ${file}`);
+  return {
+    source,
+    samples: n,
+    peakDb: 20 * Math.log10(peak),
+    lufs: loudness.integratedLufs,
+    rmsDb: db(sq / n),
+    halfSecondDb: blockPower(x, n, RATE).map(db), // RATE interleaved stereo samples are half a second
+    envelope: blockPower(x, n, ENVELOPE_BLOCK).map(Math.sqrt),
+  };
+}
+
+/**
+ * The committed reference of `name` (`<case>/<file>`). In update mode the native track is measured and written as the new
+ * reference instead; a missing reference is an error naming how to make it.
+ */
+export function audioReference(name: string, nativeFile: string): AudioReference {
+  const file = goldenFile(name, ".audio.json");
+  if (nativeGoldenUpdate()) {
+    const reference = measureTrack(nativeFile, "native");
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, `${JSON.stringify(reference)}\n`);
+    return reference;
+  }
+  if (!fs.existsSync(file)) throw new Error(`no committed audio reference ${path.relative(process.cwd(), file)} (make it with AIDEOS_NATIVE_GOLDEN_UPDATE=1 after the change is reviewed)`);
+  return JSON.parse(fs.readFileSync(file, "utf8")) as AudioReference;
+}
+
 /** One half second of both tracks. */
 interface Window {
   atSec: number;
-  remotionDb: number;
+  referenceDb: number;
   nativeDb: number;
   steady: boolean;
 }
 
-/** What the journey compares between the two tracks. */
+/** What the journey compares between the reference and the native track: `[reference, native]` pairs, the windows and the envelope correlation. */
 export interface Comparison {
   peakDb: [number, number];
   lufs: [number, number];
   rmsDb: [number, number];
   windows: Window[];
   envelopeCorrelation: number;
-  sampleCorrelation: { value: number; lag: number };
 }
 
-// Measures both tracks over the common length: sample peak, integrated loudness, RMS, every audible half second, the 10 ms envelope correlation and, for the record, the sample correlation at the best lag within 1 ms.
-export function compare(remotionFile: string, nativeFile: string): Comparison {
-  const a = samples(remotionFile);
-  const b = samples(nativeFile);
-  const n = Math.min(a.length, b.length);
-  let peakA = 0, peakB = 0, sqA = 0, sqB = 0;
-  for (let i = 0; i < n; i++) {
-    peakA = Math.max(peakA, Math.abs(a[i]));
-    peakB = Math.max(peakB, Math.abs(b[i]));
-    sqA += a[i] * a[i];
-    sqB += b[i] * b[i];
-  }
-  const halfA = blockPower(a, n, RATE).map(db); // RATE interleaved stereo samples are half a second
-  const halfB = blockPower(b, n, RATE).map(db);
-  const windows = halfA.flatMap((remotionDb, i) => remotionDb < WINDOW_FLOOR_DB ? [] : [{
-    atSec: i / 2, remotionDb, nativeDb: halfB[i],
-    steady: i > 0 && i < halfA.length - 1 && Math.abs(remotionDb - halfA[i - 1]) < STEADY_DB && Math.abs(remotionDb - halfA[i + 1]) < STEADY_DB,
+// Compares the native track with a reference over their common length: sample peak, integrated loudness, RMS, every audible half second and the 10 ms envelope correlation.
+export function compare(reference: AudioReference, nativeFile: string): Comparison {
+  const native = measureTrack(nativeFile, "native", reference.samples);
+  const halves = Math.min(reference.halfSecondDb.length, native.halfSecondDb.length);
+  const halfA = reference.halfSecondDb.slice(0, halves);
+  const windows = halfA.flatMap((referenceDb, i) => referenceDb < WINDOW_FLOOR_DB ? [] : [{
+    atSec: i / 2, referenceDb, nativeDb: native.halfSecondDb[i],
+    steady: i > 0 && i < halfA.length - 1 && Math.abs(referenceDb - halfA[i - 1]) < STEADY_DB && Math.abs(referenceDb - halfA[i + 1]) < STEADY_DB,
   }]);
-  const envelopeCorrelation = pearson(blockPower(a, n, RATE / 50).map(Math.sqrt), blockPower(b, n, RATE / 50).map(Math.sqrt));
-  let sampleCorrelation = { value: -1, lag: 0 };
-  for (let lag = -96; lag <= 96; lag += 2) {
-    const value = pearson(a, b, n - Math.abs(lag), Math.max(0, -lag), Math.max(0, lag));
-    if (value > sampleCorrelation.value) sampleCorrelation = { value, lag: lag / 2 };
-  }
-  const la = measureLoudness(remotionFile);
-  const lb = measureLoudness(nativeFile);
-  if (!la || !lb) throw new Error(`no loudness measurement for ${la ? nativeFile : remotionFile}`);
   return {
-    peakDb: [20 * Math.log10(peakA), 20 * Math.log10(peakB)],
-    lufs: [la.integratedLufs, lb.integratedLufs],
-    rmsDb: [db(sqA / n), db(sqB / n)],
+    peakDb: [reference.peakDb, native.peakDb],
+    lufs: [reference.lufs, native.lufs],
+    rmsDb: [reference.rmsDb, native.rmsDb],
     windows,
-    envelopeCorrelation,
-    sampleCorrelation,
+    envelopeCorrelation: pearson(reference.envelope, native.envelope),
   };
 }
 
 // Lists every measure of one comparison outside the parity bar.
 export function failures(label: string, c: Comparison): string[] {
   const out: string[] = [];
-  const level = (what: string, [remotion, native]: [number, number], bar = LEVEL_DB_MAX) => {
-    if (!(Math.abs(native - remotion) <= bar)) out.push(`${label}: ${what} ${native.toFixed(2)} natively, ${remotion.toFixed(2)} on Remotion`);
+  const level = (what: string, [reference, native]: [number, number], bar = LEVEL_DB_MAX) => {
+    if (!(Math.abs(native - reference) <= bar)) out.push(`${label}: ${what} ${native.toFixed(2)} natively, ${reference.toFixed(2)} in the reference`);
   };
   level("sample peak dBFS", c.peakDb);
   level("integrated LUFS", c.lufs);
   level("RMS dBFS", c.rmsDb);
-  for (const w of c.windows) level(`RMS dBFS of the ${w.steady ? "steady" : "ramp"} half second at ${w.atSec.toFixed(1)} s`, [w.remotionDb, w.nativeDb], w.steady ? LEVEL_DB_MAX : RAMP_WINDOW_DB_MAX);
+  for (const w of c.windows) level(`RMS dBFS of the ${w.steady ? "steady" : "ramp"} half second at ${w.atSec.toFixed(1)} s`, [w.referenceDb, w.nativeDb], w.steady ? LEVEL_DB_MAX : RAMP_WINDOW_DB_MAX);
   if (!(c.envelopeCorrelation >= ENVELOPE_CORRELATION_MIN)) out.push(`${label}: 10 ms envelope correlation ${c.envelopeCorrelation.toFixed(4)} is under ${ENVELOPE_CORRELATION_MIN}`);
   return out;
 }
 
 // The largest level gap among a comparison's steady or ramp half seconds.
 export function worstGap(c: Comparison, steady: boolean): string {
-  const gaps = c.windows.filter((w) => w.steady === steady).map((w) => Math.abs(w.nativeDb - w.remotionDb));
+  const gaps = c.windows.filter((w) => w.steady === steady).map((w) => Math.abs(w.nativeDb - w.referenceDb));
   return gaps.length ? Math.max(...gaps).toFixed(2) : "none";
 }

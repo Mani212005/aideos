@@ -7,7 +7,7 @@
  * The journeys job can run as one of N parallel shards (`--shard 2/3`): a deterministic plan from
  * scripts/ciJourneyShards.ts gives each shard a disjoint set of journey files, and exactly one shard the studio smoke step.
  * Every step has a bun form (the default) and an npm form; AIDEOS_TOOLCHAIN (scripts/toolchain.ts) picks which one runs.
- * Inputs and outputs: job names (static, unit, journeys, legacy, nightly; none means the PR set), flags (--bail, --list, --shard i/n for the journeys job) and AIDEOS_TOOLCHAIN -> exit code 0 when every step passed or was skipped, 1 otherwise.
+ * Inputs and outputs: job names (static, unit, journeys, nightly; none means the PR set), flags (--bail, --list, --shard i/n for the journeys job) and AIDEOS_TOOLCHAIN -> exit code 0 when every step passed or was skipped, 1 otherwise.
  * Used by: bun run ci (`npx tsx scripts/ci.ts` on the npm path), .github/workflows/*.yml, .no-mistakes.yaml, scripts/ci.test.ts.
  */
 
@@ -18,7 +18,6 @@ import { spawn } from "node:child_process";
 import { spawnSyncBounded } from "../backend/proc";
 import fs from "node:fs";
 import path from "node:path";
-import { clearGoldenOutcome, readGoldenOutcome } from "../backend/journeys/goldenResult";
 import { findChromeBinary } from "../backend/scene/chromeBinary";
 import { parseShardSpec, planJourneyShard, type ShardPlan, type ShardSpec } from "./ciJourneyShards";
 import { activeToolchain, pick, testCommand, withTestReport, type Toolchain } from "./toolchain";
@@ -36,12 +35,6 @@ export interface CiStep {
   resolve?: (cmd: string[]) => string[];
   /** Extra environment for this step only. */
   env?: Record<string, string | undefined>;
-  /**
-   * For steps whose exit code cannot say whether anything was actually checked (the golden frames):
-   * cleared before the step runs, read after it exits 0. A "not-covered" verdict is reported as
-   * NOT COVERED (exit code still 0), and a step that exits 0 without leaving a verdict is a failure.
-   */
-  verdict?: { clear: () => void; read: () => StepVerdict | null };
   /** Collects TODO cases from the journey runner and fails when any journey is unfinished. */
   todoCases?: boolean;
   /** A reason this step does not apply here (reported as skipped, never as a pass). */
@@ -57,14 +50,11 @@ export interface CiJob {
   steps: CiStep[];
 }
 
-/** What a step that checks something conditionally reports beyond its exit code. */
-export type StepVerdict = { status: "passed" | "failed" } | { status: "not-covered"; reason: string };
-
 /** The outcome of one step. */
 export interface StepResult {
   job: string;
   step: string;
-  status: "passed" | "failed" | "skipped" | "not-covered";
+  status: "passed" | "failed" | "skipped";
   seconds: number;
   note?: string;
   todoNames?: string[];
@@ -113,22 +103,6 @@ const cargoMissing = (): string | null =>
 
 /** Rendering steps use software GL unless the caller chose one, so pixels do not depend on a GPU. */
 const softwareGl = (): Record<string, string> => ({ AIDEOS_GL: environment.AIDEOS_GL ?? "swangle" });
-
-/** Goldens are generated on the CI platform; a laptop render is not comparable, so legacy runs on Linux only. */
-export const notLinux = (): string | null =>
-  process.platform === "linux"
-    ? null
-    : "golden frames are verified on the Linux CI platform only";
-
-/** Lets the runner read what the golden test concluded; see backend/journeys/goldenResult.ts. */
-const goldenVerdict: CiStep["verdict"] = {
-  clear: clearGoldenOutcome,
-  read: () => {
-    const outcome = readGoldenOutcome();
-    if (!outcome) return null;
-    return outcome.status === "not-covered" ? { status: "not-covered", reason: outcome.reason } : { status: outcome.status };
-  },
-};
 
 /** Every job for one toolchain. Add a step here (both its bun and its npm form) and it runs in CI, in the local validation tool and for contributors. */
 export function jobsFor(toolchain: Toolchain): CiJob[] {
@@ -260,22 +234,6 @@ export function jobsFor(toolchain: Toolchain): CiJob[] {
       ],
     },
     {
-      id: "legacy",
-      title: "Legacy regression: golden frames of existing SVG and template films",
-      // The first step rewrites the generated files the unit and journey tests may have left changed (what the `test:legacy` pre-hook does).
-      // Pin Fontconfig to RGB subpixel text rendering so local Linux runs reproduce CI baselines.
-      steps: [
-        { name: "ensure generated files", cmd: ensureGeneratedCmd, skip: notLinux },
-        {
-          name: "golden frames",
-          cmd: testCommand(toolchain, ["backend/journeys/**/*.golden.ts"]),
-          env: { ...softwareGl(), FONTCONFIG_FILE: path.join(ROOT, "scripts/golden-fonts.conf") },
-          skip: notLinux,
-          verdict: goldenVerdict,
-        },
-      ],
-    },
-    {
       id: "nightly",
       title: "Nightly: longer render with time, memory and bundle-size budgets",
       steps: [{ name: "render budget", cmd: cmd(["npx", "tsx", "scripts/nightly_budget.ts"], ["bun", "scripts/nightly_budget.ts"]), env: softwareGl() }],
@@ -290,7 +248,7 @@ export const TOOLCHAIN: Toolchain = activeToolchain(environment);
 export const JOBS: CiJob[] = jobsFor(TOOLCHAIN);
 
 /** The jobs `bun run ci` runs when none is named: everything a pull request runs. */
-export const PR_JOBS = ["static", "unit", "journeys", "legacy"];
+export const PR_JOBS = ["static", "unit", "journeys"];
 
 /** Resolves the bare program name `bun` to this runner's own Bun binary when it is not on PATH (Bun lifecycle scripts); other programs pass through. */
 function resolveProgram(program: string): string {
@@ -304,7 +262,6 @@ function resolveProgram(program: string): string {
 export function runStep(job: CiJob, step: CiStep): Promise<StepResult> {
   const reason = step.skip?.() ?? null;
   if (reason) return Promise.resolve({ job: job.id, step: step.name, status: "skipped", seconds: 0, note: reason });
-  step.verdict?.clear();
   const started = Date.now();
   return new Promise((resolve) => {
     const cmd = step.resolve ? step.resolve(step.cmd) : step.cmd;
@@ -358,11 +315,7 @@ export function runStep(job: CiJob, step: CiStep): Promise<StepResult> {
       }
       if (code !== 0) return done("failed", `exit ${code}`);
       if (todoNames.length) return done("failed", `${todoNames.length} unfinished journey cases; replace todos with enforced tests`);
-      if (!step.verdict) return done("passed");
-      const verdict = step.verdict.read();
-      if (!verdict) return done("failed", "exited 0 but left no verdict, so nothing is known to have been checked");
-      if (verdict.status === "not-covered") return done("not-covered", verdict.reason);
-      return done(verdict.status);
+      return done("passed");
     });
   });
 }
@@ -373,18 +326,16 @@ export function summaryTable(results: StepResult[]): string {
     const gaps = r.job === "journeys" && r.step === "journey tests" ? `KNOWN GAPS (todo): ${r.todoNames?.length ?? 0}: ${r.todoNames?.join(", ") || "none"}` : "";
     const j1Scope = r.job === "journeys" && r.step === "journey tests" ? "J1-END-TO-END-REVIEW: PR rendering is a contact-frame excerpt; full-film budgets run nightly; measured review and captain watch are separate." : "";
     const skips = r.skippedNames?.length ? `NOT COVERED (skipped): ${r.skippedNames.length}: ${r.skippedNames.join(", ")}` : "";
-    return `| ${r.job} | ${r.step} | ${r.status === "not-covered" ? "NOT COVERED" : r.status} | ${r.seconds.toFixed(1)}s | ${[r.note, gaps, j1Scope, skips].filter(Boolean).join("; ")} |`;
+    return `| ${r.job} | ${r.step} | ${r.status} | ${r.seconds.toFixed(1)}s | ${[r.note, gaps, j1Scope, skips].filter(Boolean).join("; ")} |`;
   });
   return ["| job | step | status | time | note |", "| --- | --- | --- | --- | --- |", ...rows].join("\n");
 }
 
-/** One sentence per step that compared nothing or had skipped tests, for the warning annotation and the job summary. */
+/** One sentence per step that had skipped tests, for the warning annotation and the job summary. */
 export function notCoveredNotices(results: StepResult[]): string[] {
-  const stepNotices = results.filter((r) => r.status === "not-covered").map((r) => `${r.job} / ${r.step} is NOT COVERED: ${r.note}`);
-  const skipNotices = results
+  return results
     .filter((r) => r.skippedNames && r.skippedNames.length > 0)
     .map((r) => `${r.job} / ${r.step} has ${r.skippedNames!.length} test(s) NOT COVERED: ${r.skippedNames!.join(", ")}`);
-  return [...stepNotices, ...skipNotices];
 }
 
 /** Formats todo journey cases for the console, GitHub warning annotation and job summary. */
@@ -427,7 +378,7 @@ export async function runJobs(ids: string[], options: { bail?: boolean; shard?: 
       const result = await runStep(job, runnable);
       banner("", false);
       results.push(result);
-      console.log(`[ci] ${job.id} / ${step.name}: ${result.status === "not-covered" ? "NOT COVERED" : result.status}${result.note ? ` (${result.note})` : ""} in ${result.seconds.toFixed(1)}s`);
+      console.log(`[ci] ${job.id} / ${step.name}: ${result.status}${result.note ? ` (${result.note})` : ""} in ${result.seconds.toFixed(1)}s`);
       if (result.status === "failed" && options.bail) return results;
     }
   }
@@ -468,7 +419,7 @@ async function main(): Promise<void> {
     const heading = shard ? `**${describeShardPlan(planJourneyShard(shard, ROOT)).split("\n")[0]}**\n\n` : "";
     fs.appendFileSync(environment.GITHUB_STEP_SUMMARY, `${heading}${table}\n`);
   }
-  // A check that compared nothing is never a pass line: a warning annotation, a note in the job summary, exit code still 0.
+  // Skipped tests are never a pass line: a warning annotation, a note in the job summary, exit code still 0.
   for (const text of notCoveredNotices(results)) {
     if (environment.GITHUB_ACTIONS === "true") console.log(`::warning title=NOT COVERED::${text}`);
     else console.warn(`[ci] WARNING ${text}`);

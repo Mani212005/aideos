@@ -1,7 +1,8 @@
 /**
  * File Description: Tests for the inset stage: the SVG geometry the inset rule measures with, the film schema's
- * stage: "inset" rules, and the guarantee that the editor preview and the Remotion export share one render tree.
- * Inputs and outputs: SVG snippets, film fixtures and rendered markup -> inset stage assertions.
+ * stage: "inset" rules, and the guarantee that the editor preview and the export draw one emitted Render IR (both stage
+ * `emitFilmIr`, backend/preview/previewEngine.ts and backend/nativeRenderer.ts) whose inset panel sits in its region.
+ * Inputs and outputs: SVG snippets, film fixtures and their emitted Render IR -> inset stage assertions.
  * Used by: npm test.
  */
 
@@ -9,16 +10,13 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import test from "node:test";
-import React from "react";
-import ReactDOMServer from "react-dom/server";
-import { Thumbnail } from "@remotion/player";
 import { TEST_VIDEOS_DIR } from "./testSupport/fixtureVideosDir";
+import { fakeMeasurer } from "./testSupport/nativeSceneFilm";
 import { parseFilm } from "../src/dl/schema";
-import { buildTimeline } from "../src/dl/camera";
 import { getInsetRegion } from "../src/dl/fullScreenHeroLayout";
 import { parseSvgDocument } from "../src/dl/scene/svgDocument";
-import { FilmView } from "../src/dl/Film";
-import { Video } from "../src/dl/Video";
+import { emitRenderIr } from "./renderIr/emit";
+import { loadSceneAssets } from "./scene/loadSceneAssets";
 import { apply, leafBounds, parseTransform } from "./designCheck/svgBounds";
 
 // Parses one SVG element out of a snippet and returns its local bounding box.
@@ -27,18 +25,24 @@ function boundsOf(markup: string) {
   return leafBounds(doc.children[0]);
 }
 
-// Extracts the panel rectangle from rendered HTML for an inset device container.
-function extractInsetRect(html: string): { x: number; y: number; w: number; h: number } | null {
-  const match = html.match(
-    /style="[^"]*position:absolute;left:([0-9.]+)px;top:([0-9.]+)px;width:([0-9.]+)px;height:([0-9.]+)px;[^"]*background:#141416[^"]*"/,
-  );
-  if (!match) return null;
-  return {
-    x: Number(match[1]),
-    y: Number(match[2]),
-    w: Number(match[3]),
-    h: Number(match[4]),
-  };
+/** A Render IR node as this test reads it: its kind, id, tracks, per-format placement and children. */
+interface IrNode {
+  kind: string;
+  id: string;
+  tracks?: Array<{ property: string }>;
+  placement?: Partial<Record<"long" | "reel", { x: number; y: number; w: number; h: number }>>;
+  children?: IrNode[];
+}
+
+// Lists every node of a Render IR node list, children included.
+function flatten(nodes: unknown): IrNode[] {
+  const list = (Array.isArray(nodes) ? nodes : [nodes]) as IrNode[];
+  return list.flatMap((n) => [n, ...flatten(n.children ?? [])]);
+}
+
+// Reads a node's placement box in one format, or undefined when it has none there.
+function placementOf(node: IrNode, format: "long" | "reel"): { x: number; y: number; w: number; h: number } | undefined {
+  return node.placement?.[format];
 }
 
 test("svg bounds: shapes are measured from their attributes, stroke included", () => {
@@ -73,77 +77,35 @@ test("film schema: a scene film accepts a one-device inset, and stage still defa
   assert.equal(parseFilm(film).shots[1].stage, "anchor");
 });
 
-test("render tree: the editor preview and the export both render FilmView, and FilmView draws the inset", () => {
+test("render tree: the editor preview and the export both draw the one emitted Render IR, and it draws the inset without dimming the scene", () => {
   const film = parseFilm(JSON.parse(fs.readFileSync(path.join(TEST_VIDEOS_DIR, "inset-stage/film.json"), "utf8")));
-  const timeline = buildTimeline(film);
-  const frameInsideInsetShot = 150;
+  const svgSources = loadSceneAssets(film.scene!).svgSources;
 
   for (const [format, width, height] of [["long", 1920, 1080], ["reel", 1080, 1920]] as const) {
     const expected = getInsetRegion(format, width, height);
+    const { ir } = emitRenderIr({ film, format, svgSources, measure: fakeMeasurer(), resolvePath: (p) => `/repo/${p}` });
+    const nodes = flatten(ir.overlay);
 
-    const previewHtml = ReactDOMServer.renderToStaticMarkup(
-      React.createElement(Thumbnail as React.ComponentType<any>, {
-        component: FilmView,
-        compositionWidth: width,
-        compositionHeight: height,
-        frameToDisplay: frameInsideInsetShot,
-        durationInFrames: 300,
-        fps: 30,
-        inputProps: {
-          film,
-          timeline,
-          accent: film.accent,
-          showGrid: false,
-          showRail: true,
-          includeAudio: false,
-        },
-      }),
-    );
+    const panel = nodes.find((n) => n.kind === "rect" && n.id.endsWith("-panel"));
+    assert.ok(panel, `the ${format} document must draw an inset device panel`);
+    const rect = placementOf(panel, format);
+    assert.ok(rect, `the ${format} inset panel is placed in ${format}`);
+    assert.ok(Math.abs(rect.x - expected.x) < 1e-4, `panel x matches getInsetRegion for ${format}`);
+    assert.ok(Math.abs(rect.y - expected.y) < 1e-4, `panel y matches getInsetRegion for ${format}`);
+    assert.ok(Math.abs(rect.w - expected.w) < 1e-4, `panel width matches getInsetRegion for ${format}`);
+    assert.ok(Math.abs(rect.h - expected.h) < 1e-4, `panel height matches getInsetRegion for ${format}`);
 
-    const exportHtml = ReactDOMServer.renderToStaticMarkup(
-      React.createElement(Thumbnail as React.ComponentType<any>, {
-        component: Video,
-        compositionWidth: width,
-        compositionHeight: height,
-        frameToDisplay: frameInsideInsetShot,
-        durationInFrames: 300,
-        fps: 30,
-        inputProps: {
-          film,
-          timeline,
-          accent: film.accent,
-          showGrid: false,
-          showRail: true,
-        },
-      }),
-    );
+    const stage = flatten(ir.stage);
+    assert.ok(stage.some((n) => n.kind === "svg" && n.id === "asset-rack"), `the ${format} document must include the scene stage`);
+    for (const node of stage) {
+      assert.ok(!(node.tracks ?? []).some((t) => t.property === "opacity"), `${format} scene stage node ${node.id} must not be dimmed by an opacity track`);
+    }
 
-    const previewRect = extractInsetRect(previewHtml);
-    const exportRect = extractInsetRect(exportHtml);
-
-    assert.ok(previewRect, `Preview must render an inset device panel for format ${format}`);
-    assert.ok(exportRect, `Export must render an inset device panel for format ${format}`);
-
-    assert.ok(Math.abs(previewRect.x - expected.x) < 1e-4, `preview x matches getInsetRegion for ${format}`);
-    assert.ok(Math.abs(previewRect.y - expected.y) < 1e-4, `preview y matches getInsetRegion for ${format}`);
-    assert.ok(Math.abs(previewRect.w - expected.w) < 1e-4, `preview width matches getInsetRegion for ${format}`);
-    assert.ok(Math.abs(previewRect.h - expected.h) < 1e-4, `preview height matches getInsetRegion for ${format}`);
-
-    assert.deepEqual(previewRect, exportRect, `Preview and export must produce identical panel geometry for ${format}`);
-
-    for (const [name, html] of [["preview", previewHtml], ["export", exportHtml]] as const) {
-      assert.ok(html.includes("<svg") && html.includes('id="entity-rack"'), `${name} must include the scene stage markup`);
-      const svgTagIndex = html.indexOf("<svg");
-      const immediateSvgContainer = html.slice(Math.max(0, svgTagIndex - 300), svgTagIndex);
-      assert.ok(!immediateSvgContainer.includes("opacity:"), `${name} scene stage must not be wrapped in an opacity dimming layer`);
-
-      const margin = format === "reel" ? { left: 64, right: 64, top: 160, bottom: 384 } : { left: 96, right: 96, top: 96, bottom: 96 };
-      const targetSafeW = width - margin.left - margin.right;
-      const targetSafeH = height - margin.top - margin.bottom;
-      assert.ok(
-        !html.includes(`left:${margin.left}px;top:${margin.top}px;width:${targetSafeW}px;height:${targetSafeH}px`),
-        `${name} must not render a full-frame panel covering the target safe area for ${format}`,
-      );
+    const margin = format === "reel" ? { left: 64, right: 64, top: 160, bottom: 384 } : { left: 96, right: 96, top: 96, bottom: 96 };
+    const safe = { x: margin.left, y: margin.top, w: width - margin.left - margin.right, h: height - margin.top - margin.bottom };
+    for (const node of nodes.filter((n) => n.kind === "rect")) {
+      const box = placementOf(node, format);
+      assert.ok(!box || !(box.x === safe.x && box.y === safe.y && box.w === safe.w && box.h === safe.h), `${node.id} must not be a full-frame panel covering the target safe area for ${format}`);
     }
   }
 });

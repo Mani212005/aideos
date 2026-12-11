@@ -1,20 +1,19 @@
 /**
- * File Description: Enforces J5 three-character production, J3 native preview/export parity and J8 unavailable-WebGL behaviour on one short shared stage production. The Studio preview is drawn by the native renderer (slice 8), so the export side of J3 is the native export path (a cold `aideos-render` frame), the engine the preview must equal: the P4.5 decision kept a Remotion export as the oracle only while the preview ran three.js. The native frames of this film family are checked against the native goldens by native_character_goldens.journey.ts.
- * Inputs and outputs: Iona, Pip and Marlo specs plus the receive fixture -> both-format clips, independent contact ownership, matching preview pixels, the named Remotion export refusal without WebGL, and a native preview that needs no WebGL.
+ * File Description: Enforces J5 three-character production, J3 native preview/export parity and J8 unavailable-WebGL behaviour (the native preview needs no WebGL) on one short shared stage production. The Studio preview is drawn by the native renderer (slice 8), so the export side of J3 is the native export path (a cold `aideos-render` frame), the engine the preview must equal: the P4.5 decision kept a Remotion export as the oracle only while the preview ran three.js. The native frames of this film family are checked against the native goldens by native_character_goldens.journey.ts.
+ * Inputs and outputs: Iona, Pip and Marlo specs plus the receive fixture -> both-format clips, independent contact ownership, matching preview pixels, and a native preview that needs no WebGL.
  * Used by: npm run test:journeys and npm run ci journeys; concurrency 2 and short frame ranges only.
  */
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
-import { ensureBrowser } from "@remotion/renderer";
 import { journey, decodeFrame, frameDiff, probeVideo, type Rgb } from "./harness";
 import { produceIona } from "./ionaFilm";
-import { openFilm } from "./remotionFrames";
 import { openNativeExport, openPlayer, previewSsim, PREVIEW_SSIM_MIN } from "./playerFrames";
 import { readFilm } from "../pipeline/filmStore";
 import { checkLookPlanById } from "../lookPlan/check";
 import { THREE_CHARACTERS, copyCharacterSpecs, editDesignForThreeCharacters, editLookForThreeCharacters } from "../testSupport/characterFilms";
 import { getVideosDir } from "../videoPackageLoader";
+import { findChromeBinary } from "../scene/chromeBinary";
 import { prepareStageFacts } from "../../src/dl/scene/stageFacts";
 import type { Scene } from "../../src/dl/scene/types";
 
@@ -171,20 +170,14 @@ journey("J3 the native Studio preview matches exported pixels at the same absolu
   }
 });
 
-journey("J8 no WebGL gives a named export refusal, never a blank successful frame, and the native preview still draws the exact frame", async (ctx) => {
+journey("J8 a browser without WebGL still shows the exact frame in the native preview, as the native export draws it", async (ctx) => {
   const { contactFrame } = await produced();
-  const chrome = await ensureBrowser();
-  assert.ok("path" in chrome, "Remotion's pinned browser must be available");
-  // Remotion has no disable-WebGL option. Pass Chrome's real flag through a temporary executable.
+  const chrome = findChromeBinary();
+  assert.ok(chrome, "a Chrome or Chromium binary must be available for the preview");
+  // Chrome's real flag, passed through a temporary executable.
   const executable = path.join(ctx.workDir, "chrome-no-webgl");
-  const quoted = `'${chrome.path.replace(/'/g, "'\\''")}'`;
+  const quoted = `'${chrome.replace(/'/g, "'\\''")}'`;
   fs.writeFileSync(executable, `#!/bin/sh\nexec ${quoted} --disable-webgl "$@"\n`, { mode: 0o755 });
-  const exported = await openFilm(SLUG, { browserExecutable: executable, ownStillBrowser: true });
-  const output = path.join(ctx.workDir, "must-not-render.png");
-  try {
-    await assert.rejects(exported.still("Long", contactFrame, output), /Three stage .*WebGL could not start/);
-    assert.equal(fs.existsSync(output), false, "an unavailable stage must not emit a successful image");
-  } finally { await exported.close(); }
   // The Studio preview is drawn by the native renderer on the server, so a browser without WebGL shows the exact frame.
   const player = await openPlayer(SLUG, "Long", { browserExecutable: executable, initialFrame: contactFrame });
   try {

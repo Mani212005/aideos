@@ -13,10 +13,10 @@ import path from "node:path";
 const ROOT = repositoryRoot;
 
 /** Scripts whose quoted globs select the test files they run. */
-export const TEST_SCRIPTS = ["test", "test:journeys", "test:legacy", "test:live", "test:visual"];
+export const TEST_SCRIPTS = ["test", "test:journeys", "test:live", "test:visual"];
 
 /** What makes a file a test file: the suffixes the CI layers and opt-in live checks use. */
-export const TEST_FILE = /\.(test|journey|golden|live)\.(ts|tsx|mjs)$/;
+export const TEST_FILE = /\.(test|journey|live)\.(ts|tsx|mjs)$/;
 
 /** Turns a shell-style glob (`*` within a folder, `**` across folders) into an anchored regex. */
 export function globToRegExp(glob: string): RegExp {
@@ -46,7 +46,7 @@ export function patternsFromScripts(scripts: Record<string, string>): string[] {
     if (!line) continue;
     for (const token of line.match(/"[^"]+"|'[^']+'|\S+/g) ?? []) {
       const bare = token.replace(/^["']|["']$/g, "");
-      if (TEST_FILE.test(bare) || /\*.*\.(test|journey|golden|live)\.(ts|tsx|mjs)$/.test(bare)) patterns.push(bare);
+      if (TEST_FILE.test(bare) || /\*.*\.(test|journey|live)\.(ts|tsx|mjs)$/.test(bare)) patterns.push(bare);
     }
   }
   return patterns;
@@ -65,7 +65,7 @@ function main(): void {
   const orphans = findOrphans(files, patternsFromScripts(pkg.scripts));
   if (orphans.length) {
     console.error(`[tests-wired] ${orphans.length} test file(s) are not run by any package.json test script:\n  ${orphans.join("\n  ")}`);
-    console.error("[tests-wired] place unit tests under backend/ or scripts/ as *.test.ts, journeys as backend/journeys/*.journey.ts, goldens as *.golden.ts");
+    console.error("[tests-wired] place unit tests under backend/ or scripts/ as *.test.ts, and journeys as backend/journeys/*.journey.ts");
     process.exit(1);
   }
   console.log(`[tests-wired] all tracked test files are run by a package.json script.`);

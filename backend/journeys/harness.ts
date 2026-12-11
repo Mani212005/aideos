@@ -1,7 +1,7 @@
 /**
  * File Description: Shared harness for headless user-journey and golden-frame tests: a disk-headroom guard, active-film restore, temp-leak accounting, ffmpeg frame decode and comparison, and failure artifacts that CI uploads. A journey test is written as `journey("J1 ...", async (ctx) => {...})` and gets cleanup and artifacts for free.
  * Inputs and outputs: test bodies, mp4 and png files -> node:test results, decoded frames, pixel statistics and saved failure evidence under .ci-artifacts/.
- * Used by: backend/journeys/*.journey.ts, backend/journeys/*.golden.ts, backend/journeys/harness.test.ts, docs/CI.md.
+ * Used by: backend/journeys/*.journey.ts, backend/journeys/nativeGoldens.ts, backend/journeys/harness.test.ts, docs/CI.md.
  */
 
 import "../testSupport/fixtureVideosDir";

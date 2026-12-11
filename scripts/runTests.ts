@@ -4,7 +4,7 @@
  * on the npm path, so `npm test` needs no bun and `bun run test` needs no extra setup.
  * Inputs and outputs: test files or globs as arguments (a leading --tap prints TAP on the npm path) plus AIDEOS_TOOLCHAIN and npm_config_user_agent -> the test output on
  * inherited stdio and the test command's exit code (1 when it cannot start).
- * Used by: the test, test:journeys, test:live, test:legacy, test:visual and goldens:update scripts of package.json.
+ * Used by: the test, test:journeys, test:live and test:visual scripts of package.json.
  */
 
 import { spawnSync } from "node:child_process";

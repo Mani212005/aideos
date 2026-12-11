@@ -1,7 +1,7 @@
 /**
  * File Description: Type declarations for audioLibraryOverride.mjs.
  * Inputs and outputs: none -> types for the audio library bundle override helpers.
- * Used by: remotion.config.ts, backend/journeys/remotionFrames.ts.
+ * Used by: remotion.config.ts.
  */
 
 import type { WebpackOverrideFn } from "@remotion/bundler";
