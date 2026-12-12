@@ -1448,14 +1448,16 @@ function setupApiMiddlewares(server: { middlewares: any; httpServer?: { address(
               const out = execFileSyncBounded('ffprobe', [
                 '-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=width,height,r_frame_rate',
                 '-of', 'csv=s=x:p=0', filePath,
-              ], { encoding: 'utf8', stdio: 'pipe' });
-              const [w, h, rate] = out.trim().split('x');
-              width = Number(w);
-              height = Number(h);
-              if (!(width > 0 && height > 0)) throw new Error('ffprobe returned no video dimensions');
-              const [num, den] = (rate ?? '').split('/').map(Number);
-              if (num > 0 && den > 0) fps = num / den;
-              else console.warn('[Studio] Unknown frame rate for', storedName);
+              ], { encoding: 'utf8', stdio: 'pipe' }).trim();
+              if (out) {
+                const [w, h, rate] = out.split('x');
+                width = Number(w);
+                height = Number(h);
+                if (!(width > 0 && height > 0)) throw new Error(`Could not read the video size of ${storedName}`);
+                const [num, den] = (rate ?? '').split('/').map(Number);
+                if (num > 0 && den > 0) fps = num / den;
+                else console.warn('[Studio] Unknown frame rate for', storedName);
+              }
             }
 
             sendJson(res, 200, {
