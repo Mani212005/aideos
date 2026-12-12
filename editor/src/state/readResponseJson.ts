@@ -1,7 +1,7 @@
 /**
  * File Description: Reads a Studio API response body as JSON while keeping the HTTP status usable on error pages.
  * Inputs and outputs: fetch Response -> parsed JSON body, or null for an error response whose body is not JSON.
- * Used by: readStory and the film load and save calls in useFilmProject.
+ * Used by: readStory, the ScriptEditor narration poll, and the film load and save calls in useFilmProject.
  */
 
 // A failed response with a non-JSON body (a proxy error page) yields null so the caller can name the status.

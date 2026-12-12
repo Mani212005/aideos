@@ -39,6 +39,7 @@ import { autoPromptBadge, createSingleFlight } from "../state/autoPromptState";
 import { generateAgentPrompt } from "../../../backend/scriptIntake";
 import { useFilmSave } from "../state/FilmSaveContext";
 import { readStory } from "../state/readStory";
+import { readResponseJson } from "../state/readResponseJson";
 import { narrationLines, scriptToStory, storyToScript } from "../../../backend/storyScript";
 import type { StoryParagraph, StorySection } from "../../../backend/storyScript";
 import { formatTimecode } from "../utils/time";
@@ -491,8 +492,9 @@ export function ScriptEditor({
    */
   const syncNarration = async (adopt: boolean) => {
     const res = await fetch(`/api/narration/${film.id}?voice=${encodeURIComponent(selectedVoice)}`);
-    if (!res.ok) return;
-    const data: NarrationState & { ok: boolean } = await res.json();
+    if (res.status === 404) return;
+    const data = (await readResponseJson(res)) as (NarrationState & { ok?: boolean; error?: string }) | null;
+    if (!res.ok || !data) throw new Error(data?.error || `Narration request failed (${res.status})`);
     setNarration({
       revision: data.revision,
       entries: data.entries,
