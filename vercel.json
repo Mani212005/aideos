@@ -10,6 +10,10 @@
       "destination": "https://aideos-backend.onrender.com/api/:path*"
     },
     {
+      "source": "/examples/:slug/visuals/:path*",
+      "destination": "https://aideos-backend.onrender.com/examples/:slug/visuals/:path*"
+    },
+    {
       "source": "/videos/:path*",
       "destination": "https://aideos-backend.onrender.com/videos/:path*"
     },
