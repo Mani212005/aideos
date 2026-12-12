@@ -115,7 +115,12 @@ Every lens reads and writes the film through one state layer, described in `edit
 - `/api/media/upload` (`editor/vite.config.ts`) probes width/height/fps for a video via a second
   `ffprobe` call and returns them alongside `duration`; `AssetBin`'s `MediaAsset` and `EditStage`'s
   `insertAsset` thread `width`/`height` through to `importMediaAssetToLayeredFilm` so an imported
-  video's dimensions are known without re-probing. The route never overwrites a file: a taken name
+  video's dimensions are known without re-probing. `duration` comes from `probeDuration`
+  (`backend/media/probe.ts`), which falls back to stream and packet times for a container that states
+  no duration (a MediaRecorder WebM); there is no default length. A video container with no video
+  stream (audio-only WebM or MP4) still imports, with no width or height. When probing fails the route
+  deletes the bytes this upload wrote and answers 503 if ffprobe could not run or timed out, else 422
+  (the file is unreadable); neither message carries a server path. The route never overwrites a file: a taken name
   with different bytes is stored under a versioned name that the response returns as `id` and
   `filename` (see `docs/USER_ASSETS.md`).
 

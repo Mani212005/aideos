@@ -246,7 +246,9 @@ export function createPreviewEngine(options: PreviewEngineOptions = {}) {
       const [oldest] = sessions.values();
       sessions.delete(oldest.id);
       if (latest.get(oldest.baseId) === oldest.id) latest.delete(oldest.baseId);
-      void worker.request({ op: "unload", key: oldest.id }, TIMEOUT_MS.widths).catch(() => undefined);
+      void worker.request({ op: "unload", key: oldest.id }, TIMEOUT_MS.widths).catch((error) => {
+        console.warn(`[Preview] Could not unload session ${oldest.id}`, error);
+      });
       fs.rmSync(oldest.dir, { recursive: true, force: true });
     }
   };

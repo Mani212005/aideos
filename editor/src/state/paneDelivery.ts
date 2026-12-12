@@ -35,8 +35,9 @@ export function usePaneDelivery(initial: PaneDeliveryView | null | undefined): P
         if (stopped) return;
         setLive({ ...entry, duplicate: Boolean(initial.duplicate) });
         if (entry.state === "sent" || entry.state === "failed") window.clearInterval(timer);
-      } catch {
-        // The server restarted or forgot the entry: keep the last state we saw and stop asking.
+      } catch (error) {
+        if (!stopped) console.warn("[Studio] Could not follow prompt delivery", error);
+        // Losing the status connection does not prove the delivery failed.
         window.clearInterval(timer);
       }
     }, POLL_MS);
