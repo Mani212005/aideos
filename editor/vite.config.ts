@@ -471,6 +471,39 @@ async function startBrollJob(filmId: string, shotId: string, promptText: string,
 
 let filmWatcher: fs.FSWatcher | null = null;
 const debounceTimers = new Map<string, NodeJS.Timeout>();
+const FILM_WATCHER_RETRY_DELAY_MS = 1000;
+const FILM_WATCHER_MAX_RESTARTS = 5;
+const FILM_WATCHER_HEALTHY_RESET_MS = 60_000;
+let filmWatcherRestarts = 0;
+let filmWatcherAttachedAt = 0;
+
+// Closes a failed film watcher and re-attaches it after a short delay, at most a bounded number of times in a row without a healthy minute, while the videos directory exists
+function handleFilmWatcherError(failed: fs.FSWatcher, error: unknown): void {
+  const reason = error instanceof Error ? error.message : String(error);
+  console.warn(`[filmWatcher] Watcher on the videos directory failed: ${reason}`);
+  try {
+    failed.close();
+  } catch (closeError) {
+    console.warn(`[filmWatcher] Could not close the failed watcher: ${closeError instanceof Error ? closeError.message : String(closeError)}`);
+  }
+  if (filmWatcher === failed) filmWatcher = null;
+  if (Date.now() - filmWatcherAttachedAt >= FILM_WATCHER_HEALTHY_RESET_MS) filmWatcherRestarts = 0;
+  if (filmWatcherRestarts >= FILM_WATCHER_MAX_RESTARTS) {
+    console.warn(`[filmWatcher] Gave up re-attaching after ${FILM_WATCHER_MAX_RESTARTS} failures in a row; external film.json edits will not reach the studio until restart.`);
+    return;
+  }
+  filmWatcherRestarts += 1;
+  const timer = setTimeout(() => {
+    if (filmWatcher) return;
+    if (!fs.existsSync(videosDir)) {
+      console.warn('[filmWatcher] Videos directory is gone; not re-attaching the watcher.');
+      return;
+    }
+    startFilmWatcher();
+    if (filmWatcher) console.warn(`[filmWatcher] Re-attached the watcher on the videos directory (attempt ${filmWatcherRestarts} of ${FILM_WATCHER_MAX_RESTARTS}).`);
+  }, FILM_WATCHER_RETRY_DELAY_MS);
+  if (typeof timer.unref === 'function') timer.unref();
+}
 
 // Watches the videos directory for external modifications to film.json and broadcasts updates
 function startFilmWatcher(): void {
@@ -485,7 +518,7 @@ function startFilmWatcher(): void {
   }
 
   try {
-    filmWatcher = fs.watch(videosDir, { recursive: true }, (_eventType, filename) => {
+    const watcher = fs.watch(videosDir, { recursive: true }, (_eventType, filename) => {
       if (!filename || !filename.endsWith('film.json')) return;
       const parts = filename.split(/[/\\]/);
       const slug = parts.length > 1 ? parts[0] : null;
@@ -517,8 +550,11 @@ function startFilmWatcher(): void {
       debounceTimers.set(slug, timer);
     });
 
-    if (filmWatcher && typeof filmWatcher.unref === 'function') {
-      filmWatcher.unref();
+    filmWatcher = watcher;
+    filmWatcherAttachedAt = Date.now();
+    watcher.on('error', error => handleFilmWatcherError(watcher, error));
+    if (typeof watcher.unref === 'function') {
+      watcher.unref();
     }
   } catch (err) {
     console.warn('[filmWatcher] Could not attach watcher on videos directory:', err);
@@ -1916,8 +1952,18 @@ function setupApiMiddlewares(server: { middlewares: any; httpServer?: { address(
             if (generated) {
               if (script) writeScriptWithLog(pkgDir, plainTextToTaggedScript(script));
 
-              // Measure exact audio duration via ffprobe
-              const measuredDuration = Number(probeDuration(publicPath).toFixed(3));
+              // Measure exact audio duration via ffprobe; on failure keep the published audio and leave film.json untouched
+              let probedDuration: number;
+              try {
+                probedDuration = probeDuration(publicPath);
+              } catch (probeErr) {
+                console.warn('[TTS] Could not measure the published voiceover duration:', probeErr);
+                sendJson(res, 500, {
+                  error: 'The voiceover was generated, but its duration could not be measured, so the film was not updated. Try again.',
+                });
+                return;
+              }
+              const measuredDuration = Number(probedDuration.toFixed(3));
 
               // Automatically scale film shot durations to match the newly synthesized audio (Axiom 2 / D4 Master Clock Invariant)
               let updatedFilm: Film | undefined = undefined;

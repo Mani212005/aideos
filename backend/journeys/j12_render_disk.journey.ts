@@ -38,10 +38,14 @@ journey("J12 the native disk estimate covers a real render's peak bytes and refu
 
   // Render the window and watch everything the render writes: the staged package and the encoded file.
   let peak = 0;
+  let warnedAboutSample = false;
   const poll = setInterval(() => {
     try {
       peak = Math.max(peak, sizeOf(renderDir));
-    } catch {}
+    } catch (error) {
+      if (!warnedAboutSample) console.warn("Could not sample render directory size", error);
+      warnedAboutSample = true;
+    }
   }, 100);
   const renderer = createNativeRenderer({}, { statfs: () => ({ bavail: 100 * 1024, bsize: MIB }) });
   try {

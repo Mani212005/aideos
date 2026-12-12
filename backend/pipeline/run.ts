@@ -311,7 +311,9 @@ export async function runProduction(
           `Progress: ${progress !== undefined ? `${(progress * 100).toFixed(0)}%` : status}`,
         ],
       });
-    } catch (_) {}
+    } catch (error) {
+      console.warn(`Could not record production progress for ${slug} at ${stage}`, error);
+    }
   };
 
   /**

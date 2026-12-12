@@ -278,7 +278,11 @@ export function runStep(job: CiJob, step: CiStep): Promise<StepResult> {
     // Removes the temporary journey TODO report directory if it exists.
     const cleanup = () => {
       if (reportDir) {
-        try { fs.rmSync(reportDir, { recursive: true, force: true }); } catch {}
+        try {
+          fs.rmSync(reportDir, { recursive: true, force: true });
+        } catch (error) {
+          console.warn("Could not remove the journey report directory", reportDir, error);
+        }
       }
     };
     if (reportDir) process.once("exit", cleanup);

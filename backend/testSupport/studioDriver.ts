@@ -243,7 +243,9 @@ export class StudioPage {
       if (ws) {
         try {
           ws.close();
-        } catch {}
+        } catch (closeError) {
+          console.warn("Could not close the Chrome debugger after startup failed", closeError);
+        }
       }
       if (browser) {
         try {
@@ -254,7 +256,9 @@ export class StudioPage {
       }
       try {
         fs.rmSync(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
-      } catch {}
+      } catch (cleanupError) {
+        console.warn("Could not remove the temporary Chrome profile", profile, cleanupError);
+      }
       throw err;
     }
   }
