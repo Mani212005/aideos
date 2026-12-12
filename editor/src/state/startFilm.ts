@@ -71,7 +71,12 @@ export async function startFilm(story: string, taken: readonly string[]): Promis
       used.push(id);
       continue;
     }
-    const data = (await res.json().catch(() => null)) as { film?: Film; error?: string } | null;
+    let data: { film?: Film; error?: string } | null;
+    try {
+      data = await res.json();
+    } catch {
+      throw new Error(`Start failed (${res.status}): the server returned an invalid response.`);
+    }
     if (!res.ok || !data?.film) throw new Error(data?.error ?? `Start failed (${res.status}).`);
     return data.film;
   }

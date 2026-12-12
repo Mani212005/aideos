@@ -15,16 +15,17 @@ async function readState(id: string, signal: AbortSignal): Promise<CheckState | 
   try {
     const filmRes = await fetch(`/api/films/${encodeURIComponent(id)}`, { signal });
     const body = (await filmRes.json()) as { film?: unknown };
-    if (!filmRes.ok || !body.film) return null;
+    if (!filmRes.ok || !body.film) throw new Error(`Film unavailable (${filmRes.status})`);
     const res = await fetch(`/api/acceptance/${encodeURIComponent(id)}?format=long`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ film: body.film }),
       signal,
     });
-    if (!res.ok) return null;
+    if (!res.ok) throw new Error(`Check unavailable (${res.status})`);
     return ((await res.json()) as { check?: CheckView }).check?.state ?? null;
-  } catch {
+  } catch (error) {
+    if (!signal.aborted) console.warn(`[Studio] Could not load Check state for ${id}`, error);
     return null;
   }
 }

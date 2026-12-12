@@ -133,7 +133,11 @@ function useTrace(open: boolean): { steps: TraceStep[]; clear: () => void } {
   // Clears the list here and on the server.
   const clear = useCallback(() => {
     setSteps([]);
-    void fetch("/api/agent/trace", { method: "DELETE" }).catch(() => undefined);
+    void fetch("/api/agent/trace", { method: "DELETE" })
+      .then((res) => {
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      })
+      .catch((error) => console.warn("[Studio] Could not clear the server trace", error));
   }, []);
   return { steps, clear };
 }

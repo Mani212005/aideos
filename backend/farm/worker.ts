@@ -224,6 +224,8 @@ export function createWorker(options: WorkerOptions) {
     let peakDisk = 0;
     let peakMemory = 0;
     let lineChain: Promise<void> = Promise.resolve();
+    let logFailed = false;
+    let heartbeatFailed = false;
 
     /** Closes the current phase and opens the next; "done" closes without opening. */
     const stage = (name: string): void => {
@@ -235,7 +237,12 @@ export function createWorker(options: WorkerOptions) {
     };
     /** Appends to the task log; lines keep their order. */
     const log = (eventName: string, data: Record<string, unknown> = {}): void => {
-      lineChain = lineChain.then(() => queue.log(task.id, { worker: id, attempt: token.attempt, event: eventName, data })).catch(() => {});
+      lineChain = lineChain
+        .then(() => queue.log(task.id, { worker: id, attempt: token.attempt, event: eventName, data }))
+        .catch((error) => {
+          if (!logFailed) console.warn(`[Farm] Could not log ${task.id} attempt ${token.attempt}`, error);
+          logFailed = true;
+        });
     };
     /** Samples the attempt directory and memory; aborts the task over budget. */
     const sample = (): void => {
@@ -257,7 +264,11 @@ export function createWorker(options: WorkerOptions) {
           if (!ok && !controller.signal.aborted) controller.abort(new LeaseLostError(task.id));
           return queue.workerHeartbeat(id);
         })
-        .catch(() => {})
+        .then(() => { heartbeatFailed = false; })
+        .catch((error) => {
+          if (!heartbeatFailed) console.warn(`[Farm] Heartbeat failed for ${task.id}`, error);
+          heartbeatFailed = true;
+        })
         .finally(() => {
           beating = false;
         });
@@ -345,8 +356,8 @@ export function createWorker(options: WorkerOptions) {
       currentDir = undefined;
       tasksRun++;
       cache.evict();
+      log("attempt_cleaned", { tempBytesRemoved: bytes, tempBytesLeft: directoryBytes(attemptDir), peakDiskBytes: peakDisk, peakMemoryBytes: peakMemory });
       await lineChain;
-      await queue.log(task.id, { worker: id, attempt: token.attempt, event: "attempt_cleaned", data: { tempBytesRemoved: bytes, tempBytesLeft: directoryBytes(attemptDir), peakDiskBytes: peakDisk, peakMemoryBytes: peakMemory } }).catch(() => {});
     }
   };
 
@@ -406,7 +417,7 @@ export function createWorker(options: WorkerOptions) {
     async shutdown(): Promise<void> {
       stopping = true;
       fs.rmSync(workerDir, { recursive: true, force: true, maxRetries: 3 });
-      await queue.stopWorker(id).catch(() => {});
+      await queue.stopWorker(id).catch((error) => console.warn(`[Farm] Could not deregister ${id}`, error));
     },
 
     /** How many tasks this worker has run, for tests and logs. */

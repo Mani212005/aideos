@@ -181,13 +181,13 @@ export function createPreviewController(initialFrame = 0): PreviewController {
     if (!audio) return;
     try {
       ensureGraph();
-    } catch {
-      /* A browser without Web Audio still plays the element directly. */
+    } catch (error) {
+      console.warn("[Preview] Using direct audio playback without Web Audio", error);
     }
-    void context?.resume().catch(() => undefined);
+    void context?.resume().catch((error) => console.warn("[Preview] Audio resume failed", error));
     audio.currentTime = frame / (timing.fps || 30);
-    void audio.play().catch(() => {
-      /* Autoplay refused or the track failed to load: the page clock keeps the picture moving. */
+    void audio.play().catch((error) => {
+      if (error?.name !== "AbortError") console.warn("[Preview] Continuing without audio", error);
     });
   };
 
@@ -262,7 +262,7 @@ export function createPreviewController(initialFrame = 0): PreviewController {
     release: () => {
       if (playing) stop();
       source?.disconnect();
-      void context?.close().catch(() => undefined);
+      void context?.close().catch((error) => console.warn("[Preview] Audio close failed", error));
       context = null;
       gain = null;
       source = null;

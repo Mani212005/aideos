@@ -29,7 +29,8 @@ import type { AddressInfo } from 'node:net'
 import fs from 'node:fs'
 import path from 'node:path'
 import { pipeline } from 'node:stream'
-import { spawnSyncBounded } from '../backend/proc.ts'
+import { execFileSyncBounded } from '../backend/proc.ts'
+import { readTranscriptWords } from '../backend/transcribe.ts'
 import { applyCaptionPlacementDraft } from '../backend/designCheck/captionPlacement.ts';
 import { checkCaptionPlacementDraftAsync } from '../backend/designCheck/captionPlacementDraft.ts';
 import { filmSchema } from '../src/dl/schema.ts'
@@ -98,7 +99,7 @@ import { writablePackageDir } from '../backend/assets/package.ts'
 import { listAssets } from '../backend/assets/store.ts'
 import { receiveAssetUpload } from '../backend/assets/upload.ts'
 import { storeUploadedMedia } from '../backend/media/uploadStore.ts'
-import { bodyLimitFor, declaredBodyTooLarge, isSafeId, readJsonBody, resolveInside, safeDecodeURIComponent, SAFE_ID } from '../backend/studioRequest.ts'
+import { BodyTooLargeError, bodyLimitFor, declaredBodyTooLarge, isSafeId, readJsonBody, resolveInside, safeDecodeURIComponent, SAFE_ID } from '../backend/studioRequest.ts'
 import { readNarrationLog, readScriptText, syncNarrationLog } from '../backend/narrationLog.ts'
 import { recordedStatus, synthesizeLines, resampleLinear, voiceLinesDir, pacedVoiceKey, unpacedVoiceKey, lineSpeakerKeys, narratingVoiceKey, studioSpeakersKey, type SpokenLine } from '../backend/voiceLines.ts'
 import { NARRATION_RATE } from '../src/dl/pacingProfile.ts'
@@ -165,6 +166,21 @@ function mapStoredVoiceToStudioId(raw: string): string | null {
   return null;
 }
 
+// Read the clock from the media itself and reject an empty or invalid probe result.
+function mediaDuration(file: string): number {
+  const value = execFileSyncBounded('ffprobe', [
+    '-v', 'error', '-show_entries', 'format=duration', '-of', 'default=noprint_wrappers=1:nokey=1', file,
+  ], { encoding: 'utf8', stdio: 'pipe' });
+  const seconds = Number(value.trim());
+  if (!Number.isFinite(seconds) || seconds <= 0) throw new Error('ffprobe returned no positive duration');
+  return seconds;
+}
+
+// Optional voice metadata can disappear during a rebuild. Other failures need a diagnostic.
+function warnOnReadFailure(file: string, error: unknown): void {
+  if ((error as NodeJS.ErrnoException)?.code !== 'ENOENT') console.warn('[Studio] Could not read', file, error);
+}
+
 // Detects the voice an existing project previously chose, or null for a new project without prior narration.
 function detectProjectVoice(pkgDir: string, film: Film | null): string | null {
   if (film?.voiceover?.voice && film.voiceover.voice.trim()) {
@@ -178,8 +194,8 @@ function detectProjectVoice(pkgDir: string, film: Film | null): string | null {
         const mapped = mapStoredVoiceToStudioId(narration.ttsBackend);
         if (mapped) return mapped;
       }
-    } catch {
-      // Ignore corrupt narration metadata and fall through.
+    } catch (error) {
+      warnOnReadFailure(narrationPath, error);
     }
   }
   const linesDir = voiceLinesDir(pkgDir);
@@ -197,12 +213,12 @@ function detectProjectVoice(pkgDir: string, film: Film | null): string | null {
             const mapped = mapStoredVoiceToStudioId(meta.voiceKey);
             if (mapped) return mapped;
           }
-        } catch {
-          // Skip unreadable line entries.
+        } catch (error) {
+          warnOnReadFailure(entry.file, error);
         }
       }
-    } catch {
-      // Ignore unreadable directory.
+    } catch (error) {
+      warnOnReadFailure(linesDir, error);
     }
   }
   return null;
@@ -471,7 +487,8 @@ function startFilmWatcher(): void {
   if (!fs.existsSync(videosDir)) {
     try {
       fs.mkdirSync(videosDir, { recursive: true });
-    } catch (_) {
+    } catch (error) {
+      console.warn('[filmWatcher] Could not create the package directory:', error);
       return;
     }
   }
@@ -489,7 +506,6 @@ function startFilmWatcher(): void {
       const timer = setTimeout(() => {
         debounceTimers.delete(slug);
         const filmPath = path.join(videosDir, slug, 'film.json');
-        if (!fs.existsSync(filmPath)) return;
         try {
           const raw = fs.readFileSync(filmPath, 'utf8');
           const rev = filmRevision(raw);
@@ -498,8 +514,12 @@ function startFilmWatcher(): void {
           const parsed = filmSchema.safeParse(parsedJson);
           if (parsed.success) {
             traceBus.notifyFilmUpdated(slug, parsed.data, rev);
+          } else {
+            console.warn('[filmWatcher] Invalid film', slug, parsed.error.issues);
           }
-        } catch (_) {}
+        } catch (error) {
+          warnOnReadFailure(filmPath, error);
+        }
       }, 100);
 
       if (typeof timer.unref === 'function') timer.unref();
@@ -1308,47 +1328,46 @@ function setupApiMiddlewares(server: { middlewares: any; httpServer?: { address(
             'Connection': 'keep-alive',
           });
 
+          // End a broken stream so its close handler releases subscriptions and the heartbeat.
+          const writeEvent = (text: string) => {
+            if (res.destroyed || res.writableEnded) return;
+            try {
+              res.write(text);
+            } catch (error) {
+              console.warn('[Studio] Trace stream write failed', error);
+              res.destroy();
+            }
+          };
+
           // Handshake connected event
-          res.write(`event: connected\ndata: ${JSON.stringify({ ok: true, timestamp: new Date().toISOString() })}\n\n`);
+          writeEvent(`event: connected\ndata: ${JSON.stringify({ ok: true, timestamp: new Date().toISOString() })}\n\n`);
 
           // Send recent steps history so the subscriber has recent context immediately
           const history = traceBus.getRecentSteps({ filmId });
           for (const step of history) {
-            res.write(`event: step\ndata: ${JSON.stringify(step)}\n\n`);
+            writeEvent(`event: step\ndata: ${JSON.stringify(step)}\n\n`);
           }
 
           // Subscribe to live steps on the trace bus
           const unsubscribe = traceBus.subscribe((step) => {
             if (!filmId || !step.filmId || step.filmId === filmId) {
-              try {
-                res.write(`event: step\ndata: ${JSON.stringify(step)}\n\n`);
-              } catch {
-                // Connection may have dropped
-              }
+              writeEvent(`event: step\ndata: ${JSON.stringify(step)}\n\n`);
             }
           });
 
           // Subscribe to live film updates on the trace bus
           const unsubscribeFilm = traceBus.onFilmUpdate((update) => {
             if (!filmId || update.filmId === filmId) {
-              try {
-                res.write(`event: film_updated\ndata: ${JSON.stringify(update)}\n\n`);
-              } catch {
-                // Connection may have dropped
-              }
+              writeEvent(`event: film_updated\ndata: ${JSON.stringify(update)}\n\n`);
             }
           });
 
           // Keep connection alive with periodic heartbeat
           const heartbeat = setInterval(() => {
-            try {
-              res.write(': heartbeat\n\n');
-            } catch {
-              // Heartbeat write failure
-            }
+            writeEvent(': heartbeat\n\n');
           }, 15000);
 
-          req.on('close', () => {
+          res.once('close', () => {
             clearInterval(heartbeat);
             unsubscribe();
             unsubscribeFilm();
@@ -1414,41 +1433,21 @@ function setupApiMiddlewares(server: { middlewares: any; httpServer?: { address(
             const isAudio = ['.mp3', '.wav', '.aac'].includes(ext);
 
             if (isVideo || isAudio) {
-              try {
-                const out = spawnSyncBounded('ffprobe', [
-                  '-v', 'error',
-                  '-show_entries', 'format=duration',
-                  '-of', 'default=noprint_wrappers=1:nokey=1',
-                  filePath
-                ]).stdout.toString().trim();
-                const d = parseFloat(out);
-                if (!isNaN(d) && d > 0) duration = d;
-              } catch {
-                // Ignore probe error
-              }
+              duration = mediaDuration(filePath);
             }
 
             if (isVideo) {
-              try {
-                const out = spawnSyncBounded('ffprobe', [
-                  '-v', 'error',
-                  '-select_streams', 'v:0',
-                  '-show_entries', 'stream=width,height,r_frame_rate',
-                  '-of', 'csv=s=x:p=0',
-                  filePath
-                ]).stdout.toString().trim();
-                const [wStr, hStr, rateStr] = out.split('x');
-                const w = parseInt(wStr, 10);
-                const h = parseInt(hStr, 10);
-                if (!isNaN(w) && w > 0) width = w;
-                if (!isNaN(h) && h > 0) height = h;
-                if (rateStr) {
-                  const [num, den] = rateStr.split('/').map(Number);
-                  if (num > 0 && den > 0) fps = num / den;
-                }
-              } catch {
-                // Ignore probe error
-              }
+              const out = execFileSyncBounded('ffprobe', [
+                '-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=width,height,r_frame_rate',
+                '-of', 'csv=s=x:p=0', filePath,
+              ], { encoding: 'utf8', stdio: 'pipe' });
+              const [w, h, rate] = out.trim().split('x');
+              width = Number(w);
+              height = Number(h);
+              if (!(width > 0 && height > 0)) throw new Error('ffprobe returned no video dimensions');
+              const [num, den] = (rate ?? '').split('/').map(Number);
+              if (num > 0 && den > 0) fps = num / den;
+              else console.warn('[Studio] Unknown frame rate for', storedName);
             }
 
             sendJson(res, 200, {
@@ -1556,22 +1555,9 @@ function setupApiMiddlewares(server: { middlewares: any; httpServer?: { address(
               const filmId = film.id || 'film';
 
               // Load or use provided transcript
-              let transcript = Array.isArray(providedTranscript) ? providedTranscript : [];
-              if (transcript.length === 0) {
-                const importWordsPath = path.join(videosDir, filmId, 'import_words.json');
-                const voWordsPath = path.join(videosDir, filmId, 'voiceover_words.json');
-                if (fs.existsSync(importWordsPath)) {
-                  try {
-                    const raw = JSON.parse(fs.readFileSync(importWordsPath, 'utf8'));
-                    transcript = raw.words || [];
-                  } catch {}
-                } else if (fs.existsSync(voWordsPath)) {
-                  try {
-                    const raw = JSON.parse(fs.readFileSync(voWordsPath, 'utf8'));
-                    transcript = raw.words || [];
-                  } catch {}
-                }
-              }
+              const { words: transcript, warning } = Array.isArray(providedTranscript) && providedTranscript.length
+                ? { words: providedTranscript, warning: undefined }
+                : readTranscriptWords(filmId, videosDir);
 
               const fillers = detectFillers(transcript);
               const silences = detectSilences(transcript);
@@ -1610,6 +1596,7 @@ function setupApiMiddlewares(server: { middlewares: any; httpServer?: { address(
               });
 
               const planResult = await planEdits(request, context, undefined, { agentHints });
+              const warnings = warning ? [...planResult.warnings, warning] : planResult.warnings;
 
               traceBus.recordStep({
                 phase: "ai_edit",
@@ -1630,7 +1617,7 @@ function setupApiMiddlewares(server: { middlewares: any; httpServer?: { address(
                   attempts: planResult.attempts,
                   dryRun: true,
                   source: "studio",
-                  warnings: planResult.warnings,
+                  warnings,
                 });
 
                 sendJson(res, 200, {
@@ -1639,7 +1626,7 @@ function setupApiMiddlewares(server: { middlewares: any; httpServer?: { address(
                   plan: planResult.plan,
                   ops: planResult.ops,
                   attempts: planResult.attempts,
-                  warnings: planResult.warnings,
+                  warnings,
                   context,
                   dispatch,
                 });
@@ -1688,7 +1675,7 @@ function setupApiMiddlewares(server: { middlewares: any; httpServer?: { address(
                 attempts: planResult.attempts,
                 dryRun: false,
                 source: "studio",
-                warnings: planResult.warnings,
+                warnings,
               });
 
               traceBus.recordStep({
@@ -1706,7 +1693,7 @@ function setupApiMiddlewares(server: { middlewares: any; httpServer?: { address(
                 plan: planResult.plan,
                 ops: planResult.ops,
                 attempts: planResult.attempts,
-                warnings: planResult.warnings,
+                warnings,
                 film: updatedFilm,
                 dispatch,
               });
@@ -1919,17 +1906,7 @@ function setupApiMiddlewares(server: { middlewares: any; httpServer?: { address(
               if (script) writeScriptWithLog(pkgDir, plainTextToTaggedScript(script));
 
               // Measure exact audio duration via ffprobe
-              let measuredDuration = 5.0;
-              try {
-                const out = spawnSyncBounded('ffprobe', [
-                  '-v', 'error',
-                  '-show_entries', 'format=duration',
-                  '-of', 'default=noprint_wrappers=1:nokey=1',
-                  publicPath
-                ]).stdout.toString().trim();
-                const d = parseFloat(out);
-                if (!isNaN(d) && d > 0) measuredDuration = Number(d.toFixed(3));
-              } catch (_) {}
+              const measuredDuration = Number(mediaDuration(publicPath).toFixed(3));
 
               // Automatically scale film shot durations to match the newly synthesized audio (Axiom 2 / D4 Master Clock Invariant)
               let updatedFilm: Film | undefined = undefined;
