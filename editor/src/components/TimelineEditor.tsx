@@ -12,6 +12,7 @@
  */
 
 import { DEFAULT_FPS } from "../../../src/dl/defaults";
+import { useStudioReadOnly } from "../state/studioAccess";
 
 import library from "../../../audio/library.json";
 import React, {
@@ -186,6 +187,7 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({
   onReject,
   onMusicSection,
 }) => {
+  const readOnly = useStudioReadOnly();
   const fps = film.fps || DEFAULT_FPS;
   const scrollRef = useRef<HTMLDivElement>(null);
   const laneStackRef = useRef<HTMLDivElement>(null);
@@ -742,6 +744,7 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({
 
   // Timeline keyboard shortcuts. Typing in a field never triggers them.
   useEffect(() => {
+    if (readOnly) return;
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
       if (
@@ -820,6 +823,7 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [
+    readOnly,
     api.contentEndSec,
     deleteSelection,
     fps,

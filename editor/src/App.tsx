@@ -24,6 +24,7 @@ import {
 import { PLACEHOLDER_FILM } from "./state/placeholderFilm";
 import { deliveryTimeline } from "../../src/dl/delivery";
 import { useFilmProject } from "./state/useFilmProject";
+import { LOCAL_STUDIO_COMMAND, StudioReadOnly } from "./state/studioAccess";
 import { FilmSaveContext } from "./state/FilmSaveContext";
 import { useLayeredTimeline } from "./state/useLayeredTimeline";
 import { Button, Panel, SkeletonRows, Spinner, ThemeToggle, ToastStack } from "./components/ui";
@@ -64,7 +65,13 @@ const LEGACY_STAGE_HASH: Record<string, Stage> = { motion: "look", captions: "cu
 
 /** Root application shell: header, lens bar and the Films home or the open lens. */
 export default function App() {
-  const project = useFilmProject(PLACEHOLDER_FILM, bundledFilmIds);
+  const [local, setLocal] = useState<boolean | null>(null);
+  // A failed status poll must not unmount a local editor and discard unsaved input.
+  const updateAccess = useCallback((confirmed: boolean | null) => {
+    setLocal((previous) => confirmed ?? previous ?? false);
+  }, []);
+  const readOnly = local !== true;
+  const project = useFilmProject(PLACEHOLDER_FILM, bundledFilmIds, readOnly);
   const { film, commit, notify } = project;
 
   // The view lives in the URL hash, so a reload (Vite hot-reloads the page when an agent's design
@@ -158,7 +165,7 @@ export default function App() {
 
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "s") {
         e.preventDefault();
-        void project.save();
+        if (!readOnly) void project.save();
         return;
       }
       if (typing) return;
@@ -166,13 +173,14 @@ export default function App() {
       // The one owner of undo and redo; no lens registers its own handler for these keys.
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "z") {
         e.preventDefault();
+        if (readOnly) return;
         if (e.shiftKey) project.redo();
         else project.undo();
         return;
       }
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "y") {
         e.preventDefault();
-        project.redo();
+        if (!readOnly) project.redo();
         return;
       }
       if (e.key === "]" || e.key === "[") {
@@ -189,7 +197,7 @@ export default function App() {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [project, stage, setStage]);
+  }, [project, stage, setStage, readOnly]);
 
   /** Opens the Check lens, where Export, Start, Cancel and Download live. Nothing renders until the user presses Start there. */
   const handleExport = useCallback(() => setStage("review"), [setStage]);
@@ -215,6 +223,7 @@ export default function App() {
   );
 
   return (
+    <StudioReadOnly.Provider value={readOnly}>
     <FilmSaveContext.Provider value={project.saveFilm}>
     <span role="status" className="sr-only">{project.isLoading ? "Loading film..." : ""}</span>
     <fieldset disabled={project.isLoading} className="contents">
@@ -238,26 +247,26 @@ export default function App() {
 
         <div className="flex shrink-0 items-center gap-1 sm:gap-2">
           <ThemeToggle />
-          <Button size="sm" iconOnly onClick={project.undo} disabled={!project.canUndo} title={project.undoLabel ? `Undo ${project.undoLabel}` : "Undo"} aria-label="Undo">
+          <Button size="sm" iconOnly onClick={project.undo} disabled={readOnly || !project.canUndo} title={project.undoLabel ? `Undo ${project.undoLabel}` : "Undo"} aria-label="Undo">
             <Undo2 className="h-3.5 w-3.5" />
           </Button>
-          <Button size="sm" iconOnly onClick={project.redo} disabled={!project.canRedo} title={project.redoLabel ? `Redo ${project.redoLabel}` : "Redo"} aria-label="Redo">
+          <Button size="sm" iconOnly onClick={project.redo} disabled={readOnly || !project.canRedo} title={project.redoLabel ? `Redo ${project.redoLabel}` : "Redo"} aria-label="Redo">
             <Redo2 className="h-3.5 w-3.5" />
           </Button>
 
-          <AgentSheet />
+          <AgentSheet onLocalChange={updateAccess} />
 
           <Button
             size="sm"
             onClick={() => void project.save()}
-            disabled={project.saving}
-            title="Save the project to disk (Cmd+S)"
+            disabled={readOnly || project.saving}
+            title={readOnly ? "Editing requires local Studio" : "Save the project to disk (Cmd+S)"}
           >
             {project.saving ? <Spinner /> : <Save className={project.isDirty ? "h-3.5 w-3.5" : "h-3.5 w-3.5 text-success"} />}
             <span className="hidden sm:inline">{project.saving ? "Saving" : project.isDirty ? "Save" : "Saved"}</span>
           </Button>
 
-          {exportJob.job && stage !== "review" ? (
+          {!readOnly && exportJob.job && stage !== "review" ? (
             <Button
               size="sm"
               tone={exportJob.job.status === "done" ? "success" : exportJob.job.status === "failed" ? "danger" : "select"}
@@ -278,12 +287,20 @@ export default function App() {
             </Button>
           ) : null}
 
-          <Button size="sm" tone="primary" onClick={handleExport} title="Export">
+          <Button size="sm" tone="primary" disabled={readOnly} onClick={handleExport} title="Export">
             <Download className="h-3.5 w-3.5" />
             <span className="hidden sm:inline">Export</span>
           </Button>
         </div>
       </header>
+
+      {local === false ? (
+        <div role="status" className="flex shrink-0 flex-wrap items-center gap-x-2 gap-y-1 border-b border-line bg-select-tint px-3 py-2 text-xs text-ink">
+          <strong>Read-only</strong>
+          <span>To edit, run this from the project root and open the local URL it prints.</span>
+          <code className="break-all rounded border border-line bg-paper-2 px-1.5 py-0.5 font-mono">{LOCAL_STUDIO_COMMAND}</code>
+        </div>
+      ) : null}
 
       <LensBar
         lenses={STAGES.map((s) => ({ id: s.id, label: s.label, icon: <s.icon className="h-4 w-4" />, title: s.title }))}
@@ -383,5 +400,6 @@ export default function App() {
     </div>
     </fieldset>
     </FilmSaveContext.Provider>
+    </StudioReadOnly.Provider>
   );
 }

@@ -4,6 +4,7 @@
  * Used by: editor/src/screens/LookStage.tsx.
  */
 
+import { useStudioReadOnly } from "../state/studioAccess";
 import { useState, type ReactNode } from "react";
 import { Bot, Check, FileText } from "lucide-react";
 import type { Film } from "../../../src/dl/schema";
@@ -37,6 +38,7 @@ export interface DesignViewProps {
 
 /** The look plan of the film and its shots with their pictures. */
 export function DesignView({ film, onSelectShot, selectedShotId, topPanel, choicesPanel }: DesignViewProps) {
+  const readOnly = useStudioReadOnly();
   // What is said and shown comes from the film being edited, so a swap shows at once; the
   // overview adds what only the server knows (artwork, motion, look plan, build status).
   const { overview, error, refresh } = useDesignOverview(film.id, film.design?.source ?? null);
@@ -160,7 +162,7 @@ export function DesignView({ film, onSelectShot, selectedShotId, topPanel, choic
                       Approved
                     </Badge>
                   ) : (
-                    <Button tone="primary" size="xs" onClick={() => void approveLook()} disabled={approving}>
+                    <Button tone="primary" size="xs" onClick={() => void approveLook()} disabled={readOnly || approving}>
                       <Check className="h-3 w-3" />
                       {approving ? "Approving..." : "Approve"}
                     </Button>
@@ -173,7 +175,7 @@ export function DesignView({ film, onSelectShot, selectedShotId, topPanel, choic
             )}
             {!bespoke ? (
               <div className="flex flex-col gap-2">
-                <Button tone="primary" size="sm" onClick={designWithAgent} disabled={sending}>
+                <Button tone="primary" size="sm" onClick={designWithAgent} disabled={readOnly || sending}>
                   <Bot className="h-3.5 w-3.5" />
                   {sending ? "Sending..." : "Design with agent"}
                 </Button>

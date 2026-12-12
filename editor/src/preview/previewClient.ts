@@ -71,6 +71,10 @@ export async function openPreviewSession(
     body: JSON.stringify({ film, format, ...(options.refresh ? { refresh: options.refresh } : {}), ...(options.visibility ? { visibility: options.visibility } : {}) }),
     signal: options.signal,
   });
+  // Retrying cannot change the page origin. Keep allowed hosted previews on the normal session path.
+  if (response.status === 403) {
+    return { supported: false, kind: "unavailable", reasons: ["Open Studio on the local machine to preview this film."] };
+  }
   if (!response.ok) throw await failure(response, "Opening the preview");
   return (await response.json()) as PreviewSession;
 }
