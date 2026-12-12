@@ -479,54 +479,69 @@ export function ScriptEditor({
     dirtyRef.current = dirty;
   }, [dirty]);
 
+  const refreshErrorRef = useRef<NonNullable<typeof statusMsg> | null>(null);
+
   /**
    * Fetches the narration change list and recording status. A script that changed on disk behind the
    * editor's back (the agent wrote it) reloads into the story when nothing here is unsaved, and is
    * flagged otherwise.
    */
-  const refreshNarration = async (adopt = false) => {
-    try {
-      const res = await fetch(`/api/narration/${film.id}?voice=${encodeURIComponent(selectedVoice)}`);
-      if (!res.ok) return;
-      const data: NarrationState & { ok: boolean } = await res.json();
-      setNarration({
-        revision: data.revision,
-        entries: data.entries,
-        lines: data.lines,
-        projectVoice: data.projectVoice ?? null,
-        voiceService: data.voiceService ?? null,
-      });
-      if (
-        !userPickedVoiceRef.current &&
-        !filmRef.current.voiceover?.voice &&
-        data.projectVoice &&
-        data.projectVoice !== selectedVoice
-      ) {
-        setSelectedVoice(data.projectVoice);
-      }
-      if (adopt || !revisionRef.current) {
-        revisionRef.current = data.revision;
-        return;
-      }
-      if (data.revision !== revisionRef.current) {
+  const syncNarration = async (adopt: boolean) => {
+    const res = await fetch(`/api/narration/${film.id}?voice=${encodeURIComponent(selectedVoice)}`);
+    if (!res.ok) return;
+    const data: NarrationState & { ok: boolean } = await res.json();
+    setNarration({
+      revision: data.revision,
+      entries: data.entries,
+      lines: data.lines,
+      projectVoice: data.projectVoice ?? null,
+      voiceService: data.voiceService ?? null,
+    });
+    if (
+      !userPickedVoiceRef.current &&
+      !filmRef.current.voiceover?.voice &&
+      data.projectVoice &&
+      data.projectVoice !== selectedVoice
+    ) {
+      setSelectedVoice(data.projectVoice);
+    }
+    if (adopt || !revisionRef.current) {
+      revisionRef.current = data.revision;
+      return;
+    }
+    if (data.revision !== revisionRef.current) {
+      if (dirtyRef.current) {
+        setDiskChanged(true);
+      } else {
+        const scriptRes = await fetch(`/api/scripts/${film.id}`);
+        const sections = await readStory(scriptRes);
+        if (filmRef.current.id !== film.id) return;
         if (dirtyRef.current) {
           setDiskChanged(true);
-        } else {
-          const scriptRes = await fetch(`/api/scripts/${film.id}`);
-          const sections = await readStory(scriptRes);
-          if (filmRef.current.id !== film.id) return;
-          if (dirtyRef.current) {
-            setDiskChanged(true);
-            return;
-          }
-          setStory(sections);
-          revisionRef.current = data.revision;
-          setDiskChanged(false);
+          return;
         }
+        setStory(sections);
+        revisionRef.current = data.revision;
+        setDiskChanged(false);
       }
-    } catch (error) {
-      setStatusMsg({ type: "error", text: `Could not refresh narration. ${error instanceof Error ? error.message : String(error)}` });
     }
+  };
+
+  /** Runs one narration sync, reporting a failing streak once and clearing that report when a sync succeeds. */
+  const refreshNarration = async (adopt = false) => {
+    try {
+      await syncNarration(adopt);
+    } catch (error) {
+      if (refreshErrorRef.current) return;
+      const message = { type: "error" as const, text: `Could not refresh narration. ${error instanceof Error ? error.message : String(error)}` };
+      refreshErrorRef.current = message;
+      setStatusMsg((current) => current ?? message);
+      return;
+    }
+    const shown = refreshErrorRef.current;
+    if (!shown) return;
+    refreshErrorRef.current = null;
+    setStatusMsg((current) => (current === shown ? null : current));
   };
 
   // Load the change list when the project or voice changes, and keep it fresh while the stage is open.

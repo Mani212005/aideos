@@ -28,6 +28,7 @@ import {
   type SyncState,
   type Transition,
 } from "./filmSyncMachine";
+import { readResponseJson } from "./readResponseJson";
 
 /** How many past states the editor keeps. Deep enough for a long session, bounded for memory. */
 const HISTORY_LIMIT = 80;
@@ -117,7 +118,7 @@ export async function persistFilm(film: Film, baseRev: string | null): Promise<P
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(baseRev ? { film, baseRev } : { film }),
     });
-    const payload = (await res.json()) as
+    const payload = (await readResponseJson(res)) as
       | { ok?: boolean; error?: string; issues?: string[]; rev?: string; order?: number; film?: Film; code?: string }
       | null;
     if (res.status === 409 && payload?.code === "stale_revision" && payload.film) {
@@ -169,9 +170,9 @@ class FilmReadError extends Error {
 /** Fetch a film and the revision it has on disk, or null when there is none; throws FilmReadError when the server cannot read it. */
 async function fetchFilm(id: string): Promise<{ rev: string | null; order: number; film: Film } | null> {
   const res = await fetch(`/api/films/${id}`);
-  const data = (await res.json()) as { ok?: boolean; film?: Film; rev?: string; order?: number; error?: string };
-  if (res.status >= 500) throw new FilmReadError(id, data.error || `the server answered ${res.status}`);
-  if (!data.ok || !data.film) return null;
+  const data = (await readResponseJson(res)) as { ok?: boolean; film?: Film; rev?: string; order?: number; error?: string } | null;
+  if (res.status >= 500) throw new FilmReadError(id, data?.error || `the server answered ${res.status}`);
+  if (!data?.ok || !data.film) return null;
   return { rev: data.rev ?? null, order: data.order ?? 0, film: data.film };
 }
 
