@@ -3,13 +3,20 @@
  * Loads the design tokens, the Tailwind layers, and the small set of global element rules
  * (document frame, focus ring, scrollbars, form reset, range sliders, hatch and stripe fills)
  * that cannot be expressed as component classes. Component appearance itself lives in
- * src/components/ui. The editor is light throughout; no rule here introduces a dark surface.
+ * src/components/ui.
  * Inputs and outputs: Tailwind directives and root layout styles -> global CSS stylesheet.
- * Used by: editor/src/main.tsx.
+ * Used by: editor/index.html.
  */
 
-@import url("https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700;800;900&family=JetBrains+Mono:wght@400;500;600;700&display=swap");
 @import "./styles/tokens.css";
+@import "./components/ui/motion.css";
+
+@font-face {
+  font-family: "Geist";
+  font-weight: 100 900;
+  font-display: swap;
+  src: url("../../native/fonts/Geist-latin.ttf") format("truetype");
+}
 
 @tailwind base;
 @tailwind components;
@@ -29,11 +36,9 @@
     overflow: hidden;
   }
 
-  /* Clear keyboard focus in the accent. Pointer interaction stays quiet. */
-  :focus-visible {
-    outline: var(--nb-border-thick) solid var(--nb-select);
-    outline-offset: 2px;
-    z-index: 1;
+  h1, h2, h3 {
+    font-family: var(--nb-font-title);
+    letter-spacing: -0.025em;
   }
 
   button {
@@ -141,15 +146,5 @@
     -webkit-line-clamp: 2;
     -webkit-box-orient: vertical;
     overflow: hidden;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  *,
-  *::before,
-  *::after {
-    animation-duration: 0.01ms !important;
-    animation-iteration-count: 1 !important;
-    transition-duration: 0.01ms !important;
   }
 }

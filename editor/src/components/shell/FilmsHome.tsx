@@ -6,7 +6,7 @@
 
 import type { Film } from "../../../../src/dl/schema";
 import { useFilmStates } from "../../state/useFilmStates";
-import { Card, Panel, cn } from "../ui";
+import { Card, Panel, Skeleton, cn } from "../ui";
 import { StateChip } from "../StateChip";
 import { StartBox } from "./StartBox";
 
@@ -22,13 +22,16 @@ export function FilmsHome({ filmIds, openId, onOpen, onStarted }: FilmsHomeProps
   const states = useFilmStates(filmIds, true);
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col overflow-y-auto p-3 sm:p-4" data-testid="films-home">
+    <div className="flex min-h-0 flex-1 flex-col overflow-y-auto p-3 sm:p-workspace" data-testid="films-home">
       <div className="mx-auto flex w-full max-w-[720px] flex-col gap-4">
-        <Panel className="p-3">
+        <Panel className="p-panel">
           <StartBox filmIds={filmIds} onStarted={onStarted} />
         </Panel>
-        <h1 className="font-sans text-lg font-semibold text-ink">Films</h1>
-        <ul className="flex flex-col gap-1.5" aria-label="Films">
+        <h1 className="font-title text-lg font-semibold text-ink">Films</h1>
+        <span role="status" className="sr-only">
+          {filmIds.some((id) => !states[id] || states[id].status === "loading") ? "Loading film statuses..." : ""}
+        </span>
+        <ul className="flex flex-col gap-2" aria-label="Films">
           {filmIds.map((id) => {
             const load = states[id];
             return (
@@ -50,6 +53,7 @@ export function FilmsHome({ filmIds, openId, onOpen, onStarted }: FilmsHomeProps
                   className={cn("flex min-h-11 items-center justify-between gap-3 px-3 py-2")}
                 >
                   <span className="min-w-0 truncate font-mono text-xs font-semibold text-ink">{id}</span>
+                  {!load || load.status === "loading" ? <Skeleton className="h-5 w-14" /> : null}
                   {load?.status === "ready" ? <StateChip state={load.state} /> : null}
                 </Card>
               </li>

@@ -1,6 +1,6 @@
 /**
  * File Description: Surface container primitives for the Aideos editor chrome.
- * Panel is the white surface with a hairline border that carries a named region, PanelHeader is its
+ * Panel is the panel surface with a hairline border that carries a named region, PanelHeader is its
  * seam-divided caption bar, PanelBody is the padded scroll region inside it, and Card is the nested
  * surface used for list rows and stat blocks. Together they give every region of the editor the same
  * border weight, corner radius and spacing step. There is no shadow.
@@ -14,7 +14,7 @@ import { cn } from "./cn";
 export type PanelTone = "raised" | "flat" | "sunken";
 
 export interface PanelProps extends React.HTMLAttributes<HTMLDivElement> {
-  /** raised and flat = white surface (kept as two names for existing callers), sunken = recessed ground. */
+  /** raised and flat = panel surface (kept as two names for existing callers), sunken = recessed ground. */
   tone?: PanelTone;
 }
 
@@ -24,7 +24,7 @@ const PANEL_TONE: Record<PanelTone, string> = {
   sunken: "bg-sunken",
 };
 
-/** White surface with a hairline border that carries a named region of the editor. */
+/** Panel surface with a hairline border that carries a named region of the editor. */
 export function Panel({ tone = "raised", className, children, ...rest }: PanelProps) {
   return (
     <div
@@ -58,7 +58,7 @@ export function PanelHeader({
   return (
     <div
       className={cn(
-        "flex min-h-[38px] shrink-0 items-center justify-between gap-3 border-b border-line px-3 py-1.5",
+        "flex min-h-10 shrink-0 items-center justify-between gap-3 border-b border-line px-panel py-2",
         accent ? "bg-select-tint" : "bg-paper-2",
         className,
       )}
@@ -66,10 +66,10 @@ export function PanelHeader({
     >
       <div className="flex min-w-0 items-center gap-2">
         {icon ? <span className="shrink-0 text-ink">{icon}</span> : null}
-        <h2 className="truncate font-sans text-xs font-semibold text-ink">{title}</h2>
+        <h2 className="truncate font-title text-sm font-semibold text-ink">{title}</h2>
         {children}
       </div>
-      {actions ? <div className="flex shrink-0 items-center gap-1.5">{actions}</div> : null}
+      {actions ? <div className="flex shrink-0 items-center gap-2">{actions}</div> : null}
     </div>
   );
 }
@@ -85,7 +85,7 @@ export interface PanelBodyProps extends React.HTMLAttributes<HTMLDivElement> {
 export function PanelBody({ bare = false, scroll = true, className, children, ...rest }: PanelBodyProps) {
   return (
     <div
-      className={cn("min-h-0 flex-1", !bare && "p-3", scroll ? "overflow-y-auto" : "overflow-hidden", className)}
+      className={cn("min-h-0 flex-1", !bare && "p-panel", scroll ? "overflow-y-auto" : "overflow-hidden", className)}
       {...rest}
     >
       {children}
@@ -106,7 +106,7 @@ export function Card({ selected = false, interactive = false, className, childre
     <div
       className={cn(
         "rounded-lg border border-line bg-paper-3 text-ink transition-[background-color,border-color] duration-nb ease-nb",
-        interactive && "cursor-pointer hover:bg-paper",
+        interactive && "nb-interactive cursor-pointer hover:bg-paper",
         selected && "border-select bg-select-tint",
         className,
       )}

@@ -23,7 +23,7 @@ export function Toolbar({ seam = "bottom", sunken = false, className, children, 
   return (
     <div
       className={cn(
-        "flex shrink-0 flex-wrap items-center gap-2 px-2.5 py-2 text-ink",
+        "flex shrink-0 flex-wrap items-center gap-2 px-panel py-2 text-ink",
         sunken ? "bg-sunken" : "bg-paper",
         (seam === "bottom" || seam === "both") && "border-b border-line",
         (seam === "top" || seam === "both") && "border-t border-line",
@@ -41,7 +41,7 @@ export type ToolbarGroupProps = React.HTMLAttributes<HTMLDivElement>;
 /** Cluster of related toolbar controls. */
 export function ToolbarGroup({ className, children, ...rest }: ToolbarGroupProps) {
   return (
-    <div className={cn("flex items-center gap-1.5", className)} {...rest}>
+    <div className={cn("flex items-center gap-1", className)} {...rest}>
       {children}
     </div>
   );

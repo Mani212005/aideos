@@ -252,8 +252,8 @@ File Description: This file defines the core guidelines, coding principles, and 
 - The editor design system is separate from `src/dl/README.md`.
 - Tokens are in `editor/src/styles/tokens.css`. Primitives are in `editor/src/components/ui/`.
 - Never hard-code a hex value in an editor component. Add or use a token.
-- The editor is a light application end to end.
-- Use the one dark token `--nb-matte` only behind the video frame and for previews of rendered video.
+- The editor supports light and dark chrome independent of film colours.
+- Use the fixed matte token `--nb-matte` only behind the video frame and for previews of rendered video.
 - Restart the Vite dev server after you edit `tailwind.config.js` or add a token.
 - Put screens in `editor/src/screens/`. `editor/src/App.tsx` owns navigation, playback and selection only.
 - `useFilmProject.ts` owns the open film, the undo history and autosave.

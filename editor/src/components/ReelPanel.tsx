@@ -12,7 +12,7 @@ import { deliveryTimeline } from "../../../src/dl/delivery";
 import type { ReelCut } from "../../../backend/reelCut/schema";
 import type { ReelCheckReport } from "../../../backend/reelCut/check";
 import type { DesignFinding } from "../../../backend/designCheck/designCheck";
-import { Button, Badge, Stat } from "./ui";
+import { Button, Badge, SkeletonRows, Stat } from "./ui";
 import { formatTimecode } from "../utils/time";
 import { FilmPreviewCanvas } from "../preview/FilmPreviewCanvas";
 import { usePreviewController } from "../preview/previewController";
@@ -103,8 +103,8 @@ export function ReelPanel({ filmId, onClose, onPreviewStart }: { filmId: string;
         <Button size="sm" aria-label="Close reel panel" onClick={onClose}><X className="h-3.5 w-3.5" /></Button>
       </div>
       <div className="space-y-4 overflow-y-auto p-3">
-        {error ? <p role="alert" className="whitespace-pre-wrap border border-danger bg-paper-2 p-2 text-xs leading-relaxed">{error}</p> : null}
-        {!data && !error ? <div role="status" className="flex items-center gap-2 text-xs text-ink-mute"><Loader2 className="h-4 w-4 animate-spin" />Loading reel checks...</div> : null}
+        {error ? <p role="alert" className="whitespace-pre-wrap border border-danger bg-paper-2 p-2 text-xs leading-relaxed">{error} {!data && <Button onClick={refresh}>Retry</Button>}</p> : null}
+        {!data && !error ? <SkeletonRows label="Loading reel checks..." /> : null}
         {data ? <>
           <section aria-label="Reel status" className="space-y-2 border border-line bg-paper-2 p-2">
             <div className="flex items-center justify-between gap-2">

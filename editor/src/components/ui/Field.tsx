@@ -2,7 +2,7 @@
  * File Description: Form control primitives for the Aideos editor chrome.
  * Field pairs a plain label with its control and an optional hint, and Input, Textarea,
  * Select, NumberStepper and Range are the controls themselves. Every control carries
- * the same 1px line border, white ground, rounded corner and accent focus state so forms read as one system.
+ * the same 1px line border, panel ground, rounded corner and accent focus state so forms read as one system.
  * Inputs and outputs: field label, error, and child control -> form field wrapper component.
  * Used by: editor/src/components/ui/index.ts, editor forms.
  */
@@ -11,8 +11,8 @@ import React from "react";
 import { cn } from "./cn";
 
 const CONTROL_BASE =
-  "w-full rounded-lg border border-line bg-paper-3 px-2.5 py-1.5 font-mono text-xs text-ink " +
-  "placeholder:text-ink-mute focus:outline-none focus-visible:outline-none " +
+  "w-full rounded-lg border border-line bg-paper-3 px-3 py-2 font-sans text-sm text-ink " +
+  "placeholder:text-ink-mute " +
   "focus:border-select " +
   "disabled:cursor-not-allowed disabled:bg-sunken disabled:text-ink-mute " +
   "transition-[border-color] duration-nb ease-nb";
@@ -62,25 +62,13 @@ export const Textarea = React.forwardRef<HTMLTextAreaElement, TextareaProps>(fun
 
 export type SelectProps = React.SelectHTMLAttributes<HTMLSelectElement>;
 
-/** Native select restyled with a hairline border and a small caret. */
+/** Native select restyled with a hairline border and a system caret. */
 export const Select = React.forwardRef<HTMLSelectElement, SelectProps>(function Select(
   { className, children, ...rest },
   ref,
 ) {
   return (
-    <select
-      ref={ref}
-      className={cn(
-        CONTROL_BASE,
-        "cursor-pointer appearance-none bg-[length:10px] bg-[right_0.6rem_center] bg-no-repeat pr-7",
-        className,
-      )}
-      style={{
-        backgroundImage:
-          "url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 6'%3E%3Cpath d='M0 0h10L5 6z' fill='%23111318'/%3E%3C/svg%3E\")",
-      }}
-      {...rest}
-    >
+    <select ref={ref} className={cn(CONTROL_BASE, "cursor-pointer", className)} {...rest}>
       {children}
     </select>
   );
@@ -137,7 +125,7 @@ export function NumberStepper({
   };
 
   return (
-    <div className={cn("inline-flex h-8 items-stretch overflow-hidden rounded-lg border border-line bg-paper-3", className)} title={title}>
+    <div className={cn("nb-stepper inline-flex h-8 items-stretch overflow-hidden rounded-lg border border-line bg-paper-3", className)} title={title}>
       <input
         id={id}
         inputMode="decimal"
@@ -161,7 +149,7 @@ export function NumberStepper({
             onChange(clamp(value - step));
           }
         }}
-        className="w-16 bg-transparent px-1.5 text-right font-mono text-xs font-semibold tabular-nums text-ink outline-none disabled:text-ink-mute"
+        className="w-16 bg-transparent px-2 text-right font-mono text-xs font-semibold tabular-nums text-ink outline-none disabled:text-ink-mute"
       />
       {unit ? (
         <span className="flex items-center pr-1 font-mono text-xs font-semibold text-ink-mute">{unit}</span>

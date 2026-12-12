@@ -39,7 +39,7 @@ export function SegmentedTabs<T extends string>({
     <div
       role="tablist"
       aria-label={ariaLabel}
-      className={cn("inline-flex shrink-0 items-stretch overflow-hidden rounded-lg border border-line bg-paper-3", className)}
+      className={cn("inline-flex shrink-0 items-stretch rounded-lg border border-line bg-paper-3", className)}
     >
       {items.map((item, idx) => {
         const isActive = item.value === value;
@@ -52,9 +52,9 @@ export function SegmentedTabs<T extends string>({
             title={item.title ?? item.label}
             onClick={() => onChange(item.value)}
             className={cn(
-              "inline-flex items-center gap-1.5 whitespace-nowrap font-sans font-semibold leading-none",
+              "inline-flex items-center gap-2 first:rounded-l-lg last:rounded-r-lg whitespace-nowrap font-sans font-semibold leading-none",
               "transition-colors duration-nb ease-nb",
-              size === "sm" ? "px-2.5 py-1.5 text-xs" : "px-3 py-2 text-xs",
+              size === "sm" ? "px-2 py-1 text-xs" : "px-3 py-2 text-xs",
               idx > 0 && "border-l border-line",
               isActive ? "bg-select text-select-ink" : "text-ink-soft hover:bg-sunken hover:text-ink",
             )}

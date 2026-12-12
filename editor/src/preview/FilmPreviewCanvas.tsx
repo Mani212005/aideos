@@ -5,9 +5,9 @@
  */
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { AlertTriangle, Loader2, Pause, Play, Volume2, VolumeX } from "lucide-react";
+import { AlertTriangle, Pause, Play, Volume2, VolumeX } from "lucide-react";
 import type { Film } from "../../../src/dl/schema";
-import { cn } from "../components/ui";
+import { cn, Skeleton } from "../components/ui";
 import type { PreviewController } from "./previewController";
 import {
   fetchExactFrame,
@@ -409,11 +409,11 @@ export function FilmPreviewCanvas({
         </div>
       ) : null}
 
-      {staging && !status ? (
-        <div role="status" aria-label={live ? "Updating the preview" : "Opening the preview"} className="pointer-events-none absolute right-2 top-2 flex items-center gap-1.5 font-mono text-xs text-matte-text">
-          <Loader2 className="h-3.5 w-3.5 animate-spin" />
-          {live ? null : "Opening preview"}
-        </div>
+      {staging && !status && !error ? (
+        <Skeleton
+          label={live ? "Updating the preview" : "Opening the preview"}
+          className={cn("pointer-events-none absolute", live ? "right-2 top-2 h-2 w-12" : "inset-0 h-full rounded-none")}
+        />
       ) : null}
 
       {audioKey ? <audio ref={audioRef} src={previewAudioUrl(audioKey)} preload="auto" className="hidden" /> : null}

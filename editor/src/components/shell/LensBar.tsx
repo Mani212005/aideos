@@ -26,7 +26,7 @@ export interface LensBarProps<Id extends string> {
 /** One row of lens tabs. */
 export function LensBar<Id extends string>({ lenses, active, flags, onSelect }: LensBarProps<Id>) {
   return (
-    <nav aria-label="Production stages" className="flex h-10 shrink-0 items-stretch gap-1 border-b border-line bg-paper-2 px-2">
+    <nav aria-label="Production stages" className="flex h-10 shrink-0 items-stretch gap-1 border-b border-line bg-paper-2 px-panel">
       {lenses.map((lens, i) => {
         const on = lens.id === active;
         const flag = flags[lens.id];
@@ -38,7 +38,7 @@ export function LensBar<Id extends string>({ lenses, active, flags, onSelect }: 
             title={`${lens.title} (${i + 1})`}
             aria-current={on ? "page" : undefined}
             className={cn(
-              "relative flex min-w-0 flex-1 items-center justify-center gap-1.5 border-b-2 px-2 font-sans text-xs font-semibold transition-colors duration-nb ease-nb sm:flex-none sm:px-4",
+              "relative flex min-w-0 flex-1 items-center justify-center gap-2 border-b-2 px-2 font-sans text-xs font-semibold transition-colors duration-nb ease-nb sm:flex-none sm:px-3",
               on ? "border-select text-select-text" : "border-transparent text-ink-soft hover:text-ink",
             )}
           >

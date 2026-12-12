@@ -14,12 +14,12 @@ export type BadgeTone = "neutral" | "primary" | "select" | "success" | "danger" 
 
 const TONE_CLASSES: Record<BadgeTone, string> = {
   neutral: "border-line bg-paper-3 text-ink",
-  primary: "border-primary bg-primary text-select-ink",
+  primary: "border-primary bg-primary text-primary-ink",
   select: "border-select bg-select text-select-ink",
-  success: "border-success/40 bg-success/10 text-success",
-  danger: "border-danger/40 bg-danger/10 text-danger",
-  warn: "border-warn/40 bg-warn/10 text-warn",
-  info: "border-info/40 bg-info/10 text-info",
+  success: "border-success/40 bg-success/5 text-success",
+  danger: "border-danger/40 bg-danger/5 text-danger",
+  warn: "border-warn/40 bg-warn/5 text-warn",
+  info: "border-info/40 bg-info/5 text-info",
   quiet: "border-line bg-sunken text-ink-soft",
 };
 
@@ -33,7 +33,7 @@ export function Badge({ tone = "neutral", icon, className, children, ...rest }: 
   return (
     <span
       className={cn(
-        "inline-flex shrink-0 items-center gap-1 rounded-full border px-2 py-0.5 font-mono text-xs font-semibold leading-none",
+        "inline-flex shrink-0 items-center gap-1 rounded-full border px-2 py-1 font-mono text-xs font-semibold leading-none",
         TONE_CLASSES[tone],
         className,
       )}
@@ -64,7 +64,7 @@ const STAT_VALUE_TONE: Record<NonNullable<StatProps["tone"]>, string> = {
 /** Label and value row used inside metric blocks, with the value locked to mono. */
 export function Stat({ label, value, tone = "ink", className }: StatProps) {
   return (
-    <div className={cn("flex items-baseline justify-between gap-3 py-0.5", className)}>
+    <div className={cn("flex items-baseline justify-between gap-3 py-1", className)}>
       <span className="font-sans text-xs font-semibold uppercase text-ink-soft">{label}</span>
       <span className={cn("font-mono text-xs font-semibold tabular-nums", STAT_VALUE_TONE[tone])}>{value}</span>
     </div>
@@ -80,7 +80,7 @@ export interface KeyHintProps {
 /** Renders a keyboard shortcut as a row of small keys. */
 export function KeyHint({ keys, className }: KeyHintProps) {
   return (
-    <span className={cn("inline-flex items-center gap-0.5", className)}>
+    <span className={cn("inline-flex items-center gap-1", className)}>
       {keys.map((k) => (
         <kbd
           key={k}

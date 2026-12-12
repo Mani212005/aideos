@@ -28,7 +28,7 @@ export function EmptyState({ icon, title, description, action, steps, className 
   return (
     <div
       className={cn(
-        "flex h-full w-full flex-col items-center justify-center gap-3 bg-sunken p-8 text-center text-ink",
+        "flex h-full w-full flex-col items-center justify-center gap-3 bg-sunken p-panel text-center text-ink",
         className,
       )}
     >
@@ -37,12 +37,12 @@ export function EmptyState({ icon, title, description, action, steps, className 
           {icon}
         </div>
       ) : null}
-      <h3 className="max-w-md font-sans text-sm font-semibold">{title}</h3>
+      <h3 className="max-w-md font-title text-sm font-semibold">{title}</h3>
       {description ? (
         <p className="max-w-md font-sans text-xs leading-relaxed text-ink-soft">{description}</p>
       ) : null}
       {steps && steps.length > 0 ? (
-        <ol className="mt-1 flex max-w-md flex-col gap-1.5 rounded-lg border border-line bg-paper-2 p-3 text-left">
+        <ol className="mt-1 flex max-w-md flex-col gap-2 rounded-lg border border-line bg-paper-2 p-3 text-left">
           {steps.map((step, i) => (
             <li key={i} className="flex items-start gap-2 font-sans text-xs leading-snug text-ink">
               <span className="mt-px flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-select font-mono text-xs font-semibold text-select-ink">
@@ -78,7 +78,7 @@ export function Note({ tone = "info", icon, className, children, ...rest }: Note
   return (
     <div
       className={cn(
-        "flex items-start gap-2 rounded-lg border px-2.5 py-1.5 font-mono text-xs leading-snug",
+        "flex items-start gap-2 rounded-lg border px-3 py-2 font-mono text-xs leading-snug",
         NOTE_TONE[tone],
         className,
       )}
@@ -139,7 +139,7 @@ export interface SpinnerProps {
 /** Compact busy indicator for short in-place operations. */
 export function Spinner({ className, label }: SpinnerProps) {
   return (
-    <span className="inline-flex items-center gap-1.5" role="status" aria-live="polite">
+    <span className="inline-flex items-center gap-2" role="status" aria-live="polite">
       <Loader2 className={cn("h-3.5 w-3.5 animate-spin", className)} />
       {label ? <span className="font-mono text-xs">{label}</span> : null}
     </span>
@@ -161,7 +161,7 @@ export interface IconToggleProps {
 }
 
 const TOGGLE_TONE = {
-  primary: "border-primary bg-primary text-select-ink",
+  primary: "border-primary bg-primary text-primary-ink",
   danger: "border-danger bg-danger text-select-ink",
   warn: "border-warn bg-warn text-select-ink",
   info: "border-info bg-info text-select-ink",
@@ -191,7 +191,7 @@ export function IconToggle({
         onChange(!on);
       }}
       className={cn(
-        "inline-flex shrink-0 items-center justify-center rounded border border-line transition-colors duration-nb ease-nb",
+        "inline-flex shrink-0 items-center justify-center rounded border border-line nb-interactive",
         size === "xs" ? "h-[18px] w-[18px]" : "h-5 w-5",
         on ? TOGGLE_TONE[tone] : "bg-paper-3 text-ink-mute hover:bg-sunken hover:text-ink",
         className,
@@ -224,7 +224,7 @@ export function ToastStack({ toasts, onDismiss, className }: ToastStackProps) {
   return (
     <div
       aria-live="polite"
-      className={cn("pointer-events-none fixed bottom-3 left-1/2 z-[90] flex w-[min(560px,92vw)] -translate-x-1/2 flex-col gap-1.5", className)}
+      className={cn("pointer-events-none fixed bottom-3 left-1/2 z-[90] flex w-[min(560px,92vw)] -translate-x-1/2 flex-col gap-2", className)}
     >
       {toasts.map((t) => (
         <Toast key={t.id} toast={t} onDismiss={onDismiss} />
@@ -249,14 +249,14 @@ function Toast({ toast, onDismiss }: ToastProps) {
   return (
     <div
       className={cn(
-        "pointer-events-auto flex items-start gap-2 rounded-lg border bg-paper-2 px-3 py-2",
+        "nb-enter pointer-events-auto flex items-start gap-2 rounded-lg border bg-paper-2 px-3 py-2",
         NOTE_TONE[toast.tone],
       )}
     >
       <div className="min-w-0 flex-1">
         <p className="whitespace-pre-wrap break-words font-mono text-xs font-semibold leading-snug">{toast.text}</p>
         {typeof toast.progress === "number" ? (
-          <div className="mt-1.5 h-2 w-full overflow-hidden rounded-full border border-line bg-paper-3">
+          <div className="mt-2 h-2 w-full overflow-hidden rounded-full border border-line bg-paper-3">
             <div
               className="h-full bg-ink transition-[width] duration-nb ease-nb"
               style={{ width: `${Math.max(0, Math.min(100, toast.progress))}%` }}
@@ -268,7 +268,7 @@ function Toast({ toast, onDismiss }: ToastProps) {
         type="button"
         onClick={() => onDismiss(toast.id)}
         aria-label="Dismiss message"
-        className="shrink-0 rounded border border-line bg-paper-3 p-0.5 text-ink hover:bg-select-tint"
+        className="shrink-0 rounded border border-line bg-paper-3 p-1 text-ink hover:bg-select-tint"
       >
         <X className="h-3 w-3" />
       </button>

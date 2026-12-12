@@ -1,6 +1,6 @@
 <!--
   File Description: HTML shell of the editor single-page app.
-  Inputs and outputs: none -> document metadata, theme colour, the #root mount point and the module entry.
+  Inputs and outputs: none -> document metadata, pre-paint Studio theme, the #root mount point and the module entry.
   Used by: Vite (dev server and production build).
 -->
 <!doctype html>
@@ -11,8 +11,26 @@
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <link rel="shortcut icon" href="/favicon.ico" />
     <link rel="manifest" href="/manifest.json" />
-    <meta name="theme-color" content="#EDE9DE" />
-    <meta name="color-scheme" content="light" />
+    <meta name="color-scheme" content="light dark" />
+    <script>
+      // Resolve the first frame before loading CSS or React. Only explicit choices persist.
+      {
+        const root = document.documentElement;
+        let saved;
+        try {
+          saved = localStorage.getItem("aideos.relay.theme");
+        } catch {
+          saved = null;
+        }
+        if (saved === "light" || saved === "dark") {
+          root.dataset.theme = saved;
+        } else {
+          root.dataset.followSystem = "";
+          root.dataset.theme = matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+        }
+      }
+    </script>
+    <link rel="stylesheet" href="/src/index.css" />
     <meta name="description" content="Aideos Studio: script, stage, time and export explainer videos." />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Aideos Studio</title>

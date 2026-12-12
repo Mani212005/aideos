@@ -13,7 +13,7 @@ import { useAcceptanceCheck } from "../state/useAcceptanceCheck";
 import type { ExportJobApi } from "../state/useExportJob";
 import { CheckExport } from "../components/CheckExport";
 import { StateChip } from "../components/StateChip";
-import { Button, Note, Panel, PanelBody, PanelHeader, cn } from "../components/ui";
+import { Button, Note, Panel, PanelBody, PanelHeader, Skeleton, SkeletonRows, cn } from "../components/ui";
 
 /** The lens a fix item opens. */
 export type CheckTarget = "script" | "look" | "cut";
@@ -164,7 +164,7 @@ export function CheckStage({ film, renderFilm, format, durationInFrames, validat
   const blocking = items.find((i) => i.blocks);
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-3 pb-6">
+    <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-workspace">
       <div className="flex w-full max-w-[1040px] flex-col gap-3">
         <div className="flex flex-wrap items-center gap-2" data-testid="check-verdict">
           {view ? (
@@ -175,7 +175,7 @@ export function CheckStage({ film, renderFilm, format, durationInFrames, validat
           ) : load.status === "unavailable" ? (
             <Note tone="warn">Check did not load. Reload the page.</Note>
           ) : (
-            <span className="font-sans text-sm text-ink-soft">Loading</span>
+            <Skeleton className="h-6 w-48" label="Loading checks..." />
           )}
           <span className="ml-auto font-mono text-xs text-ink-soft">{format === "long" ? "16:9" : "9:16"}</span>
         </div>
@@ -187,16 +187,17 @@ export function CheckStage({ film, renderFilm, format, durationInFrames, validat
           <Panel>
             <PanelHeader title="Gates" />
             <PanelBody scroll={false} className="p-0">
+              {load.status === "loading" && <div className="p-panel"><SkeletonRows rows={4} /></div>}
               <ul data-testid="check-gates">
                 {(view?.gates ?? []).map((gate) => (
-                  <li key={gate.key} className="flex items-center gap-3 border-b border-line px-3 py-2 last:border-b-0">
+                  <li key={gate.key} className="flex items-center gap-3 border-b border-line px-panel py-2 last:border-b-0">
                     <span className={cn("h-2 w-2 shrink-0 rounded-full", RESULT_DOT[gate.result])} aria-hidden />
                     <span className="font-sans text-sm text-ink">{gate.label}</span>
                     <span className={cn("ml-auto font-mono text-xs", RESULT_TEXT_CLASS[gate.result])}>{RESULT_TEXT[gate.result]}</span>
                   </li>
                 ))}
                 {view ? (
-                  <li className="flex items-center gap-3 border-b border-line px-3 py-2 last:border-b-0" data-testid="check-score">
+                  <li className="flex items-center gap-3 border-b border-line px-panel py-2 last:border-b-0" data-testid="check-score">
                     <span className={cn("h-2 w-2 shrink-0 rounded-full", RESULT_DOT[view.score.result])} aria-hidden />
                     <span className="font-sans text-sm text-ink">Score</span>
                     <span className={cn("ml-auto font-mono text-xs", RESULT_TEXT_CLASS[view.score.result])}>
@@ -215,7 +216,7 @@ export function CheckStage({ film, renderFilm, format, durationInFrames, validat
                 <PanelBody scroll={false} className="p-0">
                   <ul data-testid="check-fix">
                     {items.map((item) => (
-                      <li key={item.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-line px-3 py-2 last:border-b-0">
+                      <li key={item.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-line px-panel py-2 last:border-b-0">
                         <span className="font-sans text-sm font-semibold text-ink">{item.text}</span>
                         {item.detail ? <span className="min-w-0 break-words font-mono text-xs text-ink-soft">{item.detail}</span> : null}
                         {item.go ? (
@@ -232,7 +233,7 @@ export function CheckStage({ film, renderFilm, format, durationInFrames, validat
 
             <Panel>
               <PanelHeader title="Export" />
-              <PanelBody scroll={false} className="p-3">
+              <PanelBody scroll={false}>
                 <CheckExport
                   exportJob={exportJob}
                   film={renderFilm}
