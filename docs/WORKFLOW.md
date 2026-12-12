@@ -111,7 +111,7 @@ Every video is narrated with the owner's cloned voice (the local `vcd` service, 
    - No consecutive repeats of the same device block without a canvas/text reset.
    - Viewer receives a text beat breather every 60-90 seconds.
 
-### Stage 4: Spatial Graph & Canvas Layout (`src/dl/CanvasGraph.tsx`)
+### Stage 4: Spatial Graph & Canvas Layout (`backend/renderIr/emitNodeGraph.ts`)
 1. **2D Node Layout**: Positions concept nodes on the continuous spatial graph with bounding boxes $(x, y, w, h)$.
 2. **Camera Framing**: Solves continuous camera framing and zoom targets across canvas nodes.
 3. **Package Assembly**: Assembles self-contained video package under `videos/<slug>/` (`film.json`, `script.md`, `voiceover.wav`, `voiceover_lines/`, `narration_log.json`, `footage/`, `visuals/`) loaded by `backend/videoPackageLoader.ts`.

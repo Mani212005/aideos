@@ -59,9 +59,10 @@ to the canvas every 90s, and at most three accents in a frame.
 
 ## Adding capability
 
-- **A new block:** add it to `blockSchema`, build it in `primitives.tsx` or
-  `devices.tsx`, and wire it into `Block.tsx`. The union is exhaustive, so
-  skipping the last step is a compile error rather than an empty frame.
+- **A new block:** add it to `blockSchema`, then lower it in the native Render IR
+  emitter (`backend/renderIr/`, see `docs/NATIVE_RENDERER.md`) and list it in
+  its supported blocks. A block the emitter does not draw is refused with a
+  reason (`nativeSupport`), never rendered as an empty frame.
 - **A new film:** create a standalone video package under `videos/<slug>/`
   (`film.json`, `script.md`, `voiceover.wav`, `footage/`, `visuals/`),
   or copy `examples/hello-scene/`. The shadow module in `src/dl/films/<slug>.ts`

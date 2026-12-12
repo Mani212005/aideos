@@ -21,7 +21,6 @@ const workflows = fs.existsSync(workflowDir) ? fs.readdirSync(workflowDir).filte
 
 interface WorkflowStep {
   name?: string;
-  id?: string;
   run?: string;
   uses?: string;
   with?: Record<string, unknown>;
@@ -434,13 +433,6 @@ test("decision D0: ci.yml evidence uploads specify include-hidden-files: true", 
   for (const step of uploadSteps) {
     assert.equal(step.with?.["include-hidden-files"], true, `${step.name} must specify include-hidden-files: true`);
   }
-});
-
-test("decision D0: ci.yml unit job restores browser cache", () => {
-  const ci = YAML.parse(fs.readFileSync(path.join(workflowDir, "ci.yml"), "utf8")) as WorkflowDocument;
-  const unitSteps = ci.jobs?.unit?.steps ?? [];
-  const browserCache = unitSteps.find((s) => s.id === "remotion-browser");
-  assert.ok(browserCache, "unit job must have remotion-browser cache step");
 });
 
 test("decision D0: skipped tests report as NOT COVERED in notCoveredNotices and summaryTable", () => {

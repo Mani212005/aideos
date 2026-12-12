@@ -121,7 +121,7 @@ Before showing a script to the owner for recording, answer these five questions 
 
 - **Good Video Standard**: See [`docs/GOOD_VIDEO.md`](GOOD_VIDEO.md) for the 12-criterion quality rubric and pass bar.
 - **Schema & Invariants**: See [`src/dl/schema.ts`](../src/dl/schema.ts) for full type definitions and runsheet rules.
-- **Visual Component Library**: Inspect [`src/dl/devices.tsx`](../src/dl/devices.tsx) for available visual blocks.
+- **Visual Component Library**: Inspect `blockSchema` in [`src/dl/schema.ts`](../src/dl/schema.ts) for available visual blocks.
 - **Validation**: Test your authored screenplay instantly with:
   ```bash
   bun run validate:film videos/<slug>/film.json

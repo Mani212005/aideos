@@ -556,7 +556,9 @@ fi
 cd "$AIDEOS_DIR"
 LAUNCH_MODE="standalone"
 if [ "$TARGET_AGENT" = "none" ]; then
-  rm -f "$SESSION_FILE"
+  if [ "$STUDIO_ONLY" -ne 1 ] || [ "$STUDIO_RUNNING" -ne 1 ]; then
+    rm -f "$SESSION_FILE"
+  fi
 elif [ -n "${TMUX:-}" ]; then
   LAUNCH_MODE="tmux-current"
   CURRENT_PANE="$(tmux display-message -p '#{pane_id}' 2>/dev/null || echo '')"

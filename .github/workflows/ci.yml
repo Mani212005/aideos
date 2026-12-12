@@ -25,8 +25,6 @@ permissions:
 
 env:
   CI: "true"
-  # Software GL gives identical pixels on every runner, which is what makes 3D frames comparable.
-  AIDEOS_GL: swangle
   RUFF_VERSION: "0.17.0"
   # The one switch (scripts/toolchain.ts). bun is the default; put every run back on npm by setting the repository
   # variable AIDEOS_TOOLCHAIN=npm, delete it (or set bun) to return to bun. A manual run's input wins for that run only.
@@ -109,27 +107,13 @@ jobs:
           packages: ffmpeg tesseract-ocr
       - name: Install dependencies
         uses: ./.github/actions/install-dependencies
-      - name: Restore the Remotion browser
-        id: remotion-browser
-        uses: actions/cache@v4
-        with:
-          path: node_modules/.remotion
-          key: remotion-browser-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
-      - name: Download the Remotion browser
-        if: steps.remotion-browser.outputs.cache-hit != 'true'
-        run: |
-          if [ "$AIDEOS_TOOLCHAIN" = npm ]; then
-            npx remotion browser ensure
-          else
-            bun x --no-install remotion browser ensure
-          fi
       # Keyed on the exact rustc version as well as Cargo.lock, so a runner image that bumps Rust rebuilds once and saves again.
       - name: Restore the Rust build cache
         uses: ./.github/actions/restore-rust-cache
         with:
           kind: test
       # The review and design-check helpers (caption word measurement, the design check's stills, the D6 music stems)
-      # run on the release binaries; without them they would fall back to headless Chrome and Remotion.
+      # run on the release binaries; without them the stills and stems are refused and captions are measured in headless Chrome.
       - name: Build the native renderer and encoder
         run: cargo build --locked --release --manifest-path native/Cargo.toml -p aideos-render -p aideos-encode
       - name: Unit and feature tests
@@ -179,22 +163,7 @@ jobs:
           packages: ffmpeg libnss3 libdbus-1-3 libatk1.0-0 libgbm-dev libasound2t64 libxrandr2 libxkbcommon-dev libxfixes3 libxcomposite1 libxdamage1 libatk-bridge2.0-0 libpango-1.0-0 libcairo2 libcups2 tesseract-ocr
       - name: Install dependencies
         uses: ./.github/actions/install-dependencies
-      - name: Restore the Remotion browser
-        id: remotion-browser
-        uses: actions/cache@v4
-        with:
-          path: node_modules/.remotion
-          key: remotion-browser-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
-      - name: Download the Remotion browser
-        if: steps.remotion-browser.outputs.cache-hit != 'true'
-        run: |
-          if [ "$AIDEOS_TOOLCHAIN" = npm ]; then
-            npx remotion browser ensure
-          else
-            bun x --no-install remotion browser ensure
-          fi
-      # The render jobs of the journeys draw every film the native renderer supports (the one-performer Three-stage
-      # films since P4.2) with the release binary; without it they would fall back to Remotion.
+      # The render jobs of the journeys draw every film with the release binary, the only renderer.
       # All three shards share one release cache: the first run on a new key saves it, every later shard and run reuses it.
       - name: Restore the Rust build cache
         uses: ./.github/actions/restore-rust-cache

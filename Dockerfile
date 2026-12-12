@@ -1,4 +1,4 @@
-# File Description: Container for the hosted studio API and renderer, with Chromium, ffmpeg and the native renderer (`aideos-render`), which draws the Studio preview and the native exports.
+# File Description: Container for the hosted studio API and renderer, with ffmpeg, the native renderer (`aideos-render`), which draws the Studio preview and the exports, and Chromium for the headless-Chrome stills (`backend/scene/renderStill.ts`, found at /usr/bin/chromium).
 # Inputs and outputs: repository source -> image that serves the editor and its API on port 8080.
 # Used by: render.yaml (Render web service).
 
@@ -34,10 +34,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 
-ENV PUPPETEER_SKIP_CHROMIUM_DOWNLOAD=true \
-    PUPPETEER_EXECUTABLE_PATH=/usr/bin/chromium \
-    REMOTION_CHROME_BIN=/usr/bin/chromium \
-    NODE_ENV=production \
+ENV NODE_ENV=production \
     PORT=8080 \
     AIDEOS_PREVIEW_THREADS=2
 

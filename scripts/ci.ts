@@ -101,9 +101,6 @@ const cargoMissing = (): string | null =>
     ? null
     : "cargo is not installed (see https://rustup.rs); CI always runs it";
 
-/** Rendering steps use software GL unless the caller chose one, so pixels do not depend on a GPU. */
-const softwareGl = (): Record<string, string> => ({ AIDEOS_GL: environment.AIDEOS_GL ?? "swangle" });
-
 /** Every job for one toolchain. Add a step here (both its bun and its npm form) and it runs in CI, in the local validation tool and for contributors. */
 export function jobsFor(toolchain: Toolchain): CiJob[] {
   /** A step command in its npm form and its bun form; the active toolchain picks one. The npm forms never run a
@@ -122,7 +119,7 @@ export function jobsFor(toolchain: Toolchain): CiJob[] {
     name: "journey tests",
     cmd: testCommand(toolchain, ["backend/journeys/**/*.journey.ts"]),
     // The studio journeys (backend/journeys/j3_studio_edit.journey.ts) need Chrome: under CI a missing one fails, never skips.
-    env: { ...softwareGl(), npm_config_loglevel: "silent", ...(inCi() ? { AIDEOS_SMOKE_REQUIRED: "1" } : {}) },
+    env: { npm_config_loglevel: "silent", ...(inCi() ? { AIDEOS_SMOKE_REQUIRED: "1" } : {}) },
     todoCases: true,
     forShard: (plan) => ({
       ...journeyTestsStep,
@@ -235,8 +232,8 @@ export function jobsFor(toolchain: Toolchain): CiJob[] {
     },
     {
       id: "nightly",
-      title: "Nightly: longer render with time, memory and bundle-size budgets",
-      steps: [{ name: "render budget", cmd: cmd(["npx", "tsx", "scripts/nightly_budget.ts"], ["bun", "scripts/nightly_budget.ts"]), env: softwareGl() }],
+      title: "Nightly: longer render with time, memory, temp disk and output-size budgets",
+      steps: [{ name: "render budget", cmd: cmd(["npx", "tsx", "scripts/nightly_budget.ts"], ["bun", "scripts/nightly_budget.ts"]) }],
     },
   ];
 }
