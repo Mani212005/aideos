@@ -28,7 +28,18 @@ export const RUN_AGENT_LABEL: Record<RunAgent, string> = {
 // GOOGLE_CLOUD_PROJECT and GOOGLE_CLOUD_LOCATION are not credentials and pass through: a Workspace or Code Assist
 // "Login with Google" needs them.
 const CREDENTIAL_OVERRIDES: Record<RunAgent, readonly string[]> = {
-  claude: ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"],
+  claude: [
+    // Secret: switches Claude Code to Anthropic API key billing.
+    "ANTHROPIC_API_KEY",
+    // Secret: a bearer token that replaces the CLI login.
+    "ANTHROPIC_AUTH_TOKEN",
+    // Auth mode switch: moves Claude Code from the CLI login to Amazon Bedrock.
+    "CLAUDE_CODE_USE_BEDROCK",
+    // Auth mode switch: moves Claude Code from the CLI login to Google Vertex AI.
+    "CLAUDE_CODE_USE_VERTEX",
+    // Auth mode switch: moves Claude Code from the CLI login to Microsoft Foundry.
+    "CLAUDE_CODE_USE_FOUNDRY",
+  ],
   codex: ["OPENAI_API_KEY", "CODEX_API_KEY"],
   agy: [
     // Secret: switches Antigravity to Gemini API key auth.
