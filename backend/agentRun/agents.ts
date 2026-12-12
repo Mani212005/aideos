@@ -24,11 +24,22 @@ export const RUN_AGENT_LABEL: Record<RunAgent, string> = {
   opencode: "OpenCode",
 };
 
-// These overrides can replace the local CLI's subscription login.
+// These overrides can replace the local CLI's subscription login. Project and region selectors such as
+// GOOGLE_CLOUD_PROJECT and GOOGLE_CLOUD_LOCATION are not credentials and pass through: a Workspace or Code Assist
+// "Login with Google" needs them.
 const CREDENTIAL_OVERRIDES: Record<RunAgent, readonly string[]> = {
   claude: ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"],
   codex: ["OPENAI_API_KEY", "CODEX_API_KEY"],
-  agy: ["GEMINI_API_KEY", "GOOGLE_API_KEY", "GOOGLE_APPLICATION_CREDENTIALS", "GOOGLE_GENAI_USE_VERTEXAI", "GOOGLE_CLOUD_PROJECT"],
+  agy: [
+    // Secret: switches Antigravity to Gemini API key auth.
+    "GEMINI_API_KEY",
+    // Secret: switches Antigravity to Google API key auth.
+    "GOOGLE_API_KEY",
+    // Secret: a service account key file that replaces the CLI login.
+    "GOOGLE_APPLICATION_CREDENTIALS",
+    // Auth mode switch: moves Antigravity from the CLI login to Vertex AI.
+    "GOOGLE_GENAI_USE_VERTEXAI",
+  ],
   opencode: [],
 };
 

@@ -126,6 +126,8 @@ function signalTree(child: ChildProcess, signal: "SIGTERM" | "SIGKILL"): void {
 }
 
 const activeAgentStops = new Set<() => void>();
+// The signals Studio re-sends after its own cleanup; the default action ends node without an "exit" event.
+const SHUTDOWN_SIGNALS = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
 
 // Stops every active agent before the host exits or re-sends its shutdown signal.
 function stopAgentsOnShutdown(signal: NodeJS.Signals | number): void {
@@ -140,8 +142,7 @@ function stopAgentsOnShutdown(signal: NodeJS.Signals | number): void {
 function trackAgentStop(stop: () => void): () => void {
   if (activeAgentStops.size === 0) {
     // Studio's handler re-sends the signal immediately, so this once-listener must run first.
-    process.prependOnceListener("SIGINT", stopAgentsOnShutdown);
-    process.prependOnceListener("SIGTERM", stopAgentsOnShutdown);
+    for (const signal of SHUTDOWN_SIGNALS) process.prependOnceListener(signal, stopAgentsOnShutdown);
     process.once("exit", stopAgentsOnShutdown);
   }
   activeAgentStops.add(stop);
@@ -149,8 +150,7 @@ function trackAgentStop(stop: () => void): () => void {
   return () => {
     activeAgentStops.delete(stop);
     if (activeAgentStops.size > 0) return;
-    process.removeListener("SIGINT", stopAgentsOnShutdown);
-    process.removeListener("SIGTERM", stopAgentsOnShutdown);
+    for (const signal of SHUTDOWN_SIGNALS) process.removeListener(signal, stopAgentsOnShutdown);
     process.removeListener("exit", stopAgentsOnShutdown);
   };
 }
