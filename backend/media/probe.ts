@@ -11,14 +11,22 @@
 
 
 import fs from "node:fs";
-import { spawnSyncBounded } from "../proc";
+import { isProcTimeout, spawnSyncBounded } from "../proc";
+
+// Explains why ffprobe could not run (timed out, or missing and needing ffmpeg), keeping the launch error code for callers.
+function ffprobeLaunchError(error: NodeJS.ErrnoException, subject: string): Error {
+  const message = isProcTimeout({ error })
+    ? `ffprobe timed out while probing ${subject}`
+    : `could not run ffprobe: ${error.message}. Install ffmpeg to probe ${subject}.`;
+  return Object.assign(new Error(message), { code: error.code, cause: error });
+}
 
 // Reads the playing length of a media file: the container duration, else the longest stream, else the end of the last packet (a MediaRecorder WebM states neither).
 export function probeDuration(file: string): number {
   if (!fs.existsSync(file)) throw new Error(`no media at ${file}`);
   const longest = (entries: string): number => {
     const r = spawnSyncBounded("ffprobe", ["-v", "error", "-show_entries", entries, "-of", "csv=p=0", file], { encoding: "utf8", maxBuffer: 256 * 1024 * 1024 });
-    if (r.error) throw new Error(`could not run ffprobe: ${r.error.message}. Install ffmpeg to probe media.`);
+    if (r.error) throw ffprobeLaunchError(r.error, "media");
     if (r.status !== 0) throw new Error(`ffprobe could not read ${file}: ${String(r.stderr).trim().slice(0, 300) || "unreadable file"}`);
     let max = 0;
     for (const line of r.stdout.split("\n")) {
@@ -81,7 +89,7 @@ export function probeVideo(file: string, options: ProbeOptions = {}): VideoFacts
   const entries = `stream=codec_type,width,height,avg_frame_rate,r_frame_rate,duration${options.countFrames ? ",nb_read_frames" : ""}:format=duration`;
   const args = ["-v", "error", ...(options.countFrames ? ["-count_frames"] : []), "-show_entries", entries, "-of", "json", file];
   const r = spawnSyncBounded("ffprobe", args, { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
-  if (r.error) throw new Error(`could not run ffprobe: ${r.error.message}. Install ffmpeg to probe videos.`);
+  if (r.error) throw ffprobeLaunchError(r.error, "videos");
   if (r.status !== 0) throw new Error(`ffprobe could not read ${file}: ${String(r.stderr).trim().slice(0, 300)}`);
   const info = JSON.parse(r.stdout) as { streams?: ProbeStream[]; format?: { duration?: string } };
   const video = info.streams?.find((s) => s.codec_type === "video");
@@ -122,7 +130,7 @@ export function probeFrameTimes(file: string): FrameTimes {
   if (!fs.existsSync(file)) throw new Error(`no video at ${file}`);
   const run = (args: string[], streams = "v:0") => {
     const r = spawnSyncBounded("ffprobe", ["-v", "error", "-select_streams", streams, ...args, "-of", "json", file], { encoding: "utf8", maxBuffer: 256 * 1024 * 1024 });
-    if (r.error) throw new Error(`could not run ffprobe: ${r.error.message}. Install ffmpeg to probe videos.`);
+    if (r.error) throw ffprobeLaunchError(r.error, "videos");
     if (r.status !== 0) throw new Error(`ffprobe could not read ${file}: ${String(r.stderr).trim().slice(0, 300)}`);
     return JSON.parse(r.stdout) as { streams?: Array<Record<string, unknown>>; packets?: Array<{ pts?: number }> };
   };
@@ -259,7 +267,7 @@ function pixelFormatFacts(pixFmt: string): { bitDepth: number; hasAlpha: boolean
 export function probeMedia(file: string): MediaFacts {
   if (!fs.existsSync(file)) throw new Error(`no file at ${file}`);
   const r = spawnSyncBounded("ffprobe", ["-v", "error", "-show_streams", "-show_format", "-of", "json", file], { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
-  if (r.error) throw new Error(`could not run ffprobe: ${r.error.message}. Install ffmpeg to probe media.`);
+  if (r.error) throw ffprobeLaunchError(r.error, "media");
   if (r.status !== 0) throw new Error(`ffprobe could not read ${file}: ${String(r.stderr).trim().slice(0, 300) || "unreadable file"}`);
   let info: { streams?: Array<Record<string, unknown>>; format?: Record<string, unknown> };
   try {

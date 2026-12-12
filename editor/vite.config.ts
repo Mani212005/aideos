@@ -28,7 +28,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import fs from 'node:fs'
 import path from 'node:path'
 import { pipeline } from 'node:stream'
-import { execFileSyncBounded } from '../backend/proc.ts'
+import { execFileSyncBounded, isProcTimeout } from '../backend/proc.ts'
 import { readTranscriptWords } from '../backend/transcribe.ts'
 import { applyCaptionPlacementDraft } from '../backend/designCheck/captionPlacement.ts';
 import { checkCaptionPlacementDraftAsync } from '../backend/designCheck/captionPlacementDraft.ts';
@@ -1570,10 +1570,15 @@ function setupApiMiddlewares(server: { middlewares: any }): void {
                 try {
                   fs.unlinkSync(filePath);
                 } catch (unlinkErr) {
-                  console.warn('[Studio] Could not remove unreadable upload', storedName, unlinkErr);
+                  console.warn('[Studio] Could not remove failed upload', storedName, unlinkErr);
                 }
               }
-              sendJson(res, 422, { error: `Could not read ${storedName} as ${isVideo ? 'video' : 'audio'}. Export it again and retry the upload.` });
+              const code = (err as NodeJS.ErrnoException | null)?.code;
+              if (code === 'ENOENT' || code === 'EACCES' || isProcTimeout(err)) {
+                sendJson(res, 503, { error: 'The server cannot inspect media right now (ffprobe unavailable or timed out). Try the upload again later.' });
+              } else {
+                sendJson(res, 422, { error: `Could not read ${storedName} as ${isVideo ? 'video' : 'audio'}. Export it again and retry the upload.` });
+              }
               return;
             }
 
