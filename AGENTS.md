@@ -125,7 +125,7 @@ File Description: This file defines the core guidelines, coding principles, and 
 
 - Never commit personal videos.
 - Each video is a package under `videos/<slug>/`. The whole `videos/` tree is gitignored. `AIDEOS_VIDEOS_DIR` moves it.
-- Only `examples/hello-scene/` ships.
+- Only the packages under `examples/` ship (`hello-scene`, `diagram-parts`).
 - Never read or write a path under `videos/` directly.
 - Use `getVideosDir()`, `resolvePackageDir()` or `resolveRepoAssetPath()` from `backend/videoPackageLoader.ts`.
 - Or use `readFilm` and `writeFilm` from `backend/pipeline/filmStore.ts`.
