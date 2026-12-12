@@ -1,5 +1,5 @@
 /**
- * File Description: Exercises Studio package reads through the Vite API middleware without a network listener.
+ * File Description: Exercises Studio package reads and save acknowledgements without a network listener.
  * Inputs and outputs: Isolated package files and in-process requests -> Studio status codes and JSON responses.
  * Used by: npm test.
  */
@@ -10,6 +10,8 @@ import path from "node:path";
 import { createRequire } from "node:module";
 import test from "node:test";
 import dotenv from "dotenv";
+import { readFilm } from "./pipeline/filmStore";
+import { persistFilm } from "../editor/src/state/useFilmProject";
 import { readStory } from "../editor/src/state/readStory";
 
 type Handler = (req: object, res: object, next: () => void) => void;
@@ -67,4 +69,21 @@ test("Studio distinguishes absent package files from corrupt scripts and reel in
       }
     });
   }
+});
+
+// A proxy can serve an HTML page or an unrelated JSON object with HTTP 200 when the Studio route is unavailable.
+test("Studio keeps edits unsaved until the server confirms a revision", async (t) => {
+  const film = readFilm("anchor-panels");
+  assert.ok(film);
+  const responses = [
+    new Response("<html>Offline</html>"),
+    Response.json({ ok: true }),
+    Response.json({ ok: false, error: "Write refused" }),
+    Response.json({ ok: true, rev: "confirmed", order: 2 }),
+  ];
+  t.mock.method(globalThis, "fetch", async () => responses.shift());
+  for (const reason of ["HTML", "missing revision", "refused write"]) {
+    assert.equal((await persistFilm(film, "base")).kind, "failed", reason);
+  }
+  assert.deepEqual(await persistFilm(film, "base"), { kind: "saved", rev: "confirmed", order: 2 });
 });

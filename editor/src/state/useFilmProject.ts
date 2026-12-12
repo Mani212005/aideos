@@ -105,20 +105,20 @@ export interface FilmProject {
 }
 
 type PersistResult =
-  | { kind: "saved"; rev: string | null; order: number }
+  | { kind: "saved"; rev: string; order: number }
   | { kind: "conflict"; remote: RemoteFilm<Film> }
   | { kind: "failed"; error: string };
 
 /** Persist a film to the dev server, naming the revision it started from; a stale base comes back as a conflict. */
-async function persistFilm(film: Film, baseRev: string | null): Promise<PersistResult> {
+export async function persistFilm(film: Film, baseRev: string | null): Promise<PersistResult> {
   try {
     const res = await fetch(`/api/films/${film.id}`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(baseRev ? { film, baseRev } : { film }),
     });
-    const payload = (await res.json().catch(() => null)) as
-      | { file?: string; error?: string; issues?: string[]; rev?: string; order?: number; film?: Film; code?: string }
+    const payload = (await res.json()) as
+      | { ok?: boolean; error?: string; issues?: string[]; rev?: string; order?: number; film?: Film; code?: string }
       | null;
     if (res.status === 409 && payload?.code === "stale_revision" && payload.film) {
       return { kind: "conflict", remote: { rev: payload.rev ?? null, order: payload.order ?? 0, film: parseFilm(payload.film), sameAsLocal: false } };
@@ -126,9 +126,31 @@ async function persistFilm(film: Film, baseRev: string | null): Promise<PersistR
     if (!res.ok) {
       return { kind: "failed", error: payload?.issues?.join("\n") ?? payload?.error ?? `Save failed (${res.status})` };
     }
-    return { kind: "saved", rev: payload?.rev ?? null, order: payload?.order ?? 0 };
+    if (payload?.ok !== true || typeof payload.rev !== "string" || !payload.rev.trim()) {
+      return { kind: "failed", error: payload?.error || "The server did not confirm a saved revision." };
+    }
+    return { kind: "saved", rev: payload.rev, order: payload.order ?? 0 };
   } catch (err) {
     return { kind: "failed", error: err instanceof Error ? err.message : String(err) };
+  }
+}
+
+// The pointer is a convenience. A failed update must not discard a successfully opened project.
+async function rememberActiveFilm(id: string): Promise<void> {
+  try {
+    localStorage.setItem("aideos_active_film_id", id);
+  } catch (error) {
+    console.warn("[Studio] Could not remember the film in this browser", error);
+  }
+  try {
+    const response = await fetch("/api/active-film", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ id }),
+    });
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+  } catch (error) {
+    console.warn(`[Studio] Could not remember ${id} on the server`, error);
   }
 }
 
@@ -482,17 +504,8 @@ export function useFilmProject(initialFilm: Film, knownFilmIds: string[]): FilmP
   const selectFilm = useCallback(
     async (id: string): Promise<boolean> => {
       if (!(await settleBeforeLeaving())) return false;
-      localStorage.setItem("aideos_active_film_id", id);
-      try {
-        await fetch("/api/active-film", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ id }),
-        });
-      } catch {
-        // The active-project pointer is a convenience; failing to set it must not block the load.
-      }
       if (!(await loadFilm(id, null))) return false;
+      await rememberActiveFilm(id);
       notify("info", `Opened ${id}`);
       return true;
     },
@@ -505,12 +518,7 @@ export function useFilmProject(initialFilm: Film, knownFilmIds: string[]): FilmP
       setFilmIds((prev) => Array.from(new Set([next.id, ...prev])));
       if (!(await settleBeforeLeaving())) return false;
       if (!(await loadFilm(next.id, next))) return false;
-      localStorage.setItem("aideos_active_film_id", next.id);
-      await fetch("/api/active-film", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ id: next.id }),
-      }).catch(() => undefined);
+      await rememberActiveFilm(next.id);
       return true;
     },
     [loadFilm, settleBeforeLeaving],
@@ -525,18 +533,25 @@ export function useFilmProject(initialFilm: Film, knownFilmIds: string[]): FilmP
       let opened = false;
       try {
         const res = await fetch("/api/films");
+        if (!res.ok) throw new Error(`Film list request failed (${res.status})`);
         const ids = (await res.json()) as string[];
         if (!live || !Array.isArray(ids) || ids.length === 0) return;
         setFilmIds(ids);
 
-        let activeId = localStorage.getItem("aideos_active_film_id");
+        let activeId: string | null = null;
+        try {
+          activeId = localStorage.getItem("aideos_active_film_id");
+        } catch (error) {
+          console.warn("[Studio] Could not read the last film from this browser", error);
+        }
         if (!activeId || !ids.includes(activeId)) {
           try {
             const activeRes = await fetch("/api/active-film");
+            if (!activeRes.ok) throw new Error(`HTTP ${activeRes.status}`);
             const activeData = await activeRes.json();
             if (activeData.activeId && ids.includes(activeData.activeId)) activeId = activeData.activeId;
-          } catch {
-            // Falls through to the default pick below.
+          } catch (error) {
+            console.warn("[Studio] Could not restore the active film", error);
           }
         }
         if (!activeId || !ids.includes(activeId)) {
@@ -551,7 +566,9 @@ export function useFilmProject(initialFilm: Film, knownFilmIds: string[]): FilmP
         }
       } catch (err) {
         // A film the server cannot read is named with its reason; offline or server-less, the bundled film stays open.
-        if (live && err instanceof FilmReadError) notify("danger", `Could not open ${err.filmId}: ${err.message}`);
+        if (!live) return;
+        if (err instanceof FilmReadError) notify("danger", `Could not open ${err.filmId}: ${err.message}`);
+        else console.warn("[Studio] Could not restore the project", err);
       } finally {
         if (live && !opened) dispatchSync({ type: "load_failed", seq });
       }
@@ -606,7 +623,9 @@ export function useFilmProject(initialFilm: Film, knownFilmIds: string[]): FilmP
             .then((remote) => {
               if (remote) deliver(remote.rev, remote.order, parseFilm(remote.film));
             })
-            .catch(() => undefined);
+            .catch((error) => {
+              if (isMounted) console.warn(`[Studio] Could not refresh ${activeId} after reconnecting`, error);
+            });
         });
 
         es.addEventListener("film_updated", (event) => {
@@ -626,7 +645,8 @@ export function useFilmProject(initialFilm: Film, knownFilmIds: string[]): FilmP
           es.close();
           reconnectTimer = setTimeout(connect, RECONNECT_DELAY_MS);
         };
-      } catch {
+      } catch (error) {
+        console.warn("[Studio] Could not open the live film stream", error);
         reconnectTimer = setTimeout(connect, RECONNECT_DELAY_MS);
       }
     };
