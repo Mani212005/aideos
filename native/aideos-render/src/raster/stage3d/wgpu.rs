@@ -1,4 +1,4 @@
-//! File Description: The optional Vulkan stage backend. It rasterizes the prepared cel geometry into a cropped multisampled layer for the Skia compositor.
+//! File Description: The optional Vulkan stage backend. It rasterizes the prepared cel and dots geometry into a cropped multisampled layer for the Skia compositor.
 //! Inputs and outputs: a wgpu adapter choice, prepared stage geometry and materials -> a premultiplied RGBA8 stage layer.
 //! Used by: the native frame renderer through Renderer::with_stage_gpu.
 
@@ -10,6 +10,7 @@ use aideos_render_ir::types::Side;
 use bytemuck::{Pod, Zeroable};
 use wgpu::{util::DeviceExt, *};
 
+use super::dots::Sprite;
 use super::setup::{Look, Prepared};
 use super::tiles::srgb_to_linear_table;
 use super::{Layer, Shading, Stage3dScene, SUBPIXEL};
@@ -17,6 +18,9 @@ use crate::eval::CameraPose;
 
 const COLOR: TextureFormat = TextureFormat::Rgba8Unorm;
 const DEPTH: TextureFormat = TextureFormat::Depth32Float;
+const TOON: u32 = 1;
+const FACE: u32 = 2;
+const FACE_LUMA: u32 = 3;
 
 /// Which Vulkan adapter draws the Three stage.
 #[derive(Clone, Copy, Debug)]
@@ -32,8 +36,14 @@ pub struct StageGpu {
     info: AdapterInfo,
     device: Device,
     queue: Queue,
-    single_sample: RenderPipeline,
-    multisample: RenderPipeline,
+    single_sample: StagePipelines,
+    multisample: StagePipelines,
+}
+
+/// The opaque and transparent passes at one sample count.
+struct StagePipelines {
+    triangles: RenderPipeline,
+    sprites: RenderPipeline,
 }
 
 /// A vertex in clip space with either a world normal or a UV in its interpolant.
@@ -43,6 +53,15 @@ struct Vertex {
     position: [f32; 3],
     attribute: [f32; 3],
     material: u32,
+}
+
+/// A point sprite's snapped coverage rectangle, point coordinates, depth and derivative quad origin.
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+struct DotInstance {
+    bounds: [f32; 4],
+    point: [f32; 4],
+    quad_phase: [i32; 2],
 }
 
 /// A shader material record. The first word selects flat, toon or face shading.
@@ -66,6 +85,22 @@ struct Crop {
 }
 
 impl Crop {
+    /// Clips the layer to the union of the visible triangle and sprite bounds.
+    fn for_frame(prepared: &Prepared) -> Option<Self> {
+        let (x, y, right, bottom) = prepared
+            .tris
+            .iter()
+            .map(|t| (t.x0, t.y0, t.x1, t.y1))
+            .chain(prepared.sprites.iter().map(|s| (s.x0, s.y0, s.x1, s.y1)))
+            .reduce(|a, b| (a.0.min(b.0), a.1.min(b.1), a.2.max(b.2), a.3.max(b.3)))?;
+        Some(Self {
+            x,
+            y,
+            width: (right - x + 1) as u32,
+            height: (bottom - y + 1) as u32,
+        })
+    }
+
     /// Maps a snapped frame vertex into the cropped target's clip coordinates.
     fn position(self, (x, y): (i64, i64), depth: f64) -> [f32; 3] {
         let local_x = x as f64 / SUBPIXEL as f64 - f64::from(self.x);
@@ -76,6 +111,24 @@ impl Crop {
             (2.0 * local_y / f64::from(self.height) - 1.0) as f32,
             depth as f32,
         ]
+    }
+
+    /// Places a GL-space sprite in the vertically flipped target, retaining the full-frame derivative phase.
+    fn dot(self, sprite: &Sprite, frame_height: u32) -> DotInstance {
+        let frame_height = i64::from(frame_height);
+        let first = self.position((sprite.xlo, frame_height * SUBPIXEL - sprite.ylo), 0.0);
+        let last = self.position((sprite.xhi, frame_height * SUBPIXEL - sprite.yhi), 0.0);
+        let bottom = frame_height - i64::from(self.y) - i64::from(self.height);
+        DotInstance {
+            bounds: [first[0], first[1], last[0], last[1]],
+            point: [
+                (sprite.ox - f64::from(self.x)) as f32,
+                (sprite.oy - bottom as f64) as f32,
+                sprite.size as f32,
+                sprite.z,
+            ],
+            quad_phase: [self.x & 1, (bottom & 1) as i32],
+        }
     }
 }
 
@@ -116,11 +169,11 @@ impl StageGpu {
                 .map_err(|err| format!("cannot open Vulkan adapter {}: {err}", info.name))?;
         let scope = device.push_error_scope(ErrorFilter::Validation);
         let shader = device.create_shader_module(ShaderModuleDescriptor {
-            label: Some("cel stage"),
+            label: Some("Three stage"),
             source: ShaderSource::Wgsl(Cow::Borrowed(include_str!("stage.wgsl"))),
         });
-        let single_sample = create_pipeline(&device, &shader, 1);
-        let multisample = create_pipeline(&device, &shader, 4);
+        let single_sample = create_pipelines(&device, &shader, 1);
+        let multisample = create_pipelines(&device, &shader, 4);
         if let Some(err) = pollster::block_on(scope.pop()) {
             return Err(format!(
                 "cannot create the stage pipelines on {}: {err}",
@@ -141,7 +194,7 @@ impl StageGpu {
         &self.info
     }
 
-    /// Projects and rasterizes a cel stage using the same prepared geometry as the CPU path.
+    /// Projects and rasterizes a stage using the same prepared geometry as the CPU path.
     pub(in crate::raster) fn render_layer(
         &self,
         scene: &Stage3dScene,
@@ -150,31 +203,15 @@ impl StageGpu {
         scene_size: (f64, f64),
         frame_size: (u32, u32),
     ) -> Result<Option<Layer>, String> {
-        if scene.mirror_depth {
-            return Err("the wgpu stage currently supports cel-v1".into());
-        }
         let prepared =
             scene.prepare_frame(frame, camera, scene_size, frame_size.0, frame_size.1)?;
-        if prepared.tris.is_empty() {
+        let Some(crop) = Crop::for_frame(&prepared) else {
             return Ok(None);
-        }
-        let (mut x, mut y, mut right, mut bottom) = (i32::MAX, i32::MAX, 0, 0);
-        for tri in &prepared.tris {
-            x = x.min(tri.x0);
-            y = y.min(tri.y0);
-            right = right.max(tri.x1);
-            bottom = bottom.max(tri.y1);
-        }
-        let crop = Crop {
-            x,
-            y,
-            width: (right - x + 1) as u32,
-            height: (bottom - y + 1) as u32,
         };
         let scope = self.device.push_error_scope(ErrorFilter::Validation);
         let memory = self.device.push_error_scope(ErrorFilter::OutOfMemory);
         let internal = self.device.push_error_scope(ErrorFilter::Internal);
-        let result = self.draw(scene, &prepared, crop);
+        let result = self.draw(scene, &prepared, crop, frame_size.1);
         for scope in [internal, memory, scope] {
             if let Some(err) = pollster::block_on(scope.pop()) {
                 return Err(format!("stage raster on {}: {err}", self.info.name));
@@ -184,57 +221,20 @@ impl StageGpu {
     }
 
     /// Uploads the frame inputs, draws the layer, and returns its resolved rows in frame order.
-    fn draw(&self, scene: &Stage3dScene, prepared: &Prepared, crop: Crop) -> Result<Layer, String> {
+    fn draw(
+        &self,
+        scene: &Stage3dScene,
+        prepared: &Prepared,
+        crop: Crop,
+        frame_height: u32,
+    ) -> Result<Layer, String> {
         let device = &self.device;
-        let (materials, data, vertices) = pack_cel_frame(scene, prepared, crop);
-        let vertex_count = u32::try_from(vertices.len()).map_err(|_| "too many stage vertices")?;
-        let buffers = [
-            device.create_buffer_init(&util_buffer(
-                bytemuck::cast_slice(&materials),
-                BufferUsages::STORAGE,
-            )),
-            device.create_buffer_init(&util_buffer(
-                bytemuck::cast_slice(&data),
-                BufferUsages::STORAGE,
-            )),
-            device.create_buffer_init(&util_buffer(
-                bytemuck::cast_slice(&[[
-                    scene.light_dir[0],
-                    scene.light_dir[1],
-                    scene.light_dir[2],
-                    0.0,
-                ]]),
-                BufferUsages::UNIFORM,
-            )),
-        ];
-        let vertex_buffer = device.create_buffer_init(&util_buffer(
-            bytemuck::cast_slice(&vertices),
-            BufferUsages::VERTEX,
-        ));
         let samples = scene.samples.len() as u32;
-        let pipeline = if samples == 4 {
+        let pipelines = if samples == 4 {
             &self.multisample
         } else {
             &self.single_sample
         };
-        let bindings = device.create_bind_group(&BindGroupDescriptor {
-            label: Some("cel stage inputs"),
-            layout: &pipeline.get_bind_group_layout(0),
-            entries: &[
-                BindGroupEntry {
-                    binding: 0,
-                    resource: buffers[0].as_entire_binding(),
-                },
-                BindGroupEntry {
-                    binding: 1,
-                    resource: buffers[1].as_entire_binding(),
-                },
-                BindGroupEntry {
-                    binding: 2,
-                    resource: buffers[2].as_entire_binding(),
-                },
-            ],
-        });
         let size = Extent3d {
             width: crop.width,
             height: crop.height,
@@ -282,10 +282,26 @@ impl StageGpu {
                 }),
                 ..Default::default()
             });
-            pass.set_pipeline(pipeline);
-            pass.set_bind_group(0, &bindings, &[]);
-            pass.set_vertex_buffer(0, vertex_buffer.slice(..));
-            pass.draw(0..vertex_count, 0..1);
+            if !prepared.tris.is_empty() {
+                draw_triangles(
+                    device,
+                    &mut pass,
+                    &pipelines.triangles,
+                    scene,
+                    prepared,
+                    crop,
+                )?;
+            }
+            if !prepared.sprites.is_empty() {
+                draw_dots(
+                    device,
+                    &mut pass,
+                    &pipelines.sprites,
+                    &prepared.sprites,
+                    crop,
+                    frame_height,
+                )?;
+            }
         }
         encoder.copy_texture_to_buffer(
             resolved.as_image_copy(),
@@ -336,40 +352,161 @@ impl StageGpu {
     }
 }
 
-/// Creates a cel pipeline with the stage's less-or-equal depth test.
-fn create_pipeline(device: &Device, shader: &ShaderModule, samples: u32) -> RenderPipeline {
-    let attributes = vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Uint32];
+/// Records the stage's opaque draws in the shared render pass.
+fn draw_triangles(
+    device: &Device,
+    pass: &mut RenderPass<'_>,
+    pipeline: &RenderPipeline,
+    scene: &Stage3dScene,
+    prepared: &Prepared,
+    crop: Crop,
+) -> Result<(), String> {
+    let (materials, data, vertices) = pack_triangles(scene, prepared, crop);
+    let vertex_count = u32::try_from(vertices.len()).map_err(|_| "too many stage vertices")?;
+    let buffers = [
+        device.create_buffer_init(&util_buffer(
+            bytemuck::cast_slice(&materials),
+            BufferUsages::STORAGE,
+        )),
+        device.create_buffer_init(&util_buffer(
+            bytemuck::cast_slice(&data),
+            BufferUsages::STORAGE,
+        )),
+        device.create_buffer_init(&util_buffer(
+            bytemuck::cast_slice(&[[
+                scene.light_dir[0],
+                scene.light_dir[1],
+                scene.light_dir[2],
+                0.0,
+            ]]),
+            BufferUsages::UNIFORM,
+        )),
+    ];
+    let bindings = device.create_bind_group(&BindGroupDescriptor {
+        label: Some("stage triangle inputs"),
+        layout: &pipeline.get_bind_group_layout(0),
+        entries: &[
+            BindGroupEntry {
+                binding: 0,
+                resource: buffers[0].as_entire_binding(),
+            },
+            BindGroupEntry {
+                binding: 1,
+                resource: buffers[1].as_entire_binding(),
+            },
+            BindGroupEntry {
+                binding: 2,
+                resource: buffers[2].as_entire_binding(),
+            },
+        ],
+    });
+    let vertex_buffer = device.create_buffer_init(&util_buffer(
+        bytemuck::cast_slice(&vertices),
+        BufferUsages::VERTEX,
+    ));
+    pass.set_pipeline(pipeline);
+    pass.set_bind_group(0, &bindings, &[]);
+    pass.set_vertex_buffer(0, vertex_buffer.slice(..));
+    pass.draw(0..vertex_count, 0..1);
+    Ok(())
+}
+
+/// Draws the prepared point sprites far first, blending over the opaque stage without writing depth.
+fn draw_dots(
+    device: &Device,
+    pass: &mut RenderPass<'_>,
+    pipeline: &RenderPipeline,
+    sprites: &[Sprite],
+    crop: Crop,
+    frame_height: u32,
+) -> Result<(), String> {
+    let count = u32::try_from(sprites.len()).map_err(|_| "too many stage point sprites")?;
+    let instances: Vec<_> = sprites
+        .iter()
+        .map(|sprite| crop.dot(sprite, frame_height))
+        .collect();
+    let buffer = device.create_buffer_init(&util_buffer(
+        bytemuck::cast_slice(&instances),
+        BufferUsages::VERTEX,
+    ));
+    pass.set_pipeline(pipeline);
+    pass.set_vertex_buffer(0, buffer.slice(..));
+    pass.draw(0..4, 0..count);
+    Ok(())
+}
+
+/// Builds the opaque and transparent pipelines at the given stage sample count.
+fn create_pipelines(device: &Device, shader: &ShaderModule, samples: u32) -> StagePipelines {
+    StagePipelines {
+        triangles: create_pipeline(device, shader, samples, false),
+        sprites: create_pipeline(device, shader, samples, true),
+    }
+}
+
+/// Creates a stage pipeline with a shared less-or-equal depth test.
+fn create_pipeline(
+    device: &Device,
+    shader: &ShaderModule,
+    samples: u32,
+    sprites: bool,
+) -> RenderPipeline {
+    let triangle_attributes = vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Uint32];
+    let sprite_attributes = vertex_attr_array![0 => Float32x4, 1 => Float32x4, 2 => Sint32x2];
+    let (label, vertex, fragment, attributes, stride, step, topology) = if sprites {
+        (
+            "stage point sprites",
+            "dot_vertex",
+            "dot_fragment",
+            sprite_attributes.as_slice(),
+            size_of::<DotInstance>(),
+            VertexStepMode::Instance,
+            PrimitiveTopology::TriangleStrip,
+        )
+    } else {
+        (
+            "stage triangles",
+            "vertex",
+            "fragment",
+            triangle_attributes.as_slice(),
+            size_of::<Vertex>(),
+            VertexStepMode::Vertex,
+            PrimitiveTopology::TriangleList,
+        )
+    };
     device.create_render_pipeline(&RenderPipelineDescriptor {
-        label: Some("cel stage"),
+        label: Some(label),
         layout: None,
         vertex: VertexState {
             module: shader,
-            entry_point: Some("vertex"),
+            entry_point: Some(vertex),
             buffers: &[Some(VertexBufferLayout {
-                array_stride: size_of::<Vertex>() as u64,
-                step_mode: VertexStepMode::Vertex,
-                attributes: &attributes,
+                array_stride: stride as u64,
+                step_mode: step,
+                attributes,
             })],
             compilation_options: Default::default(),
         },
         fragment: Some(FragmentState {
             module: shader,
-            entry_point: Some("fragment"),
+            entry_point: Some(fragment),
             targets: &[Some(ColorTargetState {
                 format: COLOR,
-                blend: None,
+                blend: sprites.then_some(BlendState::PREMULTIPLIED_ALPHA_BLENDING),
                 write_mask: ColorWrites::ALL,
             })],
             compilation_options: Default::default(),
         }),
         depth_stencil: Some(DepthStencilState {
             format: DEPTH,
-            depth_write_enabled: Some(true),
+            depth_write_enabled: Some(!sprites),
             depth_compare: Some(CompareFunction::LessEqual),
             stencil: Default::default(),
             bias: Default::default(),
         }),
-        primitive: Default::default(),
+        primitive: PrimitiveState {
+            topology,
+            ..Default::default()
+        },
         multisample: MultisampleState {
             count: samples,
             ..Default::default()
@@ -380,34 +517,62 @@ fn create_pipeline(device: &Device, shader: &ShaderModule, samples: u32) -> Rend
 }
 
 /// Packs triangles in draw order and deduplicates materials and face textures within this frame.
-fn pack_cel_frame(
+fn pack_triangles(
     scene: &Stage3dScene,
     prepared: &Prepared,
     crop: Crop,
 ) -> (Vec<Material>, Vec<u32>, Vec<Vertex>) {
     let mut data: Vec<u32> = srgb_to_linear_table().iter().map(|v| v.to_bits()).collect();
     let mut texture_offsets = vec![None; prepared.textures.len()];
-    let mut material_ids = vec![None; scene.drawables.len()];
+    let mut material_ids = vec![[None; 3]; scene.drawables.len()];
     let mut materials = Vec::new();
     let mut vertices = Vec::with_capacity(prepared.tris.len() * 3);
     for tri in &prepared.tris {
         let index = tri.drawable as usize;
         let drawable = &scene.drawables[index];
-        debug_assert_eq!(tri.look, Look::Cel);
-        let material = *material_ids[index].get_or_insert_with(|| {
+        let material_slot = match tri.look {
+            Look::Cel => 0,
+            Look::Dots => 1,
+            Look::Edge => 2,
+        };
+        let material = *material_ids[index][material_slot].get_or_insert_with(|| {
             let id = materials.len() as u32;
             let mut material = Material::zeroed();
-            match &drawable.shading {
+            let shading = match tri.look {
+                Look::Cel => &drawable.shading,
+                Look::Dots => {
+                    &drawable
+                        .dots
+                        .as_ref()
+                        .expect("prepared dots material")
+                        .shading
+                }
+                Look::Edge => {
+                    material.data = drawable
+                        .dots
+                        .as_ref()
+                        .and_then(|dots| dots.edges.as_ref())
+                        .expect("prepared edge lines")
+                        .rgba;
+                    materials.push(material);
+                    return id;
+                }
+            };
+            match shading {
                 Shading::Flat { rgba } => material.data = *rgba,
                 Shading::Toon { bands } => {
-                    material.kind = 1;
+                    material.kind = TOON;
                     material.data = data.len() as u32;
                     material.count = bands.len() as u32;
                     data.extend_from_slice(bands);
                 }
-                Shading::Face { texture, color } => {
+                Shading::Face { texture, color } | Shading::FaceLuma { texture, color } => {
                     if let Some(face) = &prepared.textures[*texture] {
-                        material.kind = 2;
+                        material.kind = if matches!(shading, Shading::FaceLuma { .. }) {
+                            FACE_LUMA
+                        } else {
+                            FACE
+                        };
                         material.data = *texture_offsets[*texture].get_or_insert_with(|| {
                             let offset = data.len() as u32;
                             data.extend(
@@ -424,7 +589,6 @@ fn pack_cel_frame(
                         material.data = 0xff00_0000;
                     }
                 }
-                Shading::FaceLuma { .. } => unreachable!("cel drawables do not use dots paper"),
             }
             materials.push(material);
             id
@@ -433,14 +597,14 @@ fn pack_cel_frame(
             let vertex = tri.v[i] as usize;
             let mut attribute = [0.0; 3];
             match materials[material as usize].kind {
-                1 => {
+                TOON => {
                     attribute.copy_from_slice(&prepared.normals[index][vertex * 3..][..3]);
                     if drawable.side == Side::Back || (drawable.side == Side::Double && !tri.front)
                     {
                         attribute = attribute.map(|v| -v);
                     }
                 }
-                2 => {
+                FACE | FACE_LUMA => {
                     if let Some(uvs) = &scene.parts[drawable.part].uvs {
                         attribute[..2].copy_from_slice(&uvs[vertex * 2..][..2]);
                     }

@@ -1,5 +1,5 @@
-// File Description: Cel stage shaders for the native Vulkan rasterizer.
-// Inputs and outputs: snapped projected vertices, toon bands and painted face data -> RGBA8 stage fragments.
+// File Description: Cel and dots stage shaders for the native Vulkan rasterizer.
+// Inputs and outputs: projected triangles, material data and point sprites -> premultiplied RGBA8 stage fragments.
 // Used by: the stage3d wgpu backend.
 
 struct Material {
@@ -71,5 +71,52 @@ fn fragment(input: VertexOut) -> @location(0) vec4<f32> {
         let band = clamp((cosine * 0.5 + 0.5) * f32(material.count), 0.0, f32(material.count - 1u));
         return unpack4x8unorm(shader_data[material.data + u32(band)]);
     }
-    return vec4(encode_srgb(face_rgb(material, input.surface_value.xy)), 1.0);
+    var color = face_rgb(material, input.surface_value.xy);
+    if material.kind == 3u {
+        let luma = dot(color, vec3(0.2126, 0.7152, 0.0722));
+        color = vec3(smoothstep(0.06, 0.4, luma));
+    }
+    return vec4(encode_srgb(color), 1.0);
+}
+
+struct DotOut {
+    @builtin(position) position: vec4<f32>,
+    @location(0) @interpolate(flat) point: vec3<f32>,
+    @location(1) @interpolate(flat) quad_phase: vec2<i32>,
+}
+
+// Expands each sprite into a strip whose coverage matches its snapped GL square.
+@vertex
+fn dot_vertex(
+    @builtin(vertex_index) corner: u32,
+    @location(0) bounds: vec4<f32>,
+    @location(1) point: vec4<f32>,
+    @location(2) quad_phase: vec2<i32>,
+) -> DotOut {
+    let x = select(bounds.x, bounds.z, (corner & 1u) != 0u);
+    let y = select(bounds.y, bounds.w, (corner & 2u) != 0u);
+    return DotOut(vec4(x, y, point.w, 1.0), point.xyz, quad_phase);
+}
+
+// Measures a pixel centre's radius in point coordinates.
+fn dot_radius(center: vec2<f32>, point: vec3<f32>) -> f32 {
+    return length((center - point.xy) / point.z - 0.5);
+}
+
+// Blends the dot's white coverage using the first row and column of the full-frame GL quad.
+@fragment
+fn dot_fragment(input: DotOut) -> @location(0) vec4<f32> {
+    let pixel = vec2<i32>(floor(input.position.xy));
+    let center = vec2<f32>(pixel) + 0.5;
+    let quad = ((pixel + input.quad_phase) & vec2(-2)) - input.quad_phase;
+    let first = vec2<f32>(quad) + 0.5;
+    let base = dot_radius(first, input.point);
+    let dx = dot_radius(first + vec2(1.0, 0.0), input.point) - base;
+    let dy = dot_radius(first + vec2(0.0, 1.0), input.point) - base;
+    let edge = max(abs(dx) + abs(dy), 0.04);
+    let alpha = 1.0 - smoothstep(0.5 - edge, 0.5, dot_radius(center, input.point));
+    if alpha < 0.01 {
+        discard;
+    }
+    return vec4(alpha);
 }

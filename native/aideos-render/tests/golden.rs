@@ -1,6 +1,6 @@
-//! File Description: Native golden frames: the CPU raster's own reference frames of the films in `fixtures/golden/cases.json` (hello-scene, still-talking, the Three-stage films and pictures-stage, the illustrated stage's picture fixture; long and reel), rendered from the committed Render IR documents in `fixtures/golden/`, downscaled 4x4 to quarter scale and compared with the committed PNGs under the same strict tolerance as backend/journeys/nativeGoldens.ts (mean difference at most 0.05, at most 0.1% of pixels changed by more than 8). `AIDEOS_NATIVE_GOLDEN_UPDATE=1` renders every frame twice, requires identical pixels, and rewrites the PNGs and MANIFEST.json. With `--features wgpu-stage` the four cel Three-stage cases (iona-receive, Pip, Marlo and the three characters; not the dots film) are also drawn through the Vulkan cel stage at full resolution and compared with a fresh CPU render of each frame under the tests/gpu.rs tolerance (mean below 1/255, under 1% of pixels more than 8 apart); on lavapipe two independent devices must also give identical RGBA.
+//! File Description: Native golden frames: the CPU raster's own reference frames of the films in `fixtures/golden/cases.json` (hello-scene, still-talking, the Three-stage films and pictures-stage, the illustrated stage's picture fixture; long and reel), rendered from the committed Render IR documents in `fixtures/golden/`, downscaled 4x4 to quarter scale and compared with the committed PNGs under the same strict tolerance as backend/journeys/nativeGoldens.ts (mean difference at most 0.05, at most 0.1% of pixels changed by more than 8). `AIDEOS_NATIVE_GOLDEN_UPDATE=1` renders every frame twice, requires identical pixels, and rewrites the PNGs and MANIFEST.json. With `--features wgpu-stage` the five Three-stage cases (iona-receive, Pip, Marlo, the three characters and the J3/J4 dots film) are also drawn through the Vulkan stage at full resolution and compared with a fresh CPU render of each frame under the tests/gpu.rs tolerance (mean below 1/255, under 1% of pixels more than 8 apart); on lavapipe two independent devices must also give identical RGBA.
 //! Inputs and outputs: fixtures/golden/cases.json, <film>/render.<format>.json, <film>/visuals/*.svg, native/fonts and frames/<film>/<format>-<frame>.png -> a passing or failing comparison per frame, or (update mode) new frames and a manifest.
-//! Used by: `cargo test --manifest-path native/Cargo.toml` for CPU and `--features wgpu-stage --test golden` for the Vulkan cel stage.
+//! Used by: `cargo test --manifest-path native/Cargo.toml` for CPU and `--features wgpu-stage --test golden` for the Vulkan stage.
 
 mod common;
 
@@ -229,10 +229,10 @@ fn diff(a: &[u8], b: &[u8]) -> (f64, f64) {
     (total as f64 / (n * 3) as f64, changed as f64 / n as f64)
 }
 
-/// Compares each full-resolution wgpu cel frame, composited with all its Skia planes, to a fresh CPU render of the same frame.
+/// Compares each full-resolution wgpu stage frame, composited with all its Skia planes, to a fresh CPU render of the same frame.
 #[cfg(all(feature = "wgpu-stage", target_os = "linux"))]
 #[test]
-fn wgpu_cel_stage_matches_the_cpu_reference() {
+fn wgpu_stage_matches_the_cpu_reference() {
     use std::sync::Arc;
 
     use aideos_render::{StageAdapter, StageGpu};
@@ -254,7 +254,11 @@ fn wgpu_cel_stage_matches_the_cpu_reference() {
     for case in cases().into_iter().filter(|case| {
         matches!(
             case.film.as_str(),
-            "iona-receive" | "pixels-stage-pip" | "pixels-stage-marlo" | "journey-three-characters"
+            "iona-receive"
+                | "pixels-stage-pip"
+                | "pixels-stage-marlo"
+                | "journey-three-characters"
+                | "journey-j3-j4-dots"
         )
     }) {
         let format = format_of(&case);
