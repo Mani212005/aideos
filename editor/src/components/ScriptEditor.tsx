@@ -480,6 +480,10 @@ export function ScriptEditor({
   }, [dirty]);
 
   const refreshErrorRef = useRef<NonNullable<typeof statusMsg> | null>(null);
+  const statusMsgRef = useRef(statusMsg);
+  useEffect(() => {
+    statusMsgRef.current = statusMsg;
+  }, [statusMsg]);
 
   /**
    * Fetches the narration change list and recording status. A script that changed on disk behind the
@@ -532,7 +536,7 @@ export function ScriptEditor({
     try {
       await syncNarration(adopt);
     } catch (error) {
-      if (refreshErrorRef.current) return;
+      if (refreshErrorRef.current || statusMsgRef.current) return;
       const message = { type: "error" as const, text: `Could not refresh narration. ${error instanceof Error ? error.message : String(error)}` };
       refreshErrorRef.current = message;
       setStatusMsg((current) => current ?? message);

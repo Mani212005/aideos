@@ -111,7 +111,7 @@ type PersistResult =
   | { kind: "failed"; error: string };
 
 /** Persist a film to the dev server, naming the revision it started from; a stale base comes back as a conflict. */
-export async function persistFilm(film: Film, baseRev: string | null): Promise<PersistResult> {
+async function persistFilm(film: Film, baseRev: string | null): Promise<PersistResult> {
   try {
     const res = await fetch(`/api/films/${film.id}`, {
       method: "POST",
