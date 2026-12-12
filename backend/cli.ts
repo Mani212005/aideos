@@ -183,7 +183,10 @@ program
       await fs.writeFile(GENERATED_PATH, generatedModule(film), "utf-8");
       console.log(`Saved generated film to ${GENERATED_PATH}`);
 
-      const previousActive = await fs.readFile(ACTIVE_FILM_PATH, "utf-8").catch(() => null);
+      const previousActive = await fs.readFile(ACTIVE_FILM_PATH, "utf-8").catch((error) => {
+        if (error.code === "ENOENT") return null;
+        throw error;
+      });
       await fs.writeFile(ACTIVE_FILM_PATH, activeFilmModule(), "utf-8");
       console.log(`Updated activeFilm.ts to use generatedFilm.`);
 

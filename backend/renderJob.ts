@@ -394,7 +394,9 @@ export function createRenderJob(
       move("done");
       return { output, master, filmHash };
     } catch (error) {
-      await cleanup().catch(() => {});
+      await cleanup().catch((cleanupError) => {
+        console.warn("[Render] Cleanup also failed", cleanupError);
+      });
       move(controller.signal.aborted ? "cancelled" : "failed");
       if (attemptDir) fs.rmSync(attemptDir, { recursive: true, force: true });
       throw error;
@@ -416,7 +418,12 @@ export function createRenderJob(
         return;
       controller.abort(new Error("Render cancelled"));
       if (!running) running = Promise.resolve().then(execute);
-      await running.catch(() => {});
+      // The run caller receives the rejection. Cancellation waits for cleanup without reporting an expected abort twice.
+      await running.catch((error) => {
+        if (error !== controller.signal.reason && error?.name !== "AbortError") {
+          console.warn("[Render] Job failed while cancelling", error);
+        }
+      });
     },
     /** Immediately signals the renderer tree during process shutdown. */
     forceCancel(): void {

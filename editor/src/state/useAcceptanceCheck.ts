@@ -40,8 +40,10 @@ export function useAcceptanceCheck(film: Film, format: "long" | "reel"): CheckLo
         if (!alive) return;
         setResult({ key, load: data?.check ? { status: "ready", view: data.check } : { status: "unavailable" } });
       })
-      .catch(() => {
-        if (alive) setResult({ key, load: { status: "unavailable" } });
+      .catch((error) => {
+        if (!alive) return;
+        console.warn(`[Studio] Could not check ${film.id}`, error);
+        setResult({ key, load: { status: "unavailable" } });
       });
     return () => {
       alive = false;

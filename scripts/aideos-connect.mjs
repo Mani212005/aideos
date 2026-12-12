@@ -44,7 +44,8 @@ export function parseArgs(argv) {
 function readConnections() {
   try {
     return JSON.parse(fs.readFileSync(CONFIG_FILE, "utf8"));
-  } catch {
+  } catch (error) {
+    if (error.code !== "ENOENT") throw new Error(`Cannot read ${CONFIG_FILE}. Check permissions and JSON before pairing.`);
     return {};
   }
 }
@@ -197,7 +198,10 @@ async function api(url, route, { method = "GET", token, body, timeoutMs = 40_000
   let json = null;
   try {
     json = text ? JSON.parse(text) : null;
-  } catch {}
+  } catch {
+    // A gateway can serve HTML during a restart. Preserve its status for reconnect handling.
+    if (res.ok) throw new Error(`Studio returned invalid JSON (HTTP ${res.status})`);
+  }
   return { status: res.status, json };
 }
 
@@ -227,15 +231,20 @@ export function taskFailureHint(agent, tail, model) {
 function followActivity(url, token) {
   let since = 0;
   let stopped = false;
+  const notes = createReconnectNotes(log);
   const tick = async () => {
     while (!stopped) {
       try {
         const res = await api(url, `/api/agent-link/activity?since=${since}`, { token, timeoutMs: 8000 });
+        if (res.status >= 400) throw new Error(`HTTP ${res.status}`);
+        notes.ok();
         for (const a of res.json?.activity ?? []) {
           since = Math.max(since, a.seq);
           if (!/^received task/.test(a.text)) log(`  > ${a.text}`);
         }
-      } catch {}
+      } catch {
+        if (!stopped) notes.failed();
+      }
       await sleep(2500);
     }
   };
@@ -243,7 +252,9 @@ function followActivity(url, token) {
     .then((r) => {
       for (const a of r.json?.activity ?? []) since = Math.max(since, a.seq);
     })
-    .catch(() => {});
+    .catch(() => {
+      if (!stopped) notes.failed();
+    });
   void seed.then(tick);
   return () => {
     stopped = true;
@@ -268,7 +279,12 @@ async function handleTask(task, conn, url) {
     else log(ok ? `task finished in ${took} - waiting for the next one` : `task failed after ${took} (exit ${code})`);
     const lines = tail.trim().split("\n").slice(-8);
     if (hint) lines.push(`aideos: ${hint}`);
-    await api(url, "/api/agent-link/result", { method: "POST", token: conn.token, body: { taskId: task.id, ok, summary: lines.join("\n") } }).catch(() => {});
+    try {
+      const result = await api(url, "/api/agent-link/result", { method: "POST", token: conn.token, body: { taskId: task.id, ok, summary: lines.join("\n") } });
+      if (result.status >= 400) log(`could not report task ${task.id} (HTTP ${result.status})`);
+    } catch (error) {
+      log(`could not report task ${task.id}: ${error.message}`);
+    }
   } finally {
     clearInterval(heartbeat);
     stopActivity();

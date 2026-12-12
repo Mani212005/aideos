@@ -434,7 +434,9 @@ export function ScriptEditor({
           setAudioUrl(`${existingAudio}?t=${Date.now()}`);
         }
       })
-      .catch(() => {});
+      .catch((error) => {
+        if (isMounted) console.warn("[Studio] Could not check the existing voiceover", error);
+      });
 
     const audio = audioRef.current;
     return () => {
@@ -793,7 +795,9 @@ export function ScriptEditor({
 
       if (audioRef.current) {
         audioRef.current.load();
-        audioRef.current.play().catch(() => {});
+        audioRef.current.play().catch((error) => {
+          if (error?.name !== "AbortError") console.warn("[Studio] Could not autoplay the recording", error);
+        });
       }
     } catch (err: any) {
       setStatusMsg({ type: "error", text: `Synthesis error: ${err.message}` });
@@ -810,7 +814,9 @@ export function ScriptEditor({
     if (isPlaying) {
       audioRef.current.pause();
     } else {
-      audioRef.current.play().catch(() => {});
+      audioRef.current.play().catch((error) => {
+        if (error?.name !== "AbortError") setStatusMsg({ type: "error", text: "Could not play the voiceover." });
+      });
     }
   };
 

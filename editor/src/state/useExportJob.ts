@@ -41,11 +41,16 @@ export function useExportJob(onFinished: (job: ExportJobSnapshot) => void) {
   useEffect(() => {
     let alive = true;
     fetch("/api/export/current")
-      .then((r) => (r.ok ? r.json() : null))
+      .then((r) => {
+        if (!r.ok) throw new Error(`Export status check failed (${r.status})`);
+        return r.json();
+      })
       .then((data) => {
         if (alive && data?.job) setJob(data.job as ExportJobSnapshot);
       })
-      .catch(() => {});
+      .catch((error) => {
+        if (alive) console.warn("[Studio] Could not restore the current export", error);
+      });
     return () => {
       alive = false;
     };

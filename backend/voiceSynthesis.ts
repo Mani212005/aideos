@@ -224,8 +224,9 @@ export function kokoroWorkerSynthesizer(start: () => Promise<KokoroWorker> = sta
     for (;;) {
       const previous = worker;
       if (previous) {
-        const current = await previous.catch(() => null);
-        if (current && !current.dead) return current;
+        // All callers sharing a startup attempt must see its failure. The starter clears it for the next request.
+        const current = await previous;
+        if (!current.dead) return current;
         if (worker !== previous) continue;
       }
       const starting = start();

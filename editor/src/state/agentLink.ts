@@ -7,13 +7,23 @@
  * Used by: editor/src/main.tsx, editor/src/components/shell/AgentSheet.tsx, backend/agentLink/agentLink.test.ts.
  */
 
+// Storage may be blocked for the entire session. Report it once without logging owner data.
+const reported = new Set<string>();
+// Avoid repeating a storage diagnostic on every API call or badge refresh.
+function storageWarning(operation: string, error: unknown): void {
+  if (reported.has(operation)) return;
+  reported.add(operation);
+  console.warn(`[Studio] Could not ${operation}`, error instanceof Error ? error.name : "Storage error");
+}
+
 const OWNER_KEY_STORAGE = "aideos.ownerKey";
 
 /** The owner key this browser holds, if it has ever paired an agent. */
 export function readOwnerKey(): string | null {
   try {
     return window.localStorage.getItem(OWNER_KEY_STORAGE);
-  } catch {
+  } catch (error) {
+    storageWarning("read the agent owner key", error);
     return null;
   }
 }
@@ -22,7 +32,8 @@ export function readOwnerKey(): string | null {
 export function writeOwnerKey(key: string): void {
   try {
     window.localStorage.setItem(OWNER_KEY_STORAGE, key);
-  } catch {
+  } catch (error) {
+    storageWarning("save the agent owner key", error);
     // Private windows can refuse storage; pairing still works for this page's lifetime.
   }
   memoryKey = key;
@@ -75,7 +86,8 @@ export function readExpectedLink(): ExpectedLink | null {
   try {
     const raw = window.localStorage.getItem(EXPECTED_STORAGE);
     return raw ? (JSON.parse(raw) as ExpectedLink) : null;
-  } catch {
+  } catch (error) {
+    storageWarning("read the remembered connection", error);
     return null;
   }
 }
@@ -85,7 +97,8 @@ export function writeExpectedLink(link: ExpectedLink | null): void {
   try {
     if (link) window.localStorage.setItem(EXPECTED_STORAGE, JSON.stringify(link));
     else window.localStorage.removeItem(EXPECTED_STORAGE);
-  } catch {
+  } catch (error) {
+    storageWarning("save the remembered connection", error);
     // Storage can be refused; the badge then just shows the server's own view.
   }
 }

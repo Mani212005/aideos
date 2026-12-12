@@ -196,7 +196,9 @@ async function renderOneClip(
     await engine.fetchOutput(handle.jobId, destPath);
   } finally {
     // Be a good citizen on a shared box: never leave a tmux session behind.
-    await engine.cancel(handle.jobId).catch(() => undefined);
+    await engine.cancel(handle.jobId).catch((error) => {
+      console.warn(`Could not release B-roll job ${handle.jobId}`, error);
+    });
   }
 }
 
