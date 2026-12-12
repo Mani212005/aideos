@@ -38,6 +38,7 @@ import { usePaneDelivery, type PaneDeliveryView } from "../state/paneDelivery";
 import { autoPromptBadge, createSingleFlight } from "../state/autoPromptState";
 import { generateAgentPrompt } from "../../../backend/scriptIntake";
 import { useFilmSave } from "../state/FilmSaveContext";
+import { readStory } from "../state/readStory";
 import { narrationLines, scriptToStory, storyToScript } from "../../../backend/storyScript";
 import type { StoryParagraph, StorySection } from "../../../backend/storyScript";
 import { formatTimecode } from "../utils/time";
@@ -303,6 +304,8 @@ export function ScriptEditor({
   const [diskChanged, setDiskChanged] = useState<boolean>(false);
   const [pasteText, setPasteText] = useState<string>("");
   const script = useMemo(() => storyToScript(story), [story]);
+  const [loadError, setLoadError] = useState("");
+  const [loadAttempt, setLoadAttempt] = useState(0);
   const [loading, setLoading] = useState<boolean>(true);
   const [saving, setSaving] = useState<boolean>(false);
   const [generating, setGenerating] = useState<boolean>(false);
@@ -408,20 +411,24 @@ export function ScriptEditor({
   useEffect(() => {
     let isMounted = true;
     setLoading(true);
+    setLoadError("");
+    setStory([]);
     const currentFilm = filmRef.current;
     userPickedVoiceRef.current = false;
     setSelectedVoice(currentFilm.voiceover?.voice || DEFAULT_VOICE_ID);
     setDiskChanged(false);
     fetch(`/api/scripts/${film.id}`)
-      .then((res) => res.json())
-      .then((data) => {
+      .then(readStory)
+      .then((sections) => {
         if (!isMounted) return;
-        setStory(data.ok && data.script ? scriptToStory(data.script) : []);
+        setStory(sections);
         setDirty(false);
         setLoading(false);
       })
-      .catch(() => {
-        if (isMounted) setLoading(false);
+      .catch((error) => {
+        if (!isMounted) return;
+        setLoadError(error instanceof Error ? error.message : String(error));
+        setLoading(false);
       });
 
     // Check if voiceover audio already exists on disk
@@ -444,7 +451,7 @@ export function ScriptEditor({
         audio.currentTime = 0;
       }
     };
-  }, [film.id]);
+  }, [film.id, loadAttempt]);
 
   // Narration lines, in order: exactly what the voiceover will speak.
   const spokenBlocks = narrationLines(script);
@@ -506,14 +513,19 @@ export function ScriptEditor({
           setDiskChanged(true);
         } else {
           const scriptRes = await fetch(`/api/scripts/${film.id}`);
-          const scriptData = await scriptRes.json();
-          setStory(scriptData.ok && scriptData.script ? scriptToStory(scriptData.script) : []);
+          const sections = await readStory(scriptRes);
+          if (filmRef.current.id !== film.id) return;
+          if (dirtyRef.current) {
+            setDiskChanged(true);
+            return;
+          }
+          setStory(sections);
           revisionRef.current = data.revision;
           setDiskChanged(false);
         }
       }
-    } catch {
-      // The change list is an aid; the editor works without it.
+    } catch (error) {
+      setStatusMsg({ type: "error", text: `Could not refresh narration. ${error instanceof Error ? error.message : String(error)}` });
     }
   };
 
@@ -573,12 +585,16 @@ export function ScriptEditor({
 
   /** Reloads the story from disk, discarding unsaved edits. */
   const reloadFromDisk = async () => {
-    const res = await fetch(`/api/scripts/${film.id}`);
-    const data = await res.json();
-    setStory(data.ok && data.script ? scriptToStory(data.script) : []);
-    setDirty(false);
-    setDiskChanged(false);
-    await refreshNarration(true);
+    try {
+      const sections = await readStory(await fetch(`/api/scripts/${film.id}`));
+      if (filmRef.current.id !== film.id) return;
+      setStory(sections);
+      setDirty(false);
+      setDiskChanged(false);
+      await refreshNarration(true);
+    } catch (error) {
+      setStatusMsg({ type: "error", text: error instanceof Error ? error.message : String(error) });
+    }
   };
 
   /**
@@ -813,6 +829,17 @@ export function ScriptEditor({
       audioRef.current.play().catch(() => {});
     }
   };
+
+  if (loadError) {
+    return (
+      <div role="alert" className="flex flex-col items-start gap-3 p-6 text-sm text-ink">
+        <p>{loadError}</p>
+        <button className="border border-line bg-paper-3 px-3 py-2" onClick={() => setLoadAttempt((n) => n + 1)}>
+          Retry loading screenplay
+        </button>
+      </div>
+    );
+  }
 
   return (
     <div className="w-full h-full bg-paper text-ink flex flex-col p-6 overflow-y-auto font-sans">

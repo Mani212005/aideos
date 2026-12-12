@@ -12,7 +12,7 @@ import { createHash } from 'node:crypto';
 import { releaseChannel } from '../backend/releaseChannel.ts';
 import { writeDescriptionCredits } from '../backend/masterAudio.ts';
 import { deliverReel } from '../backend/reelCut/writer.ts';
-import { loadReelContext, readReelCut, reelPackageDir } from '../backend/reelCut/brief.ts';
+import { loadReelContext, readStudioReelInputs, reelPackageDir } from '../backend/reelCut/brief.ts';
 import { checkReelCut } from '../backend/reelCut/check.ts';
 import { formatInputs, reelBudgetFor, reelSourceFingerprint } from '../backend/reelCut/store.ts';
 import { buildNewProjectFilm } from '../backend/newProjectFilm.ts';
@@ -787,20 +787,13 @@ function setupApiMiddlewares(server: { middlewares: any }): void {
         }
         const pkg = reelPackageDir(slug);
         const writable = path.resolve(pkg).startsWith(`${path.resolve(videosDir)}${path.sep}`);
-        const statusPath = path.join(pkg, 'reel/status.json');
         const reelFilmPath = path.join(pkg, 'reel/film.json');
-        let status: any = null;
-        let cut: unknown = null;
-        try { status = fs.existsSync(statusPath) ? JSON.parse(fs.readFileSync(statusPath, 'utf8')) : null; } catch { status = null; }
-        try { cut = readReelCut(slug); } catch { cut = null; }
+        const { status, cut } = readStudioReelInputs(slug);
         const identity = deliveryTimeline(film, 'reel').totalFrames / film.fps <= DELIVERY_CONFIG.reel.maxSec && !film.soundtrack?.defaultScore;
-        const current = status?.state === 'passed' && status.fingerprint === reelSourceFingerprint(slug);
+        const current = status?.state === 'passed' && 'fingerprint' in status && status.fingerprint === reelSourceFingerprint(slug);
         const previewFilm = identity ? film : current && fs.existsSync(reelFilmPath)
           ? filmSchema.parse(JSON.parse(fs.readFileSync(reelFilmPath, 'utf8'))) : null;
-        let report = null;
-        if (!identity) {
-          try { report = checkReelCut(cut, loadReelContext(slug), reelBudgetFor(film)); } catch { report = null; }
-        }
+        const report = identity ? null : checkReelCut(cut, loadReelContext(slug), reelBudgetFor(film));
         const durationSec = previewFilm
           ? deliveryTimeline(previewFilm, 'reel').totalFrames / previewFilm.fps
           : report?.estimate?.totalSec ?? null;
@@ -1256,21 +1249,20 @@ function setupApiMiddlewares(server: { middlewares: any }): void {
           const pkgDir = path.join(videosDir, scriptId);
 
           if (req.method === 'GET') {
-            const scriptFile = path.join(pkgDir, 'script.md');
-            let foundScript = '';
-            if (fs.existsSync(scriptFile)) {
-              foundScript = fs.readFileSync(scriptFile, 'utf8');
-            } else if (fs.existsSync(path.join(filmsDir, `${scriptId}.ts`)) || fs.existsSync(path.join(pkgDir, 'film.json'))) {
-              // script.md is a gitignored build artefact, so a fresh clone or a hosted deploy has none:
-              // rebuild the screenplay from the film's own narration before offering a blank draft.
+            try {
+              const scriptFile = path.join(pkgDir, 'script.md');
+              let script: string;
               try {
-                const film = JSON.parse(fs.readFileSync(path.join(pkgDir, 'film.json'), 'utf8'));
-                foundScript = screenplayFromFilmShots(Array.isArray(film?.shots) ? film.shots : []);
-              } catch {
-                foundScript = '';
+                script = fs.readFileSync(scriptFile, 'utf8');
+              } catch (error) {
+                if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+                // A fresh checkout can have only the film. A corrupt film must never open as an empty draft.
+                script = screenplayFromFilmShots(readFilm(scriptId)?.shots ?? []);
               }
+              sendJson(res, 200, { ok: true, script });
+            } catch (error) {
+              sendFilmReadError(res, error);
             }
-            sendJson(res, 200, { ok: true, script: foundScript });
             return;
           }
 
