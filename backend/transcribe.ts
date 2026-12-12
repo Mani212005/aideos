@@ -3,7 +3,7 @@
  * voiceover WordInfo plus an ASR confidence score and a filler flag), and the reader that loads a
  * package's word transcript for edit planning. No transcription runs in this repo.
  * Inputs and outputs: a package slug -> TranscribedWord list with the source file and an optional warning.
- * Used by: backend/editContext/buildEditContext.ts, backend/editContext/detectFillers.ts, backend/editContext/detectSilences.ts import the type; backend/mcp/server.ts reads transcripts with readTranscriptWords.
+ * Used by: backend/editContext/buildEditContext.ts, backend/editContext/detectFillers.ts, backend/editContext/detectSilences.ts import the type; backend/mcp/server.ts and editor/vite.config.ts (/api/ai-edit) read transcripts with readTranscriptWords.
  */
 
 import fs from "fs";
