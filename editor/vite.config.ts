@@ -2214,7 +2214,8 @@ function setupApiMiddlewares(server: { middlewares: any; httpServer?: { address(
         const designRoute = url.match(/^\/api\/design\/([a-z0-9-]+)$/);
         if (designRoute) {
           const [, filmId] = designRoute;
-          const loadFilm = (posted: unknown): Film | null => {
+          // Dispatch accepts an editor draft or a personal package only.
+          const loadDispatchFilm = (posted: unknown): Film | null => {
             const parsed = posted ? filmSchema.safeParse(posted) : null;
             if (parsed?.success) return parsed.data;
             const file = path.join(videosDir, filmId, 'film.json');
@@ -2222,15 +2223,15 @@ function setupApiMiddlewares(server: { middlewares: any; httpServer?: { address(
           };
           if (req.method === 'GET') {
             void import('../backend/designSpec/shotTools.ts').then(({ designOverview }) => {
-              const film = loadFilm(null);
+              const film = readFilm(filmId);
               if (!film) return sendJson(res, 404, { error: `Film "${filmId}" not found` });
-              sendJson(res, 200, { ok: true, overview: designOverview(film) });
-            }).catch(err => sendJson(res, 500, { error: String(err) }));
+              sendJson(res, 200, { ok: true, overview: designOverview(filmSchema.parse(film)) });
+            }).catch(err => sendFilmReadError(res, err));
             return;
           }
           if (req.method === 'POST') {
             void readBody(req).then(async (body: any) => {
-              const film = loadFilm(body?.film);
+              const film = loadDispatchFilm(body?.film);
               if (!film) return sendJson(res, 404, { error: `Film "${filmId}" not found` });
               const { requestFilmDesign } = await import('../backend/designSpec/shotTools.ts');
               const dispatch = await requestFilmDesign(film);
