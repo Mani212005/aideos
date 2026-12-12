@@ -163,13 +163,21 @@ function mapStoredVoiceToStudioId(raw: string): string | null {
   return null;
 }
 
-// Read the clock from the media itself and reject an empty or invalid probe result.
+// Read the clock from the media itself: the container duration, else the longest stream, else the end of the last packet.
 function mediaDuration(file: string): number {
-  const value = execFileSyncBounded('ffprobe', [
-    '-v', 'error', '-show_entries', 'format=duration', '-of', 'default=noprint_wrappers=1:nokey=1', file,
-  ], { encoding: 'utf8', stdio: 'pipe' });
-  const seconds = Number(value.trim());
-  if (!Number.isFinite(seconds) || seconds <= 0) throw new Error('ffprobe returned no positive duration');
+  const longest = (entries: string): number => {
+    const out = execFileSyncBounded('ffprobe', ['-v', 'error', '-show_entries', entries, '-of', 'csv=p=0', file], {
+      encoding: 'utf8', stdio: 'pipe', maxBuffer: 256 * 1024 * 1024,
+    });
+    let max = 0;
+    for (const line of out.split('\n')) {
+      const end = line.split(',').map(Number).filter(Number.isFinite).reduce((sum, value) => sum + value, 0);
+      if (end > max) max = end;
+    }
+    return max;
+  };
+  const seconds = longest('format=duration') || longest('stream=duration') || longest('packet=pts_time,duration_time');
+  if (!(seconds > 0)) throw new Error(`Could not read a duration from ${path.basename(file)}`);
   return seconds;
 }
 
