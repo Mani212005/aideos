@@ -15,4 +15,6 @@ pub mod svg;
 pub mod video;
 
 pub use eval::Format;
+#[cfg(feature = "wgpu-stage")]
+pub use raster::stage3d::{StageAdapter, StageGpu};
 pub use renderer::{RenderError, RenderedFrame, Renderer, SharedAssets};

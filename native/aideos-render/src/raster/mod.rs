@@ -45,6 +45,9 @@ pub struct Loaded {
     pub phrases: BTreeMap<(String, Format), Vec<Phrase>>,
     /// The Three stage (`aideos.render/2`), shared between renderers of one film so its painted faces are painted once.
     pub stage3d: Option<Arc<stage3d::Stage3dScene>>,
+    /// Optional stage rasterizer. Skia still draws and composites the surrounding frame.
+    #[cfg(feature = "wgpu-stage")]
+    pub(crate) stage_gpu: Option<Arc<stage3d::StageGpu>>,
 }
 
 /// What drawing a stage node needs besides the node: the frame's size and the camera pose of the frame.
@@ -436,9 +439,15 @@ fn draw_stage3d_node(
         )));
     };
     let size = (f64::from(l.ir.scene.width.0), f64::from(l.ir.scene.height.0));
-    let layer = scene
-        .render_layer(frame, &view.pose, size, view.width, view.height)
-        .map_err(|e| RenderError::Stage3d(format!("{}: {e}", n.id)))?;
+    let cpu = || scene.render_layer(frame, &view.pose, size, view.width, view.height);
+    #[cfg(feature = "wgpu-stage")]
+    let layer = match &l.stage_gpu {
+        Some(gpu) => gpu.render_layer(scene, frame, &view.pose, size, (view.width, view.height)),
+        None => cpu(),
+    };
+    #[cfg(not(feature = "wgpu-stage"))]
+    let layer = cpu();
+    let layer = layer.map_err(|e| RenderError::Stage3d(format!("{}: {e}", n.id)))?;
     let Some(layer) = layer else {
         return Ok(());
     };

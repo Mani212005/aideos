@@ -1,6 +1,6 @@
-//! File Description: Shared helpers for the native renderer's integration tests: fixture paths, loading the fixture Render IR, fresh scratch package directories under cargo's test temp dir, and pixel access.
-//! Inputs and outputs: none -> paths, a loaded `RenderIr`, scratch directories and pixel values.
-//! Used by: tests/evaluator.rs, tests/render.rs, tests/cli.rs, tests/gpu.rs.
+//! File Description: Shared helpers for the native renderer's integration tests: fixture paths, loading the fixture Render IR, fresh scratch package directories under cargo's test temp dir, pixel access and the GPU tolerance against the CPU reference.
+//! Inputs and outputs: none -> paths, a loaded `RenderIr`, scratch directories, pixel values and GPU-to-CPU difference measures.
+//! Used by: tests/evaluator.rs, tests/render.rs, tests/cli.rs, tests/gpu.rs, tests/golden.rs.
 #![allow(dead_code)]
 
 use std::path::PathBuf;
@@ -56,4 +56,32 @@ pub fn png_size(bytes: &[u8]) -> (u32, u32) {
     assert_eq!(&bytes[..8], b"\x89PNG\r\n\x1a\n", "not a PNG");
     let be = |i: usize| u32::from_be_bytes([bytes[i], bytes[i + 1], bytes[i + 2], bytes[i + 3]]);
     (be(16), be(20))
+}
+
+/// Asserts the GPU tolerance against the CPU reference: a mean channel difference below 1/255 and under 1% of pixels with any channel more than 8 apart.
+pub fn assert_gpu_matches_cpu(label: &str, gpu: &RenderedFrame, cpu: &RenderedFrame) -> (f64, f64) {
+    assert_eq!(
+        (gpu.width, gpu.height),
+        (cpu.width, cpu.height),
+        "{label}: frame dimensions differ"
+    );
+    let diffs: Vec<u8> = gpu
+        .rgba
+        .iter()
+        .zip(&cpu.rgba)
+        .map(|(a, b)| a.abs_diff(*b))
+        .collect();
+    let mean = diffs.iter().map(|d| f64::from(*d)).sum::<f64>() / diffs.len() as f64;
+    let far = diffs
+        .chunks(4)
+        .filter(|px| px.iter().any(|d| *d > 8))
+        .count() as f64
+        / (diffs.len() / 4) as f64;
+    assert!(mean < 1.0, "{label}: mean channel difference {mean}");
+    assert!(
+        far < 0.01,
+        "{label}: {:.3}% of pixels differ by more than 8",
+        far * 100.0
+    );
+    (mean, far)
 }

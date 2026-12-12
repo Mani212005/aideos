@@ -12,6 +12,8 @@ rust-version.workspace = true
 [features]
 # The GPU path: draws the same frame through an EGL OpenGL context (libEGL loaded at run time).
 gpu = ["dep:khronos-egl"]
+# Rasterizes the Three stage with wgpu and composites it on the CPU Skia frame.
+wgpu-stage = ["dep:bytemuck", "dep:pollster", "dep:wgpu"]
 
 [dependencies]
 aideos-render-ir = { path = "../aideos-render-ir" }
@@ -23,3 +25,6 @@ serde_json = "1"
 skia-safe = { version = "=0.157.0", features = ["gl", "textlayout", "embed-freetype"] }
 roxmltree = "0.21"
 khronos-egl = { version = "6", features = ["dynamic", "1_5"], optional = true }
+bytemuck = { version = "=1.25.2", features = ["derive"], optional = true }
+pollster = { version = "=0.4.0", optional = true }
+wgpu = { version = "=30.0.2", default-features = false, features = ["std", "vulkan", "wgsl"], optional = true }

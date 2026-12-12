@@ -424,9 +424,18 @@ impl Renderer {
                 fonts,
                 phrases,
                 stage3d,
+                #[cfg(feature = "wgpu-stage")]
+                stage_gpu: None,
             },
             package_dir: package_dir.to_path_buf(),
         })
+    }
+
+    /// Selects wgpu for the Three stage of this renderer.
+    #[cfg(feature = "wgpu-stage")]
+    pub fn with_stage_gpu(mut self, gpu: Arc<crate::StageGpu>) -> Self {
+        self.loaded.stage_gpu = Some(gpu);
+        self
     }
 
     /// What other renderers of the same IR can reuse (`open_shared`): the Three stage and the decoded pictures.
