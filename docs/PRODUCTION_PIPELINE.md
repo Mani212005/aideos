@@ -495,11 +495,12 @@ and `placement` (`{x,y,w}` or `{preset:"top"|"middle"|"bottom"}`). Locked target
 
 ### Transcription and edit context
 
-- `backend/transcribe.ts` holds only the `TranscribedWord` type (the existing `WordInfo` plus a
-  per-word `confidence` and a `filler` flag). No transcription runs in this repo: the Deepgram and
+- `backend/transcribe.ts` holds the `TranscribedWord` type (the existing `WordInfo` plus a
+  per-word `confidence` and a `filler` flag) and `readTranscriptWords`. No transcription runs in this repo: the Deepgram and
   Whisper transcribe function and `writeImportWords` were removed once nothing but tests called them.
-  A package's `import_words.json` (`{words: TranscribedWord[]}`) is read by `backend/mcp/server.ts`
-  when it exists.
+  `readTranscriptWords` loads a package's `import_words.json` (`{words: TranscribedWord[]}`), else its
+  `voiceover_words.json`, and returns a warning instead of an empty list when a file exists but is unusable.
+  `backend/mcp/server.ts` and the studio `/api/ai-edit` route use it.
 - `backend/editContext/` holds the pure signal-detection and context-assembly modules
   `detectFillers`, `detectSilences` and `buildEditContext`, each taking plain data and a
   `TranscribedWord[]`/`LayeredFilm` and returning a typed result with no I/O. `detectFillers`
