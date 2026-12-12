@@ -1,7 +1,7 @@
 /**
  * File Description: Defines the structured good-video rubric summary, schema, and validation utilities for video quality scoring. Generates RUBRIC_SUMMARY from docs/good-video.rubric.json and backend/review/thresholds.ts so designing agents always receive the real calibrated threshold from one source.
  * Inputs and outputs: docs/good-video.rubric.json and THRESHOLDS -> parsed good video quality rubric schema and generated RUBRIC_SUMMARY.
- * Used by: backend/designSpec/brief.ts, backend/agentBridge/contextBuilder.ts, backend/agentLink/prompt.ts.
+ * Used by: backend/designSpec/brief.ts, backend/agentBridge/contextBuilder.ts, backend/agentRun/prompt.ts.
  */
 
 import fs from "node:fs";

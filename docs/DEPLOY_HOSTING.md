@@ -43,8 +43,7 @@ Before deploying, ensure you have:
 3. **Required API Keys**:
    - `GEMINI_API_KEY` (or `GOOGLE_API_KEY`): Required for AI agent compiler, script intake, director prose transform, and Jev semantic primitive compilation.
 4. **Optional API Keys, Secrets & GPU Settings**:
-   - `AIDEOS_LINK_SECRET`: Secret key used to sign agent-link tokens so pairings persist across server restarts (automatically generated via Blueprint `render.yaml`, or derived from `GEMINI_API_KEY`).
-   - `AIDEOS_PUBLIC_API_URL`: Public address of the backend dialed by `aideos connect` (e.g. `https://aideos-backend.onrender.com`).
+   - `AIDEOS_PUBLIC_API_URL`: Public address of the backend; its origin joins the CORS allowlist (e.g. `https://aideos-backend.onrender.com`).
    - `DEEPGRAM_API_KEY`: For fast cloud-based word-level audio transcription and TTS.
    - `WAN_GPU_HOST`, `WAN_GPU_USER`, `WAN_GPU_PASSWORD`: For remote GPU Wan2.1 diffusion B-roll generation.
 
@@ -126,8 +125,7 @@ Before deploying, ensure you have:
 | `GOOGLE_API_KEY` | Alternative / No | - | Fallback Google GenAI and Cloud TTS API key |
 | `AIDEOS_GEMINI_MODEL` | No | `gemini-3.5-flash` (`backend/modelClient.ts`) | Gemini text model for screenplay intake, the director and the edit planner; not the video review model (see the next row) |
 | `AIDEOS_GEMINI_REVIEW_MODEL` | No | `videoModels.reviewer.model` in `aideos.config.json` | agy CLI model catalog ID for video quality review loop; see [review model policy](REVIEW.md#5-video-model-policy) |
-| `AIDEOS_PUBLIC_API_URL` | No | `https://aideos-backend.onrender.com` | Public backend URL shown in agent link connect commands |
-| `AIDEOS_LINK_SECRET` | No | Derived / generated | HMAC secret key signing agent link tokens across restarts |
+| `AIDEOS_PUBLIC_API_URL` | No | `https://aideos-backend.onrender.com` | Public backend URL; its origin joins the CORS allowlist |
 | `DEEPGRAM_API_KEY` | No | - | Deepgram API key for speech recognition and neural TTS |
 | `AIDEOS_KOKORO` | No | - | Override container memory gate for local Kokoro TTS (1 to force enable, 0 to force disable) |
 | `PORT` | No | `8080` (Docker) / `3001` (Dev) | Port for the backend server; a malformed value (not a whole number from 0 to 65535) fails Studio start with an error naming `PORT`, and unset, empty or `0` use the default |
@@ -146,9 +144,9 @@ Before deploying, ensure you have:
 - The server binds loopback (`127.0.0.1`) unless `HOST` is set. The Docker image passes `--host 0.0.0.0` explicitly.
 - CORS is allowlist-only (never `*`): a local Studio page gets its own loopback origin, and hosted deployments get the origins in `AIDEOS_ALLOWED_ORIGINS` and `AIDEOS_PUBLIC_API_URL` plus their own HTTPS origin. Other preflights get 403 `origin_not_allowed`.
 - Every non-GET API route except OPTIONS is refused with 403 `local_studio_required` unless the request is a same-origin loopback Studio page. This covers writes, voice synthesis and exports. GET and HEAD stay open.
-- Agent link `claim`, `result`, `pair`, `DELETE /api/agent-link`, `/api/mcp` and the acceptance check stay reachable on hosted deployments (foreign browser origins are refused).
+- The acceptance check stays reachable on hosted deployments (foreign browser origins are refused). `/api/mcp` answers only an agent process on the studio's own machine, so a hosted deployment refuses it, and choosing the agent the studio runs (`/api/agent`) is a local write.
 - The native preview POST routes (`/api/preview/session`, `/api/preview/caption-widths`) stay reachable on hosted deployments for an allowed browser origin; a request with no `Origin` header is refused with 403 `origin_not_allowed`. The hosted Studio requires the backend and the native renderer (`aideos-render`, built into the Docker image) because the Studio preview is drawn by it.
-- Non-local write, export, upload, voice synthesis and edit requests are refused with 403 `local_studio_required`. This includes the routes that dispatch tasks to a linked agent (`/api/prompt-agent`, `/api/ai-edit`, project design and shot motion routes). The hosted access model is an open decision, so no hosted route beyond the list above is opened by this guard.
+- Non-local write, export, upload, voice synthesis and edit requests are refused with 403 `local_studio_required`. This includes the routes that dispatch tasks to the agent (`/api/prompt-agent`, `/api/ai-edit`, project design and shot motion routes). The hosted access model is an open decision, so no hosted route beyond the list above is opened by this guard.
 
 ---
 
@@ -160,7 +158,7 @@ When hosting on Render's free tier, keep the following considerations in mind:
    - Free instances on Render spin down after 15 minutes of inactivity. The first request after dormancy takes ~50 seconds to wake the container.
 2. **Memory and CPU Limits**:
    - Free tier provides 512 MB RAM and 0.1 CPU.
-   - **Interactive Studio, Script Intake, Audio Sync & Canvas**: Read-only browsing and the agent-link routes work on a hosted deployment. Writes, edits, uploads, exports and agent dispatch from a non-local origin are refused with 403 (see [Studio API access](#studio-api-access)).
+   - **Interactive Studio, Script Intake, Audio Sync & Canvas**: Read-only browsing works on a hosted deployment; coding agents run only with a local Studio. Writes, edits, uploads, exports and agent dispatch from a non-local origin are refused with 403 (see [Studio API access](#studio-api-access)).
    - **Full MP4 Rendering**: The Studio export route is refused on a hosted deployment, so the sizing note below applies to local or self-run renders. Native rendering runs `aideos-render` and FFmpeg. On 512 MB RAM, rendering full-length 1080p videos may run slowly or encounter memory constraints. For heavy video rendering workloads, upgrading the Render instance to Starter (512MB-1GB) or Standard (2GB+) is recommended.
 3. **Speech Synthesis**:
    - On a hosted deployment `/api/generate-voiceover` is refused with 403 `local_studio_required` ([Studio API access](#studio-api-access)) while the hosted access decision is open. The memory gate and fallback below apply to a Studio server reached from a local origin.

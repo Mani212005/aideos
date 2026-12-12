@@ -110,8 +110,8 @@ export function designOverview(film: Film): DesignOverview {
   };
 }
 
-// Sends the connected agent a design task for the whole film (a film still on the template design).
-export async function requestFilmDesign(film: Film, ownerKey?: string) {
+// Sends the agent a design task for the whole film (a film still on the template design).
+export async function requestFilmDesign(film: Film) {
   writeDesignBrief(film.id);
-  return dispatchTask({ eventType: "design_film", filmId: film.id, filmTitle: film.title, enableFallback: false, ...(ownerKey ? { ownerKey } : {}) });
+  return dispatchTask({ eventType: "design_film", filmId: film.id, filmTitle: film.title, enableFallback: false });
 }

@@ -1,48 +1,33 @@
 /**
- * File Description: The Agent sheet. One header button shows who does the agent work (online, working, offline, none) and opens one sheet that links an agent (your running agent, or a connector), shows its live work and the last task, and unlinks it. It replaces the Connect agent dialog and the Agent trace panel. Polling the link status is this browser's heartbeat: the link ends when the studio tab stops asking, or on Disconnect, so the polling runs while the sheet is closed.
- * Inputs and outputs: the link status and the trace stream from the dev server -> a header button and a side sheet; pairing and disconnect are posted to /api/agent-link.
+ * File Description: The Agent sheet. One header button shows who does the agent work (none, ready, working) and opens one sheet that picks the coding agent the studio runs for its tasks, shows the task it is running with a Cancel, the last result and the live work, and removes the agent. The studio starts the agent itself for each task (backend/agentRun/runner.ts), so there is nothing to pair, paste or keep alive.
+ * Inputs and outputs: the agent status and the trace stream from the dev server -> a header button and a side sheet; the choice, removal and cancel are sent to /api/agent.
  * Used by: editor/src/App.tsx.
  */
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Bot, Check, Copy, Trash2, Unplug, X } from "lucide-react";
-import { Button, Note, Spinner, cn } from "../ui";
-import { linkPhase, readExpectedLink, readOwnerKey, rotateOwnerKey, writeExpectedLink, writeOwnerKey } from "../../state/agentLink";
+import { Bot, Square, Trash2, X } from "lucide-react";
+import { Button, Input, Note, Spinner, cn } from "../ui";
 
-type Agent = "claude" | "agy" | "codex" | "opencode";
-type Way = "agent" | "connector";
+type Agent = "claude" | "codex" | "agy" | "opencode";
 
 const AGENTS: Array<{ id: Agent; label: string }> = [
   { id: "claude", label: "Claude Code" },
-  { id: "agy", label: "Antigravity" },
   { id: "codex", label: "Codex" },
+  { id: "agy", label: "Antigravity" },
   { id: "opencode", label: "OpenCode" },
 ];
 
-const WAYS: Array<{ id: Way; label: string }> = [
-  { id: "agent", label: "My agent" },
-  { id: "connector", label: "Connector" },
-];
-
-interface LinkStatus {
-  connected: boolean;
-  online: boolean;
+/** What /api/agent reports. */
+interface AgentStatus {
+  local: boolean;
+  installed: Agent[];
+  agent?: Agent;
   agentLabel?: string;
-  machine?: string;
-  lastSeen?: string;
-  busy?: boolean;
-  pending: number;
-  lastResult?: { taskId: string; ok: boolean; summary: string; at: string };
-  activity?: Array<{ seq: number; at: string; text: string }>;
-}
-
-interface Pairing {
-  way: Way;
-  agent: Agent;
-  startedAt: number;
-  command?: string;
-  addCommand?: string;
-  prompt?: string;
+  model?: string;
+  running?: { taskId: string; eventType: string; filmId: string; startedAt: string };
+  queued: number;
+  lastResult?: { taskId: string; ok: boolean; exitCode: number | null; summary: string; hint?: string; cancelled?: boolean; endedAt: string };
+  activity: Array<{ seq: number; at: string; text: string }>;
 }
 
 /** One step the agent or the pipeline reported on the trace stream. */
@@ -72,61 +57,43 @@ function ago(iso?: string): string {
   return `${Math.round(s / 3600)}h ago`;
 }
 
-// Reads the owner's link status from the studio (null when the studio is out of reach).
-async function fetchStatus(): Promise<LinkStatus | null> {
-  if (!readOwnerKey()) return { connected: false, online: false, pending: 0 };
-  try {
-    const res = await fetch("/api/agent-link/status");
-    return res.ok ? ((await res.json()) as LinkStatus) : null;
-  } catch {
-    return null;
-  }
+// Sends one request to /api/agent and returns the new status, or throws the server's error.
+async function agentRequest(method: "GET" | "PUT" | "DELETE", body?: unknown): Promise<AgentStatus> {
+  const res = await fetch("/api/agent", {
+    method,
+    ...(body ? { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : {}),
+  });
+  const json = await res.json().catch(() => null);
+  if (!res.ok) throw new Error(json?.error || `HTTP ${res.status}`);
+  return json as AgentStatus;
 }
 
-// A code block with a copy button.
-function CopyBlock({ text, label }: { text: string; label: string }) {
-  const [copied, setCopied] = useState(false);
-  // Copies the text to the clipboard and shows a check mark.
-  const copy = async () => {
-    try {
-      await navigator.clipboard.writeText(text);
-      setCopied(true);
-    } catch {
-      setCopied(false);
-    }
-  };
+// A radio row of agents; agents that are not installed are shown but cannot be picked.
+function AgentChoice({ value, installed, onChange }: { value: Agent | null; installed: Agent[]; onChange: (v: Agent) => void }) {
   return (
-    <div className="flex items-stretch gap-1.5">
-      <code className="min-w-0 flex-1 overflow-x-auto whitespace-pre rounded-lg border border-line bg-sunken px-2.5 py-2 font-mono text-xs text-ink">{text}</code>
-      <Button size="sm" iconOnly onClick={() => void copy()} title={`Copy ${label}`} aria-label={`Copy ${label}`}>
-        {copied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
-      </Button>
-    </div>
-  );
-}
-
-// A radio row of choices.
-function Choice<T extends string>({ label, value, items, onChange }: { label: string; value: T; items: Array<{ id: T; label: string }>; onChange: (v: T) => void }) {
-  return (
-    <div className="flex flex-col gap-1">
-      <h3 className="font-sans text-xs font-semibold text-ink-soft">{label}</h3>
-      <div role="radiogroup" aria-label={label} className="grid grid-cols-2 gap-1.5">
-      {items.map((it) => (
-        <button
-          key={it.id}
-          type="button"
-          role="radio"
-          aria-checked={value === it.id}
-          onClick={() => onChange(it.id)}
-          className={cn(
-            "h-9 rounded-lg border px-2.5 text-left font-sans text-xs font-semibold transition-colors",
-            value === it.id ? "border-select bg-select text-select-ink" : "border-line bg-paper-3 text-ink hover:bg-sunken",
-          )}
-        >
-          {it.label}
-        </button>
-      ))}
-      </div>
+    <div role="radiogroup" aria-label="Agent" className="grid grid-cols-2 gap-1.5">
+      {AGENTS.map((it) => {
+        const present = installed.includes(it.id);
+        return (
+          <button
+            key={it.id}
+            type="button"
+            role="radio"
+            aria-checked={value === it.id}
+            disabled={!present}
+            title={present ? undefined : `${it.label} is not installed on this machine`}
+            onClick={() => onChange(it.id)}
+            className={cn(
+              "flex min-h-9 flex-col justify-center rounded-lg border px-2.5 text-left font-sans text-xs font-semibold transition-colors disabled:cursor-not-allowed",
+              value === it.id ? "border-select bg-select text-select-ink" : "border-line bg-paper-3 text-ink hover:bg-sunken disabled:hover:bg-paper-3",
+              !present && "py-1 text-ink-mute",
+            )}
+          >
+            {it.label}
+            {present ? null : <span className="font-mono text-xs font-normal">not installed</span>}
+          </button>
+        );
+      })}
     </div>
   );
 }
@@ -173,44 +140,39 @@ function useTrace(open: boolean): { steps: TraceStep[]; clear: () => void } {
 
 /** The header button and the Agent sheet. */
 export function AgentSheet() {
-  const [status, setStatus] = useState<LinkStatus | null>(null);
+  const [status, setStatus] = useState<AgentStatus | null>(null);
   const [open, setOpen] = useState(false);
-  const [agent, setAgent] = useState<Agent>("claude");
-  const [way, setWay] = useState<Way>("agent");
-  const [pairing, setPairing] = useState<Pairing | null>(null);
+  const [pick, setPick] = useState<Agent | null>(null);
+  const [model, setModel] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [expected, setExpected] = useState(readExpectedLink());
   const sheetRef = useRef<HTMLElement>(null);
   const trace = useTrace(open);
 
-  // Reads the link status and keeps the expected link in step with it.
+  // Reads the agent status (null when the studio is out of reach).
   const refresh = useCallback(async () => {
-    const next = await fetchStatus();
-    setStatus(next);
-    if (next?.connected && next.online) {
-      const link = { agentLabel: next.agentLabel ?? "agent", machine: next.machine ?? "", lastOnline: Date.now() };
-      writeExpectedLink(link);
-      setExpected(link);
-    } else if (next && linkPhase(next, readExpectedLink()) === "none" && readExpectedLink()) {
-      writeExpectedLink(null);
-      setExpected(null);
+    try {
+      setStatus(await agentRequest("GET"));
+    } catch {
+      setStatus(null);
     }
   }, []);
 
-  // Check in every 10 s (the tab heartbeat), every 2 s while the sheet waits for a new agent.
+  // Refresh every 2 s while the sheet is open or a task runs, else every 15 s for the header dot.
+  const running = Boolean(status?.running);
   useEffect(() => {
     void refresh();
-    const t = window.setInterval(() => void refresh(), open && pairing ? 2000 : 10000);
+    const t = window.setInterval(() => void refresh(), open || running ? 2000 : 15000);
     return () => window.clearInterval(t);
-  }, [refresh, open, pairing]);
+  }, [refresh, open, running]);
 
-  // A pairing is done once the new agent checks in.
-  useEffect(() => {
-    if (!pairing || !status?.connected || !status.online) return;
-    if (status.lastSeen && Date.parse(status.lastSeen) < pairing.startedAt - 1000) return;
-    setPairing(null);
-  }, [pairing, status]);
+  // Opens the sheet with the form set to the saved choice; later polls never overwrite what the owner is typing.
+  const openSheet = () => {
+    setPick(status?.agent ?? status?.installed[0] ?? null);
+    setModel(status?.model ?? "");
+    setError(null);
+    setOpen(true);
+  };
 
   // Close on Escape and put the focus in the sheet when it opens.
   useEffect(() => {
@@ -224,16 +186,12 @@ export function AgentSheet() {
     return () => window.removeEventListener("keydown", onKey);
   }, [open]);
 
-  // Asks the studio for a link command for the chosen agent and way.
-  const pair = async () => {
+  // Sends a change to the studio and shows the status it returns.
+  const send = async (method: "PUT" | "DELETE", body?: unknown) => {
     setBusy(true);
     setError(null);
     try {
-      const res = await fetch("/api/agent-link/pair", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ agent, mode: way }) });
-      const body = await res.json();
-      if (!res.ok) throw new Error(body?.error || `HTTP ${res.status}`);
-      writeOwnerKey(body.ownerKey);
-      setPairing({ way, agent, startedAt: Date.now(), command: body.command, addCommand: body.addCommand, prompt: body.prompt });
+      setStatus(await agentRequest(method, body));
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -241,29 +199,25 @@ export function AgentSheet() {
     }
   };
 
-  // Ends the link and swaps this browser's owner key so the old tokens stay dead, even across a restart.
-  const disconnect = async () => {
+  // Stops the task the agent is running.
+  const cancel = async () => {
     setBusy(true);
     try {
-      await fetch("/api/agent-link", { method: "DELETE" }).catch(() => undefined);
-      rotateOwnerKey();
-      writeExpectedLink(null);
-      setExpected(null);
+      await fetch("/api/agent/cancel", { method: "POST" });
       await refresh();
     } finally {
       setBusy(false);
     }
   };
 
-  const phase = linkPhase(status, expected);
-  const working = phase === "online" && Boolean(status?.busy);
-  const agentName = AGENTS.find((a) => a.id === agent)?.label ?? "agent";
-  const phaseWord = working ? "Working" : phase === "online" ? "Online" : phase === "offline" ? "Offline" : phase === "reconnecting" ? "Reconnecting" : "None";
-  const dot = phase === "online" ? (working ? "bg-info animate-pulse" : "bg-success") : phase === "none" ? "bg-ink-mute" : "bg-warn";
+  const working = Boolean(status?.running);
+  const phaseWord = working ? "Working" : status?.agent ? "Ready" : "None";
+  const dot = working ? "bg-info animate-pulse" : status?.agent ? "bg-success" : "bg-ink-mute";
+  const changed = pick !== null && (pick !== status?.agent || model.trim() !== (status?.model ?? ""));
 
   return (
     <>
-      <Button size="sm" onClick={() => setOpen(true)} title={`Agent: ${phaseWord}`} aria-label="Agent" aria-expanded={open}>
+      <Button size="sm" onClick={openSheet} title={`Agent: ${status?.agentLabel ? `${status.agentLabel}, ` : ""}${phaseWord}`} aria-label="Agent" aria-expanded={open}>
         <span className={cn("h-2 w-2 rounded-full", dot)} aria-hidden />
         <span>Agent</span>
       </Button>
@@ -271,7 +225,7 @@ export function AgentSheet() {
       {open ? (
         <div className="fixed inset-0 z-50 flex justify-end" data-testid="agent-sheet">
           <button type="button" aria-label="Close" tabIndex={-1} onClick={() => setOpen(false)} className="absolute inset-0 cursor-default bg-ink/20" />
-          <aside ref={sheetRef} tabIndex={-1} role="dialog" aria-modal="true" aria-label="Agent" className="relative flex h-full outline-none w-full max-w-[420px] flex-col border-l border-line bg-paper-2 text-ink">
+          <aside ref={sheetRef} tabIndex={-1} role="dialog" aria-modal="true" aria-label="Agent" className="relative flex h-full w-full max-w-[420px] flex-col border-l border-line bg-paper-2 text-ink outline-none">
             <div className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-line px-3">
               <div className="flex items-center gap-2">
                 <Bot className="h-4 w-4" aria-hidden />
@@ -287,59 +241,58 @@ export function AgentSheet() {
             </div>
 
             <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-3">
-              {phase !== "none" && !pairing ? (
-                <section className="flex flex-col gap-2">
-                  <p className="font-mono text-xs text-ink">
-                    {status?.agentLabel ?? expected?.agentLabel ?? "Agent"} {status?.machine ?? expected?.machine ?? ""}
-                  </p>
-                  <p className="font-sans text-xs text-ink-soft">
-                    {phase === "online" ? `Seen ${ago(status?.lastSeen)}.` : phase === "reconnecting" ? "Studio restarted. The agent returns by itself." : `Last seen ${ago(status?.lastSeen)}.`}
-                    {status?.pending ? ` ${status.pending} waiting.` : ""}
-                  </p>
-                  <div>
-                    <Button size="sm" onClick={() => void disconnect()} disabled={busy}>
-                      <Unplug className="h-3.5 w-3.5" /> Disconnect
-                    </Button>
-                  </div>
-                </section>
+              {!status ? (
+                <Note tone="danger">The studio server is out of reach.</Note>
+              ) : !status.local ? (
+                <Note tone="info">
+                  The studio runs your coding agent on the machine it runs on. Open the studio there at http://localhost:{window.location.port || "3001"} to pick an agent.
+                </Note>
               ) : (
                 <section className="flex flex-col gap-3">
-                  <Choice label="Agent" value={agent} items={AGENTS} onChange={(v) => { setAgent(v); setPairing(null); }} />
-                  <Choice label="Link with" value={way} items={WAYS} onChange={(v) => { setWay(v); setPairing(null); }} />
-                  {pairing?.way === "agent" ? (
-                    <div className="flex flex-col gap-2 font-sans text-xs">
-                      <p>1. Run this.</p>
-                      <CopyBlock text={pairing.addCommand ?? ""} label="command" />
-                      <p>2. Paste this in {agentName}.</p>
-                      <CopyBlock text={pairing.prompt ?? ""} label="prompt" />
-                    </div>
-                  ) : pairing?.way === "connector" ? (
-                    <div className="flex flex-col gap-2 font-sans text-xs">
-                      <p>Run this in a terminal. It works once.</p>
-                      <CopyBlock text={pairing.command ?? ""} label="command" />
-                    </div>
-                  ) : (
-                    <div>
-                      <Button tone="primary" size="sm" onClick={() => void pair()} disabled={busy}>
-                        {busy ? <Spinner /> : null}
-                        Link
-                      </Button>
-                    </div>
-                  )}
-                  {pairing ? (
-                    <p className="flex items-center gap-2 font-mono text-xs text-ink-soft">
-                      <Spinner /> Waiting
-                    </p>
+                  <p className="font-sans text-xs text-ink-soft">The studio starts this agent for each task. It works only through the aideos tools.</p>
+                  {status.installed.length === 0 ? (
+                    <Note tone="warn">No coding agent is installed on this machine. Install Claude Code, Codex, Antigravity or OpenCode, then reopen this sheet.</Note>
                   ) : null}
+                  <AgentChoice value={pick} installed={status.installed} onChange={setPick} />
+                  <label className="flex flex-col gap-1 font-sans text-xs font-semibold text-ink-soft">
+                    Model
+                    <Input value={model} onChange={(e) => setModel(e.target.value)} placeholder="The agent's default" aria-label="Model" className="h-8 text-xs" />
+                  </label>
+                  <div className="flex items-center gap-2">
+                    <Button tone="primary" size="sm" onClick={() => void send("PUT", { agent: pick, model })} disabled={busy || !changed}>
+                      {busy ? <Spinner /> : null}
+                      {status.agent ? "Save" : "Use this agent"}
+                    </Button>
+                    {status.agent ? (
+                      <Button size="sm" onClick={() => void send("DELETE")} disabled={busy}>
+                        <Trash2 className="h-3.5 w-3.5" /> Remove
+                      </Button>
+                    ) : null}
+                  </div>
                   {error ? <Note tone="danger">{error}</Note> : null}
                 </section>
               )}
 
+              {status?.running ? (
+                <section className="flex flex-col gap-2">
+                  <p className="flex items-center gap-2 font-mono text-xs text-ink">
+                    <Spinner /> {status.running.eventType} for {status.running.filmId}, started {ago(status.running.startedAt)}
+                    {status.queued ? `, ${status.queued} waiting` : ""}
+                  </p>
+                  <div>
+                    <Button size="sm" onClick={() => void cancel()} disabled={busy}>
+                      <Square className="h-3.5 w-3.5" /> Cancel
+                    </Button>
+                  </div>
+                </section>
+              ) : null}
+
               {status?.lastResult ? (
                 <section className="flex flex-col gap-1">
                   <h3 className="font-sans text-xs font-semibold text-ink-soft">
-                    Last task: {status.lastResult.ok ? "Done" : "Failed"} {ago(status.lastResult.at)}
+                    Last task: {status.lastResult.ok ? "Done" : status.lastResult.cancelled ? "Cancelled" : "Failed"} {ago(status.lastResult.endedAt)}
                   </h3>
+                  {status.lastResult.hint ? <Note tone="warn">{status.lastResult.hint}</Note> : null}
                   <pre className="whitespace-pre-wrap rounded-lg border border-line bg-sunken p-2 font-mono text-xs text-ink">{status.lastResult.summary}</pre>
                 </section>
               ) : null}
@@ -353,12 +306,12 @@ export function AgentSheet() {
                     </Button>
                   ) : null}
                 </div>
-                {status?.activity?.slice(-5).map((a) => (
+                {status?.activity.slice(-5).map((a) => (
                   <p key={a.seq} className="font-mono text-xs text-ink-soft">
                     {new Date(a.at).toLocaleTimeString()} {a.text}
                   </p>
                 ))}
-                {trace.steps.length === 0 && !status?.activity?.length ? <p className="font-sans text-xs text-ink-soft">No work yet.</p> : null}
+                {trace.steps.length === 0 && !status?.activity.length ? <p className="font-sans text-xs text-ink-soft">No work yet.</p> : null}
                 <ul className="flex flex-col gap-1">
                   {trace.steps.map((step) => (
                     <li key={step.id} className="flex flex-col gap-0.5 rounded-lg border border-line bg-paper-3 px-2.5 py-1.5">

@@ -31,7 +31,7 @@ export type DispatchChannel =
   | "mcp_queue"
   | "tmux"
   | "file_inbox"
-  | "agent_link";
+  | "agent_run";
 
 export interface AgentTaskContext {
   filmId: string;
@@ -91,12 +91,7 @@ export interface DispatchOptions {
   sessionName?: string;
   pane?: string;
   /**
-   * The studio owner key the request carried (the X-Aideos-Owner header). When the owner has an
-   * agent connected through `aideos connect`, the task goes to that agent and nowhere else.
-   */
-  ownerKey?: string;
-  /**
-   * Reuse an equivalent task instead of creating another. Equivalent means the same owner, film, event and
+   * Reuse an equivalent task instead of creating another. Equivalent means the same film, event and
    * prompt, and still open: younger than OPEN_AFTER_TIMEOUT_MS (10 minutes, measured from when the task was created
    * or last sent) regardless of whether it is pending, claimed, or timed out with a sent pane. A task that finished,
    * failed, or whose prompt could not be sent does not count. Off by default, so dispatches that legitimately repeat

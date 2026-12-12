@@ -13,7 +13,7 @@ The Studio API in `editor/vite.config.ts` used to set `Access-Control-Allow-Orig
 
 ## Decision
 
-A hosted Studio is look-only for strangers: read-only browsing works, and so do the agent-link routes that are authenticated by a pairing code or token. Writes, edits, uploads, exports, voice synthesis and agent dispatch from a non-local origin are refused with 403 `local_studio_required`. The local Studio (loopback bind, same-origin loopback page) keeps full access. The sweep applied this by not changing hosted access controls.
+A hosted Studio is look-only for strangers: read-only browsing works. Writes, edits, uploads, exports, voice synthesis and agent dispatch from a non-local origin are refused with 403 `local_studio_required`. The local Studio (loopback bind, same-origin loopback page) keeps full access. The sweep applied this by not changing hosted access controls.
 
 ## Why
 

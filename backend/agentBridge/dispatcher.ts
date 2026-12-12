@@ -16,9 +16,9 @@ import { spawnSync } from "node:child_process";
 import { ROOT } from "../pipeline/filmStore";
 import { buildDirectingPrompt, buildTaskContext } from "./contextBuilder";
 import { taskQueue } from "./taskQueue";
-import { agentLink } from "../agentLink/store";
+import { agentRunner } from "../agentRun/runner";
 import { OPEN_AFTER_TIMEOUT_MS, paneDelivery, type PaneDelivery, type PaneDeliveryDeps } from "./paneDelivery";
-import { remoteTaskPrompt } from "../agentLink/prompt";
+import { runTaskPrompt } from "../agentRun/prompt";
 import { errorMessage } from "../fsErrors";
 import type { AgentSessionInfo, AgentTask, DispatchChannel, DispatchOptions, DispatchResult } from "./types";
 
@@ -211,9 +211,14 @@ export function dispatchLocalAndTmux(
   }
 }
 
-/** The key under which two dispatches count as the same request: owner, project, event and prompt text. */
+/** True when a dispatch reached an agent that will act on it (the queue and the task file alone mean nobody will). */
+export function reachedAgent(channels: readonly string[]): boolean {
+  return channels.some((c) => c === "agent_run" || c === "tmux" || c === "firstmate_inbox");
+}
+
+/** The key under which two dispatches count as the same request: project, event and prompt text. */
 function idempotencyKey(opts: DispatchOptions, prompt: string): string {
-  return JSON.stringify([opts.ownerKey ?? null, opts.filmId, opts.eventType, prompt]);
+  return JSON.stringify([opts.filmId, opts.eventType, prompt]);
 }
 
 /**
@@ -283,14 +288,12 @@ export async function dispatchTask(opts: DispatchOptions, deps: DispatchDeps = {
   });
   if (key) idempotencyKeys.set(task, { key, atMs: nowMs });
 
-  // 1b. The owner's connected agent (aideos connect). When it takes the task, the local channels
-  // are skipped so a machine with both a connector and a tmux session never runs a task twice.
-  const linked =
-    opts.ownerKey !== undefined &&
-    agentLink().enqueue(opts.ownerKey, { id: task.id, eventType: opts.eventType, filmId: opts.filmId, prompt: remoteTaskPrompt(task.id, prompt) });
-  if (linked) {
+  // 1b. The agent the studio runs (chosen in the Agent sheet). When it takes the task, the local channels
+  // are skipped so a machine with both a chosen agent and a tmux session never runs a task twice.
+  const ran = agentRunner().enqueue({ id: task.id, eventType: opts.eventType, filmId: opts.filmId, prompt: runTaskPrompt(task.id, prompt) });
+  if (ran) {
     channels.splice(channels.indexOf("file_inbox"), 1);
-    channels.push("agent_link");
+    channels.push("agent_run");
     task.dispatchedChannels = [...channels];
     return {
       ok: true,
@@ -300,7 +303,7 @@ export async function dispatchTask(opts: DispatchOptions, deps: DispatchDeps = {
       prompt,
       fallbackScheduled: false,
       fallbackTimeoutMs: timeoutMs,
-      message: `Sent task ${task.id} to your connected agent`,
+      message: `Sent task ${task.id} to ${agentRunner().status().agentLabel ?? "your agent"}`,
     };
   }
 

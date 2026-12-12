@@ -17,8 +17,7 @@ import { environment } from "../env";
 
 import fs from "node:fs";
 import path from "node:path";
-import { dispatchTask } from "../agentBridge/dispatcher";
-import type { DispatchResult } from "../agentBridge/types";
+import { dispatchTask, reachedAgent } from "../agentBridge/dispatcher";
 import { readFilm } from "../pipeline/filmStore";
 import {
   DEFAULT_EMBEDDING_THRESHOLD,
@@ -28,11 +27,6 @@ import {
 import { appendEmbeddingLog, judgeDir, readAgentReview, type EmbeddingLogEntry, type SampleReview } from "./agentReview";
 import type { JudgeOptions, JudgeResult, JudgedSample, JudgeFailure, RepairFn } from "./types";
 import { clampStride, renderSamples, type SampleStill } from "./sampler";
-
-// True when the dispatch actually reached a listening agent (the queue and task file alone mean nobody is).
-function reachedAgent(dispatch: DispatchResult): boolean {
-  return dispatch.channels.some((c) => c === "agent_link" || c === "tmux" || c === "firstmate_inbox");
-}
 
 // Writes the manifest that lists every sampled still for the agent (and for the record).
 function writeManifest(filmId: string, samples: SampleStill[], stride: number): void {
@@ -64,9 +58,8 @@ async function agentRound(
     enableFallback: false,
     ...(instruction ? { customInstruction: instruction } : {}),
     metadata: { stride, sampleCount: samples.length, stills: samples.map((s) => s.png) },
-    ...(options.ownerKey ? { ownerKey: options.ownerKey } : {}),
   });
-  if (!reachedAgent(dispatch)) {
+  if (!reachedAgent(dispatch.channels)) {
     return { round: "no-agent", reviews: [] };
   }
   options.onProgress?.(`frame review sent to the coding agent (${dispatch.channels.join(", ")}); waiting for its report`);
