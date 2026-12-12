@@ -60,15 +60,16 @@ export interface DevServer {
   stop: () => void;
 }
 
-/** Starts the Vite editor on a free port; `videosDir` (when given) is where it reads and writes packages. */
-export async function startEditor(videosDir?: string): Promise<DevServer> {
+/** Starts the editor on a free port, keeping the Vite root independent of the launch directory. */
+export async function startEditor(videosDir?: string, cwd = EDITOR_DIR): Promise<DevServer> {
   if (!fs.existsSync(path.join(EDITOR_DIR, "node_modules"))) {
     spawnSyncBounded("npm", ["--prefix", EDITOR_DIR, "ci"], { stdio: "inherit" });
   }
   const port = await freePort();
   const url = `http://127.0.0.1:${port}/`;
-  const child: ChildProcess = spawn("npx", ["vite", "--host", "127.0.0.1", "--port", String(port), "--strictPort"], {
-    cwd: EDITOR_DIR,
+  const vite = path.join(EDITOR_DIR, "node_modules/vite/bin/vite.js");
+  const child: ChildProcess = spawn("node", [vite, EDITOR_DIR, "--host", "127.0.0.1", "--port", String(port), "--strictPort"], {
+    cwd,
     stdio: ["ignore", "pipe", "pipe"],
     detached: true,
     env: { ...environment, ...(videosDir ? { AIDEOS_VIDEOS_DIR: videosDir } : {}) },
@@ -121,7 +122,7 @@ export async function startEditor(videosDir?: string): Promise<DevServer> {
     url,
     log: () => log,
     stop: () => {
-      // The server runs in its own process group so npx and vite exit together.
+      // Stop the server and its child processes together.
       if (child.pid) {
         try {
           process.kill(-child.pid, "SIGTERM");

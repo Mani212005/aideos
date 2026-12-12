@@ -11,7 +11,10 @@
 
 /** @type {import('tailwindcss').Config} */
 export default {
-  content: ["./index.html", "./src/**/*.{js,ts,jsx,tsx}"],
+  content: {
+    relative: true,
+    files: ["./index.html", "./src/**/*.{js,ts,jsx,tsx}"],
+  },
   theme: {
     /* The type scale: 12 / 13 / 15 / 20 / 28 px. Nothing else is a text size. */
     fontSize: {
