@@ -1,5 +1,5 @@
 /**
- * File Description: J3 studio edit journeys in a real headless Chrome: (1) the AI edit Apply gesture, (2) start a film from the Start box, script save and reload, (3) the story inputs staying unavailable until the stored script has loaded. Before this, Apply Edits rolled back in the browser on a Node-only import (`path.resolve` externalized by Vite) while every Node test passed, and the script-save path had no browser coverage at all.
+ * File Description: J3 Studio journeys in headless Chrome cover Look styling from another directory, AI edit Apply, project creation, script save and reload, and input gating while the stored script loads.
  * The journey makes the model-backed `/api/ai-edit` endpoint deterministic by answering it from the test (a valid `set_accent` plan) and leaves every other request real: the click on Apply Edits runs the real interpreter in the page, and the save, the edit log and the reload hit the real dev server and disk.
  * Inputs and outputs: a throwaway videos folder with a film made by the real pipeline (owner voice through the fake voice service, template design, no model or key) -> asserts the edit is applied, written to film.json, logged, and still there after a reload, where the native preview's frame matches the native export of the edited film; a new project's script is on disk and in the editor after a reload.
  * Used by: npm run test:journeys and npm run ci journeys (needs Chrome; AIDEOS_SMOKE_REQUIRED=1 turns a missing Chrome into a failure).
@@ -31,7 +31,11 @@ const SCRIPT = [
 ].join("\n");
 
 /** Runs `body` against a live studio on a throwaway videos folder, then restores the env, the generated shadows and the processes. */
-async function withStudio(slugs: string[], body: (studio: { page: StudioPage; url: string; videosDir: string; serverLog: () => string }) => Promise<void>): Promise<void> {
+async function withStudio(
+  slugs: string[],
+  body: (studio: { page: StudioPage; url: string; videosDir: string; serverLog: () => string }) => Promise<void>,
+  cwd?: string,
+): Promise<void> {
   const chrome = findChromeBinary();
   if (!chrome) {
     if (process.env.AIDEOS_SMOKE_REQUIRED === "1") throw new Error("no Chrome or Chromium found; set AIDEOS_CHROME_PATH");
@@ -47,7 +51,7 @@ async function withStudio(slugs: string[], body: (studio: { page: StudioPage; ur
     const { runProduction } = await import("../pipeline/run");
     const produced = await runProduction({ script: SCRIPT, title: "Journey studio", slug: AI_SLUG, ttsBackend: "vcd", design: "templates", broll: false, skipAgent: true, stopAfter: "design", syncToPreview: false, deviceCaller: null });
     assert.equal(produced.status, "stopped", `could not prepare the journey film: ${produced.status} ${produced.warnings.join("; ")}`);
-    server = await startEditor(videosDir);
+    server = await startEditor(videosDir, cwd);
     page = await StudioPage.open(chrome);
     await body({ page, url: server.url, videosDir, serverLog: server.log });
   } finally {
@@ -79,6 +83,21 @@ function assertNoErrors(page: StudioPage, serverLog: string): void {
 async function waitForSaved(page: StudioPage): Promise<void> {
   await page.waitFor(`[...document.querySelectorAll('button')].some((b) => (b.getAttribute('title') || '').startsWith('Save the project') && /saved/i.test(b.textContent))`, "the autosave to finish", 15000);
 }
+
+journey("J3 studio: Look keeps its layout and theme when launched outside the editor directory", async ({ workDir }) => {
+  await withStudio([AI_SLUG], async ({ page, url, serverLog }) => {
+    await openProject(page, url, AI_SLUG, "look");
+    await page.waitFor(`document.querySelector('select[aria-label="Shot"]')`, "the Look shot selector");
+    const nav = `document.querySelector('nav[aria-label="Production stages"]')`;
+    assert.equal(await page.eval(`getComputedStyle(${nav}).display`), "flex", "stage tabs lost their row layout");
+    assert.notEqual(
+      await page.eval(`getComputedStyle(${nav}).backgroundColor`),
+      await page.eval(`getComputedStyle(document.querySelector('main')).backgroundColor`),
+      "the stage bar lost its distinct panel background",
+    );
+    assertNoErrors(page, serverLog());
+  }, workDir);
+});
 
 journey("J3 studio: Apply Edits on an AI edit plan applies, saves and survives a reload", async (ctx) => {
   await withStudio([AI_SLUG], async ({ page, url, videosDir, serverLog }) => {
