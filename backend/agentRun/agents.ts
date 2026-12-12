@@ -3,7 +3,7 @@
  * studio's aideos MCP tools: which of them are installed, the exact command line for one task, and a plain hint when a run
  * fails for a model or credential reason.
  * Inputs and outputs: agent id, task prompt, studio MCP url, scratch folder, optional model, PATH -> spawnable command lines,
- * the installed agent list and failure hints.
+ * filtered child environments, the installed agent list and failure hints.
  * Used by: backend/agentRun/runner.ts, backend/agentRun/agentRun.test.ts.
  */
 
@@ -23,6 +23,20 @@ export const RUN_AGENT_LABEL: Record<RunAgent, string> = {
   agy: "Antigravity",
   opencode: "OpenCode",
 };
+
+// These overrides can replace the local CLI's subscription login.
+const CREDENTIAL_OVERRIDES: Record<RunAgent, readonly string[]> = {
+  claude: ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"],
+  codex: ["OPENAI_API_KEY", "CODEX_API_KEY"],
+  agy: ["GEMINI_API_KEY", "GOOGLE_API_KEY", "GOOGLE_APPLICATION_CREDENTIALS", "GOOGLE_GENAI_USE_VERTEXAI", "GOOGLE_CLOUD_PROJECT"],
+  opencode: [],
+};
+
+/** Copies the child environment without the chosen agent's credential overrides. */
+export function agentEnvironment(agent: RunAgent, env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  const blocked = CREDENTIAL_OVERRIDES[agent];
+  return Object.fromEntries(Object.entries(env).filter(([name]) => !blocked.includes(name.toUpperCase())));
+}
 
 /** True for a known agent id. */
 export function isRunAgent(value: unknown): value is RunAgent {
