@@ -3,7 +3,7 @@
  * studio's aideos MCP tools: which of them are installed, the exact command line for one task, and a plain hint when a run
  * fails for a model or credential reason.
  * Inputs and outputs: agent id, task prompt, studio MCP url, scratch folder, optional model, PATH -> spawnable command lines,
- * the installed agent list and failure hints.
+ * filtered child environments, the installed agent list and failure hints.
  * Used by: backend/agentRun/runner.ts, backend/agentRun/agentRun.test.ts.
  */
 
@@ -23,6 +23,42 @@ export const RUN_AGENT_LABEL: Record<RunAgent, string> = {
   agy: "Antigravity",
   opencode: "OpenCode",
 };
+
+// These overrides can replace the local CLI's subscription login. Project and region selectors such as
+// GOOGLE_CLOUD_PROJECT and GOOGLE_CLOUD_LOCATION are not credentials and pass through: a Workspace or Code Assist
+// "Login with Google" needs them.
+const CREDENTIAL_OVERRIDES: Record<RunAgent, readonly string[]> = {
+  claude: [
+    // Secret: switches Claude Code to Anthropic API key billing.
+    "ANTHROPIC_API_KEY",
+    // Secret: a bearer token that replaces the CLI login.
+    "ANTHROPIC_AUTH_TOKEN",
+    // Auth mode switch: moves Claude Code from the CLI login to Amazon Bedrock.
+    "CLAUDE_CODE_USE_BEDROCK",
+    // Auth mode switch: moves Claude Code from the CLI login to Google Vertex AI.
+    "CLAUDE_CODE_USE_VERTEX",
+    // Auth mode switch: moves Claude Code from the CLI login to Microsoft Foundry.
+    "CLAUDE_CODE_USE_FOUNDRY",
+  ],
+  codex: ["OPENAI_API_KEY", "CODEX_API_KEY"],
+  agy: [
+    // Secret: switches Antigravity to Gemini API key auth.
+    "GEMINI_API_KEY",
+    // Secret: switches Antigravity to Google API key auth.
+    "GOOGLE_API_KEY",
+    // Secret: a service account key file that replaces the CLI login.
+    "GOOGLE_APPLICATION_CREDENTIALS",
+    // Auth mode switch: moves Antigravity from the CLI login to Vertex AI.
+    "GOOGLE_GENAI_USE_VERTEXAI",
+  ],
+  opencode: [],
+};
+
+/** Copies the child environment without the chosen agent's credential overrides. */
+export function agentEnvironment(agent: RunAgent, env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  const blocked = CREDENTIAL_OVERRIDES[agent];
+  return Object.fromEntries(Object.entries(env).filter(([name]) => !blocked.includes(name.toUpperCase())));
+}
 
 /** True for a known agent id. */
 export function isRunAgent(value: unknown): value is RunAgent {

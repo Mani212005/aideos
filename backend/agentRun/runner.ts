@@ -18,7 +18,8 @@ import type { AddressInfo } from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { taskQueue } from "../agentBridge/taskQueue";
-import { agentCommand, agyServerCommand, installedAgents, isRunAgent, runFailureHint, RUN_AGENT_LABEL, type AgentCommand, type RunAgent } from "./agents";
+import { execFileSyncBounded } from "../proc";
+import { agentCommand, agentEnvironment, agyServerCommand, installedAgents, isRunAgent, runFailureHint, RUN_AGENT_LABEL, type AgentCommand, type RunAgent } from "./agents";
 
 /** Longest a single task may run before it is stopped. */
 export const RUN_TIMEOUT_MS = 30 * 60 * 1000;
@@ -100,11 +101,65 @@ function tail(text: string, max: number): string {
   return text.length > max ? text.slice(-max) : text;
 }
 
-// The task being run, its process and whether the owner cancelled it.
+// Signals a private POSIX process group, or checks for surviving members with signal 0.
+function signalGroup(pid: number | undefined, signal: "SIGTERM" | "SIGKILL" | 0): boolean {
+  if (!pid) return false;
+  try {
+    return process.kill(-pid, signal);
+  } catch (error) {
+    return signal === 0 && (error as NodeJS.ErrnoException).code === "EPERM";
+  }
+}
+
+// Stops the whole agent tree. Windows uses taskkill because negative PIDs are a POSIX feature.
+function signalTree(child: ChildProcess, signal: "SIGTERM" | "SIGKILL"): void {
+  if (process.platform !== "win32") {
+    signalGroup(child.pid, signal);
+    return;
+  }
+  if (!child.pid || child.exitCode !== null || child.signalCode !== null) return;
+  try {
+    execFileSyncBounded("taskkill", ["/PID", String(child.pid), "/T", "/F"], { stdio: "ignore", windowsHide: true, timeout: 1000 });
+  } catch {
+    child.kill(signal);
+  }
+}
+
+const activeAgentStops = new Set<() => void>();
+// The signals Studio re-sends after its own cleanup; the default action ends node without an "exit" event.
+const SHUTDOWN_SIGNALS = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
+
+// Stops every active agent before the host exits or re-sends its shutdown signal.
+function stopAgentsOnShutdown(signal: NodeJS.Signals | number): void {
+  for (const stop of activeAgentStops) stop();
+  if (typeof signal === "string" && process.listenerCount(signal) === 0) {
+    // Outside Studio there may be no host handler to re-send the signal after this once-listener.
+    setImmediate(() => process.kill(process.pid, signal));
+  }
+}
+
+// Shares one set of shutdown hooks across the agent groups, only while a group is active.
+function trackAgentStop(stop: () => void): () => void {
+  if (activeAgentStops.size === 0) {
+    // Studio's handler re-sends the signal immediately, so this once-listener must run first.
+    for (const signal of SHUTDOWN_SIGNALS) process.prependOnceListener(signal, stopAgentsOnShutdown);
+    process.once("exit", stopAgentsOnShutdown);
+  }
+  activeAgentStops.add(stop);
+  // Removes the shutdown hooks when the last agent finishes.
+  return () => {
+    activeAgentStops.delete(stop);
+    if (activeAgentStops.size > 0) return;
+    for (const signal of SHUTDOWN_SIGNALS) process.removeListener(signal, stopAgentsOnShutdown);
+    process.removeListener("exit", stopAgentsOnShutdown);
+  };
+}
+
+// The task being run, how to stop its current process and whether the owner cancelled it.
 interface Running {
   task: RunTask;
   startedAt: string;
-  child?: ChildProcess;
+  stop?: () => void;
   cancelled: boolean;
 }
 
@@ -223,7 +278,7 @@ export class AgentRunner {
   cancel(): boolean {
     if (!this.current) return false;
     this.current.cancelled = true;
-    if (this.current.child) this.terminate(this.current.child);
+    this.current.stop?.();
     return true;
   }
 
@@ -273,10 +328,10 @@ export class AgentRunner {
       scratch = fs.mkdtempSync(path.join(this.tmpDir, "aideos-task-"));
       const mcpUrl = this.mcpUrl()!;
       if (choice.agent === "agy") {
-        const registered = await this.exec(agyServerCommand(mcpUrl), scratch, REGISTER_TIMEOUT_MS);
+        const registered = await this.exec(choice.agent, agyServerCommand(mcpUrl), scratch, REGISTER_TIMEOUT_MS);
         if (registered.code !== 0 && !current.cancelled) throw new Error(`could not register the studio with Antigravity: ${registered.output.trim().split("\n").slice(-3).join(" ")}`);
       }
-      const ran = current.cancelled ? { code: null, output: "" } : await this.exec(agentCommand(choice.agent, task.prompt, { mcpUrl, scratch, model: choice.model }), scratch, this.timeoutMs);
+      const ran = current.cancelled ? { code: null, output: "" } : await this.exec(choice.agent, agentCommand(choice.agent, task.prompt, { mcpUrl, scratch, model: choice.model }), scratch, this.timeoutMs);
       const cancelled = current.cancelled;
       const ok = ran.code === 0 && !cancelled;
       const hint = ok || cancelled ? null : runFailureHint(choice.agent, ran.output, choice.model);
@@ -306,47 +361,84 @@ export class AgentRunner {
     }
   }
 
-  // Stops a process: SIGTERM now, SIGKILL after the grace period, closing its pipes so a grandchild holding them cannot keep the run open.
-  private terminate(child: ChildProcess): void {
-    child.kill("SIGTERM");
-    const timer = setTimeout(() => {
-      child.kill("SIGKILL");
-      child.stdout?.destroy();
-      child.stderr?.destroy();
-    }, this.killGraceMs);
-    timer.unref();
-    child.once("close", () => clearTimeout(timer));
-  }
-
-  // Runs one process to the end, keeping the tail of its output.
-  private exec(command: AgentCommand, cwd: string, timeoutMs: number): Promise<{ code: number | null; output: string }> {
+  // Runs one agent process group to the end, keeping the tail of its output.
+  private exec(agent: RunAgent, command: AgentCommand, cwd: string, timeoutMs: number): Promise<{ code: number | null; output: string }> {
     return new Promise((resolve) => {
       let output = "";
       let child: ChildProcess;
       try {
-        child = spawn(command.cmd, command.args, { cwd, env: { ...this.env, ...command.env }, stdio: ["ignore", "pipe", "pipe"] });
+        child = spawn(command.cmd, command.args, {
+          cwd,
+          detached: process.platform !== "win32",
+          env: agentEnvironment(agent, { ...this.env, ...command.env }),
+          stdio: ["ignore", "pipe", "pipe"],
+        });
       } catch (err) {
         resolve({ code: null, output: `${command.cmd} could not start: ${err instanceof Error ? err.message : String(err)}` });
         return;
       }
-      if (this.current) this.current.child = child;
+      let escalation: ReturnType<typeof setTimeout> | undefined;
+      let closed: { code: number | null } | undefined;
+      let stopping = false;
+      let forced = false;
+      let timedOut = false;
+
+      // Releases timers and the Studio shutdown hook before the next task starts.
+      const finish = (code: number | null, summary = output) => {
+        clearTimeout(deadline);
+        clearTimeout(escalation);
+        untrack();
+        if (this.current?.stop === stop) this.current.stop = undefined;
+        resolve({ code: timedOut ? null : code, output: summary });
+      };
+      // Kills surviving descendants and releases their pipes so they cannot hold the Studio open.
+      const forceStop = () => {
+        if (forced) return;
+        forced = true;
+        clearTimeout(escalation);
+        escalation = undefined;
+        signalTree(child, "SIGKILL");
+        child.stdout?.destroy();
+        child.stderr?.destroy();
+        if (closed) finish(closed.code);
+      };
+      // Gives descendants time to exit, even if the leader closes its pipes first.
+      const stop = () => {
+        if (stopping) return;
+        stopping = true;
+        clearTimeout(deadline);
+        signalTree(child, "SIGTERM");
+        escalation = setTimeout(forceStop, this.killGraceMs);
+      };
+      if (this.current) this.current.stop = stop;
+      // The host may exit on the same signal, so the normal grace timer cannot run during shutdown.
+      const untrack = trackAgentStop(() => {
+        stop();
+        forceStop();
+      });
+
+      // Retains a bounded tail across stdout and stderr.
       const keep = (chunk: Buffer) => {
         output = tail(output + chunk.toString("utf8"), OUTPUT_KEEP);
       };
       child.stdout?.on("data", keep);
       child.stderr?.on("data", keep);
-      const timer = setTimeout(() => {
+      const deadline = setTimeout(() => {
+        timedOut = true;
         output = tail(`${output}\nstopped after ${Math.round(timeoutMs / 60000)} min`, OUTPUT_KEEP);
-        this.terminate(child);
+        stop();
       }, timeoutMs);
-      child.on("error", (err) => {
-        clearTimeout(timer);
-        resolve({ code: null, output: `${command.cmd} could not start: ${err.message}` });
+      child.once("error", (err) => {
+        if (!child.pid) finish(null, `${command.cmd} could not start: ${err.message}`);
       });
-      child.on("close", (code) => {
-        clearTimeout(timer);
-        if (this.current?.child === child) this.current.child = undefined;
-        resolve({ code, output });
+      child.once("exit", () => {
+        if (!stopping && process.platform !== "win32") signalTree(child, "SIGKILL");
+      });
+      child.once("close", (code) => {
+        if (!child.pid) return; // The spawn error was already reported.
+        closed = { code };
+        if (escalation && process.platform !== "win32" && signalGroup(child.pid, 0)) return;
+        finish(code);
       });
     });
   }
