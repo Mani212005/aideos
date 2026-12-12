@@ -65,11 +65,15 @@ async function main(): Promise<void> {
   const restore = holdActiveFilm();
   let peakRss = 0;
   let peakTemp = 0;
+  let warnedAboutSample = false;
   const sampler = setInterval(() => {
     try {
       peakRss = Math.max(peakRss, treeRssMB());
       peakTemp = Math.max(peakTemp, tempBytes());
-    } catch {}
+    } catch (error) {
+      if (!warnedAboutSample) console.warn("Could not sample nightly resource usage", error);
+      warnedAboutSample = true;
+    }
   }, 500);
   const started = Date.now();
   try {

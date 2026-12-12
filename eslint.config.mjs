@@ -55,8 +55,8 @@ export default [
     ignores: ["editor/dist/**", ".frames/**", "videos/**", "public/**", "src/dl/films/**", "scripts/local/**"],
   },
   {
-    // A best-effort cleanup (a temp file that is already gone, a probe that may fail) is a normal empty catch.
-    rules: { "no-empty": ["error", { allowEmptyCatch: true }] },
+    // Require explicit handling even when a cleanup or background operation is best effort.
+    rules: { "no-empty": ["error", { allowEmptyCatch: false }] },
   },
   {
     // A leading underscore marks a deliberately unused binding, the same convention tsc's noUnusedLocals honours.
