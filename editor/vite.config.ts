@@ -96,6 +96,7 @@ import { writablePackageDir } from '../backend/assets/package.ts'
 import { listAssets } from '../backend/assets/store.ts'
 import { receiveAssetUpload } from '../backend/assets/upload.ts'
 import { storeUploadedMedia } from '../backend/media/uploadStore.ts'
+import { probeDuration } from '../backend/media/probe.ts'
 import { BodyTooLargeError, bodyLimitFor, declaredBodyTooLarge, isSafeId, readJsonBody, resolveInside, safeDecodeURIComponent, SAFE_ID } from '../backend/studioRequest.ts'
 import { readNarrationLog, readScriptText, syncNarrationLog } from '../backend/narrationLog.ts'
 import { recordedStatus, synthesizeLines, resampleLinear, voiceLinesDir, pacedVoiceKey, unpacedVoiceKey, lineSpeakerKeys, narratingVoiceKey, studioSpeakersKey, type SpokenLine } from '../backend/voiceLines.ts'
@@ -161,24 +162,6 @@ function mapStoredVoiceToStudioId(raw: string): string | null {
   if (head.startsWith('kokoro:')) return `kokoro-${head.slice('kokoro:'.length)}`;
   if (head.startsWith('say:')) return `macos-${head.slice('say:'.length).toLowerCase()}`;
   return null;
-}
-
-// Read the clock from the media itself: the container duration, else the longest stream, else the end of the last packet.
-function mediaDuration(file: string): number {
-  const longest = (entries: string): number => {
-    const out = execFileSyncBounded('ffprobe', ['-v', 'error', '-show_entries', entries, '-of', 'csv=p=0', file], {
-      encoding: 'utf8', stdio: 'pipe', maxBuffer: 256 * 1024 * 1024,
-    });
-    let max = 0;
-    for (const line of out.split('\n')) {
-      const end = line.split(',').map(Number).filter(Number.isFinite).reduce((sum, value) => sum + value, 0);
-      if (end > max) max = end;
-    }
-    return max;
-  };
-  const seconds = longest('format=duration') || longest('stream=duration') || longest('packet=pts_time,duration_time');
-  if (!(seconds > 0)) throw new Error(`Could not read a duration from ${path.basename(file)}`);
-  return seconds;
 }
 
 // Optional voice metadata can disappear during a rebuild. Other failures need a diagnostic.
@@ -1561,24 +1544,37 @@ function setupApiMiddlewares(server: { middlewares: any }): void {
             const isVideo = ['.mp4', '.mov', '.webm'].includes(ext);
             const isAudio = ['.mp3', '.wav', '.aac'].includes(ext);
 
-            if (isVideo || isAudio) {
-              duration = mediaDuration(filePath);
-            }
-
-            if (isVideo) {
-              const out = execFileSyncBounded('ffprobe', [
-                '-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=width,height,r_frame_rate',
-                '-of', 'csv=s=x:p=0', filePath,
-              ], { encoding: 'utf8', stdio: 'pipe' }).trim();
-              if (out) {
-                const [w, h, rate] = out.split('x');
-                width = Number(w);
-                height = Number(h);
-                if (!(width > 0 && height > 0)) throw new Error(`Could not read the video size of ${storedName}`);
-                const [num, den] = (rate ?? '').split('/').map(Number);
-                if (num > 0 && den > 0) fps = num / den;
-                else console.warn('[Studio] Unknown frame rate for', storedName);
+            try {
+              if (isVideo || isAudio) {
+                duration = probeDuration(filePath);
               }
+
+              if (isVideo) {
+                const out = execFileSyncBounded('ffprobe', [
+                  '-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=width,height,r_frame_rate',
+                  '-of', 'csv=s=x:p=0', filePath,
+                ], { encoding: 'utf8', stdio: 'pipe' }).trim();
+                if (out) {
+                  const [w, h, rate] = out.split('x');
+                  width = Number(w);
+                  height = Number(h);
+                  if (!(width > 0 && height > 0)) throw new Error(`no video size could be read from ${filePath}`);
+                  const [num, den] = (rate ?? '').split('/').map(Number);
+                  if (num > 0 && den > 0) fps = num / den;
+                  else console.warn('[Studio] Unknown frame rate for', storedName);
+                }
+              }
+            } catch (err) {
+              console.warn('[Studio] Could not probe uploaded media', storedName, err);
+              if (stored.written) {
+                try {
+                  fs.unlinkSync(filePath);
+                } catch (unlinkErr) {
+                  console.warn('[Studio] Could not remove unreadable upload', storedName, unlinkErr);
+                }
+              }
+              sendJson(res, 422, { error: `Could not read ${storedName} as ${isVideo ? 'video' : 'audio'}. Export it again and retry the upload.` });
+              return;
             }
 
             sendJson(res, 200, {
@@ -2038,7 +2034,7 @@ function setupApiMiddlewares(server: { middlewares: any }): void {
               if (script) writeScriptWithLog(pkgDir, plainTextToTaggedScript(script));
 
               // Measure exact audio duration via ffprobe
-              const measuredDuration = Number(mediaDuration(publicPath).toFixed(3));
+              const measuredDuration = Number(probeDuration(publicPath).toFixed(3));
 
               // Automatically scale film shot durations to match the newly synthesized audio (Axiom 2 / D4 Master Clock Invariant)
               let updatedFilm: Film | undefined = undefined;

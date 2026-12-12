@@ -227,30 +227,49 @@ export function taskFailureHint(agent, tail, model) {
   return null;
 }
 
+// True for a studio reply that means a restart, redeploy or wake-up, never the end of the link.
+function isTransientStatus(status) {
+  return status >= 500 || status === 404 || status === 429;
+}
+
 // Prints the studio-side tool calls the agent makes during a task, until stopped; returns the stopper.
-function followActivity(url, token) {
+function followActivity(url, token, notes) {
   let since = 0;
   let stopped = false;
-  const notes = createReconnectNotes(log);
+  // Reads one activity reply; a refused link stops the feed and the task loop reports why.
+  const usable = (res) => {
+    if (stopped) return false;
+    if (isTransientStatus(res.status)) {
+      notes.failed();
+      return false;
+    }
+    if (res.status >= 400) {
+      stopped = true;
+      log(`studio stopped sharing agent activity (HTTP ${res.status}); the task keeps running`);
+      return false;
+    }
+    notes.ok();
+    return true;
+  };
   const tick = async () => {
     while (!stopped) {
       try {
         const res = await api(url, `/api/agent-link/activity?since=${since}`, { token, timeoutMs: 8000 });
-        if (res.status >= 400) throw new Error(`HTTP ${res.status}`);
-        notes.ok();
-        for (const a of res.json?.activity ?? []) {
-          since = Math.max(since, a.seq);
-          if (!/^received task/.test(a.text)) log(`  > ${a.text}`);
+        if (usable(res)) {
+          for (const a of res.json?.activity ?? []) {
+            since = Math.max(since, a.seq);
+            if (!/^received task/.test(a.text)) log(`  > ${a.text}`);
+          }
         }
       } catch {
         if (!stopped) notes.failed();
       }
-      await sleep(2500);
+      if (!stopped) await sleep(2500);
     }
   };
   const seed = api(url, "/api/agent-link/activity", { token, timeoutMs: 8000 })
     .then((r) => {
-      for (const a of r.json?.activity ?? []) since = Math.max(since, a.seq);
+      if (usable(r)) for (const a of r.json?.activity ?? []) since = Math.max(since, a.seq);
     })
     .catch(() => {
       if (!stopped) notes.failed();
@@ -262,12 +281,12 @@ function followActivity(url, token) {
 }
 
 // Runs one task and reports its outcome to the studio.
-async function handleTask(task, conn, url) {
+async function handleTask(task, conn, url, notes) {
   const started = Date.now();
   log(`task received: ${task.eventType} for film "${task.filmId}" (${task.id})`);
   log("agent is working on it - its output follows");
   const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "aideos-task-"));
-  const stopActivity = followActivity(url, conn.token);
+  const stopActivity = followActivity(url, conn.token, notes);
   const heartbeat = setInterval(() => log(`still working (${formatElapsed(Date.now() - started)})`), 60_000);
   try {
     const { cmd, args, env } = agentCommand(conn.agent, task.prompt, { url, token: conn.token, scratch, model: conn.model });
@@ -351,7 +370,7 @@ async function main() {
       continue;
     }
     // A gateway error or timeout (restart, redeploy, free-plan wake-up) is never the end of the link.
-    if (res.status >= 500 || res.status === 404 || res.status === 429) {
+    if (isTransientStatus(res.status)) {
       notes.failed();
       await sleep(backoff);
       backoff = Math.min(backoff * 2, 15_000);
@@ -373,7 +392,7 @@ async function main() {
       if (reason === "tab-closed") throw new Error("the studio tab was closed, so the link ended. Open the studio and use the Agent button to link again.");
       throw new Error(res.json?.error ?? "the studio no longer recognises this connection; pair again from the Agent button in the studio");
     }
-    if (res.status === 200 && res.json?.id) await handleTask(res.json, conn, url);
+    if (res.status === 200 && res.json?.id) await handleTask(res.json, conn, url, notes);
     else if (res.status !== 204) {
       log(`unexpected reply (HTTP ${res.status}); retrying`);
       await sleep(5000);
