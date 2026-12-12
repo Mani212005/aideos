@@ -38,6 +38,8 @@ import { usePaneDelivery, type PaneDeliveryView } from "../state/paneDelivery";
 import { autoPromptBadge, createSingleFlight } from "../state/autoPromptState";
 import { generateAgentPrompt } from "../../../backend/scriptIntake";
 import { useFilmSave } from "../state/FilmSaveContext";
+import { readStory } from "../state/readStory";
+import { readResponseJson } from "../state/readResponseJson";
 import { narrationLines, scriptToStory, storyToScript } from "../../../backend/storyScript";
 import type { StoryParagraph, StorySection } from "../../../backend/storyScript";
 import { formatTimecode } from "../utils/time";
@@ -303,6 +305,7 @@ export function ScriptEditor({
   const [diskChanged, setDiskChanged] = useState<boolean>(false);
   const [pasteText, setPasteText] = useState<string>("");
   const script = useMemo(() => storyToScript(story), [story]);
+  const [loadError, setLoadError] = useState("");
   const [loading, setLoading] = useState<boolean>(true);
   const [saving, setSaving] = useState<boolean>(false);
   const [generating, setGenerating] = useState<boolean>(false);
@@ -408,20 +411,24 @@ export function ScriptEditor({
   useEffect(() => {
     let isMounted = true;
     setLoading(true);
+    setLoadError("");
+    setStory([]);
     const currentFilm = filmRef.current;
     userPickedVoiceRef.current = false;
     setSelectedVoice(currentFilm.voiceover?.voice || DEFAULT_VOICE_ID);
     setDiskChanged(false);
     fetch(`/api/scripts/${film.id}`)
-      .then((res) => res.json())
-      .then((data) => {
+      .then(readStory)
+      .then((sections) => {
         if (!isMounted) return;
-        setStory(data.ok && data.script ? scriptToStory(data.script) : []);
+        setStory(sections);
         setDirty(false);
         setLoading(false);
       })
-      .catch(() => {
-        if (isMounted) setLoading(false);
+      .catch((error) => {
+        if (!isMounted) return;
+        setLoadError(error instanceof Error ? error.message : String(error));
+        setLoading(false);
       });
 
     // Check if voiceover audio already exists on disk
@@ -472,49 +479,75 @@ export function ScriptEditor({
     dirtyRef.current = dirty;
   }, [dirty]);
 
+  const refreshErrorRef = useRef<NonNullable<typeof statusMsg> | null>(null);
+  const statusMsgRef = useRef(statusMsg);
+  useEffect(() => {
+    statusMsgRef.current = statusMsg;
+  }, [statusMsg]);
+
   /**
    * Fetches the narration change list and recording status. A script that changed on disk behind the
    * editor's back (the agent wrote it) reloads into the story when nothing here is unsaved, and is
    * flagged otherwise.
    */
-  const refreshNarration = async (adopt = false) => {
-    try {
-      const res = await fetch(`/api/narration/${film.id}?voice=${encodeURIComponent(selectedVoice)}`);
-      if (!res.ok) return;
-      const data: NarrationState & { ok: boolean } = await res.json();
-      setNarration({
-        revision: data.revision,
-        entries: data.entries,
-        lines: data.lines,
-        projectVoice: data.projectVoice ?? null,
-        voiceService: data.voiceService ?? null,
-      });
-      if (
-        !userPickedVoiceRef.current &&
-        !filmRef.current.voiceover?.voice &&
-        data.projectVoice &&
-        data.projectVoice !== selectedVoice
-      ) {
-        setSelectedVoice(data.projectVoice);
-      }
-      if (adopt || !revisionRef.current) {
-        revisionRef.current = data.revision;
-        return;
-      }
-      if (data.revision !== revisionRef.current) {
+  const syncNarration = async (adopt: boolean) => {
+    const res = await fetch(`/api/narration/${film.id}?voice=${encodeURIComponent(selectedVoice)}`);
+    if (res.status === 404) return;
+    const data = (await readResponseJson(res)) as (NarrationState & { ok?: boolean; error?: string }) | null;
+    if (!res.ok || !data) throw new Error(data?.error || `Narration request failed (${res.status})`);
+    setNarration({
+      revision: data.revision,
+      entries: data.entries,
+      lines: data.lines,
+      projectVoice: data.projectVoice ?? null,
+      voiceService: data.voiceService ?? null,
+    });
+    if (
+      !userPickedVoiceRef.current &&
+      !filmRef.current.voiceover?.voice &&
+      data.projectVoice &&
+      data.projectVoice !== selectedVoice
+    ) {
+      setSelectedVoice(data.projectVoice);
+    }
+    if (adopt || !revisionRef.current) {
+      revisionRef.current = data.revision;
+      return;
+    }
+    if (data.revision !== revisionRef.current) {
+      if (dirtyRef.current) {
+        setDiskChanged(true);
+      } else {
+        const scriptRes = await fetch(`/api/scripts/${film.id}`);
+        const sections = await readStory(scriptRes);
+        if (filmRef.current.id !== film.id) return;
         if (dirtyRef.current) {
           setDiskChanged(true);
-        } else {
-          const scriptRes = await fetch(`/api/scripts/${film.id}`);
-          const scriptData = await scriptRes.json();
-          setStory(scriptData.ok && scriptData.script ? scriptToStory(scriptData.script) : []);
-          revisionRef.current = data.revision;
-          setDiskChanged(false);
+          return;
         }
+        setStory(sections);
+        setLoadError("");
+        revisionRef.current = data.revision;
+        setDiskChanged(false);
       }
-    } catch {
-      // The change list is an aid; the editor works without it.
     }
+  };
+
+  /** Runs one narration sync, reporting a failing streak once and clearing that report when a sync succeeds. */
+  const refreshNarration = async (adopt = false) => {
+    try {
+      await syncNarration(adopt);
+    } catch (error) {
+      if (refreshErrorRef.current || statusMsgRef.current) return;
+      const message = { type: "error" as const, text: `Could not refresh narration. ${error instanceof Error ? error.message : String(error)}` };
+      refreshErrorRef.current = message;
+      setStatusMsg((current) => current ?? message);
+      return;
+    }
+    const shown = refreshErrorRef.current;
+    if (!shown) return;
+    refreshErrorRef.current = null;
+    setStatusMsg((current) => (current === shown ? null : current));
   };
 
   // Load the change list when the project or voice changes, and keep it fresh while the stage is open.
@@ -573,12 +606,17 @@ export function ScriptEditor({
 
   /** Reloads the story from disk, discarding unsaved edits. */
   const reloadFromDisk = async () => {
-    const res = await fetch(`/api/scripts/${film.id}`);
-    const data = await res.json();
-    setStory(data.ok && data.script ? scriptToStory(data.script) : []);
-    setDirty(false);
-    setDiskChanged(false);
-    await refreshNarration(true);
+    try {
+      const sections = await readStory(await fetch(`/api/scripts/${film.id}`));
+      if (filmRef.current.id !== film.id) return;
+      setStory(sections);
+      setLoadError("");
+      setDirty(false);
+      setDiskChanged(false);
+      await refreshNarration(true);
+    } catch (error) {
+      setStatusMsg({ type: "error", text: error instanceof Error ? error.message : String(error) });
+    }
   };
 
   /**
@@ -813,6 +851,14 @@ export function ScriptEditor({
       audioRef.current.play().catch(() => {});
     }
   };
+
+  if (loadError) {
+    return (
+      <div role="alert" className="flex flex-col items-start gap-3 p-6 text-sm text-ink">
+        <p>{loadError}</p>
+      </div>
+    );
+  }
 
   return (
     <div className="w-full h-full bg-paper text-ink flex flex-col p-6 overflow-y-auto font-sans">

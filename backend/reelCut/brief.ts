@@ -1,7 +1,7 @@
 /**
  * File Description: Loads reel authoring inputs and writes the condensed-narration writer's brief.
  * Inputs and outputs: package slug and explicit budget -> checked package inputs and reel/REEL_BRIEF.md.
- * Used by: aideos reel brief/check and the production reel writer.
+ * Used by: aideos reel brief/check, the production reel writer and Studio.
  */
 import fs from "node:fs";
 import path from "node:path";
@@ -24,9 +24,22 @@ export function reelPackageDir(slug: string): string {
 
 // Reads optional authoring JSON, distinguishing absence from corrupt or unreadable data.
 function optionalJson(file: string): unknown {
-  return fs.existsSync(file)
-    ? JSON.parse(fs.readFileSync(file, "utf8"))
-    : undefined;
+  try {
+    return JSON.parse(fs.readFileSync(file, "utf8"));
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+    throw new Error(`Cannot read ${path.basename(file)}: ${error instanceof Error ? error.message : String(error)}`);
+  }
+}
+
+// A reel that has never been built can lack either record. Broken files need repair before Studio can report the cut.
+export function readStudioReelInputs(slug: string) {
+  const dir = path.join(reelPackageDir(slug), "reel");
+  const status = optionalJson(path.join(dir, "status.json"));
+  if (status !== undefined && (!status || typeof status !== "object" || !("state" in status) || typeof status.state !== "string")) {
+    throw new Error("Invalid reel status.json: missing state");
+  }
+  return { status: status ?? null, cut: optionalJson(path.join(dir, "cut.json")) ?? null };
 }
 
 // Loads the authoritative long film and validates all available shared authoring inputs.
