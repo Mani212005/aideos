@@ -1,6 +1,6 @@
 # File Description: Composite action that installs apt packages on a GitHub runner with the retry-hardened recipe every job shares: apt cache directory, mirror priority fix, a bounded `apt-get update` and `install`, and three attempts with a growing delay.
-# Inputs and outputs: a space separated `packages` list -> those packages installed through the runner apt cache at /home/runner/.apt-cache.
-# Used by: .github/workflows/ci.yml (unit and journeys jobs) and nightly.yml. Documented in docs/CI.md.
+# Inputs and outputs: a space separated `packages` list and an optional downgrade flag -> packages installed through the runner apt cache at /home/runner/.apt-cache.
+# Used by: .github/workflows/ci.yml (unit, lavapipe and journeys jobs) and nightly.yml. Documented in docs/CI.md.
 name: Install apt packages
 description: Install apt packages with the retry-hardened recipe shared by every job (mirror priority, bounded apt calls, three attempts).
 
@@ -8,6 +8,9 @@ inputs:
   packages:
     description: Space separated apt package names.
     required: true
+  allow-downgrades:
+    description: Allow apt to install explicitly pinned versions older than the runner image.
+    default: "false"
 
 runs:
   using: composite
@@ -16,6 +19,7 @@ runs:
       shell: bash
       env:
         APT_PACKAGES: ${{ inputs.packages }}
+        APT_ALLOW_DOWNGRADES: ${{ inputs.allow-downgrades }}
       run: |
         mkdir -p /home/runner/.apt-cache/partial
         sudo rm -f /etc/apt/apt.conf.d/docker-clean
@@ -27,9 +31,13 @@ runs:
             printf 'http://archive.ubuntu.com/ubuntu/\tpriority:2\n' | sudo tee -a /etc/apt/apt-mirrors.txt >/dev/null
           fi
         fi
+        install_flags=()
+        if [ "$APT_ALLOW_DOWNGRADES" = true ]; then
+          install_flags+=(--allow-downgrades)
+        fi
         for attempt in 1 2 3; do
           if timeout 80 sudo apt-get -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 -o Acquire::Retries=3 update && \
-             timeout 80 sudo apt-get -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 -o Acquire::Retries=3 -o Dir::Cache::Archives=/home/runner/.apt-cache install -y --no-install-recommends $APT_PACKAGES; then
+             timeout 80 sudo apt-get -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 -o Acquire::Retries=3 -o Dir::Cache::Archives=/home/runner/.apt-cache install -y --no-install-recommends "${install_flags[@]}" $APT_PACKAGES; then
             break
           fi
           if [ "$attempt" -eq 3 ]; then

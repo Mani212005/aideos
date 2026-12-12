@@ -189,8 +189,8 @@ test("ci.yml changes job is pinned by full SHA, has no if condition, and all-gre
   assert.equal(allGreen.if, "always()", "all-green must have if: always()");
   assert.deepEqual(
     allGreen.needs,
-    ["changes", "static", "unit", "journeys"],
-    "all-green must need changes, static, unit and journeys",
+    ["changes", "static", "unit", "lavapipe", "journeys"],
+    "all-green must need changes, static, unit, lavapipe and journeys",
   );
   const requireStep = allGreen.steps?.find((s) => s.name === "Require every job to have passed");
   assert.ok(requireStep?.run, "all-green must have step to require every job");
@@ -207,7 +207,7 @@ test("all-green accepts a skipped journeys only when changes said it is not need
       env: { PATH: process.env.PATH ?? "", ...env },
       encoding: "utf8",
     }).status;
-  const green = { CHANGES: "success", STATIC: "success", UNIT: "success", JOURNEYS: "success", RUN_JOURNEYS: "true" };
+  const green = { CHANGES: "success", STATIC: "success", UNIT: "success", LAVAPIPE: "success", JOURNEYS: "success", RUN_JOURNEYS: "true" };
   assert.equal(exitCode(green), 0, "every job green passes");
   assert.equal(exitCode({ ...green, JOURNEYS: "skipped", RUN_JOURNEYS: "false" }), 0, "journeys skipped as not needed passes");
   assert.notEqual(exitCode({ ...green, JOURNEYS: "skipped", RUN_JOURNEYS: "true" }), 0, "journeys skipped although needed fails");
@@ -215,7 +215,7 @@ test("all-green accepts a skipped journeys only when changes said it is not need
   assert.notEqual(exitCode({ ...green, CHANGES: "failure", JOURNEYS: "skipped", RUN_JOURNEYS: "" }), 0, "a failed changes job fails");
   assert.notEqual(exitCode({ ...green, JOURNEYS: "failure" }), 0, "a failed journeys shard fails");
   assert.notEqual(exitCode({ ...green, JOURNEYS: "cancelled", RUN_JOURNEYS: "false" }), 0, "cancelled is never a pass");
-  for (const job of ["STATIC", "UNIT"]) {
+  for (const job of ["STATIC", "UNIT", "LAVAPIPE"]) {
     assert.notEqual(exitCode({ ...green, [job]: "skipped" }), 0, `${job} is never allowed to skip`);
     assert.notEqual(exitCode({ ...green, [job]: "failure" }), 0, `${job} failing fails`);
   }
