@@ -305,7 +305,6 @@ export function ScriptEditor({
   const [pasteText, setPasteText] = useState<string>("");
   const script = useMemo(() => storyToScript(story), [story]);
   const [loadError, setLoadError] = useState("");
-  const [loadAttempt, setLoadAttempt] = useState(0);
   const [loading, setLoading] = useState<boolean>(true);
   const [saving, setSaving] = useState<boolean>(false);
   const [generating, setGenerating] = useState<boolean>(false);
@@ -451,7 +450,7 @@ export function ScriptEditor({
         audio.currentTime = 0;
       }
     };
-  }, [film.id, loadAttempt]);
+  }, [film.id]);
 
   // Narration lines, in order: exactly what the voiceover will speak.
   const spokenBlocks = narrationLines(script);
@@ -525,6 +524,7 @@ export function ScriptEditor({
           return;
         }
         setStory(sections);
+        setLoadError("");
         revisionRef.current = data.revision;
         setDiskChanged(false);
       }
@@ -608,6 +608,7 @@ export function ScriptEditor({
       const sections = await readStory(await fetch(`/api/scripts/${film.id}`));
       if (filmRef.current.id !== film.id) return;
       setStory(sections);
+      setLoadError("");
       setDirty(false);
       setDiskChanged(false);
       await refreshNarration(true);
@@ -853,9 +854,6 @@ export function ScriptEditor({
     return (
       <div role="alert" className="flex flex-col items-start gap-3 p-6 text-sm text-ink">
         <p>{loadError}</p>
-        <button className="border border-line bg-paper-3 px-3 py-2" onClick={() => setLoadAttempt((n) => n + 1)}>
-          Retry loading screenplay
-        </button>
       </div>
     );
   }
