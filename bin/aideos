@@ -228,7 +228,7 @@ if [ "$#" -gt 0 ]; then
       esac
       ;;
     blocking)
-      # aideos blocking check <scene.json> [--json] | aideos blocking render <scene.json> [--film <id>] [--no-sequence] [--json]
+      # aideos blocking check <scene.json> [--json] | aideos blocking render <scene.json> [--film <id>] [--json]
       SUB="${1:-}"
       shift || true
       case "$SUB" in
@@ -237,7 +237,7 @@ if [ "$#" -gt 0 ]; then
           ;;
         *)
           echo "Usage: aideos blocking check <scene.json> [--json]" >&2
-          echo "       aideos blocking render <scene.json> [--film <id>] [--no-sequence] [--json]" >&2
+          echo "       aideos blocking render <scene.json> [--film <id>] [--json]" >&2
           exit 1
           ;;
       esac

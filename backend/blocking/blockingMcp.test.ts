@@ -78,7 +78,8 @@ test("blocking MCP: check passes the fixture and render writes reference frames 
     const first = outcome(await client.callTool({ name: "aideos_blocking_render", arguments: { filmId: FILM, scene: fixtureScene() } }));
     assert.ok(!first.isError, first.text);
     const result = JSON.parse(first.text);
-    assert.equal(result.sequenceFrameCount, 0, "the tool draws references only unless asked for the sequence");
+    assert.equal(result.sequenceFrameCount, 3, "the tool draws the whole sequence");
+    assert.ok(fs.existsSync(path.join(result.dir, "frames", "push", "0001.png")));
     assert.equal(result.references.length, 2);
     assert.deepEqual(result.cast.map((c: { id: string }) => c.id), ["king", "archer"]);
     for (const reference of result.references) {
@@ -90,10 +91,6 @@ test("blocking MCP: check passes the fixture and render writes reference frames 
 
     const second = JSON.parse(outcome(await client.callTool({ name: "aideos_blocking_render", arguments: { filmId: FILM, scene: fixtureScene() } })).text);
     assert.equal(second.outputHash, result.outputHash, "the same scene gives the same output hash through the tool");
-
-    const withSequence = JSON.parse(outcome(await client.callTool({ name: "aideos_blocking_render", arguments: { filmId: FILM, scene: fixtureScene(), sequence: true } })).text);
-    assert.equal(withSequence.sequenceFrameCount, 3);
-    assert.ok(fs.existsSync(path.join(withSequence.dir, "frames", "push", "0001.png")));
   } finally {
     await close();
     fs.rmSync(path.join(TEST_VIDEOS_DIR, FILM, "blocking"), { recursive: true, force: true });

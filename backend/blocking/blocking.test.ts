@@ -1,5 +1,5 @@
 /**
- * File Description: Tests for the blocking kit: deterministic scene validation, the canonical content hash, camera easing at known keyframes, the frame plan, and a real three.js render in headless Chrome (skipped where no Chrome is installed) whose output hash must repeat.
+ * File Description: Tests for the blocking kit: deterministic scene validation, the canonical content hash, ease-out-expo camera moves at known keyframes, the frame plan, and a real three.js render in headless Chrome (skipped where no Chrome is installed) whose output hash must repeat.
  * Inputs and outputs: the fixed fixture scene and edited copies of it -> assertions.
  * Used by: npm test.
  */
@@ -35,8 +35,6 @@ function parsedFixture(): BlockingScene {
 
 test("blocking schema: the fixture parses and every default is filled in", () => {
   const scene = parsedFixture();
-  assert.equal(scene.shots[0].camera.keyframes[0].easing, "ease-out-expo");
-  assert.equal(scene.shots[0].referenceSec, 0);
   assert.equal(scene.light.ambient.intensity, 0.7);
   assert.equal(scene.blocks[0].kind === "box" && scene.blocks[0].rotationYDeg, 0);
   assert.equal(scene.mannequins[0].height, 1.75);
@@ -54,13 +52,14 @@ test("blocking schema: names the path of every kind of mistake", () => {
   assert.ok(issuePaths((s) => { s.fps = 0; }).includes("fps"));
   assert.ok(issuePaths((s) => { s.mannequins[0].position = [0, 0, 9999]; }).includes("mannequins.0.position.2"));
   assert.ok(issuePaths((s) => { s.shots = []; }).includes("shots"));
+  assert.ok(issuePaths((s) => { s.fog.near = 50; s.fog.far = 10; }).includes("fog.far"), "fog near must be closer than fog far");
 });
 
 test("blocking schema: refuses keyframes that do not start at 0, do not increase, or run past the shot", () => {
   assert.ok(issuePaths((s) => { s.shots[0].camera.keyframes[0].t = 0.1; }).includes("shots.0.camera.keyframes.0.t"));
   assert.ok(issuePaths((s) => { s.shots[0].camera.keyframes[1].t = 0; }).includes("shots.0.camera.keyframes.1.t"));
   assert.ok(issuePaths((s) => { s.shots[0].camera.keyframes[1].t = 9; }).includes("shots.0.camera.keyframes.1.t"));
-  assert.ok(issuePaths((s) => { s.shots[0].referenceSec = 9; }).includes("shots.0.referenceSec"));
+  assert.ok(issuePaths((s) => { s.shots[0].camera.keyframes[1].easing = "linear"; }).includes("shots.0.camera.keyframes.1"), "a keyframe names no easing: every move is ease-out-expo");
 });
 
 test("blocking schema: refuses a degenerate camera, an underground light and an over-long scene", () => {
@@ -82,7 +81,7 @@ test("blocking hash: one scene hash whatever the key order, and the fixture's ha
   const movedScene = parseBlockingScene(moved);
   assert.ok(movedScene.ok);
   assert.notEqual(sceneHash(movedScene.scene), sceneHash(scene), "moving a mannequin changes the hash");
-  assert.equal(sceneHash(scene), "bb752edd55857314ad06c17cdbe553e2308b1558ab4985611117c61413009828");
+  assert.equal(sceneHash(scene), "60c4c81b3787174df8d41a843bf22d222c21be35256055e57586dc52a942dc30");
 });
 
 test("blocking camera: ease-out-expo holds the keyframes and is the film's EXPO curve in between", () => {
@@ -98,29 +97,29 @@ test("blocking camera: ease-out-expo holds the keyframes and is the film's EXPO 
   assert.equal(cameraPoseAt(push, 0.25).fov, 50);
 });
 
-test("blocking camera: linear easing is linear, and a three-keyframe shot eases each leg from its own start", () => {
+test("blocking camera: a three-keyframe shot eases each leg from its own start", () => {
   const scene = fixtureScene() as Record<string, any>;
   scene.shots[0].durationSec = 2;
   scene.shots[0].camera.keyframes = [
-    { t: 0, position: [0, 1, 10], lookAt: [0, 1, 0], easing: "linear" },
-    { t: 1, position: [0, 1, 6], lookAt: [0, 1, 0], easing: "ease-out-expo" },
+    { t: 0, position: [0, 1, 10], lookAt: [0, 1, 0] },
+    { t: 1, position: [0, 1, 6], lookAt: [0, 1, 0] },
     { t: 2, position: [4, 1, 6], lookAt: [0, 1, 0] },
   ];
   const parsed = parseBlockingScene(scene);
   assert.ok(parsed.ok, JSON.stringify(parsed.issues));
   const shot = parsed.scene.shots[0];
-  assert.deepEqual(cameraPoseAt(shot, 0.5).position, [0, 1, 8], "linear half-way");
+  const first = cameraPoseAt(shot, 0.5).position;
+  assert.ok(first[0] === 0 && Math.abs(first[2] - (10 - 4 * easeExpo(0.5))) < 1e-12, "the first leg eases with ease-out-expo");
   assert.deepEqual(cameraPoseAt(shot, 1).position, [0, 1, 6], "the second keyframe is reached exactly");
   const leg = cameraPoseAt(shot, 1.5).position;
   assert.ok(Math.abs(leg[0] - 4 * easeExpo(0.5)) < 1e-12 && leg[2] === 6, "the second leg eases with ease-out-expo");
 });
 
-test("blocking frame plan: the reference comes first, then one frame per 1/fps, frame n showing (n - 1) / fps", () => {
+test("blocking frame plan: one frame per 1/fps for each shot, frame n showing (n - 1) / fps", () => {
   const scene = parsedFixture();
-  const plan = planFrames(scene, { sequence: true });
-  assert.deepEqual(plan.map((e) => `${e.shotId}:${e.kind}:${e.number}`), ["push:reference:0", "push:frame:1", "push:frame:2", "close:reference:0", "close:frame:1"]);
-  assert.deepEqual(plan.filter((e) => e.shotId === "push" && e.kind === "frame").map((e) => e.timeSec), [0, 0.25]);
-  assert.equal(planFrames(scene, { sequence: false }).length, 2, "references only");
+  const plan = planFrames(scene);
+  assert.deepEqual(plan.map((e) => `${e.shotId}:${e.number}`), ["push:1", "push:2", "close:1"]);
+  assert.deepEqual(plan.filter((e) => e.shotId === "push").map((e) => e.timeSec), [0, 0.25]);
 });
 
 const CHROME = findChromeBinary() !== null;
@@ -164,15 +163,13 @@ test("blocking render: draws the references and sequence, and a second render of
   }
 });
 
-test("blocking render: a moved mannequin draws different pictures, and --no-sequence draws only references", { skip: !CHROME && "no Chrome or Chromium installed" }, async () => {
+test("blocking render: a moved mannequin draws different pictures", { skip: !CHROME && "no Chrome or Chromium installed" }, async () => {
   cleanBlockingOutput();
   try {
-    const base = await renderBlockingScene(fixtureScene(), { film: RENDER_FILM, sequence: false });
-    assert.equal(base.sequenceFrameCount, 0);
-    assert.ok(!fs.existsSync(path.join(base.dir, "frames")), "no sequence was drawn");
+    const base = await renderBlockingScene(fixtureScene(), { film: RENDER_FILM });
     const edited = fixtureScene() as Record<string, any>;
     edited.mannequins[1].position = [0.2, 0, -3];
-    const changed = await renderBlockingScene(edited, { film: RENDER_FILM, sequence: false });
+    const changed = await renderBlockingScene(edited, { film: RENDER_FILM });
     assert.notEqual(changed.sceneHash, base.sceneHash);
     assert.notEqual(changed.dir, base.dir);
     assert.notEqual(changed.references[1].sha256, base.references[1].sha256);

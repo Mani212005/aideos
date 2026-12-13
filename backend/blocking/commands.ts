@@ -55,15 +55,14 @@ export function registerBlockingCommands(program: Command): void {
     .description("Render a blocking scene to reference frames (one per shot) and a PNG sequence under videos/<film>/blocking/<name>-<hash>/, for your own image tool to restyle")
     .argument("<scene>", "path of the scene JSON file")
     .option("--film <id>", "the film package to write under (default: the film folder the scene file sits in)")
-    .option("--no-sequence", "draw only the reference frames, not the whole PNG sequence")
     .option("--json", "print the result as JSON")
-    .action(async (file: string, options: { film?: string; sequence: boolean; json?: boolean }) => {
+    .action(async (file: string, options: { film?: string; json?: boolean }) => {
       const raw = readSceneFile(file);
       const film = options.film ?? filmOfSceneFile(file);
       if (!film) throw new Error("name the film to write under with --film <id> (the scene file is not inside a film package)");
       const { renderBlockingScene, BlockingSceneError } = await import("./render");
       try {
-        const result = await renderBlockingScene(raw, { film, sequence: options.sequence });
+        const result = await renderBlockingScene(raw, { film });
         if (options.json) {
           console.log(JSON.stringify({ ok: true, film: result.film, dir: result.dir, sceneHash: result.sceneHash, outputHash: result.outputHash, manifestFile: result.manifestFile, references: result.references, sequenceFrameCount: result.sequenceFrameCount }, null, 2));
           return;

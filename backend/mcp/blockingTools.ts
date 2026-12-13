@@ -20,9 +20,9 @@ function text(body: string, isError = false) {
 const SCENE_HELP =
   `A scene is JSON with schema "${BLOCKING_SCHEMA_ID}", a slug name, size {width,height} in pixels (default 360x640), fps, ` +
   "background, optional fog, ground {color,size}, light {direction,color,intensity,ambient}, blocks (box: position/size, cylinder: position/radius/height, each with a #rrggbb color), " +
-  "mannequins (position of the feet, facingDeg, height, color, label) and shots, each with durationSec and camera {fov, keyframes: [{t, position, lookAt, easing}]}. " +
+  "mannequins (position of the feet, facingDeg, height, color, label) and shots, each with durationSec and camera {fov, keyframes: [{t, position, lookAt}]}. " +
   "Units are metres, y is up, a mannequin at facingDeg 0 faces +z. light.direction points from the set toward the light and must have y above 0. " +
-  "Keyframes start at t 0 and strictly increase; the move leaving a keyframe eases with ease-out-expo (default) or linear. " +
+  "Keyframes start at t 0 and strictly increase; every move between keyframes eases with ease-out-expo. " +
   `Limits: ${BLOCKING_LIMITS.maxShots} shots, ${BLOCKING_LIMITS.maxBlocks} blocks, ${BLOCKING_LIMITS.maxMannequins} mannequins, ${BLOCKING_LIMITS.maxFrames} frames in all.`;
 
 /** Registers the blocking tools on a server. */
@@ -46,21 +46,20 @@ export function registerBlockingTools(server: McpServer): void {
     {
       title: "Render blocking reference frames",
       description:
-        "Draw a grey-box blocking scene (set blocks, proxy mannequins, one light, a perspective camera that moves on keyframes) with three.js and write one start/reference PNG per shot, " +
-        "plus optionally the whole PNG sequence, under videos/<film>/blocking/<name>-<hash>/ with a manifest. The same scene always draws the same pictures. " +
+        "Draw a grey-box blocking scene (set blocks, proxy mannequins, one light, a perspective camera that moves on keyframes) with three.js and write one start/reference PNG per shot " +
+        "and the whole PNG sequence under videos/<film>/blocking/<name>-<hash>/ with a manifest. The same scene always draws the same pictures. " +
         "Then give each reference frame to YOUR OWN image tool as the composition guide for that shot's start frame: aideos makes the layout, you make the picture. " +
         "A scene that fails validation returns its problems and draws nothing. " +
         SCENE_HELP,
       inputSchema: {
         filmId: z.string().describe("Film id of an existing film package, e.g. speculative-decoding"),
         scene: z.record(z.string(), z.unknown()).describe("The scene object (aideos.blocking/1)."),
-        sequence: z.boolean().optional().describe("Also draw the whole PNG sequence (every frame at the scene's fps). Defaults to false here so the call returns quickly; the CLI draws it by default."),
       },
     },
-    async ({ filmId, scene, sequence }) => {
+    async ({ filmId, scene }) => {
       if (!FILM_ID.test(filmId)) return text(`"${filmId}" is not a film id`, true);
       try {
-        const result = await renderBlockingScene(scene, { film: filmId, sequence: sequence === true });
+        const result = await renderBlockingScene(scene, { film: filmId });
         return text(JSON.stringify({
           film: result.film,
           dir: result.dir,

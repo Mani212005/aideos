@@ -1,5 +1,5 @@
 /**
- * File Description: Renders a blocking scene to a PNG sequence and one start/reference frame per shot with three.js in headless Chrome (software WebGL), and writes them with a manifest under the film's folder in a directory named by the scene's content hash. Nothing here calls a network service; the connected agent feeds the reference frames to its own image tool.
+ * File Description: Renders a blocking scene to a PNG sequence with three.js in headless Chrome (software WebGL), keeps each shot's first frame as its start/reference frame, and writes them with a manifest under the film's folder in a directory named by the scene's content hash, replacing an earlier render of the same scene in one rename. Nothing here calls a network service; the connected agent feeds the reference frames to its own image tool.
  * Inputs and outputs: a raw scene JSON value and a film id -> videos/<film>/blocking/<name>-<hash12>/ holding scene.json, manifest.json, references/<shot>.png and frames/<shot>/<nnnn>.png, and a result naming them.
  * Used by: backend/blocking/commands.ts (`aideos blocking render`), backend/mcp/blockingTools.ts (aideos_blocking_render), backend/blocking/blocking.test.ts.
  */
@@ -37,16 +37,15 @@ export class BlockingSceneError extends Error {
 export interface BlockingRenderOptions {
   /** The film package the render is written under. */
   film: string;
-  /** Draw the whole PNG sequence (default true); false draws only the reference frames. */
-  sequence?: boolean;
 }
 
 /** One shot in a finished render, with files named relative to the film package. */
 export interface BlockingShotRecord {
   id: string;
   durationSec: number;
-  reference: { file: string; timeSec: number; sha256: string; camera: { position: number[]; lookAt: number[]; fov: number } };
-  frames: { dir: string; count: number; sequenceSha256: string } | null;
+  /** The start frame (t 0), a copy of sequence frame 1. */
+  reference: { file: string; sha256: string; camera: { position: number[]; lookAt: number[]; fov: number } };
+  frames: { dir: string; count: number; sequenceSha256: string };
 }
 
 /** The manifest written beside the pictures. */
@@ -74,7 +73,7 @@ export interface BlockingRenderResult {
   manifestFile: string;
   sceneFile: string;
   /** One start/reference frame per shot, absolute paths. */
-  references: Array<{ shotId: string; file: string; sha256: string; timeSec: number }>;
+  references: Array<{ shotId: string; file: string; sha256: string }>;
   /** Frames of the PNG sequence across all shots. */
   sequenceFrameCount: number;
   manifest: BlockingManifest;
@@ -127,7 +126,38 @@ async function drawPoses(scene: BlockingScene, plan: FramePlanEntry[], work: str
 
 /** The key a pose is drawn and stored under. */
 function poseKey(entry: FramePlanEntry): string {
-  return entry.kind === "reference" ? `${entry.shotId}/reference` : `${entry.shotId}/${String(entry.number).padStart(4, "0")}`;
+  return `${entry.shotId}/${String(entry.number).padStart(4, "0")}`;
+}
+
+/** True when a rename failed because the destination folder already holds files. */
+function isOccupied(err: unknown): boolean {
+  const code = (err as NodeJS.ErrnoException | undefined)?.code;
+  return code === "ENOTEMPTY" || code === "EEXIST";
+}
+
+/** Moves a finished staging folder to its content-hash name: an earlier render there is moved aside and replaced, and a render of the same scene that lands first in between is kept, since the name fixes the content. */
+function publish(staging: string, finalDir: string): void {
+  try {
+    fs.renameSync(staging, finalDir);
+    return;
+  } catch (err) {
+    if (!isOccupied(err)) throw err;
+  }
+  const retired = `${staging}-retired`;
+  try {
+    try {
+      fs.renameSync(finalDir, retired);
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
+    }
+    try {
+      fs.renameSync(staging, finalDir);
+    } catch (err) {
+      if (!isOccupied(err)) throw err;
+    }
+  } finally {
+    fs.rmSync(retired, { recursive: true, force: true });
+  }
 }
 
 /** Renders a scene for a film and returns where everything was written. Throws BlockingSceneError for an invalid scene. */
@@ -139,9 +169,8 @@ export async function renderBlockingScene(raw: unknown, options: BlockingRenderO
   if (!fs.existsSync(path.join(pkg, "film.json"))) throw new Error(`there is no film "${options.film}" to hold the blocking render (no film.json in its package)`);
   if (!findChromeBinary()) throw new Error("BLOCKING_RENDERER_UNAVAILABLE: no Chrome or Chromium found; install Chrome or set AIDEOS_CHROME_PATH");
 
-  const sequence = options.sequence !== false;
   const hash = sceneHash(scene);
-  const plan = planFrames(scene, { sequence });
+  const plan = planFrames(scene);
   const root = path.join(pkg, "blocking");
   const relativeDir = path.posix.join("blocking", `${scene.name}-${hash.slice(0, 12)}`);
   const finalDir = path.join(pkg, relativeDir);
@@ -153,8 +182,8 @@ export async function renderBlockingScene(raw: unknown, options: BlockingRenderO
     const files: Array<{ file: string; sha256: string }> = [];
     const shots: BlockingShotRecord[] = [];
     for (const shot of scene.shots) {
-      const entries = plan.filter((entry) => entry.shotId === shot.id);
-      const reference = entries.find((entry) => entry.kind === "reference")!;
+      const frameEntries = plan.filter((entry) => entry.shotId === shot.id);
+      const reference = frameEntries[0];
       const referenceFile = path.posix.join("references", `${shot.id}.png`);
       const referenceBytes = drawn.get(poseKey(reference))!;
       fs.mkdirSync(path.join(staging, "references"), { recursive: true });
@@ -162,7 +191,6 @@ export async function renderBlockingScene(raw: unknown, options: BlockingRenderO
       const referenceSha = sha256Hex(referenceBytes);
       files.push({ file: referenceFile, sha256: referenceSha });
 
-      const frameEntries = entries.filter((entry) => entry.kind === "frame");
       const frameShas: string[] = [];
       for (const entry of frameEntries) {
         const frameFile = path.posix.join("frames", shot.id, `${String(entry.number).padStart(4, "0")}.png`);
@@ -176,8 +204,8 @@ export async function renderBlockingScene(raw: unknown, options: BlockingRenderO
       shots.push({
         id: shot.id,
         durationSec: shot.durationSec,
-        reference: { file: path.posix.join(relativeDir, referenceFile), timeSec: reference.timeSec, sha256: referenceSha, camera: { position: reference.pose.position, lookAt: reference.pose.lookAt, fov: reference.pose.fov } },
-        frames: frameEntries.length ? { dir: path.posix.join(relativeDir, "frames", shot.id), count: frameEntries.length, sequenceSha256: sha256Hex(frameShas.join("\n")) } : null,
+        reference: { file: path.posix.join(relativeDir, referenceFile), sha256: referenceSha, camera: { position: reference.pose.position, lookAt: reference.pose.lookAt, fov: reference.pose.fov } },
+        frames: { dir: path.posix.join(relativeDir, "frames", shot.id), count: frameEntries.length, sequenceSha256: sha256Hex(frameShas.join("\n")) },
       });
     }
 
@@ -195,8 +223,7 @@ export async function renderBlockingScene(raw: unknown, options: BlockingRenderO
     };
     fs.writeFileSync(path.join(staging, "scene.json"), `${JSON.stringify(scene, null, 2)}\n`);
     fs.writeFileSync(path.join(staging, "manifest.json"), `${JSON.stringify(manifest, null, 2)}\n`);
-    fs.rmSync(finalDir, { recursive: true, force: true });
-    fs.renameSync(staging, finalDir);
+    publish(staging, finalDir);
 
     return {
       film: options.film,
@@ -206,8 +233,8 @@ export async function renderBlockingScene(raw: unknown, options: BlockingRenderO
       outputHash: total,
       manifestFile: path.join(finalDir, "manifest.json"),
       sceneFile: path.join(finalDir, "scene.json"),
-      references: shots.map((s) => ({ shotId: s.id, file: path.join(pkg, s.reference.file), sha256: s.reference.sha256, timeSec: s.reference.timeSec })),
-      sequenceFrameCount: shots.reduce((sum, s) => sum + (s.frames?.count ?? 0), 0),
+      references: shots.map((s) => ({ shotId: s.id, file: path.join(pkg, s.reference.file), sha256: s.reference.sha256 })),
+      sequenceFrameCount: shots.reduce((sum, s) => sum + s.frames.count, 0),
       manifest,
     };
   } finally {

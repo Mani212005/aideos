@@ -1,7 +1,7 @@
 /**
- * File Description: The aideos.blocking/1 scene schema: set blocks, proxy mannequins, light direction and per-shot camera keyframes, checked deterministically (strict keys, ranges, unique ids, keyframe order, a frame budget), plus the canonical form and content hash that name a render. Pure: no Node imports and no I/O.
- * Inputs and outputs: raw JSON written by an agent -> a typed scene with every default filled in, or a list of path-and-message issues; a scene -> its canonical JSON text, sha256 and per-shot frame plan.
- * Used by: backend/blocking/camera.ts, backend/blocking/render.ts, backend/blocking/commands.ts, backend/mcp/blockingTools.ts.
+ * File Description: The aideos.blocking/1 scene schema: set blocks, proxy mannequins, light direction and per-shot camera keyframes (ease-out-expo), checked deterministically (strict keys, ranges, unique ids, keyframe order, fog range, a frame budget), plus the canonical JSON form that backend/blocking/hash.ts hashes. Pure: no Node imports and no I/O.
+ * Inputs and outputs: raw JSON written by an agent -> a typed scene with every default filled in, or a list of path-and-message issues; a scene -> its canonical JSON text and each shot's frame count.
+ * Used by: backend/blocking/camera.ts, backend/blocking/hash.ts, backend/blocking/render.ts, backend/blocking/commands.ts, backend/mcp/blockingTools.ts.
  */
 
 import { z } from "zod";
@@ -23,14 +23,11 @@ export const BLOCKING_LIMITS = {
   maxMannequins: 40,
   /** Most camera keyframes in one shot. */
   maxKeyframes: 32,
-  /** Most frames (sequence plus references) one render may draw. */
+  /** Most sequence frames one render may draw, across all shots. */
   maxFrames: 720,
   /** Largest absolute world coordinate in metres. */
   maxCoordinate: 500,
 } as const;
-
-/** The camera easings a keyframe may name; ease-out-expo is the film's one curve. */
-export const CAMERA_EASINGS = ["ease-out-expo", "linear"] as const;
 
 const hexColor = z.string().regex(/^#[0-9a-fA-F]{6}$/, "a colour is written #rrggbb");
 const slug = z.string().regex(/^[a-z0-9][a-z0-9-]{0,39}$/, "an id is lowercase letters, digits and dashes (at most 40)");
@@ -80,15 +77,11 @@ const keyframeSchema = z.strictObject({
   t: z.number().min(0),
   position: vec3,
   lookAt: vec3,
-  /** The curve of the move that leaves this keyframe for the next one. */
-  easing: z.enum(CAMERA_EASINGS).default("ease-out-expo"),
 });
 
 const shotSchema = z.strictObject({
   id: slug,
   durationSec: z.number().min(0.1).max(60),
-  /** The moment the start/reference frame is drawn at. */
-  referenceSec: z.number().min(0).default(0),
   camera: z.strictObject({
     /** Vertical field of view in degrees. */
     fov: z.number().min(10).max(120).default(50),
@@ -122,7 +115,6 @@ const sceneSchema = z.strictObject({
 
 export type BlockingScene = z.infer<typeof sceneSchema>;
 export type BlockingShot = BlockingScene["shots"][number];
-export type CameraKeyframe = BlockingShot["camera"]["keyframes"][number];
 export type Vec3 = [number, number, number];
 
 /** One problem found in a scene: where, and what is wrong. */
@@ -144,7 +136,7 @@ function formatPath(path: ReadonlyArray<PropertyKey>): string {
   return path.map(String).join(".") || "(scene)";
 }
 
-/** Finds the cross-field problems the field schemas cannot see: duplicate ids, keyframe order, degenerate cameras and the frame budget. */
+/** Finds the cross-field problems the field schemas cannot see: duplicate ids, keyframe order, degenerate cameras, the fog range and the frame budget. */
 function semanticIssues(scene: BlockingScene): BlockingIssue[] {
   const issues: BlockingIssue[] = [];
   const seen = (kind: string, ids: string[], base: string): void => {
@@ -172,15 +164,16 @@ function semanticIssues(scene: BlockingScene): BlockingIssue[] {
       // A view straight up or down is parallel to the camera's up axis and has no defined roll.
       else if (Math.hypot(dx, dz) < 0.001 * Math.hypot(dx, dy, dz)) issues.push({ path: `${base}.camera.keyframes.${k}.lookAt`, message: "the camera looks straight up or down; offset lookAt sideways by a little" });
     });
-    if (shot.referenceSec > shot.durationSec) issues.push({ path: `${base}.referenceSec`, message: `reference moment ${shot.referenceSec}s is past the shot's ${shot.durationSec}s` });
   });
+
+  if (scene.fog && scene.fog.near >= scene.fog.far) issues.push({ path: "fog.far", message: `fog far (${scene.fog.far}) must be greater than fog near (${scene.fog.near})` });
 
   const [lx, ly, lz] = scene.light.direction;
   if (Math.hypot(lx, ly, lz) < 1e-6) issues.push({ path: "light.direction", message: "the light direction is the zero vector" });
   else if (ly <= 0) issues.push({ path: "light.direction", message: "the light must come from above the ground (y above 0)" });
 
-  const frames = scene.shots.reduce((sum, shot) => sum + shotFrameCount(shot, scene.fps) + 1, 0);
-  if (frames > BLOCKING_LIMITS.maxFrames) issues.push({ path: "shots", message: `the scene draws ${frames} frames (sequence plus one reference per shot); the limit is ${BLOCKING_LIMITS.maxFrames}. Shorten shots or lower fps` });
+  const frames = scene.shots.reduce((sum, shot) => sum + shotFrameCount(shot, scene.fps), 0);
+  if (frames > BLOCKING_LIMITS.maxFrames) issues.push({ path: "shots", message: `the scene draws ${frames} frames; the limit is ${BLOCKING_LIMITS.maxFrames}. Shorten shots or lower fps` });
   return issues;
 }
 
