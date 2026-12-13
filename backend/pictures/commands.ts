@@ -1,7 +1,7 @@
 /**
- * File Description: Registers the `aideos pictures status|add|exhibit` commands of the illustrated stage; each command loads its implementation only when it runs. Nothing here generates an image or calls an image service.
+ * File Description: Registers the `aideos pictures status|add|takes|pin-take|exhibit` commands of the illustrated stage; each command loads its implementation only when it runs. Nothing here generates an image or calls an image service.
  * Inputs and outputs: CLI arguments (a film id, a picture or exhibit id, a PNG file) -> the cache or exhibit entry written, and a status table or summary on stdout.
- * Used by: backend/cli.ts, bin/aideos (`aideos pictures status|add|exhibit`).
+ * Used by: backend/cli.ts, bin/aideos (`aideos pictures status|add|takes|pin-take|exhibit`).
  */
 
 import fs from "node:fs";
@@ -52,10 +52,42 @@ export function registerPictureCommands(program: Command): void {
     .requiredOption("--seconds <s>", "how long the generation took, in seconds")
     .option("--pin", "also pin its sha256 in design.json (approve it)")
     .option("--replace", "store a different image over an existing one for the same prompt (the previous PNG and record are kept under sha256-suffixed names)")
-    .action(async (film: string, picture: string, file: string, options: { seconds: string; pin?: boolean; replace?: boolean }) => {
+    .option("--model <name>", "the model the image tool used, recorded with the picture")
+    .option("--seed <seed>", "the seed the image tool used, recorded with the picture")
+    .option("--take <n>", "which try this is (default: one more than the highest stored)")
+    .option("--given-prompt <text>", "the exact prompt given to the image tool, when it differs from the composed prompt")
+    .option("--tool <label>", "the tool that made it; must equal the label design.json declares for this picture")
+    .action(async (film: string, picture: string, file: string, options: { seconds: string; pin?: boolean; replace?: boolean; model?: string; seed?: string; take?: string; givenPrompt?: string; tool?: string }) => {
       const seconds = Number(options.seconds);
       if (!Number.isFinite(seconds) || seconds < 0) throw new Error(`--seconds must be a non-negative number, got ${options.seconds}`);
+      const take = options.take === undefined ? undefined : Number(options.take);
+      if (take !== undefined && (!Number.isInteger(take) || take < 1)) throw new Error(`--take must be a whole number from 1, got ${options.take}`);
       const { addPicture } = await import("./cli");
-      console.log(addPicture(film, picture, file, { seconds, pin: options.pin, replace: options.replace }));
+      const result = addPicture(film, picture, file, { seconds, pin: options.pin, replace: options.replace, model: options.model, seed: options.seed, take, givenPrompt: options.givenPrompt, tool: options.tool });
+      console.log(result.message);
+      if (result.pinError !== null) process.exitCode = 1;
+    });
+
+  program
+    .command("pictures-takes")
+    .description("List every stored take of one picture (Try 1, Try 2, ...) with which is pinned")
+    .argument("<film>", "film id under videos/")
+    .argument("<picture>", "the picture id in design.json pictures.items")
+    .action(async (film: string, picture: string) => {
+      const { pictureTakeLines } = await import("./cli");
+      console.log(pictureTakeLines(film, picture).join("\n"));
+    });
+
+  program
+    .command("pictures-pin-take")
+    .description("Make one stored take of a picture the approved one: it becomes the current image and its sha256 is pinned in design.json")
+    .argument("<film>", "film id under videos/")
+    .argument("<picture>", "the picture id in design.json pictures.items")
+    .argument("<take>", "the take number from `aideos pictures takes`")
+    .action(async (film: string, picture: string, take: string) => {
+      const number = Number(take);
+      if (!Number.isInteger(number) || number < 1) throw new Error(`take must be a whole number from 1, got ${take}`);
+      const { pinPictureTake } = await import("./cli");
+      console.log(pinPictureTake(film, picture, number));
     });
 }

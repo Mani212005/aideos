@@ -1,5 +1,5 @@
 /**
- * File Description: The picture cache of the illustrated stage, built like the per-line voice cache (backend/voiceLines.ts). Each picture a design declares (the plate or one generated object) is kept under videos/<slug>/visuals/generated/ as `<fingerprint>.png`, the original generated file byte for byte (its provenance data and invisible watermark included), beside `<fingerprint>.json`, a small record of how it was made (prompt, date, seconds, tool, sha256, size). The fingerprint is the hash of the film's one style paragraph, the object's prompt, its aspect ratio, the tool label and the cut-out settings, so a rebuild with unchanged prompts makes no request and changing one object's prompt regenerates only that object. Generation is injected: aideos never calls an image service itself (pictures are made on the captain's Mac through Codex image generation and stored with `storePicture`). Nothing here deletes or overwrites a picture: originals are kept. Storing a different image under a fingerprint that already has one is refused unless `replace` is given, and then the previous PNG and record stay beside it under sha256-suffixed names (`<fingerprint>.<sha256>.png` and `.json`) so the old pin can be restored.
+ * File Description: The picture cache of the illustrated stage, built like the per-line voice cache (backend/voiceLines.ts). Each picture a design declares (the plate or one generated object) is kept under videos/<slug>/visuals/generated/ as `<fingerprint>.png`, the original generated file byte for byte (its provenance data and invisible watermark included), beside `<fingerprint>.json`, a small record of how it was made (prompt, date, seconds, tool, sha256, size, and when the agent gave them the model, seed, take number and the exact prompt it sent). The fingerprint is the hash of the film's one style paragraph, the object's prompt, its aspect ratio, the tool label and the cut-out settings, so a rebuild with unchanged prompts makes no request and changing one object's prompt regenerates only that object. Generation is injected: aideos never calls an image service itself (pictures are made on the captain's Mac through Codex image generation and stored with `storePicture`). Nothing here deletes or overwrites a picture: originals are kept. Storing a different image under a fingerprint that already has one is refused unless `replace` is given, and then the previous PNG and record stay beside it under sha256-suffixed names (`<fingerprint>.<sha256>.png` and `.json`) so the old pin can be restored. Every stored image is a take: the current one and each archived one form the picture's take list (`listPictureTakes`), and `selectPictureTake` makes a chosen take the current one again.
  * Inputs and outputs: a package directory, the design's `pictures` block and an optional generator -> each picture's cached file and record, newly stored pictures, and the pictures still to make.
  * Used by: backend/designSpec/build.ts, backend/cli.ts (`aideos pictures`), backend/designCheck/pictures.ts, backend/pictures/cache.test.ts.
  */
@@ -52,6 +52,24 @@ export interface PictureRecord {
   sha256: string;
   width: number;
   height: number;
+  /** The model the agent's image tool used, as it reported it (recorded only; not part of the fingerprint). */
+  model?: string;
+  /** The seed the agent's tool used, as text (recorded only). */
+  seed?: string;
+  /** Which try this is for the picture (1 for the first image, then one more for each replaced one). Records stored before takes existed have none. */
+  take?: number;
+  /** The exact prompt the agent gave its image tool, when it differs from the composed `prompt` (recorded only). */
+  givenPrompt?: string;
+}
+
+/** What the generator or the agent reports about one stored image besides its bytes. */
+export interface PictureMade {
+  seconds: number;
+  createdAt?: Date;
+  model?: string;
+  seed?: string;
+  take?: number;
+  givenPrompt?: string;
 }
 
 /** A picture found in the cache: its record and the package-relative path of its PNG. */
@@ -100,22 +118,112 @@ export function storedPictureSha256(pkgDir: string, fingerprint: string): string
   return fs.existsSync(file) ? sha256Hex(fs.readFileSync(file)) : null;
 }
 
+/** One stored image of a picture: the current one or an archived earlier one. */
+export interface PictureTake {
+  /** The take number: the record's own, or for a record stored before takes existed its place in date order. */
+  take: number;
+  record: PictureRecord;
+  /** Package-relative PNG path (the fingerprint's own name when `current`, else the sha256-suffixed archive name). */
+  file: string;
+  /** True for the image under the fingerprint's own name, the one a design pins. */
+  current: boolean;
+}
+
+/** Reads one record file, or null when it is missing or is not a picture record of this fingerprint. */
+function readRecordFile(pkgDir: string, rel: string, fingerprint: string): PictureRecord | null {
+  try {
+    const record = JSON.parse(fs.readFileSync(path.join(pkgDir, rel), "utf8")) as PictureRecord;
+    return record.schema === "aideos.picture/1" && record.fingerprint === fingerprint ? record : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Every stored image of one picture, oldest take first: the current image and each archived one whose PNG is still there and
+ * still matches its record. A record with no take number gets its place in date order, so earlier pictures list as Try 1, Try 2.
+ */
+export function listPictureTakes(pkgDir: string, request: PictureRequest): PictureTake[] {
+  const fingerprint = pictureFingerprint(request);
+  const found: Array<Omit<PictureTake, "take">> = [];
+  const current = readCachedPicture(pkgDir, request);
+  if (current) found.push({ record: current.record, file: current.file, current: true });
+  const dir = path.join(pkgDir, PICTURE_DIR);
+  const names = fs.existsSync(dir) ? fs.readdirSync(dir) : [];
+  for (const name of names) {
+    const match = new RegExp(`^${fingerprint}\\.([0-9a-f]{64})\\.json$`).exec(name);
+    if (!match) continue;
+    const record = readRecordFile(pkgDir, `${PICTURE_DIR}/${name}`, fingerprint);
+    if (!record || record.sha256 !== match[1]) continue;
+    const file = archivedPictureFiles(fingerprint, record.sha256).png;
+    try {
+      if (sha256Hex(fs.readFileSync(path.join(pkgDir, file))) !== record.sha256) continue;
+    } catch {
+      continue;
+    }
+    if (!found.some((t) => t.record.sha256 === record.sha256)) found.push({ record, file, current: false });
+  }
+  found.sort((a, b) => a.record.createdAt.localeCompare(b.record.createdAt) || a.record.sha256.localeCompare(b.record.sha256));
+  return found.map((entry, index) => ({ ...entry, take: entry.record.take ?? index + 1 }));
+}
+
+/** The take number a new image gets when the caller names none: one more than the highest take stored. */
+function nextPictureTake(takes: PictureTake[]): number {
+  return takes.reduce((max, t) => Math.max(max, t.take), 0) + 1;
+}
+
+/** Writes a file inside a package atomically (a temporary file in the same folder, then one rename). */
+function writeAtomic(pkgDir: string, rel: string, data: string | Uint8Array): void {
+  const target = path.join(pkgDir, rel);
+  const tmp = `${target}.${process.pid}.tmp`;
+  fs.writeFileSync(tmp, data);
+  fs.renameSync(tmp, target);
+}
+
+/**
+ * Makes an earlier take of a picture the current one, so the design can pin it: the image now under the fingerprint's own name is
+ * first kept under its sha256-suffixed names (when it is not already), then the chosen take's PNG and record are copied over the
+ * fingerprint's own names. Nothing is deleted. Returns the take now current; throws when the picture has no such take.
+ */
+export function selectPictureTake(pkgDir: string, request: PictureRequest, take: number): PictureTake {
+  const takes = listPictureTakes(pkgDir, request);
+  const chosen = takes.find((t) => t.take === take);
+  if (!chosen) throw new Error(`this picture has no take ${take} (takes: ${takes.map((t) => t.take).join(", ") || "none"})`);
+  if (chosen.current) return chosen;
+  const fingerprint = pictureFingerprint(request);
+  const files = pictureFiles(fingerprint);
+  const now = takes.find((t) => t.current);
+  if (now) {
+    const archived = archivedPictureFiles(fingerprint, now.record.sha256);
+    if (!fs.existsSync(path.join(pkgDir, archived.png))) writeAtomic(pkgDir, archived.png, fs.readFileSync(path.join(pkgDir, files.png)));
+    if (!fs.existsSync(path.join(pkgDir, archived.record))) writeAtomic(pkgDir, archived.record, fs.readFileSync(path.join(pkgDir, files.record)));
+  }
+  const source = archivedPictureFiles(fingerprint, chosen.record.sha256);
+  writeAtomic(pkgDir, files.png, fs.readFileSync(path.join(pkgDir, source.png)));
+  writeAtomic(pkgDir, files.record, fs.readFileSync(path.join(pkgDir, source.record)));
+  const after = listPictureTakes(pkgDir, request).find((t) => t.take === take && t.current);
+  if (!after) throw new Error(`take ${take} could not be made current; its files are still under ${PICTURE_DIR}/${fingerprint}.${chosen.record.sha256}.*`);
+  return after;
+}
+
 /**
  * Stores one generated picture under its fingerprint: the PNG exactly as the generator returned it (never
  * re-encoded, so its provenance metadata and watermark stay) and its record, each written atomically.
  * Refuses bytes that are not a PNG. Storing the same bytes again changes nothing. Storing a different image
  * where one is already stored throws unless `options.replace` is set; then the previous PNG (and its record,
  * when it has one) are first kept as `<fingerprint>.<previous sha256>.png|json`, so the approved original
- * is never lost and its pin can be restored by copying those files back. Returns the stored record.
+ * is never lost and its pin can be restored by copying those files back. Bytes already stored as an earlier take
+ * become the current image again under that take's own number and record (never a new number). Returns the stored record with its take number (a record stored before takes existed gets its place in date order).
  */
 export function storePicture(
   pkgDir: string,
   request: PictureRequest,
   png: Uint8Array,
-  made: { seconds: number; createdAt?: Date },
+  made: PictureMade,
   options: { replace?: boolean } = {},
-): PictureRecord {
+): PictureRecord & { take: number } {
   const header = readPngHeader(png);
+  if (made.take !== undefined && (!Number.isInteger(made.take) || made.take < 1)) throw new Error(`take must be a whole number from 1, got ${made.take}`);
   if (!Number.isFinite(made.seconds) || made.seconds < 0) throw new Error(`seconds must be a non-negative number, got ${made.seconds}`);
   const fingerprint = pictureFingerprint(request);
   const files = pictureFiles(fingerprint);
@@ -123,22 +231,33 @@ export function storePicture(
   const sha256 = sha256Hex(png);
   const recordPath = path.join(pkgDir, files.record);
   if (previousSha === sha256) {
-    const kept = readCachedPicture(pkgDir, request);
-    if (kept) return kept.record;
+    const kept = listPictureTakes(pkgDir, request).find((t) => t.current);
+    if (kept) return { ...kept.record, take: kept.take };
+  }
+  if (previousSha !== null && previousSha !== sha256 && !options.replace) {
+    throw new Error(
+      `${files.png} already holds a different image (sha256 ${previousSha}); the new one is sha256 ${sha256}. Originals are never overwritten: rerun with --replace to store the new image and keep the previous one as ${archivedPictureFiles(fingerprint, previousSha).png}, or change the picture's prompt to give it a new fingerprint.`,
+    );
+  }
+  const takes = listPictureTakes(pkgDir, request);
+  const stored = takes.find((t) => t.record.sha256 === sha256);
+  if (stored) {
+    if (made.take !== undefined && made.take !== stored.take) throw new Error(`this exact image (sha256 ${sha256}) is already take ${stored.take} of this picture; a take is a different try, so it is not stored again as take ${made.take}`);
+    const chosen = selectPictureTake(pkgDir, request, stored.take);
+    return { ...chosen.record, take: chosen.take };
+  }
+  if (made.take !== undefined) {
+    const taken = takes.find((t) => t.take === made.take);
+    if (taken) throw new Error(`take ${made.take} of this picture already holds a different image (sha256 ${taken.record.sha256}); use the next free take (${nextPictureTake(takes)}) or leave --take out`);
   }
   if (previousSha !== null && previousSha !== sha256) {
-    if (!options.replace) {
-      throw new Error(
-        `${files.png} already holds a different image (sha256 ${previousSha}); the new one is sha256 ${sha256}. Originals are never overwritten: rerun with --replace to store the new image and keep the previous one as ${archivedPictureFiles(fingerprint, previousSha).png}, or change the picture's prompt to give it a new fingerprint.`,
-      );
-    }
     const archived = archivedPictureFiles(fingerprint, previousSha);
     const archivedPng = path.join(pkgDir, archived.png);
     const archivedRecord = path.join(pkgDir, archived.record);
     if (!fs.existsSync(archivedPng)) fs.copyFileSync(path.join(pkgDir, files.png), archivedPng);
     if (fs.existsSync(recordPath) && !fs.existsSync(archivedRecord)) fs.copyFileSync(recordPath, archivedRecord);
   }
-  const record: PictureRecord = {
+  const record: PictureRecord & { take: number } = {
     schema: "aideos.picture/1",
     fingerprint,
     prompt: composePicturePrompt(request.style, request.prompt, request.role ?? "object"),
@@ -152,17 +271,15 @@ export function storePicture(
     sha256,
     width: header.width,
     height: header.height,
+    take: made.take ?? nextPictureTake(takes),
+    ...(made.model?.trim() ? { model: made.model.trim() } : {}),
+    ...(made.seed?.trim() ? { seed: made.seed.trim() } : {}),
+    ...(made.givenPrompt?.trim() ? { givenPrompt: made.givenPrompt.trim() } : {}),
   };
   const dir = path.join(pkgDir, PICTURE_DIR);
   fs.mkdirSync(dir, { recursive: true });
-  const write = (rel: string, data: string | Uint8Array) => {
-    const target = path.join(pkgDir, rel);
-    const tmp = `${target}.${process.pid}.tmp`;
-    fs.writeFileSync(tmp, data);
-    fs.renameSync(tmp, target);
-  };
-  write(files.png, png);
-  write(files.record, `${JSON.stringify(record, null, 2)}\n`);
+  writeAtomic(pkgDir, files.png, png);
+  writeAtomic(pkgDir, files.record, `${JSON.stringify(record, null, 2)}\n`);
   return record;
 }
 

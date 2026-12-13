@@ -26,6 +26,7 @@ import { registerStudyCommands } from "./study/cli";
 import { registerPictureCommands } from "./pictures/commands";
 import { registerBlockingCommands } from "./blocking/commands";
 import { registerAssetCommands } from "./assets/cli";
+import { registerClipCommands } from "./clips/commands";
 import { environment } from "./env";
 import { channelBanner, releaseChannel } from "./releaseChannel";
 
@@ -49,6 +50,7 @@ registerReelCommands(program);
 registerPictureCommands(program);
 registerBlockingCommands(program);
 registerAssetCommands(program);
+registerClipCommands(program);
 program
   .name("aideos-backend")
   .description("Generate and render Aideos films from natural language")

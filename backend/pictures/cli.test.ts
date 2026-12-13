@@ -57,7 +57,7 @@ test("pictures add refuses a different image for an unchanged prompt without --r
   assert.deepEqual(fs.readFileSync(path.join(pkg, files.record)), recordBefore);
   assert.equal(fs.readFileSync(designFile, "utf8"), pinnedDesign, "a refused add does not touch the pin in design.json");
 
-  const message = addPicture(id, "orb", chip.file, { seconds: 2, replace: true });
+  const message = addPicture(id, "orb", chip.file, { seconds: 2, replace: true }).message;
   assert.match(message, new RegExp(`kept the previous image \\(sha256 ${orb.sha256}\\)`));
   assert.equal(sha256Hex(fs.readFileSync(path.join(pkg, files.png))), chip.sha256, "the new image holds the fingerprint's name");
   const kept = archivedPictureFiles(fingerprint, orb.sha256);

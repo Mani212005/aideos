@@ -28,6 +28,7 @@ import { readTranscriptWords } from "../transcribe";
 import { taskQueue, traceBus } from "../agentBridge";
 import { registerDesignTools } from "./designTools";
 import { registerBlockingTools } from "./blockingTools";
+import { registerTakeTools } from "./takeTools";
 
 /** Everything known about one background production run. */
 interface RunRecord {
@@ -170,7 +171,9 @@ const REMOTE_INSTRUCTIONS =
   "work only through these tools. To design a film: aideos_look_brief, write design/look.json, call aideos_look_check, " +
   "then aideos_design_brief and aideos_write_file for design/design.json " +
   "and visuals/<name>.svg, then aideos_design_build until it prints PASS, and aideos_design_check to review. " +
-  "Report progress with aideos_report_step. The task ends when you stop.";
+  "Report progress with aideos_report_step. If a design needs pictures or a shot needs a clip, make them with your own image and video tools " +
+  "(aideos never generates them) and hand each file over with aideos_add_picture or aideos_add_clip, with its prompt, tool and take; " +
+  "aideos_list_takes lists the takes and aideos_pin_take chooses the one the film uses. The task ends when you stop.";
 
 /** Builds the server and registers every tool on it. */
 export function createMcpServer(options: McpServerOptions = {}): McpServer {
@@ -189,7 +192,8 @@ export function createMcpServer(options: McpServerOptions = {}): McpServer {
         "call aideos_look_check, then call aideos_produce_film again with the same slug. A character film names " +
         "characters from the brief's list; author a new one first with aideos character check --stamp and aideos character sheet. If status " +
         "is needs_design, read design/BRIEF.md, write design/design.json and its SVGs, build the design, " +
-        "then call aideos_produce_film again with the same slug. To lay out a shot's composition for your own image tool, " +
+        "then call aideos_produce_film again with the same slug. Aideos never generates pictures or video: make them with your own native image and video tools and hand each file over " +
+        "with aideos_add_picture or aideos_add_clip (with its prompt, tool and take), list the takes with aideos_list_takes and choose one with aideos_pin_take. To lay out a shot's composition for your own image tool, " +
         "write a grey-box blocking scene, call aideos_blocking_check then aideos_blocking_render, and give the reference PNGs it writes " +
         "to your own image tool; aideos never calls an image service itself.",
     },
@@ -633,6 +637,7 @@ export function createMcpServer(options: McpServerOptions = {}): McpServer {
 
   registerDesignTools(server);
   registerBlockingTools(server);
+  registerTakeTools(server);
 
   return server;
 }
