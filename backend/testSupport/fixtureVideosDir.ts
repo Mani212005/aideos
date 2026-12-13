@@ -6,7 +6,7 @@
  * videos/ folder. Loaded with `node --import` by `npm test` and, idempotently, by any test file that
  * needs a fixture package when run on its own: it sets AIDEOS_VIDEOS_DIR before anything resolves it.
  * It also makes the owner's voice the test narrator: the default vcd address is answered by a deterministic fake voice service (backend/testSupport/fakeVcd.ts), so no test reaches a real service.
- * Inputs and outputs: test_fixtures/packages/ and audio/library.json -> isolated temporary video packages directory with a hash-locked synthetic audio cache, AIDEOS_VIDEOS_DIR and AIDEOS_AUDIO_LIBRARY set for the test process, and the fake owner voice service installed.
+ * Inputs and outputs: test_fixtures/packages/ and audio/library.json -> isolated video packages, title library root, synthetic audio cache and fake owner voice service.
  * Used by: npm test (Node test preload module).
  */
 
@@ -112,6 +112,7 @@ function installFixtureVideosDir(): string {
   if (fs.existsSync(FIXTURES)) fs.cpSync(FIXTURES, dir, { recursive: true });
   cacheSyntheticAudio(dir);
   process.env.AIDEOS_VIDEOS_DIR = dir;
+  process.env.AIDEOS_DELIVERY_DIR = path.join(dir, ".delivery-library");
   process.env.AIDEOS_TEST_VIDEOS_DIR = dir;
   process.env.AIDEOS_TEST_VIDEOS_PID = String(process.pid);
   process.on("exit", () => fs.rmSync(dir, { recursive: true, force: true }));

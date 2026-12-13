@@ -105,14 +105,26 @@ export function CheckExport({ exportJob, film, format, durationInFrames, blocked
   }
 
   if (job?.status === "done" && job.downloadUrl) {
-    const { downloadUrl, filename } = job;
+    const { downloadUrl, filename, delivery } = job;
     return (
       <div className="flex flex-col gap-2" data-testid="check-export">
         {problem}
-        <p className="flex items-center gap-1.5 font-mono text-xs text-ink">
-          <Check className="h-3.5 w-3.5 text-success" aria-hidden />
+        <p className="flex min-w-0 items-center gap-1.5 break-all font-mono text-xs text-ink">
+          <Check className="h-3.5 w-3.5 shrink-0 text-success" aria-hidden />
           {filename}
         </p>
+        {delivery ? (
+          <details className="min-w-0 break-words text-xs text-ink-soft">
+            <summary className="cursor-pointer font-semibold text-ink">Delivery receipt</summary>
+            <dl className="mt-2 grid gap-1">
+              <dt>Title</dt><dd>{delivery.title}</dd>
+              <dt>Saved to</dt><dd className="break-all font-mono">{delivery.path}</dd>
+              <dt>Runtime</dt><dd>{delivery.durationSec.toFixed(3)} s</dd>
+              <dt>SHA-256</dt><dd className="break-all font-mono">{delivery.sha256}</dd>
+              <dt>Evidence</dt><dd className="break-all font-mono">{delivery.evidencePath}</dd>
+            </dl>
+          </details>
+        ) : null}
         {job.notice ? <Note tone="warn">{job.notice}</Note> : null}
         <div className="flex flex-wrap gap-2">
           <Button tone="primary" onClick={() => downloadFile(downloadUrl, filename)}>

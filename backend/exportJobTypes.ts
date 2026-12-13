@@ -5,7 +5,9 @@
  * Used by: backend/exportJobs.ts, editor/src/state/useExportJob.ts, editor/src/components/CheckExport.tsx.
  */
 
-/** Where a job is in its life. Only `done` has a video; `cancelled` and `failed` leave none behind. */
+import type { DeliveryReceipt } from "./pipeline/types";
+
+/** Where a job is in its life. Only `done` exposes the completed video for download. */
 export type ExportStatus = "preparing" | "rendering" | "finishing" | "done" | "failed" | "cancelled";
 
 /** What the dialog and the header chip show for a job. */
@@ -28,6 +30,7 @@ export interface ExportJobSnapshot {
   filename: string;
   /** Present only once the job is done. */
   downloadUrl?: string;
+  delivery?: DeliveryReceipt;
   error?: string;
   notice?: string;
   startedAt: number;

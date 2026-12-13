@@ -15,6 +15,7 @@ import { ensureRetimedAudio } from "./audio";
 import { assertVideoDeliverable, declaredPlainGround } from "./deliveryGround";
 import { masterAudio, type MasterResult } from "./masterAudio";
 import { describeVideo } from "./pipeline/render";
+import { deliverMaster } from "./deliveredMaster";
 import { assertFilmRights } from "./assets/rightsGate";
 import { buildRightsManifest, deriveHookRights, rightsManifestPath, writeRightsManifest, type RightsManifest } from "./assets/rightsOutputs";
 
@@ -89,6 +90,8 @@ export interface RenderRequest {
   outPath: string;
   profile: RenderProfile;
   frames?: [number, number];
+  /** The source film's title and optional library root for a finished cut. */
+  delivery?: { title: string; root?: string };
 }
 
 export interface RenderContext {
@@ -292,6 +295,9 @@ export function createRenderJob(
     let attemptRequest = request;
     try {
       checkCancelled();
+      if (request.delivery && (request.profile !== "final" || request.frames)) {
+        throw new Error("Title delivery requires a complete final render");
+      }
       if (request.format !== "long" && request.format !== "reel")
         throw new Error(
           `Invalid format "${request.format}". Supported formats are: long, reel`,
@@ -336,7 +342,7 @@ export function createRenderJob(
       checkCancelled();
       options.onMaster?.(master, request.film);
       const probed = await services.probe(request.format, attemptRequest.outPath);
-      const output = { ...probed, path: request.outPath };
+      let output: RenderedOutput = { ...probed, path: request.outPath };
       checkCancelled();
       move("probed");
       checkCancelled();
@@ -368,6 +374,12 @@ export function createRenderJob(
       if (rightsManifest) writeRightsManifest(rightsManifestPath(attemptRequest.outPath), rightsManifest);
       await cleanup();
       checkCancelled();
+      if (request.delivery) {
+        output = await deliverMaster(request.film.id, request.delivery.title, attemptRequest.outPath, request.format, controller.signal, request.delivery.root);
+        fs.rmSync(attemptDir, { recursive: true, force: true });
+        move("done");
+        return { output, master, filmHash };
+      }
       const releasePublication = await acquirePublicationLock(
         request.outPath,
         controller.signal,

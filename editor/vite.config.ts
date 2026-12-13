@@ -46,7 +46,6 @@ import { handlePreviewRoute } from '../backend/preview/previewRoutes.ts';
 import { agentRunner } from '../backend/agentRun/runner.ts';
 import { ensureEndCardVoice } from '../backend/endCard/voice.ts'
 import { createExportJobs } from '../backend/exportJobs.ts'
-import { pruneStudioExports } from '../backend/exportRetention.ts'
 import {
   applyStudioCorsHeaders,
   guardStudioApiRequest,
@@ -870,7 +869,11 @@ function setupApiMiddlewares(server: { middlewares: any; httpServer?: { address(
                 return;
               }
               const outFormat = format === 'reel' ? 'reel' : 'long';
-              const filename = `aideos_${postedFilm.id}_${outFormat}_${Date.now()}.mp4`;
+              if (typeof postedFilm.title !== 'string' || !postedFilm.title.trim()) {
+                sendJson(res, 400, { error: 'A film title is required for export' });
+                return;
+              }
+              const filename = `${outFormat}.mp4`;
               const rendersDir = path.join(videosDir, postedFilm.id, 'renders');
               const outPath = path.join(rendersDir, filename);
               let renderedFilm: Film = postedFilm;
@@ -885,7 +888,7 @@ function setupApiMiddlewares(server: { middlewares: any; httpServer?: { address(
                 durationInFrames: deliveryTimeline(postedFilm, outFormat).totalFrames,
                 filename,
                 outPath,
-                downloadUrl: `/api/downloads/${filename}`,
+                deliver: true,
                 prepare: async (snapshot) => {
                   renderedFilm = snapshot;
                   // The end card speaks in the film's own voice: attach its line (synthesizing it when the
@@ -903,16 +906,6 @@ function setupApiMiddlewares(server: { middlewares: any; httpServer?: { address(
                   writeDescriptionCredits(rendersDir, [renderedFilm]);
                   if (master.status === 'skipped') endCardNotice = [endCardNotice, `Master skipped: ${master.reason}`].filter(Boolean).join('; ');
                   return endCardNotice;
-                },
-                onDone: async () => {
-                  const pruned = await pruneStudioExports({
-                    rendersDir,
-                    filmId: postedFilm.id,
-                    format: outFormat,
-                    keepFilenames: [filename],
-                    acceptancePath: path.join(videosDir, postedFilm.id, 'acceptance.json'),
-                  });
-                  if (pruned.skippedReason) console.warn(`[export] retention skipped: ${pruned.skippedReason}`);
                 },
               });
               sendJson(res, busy ? 409 : 202, busy ? { error: 'Another export is already running.', job } : { job });
@@ -958,17 +951,30 @@ function setupApiMiddlewares(server: { middlewares: any; httpServer?: { address(
         }
 
         // One export job's live state, or a cancel that kills the render and deletes the partial video.
-        const exportJobMatch = /^\/api\/export\/([a-z0-9-]+)(\/cancel)?$/.exec(url);
+        const exportJobMatch = /^\/api\/export\/([a-z0-9-]+)(\/cancel|\/download)?$/.exec(url);
         if (exportJobMatch) {
-          const [, jobId, cancel] = exportJobMatch;
-          if (cancel && req.method === 'POST') {
+          const [, jobId, action] = exportJobMatch;
+          if (action === '/cancel' && req.method === 'POST') {
             void exportJobs.cancel(jobId).then((job) => {
               if (!job) sendJson(res, 404, { error: 'Unknown export' });
               else sendJson(res, 200, { job });
             });
             return;
           }
-          if (!cancel && req.method === 'GET') {
+          if (action === '/download' && (req.method === 'GET' || req.method === 'HEAD')) {
+            if (!isLocalStudioPage(req)) {
+              sendJson(res, 403, { error: 'Delivered videos are available from local Studio.' });
+              return;
+            }
+            const job = exportJobs.get(jobId);
+            if (job?.status === 'done' && job.delivery && fs.existsSync(job.delivery.path) && fs.lstatSync(job.delivery.path).isFile()) {
+              serveFileWithRange(req, res, job.delivery.path);
+            } else {
+              sendJson(res, 404, { error: 'Delivered video not found' });
+            }
+            return;
+          }
+          if (!action && req.method === 'GET') {
             const job = exportJobs.get(jobId);
             if (!job) sendJson(res, 404, { error: 'Unknown export' });
             else sendJson(res, 200, { job });
