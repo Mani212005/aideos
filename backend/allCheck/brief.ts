@@ -8,7 +8,7 @@
  */
 
 import type { AllCheckConfig } from "./types";
-import { allCheckDir } from "./types";
+import { allCheckDir, firstCheckFormat } from "./types";
 
 /** The command prefix that runs the CLI from the repo root, whichever `aideos` is on PATH. */
 const CLI = "npx tsx backend/cli.ts";
@@ -18,6 +18,25 @@ export function buildBrief(config: AllCheckConfig, repoRoot: string): string {
   const { slug, rounds, target, reference } = config;
   const dir = allCheckDir(slug);
   const cuts = config.formats?.join(", ") ?? "long and reel";
+  const single = config.formats?.length === 1 ? firstCheckFormat(config.formats) : null;
+  const protocolSteps = single
+    ? `Only the ${single === "long" ? "long cut (16:9)" : "reel (9:16)"} is selected for this film, so every round checks just that format.
+
+1. **${single === "long" ? "Long" : "Reel"}.** Run \`round ${slug} --format ${single}\`. Read the printed failures, \`round-N/${single}.md\`, the measured
+   report and the reviewer feedback with its timestamps. Do the frame check (below). If it did not pass, edit the
+   film, then run \`round ${slug} --format ${single}\` again (a new round). Repeat until it passes.
+2. **Final check.** Run \`finish\` only on a passing round whose film is still the one on disk. If you edited the film
+   after the passing round, run \`round ${slug} --format ${single}\` once more first. Never edit the film after that round.`
+    : `Order matters: long first, then reel, then one final re-check of both.
+
+1. **Long.** Run \`round ${slug} --format long\`. Read the printed failures, \`round-N/long.md\`, the measured
+   report and the reviewer feedback with its timestamps. Do the frame check (below). If it did not pass, edit the
+   film, then run \`round ${slug} --format long\` again (a new round). Repeat until the long cut passes.
+2. **Reel.** Same loop with \`--format reel\`. The reel has its own condensed narration over the shared picture: framing, safe areas,
+   caption band and text size are what usually fail. Take care that a fix for the reel does not break the long cut.
+3. **Final re-check.** When both passed, run \`round ${slug} --format both\` once more on the film as it now is, do the
+   frame check on both, and only if both pass, run \`finish\`. Never edit the film after that round.`;
+  const lastStep = single ? 3 : 4;
   const role = config.inSession
     ? `You are the agent session that started this film, and you now run its all-check yourself: no other
 agent was started, so every fix below is made by you, with your own model. Your job: take the film "${slug}"
@@ -74,20 +93,11 @@ Run each command in the foreground and read its output; a command that exits 2 m
 
 ## Protocol
 
-For both formats, check long first, then reel, then one final round with both. For one selected format,
-run its check and repeat it only if the film changes. Always record the frame check and finish the run.
-
-1. **Long.** Run \`round ${slug} --format long\`. Read the printed failures, \`round-N/long.md\`, the measured
-   report and the reviewer feedback with its timestamps. Do the frame check (below). If it did not pass, edit the
-   film, then run \`round ${slug} --format long\` again (a new round). Repeat until the long cut passes.
-2. **Reel.** Same loop with \`--format reel\`. The reel has its own condensed narration over the shared picture: framing, safe areas,
-   caption band and text size are what usually fail. Take care that a fix for the reel does not break the long cut.
-3. **Final re-check.** When both passed, run \`round ${slug} --format both\` once more on the film as it now is, do the
-   frame check on both, and only if both pass, run \`finish\`. Never edit the film after that round.
-4. If a round scores lower than the best one so far, the tool puts the best round's film.json back for you and
+${protocolSteps}
+${lastStep}. If a round scores lower than the best one so far, the tool puts the best round's film.json back for you and
    says so ("ROLLED BACK"). Build the next fix on that film and try something different. (\`rollback\` does the same by hand.)
-5. A new round is refused until the previous round's frame check is recorded, so do the frame check every round.
-6. **You are not done until \`finish\` has written result.json.** When the budget is spent, or a tool cannot run, or
+${lastStep + 1}. A new round is refused until the previous round's frame check is recorded, so do the frame check every round.
+${lastStep + 2}. **You are not done until \`finish\` has written result.json.** When the budget is spent, or a tool cannot run, or
    you are out of ideas: run \`finish\` anyway. If the run did not pass, \`finish\` restores the best round's film.json
    and keeps that round's renders as the final videos, then reports exactly what still fails. An honest failure is a
    correct result; stopping at a chat summary without running \`finish\` is not.

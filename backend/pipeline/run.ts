@@ -428,6 +428,13 @@ export async function runProduction(
         if (authoredTiming && flattenScreenplay(sections, true).length !== authoredTiming.length) {
           throw new Error(`shot timing lists ${authoredTiming.length} durations for ${sections.length} screenplay sections`);
         }
+        const spokenSections = authoredTiming ? sections.filter((s) => s.beats.some((b) => b.type === "narration" && b.text.trim())) : [];
+        if (spokenSections.length > 0) {
+          throw new Error(
+            `voice is disabled for these shots, but ${spokenSections.map((s) => `"${s.title}"`).join(", ")} carr${spokenSections.length === 1 ? "ies" : "y"} [NARRATION] text that would be dropped: ` +
+            "move those words into [ON SCREEN] (or describe them in [VISUAL]), or select voice and narration timing instead",
+          );
+        }
         await fsp.mkdir(pkgDir, { recursive: true });
         await fsp.writeFile(path.join(pkgDir, "script.md"), script, "utf8");
         emit("intake", "running", `${sections.length} section(s) parsed`);

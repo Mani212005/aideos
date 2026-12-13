@@ -20,6 +20,11 @@ export const AGENT_NAMES: readonly AgentName[] = ["claude", "agy", "codex", "ope
 export const DEFAULT_ROUNDS = 6;
 export const DEFAULT_TARGET = 9.0;
 
+// Names the format a run checks first: long for legacy and two-format runs, else the one selected format.
+export function firstCheckFormat(formats: CheckFormat[] | undefined): CheckFormat {
+  return formats?.length === 1 ? formats[0] : "long";
+}
+
 /** An error whose message is already the one clear line (plus the fix) a user should read. */
 export class AllCheckError extends Error {}
 

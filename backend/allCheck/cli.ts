@@ -65,7 +65,8 @@ export function describeResult(result: AllCheckResult): string {
 
 /** The flags of one round command. */
 interface RoundFlags {
-  format: string;
+  /** Omitted: the run's first format (long, or the one selected format). */
+  format?: string;
   round?: string;
   stillEvery: string;
   skipRender?: boolean;
@@ -76,12 +77,13 @@ interface RoundFlags {
 
 // Runs one round, delivers its review to the originating session, settles it and prints the summary; throws on bad input or a failed tool.
 async function runRoundAndReport(slug: string, o: RoundFlags): Promise<void> {
-  const { AllCheckError, realRoundDeps, runRound, settleRound, readRecords, readConfig, strayFiles } = await loadAllCheck();
+  const { AllCheckError, realRoundDeps, runRound, settleRound, readRecords, readConfig, strayFiles, firstCheckFormat } = await loadAllCheck();
   const { deliverFeedbackToOrigin } = await import("./feedback");
-  if (!["long", "reel", "both"].includes(o.format)) throw new AllCheckError(`--format must be long, reel or both (got "${o.format}")`);
+  const format = o.format ?? firstCheckFormat(readConfig(slug).formats);
+  if (!["long", "reel", "both"].includes(format)) throw new AllCheckError(`--format must be long, reel or both (got "${format}")`);
   const deps = realRoundDeps((m) => console.error(m));
   const records = await runRound(
-    { slug, format: o.format as CheckFormat | "both", round: o.round ? Number(o.round) : undefined, stillEverySec: Number(o.stillEvery), skipRender: o.skipRender },
+    { slug, format: format as CheckFormat | "both", round: o.round ? Number(o.round) : undefined, stillEverySec: Number(o.stillEvery), skipRender: o.skipRender },
     deps,
   );
   const round = records[0].round;
@@ -117,13 +119,13 @@ export function registerAllCheckCommands(program: Command): void {
     .option("--wait", "stay and wait for the result, then print it")
     .action(async (slug: string, flags: { reference?: string; rounds?: string; target?: string; agent?: string; model?: string; allowForbiddenModel?: boolean; wait?: boolean }) => {
       try {
-        const { parseAllCheckOptions, startAllCheck } = await loadAllCheck();
+        const { parseAllCheckOptions, startAllCheck, readConfig, firstCheckFormat } = await loadAllCheck();
         const options = parseAllCheckOptions(slug, flags);
         const started = startAllCheck(options);
         const model = started.agent.model ?? "its own default model";
         if (started.mode === "in-session") {
           console.log(`all-check set up for "${slug}". No new agent was started: THIS ${started.agent.agent} session (${model}) runs the rounds and makes the fixes.`);
-          console.log(`  next:    read the brief below, then run: aideos all-check round ${slug} --format both`);
+          console.log(`  next:    read the brief below, then run: aideos all-check round ${slug} --format ${firstCheckFormat(readConfig(slug).formats)}`);
         } else if (started.mode === "origin-session") {
           const why = started.originState === "unknown" ? "could not be confirmed gone (treated as still running)" : "is still running";
           console.log(`all-check set up for "${slug}". No new agent was started: the ${started.agent.agent} session (${model}) that started the film ${why}, so it does the fixing.`);
@@ -151,7 +153,7 @@ export function registerAllCheckCommands(program: Command): void {
     .command("all-check-round")
     .description("(all-check agent) Render and measure one round: measured review, Gemini review, cross-review, stills")
     .argument("<slug>")
-    .option("--format <format>", "long, reel or both", "long")
+    .option("--format <format>", "long, reel or both (default: long, or the film's one selected format)")
     .option("--round <n>", "round number (default: a new round)")
     .option("--still-every <sec>", "seconds between frame-check stills", "4")
     .option("--skip-render", "measure the video already rendered instead of rendering again")
