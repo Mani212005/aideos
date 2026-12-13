@@ -27,7 +27,7 @@ The editor UI runs locally on Vite (`http://localhost:3001` for dev, `http://loc
 
 ## 📐 System Architecture
 
-The studio is one shell: a header, a lens bar with four lenses (Words, Look, Cut, Check) and one surface that is the Films home or the open lens, plus the Agent sheet. `editor/README.md`, section "One Shell: Films Home, 4 Lenses, Agent Sheet", is the single description of that shell, so there is no diagram here to drift from it.
+The Signal entrance leads to the Relay shell. Its header and navigation rail frame the Films home or the open lens (Words, Look, Cut, Check). The header opens the Agent sheet. `editor/README.md`, section "One Shell: Films Home, 4 Lenses, Agent Sheet", is the single description of that shell, so there is no diagram here to drift from it.
 
 Every lens reads and writes the film through one state layer, described in `editor/README.md`, section "State Management & Timeline Layer Engine". The preview is drawn by the native renderer (`docs/NATIVE_RENDERER.md`, section "The Studio preview"), the same frames the native export draws.
 
@@ -98,7 +98,7 @@ Every lens reads and writes the film through one state layer, described in `edit
   refresh and expose failures with a recovery action.
 - Tailwind's JIT caches generated classes: after editing `tailwind.config.js` or adding a token,
   restart the Vite dev server or new utility classes silently resolve to their defaults.
-- Screens live in `editor/src/screens/` (one per lens in the lens bar) and compose the components
+- Screens live in `editor/src/screens/` (one per lens in the navigation rail) and compose the components
 
 ### Imported video and standalone overlay clips
 

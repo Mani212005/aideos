@@ -4,6 +4,7 @@
  * Used by: editor/src/components/shell/FilmsHome.tsx.
  */
 
+import { ArrowRight } from "lucide-react";
 import { useState } from "react";
 import type { Film } from "../../../../src/dl/schema";
 import { startFilm } from "../../state/startFilm";
@@ -48,14 +49,15 @@ export function StartBox({ filmIds, onStarted }: StartBoxProps) {
         aria-label="Story"
         value={story}
         onChange={(e) => setStory(e.target.value)}
-        rows={5}
-        placeholder="Story"
+        rows={4}
+        className="min-h-28 resize-y rounded-none border-0 p-0 text-base"
+        placeholder="Paste your story here..."
         disabled={busy}
       />
       {error ? <Note tone="danger">{error}</Note> : null}
       <div className="flex justify-end">
-        <Button type="submit" tone="primary" size="md" disabled={busy || !story.trim()}>
-          {busy ? <Spinner /> : null}
+        <Button type="submit" tone="primary" size="lg" className="min-w-28" disabled={busy || !story.trim()}>
+          {busy ? <Spinner /> : <ArrowRight size={18} aria-hidden />}
           Start
         </Button>
       </div>

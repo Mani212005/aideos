@@ -1,24 +1,20 @@
 /**
- * File Description: Application shell for Aideos Studio.
- * Owns the information architecture: one header (Films, Undo, Redo, Agent, Save, Export), one lens bar that follows the production
- * workflow from Words to Check (Check holds the verdict and Export), and one surface: the Films home or the open lens. Holds the project
- * state, the shared layer-model timeline API, playback state and the global keyboard map, and
- * hands each lens exactly what it needs. No lens owns its own history: every edit is committed
- * through the project's single labelled undo stack.
+ * File Description: Signal entrance and Relay workspace. Studio retains the project, undo stack,
+ * timeline and playback across navigation. Each lens receives the shared editing actions.
  * Inputs and outputs: application props and state -> rendered single-page studio application with navigation.
  * Used by: editor/src/main.tsx.
  */
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
-  Bot,
+  CircleCheck,
   Download,
   FileText,
-  Film as FilmIcon,
   Loader2,
   Palette,
   Redo2,
   Save,
+  Scissors,
   Undo2,
 } from "lucide-react";
 import { PLACEHOLDER_FILM } from "./state/placeholderFilm";
@@ -28,7 +24,8 @@ import { StudioReadOnly } from "./state/studioAccess";
 import { LocalStudioGuide } from "./components/shell/LocalStudioGuide";
 import { FilmSaveContext } from "./state/FilmSaveContext";
 import { useLayeredTimeline } from "./state/useLayeredTimeline";
-import { Button, Panel, SkeletonRows, Spinner, ThemeToggle, ToastStack } from "./components/ui";
+import { Button, Panel, SkeletonRows, Spinner, ToastStack } from "./components/ui";
+import { Brand } from "./components/shell/Brand";
 import { LensBar } from "./components/shell/LensBar";
 import { FilmsHome } from "./components/shell/FilmsHome";
 import { AgentSheet } from "./components/shell/AgentSheet";
@@ -58,36 +55,54 @@ type View = Stage | "films";
 const STAGES: Array<{ id: Stage; label: string; icon: typeof FileText; title: string }> = [
   { id: "script", label: "Words", icon: FileText, title: "Edit the words. Record the voice." },
   { id: "look", label: "Look", icon: Palette, title: "Set how the film looks. Ask the agent for a change." },
-  { id: "cut", label: "Cut", icon: FilmIcon, title: "Set time and order. Edit caption words." },
-  { id: "review", label: "Check", icon: Bot, title: "Test the film quality." },
+  { id: "cut", label: "Cut", icon: Scissors, title: "Set time and order. Edit caption words." },
+  { id: "review", label: "Check", icon: CircleCheck, title: "Test the film quality." },
 ];
 
 /** Old links that now open the lens that took over their work: Edit became Cut. */
 const LEGACY_STAGE_HASH: Record<string, Stage> = { motion: "look", captions: "cut", edit: "cut" };
 
-// Defer film loading until entry, while letting direct stage links bypass Signal.
+// Read current and legacy deep links. The bare URL opens Signal.
+function readView(): View | null {
+  const hash = window.location.hash.slice(1);
+  if (!hash) return null;
+  if (hash === "films") return hash;
+  return STAGES.find((stage) => stage.id === (LEGACY_STAGE_HASH[hash] ?? hash))?.id ?? "script";
+}
+
+// Delay project loading until first entry. Keep Studio mounted when the logo returns to Signal.
 export default function App() {
-  const [entered, setEntered] = useState(Boolean(window.location.hash));
+  const [stage, setView] = useState(readView);
+  const [entered, setEntered] = useState(stage !== null);
+
+  // A reload after an agent build must reopen the same lens.
+  const setStage = useCallback((next: View | null) => {
+    if (next) setEntered(true);
+    setView(next);
+    window.history.replaceState(null, "", next ? `#${next}` : window.location.pathname + window.location.search);
+  }, []);
 
   useEffect(() => {
-    if (entered) return;
-    // Follow links to a stage even when the browser only changes the fragment.
-    const followLink = () => setEntered(Boolean(window.location.hash));
+    // Follow same-document links without rewriting the incoming hash.
+    const followLink = () => {
+      const next = readView();
+      if (next) setEntered(true);
+      setView(next);
+    };
     window.addEventListener("hashchange", followLink);
     return () => window.removeEventListener("hashchange", followLink);
-  }, [entered]);
+  }, []);
 
-  // Replace the initial route just as the stage switcher does, so reload stays on Films.
-  function explore() {
-    window.history.replaceState(null, "", "#films");
-    setEntered(true);
-  }
-
-  return entered ? <Studio /> : <Signal onExplore={explore} />;
+  return (
+    <>
+      {!stage && <Signal onExplore={() => setStage("films")} />}
+      {entered && <Studio stage={stage} setStage={setStage} />}
+    </>
+  );
 }
 
 // Keep the project, playback and shortcut owners together for the entire editing session.
-function Studio() {
+function Studio({ stage, setStage }: { stage: View | null; setStage: (view: View | null) => void }) {
   const [local, setLocal] = useState<boolean | null>(null);
   // A failed status poll must not unmount a local editor and discard unsaved input.
   const updateAccess = useCallback((confirmed: boolean | null) => {
@@ -97,19 +112,6 @@ function Studio() {
   const project = useFilmProject(PLACEHOLDER_FILM, bundledFilmIds, readOnly);
   const { film, commit, notify } = project;
 
-  // The view lives in the URL hash, so a reload (Vite hot-reloads the page when an agent's design
-  // build adds artwork) keeps the user where they were, and a lens can be linked to directly.
-  const [stage, setStageState] = useState<View>(() => {
-    const fromHash = window.location.hash.replace(/^#/, "");
-    if (fromHash === "films") return "films";
-    // The Motion, Captions and Edit names are gone: their work moved into Look (Ask) and Cut.
-    const linked = LEGACY_STAGE_HASH[fromHash] ?? fromHash;
-    return (STAGES.some((s) => s.id === linked) ? linked : "script") as View;
-  });
-  const setStage = useCallback((next: View) => {
-    setStageState(next);
-    window.history.replaceState(null, "", `#${next}`);
-  }, []);
   const [format, setFormat] = useState<Format>("long");
   // A finished render is announced, never downloaded: the user presses Download in the export dialog.
   const exportJob = useExportJob(
@@ -177,6 +179,7 @@ function Studio() {
 
   // Global shortcuts that are not timeline-specific.
   useEffect(() => {
+    if (!stage) return;
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
       if (project.isLoading) return;
@@ -245,182 +248,182 @@ function Studio() {
     [film.id, project, setStage],
   );
 
+  if (!stage) return null;
+
   return (
     <StudioReadOnly.Provider value={readOnly}>
     <FilmSaveContext.Provider value={project.saveFilm}>
-    <span role="status" className="sr-only">{project.isLoading ? "Loading film..." : ""}</span>
-    <fieldset disabled={project.isLoading} className="contents">
-    <div inert={project.isLoading} className="flex h-screen flex-col overflow-hidden bg-paper text-ink">
-      {/* Header */}
-      <header className="flex h-12 shrink-0 items-center justify-between gap-3 border-b border-line bg-paper-2 px-panel">
-        <div className="flex min-w-0 items-center gap-2">
-          <Button
-            size="sm"
-            tone={stage === "films" ? "select" : "default"}
-            onClick={() => setStage("films")}
-            title="Films"
-            aria-pressed={stage === "films"}
-          >
-            Films
-          </Button>
-          <span className="hidden min-w-0 truncate font-mono text-xs text-ink-soft sm:inline" title={film.title}>
-            {film.id}
-          </span>
-        </div>
-
-        <div className="flex shrink-0 items-center gap-1 sm:gap-2">
-          <ThemeToggle />
-          <Button size="sm" iconOnly onClick={project.undo} disabled={readOnly || !project.canUndo} title={project.undoLabel ? `Undo ${project.undoLabel}` : "Undo"} aria-label="Undo">
-            <Undo2 className="h-3.5 w-3.5" />
-          </Button>
-          <Button size="sm" iconOnly onClick={project.redo} disabled={readOnly || !project.canRedo} title={project.redoLabel ? `Redo ${project.redoLabel}` : "Redo"} aria-label="Redo">
-            <Redo2 className="h-3.5 w-3.5" />
-          </Button>
-
-          <AgentSheet onLocalChange={updateAccess} />
-
-          <Button
-            size="sm"
-            onClick={() => void project.save()}
-            disabled={readOnly || project.saving}
-            title={readOnly ? "Editing requires local Studio" : "Save the project to disk (Cmd+S)"}
-          >
-            {project.saving ? <Spinner /> : <Save className={project.isDirty ? "h-3.5 w-3.5" : "h-3.5 w-3.5 text-success"} />}
-            <span className="hidden sm:inline">{project.saving ? "Saving" : project.isDirty ? "Save" : "Saved"}</span>
-          </Button>
-
-          {!readOnly && exportJob.job && stage !== "review" ? (
-            <Button
-              size="sm"
-              tone={exportJob.job.status === "done" ? "success" : exportJob.job.status === "failed" ? "danger" : "select"}
-              onClick={handleExport}
-              title="Export"
-              aria-label="Export"
-            >
-              {exportJob.active ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Download className="h-3.5 w-3.5" />}
-              <span className="font-mono tabular-nums">
-                {exportJob.active
-                  ? `Exporting ${Math.round(exportJob.job.progress * 100)}%`
-                  : exportJob.job.status === "done"
-                    ? "Export ready"
-                    : exportJob.job.status === "failed"
-                      ? "Export failed"
-                      : "Export cancelled"}
+      <span role="status" className="sr-only">{project.isLoading ? "Loading film..." : ""}</span>
+      <fieldset disabled={project.isLoading} className="contents">
+        <div inert={project.isLoading} className="flex h-screen flex-col overflow-hidden bg-paper text-ink">
+          <header className="flex min-h-[68px] shrink-0 flex-wrap items-center justify-between gap-2 py-2 sm:flex-nowrap border-b border-line bg-paper-2 px-3 sm:px-panel">
+            <div className="flex min-w-0 items-center">
+              <Button tone="ghost" aria-label="Back to start" title="Back to start" className="h-10 px-0 text-ink hover:bg-transparent" onClick={() => setStage(null)}>
+                <Brand />
+              </Button>
+              <span className="ml-4 hidden min-w-0 truncate border-l border-line pl-4 text-base font-semibold sm:inline" title={film.title}>
+                {film.id}
               </span>
-            </Button>
+            </div>
+
+            <div className="flex shrink-0 flex-wrap items-center justify-end gap-1 sm:flex-nowrap sm:gap-2">
+              <Button tone="ghost" size="md" iconOnly onClick={project.undo} disabled={readOnly || !project.canUndo} title={project.undoLabel ? `Undo ${project.undoLabel}` : "Undo"} aria-label="Undo">
+                <Undo2 className="h-4 w-4" />
+              </Button>
+              <Button tone="ghost" size="md" iconOnly onClick={project.redo} disabled={readOnly || !project.canRedo} title={project.redoLabel ? `Redo ${project.redoLabel}` : "Redo"} aria-label="Redo">
+                <Redo2 className="h-4 w-4" />
+              </Button>
+
+              <AgentSheet onLocalChange={updateAccess} />
+
+              <Button
+                size="md"
+                tone="ghost"
+                className="max-sm:px-2"
+                onClick={() => void project.save()}
+                disabled={readOnly || project.saving}
+                title={readOnly ? "Editing requires local Studio" : "Save the project to disk (Cmd+S)"}
+              >
+                {project.saving ? <Spinner /> : <Save className={project.isDirty ? "h-4 w-4" : "h-4 w-4 text-success"} />}
+                <span className="hidden sm:inline">{project.saving ? "Saving" : project.isDirty ? "Save" : "Saved"}</span>
+              </Button>
+
+              {!readOnly && exportJob.job && stage !== "review" ? (
+                <Button
+                  size="sm"
+                  tone={exportJob.job.status === "done" ? "success" : exportJob.job.status === "failed" ? "danger" : "select"}
+                  onClick={handleExport}
+                  title="Export"
+                  aria-label="Export"
+                >
+                  {exportJob.active ? <Loader2 className="h-4 w-4 animate-spin" /> : <Download className="h-4 w-4" />}
+                  <span className="font-mono tabular-nums">
+                    {exportJob.active
+                      ? `Exporting ${Math.round(exportJob.job.progress * 100)}%`
+                      : exportJob.job.status === "done"
+                        ? "Export ready"
+                        : exportJob.job.status === "failed"
+                          ? "Export failed"
+                          : "Export cancelled"}
+                  </span>
+                </Button>
+              ) : null}
+
+              <Button size="md" tone="primary" className="max-sm:px-2" disabled={readOnly} onClick={handleExport} title="Export">
+                <Download className="h-4 w-4" />
+                <span className="hidden sm:inline">Export</span>
+              </Button>
+            </div>
+          </header>
+
+          {local === false ? (
+            <div role="status" className="flex shrink-0 flex-wrap items-center gap-x-2 gap-y-1 border-b border-line bg-select-tint px-3 py-2 text-xs text-ink">
+              <strong>Read-only</strong>
+              <LocalStudioGuide purpose="edit" />
+            </div>
           ) : null}
 
-          <Button size="sm" tone="primary" disabled={readOnly} onClick={handleExport} title="Export">
-            <Download className="h-3.5 w-3.5" />
-            <span className="hidden sm:inline">Export</span>
-          </Button>
-        </div>
-      </header>
+          <div className="flex min-h-0 flex-1 flex-col md:flex-row">
+            <LensBar
+              lenses={STAGES.map((s) => ({ id: s.id, label: s.label, icon: <s.icon size={21} aria-hidden />, title: s.title }))}
+              active={stage}
+              flags={stageFlags}
+              onSelect={setStage}
+            />
 
-      {local === false ? (
-        <div role="status" className="flex shrink-0 flex-wrap items-center gap-x-2 gap-y-1 border-b border-line bg-select-tint px-3 py-2 text-xs text-ink">
-          <strong>Read-only</strong>
-          <LocalStudioGuide purpose="edit" />
-        </div>
-      ) : null}
+            <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+              {project.conflict ? (
+                <div
+                  role="alert"
+                  className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-line bg-warn/10 px-3 py-1.5"
+                >
+                  <p className="min-w-0 font-sans text-xs font-semibold text-ink">
+                    Film changed elsewhere. Your edits stay open.
+                  </p>
+                  <div className="flex shrink-0 items-center gap-2">
+                    <Button size="sm" onClick={project.keepMine} title="Keep your version. It replaces the other on next save.">
+                      Keep mine
+                    </Button>
+                    <Button size="sm" onClick={project.takeTheirs} title="Open the other version. Yours stays in Undo.">
+                      Use theirs
+                    </Button>
+                  </div>
+                </div>
+              ) : null}
 
-      <LensBar
-        lenses={STAGES.map((s) => ({ id: s.id, label: s.label, icon: <s.icon className="h-4 w-4" />, title: s.title }))}
-        active={stage === "films" ? null : stage}
-        flags={stageFlags}
-        onSelect={setStage}
-      />
-
-      {project.conflict ? (
-        <div
-          role="alert"
-          className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-line bg-warn/10 px-3 py-1.5"
-        >
-          <p className="min-w-0 font-sans text-xs font-semibold text-ink">
-            Film changed elsewhere. Your edits stay open.
-          </p>
-          <div className="flex shrink-0 items-center gap-2">
-            <Button size="sm" onClick={project.keepMine} title="Keep your version. It replaces the other on next save.">
-              Keep mine
-            </Button>
-            <Button size="sm" onClick={project.takeTheirs} title="Open the other version. Yours stays in Undo.">
-              Use theirs
-            </Button>
+              {/* Surface */}
+              <main key={stage} className="nb-enter flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-paper">
+                {project.isLoading ? (
+                  <Panel className="m-workspace flex-1 p-panel">
+                    <SkeletonRows rows={6} />
+                  </Panel>
+                ) : (
+                  <>
+                    {stage === "script" && (
+                      <ScriptStage film={film} commit={commit} notify={notify} onGoToCut={() => setStage("cut")} />
+                    )}
+                    {stage === "look" && (
+                      <LookStage
+                        film={film}
+                        commit={commit}
+                        accent={accent}
+                        onAccentChange={setAccent}
+                        notify={notify}
+                      />
+                    )}
+                    {stage === "cut" && (
+                      <EditStage
+                        film={film}
+                        project={project}
+                        api={timelineApi}
+                        accent={accent}
+                        format={format}
+                        onFormatChange={setFormat}
+                        preview={preview}
+                        currentFrame={currentFrame}
+                        isPlaying={isPlaying}
+                        onSeekFrame={seekFrame}
+                        onTogglePlay={togglePlay}
+                        selectedClipIds={selectedClipIds}
+                        onSelectionChange={setSelectedClipIds}
+                        onReject={handleReject}
+                        onGoToScript={() => setStage("script")}
+                      />
+                    )}
+                    {stage === "films" && (
+                      <FilmsHome
+                        filmIds={project.filmIds}
+                        openId={film.id}
+                        onOpen={(id) => void openFilm(id)}
+                        onStarted={async (newFilm) => {
+                          if (!(await project.registerFilm(newFilm))) return false;
+                          setStage("script");
+                          notify("success", `Film started: ${newFilm.id}`);
+                          return true;
+                        }}
+                      />
+                    )}
+                    {stage === "review" && (
+                      <CheckStage
+                        film={film}
+                        renderFilm={timelineApi.renderFilm}
+                        format={format}
+                        durationInFrames={deliveredFrames}
+                        validation={project.validation}
+                        hasVisibleVisuals={timelineApi.hasVisibleVisuals}
+                        exportJob={exportJob}
+                        onGoTo={setStage}
+                      />
+                    )}
+                  </>
+                )}
+              </main>
+            </div>
           </div>
+
+          <ToastStack toasts={project.toasts} onDismiss={project.dismissToast} />
         </div>
-      ) : null}
-
-      {/* Surface */}
-      <main key={stage} className="nb-enter flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-paper">
-        {project.isLoading ? (
-          <Panel className="m-workspace flex-1 p-panel">
-            <SkeletonRows rows={6} />
-          </Panel>
-        ) : (
-          <>
-            {stage === "script" && (
-              <ScriptStage film={film} commit={commit} notify={notify} onGoToCut={() => setStage("cut")} />
-            )}
-            {stage === "look" && (
-              <LookStage
-                film={film}
-                commit={commit}
-                accent={accent}
-                onAccentChange={setAccent}
-                notify={notify}
-              />
-            )}
-            {stage === "cut" && (
-              <EditStage
-                film={film}
-                project={project}
-                api={timelineApi}
-                accent={accent}
-                format={format}
-                onFormatChange={setFormat}
-                preview={preview}
-                currentFrame={currentFrame}
-                isPlaying={isPlaying}
-                onSeekFrame={seekFrame}
-                onTogglePlay={togglePlay}
-                selectedClipIds={selectedClipIds}
-                onSelectionChange={setSelectedClipIds}
-                onReject={handleReject}
-                onGoToScript={() => setStage("script")}
-              />
-            )}
-            {stage === "films" && (
-              <FilmsHome
-                filmIds={project.filmIds}
-                openId={film.id}
-                onOpen={(id) => void openFilm(id)}
-                onStarted={async (newFilm) => {
-                  if (!(await project.registerFilm(newFilm))) return false;
-                  setStage("script");
-                  notify("success", `Film started: ${newFilm.id}`);
-                  return true;
-                }}
-              />
-            )}
-            {stage === "review" && (
-              <CheckStage
-                film={film}
-                renderFilm={timelineApi.renderFilm}
-                format={format}
-                durationInFrames={deliveredFrames}
-                validation={project.validation}
-                hasVisibleVisuals={timelineApi.hasVisibleVisuals}
-                exportJob={exportJob}
-                onGoTo={setStage}
-              />
-            )}
-          </>
-        )}
-      </main>
-
-      <ToastStack toasts={project.toasts} onDismiss={project.dismissToast} />
-    </div>
-    </fieldset>
+      </fieldset>
     </FilmSaveContext.Provider>
     </StudioReadOnly.Provider>
   );
