@@ -124,7 +124,7 @@ export function pictureTakes(film: string, pictureId: string): Array<PictureTake
 export function pictureTakeLines(film: string, pictureId: string): string[] {
   const takes = pictureTakes(film, pictureId);
   if (takes.length === 0) return [`${pictureId} has no stored image yet`];
-  return takes.map((t) => `take ${t.take}  ${t.pinned ? "pinned" : t.current ? "current" : "kept  "}  ${t.record.tool}${t.record.model ? ` ${t.record.model}` : ""}${t.record.seed ? ` seed ${t.record.seed}` : ""}  ${t.record.createdAt}  sha256 ${t.record.sha256}`);
+  return takes.map((t) => `take ${t.take}  ${t.pinned ? "pinned " : t.current ? "current" : "kept   "}  ${t.record.tool}${t.record.model ? ` ${t.record.model}` : ""}${t.record.seed ? ` seed ${t.record.seed}` : ""}  ${t.record.createdAt}  sha256 ${t.record.sha256}`);
 }
 
 /** Makes take `take` of a picture the approved one: it becomes the current image and its sha256 is pinned in design.json; returns what it did. */
