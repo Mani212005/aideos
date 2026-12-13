@@ -307,6 +307,9 @@ that does not fit, naming the frames, the space needed and the space free; rende
 `backend/renderProcess.ts`) stops the process and removes its owned temp directory if the temp or
 output disk falls below the reserve. J12 renders a real window and holds the estimate to at least the
 peak bytes the render directory reached. There is no override variable: tests inject `statfs`.
+A final export then checks the title library volume again before it publishes (`deliverMaster` in
+`backend/deliveredMaster.ts`): it refuses with `RENDER_DISK_LOW` unless the library has room for the
+finished MP4 plus the same 3 GiB reserve, and leaves existing library files untouched.
 
 ## User journeys and what protects each
 
