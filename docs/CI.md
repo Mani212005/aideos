@@ -115,7 +115,7 @@ and nowhere else. `scripts/ciJourneyShards.ts` plans the split and is the single
   install `ffmpeg` (the journeys shards also install the headless Chrome libraries). APT packages
   are cached across runs under `/home/runner/.apt-cache` with retry-hardened installs through one composite action, `.github/actions/setup-apt` (detailed under
   [Runner hardening and red-main alert](#runner-hardening-and-red-main-alert)).
-* The `unit` job restores the Cargo registry and `native/target` cache through the `.github/actions/restore-rust-cache` composite action (key: OS, the exact `rustc` version and `native/Cargo.lock`; the `journeys` shards share one `release` cache, `unit` has its own `test` cache because it also holds the debug test build), builds the release
+* The `unit` job restores the Cargo registry and `native/target` cache through the `.github/actions/restore-rust-cache` composite action (key: OS, the exact `rustc` version and `native/Cargo.lock`; the `journeys` shards share one `release` cache, `unit` has its own `test` cache because it also holds the debug test build, and `lavapipe` has a `wgpu-stage` cache for its release Vulkan tests), builds the release
   `aideos-render` and `aideos-encode` (the review and design-check helpers measure caption words, draw design-check stills and mix D6 stems with them), runs the Rust
   Render IR and renderer tests, and installs `tesseract-ocr` so OCR features run without skipping.
 * The `unit` job and every `journeys` shard start by warming the system Chrome (`scripts/warmChrome.ts`): it reads
@@ -280,8 +280,8 @@ script) to inspect pull request changes using `git diff --name-only --no-renames
 
 ## Runner hardening and red-main alert
 
-* **APT caching and retry with timeouts**: Every apt install in `ci.yml` and `nightly.yml` goes through the one `.github/actions/setup-apt` composite action (input: `packages`). The workflow restores
-  and saves `/home/runner/.apt-cache` via `actions/cache@v4`; the action installs with `-o Dir::Cache::Archives=/home/runner/.apt-cache`.
+* **APT caching and retry with timeouts**: Every apt install in `ci.yml` and `nightly.yml` goes through the one `.github/actions/setup-apt` composite action (inputs: `packages`, and `allow-downgrades` for the `lavapipe` job's pinned versions older than the runner image). The `unit`, `journeys` and nightly jobs restore
+  and save `/home/runner/.apt-cache` via `actions/cache@v4`; the action installs with `-o Dir::Cache::Archives=/home/runner/.apt-cache`.
   The action uses three attempts, 80-second per-command timeouts, 20-second HTTP and HTTPS request
   timeouts, increasing 20/40-second backoff, and `-o Acquire::Retries=3`. When the runner's mirror list
   uses Azure's Ubuntu archive, the step adds `archive.ubuntu.com` as a lower-priority fallback. Each
