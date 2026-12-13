@@ -29,10 +29,10 @@ description) and optionally `soundRule` and timed `audio` lines per shot.
 
 | Field | Content |
 | --- | --- |
-| `image.set` | The place only: no people, no figures. The set, never the characters, as the reference reel asks its model. Points at the blocking reference frame (`referenceImage`) when one exists. |
+| `image.set` | The place only: the style, the setting paragraph, the camera and the no-people rule, never the visual direction (it names the characters). The set, never the characters, as the reference reel asks its model. Points at the blocking reference frame (`referenceImage`) when one exists. |
 | `image.characters` | One prompt per character the shot names (matched by label or id in the shot's visual and narration), kept apart from the set. |
-| `image.startFrame` | Joins the set image and the character references into the shot's first frame, with the same `referenceImage`. |
-| `video.prompt` | The visual, the camera (its kind and the keyframe span, with any hold before or after), then `SOUND RULE:` and timed `AUDIO:` lines (`0-2 s: ...`) in the structure of the reel. |
+| `image.startFrame` | Joins the set image and the character references into the shot's first frame, with the same `referenceImage`. A shot that names none of the given characters starts from the set image alone (and is listed in `warnings`). |
+| `video.prompt` | The visual, the camera (its kind and the keyframe span, with any hold before or after; a blocking camera that runs past the shot is listed in `warnings`), then `SOUND RULE:` and timed `AUDIO:` lines (`0-2 s: ...`) in the structure of the reel. |
 | `log` | The takes already handed over, the next take number and a blank entry (tool, model, seed, credits, cost, verdict, notes) for the agent to fill. |
 
 The default SOUND RULE asks for room tone and foley only, with no speech and no music, because AIDeos lays the

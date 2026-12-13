@@ -1,5 +1,5 @@
 /**
- * File Description: Tests of the prompt pack builder against a fixed screenplay. They encode the captain's 2026-12-13 decision that AIDeos must not call paid hosted image or video services: a connected agent uses its own image and video tools, so AIDeos hands it per-shot prompts (set and characters kept apart, a video prompt with a SOUND RULE and timed AUDIO lines, a take and cost log skeleton) as pure text. The expected text below is written out in full; the tests also hold the policy (no named artists, studios or brands, no text in pictures).
+ * File Description: Tests of the prompt pack builder against a fixed screenplay. They encode the captain's 2026-12-13 decision that AIDeos must not call paid hosted image or video services: a connected agent uses its own image and video tools, so AIDeos hands it per-shot prompts (set and characters kept apart, a video prompt with a SOUND RULE and timed AUDIO lines, a take and cost log skeleton) as pure text. The expected text below is written out in full; the tests also hold the policy (no named artists, studios or brands, no text in pictures). Per the captain's 2026-12-13 review decisions, the set prompt carries no visual direction, a shot that names none of the given characters gets a set-alone start frame and a warning, and a blocking camera that runs past the shot is warned about.
  * Inputs and outputs: a fixed PromptPackInput -> exact prompts, timings, log skeletons and policy problems.
  * Used by: npm test.
  */
@@ -44,7 +44,6 @@ test("prompt pack: the fixed screenplay gives the exact set prompt, with the pla
       STYLE,
       "Empty establishing frame of the set: the place only, with no people, no figures, no creatures and no silhouettes.",
       "A grand sandstone hall with a long row of carved pillars, lattice windows and a still pool.",
-      "What happens here, set only (leave out everyone who appears): The king sits at the far end of the hall. Light falls through the lattice.",
       "Camera: push in over 4 s, fast start and a long settle (ease-out-expo), 50 degree vertical field of view.",
       "Match the layout, light and camera of the supplied blocking reference frame: its coloured mannequins only mark where people stand and are not drawn.",
       `${NO_TEXT_RULE} ${NO_LOGO_RULE}`,
@@ -145,4 +144,29 @@ test("prompt pack: a repeated shot id or a zero duration is refused", () => {
   assert.throws(() => buildPromptPack({ film: "x", shots: [{ id: "a", durationSec: 1 }, { id: "a", durationSec: 1 }] }), /repeated/);
   assert.throws(() => buildPromptPack({ film: "x", shots: [{ id: "a", durationSec: 0 }] }), /duration/);
   assert.throws(() => buildPromptPack({ film: "x", shots: [] }), /at least one shot/);
+});
+
+test("prompt pack: a shot that names none of the given characters gets a set-alone start frame, no character lines in its video prompt and a warning", () => {
+  const pack = buildPromptPack({ ...INPUT, shots: [{ id: "hall", durationSec: 4, visual: "Light falls through the lattice." }] });
+  const hall = pack.shots[0];
+  assert.deepEqual(hall.image.characters, []);
+  assert.equal(
+    hall.image.startFrame.prompt,
+    [
+      STYLE,
+      "Compose the start frame of the shot from the set image alone: the place as in the set image.",
+      "The shot: Light falls through the lattice.",
+      "Camera: push in over 4 s, fast start and a long settle (ease-out-expo), 50 degree vertical field of view.",
+      "Match the layout, light and camera of the supplied blocking reference frame: its coloured mannequins only mark where people stand and are not drawn.",
+      `${NO_TEXT_RULE} ${NO_LOGO_RULE}`,
+    ].join("\n"),
+  );
+  assert.match(hall.video.prompt, /\nBegin on the supplied start frame and keep its place and its light for the whole clip\.\n/);
+  assert.match(pack.warnings.join("\n"), /shot "hall" names none of the given characters/);
+});
+
+test("prompt pack: a blocking camera that runs past the film shot is warned about by shot, not clamped", () => {
+  const pack = buildPromptPack({ ...INPUT, shots: [{ id: "hall", durationSec: 3, visual: "The king sits at the far end of the hall." }] });
+  assert.match(pack.warnings.join("\n"), /the blocking camera of shot "hall" runs to 4 s, past the shot's 3 s/);
+  assert.match(pack.shots[0].camera ?? "", /^push in over 4 s/);
 });

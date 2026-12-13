@@ -291,6 +291,11 @@ function buildShotPack(input: PromptPackInput, shot: PromptPackShot, index: numb
   if (!visualText) warnings.push(`shot "${shot.id}" has no visual direction: write one in the screenplay before running its prompts`);
   const blockingShot = input.blocking?.shots[shot.id];
   const camera = describeCamera(blockingShot, shot.durationSec);
+  const keyframes = blockingShot?.keyframes ?? [];
+  const lastKeyframe = keyframes[keyframes.length - 1];
+  if (lastKeyframe && lastKeyframe.t - shot.durationSec > 0.01) {
+    warnings.push(`the blocking camera of shot "${shot.id}" runs to ${secText(lastKeyframe.t)} s, past the shot's ${secText(shot.durationSec)} s: the move is cut short, so re-render the blocking to the shot's length`);
+  }
   const reference = blockingShot?.referenceFile;
   const given = input.audio?.[shot.id];
 
@@ -308,7 +313,6 @@ function buildShotPack(input: PromptPackInput, shot: PromptPackShot, index: numb
     style,
     "Empty establishing frame of the set: the place only, with no people, no figures, no creatures and no silhouettes.",
     input.setting ? sentence(input.setting) : "",
-    visualText ? `What happens here, set only (leave out everyone who appears): ${sentence(visualText)}` : "",
     camera ? `Camera: ${camera}.` : "",
     referenceLine,
     `${NO_TEXT_RULE} ${NO_LOGO_RULE}`,
@@ -316,6 +320,9 @@ function buildShotPack(input: PromptPackInput, shot: PromptPackShot, index: numb
 
   const text = `${shot.visual ?? ""} ${shot.narration ?? ""}`;
   const present = characters.filter((c) => mentions(text, c.label) || mentions(text, c.id));
+  if (characters.length > 0 && present.length === 0) {
+    warnings.push(`shot "${shot.id}" names none of the given characters by label or id: it gets no character prompt and its start frame is the set alone`);
+  }
   const colourOf = (c: PackCharacter): string | undefined => colourName(input.blocking?.cast.find((m) => m.id === c.id || (m.label && nameKey(m.label) === nameKey(c.label)))?.color);
   const characterPrompts: CharacterPrompt[] = present.map((c) => {
     const colour = colourOf(c);
@@ -329,12 +336,15 @@ function buildShotPack(input: PromptPackInput, shot: PromptPackShot, index: numb
     return { id: c.id, label: c.label, prompt: lines.join("\n") };
   });
 
+  const withCharacters = present.length > 0;
   const startLines = [
     style,
-    "Compose the start frame of the shot from the set image and the character references: the place as in the set image, each character looking exactly as in their reference.",
+    withCharacters
+      ? "Compose the start frame of the shot from the set image and the character references: the place as in the set image, each character looking exactly as in their reference."
+      : "Compose the start frame of the shot from the set image alone: the place as in the set image.",
     visualText ? `The shot: ${sentence(visualText)}` : "",
     camera ? `Camera: ${camera}.` : "",
-    reference ? "Match the layout, light and camera of the supplied blocking reference frame: put each character where its mannequin stands." : "",
+    reference && withCharacters ? "Match the layout, light and camera of the supplied blocking reference frame: put each character where its mannequin stands." : referenceLine,
     `${NO_TEXT_RULE} ${NO_LOGO_RULE}`,
   ].filter(Boolean);
 
@@ -344,7 +354,9 @@ function buildShotPack(input: PromptPackInput, shot: PromptPackShot, index: numb
     style,
     visualText ? sentence(visualText) : "",
     camera ? `Camera: ${camera}.` : "",
-    "Begin on the supplied start frame and keep its place, its characters and its light for the whole clip.",
+    withCharacters
+      ? "Begin on the supplied start frame and keep its place, its characters and its light for the whole clip."
+      : "Begin on the supplied start frame and keep its place and its light for the whole clip.",
     `Length: ${secText(shot.durationSec)} s.`,
     "",
     `SOUND RULE: ${soundRule}`,
