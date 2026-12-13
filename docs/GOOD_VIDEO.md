@@ -8,7 +8,7 @@ Before you make or change any video: read this document, run deterministic check
 
 ## Compulsory finishing steps
 
-Every video, in both formats, has music, sound effects and the call to action end card. They are steps of making a video, not options: delivery is refused with a plain message when any is missing. Author the music and effects in the `soundtrack` block of `design/design.json` or let `aideos design build <film>` assign the default score and effects (run `aideos audio fetch` first). The end card is appended automatically and cannot be switched off. See [Compulsory finishing steps](WORKFLOW.md#compulsory-finishing-steps-every-video).
+Every video, in both formats, has music, sound effects and the call to action end card. They are steps of making a video, not options: delivery is refused with a plain message when any is missing. Author the music and effects in the `soundtrack` block of `design/design.json` or let `aideos design build <film>` assign the default score and effects (run `aideos audio fetch` first). The end card is appended automatically. Only a film's explicit production controls can switch any of the three off. See [Compulsory finishing steps](WORKFLOW.md#compulsory-finishing-steps-every-video).
 
 ## The voice of choice
 
