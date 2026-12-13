@@ -85,7 +85,7 @@ A film may add generated pictures to its one stage. The format is fixed:
   record stay beside it as `<fingerprint>.<sha256>.png|json`;
   `aideos pictures status <film>` lists what is cached, pinned or still to make, with each prompt.
 - **Takes.** Every stored image of a picture is a take (Try 1, Try 2, ...). `aideos pictures add` also takes `--model`, `--seed`,
-  `--take <n>` and `--given-prompt <text>` (the exact prompt the agent gave its tool), `aideos pictures takes <film> <picture>`
+  `--take <n>`, `--given-prompt <text>` (the exact prompt the agent gave its tool) and `--tool <label>` (refused unless it equals the tool design.json declares, because the tool is fingerprinted), `aideos pictures takes <film> <picture>`
   lists the takes and `aideos pictures pin-take <film> <picture> <take>` makes one the approved image. A connected agent hands
   its own images over with the MCP tools `aideos_add_picture`, `aideos_list_takes` and `aideos_pin_take`.
 - **Generated clips.** A clip a connected agent made with its own video tool is handed over with

@@ -1,7 +1,7 @@
 /**
  * File Description: Registers the `aideos pictures status|add|takes|pin-take|exhibit` commands of the illustrated stage; each command loads its implementation only when it runs. Nothing here generates an image or calls an image service.
  * Inputs and outputs: CLI arguments (a film id, a picture or exhibit id, a PNG file) -> the cache or exhibit entry written, and a status table or summary on stdout.
- * Used by: backend/cli.ts, bin/aideos (`aideos pictures status|add|exhibit`).
+ * Used by: backend/cli.ts, bin/aideos (`aideos pictures status|add|takes|pin-take|exhibit`).
  */
 
 import fs from "node:fs";
