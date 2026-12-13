@@ -85,6 +85,7 @@ case "${1:-}" in
   review|study|compare|verdict|gemini-review|all-check) ;;
   design) case "${2:-}" in check|build|brief) ;; *) load_channel ;; esac ;;
   pictures) case "${2:-}" in status|add|exhibit) ;; *) load_channel ;; esac ;;
+  blocking) case "${2:-}" in check|render) ;; *) load_channel ;; esac ;;
   assets) case "${2:-}" in add|list|retire|rights) ;; *) load_channel ;; esac ;;
   character) case "${2:-}" in check|sheet) ;; *) load_channel ;; esac ;;
   look) case "${2:-}" in brief|check) ;; *) load_channel ;; esac ;;
@@ -95,11 +96,11 @@ esac
 # Reject unknown commands before resolving a checkout or touching Studio state.
 if [ "$#" -gt 0 ]; then
   case "$1" in
-    version|--version|which|exit|stop|down|kill|validate|review|study|compare|verdict|all-check|design|look|pictures|assets|character|render|render:reel|reel|studio|test|lint|produce|engine-test|film|direct|mcp|gemini-review|audio|end-card|help|--help|-h)
+    version|--version|which|exit|stop|down|kill|validate|review|study|compare|verdict|all-check|design|look|pictures|blocking|assets|character|render|render:reel|reel|studio|test|lint|produce|engine-test|film|direct|mcp|gemini-review|audio|end-card|help|--help|-h)
       ;;
     *)
       echo "Error: unknown aideos command '$1'." >&2
-      echo "Commands: exit (stop/down/kill), validate, review, study, compare, verdict, all-check, design, look, pictures, assets, character, render, reel, studio, test, lint, produce, engine-test, film, direct, mcp, gemini-review, audio, help" >&2
+      echo "Commands: exit (stop/down/kill), validate, review, study, compare, verdict, all-check, design, look, pictures, blocking, assets, character, render, reel, studio, test, lint, produce, engine-test, film, direct, mcp, gemini-review, audio, help" >&2
       echo "Run 'aideos help' for usage." >&2
       exit 2
       ;;
@@ -222,6 +223,21 @@ if [ "$#" -gt 0 ]; then
           echo "Usage: aideos pictures status <film>" >&2
           echo "       aideos pictures add <film> <picture> <file.png> --seconds <s> [--pin] [--replace]" >&2
           echo "       aideos pictures exhibit --help" >&2
+          exit 1
+          ;;
+      esac
+      ;;
+    blocking)
+      # aideos blocking check <scene.json> [--json] | aideos blocking render <scene.json> [--film <id>] [--no-sequence] [--json]
+      SUB="${1:-}"
+      shift || true
+      case "$SUB" in
+        check|render)
+          export AIDEOS_CALLER_CWD="${AIDEOS_CALLER_CWD:-$PWD}"; run_backend "blocking-$SUB" "$@"
+          ;;
+        *)
+          echo "Usage: aideos blocking check <scene.json> [--json]" >&2
+          echo "       aideos blocking render <scene.json> [--film <id>] [--no-sequence] [--json]" >&2
           exit 1
           ;;
       esac
@@ -368,6 +384,7 @@ if [ "$#" -gt 0 ]; then
       echo "  aideos design check|brief|build <film>  Check, brief or build a film's bespoke design (aideos design --help)"
       echo "  aideos pictures status|add <film>  List a film's generated pictures, or store one made on the Mac (docs/GOOD_VIDEO.md)"
       echo "  aideos pictures exhibit <film>     Store a local original PNG and its source record"
+      echo "  aideos blocking check|render <scene.json>  Check or render a grey-box blocking scene to reference frames for your own image tool (docs/BLOCKING.md)"
       echo "  aideos assets add|rights|list|retire <film>  Put your own videos and images into a film (originals kept byte for byte; only own and green-listed rights render)"
       echo "  aideos mcp                  Serve the production tools over MCP (stdio)"
       echo "  aideos engine-test          Run the backend engine self-test"

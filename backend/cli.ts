@@ -24,6 +24,7 @@ import { registerReelCommands } from "./reelCut/cli";
 import { registerCompareCommands } from "./compare/cli";
 import { registerStudyCommands } from "./study/cli";
 import { registerPictureCommands } from "./pictures/commands";
+import { registerBlockingCommands } from "./blocking/commands";
 import { registerAssetCommands } from "./assets/cli";
 import { environment } from "./env";
 import { channelBanner, releaseChannel } from "./releaseChannel";
@@ -46,6 +47,7 @@ const ACTIVE_FILM_PATH = path.join(ROOT, "src/dl/activeFilm.ts");
 const program = new Command();
 registerReelCommands(program);
 registerPictureCommands(program);
+registerBlockingCommands(program);
 registerAssetCommands(program);
 program
   .name("aideos-backend")
