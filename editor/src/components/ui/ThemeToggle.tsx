@@ -1,7 +1,7 @@
 /**
  * File Description: Accessible light and dark Studio appearance switch.
  * Inputs and outputs: current Studio theme -> labelled toggle button.
- * Used by: the Studio header.
+ * Used by: Signal and the Relay navigation rail.
  */
 
 import { Moon, Sun } from "lucide-react";
@@ -14,6 +14,7 @@ export function ThemeToggle() {
   return (
     <Button
       iconOnly
+      className="h-10 w-10 rounded-full"
       aria-label="Dark theme"
       aria-pressed={dark}
       title={dark ? "Switch to light theme" : "Switch to dark theme"}

@@ -5,6 +5,7 @@
  */
 
 import { ArrowRight, AudioLines } from "lucide-react";
+import { Brand } from "../components/shell/Brand";
 import { Button, ThemeToggle } from "../components/ui";
 import { SignalWave } from "./SignalWave";
 import "./signal.css";
@@ -14,12 +15,7 @@ export function Signal({ onExplore }: { onExplore: () => void }) {
   return (
     <main className="signal">
       <header className="flex items-center justify-between">
-        <strong className="flex items-center gap-2 font-title text-[26px] tracking-[-0.054em]">
-          <svg aria-hidden="true" className="h-8 w-9 text-primary" viewBox="0 0 36 30" fill="currentColor">
-            <path d="M0 28 14 2h8L8 28zm13 0 11-20 11 20h-9l-2-5-3 5Z" />
-          </svg>
-          AIDeos
-        </strong>
+        <Brand large />
         <ThemeToggle />
       </header>
       <div className="signal-lead">
