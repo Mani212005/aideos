@@ -59,6 +59,7 @@ import { assertVideoDeliverable } from "../deliveryGround";
 import { filmEditState } from "../filmAcceptance/store";
 import { boundTheme } from "../../src/projectTheme";
 import { createRenderJob } from "../renderJob";
+import { deliveryRoot, hasDeliveredMaster } from "../deliveredMaster";
 import { createNativeRenderer } from "../nativeRenderer";
 import { createRunMachine, inputNeeded, isInputNeeded, type InputNeeded } from "./runMachine";
 import { loadRunState, saveRunState } from "./runState";
@@ -220,6 +221,7 @@ export async function runProduction(
   const formats: ProductionFormat[] = request.formats?.length ? request.formats : ["long", "reel"];
   const pkgDir = packageDir(slug);
   const outDir = request.outDir ? path.resolve(ROOT, request.outDir) : path.join(pkgDir, "renders");
+  const deliver = request.deliver === true && !request.renderFrames && !request.outDir;
   const resume = request.resume ?? true;
   const forced = new Set(request.force ?? []);
   const mode = request.bespoke === false ? "templates" : request.design ?? "inline";
@@ -325,7 +327,7 @@ export async function runProduction(
   const runStage = async <T>(
     stage: ProductionStage,
     inputFingerprint: string,
-    cached: () => T | null,
+    cached: () => T | null | Promise<T | null>,
     work: () => Promise<T | InputNeeded>,
     completedFingerprint?: () => string,
     refreshedFingerprints?: () => Array<{ stage: ProductionStage; fingerprint: string }>,
@@ -334,7 +336,7 @@ export async function runProduction(
     const record = machine.record(stage);
 
     if (resume && !forced.has(stage) && record.status === "done" && record.fingerprint === inputFingerprint) {
-      const reused = cached();
+      const reused = await cached();
       if (reused !== null) {
         machine.reuse(stage);
         emit(stage, "skipped", "reusing the result from the previous run");
@@ -371,7 +373,7 @@ export async function runProduction(
   const runPlainStage = async <T>(
     stage: ProductionStage,
     inputFingerprint: string,
-    cached: () => T | null,
+    cached: () => T | null | Promise<T | null>,
     work: () => Promise<T>,
     completedFingerprint?: () => string,
     refreshedFingerprints?: () => Array<{ stage: ProductionStage; fingerprint: string }>,
@@ -769,6 +771,8 @@ export async function runProduction(
       "master-audio-v1",
       // Keep the existing CPU identity and distinguish explicit Vulkan renders on resume.
       ...(stageBackend === undefined || stageBackend === "cpu" ? [] : [{ stageBackend }]),
+      deliver ? deliveryRoot() : outDir,
+      deliver,
       // Partial renders have a separate cache identity.
       ...(request.renderFrames ? [request.renderFrames] : []),
     );
@@ -776,9 +780,11 @@ export async function runProduction(
     const outputs = await runPlainStage<RenderedOutput[]>(
       "render",
       renderFingerprint,
-      () => {
+      async () => {
         const cached = state.outputs.filter((o) => formats.includes(o.format));
-        return cached.length === formats.length && cached.every((o) => fs.existsSync(o.path)) ? cached : null;
+        if (cached.length !== formats.length || cached.some((o) => !fs.existsSync(o.path))) return null;
+        if (deliver && !(await Promise.all(cached.map(hasDeliveredMaster))).every(Boolean)) return null;
+        return cached;
       },
       async () => {
         // Keep the existing all-format deliverable preflight before producing any output.
@@ -789,7 +795,10 @@ export async function runProduction(
           const outPath = request.outDir ? path.join(outDir, `${slug}-${format}.mp4`) : path.join(outDir, `${format}.mp4`);
           // The native renderer draws every format; a film it cannot draw fails this stage with the reason.
           const renderer = createNativeRenderer({ onLog: (message, progress) => emit("render", "running", message, progress) });
-          const job = createRenderJob({ film: outputFilm, format, outPath, profile: "final", frames: request.renderFrames }, renderer, { onLog: (message) => emit("render", "running", message) });
+          const job = createRenderJob({
+            film: outputFilm, format, outPath, profile: "final", frames: request.renderFrames,
+            delivery: deliver ? { title: assembled.title } : undefined, noReplace: Boolean(request.outDir),
+          }, renderer, { onLog: (message) => emit("render", "running", message) });
           const { output, master } = await job.run();
           if (master.status === "skipped") warnings.push(`${format} master skipped: ${master.reason}`);
           produced.push(output);

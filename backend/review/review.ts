@@ -14,7 +14,7 @@ import type { Film } from "../../src/dl/schema";
 import { measureMusicUnderVoice } from "./music";
 import fs from "node:fs";
 import path from "node:path";
-import { resolvePackageDir } from "../videoPackageLoader";
+import { loadVideoPackage, resolvePackageDir } from "../videoPackageLoader";
 import { evaluateCriteria } from "./criteria";
 import type { PacingProfileName } from "./thresholds";
 import { detectSilences, extractStill, measureLoudness } from "./media";
@@ -26,6 +26,7 @@ import { loadNarration, type Narration } from "./speech";
 import { stageTruth } from "./stageTruth";
 import type { CriterionResult, ReviewReport } from "./types";
 import { formatInputs } from "../reelCut/store";
+import { latestDeliveredMaster } from "../deliveredMaster";
 
 const REPO_ROOT = repositoryRoot;
 
@@ -58,8 +59,9 @@ export interface ResolvedTarget {
   outDir: string;
 }
 
-// Finds the rendered mp4 of a film slug among the places the pipeline and the studio put it.
-export function findSlugVideo(slug: string, format?: "long" | "reel"): string | null {
+// Finds the most recent title delivery or package render of a slug and identifies its format.
+function findSlugOutput(slug: string, format?: "long" | "reel"): { mp4: string; format: "long" | "reel" } | null {
+  const title = loadVideoPackage(slug)?.film.title;
   const pkgDir = resolvePackageDir(slug);
   const rendersDir = path.join(pkgDir, "renders");
   const candidates: string[] = [];
@@ -88,9 +90,18 @@ export function findSlugVideo(slug: string, format?: "long" | "reel"): string | 
     );
   }
 
-  return candidates.find((c) => fs.existsSync(c) && (!format || (format === "reel"
-    ? /(?:^|[-_])reel\.mp4$/.test(path.basename(c))
-    : !/(?:^|[-_])reel\.mp4$/.test(path.basename(c))))) ?? null;
+  for (const cut of format ? [format] : ["long", "reel"] as const) {
+    const rendered = candidates.find((mp4) => (/(?:^|[-_])reel\.mp4$/.test(path.basename(mp4)) ? "reel" : "long") === cut && fs.existsSync(mp4));
+    const delivered = title ? latestDeliveredMaster(slug, title, cut) : null;
+    if (delivered && (!rendered || delivered.deliveredAtMs >= fs.statSync(rendered).mtimeMs)) return { mp4: delivered.path, format: cut };
+    if (rendered) return { mp4: rendered, format: cut };
+  }
+  return null;
+}
+
+// Returns the path of a slug's requested output, when it has been rendered.
+export function findSlugVideo(slug: string, format?: "long" | "reel"): string | null {
+  return findSlugOutput(slug, format)?.mp4 ?? null;
 }
 
 // Works out the mp4, film data, narration and output folder for a slug or an mp4 path.
@@ -111,9 +122,9 @@ export function resolveTarget(req: ReviewRequest): ResolvedTarget {
   const slug = req.target;
   const pkgDir = resolvePackageDir(slug);
   if (!fs.existsSync(path.join(pkgDir, "film.json"))) throw new Error(`"${slug}" is neither an mp4 nor a film: no videos/${slug}/film.json`);
-  const mp4 = findSlugVideo(slug, req.format);
-  if (!mp4) throw new Error(`no rendered video for "${slug}": looked for videos/${slug}/renders/long.mp4, videos/${slug}/renders/*.mp4, and fallback out/${slug}-long.mp4. Render it first (npm run render) or pass an mp4 path.`);
-  const format = req.format ?? (/(?:^|[-_])reel\.mp4$/.test(path.basename(mp4)) ? "reel" : "long");
+  const output = findSlugOutput(slug, req.format);
+  if (!output) throw new Error(`no rendered video for "${slug}": checked the title library, package renders and out/. Run aideos render or pass an mp4 path.`);
+  const { mp4, format } = output;
   const inputs = formatInputs(slug, format);
   const filmJson = inputs.film;
   if (!fs.existsSync(filmJson)) throw new Error(`"${slug}" is neither an mp4 nor a film: no videos/${slug}/film.json`);

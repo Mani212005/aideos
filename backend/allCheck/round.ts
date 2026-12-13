@@ -18,7 +18,7 @@ import { decisionScore, formatScore, reachesBar } from "../geminiReview";
 import type { GeminiReviewReport, PairwiseRunReport } from "../geminiReview";
 import { extractStill } from "../review/media";
 import { probeVideo } from "../media/probe";
-import { reviewVideo as measuredReview } from "../review/review";
+import { findSlugVideo, reviewVideo as measuredReview } from "../review/review";
 import { formatInputs, reelForRender } from "../reelCut/store";
 import { applyEvents, hashBytes, hashFileOrNull, readRecord } from "../filmAcceptance/store";
 import type { AcceptanceEvent } from "../filmAcceptance/machine";
@@ -264,17 +264,9 @@ export async function runFormatRound(req: RoundRequest, round: number, config: A
   deps.onProgress(`[round ${round} ${format}] rendering ${slug}`);
   let rendered: string;
   if (req.skipRender) {
-    const candidates = [
-      path.join(pkg, "renders", `${format}.mp4`),
-      path.join(pkg, "renders", `${slug}-${format}.mp4`),
-      path.join(pkg, `${format}.mp4`),
-      path.join(pkg, `${slug}-${format}.mp4`),
-      path.resolve(__dirname, "../../out", `${slug}-${format}.mp4`),
-      path.resolve(__dirname, "../../out", `${format}.mp4`),
-    ];
-    const found = candidates.find((c) => fs.existsSync(c));
+    const found = findSlugVideo(slug, format);
     if (!found) {
-      throw new AllCheckError(`no rendered video for "${slug}": looked in ${path.join(pkg, "renders")} and fallback out/`);
+      throw new AllCheckError(`no rendered video for "${slug}": checked the title library, ${path.join(pkg, "renders")} and fallback out/`);
     }
     rendered = found;
   } else {

@@ -4,6 +4,7 @@
  * Used by: editor/vite.config.ts export routes and backend/exportJobs.test.ts.
  */
 
+import path from "node:path";
 import type { Film } from "../src/dl/schema";
 import type { ExportJobSnapshot } from "./exportJobTypes";
 import {
@@ -25,7 +26,8 @@ export interface ExportJobInput {
   durationInFrames: number;
   filename: string;
   outPath: string;
-  downloadUrl: string;
+  downloadUrl?: string;
+  deliver?: boolean;
   prepare?: (film: Film) => Promise<Film>;
   onMaster?: (master: MasterResult, film: Film) => string | void;
   /** Runs once after the final export file is atomically published (never on cancel or failure). */
@@ -135,6 +137,7 @@ export function createExportJobs(deps: ExportJobDeps = {}) {
           format: input.format,
           outPath: input.outPath,
           profile: "final",
+          ...(input.deliver ? { delivery: { title: input.filmTitle } } : {}),
         },
         deps.renderer?.() ?? createNativeRenderer({}, deps),
         {
@@ -181,7 +184,13 @@ export function createExportJobs(deps: ExportJobDeps = {}) {
       job.settled = machine
         .run()
         .then(
-          () => {},
+          ({ output }) => {
+            if (output.delivery) {
+              snapshot.delivery = output.delivery;
+              snapshot.filename = path.basename(output.path);
+              snapshot.downloadUrl = `/api/export/${snapshot.id}/download`;
+            }
+          },
           (error) => {
             if (machine.state === "failed")
               snapshot.error =

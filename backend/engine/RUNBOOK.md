@@ -128,8 +128,8 @@ bun run backend -- engine-test "<prompt>" --engine ssh-wangp --seconds 5
       "totalFrames": 144, "delayFrames": 30, "fullScreenHero": true }`
 3. `public/gpu_robot_arm/` is gitignored (repo convention for frame sequences);
    the frames stay local, the film data references them.
-4. `bun run validate` then `aideos render` (the active film, drawn by the native renderer, to
-   `videos/<slug>/renders/long.mp4`).
+4. `bun run validate` then `aideos render` (the active film, drawn by the native renderer and
+   delivered to the title library, `~/Movies/AIDeos/<Title>/<Title>.mp4`).
 
 ## Politeness and disk hygiene
 

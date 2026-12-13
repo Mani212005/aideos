@@ -12,7 +12,7 @@ import path from "path";
 import { execFileSyncBounded } from "./proc";
 import dotenv from "dotenv";
 import type { Film } from "../src/dl/schema";
-import { draftStopAfter, type DesignMode, type ProductionFormat, type ProductionProgress, type ProductionStage, type ProductionRequest } from "./pipeline/types";
+import { draftStopAfter, type DesignMode, type ProductionFormat, type ProductionProgress, type ProductionStage, type ProductionRequest, type RenderedOutput } from "./pipeline/types";
 import type { DirectorRequest } from "./pipeline/director";
 import type { TtsBackendName } from "./tts";
 import type { VcdLanguagePreference } from "./vcdClient";
@@ -61,8 +61,8 @@ const NPM = process.platform === "win32" ? "npm.cmd" : "npm";
 const RENDER_TIMEOUT_MS = 2 * 60 * 60_000;
 
 const FORMATS = {
-  long: { script: "render", label: "long (1920x1080) -> videos/<slug>/renders/long.mp4" },
-  reel: { script: "render:reel", label: "reel (1080x1920) -> videos/<slug>/renders/reel.mp4" },
+  long: { script: "render", label: "long (1920x1080) -> the title library" },
+  reel: { script: "render:reel", label: "reel (1080x1920) -> the title library" },
 } as const;
 
 /** Keeps the hand-written explanation that makes this file readable. */
@@ -230,7 +230,7 @@ export interface FilmCliOptions {
   title?: string;
   slug?: string;
   formats: string;
-  out: string;
+  out?: string;
   broll?: boolean;
   brollEngine: string;
   brollClips: string;
@@ -266,6 +266,7 @@ export function buildFilmProductionRequest(
     slug: options.slug,
     formats: options.formats.split(",").map((f) => f.trim()).filter(Boolean) as ProductionFormat[],
     outDir: options.out,
+    deliver: options.finalExport,
     broll: Boolean(options.broll),
     brollEngine: options.brollEngine,
     brollMaxClips: Number(options.brollClips),
@@ -285,6 +286,18 @@ export function buildFilmProductionRequest(
   };
 }
 
+// Prints the owner's receipt for a delivered master, or technical facts for an explicit render output.
+function printProductionOutput(output: RenderedOutput): void {
+  if (output.delivery) {
+    console.log(`  ${output.format}: ${JSON.stringify(output.delivery)}`);
+    return;
+  }
+  console.log(
+    `  ${output.format}: ${path.relative(ROOT, output.path)} ` +
+    `(${output.width}x${output.height}, ${output.durationSec.toFixed(2)}s, ${(output.sizeBytes / 1024 / 1024).toFixed(1)} MB)`,
+  );
+}
+
 program
   .command("film")
   .description(
@@ -295,7 +308,7 @@ program
   .option("--title <title>", "film title; also the source of the package slug")
   .option("--slug <slug>", "package slug under videos/ (lowercase letters, digits, dashes)")
   .option("--formats <list>", "comma-separated formats to render", "long,reel")
-  .option("--out <dir>", "where the finished mp4s land", "out")
+  .option("--out <dir>", "where the finished mp4s land instead of the title library (never replaces an existing file)")
   .option("--broll", "generate b-roll footage on the GPU and wire it into the film")
   .option("--broll-engine <name>", "which VideoEngine renders b-roll", "ssh-wangp")
   .option("--broll-clips <n>", "maximum number of b-roll clips", "4")
@@ -339,13 +352,7 @@ program
       for (const clip of result.brollClips) {
         console.log(`  b-roll ${clip.shotId}: ${path.relative(ROOT, clip.path)} (${clip.durationSec.toFixed(2)}s)`);
       }
-      for (const output of result.outputs) {
-        console.log(
-          `  ${output.format}: ${path.relative(ROOT, output.path)} ` +
-            `(${output.width}x${output.height}, ${output.durationSec.toFixed(2)}s, ` +
-            `${(output.sizeBytes / 1024 / 1024).toFixed(1)} MB)`,
-        );
-      }
+      for (const output of result.outputs) printProductionOutput(output);
       if (result.warnings.length > 0) {
         console.log(`\n  ${result.warnings.length} warning(s):`);
         for (const warning of result.warnings) console.log(`    - ${warning}`);
@@ -382,7 +389,7 @@ export interface DirectCliOptions {
   title?: string;
   slug?: string;
   formats: string;
-  out: string;
+  out?: string;
   broll?: boolean;
   brollEngine: string;
   brollClips: string;
@@ -414,6 +421,7 @@ export function buildDirectorRequest(
     slug: options.slug,
     formats: options.formats.split(",").map((f) => f.trim()).filter(Boolean) as ProductionFormat[],
     outDir: options.out,
+    deliver: options.finalExport,
     broll: Boolean(options.broll),
     brollEngine: options.brollEngine,
     brollMaxClips: Number(options.brollClips),
@@ -443,7 +451,7 @@ program
   .option("--title <title>", "film title; overrides the one the director drafts for itself")
   .option("--slug <slug>", "package slug under videos/ (lowercase letters, digits, dashes)")
   .option("--formats <list>", "comma-separated formats to render", "long,reel")
-  .option("--out <dir>", "where the finished mp4s land", "out")
+  .option("--out <dir>", "where the finished mp4s land instead of the title library (never replaces an existing file)")
   .option("--broll", "generate b-roll footage on the GPU and wire it into the film")
   .option("--broll-engine <name>", "which VideoEngine renders b-roll", "ssh-wangp")
   .option("--broll-clips <n>", "maximum number of b-roll clips", "4")
@@ -490,13 +498,7 @@ program
       for (const clip of result.brollClips) {
         console.log(`  b-roll ${clip.shotId}: ${path.relative(ROOT, clip.path)} (${clip.durationSec.toFixed(2)}s)`);
       }
-      for (const output of result.outputs) {
-        console.log(
-          `  ${output.format}: ${path.relative(ROOT, output.path)} ` +
-            `(${output.width}x${output.height}, ${output.durationSec.toFixed(2)}s, ` +
-            `${(output.sizeBytes / 1024 / 1024).toFixed(1)} MB)`,
-        );
-      }
+      for (const output of result.outputs) printProductionOutput(output);
       if (result.warnings.length > 0) {
         console.log(`\n  ${result.warnings.length} warning(s):`);
         for (const warning of result.warnings) console.log(`    - ${warning}`);

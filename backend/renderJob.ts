@@ -15,6 +15,7 @@ import { ensureRetimedAudio } from "./audio";
 import { assertVideoDeliverable, declaredPlainGround } from "./deliveryGround";
 import { masterAudio, type MasterResult } from "./masterAudio";
 import { describeVideo } from "./pipeline/render";
+import { deliverMaster, fileDigest, prepareDeliveryRoot } from "./deliveredMaster";
 import { assertFilmRights } from "./assets/rightsGate";
 import { buildRightsManifest, deriveHookRights, rightsManifestPath, writeRightsManifest, type RightsManifest } from "./assets/rightsOutputs";
 
@@ -89,6 +90,10 @@ export interface RenderRequest {
   outPath: string;
   profile: RenderProfile;
   frames?: [number, number];
+  /** The source film's title for a finished cut published to the title library. */
+  delivery?: { title: string };
+  /** Publish to an explicitly chosen outPath without replacing: an identical existing render counts as done, different bytes are refused. */
+  noReplace?: boolean;
 }
 
 export interface RenderContext {
@@ -199,6 +204,38 @@ function abortableDelay(ms: number, signal: AbortSignal): Promise<void> {
   });
 }
 
+// Names the records that travel beside a published MP4, in the order they are published.
+function sidecarPaths(outPath: string): string[] {
+  return [`${outPath}.master.json`, rightsManifestPath(outPath), `${outPath}.render.json`];
+}
+
+// Publishes an attempt to an explicitly chosen path without ever replacing an existing file or its records.
+async function publishWithoutReplacing(request: RenderRequest, attemptPath: string): Promise<void> {
+  const existing = fs.lstatSync(request.outPath, { throwIfNoEntry: false });
+  const records = sidecarPaths(request.outPath).map((target, index) => ({ target, attempt: sidecarPaths(attemptPath)[index] }));
+  const fresh = records.filter(({ attempt }) => fs.existsSync(attempt));
+  if (!existing) {
+    const orphan = records.find(({ target }) => fs.lstatSync(target, { throwIfNoEntry: false }));
+    if (orphan) {
+      throw new Error(`Refusing to publish ${request.outPath}: ${orphan.target} already exists beside a missing MP4; move it or choose another output directory`);
+    }
+    fs.renameSync(attemptPath, request.outPath);
+  } else {
+    if (!existing.isFile()) throw new Error(`Refusing to replace the existing ${request.outPath}: it is not a regular file`);
+    const [kept, rendered] = [await fileDigest(request.outPath), await fileDigest(attemptPath)];
+    if (kept !== rendered) {
+      throw new Error(
+        `Refusing to replace the existing ${request.outPath} with different bytes (kept sha256 ${kept.slice(0, 12)}, new render ${rendered.slice(0, 12)}); ` +
+        "the existing file and its records were kept. Move it or choose another output directory",
+      );
+    }
+  }
+  // Identical bytes are already published, so only a record that is still missing is added.
+  for (const { target, attempt } of fresh) {
+    if (!fs.lstatSync(target, { throwIfNoEntry: false })) fs.renameSync(attempt, target);
+  }
+}
+
 /**
  * Takes a cross-process publication lock with Node only (proper-lockfile), so it works on Linux and macOS
  * with no external binary. The holder keeps its lock fresh while alive; a crashed holder is reclaimed after
@@ -292,6 +329,11 @@ export function createRenderJob(
     let attemptRequest = request;
     try {
       checkCancelled();
+      if (request.delivery && (request.profile !== "final" || request.frames)) {
+        throw new Error("Title delivery requires a complete final render");
+      }
+      // A title library that delivery cannot use fails now with its reason, not after the full render.
+      if (request.delivery) prepareDeliveryRoot();
       if (request.format !== "long" && request.format !== "reel")
         throw new Error(
           `Invalid format "${request.format}". Supported formats are: long, reel`,
@@ -336,7 +378,7 @@ export function createRenderJob(
       checkCancelled();
       options.onMaster?.(master, request.film);
       const probed = await services.probe(request.format, attemptRequest.outPath);
-      const output = { ...probed, path: request.outPath };
+      let output: RenderedOutput = { ...probed, path: request.outPath };
       checkCancelled();
       move("probed");
       checkCancelled();
@@ -368,25 +410,35 @@ export function createRenderJob(
       if (rightsManifest) writeRightsManifest(rightsManifestPath(attemptRequest.outPath), rightsManifest);
       await cleanup();
       checkCancelled();
+      if (request.delivery) {
+        output = await deliverMaster(request.film.id, request.delivery.title, attemptRequest.outPath, request.format, controller.signal);
+        fs.rmSync(attemptDir, { recursive: true, force: true });
+        move("done");
+        return { output, master, filmHash };
+      }
       const releasePublication = await acquirePublicationLock(
         request.outPath,
         controller.signal,
       );
       try {
         checkCancelled();
-        const attemptMasterReport = `${attemptRequest.outPath}.master.json`;
-        if (fs.existsSync(attemptMasterReport))
-          fs.renameSync(attemptMasterReport, `${request.outPath}.master.json`);
-        else fs.rmSync(`${request.outPath}.master.json`, { force: true });
-        // A render that uses user assets leaves the list of what was cleared beside it; one that does not leaves no stale list from an earlier render.
-        if (rightsManifest)
-          fs.renameSync(rightsManifestPath(attemptRequest.outPath), rightsManifestPath(request.outPath));
-        else fs.rmSync(rightsManifestPath(request.outPath), { force: true });
-        fs.renameSync(
-          `${attemptRequest.outPath}.render.json`,
-          `${request.outPath}.render.json`,
-        );
-        fs.renameSync(attemptRequest.outPath, request.outPath);
+        if (request.noReplace) {
+          await publishWithoutReplacing(request, attemptRequest.outPath);
+        } else {
+          const attemptMasterReport = `${attemptRequest.outPath}.master.json`;
+          if (fs.existsSync(attemptMasterReport))
+            fs.renameSync(attemptMasterReport, `${request.outPath}.master.json`);
+          else fs.rmSync(`${request.outPath}.master.json`, { force: true });
+          // A render that uses user assets leaves the list of what was cleared beside it; one that does not leaves no stale list from an earlier render.
+          if (rightsManifest)
+            fs.renameSync(rightsManifestPath(attemptRequest.outPath), rightsManifestPath(request.outPath));
+          else fs.rmSync(rightsManifestPath(request.outPath), { force: true });
+          fs.renameSync(
+            `${attemptRequest.outPath}.render.json`,
+            `${request.outPath}.render.json`,
+          );
+          fs.renameSync(attemptRequest.outPath, request.outPath);
+        }
       } finally {
         await releasePublication();
       }

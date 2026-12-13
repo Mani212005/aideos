@@ -52,8 +52,10 @@ export interface ProductionRequest {
   formats?: ProductionFormat[];
   /** Render only this inclusive frame range of each format (a short clip for CI and previews). Omit for the whole film. */
   renderFrames?: [number, number];
-  /** Where the finished mp4s land. Defaults to the video package's renders/ directory (videos/<slug>/renders/). */
+  /** Where the finished mp4s land as <slug>-<format>.mp4 instead of the title library; an existing file is never replaced. */
   outDir?: string;
+  /** Publish full renders to the owner's title library unless outDir is set. Preview ranges use the internal render path. */
+  deliver?: boolean;
   /** Generate B-roll footage on the GPU and wire it into the film. */
   broll?: boolean;
   /** Which VideoEngine renders B-roll. Defaults to ssh-wangp when broll is on. */
@@ -146,6 +148,15 @@ export interface StageRecord {
   owner?: { pid: number; runId: string };
 }
 
+/** The owner-facing record for a title-library master or revision. */
+export interface DeliveryReceipt {
+  title: string;
+  path: string;
+  sha256: string;
+  durationSec: number;
+  evidencePath: string;
+}
+
 /** One rendered deliverable. */
 export interface RenderedOutput {
   format: ProductionFormat;
@@ -155,6 +166,7 @@ export interface RenderedOutput {
   fps: number;
   durationSec: number;
   sizeBytes: number;
+  delivery?: DeliveryReceipt;
   /** Codec facts read from the delivered video stream. */
   videoStream?: {
     codec: string;

@@ -130,10 +130,10 @@ Films are narrated with your cloned voice (the voice of choice). Start the local
 ### 4. Render Video Deliverables
 Render the active video package to MP4:
 ```bash
-# Render 16:9 landscape explainer film (videos/<slug>/renders/long.mp4)
+# Deliver a 16:9 explainer (~/Movies/AIDeos/<Title>/<Title>.mp4)
 bun run render
 
-# Render 9:16 vertical companion reel (videos/<slug>/renders/reel.mp4)
+# Deliver a 9:16 short (~/Movies/AIDeos/<Title>/<Title> - Vertical.mp4)
 bun run render:reel
 ```
 
@@ -178,7 +178,7 @@ Run deterministic quality checks against the Good Video rubric:
 bun run review -- my-video
 
 # Multimodal video evaluation with Gemini 3.8 Flash (9.0+ quality bar)
-aideos gemini-review videos/my-video/renders/long.mp4
+aideos gemini-review "$HOME/Movies/AIDeos/My Video/My Video.mp4"
 ```
 
 ---

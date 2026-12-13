@@ -63,8 +63,11 @@ event, carrying the stage, its status, a human-readable message, an optional 0..
 the stage, and milliseconds since the run began.
 
 Rendered paths are returned in `result.outputs`. By default they are written inside the video
-package at `videos/<slug>/renders/<format>.mp4`. When `ProductionRequest.outDir` is set, each file
-is written as `<outDir>/<slug>-<format>.mp4` instead.
+package at `videos/<slug>/renders/<format>.mp4`. With `ProductionRequest.deliver` (CLI `--final-export`,
+MCP `finalExport`), full renders are published to the title library instead and each output carries a
+`delivery` receipt; see [Final delivery](WORKFLOW.md#final-delivery). When `ProductionRequest.outDir` is set,
+each file is written as `<outDir>/<slug>-<format>.mp4` instead, without replacing an existing file (see
+[Final delivery](WORKFLOW.md#final-delivery) for reruns).
 
 The shared render lifecycle, profile policy, cancellation behavior, and render sidecar format are
 documented in the [RenderJob reference](RENDER_JOB.md). The render stage draws every format with the native

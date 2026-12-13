@@ -231,8 +231,8 @@ the others with margin, and the rubric's 95% caption target is not met even by A
 `aideos gemini-review <video.mp4>` evaluates a rendered mp4 video with native Gemini 3.8 Flash video and audio understanding.
 
 ```bash
-aideos gemini-review videos/hnsw-explainer/renders/long.mp4
-aideos gemini-review videos/hnsw-explainer/renders/reel.mp4 --film videos/hnsw-explainer/film.json
+aideos gemini-review "$HOME/Movies/AIDeos/HNSW Explainer/HNSW Explainer.mp4"
+aideos gemini-review "$HOME/Movies/AIDeos/HNSW Explainer/HNSW Explainer - Vertical.mp4" --film videos/hnsw-explainer/film.json
 aideos gemini-review videoA.mp4 --pairwise videoB.mp4
 aideos gemini-review video.mp4 --json > review.json
 ```
