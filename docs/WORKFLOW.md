@@ -157,12 +157,19 @@ SHA-256, runtime and evidence location. Evidence is under the library's hidden `
 directory. Drafts, source assets and review contact sheets remain in the video package. Set
 `AIDEOS_DELIVERY_DIR` to use a different library root. The library volume must support hard links
 (for example ext4, btrfs or APFS); on a volume that refuses them, delivery stops with
-`DELIVERY_VOLUME_UNSUPPORTED` and leaves existing files untouched. `aideos film` and
-`aideos direct` with `--out <dir>` (MCP `outDir`) skip the library and write `<slug>-<format>.mp4`
-into that directory instead, refusing to replace an existing file.
+`DELIVERY_VOLUME_UNSUPPORTED` and leaves existing files untouched. Delivery does not follow a
+symbolic link at the library root: before rendering it stops with `DELIVERY_ROOT_SYMLINK`, names the
+real folder, and asks you to set `AIDEOS_DELIVERY_DIR` to it.
+
+`aideos film` and `aideos direct` with `--out <dir>` (MCP `outDir`) skip the library and write
+`<slug>-<format>.mp4` into that directory instead. They never replace an existing file or its
+records. A rerun that renders identical bytes counts as done and only adds records that are still
+missing. Different bytes are refused and the existing file is kept. Records left beside a moved
+MP4 are refused too.
 
 `aideos review <slug>` and `aideos all-check <slug> --skip-render` use the most recent output of
-each format: the latest title delivery or the newer package render.
+each format: the latest title delivery or the newer package render. A delivery only counts while
+the file at its recorded path still matches the receipt's SHA-256.
 
 Mirror the library to the same location on the Mac by preserving the receipt's relative path
 and checking its SHA-256 on both machines. Include `.aideos/titles/` when mirroring into a library
