@@ -26,7 +26,8 @@ aideos review hnsw-explainer --format reel          # explicit format (long or r
 aideos review path/to/video.mp4 --film film.json --words voiceover_words.json
 aideos review video.mp4 --words script.json        # narration text only: caption match and number grounding, no timings
 aideos review hnsw-explainer --format reel --pacing-profile reel-fast   # opt-in reel pace window (up to 240 wpm)
-bun run review -- <slug|mp4> [--format long|reel] [--pacing-profile reel-fast] [--json] [--no-ocr] [--out dir]
+aideos review path/to/launch.mp4 --film film.json --stage-profile kinetic-launch   # opt-in stage window for a kinetic launch film
+bun run review -- <slug|mp4> [--format long|reel] [--pacing-profile reel-fast] [--stage-profile kinetic-launch] [--json] [--no-ocr] [--out dir]
 ```
 
 Exit code: `0` all gates passed, `1` a gate failed, `2` the review could not run (missing file,
@@ -106,6 +107,36 @@ Criterion 9 reviews every format at the [house pace](GOOD_VIDEO.md#house-pace) (
 decision): 145 to 215 words per minute, a mean beat of at most 10 s (shorter is fine and is the intent), no pause
 over 0.6 s and no story hold over 2.5 s. The window is 1.2x the 120 to 180 wpm it replaced. The numbers come from
 `src/dl/pacingProfile.ts`, not from the calibration videos.
+
+### Kinetic launch stage profile (opt-in)
+
+Criterion 1 is calibrated on explainers: one stage that transforms, a layout that correlates 0.65 with two seconds
+earlier, at most 2.2 stage clears per 30 s. A kinetic launch film restages on every feature on purpose, so each
+feature is a different composition. A film opts into the `kinetic-launch` window by declaring
+`stageProfile: "kinetic-launch"` (in `design/design.json`, which `aideos design build` copies into the film, or in the
+film itself), or a review names it (`--stage-profile kinetic-launch`, or `stageProfile` on a `ReviewRequest`, which wins
+over the film; `default` forces the explainer window). Absent, every review uses the explainer window above.
+
+The profile changes only two numbers of criterion 1, in `THRESHOLDS.persistenceProfiles`: the layout-correlation floor
+(0.65 to 0.30) and the stage-clear ceiling (2.2 to 4.0 per 30 s). The element-boundary carry floor (60%), the light-ground
+measure and every other criterion (overlap, pacing, hard cuts, captions) are shared with the default. A report that used it
+records `stageProfile` in the criterion metrics and the window in its thresholds.
+
+Calibrated 2026-12-13 on Bolo Reimagined (long cut, music led), through the same method as the explainer cutoff: keep
+the accepted film on the passing side with room, keep the rejected side failing.
+
+| film | median | clears per 30 s | boundary carry | owner | default | kinetic-launch |
+|---|---|---|---|---|---|---|
+| Bolo Reimagined round 1 (one object, one stage) | 0.94 | 0 | 100% | passes | pass | pass |
+| round 2 d6 (a composition per feature) | 0.344 | 3.6 | 100% | "really, really good" | fail | pass |
+| round 2 d4, d5 (same cut, earlier exports) | 0.33 | 3.6 | 100% | not shown | fail | pass |
+| round 2 d3 (cuts between panels) | 0.25 | 4.2 | 36% | not shown | fail | fail |
+| round 2 d2 (cuts between panels) | 0.21 | 4.2 | 36% | not shown | fail | fail |
+| explainer RAG (recorded) | 0.50 | 5.5 | n/a | rejected | fail | fail |
+
+The evidence is one owner-accepted launch film and its own earlier drafts, so the floor sits 0.044 under the accepted
+cut. Re-measure on the next launch film the owner accepts before tightening either value. The explainer references A, B
+and RAG are not re-run: the default window is untouched and never applies to them (their recorded ordering stands).
 
 ### Reel pacing profile (opt-in)
 

@@ -672,12 +672,14 @@ program
   .option("--out <dir>", "where review.json and the review/ evidence frames are written")
   .option("--no-ocr", "skip the OCR pass (no caption, readability, overlap or grounding checks)")
   .option("--pacing-profile <profile>", "opt-in narration pace window for reel reviews: reel-fast allows up to 240 words per minute (default: 145 to 215)")
+  .option("--stage-profile <profile>", "persistent-stage window: kinetic-launch is for a launch film that restages on every feature (default: the explainer window, or the film's own stageProfile)")
   .option("--json", "print the report as JSON on stdout (progress goes to stderr)")
-  .action(async (target: string, options: { format?: string; film?: string; words?: string; out?: string; ocr: boolean; pacingProfile?: string; json?: boolean }) => {
+  .action(async (target: string, options: { format?: string; film?: string; words?: string; out?: string; ocr: boolean; pacingProfile?: string; stageProfile?: string; json?: boolean }) => {
     const { reviewFormats, formatReview } = await import("./review/review");
     try {
       if (options.format !== undefined && options.format !== "long" && options.format !== "reel") throw new Error("--format must be long or reel");
       if (options.pacingProfile !== undefined && options.pacingProfile !== "default" && options.pacingProfile !== "reel-fast") throw new Error("--pacing-profile must be default or reel-fast");
+      if (options.stageProfile !== undefined && options.stageProfile !== "default" && options.stageProfile !== "kinetic-launch") throw new Error("--stage-profile must be default or kinetic-launch");
       const reports = await reviewFormats({
         target, format: options.format,
         film: options.film,
@@ -685,6 +687,7 @@ program
         outDir: options.out,
         skipOcr: !options.ocr,
         pacingProfile: options.pacingProfile as "default" | "reel-fast" | undefined,
+        stageProfile: options.stageProfile as "default" | "kinetic-launch" | undefined,
         onProgress: (m) => console.error(`[review] ${m}`),
       });
       console.log(options.json ? JSON.stringify(reports.length === 1 ? reports[0] : reports, null, 2) : reports.map(formatReview).join("\n\n"));

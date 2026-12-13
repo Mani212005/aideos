@@ -16,7 +16,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { loadVideoPackage, resolvePackageDir } from "../videoPackageLoader";
 import { evaluateCriteria } from "./criteria";
-import type { PacingProfileName } from "./thresholds";
+import type { PacingProfileName, StageProfileName } from "./thresholds";
 import { detectSilences, extractStill, measureLoudness } from "./media";
 import { probeVideo } from "../media/probe";
 import { prepareCaptionReview } from "./captionRegion";
@@ -46,6 +46,8 @@ export interface ReviewRequest {
   skipOcr?: boolean;
   /** Opt-in narration pace window (for example `reel-fast`); applies to reel reviews only. */
   pacingProfile?: PacingProfileName;
+  /** Persistent-stage window (`kinetic-launch`). Wins over the film's own `stageProfile`; `default` forces the explainer window. */
+  stageProfile?: StageProfileName;
   onProgress?: (message: string) => void;
 }
 
@@ -158,6 +160,11 @@ function recommend(criteria: CriterionResult[]): string[] {
   return [...failed.filter((c) => c.gate), ...failed.filter((c) => !c.gate)].map((c) => `${c.gate ? "[gate] " : ""}${c.name}: ${c.fix}`);
 }
 
+// Picks the persistent-stage window: an explicit request wins, then the film's own declaration, else the explainer default.
+export function resolveStageProfile(requested: StageProfileName | undefined, declared: StageProfileName | undefined): StageProfileName {
+  return requested ?? declared ?? "default";
+}
+
 // Reviews one video end to end and returns the report (and writes it unless asked not to).
 export async function reviewVideo(req: ReviewRequest): Promise<ReviewReport> {
   const target = resolveTarget(req);
@@ -188,7 +195,7 @@ export async function reviewVideo(req: ReviewRequest): Promise<ReviewReport> {
   const loudness = video.hasAudio ? measureLoudness(target.mp4) : null;
   const silences = video.hasAudio ? detectSilences(target.mp4, video.durationSec) : [];
   const musicUnderVoice = audioFilm ? await measureMusicUnderVoice(audioFilm, format, req.onProgress) : undefined;
-  const criteria = evaluateCriteria({ video, render, film, narration, loudness, silences, format, musicUnderVoice, pacingProfile: req.pacingProfile });
+  const criteria = evaluateCriteria({ video, render, film, narration, loudness, silences, format, musicUnderVoice, pacingProfile: req.pacingProfile, stageProfile: resolveStageProfile(req.stageProfile, audioFilm?.stageProfile) });
 
   if (!req.noWrite) attachEvidenceFrames(target.mp4, criteria, target.outDir, video.durationSec, format);
   const scored = criteria.filter((c) => c.score !== null);

@@ -142,6 +142,32 @@ export const THRESHOLDS = {
     default: { wpmMin: HOUSE_PACE.wpmWindow[0], wpmMax: HOUSE_PACE.wpmWindow[1] },
     "reel-fast": { wpmMin: HOUSE_PACE.wpmWindow[0], wpmMax: HOUSE_PACE.reelFastWpmMax },
   },
+  /**
+   * Named persistent-stage windows for criterion 1. `default` mirrors `persistence.medianMin` and
+   * `persistence.clearsPer30sMax` and is what every review uses (the explainer calibration above, unchanged).
+   * `kinetic-launch` is opt-in (a film that declares `stageProfile: "kinetic-launch"`, or a review that names it)
+   * for a launch film that restages on every feature on purpose, so each feature is a different composition and
+   * the layout is not meant to correlate with two seconds earlier the way an explainer's stage does. It changes
+   * only these two numbers. The element-boundary carry floor, the light-ground measure, and every other
+   * criterion (overlap, pacing, hard cuts) are shared with `default`.
+   *
+   * Calibrated 2026-12-13 on Bolo Reimagined (long cut, no voice-over, music led), the one owner-accepted kinetic
+   * launch film. Round 1 (one object on one stage) passed the default gate at median 0.94, 0 clears per 30 s.
+   * Round 2 (a different composition per feature, the cut the owner watched and called "really, really good")
+   * measures median 0.344, 3.6 clears per 30 s (6 in 50 s), and its drafts d4 and d5 sit at 0.328 and 0.329 / 3.6.
+   * The two earlier round 2 drafts with hard cuts between panels, d2 and d3, measure 0.207 and 0.250 / 4.2 and
+   * lose most of their elements across beats (boundary carry 0.36). So:
+   * - medianMin 0.30 sits 0.044 under the accepted cut and 0.05 over the cut-between-panels draft d3.
+   * - clearsPer30sMax 4.0 sits 0.4 over the accepted cut and 0.2 under the cut-between-panels drafts (one clear in
+   *   50 s is 0.6 per 30 s), and stays under the rejected explainer RAG at 5.5, so a stage cleared at RAG's rate fails.
+   * Evidence is one accepted film plus its own earlier drafts: re-measure on the next launch film the owner accepts
+   * before tightening either value. The explainer references A, B and RAG are not re-run for this profile because
+   * the default window is untouched and the profile never applies to them.
+   */
+  persistenceProfiles: {
+    default: { medianMin: 0.65, clearsPer30sMax: 2.2 },
+    "kinetic-launch": { medianMin: 0.3, clearsPer30sMax: 4.0 },
+  },
   loudness: {
     lufsMin: -18,
     lufsMax: -14,
@@ -183,6 +209,9 @@ export const THRESHOLDS = {
     maxInSentenceGapSec: DEFAULT_MAX_IN_SENTENCE_GAP_SEC,
   },
 } as const;
+
+/** Names of the persistent-stage windows in `THRESHOLDS.persistenceProfiles`. */
+export type StageProfileName = keyof typeof THRESHOLDS.persistenceProfiles;
 
 /** Names of the narration pace windows in `THRESHOLDS.pacingProfiles`. */
 export type PacingProfileName = keyof typeof THRESHOLDS.pacingProfiles;

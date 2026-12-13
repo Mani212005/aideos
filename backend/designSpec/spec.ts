@@ -183,6 +183,8 @@ const legacyDesignSchema = z.object({
   }),
   /** The film's one accent colour; everything else uses the locked palette. */
   accent: hex.optional(),
+  /** Opts the film into the `kinetic-launch` persistent-stage window of `aideos review` (see `Film.stageProfile`). Omit for an explainer. */
+  stageProfile: z.enum(["kinetic-launch"]).optional(),
   /**
    * Full-bleed backdrop, the film's own textured ground: SVG artwork, or the illustrated stage's generated plate (a declared
    * picture, with either an authored scale or `fit: "cover"` for both formats), or `{ "plain": "<one-line reason>" }`

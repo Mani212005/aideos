@@ -31,7 +31,7 @@ import {
   type Narration,
 } from "./speech";
 import type { MusicUnderVoice } from "./music";
-import { THRESHOLDS as T, type PacingProfileName } from "./thresholds";
+import { THRESHOLDS as T, type PacingProfileName, type StageProfileName } from "./thresholds";
 import { DELIVERY_CONFIG } from "../../src/dl/delivery";
 import type { CriterionKey, CriterionResult, Evidence, VideoFacts } from "./types";
 
@@ -47,6 +47,8 @@ export interface ReviewInputs {
   musicUnderVoice?: MusicUnderVoice;
   /** Opt-in narration pace window; honoured on reel reviews only, the default window applies otherwise. */
   pacingProfile?: PacingProfileName;
+  /** Persistent-stage window: `default` (explainers) or the opt-in `kinetic-launch`; absent means `default`. */
+  stageProfile?: StageProfileName;
 }
 
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
@@ -72,6 +74,8 @@ function spread(times: number[], n: number): number[] {
 // Criterion 1: one persistent stage (gate).
 function persistentStage(i: ReviewInputs): CriterionResult {
   const { render, film, video } = i;
+  const profile = i.stageProfile ?? "default";
+  const band = T.persistenceProfiles[profile];
   const p = render.persistence;
   // Clears are counted over the seconds the stage was measured: the story on a light ground, the whole video on a dark one.
   const stageSec = render.stage?.storyOnly ? render.stage.measuredSec : video.durationSec;
@@ -92,12 +96,13 @@ function persistentStage(i: ReviewInputs): CriterionResult {
           captionCardExcluded: render.stage.captionCardExcluded,
         }
       : {}),
+    ...(profile === "default" ? {} : { stageProfile: profile }),
   };
-  const threshold = { layoutCorrelationMedianMin: T.persistence.medianMin, stageClearsPer30sMax: T.persistence.clearsPer30sMax, boundaryKeptShareMin: T.persistence.boundaryCarryMin, lightGroundMin: T.persistence.lightGroundMin, lightInkFloor: T.persistence.lightInkFloor };
+  const threshold = { layoutCorrelationMedianMin: band.medianMin, stageClearsPer30sMax: band.clearsPer30sMax, boundaryKeptShareMin: T.persistence.boundaryCarryMin, lightGroundMin: T.persistence.lightGroundMin, lightInkFloor: T.persistence.lightInkFloor };
   if (!p && keptShare === null) return skipped(1, "persistent-stage", "One persistent stage", true, "video too short or flat to correlate layouts, and no film data");
   const failures: string[] = [];
-  if (p && p.median < T.persistence.medianMin) failures.push(`layout correlates ${round(p.median, 2)} with two seconds earlier (needs ${T.persistence.medianMin})`);
-  if (p && per30 > T.persistence.clearsPer30sMax) failures.push(`${render.stageClearTimes.length} stage clears (${round(per30, 1)} per 30 s, max ${T.persistence.clearsPer30sMax})`);
+  if (p && p.median < band.medianMin) failures.push(`layout correlates ${round(p.median, 2)} with two seconds earlier (needs ${band.medianMin})`);
+  if (p && per30 > band.clearsPer30sMax) failures.push(`${render.stageClearTimes.length} stage clears (${round(per30, 1)} per 30 s, max ${band.clearsPer30sMax})`);
   if (keptShare !== null && keptShare < T.persistence.boundaryCarryMin) failures.push(`only ${Math.round(keptShare * 100)}% of beat boundaries keep the previous beat's elements on stage (needs ${Math.round(T.persistence.boundaryCarryMin * 100)}%)`);
   const evidence: Evidence[] = [
     ...spread(render.stageClearTimes, 3).map((t) => ({ t: t + 1, note: `stage cleared around ${round(t, 1)} s: ink coverage collapsed` })),

@@ -768,6 +768,12 @@ export const filmBaseSchema = z.object({
    */
   plainGround: z.object({ reason: z.string().trim().min(1).max(200) }).optional(),
   /**
+   * Opts this film into a named persistent-stage window of `aideos review` (criterion 1). Absent is the explainer
+   * default. `kinetic-launch` is for a launch film that restages on every feature on purpose (backend/review/thresholds.ts
+   * `persistenceProfiles`); it changes only the layout-correlation floor and the stage-clear ceiling.
+   */
+  stageProfile: z.enum(["kinetic-launch"]).optional(),
+  /**
    * Who made this film's design. "agent" and "server-model" are bespoke designs built from
    * videos/<id>/design/design.json and passed by the design check; "templates" means both bespoke
    * paths failed and the studio flags the film as a template fallback. Absent on older films.
