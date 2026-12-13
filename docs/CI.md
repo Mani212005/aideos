@@ -4,13 +4,14 @@ File Description: How aideos is checked - the one command that owns every CI ste
 
 # CI and tests
 
-One command owns the list: **`bun run ci`** (`node scripts/run.mjs scripts/ci.ts`, which runs it on Bun). GitHub Actions and a contributor's laptop use the job
+**`bun run ci`** (`node scripts/run.mjs scripts/ci.ts`, which runs it on Bun) runs the static, unit and journey checks. GitHub Actions and a contributor's laptop use the job
 definitions in `scripts/ci.ts`; the local validation tool (`.no-mistakes.yaml`) selects only the
 `static` job. Platform-dependent steps can be skipped locally with a reason.
-Add a check to `scripts/ci.ts` and it becomes part of the matching job everywhere that job runs.
+Add a portable check to `scripts/ci.ts` and it becomes part of the matching job everywhere that job runs.
+The dedicated lavapipe job installs its pinned Vulkan software driver on an Ubuntu runner.
 
 ```bash
-bun run ci                      # what a pull request runs: static, unit, journeys
+bun run ci                      # runs static, unit and journeys locally
 bun run ci static unit          # named jobs only
 bun run ci --list               # every job and the exact command of every step
 bun run ci journeys --bail      # stop at the first failing step instead of running them all
@@ -30,9 +31,10 @@ runs the npm form. See [Toolchain switch (bun or npm)](#toolchain-switch-bun-or-
 | `changes` | `scripts/ciChanges.mjs`: lists changed files grouped by area, decides whether `journeys` is needed on a pull request and why, and reports a shadow PR risk rating | every PR and push to main |
 | `static` | file headers, every test file is wired, eslint (src, backend, scripts, `editor/src`, `editor/vite.config.ts`, `test_fixtures/stillTalking`), `tsc` root (`scripts/typecheck_tracked.ts`: the root tsconfig's own files and options, narrowed to git-tracked files, so untracked or gitignored scratch such as film packages under `videos/` never fails lint, CI or a release), oxlint editor, editor build (`tsc -b` plus vite), `ruff check`, `ruff format --check` | every PR and push to main |
 | `unit` | warm the system Chrome (`scripts/warmChrome.ts`), `bun run test` (every `*.test.ts` under `backend/` and `scripts/`, found by glob), native Render IR and renderer tests (`cargo test --locked --manifest-path native/Cargo.toml`), `validate` on the example film, `design:check` on the fixture packages, `eval:look` (every committed look plan parses), `eval:visuals`, `performance:check` | every PR and push to main |
+| `lavapipe` | install the pinned Mesa driver, LLVM and Vulkan loader, compare wgpu stage frames to fresh full-resolution CPU renders, and compare the frame hashes from two test processes | every PR and push to main |
 | `journeys` (3 shards) | each shard: install ffmpeg, tesseract and the browser libraries (the pictures journey needs tesseract for the OCR design rule), restore the Rust cache and build the release `aideos-render` (the render jobs of the Three-stage journeys, cel or dots-v1, one performer or several, draw natively), warm the system Chrome (`scripts/warmChrome.ts`), `bun run test:journeys` (real pipeline, character and Three-stage checks, and real renders, including browser journeys for AI edit apply, new-project script save, and screenplay input gating; any todo case fails the job) and `bun run smoke:studio` (real studio: scrub, split, undo and redo, autosave, reload); the three shards split these between them (see [Journeys shards](#journeys-shards)) | every push to main, and every PR except one that only changes docs, skills or license |
 | `nightly` | `scripts/nightly_budget.ts`: the whole Iona film, wide and reel, drawn by the native renderer, with budgets on wall time, peak memory, peak temp disk and output size | 03:17 UTC and on demand, never on a PR |
-| `all-green` | fails unless `changes`, `static` and `unit` succeeded and `journeys` succeeded or was skipped because `changes` said it is not needed (every shard: the job result is the aggregate of its legs) | every PR and push, the one check to require |
+| `all-green` | requires `changes`, `static`, `unit` and `lavapipe` to succeed. Every journey shard must succeed when `changes` classifies journeys as needed. Otherwise a skipped journeys job is accepted. | every PR and push, the one check to require |
 
 Reviewers that need a login (agy, Gemini, the all-check loop) are not part of CI. Their gate is
 the measured `aideos review` and the Gemini round described in [REVIEW.md](REVIEW.md), run by the
@@ -113,7 +115,7 @@ and nowhere else. `scripts/ciJourneyShards.ts` plans the split and is the single
   install `ffmpeg` (the journeys shards also install the headless Chrome libraries). APT packages
   are cached across runs under `/home/runner/.apt-cache` with retry-hardened installs through one composite action, `.github/actions/setup-apt` (detailed under
   [Runner hardening and red-main alert](#runner-hardening-and-red-main-alert)).
-* The `unit` job restores the Cargo registry and `native/target` cache through the `.github/actions/restore-rust-cache` composite action (key: OS, the exact `rustc` version and `native/Cargo.lock`; the `journeys` shards share one `release` cache, `unit` has its own `test` cache because it also holds the debug test build), builds the release
+* The `unit` job restores the Cargo registry and `native/target` cache through the `.github/actions/restore-rust-cache` composite action (key: OS, the exact `rustc` version and `native/Cargo.lock`; the `journeys` shards share one `release` cache, `unit` has its own `test` cache because it also holds the debug test build, and `lavapipe` has a `wgpu-stage` cache for its release Vulkan tests), builds the release
   `aideos-render` and `aideos-encode` (the review and design-check helpers measure caption words, draw design-check stills and mix D6 stems with them), runs the Rust
   Render IR and renderer tests, and installs `tesseract-ocr` so OCR features run without skipping.
 * The `unit` job and every `journeys` shard start by warming the system Chrome (`scripts/warmChrome.ts`): it reads
@@ -245,7 +247,7 @@ script) to inspect pull request changes using `git diff --name-only --no-renames
   .github, root) with file counts and path lists published to the GitHub Actions job summary.
 * **Job decisions (gating)**: Classifies whether a pull request needs the `journeys` suite, and
   `ci.yml` skips it when the classifier marks it `false` (the `journeys` job has `needs: changes` and
-  `if: needs.changes.outputs.journeys == 'true'`). `static`, `unit` and `changes` always run. A job is skippable only
+  `if: needs.changes.outputs.journeys == 'true'`). `static`, `unit`, `lavapipe` and `changes` always run. A job is skippable only
   when its result cannot depend on the changed paths:
   * `journeys` skips only for documentation (`*.md` other than the runtime-read `docs/DIRECTOR_GUIDE.md`,
     `characters/README.md` and anything under `test_fixtures/`, `examples/`, `backend/journeys/`), `LICENSE` and
@@ -253,7 +255,7 @@ script) to inspect pull request changes using `git diff --name-only --no-renames
     `backend/geminiReview/facts`.
   * Pushes to main, manual runs, a git error, an empty diff and diffs over 300 files run everything, as does any
     unknown path and any change under `.github/` or to a lockfile.
-  * `all-green` still runs on every run (`if: always()`), requires `changes`, `static` and `unit` to succeed, and
+  * `all-green` still runs on every run (`if: always()`), requires `changes`, `static`, `unit` and `lavapipe` to succeed, and
     accepts a skipped `journeys` only when the `changes` output for it is `false`. A skipped job
     with no such output, a failed or cancelled job, or a failed `changes` job fails it.
 * **PR risk rating (D5 shadow mode)**: Classifies the risk level of the pull request into `High`,
@@ -278,8 +280,8 @@ script) to inspect pull request changes using `git diff --name-only --no-renames
 
 ## Runner hardening and red-main alert
 
-* **APT caching and retry with timeouts**: Every apt install in `ci.yml` and `nightly.yml` goes through the one `.github/actions/setup-apt` composite action (input: `packages`). The workflow restores
-  and saves `/home/runner/.apt-cache` via `actions/cache@v4`; the action installs with `-o Dir::Cache::Archives=/home/runner/.apt-cache`.
+* **APT caching and retry with timeouts**: Every apt install in `ci.yml` and `nightly.yml` goes through the one `.github/actions/setup-apt` composite action (inputs: `packages`, and `allow-downgrades` for the `lavapipe` job's pinned versions older than the runner image). The `unit`, `journeys` and nightly jobs restore
+  and save `/home/runner/.apt-cache` via `actions/cache@v4`; the action installs with `-o Dir::Cache::Archives=/home/runner/.apt-cache`.
   The action uses three attempts, 80-second per-command timeouts, 20-second HTTP and HTTPS request
   timeouts, increasing 20/40-second backoff, and `-o Acquire::Retries=3`. When the runner's mirror list
   uses Azure's Ubuntu archive, the step adds `archive.ubuntu.com` as a lower-priority fallback. Each

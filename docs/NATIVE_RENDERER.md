@@ -523,9 +523,11 @@ The Vulkan target is flipped in y to align its sample coverage with the GL patte
 Vulkan rasterizer. The CPU raster's SwiftShader depth rule for dots is documented below.
 
 The test runs on Linux with Mesa's lavapipe Vulkan ICD by default. Set `AIDEOS_STAGE_TEST_ADAPTER=hardware`
-to run the same full-resolution CPU comparison on a Vulkan hardware adapter. The Mesa and LLVM versions are not
-pinned yet: a pinned lavapipe CI job, and the renderer selection for the CLI, video export and preview, are later
-slices. Today only a Rust caller selects the wgpu stage.
+to run the same full-resolution CPU comparison on a Vulkan hardware adapter. The required `lavapipe` CI job
+uses only the lavapipe ICD and pins Mesa to `24.0.5-1ubuntu1`, LLVM to `1:17.0.6-9ubuntu1` and the Vulkan loader
+to `1.3.275.0-1build1` from the Ubuntu 24.04 release archive. It compares each full-resolution GPU frame to its CPU
+render and checks the ordered SHA-256 hashes of the lavapipe RGBA frames across two separate test processes.
+The renderer selection for the CLI, video export and preview is a separate slice. A Rust caller can select wgpu today.
 
 ```bash
 cargo test --locked --release --manifest-path native/Cargo.toml -p aideos-render \
