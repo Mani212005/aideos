@@ -5,7 +5,8 @@
  * access and no terminal, hands the studio's aideos MCP endpoint over in `session/new` (never in the agent's global config),
  * streams the agent's updates as run events, answers every permission request through the approval policy, and stops the run
  * with a protocol cancel first and the process group second. The studio only asks the agent to load the owner's stored sign-in
- * (ACP `authenticate` with the launch row's method, when the agent advertises it); it never drives a login, never changes an
+ * (ACP `authenticate` with the launch row's method, when the agent advertises it, on Linux only, with no display or browser
+ * variables in its environment so the call cannot open a sign-in page); it never drives a login, never changes an
  * account and never turns on an "approve everything" mode: a signed-out agent ends the run with the one command to sign in.
  * Inputs and outputs: a prompt, scratch folder, studio MCP url, environment and abort signal -> run events and one outcome.
  * Used by: backend/agentRun/runner.ts, backend/agentRun/agentRun.test.ts.
@@ -28,6 +29,18 @@ const VERSION_TIMEOUT_MS = 10 * 1000;
 const AUTH_REQUIRED_CODE = -32000;
 /** An agent also reports a missing sign-in as an internal error whose message says no browser is available to sign in. */
 const NO_BROWSER_PATTERN = /no browser is available/i;
+/**
+ * Variables a program reads to find a display or a browser. They are removed from an ACP agent's environment so `authenticate`
+ * can only load a stored sign-in: a signed-out agy 1.5.30 opened a Google sign-in page and waited on it when DISPLAY was set,
+ * and failed `authenticate` at once without it, while a signed-in one still loaded its sign-in from the keyring.
+ */
+const BROWSER_ENV = ["DISPLAY", "WAYLAND_DISPLAY", "BROWSER"];
+/**
+ * True where removing those variables is known to stop the browser (Linux). macOS and Windows open a browser without them, so
+ * the driver sends `authenticate` only here; elsewhere a signed-in agy loads its stored sign-in during `session/new` anyway and a
+ * signed-out one answers it with -32000, which ends the run with the sign-in hint.
+ */
+const AUTHENTICATE_WITHOUT_BROWSER = process.platform === "linux";
 
 // Flattens a config option's choices, which an agent may group, into plain values.
 function configValues(option: { options?: unknown }): string[] {
@@ -45,6 +58,11 @@ function isSignInError(error: unknown): boolean {
   const failure = error as { code?: unknown; message?: unknown };
   if (failure?.code === AUTH_REQUIRED_CODE) return true;
   return typeof failure?.message === "string" && NO_BROWSER_PATTERN.test(failure.message);
+}
+
+// The agent's environment for an ACP run: the per-agent clean-up plus no way to find a display or a browser.
+function acpEnvironment(options: DriverRunOptions): NodeJS.ProcessEnv {
+  return Object.fromEntries(Object.entries(agentEnvironment(options.agent, options.env)).filter(([name]) => !BROWSER_ENV.includes(name.toUpperCase())));
 }
 
 // Reads the dotted version the agent program prints for `--version`, or "" when it cannot be read.
@@ -93,7 +111,7 @@ export const acpDriver: AgentDriver = {
       child = spawn(launch.command, [...launch.args], {
         cwd: options.scratch,
         detached: process.platform !== "win32",
-        env: agentEnvironment(options.agent, options.env),
+        env: acpEnvironment(options),
         stdio: ["pipe", "pipe", "pipe"],
       });
     } catch (error) {
@@ -221,15 +239,15 @@ export const acpDriver: AgentDriver = {
           // No client file access and no terminal: the agent's own sandboxed tools stay in charge, and the studio serves none.
           clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false },
         });
-        const version = init.agentInfo?.version || (await programVersion(launch.command, agentEnvironment(options.agent, options.env), signal));
+        const version = init.agentInfo?.version || (await programVersion(launch.command, acpEnvironment(options), signal));
         if (isOlderThan(version, launch.minVersion)) {
           return { ok: false, stop: "error", exitCode: null, output: `${label} ${version} is older than ${launch.minVersion}`, hint: `update ${label} to ${launch.minVersion} or newer` };
         }
         const entry = mcpEntry(launch, options.mcpUrl, init.agentCapabilities?.mcpCapabilities?.http === true);
         if (!entry) return { ok: false, stop: "error", exitCode: null, output: `${label} does not take an HTTP MCP server and no stdio relay is built yet` };
 
-        const signedOut: RunOutcome = { ok: false, stop: "needs_sign_in", exitCode: null, output: `${label} is signed out`, hint: `${label} is signed out. Run \`${launch.signInHint}\` in a terminal, then run the task again.` };
-        if (init.authMethods?.some((method) => method.id === launch.authMethodId)) {
+        const signedOut: RunOutcome = { ok: false, stop: "needs_sign_in", exitCode: null, output: `${label} is signed out`, hint: `Run \`${launch.signInHint}\` in a terminal, then run the task again.` };
+        if (AUTHENTICATE_WITHOUT_BROWSER && init.authMethods?.some((method) => method.id === launch.authMethodId)) {
           try {
             await ctx.request("authenticate", { methodId: launch.authMethodId });
           } catch (error) {
