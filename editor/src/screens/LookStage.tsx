@@ -4,6 +4,7 @@
  * Used by: editor/src/App.tsx.
  */
 
+import { useStudioReadOnly } from "../state/studioAccess";
 import { useEffect, useState } from "react";
 import type { BackgroundPreset, Film } from "../../../src/dl/schema";
 import { DesignView } from "../components/DesignView";
@@ -22,6 +23,7 @@ export interface LookStageProps {
 
 /** The Look lens: picture, Ask, look plan, accent, background and the shots. */
 export function LookStage({ film, commit, accent, onAccentChange, notify }: LookStageProps) {
+  const readOnly = useStudioReadOnly();
   // The shot that Ask applies to. It follows the shot list and the Shot select.
   const [shotId, setShotId] = useState(film.shots[0]?.id ?? "");
   // Keep the chosen shot valid when the film changes under it.
@@ -42,10 +44,14 @@ export function LookStage({ film, commit, accent, onAccentChange, notify }: Look
         topPanel={
           <>
             <LookAsk film={film} shotId={shotId} onShotChange={setShotId} notify={notify} />
-            <LookFootage film={film} shotId={shotId} commit={commit} />
+            {!readOnly ? <LookFootage film={film} shotId={shotId} commit={commit} /> : null}
           </>
         }
-        choicesPanel={<LookChoices film={film} accent={accent} onAccentChange={onAccentChange} onBackgroundChange={setBackground} />}
+        choicesPanel={
+          <fieldset disabled={readOnly} className="contents disabled:[&_button]:cursor-default">
+            <LookChoices film={film} accent={accent} onAccentChange={onAccentChange} onBackgroundChange={setBackground} />
+          </fieldset>
+        }
       />
     </div>
   );

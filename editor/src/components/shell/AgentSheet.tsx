@@ -5,6 +5,7 @@
  */
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { LocalStudioGuide } from "./LocalStudioGuide";
 import { Bot, Square, Trash2, X } from "lucide-react";
 import { Button, Input, Note, Spinner, cn } from "../ui";
 
@@ -143,7 +144,7 @@ function useTrace(open: boolean): { steps: TraceStep[]; clear: () => void } {
 }
 
 /** The header button and the Agent sheet. */
-export function AgentSheet() {
+export function AgentSheet({ onLocalChange }: { onLocalChange: (local: boolean | null) => void }) {
   const [status, setStatus] = useState<AgentStatus | null>(null);
   const [open, setOpen] = useState(false);
   const [pick, setPick] = useState<Agent | null>(null);
@@ -156,11 +157,14 @@ export function AgentSheet() {
   // Reads the agent status (null when the studio is out of reach).
   const refresh = useCallback(async () => {
     try {
-      setStatus(await agentRequest("GET"));
+      const next = await agentRequest("GET");
+      setStatus(next);
+      onLocalChange(next.local === true);
     } catch {
       setStatus(null);
+      onLocalChange(null);
     }
-  }, []);
+  }, [onLocalChange]);
 
   // Refresh every 2 s while the sheet is open or a task runs, else every 15 s for the header dot.
   const running = Boolean(status?.running);
@@ -215,8 +219,9 @@ export function AgentSheet() {
   };
 
   const working = Boolean(status?.running);
-  const phaseWord = working ? "Working" : status?.agent ? "Ready" : "None";
-  const dot = working ? "bg-info animate-pulse" : status?.agent ? "bg-success" : "bg-ink-mute";
+  const remote = status && !status.local;
+  const phaseWord = remote ? "Read-only" : working ? "Working" : status?.agent ? "Ready" : "None";
+  const dot = remote ? "bg-ink-mute" : working ? "bg-info animate-pulse" : status?.agent ? "bg-success" : "bg-ink-mute";
   const changed = pick !== null && (pick !== status?.agent || model.trim() !== (status?.model ?? ""));
 
   return (
@@ -249,7 +254,7 @@ export function AgentSheet() {
                 <Note tone="danger">The studio server is out of reach.</Note>
               ) : !status.local ? (
                 <Note tone="info">
-                  The studio runs your coding agent on the machine it runs on. Open the studio there at http://localhost:{window.location.port || "3001"} to pick an agent.
+                  <LocalStudioGuide purpose="use an agent" />
                 </Note>
               ) : (
                 <section className="flex flex-col gap-3">
@@ -284,7 +289,7 @@ export function AgentSheet() {
                     {status.queued ? `, ${status.queued} waiting` : ""}
                   </p>
                   <div>
-                    <Button size="sm" onClick={() => void cancel()} disabled={busy}>
+                    <Button size="sm" onClick={() => void cancel()} disabled={busy || !status.local}>
                       <Square className="h-3.5 w-3.5" /> Cancel
                     </Button>
                   </div>
@@ -305,7 +310,7 @@ export function AgentSheet() {
                 <div className="flex items-center justify-between">
                   <h3 className="font-sans text-xs font-semibold text-ink-soft">Work</h3>
                   {trace.steps.length > 0 ? (
-                    <Button tone="ghost" size="xs" onClick={trace.clear} title="Clear">
+                    <Button tone="ghost" size="xs" onClick={trace.clear} title="Clear" disabled={status?.local !== true}>
                       <Trash2 className="h-3 w-3" /> Clear
                     </Button>
                   ) : null}

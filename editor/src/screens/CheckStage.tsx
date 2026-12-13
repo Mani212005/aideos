@@ -4,6 +4,7 @@
  * Used by: editor/src/App.tsx.
  */
 
+import { useStudioReadOnly } from "../state/studioAccess";
 import { useMemo } from "react";
 import type { Film } from "../../../src/dl/schema";
 import { deliveryGaps } from "../../../backend/deliveryGate";
@@ -111,6 +112,7 @@ function verdictHint(view: CheckView): string {
 
 /** The Check lens: verdict, gates, fix list and Export. */
 export function CheckStage({ film, renderFilm, format, durationInFrames, validation, hasVisibleVisuals, exportJob, onGoTo }: CheckStageProps) {
+  const readOnly = useStudioReadOnly();
   const load = useAcceptanceCheck(renderFilm, format);
   const view = load.status === "ready" ? load.view : null;
 
@@ -234,13 +236,17 @@ export function CheckStage({ film, renderFilm, format, durationInFrames, validat
             <Panel>
               <PanelHeader title="Export" />
               <PanelBody scroll={false}>
-                <CheckExport
-                  exportJob={exportJob}
-                  film={renderFilm}
-                  format={format}
-                  durationInFrames={durationInFrames}
-                  blockedReason={blocking?.text ?? null}
-                />
+                {readOnly ? (
+                  <Note tone="info">Export is available in local Studio.</Note>
+                ) : (
+                  <CheckExport
+                    exportJob={exportJob}
+                    film={renderFilm}
+                    format={format}
+                    durationInFrames={durationInFrames}
+                    blockedReason={blocking?.text ?? null}
+                  />
+                )}
               </PanelBody>
             </Panel>
           </div>

@@ -4,6 +4,7 @@
  * Used by: editor/src/App.tsx.
  */
 
+import { useStudioReadOnly } from "../../state/studioAccess";
 import type { Film } from "../../../../src/dl/schema";
 import { useFilmStates } from "../../state/useFilmStates";
 import { Card, Panel, Skeleton, cn } from "../ui";
@@ -19,14 +20,17 @@ export interface FilmsHomeProps {
 
 /** The home screen: Start box on top, the films below. */
 export function FilmsHome({ filmIds, openId, onOpen, onStarted }: FilmsHomeProps) {
+  const readOnly = useStudioReadOnly();
   const states = useFilmStates(filmIds, true);
 
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-y-auto p-3 sm:p-workspace" data-testid="films-home">
       <div className="mx-auto flex w-full max-w-[720px] flex-col gap-4">
-        <Panel className="p-panel">
-          <StartBox filmIds={filmIds} onStarted={onStarted} />
-        </Panel>
+        {!readOnly ? (
+          <Panel className="p-panel">
+            <StartBox filmIds={filmIds} onStarted={onStarted} />
+          </Panel>
+        ) : null}
         <h1 className="font-title text-lg font-semibold text-ink">Films</h1>
         <span role="status" className="sr-only">
           {filmIds.some((id) => !states[id] || states[id].status === "loading") ? "Loading film statuses..." : ""}

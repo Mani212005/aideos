@@ -137,12 +137,13 @@ async function persistFilm(film: Film, baseRev: string | null): Promise<PersistR
 }
 
 // The pointer is a convenience. A failed update must not discard a successfully opened project.
-async function rememberActiveFilm(id: string): Promise<void> {
+async function rememberActiveFilm(id: string, readOnly: boolean): Promise<void> {
   try {
     localStorage.setItem("aideos_active_film_id", id);
   } catch (error) {
     console.warn("[Studio] Could not remember the film in this browser", error);
   }
+  if (readOnly) return;
   try {
     const response = await fetch("/api/active-film", {
       method: "POST",
@@ -204,7 +205,7 @@ function withMeasurements(current: Film, incoming: Film): Film {
 }
 
 /** Project-wide editor state: the open film, its history, persistence and status messages. */
-export function useFilmProject(initialFilm: Film, knownFilmIds: string[]): FilmProject {
+export function useFilmProject(initialFilm: Film, knownFilmIds: string[], readOnly: boolean): FilmProject {
   const [history, setHistory] = useState<HistoryEntry[]>([
     { film: initialFilm, label: "Opened project", at: Date.now() },
   ]);
@@ -344,11 +345,11 @@ export function useFilmProject(initialFilm: Film, knownFilmIds: string[]): FilmP
   /** Record a new film state as one labelled, undoable step and schedule an autosave. */
   const commit = useCallback(
     (next: Film, label: string) => {
-      if (syncRef.current.phase === "loading") return; // Input is disabled while the film loads.
+      if (readOnly || syncRef.current.phase === "loading") return; // Input is disabled while the film loads.
       pushHistory(next, label);
       dispatchSync({ type: "edited" });
     },
-    [dispatchSync, pushHistory],
+    [dispatchSync, pushHistory, readOnly],
   );
 
   /** Make the open film another writer's film (project switch or registration): history restarts, the machine is told the revision. */
@@ -422,6 +423,7 @@ export function useFilmProject(initialFilm: Film, knownFilmIds: string[]): FilmP
   /** Save the film the machine is ready to save, after any request in flight has settled. */
   const saveWhenReady = useCallback(
     async (announce: boolean): Promise<SaveOutcome> => {
+      if (readOnly) return { ok: false, reason: "This Studio is read-only." };
       if (inFlightSave.current) await inFlightSave.current;
       const phase = syncRef.current.phase;
       if (phase === "conflict") {
@@ -432,7 +434,7 @@ export function useFilmProject(initialFilm: Film, knownFilmIds: string[]): FilmP
       if (phase === "loading") return { ok: false, reason: "The film is still loading." };
       return runSave(announce);
     },
-    [notify, runSave],
+    [notify, readOnly, runSave],
   );
 
   /** Write the current film to disk through the dev server. */
@@ -506,11 +508,11 @@ export function useFilmProject(initialFilm: Film, knownFilmIds: string[]): FilmP
     async (id: string): Promise<boolean> => {
       if (!(await settleBeforeLeaving())) return false;
       if (!(await loadFilm(id, null))) return false;
-      await rememberActiveFilm(id);
+      await rememberActiveFilm(id, readOnly);
       notify("info", `Opened ${id}`);
       return true;
     },
-    [loadFilm, notify, settleBeforeLeaving],
+    [loadFilm, notify, readOnly, settleBeforeLeaving],
   );
 
   /** Add a newly created project to the switcher and open it. */
@@ -519,10 +521,10 @@ export function useFilmProject(initialFilm: Film, knownFilmIds: string[]): FilmP
       setFilmIds((prev) => Array.from(new Set([next.id, ...prev])));
       if (!(await settleBeforeLeaving())) return false;
       if (!(await loadFilm(next.id, next))) return false;
-      await rememberActiveFilm(next.id);
+      await rememberActiveFilm(next.id, readOnly);
       return true;
     },
-    [loadFilm, settleBeforeLeaving],
+    [loadFilm, readOnly, settleBeforeLeaving],
   );
 
   // Restore the project list and the last active project on mount.

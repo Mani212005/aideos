@@ -4,6 +4,7 @@
  * Used by: editor/src/screens/LookStage.tsx.
  */
 
+import { useStudioReadOnly } from "../state/studioAccess";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Bot, RotateCcw } from "lucide-react";
 import type { Film } from "../../../src/dl/schema";
@@ -46,6 +47,7 @@ export interface LookAskProps {
 
 /** The chosen shot as a looping picture, with the one Ask input under it. */
 export function LookAsk({ film, shotId, onShotChange, notify }: LookAskProps) {
+  const readOnly = useStudioReadOnly();
   const [text, setText] = useState("");
   const [requests, setRequests] = useState<AskRequest[]>([]);
   const [sending, setSending] = useState(false);
@@ -99,7 +101,7 @@ export function LookAsk({ film, shotId, onShotChange, notify }: LookAskProps) {
 
   // Sends the text to the agent as a design task for the chosen shot.
   const send = async () => {
-    if (!text.trim() || !shotId || sending) return;
+    if (readOnly || !text.trim() || !shotId || sending) return;
     setSending(true);
     try {
       const res = await fetch(`/api/design/${film.id}/shots/${shotId}/motion`, {
@@ -156,7 +158,7 @@ export function LookAsk({ film, shotId, onShotChange, notify }: LookAskProps) {
               </option>
             ))}
           </Select>
-          {agent?.online ? (
+          {readOnly ? null : agent?.online ? (
             <Badge tone="success" icon={<Bot className="h-3 w-3" />}>
               {agent.label ?? "Agent"}
             </Badge>
@@ -198,11 +200,11 @@ export function LookAsk({ film, shotId, onShotChange, notify }: LookAskProps) {
           <Input
             value={text}
             onChange={(e) => setText(e.target.value)}
-            placeholder={`Ask: change ${shotId || "a shot"}...`}
+            placeholder={readOnly ? "Ask is available in local Studio" : `Ask: change ${shotId || "a shot"}...`}
             aria-label="Ask"
-            disabled={sending}
+            disabled={readOnly || sending}
           />
-          <Button type="submit" tone="primary" size="sm" disabled={sending || !text.trim() || !shotId}>
+          <Button type="submit" tone="primary" size="sm" disabled={readOnly || sending || !text.trim() || !shotId}>
             {sending ? <Spinner /> : null}
             Ask
           </Button>
@@ -213,7 +215,7 @@ export function LookAsk({ film, shotId, onShotChange, notify }: LookAskProps) {
             <Badge tone={STATE_TONE[last.state]}>{STATE_LABEL[last.state]}</Badge>
             {last.message ? <span className="min-w-0 flex-1 font-mono text-xs leading-snug text-ink-soft">{last.message}</span> : null}
             {undoable ? (
-              <Button size="xs" onClick={() => void undo(last.id)} title="Put back the design from before this Ask.">
+              <Button size="xs" disabled={readOnly} onClick={() => void undo(last.id)} title="Put back the design from before this Ask.">
                 <RotateCcw className="h-3 w-3" />
                 Undo
               </Button>

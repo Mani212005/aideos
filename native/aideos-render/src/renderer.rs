@@ -1,5 +1,5 @@
 //! File Description: The public renderer: loads a Render IR and its package's assets once (SVG artwork parsed into the retained model, vendored fonts, caption phrases per format), checks what the IR loader cannot (asset files exist inside the package, declared element ids exist in the artwork, every SVG text resolves to a vendored font), then renders any frame of either format on Skia's CPU rasterizer, the deterministic reference, with Chrome's text contrast and gamma. A frame is a pure function of (IR, assets, format, frame number), so frames render in any order and a cold render is byte-identical to a warm one.
-//! Inputs and outputs: an IR file or `RenderIr` plus the package directory -> `Renderer`; (format, frame) -> `RenderedFrame` (straight-alpha RGBA8) and its PNG bytes, the same pixels drawn into a reused raster surface (the video encoder and the preview worker), or I420; (format, frame) -> the caption cards that frame draws; caption words -> their widths in the captions' font. A `stage3d` node (the Three stage, `aideos.render/2`) loads its mesh asset here and is drawn by the CPU rasterizer in `raster::stage3d`; an `image` node (a picture, `aideos.render/3`, on the stage or the underlay, and from `aideos.render/11` in the overlay) has its image decoded here once, refused unless its bytes match the pinned sha256 and its size the declared one.
+//! Inputs and outputs: an IR file or `RenderIr`, its package directory and an optional stage backend -> `Renderer`; (format, frame) -> `RenderedFrame` (straight-alpha RGBA8), PNG or I420; (format, frame) -> caption cards; caption words -> widths in the captions' font. The Three stage loads its mesh here for the CPU or Vulkan rasterizer. Images are decoded once and checked against their pinned sha256 and declared size.
 //! Used by: the `aideos-render` CLI (src/main.rs), the video encoder (src/video.rs), the Studio preview worker (src/preview.rs) and tests/*.rs.
 
 use std::collections::BTreeMap;
@@ -108,6 +108,86 @@ impl RenderedFrame {
         let data = skia_safe::png_encoder::encode_pixmap(&pixmap, &Default::default())
             .ok_or_else(|| RenderError::Skia("PNG encoding failed".into()))?;
         Ok(data.as_bytes().to_vec())
+    }
+}
+
+/// Selects the rasterizer for the Three stage.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum StageBackend {
+    /// Draws with the CPU reference rasterizer.
+    #[default]
+    Cpu,
+    /// Draws on a Vulkan hardware adapter.
+    Vulkan,
+    /// Draws on Mesa's Vulkan software adapter.
+    Lavapipe,
+}
+
+impl StageBackend {
+    /// Parses the stage backend name used by the native CLI.
+    pub fn parse(name: &str) -> Option<Self> {
+        match name {
+            "cpu" => Some(Self::Cpu),
+            "vulkan" => Some(Self::Vulkan),
+            "lavapipe" => Some(Self::Lavapipe),
+            _ => None,
+        }
+    }
+
+    /// Returns the stage backend name used by the native CLI.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Cpu => "cpu",
+            Self::Vulkan => "vulkan",
+            Self::Lavapipe => "lavapipe",
+        }
+    }
+}
+
+/// The stage context shared by the renderers drawing a video.
+#[derive(Clone)]
+pub(crate) struct StageRaster {
+    #[cfg(feature = "wgpu-stage")]
+    gpu: Option<Arc<crate::StageGpu>>,
+}
+
+impl StageRaster {
+    /// Opens the requested stage adapter once and reports any initialization failure.
+    pub(crate) fn open(backend: StageBackend) -> Result<Self, RenderError> {
+        #[cfg(feature = "wgpu-stage")]
+        let gpu = match backend {
+            StageBackend::Cpu => None,
+            StageBackend::Vulkan => Some(crate::StageAdapter::Hardware),
+            StageBackend::Lavapipe => Some(crate::StageAdapter::Lavapipe),
+        }
+        .map(crate::StageGpu::new)
+        .transpose()
+        .map_err(RenderError::Stage3d)?
+        .map(Arc::new);
+
+        #[cfg(not(feature = "wgpu-stage"))]
+        if backend != StageBackend::Cpu {
+            return Err(RenderError::Stage3d(format!(
+                "the {} stage backend requires a build with --features wgpu-stage",
+                backend.name()
+            )));
+        }
+
+        Ok(Self {
+            #[cfg(feature = "wgpu-stage")]
+            gpu,
+        })
+    }
+
+    /// Installs this stage on a loaded renderer.
+    pub(crate) fn attach(self, renderer: Renderer) -> Renderer {
+        #[cfg(feature = "wgpu-stage")]
+        let renderer = {
+            let mut renderer = renderer;
+            renderer.loaded.stage_gpu = self.gpu;
+            renderer
+        };
+        renderer
     }
 }
 
@@ -429,6 +509,11 @@ impl Renderer {
             },
             package_dir: package_dir.to_path_buf(),
         })
+    }
+
+    /// Opens and selects the requested backend for the Three stage.
+    pub fn with_stage_backend(self, backend: StageBackend) -> Result<Self, RenderError> {
+        Ok(StageRaster::open(backend)?.attach(self))
     }
 
     /// Selects wgpu for the Three stage of this renderer.

@@ -37,6 +37,7 @@ import { Badge, Button, Skeleton, SkeletonRows } from "./ui";
 import { usePaneDelivery, type PaneDeliveryView } from "../state/paneDelivery";
 import { autoPromptBadge, createSingleFlight } from "../state/autoPromptState";
 import { generateAgentPrompt } from "../../../backend/scriptIntake";
+import { useStudioReadOnly } from "../state/studioAccess";
 import { useFilmSave } from "../state/FilmSaveContext";
 import { readStory } from "../state/readStory";
 import { readResponseJson } from "../state/readResponseJson";
@@ -220,6 +221,7 @@ function StoryParagraphRow({
   onAddBelow: () => void;
   onRemove: () => void;
 }) {
+  const readOnly = useStudioReadOnly();
   const noteCount = [...paragraph.visual, ...paragraph.onScreen].filter((note) => note.trim()).length;
   const [open, setOpen] = useState<boolean>(noteCount > 0);
   const words = paragraph.narration.split(/\s+/).filter(Boolean).length;
@@ -228,6 +230,7 @@ function StoryParagraphRow({
     <div className="grid grid-cols-1 md:grid-cols-[minmax(0,1fr)_minmax(0,260px)] gap-3 items-start" data-testid="story-paragraph">
       <div className="flex flex-col gap-1">
         <textarea
+          readOnly={readOnly}
           value={paragraph.narration}
           onChange={(e) => onChange({ narration: e.target.value.replace(/\s*\n+\s*/g, " ") })}
           placeholder="Write what the narrator says..."
@@ -240,10 +243,10 @@ function StoryParagraphRow({
           {needsRecording && paragraph.narration.trim() && (
             <span className="font-mono font-semibold text-ink bg-warn/10 border border-warn/40 px-2">needs recording</span>
           )}
-          <button onClick={onAddBelow} className="inline-flex items-center gap-1 hover:text-ink" title="Add a paragraph below">
+          <button disabled={readOnly} onClick={onAddBelow} className="disabled:opacity-40 inline-flex items-center gap-1 hover:text-ink" title="Add a paragraph below">
             <Plus size={11} /> paragraph
           </button>
-          <button onClick={onRemove} className="inline-flex items-center gap-1 hover:text-ink" title="Remove this paragraph">
+          <button disabled={readOnly} onClick={onRemove} className="disabled:opacity-40 inline-flex items-center gap-1 hover:text-ink" title="Remove this paragraph">
             <Trash2 size={11} /> remove
           </button>
         </div>
@@ -264,6 +267,7 @@ function StoryParagraphRow({
             <label className="flex flex-col gap-1 text-xs font-semibold text-ink-soft">
               Visual
               <textarea
+                readOnly={readOnly}
                 value={paragraph.visual.join("\n")}
                 onChange={(e) => onChange({ visual: noteLines(e.target.value) })}
                 placeholder="Your agent fills this in"
@@ -274,6 +278,7 @@ function StoryParagraphRow({
             <label className="flex flex-col gap-1 text-xs font-semibold text-ink-soft">
               On screen
               <textarea
+                readOnly={readOnly}
                 value={paragraph.onScreen.join("\n")}
                 onChange={(e) => onChange({ onScreen: noteLines(e.target.value) })}
                 placeholder="Your agent fills this in"
@@ -296,6 +301,7 @@ export function ScriptEditor({
   onUpdateFilm,
   onNavigateToVideo,
 }: ScriptEditorProps) {
+  const readOnly = useStudioReadOnly();
   const saveFilm = useFilmSave();
   // The story is the editable model; the tagged script is derived from it only when saving or recording,
   // so typing never round-trips through the parser (which would trim a trailing space as it is typed).
@@ -897,7 +903,7 @@ export function ScriptEditor({
         <div className="flex items-center gap-2 flex-wrap">
           <Button
             onClick={handleSaveScript}
-            disabled={saving || loading}
+            disabled={readOnly || saving || loading}
           >
             {saving ? (
               "Saving..."
@@ -910,7 +916,7 @@ export function ScriptEditor({
 
           <Button
             onClick={handleAutoBuildScenes}
-            disabled={buildingScenes || loading || !script.trim()}
+            disabled={readOnly || buildingScenes || loading || !script.trim()}
             tone="select"
             title="Automatically parse timestamped scenes into video shots and dispatch to terminal AI agent"
           >
@@ -928,7 +934,7 @@ export function ScriptEditor({
 
           <Button
             onClick={() => handlePromptAgentDirectly()}
-            disabled={promptingAgent || loading}
+            disabled={readOnly || promptingAgent || loading}
             className="bg-info/10 hover:bg-info/20"
             title="Automatically dispatch current directing prompt into active terminal coding agent in tmux session"
           >
@@ -942,7 +948,7 @@ export function ScriptEditor({
 
           <Button
             onClick={handleGenerateVoiceover}
-            disabled={generating || loading || !script.trim()}
+            disabled={readOnly || generating || loading || !script.trim()}
             tone="primary"
           >
             <Mic size={13} className={generating ? "animate-pulse" : ""} />
@@ -1126,7 +1132,8 @@ export function ScriptEditor({
             <div className="w-full h-full min-h-[380px] p-4 bg-paper overflow-y-auto flex flex-col gap-5" data-testid="story-editor">
               {loading && <SkeletonRows label="Loading the story..." rows={5} />}
 
-              {!loading && story.length === 0 && (
+              {!loading && readOnly && story.length === 0 && <p>This project has no script yet.</p>}
+              {!loading && !readOnly && story.length === 0 && (
                 <div className="flex flex-col gap-3" data-testid="story-empty">
                   <p className="text-sm text-ink">
                     This project has no script yet. Write or paste your story below (paragraphs, and markers like
@@ -1324,6 +1331,7 @@ export function ScriptEditor({
             </p>
 
             <select
+              disabled={readOnly}
               value={selectedVoice}
               onChange={(e) => {
                 userPickedVoiceRef.current = true;

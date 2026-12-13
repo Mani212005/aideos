@@ -1,5 +1,5 @@
-//! File Description: Renders a whole film (or a frame range) of one format to an mp4: worker threads each hold their own `Renderer` and draw frames on the CPU reference raster, convert them to limited-range BT.709 I420, and a reorder buffer hands them in order to the R3 encoder (`aideos_encode::encode`), which encodes through ffmpeg and muxes the film's audio. The audio plan is built from the Render IR's own audio clips, so the IR is the one description of the film. Frames are pure functions of the IR, so the threads need no coordination beyond the frame counter.
-//! Inputs and outputs: an IR path, a package directory, a format, a frame range and encode options -> the mp4 at `out` and a `VideoReport` (frames, wall time, render and encode facts).
+//! File Description: Renders a film or frame range to an mp4. Raster workers share the loaded assets and selected Three-stage context, convert frames to limited-range BT.709 I420, and deliver them in order to the R3 encoder. The encoder muxes the audio clips from the Render IR.
+//! Inputs and outputs: an IR path, package directory, format, frame range, stage backend and encode options -> the mp4 at `out` and a `VideoReport` (frames, wall time, render and encode facts).
 //! Used by: the `aideos-render video` CLI (src/main.rs), backend/nativeRenderer.ts through it, and tests/video.rs.
 
 use std::collections::BTreeMap;
@@ -19,7 +19,7 @@ use aideos_render_ir::types::{Asset, Ease, RenderIr};
 use serde::Serialize;
 
 use crate::eval::Format;
-use crate::renderer::{RenderError, Renderer, SharedAssets};
+use crate::renderer::{RenderError, Renderer, SharedAssets, StageBackend, StageRaster};
 
 /// How to render and encode.
 pub struct VideoOptions {
@@ -198,8 +198,16 @@ struct ParallelSource {
 }
 
 impl ParallelSource {
-    /// Starts `threads` workers, each opening its own renderer (sharing the Three stage and the decoded pictures the probe loaded), drawing frames `first..=last`.
-    fn start(ir_path: &Path, package: &Path, opts: &VideoOptions, frames: (u32, u32), size: (u32, u32), fps: u32, stage: SharedAssets) -> ParallelSource {
+    /// Starts raster workers with their own renderers, sharing the loaded assets and selected stage context.
+    fn start(
+        ir_path: &Path,
+        package: &Path,
+        opts: &VideoOptions,
+        frames: (u32, u32),
+        spec: FrameSpec,
+        assets: SharedAssets,
+        stage: StageRaster,
+    ) -> ParallelSource {
         let (first, last) = frames;
         let threads = opts.threads.max(1);
         let window_size = (threads as u32) * 3;
@@ -209,12 +217,14 @@ impl ParallelSource {
         let mut workers = Vec::new();
         for _ in 0..threads {
             let (tx, counter, window, cancel) = (tx.clone(), counter.clone(), window.clone(), opts.cancel.clone());
-            let (ir_path, package, format, stage) = (ir_path.to_path_buf(), package.to_path_buf(), opts.format, stage.clone());
+            let (ir_path, package, format) = (ir_path.to_path_buf(), package.to_path_buf(), opts.format);
+            let assets = assets.clone();
+            let stage = stage.clone();
             workers.push(std::thread::spawn(move || {
                 // The raster surface is kept between this worker's frames (see `Renderer::render_frame_i420`).
                 let mut scratch: Option<skia_safe::Surface> = None;
-                let renderer = match Renderer::open_shared(&ir_path, Some(&package), stage) {
-                    Ok(r) => r,
+                let renderer = match Renderer::open_shared(&ir_path, Some(&package), assets) {
+                    Ok(r) => stage.attach(r),
                     Err(e) => {
                         let _ = tx.send((counter.load(Ordering::SeqCst), Err(e.to_string())));
                         return;
@@ -235,7 +245,7 @@ impl ParallelSource {
                         }
                         std::thread::sleep(Duration::from_micros(200));
                     }
-                    let mut yuv = vec![0u8; PixelFormat::I420.frame_bytes(size.0, size.1)];
+                    let mut yuv = vec![0u8; spec.frame_bytes()];
                     let result = renderer.render_frame_i420(format, frame, &mut scratch, &mut yuv).map(|()| yuv);
                     if tx.send((frame, result.map_err(|e: RenderError| e.to_string()))).is_err() {
                         return;
@@ -244,13 +254,7 @@ impl ParallelSource {
             }));
         }
         ParallelSource {
-            spec: FrameSpec {
-                width: size.0,
-                height: size.1,
-                fps: Fps { num: fps, den: 1 },
-                pixel_format: PixelFormat::I420,
-                frame_count: u64::from(last - first + 1),
-            },
+            spec,
             first,
             next: first,
             window,
@@ -323,8 +327,19 @@ impl Drop for ParallelSource {
     }
 }
 
-/// Renders frames of one format of the IR at `ir_path` to an mp4 at `out`.
-pub fn render_video(ir_path: &Path, package_dir: Option<&Path>, out: &Path, mut opts: VideoOptions) -> Result<VideoReport, String> {
+/// Renders frames of one format to an mp4 with the CPU reference stage.
+pub fn render_video(ir_path: &Path, package_dir: Option<&Path>, out: &Path, opts: VideoOptions) -> Result<VideoReport, String> {
+    render_video_with_stage_backend(ir_path, package_dir, out, opts, StageBackend::Cpu)
+}
+
+/// Renders frames of one format to an mp4 with the selected Three-stage backend.
+pub fn render_video_with_stage_backend(
+    ir_path: &Path,
+    package_dir: Option<&Path>,
+    out: &Path,
+    mut opts: VideoOptions,
+    stage_backend: StageBackend,
+) -> Result<VideoReport, String> {
     let started = Instant::now();
     let package = match package_dir {
         Some(p) => p.to_path_buf(),
@@ -334,7 +349,7 @@ pub fn render_video(ir_path: &Path, package_dir: Option<&Path>, out: &Path, mut 
     let probe = Renderer::open(ir_path, Some(&package)).map_err(|e| e.to_string())?;
     let size = probe.frame_size(opts.format).map_err(|e| e.to_string())?;
     let ir = probe.ir().clone();
-    let stage = probe.shared_assets();
+    let assets = probe.shared_assets();
     drop(probe);
     let duration = ir.film.duration_frames.0;
     let Some(last_frame) = duration.checked_sub(1) else {
@@ -345,7 +360,15 @@ pub fn render_video(ir_path: &Path, package_dir: Option<&Path>, out: &Path, mut 
         return Err(format!("frames {first}-{last} are not inside the film (frames 0 to {last_frame})"));
     }
     let plan = audio_plan(&ir, &package, first, last)?;
-    let mut source = ParallelSource::start(ir_path, &package, &opts, (first, last), size, ir.film.fps.0, stage);
+    let spec = FrameSpec {
+        width: size.0,
+        height: size.1,
+        fps: Fps { num: ir.film.fps.0, den: 1 },
+        pixel_format: PixelFormat::I420,
+        frame_count: u64::from(last - first + 1),
+    };
+    let stage = StageRaster::open(stage_backend).map_err(|e| e.to_string())?;
+    let mut source = ParallelSource::start(ir_path, &package, &opts, (first, last), spec, assets, stage);
     let mut encode_opts = EncodeOptions::new(opts.profile);
     encode_opts.backend = opts.backend;
     encode_opts.threads = opts.encoder_threads;

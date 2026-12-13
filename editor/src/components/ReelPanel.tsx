@@ -16,6 +16,7 @@ import { Button, Badge, SkeletonRows, Stat } from "./ui";
 import { formatTimecode } from "../utils/time";
 import { FilmPreviewCanvas } from "../preview/FilmPreviewCanvas";
 import { usePreviewController } from "../preview/previewController";
+import { useStudioReadOnly } from "../state/studioAccess";
 
 interface ReelPanelData {
   filmId: string;
@@ -42,6 +43,7 @@ async function responseError(response: Response): Promise<string> {
 
 // Shows the authoritative reel state and lets the owner rebuild or preview it.
 export function ReelPanel({ filmId, onClose, onPreviewStart }: { filmId: string; onClose: () => void; onPreviewStart: () => void }) {
+  const readOnly = useStudioReadOnly();
   const [data, setData] = useState<ReelPanelData | null>(null);
   const [busy, setBusy] = useState(false);
   const [previewing, setPreviewing] = useState(false);
@@ -113,7 +115,7 @@ export function ReelPanel({ filmId, onClose, onPreviewStart }: { filmId: string;
             </div>
             <Stat label="Delivered length" value={`${data.durationSec === null ? "--" : `${formatTimecode(data.durationSec)} / ${data.maxSec}s cap`}`} tone={data.durationSec !== null && data.durationSec > data.maxSec ? "danger" : "ink"} />
             <div className="flex flex-wrap gap-2">
-              <Button size="sm" tone="primary" disabled={busy || !data.writable} title={!data.writable ? "Example films are read-only" : undefined} onClick={() => void rebuild()}>
+              <Button size="sm" tone="primary" disabled={busy || readOnly || !data.writable} title={readOnly ? "Reel rebuilds require local Studio" : !data.writable ? "Example films are read-only" : undefined} onClick={() => void rebuild()}>
                 {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RefreshCw className="h-3.5 w-3.5" />}
                 {busy ? "Rebuilding..." : "Rebuild reel"}
               </Button>

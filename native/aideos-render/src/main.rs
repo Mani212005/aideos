@@ -1,5 +1,5 @@
-//! File Description: The `aideos-render` command line: renders one frame of a Render IR file to a PNG on the deterministic CPU rasterizer (or, built with the `gpu` feature and given `--gpu`, on an EGL OpenGL surface); `video` renders a whole film or a frame range to an mp4 through the R3 encoder; `measure` reports text widths and line metrics with the renderer's own fonts; `check` loads a film and its assets exactly as a render would and draws nothing (the renderer choice asks it before rendering); `preview` runs the Studio preview worker on stdin and stdout.
-//! Inputs and outputs: `aideos-render <ir.json> --frame N [--format long|reel] [--package DIR] [--gpu] --out frame.png` -> the PNG and one line on stdout; `aideos-render video <ir.json> --format F --out x.mp4 [...]` -> the mp4, progress lines and a JSON report; `aideos-render measure <request.json>` -> JSON on stdout; `aideos-render check <ir.json> [--package DIR]` -> `ok ...` or the refusal; `aideos-render preview` -> one reply per request line until stdin closes (src/preview.rs). Exit 0 on success, 1 when loading, rendering or encoding fails, 2 on a usage error.
+//! File Description: The `aideos-render` CLI draws a still or video with the selected Three-stage backend, measures text, validates packages, and runs the Studio preview worker.
+//! Inputs and outputs: Render IR and render options -> a PNG and summary or an mp4 and JSON report. A measure request -> JSON. A package check -> ok or refusal. A preview request -> one reply per input line. Exit codes are 0 for success, 1 for a render or load error and 2 for a usage error.
 //! Used by: people and agents rendering stills, backend/nativeRenderer.ts (including text measurement for backend/renderIr/emit.ts), backend/preview/previewWorker.ts (the Studio preview), tests/cli.rs, tests/video.rs and tests/measure.rs.
 
 use std::path::{Path, PathBuf};
@@ -9,26 +9,31 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use aideos_encode::{BackendChoice, Profile};
-use aideos_render::video::{render_video, VideoOptions};
-use aideos_render::{Format, Renderer};
+use aideos_render::video::{render_video_with_stage_backend, VideoOptions};
+use aideos_render::{Format, Renderer, StageBackend};
 
 /// The usage text.
-const USAGE: &str = "usage: aideos-render <ir.json> --frame N [--format long|reel] [--package DIR] [--gpu] --out frame.png
+const USAGE: &str = "usage: aideos-render <ir.json> --frame N [--format long|reel] [--package DIR]
+                     [--gpu] [--stage-backend cpu|vulkan|lavapipe] --out frame.png
 
 Renders one frame of an aideos.render Render IR (/1 to /6) to a PNG.
   --frame N        frame number, 0 to durationFrames - 1
   --format F       long (16:9) or reel (9:16); defaults to long when declared, else reel
   --package DIR    directory asset paths resolve against; defaults to the IR file's directory
-  --gpu            draw on the GPU (needs a build with --features gpu and an EGL driver)
+  --gpu            use Skia's EGL GPU surface (needs --features gpu and an EGL driver)
+  --stage-backend  draw the Three stage with cpu, vulkan hardware or lavapipe (CPU by default)
   --out FILE       where to write the PNG
 
        aideos-render video <ir.json> --format long|reel --out film.mp4 [--package DIR] [--frames A-B]
                      [--profile draft|review|final] [--backend auto|software|vaapi|videotoolbox]
-                     [--threads N] [--encoder-threads N]
+                     [--threads N] [--encoder-threads N] [--stage-backend cpu|vulkan|lavapipe]
 
-Renders frames A to B (inclusive; the whole film by default) on the CPU reference raster with N
+Renders frames A to B (inclusive; the whole film by default) with N
 worker threads (default: the machine's parallelism) and encodes them with the film's audio clips.
 Prints `frames D/T` progress lines, then one JSON report.
+
+For stills and video, AIDEOS_STAGE_BACKEND supplies the choice when --stage-backend is absent.
+The Vulkan choices need a build with --features wgpu-stage and the corresponding Vulkan driver.
 
        aideos-render measure <request.json>
 
@@ -52,7 +57,28 @@ struct Args {
     format: Option<Format>,
     package: Option<PathBuf>,
     gpu: bool,
+    stage_backend: StageBackend,
     out: PathBuf,
+}
+
+/// Parses a stage choice and names the source of an invalid value.
+fn parse_stage_backend(source: &str, value: &str) -> Result<StageBackend, String> {
+    StageBackend::parse(value)
+        .ok_or_else(|| format!("{source} accepts cpu, vulkan or lavapipe. Got {value:?}"))
+}
+
+/// Uses the explicit choice, then the environment, then the CPU reference.
+fn resolve_stage_backend(explicit: Option<StageBackend>) -> Result<StageBackend, String> {
+    if let Some(backend) = explicit {
+        return Ok(backend);
+    }
+    match std::env::var("AIDEOS_STAGE_BACKEND") {
+        Ok(value) => parse_stage_backend("AIDEOS_STAGE_BACKEND", &value),
+        Err(std::env::VarError::NotPresent) => Ok(StageBackend::Cpu),
+        Err(std::env::VarError::NotUnicode(_)) => {
+            Err("AIDEOS_STAGE_BACKEND must be valid UTF-8".into())
+        }
+    }
 }
 
 /// Parses the command line, or returns the message to print with the usage.
@@ -62,6 +88,7 @@ fn parse_args(raw: Vec<String>) -> Result<Args, String> {
     let mut format = None;
     let mut package = None;
     let mut gpu = false;
+    let mut stage_backend = None;
     let mut out = None;
     let mut it = raw.into_iter();
     while let Some(arg) = it.next() {
@@ -84,6 +111,9 @@ fn parse_args(raw: Vec<String>) -> Result<Args, String> {
             "--package" => package = Some(PathBuf::from(value("--package")?)),
             "--out" => out = Some(PathBuf::from(value("--out")?)),
             "--gpu" => gpu = true,
+            "--stage-backend" => {
+                stage_backend = Some(parse_stage_backend(&arg, &value(&arg)?)?);
+            }
             "-h" | "--help" => return Err(String::new()),
             s if s.starts_with("--") => return Err(format!("unknown option {s}")),
             s if ir.is_none() => ir = Some(PathBuf::from(s)),
@@ -96,6 +126,7 @@ fn parse_args(raw: Vec<String>) -> Result<Args, String> {
         format,
         package,
         gpu,
+        stage_backend: resolve_stage_backend(stage_backend)?,
         out: out.ok_or("missing --out")?,
     })
 }
@@ -103,7 +134,9 @@ fn parse_args(raw: Vec<String>) -> Result<Args, String> {
 /// Renders the requested frame and writes the PNG.
 fn run(args: Args) -> Result<String, String> {
     let started = Instant::now();
-    let renderer = Renderer::open(&args.ir, args.package.as_deref()).map_err(|e| e.to_string())?;
+    let renderer = Renderer::open(&args.ir, args.package.as_deref())
+        .and_then(|renderer| renderer.with_stage_backend(args.stage_backend))
+        .map_err(|e| e.to_string())?;
     let format = args
         .format
         .unwrap_or(if renderer.ir().formats.long.is_some() {
@@ -121,14 +154,18 @@ fn run(args: Args) -> Result<String, String> {
     let png = frame.encode_png().map_err(|e| e.to_string())?;
     std::fs::write(&args.out, png)
         .map_err(|e| format!("cannot write {}: {e}", args.out.display()))?;
+    let compositor = if args.gpu { "gpu" } else { "cpu" };
+    let stage = match args.stage_backend {
+        StageBackend::Cpu => String::new(),
+        backend => format!(", stage {}", backend.name()),
+    };
     Ok(format!(
-        "wrote {} ({}x{}, {}, frame {}, {}) in {} ms",
+        "wrote {} ({}x{}, {}, frame {}, {compositor}{stage}) in {} ms",
         args.out.display(),
         frame.width,
         frame.height,
         format.name(),
         args.frame,
-        if args.gpu { "gpu" } else { "cpu" },
         started.elapsed().as_millis()
     ))
 }
@@ -160,6 +197,7 @@ struct VideoArgs {
     frames: Option<(u32, u32)>,
     profile: Profile,
     backend: BackendChoice,
+    stage_backend: StageBackend,
     threads: usize,
     encoder_threads: Option<u32>,
 }
@@ -178,6 +216,7 @@ fn parse_video_args(raw: Vec<String>) -> Result<VideoArgs, String> {
     let mut frames = None;
     let mut profile = Profile::Final;
     let mut backend = BackendChoice::Auto;
+    let mut stage_backend = None;
     let mut threads = std::thread::available_parallelism().map_or(4, |n| n.get());
     let mut encoder_threads = None;
     let mut it = raw.into_iter();
@@ -202,6 +241,9 @@ fn parse_video_args(raw: Vec<String>) -> Result<VideoArgs, String> {
             "--backend" => {
                 let v = value("--backend")?;
                 backend = BackendChoice::parse(&v).ok_or_else(|| format!("--backend: {v:?} is not auto, software, vaapi or videotoolbox"))?;
+            }
+            "--stage-backend" => {
+                stage_backend = Some(parse_stage_backend(&arg, &value(&arg)?)?);
             }
             "--threads" => {
                 let v = value("--threads")?;
@@ -228,6 +270,7 @@ fn parse_video_args(raw: Vec<String>) -> Result<VideoArgs, String> {
         frames,
         profile,
         backend,
+        stage_backend: resolve_stage_backend(stage_backend)?,
         threads,
         encoder_threads,
     })
@@ -236,7 +279,7 @@ fn parse_video_args(raw: Vec<String>) -> Result<VideoArgs, String> {
 /// Renders and encodes a film, printing progress lines and the JSON report.
 fn run_video(args: VideoArgs) -> Result<String, String> {
     let mut last_printed = 0u64;
-    let report = render_video(
+    let report = render_video_with_stage_backend(
         &args.ir,
         args.package.as_deref(),
         &args.out,
@@ -255,6 +298,7 @@ fn run_video(args: VideoArgs) -> Result<String, String> {
                 }
             })),
         },
+        args.stage_backend,
     )?;
     serde_json::to_string_pretty(&report).map_err(|e| e.to_string())
 }

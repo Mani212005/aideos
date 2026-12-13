@@ -17,7 +17,8 @@ Aideos runs as a decoupled two-service architecture:
 |                  Vercel (Frontend Studio)                   |
 |  - Static React / Vite SPA built from editor/               |
 |  - High-performance global CDN distribution                 |
-|  - Rewrites /api/* and /videos/* to Render backend URL      |
+|  - Rewrites /api/*, /videos/* and example artwork           |
+|    (/examples/<slug>/visuals/*) to Render backend URL       |
 +------------------------------+------------------------------+
                                |
                                | (Proxied HTTP & SSE Streams)

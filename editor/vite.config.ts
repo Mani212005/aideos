@@ -788,6 +788,19 @@ function setupApiMiddlewares(server: { middlewares: any; httpServer?: { address(
           res.setHeader('Cache-Control', 'no-cache');
         }
 
+        // Shipped films name artwork under examples/. Never substitute a personal package or the SPA.
+        if (url.startsWith('/examples/') && (req.method === 'GET' || req.method === 'HEAD')) {
+          const rel = safeDecodeURIComponent(url.slice('/examples/'.length));
+          const file = rel && /^[a-z0-9-]+\/visuals\/[\w.-]+\.(svg|png|jpe?g)$/i.test(rel)
+            ? resolveInside(examplesDir, rel) : null;
+          if (file && fs.statSync(file, { throwIfNoEntry: false })?.isFile()) {
+            serveFileWithRange(req, res, file);
+          } else {
+            res.writeHead(404).end();
+          }
+          return;
+        }
+
         // Serve self-contained video package assets (footage, voiceover, script) directly
         // from videos/<slug>/ on disk. staticFile('videos/<slug>/...') resolves to this
         // same URL path under Vite's publicDir, but Vite's own static middleware won't
