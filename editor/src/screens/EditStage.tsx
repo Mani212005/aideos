@@ -193,13 +193,13 @@ export function EditStage({
                 <FileText className="h-4 w-4" />
                 Open Words
               </Button>
-              <Button size="md" disabled={readOnly} active={reelOpen} onClick={() => setReelOpen((open) => !open)}>
+              <Button size="md" active={reelOpen} onClick={() => setReelOpen((open) => !open)}>
                 <Clapperboard className="h-4 w-4" />Reel controls
               </Button>
             </div>
           }
         />
-        {!readOnly && reelOpen ? <ReelPanel key={film.id} filmId={film.id} onClose={() => setReelOpen(false)} onPreviewStart={() => preview.pause()} /> : null}
+        {reelOpen ? <ReelPanel key={film.id} filmId={film.id} onClose={() => setReelOpen(false)} onPreviewStart={() => preview.pause()} /> : null}
       </div>
     );
   }
@@ -240,7 +240,6 @@ export function EditStage({
           </Button>
           <Button
             size="sm"
-            disabled={readOnly}
             onClick={() => setPreviewKey((k) => k + 1)}
             title="Rebuild the preview from the current film"
           >
@@ -250,7 +249,7 @@ export function EditStage({
         </ToolbarGroup>
 
         <div className="ml-auto flex gap-2">
-          <Button size="sm" disabled={readOnly} active={reelOpen} onClick={() => { preview.pause(); setMixOpen(false); setReelOpen((open) => !open); }} title="Reel cut, checks and vertical preview"><Clapperboard className="h-3.5 w-3.5" />Reel</Button>
+          <Button size="sm" active={reelOpen} onClick={() => { preview.pause(); setMixOpen(false); setReelOpen((open) => !open); }} title="Reel cut, checks and vertical preview"><Clapperboard className="h-3.5 w-3.5" />Reel</Button>
           <Button size="sm" disabled={readOnly} active={mixOpen} onClick={() => { preview.pause(); setReelOpen(false); setMixOpen((open) => !open); setMixSection(null); }} title="Music sections, sound effects and credits">Mix</Button>
           <Button size="sm" disabled={readOnly} active={binOpen} onClick={() => setBinOpen((p) => !p)} title="Show or hide the media bin">
             Media bin
@@ -312,7 +311,7 @@ export function EditStage({
             <GripHorizontal className="h-3 w-3 text-ink" />
           </div>
 
-          <div inert={readOnly} style={{ height: timelineHeight }} className="min-h-0 shrink-0 overflow-hidden">
+          <div style={{ height: timelineHeight }} className="min-h-0 shrink-0 overflow-hidden">
             <TimelineEditor
               film={film}
               api={api}
@@ -346,7 +345,7 @@ export function EditStage({
           </aside>
         ) : null}
         {!readOnly && mixOpen ? <SoundtrackPanel key={film.id} film={film} selectedSection={mixSection} onCommit={project.commit} onClose={() => setMixOpen(false)} onPreview={() => preview.pause()} /> : null}
-        {!readOnly && reelOpen ? <ReelPanel key={film.id} filmId={film.id} onClose={() => setReelOpen(false)} onPreviewStart={() => preview.pause()} /> : null}
+        {reelOpen ? <ReelPanel key={film.id} filmId={film.id} onClose={() => setReelOpen(false)} onPreviewStart={() => preview.pause()} /> : null}
       </div>
     </div>
   );

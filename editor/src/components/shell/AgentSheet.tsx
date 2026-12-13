@@ -5,7 +5,7 @@
  */
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { LOCAL_STUDIO_COMMAND } from "../../state/studioAccess";
+import { LocalStudioGuide } from "./LocalStudioGuide";
 import { Bot, Square, Trash2, X } from "lucide-react";
 import { Button, Input, Note, Spinner, cn } from "../ui";
 
@@ -254,8 +254,7 @@ export function AgentSheet({ onLocalChange }: { onLocalChange: (local: boolean |
                 <Note tone="danger">The studio server is out of reach.</Note>
               ) : !status.local ? (
                 <Note tone="info">
-                  To use an agent, run this from the project root on your machine, then open the local URL it prints.
-                  <code className="mt-1 block break-all font-mono">{LOCAL_STUDIO_COMMAND}</code>
+                  <LocalStudioGuide purpose="use an agent" />
                 </Note>
               ) : (
                 <section className="flex flex-col gap-3">

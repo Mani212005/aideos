@@ -40,7 +40,7 @@ journey("Non-local Studio keeps Look browsable and explains how to edit locally"
     assert.equal(await page.eval(`document.querySelector('select[aria-label="Shot"]').value`), "beat-02");
     await page.clickButton("Agent", { exact: true });
     await page.waitFor(`document.querySelector('[role="dialog"]')`, "the Agent sheet");
-    assert.match(await page.eval<string>(`document.querySelector('[role="dialog"]').innerText`), /--host 127\.0\.0\.1/);
+    assert.match(await page.eval<string>(`document.querySelector('[role="dialog"]').innerText`), /aideos studio/);
     await page.clickButton("Close sheet");
     await page.clickButton("Films", { exact: true });
     await page.waitFor(`document.querySelector('[data-testid="films-home"]')`, "the Films home");

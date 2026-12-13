@@ -100,6 +100,9 @@ const HEADER_WIDTH_PX = 184;
 /** Extra seconds of empty runway drawn after the last clip so there is somewhere to drop things. */
 const RUNWAY_SEC = 6;
 
+/** Shortcut keys that edit the film or pick an editing tool. */
+const EDIT_KEYS = new Set(["s", "v", "c", "n", "r", "R", "Delete", "Backspace"]);
+
 /** Narrowest end card tail, in pixels, that fits its full "End card 6.0s" label. */
 const END_CARD_LABEL_PX = 104;
 
@@ -324,6 +327,7 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({
   /** Open a gesture on a clip: move it, or trim either of its edges. */
   const handleClipPointerDown = useCallback(
     (e: React.PointerEvent, clip: Clip, mode: ClipPointerMode) => {
+      if (readOnly) return;
       if (!isDraggable(clip)) {
         // A caption word cannot be dragged, but a click selects it and moves the playhead to it, so its text can be edited in the inspector.
         e.preventDefault();
@@ -416,6 +420,7 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({
       onReject,
       onSeekFrame,
       onSelectionChange,
+      readOnly,
       runAutoScroll,
       selectedClipIds,
       selection,
@@ -744,7 +749,6 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({
 
   // Timeline keyboard shortcuts. Typing in a field never triggers them.
   useEffect(() => {
-    if (readOnly) return;
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
       if (
@@ -758,6 +762,7 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({
 
       // Undo and redo (Cmd/Ctrl+Z, Shift+Z, Y) are the app shell's: a second handler here would undo twice per press.
       if (e.metaKey || e.ctrlKey) return;
+      if (readOnly && EDIT_KEYS.has(e.key)) return;
 
       switch (e.key) {
         case " ":
@@ -970,6 +975,7 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({
             tone={tool === "select" ? "select" : "default"}
             active={tool === "select"}
             onClick={() => setTool("select")}
+            disabled={readOnly}
             title="Select and move clips (V)"
           >
             <ArrowLeftRight className="h-3.5 w-3.5" />
@@ -980,6 +986,7 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({
             tone={tool === "razor" ? "select" : "default"}
             active={tool === "razor"}
             onClick={() => setTool("razor")}
+            disabled={readOnly}
             title="Razor: click a clip to cut it there (C)"
           >
             <Scissors className="h-3.5 w-3.5" />
@@ -990,6 +997,7 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({
             tone={snapEnabled ? "primary" : "default"}
             active={snapEnabled}
             onClick={() => setSnapEnabled((p) => !p)}
+            disabled={readOnly}
             title="Snap to clip edges, the playhead and the grid (N, hold Alt to bypass)"
           >
             <Magnet className="h-3.5 w-3.5" />
@@ -1000,6 +1008,7 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({
             tone={rippleEnabled ? "primary" : "default"}
             active={rippleEnabled}
             onClick={() => setRippleEnabled((p) => !p)}
+            disabled={readOnly}
             title="Ripple mode: auto-close gaps when trimming or deleting clips (R)"
           >
             <ChevronsLeftRight className="h-3.5 w-3.5" />
@@ -1010,10 +1019,11 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({
         <ToolbarDivider />
 
         <ToolbarGroup>
-          {selectedMusicSection && onMusicSection ? <Button size="sm" onClick={() => onMusicSection(Number(selectedMusicSection[1]))}>Swap track</Button> : null}
+          {selectedMusicSection && onMusicSection ? <Button size="sm" disabled={readOnly} onClick={() => onMusicSection(Number(selectedMusicSection[1]))}>Swap track</Button> : null}
           <Button
             size="sm"
             onClick={splitAtPlayhead}
+            disabled={readOnly}
             title="Split the clip under the playhead (S)"
           >
             <Scissors className="h-3.5 w-3.5" />
@@ -1022,7 +1032,7 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({
           <Button
             size="sm"
             tone="danger"
-            disabled={selectedClipIds.length === 0}
+            disabled={readOnly || selectedClipIds.length === 0}
             onClick={deleteSelection}
             title="Delete the selected clip (Backspace)"
           >
@@ -1030,7 +1040,7 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({
           </Button>
           <Button
             size="sm"
-            disabled={!primarySelected?.linkedClipId}
+            disabled={readOnly || !primarySelected?.linkedClipId}
             onClick={() =>
               primarySelected && api.unlinkClip(primarySelected.id)
             }
@@ -1046,7 +1056,7 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({
           <Button
             size="sm"
             iconOnly
-            disabled={!canUndo}
+            disabled={readOnly || !canUndo}
             onClick={onUndo}
             title="Undo (Cmd+Z)"
           >
@@ -1055,7 +1065,7 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({
           <Button
             size="sm"
             iconOnly
-            disabled={!canRedo}
+            disabled={readOnly || !canRedo}
             onClick={onRedo}
             title="Redo (Cmd+Shift+Z)"
           >
@@ -1067,6 +1077,7 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({
           <Button
             size="sm"
             onClick={() => api.addLane(`Lane ${api.lanes.length + 1}`)}
+            disabled={readOnly}
             title="Add a new timeline lane"
           >
             <Plus className="h-3.5 w-3.5" />
@@ -1106,6 +1117,7 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({
       <div className="flex min-h-0 flex-1 overflow-hidden">
         {/* Lane headers, scrolled vertically in lockstep with the lane stack. */}
         <div
+          inert={readOnly}
           className="relative shrink-0 overflow-hidden border-r border-line bg-paper"
           style={{ width: HEADER_WIDTH_PX }}
         >
@@ -1148,7 +1160,7 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({
             "relative min-w-0 flex-1 overflow-auto bg-sunken",
             tool === "razor" && "cursor-crosshair",
           )}
-          onDragOver={(e) => {
+          onDragOver={readOnly ? undefined : (e) => {
             e.preventDefault();
             e.dataTransfer.dropEffect = "copy";
             setDropHintSec(timeFromClientX(e.clientX));
@@ -1158,7 +1170,7 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({
             setDropHintSec(null);
             setDropHintLaneId(null);
           }}
-          onDrop={handleDrop}
+          onDrop={readOnly ? undefined : handleDrop}
         >
           <div className="relative" style={{ width: contentWidth }}>
             <div
@@ -1223,7 +1235,7 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({
                           onDoubleClick={(c) => {
                             onSeekFrame(Math.round(c.position * fps));
                             const music = /^clip-music-section-(\d+)/.exec(c.id);
-                            if (music) onMusicSection?.(Number(music[1]));
+                            if (music && !readOnly) onMusicSection?.(Number(music[1]));
                           }}
                         />
                       );
@@ -1261,7 +1273,7 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({
                       />
                     ) : null}
 
-                    {clips.length === 0 ? (
+                    {!readOnly && clips.length === 0 ? (
                       <span className="pointer-events-none absolute left-2 top-1/2 -translate-y-1/2 font-sans text-xs font-semibold text-ink-mute">
                         Drop media here
                       </span>

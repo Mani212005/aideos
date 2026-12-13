@@ -24,7 +24,8 @@ import {
 import { PLACEHOLDER_FILM } from "./state/placeholderFilm";
 import { deliveryTimeline } from "../../src/dl/delivery";
 import { useFilmProject } from "./state/useFilmProject";
-import { LOCAL_STUDIO_COMMAND, StudioReadOnly } from "./state/studioAccess";
+import { StudioReadOnly } from "./state/studioAccess";
+import { LocalStudioGuide } from "./components/shell/LocalStudioGuide";
 import { FilmSaveContext } from "./state/FilmSaveContext";
 import { useLayeredTimeline } from "./state/useLayeredTimeline";
 import { Button, Panel, SkeletonRows, Spinner, ThemeToggle, ToastStack } from "./components/ui";
@@ -297,8 +298,7 @@ export default function App() {
       {local === false ? (
         <div role="status" className="flex shrink-0 flex-wrap items-center gap-x-2 gap-y-1 border-b border-line bg-select-tint px-3 py-2 text-xs text-ink">
           <strong>Read-only</strong>
-          <span>To edit, run this from the project root and open the local URL it prints.</span>
-          <code className="break-all rounded border border-line bg-paper-2 px-1.5 py-0.5 font-mono">{LOCAL_STUDIO_COMMAND}</code>
+          <LocalStudioGuide purpose="edit" />
         </div>
       ) : null}
 
