@@ -114,8 +114,9 @@ earlier, at most 2.2 stage clears per 30 s. A kinetic launch film restages on ev
 feature is a different composition. `kinetic-launch` is for owner-classed launch films only. The film declaration is
 the only way to opt in: `stageProfile: "kinetic-launch"` in `design/design.json` (which `aideos design build` copies into
 the film) or in the film itself. Absent, every review uses the explainer window above. Every printed review and every
-all-check round record names the profile it applied (`stage profile: default` or `stage profile: kinetic-launch`), and a
-`kinetic-launch` report records it as `metrics.stageProfile` on criterion 1.
+all-check round record names the profile that scored criterion 1 (`stage profile: default` or `stage profile: kinetic-launch`).
+When criterion 1 was not scored, the printed review says `stage profile: not scored` and the round record names no profile.
+A `kinetic-launch` report records it as `metrics.stageProfile` on criterion 1.
 
 The profile changes only two numbers of criterion 1, in `THRESHOLDS.persistenceProfiles`: the layout-correlation floor
 (0.65 to 0.30) and the stage-clear ceiling (2.2 to 4.0 per 30 s). The element-boundary carry floor (60%), the light-ground

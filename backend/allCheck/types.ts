@@ -103,7 +103,7 @@ export interface FormatRoundRecord {
     softFailures: string[];
     recommendations: string[];
     reportPath: string | null;
-    /** The persistent-stage window that scored the measured review; absent (older records) means `default`. */
+    /** The persistent-stage window that scored the measured review; absent when criterion 1 was not scored, the review errored, or the record predates it. */
     stageProfile?: StageProfileName;
     error?: string;
   };

@@ -205,7 +205,7 @@ function stubRound(over: { score?: number; measuredOk?: boolean; video?: string;
       fs.mkdirSync(req.outDir, { recursive: true });
       fs.writeFileSync(path.join(req.outDir, "review.json"), "{}");
       const passed = over.measuredOk ?? true;
-      return { passed, gateFailures: passed ? [] : ["overlap"], softFailures: [], recommendations: [] } as unknown as ReviewReport;
+      return { passed, gateFailures: passed ? [] : ["overlap"], softFailures: [], recommendations: [], criteria: [] } as unknown as ReviewReport;
     },
     gemini: async () => {
       if (over.report) return over.report;

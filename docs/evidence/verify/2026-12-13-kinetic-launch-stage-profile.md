@@ -26,8 +26,9 @@
 
 | Command | Result | Notes / artifacts |
 | --- | --- | --- |
-| `node --import tsx --import ./backend/testSupport/fixtureVideosDir.ts --test backend/review/stageProfile.test.ts` | PASS | 7 tests (after review: no request-precedence test, design build and printed-profile tests added) |
+| `node --import tsx --import ./backend/testSupport/fixtureVideosDir.ts --test backend/review/stageProfile.test.ts` | PASS | 7 tests (after review: no request-precedence test, design build and printed-profile tests added, including `not scored` for a skipped criterion 1) |
 | the same runner over `backend/review/{stageProfile,review,reel}.test.ts`, `backend/allCheck/{allCheck,sameAgent}.test.ts`, `backend/cli.expect.test.ts`, `backend/designSpec/designSpec.test.ts` | PASS | 145 of 145, after review; the CLI help golden passes unedited |
+| the same runner over `backend/review/{stageProfile,review,reel}.test.ts`, `backend/allCheck/{allCheck,sameAgent}.test.ts`, `backend/filmAcceptance/filmAcceptance.test.ts` | PASS | 148 of 148, after the second review round (the filmAcceptance round stub now carries `criteria` like a real report; an errored or unscored measured review names no window) |
 | `npx tsc --noEmit -p .` | PASS except one unrelated error | `scripts/validate_film.ts` cannot find the generated `src/dl/activeFilm` (not generated in this worktree) |
 | `npm test` (full suite) | not re-run after review | left to the pipeline's test step |
 | `node scripts/run.mjs backend/cli.ts review <round2 mp4> --film <film> --out <dir>` (before the review round also with `--stage-profile kinetic-launch`, since removed) | before FAIL, after PASS on criterion 1 | logs in data/aideos-persistence-calibration/{before,after,declared}.log |

@@ -137,4 +137,8 @@ function report(i: ReviewInputs): ReviewReport {
 test("kinetic-launch: the printed review names the stage profile that scored the film", () => {
   assert.match(formatReview(report(ROUND_2())), /^ {2}stage profile: default$/m);
   assert.match(formatReview(report({ ...ROUND_2(), stageProfile: "kinetic-launch" })), /^ {2}stage profile: kinetic-launch$/m);
+  const flat = inputs(0, 0, 50);
+  flat.render.persistence = null;
+  assert.equal(stage(flat, "kinetic-launch").status, "skipped");
+  assert.match(formatReview(report({ ...flat, stageProfile: "kinetic-launch" })), /^ {2}stage profile: not scored$/m, "a window that scored nothing is never named");
 });

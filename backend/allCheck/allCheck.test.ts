@@ -517,14 +517,14 @@ function geminiReport(score: number, gateOk = true): GeminiReviewReport {
   } as unknown as GeminiReviewReport;
 }
 
-// Minimal measured report; `stageProfile` is what criterion 1 records when a non-default window scored it.
-function measuredReport(passed: boolean, stageProfile?: string): ReviewReport {
-  const criteria = [{ key: "persistent-stage", metrics: stageProfile ? { stageProfile } : {} }];
+// Minimal measured report; `stageProfile` is what criterion 1 records when a non-default window scored it, `skipped` leaves criterion 1 unscored.
+function measuredReport(passed: boolean, stageProfile?: string, skipped = false): ReviewReport {
+  const criteria = [{ key: "persistent-stage", status: skipped ? "skipped" : "pass", metrics: stageProfile ? { stageProfile } : {} }];
   return { passed, gateFailures: passed ? [] : ["overlap"], softFailures: ["pacing"], recommendations: passed ? [] : ["[gate] overlap: fix it"], criteria } as unknown as ReviewReport;
 }
 
 // Round dependencies that render a stub file and return the given reports.
-function fakeRound(over: { score?: number; gateOk?: boolean; measuredOk?: boolean; pairwise?: "Video A" | "Video B" | "Tie"; geminiError?: string; stageProfile?: string } = {}): RoundDeps & { renders: string[] } {
+function fakeRound(over: { score?: number; gateOk?: boolean; measuredOk?: boolean; pairwise?: "Video A" | "Video B" | "Tie"; geminiError?: string; stageProfile?: string; stageSkipped?: boolean; measureError?: string } = {}): RoundDeps & { renders: string[] } {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "allcheck-render-"));
   const renders: string[] = [];
   return {
@@ -538,7 +538,8 @@ function fakeRound(over: { score?: number; gateOk?: boolean; measuredOk?: boolea
     measure: async (req) => {
       fs.mkdirSync(req.outDir, { recursive: true });
       fs.writeFileSync(path.join(req.outDir, "review.json"), "{}");
-      return measuredReport(over.measuredOk ?? true, over.stageProfile);
+      if (over.measureError) throw new Error(over.measureError);
+      return measuredReport(over.measuredOk ?? true, over.stageProfile, over.stageSkipped);
     },
     gemini: async () => {
       if (over.geminiError) throw new Error(over.geminiError);
@@ -636,8 +637,12 @@ test("round: the record and its summary name the persistent-stage profile that s
     const [launch] = await runRound({ slug, format: "long" }, fakeRound({ stageProfile: "kinetic-launch" }));
     assert.equal(launch.measured.stageProfile, "kinetic-launch");
     assert.match(fs.readFileSync(recordPath(slug, launch.round, "long").replace(/\.json$/, ".md"), "utf8"), /^- Measured checks: pass; soft failures: pacing; stage profile: kinetic-launch$/m);
-    const older: FormatRoundRecord = { ...plain, measured: { ...plain.measured, stageProfile: undefined } };
-    assert.match(recordMarkdown(older), /^- Measured checks: pass; soft failures: pacing; stage profile: default$/m, "a record written before the field existed reads as default");
+    recordFrameCheck({ slug, round: launch.round, format: "long", issues: [] });
+    const [unscored] = await runRound({ slug, format: "long" }, fakeRound({ stageProfile: "kinetic-launch", stageSkipped: true }));
+    assert.equal(unscored.measured.stageProfile, undefined, "a skipped criterion 1 names no window");
+    assert.match(recordMarkdown(unscored), /^- Measured checks: pass; soft failures: pacing$/m);
+    const errored: FormatRoundRecord = { ...launch, measured: { ...launch.measured, error: "ffprobe failed" } };
+    assert.match(recordMarkdown(errored), /^- Measured checks: error: ffprobe failed; soft failures: pacing$/m, "an errored measured review names no window");
   } finally {
     dropPackage(slug);
   }
