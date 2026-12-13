@@ -26,7 +26,7 @@ import { deliveryTimeline } from "../../src/dl/delivery";
 import { useFilmProject } from "./state/useFilmProject";
 import { FilmSaveContext } from "./state/FilmSaveContext";
 import { useLayeredTimeline } from "./state/useLayeredTimeline";
-import { Button, Panel, Spinner, ToastStack } from "./components/ui";
+import { Button, Panel, SkeletonRows, Spinner, ThemeToggle, ToastStack } from "./components/ui";
 import { LensBar } from "./components/shell/LensBar";
 import { FilmsHome } from "./components/shell/FilmsHome";
 import { AgentSheet } from "./components/shell/AgentSheet";
@@ -216,10 +216,11 @@ export default function App() {
 
   return (
     <FilmSaveContext.Provider value={project.saveFilm}>
+    <span role="status" className="sr-only">{project.isLoading ? "Loading film..." : ""}</span>
     <fieldset disabled={project.isLoading} className="contents">
     <div inert={project.isLoading} className="flex h-screen flex-col overflow-hidden bg-paper text-ink">
       {/* Header */}
-      <header className="flex h-12 shrink-0 items-center justify-between gap-3 border-b border-line bg-paper-2 px-3">
+      <header className="flex h-12 shrink-0 items-center justify-between gap-3 border-b border-line bg-paper-2 px-panel">
         <div className="flex min-w-0 items-center gap-2">
           <Button
             size="sm"
@@ -235,7 +236,8 @@ export default function App() {
           </span>
         </div>
 
-        <div className="flex shrink-0 items-center gap-1.5">
+        <div className="flex shrink-0 items-center gap-1 sm:gap-2">
+          <ThemeToggle />
           <Button size="sm" iconOnly onClick={project.undo} disabled={!project.canUndo} title={project.undoLabel ? `Undo ${project.undoLabel}` : "Undo"} aria-label="Undo">
             <Undo2 className="h-3.5 w-3.5" />
           </Button>
@@ -251,7 +253,7 @@ export default function App() {
             disabled={project.saving}
             title="Save the project to disk (Cmd+S)"
           >
-            {project.saving ? <Spinner /> : <Save className="h-3.5 w-3.5" />}
+            {project.saving ? <Spinner /> : <Save className={project.isDirty ? "h-3.5 w-3.5" : "h-3.5 w-3.5 text-success"} />}
             <span className="hidden sm:inline">{project.saving ? "Saving" : project.isDirty ? "Save" : "Saved"}</span>
           </Button>
 
@@ -310,15 +312,10 @@ export default function App() {
       ) : null}
 
       {/* Surface */}
-      <main className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-paper">
+      <main key={stage} className="nb-enter flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-paper">
         {project.isLoading ? (
-          <Panel tone="flat" className="m-3 flex-1 items-center justify-center border">
-            <div className="flex flex-col items-center gap-2 p-8">
-              <Loader2 className="h-6 w-6 animate-spin text-ink-soft" />
-              <p className="font-sans text-xs font-semibold text-ink-soft">
-                Loading
-              </p>
-            </div>
+          <Panel className="m-workspace flex-1 p-panel">
+            <SkeletonRows rows={6} />
           </Panel>
         ) : (
           <>

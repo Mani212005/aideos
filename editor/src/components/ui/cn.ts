@@ -7,7 +7,10 @@
  */
 
 import { clsx, type ClassValue } from "clsx";
-import { twMerge } from "tailwind-merge";
+import { extendTailwindMerge } from "tailwind-merge";
+
+// Let explicit dense or bare insets replace the responsive defaults in either order.
+const twMerge = extendTailwindMerge({ extend: { theme: { spacing: ["panel", "workspace"] } } });
 
 /** Join conditional class values and let later Tailwind utilities win over earlier ones. */
 export function cn(...inputs: ClassValue[]): string {

@@ -1,97 +1,107 @@
 /**
- * File Description: Design tokens for the Aideos editor chrome (direction "Strip": light grey ground, white surfaces, hairline borders, one accent).
- * Single source of truth for colour, type scale, spacing, radius and motion used by every editor panel, toolbar, lane, modal and control.
- * The editor is a light application end to end: the only dark surface in the product is --nb-matte, the small matte drawn directly behind the video frame so footage exposure is judged correctly.
- * The only shadow in the editor is --nb-shadow-frame, one 1 px shadow under the picture. Borders are 1 px hairlines in --nb-line.
- * The prefix "nb" is a historical name kept so every Tailwind utility and component keeps working; it carries no style meaning.
- * Contrast pairs are documented inline and are all WCAG AA or better. This file styles the editor only; the rendered video design language lives in src/dl/README.md and is deliberately untouched.
- * Inputs and outputs: none -> CSS custom properties for the editor design tokens.
- * Used by: editor/tailwind.config.js, editor/src/index.css.
+ * File Description: Relay colours, type, geometry and motion for Studio chrome only.
+ * Inputs and outputs: document theme and viewport width -> editor custom properties.
+ * Used by: editor/src/index.css, editor/tailwind.config.js and the editor UI primitives.
  */
 
 :root {
-  /* --- Surfaces ---------------------------------------------------------
-     A light grey ground carries the application. Panels and inputs are white. */
-  --nb-paper: #f3f4f6; /* app ground */
-  --nb-paper-2: #ffffff; /* panel, card, modal */
-  --nb-paper-3: #ffffff; /* inputs, highest surface */
+  color-scheme: light;
+  /* Ink, secondary, selection, success and warning on ground or panel: at least 4.92:1. */
+  --nb-paper: #f4f5fa;
+  --nb-paper-2: #ffffff;
+  --nb-paper-3: var(--nb-paper-2);
+  --nb-sunken: #eef0f7;
+  --nb-sunken-2: #e4e7f2;
+  --nb-sunken-3: #cdd1e1;
+  --nb-ink: #19192b;
+  --nb-ink-soft: #595e77;
+  --nb-ink-mute: var(--nb-ink-soft);
+  --nb-line: #dcdfea;
 
-  /* --- Sunken: dense working surfaces -----------------------------------
-     Timeline canvas, lane gutters, code and script grounds. Recessed by
-     being a darker grey, never by going dark. */
-  --nb-sunken: #eceef2; /* working canvas (timeline lanes, script ground) */
-  --nb-sunken-2: #e2e5eb; /* deeper recess (ruler, lane gutters, tracks) */
-  --nb-sunken-3: #d3d7de; /* deepest recess (inactive / disabled ground) */
+  /* The primary fill stays violet with white text (6.14:1) in both themes. */
+  --nb-primary: #583bfa;
+  --nb-primary-ink: #ffffff;
+  --nb-on-bright: #000000;
+  --nb-select: #5133dd;
+  --nb-select-text: var(--nb-select);
+  --nb-select-ink: #ffffff;
+  --nb-select-tint: color-mix(in srgb, var(--nb-primary) 11%, var(--nb-paper-2));
+  --nb-success: #007965;
+  --nb-warn: #a44d00;
+  --nb-danger: #b42318;
+  --nb-danger-text: var(--nb-danger);
+  --nb-info: #1d5fa8;
 
-  /* --- Matte -------------------------------------------------------------
-     The only dark surface in the editor. Sized to the video frame itself so
-     footage exposure reads true, never used as a region of the UI. */
-  --nb-matte: #0e0e12;
-  --nb-matte-text: #efede6;
-
-  /* --- Ink ---------------------------------------------------------------
-     ink on ground 16.9:1 | on white 18.6:1 | on sunken-2 14.7:1
-     ink-soft on ground 6.0:1 | on white 6.6:1 | on sunken-2 5.2:1 | on sunken-3 4.6:1
-     ink-mute is the same grey as ink-soft: one secondary text colour. */
-  --nb-ink: #111318;
-  --nb-ink-soft: #575d6b;
-  --nb-ink-mute: #575d6b;
-
-  /* --- Line ---------------------------------------------------------------
-     The one border colour: 1 px hairlines between and around surfaces. */
-  --nb-line: #dde0e6;
-
-  /* --- Accent ------------------------------------------------------------
-     One accent for primary action, selection and navigation. It is a dark
-     indigo so it passes as text and as a fill under white text:
-     white on accent 6.6:1 | accent on white 6.6:1 | accent on ground 6.0:1
-     The film's own accent (theme.accentChosen) is drawn by the components
-     that bind it inline; it is not a token. */
-  --nb-primary: #4b43e0; /* primary action */
-  --nb-select: #4b43e0; /* selection, active navigation, snap guide */
-  --nb-select-ink: #ffffff; /* text on a solid accent or role fill */
-  --nb-select-tint: #eceaff; /* selected row, soft highlight (ink on it 15.7:1) */
-
-  /* --- Role colours ------------------------------------------------------
-     Dark enough to be text on white and a fill under white text.
-     white on fill: success 5.4:1 | danger 6.6:1 | warn 6.3:1 | info 6.5:1 */
-  --nb-success: #12794f; /* healthy, synced, committed */
-  --nb-danger: #b42318; /* destructive, playhead head */
-  --nb-warn: #8a5300; /* pending, drifted, needs attention */
-  --nb-info: #1d5fa8; /* informational */
-
-  /* Text variants. They are the same values as the fills: the role colours already pass as text. */
-  --nb-select-text: #4b43e0;
-  --nb-danger-text: #b42318;
-
-  /* --- Timeline clip palette --------------------------------------------
-     Clip bodies are soft tints so ink text reads on them at lane heights as
-     small as 28px. Ink on each fill: anim 13.6:1 | video 14.5:1 | audio 14.9:1
-     text 14.6:1 | sub 14.0:1 | image 15.3:1 */
+  /* Timeline tracks use editor ink. The native picture and its matte never change theme. */
   --nb-clip-anim: #dcd9ff;
   --nb-clip-video: #d3e6f5;
   --nb-clip-audio: #cdeedd;
   --nb-clip-text: #f5e2bd;
   --nb-clip-subtitle: #f2d9e6;
   --nb-clip-image: #e4edc8;
+  --nb-matte: #0e0e12;
+  --nb-matte-text: #efede6;
+  --nb-shadow-frame: 0 1px 2px rgba(0, 0, 0, 0.12);
 
-  /* --- Structure --------------------------------------------------------- */
-  --nb-border-thick: 2px; /* keyboard focus ring only */
-  --nb-radius: 8px; /* the one corner radius */
-  --nb-shadow-frame: 0 1px 2px rgba(0, 0, 0, 0.12); /* the one shadow: under the picture */
+  --nb-space-1: 4px;
+  --nb-space-2: 8px;
+  --nb-space-3: 12px;
+  --nb-space-4: 16px;
+  --nb-space-6: 24px;
+  --nb-space-8: 32px;
+  --nb-space-10: 40px;
+  --nb-space-12: 48px;
+  --nb-panel: var(--nb-space-6);
+  --nb-workspace: var(--nb-space-8);
+  --nb-radius: 12px;
+  --nb-focus-width: 3px;
+  --nb-focus-offset: 2px;
 
-  /* --- Motion ------------------------------------------------------------
-     ease-out-expo, short. Nothing bounces. */
   --nb-ease: cubic-bezier(0.16, 1, 0.3, 1);
   --nb-dur: 160ms;
+  --nb-enter: 280ms;
+  --nb-marker: 300ms;
+  --nb-shimmer: 1.5s;
 
-  /* --- Typography --------------------------------------------------------
-     Geist for words, JetBrains Mono for time, numbers, code and system text.
-     Sizes (px): 12 / 13 / 15 / 20 / 28. Mono is 12. */
-  --nb-font-sans: "Geist", system-ui, -apple-system, sans-serif;
+  --nb-font-sans: system-ui, sans-serif;
+  --nb-font-title: "Geist", var(--nb-font-sans);
+  --nb-font-mono: ui-monospace, "Liberation Mono", monospace;
   --nb-text-xs: 12px;
   --nb-text-sm: 13px;
-  --nb-text-base: 15px;
-  --nb-text-lg: 20px;
-  --nb-text-xl: 28px;
+  --nb-text-base: 14px;
+  --nb-text-lg: 22px;
+  --nb-text-xl: 32px;
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  /* The same five foregrounds on ground or panel: at least 8.50:1. */
+  --nb-paper: #0e1019;
+  --nb-paper-2: #181b28;
+  --nb-sunken: #252a40;
+  --nb-sunken-2: #202437;
+  --nb-sunken-3: #454b66;
+  --nb-ink: #f6f6ff;
+  --nb-ink-soft: #b0b6ce;
+  --nb-line: #32364b;
+  --nb-select: #b9adff;
+  --nb-select-ink: #0e1019;
+  --nb-select-tint: #302958;
+  --nb-success: #47e2bf;
+  --nb-warn: #ffb775;
+  --nb-danger: #ff988f;
+  --nb-info: #90caff;
+  --nb-clip-anim: #41396a;
+  --nb-clip-video: #234365;
+  --nb-clip-audio: #164b45;
+  --nb-clip-text: #57432e;
+  --nb-clip-subtitle: #58334d;
+  --nb-clip-image: #354929;
+}
+
+@media (max-width: 1160px) {
+  :root {
+    --nb-panel: var(--nb-space-4);
+    --nb-workspace: var(--nb-space-6);
+  }
 }

@@ -9,6 +9,7 @@
 
 import React, { useState, useMemo, useRef, useLayoutEffect } from "react";
 import { Sparkles, Check, X, Loader2, ArrowRight, Wand2 } from "lucide-react";
+import { readableInkOn } from "../../../src/dl/endCardLayout";
 import type { Film } from "../../../src/dl/schema";
 import { convertFilmToLayeredFilm, convertLayeredFilmToFilm } from "../../../src/dl/convertFilm";
 import { applyEditProgram } from "../../../backend/editPlanner/interpreter";
@@ -95,6 +96,13 @@ export const OnCanvasAiEditor: React.FC<OnCanvasAiEditorProps> = ({
   yieldToCaption = false,
 }) => {
   const saveFilm = useFilmSave();
+  // The film supplies the Plan fill. Pick its most legible ink independently of the chrome theme.
+  const planStyle = useMemo(() => {
+    if (!accent) return undefined;
+    const tokens = getComputedStyle(document.documentElement);
+    const inks = ["--nb-primary-ink", "--nb-on-bright"].map((key) => tokens.getPropertyValue(key).trim());
+    return { backgroundColor: accent, color: readableInkOn(accent, inks) };
+  }, [accent]);
   const [promptInput, setPromptInput] = useState<string>("");
   const [isPlanning, setIsPlanning] = useState<boolean>(false);
   const [isApplying, setIsApplying] = useState<boolean>(false);
@@ -313,8 +321,8 @@ export const OnCanvasAiEditor: React.FC<OnCanvasAiEditorProps> = ({
                 <button
                   type="submit"
                   disabled={isPlanning || !promptInput.trim()}
-                  className="px-3 py-1.5 bg-select text-paper-3 border border-line rounded font-mono text-xs font-semibold flex items-center gap-1.5 hover:opacity-90 disabled:opacity-50 transition-opacity"
-                  style={{ backgroundColor: accent || "var(--nb-select)" }}
+                  className="px-3 py-1.5 bg-select text-select-ink border border-line rounded font-mono text-xs font-semibold flex items-center gap-1.5 hover:opacity-90 disabled:opacity-50 transition-opacity"
+                  style={planStyle}
                 >
                   {isPlanning ? (
                     <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -394,7 +402,7 @@ export const OnCanvasAiEditor: React.FC<OnCanvasAiEditorProps> = ({
             {statusMessage && (
               <div
                 className={`text-xs font-mono px-2.5 py-1.5 border border-line rounded flex items-center justify-between ${
-                  statusMessage.isError ? "bg-danger text-paper-3" : "bg-success text-select-ink"
+                  statusMessage.isError ? "bg-danger text-select-ink" : "bg-success text-select-ink"
                 }`}
               >
                 <span>{statusMessage.text}</span>

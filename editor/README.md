@@ -6,22 +6,18 @@ The Aideos Web Editor is an interactive web studio for authoring, arranging, tim
 
 ---
 
-## 🎨 Design System (direction "Strip")
+## 🎨 Design System (Relay)
 
-The editor chrome uses a dedicated design system, entirely decoupled from the rendered video design language in `src/dl/README.md`:
+The editor chrome uses a dedicated design system, entirely decoupled from the rendered video design language in `src/dl/README.md`. Its rules (light and dark themes, the matte, spacing, focus, motion and loading states) live in [docs/DESIGN.md](../docs/DESIGN.md), and its values live in `src/styles/tokens.css`. The prefix `nb` is a historical name and has no style meaning.
 
-- **Light Palette**: A light grey ground (`--nb-paper`, `#f3f4f6`) with white surfaces (`--nb-paper-2`, `--nb-paper-3`), ink text (`--nb-ink`, `--nb-ink-soft`) and one accent (`--nb-select`, `#4b43e0`, 6.6:1 on white). The one dark token (`--nb-matte`) is strictly reserved for the video canvas matte directly behind the video preview. The prefix `nb` is a historical name and has no style meaning.
-- **Geometry**: 1px hairline borders in `--nb-line`, one 8px corner radius (`--nb-radius`), spacing steps of 4, 8, 12, 16, 24 and 32 px. There are no shadows except one 1px shadow under the picture (`--nb-shadow-frame`).
-- **Feedback**: Colour and opacity changes on hover and press, a 2px accent focus ring, and ease-out-expo motion (`cubic-bezier(0.16, 1, 0.3, 1)`, 160ms).
-- **Typography**: Geist for words at 12, 13, 15, 20 and 28 px, and JetBrains Mono at 12 px for all numeric timecodes, frame counters, durations, and system metrics.
 - **Film accent**: The film's own accent (`theme.accentChosen`) is bound inline by the components that draw it, such as the AI edit Plan button. It is not an editor token.
-- **Shared Primitives (`src/components/ui/`)**: All components consume handcrafted UI primitives (`Button`, `Panel`, `Field`, `Feedback`, `Badge`, `Tabs`, `Toolbar`) styled via CSS variables in `src/styles/tokens.css` and configured in `tailwind.config.js`.
+- **Shared Primitives (`src/components/ui/`)**: All components consume handcrafted UI primitives (`Button`, `Panel`, `Field`, `Feedback`, `Badge`, `Tabs`, `Toolbar`, `Skeleton`, `ThemeToggle`) styled via CSS variables in `src/styles/tokens.css`, configured in `tailwind.config.js`, with focus, interaction, entrance and skeleton motion in `src/components/ui/motion.css`.
 
 ---
 
 ## 🧭 One Shell: Films Home, 4 Lenses, Agent Sheet
 
-The editor is one shell: a header (Films, Undo, Redo, Agent, Save, Export), a lens bar (`components/shell/LensBar.tsx`, aria-label "Production stages") and one surface. The surface is the Films home (`components/shell/FilmsHome.tsx`: every film with its state chip, and the Start box, `StartBox.tsx`: one story field and a Start button that names the film from the first words) or one of 4 lenses in `src/screens/`: Words, Look, Cut and Check. The ids in the URL hash are `films`, `script`, `look`, `cut` and `review`. The old `#edit`, `#motion` and `#captions` links open Cut, Look and Cut. The Agent sheet (`components/shell/AgentSheet.tsx`) links an agent, shows its live work and the last task. There is no right inspector, shot inspector, transition editor or New project dialog:
+The editor is one shell: a header (Films, theme switch, Undo, Redo, Agent, Save, Export), a lens bar (`components/shell/LensBar.tsx`, aria-label "Production stages") and one surface. The surface is the Films home (`components/shell/FilmsHome.tsx`: every film with its state chip, and the Start box, `StartBox.tsx`: one story field and a Start button that names the film from the first words) or one of 4 lenses in `src/screens/`: Words, Look, Cut and Check. The ids in the URL hash are `films`, `script`, `look`, `cut` and `review`. The old `#edit`, `#motion` and `#captions` links open Cut, Look and Cut. The Agent sheet (`components/shell/AgentSheet.tsx`) links an agent, shows its live work and the last task. There is no right inspector, shot inspector, transition editor or New project dialog:
 
 1. **Script (`ScriptStage.tsx` / `ScriptEditor.tsx`)**: Story-first paragraph authoring with collapsible visual and on-screen notes, visible narration change list, zero-leakage spoken dialogue extraction, per-line TTS voiceover generation (Kokoro, Deepgram, Google Cloud TTS, macOS say), and Auto-Prompt agent dispatching with live queue delivery tracking. A repeated Auto-Prompt click reuses the open task; an existing task counts as open only while younger than `OPEN_AFTER_TIMEOUT_MS` (10 minutes, `backend/agentBridge/paneDelivery.ts`, measured from when the task was created or last sent) regardless of whether it is pending, claimed, or timed out with a sent pane, after which a click creates a new task.
 2. **Look (`LookStage.tsx` / `DesignView.tsx` / `LookAsk.tsx` / `LookChoices.tsx` / `LookFootage.tsx`)**: One lens, no sub-views: the look plan (`DesignView.tsx`: stage, cast, captain approval via `approveLookPlan`, the shots with their artwork), the film's accent and background (`LookChoices.tsx`) and the footage action for a shot that needs footage (`LookFootage.tsx`). Ask (`LookAsk.tsx`) is the one agent box: it shows the chosen shot as a looping picture and sends the text to the connected agent as a design task for that shot, with the state of the last Ask and Undo.

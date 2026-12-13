@@ -7,7 +7,7 @@
 import { useState, type ReactNode } from "react";
 import { Bot, Check, FileText } from "lucide-react";
 import type { Film } from "../../../src/dl/schema";
-import { Badge, Button, EmptyState, Note, Panel, PanelBody, PanelHeader, Spinner, cn } from "./ui";
+import { Badge, Button, EmptyState, Note, Panel, PanelBody, PanelHeader, Skeleton, SkeletonRows, cn } from "./ui";
 import { postDesignAction, useDesignOverview } from "../state/useDesignOverview";
 import { formatTimecode } from "../utils/time";
 
@@ -39,18 +39,28 @@ export interface DesignViewProps {
 export function DesignView({ film, onSelectShot, selectedShotId, topPanel, choicesPanel }: DesignViewProps) {
   // What is said and shown comes from the film being edited, so a swap shows at once; the
   // overview adds what only the server knows (artwork, motion, look plan, build status).
-  const { overview, error } = useDesignOverview(film.id, film.design?.source ?? null);
+  const { overview, error, refresh } = useDesignOverview(film.id, film.design?.source ?? null);
   const [sending, setSending] = useState(false);
   const [sent, setSent] = useState<string | null>(null);
   const [approving, setApproving] = useState(false);
   const [approvalError, setApprovalError] = useState<{ filmId: string; message: string } | null>(null);
   const [localApproval, setLocalApproval] = useState<{ filmId: string; approvedBy: string } | null>(null);
 
-  if (error) return <Note tone="danger" className="m-4">Look did not load. {error}</Note>;
+  if (error) {
+    return (
+      <Note tone="danger" className="m-4" role="alert">
+        Look did not load. {error} <Button onClick={refresh}>Retry</Button>
+      </Note>
+    );
+  }
   if (!overview) {
     return (
-      <div className="flex flex-1 items-center justify-center">
-        <Spinner />
+      <div className="grid min-h-0 gap-3 overflow-hidden p-workspace lg:grid-cols-[minmax(0,420px)_minmax(0,1fr)]">
+        <Panel className="gap-4 p-panel">
+          <Skeleton label="Loading look..." className="aspect-video h-auto" />
+          <SkeletonRows />
+        </Panel>
+        <Panel className="p-panel"><SkeletonRows rows={7} /></Panel>
       </div>
     );
   }
@@ -108,7 +118,7 @@ export function DesignView({ film, onSelectShot, selectedShotId, topPanel, choic
   };
 
   return (
-    <div className="grid h-full min-h-0 auto-rows-max grid-cols-1 gap-3 overflow-y-auto p-3 lg:auto-rows-auto lg:grid-cols-[minmax(0,420px)_minmax(0,1fr)] lg:overflow-hidden">
+    <div className="grid h-full min-h-0 auto-rows-max grid-cols-1 gap-3 overflow-y-auto p-workspace lg:auto-rows-auto lg:grid-cols-[minmax(0,420px)_minmax(0,1fr)] lg:overflow-hidden">
       <div className="flex min-h-0 min-w-0 flex-col gap-3 lg:overflow-y-auto [&>*]:shrink-0">
         {topPanel}
         <Panel>
@@ -126,7 +136,7 @@ export function DesignView({ film, onSelectShot, selectedShotId, topPanel, choic
                 </div>
                 <div>
                   <h3 className="mb-1.5 font-mono text-xs font-semibold text-ink-soft">Cast</h3>
-                  <ul className="grid grid-cols-[repeat(auto-fill,minmax(150px,1fr))] gap-1.5">
+                  <ul className="grid grid-cols-[repeat(auto-fill,minmax(150px,1fr))] gap-2">
                     {overview.look.plan.film.cast.map((member) => {
                       const src = artwork.get(member.id);
                       return (
@@ -159,7 +169,7 @@ export function DesignView({ film, onSelectShot, selectedShotId, topPanel, choic
                 </div>
               </>
             ) : (
-              <EmptyState title="No look plan." className="min-h-20 p-3" />
+              <EmptyState title="No look plan." className="min-h-12 rounded-lg p-3" />
             )}
             {!bespoke ? (
               <div className="flex flex-col gap-2">
@@ -194,7 +204,7 @@ export function DesignView({ film, onSelectShot, selectedShotId, topPanel, choic
                     onClick={() => onSelectShot(shot.id)}
                     aria-current={shot.id === selectedShotId ? "true" : undefined}
                     className={cn(
-                      "grid w-full grid-cols-[64px_minmax(0,1fr)] gap-3 px-3 py-2.5 text-left hover:bg-paper-3 focus-visible:bg-paper-3 focus-visible:outline-none",
+                      "grid w-full grid-cols-[88px_minmax(0,1fr)] gap-3 px-panel py-3 text-left hover:bg-sunken",
                       shot.id === selectedShotId && "bg-select-tint",
                     )}
                   >
@@ -206,7 +216,7 @@ export function DesignView({ film, onSelectShot, selectedShotId, topPanel, choic
                       {shot.treatment ? <Badge tone={shot.treatment === "device" ? "warn" : "info"}>{shot.treatment}</Badge> : null}
                       {shot.needsFootage ? <Badge tone="warn">Footage</Badge> : null}
                     </div>
-                    <div className="flex min-w-0 flex-col gap-1.5">
+                    <div className="flex min-w-0 flex-col gap-2">
                       <p className="font-sans text-xs leading-snug text-ink">{shot.says || "(no words)"}</p>
                       {shot.pictures.length ? (
                         <div className="flex flex-wrap gap-1">

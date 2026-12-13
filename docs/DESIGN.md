@@ -20,7 +20,7 @@ The editor UI runs locally on Vite (`http://localhost:3001` for dev, `http://loc
 2. **Audio-First Pipeline**: Audio narration duration locks the story timeline; each delivered video always appends its configured end card, and delivery refuses a video without music, sound effects or the end card. Kinetic word-level subtitles measure their words with `aideos-render measure` (the renderer and the caption checks share it, see [REVIEW.md](REVIEW.md)).
 3. **Dual Design System Separation**:
    - **Rendered Video Design System (`src/dl/README.md`)**: The output video is strictly governed by a per-film declared palette with a measured contrast floor, Geist + JetBrains Mono typography, and `ease-out-expo` motion.
-   - **Editor Chrome Design System, direction "Strip" (`editor/src/styles/tokens.css`)**: The editor application is a pure light-themed interface: a light grey ground (`--nb-paper`), white surfaces (`--nb-paper-2`, `--nb-paper-3`), 1px hairline borders in `--nb-line`, an 8px corner radius, one accent (`--nb-select`) and one 1px shadow, under the picture (`--nb-shadow-frame`). Type scale is 12, 13, 15, 20 and 28 px in Geist, with JetBrains Mono for numbers. The only dark surface is `--nb-matte`, reserved for the video canvas matte behind the preview player. The `nb` token prefix is a historical name and has no style meaning.
+   - **Editor chrome** uses Relay tokens in `editor/src/styles/tokens.css`. Studio follows the system appearance until you choose light or dark with the header switch. The choice applies before paint and persists locally when storage is available. The browser tab keeps the choice if storage fails. Both themes use violet for selection, teal for success and amber for attention. The primary button uses white on violet (6.14:1). Geist sets headings, system sans sets narration and system monospace sets time and code.
 4. **Pure Data Non-Linear Layer Model**: Timeline operations (move, trim, split, ripple, layer mute/hide/lock) are pure functions over `LayeredFilm` that round-trip losslessly to `Film` JSON documents.
 
 ---
@@ -74,7 +74,7 @@ Every lens reads and writes the film through one state layer, described in `edit
 ## 💻 Tech Stack Summary
 
 - **Frontend Shell**: React 19, Vite, TailwindCSS, Lucide Icons, and `FilmPreviewCanvas` (the native preview).
-- **UI Design System**: Strip tokens (`tokens.css`), custom UI primitives (`src/components/ui/`), light grey and white palette with one accent.
+- **UI Design System**: Relay tokens (`tokens.css`) and shared light and dark controls (`src/components/ui/`).
 - **Timeline Engine**: Pure TypeScript non-linear geometry (`backend/timeline/`), pure drag state machine (`drag_machine.ts`), sticky snapping (`snap.ts`).
 - **Vector Graphics**: Pure SVG scene engine (`src/dl/scene/`).
 - **Typography & Motion**: the native renderer's own text metrics (`aideos-render measure`) and its frame evaluator (`native/aideos-render/src/eval`), from the Render IR the TypeScript emitter writes.
@@ -88,9 +88,14 @@ Every lens reads and writes the film through one state layer, described in `edit
   language in `src/dl/README.md`. Tokens live in `editor/src/styles/tokens.css`, are exposed to
   Tailwind through `editor/tailwind.config.js`, and are consumed through the primitives in
   `editor/src/components/ui/`. Never hard-code a hex value in an editor component: add or use a token.
-- The editor is a light application end to end. The one dark token is `--nb-matte`, reserved for the
-  matte directly behind the video frame and for previews *of* rendered video (for example the kinetic
-  caption preview). Everything else is paper, sunken paper or ink.
+- Chrome themes leave the film palette, preview pixels and project accent unchanged. Reserve
+  `--nb-matte` for the area behind the frame and for previews of rendered video.
+- Use 4, 8, 12, 16, 24, 32, 40 and 48 px spacing. Use 4 or 8 inside controls and 12 or 16 between
+  groups. Panel and workspace insets are 24 and 32 px, reducing to 16 and 24 at widths up to 1160 px.
+- Keyboard focus has a 3 px outline with 2 px clearance. Hover takes 160 ms, entrance 280 ms and
+  navigation marker travel 300 ms. Reduced motion disables transitions, animations and smooth scrolling.
+  Announce pending regions once and reserve their space with skeletons. Keep usable data visible on
+  refresh and expose failures with a recovery action.
 - Tailwind's JIT caches generated classes: after editing `tailwind.config.js` or adding a token,
   restart the Vite dev server or new utility classes silently resolve to their defaults.
 - Screens live in `editor/src/screens/` (one per lens in the lens bar) and compose the components

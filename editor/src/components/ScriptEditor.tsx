@@ -33,7 +33,7 @@ import {
   StickyNote,
 } from "lucide-react";
 import type { Film } from "../../../src/dl/schema";
-import { Badge } from "./ui";
+import { Badge, Button, Skeleton, SkeletonRows } from "./ui";
 import { usePaneDelivery, type PaneDeliveryView } from "../state/paneDelivery";
 import { autoPromptBadge, createSingleFlight } from "../state/autoPromptState";
 import { generateAgentPrompt } from "../../../backend/scriptIntake";
@@ -238,7 +238,7 @@ function StoryParagraphRow({
         <div className="flex items-center gap-3 text-xs text-ink-soft">
           <span className="font-mono">{words} words</span>
           {needsRecording && paragraph.narration.trim() && (
-            <span className="font-mono font-semibold text-ink bg-warn/40 border border-line px-1.5">needs recording</span>
+            <span className="font-mono font-semibold text-ink bg-warn/10 border border-warn/40 px-2">needs recording</span>
           )}
           <button onClick={onAddBelow} className="inline-flex items-center gap-1 hover:text-ink" title="Add a paragraph below">
             <Plus size={11} /> paragraph
@@ -608,6 +608,7 @@ export function ScriptEditor({
 
   /** Reloads the story from disk, discarding unsaved edits. */
   const reloadFromDisk = async () => {
+    if (loadError) setLoading(true);
     try {
       const sections = await readStory(await fetch(`/api/scripts/${film.id}`));
       if (filmRef.current.id !== film.id) return;
@@ -617,7 +618,12 @@ export function ScriptEditor({
       setDiskChanged(false);
       await refreshNarration(true);
     } catch (error) {
-      setStatusMsg({ type: "error", text: error instanceof Error ? error.message : String(error) });
+      if (filmRef.current.id !== film.id) return;
+      const text = error instanceof Error ? error.message : String(error);
+      if (loadError) setLoadError(text);
+      else setStatusMsg({ type: "error", text });
+    } finally {
+      if (loadError && filmRef.current.id === film.id) setLoading(false);
     }
   };
 
@@ -862,12 +868,13 @@ export function ScriptEditor({
     return (
       <div role="alert" className="flex flex-col items-start gap-3 p-6 text-sm text-ink">
         <p>{loadError}</p>
+        <Button onClick={reloadFromDisk} disabled={loading}>Retry</Button>
       </div>
     );
   }
 
   return (
-    <div className="w-full h-full bg-paper text-ink flex flex-col p-6 overflow-y-auto font-sans">
+    <div className="w-full h-full bg-paper text-ink flex flex-col p-workspace overflow-y-auto font-sans">
       {/* Top Header & Project Metadata */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-line">
         <div>
@@ -887,11 +894,10 @@ export function ScriptEditor({
         </div>
 
         {/* Action Controls */}
-        <div className="flex items-center gap-2.5 flex-wrap">
-          <button
+        <div className="flex items-center gap-2 flex-wrap">
+          <Button
             onClick={handleSaveScript}
             disabled={saving || loading}
-            className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-line px-3 font-sans text-xs font-semibold transition-colors duration-nb ease-nb disabled:pointer-events-none disabled:opacity-40 bg-paper-3 text-ink"
           >
             {saving ? (
               "Saving..."
@@ -900,12 +906,12 @@ export function ScriptEditor({
                 <Save size={13} /> Save Script
               </>
             )}
-          </button>
+          </Button>
 
-          <button
+          <Button
             onClick={handleAutoBuildScenes}
             disabled={buildingScenes || loading || !script.trim()}
-            className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-line px-3 font-sans text-xs font-semibold transition-colors duration-nb ease-nb disabled:pointer-events-none disabled:opacity-40 bg-select text-select-ink"
+            tone="select"
             title="Automatically parse timestamped scenes into video shots and dispatch to terminal AI agent"
           >
             {buildingScenes ? (
@@ -918,12 +924,12 @@ export function ScriptEditor({
                 ? "Parsing & Prompting..."
                 : "Auto-Build Scenes from Script"}
             </span>
-          </button>
+          </Button>
 
-          <button
+          <Button
             onClick={() => handlePromptAgentDirectly()}
             disabled={promptingAgent || loading}
-            className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-line px-3 font-sans text-xs font-semibold transition-colors duration-nb ease-nb disabled:pointer-events-none disabled:opacity-40 bg-info/40 text-ink"
+            className="bg-info/10 hover:bg-info/20"
             title="Automatically dispatch current directing prompt into active terminal coding agent in tmux session"
           >
             {promptingAgent ? (
@@ -932,12 +938,12 @@ export function ScriptEditor({
               <Bot size={13} className="text-ink" />
             )}
             <span>{promptingAgent ? "Prompting..." : "⚡ Auto-Prompt Agent"}</span>
-          </button>
+          </Button>
 
-          <button
+          <Button
             onClick={handleGenerateVoiceover}
             disabled={generating || loading || !script.trim()}
-            className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-line px-3 font-sans text-xs font-semibold transition-colors duration-nb ease-nb disabled:pointer-events-none disabled:opacity-40 bg-primary text-select-ink"
+            tone="primary"
           >
             <Mic size={13} className={generating ? "animate-pulse" : ""} />
             <span>
@@ -945,7 +951,7 @@ export function ScriptEditor({
                 ? "Synthesizing Audio..."
                 : "Generate Voiceover (.wav)"}
             </span>
-          </button>
+          </Button>
         </div>
       </div>
 
@@ -982,7 +988,7 @@ export function ScriptEditor({
         <div className="mt-4 bg-paper-2 border border-line p-4 flex flex-col gap-3 font-sans">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2.5">
-              <div className="p-2 bg-primary border border-line text-select-ink">
+              <div className="p-2 bg-primary border border-line text-primary-ink">
                 <Bot size={18} />
               </div>
               <div>
@@ -1016,7 +1022,7 @@ export function ScriptEditor({
             <div className="flex items-center gap-2.5">
               <button
                 onClick={() => copyToClipboard(agentDirective.prompt)}
-                className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-line px-3 font-sans text-xs font-semibold transition-colors duration-nb ease-nb bg-primary text-select-ink"
+                className="inline-flex h-8 items-center gap-2 rounded-lg border border-line px-3 font-sans text-xs font-semibold transition-colors duration-nb ease-nb bg-primary text-primary-ink"
               >
                 {copiedPrompt ? (
                   <>
@@ -1040,7 +1046,7 @@ export function ScriptEditor({
             {onNavigateToVideo && (
               <button
                 onClick={onNavigateToVideo}
-                className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-line px-3 font-sans text-xs font-semibold transition-colors duration-nb ease-nb bg-paper-3 text-ink"
+                className="inline-flex h-8 items-center gap-2 rounded-lg border border-line px-3 font-sans text-xs font-semibold transition-colors duration-nb ease-nb bg-paper-3 text-ink"
               >
                 <span>Open Studio Timeline</span>
                 <ArrowRight size={13} />
@@ -1078,22 +1084,26 @@ export function ScriptEditor({
           {/* Story header bar */}
           <div className="flex items-center justify-between bg-paper-3 border border-line px-4 py-2 flex-wrap gap-2">
             <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-ink-soft">
-              <span className="whitespace-nowrap">
-                <strong>Paragraphs:</strong>{" "}
-                <span className="text-ink font-mono font-semibold">{paragraphCount}</span>
-              </span>
-              <span className="whitespace-nowrap">
-                <strong>Spoken:</strong>{" "}
-                <span className="text-ink font-mono font-semibold">{spokenWords.length} words</span>
-              </span>
-              <span className="whitespace-nowrap">
-                <strong>Duration:</strong>{" "}
-                {duration > 0 ? (
-                  <span className="text-ink font-mono font-semibold">{formatTimecode(duration)}</span>
-                ) : (
-                  <span className="text-ink-soft font-mono italic">--:-- (Pending VO)</span>
-                )}
-              </span>
+              {loading ? <Skeleton className="w-48" /> : (
+                <>
+                  <span className="whitespace-nowrap">
+                    <strong>Paragraphs:</strong>{" "}
+                    <span className="text-ink font-mono font-semibold">{paragraphCount}</span>
+                  </span>
+                  <span className="whitespace-nowrap">
+                    <strong>Spoken:</strong>{" "}
+                    <span className="text-ink font-mono font-semibold">{spokenWords.length} words</span>
+                  </span>
+                  <span className="whitespace-nowrap">
+                    <strong>Duration:</strong>{" "}
+                    {duration > 0 ? (
+                      <span className="text-ink font-mono font-semibold">{formatTimecode(duration)}</span>
+                    ) : (
+                      <span className="text-ink-soft font-mono italic">--:-- (Pending VO)</span>
+                    )}
+                  </span>
+                </>
+              )}
               {dirty && (
                 <span className="text-xs bg-warn/40 text-ink px-2 py-0.5 border border-line font-medium">
                   Unsaved edits
@@ -1114,7 +1124,7 @@ export function ScriptEditor({
           {/* The story: one block per paragraph, notes beside it */}
           <div className="flex-1 relative bg-paper-3 border-x border-b border-line overflow-hidden flex flex-col">
             <div className="w-full h-full min-h-[380px] p-4 bg-paper overflow-y-auto flex flex-col gap-5" data-testid="story-editor">
-              {loading && <p className="text-xs text-ink-soft">Loading the story...</p>}
+              {loading && <SkeletonRows label="Loading the story..." rows={5} />}
 
               {!loading && story.length === 0 && (
                 <div className="flex flex-col gap-3" data-testid="story-empty">
@@ -1135,13 +1145,13 @@ export function ScriptEditor({
                     <button
                       onClick={addPastedStory}
                       disabled={!pasteText.trim()}
-                      className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-line px-3 text-xs font-semibold bg-primary text-select-ink disabled:opacity-40"
+                      className="inline-flex h-8 items-center gap-2 rounded-lg border border-line px-3 text-xs font-semibold bg-primary text-primary-ink disabled:opacity-40"
                     >
                       <Plus size={13} /> Add to story
                     </button>
                     <button
                       onClick={() => addParagraphBelow(0, 0)}
-                      className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-line px-3 text-xs font-semibold bg-paper-3 text-ink"
+                      className="inline-flex h-8 items-center gap-2 rounded-lg border border-line px-3 text-xs font-semibold bg-paper-3 text-ink"
                     >
                       Start with a blank paragraph
                     </button>
@@ -1243,7 +1253,7 @@ export function ScriptEditor({
               <div className="flex items-center gap-4 bg-paper border border-line p-3">
                 <button
                   onClick={togglePlayAudio}
-                  className="w-10 h-10 bg-select hover:bg-select text-select-ink flex items-center justify-center font-semibold text-sm transition-all active:scale-95 shrink-0"
+                  className="w-10 h-10 bg-select hover:bg-select text-select-ink flex items-center justify-center font-semibold text-sm nb-interactive shrink-0"
                   title={isPlaying ? "Pause audio" : "Play voiceover"}
                 >
                   {isPlaying ? (
@@ -1368,7 +1378,7 @@ export function ScriptEditor({
 
             {selectedVoice.startsWith("vcd-") && narration?.voiceService && !narration.voiceService.available && (
               <div
-                className="p-2.5 bg-warn/25 border border-line text-xs text-ink space-y-1"
+                className="p-2.5 bg-warn/10 border border-warn/40 text-xs text-ink space-y-1"
                 role="status"
                 data-testid="vcd-unavailable-notice"
               >
@@ -1390,8 +1400,9 @@ export function ScriptEditor({
 
             <div className="p-2.5 bg-paper-3 border border-line text-xs text-ink-soft space-y-1">
               <div>
-                • <strong>Spoken Narration:</strong> {spokenWords.length} spoken
-                dialogue words
+                {loading ? <Skeleton className="w-2/3" /> : (
+                  <>• <strong>Spoken Narration:</strong> {spokenWords.length} spoken dialogue words</>
+                )}
               </div>
               <div>
                 • <strong>Location:</strong>{" "}

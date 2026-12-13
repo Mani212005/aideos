@@ -9,7 +9,8 @@ Geist, JetBrains Mono and Source Serif 4 Italic are the Google Fonts files the R
 every weight. The native renderer must never fetch fonts, so it reads these vendored copies of exactly
 those files. The emitter (`backend/renderIr/emit.ts`) declares one font asset per weight it uses,
 all pointing at the same file, and the renderer sets the variable font's `wght` axis to that weight, as a
-browser does for `font-weight`.
+browser does for `font-weight`. The Studio editor chrome also loads `Geist-latin.ttf` for its headings
+(`editor/src/index.css`), so a Geist refresh changes the editor too.
 
 | File | Upstream file (`latin` subset) | Axis |
 | --- | --- | --- |

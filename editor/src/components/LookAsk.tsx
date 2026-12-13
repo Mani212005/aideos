@@ -142,7 +142,7 @@ export function LookAsk({ film, shotId, onShotChange, notify }: LookAskProps) {
 
   return (
     <Panel>
-      <PanelBody scroll={false} className="flex flex-col gap-2 p-2">
+      <PanelBody scroll={false} className="flex flex-col gap-2">
         <div className="flex flex-wrap items-center gap-2">
           <Select
             value={shotId}

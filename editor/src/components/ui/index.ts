@@ -60,3 +60,5 @@ export {
   type ToolbarDividerProps,
 } from "./Toolbar";
 export { Waveform, type WaveformProps } from "./Waveform";
+export { ThemeToggle } from "./ThemeToggle";
+export { Skeleton, SkeletonRows } from "./Skeleton";
