@@ -29,7 +29,7 @@ import { paneLive, type HerdrLocation, type HerdrRun } from "./herdr";
 import { acquireLock, lockIsLive, lockPath, readLock, releaseLock, type LockDeps, type LockRecord } from "./lock";
 import { parseAllCheckOptions } from "./options";
 import { formatPreflight, packageProblems, runPreflight, type PreflightDeps, type ProcResult } from "./preflight";
-import { evaluateRecord, readRecords, recordFrameCheck, runRound, type RoundDeps } from "./round";
+import { evaluateRecord, readRecords, recordFrameCheck, recordMarkdown, runRound, type RoundDeps } from "./round";
 import { allCheckDir, AllCheckError, recordPath, type AllCheckConfig, type FormatRoundRecord } from "./types";
 
 // Makes a throwaway video package (film.json plus a voiceover) in the test videos folder.
@@ -517,13 +517,14 @@ function geminiReport(score: number, gateOk = true): GeminiReviewReport {
   } as unknown as GeminiReviewReport;
 }
 
-// Minimal measured report.
-function measuredReport(passed: boolean): ReviewReport {
-  return { passed, gateFailures: passed ? [] : ["overlap"], softFailures: ["pacing"], recommendations: passed ? [] : ["[gate] overlap: fix it"] } as unknown as ReviewReport;
+// Minimal measured report; `stageProfile` is what criterion 1 records when a non-default window scored it.
+function measuredReport(passed: boolean, stageProfile?: string): ReviewReport {
+  const criteria = [{ key: "persistent-stage", metrics: stageProfile ? { stageProfile } : {} }];
+  return { passed, gateFailures: passed ? [] : ["overlap"], softFailures: ["pacing"], recommendations: passed ? [] : ["[gate] overlap: fix it"], criteria } as unknown as ReviewReport;
 }
 
 // Round dependencies that render a stub file and return the given reports.
-function fakeRound(over: { score?: number; gateOk?: boolean; measuredOk?: boolean; pairwise?: "Video A" | "Video B" | "Tie"; geminiError?: string } = {}): RoundDeps & { renders: string[] } {
+function fakeRound(over: { score?: number; gateOk?: boolean; measuredOk?: boolean; pairwise?: "Video A" | "Video B" | "Tie"; geminiError?: string; stageProfile?: string } = {}): RoundDeps & { renders: string[] } {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "allcheck-render-"));
   const renders: string[] = [];
   return {
@@ -537,7 +538,7 @@ function fakeRound(over: { score?: number; gateOk?: boolean; measuredOk?: boolea
     measure: async (req) => {
       fs.mkdirSync(req.outDir, { recursive: true });
       fs.writeFileSync(path.join(req.outDir, "review.json"), "{}");
-      return measuredReport(over.measuredOk ?? true);
+      return measuredReport(over.measuredOk ?? true, over.stageProfile);
     },
     gemini: async () => {
       if (over.geminiError) throw new Error(over.geminiError);
@@ -618,6 +619,25 @@ test("round: records, backups, budget, pairwise on long only, frame check decide
     // The budget is two rounds.
     await assert.rejects(() => runRound({ slug, format: "long" }, deps), /round budget is spent/);
     assert.throws(() => recordFrameCheck({ slug, round: 9, format: "long", issues: [] }), /no long record/);
+  } finally {
+    dropPackage(slug);
+  }
+});
+
+test("round: the record and its summary name the persistent-stage profile that scored the measured review", async () => {
+  const slug = "ac-round-profile";
+  makePackage(slug);
+  try {
+    writeConfig(slug);
+    const [plain] = await runRound({ slug, format: "long" }, fakeRound());
+    assert.equal(plain.measured.stageProfile, "default");
+    assert.match(fs.readFileSync(recordPath(slug, plain.round, "long").replace(/\.json$/, ".md"), "utf8"), /^- Measured checks: pass; soft failures: pacing; stage profile: default$/m);
+    recordFrameCheck({ slug, round: plain.round, format: "long", issues: [] });
+    const [launch] = await runRound({ slug, format: "long" }, fakeRound({ stageProfile: "kinetic-launch" }));
+    assert.equal(launch.measured.stageProfile, "kinetic-launch");
+    assert.match(fs.readFileSync(recordPath(slug, launch.round, "long").replace(/\.json$/, ".md"), "utf8"), /^- Measured checks: pass; soft failures: pacing; stage profile: kinetic-launch$/m);
+    const older: FormatRoundRecord = { ...plain, measured: { ...plain.measured, stageProfile: undefined } };
+    assert.match(recordMarkdown(older), /^- Measured checks: pass; soft failures: pacing; stage profile: default$/m, "a record written before the field existed reads as default");
   } finally {
     dropPackage(slug);
   }

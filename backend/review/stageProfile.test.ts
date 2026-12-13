@@ -13,7 +13,8 @@ import path from "node:path";
 import test from "node:test";
 import { evaluateCriteria, type ReviewInputs } from "./criteria";
 import { THRESHOLDS, type StageProfileName } from "./thresholds";
-import type { VideoFacts } from "./types";
+import { formatReview } from "./review";
+import type { ReviewReport, VideoFacts } from "./types";
 import type { FilmFacts } from "./source";
 import { filmBaseSchema, parseFilm } from "../../src/dl/schema";
 import { designSpecSchema, type LegacyDesignSpec } from "../designSpec/spec";
@@ -120,4 +121,20 @@ test("kinetic-launch: a film or its design declares it, and design build copies 
   const explainer = compileDesign(base, designSpecSchema.parse(raw) as LegacyDesignSpec, words, "agent");
   assert.deepEqual(explainer.errors, []);
   assert.equal(explainer.film?.stageProfile, undefined);
+});
+
+// Wraps the criteria of one evaluation in a review report, as reviewVideo does.
+function report(i: ReviewInputs): ReviewReport {
+  const criteria = evaluateCriteria(i);
+  const gateFailures = criteria.filter((c) => c.gate && c.status === "fail").map((c) => c.key);
+  return {
+    schema: "aideos.review/1", format: "long", subject: "bolo", createdAt: "2026-12-13T00:00:00.000Z", video: i.video,
+    sources: { film: null, words: null, narrationTextOnly: false }, criteria, gateFailures, softFailures: [], passed: gateFailures.length === 0,
+    meanScore: null, recommendations: [], outDir: null,
+  };
+}
+
+test("kinetic-launch: the printed review names the stage profile that scored the film", () => {
+  assert.match(formatReview(report(ROUND_2())), /^ {2}stage profile: default$/m);
+  assert.match(formatReview(report({ ...ROUND_2(), stageProfile: "kinetic-launch" })), /^ {2}stage profile: kinetic-launch$/m);
 });

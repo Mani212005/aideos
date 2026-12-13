@@ -16,7 +16,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { loadVideoPackage, resolvePackageDir } from "../videoPackageLoader";
 import { evaluateCriteria, type ReviewInputs } from "./criteria";
-import type { PacingProfileName } from "./thresholds";
+import { THRESHOLDS, type PacingProfileName, type StageProfileName } from "./thresholds";
 import { detectSilences, extractStill, measureLoudness } from "./media";
 import { probeVideo } from "../media/probe";
 import { prepareCaptionReview } from "./captionRegion";
@@ -231,6 +231,12 @@ export async function reviewVideo(req: ReviewRequest): Promise<ReviewReport> {
   return report;
 }
 
+// Names the persistent-stage window that scored a report: the profile criterion 1 recorded, else the explainer default.
+export function reportStageProfile(report: ReviewReport): StageProfileName {
+  const recorded = report.criteria.find((c) => c.key === "persistent-stage")?.metrics.stageProfile;
+  return typeof recorded === "string" && Object.prototype.hasOwnProperty.call(THRESHOLDS.persistenceProfiles, recorded) ? (recorded as StageProfileName) : "default";
+}
+
 // Formats a report as plain text a person or an agent can act on.
 export function formatReview(report: ReviewReport): string {
   let verdict = report.passed ? "PASS" : "FAIL";
@@ -238,7 +244,7 @@ export function formatReview(report: ReviewReport): string {
   if (report.passed && softFailures > 0) {
     verdict = `GATES PASSED WITH ${softFailures} NON-GATE FAILURE${softFailures === 1 ? "" : "S"}`;
   }
-  const lines = [`${verdict} ${report.subject}: ${report.video.width}x${report.video.height}, ${report.video.durationSec.toFixed(1)} s, mean score ${report.meanScore ?? "n/a"}/4`];
+  const lines = [`${verdict} ${report.subject}: ${report.video.width}x${report.video.height}, ${report.video.durationSec.toFixed(1)} s, mean score ${report.meanScore ?? "n/a"}/4`, `  stage profile: ${reportStageProfile(report)}`];
   const truth = report.stageTruth;
   if (truth) {
     lines.push(`  stage (${truth.format}): ${truth.characters.length} character(s) drawn, ${truth.hidden.length} hidden; camera ${truth.camera.summary}`);
