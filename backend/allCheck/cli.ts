@@ -54,8 +54,7 @@ export function describeResult(result: AllCheckResult): string {
   const part = (name: string, s: AllCheckResult["long"]) => (s ? `${name} ${s.score == null ? "n/a" : formatScore(s.score)}/10 (round ${s.round}, ${s.passed ? "passed" : "not passed"}) ${s.finalPath ?? ""}` : `${name} never measured`);
   const lines = [
     `all-check ${result.status === "passed" ? "ALL GOOD" : "NOT ALL GOOD"}: ${result.slug} (target ${result.target.toFixed(1)}, ${result.roundsUsed} of ${result.roundBudget} rounds used)`,
-    `  ${part("long", result.long)}`,
-    `  ${part("reel", result.reel)}`,
+    ...(result.formats ?? ["long", "reel"] as const).map((format) => `  ${part(format, result[format])}`),
   ];
   for (const f of result.stillFailing) lines.push(`  still failing: ${f}`);
   if (result.restoredFilmFromRound !== null) lines.push(`  film.json restored to the best round (${result.restoredFilmFromRound}); the final videos are that round's renders`);
@@ -124,7 +123,7 @@ export function registerAllCheckCommands(program: Command): void {
         const model = started.agent.model ?? "its own default model";
         if (started.mode === "in-session") {
           console.log(`all-check set up for "${slug}". No new agent was started: THIS ${started.agent.agent} session (${model}) runs the rounds and makes the fixes.`);
-          console.log(`  next:    read the brief below, then run: aideos all-check round ${slug} --format long`);
+          console.log(`  next:    read the brief below, then run: aideos all-check round ${slug} --format both`);
         } else if (started.mode === "origin-session") {
           const why = started.originState === "unknown" ? "could not be confirmed gone (treated as still running)" : "is still running";
           console.log(`all-check set up for "${slug}". No new agent was started: the ${started.agent.agent} session (${model}) that started the film ${why}, so it does the fixing.`);

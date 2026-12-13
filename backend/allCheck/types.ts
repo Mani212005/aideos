@@ -45,6 +45,8 @@ export interface AllCheckConfig {
   schema: "aideos.all-check.config/1";
   slug: string;
   reference?: string;
+  /** Omitted for legacy runs, which require both formats. */
+  formats?: CheckFormat[];
   rounds: number;
   target: number;
   /** The agent doing the fixing: the originating session itself (inSession) or a replacement started because that session was gone. */
@@ -131,6 +133,7 @@ export interface AllCheckResult {
   target: number;
   roundBudget: number;
   roundsUsed: number;
+  formats?: CheckFormat[];
   reference?: string;
   agent: string;
   /** The round the verdict is taken from (the passing re-check of both, or the best round). */

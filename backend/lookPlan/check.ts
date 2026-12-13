@@ -15,7 +15,8 @@ import { loadCharacter } from "../characters/library";
 import { createCues, type Cues } from "../sceneKit";
 import { narrationTimingForFilm } from "../designSpec/compile";
 import type { TimedWord } from "../pcm";
-import { performanceStartIssue } from "../designSpec/cues";
+import { performanceStartIssue, resolveCue } from "../designSpec/cues";
+import { productionCaptionsOff } from "../../src/dl/productionControls";
 
 export type LookCheckRule =
   | "schema"
@@ -212,7 +213,18 @@ export function checkLookPlan(plan: unknown, filmId: string = "unnamed", context
       }
     }
     const narrationAvailable = context.film.shots.some((shot) => Boolean(shot.scriptText?.trim()));
-    if (!narrationAvailable) {
+    if (context.film.production?.timeSource?.kind === "shots") {
+      const cues = createCues(narrationTimingForFilm(context.film, []), context.film.fps);
+      for (const shot of look.shots) {
+        try {
+          const frame = resolveCue(shot.cue, cues);
+          if (frame >= cues.from(shot.id) && frame < cues.to(shot.id)) continue;
+        } catch {
+          // An unresolved cue is reported at its shot below.
+        }
+        findings.push({ rule: "shot", severity: "error", where: `shots.${shot.id}.cue`, message: `cue "${shot.cue}" must resolve to a frame inside the authored shot.` });
+      }
+    } else if (!narrationAvailable) {
       findings.push({ rule: "shot", severity: "warning", where: "film.shots[].scriptText", message: "not checked yet: cue words and phrases need narration text." });
     } else {
       for (const shot of look.shots) {
@@ -328,6 +340,10 @@ export function checkLookPlan(plan: unknown, filmId: string = "unnamed", context
       where: "film.captions.kineticColumn",
       message: `kineticColumn captions are forbidden; narration text appears only in the bottom caption band.`,
     });
+  }
+  if (context.film && (look.film.captions.position === "off") !== productionCaptionsOff(context.film.production)) {
+    findings.push({ rule: "captions", severity: "error", where: "film.captions.position",
+      message: "caption position must match the film's explicit production controls" });
   }
 
   // 4. Check shots: treatments, carries validity, device rules, spacing rules
@@ -484,7 +500,7 @@ export function checkLookPlanById(filmId: string): LookCheckReport {
   }
 
   const wordsFile = path.join(pkgDir, "voiceover_words.json");
-  if (context.film && fs.existsSync(wordsFile)) {
+  if (context.film && context.film.production?.voice !== "off" && fs.existsSync(wordsFile)) {
     try {
       const words = (JSON.parse(fs.readFileSync(wordsFile, "utf8")).words ?? []) as TimedWord[];
       if (words.length) context.cues = createCues(narrationTimingForFilm(context.film, words), context.film.fps);

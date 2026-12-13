@@ -13,6 +13,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { getVideosDir, resolvePackageDir, resolveRepoAssetPath } from "../videoPackageLoader";
+import { productionControlsSchema } from "../../src/dl/productionControls";
 import type { AgentName } from "./types";
 import { herdrSocket, realHerdr, type HerdrRun } from "./herdr";
 
@@ -85,6 +86,7 @@ function checkPackage(slug: string, problems: PreflightProblem[]): { film: Recor
   try {
     const film = JSON.parse(fs.readFileSync(filmFile, "utf8")) as Record<string, unknown>;
     if (!Array.isArray(film.shots) || film.shots.length === 0) throw new Error("it has no shots");
+    if (film.production !== undefined) productionControlsSchema.parse(film.production);
     return { film, dir };
   } catch (err) {
     problems.push({
@@ -99,6 +101,7 @@ function checkPackage(slug: string, problems: PreflightProblem[]): { film: Recor
 // Checks that the film's voiceover audio exists on disk.
 function checkVoiceover(slug: string, film: Record<string, unknown> | null, dir: string, problems: PreflightProblem[]): void {
   if (!film) return;
+  if (productionControlsSchema.safeParse(film.production).data?.voice === "off") return;
   const voiceover = film.voiceover as { src?: unknown } | undefined;
   const named = typeof voiceover?.src === "string" ? resolveRepoAssetPath(voiceover.src) : null;
   const fallback = path.join(dir, "voiceover.wav");

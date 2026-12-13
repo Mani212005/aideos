@@ -53,7 +53,7 @@ export type LookCameraPose = z.infer<typeof lookCameraPoseSchema>;
 
 /** Captions configuration in the look plan. */
 export const lookCaptionsSchema = z.object({
-  position: z.enum(["bottom"]),
+  position: z.enum(["bottom", "off"]),
   kineticColumn: z.boolean().default(false),
 });
 

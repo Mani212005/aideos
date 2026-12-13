@@ -32,6 +32,7 @@ import { narrationCleanupFingerprint } from "../narrationCleanup";
 import { DEFAULT_KOKORO_SPEED } from "../tts";
 import { HOUSE_PACE } from "../../src/dl/pacingProfile";
 import { DELIVERY_CONFIG } from "../../src/dl/delivery";
+import { productionCaptionsOff, productionControlsSchema, productionFormatsSchema } from "../../src/dl/productionControls";
 import { ensureEndCardVoice, narrationVoiceOf, synthesizeEndCardLine } from "../endCard/voice";
 import { readRecordedNarration } from "./recordedNarration";
 import { deliverReel } from "../reelCut/writer";
@@ -40,7 +41,7 @@ import { recordReelStatus, type ReelBuildStatus } from "../reelCut/build";
 import { parseClaudeScript, plainTextToTaggedScript } from "../scriptIntake";
 import { createEngine } from "../engine";
 import { traceBus } from "../agentBridge";
-import { compileFilmFromScreenplayAsync, FOOTAGE_HEADROOM_SEC, type FootageRequest } from "./design";
+import { compileFilmFromScreenplayAsync, flattenScreenplay, FOOTAGE_HEADROOM_SEC, type FootageRequest } from "./design";
 import { defaultDeviceCaller } from "./deviceData";
 import { writeVisualChoices } from "./visualChoices";
 import {
@@ -86,9 +87,17 @@ function fingerprint(...parts: unknown[]): string {
 
 // Carries the existing film's authored soundtrack, music and legacy sfx onto a rebuilt film that lacks them.
 function carryExistingSound(existing: Film | null | undefined, rebuilt: Film): void {
-  if (existing?.soundtrack && !existing.soundtrack.defaultScore) rebuilt.soundtrack = existing.soundtrack;
-  if (existing?.music && !rebuilt.music) rebuilt.music = existing.music;
-  if (existing?.sfx?.length && !rebuilt.sfx?.length) rebuilt.sfx = existing.sfx;
+  const controls = rebuilt.production;
+  if (existing?.soundtrack && !existing.soundtrack.defaultScore) {
+    rebuilt.soundtrack = {
+      ...existing.soundtrack,
+      ...(controls?.music === "off" ? { sections: [] } : {}),
+      ...(controls?.sfx === "off" ? { sfx: [] } : {}),
+      ...(controls?.voice === "off" ? { speech: [], speechSource: undefined, narrationPeakDb: undefined } : {}),
+    };
+  }
+  if (controls?.music !== "off" && existing?.music && !rebuilt.music) rebuilt.music = existing.music;
+  if (controls?.sfx !== "off" && existing?.sfx?.length && !rebuilt.sfx?.length) rebuilt.sfx = existing.sfx;
 }
 
 // Hashes authored design inputs so a valid SVG or spec edit also reopens downstream production.
@@ -218,7 +227,6 @@ export async function runProduction(
 
   const title = request.title?.trim() || "Untitled Aideos Film";
   const slug = request.slug?.trim() || slugify(title);
-  const formats: ProductionFormat[] = request.formats?.length ? request.formats : ["long", "reel"];
   const pkgDir = packageDir(slug);
   const outDir = request.outDir ? path.resolve(ROOT, request.outDir) : path.join(pkgDir, "renders");
   const deliver = request.deliver === true && !request.renderFrames && !request.outDir;
@@ -242,6 +250,21 @@ export async function runProduction(
   const owner = { pid: process.pid, runId };
   const loaded = loadRunState(slug, title, runId);
   const state = loaded.state;
+  const controls = request.production !== undefined
+    ? productionControlsSchema.parse(request.production)
+    : resume ? state.production : undefined;
+  const requestedFormats = request.formats?.length ? productionFormatsSchema.parse(request.formats) : undefined;
+  if (controls?.formats && requestedFormats &&
+      (controls.formats.length !== requestedFormats.length || requestedFormats.some((format) => !controls.formats!.includes(format)))) {
+    throw new ProductionError("intake", "formats differs from the production controls");
+  }
+  const formats: ProductionFormat[] = requestedFormats ?? controls?.formats ?? ["long", "reel"];
+  const production = controls && { ...controls, formats };
+  const authoredTiming = production?.timeSource?.kind === "shots" ? production.timeSource.seconds : undefined;
+  if (production?.music === "off" && request.music) {
+    throw new ProductionError("intake", "a music source conflicts with music: off");
+  }
+  state.production = production;
   state.title = title;
   const machine = createRunMachine(state, saveRunState);
   warnings.push(...loaded.notices);
@@ -260,11 +283,11 @@ export async function runProduction(
     packageDir: pkgDir,
     filmPath: path.join(pkgDir, "film.json"),
     scriptPath: path.join(pkgDir, "script.md"),
-    voiceoverPath: path.join(pkgDir, "voiceover.wav"),
-    captionsPath: path.join(pkgDir, "captions.vtt"),
-    wordsPath: path.join(pkgDir, "voiceover_words.json"),
+    voiceoverPath: authoredTiming ? null : path.join(pkgDir, "voiceover.wav"),
+    captionsPath: productionCaptionsOff(production) ? null : path.join(pkgDir, "captions.vtt"),
+    wordsPath: authoredTiming ? null : path.join(pkgDir, "voiceover_words.json"),
     ttsBackend: narrationResult?.ttsBackend ?? "none",
-    durationSec: narrationResult?.totalAudioDuration ?? 0,
+    durationSec: narrationResult?.totalAudioDuration ?? authoredTiming?.reduce((sum, sec) => sum + sec, 0) ?? 0,
     shotCount: filmResult?.shots.length ?? 0,
     brollClips: clipResults,
     outputs: outputResults,
@@ -396,12 +419,15 @@ export async function runProduction(
     const script = plainTextToTaggedScript(request.script ?? "", { speed: request.speed ?? DEFAULT_KOKORO_SPEED });
     await runPlainStage(
       "intake",
-      fingerprint(script, title, slug),
+      fingerprint(script, title, slug, ...(production ? [production] : [])),
       () => (fs.existsSync(path.join(pkgDir, "script.md")) ? true : null),
       async () => {
         if (!script.trim()) throw new Error("no script was provided; the pipeline has nothing to narrate");
         const sections = parseClaudeScript(script);
         if (sections.length === 0) throw new Error("the script parsed into zero sections");
+        if (authoredTiming && flattenScreenplay(sections, true).length !== authoredTiming.length) {
+          throw new Error(`shot timing lists ${authoredTiming.length} durations for ${sections.length} screenplay sections`);
+        }
         await fsp.mkdir(pkgDir, { recursive: true });
         await fsp.writeFile(path.join(pkgDir, "script.md"), script, "utf8");
         emit("intake", "running", `${sections.length} section(s) parsed`);
@@ -421,6 +447,7 @@ export async function runProduction(
       `lex:${lexiconFingerprint(DEFAULT_PRONUNCIATION_LEXICON)}`,
       narrationCleanupFingerprint(),
       ...(request.language && request.language !== "auto" ? [request.language] : []),
+      ...(production?.cta ? [production.cta] : []),
     );
     const narrationCachePath = path.join(pkgDir, "narration.json");
 
@@ -431,13 +458,18 @@ export async function runProduction(
     // A deliberate re-narration is force.
     const narrateRecord = machine.record("narrate");
     const keepsRecorded = !narrateRecord.fingerprint || (request.keepRecordedNarration === true && narrateRecord.status === "done");
-    const recorded = resume && !forced.has("narrate") && keepsRecorded ? readRecordedNarration(pkgDir, script) : null;
+    const recorded = !authoredTiming && resume && !forced.has("narrate") && keepsRecorded ? readRecordedNarration(pkgDir, script) : null;
     if (recorded) {
       machine.adopt("narrate", narrationFingerprint);
       emit("narrate", "running", `using the recorded narration in the package (voiceover.wav, ${recorded.totalAudioDuration.toFixed(2)}s, ${recorded.ttsBackend}); not synthesizing it again`);
     }
 
-    const narration = await runPlainStage<ProduceAudioResult>(
+    if (authoredTiming) {
+      await runPlainStage("narrate", fingerprint(script, "shot-timing", authoredTiming), () => true, async () => {
+        emit("narrate", "running", `using authored timing for ${authoredTiming.length} shots with voice disabled`);
+        return true;
+      });
+    } else narrationResult = await runPlainStage<ProduceAudioResult>(
       "narrate",
       narrationFingerprint,
       () => readRecordedNarration(pkgDir, script),
@@ -478,7 +510,7 @@ export async function runProduction(
         // The end card's spoken line, once, in the voice the story was just narrated in.
         const line = DELIVERY_CONFIG.endCard.spokenLine.trim();
         const voice = narrationVoiceOf(result);
-        if (DELIVERY_CONFIG.endCard.enabled && line && voice) {
+        if (production?.cta !== "off" && DELIVERY_CONFIG.endCard.enabled && line && voice) {
           try {
             const record = await synthesizeEndCardLine(pkgDir, line, voice);
             emit("narrate", "running", `end card line, ${record.durationSec.toFixed(2)}s`);
@@ -489,20 +521,22 @@ export async function runProduction(
         return result;
       },
     );
-    narrationResult = narration;
     if (shouldStop("narrate")) return buildResult("narrate");
+    const shotDurations = authoredTiming ?? narrationResult!.shotDurations;
+    const narrationSegments = narrationResult?.segments ?? [];
 
     // ---- look: measured beats are available before the first picture is authored -------------
     const chosenTheme = boundTheme(readFilm(slug));
     const compileOptions = {
       title, slug,
+      production,
       maxFootageShots: wantsBroll ? (request.brollMaxClips ?? 4) : 0,
       maxFootageSec: request.brollSeconds ?? 8,
       ...(request.music ? { music: { src: request.music, volume: 0.5, duckUnderVoiceover: true } } : {}),
       // A project created in the studio carries the theme the user chose; every recompile keeps it.
       ...(chosenTheme ? { theme: chosenTheme } : {}),
     };
-    const lookFingerprint = fingerprint(script, narration.shotDurations, title, mode);
+    const lookFingerprint = fingerprint(script, shotDurations, title, mode, ...(production ? [production] : []));
     const lookRun = await runStage<LookPlan | false>(
       "look", lookFingerprint,
       () => {
@@ -515,7 +549,7 @@ export async function runProduction(
       async () => {
         if (mode === "templates") return false;
         const existing = readFilm(slug);
-        const skeleton = await compileFilmFromScreenplayAsync(script, narration.segments, narration.shotDurations, {
+        const skeleton = await compileFilmFromScreenplayAsync(script, narrationSegments, shotDurations, {
           ...compileOptions, textOnly: true, maxFootageShots: 0,
         });
         carryExistingSound(existing, skeleton.film);
@@ -541,8 +575,9 @@ export async function runProduction(
 
     // ---- design: the accepted plan controls treatments and invalidates changed designs -------
     const lookHash = look ? lookPlanFingerprint(slug) : null;
-    const designFingerprint = () => fingerprint(script, narration.shotDurations, request.music ?? null,
-      wantsBroll, mode, lookHash, "look-contract-v1", "default-soundtrack-v1", mode === "templates" ? null : designFilesFingerprint(slug));
+    const designFingerprint = () => fingerprint(script, shotDurations, request.music ?? null,
+      wantsBroll, mode, lookHash, "look-contract-v1", "default-soundtrack-v1", mode === "templates" ? null : designFilesFingerprint(slug),
+      ...(production ? [production] : []));
 
     const designRun = await runStage(
       "design",
@@ -568,7 +603,7 @@ export async function runProduction(
           ? { film, footage: [] as FootageRequest[] } : null;
       },
       async () => {
-        const compiled = await compileFilmFromScreenplayAsync(script, narration.segments, narration.shotDurations, {
+        const compiled = await compileFilmFromScreenplayAsync(script, narrationSegments, shotDurations, {
           ...compileOptions,
           ...(look ? { lookPlan: look } : {}),
           deviceCaller: request.deviceCaller !== undefined ? request.deviceCaller : environment.NODE_TEST_CONTEXT ? null : await defaultDeviceCaller(),
@@ -610,7 +645,7 @@ export async function runProduction(
     );
     if (isInputNeeded(designRun)) return haltForInput(designRun);
     const design = designRun;
-    const scoredDesign = await prepareDefaultSoundtrack(design.film, "long", (message) => {
+    const scoredDesign = await prepareDefaultSoundtrack(design.film, production && !formats.includes("long") ? "reel" : "long", (message) => {
       warnings.push(message);
       emit("design", "done", message);
     });
@@ -837,7 +872,8 @@ export async function runProduction(
             film: outputFilm,
             format: output.format,
             durationSec: output.durationSec,
-            narrationSec: outputFilm.voiceover?.durationSec ?? narration.totalAudioDuration,
+            narrationSec: outputFilm.voiceover?.durationSec ?? narrationResult?.totalAudioDuration ??
+              outputFilm.shots.reduce((sum, shot) => sum + shot.dur, 0),
             silences: audio.silences,
             renderFrames: request.renderFrames,
           }));
@@ -888,9 +924,9 @@ export function deliveredOutputWarnings(input: {
   const expected = renderFrames ? (renderFrames[1] - renderFrames[0] + 1) / film.fps : narrationSec + cardSec;
   if (Math.abs(durationSec - expected) > 1.0) {
     warnings.push(
-      `${format} runs ${durationSec.toFixed(2)}s but the narration` +
+      `${format} runs ${durationSec.toFixed(2)}s but the ${film.production?.voice === "off" ? "authored timing" : "narration"}` +
         `${cardSec > 0 && !renderFrames ? ` plus the ${cardSec.toFixed(1)}s end card` : ""} is ` +
-        `${expected.toFixed(2)}s; picture and voice are not the same length`,
+        `${expected.toFixed(2)}s${film.production?.voice === "off" ? "" : "; picture and voice are not the same length"}`,
     );
   }
   const storyEndFrame = delivery.segments[0].to;

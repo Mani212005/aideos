@@ -26,6 +26,7 @@ import { parseClaudeScript, buildBlocksForPrimitive, type ScriptSegment } from "
 import { generateRelationshipAwareCanvas, type ConceptEntity } from "../ideation/graphLayout";
 import type { SegmentAudioInfo } from "../audio";
 import { shotDurationsOnMillisecondGrid } from "../pcm";
+import { productionCaptionsOff, type ProductionControls } from "../../src/dl/productionControls";
 import { slugify } from "./filmStore";
 import {
   selectShotVisual,
@@ -73,10 +74,22 @@ const FOOTAGE_MARKER = /\b(b-?roll|footage|live action|generated video|cinematic
  * what segment i of the synthesized narration speaks. Beats that carry no narration are dropped
  * for the same reason: they have no audio, so they cannot own screen time.
  */
-export function flattenScreenplay(segments: ScriptSegment[]): NarrationBeat[] {
+export function flattenScreenplay(segments: ScriptSegment[], voiceOff = false): NarrationBeat[] {
   const beats: NarrationBeat[] = [];
 
   segments.forEach((segment, sectionIndex) => {
+    if (voiceOff) {
+      beats.push({
+        sectionIndex,
+        sectionId: segment.id,
+        sectionTitle: segment.title,
+        narration: "",
+        visual: segment.beats.filter((beat) => beat.type === "visual").map((beat) => beat.text).join("\n"),
+        onscreen: segment.beats.filter((beat) => beat.type === "onscreen").map((beat) => beat.text),
+        wantsFootage: false,
+      });
+      return;
+    }
     let pendingVisual: string | undefined;
     // A visual direction applies to the beat it introduces, not to every beat after it.
     // Without this the footage marker leaks down the section and flags shots the writer
@@ -166,6 +179,7 @@ export interface DesignOptions {
   /** Upper bound on how many beats get flagged for footage. */
   maxFootageShots?: number;
   music?: { src: string; volume?: number; duckUnderVoiceover?: boolean };
+  production?: ProductionControls;
   /** Writes chart contents from the narration. Without one, only a StatCounter can be drawn. */
   deviceCaller?: DeviceLlmCaller | null;
   /** Accepted look controls treatments instead of automatic visual selection. */
@@ -361,9 +375,13 @@ export async function compileFilmFromScreenplayAsync(
   jevOptions?: JevDecisionOptions,
 ): Promise<AsyncDesignResult> {
   const sections = parseClaudeScript(script);
-  const beats = flattenScreenplay(sections);
+  const voiceOff = options.production?.voice === "off";
+  const beats = flattenScreenplay(sections, voiceOff);
 
-  if (beats.length !== narration.length) {
+  if (voiceOff && beats.length !== shotDurations.length) {
+    throw new Error(`shot timing lists ${shotDurations.length} durations for ${beats.length} screenplay sections`);
+  }
+  if (!voiceOff && beats.length !== narration.length) {
     throw new Error(
       `screenplay has ${beats.length} narration beat(s) but ${narration.length} were synthesized; ` +
         "the design stage cannot map shots onto audio that does not correspond to it",
@@ -371,7 +389,7 @@ export async function compileFilmFromScreenplayAsync(
   }
 
   // The film's shot lengths, on the millisecond grid of the narration's own offsets so they never run behind its words.
-  const gridDurations = shotDurationsOnMillisecondGrid(narration.map((segment) => segment.startOffset), shotDurations);
+  const gridDurations = voiceOff ? shotDurations : shotDurationsOnMillisecondGrid(narration.map((segment) => segment.startOffset), shotDurations);
 
   const slug = options.slug ?? slugify(options.title);
   const fps = options.fps ?? DEFAULT_FPS;
@@ -669,11 +687,12 @@ export async function compileFilmFromScreenplayAsync(
     sinceCanvas = stage === "none" ? 0 : sinceCanvas + dur;
   }
 
-  const totalSec = Number(gridDurations.reduce((a, b) => a + b, 0).toFixed(3));
+  const sumSec = gridDurations.reduce((a, b) => a + b, 0);
+  const totalSec = voiceOff ? sumSec : Number(sumSec.toFixed(3));
   // Planned films start on a scene, even while their artwork is still waiting for the designer.
   const scene = options.lookPlan ? {
     schemaVersion: "1.0.0", sceneId: slug, fps, durationFrames: Math.round(totalSec * fps),
-    audioSource: `videos/${slug}/voiceover.wav`, audioDurationMs: Math.round(totalSec * 1000),
+    audioSource: voiceOff ? "none" : `videos/${slug}/voiceover.wav`, audioDurationMs: Math.round(totalSec * 1000),
     sceneSize: { w: 1920, h: 1920 },
     background: { assetId: "background", svgSource: `videos/${slug}/${DEFAULT_BACKGROUND_FILE}`,
       position: { x: 960, y: 960 }, scale: 4.8, rotation: 0, opacity: 1 },
@@ -691,8 +710,10 @@ export async function compileFilmFromScreenplayAsync(
     canvas: { nodes, edges },
     ...(scene ? { scene } : {}),
     shots,
-    voiceover: { src: `videos/${slug}/voiceover.wav`, volume: 1, durationSec: totalSec },
-    captions: "bottom",
+    ...(!voiceOff ? { voiceover: { src: `videos/${slug}/voiceover.wav`, volume: 1, durationSec: totalSec } } : {}),
+    ...(options.production ? { production: options.production } : {}),
+    ...(typeof options.production?.background === "object" ? { plainGround: { reason: options.production.background.plain } } : {}),
+    captions: productionCaptionsOff(options.production) ? "off" : "bottom",
     ...(options.music ? { music: options.music } : {}),
   });
 

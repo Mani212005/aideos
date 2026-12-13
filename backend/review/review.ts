@@ -20,6 +20,7 @@ import { THRESHOLDS, type PacingProfileName, type StageProfileName } from "./thr
 import { detectSilences, extractStill, measureLoudness } from "./media";
 import { probeVideo } from "../media/probe";
 import { prepareCaptionReview } from "./captionRegion";
+import { matchesProductionRender } from "../renderJob";
 import { measureRender, type RenderOptions } from "./renderFacts";
 import { loadFilmFacts, type FilmFacts } from "./source";
 import { loadNarration, type Narration } from "./speech";
@@ -27,6 +28,7 @@ import { stageTruth } from "./stageTruth";
 import type { CriterionResult, ReviewReport } from "./types";
 import { formatInputs } from "../reelCut/store";
 import { latestDeliveredMaster } from "../deliveredMaster";
+import { readFilm } from "../pipeline/filmStore";
 
 const REPO_ROOT = repositoryRoot;
 
@@ -185,7 +187,7 @@ export async function measureReview(req: ReviewRequest): Promise<MeasuredReview>
     captionRectAt = prepared;
   }
   let narration: Narration | null = null;
-  if (target.words) {
+  if (target.words && audioFilm?.production?.voice !== "off") {
     if (!fs.existsSync(target.words)) throw new Error(`no narration at ${target.words}`);
     narration = loadNarration(target.words);
   }
@@ -194,13 +196,15 @@ export async function measureReview(req: ReviewRequest): Promise<MeasuredReview>
   const loudness = video.hasAudio ? measureLoudness(target.mp4) : null;
   const silences = video.hasAudio ? detectSilences(target.mp4, video.durationSec) : [];
   const musicUnderVoice = audioFilm ? await measureMusicUnderVoice(audioFilm, format, req.onProgress) : undefined;
-  return { target, format, inputs: { video, render, film, narration, loudness, silences, format, musicUnderVoice, pacingProfile: req.pacingProfile, stageProfile: audioFilm?.stageProfile } };
+  const production = audioFilm?.production;
+  const productionVerified = audioFilm?.production ? await matchesProductionRender(audioFilm, target.mp4, format) : undefined;
+  return { target, format, inputs: { video, render, film, narration, loudness, silences, format, musicUnderVoice, production, productionVerified, pacingProfile: req.pacingProfile, stageProfile: audioFilm?.stageProfile } };
 }
 
 // Reviews one video end to end and returns the report (and writes it unless asked not to).
 export async function reviewVideo(req: ReviewRequest): Promise<ReviewReport> {
   const { target, format, inputs } = await measureReview(req);
-  const { video, film, narration } = inputs;
+  const { video, film, narration, production } = inputs;
   const truth = film ? stageTruth(film, narration) : undefined;
   const criteria = evaluateCriteria(inputs);
 
@@ -215,7 +219,7 @@ export async function reviewVideo(req: ReviewRequest): Promise<ReviewReport> {
     video,
     ...(film?.stage ? { stage: film.stage } : {}),
     ...(truth ? { stageTruth: truth } : {}),
-    sources: { film: target.film, words: target.words, narrationTextOnly: Boolean(narration && !narration.timed) },
+    sources: { film: target.film, words: production?.voice === "off" ? null : target.words, narrationTextOnly: Boolean(narration && !narration.timed) },
     criteria,
     gateFailures,
     softFailures: criteria.filter((c) => !c.gate && c.status === "fail").map((c) => c.key),
@@ -268,8 +272,9 @@ export function formatReview(report: ReviewReport): string {
 
 // Reviews every rendered delivery of a slug, or the one format/file explicitly selected.
 export async function reviewFormats(req: ReviewRequest): Promise<ReviewReport[]> {
-  if (req.format || /\.(mp4|mov|webm|mkv)$/i.test(req.target)) return [await reviewVideo(req)];
-  const formats = (["long", "reel"] as const).filter((format) => findSlugVideo(req.target, format));
+  if (req.format || !/^[a-z0-9-]+$/.test(req.target)) return [await reviewVideo(req)];
+  const selected = readFilm(req.target)?.production?.formats;
+  const formats = selected ?? (["long", "reel"] as const).filter((format) => findSlugVideo(req.target, format));
   if (!formats.length) return [await reviewVideo(req)];
   const reports: ReviewReport[] = [];
   for (const format of formats) reports.push(await reviewVideo({ ...req, format }));

@@ -49,7 +49,7 @@ export function getVisualEventFrames(film: Film): VisualEvent[] {
   });
 
   const storyFrames = Math.round(cursorSec * fps);
-  events.push({ frame: storyFrames, type: "end-card" });
+  if (film.production?.cta !== "off") events.push({ frame: storyFrames, type: "end-card" });
 
   if (film.scene) {
     if (film.scene.camera?.keyframes) {

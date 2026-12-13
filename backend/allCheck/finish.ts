@@ -103,23 +103,29 @@ export interface Verdict {
 }
 
 // Decides the verdict: a passing round holding both formats from the film still on disk, else the best round.
-export function decideVerdict(records: FormatRoundRecord[], currentFilmHash: string | null | Record<CheckFormat, string | null>): Verdict {
+export function decideVerdict(
+  records: FormatRoundRecord[],
+  currentFilmHash: string | null | Record<CheckFormat, string | null>,
+  formats: CheckFormat[] = ["long", "reel"],
+): Verdict {
   const hashes = typeof currentFilmHash === "object" && currentFilmHash !== null ? currentFilmHash : { long: currentFilmHash, reel: currentFilmHash };
   const rounds = [...new Set(records.map((r) => r.round))].sort((a, b) => b - a);
   for (const round of rounds) {
     const long = pick(records, round, "long");
     const reel = pick(records, round, "reel");
-    if (long?.passed && reel?.passed && isReviewedFilm(long.filmHash, hashes.long) && isReviewedFilm(reel.filmHash, hashes.reel)) {
-      return { passed: true, round, long, reel, stillFailing: [] };
+    if (formats.every((format) => {
+      const record = pick(records, round, format);
+      return record?.passed && isReviewedFilm(record.filmHash, hashes[format]);
+    })) {
+      return { passed: true, round, long: long ?? null, reel: reel ?? null, stillFailing: [] };
     }
   }
 
   // Not all good: report the most complete, closest round honestly, with everything that still fails.
   let best: { round: number; rank: number } | null = null;
   for (const round of rounds) {
-    const long = pick(records, round, "long");
-    const reel = pick(records, round, "reel");
-    const rank = Math.min(rankRecord(long), rankRecord(reel)) + (long && reel ? 0 : -50);
+    const selected = formats.map((format) => pick(records, round, format));
+    const rank = Math.min(...selected.map(rankRecord)) + (selected.every(Boolean) ? 0 : -50);
     if (!best || rank > best.rank) best = { round, rank };
   }
   if (!best) {
@@ -128,11 +134,16 @@ export function decideVerdict(records: FormatRoundRecord[], currentFilmHash: str
   const long = pick(records, best.round, "long") ?? null;
   const reel = pick(records, best.round, "reel") ?? null;
   const stillFailing: string[] = [];
-  if (!long) stillFailing.push("the long cut was never measured in this round");
-  if (!reel) stillFailing.push("the reel was never measured in this round");
-  for (const rec of [long, reel]) if (rec) for (const f of rec.failing) stillFailing.push(`${rec.format}: ${f}`);
-  if (long && reel && long.passed && reel.passed) {
-    if (!isReviewedFilm(long.filmHash, hashes.long) || !isReviewedFilm(reel.filmHash, hashes.reel)) stillFailing.push("film.json changed after the last check: re-check both formats in a final round (each format must match its own current film hash)");
+  for (const format of formats) {
+    const rec = pick(records, best.round, format);
+    if (!rec) {
+      stillFailing.push(`the ${format === "long" ? "long cut" : "reel"} was never measured in this round`);
+    } else {
+      for (const failure of rec.failing) stillFailing.push(`${format}: ${failure}`);
+      if (rec.passed && !isReviewedFilm(rec.filmHash, hashes[format])) {
+        stillFailing.push(`${format}: film.json changed after the last check. Re-check the selected formats in a final round.`);
+      }
+    }
   }
   return { passed: false, round: best.round, long, reel, stillFailing };
 }
@@ -142,7 +153,7 @@ export function reportMarkdown(slug: string, config: AllCheckConfig, records: Fo
   const lines = [
     `# all-check report: ${slug}`,
     ``,
-    `**${verdict.passed ? "ALL GOOD" : "NOT ALL GOOD"}** - target ${config.target.toFixed(1)} on both formats, round budget ${config.rounds}, agent ${config.agent}${config.reference ? `, reference ${path.basename(config.reference)}` : ""}.`,
+    `**${verdict.passed ? "ALL GOOD" : "NOT ALL GOOD"}** - target ${config.target.toFixed(1)} on ${config.formats?.join(", ") ?? "both formats"}, round budget ${config.rounds}, agent ${config.agent}${config.reference ? `, reference ${path.basename(config.reference)}` : ""}.`,
     ``,
     `| Round | Format | Reviewer | Measured | Cross-review | Frame check | Passed |`,
     `|---|---|---|---|---|---|---|`,
@@ -154,7 +165,7 @@ export function reportMarkdown(slug: string, config: AllCheckConfig, records: Fo
   }
   lines.push(``);
   if (verdict.passed) {
-    lines.push(`Verdict taken from round ${verdict.round}, where the long cut and the reel were re-checked together from the same film.`);
+    lines.push(`Verdict taken from round ${verdict.round}, where every selected format passed with a matching film hash.`);
   } else {
     lines.push(`Best round: ${verdict.round ?? "none"}. What still fails:`, ...result.stillFailing.map((f) => `- ${f}`));
   }
@@ -187,7 +198,7 @@ export function finishRun(slug: string, deps: FinishDeps = REAL_FINISH_DEPS): Al
     }
     return { long: hashFileOrNull(filmFile), reel };
   };
-  let verdict = decideVerdict(records, hashes());
+  let verdict = decideVerdict(records, hashes(), config.formats);
 
   // Not all good: the package must end on the best round's film, not on the last experiment.
   let restoredFilmFromRound: number | null = null;
@@ -198,7 +209,7 @@ export function finishRun(slug: string, deps: FinishDeps = REAL_FINISH_DEPS): Al
     (deps.restoreFilm ?? rollbackFilm)(slug, verdict.round);
     restoredFilmFromRound = verdict.round;
     // Restoring the checked film can turn "edited after the last check" into a pass.
-    verdict = decideVerdict(records, hashes());
+    verdict = decideVerdict(records, hashes(), config.formats);
   }
 
   const finals: Record<CheckFormat, string | null> = { long: null, reel: null };
@@ -206,6 +217,8 @@ export function finishRun(slug: string, deps: FinishDeps = REAL_FINISH_DEPS): Al
     if (!rec || !fs.existsSync(rec.videoPath)) continue;
     const dest = path.join(dir, `final-${rec.format}.mp4`);
     fs.copyFileSync(rec.videoPath, dest);
+    const sidecar = `${rec.videoPath}.render.json`;
+    if (fs.existsSync(sidecar)) fs.copyFileSync(sidecar, `${dest}.render.json`);
     finals[rec.format] = dest;
   }
   const summarize = (rec: FormatRoundRecord | null) =>
@@ -218,6 +231,7 @@ export function finishRun(slug: string, deps: FinishDeps = REAL_FINISH_DEPS): Al
     target: config.target,
     roundBudget: config.rounds,
     roundsUsed: records.length ? Math.max(...records.map((r) => r.round)) : 0,
+    ...(config.formats ? { formats: config.formats } : {}),
     reference: config.reference,
     agent: config.agent,
     bestRound: verdict.round,

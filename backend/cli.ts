@@ -12,6 +12,7 @@ import path from "path";
 import { execFileSyncBounded } from "./proc";
 import dotenv from "dotenv";
 import type { Film } from "../src/dl/schema";
+import { productionControlsSchema } from "../src/dl/productionControls";
 import { draftStopAfter, type DesignMode, type ProductionFormat, type ProductionProgress, type ProductionStage, type ProductionRequest, type RenderedOutput } from "./pipeline/types";
 import type { DirectorRequest } from "./pipeline/director";
 import type { TtsBackendName } from "./tts";
@@ -228,12 +229,19 @@ function formatProgress(event: ProductionProgress): string {
   return `[${seconds}s] ${event.stage.padEnd(9)} ${event.status.padEnd(8)}${pct} ${event.message}`;
 }
 
+// Reads the optional per-film controls before starting production.
+async function readProductionControlsFile(file: string | undefined) {
+  if (!file) return undefined;
+  return productionControlsSchema.parse(JSON.parse(await fs.readFile(path.resolve(ROOT, file), "utf8")));
+}
+
 export interface FilmCliOptions {
   script?: string;
   scriptFile?: string;
   title?: string;
   slug?: string;
-  formats: string;
+  formats?: string;
+  production?: string;
   out?: string;
   broll?: boolean;
   brollEngine: string;
@@ -268,7 +276,7 @@ export function buildFilmProductionRequest(
     script,
     title,
     slug: options.slug,
-    formats: options.formats.split(",").map((f) => f.trim()).filter(Boolean) as ProductionFormat[],
+    formats: options.formats?.split(",").map((f) => f.trim()).filter(Boolean) as ProductionFormat[] | undefined,
     outDir: options.out,
     deliver: options.finalExport,
     broll: Boolean(options.broll),
@@ -311,7 +319,8 @@ program
   .option("--script-file <path>", "path to a screenplay markdown file")
   .option("--title <title>", "film title; also the source of the package slug")
   .option("--slug <slug>", "package slug under videos/ (lowercase letters, digits, dashes)")
-  .option("--formats <list>", "comma-separated formats to render", "long,reel")
+  .option("--formats <list>", "comma-separated formats to render (default: long,reel)")
+  .option("--production <path>", "per-film production controls as a JSON file")
   .option("--out <dir>", "where the finished mp4s land instead of the title library (never replaces an existing file)")
   .option("--broll", "generate b-roll footage on the GPU and wire it into the film")
   .option("--broll-engine <name>", "which VideoEngine renders b-roll", "ssh-wangp")
@@ -339,7 +348,10 @@ program
 
       const { runProduction } = await import("./pipeline/run");
       const result = await runProduction(
-        buildFilmProductionRequest(script, options),
+        {
+          ...buildFilmProductionRequest(script, options),
+          production: await readProductionControlsFile(options.production),
+        },
         (event) => console.log(formatProgress(event)),
       );
 
@@ -351,7 +363,7 @@ program
         return;
       }
       console.log(`\n${result.title} (${result.slug})`);
-      console.log(`  ${result.shotCount} shots · ${result.durationSec.toFixed(2)}s · narrated by ${result.ttsBackend}`);
+      console.log(`  ${result.shotCount} shots · ${result.durationSec.toFixed(2)}s · ${result.voiceoverPath === null ? "voice disabled" : `narrated by ${result.ttsBackend}`}`);
       console.log(`  film manifest: ${path.relative(ROOT, result.filmPath)}`);
       for (const clip of result.brollClips) {
         console.log(`  b-roll ${clip.shotId}: ${path.relative(ROOT, clip.path)} (${clip.durationSec.toFixed(2)}s)`);
@@ -371,14 +383,14 @@ program
 
 program
   .command("end-card")
-  .description("The call to action end card is compulsory on every video; \"on\" re-stamps it, \"off\" is refused")
+  .description("Re-stamp the legacy end-card setting. Use production controls for a per-film CTA choice.")
   .argument("<slug>", "film package slug")
   .argument("<state>", "on (off is no longer allowed)")
   .action(async (slug: string, state: string) => {
     if (state === "off") {
       throw new Error(
-        "The end card is compulsory: every video ends with the call to action, so it cannot be switched off. " +
-          "Change its wording or length in aideos.config.json (endCard) instead.",
+        "The end card is compulsory in the default production settings. " +
+        "Use cta: \"off\" in the film's production controls for an explicit cardless production, or change the shared wording or length in aideos.config.json (endCard).",
       );
     }
     if (state !== "on") throw new Error('end-card state must be "on"; the end card cannot be turned off');
@@ -392,7 +404,8 @@ program
 export interface DirectCliOptions {
   title?: string;
   slug?: string;
-  formats: string;
+  formats?: string;
+  production?: string;
   out?: string;
   broll?: boolean;
   brollEngine: string;
@@ -423,7 +436,7 @@ export function buildDirectorRequest(
     prompt,
     title: options.title,
     slug: options.slug,
-    formats: options.formats.split(",").map((f) => f.trim()).filter(Boolean) as ProductionFormat[],
+    formats: options.formats?.split(",").map((f) => f.trim()).filter(Boolean) as ProductionFormat[] | undefined,
     outDir: options.out,
     deliver: options.finalExport,
     broll: Boolean(options.broll),
@@ -454,7 +467,8 @@ program
   .argument("<prompt>", "what the film should explain, as plain language")
   .option("--title <title>", "film title; overrides the one the director drafts for itself")
   .option("--slug <slug>", "package slug under videos/ (lowercase letters, digits, dashes)")
-  .option("--formats <list>", "comma-separated formats to render", "long,reel")
+  .option("--formats <list>", "comma-separated formats to render (default: long,reel)")
+  .option("--production <path>", "per-film production controls as a JSON file")
   .option("--out <dir>", "where the finished mp4s land instead of the title library (never replaces an existing file)")
   .option("--broll", "generate b-roll footage on the GPU and wire it into the film")
   .option("--broll-engine <name>", "which VideoEngine renders b-roll", "ssh-wangp")
@@ -481,7 +495,7 @@ program
     ) => {
       const { runDirector } = await import("./pipeline/director");
       const result = await runDirector(
-        buildDirectorRequest(prompt, options),
+        { ...buildDirectorRequest(prompt, options), production: await readProductionControlsFile(options.production) },
         (event) => console.log(formatProgress(event)),
       );
 

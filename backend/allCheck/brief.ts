@@ -17,15 +17,16 @@ const CLI = "npx tsx backend/cli.ts";
 export function buildBrief(config: AllCheckConfig, repoRoot: string): string {
   const { slug, rounds, target, reference } = config;
   const dir = allCheckDir(slug);
+  const cuts = config.formats?.join(", ") ?? "long and reel";
   const role = config.inSession
     ? `You are the agent session that started this film, and you now run its all-check yourself: no other
 agent was started, so every fix below is made by you, with your own model. Your job: take the film "${slug}"
-to a state where BOTH its long cut (16:9) and its reel (9:16) are good, as judged by tools, and report that
+to a state where every selected format (${cuts}) passes all checks, as judged by tools, and report that
 honestly. The reviewer's feedback comes back to you as the output of each \`round\` command (and as a message
 in your session if a round was run elsewhere). Work through it round by round.`
     : `You are the all-check replacement agent: the session that started this film is gone, so you carry on
-with its agent and model. Your job: take the film "${slug}" to a state where BOTH its long cut (16:9) and its
-reel (9:16) are good, as judged by tools, and report that honestly. The person who started the film has gone
+with its agent and model. Your job: take the film "${slug}" to a state where every selected format (${cuts})
+passes all checks, as judged by tools, and report that honestly. The person who started the film has gone
 back to other work; they get a notification and a result file when you finish. Work alone, do not wait for answers.`;
   return `# all-check brief: ${slug}
 
@@ -52,7 +53,7 @@ ${role}
 
 - Video package: \`videos/${slug}/\` (repo root: ${repoRoot}). Run every command from the repo root.
 - Target: reviewer score ${target.toFixed(1)} or more on each format, all hard gates passing.
-- Round budget: ${rounds} rounds in total (long, reel and the final re-check all count).
+- Round budget: ${rounds} rounds in total across selected formats (${cuts}) and their final re-check.
 ${reference ? `- Reference video: ${reference}. The long cut must also win or tie the cross-review against it.` : "- No reference video: there is no cross-review."}
 - Files you write go in \`${dir}/\`. The run ends when \`finish\` has written \`${dir}/result.json\`${config.inSession ? "" : " (the person who started the film is waiting for it)"}.
 
@@ -73,7 +74,8 @@ Run each command in the foreground and read its output; a command that exits 2 m
 
 ## Protocol
 
-Order matters: long first, then reel, then one final re-check of both.
+For both formats, check long first, then reel, then one final round with both. For one selected format,
+run its check and repeat it only if the film changes. Always record the frame check and finish the run.
 
 1. **Long.** Run \`round ${slug} --format long\`. Read the printed failures, \`round-N/long.md\`, the measured
    report and the reviewer feedback with its timestamps. Do the frame check (below). If it did not pass, edit the
@@ -93,12 +95,12 @@ Order matters: long first, then reel, then one final re-check of both.
 ## What "pass" means (decided by the tools, not you)
 
 A format passes when all of these hold in one record:
-- it carries music, sound effects and the end card (compulsory; a render is refused without them, so fix a refusal with \`aideos design build ${slug}\` rather than working around it),
+- it satisfies the delivery gate for its components, ground and format,
 - the score the tool computes from the Gemini review (the mean of the criteria scores, over both draws when a second draw ran) reaches ${target.toFixed(1)} with every hard gate passing,
 - the measured checks (\`aideos review\`) pass,
 ${reference ? "- (long) it wins or ties the cross-review against the reference,\n" : ""}- your own frame check is clean.
 
-All good = a single round holds a passing long and a passing reel, each at its own current film hash when you run \`finish\`. The reel must fit the configured delivered cap including its end card.
+All good = one round contains a pass for every selected format at its own current film hash when you run \`finish\`. A selected reel must fit the configured delivered cap.
 
 ## Frame check (your part, before a round can pass)
 

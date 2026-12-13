@@ -12,6 +12,7 @@ import type { VcdLanguagePreference } from "../vcdClient";
 import type { JudgeState } from "../lookPlan/contract";
 import type { DesignLlmCaller, ReelDeliveryMode } from "./deliveryTypes";
 import type { JudgeRunner } from "../visionJudge/types";
+import type { ProductionControls } from "../../src/dl/productionControls";
 
 /** The ordered stages a production run moves through. */
 export const PRODUCTION_STAGES = [
@@ -50,6 +51,8 @@ export interface ProductionRequest {
   slug?: string;
   /** Which formats to render. Defaults to both. */
   formats?: ProductionFormat[];
+  /** Explicit per-film controls. Omit on resume to reuse the saved controls. */
+  production?: ProductionControls;
   /** Render only this inclusive frame range of each format (a short clip for CI and previews). Omit for the whole film. */
   renderFrames?: [number, number];
   /** Where the finished mp4s land as <slug>-<format>.mp4 instead of the title library; an existing file is never replaced. */
@@ -197,9 +200,9 @@ export interface ProductionResult {
   packageDir: string;
   filmPath: string;
   scriptPath: string;
-  voiceoverPath: string;
-  captionsPath: string;
-  wordsPath: string;
+  voiceoverPath: string | null;
+  captionsPath: string | null;
+  wordsPath: string | null;
   ttsBackend: string;
   durationSec: number;
   shotCount: number;
@@ -229,6 +232,7 @@ export class ProductionError extends Error {
 
 /** Persisted between runs so `resume` can skip work that is already done. */
 export interface RunState {
+  production?: ProductionControls;
   designJudge?: JudgeState;
   slug: string;
   title: string;

@@ -189,7 +189,7 @@ export function buildDesign(filmId: string, source: DesignSource = "agent", opti
   if (!parsed.success) {
     return fail(fieldIssues(parsed.error, rawSpec).map((i) => `design.json ${i.path}: ${i.message}`));
   }
-  const spec = parsed.data;
+  let spec = parsed.data;
 
   const missing = [...spec.assets.flatMap((a) => "file" in a && a.file !== undefined ? [a.file] : []), ...(spec.background && "file" in spec.background ? [spec.background.file] : [])].filter(
     (f) => !fs.existsSync(path.join(pkg, f)),
@@ -224,9 +224,19 @@ export function buildDesign(filmId: string, source: DesignSource = "agent", opti
         captionPlacement: film.shots.find((current) => current.id === shot.id)?.captionPlacement ?? shot.captionPlacement,
       })),
     };
+    const background = buildFilm.production?.background;
+    if (typeof background === "object") {
+      if (spec.background && (!("plain" in spec.background) || spec.background.plain !== background.plain)) {
+        return fail(["design background disagrees with the plain ground in the production controls"]);
+      }
+      spec = { ...spec, background };
+    } else if (background === "textured" && spec.background && "plain" in spec.background) {
+      return fail(["design declares a plain ground, but production requires a textured ground"]);
+    }
   } catch (error) { return fail([error instanceof Error ? error.message : String(error)]); }
   const wordsFile = path.join(pkg, "voiceover_words.json");
-  const words: TimedWord[] = fs.existsSync(wordsFile) ? (JSON.parse(fs.readFileSync(wordsFile, "utf8")).words ?? []) : [];
+  const words: TimedWord[] = buildFilm.production?.voice !== "off" && fs.existsSync(wordsFile)
+    ? (JSON.parse(fs.readFileSync(wordsFile, "utf8")).words ?? []) : [];
 
   // Legacy packages without a plan still build; new production runs always require one first.
   const resolved = resolveDesignCharacters(spec, pkg);
@@ -286,7 +296,7 @@ export function buildDesign(filmId: string, source: DesignSource = "agent", opti
     return fail([`camera cue resolution: ${err instanceof Error ? err.message : String(err)}`]);
   }
   const report = checkFilmDesign(builtFilm, {
-    ...narratorContext(pkg),
+    ...(builtFilm.production?.voice === "off" ? {} : narratorContext(pkg)),
     ...(cameraTargets.length ? { cameraTargets } : {}),
     ...(lookPlan ? { lookPlan } : {}),
   });
@@ -306,7 +316,8 @@ export function buildDesign(filmId: string, source: DesignSource = "agent", opti
   // The end card's spoken line comes from the narration, not the design (base-film.json may predate
   // it), so a rebuild keeps the line the current film carries.
   const endCardVoice = (JSON.parse(fs.readFileSync(filmFile, "utf8")) as { endCardVoice?: unknown }).endCardVoice;
-  const finalFilm = endCardVoice ? { ...builtFilm, endCardVoice } as typeof builtFilm : builtFilm;
+  const finalFilm = endCardVoice && builtFilm.production?.cta !== "off" && builtFilm.production?.voice !== "off"
+    ? { ...builtFilm, endCardVoice } as typeof builtFilm : builtFilm;
 
   // A film.json no tool wrote is a hand edit (for example a fix made in an all-check round). The rebuild starts from the
   // base film, so it would drop that edit without a word.

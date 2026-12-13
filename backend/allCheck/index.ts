@@ -32,6 +32,7 @@ import { finishRun } from "./finish";
 import { latestRound, readConfig, readRecords } from "./round";
 import { allCheckDir, AllCheckError, type AgentName, type AllCheckConfig, type AllCheckOptions, type AllCheckResult } from "./types";
 import { spawnSyncBounded } from "../proc";
+import { readFilm } from "../pipeline/filmStore";
 
 export * from "./types";
 export { parseAllCheckOptions } from "./options";
@@ -145,6 +146,10 @@ export function startAllCheck(options: AllCheckOptions, deps: StartDeps = realSt
   const dir = allCheckDir(slug);
   const missingPackage = packageProblems(slug);
   if (missingPackage.length) throw new AllCheckError(formatPreflight(slug, missingPackage));
+  const formats = readFilm(slug)?.production?.formats;
+  if (options.reference && formats && !formats.includes("long")) {
+    throw new AllCheckError("the comparison reference requires the long format in the film's production controls");
+  }
   const previousWorkspace = readOwnedWorkspace(slug);
   // The session that holds the lock asking again is a restart, not a second run.
   if (live && isSameSession(readLock(slug), live)) releaseLock(slug);
@@ -163,6 +168,7 @@ export function startAllCheck(options: AllCheckOptions, deps: StartDeps = realSt
       schema: "aideos.all-check.config/1",
       slug,
       reference: options.reference,
+      ...(formats ? { formats } : {}),
       rounds: options.rounds,
       target: options.target,
       agent: agent.agent,

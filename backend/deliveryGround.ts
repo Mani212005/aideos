@@ -33,6 +33,12 @@ export function groundGaps(film: Film, format: DeliveryFormat): DeliveryGap[] {
   const gap = (message: string): DeliveryGap => ({ requirement: "ground", format, message: `${label} ${message}` });
   if (film.videoClips?.length) return [];
   // A plain ground declared on purpose with its written reason is accepted (the reason is recorded beside the render).
+  if (film.production?.background === "textured" && declaredPlainGround(film)) {
+    return [gap("declares textured ground but the design declares a plain ground.")];
+  }
+  if (typeof film.production?.background === "object" && declaredPlainGround(film) !== film.production.background.plain) {
+    return [gap("must carry the plain ground reason from its production controls.")];
+  }
   if (declaredPlainGround(film)) return [];
   const scene = film.scene;
   if (!scene) {
@@ -53,5 +59,5 @@ export function groundGaps(film: Film, format: DeliveryFormat): DeliveryGap[] {
 // Throws a DeliveryRefusedError when any cut is missing music, sound effects, the end card or its own textured ground.
 export function assertVideoDeliverable(cuts: Array<{ film: Film; format: DeliveryFormat }>): void {
   const gaps = cuts.flatMap(({ film, format }) => [...deliveryGaps(film, format), ...groundGaps(film, format)]);
-  if (gaps.length > 0) throw new DeliveryRefusedError(cuts[0].film.id, gaps);
+  if (gaps.length > 0) throw new DeliveryRefusedError(cuts[0].film.id, gaps, cuts.some(({ film }) => Boolean(film.production)));
 }

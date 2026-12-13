@@ -33,6 +33,7 @@ import {
 import type { MusicUnderVoice } from "./music";
 import { THRESHOLDS as T, type PacingProfileName, type StageProfileName } from "./thresholds";
 import { DELIVERY_CONFIG } from "../../src/dl/delivery";
+import { productionCaptionsOff, type ProductionControls } from "../../src/dl/productionControls";
 import type { CriterionKey, CriterionResult, Evidence, VideoFacts } from "./types";
 
 /** Everything the criteria are computed from. */
@@ -45,6 +46,8 @@ export interface ReviewInputs {
   loudness: Loudness | null;
   silences: Silence[];
   musicUnderVoice?: MusicUnderVoice;
+  production?: ProductionControls;
+  productionVerified?: boolean;
   /** Opt-in narration pace window; honoured on reel reviews only, the default window applies otherwise. */
   pacingProfile?: PacingProfileName;
   /** Persistent-stage window: `default` (explainers) or the opt-in `kinetic-launch`; absent means `default`. */
@@ -396,6 +399,16 @@ function camera(i: ReviewInputs): CriterionResult {
 // Criterion 5: burned-in captions at the declared position, default bottom (gate).
 function captions(i: ReviewInputs): CriterionResult {
   const { render, silences } = i;
+  if (productionCaptionsOff(i.production)) {
+    return {
+      id: 5, key: "captions", name: "Captions intentionally disabled", gate: true,
+      status: i.productionVerified ? "pass" : "fail", score: i.productionVerified ? 4 : 0,
+      summary: i.productionVerified ? "Native export verified with narration captions disabled"
+        : "Could not verify the caption setting against the complete native export",
+      metrics: { captionsDisabled: true, productionRenderVerified: Boolean(i.productionVerified) },
+      threshold: {}, evidence: [],
+    };
+  }
   // The end card's spoken line is narration too, captioned like the story.
   const cardWords = i.film?.endCard?.words ?? [];
   const narration = i.narration?.timed && cardWords.length
@@ -480,10 +493,13 @@ function overlap(i: ReviewInputs): CriterionResult {
 function audioSync(i: ReviewInputs): CriterionResult {
   const { video, film, narration } = i;
   const audioDurationSec = video.audioDurationSec;
-  if (audioDurationSec === null) return skipped(8, "audio-sync", "Audio sync", true, "the video has no audio track");
+  if (audioDurationSec === null && !i.production) return skipped(8, "audio-sync", "Audio sync", true, "the video has no audio track");
   const failures: string[] = [];
-  const lengthDiff = Math.abs(audioDurationSec - video.durationSec);
-  if (lengthDiff > T.audioSync.lengthToleranceSec) failures.push(`audio is ${round(audioDurationSec, 2)} s but the picture is ${round(video.durationSec, 2)} s`);
+  const silent = i.production?.voice === "off" && i.production.music === "off" && i.production.sfx === "off";
+  const lengthDiff = audioDurationSec === null ? null : Math.abs(audioDurationSec - video.durationSec);
+  if (audioDurationSec === null && !silent) failures.push("the production expects sound but the video has no audio track");
+  if (lengthDiff !== null && lengthDiff > T.audioSync.lengthToleranceSec) failures.push(`audio is ${round(audioDurationSec!, 2)} s but the picture is ${round(video.durationSec, 2)} s`);
+  if (i.production && !i.productionVerified) failures.push("the complete native export could not be matched to the production controls");
   // The delivered video is the story plus the compulsory end card.
   const cardSec = endCardSec(film);
   const filmDiff = film ? Math.abs(film.durationSec + cardSec - video.durationSec) : null;
@@ -495,11 +511,13 @@ function audioSync(i: ReviewInputs): CriterionResult {
   return {
     id: 8, key: "audio-sync", name: "Audio sync", gate: true,
     status: failures.length ? "fail" : "pass", score: failures.length ? clamp(2 - failures.length, 0, 2) : 4,
-    summary: failures.length ? failures.join("; ") : "picture and narration are locked" + (cuts === null ? " (shot boundaries not checked: needs film data and word timings)" : ""),
-    metrics: { audioVideoLengthDiffSec: round(lengthDiff, 3), filmVideoLengthDiffSec: filmDiff === null ? null : round(filmDiff, 3), shotBoundariesChecked: cuts === null ? 0 : film!.shotBoundaries.length, boundariesThroughWords: cuts ? cuts.length : null },
+    summary: failures.length ? failures.join("; ") : i.production?.voice === "off"
+      ? "Delivered length matches authored shot timing with narration disabled"
+      : "picture and narration are locked" + (cuts === null ? " (shot boundaries not checked: needs film data and word timings)" : ""),
+    metrics: { audioVideoLengthDiffSec: lengthDiff === null ? null : round(lengthDiff, 3), filmVideoLengthDiffSec: filmDiff === null ? null : round(filmDiff, 3), shotBoundariesChecked: cuts === null ? 0 : film!.shotBoundaries.length, boundariesThroughWords: cuts ? cuts.length : null },
     threshold: { lengthToleranceSec: T.audioSync.lengthToleranceSec, boundaryToleranceSec: T.audioSync.boundaryToleranceSec },
     evidence: (cuts ?? []).slice(0, 3).map((c) => ({ t: c.t, note: `shot boundary cuts through "${c.word}"` })),
-    fix: failures.length ? "Derive shot lengths and the film length from the measured narration, and place every shot boundary inside a pause." : undefined,
+    fix: failures.length ? i.production?.voice === "off" ? "Re-export the complete film using its authored shot timing and score." : "Derive shot lengths and the film length from the measured narration, and place every shot boundary inside a pause." : undefined,
   };
 }
 

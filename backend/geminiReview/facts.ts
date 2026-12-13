@@ -22,6 +22,7 @@ import { THRESHOLDS } from "../review/thresholds";
 import { parseFilm } from "../../src/dl/schema";
 import { readFilmFacts, type FilmFacts, type ReviewViewport } from "../review/source";
 import { loadNarration } from "../review/speech";
+import { productionCaptionsOff, type ProductionControls } from "../../src/dl/productionControls";
 import { stageTruth, stageTruthText, type StageTruth } from "../review/stageTruth";
 import { DELIVERY_CONFIG } from "../../src/dl/delivery";
 import { probeVideo } from "../media/probe";
@@ -478,6 +479,7 @@ export async function extractDeterministicFacts(
       : `Reel delivered duration NOT measured (${metadata.error ?? "ffprobe reported no duration"}), so the ${DELIVERY_CONFIG.reel.maxSec} s hard cap cannot be verified.`,
   } : undefined;
   let filmFacts: FilmFacts | null = null;
+  let production: ProductionControls | undefined;
   let captionRectAt: ((t: number) => CaptionRect | undefined) | null | undefined = undefined;
   let placementNote: string | null = null;
   let captionMeasurementNote: string | null = null;
@@ -486,6 +488,7 @@ export async function extractDeterministicFacts(
   if (filmPath && fs.existsSync(filmPath)) {
     try {
       const film = parseFilm(JSON.parse(fs.readFileSync(filmPath, "utf8")));
+      production = film.production;
       if (path.basename(path.dirname(filmPath)) === "reel" && !film.voiceover?.src.includes("/reel/")) wordsDir = path.dirname(path.dirname(filmPath));
       const format = viewport
         ? viewport.width < viewport.height ? "reel" : "long"
@@ -511,7 +514,8 @@ export async function extractDeterministicFacts(
   // Captions and camera moves are owed by the story only: the end card after it holds the final
   // stage and may be silent by design.
   const storySec = filmFacts?.endCard ? Math.min(durationSec, filmFacts.endCard.startSec) : durationSec;
-  if (!options?.skipOcr) {
+  const captionsOff = productionCaptionsOff(production);
+  if (!options?.skipOcr && !captionsOff) {
     if (captionMeasurementNote) {
       bottomCaptions = {
         measured: false,
@@ -535,7 +539,7 @@ export async function extractDeterministicFacts(
   }
 
   const camera = inspectCamera(filmPath, storySec, filmFacts);
-  const wordsPath = wordsDir ? path.join(wordsDir, "voiceover_words.json") : null;
+  const wordsPath = wordsDir && production?.voice !== "off" ? path.join(wordsDir, "voiceover_words.json") : null;
   let narration: ReturnType<typeof loadNarration> | null = null;
   try {
     narration = wordsPath && fs.existsSync(wordsPath) ? loadNarration(wordsPath) : null;
@@ -555,6 +559,8 @@ export async function extractDeterministicFacts(
     metadata.width && metadata.height ? `- Dimensions: ${metadata.width}x${metadata.height}` : null,
     stage ? `=== STAGE FACTS FOR THIS OUTPUT (projected geometry and action data; pixels and craft unmeasured) ===\n${stageTruthText(stage)}` : stageNote,
     filmFacts?.endCard ? endCardFactLine(filmFacts.endCard) : null,
+    production?.voice === "off" ? "- This film uses authored shot timing with narration disabled. Use the following checks for this film's narration-related rubric entries and preserve the same criterion keys and hard gates. Judge cause and effect from visible actions. For the audio-sync hard gate cite where visible actions land against audible accents and whether the ending resolves on the score. Evaluate story and grounding from what the film shows and says in its on-screen copy. Judge loudness and clean mixing on the delivered score." : null,
+    captionsOff ? "- Narration captions are intentionally disabled. For the caption hard gate, check the footage shows no narration caption cards and cite timestamps. Text depicted as a subject of the film is stage content and still has to meet readability and safe-area gates." : null,
     reelLength ? `- ${reelLength.summary} Gate Status: ${reelLength.passed ? "PASS" : "FAIL"}. This deterministic reel-length gate overrides any model pass.` : null,
     audio.measured ? `- Audio Mix: ${audio.summary}` : `- Audio: Not measured`,
     bottomCaptions.measured
@@ -566,7 +572,9 @@ export async function extractDeterministicFacts(
     ``,
     `MANDATORY EVALUATION INSTRUCTIONS FOR GEMINI:`,
     `1. The deterministic facts above are verified ground-truth measurements. You MUST NOT contradict these facts.`,
-    `2. Caption Placement Gate (stable result key: bottom_captions): If the measured fact indicates 0% captions or FAIL, you MUST set isGate=true, passed=false, score=0.0 for "bottom_captions". Do NOT pass captions when 0% are present. Owner-declared cards may be anywhere within the frame; do not require a moved card to be at the bottom.`,
+    captionsOff
+      ? `2. Caption Placement Gate (stable result key: bottom_captions): Verify the absence of narration caption cards as declared above. A visible narration caption card fails this gate.`
+      : `2. Caption Placement Gate (stable result key: bottom_captions): If the measured fact indicates 0% captions or FAIL, you MUST set isGate=true, passed=false, score=0.0 for "bottom_captions". Do NOT pass captions when 0% are present. Owner-declared cards may be anywhere within the frame; do not require a moved card to be at the bottom.`,
     `3. Camera Gate: If camera motion is verified present above, do not claim the camera is static or award 0/10. Evaluate its framing purpose.`,
     `4. Duration and Pacing: ${durationMeasured ? `Base all pacing and duration comments on the exact measured duration (${durationSec.toFixed(1)}s)` : "The duration could not be measured, so base pacing comments on what you see in the video"}${filmFacts?.endCard ? `, of which the story is the first ${filmFacts.endCard.startSec.toFixed(1)}s; judge audio sync, pacing and the payoff on the story, and the end card only for readability and overlap` : ""}.`,
     stage || stageNote ? `5. Stage: the stage facts say where geometry and contacts are, not what the pixels show. A character or prop counts only if you can see it in the video. Face appeal, finger contact and occlusion are unmeasured: judge them from the video, and never pass a criterion on these facts alone.` : null,

@@ -477,6 +477,44 @@ clipping, or more than two and a half seconds of silence during the story.
 `analyseAudio` and `contactSheet` in `backend/pipeline/render.ts` are exported, so the same checks
 can be run against any file.
 
+## Opt-in production controls
+
+`aideos film --script-file screenplay.md --production production.json` takes an optional JSON file
+for the film. `aideos direct` takes the same flag. For `aideos_produce_film`, pass the object as
+`production`. A normal resume takes the saved choices when the object is omitted. A new object
+replaces the previous choices, and `--no-resume` with no object starts from the defaults.
+
+```json
+{
+  "timeSource": { "kind": "shots", "seconds": [4, 6, 5] },
+  "voice": "off",
+  "captions": "off",
+  "music": "on",
+  "sfx": "off",
+  "background": "textured",
+  "cta": "off",
+  "chapterRail": "off",
+  "formats": ["long"]
+}
+```
+
+Shot timing uses one duration in seconds per screenplay section in document order. Tag the sections
+as `## SHOT 1 - Title`, `## SHOT 2 - Title`, and so on. Use `[VISUAL]` and `[ON SCREEN]` in each shot.
+Shot timing and `voice: "off"` are selected together. Narrated productions use
+`{ "kind": "narration" }` or omit the time source. Voice-off films have no narration captions.
+Time motion for shot-timed films with frame or shot cues such as `beat-02+15`.
+
+Supply a score with `--music` or author the soundtrack in the design. The default scorer fills
+missing enabled music and effects. An explicit off choice is checked against the manifest at delivery.
+Select a plain ground with `{ "plain": "Your reason for a solid ground." }`. A textured ground uses
+the existing texture and coverage check. An omitted CTA uses the shared settings. Selecting
+`cta: "off"` delivers the story without extra CTA frames. `formats` accepts `long`, `reel`, or both.
+
+Run `aideos all-check <slug>` to review the selected outputs. Reviews of an explicitly disabled
+caption track verify the native render sidecar against the film and the complete MP4. Gemini also
+checks the picture and sound, including visible cue timing against the music in a music-led cut.
+Keep the render sidecar with the export when passing the MP4 to a separate measured review.
+
 ## Preserve owner caption placement
 
 `film.captionPlacement` and `shot.captionPlacement` hold independent `long` and `reel` cards.

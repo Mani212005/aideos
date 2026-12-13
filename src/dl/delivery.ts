@@ -1,8 +1,8 @@
 /**
  * File Description: The single source of each format's delivered length: the story (the film's own
- * timeline) plus the compulsory end card, with the card's span, its spoken
+ * timeline) plus the configured end card, with the card's span, its spoken
  * line's word timings and the reel length budget. Uses the committed `endCard` and `reel` config
- * defaults; a film cannot opt out of the card. Pure and browser safe (no Node imports), so the native emitter, the studio
+ * defaults and explicit per-film production controls. Pure and browser safe (no Node imports), so the native emitter, the studio
  * preview, the pipeline, review and gemini facts all agree on one number.
  * Inputs and outputs: Film manifest, format and optional prebuilt timeline -> DeliveryTimeline (story frames, card span, total frames, card words).
  * Used by: editor/src/screens/EditStage.tsx, editor/src/App.tsx, backend/aideosConfig.ts, backend/endCard/voice.ts, backend/pipeline/run.ts, backend/review/source.ts, backend/geminiReview/facts.ts, backend/deliveryGate.ts.
@@ -18,7 +18,7 @@ export type DeliveryFormat = "long" | "reel";
 
 const endCardConfigSchema = z
   .object({
-    /** The template's global switch. A film has no switch of its own: delivery refuses a card-less video (backend/deliveryGate.ts). */
+    /** The default CTA switch for all films. */
     enabled: z.boolean().default(true),
     /** Seconds the card holds after the story, per format. */
     durationSec: z
@@ -105,9 +105,10 @@ export function formatForSize(width: number, height: number): DeliveryFormat {
   return width < height ? "reel" : "long";
 }
 
-// Whether this film carries the end card: always, unless the committed template switch is off. The old per-film `endCard.enabled: false` is ignored because every video has the card.
-export function endCardEnabledFor(_film: Film, config: DeliveryConfig = DELIVERY_CONFIG): boolean {
-  return config.endCard.enabled;
+// Resolves the CTA switch. The legacy endCard field has no effect on delivery.
+export function endCardEnabledFor(film: Film, config: DeliveryConfig = DELIVERY_CONFIG): boolean {
+  const choice = film.production?.cta;
+  return choice === undefined ? config.endCard.enabled : choice === "on";
 }
 
 // Seconds the end card holds in one format, or 0 when this film has no card.
