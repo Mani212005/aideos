@@ -1,5 +1,5 @@
 /**
- * File Description: The `aideos pictures status` and `add` implementation of the illustrated stage (the commands are registered in commands.ts). `status` lists every picture a film's design declares with its fingerprint and whether its image is cached, pinned (approved) or still to make, and prints the exact prompt for each one still to make. `add` stores a PNG made elsewhere (on the captain's Mac through Codex image generation) under the fingerprint of its current prompt, byte for byte with its provenance data, writes its record, and with `--pin` pins its sha256 in design.json (the approval). It refuses a different image for a fingerprint that already has one unless `--replace` is given; then the previous PNG and record are kept under sha256-suffixed names. `exhibit` stores a supplied original PNG byte for byte with its source record (see docs/GOOD_VIDEO.md "Supplied pictures"). Nothing here generates an image or calls an image service.
+ * File Description: The `aideos pictures status` and `add` implementation of the illustrated stage (the commands are registered in commands.ts). `status` lists every picture a film's design declares with its fingerprint and whether its image is cached, pinned (approved) or still to make, and prints the exact prompt for each one still to make. `add` stores a PNG made elsewhere (on the captain's Mac through Codex image generation) under the fingerprint of its current prompt, byte for byte with its provenance data, writes its record, and with `--pin` pins its sha256 in design.json (the approval). It also records the model, seed, take number and the exact prompt the agent gave its tool when they are passed, `takes` lists every stored image of a picture as Try 1, Try 2 and so on, and `pin-take` makes a chosen take the pinned one. It refuses a different image for a fingerprint that already has one unless `--replace` is given; then the previous PNG and record are kept under sha256-suffixed names. `exhibit` stores a supplied original PNG byte for byte with its source record (see docs/GOOD_VIDEO.md "Supplied pictures"). Nothing here generates an image or calls an image service.
  * Inputs and outputs: a film id, a picture id and a PNG file -> the cache entry and record, an optional pin, and a status table on stdout.
  * Used by: backend/pictures/commands.ts (the `aideos pictures status|add` commands, which bin/aideos runs).
  */
@@ -8,7 +8,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { resolvePackageDir } from "../videoPackageLoader";
 import { designSpecSchema } from "../designSpec/spec";
-import { archivedPictureFiles, pictureFingerprint, pictureFiles, readCachedPicture, requestFor, storedPictureSha256, storePicture, type DeclaredPictures } from "./cache";
+import { archivedPictureFiles, listPictureTakes, pictureFingerprint, pictureFiles, readCachedPicture, requestFor, selectPictureTake, storedPictureSha256, storePicture, type DeclaredPictures, type PictureTake } from "./cache";
 import { composePicturePrompt, promptProblems } from "./policy";
 
 /** Reads a film's design.json, its `pictures` block and the id of its plate (`background.picture`), or throws naming what is missing. */
@@ -42,26 +42,76 @@ export function pictureStatusLines(film: string): string[] {
   return lines;
 }
 
+/** What the agent that made a picture reports besides its bytes (all optional, recorded in the picture's record). */
+export interface PictureHandover {
+  seconds: number;
+  pin?: boolean;
+  replace?: boolean;
+  model?: string;
+  seed?: string;
+  take?: number;
+  /** The exact prompt the agent gave its tool when it differs from the composed prompt. */
+  givenPrompt?: string;
+  /** The tool the agent used; it must equal the label the design declares for this picture (the tool is fingerprinted). */
+  tool?: string;
+}
+
+/** Writes a picture's pin (its approved sha256) into design.json. */
+function pinInDesign(designFile: string, raw: Record<string, unknown>, pictureId: string, sha256: string): void {
+  const items = ((raw.pictures as { items: Array<Record<string, unknown>> }).items);
+  const entry = items.find((i) => i.id === pictureId)!;
+  entry.sha256 = sha256;
+  fs.writeFileSync(designFile, `${JSON.stringify(raw, null, 2)}\n`);
+}
+
+/** The declared picture `pictureId` and its request, or an error that lists the declared ids. */
+function declaredPicture(film: string, pictureId: string) {
+  const declared = readDeclaredPictures(film);
+  const item = declared.pictures.items.find((i) => i.id === pictureId);
+  if (!item) throw new Error(`design.json declares no picture "${pictureId}" (pictures: ${declared.pictures.items.map((i) => i.id).join(", ")})`);
+  return { ...declared, item, request: requestFor(declared.pictures, item, declared.plateId) };
+}
+
 /** Stores a PNG made elsewhere as the picture `pictureId` of a film, and pins it when asked; returns what it did. */
-export function addPicture(film: string, pictureId: string, file: string, options: { seconds: number; pin?: boolean; replace?: boolean }): string {
-  const { pkg, designFile, raw, pictures, plateId } = readDeclaredPictures(film);
-  const item = pictures.items.find((i) => i.id === pictureId);
-  if (!item) throw new Error(`design.json declares no picture "${pictureId}" (pictures: ${pictures.items.map((i) => i.id).join(", ")})`);
-  const request = requestFor(pictures, item, plateId);
+export function addPicture(film: string, pictureId: string, file: string, options: PictureHandover): string {
+  const { pkg, designFile, raw, request } = declaredPicture(film, pictureId);
+  if (options.tool !== undefined && options.tool.trim() !== request.tool) {
+    throw new Error(`the design declares the tool "${request.tool}" for picture "${pictureId}", not "${options.tool.trim()}"; the tool is part of the picture's fingerprint, so name the real tool in design.json (pictures.tool, or the picture's own "tool") and add the picture again`);
+  }
   const previousSha = storedPictureSha256(pkg, pictureFingerprint(request));
-  const record = storePicture(pkg, request, fs.readFileSync(file), { seconds: options.seconds }, { replace: options.replace });
-  const out = [`stored ${pictureId} as videos/${film}/${pictureFiles(record.fingerprint).png} (${record.width} x ${record.height}, sha256 ${record.sha256})`];
+  const record = storePicture(pkg, request, fs.readFileSync(file), {
+    seconds: options.seconds, model: options.model, seed: options.seed, take: options.take, givenPrompt: options.givenPrompt,
+  }, { replace: options.replace });
+  const out = [`stored ${pictureId} as take ${record.take} at videos/${film}/${pictureFiles(record.fingerprint).png} (${record.width} x ${record.height}, sha256 ${record.sha256})`];
   if (previousSha && previousSha !== record.sha256) {
-    out.push(`kept the previous image (sha256 ${previousSha}) as videos/${film}/${archivedPictureFiles(record.fingerprint, previousSha).png}; copy it back over ${pictureFiles(record.fingerprint).png} (and its .json record) to restore it`);
+    out.push(`kept the previous image (sha256 ${previousSha}) as videos/${film}/${archivedPictureFiles(record.fingerprint, previousSha).png}; copy it back over ${pictureFiles(record.fingerprint).png} (and its .json record) to restore it, or run \`aideos pictures pin-take ${film} ${pictureId} <take>\``);
   }
   if (options.pin) {
-    const items = ((raw.pictures as { items: Array<Record<string, unknown>> }).items);
-    const entry = items.find((i) => i.id === pictureId)!;
-    entry.sha256 = record.sha256;
-    fs.writeFileSync(designFile, `${JSON.stringify(raw, null, 2)}\n`);
+    pinInDesign(designFile, raw, pictureId, record.sha256);
     out.push(`pinned ${pictureId} in design.json`);
   } else {
     out.push(`look at it, then pin it in design.json: "sha256": "${record.sha256}" (or rerun with --pin)`);
   }
   return out.join("\n");
+}
+
+/** The take list of one declared picture, oldest first, with whether each take is the current image and the pinned one. */
+export function pictureTakes(film: string, pictureId: string): Array<PictureTake & { pinned: boolean }> {
+  const { pkg, item, request } = declaredPicture(film, pictureId);
+  return listPictureTakes(pkg, request).map((take) => ({ ...take, pinned: item.sha256 === take.record.sha256 }));
+}
+
+/** One line per take of a picture: its number, whether it is the pinned one, the model and seed it came from, its date and its sha256. */
+export function pictureTakeLines(film: string, pictureId: string): string[] {
+  const takes = pictureTakes(film, pictureId);
+  if (takes.length === 0) return [`${pictureId} has no stored image yet`];
+  return takes.map((t) => `take ${t.take}  ${t.pinned ? "pinned" : t.current ? "current" : "kept  "}  ${t.record.tool}${t.record.model ? ` ${t.record.model}` : ""}${t.record.seed ? ` seed ${t.record.seed}` : ""}  ${t.record.createdAt}  sha256 ${t.record.sha256}`);
+}
+
+/** Makes take `take` of a picture the approved one: it becomes the current image and its sha256 is pinned in design.json; returns what it did. */
+export function pinPictureTake(film: string, pictureId: string, take: number): string {
+  const { pkg, designFile, raw, request } = declaredPicture(film, pictureId);
+  const chosen = selectPictureTake(pkg, request, take);
+  pinInDesign(designFile, raw, pictureId, chosen.record.sha256);
+  return `pinned take ${chosen.take} of ${pictureId} (sha256 ${chosen.record.sha256}) in design.json`;
 }

@@ -443,6 +443,12 @@ Tools:
 | `aideos_submit_frame_review` | Submit notes, suggestions, and image-text similarity scores.           |
 | `aideos_blocking_check`  | Validate a grey-box blocking scene (see `docs/BLOCKING.md`).                |
 | `aideos_blocking_render` | Render a blocking scene's reference frames for your own image tool (see `docs/BLOCKING.md`). |
+| `aideos_add_clip`        | Hand over a clip made with the agent's own video tool as a take of a shot (prompt, tool, model, seed, take; `pin` wires it). |
+| `aideos_add_picture`     | Hand over a PNG made with the agent's own image tool as a declared picture (model, seed, take, the prompt it used). |
+| `aideos_list_takes`      | List the takes of a shot's clips or of one declared picture, with the pinned one marked. |
+| `aideos_pin_take`        | Choose the take the film uses: wires a clip take into its shot, or pins a picture take in design.json. |
+
+The four take tools exist because aideos never calls a paid image or video service: the connected agent (Codex, Antigravity, Claude) already has native generation tools, so it makes the media itself and hands the file over. A hand-over names an absolute path of a plain file on the agent's machine (a link, a relative path, a file of the wrong type or a file that is not decodable is refused), the sha256 can be passed so a changed file is refused, and a take number never holds two different files. They are in the confined toolset the studio serves to the agent it runs. The same operations are `aideos clips add|list|pin` and `aideos pictures add|takes|pin-take` in the shell.
 
 `aideos_produce_film` (and its CLI forms `aideos film` and `aideos direct`, whose flag is `--final-export`) is a draft by default: without `finalExport: true` the run stops after the `assemble` stage, and the agent checks its work with stills. Set `finalExport` only when the user explicitly asked for the final export in the terminal; the user otherwise exports from the studio (Export, then Start, with Cancel available at any time and an explicit Download button when it finishes).
 

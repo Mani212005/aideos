@@ -11,12 +11,17 @@ Commands:
   pictures-exhibit [options] <film> <exhibit> <file>  Store an original local PNG with its source record, and print the sha256 pin for design.json exhibits
   pictures-status <film>                              List a film's declared pictures: fingerprint, and whether each is cached, pinned or still to make (with its prompt)
   pictures-add [options] <film> <picture> <file>      Store a PNG made elsewhere as one of a film's declared pictures, byte for byte, with its record
+  pictures-takes <film> <picture>                     List every stored take of one picture (Try 1, Try 2, ...) with which is pinned
+  pictures-pin-take <film> <picture> <take>           Make one stored take of a picture the approved one: it becomes the current image and its sha256 is pinned in design.json
   blocking-check [options] <scene>                    Check a blocking scene JSON (aideos.blocking/1): set blocks, mannequins, light and camera keyframes. Prints the problems (field problems first, then the cross-field rules); exit 1 if any
   blocking-render [options] <scene>                   Render a blocking scene to reference frames (one per shot) and a PNG sequence under videos/<film>/blocking/<name>-<hash>/, for your own image tool to restyle
   assets-add [options] <film> <files...>              Add video and image files to a film as assets: the original is kept byte for byte, with a clean master, sound, poster, contact sheet, proxy and record. Rights are unknown (never rendered) unless --rights says otherwise
   assets-rights [options] <film> <assetId>            Declare or show the rights of one asset. With --rights it appends a line to the rights log (who, when, why); without it, it prints the asset's rights history. Only own and green material renders
   assets-list [options] <film>                        List a film's assets (the cards the director reads); retired assets only with --all
   assets-retire <film> <assetId>                      Take an asset out of use: sets retired in its record and deletes nothing
+  clips-add [options] <film> <shot> <file>            Store a video clip the connected agent made with its own tool as one take of a shot, with its prompt, tool, model and seed; the file is kept byte for byte
+  clips-list [options] <film> [shot]                  List the takes of each shot (Try 1, Try 2, Final) with the pinned one marked
+  clips-pin <film> <shot> <take>                      Make one take the one the film plays in its shot: its master is wired through the footage rule
   produce [options]                                   Produce an audio-first Aideos film from a narration script
   film [options]                                      One call from a script to a draft film (narration, design, GPU b-roll); --final-export also renders and verifies the mp4s
   end-card <slug> <state>                             The call to action end card is compulsory on every video; "on" re-stamps it, "off" is refused

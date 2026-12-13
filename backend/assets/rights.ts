@@ -58,8 +58,8 @@ export interface RightsDeclaration {
   source?: unknown;
   /** Who is declaring (a person's name). Defaults to the operating system user. */
   by?: string;
-  /** The way it was set: "cli" or "studio". */
-  via?: "cli" | "studio";
+  /** The way it was set: "cli", "studio", or "agent" (a connected coding agent handing over its own generated media). */
+  via?: "cli" | "studio" | "agent";
 }
 
 /** One line of the rights log. */
@@ -70,7 +70,7 @@ export const rightsEntrySchema = z
     seq: z.number().int().min(1),
     at: z.iso.datetime(),
     by: singleLine(64),
-    via: z.enum(["cli", "studio"]),
+    via: z.enum(["cli", "studio", "agent"]),
     assetId: assetIdSchema,
     /** The sha256 of the original this was declared for, so a different file under the same id never inherits it. */
     sha256: z.string().regex(/^[0-9a-f]{64}$/),
