@@ -59,15 +59,9 @@ export interface ResolvedTarget {
   outDir: string;
 }
 
-// Finds a title delivery or a legacy render and identifies its format.
+// Finds the most recent title delivery or package render of a slug and identifies its format.
 function findSlugOutput(slug: string, format?: "long" | "reel"): { mp4: string; format: "long" | "reel" } | null {
   const title = loadVideoPackage(slug)?.film.title;
-  if (title) {
-    for (const cut of format ? [format] : ["long", "reel"] as const) {
-      const mp4 = latestDeliveredMaster(slug, title, cut);
-      if (mp4) return { mp4, format: cut };
-    }
-  }
   const pkgDir = resolvePackageDir(slug);
   const rendersDir = path.join(pkgDir, "renders");
   const candidates: string[] = [];
@@ -96,9 +90,11 @@ function findSlugOutput(slug: string, format?: "long" | "reel"): { mp4: string; 
     );
   }
 
-  for (const mp4 of candidates) {
-    const cut = /(?:^|[-_])reel\.mp4$/.test(path.basename(mp4)) ? "reel" : "long";
-    if ((!format || cut === format) && fs.existsSync(mp4)) return { mp4, format: cut };
+  for (const cut of format ? [format] : ["long", "reel"] as const) {
+    const rendered = candidates.find((mp4) => (/(?:^|[-_])reel\.mp4$/.test(path.basename(mp4)) ? "reel" : "long") === cut && fs.existsSync(mp4));
+    const delivered = title ? latestDeliveredMaster(slug, title, cut) : null;
+    if (delivered && (!rendered || delivered.deliveredAtMs >= fs.statSync(rendered).mtimeMs)) return { mp4: delivered.path, format: cut };
+    if (rendered) return { mp4: rendered, format: cut };
   }
   return null;
 }

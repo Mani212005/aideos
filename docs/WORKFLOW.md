@@ -155,8 +155,14 @@ The MP4 carries the original title.
 Studio's Delivery receipt and the terminal output give the exact title, absolute path,
 SHA-256, runtime and evidence location. Evidence is under the library's hidden `.aideos/evidence/`
 directory. Drafts, source assets and review contact sheets remain in the video package. Set
-`AIDEOS_DELIVERY_DIR` to use a different library root. `aideos film` and `aideos direct` also
-accept `--out <dir>` for the library root of that export.
+`AIDEOS_DELIVERY_DIR` to use a different library root. The library volume must support hard links
+(for example ext4, btrfs or APFS); on a volume that refuses them, delivery stops with
+`DELIVERY_VOLUME_UNSUPPORTED` and leaves existing files untouched. `aideos film` and
+`aideos direct` with `--out <dir>` (MCP `outDir`) skip the library and write `<slug>-<format>.mp4`
+into that directory instead, refusing to replace an existing file.
+
+`aideos review <slug>` and `aideos all-check <slug> --skip-render` use the most recent output of
+each format: the latest title delivery or the newer package render.
 
 Mirror the library to the same location on the Mac by preserving the receipt's relative path
 and checking its SHA-256 on both machines. Include `.aideos/titles/` when mirroring into a library
@@ -189,12 +195,12 @@ existing file whose checksum differs from the manifest.
 | `aideos studio` | Opens the Studio with no terminal agent | Studio browser tab (localhost:3001) |
 | `aideos test` | Executes full automated verification suite | Test TAP results |
 | `aideos produce` | Runs audio-first produce pipeline | `voiceover.wav`, `captions.vtt`, `film.ts` |
-| `aideos direct "<prompt>" [--final-export]` | Auto-prompt: LLM director plans and produces a draft film from a prompt, stopping after `assemble`; `--final-export` (only when the user explicitly asked) also renders and verifies | Draft: `videos/<slug>/film.json`, narration and design. Final export: title library |
+| `aideos direct "<prompt>" [--final-export]` | Auto-prompt: LLM director plans and produces a draft film from a prompt, stopping after `assemble`; `--final-export` (only when the user explicitly asked) also renders and verifies | Draft: `videos/<slug>/film.json`, narration and design. Final export: title library (or `<outDir>/<slug>-<format>.mp4` when `--out` is set) |
 | `aideos review <slug\|mp4> [--format <format>]` | Runs deterministic quality review checks (default reviews every rendered format) | `<out>/review.json`, `review.reel.json`, evidence stills |
 | `aideos gemini-review <mp4>` | Evaluates video against 12-criterion rubric via Gemini 3.8 Flash (agy) | Terminal score & verdict, JSON |
 | `aideos all-check <slug>` | Full check and repair, fixed by your own agent session (long and reel, 9.0+ bar) | `videos/<slug>/all-check/`, final MP4s |
 | `aideos verdict <slug> [publish\|fix\|reject] [--note "..."] [--json]` | Records the owner's own watch verdict on a film (`fix` stores `publish-after-fixes`), or shows the saved one when no decision is given; automated checks never write it | `videos/<slug>/owner-verdict.json` |
-| `aideos film [--final-export]` (or `bun run backend -- film`) | Autonomous pipeline (intake, narrate, look, design, reel, b-roll, assemble), stopping at a draft; `--final-export` (only when the user explicitly asked) also runs render and verify | Draft: `videos/<slug>/film.json`, narration and design. Final export: title library |
+| `aideos film [--final-export]` (or `bun run backend -- film`) | Autonomous pipeline (intake, narrate, look, design, reel, b-roll, assemble), stopping at a draft; `--final-export` (only when the user explicitly asked) also runs render and verify | Draft: `videos/<slug>/film.json`, narration and design. Final export: title library (or `<outDir>/<slug>-<format>.mp4` when `--out` is set) |
 | `bun run validate:film <path>` | Standalone invariant validator for arbitrary film manifests | Runsheet & status in terminal |
 | `bun run backend -- mcp` | Starts Model Context Protocol (MCP) server over stdio | MCP stdio interface |
 | `bun run release <version>` | Runs full acceptance and promotes an approved stable release | Promoted tag and stable branch; see [Local releases](RELEASES.md) |

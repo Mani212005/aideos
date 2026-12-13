@@ -1,7 +1,7 @@
 /**
  * File Description: Bounded retention for timestamped Studio exports (aideos_<film>_<format>_<epoch>.mp4) in videos/<film>/renders/. Rule: per film and format, keep the newest two timestamped exports plus the just-finished export, and also keep every export whose SHA-256 mp4 hash is named in videos/<film>/acceptance.json (formats[format].mp4Hash, formats[format].measured.mp4Hash, formats[format].judged[*].mp4Hash). Everything else timestamped is removed with its sidecars. CLI renders, hand-named files and other formats or films are never touched. Fails closed: if acceptance.json exists but cannot be read or parsed, nothing is deleted; an export that cannot be hashed is kept. owner-verdict.json is not part of retention.
  * Inputs and outputs: renders directory, film id, format, keep count, protected filenames, and optional acceptance.json path -> list of kept and removed export files.
-  * Used by: editor/vite.config.ts (POST /api/export onDone), backend/exportRetention.test.ts.
+ * Used by: backend/exportRetention.test.ts only. Studio exports now publish to the title library (backend/deliveredMaster.ts), so POST /api/export no longer prunes; this module stays for timestamped exports left by older Studio versions.
  */
 
 import crypto from "node:crypto";

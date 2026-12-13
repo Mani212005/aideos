@@ -20,6 +20,7 @@ import { RENDER_RESERVE_BYTES } from "./renderProcess";
 const run = promisify(execFile);
 const MAX_TITLE_BYTES = 100; // Leaves room for a title collision suffix, the vertical suffix and a full revision digest.
 const DEVICE_NAME = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\s*\.|$)/i;
+const UNSUPPORTED_LINK = new Set(["EPERM", "ENOTSUP", "EOPNOTSUPP", "ENOSYS", "EXDEV"]);
 
 interface TitleClaim {
   filmId: string;
@@ -27,9 +28,9 @@ interface TitleClaim {
   directory: string;
 }
 
-// Resolves the local title library, with an override for an external volume or an isolated workspace.
-export function deliveryRoot(override?: string): string {
-  return path.resolve(override || environment.AIDEOS_DELIVERY_DIR || path.join(homedir(), "Movies", "AIDeos"));
+// Resolves the one local title library, which AIDEOS_DELIVERY_DIR may move to another volume or an isolated workspace.
+export function deliveryRoot(): string {
+  return path.resolve(environment.AIDEOS_DELIVERY_DIR || path.join(homedir(), "Movies", "AIDeos"));
 }
 
 // Keeps the exact title in metadata and makes a display name that can travel between filesystems.
@@ -85,8 +86,16 @@ function linkIfAbsent(source: string, target: string): boolean {
     fs.linkSync(source, target);
     return true;
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-    return false;
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === "EEXIST") return false;
+    if (code && UNSUPPORTED_LINK.has(code)) {
+      throw new Error(
+        `DELIVERY_VOLUME_UNSUPPORTED: the title library at ${deliveryRoot()} cannot publish ${target} without risking a replace, ` +
+        `because its volume refused a hard link (${code}). Existing files and title reservations were left unchanged. ` +
+        "Set AIDEOS_DELIVERY_DIR to a folder on a local volume that supports hard links (for example ext4, btrfs or APFS) and export again.",
+      );
+    }
+    throw error;
   }
 }
 
@@ -194,12 +203,11 @@ export async function deliverMaster(
   source: string,
   format: ProductionFormat,
   signal: AbortSignal,
-  override?: string,
 ): Promise<RenderedOutput & { delivery: DeliveryReceipt }> {
   if (typeof title !== "string" || !title.trim() || title.includes("\0") || /\p{Surrogate}/u.test(title)) {
     throw new Error("Delivery requires a valid film title");
   }
-  const root = deliveryRoot(override);
+  const root = deliveryRoot();
   fs.mkdirSync(path.dirname(root), { recursive: true });
   ensureDirectory(root);
   const state = path.join(root, ".aideos");
@@ -254,14 +262,16 @@ export async function deliverMaster(
       schema: "aideos.delivery/1", filmId, title, format, sha256, durationSec: facts.durationSec,
       sizeBytes: facts.sizeBytes, relativePath,
     }, null, 2) + "\n");
+    const deliveredAt = new Date();
+    fs.utimesSync(evidencePath, deliveredAt, deliveredAt);
     return { ...facts, path: target, delivery: receipt };
   } finally {
     fs.rmSync(stage, { recursive: true, force: true });
   }
 }
 
-// Finds the newest completed delivery receipt for a slug review, falling back to older render locations when absent.
-export function latestDeliveredMaster(filmId: string, title: string, format: ProductionFormat): string | null {
+// Finds the most recently delivered master for a slug review, with the time of that delivery.
+export function latestDeliveredMaster(filmId: string, title: string, format: ProductionFormat): { path: string; deliveredAtMs: number } | null {
   const root = deliveryRoot();
   const proofs = path.join(filmEvidence(root, filmId, title), format);
   if (!fs.existsSync(proofs)) return null;
@@ -271,11 +281,13 @@ export function latestDeliveredMaster(filmId: string, title: string, format: Pro
     .map((receipt) => ({ receipt, modified: fs.statSync(receipt, { throwIfNoEntry: false })?.mtimeMs }))
     .filter((entry) => entry.modified !== undefined)
     .sort((a, b) => b.modified! - a.modified!);
-  for (const { receipt } of candidates) {
+  for (const { receipt, modified } of candidates) {
     const record = JSON.parse(fs.readFileSync(receipt, "utf8")) as { relativePath?: string };
     if (typeof record.relativePath !== "string") continue;
     const target = path.resolve(root, record.relativePath);
-    if (target.startsWith(root + path.sep) && fs.lstatSync(target, { throwIfNoEntry: false })?.isFile()) return target;
+    if (target.startsWith(root + path.sep) && fs.lstatSync(target, { throwIfNoEntry: false })?.isFile()) {
+      return { path: target, deliveredAtMs: modified! };
+    }
   }
   return null;
 }

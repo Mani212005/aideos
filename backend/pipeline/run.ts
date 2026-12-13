@@ -221,7 +221,7 @@ export async function runProduction(
   const formats: ProductionFormat[] = request.formats?.length ? request.formats : ["long", "reel"];
   const pkgDir = packageDir(slug);
   const outDir = request.outDir ? path.resolve(ROOT, request.outDir) : path.join(pkgDir, "renders");
-  const deliver = request.deliver === true && !request.renderFrames;
+  const deliver = request.deliver === true && !request.renderFrames && !request.outDir;
   const resume = request.resume ?? true;
   const forced = new Set(request.force ?? []);
   const mode = request.bespoke === false ? "templates" : request.design ?? "inline";
@@ -771,7 +771,7 @@ export async function runProduction(
       "master-audio-v1",
       // Keep the existing CPU identity and distinguish explicit Vulkan renders on resume.
       ...(stageBackend === undefined || stageBackend === "cpu" ? [] : [{ stageBackend }]),
-      deliver ? deliveryRoot(request.outDir ? outDir : undefined) : outDir,
+      deliver ? deliveryRoot() : outDir,
       deliver,
       // Partial renders have a separate cache identity.
       ...(request.renderFrames ? [request.renderFrames] : []),
@@ -797,7 +797,7 @@ export async function runProduction(
           const renderer = createNativeRenderer({ onLog: (message, progress) => emit("render", "running", message, progress) });
           const job = createRenderJob({
             film: outputFilm, format, outPath, profile: "final", frames: request.renderFrames,
-            delivery: deliver ? { title: assembled.title, root: request.outDir ? outDir : undefined } : undefined,
+            delivery: deliver ? { title: assembled.title } : undefined, noReplace: Boolean(request.outDir),
           }, renderer, { onLog: (message) => emit("render", "running", message) });
           const { output, master } = await job.run();
           if (master.status === "skipped") warnings.push(`${format} master skipped: ${master.reason}`);

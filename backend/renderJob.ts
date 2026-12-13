@@ -90,8 +90,10 @@ export interface RenderRequest {
   outPath: string;
   profile: RenderProfile;
   frames?: [number, number];
-  /** The source film's title and optional library root for a finished cut. */
-  delivery?: { title: string; root?: string };
+  /** The source film's title for a finished cut published to the title library. */
+  delivery?: { title: string };
+  /** Refuse to replace a file already at outPath, for an explicitly chosen output directory. */
+  noReplace?: boolean;
 }
 
 export interface RenderContext {
@@ -202,6 +204,13 @@ function abortableDelay(ms: number, signal: AbortSignal): Promise<void> {
   });
 }
 
+// Refuses a render that would replace an existing file when the caller asked to keep it.
+function assertReplaceable(request: RenderRequest): void {
+  if (request.noReplace && fs.lstatSync(request.outPath, { throwIfNoEntry: false })) {
+    throw new Error(`Refusing to replace the existing ${request.outPath}; move it or choose another output directory`);
+  }
+}
+
 /**
  * Takes a cross-process publication lock with Node only (proper-lockfile), so it works on Linux and macOS
  * with no external binary. The holder keeps its lock fresh while alive; a crashed holder is reclaimed after
@@ -298,6 +307,7 @@ export function createRenderJob(
       if (request.delivery && (request.profile !== "final" || request.frames)) {
         throw new Error("Title delivery requires a complete final render");
       }
+      assertReplaceable(request);
       if (request.format !== "long" && request.format !== "reel")
         throw new Error(
           `Invalid format "${request.format}". Supported formats are: long, reel`,
@@ -375,7 +385,7 @@ export function createRenderJob(
       await cleanup();
       checkCancelled();
       if (request.delivery) {
-        output = await deliverMaster(request.film.id, request.delivery.title, attemptRequest.outPath, request.format, controller.signal, request.delivery.root);
+        output = await deliverMaster(request.film.id, request.delivery.title, attemptRequest.outPath, request.format, controller.signal);
         fs.rmSync(attemptDir, { recursive: true, force: true });
         move("done");
         return { output, master, filmHash };
@@ -386,6 +396,7 @@ export function createRenderJob(
       );
       try {
         checkCancelled();
+        assertReplaceable(request);
         const attemptMasterReport = `${attemptRequest.outPath}.master.json`;
         if (fs.existsSync(attemptMasterReport))
           fs.renameSync(attemptMasterReport, `${request.outPath}.master.json`);

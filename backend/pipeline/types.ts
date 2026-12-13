@@ -52,9 +52,9 @@ export interface ProductionRequest {
   formats?: ProductionFormat[];
   /** Render only this inclusive frame range of each format (a short clip for CI and previews). Omit for the whole film. */
   renderFrames?: [number, number];
-  /** Overrides the title library for delivery, or the package's renders directory for an internal render. */
+  /** Where the finished mp4s land as <slug>-<format>.mp4 instead of the title library; an existing file is never replaced. */
   outDir?: string;
-  /** Publish full renders to the owner's title library. Preview ranges use the internal render path. */
+  /** Publish full renders to the owner's title library unless outDir is set. Preview ranges use the internal render path. */
   deliver?: boolean;
   /** Generate B-roll footage on the GPU and wire it into the film. */
   broll?: boolean;
