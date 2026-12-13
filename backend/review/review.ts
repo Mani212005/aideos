@@ -5,7 +5,7 @@
  * interface other tools read (the Gemini review loop includes it as context); the process exit code
  * is non-zero when any gate criterion fails. Deterministic: same video, same report.
  * Inputs and outputs: video path, optional film data, and voiceover -> ReviewReport JSON.
- * Used by: backend/cli.ts, backend/allCheck/round.ts.
+ * Used by: backend/cli.ts, backend/allCheck/round.ts, scripts/calibrate_review.ts (measureReview).
  */
 
 import { REPO_ROOT as repositoryRoot } from "../paths";
@@ -15,8 +15,8 @@ import { measureMusicUnderVoice } from "./music";
 import fs from "node:fs";
 import path from "node:path";
 import { loadVideoPackage, resolvePackageDir } from "../videoPackageLoader";
-import { evaluateCriteria } from "./criteria";
-import type { PacingProfileName } from "./thresholds";
+import { evaluateCriteria, type ReviewInputs } from "./criteria";
+import { THRESHOLDS, type PacingProfileName, type StageProfileName } from "./thresholds";
 import { detectSilences, extractStill, measureLoudness } from "./media";
 import { probeVideo } from "../media/probe";
 import { prepareCaptionReview } from "./captionRegion";
@@ -158,8 +158,15 @@ function recommend(criteria: CriterionResult[]): string[] {
   return [...failed.filter((c) => c.gate), ...failed.filter((c) => !c.gate)].map((c) => `${c.gate ? "[gate] " : ""}${c.name}: ${c.fix}`);
 }
 
-// Reviews one video end to end and returns the report (and writes it unless asked not to).
-export async function reviewVideo(req: ReviewRequest): Promise<ReviewReport> {
+/** One review's measured inputs, before any criterion is scored; `inputs.stageProfile` is the film's own declaration. */
+export interface MeasuredReview {
+  target: ResolvedTarget;
+  format: "long" | "reel";
+  inputs: ReviewInputs;
+}
+
+// Measures the video, film data and narration of one review into the inputs the criteria score.
+export async function measureReview(req: ReviewRequest): Promise<MeasuredReview> {
   const target = resolveTarget(req);
   const video = probeVideo(target.mp4);
   const format = req.format ?? (video.width < video.height ? "reel" : "long");
@@ -182,13 +189,20 @@ export async function reviewVideo(req: ReviewRequest): Promise<ReviewReport> {
     if (!fs.existsSync(target.words)) throw new Error(`no narration at ${target.words}`);
     narration = loadNarration(target.words);
   }
-  const truth = film ? stageTruth(film, narration) : undefined;
   req.onProgress?.(`measuring ${path.basename(target.mp4)} (${video.width}x${video.height}, ${video.durationSec.toFixed(1)} s)`);
   const render = await measureRender(target.mp4, video, { skipOcr: req.skipOcr, onProgress: req.onProgress, captionRectAt, storyEndSec: film?.endCard?.startSec ?? null });
   const loudness = video.hasAudio ? measureLoudness(target.mp4) : null;
   const silences = video.hasAudio ? detectSilences(target.mp4, video.durationSec) : [];
   const musicUnderVoice = audioFilm ? await measureMusicUnderVoice(audioFilm, format, req.onProgress) : undefined;
-  const criteria = evaluateCriteria({ video, render, film, narration, loudness, silences, format, musicUnderVoice, pacingProfile: req.pacingProfile });
+  return { target, format, inputs: { video, render, film, narration, loudness, silences, format, musicUnderVoice, pacingProfile: req.pacingProfile, stageProfile: audioFilm?.stageProfile } };
+}
+
+// Reviews one video end to end and returns the report (and writes it unless asked not to).
+export async function reviewVideo(req: ReviewRequest): Promise<ReviewReport> {
+  const { target, format, inputs } = await measureReview(req);
+  const { video, film, narration } = inputs;
+  const truth = film ? stageTruth(film, narration) : undefined;
+  const criteria = evaluateCriteria(inputs);
 
   if (!req.noWrite) attachEvidenceFrames(target.mp4, criteria, target.outDir, video.durationSec, format);
   const scored = criteria.filter((c) => c.score !== null);
@@ -217,6 +231,14 @@ export async function reviewVideo(req: ReviewRequest): Promise<ReviewReport> {
   return report;
 }
 
+// Names the persistent-stage window that scored a report (the profile criterion 1 recorded, else the explainer default), or null when criterion 1 was not scored.
+export function reportStageProfile(report: ReviewReport): StageProfileName | null {
+  const stage = report.criteria.find((c) => c.key === "persistent-stage");
+  if (!stage || stage.status === "skipped") return null;
+  const recorded = stage.metrics.stageProfile;
+  return typeof recorded === "string" && Object.prototype.hasOwnProperty.call(THRESHOLDS.persistenceProfiles, recorded) ? (recorded as StageProfileName) : "default";
+}
+
 // Formats a report as plain text a person or an agent can act on.
 export function formatReview(report: ReviewReport): string {
   let verdict = report.passed ? "PASS" : "FAIL";
@@ -224,7 +246,7 @@ export function formatReview(report: ReviewReport): string {
   if (report.passed && softFailures > 0) {
     verdict = `GATES PASSED WITH ${softFailures} NON-GATE FAILURE${softFailures === 1 ? "" : "S"}`;
   }
-  const lines = [`${verdict} ${report.subject}: ${report.video.width}x${report.video.height}, ${report.video.durationSec.toFixed(1)} s, mean score ${report.meanScore ?? "n/a"}/4`];
+  const lines = [`${verdict} ${report.subject}: ${report.video.width}x${report.video.height}, ${report.video.durationSec.toFixed(1)} s, mean score ${report.meanScore ?? "n/a"}/4`, `  stage profile: ${reportStageProfile(report) ?? "not scored"}`];
   const truth = report.stageTruth;
   if (truth) {
     lines.push(`  stage (${truth.format}): ${truth.characters.length} character(s) drawn, ${truth.hidden.length} hidden; camera ${truth.camera.summary}`);

@@ -38,7 +38,7 @@ moments behind each failed criterion. The schema is `ReviewReport` in `backend/r
 
 | # | Criterion (gate in bold) | Measured from | Pass when |
 |---|---|---|---|
-| 1 | **One persistent stage** | pixels (ink layout correlation with 2 s earlier, stage-clear events; on a light ground the caption card is left out of the stage ink, ink is read against the story ground and the end card is not measured) and film data (beats that keep the previous elements on stage) | median correlation >= 0.65, <= 2.2 stage clears per 30 s, >= 60% of beat boundaries keep their elements |
+| 1 | **One persistent stage** | pixels (ink layout correlation with 2 s earlier, stage-clear events; on a light ground the caption card is left out of the stage ink, ink is read against the story ground and the end card is not measured) and film data (beats that keep the previous elements on stage) | median correlation >= 0.65, <= 2.2 stage clears per 30 s (explainer window; a declared launch film uses the [kinetic launch profile](#kinetic-launch-stage-profile-opt-in)), >= 60% of beat boundaries keep their elements |
 | 2 | Carry-over with transformation | film data only: an element stays across a beat boundary and is transformed | >= 1 per 17 s |
 | 13 | Look plan adherence | when `design/look.json` is available, scene motion, carried objects, camera poses, device spacing and stage treatment are checked against the plan as a non-gate score; on a character film each planned performance is checked by its evaluated contact frame against its decisive word (anticipation may start earlier, no clip at the cue is needed), its character id and version, and its actor and prop on stage in this output | all planned shots follow the plan; this rendered-output score remains non-gating until calibrated on the proof and two or three more films. Design build acceptance is a separate gate; see [Production pipeline](PRODUCTION_PIPELINE.md#look-and-design-delivery) |
 | 3 | Cues aimed at spoken words | film clips against word timings, compared with chance; declared Three performances contribute their evaluated contact events | clip starts and performance contacts land on word starts clearly more often than chance |
@@ -106,6 +106,39 @@ Criterion 9 reviews every format at the [house pace](GOOD_VIDEO.md#house-pace) (
 decision): 145 to 215 words per minute, a mean beat of at most 10 s (shorter is fine and is the intent), no pause
 over 0.6 s and no story hold over 2.5 s. The window is 1.2x the 120 to 180 wpm it replaced. The numbers come from
 `src/dl/pacingProfile.ts`, not from the calibration videos.
+
+### Kinetic launch stage profile (opt-in)
+
+Criterion 1 is calibrated on explainers: one stage that transforms, a layout that correlates 0.65 with two seconds
+earlier, at most 2.2 stage clears per 30 s. A kinetic launch film restages on every feature on purpose, so each
+feature is a different composition. `kinetic-launch` is for owner-classed launch films only. The film declaration is
+the only way to opt in: `stageProfile: "kinetic-launch"` in `design/design.json` (which `aideos design build` copies into
+the film) or in the film itself. Absent, every review uses the explainer window above. Every printed review and every
+all-check round record names the profile that scored criterion 1 (`stage profile: default` or `stage profile: kinetic-launch`).
+When criterion 1 was not scored, the printed review says `stage profile: not scored` and the round record names no profile.
+A `kinetic-launch` report records it as `metrics.stageProfile` on criterion 1.
+
+The profile changes only two numbers of criterion 1, in `THRESHOLDS.persistenceProfiles`: the layout-correlation floor
+(0.65 to 0.30) and the stage-clear ceiling (2.2 to 4.0 per 30 s). The element-boundary carry floor (60%), the light-ground
+measure and every other criterion (overlap, pacing, hard cuts, captions) are shared with the default. A report that used it
+also records the window in the criterion thresholds.
+
+Calibrated 2026-12-13 on Bolo Reimagined (long cut, music led), through the same method as the explainer cutoff: keep
+the accepted film on the passing side with room, keep the rejected side failing.
+
+| film | median | clears per 30 s | boundary carry | owner | default | kinetic-launch |
+|---|---|---|---|---|---|---|
+| Bolo Reimagined round 1 (one object, one stage) | 0.94 | 0 | 100% | passes | pass | pass |
+| round 2 d6 (a composition per feature) | 0.344 | 3.6 | 100% | "really, really good" | fail | pass |
+| round 2 d4, d5 (same cut, earlier exports) | 0.33 | 3.6 | 100% | not shown | fail | pass |
+| round 2 d3 (cuts between panels) | 0.25 | 4.2 | 36% | not shown | fail | fail |
+| round 2 d2 (cuts between panels) | 0.21 | 4.2 | 36% | not shown | fail | fail |
+| explainer RAG (recorded) | 0.50 | 5.5 | n/a | rejected | fail | fail |
+
+The evidence is one owner-accepted launch film and its own earlier drafts, so the floor sits 0.044 under the accepted
+cut. Re-measure on the next launch film the owner accepts before tightening either value. `bun run calibrate:review`
+re-checks these films through its launch references (see Calibration). The explainer references A, B and RAG keep
+their recorded ordering under the untouched default window.
 
 ### Reel pacing profile (opt-in)
 
@@ -184,7 +217,20 @@ aideos study applies this rule to every pixel-derived number of a reference stud
 reproduces their recorded ordering and gate outcomes. The mp4s are the captain's own and are not in
 the repo: point `AIDEOS_CALIBRATION_A` (the preferred explainer), `AIDEOS_CALIBRATION_B` (the
 selected comparison explainer) and `AIDEOS_CALIBRATION_RAG` at them, optionally with `AIDEOS_CALIBRATION_A_WORDS`,
-`AIDEOS_CALIBRATION_B_FILM` and `AIDEOS_CALIBRATION_B_WORDS`. Measured on 2026-10-01:
+`AIDEOS_CALIBRATION_B_FILM` and `AIDEOS_CALIBRATION_B_WORDS`.
+
+The kinetic launch references are optional and independent of the explainer ones. Each check runs when its variable
+is set, also when A, B and RAG are unset (the explainer section then reports that it did not run). With no launch
+variable set, missing explainer references still exit 2. Each launch video is measured once and criterion 1 is scored
+under both windows:
+
+- `AIDEOS_CALIBRATION_LAUNCH_ACCEPTED`: the accepted Bolo Reimagined round 2 cut (d6). It must fail the default window
+  and pass `kinetic-launch`. `AIDEOS_CALIBRATION_LAUNCH_ACCEPTED_FILM` optionally adds its film data (boundary carry).
+- `AIDEOS_CALIBRATION_LAUNCH_ROUND1`: round 1, one object on one stage. It must pass both windows.
+- `AIDEOS_CALIBRATION_LAUNCH_REJECTED`: comma-separated cut-between-panels drafts (round 2 d2 and d3). Each must fail
+  `kinetic-launch`.
+
+The explainer references, measured on 2026-10-01:
 
 | | A (preferred) | B (selected comparison) | RAG |
 |---|---|---|---|
