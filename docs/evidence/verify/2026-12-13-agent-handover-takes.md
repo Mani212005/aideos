@@ -4,8 +4,8 @@
 
 - **Date**: 2026-12-13
 - **Branch / PR**: fm/aideos-agent-handover (PR url is added by the no-mistakes run)
-- **Scope**: Feature Map rows "Generated clips and takes" (new), "Picture Layer / Illustrated Stage", "Agent Integration", "User assets: rights record and gate" (`via: agent`)
-- **Risk tier**: Medium (additive; touches the picture record and the rights log entry enum)
+- **Scope**: Feature Map rows "Generated clips and takes" (new), "Picture Layer / Illustrated Stage", "Agent Integration"
+- **Risk tier**: Medium (additive; touches the picture record). A hand-over never declares rights: a handed-over clip stays `unknown` (never rendered) until the owner declares it through `aideos assets rights` or the studio, and the CLI and MCP results say so.
 
 ## Reliability checklist
 

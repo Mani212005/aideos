@@ -1,5 +1,5 @@
 /**
- * File Description: Behavioural tests of the picture take list (the owner's decision of 2026-12-13: the connected agent makes images with its own tools and hands them over): `pictures add` records the model, seed, take number and the prompt the agent gave its tool beside the existing provenance, a replaced image stays as an earlier take, `pictures takes` lists them as Try 1, Try 2, `pin-take` makes a chosen take the pinned one without losing another, a take number never holds two images, and the tool must be the label the design fingerprints. Runs on a copy of the pictures-stage fixture film in the throwaway videos directory.
+ * File Description: Behavioural tests that encode the captain's decision of 2026-12-13 (bring-your-own hand-over through MCP: AIDeos never calls a paid image or video service; the connected agent makes images with its own tools and hands them over, with take numbering, provenance and pin wiring, and no automatic rights) for the picture take list: `pictures add` records the model, seed, take number and the prompt the agent gave its tool beside the existing provenance, a replaced image stays as an earlier take, `pictures takes` lists them as Try 1, Try 2, `pin-take` makes a chosen take the pinned one without losing another, a take number never holds two images, re-adding an archived take makes it current under its own number, and the tool must be the label the design fingerprints. Runs on a copy of the pictures-stage fixture film in the throwaway videos directory.
  * Inputs and outputs: a copy of the pictures-stage fixture package and synthetic PNG files -> asserted records, take lists, pins and files.
  * Used by: npm test (found by glob).
  */
@@ -82,6 +82,26 @@ test("a replaced image stays as an earlier take: the list shows Try 1 and Try 2,
   assert.equal(sha256Hex(fs.readFileSync(path.join(pkg, files.png))), orb.sha256, "take 1 is the current image again");
   assert.deepEqual(pictureTakes(id, "orb").map((x) => [x.take, x.current, x.pinned]), [[1, true, true], [2, false, false]], "take 2 is kept");
   assert.throws(() => pinPictureTake(id, "orb", 9), /no take 9/);
+});
+
+test("re-adding with replace an image already stored as an archived take makes it current under its own take number", (t) => {
+  const { id } = film(t);
+  const orb = png(t, "orb");
+  const chip = png(t, "chip");
+  addPicture(id, "orb", orb.file, { seconds: 1, model: "m1" });
+  addPicture(id, "orb", chip.file, { seconds: 1, model: "m2", replace: true });
+  const message = addPicture(id, "orb", orb.file, { seconds: 1, model: "m3", replace: true });
+  assert.match(message, /stored orb as take 1 at/);
+  assert.deepEqual(pictureTakes(id, "orb").map((x) => [x.take, x.record.sha256, x.current, x.record.model]), [
+    [1, orb.sha256, true, "m1"],
+    [2, chip.sha256, false, "m2"],
+  ], "no new take number, and the original record is kept");
+  assert.throws(() => addPicture(id, "orb", chip.file, { seconds: 1, take: 3, replace: true }), /already take 2 of this picture/);
+  pinPictureTake(id, "orb", 2);
+  assert.deepEqual(pictureTakes(id, "orb").map((x) => [x.take, x.record.sha256, x.current]), [
+    [1, orb.sha256, false],
+    [2, chip.sha256, true],
+  ]);
 });
 
 test("a take number never holds two different images", (t) => {

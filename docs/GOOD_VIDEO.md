@@ -90,9 +90,10 @@ A film may add generated pictures to its one stage. The format is fixed:
   its own images over with the MCP tools `aideos_add_picture`, `aideos_list_takes` and `aideos_pin_take`.
 - **Generated clips.** A clip a connected agent made with its own video tool is handed over with
   `aideos clips add <film> <shot> <file.mp4> --prompt <text> --tool <label> [--model <m>] [--seed <s>] [--take <n>] [--sha256 <hex>] [--pin]`
-  (MCP: `aideos_add_clip`). It is stored byte for byte as an asset of the film (declared `own` in the rights log unless the owner
-  declared otherwise) with a take record at `clips/<shot>/take-<n>.json`; a take number never holds two different files and the
-  same bytes are never two takes. `aideos clips list <film> [shot]` shows the takes and `aideos clips pin <film> <shot> <take>`
+  (MCP: `aideos_add_clip`). It is stored byte for byte as an asset of the film with a take record at
+  `clips/<shot>/take-<n>.json` (prompt, tool, model, seed, take, sha256); a take number never holds two different files and the
+  same bytes are never two takes. A hand-over never declares rights: the clip stays `unknown` and the film does not render it
+  until the owner runs `aideos assets rights <film> <assetId> --rights own` (or declares it in the studio). `aideos clips list <film> [shot]` shows the takes and `aideos clips pin <film> <shot> <take>`
   wires the chosen take into the shot as full-screen footage (the same footage rule as any clip). A design build starts from
   `design/base-film.json`, so run `aideos clips pin` again after a rebuild. aideos generates nothing.
 

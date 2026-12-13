@@ -1,15 +1,16 @@
 /**
- * File Description: The take list of generated clips. A connected agent (Codex, Antigravity, Claude) makes a clip for a shot with its own native video tool and hands the file to AIDeos; nothing here generates a video or calls a video service. `addClip` takes the file into the film's asset store byte for byte (so its master, poster, proxy and sound are made the same way as for any user asset) and writes one write-once record per take at `clips/<shot>/take-<N>.json` (prompt, tool, model, seed, take, sha256, size, date, who). A shot keeps every take it was handed (Try 1, Try 2, Final); a take number never holds two different files, and the same bytes are never two takes. `pinClipTake` chooses the take the film plays: it writes `clips/<shot>/pin.json` and wires the take's master through the one footage rule (`wireFootageIntoFilm`). A clip handed over by the owner's agent is declared `own` in the rights log (unless the owner already declared otherwise for those bytes), so the rights gate lets the owner's own generated clip render.
+ * File Description: The take list of generated clips. A connected agent (Codex, Antigravity, Claude) makes a clip for a shot with its own native video tool and hands the file to AIDeos; nothing here generates a video or calls a video service. `addClip` takes the file into the film's asset store byte for byte (so its master, poster, proxy and sound are made the same way as for any user asset) and writes one write-once record per take at `clips/<shot>/take-<N>.json` (prompt, tool, model, seed, take, sha256, size, date, who). A shot keeps every take it was handed (Try 1, Try 2, Final); a take number never holds two different files, and the same bytes are never two takes. `pinClipTake` chooses the take the film plays: it writes `clips/<shot>/pin.json` and wires the take's master through the one footage rule (`wireFootageIntoFilm`). A hand-over never declares rights: it records the provenance only, and the clip's rights stay unknown (so the rights gate refuses to render it) until the owner declares them through the owner path (`aideos assets rights <film> <assetId> --rights own`, or the studio). Every write to a shot's take records and pin runs under one per-shot lock, so concurrent hand-overs and pins never share a take number or overwrite a record.
  * Inputs and outputs: a film package, a shot id, a video file and its provenance -> the asset, the take record, an optional pin and the wired film; a package -> the take list of each shot.
  * Used by: backend/clips/commands.ts (`aideos clips add|list|pin`), backend/mcp/takeTools.ts (the MCP tools), backend/clips/clips.test.ts.
  */
 
 import fs from "node:fs";
 import path from "node:path";
+import lockfile from "proper-lockfile";
 import { z } from "zod";
 import { assetFiles, assetIdSchema, singleLine, type AssetRecord } from "../assets/schema";
 import { acceptedExtension, hashFile, readAsset, addAsset } from "../assets/store";
-import { headEntry, readRightsLog, declareRights } from "../assets/rights";
+import { headEntry, readRightsLog } from "../assets/rights";
 import { readFilm, wireFootageIntoFilm } from "../pipeline/filmStore";
 
 /** The schema tag of a take record. */
@@ -110,7 +111,7 @@ export interface ClipHandover {
   sha256?: string;
   /** Also choose this take for the film. */
   pin?: boolean;
-  /** Who hands it over (shown in the record and the rights log). Default "agent". */
+  /** Who hands it over (shown in the record). Default "agent". */
   addedBy?: string;
 }
 
@@ -121,7 +122,7 @@ export interface AddClipResult {
   created: boolean;
   /** True when the film now plays this take. */
   pinned: boolean;
-  /** The rights class of the asset after the call. */
+  /** The rights class of the asset after the call ("unknown" until the owner declares it; a hand-over never declares rights). */
   rights: string;
 }
 
@@ -156,6 +157,31 @@ function writeAtomic(pkg: string, rel: string, text: string): void {
   const temp = `${target}.${process.pid}.tmp`;
   fs.writeFileSync(temp, text);
   fs.renameSync(temp, target);
+}
+
+/** How long a hand-over waits for another hand-over or pin of the same shot to finish, in milliseconds. */
+const SHOT_LOCK_WAIT_MS = 10 * 60 * 1000;
+
+// Runs one change to a shot's take records or pin while holding the shot's cross-process lock, so writers of one shot run one at a time.
+async function withShotLock<T>(pkg: string, shot: string, body: () => Promise<T> | T): Promise<T> {
+  const target = path.join(pkg, CLIPS_DIR, shot);
+  const deadline = Date.now() + SHOT_LOCK_WAIT_MS;
+  let release: () => Promise<void>;
+  for (;;) {
+    try {
+      release = await lockfile.lock(target, { realpath: false, lockfilePath: path.join(pkg, `.clip-${shot}.lock`), stale: 10_000, onCompromised: () => {} });
+      break;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ELOCKED") throw error;
+      if (Date.now() > deadline) throw new Error(`shot "${shot}" is still busy with another hand-over or pin after ${SHOT_LOCK_WAIT_MS / 1000}s; try again`);
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+  }
+  try {
+    return await body();
+  } finally {
+    await release().catch(() => {});
+  }
 }
 
 // Checks a shot id is safe as a folder name; refuses anything else.
@@ -246,8 +272,19 @@ function rightsClassOf(pkg: string, asset: AssetRecord): string {
 }
 
 /**
+ * The owner's next step while a clip's rights are still unknown: a hand-over never declares rights, so the rights gate refuses to
+ * render the clip until the owner declares them. Null once the owner has declared a class for these bytes.
+ */
+export function rightsReminder(pkg: string, film: string, assetId: string): string | null {
+  const asset = readAsset(pkg, assetId);
+  if (!asset || rightsClassOf(pkg, asset) !== "unknown") return null;
+  return `rights unknown: the film does not render this clip until the owner declares its rights (aideos assets rights ${film} ${assetId} --rights own); a hand-over never declares rights`;
+}
+
+/**
  * Takes one clip a connected agent made into a film: validates the request, checks the file against the hash the agent
- * expects, stores it as an asset, declares it the owner's own (only when nothing is declared yet), and writes the take record.
+ * expects, and then, holding the shot's lock, picks the take number, stores the file as an asset and writes the take record.
+ * Rights are never declared here: the asset keeps whatever the owner declared for its bytes, unknown until then.
  * Handing the same clip over again as the same take changes nothing; a different file for a taken number, the same bytes under
  * a second number, a shot the film does not have and a file that is not a video are refused with a ClipRefusal. Asset-store
  * refusals (an undecodable, too long or too large file) pass through as AssetRefusal.
@@ -276,64 +313,66 @@ export async function addClip(pkg: string, film: string, input: ClipHandover): P
     throw new ClipRefusal("sha-mismatch", `the file has sha256 ${sha256}, not the ${input.sha256} the hand-over expected; it was not stored (the file changed or is not the one the agent made)`);
   }
 
-  const existing = takeNumbers(pkg, input.shot).map((n) => readTake(pkg, input.shot, n)).filter((t): t is ClipTake => t !== null);
-  const sameBytes = existing.find((t) => t.sha256 === sha256);
-  const number = input.take ?? sameBytes?.take ?? (existing.reduce((max, t) => Math.max(max, t.take), 0) + 1);
-  checkTake(number);
-  const held = existing.find((t) => t.take === number);
-  if (held && held.sha256 !== sha256) {
-    throw new ClipRefusal("take-conflict", `take ${number} of shot "${input.shot}" already holds a different clip (sha256 ${held.sha256}); this file is sha256 ${sha256}. Originals are never overwritten: hand it over as take ${existing.reduce((max, t) => Math.max(max, t.take), 0) + 1} (or leave the take out)`);
-  }
-  if (sameBytes && sameBytes.take !== number) {
-    throw new ClipRefusal("duplicate-bytes", `this exact clip (sha256 ${sha256}) is already take ${sameBytes.take} of shot "${input.shot}"; a take is a different try, so it is not stored again as take ${number}`);
-  }
-
   const addedBy = oneLine("addedBy", input.addedBy ?? "agent", true) as string;
-  const added = await addAsset(pkg, input.file, { addedBy });
-  let asset = added.record;
-  // The owner's own agent made it from the owner's prompt, so it is declared own unless the owner already said otherwise for these bytes.
-  if (rightsClassOf(pkg, asset) === "unknown") {
-    const reason = `made by ${tool}${model ? ` (${model})` : ""} for shot ${input.shot} take ${number}, handed over by the owner's agent`;
-    asset = declareRights(pkg, asset.id, { class: "own", reason, via: "agent" }).record;
-  }
 
-  let take = held;
-  const created = take === undefined;
-  if (!take) {
-    take = clipTakeSchema.parse({
-      schema: CLIP_SCHEMA,
-      film,
-      shot: input.shot,
-      take: number,
-      prompt,
-      tool,
-      ...(model ? { model } : {}),
-      ...(seed ? { seed } : {}),
-      assetId: asset.id,
-      sha256,
-      masterSha256: asset.master.sha256,
-      width: asset.master.width,
-      height: asset.master.height,
-      durationSec: asset.master.durationSec,
-      hasSound: asset.audio.present,
-      createdAt: new Date().toISOString(),
-      addedBy,
-    });
-    writeAtomic(pkg, takeFile(input.shot, number), `${JSON.stringify(take, null, 2)}\n`);
-  }
-  const pinned = input.pin === true ? (pinClipTake(pkg, film, input.shot, number), true) : readPin(pkg, input.shot)?.take === number;
-  return { take, created, pinned, rights: rightsClassOf(pkg, asset) };
+  return withShotLock(pkg, input.shot, async () => {
+    const existing = takeNumbers(pkg, input.shot).map((n) => readTake(pkg, input.shot, n)).filter((t): t is ClipTake => t !== null);
+    const sameBytes = existing.find((t) => t.sha256 === sha256);
+    const highest = existing.reduce((max, t) => Math.max(max, t.take), 0);
+    const number = input.take ?? sameBytes?.take ?? highest + 1;
+    checkTake(number);
+    const held = existing.find((t) => t.take === number);
+    if (held && held.sha256 !== sha256) {
+      throw new ClipRefusal("take-conflict", `take ${number} of shot "${input.shot}" already holds a different clip (sha256 ${held.sha256}); this file is sha256 ${sha256}. Originals are never overwritten: hand it over as take ${highest + 1} (or leave the take out)`);
+    }
+    if (sameBytes && sameBytes.take !== number) {
+      throw new ClipRefusal("duplicate-bytes", `this exact clip (sha256 ${sha256}) is already take ${sameBytes.take} of shot "${input.shot}"; a take is a different try, so it is not stored again as take ${number}`);
+    }
+
+    const asset = (await addAsset(pkg, input.file, { addedBy })).record;
+    let take = held;
+    const created = take === undefined;
+    if (!take) {
+      take = clipTakeSchema.parse({
+        schema: CLIP_SCHEMA,
+        film,
+        shot: input.shot,
+        take: number,
+        prompt,
+        tool,
+        ...(model ? { model } : {}),
+        ...(seed ? { seed } : {}),
+        assetId: asset.id,
+        sha256,
+        masterSha256: asset.master.sha256,
+        width: asset.master.width,
+        height: asset.master.height,
+        durationSec: asset.master.durationSec,
+        hasSound: asset.audio.present,
+        createdAt: new Date().toISOString(),
+        addedBy,
+      });
+      writeAtomic(pkg, takeFile(input.shot, number), `${JSON.stringify(take, null, 2)}\n`);
+    }
+    const pinned = input.pin === true ? (pinHeld(pkg, film, input.shot, number), true) : readPin(pkg, input.shot)?.take === number;
+    return { take, created, pinned, rights: rightsClassOf(pkg, asset) };
+  });
 }
 
 /**
- * Chooses the take the film plays for a shot: checks the take's asset is still the one recorded (not missing, retired or
- * changed), wires the take's master into the shot through the one footage rule, then writes the shot's pin. Pinning the take
- * that is already pinned rewires it (so a rebuilt design gets its clip back). Throws a ClipRefusal for an unknown take or an
- * unusable asset.
+ * Chooses the take the film plays for a shot: holding the shot's lock, checks the take's asset is still the one recorded (not
+ * missing, retired or changed), wires the take's master into the shot through the one footage rule, then writes the shot's pin.
+ * Pinning the take that is already pinned rewires it (so a rebuilt design gets its clip back). Throws a ClipRefusal for an
+ * unknown take or an unusable asset.
  */
-export function pinClipTake(pkg: string, film: string, shot: string, take: number): ClipPin {
+export async function pinClipTake(pkg: string, film: string, shot: string, take: number): Promise<ClipPin> {
   checkShotId(shot);
   checkTake(take);
+  return withShotLock(pkg, shot, () => pinHeld(pkg, film, shot, take));
+}
+
+// Pins a take while the caller already holds the shot's lock.
+function pinHeld(pkg: string, film: string, shot: string, take: number): ClipPin {
   const record = readTake(pkg, shot, take);
   if (!record) {
     const held = takeNumbers(pkg, shot);

@@ -1,7 +1,7 @@
 /**
  * File Description: The `aideos assets` commands. `add` takes video and image files into a film package as assets (original, master, sound, poster, contact sheet, proxy and record; `--rights <class>` declares their rights, default unknown which never renders), `rights` declares or shows the rights of one asset (the rights log), `list` prints the asset cards, and `retire` takes an asset out of use without deleting any file. A refusal prints its reason and the command exits 1 when any file was refused.
  * Inputs and outputs: a film id, file paths or an asset id -> assets under videos/<film>/assets/, lines on stdout (or JSON with --json).
- * Used by: backend/cli.ts (registerAssetCommands), bin/aideos (`aideos assets add|list|retire`).
+ * Used by: backend/cli.ts (registerAssetCommands), bin/aideos (`aideos assets add|list|retire`), backend/clips/commands.ts (callerDirectory).
  */
 
 import fs from "node:fs";
@@ -93,7 +93,7 @@ function describeRightsEntry(entry: RightsEntry): string {
 }
 
 /** The directory relative file arguments resolve against: the shell directory bin/aideos was started from (AIDEOS_CALLER_CWD), else the process directory. */
-function callerDirectory(): string {
+export function callerDirectory(): string {
   return environment.AIDEOS_CALLER_CWD || callerWorkingDirectory();
 }
 

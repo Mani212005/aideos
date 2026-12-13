@@ -212,7 +212,8 @@ export function selectPictureTake(pkgDir: string, request: PictureRequest, take:
  * Refuses bytes that are not a PNG. Storing the same bytes again changes nothing. Storing a different image
  * where one is already stored throws unless `options.replace` is set; then the previous PNG (and its record,
  * when it has one) are first kept as `<fingerprint>.<previous sha256>.png|json`, so the approved original
- * is never lost and its pin can be restored by copying those files back. Returns the stored record.
+ * is never lost and its pin can be restored by copying those files back. Bytes already stored as an earlier take
+ * become the current image again under that take's own number and record (never a new number). Returns the stored record.
  */
 export function storePicture(
   pkgDir: string,
@@ -233,22 +234,28 @@ export function storePicture(
     const kept = readCachedPicture(pkgDir, request);
     if (kept) return kept.record;
   }
+  if (previousSha !== null && previousSha !== sha256 && !options.replace) {
+    throw new Error(
+      `${files.png} already holds a different image (sha256 ${previousSha}); the new one is sha256 ${sha256}. Originals are never overwritten: rerun with --replace to store the new image and keep the previous one as ${archivedPictureFiles(fingerprint, previousSha).png}, or change the picture's prompt to give it a new fingerprint.`,
+    );
+  }
+  const takes = listPictureTakes(pkgDir, request);
+  const stored = takes.find((t) => t.record.sha256 === sha256);
+  if (stored) {
+    if (made.take !== undefined && made.take !== stored.take) throw new Error(`this exact image (sha256 ${sha256}) is already take ${stored.take} of this picture; a take is a different try, so it is not stored again as take ${made.take}`);
+    const chosen = selectPictureTake(pkgDir, request, stored.take);
+    return { ...chosen.record, take: chosen.take };
+  }
+  if (made.take !== undefined) {
+    const taken = takes.find((t) => t.take === made.take);
+    if (taken) throw new Error(`take ${made.take} of this picture already holds a different image (sha256 ${taken.record.sha256}); use the next free take (${nextPictureTake(takes)}) or leave --take out`);
+  }
   if (previousSha !== null && previousSha !== sha256) {
-    if (!options.replace) {
-      throw new Error(
-        `${files.png} already holds a different image (sha256 ${previousSha}); the new one is sha256 ${sha256}. Originals are never overwritten: rerun with --replace to store the new image and keep the previous one as ${archivedPictureFiles(fingerprint, previousSha).png}, or change the picture's prompt to give it a new fingerprint.`,
-      );
-    }
     const archived = archivedPictureFiles(fingerprint, previousSha);
     const archivedPng = path.join(pkgDir, archived.png);
     const archivedRecord = path.join(pkgDir, archived.record);
     if (!fs.existsSync(archivedPng)) fs.copyFileSync(path.join(pkgDir, files.png), archivedPng);
     if (fs.existsSync(recordPath) && !fs.existsSync(archivedRecord)) fs.copyFileSync(recordPath, archivedRecord);
-  }
-  const takes = listPictureTakes(pkgDir, request);
-  if (made.take !== undefined) {
-    const taken = takes.find((t) => t.take === made.take && t.record.sha256 !== sha256);
-    if (taken) throw new Error(`take ${made.take} of this picture already holds a different image (sha256 ${taken.record.sha256}); use the next free take (${nextPictureTake(takes)}) or leave --take out`);
   }
   const record: PictureRecord = {
     schema: "aideos.picture/1",
@@ -271,14 +278,8 @@ export function storePicture(
   };
   const dir = path.join(pkgDir, PICTURE_DIR);
   fs.mkdirSync(dir, { recursive: true });
-  const write = (rel: string, data: string | Uint8Array) => {
-    const target = path.join(pkgDir, rel);
-    const tmp = `${target}.${process.pid}.tmp`;
-    fs.writeFileSync(tmp, data);
-    fs.renameSync(tmp, target);
-  };
-  write(files.png, png);
-  write(files.record, `${JSON.stringify(record, null, 2)}\n`);
+  writeAtomic(pkgDir, files.png, png);
+  writeAtomic(pkgDir, files.record, `${JSON.stringify(record, null, 2)}\n`);
   return record;
 }
 

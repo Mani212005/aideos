@@ -1,5 +1,5 @@
 /**
- * File Description: Behavioural tests of the clip take list that a connected agent fills (the owner's decision of 2026-12-13: AIDeos never calls a paid image or video service, the agent hands over what its own tools made). They check the provenance a take records, the per-shot take list (Try 1, Try 2, Final), pinning through the one footage rule, the refusal of a different file for a taken take number or of a file whose sha256 is not the expected one, the rights gate letting the owner's own generated clip render, and the other refusals. Media is synthetic ffmpeg lavfi material only.
+ * File Description: Behavioural tests that encode the captain's decision of 2026-12-13 (bring-your-own hand-over through MCP: AIDeos never calls a paid image or video service; the connected agent hands over what its own tools made, with take numbering, provenance and pin wiring, and no automatic rights). They check the provenance a take records, the per-shot take list (Try 1, Try 2, Final), pinning through the one footage rule, the refusal of a different file for a taken take number or of a file whose sha256 is not the expected one, that a hand-over never declares rights (the rights gate refuses the clip until the owner declares it own), that concurrent hand-overs of one shot get distinct takes, and the other refusals. Media is synthetic ffmpeg lavfi material only.
  * Inputs and outputs: a copy of the sample-explainer fixture film in the throwaway videos directory and generated clips -> asserted take records, files, film wiring and refusals.
  * Used by: npm test (found by glob).
  */
@@ -11,13 +11,14 @@ import os from "node:os";
 import path from "node:path";
 import test, { after, before } from "node:test";
 import { assessFilmRights } from "../assets/rightsGate";
+import { declareRights, RIGHTS_LOG_FILE } from "../assets/rights";
 import { retireAsset } from "../assets/store";
 import { assetFiles } from "../assets/schema";
 import { getVideosDir } from "../videoPackageLoader";
 import { readFilm } from "../pipeline/filmStore";
 import { makeClip, makeTransparentPng } from "../testSupport/assetFixtures";
 import { sha256Hex } from "../pictures/png";
-import { addClip, ClipRefusal, clipTakeSchema, listClipTakes, pinClipTake } from "./clips";
+import { addClip, ClipRefusal, clipTakeSchema, listClipTakes, pinClipTake, rightsReminder } from "./clips";
 
 const FIXTURE = path.resolve(__dirname, "../../test_fixtures/packages/sample-explainer");
 const SHOT = "hook-1";
@@ -83,31 +84,42 @@ test("a handed-over clip is stored byte for byte with its prompt, tool, model, s
   assert.equal(stored.width > 0 && stored.durationSec > 0, true);
 });
 
-test("a clip handed over by the owner's agent is declared own in the rights log, so the film that plays it passes the rights gate", async (t) => {
+test("a hand-over never declares rights: the pinned clip is refused by the rights gate as unknown and renders only after the owner declares it own", async (t) => {
   const { id, pkg } = film(t);
   const a = clip("rights", [160, 90]);
   const result = await addClip(pkg, id, { shot: SHOT, file: a.file, prompt: "p", tool: "codex-video", pin: true });
-  assert.equal(result.rights, "own");
-  const log = fs.readFileSync(path.join(pkg, "assets/rights-log.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l) as { via: string; class: string; reason: string });
-  assert.equal(log.length, 1);
-  assert.equal(log[0].via, "agent");
-  assert.equal(log[0].class, "own");
-  assert.match(log[0].reason, /codex-video.*shot hook-1 take 1/);
-  const assessment = assessFilmRights(readFilm(id));
-  assert.deepEqual(assessment.refusals, []);
-  assert.equal(assessment.assets.length, 1);
-  assert.equal(assessment.assets[0].state, "own");
+  assert.equal(result.rights, "unknown");
+  assert.equal(fs.existsSync(path.join(pkg, RIGHTS_LOG_FILE)), false, "the hand-over wrote nothing to the rights log");
+  const refusedGate = assessFilmRights(readFilm(id));
+  assert.equal(refusedGate.refusals.length, 1, "the rights gate refuses the handed-over clip");
+  assert.equal(refusedGate.assets.length, 1);
+  assert.equal(refusedGate.assets[0].state, "unknown");
+  assert.match(rightsReminder(pkg, id, result.take.assetId) ?? "", new RegExp(`aideos assets rights ${id} ${result.take.assetId} --rights own`));
+
+  declareRights(pkg, result.take.assetId, { class: "own", reason: "the owner made it with their agent", via: "cli" });
+  const cleared = assessFilmRights(readFilm(id));
+  assert.deepEqual(cleared.refusals, []);
+  assert.equal(cleared.assets[0].state, "own");
+  assert.equal(rightsReminder(pkg, id, result.take.assetId), null);
+});
+
+test("concurrent hand-overs of one shot get distinct take numbers and every record survives", async (t) => {
+  const { id, pkg } = film(t);
+  const files = [clip("k1", [160, 90]), clip("k2", [162, 90]), clip("k3", [164, 90])];
+  const results = await Promise.all(files.map((f, i) => addClip(pkg, id, { shot: SHOT, file: f.file, prompt: `try ${i + 1}`, tool: "codex-video" })));
+  assert.deepEqual(results.map((r) => r.take.take).sort((x, y) => x - y), [1, 2, 3]);
+  const [list] = listClipTakes(pkg, SHOT);
+  assert.deepEqual(list.takes.map((x) => x.sha256).sort(), files.map((f) => f.sha256).sort(), "each clip has its own take record");
 });
 
 test("a rights class the owner already declared for the bytes is never overridden by the hand-over", async (t) => {
   const { id, pkg } = film(t);
   const a = clip("blocked", [160, 90]);
   const first = await addClip(pkg, id, { shot: SHOT, file: a.file, prompt: "p", tool: "t" });
-  const { declareRights } = await import("../assets/rights");
   declareRights(pkg, first.take.assetId, { class: "blocked", reason: "not usable", via: "cli" });
   const again = await addClip(pkg, id, { shot: SHOT, file: a.file, prompt: "p", tool: "t" });
   assert.equal(again.rights, "blocked");
-  pinClipTake(pkg, id, SHOT, 1);
+  await pinClipTake(pkg, id, SHOT, 1);
   assert.equal(assessFilmRights(readFilm(id)).refusals.length, 1, "the rights gate still refuses the blocked clip once the film plays it");
 });
 
@@ -137,7 +149,7 @@ test("pinning a take wires its master through the footage rule, re-pinning anoth
   const pinFile = JSON.parse(fs.readFileSync(path.join(pkg, "clips", SHOT, "pin.json"), "utf8")) as { take: number; sha256: string };
   assert.deepEqual([pinFile.take, pinFile.sha256], [2, two.take.sha256]);
 
-  pinClipTake(pkg, id, SHOT, 1);
+  await pinClipTake(pkg, id, SHOT, 1);
   assert.deepEqual(insetSources(id, SHOT), [masterOf(one.take.assetId)], "one inset, now playing take 1");
   assert.equal(listClipTakes(pkg, SHOT)[0].pinnedTake, 1);
   assert.equal(fs.existsSync(path.join(pkg, assetFiles(one.take.assetId, "mp4", "video").master)), true, "the pinned master is on disk");
@@ -198,7 +210,7 @@ test("a shot the film does not have, an image, a missing tool or prompt, a bad t
   assert.equal((await refused(addClip(pkg, id, { shot: SHOT, file: a.file, prompt: "p", tool: "" }))).code, "bad-input");
   assert.equal((await refused(addClip(pkg, id, { shot: SHOT, file: a.file, prompt: "p", tool: "t", take: 0 }))).code, "bad-input");
   assert.equal((await refused(addClip(pkg, id, { shot: SHOT, file: path.join(work, "absent.mp4"), prompt: "p", tool: "t" }))).code, "bad-input");
-  assert.throws(() => pinClipTake(pkg, id, SHOT, 7), (error) => error instanceof ClipRefusal && error.code === "unknown-take");
+  await assert.rejects(pinClipTake(pkg, id, SHOT, 7), (error) => error instanceof ClipRefusal && error.code === "unknown-take");
   assert.equal(fs.existsSync(path.join(pkg, "clips")), false, "no refusal left a record");
 });
 
@@ -207,5 +219,5 @@ test("a take whose asset was retired can be listed but not pinned", async (t) =>
   const a = await addClip(pkg, id, { shot: SHOT, file: clip("x1", [160, 90]).file, prompt: "p", tool: "t" });
   retireAsset(pkg, a.take.assetId);
   assert.equal(listClipTakes(pkg, SHOT)[0].takes[0].state, "asset retired");
-  assert.throws(() => pinClipTake(pkg, id, SHOT, 1), (error) => error instanceof ClipRefusal && error.code === "asset-unusable");
+  await assert.rejects(pinClipTake(pkg, id, SHOT, 1), (error) => error instanceof ClipRefusal && error.code === "asset-unusable");
 });
