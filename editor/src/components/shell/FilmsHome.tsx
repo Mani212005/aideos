@@ -12,8 +12,6 @@ import { Card, Panel, Skeleton, cn } from "../ui";
 import { StateChip } from "../StateChip";
 import { StartBox } from "./StartBox";
 
-const ICON_TONES = ["bg-sunken text-ink-soft", "bg-success/10 text-success", "bg-warn/10 text-warn", "bg-select-tint text-select"];
-
 export interface FilmsHomeProps {
   filmIds: readonly string[];
   openId: string;
@@ -45,7 +43,7 @@ export function FilmsHome({ filmIds, openId, onOpen, onStarted }: FilmsHomeProps
           {filmIds.some((id) => !states[id] || states[id].status === "loading") ? "Loading film statuses..." : ""}
         </span>
         <ul className="grid grid-cols-1 gap-3 md:grid-cols-2" aria-label="Films">
-          {filmIds.map((id, index) => {
+          {filmIds.map((id) => {
             const load = states[id];
             return (
               <li key={id} className="min-w-0">
@@ -69,7 +67,7 @@ export function FilmsHome({ filmIds, openId, onOpen, onStarted }: FilmsHomeProps
                     aria-hidden
                     className={cn(
                       "h-8 w-8 shrink-0 rounded-md p-2 min-[1161px]:h-9 min-[1161px]:w-9",
-                      ICON_TONES[index % ICON_TONES.length],
+                      id === openId ? "bg-select text-select-ink" : "bg-sunken text-ink-soft group-hover:text-select",
                     )}
                   />
                   <span className="min-w-0 flex-1 truncate text-base font-semibold" title={id}>{id}</span>
