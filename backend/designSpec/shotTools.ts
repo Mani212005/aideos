@@ -13,7 +13,9 @@ import type { Film } from "../../src/dl/schema";
 import fs from "node:fs";
 import path from "node:path";
 import { resolvePackageDir } from "../videoPackageLoader";
-import { parseLookPlan, type LookPlan } from "../lookPlan/schema";
+import { errorMessage } from "../fsErrors";
+import { lookPlanSchema, parseLookPlan, safeParseLookPlan, type LookPlan } from "../lookPlan/schema";
+import { fieldIssues } from "../../src/dl/schemaIssues";
 import { readVisualChoices, type VisualChoice } from "../pipeline/visualChoices";
 import { dispatchTask } from "../agentBridge/dispatcher";
 import { readDesignStatus, type DesignBuildStatus } from "./build";
@@ -47,14 +49,24 @@ function readLookOverview(filmId: string): { look: DesignOverview["look"]; lookE
   const planFile = path.join(designDir, "look.json");
   if (!fs.existsSync(planFile)) return { look: null, lookError: null };
   try {
-    const plan = parseLookPlan(JSON.parse(fs.readFileSync(planFile, "utf8")));
+    const raw: unknown = JSON.parse(fs.readFileSync(planFile, "utf8"));
+    const parsed = safeParseLookPlan(raw);
+    if (!parsed.success) {
+      const [issue] = fieldIssues(parsed.error, raw);
+      if (issue?.path === "schema") {
+        const versions = lookPlanSchema.options.map((option) => `"${option.shape.schema.value}"`);
+        return { look: null, lookError: `Set schema to ${versions.join(" or ")}.` };
+      }
+      return { look: null, lookError: issue ? `${issue.path} ${issue.message}` : "Check the plan fields." };
+    }
     const markdownFile = path.join(designDir, "LOOK.md");
     return {
-      look: { plan, markdown: fs.existsSync(markdownFile) ? fs.readFileSync(markdownFile, "utf8") : null },
+      look: { plan: parsed.data, markdown: fs.existsSync(markdownFile) ? fs.readFileSync(markdownFile, "utf8") : null },
       lookError: null,
     };
   } catch (err) {
-    return { look: null, lookError: err instanceof Error ? err.message : String(err) };
+    const cause = errorMessage(err);
+    return { look: null, lookError: err instanceof SyntaxError ? `Check the JSON syntax: ${cause}` : `Could not read the plan files: ${cause}` };
   }
 }
 

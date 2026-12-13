@@ -13,13 +13,24 @@ import { formatTimecode } from "../utils/time";
 
 // A small picture of one piece of the film's artwork.
 function Thumb({ src, label, className }: { src: string; label: string; className?: string }) {
+  const [failedSrc, setFailedSrc] = useState<string | null>(null);
+  const frame = cn("aspect-[3/2] rounded-md border border-line bg-paper-3 text-xs text-ink", className);
+  if (!src || failedSrc === src) {
+    const description = `${label} artwork unavailable`;
+    return (
+      <span role="img" aria-label={description} title={description} className={cn(frame, "flex items-center justify-center px-1")}>
+        <span className="truncate">{label}</span>
+      </span>
+    );
+  }
   return (
     <img
       src={`/${src}`}
       alt={label}
       title={label}
       loading="lazy"
-      className={cn("aspect-[3/2] rounded-md border border-line bg-matte object-contain", className)}
+      onError={() => setFailedSrc(src)}
+      className={cn(frame, "object-contain")}
     />
   );
 }
@@ -123,7 +134,11 @@ export function DesignView({ film, onSelectShot, selectedShotId, topPanel, choic
         {topPanel}
         <Panel>
           <PanelHeader title="Look" icon={<FileText className="h-3.5 w-3.5" />}>
-            <Badge tone={overview.look ? "success" : "quiet"}>{overview.look ? "Ready" : "No plan"}</Badge>
+            {overview.lookError ? (
+              <Badge tone="danger">Invalid plan</Badge>
+            ) : (
+              <Badge tone={overview.look ? "success" : "quiet"}>{overview.look ? "Ready" : "No plan"}</Badge>
+            )}
           </PanelHeader>
           <PanelBody scroll={false} className="flex flex-col gap-3">
             {overview.lookError ? (
@@ -204,13 +219,13 @@ export function DesignView({ film, onSelectShot, selectedShotId, topPanel, choic
                     onClick={() => onSelectShot(shot.id)}
                     aria-current={shot.id === selectedShotId ? "true" : undefined}
                     className={cn(
-                      "grid w-full grid-cols-[88px_minmax(0,1fr)] gap-3 px-panel py-3 text-left hover:bg-sunken",
+                      "grid w-full grid-cols-[max-content_minmax(0,1fr)] gap-3 px-panel py-3 text-left hover:bg-sunken",
                       shot.id === selectedShotId && "bg-select-tint",
                     )}
                   >
-                    <div className="font-mono text-xs leading-tight text-ink-soft">
-                      <div className="font-semibold text-ink">{shot.id}</div>
-                      <div>
+                    <div className="min-w-24 font-mono text-xs leading-tight text-ink-soft">
+                      <div className="max-w-24 break-words font-semibold text-ink">{shot.id}</div>
+                      <div className="whitespace-nowrap tabular-nums">
                         {formatTimecode(shot.startSec)}-{formatTimecode(shot.endSec)}
                       </div>
                       {shot.treatment ? <Badge tone={shot.treatment === "device" ? "warn" : "info"}>{shot.treatment}</Badge> : null}
@@ -221,7 +236,7 @@ export function DesignView({ film, onSelectShot, selectedShotId, topPanel, choic
                       {shot.pictures.length ? (
                         <div className="flex flex-wrap gap-1">
                           {shot.pictures.map((id) => (
-                            <Thumb key={id} src={artwork.get(id) ?? ""} label={id} className="w-14" />
+                            <Thumb key={id} src={artwork.get(id) ?? ""} label={id} className="w-20" />
                           ))}
                         </div>
                       ) : null}
