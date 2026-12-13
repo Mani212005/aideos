@@ -63,7 +63,9 @@ export function registerPictureCommands(program: Command): void {
       const take = options.take === undefined ? undefined : Number(options.take);
       if (take !== undefined && (!Number.isInteger(take) || take < 1)) throw new Error(`--take must be a whole number from 1, got ${options.take}`);
       const { addPicture } = await import("./cli");
-      console.log(addPicture(film, picture, file, { seconds, pin: options.pin, replace: options.replace, model: options.model, seed: options.seed, take, givenPrompt: options.givenPrompt, tool: options.tool }));
+      const result = addPicture(film, picture, file, { seconds, pin: options.pin, replace: options.replace, model: options.model, seed: options.seed, take, givenPrompt: options.givenPrompt, tool: options.tool });
+      console.log(result.message);
+      if (result.pinError !== null) process.exitCode = 1;
     });
 
   program

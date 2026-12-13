@@ -1,6 +1,6 @@
 /**
  * File Description: MCP tools that let a connected agent (Codex, Antigravity, Claude) hand AIDeos the images and video clips it made with its own native generation tools, with the prompt, tool, model, seed and take recorded, then list the takes of a shot or picture and pin the one the film uses. AIDeos never calls an image or video service; the agent already has those tools and AIDeos is the tool that keeps the takes and builds the film. A hand-over names an absolute path of a file on the agent's own machine (the stdio server and the studio's MCP endpoint both answer only processes on that machine); the path must be a plain file (not a link) of the right type, a clip must be a video and a picture must be a PNG, and nothing else on the machine is read. Writes are confined to a film's clip take list, its asset store, its picture cache and the pin of a declared picture in design.json.
- * Inputs and outputs: MCP tool calls (film, shot or picture, file path, prompt, tool, model, seed, take, pin) -> stored takes, the take lists, and pins; every refusal returns its reason as a tool error.
+ * Inputs and outputs: MCP tool calls (film, shot or picture, file path, prompt, tool, model, seed, take, pin) -> stored takes, the take lists, and pins; every refusal returns its reason as a tool error, except a pin refused after the take was stored, which is reported in the result (stored, pinned, pinError).
  * Used by: backend/mcp/server.ts.
  */
 
@@ -66,6 +66,7 @@ export function registerTakeTools(server: McpServer): void {
         "Hand AIDeos a video clip you made with your own video generation tool as one take of a shot. AIDeos stores the file byte for byte with the prompt, tool, model, seed and take number you give, and never generates anything itself. " +
         "Each re-roll is a new take (Try 1, Try 2, Final); a take number never holds two different files. Pass pin: true to make this take the one the film plays (it is wired into the shot as full-screen footage). " +
         "Pass sha256 of the file to have a changed or wrong file refused. " +
+        "When the pin is refused the take is still stored: the result has stored: true, pinned: false and pinError with the reason (ok is false), and the take can be pinned later with aideos_pin_take. " +
         "AIDeos never declares rights for a hand-over: the clip's rights stay unknown, and the film does not render it, until the owner declares them (aideos assets rights <film> <assetId> --rights own); the result's rightsNotice says so while that is still needed.",
       inputSchema: {
         filmId: z.string().describe("Film id, e.g. speculative-decoding"),
@@ -85,7 +86,14 @@ export function registerTakeTools(server: McpServer): void {
         const pkg = packageOf(filmId);
         const result = await addClip(pkg, filmId, { shot, file: resolveHandoverFile(file, "video"), prompt, tool, model, seed, take, sha256, pin, addedBy: "agent" });
         const takes = listClipTakes(pkg, shot)[0];
-        return json({ ok: true, created: result.created, pinned: result.pinned, take: result.take, rights: result.rights, rightsNotice: rightsReminder(pkg, filmId, result.take.assetId), takes: describeTakes(takes) });
+        const number = result.take.take;
+        const next = result.pinError === null
+          ? null
+          : `take ${number} was stored (unpinned); the pin was refused: ${result.pinError}. Fix the cause, then pin it with aideos_pin_take (shot "${shot}", take ${number})`;
+        return json({
+          ok: result.pinError === null, stored: true, created: result.created, pinned: result.pinned, pinError: result.pinError, next,
+          take: result.take, rights: result.rights, rightsNotice: rightsReminder(pkg, filmId, result.take.assetId), takes: describeTakes(takes),
+        });
       } catch (error) {
         return failure(error);
       }
@@ -98,7 +106,7 @@ export function registerTakeTools(server: McpServer): void {
       title: "Hand over a generated picture",
       description:
         "Hand AIDeos a PNG you made with your own image generation tool as the picture a design declares (design/design.json pictures.items). AIDeos stores it byte for byte with the model, seed, take number and the prompt you gave your tool, and never generates anything itself. " +
-        "A different image for a prompt that already has one is refused unless replace is true; then the earlier image is kept as an earlier take. Pass pin: true to approve this image (its sha256 is pinned in design.json). " +
+        "A different image for a prompt that already has one is refused unless replace is true; then the earlier image is kept as an earlier take. Pass pin: true to approve this image (its sha256 is pinned in design.json); when that pin fails the image is still stored and the result says so (stored: true, pinned: false, pinError). " +
         "The tool must equal the label the design declares for the picture, because the tool is part of its fingerprint.",
       inputSchema: {
         filmId: z.string().describe("Film id"),
@@ -117,10 +125,13 @@ export function registerTakeTools(server: McpServer): void {
     async ({ filmId, pictureId, file, tool, model, seed, take, prompt, seconds, replace, pin }) => {
       try {
         packageOf(filmId);
-        const message = addPicture(filmId, pictureId, resolveHandoverFile(file, "png"), {
+        const result = addPicture(filmId, pictureId, resolveHandoverFile(file, "png"), {
           seconds: seconds ?? 0, pin, replace, model, seed: seed === undefined ? undefined : String(seed), take, givenPrompt: prompt, tool,
         });
-        return json({ ok: true, message: message.split("\n"), takes: pictureTakes(filmId, pictureId).map((t) => ({ take: t.take, pinned: t.pinned, current: t.current, tool: t.record.tool, model: t.record.model, seed: t.record.seed, sha256: t.record.sha256 })) });
+        const next = result.pinError === null
+          ? null
+          : `take ${result.take} was stored (not pinned); the pin was refused: ${result.pinError}. Fix the cause, then pin it with aideos_pin_take (pictureId "${pictureId}", take ${result.take})`;
+        return json({ ok: result.pinError === null, stored: true, pinned: result.pinned, pinError: result.pinError, next, message: result.message.split("\n"), takes: pictureTakes(filmId, pictureId).map((t) => ({ take: t.take, pinned: t.pinned, current: t.current, tool: t.record.tool, model: t.record.model, seed: t.record.seed, sha256: t.record.sha256 })) });
       } catch (error) {
         return failure(error);
       }

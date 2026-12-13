@@ -1,6 +1,6 @@
 /**
  * File Description: Registers the `aideos clips add|list|pin` commands of the generated-clip take list; each command loads its implementation only when it runs. Nothing here generates a video or calls a video service: the connected agent makes the clip with its own native tool and hands the file over.
- * Inputs and outputs: CLI arguments (a film id, a shot id, a video file, its prompt, tool, model, seed and take) -> the take stored and optionally wired into the film, or the take list on stdout. A refusal prints its reason and exits 1.
+ * Inputs and outputs: CLI arguments (a film id, a shot id, a video file, its prompt, tool, model, seed and take) -> the take stored and optionally wired into the film, or the take list on stdout. A refusal prints its reason and exits 1; so does a pin refused after the take was stored (the take stays stored and the output says so).
  * Used by: backend/cli.ts, bin/aideos (`aideos clips add|list|pin`).
  */
 
@@ -45,6 +45,10 @@ export function registerClipCommands(program: Command): void {
           take, sha256: options.sha256, pin: options.pin, addedBy: "cli",
         });
         console.log(`${result.created ? "stored" : "already there"}  shot ${shot} take ${result.take.take}  asset ${result.take.assetId}  rights ${result.rights}  sha256 ${result.take.sha256}`);
+        if (result.pinError !== null) {
+          console.error(`pin refused: take ${result.take.take} was stored (unpinned), but the pin was refused: ${result.pinError}`);
+          process.exitCode = 1;
+        }
         console.log(result.pinned ? `pinned take ${result.take.take}: the film plays it in shot ${shot}` : `not pinned: run \`aideos clips pin ${film} ${shot} ${result.take.take}\` to make the film play it`);
         const reminder = rightsReminder(pkg, film, result.take.assetId);
         if (reminder) console.log(reminder);

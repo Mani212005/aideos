@@ -122,6 +122,8 @@ export interface AddClipResult {
   created: boolean;
   /** True when the film now plays this take. */
   pinned: boolean;
+  /** Why a requested pin was refused after the take was stored (the take stays stored, unpinned; no pin is written and the film is unchanged), or null. */
+  pinError: string | null;
   /** The rights class of the asset after the call ("unknown" until the owner declares it; a hand-over never declares rights). */
   rights: string;
 }
@@ -285,6 +287,8 @@ export function rightsReminder(pkg: string, film: string, assetId: string): stri
  * Takes one clip a connected agent made into a film: validates the request, checks the file against the hash the agent
  * expects, and then, holding the shot's lock, picks the take number, stores the file as an asset and writes the take record.
  * Rights are never declared here: the asset keeps whatever the owner declared for its bytes, unknown until then.
+ * When `pin` is asked but the pin is refused (for example by the film's footage rules), the take stays stored and the result
+ * reports it unpinned with the reason in `pinError`; no pin is written and the film is unchanged.
  * Handing the same clip over again as the same take changes nothing; a different file for a taken number, the same bytes under
  * a second number, a shot the film does not have and a file that is not a video are refused with a ClipRefusal. Asset-store
  * refusals (an undecodable, too long or too large file) pass through as AssetRefusal.
@@ -354,8 +358,17 @@ export async function addClip(pkg: string, film: string, input: ClipHandover): P
       });
       writeAtomic(pkg, takeFile(input.shot, number), `${JSON.stringify(take, null, 2)}\n`);
     }
-    const pinned = input.pin === true ? (pinHeld(pkg, film, input.shot, number), true) : readPin(pkg, input.shot)?.take === number;
-    return { take, created, pinned, rights: rightsClassOf(pkg, asset) };
+    let pinError: string | null = null;
+    if (input.pin === true) {
+      try {
+        pinHeld(pkg, film, input.shot, number);
+      } catch (error) {
+        if (!(error instanceof Error)) throw error;
+        pinError = error.message;
+      }
+    }
+    const pinned = readPin(pkg, input.shot)?.take === number;
+    return { take, created, pinned, pinError, rights: rightsClassOf(pkg, asset) };
   });
 }
 

@@ -48,7 +48,7 @@ test("pictures add records the model, seed, take and the prompt the agent gave i
   const orb = png(t, "orb");
   const declared = (JSON.parse(fs.readFileSync(designFile, "utf8")) as { pictures: DeclaredPictures }).pictures;
   const request = requestFor(declared, declared.items.find((i) => i.id === "orb")!);
-  const message = addPicture(id, "orb", orb.file, { seconds: 3, model: "image-model-y", seed: "77", givenPrompt: "an orb, exactly as I typed it", tool: request.tool });
+  const message = addPicture(id, "orb", orb.file, { seconds: 3, model: "image-model-y", seed: "77", givenPrompt: "an orb, exactly as I typed it", tool: request.tool }).message;
   assert.match(message, /stored orb as take 1 at/);
   const record = JSON.parse(fs.readFileSync(path.join(pkg, pictureFiles(pictureFingerprint(request)).record), "utf8")) as PictureRecord;
   assert.deepEqual(
@@ -90,7 +90,7 @@ test("re-adding with replace an image already stored as an archived take makes i
   const chip = png(t, "chip");
   addPicture(id, "orb", orb.file, { seconds: 1, model: "m1" });
   addPicture(id, "orb", chip.file, { seconds: 1, model: "m2", replace: true });
-  const message = addPicture(id, "orb", orb.file, { seconds: 1, model: "m3", replace: true });
+  const message = addPicture(id, "orb", orb.file, { seconds: 1, model: "m3", replace: true }).message;
   assert.match(message, /stored orb as take 1 at/);
   assert.deepEqual(pictureTakes(id, "orb").map((x) => [x.take, x.record.sha256, x.current, x.record.model]), [
     [1, orb.sha256, true, "m1"],

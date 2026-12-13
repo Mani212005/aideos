@@ -72,8 +72,20 @@ function declaredPicture(film: string, pictureId: string) {
   return { ...declared, item, request: requestFor(declared.pictures, item, declared.plateId) };
 }
 
-/** Stores a PNG made elsewhere as the picture `pictureId` of a film, and pins it when asked; returns what it did. */
-export function addPicture(film: string, pictureId: string, file: string, options: PictureHandover): string {
+/** What `addPicture` did. */
+export interface AddPictureResult {
+  /** What it did, one line per step. */
+  message: string;
+  /** The take number the image was stored as. */
+  take: number;
+  /** True when design.json now pins this image. */
+  pinned: boolean;
+  /** Why a requested pin failed after the image was stored (the image stays stored, unpinned), or null. */
+  pinError: string | null;
+}
+
+/** Stores a PNG made elsewhere as the picture `pictureId` of a film, and pins it when asked; a failed pin leaves the image stored and is reported in `pinError`. */
+export function addPicture(film: string, pictureId: string, file: string, options: PictureHandover): AddPictureResult {
   const { pkg, designFile, raw, request } = declaredPicture(film, pictureId);
   if (options.tool !== undefined && options.tool.trim() !== request.tool) {
     throw new Error(`the design declares the tool "${request.tool}" for picture "${pictureId}", not "${options.tool.trim()}"; the tool is part of the picture's fingerprint, so name the real tool in design.json (pictures.tool, or the picture's own "tool") and add the picture again`);
@@ -86,13 +98,20 @@ export function addPicture(film: string, pictureId: string, file: string, option
   if (previousSha && previousSha !== record.sha256) {
     out.push(`kept the previous image (sha256 ${previousSha}) as videos/${film}/${archivedPictureFiles(record.fingerprint, previousSha).png}; copy it back over ${pictureFiles(record.fingerprint).png} (and its .json record) to restore it, or run \`aideos pictures pin-take ${film} ${pictureId} <take>\``);
   }
+  let pinError: string | null = null;
   if (options.pin) {
-    pinInDesign(designFile, raw, pictureId, record.sha256);
-    out.push(`pinned ${pictureId} in design.json`);
+    try {
+      pinInDesign(designFile, raw, pictureId, record.sha256);
+      out.push(`pinned ${pictureId} in design.json`);
+    } catch (error) {
+      if (!(error instanceof Error)) throw error;
+      pinError = error.message;
+      out.push(`pin refused: take ${record.take} was stored (not pinned), but pinning it in design.json failed: ${pinError}; fix the cause, then run \`aideos pictures pin-take ${film} ${pictureId} ${record.take}\``);
+    }
   } else {
     out.push(`look at it, then pin it in design.json: "sha256": "${record.sha256}" (or rerun with --pin)`);
   }
-  return out.join("\n");
+  return { message: out.join("\n"), take: record.take, pinned: options.pin === true && pinError === null, pinError };
 }
 
 /** The take list of one declared picture, oldest first, with whether each take is the current image and the pinned one. */

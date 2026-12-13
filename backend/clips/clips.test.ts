@@ -221,3 +221,21 @@ test("a take whose asset was retired can be listed but not pinned", async (t) =>
   assert.equal(listClipTakes(pkg, SHOT)[0].takes[0].state, "asset retired");
   await assert.rejects(pinClipTake(pkg, id, SHOT, 1), (error) => error instanceof ClipRefusal && error.code === "asset-unusable");
 });
+
+test("a hand-over whose pin is refused still stores the take, reports it unpinned with the exact reason, writes no pin and leaves the film unchanged", async (t) => {
+  const { id, pkg } = film(t);
+  await addClip(pkg, id, { shot: "conv-1", file: clip("adj1", [160, 90]).file, prompt: "conv one", tool: "codex-video", pin: true });
+  const filmBefore = fs.readFileSync(path.join(pkg, "film.json"));
+
+  const result = await addClip(pkg, id, { shot: "conv-2", file: clip("adj2", [162, 90]).file, prompt: "conv two", tool: "codex-video", pin: true });
+  assert.equal(result.created, true, "the take was stored");
+  assert.equal(result.take.take, 1);
+  assert.equal(result.pinned, false);
+  assert.match(result.pinError ?? "", /AnalogyInset follows itself/);
+
+  const [list] = listClipTakes(pkg, "conv-2");
+  assert.deepEqual(list.takes.map((x) => [x.take, x.pinned]), [[1, false]], "the take is listed, unpinned");
+  assert.equal(list.pinnedTake, null);
+  assert.equal(fs.existsSync(path.join(pkg, "clips", "conv-2", "pin.json")), false, "no pin was written");
+  assert.deepEqual(fs.readFileSync(path.join(pkg, "film.json")), filmBefore, "film.json is unchanged");
+});
