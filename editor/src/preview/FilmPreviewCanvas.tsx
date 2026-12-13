@@ -405,15 +405,25 @@ export function FilmPreviewCanvas({
         <div role="alert" className="absolute left-2 right-2 top-2 flex items-start gap-2 border border-danger bg-matte p-2 font-mono text-xs text-matte-text">
           <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
           <span className="min-w-0 flex-1">Preview failed: {error}</span>
-          <button type="button" className="shrink-0 underline" onClick={() => { setError(null); setReopen((n) => n + 1); }}>Retry</button>
+          {staging ? (
+            <Skeleton label="Updating the preview" className="nb-skeleton-matte mt-1 h-2 w-12" />
+          ) : (
+            <button type="button" className="shrink-0 underline" onClick={() => { setError(null); setReopen((n) => n + 1); }}>Retry</button>
+          )}
         </div>
       ) : null}
 
       {staging && !status && !error ? (
-        <Skeleton
-          label={live ? "Updating the preview" : "Opening the preview"}
-          className={cn("pointer-events-none absolute", live ? "right-2 top-2 h-2 w-12" : "inset-0 h-full rounded-none")}
-        />
+        live ? (
+          <Skeleton label="Updating the preview" className="nb-skeleton-matte pointer-events-none absolute right-2 top-2 h-2 w-12" />
+        ) : (
+          <div
+            className="pointer-events-none absolute inset-0"
+            style={box ? { left: box.left, top: box.top, width: size.width * box.scale, height: size.height * box.scale } : undefined}
+          >
+            <Skeleton label="Opening the preview" className="nb-skeleton-matte h-full rounded-none" />
+          </div>
+        )
       ) : null}
 
       {audioKey ? <audio ref={audioRef} src={previewAudioUrl(audioKey)} preload="auto" className="hidden" /> : null}

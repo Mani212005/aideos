@@ -4,21 +4,20 @@
  * Used by: editor/src/index.css and Studio UI primitives.
  */
 
-#root :focus-visible,
-#root .nb-stepper:has(:focus-visible) {
+:where(#root) :focus-visible,
+:where(#root) .nb-stepper:has(:focus-visible) {
   outline: var(--nb-focus-width) solid var(--nb-select);
   outline-offset: var(--nb-focus-offset);
-}
-
-/* The wrapper draws the focus ring around the whole numeric control. */
-#root .nb-stepper :focus-visible {
-  outline: none;
 }
 
 .nb-skeleton {
   position: relative;
   overflow: hidden;
   background: color-mix(in srgb, var(--nb-ink-soft) 6%, var(--nb-sunken));
+}
+
+.nb-skeleton.nb-skeleton-matte {
+  background: color-mix(in srgb, var(--nb-matte-text) 10%, var(--nb-matte));
 }
 
 @media (prefers-reduced-motion: no-preference) {
@@ -49,6 +48,10 @@
     inset: 0;
     background: linear-gradient(110deg, transparent 20%, color-mix(in srgb, var(--nb-ink-soft) 13%, transparent), transparent 80%);
     animation: nb-pass var(--nb-shimmer) linear infinite;
+  }
+
+  .nb-skeleton.nb-skeleton-matte::after {
+    background: linear-gradient(110deg, transparent 20%, color-mix(in srgb, var(--nb-matte-text) 12%, transparent), transparent 80%);
   }
 }
 

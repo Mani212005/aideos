@@ -589,14 +589,11 @@ export function useFilmProject(initialFilm: Film, knownFilmIds: string[]): FilmP
     return () => window.clearTimeout(timer);
   }, [sync, film, saveWhenReady]);
 
-  // The initial placeholder has no server package. Its reconnect read would request /api/films/untitled.
-  const subscribedFilmId = film === initialFilm ? null : film.id;
-
   // Live studio hot-reload: subscribe to film_updated events over the SSE trace transport. Every
   // (re)connection also reads the film from disk, because events missed while disconnected are not replayed.
   useEffect(() => {
     if (typeof window === "undefined" || !("EventSource" in window)) return;
-    const activeId = subscribedFilmId;
+    const activeId = film.id;
     if (!activeId) return;
 
     let eventSource: EventSource | null = null;
@@ -662,7 +659,7 @@ export function useFilmProject(initialFilm: Film, knownFilmIds: string[]): FilmP
       if (reconnectTimer) clearTimeout(reconnectTimer);
       if (eventSource) eventSource.close();
     };
-  }, [dispatchSync, subscribedFilmId]);
+  }, [dispatchSync, film.id]);
 
   const timeline = useMemo(() => {
     try {
