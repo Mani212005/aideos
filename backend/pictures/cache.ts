@@ -213,7 +213,7 @@ export function selectPictureTake(pkgDir: string, request: PictureRequest, take:
  * where one is already stored throws unless `options.replace` is set; then the previous PNG (and its record,
  * when it has one) are first kept as `<fingerprint>.<previous sha256>.png|json`, so the approved original
  * is never lost and its pin can be restored by copying those files back. Bytes already stored as an earlier take
- * become the current image again under that take's own number and record (never a new number). Returns the stored record.
+ * become the current image again under that take's own number and record (never a new number). Returns the stored record with its take number (a record stored before takes existed gets its place in date order).
  */
 export function storePicture(
   pkgDir: string,
@@ -221,7 +221,7 @@ export function storePicture(
   png: Uint8Array,
   made: PictureMade,
   options: { replace?: boolean } = {},
-): PictureRecord {
+): PictureRecord & { take: number } {
   const header = readPngHeader(png);
   if (made.take !== undefined && (!Number.isInteger(made.take) || made.take < 1)) throw new Error(`take must be a whole number from 1, got ${made.take}`);
   if (!Number.isFinite(made.seconds) || made.seconds < 0) throw new Error(`seconds must be a non-negative number, got ${made.seconds}`);
@@ -231,8 +231,8 @@ export function storePicture(
   const sha256 = sha256Hex(png);
   const recordPath = path.join(pkgDir, files.record);
   if (previousSha === sha256) {
-    const kept = readCachedPicture(pkgDir, request);
-    if (kept) return kept.record;
+    const kept = listPictureTakes(pkgDir, request).find((t) => t.current);
+    if (kept) return { ...kept.record, take: kept.take };
   }
   if (previousSha !== null && previousSha !== sha256 && !options.replace) {
     throw new Error(
@@ -257,7 +257,7 @@ export function storePicture(
     if (!fs.existsSync(archivedPng)) fs.copyFileSync(path.join(pkgDir, files.png), archivedPng);
     if (fs.existsSync(recordPath) && !fs.existsSync(archivedRecord)) fs.copyFileSync(recordPath, archivedRecord);
   }
-  const record: PictureRecord = {
+  const record: PictureRecord & { take: number } = {
     schema: "aideos.picture/1",
     fingerprint,
     prompt: composePicturePrompt(request.style, request.prompt, request.role ?? "object"),
