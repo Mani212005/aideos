@@ -1,9 +1,9 @@
 /**
  * File Description: The single programmatic entry point for producing an Aideos film. runProduction
  * takes a script and returns authoring next steps or verified mp4s, moving through intake, narration, look, design,
- * B-roll, assembly, render (the native renderer) and verification. Each stage records a fingerprint of its inputs in the
- * package's run state, so a failure partway through resumes from the last good stage instead of
- * restarting from zero, and every failure is reported with the stage that produced it.
+ * B-roll, assembly, render and verification. Each stage records a fingerprint of its inputs in the
+ * package's run state. Render inputs include the selected native stage backend. A failure resumes from
+ * the last good stage and is reported with the stage that produced it.
  * Inputs and outputs: ProductionRequest -> executed pipeline stages and ProductionResult.
  * Used by: backend/cli.ts, backend/mcp/server.ts.
  */
@@ -760,12 +760,15 @@ export async function runProduction(
     if (shouldStop("assemble")) return buildResult("assemble");
 
     // ---- render: produce the deliverables ----------------------------------------------------
+    const stageBackend = environment.AIDEOS_STAGE_BACKEND;
     const renderFingerprint = fingerprint(
       assembled,
       reelFilm,
       formats,
       brollClips.map((c) => c.staticPath),
       "master-audio-v1",
+      // Keep the existing CPU identity and distinguish explicit Vulkan renders on resume.
+      ...(stageBackend === undefined || stageBackend === "cpu" ? [] : [{ stageBackend }]),
       // Partial renders have a separate cache identity.
       ...(request.renderFrames ? [request.renderFrames] : []),
     );

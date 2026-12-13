@@ -58,9 +58,11 @@ cargo build --locked --release --manifest-path native/Cargo.toml -p aideos-rende
 cargo test  --locked --manifest-path native/Cargo.toml                             # every native crate (what CI runs)
 cargo test  --locked --manifest-path native/Cargo.toml -p aideos-render --features gpu   # also the GPU test (needs EGL)
 
-native/target/release/aideos-render <ir.json> --frame N [--format long|reel] [--package DIR] [--gpu] --out frame.png
+native/target/release/aideos-render <ir.json> --frame N [--format long|reel] [--package DIR] \
+    [--gpu] [--stage-backend cpu|vulkan|lavapipe] --out frame.png
 native/target/release/aideos-render video <ir.json> --format long|reel --out film.mp4 [--package DIR] [--frames A-B] \
-    [--profile draft|review|final] [--backend auto|software|vaapi|videotoolbox] [--threads N] [--encoder-threads N]
+    [--profile draft|review|final] [--backend auto|software|vaapi|videotoolbox] [--threads N] [--encoder-threads N] \
+    [--stage-backend cpu|vulkan|lavapipe]
 native/target/release/aideos-render measure <request.json>
 native/target/release/aideos-render check <ir.json> [--package DIR]    # load everything a render loads, draw nothing
 
@@ -73,9 +75,17 @@ Exit codes: 0 written, 1 the document, an asset or the frame was refused (the re
 usage mistake. `--package` defaults to the IR file's directory; every asset path resolves against it.
 `bun run ci -- unit` runs the `cargo test` step (skipped with a reason on a laptop without cargo).
 
+`--stage-backend` selects the Three-stage rasterizer for stills and video. CPU is the default. Build with
+`cargo build --locked --release --manifest-path native/Cargo.toml -p aideos-render --features wgpu-stage`
+to select `vulkan` for supported hardware or `lavapipe` for Mesa's software adapter. If the build or requested
+driver is unavailable, the command exits with the reason before writing output. `AIDEOS_STAGE_BACKEND=vulkan`
+also selects the stage for `aideos render` through its native subprocess. An explicit CLI option takes precedence.
+The still command's `--gpu` flag selects the Skia compositor. The video command's `--backend` flag selects the encoder.
+
 `video` loads the film once on the calling thread (so a bad document or asset fails before anything
-starts), then N worker threads (default: the machine's parallelism) each open their own `Renderer`, draw
-frames on the CPU reference raster (each worker keeps its raster surface between frames), convert them to limited-range BT.709 I420 (2x2 averaged chroma; an opaque frame is converted from the surface's own pixels, a frame with translucent pixels through the straight-alpha copy, with the same bytes either way) and
+starts), then N worker threads (default: the machine's parallelism) each open their own `Renderer` and reuse
+their raster surface between frames. A selected Vulkan stage device is initialized once per video and shared
+by all workers. Frames are converted to limited-range BT.709 I420 (2x2 averaged chroma; an opaque frame is converted from the surface's own pixels, a frame with translucent pixels through the straight-alpha copy, with the same bytes either way) and
 hand them through a bounded reorder buffer to `aideos_encode::encode`, which pipes them to ffmpeg while
 the next frames draw. The profile is the R3 policy: `final` is x264 CRF 16; `draft` and `review` use
 VAAPI (or VideoToolbox) after the R3 conformance probe, else x264. The audio plan is built from the IR's
@@ -527,7 +537,7 @@ to run the same full-resolution CPU comparison on a Vulkan hardware adapter. The
 uses only the lavapipe ICD and pins Mesa to `24.0.5-1ubuntu1`, LLVM to `1:17.0.6-9ubuntu1` and the Vulkan loader
 to `1.3.275.0-1build1` from the Ubuntu 24.04 release archive. It compares each full-resolution GPU frame to its CPU
 render and checks the ordered SHA-256 hashes of the lavapipe RGBA frames across two separate test processes.
-The renderer selection for the CLI, video export and preview is a separate slice. A Rust caller can select wgpu today.
+Rust callers select the stage with `Renderer::with_stage_backend` for stills or `video::render_video_with_stage_backend` for video.
 
 ```bash
 cargo test --locked --release --manifest-path native/Cargo.toml -p aideos-render \

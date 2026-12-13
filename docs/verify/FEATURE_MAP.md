@@ -76,6 +76,7 @@ Per the owner test policy (see [.agents/skills/verify/references/test-policy.md]
 - **Full unit & fixture job**: `bun run ci -- unit`
 - **Targeted journey**: `node --import tsx --import ./backend/testSupport/fixtureVideosDir.ts --test --test-concurrency=1 backend/journeys/<name>.journey.ts`
 - **Native Rust tests**: `cargo test --locked --manifest-path native/Cargo.toml`
+- **Native stage selection**: `native/aideos-render/src/main.rs` and `video.rs` select the backend for stills and video. `backend/pipeline/run.ts` records the stage choice in the render fingerprint for Vulkan renders. The native `cli`, `video` and `golden` tests cover the CPU path. The required `lavapipe` job covers full-resolution Vulkan stage parity and repeatability. End-to-end selector verification uses the native commands on the committed stage IR fixtures.
 - **Remake the journey goldens after a reviewed picture or sound change (Linux)**: `AIDEOS_NATIVE_GOLDEN_UPDATE=1 bun run test:journeys`
 - **Independent code/PR review pipeline**: `no-mistakes` (separate reviewer models inspect the diff and lint/test results before PR merge)
 - **Independent video review pipeline (for film packages)**: `aideos review <slug>` + `aideos all-check <slug>` (Gemini 3.8 Flash via `agy`)
