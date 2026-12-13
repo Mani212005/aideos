@@ -32,6 +32,7 @@ import { Button, Panel, SkeletonRows, Spinner, ThemeToggle, ToastStack } from ".
 import { LensBar } from "./components/shell/LensBar";
 import { FilmsHome } from "./components/shell/FilmsHome";
 import { AgentSheet } from "./components/shell/AgentSheet";
+import { Signal } from "./screens/Signal";
 import { ScriptStage } from "./screens/ScriptStage";
 import { LookStage } from "./screens/LookStage";
 import { EditStage } from "./screens/EditStage";
@@ -64,8 +65,29 @@ const STAGES: Array<{ id: Stage; label: string; icon: typeof FileText; title: st
 /** Old links that now open the lens that took over their work: Edit became Cut. */
 const LEGACY_STAGE_HASH: Record<string, Stage> = { motion: "look", captions: "cut", edit: "cut" };
 
-/** Root application shell: header, lens bar and the Films home or the open lens. */
+// Defer film loading until entry, while letting direct stage links bypass Signal.
 export default function App() {
+  const [entered, setEntered] = useState(Boolean(window.location.hash));
+
+  useEffect(() => {
+    if (entered) return;
+    // Follow links to a stage even when the browser only changes the fragment.
+    const followLink = () => setEntered(Boolean(window.location.hash));
+    window.addEventListener("hashchange", followLink);
+    return () => window.removeEventListener("hashchange", followLink);
+  }, [entered]);
+
+  // Replace the initial route just as the stage switcher does, so reload stays on Films.
+  function explore() {
+    window.history.replaceState(null, "", "#films");
+    setEntered(true);
+  }
+
+  return entered ? <Studio /> : <Signal onExplore={explore} />;
+}
+
+// Keep the project, playback and shortcut owners together for the entire editing session.
+function Studio() {
   const [local, setLocal] = useState<boolean | null>(null);
   // A failed status poll must not unmount a local editor and discard unsaved input.
   const updateAccess = useCallback((confirmed: boolean | null) => {

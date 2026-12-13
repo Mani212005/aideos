@@ -7,6 +7,10 @@
 :root {
   color-scheme: light;
   /* Ink, secondary, selection, success and warning on ground or panel: at least 4.92:1. */
+  --signal-bg: #f2f4ff;
+  --signal-ink: #101023;
+  --signal-soft: #22233c;
+  --signal-wave: #009cae #005eff #461cff #ae08db #fa0859 #ff5610;
   --nb-paper: #f4f5fa;
   --nb-paper-2: #ffffff;
   --nb-paper-3: var(--nb-paper-2);
@@ -76,6 +80,10 @@
 :root[data-theme="dark"] {
   color-scheme: dark;
   /* The same five foregrounds on ground or panel: at least 8.50:1. */
+  --signal-bg: #080812;
+  --signal-ink: #ffffff;
+  --signal-soft: #dddffa;
+  --signal-wave: #36ffdf #2194ff #8054ff #ff38fa #ff2163 #ffb546;
   --nb-paper: #0e1019;
   --nb-paper-2: #181b28;
   --nb-sunken: #252a40;

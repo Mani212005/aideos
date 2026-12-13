@@ -1,6 +1,6 @@
 /**
  * File Description: Browser smoke check and scrub-save-reload journey (J3) for the Aideos Studio.
- * Starts the editor dev server on a throwaway videos folder holding a film made by the real pipeline, loads the studio in headless Chrome and fails when the page does not render or throws. Then does what a user does in the Cut lens: jump to the end, step and scrub backwards and forwards with the keyboard (the frame readout must move by exactly the frames pressed), return to a frame and require the identical preview picture and that picture to match the native export of the same frame (the preview is drawn by the native renderer), split a clip, undo and redo a second split one step per key press, wait for the autosave, reload the page and require the edit to have survived.
+ * Starts the editor dev server on a throwaway videos folder holding a film made by the real pipeline, loads the studio in headless Chrome, enters through the Signal start page to a fully loaded Films home, and fails when the page does not render or throws. Then does what a user does in the Cut lens: jump to the end, step and scrub backwards and forwards with the keyboard (the frame readout must move by exactly the frames pressed), return to a frame and require the identical preview picture and that picture to match the native export of the same frame (the preview is drawn by the native renderer), split a clip, undo and redo a second split one step per key press, wait for the autosave, reload the page and require the edit to have survived.
  * Unit tests run in Node and cannot see a crash that only happens in the browser bundle (for example a Node-only import leaking into client code, which blanked the studio after #43), so this loads the real page the way a user does.
  * Inputs and outputs: none -> launches dev server and headless Chrome, returns exit code 0 on success.
  * Used by: npm run smoke:studio, npm run ci (journeys job).
@@ -235,6 +235,14 @@ async function main(): Promise<void> {
     const problems: string[] = [];
 
     await page.goto(server.url, 8000);
+    // The selected Signal entrance must lead to Films before the production stages are available.
+    await page.clickButton("Explore more", { exact: true });
+    await page.waitFor(`location.hash === "#films" && document.querySelector('[data-testid="films-home"]')`, "Films after Explore more");
+    // Films reads each film's Check state on open; leaving mid-read logs "Failed to fetch", which the server-error gate flags.
+    await page.waitFor(
+      `!!document.querySelector('[data-testid="films-home"] [aria-label=${JSON.stringify(SLUG)}]') && document.querySelector('[data-testid="films-home"] [role="status"]')?.textContent === ""`,
+      "Films to list the smoke film and finish loading film statuses",
+    );
     if (!(await page.eval<boolean>(`!!document.querySelector('${RENDERED_SELECTOR}')`))) problems.push("the studio shell did not render (blank page)");
 
     problems.push(...(await scrubSaveReload(page, server.url, path.join(videosDir, SLUG, "film.json"))));
