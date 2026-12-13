@@ -15,20 +15,26 @@ import { VISIBLE_OPACITY_MIN } from "../../src/dl/scene/visibility";
 import { REEL_CAPTION_SAFE_ZONE } from "../../src/dl/fullScreenHeroLayout";
 import { DEFAULT_MAX_IN_SENTENCE_GAP_SEC } from "../narrationFlow";
 
+/**
+ * The explainer persistent-stage window, defined once for `persistence` and `persistenceProfiles.default`.
+ * Median correlation of the ink layout with the layout two seconds earlier: A 0.85, selected reference B 0.69 and
+ * accepted DNS 0.68 pass; rejected RAG 0.50 fails. The 0.65 cutoff leaves 0.15 below the weakest accepted
+ * measurement and 0.15 above RAG, while the element-boundary carry and stage-clear limits remain independent
+ * checks against actual clears.
+ */
+const EXPLAINER_LAYOUT_MEDIAN_MIN = 0.65;
+/** Stage-clear events (ink collapses below 45% of its trailing 3 s median) per 30 s; A 1.7, B 2.6, RAG 5.5. */
+const EXPLAINER_CLEARS_PER_30S_MAX = 2.2;
+
 /** Calibrated on 2026-10-01 against references A, B and RAG (frames at 10 fps, 480x270, ink = 28 levels off the median). */
 export const THRESHOLDS = {
   /** Frames decoded for pixel analysis. */
   analysis: { fps: 10, width: 480, height: 270, inkLevels: 28 },
   persistence: {
-    /**
-     * Median correlation of the ink layout with the layout two seconds earlier. A 0.85, selected
-     * reference B 0.69, and accepted DNS 0.68 pass; rejected RAG 0.50 fails. The 0.65 cutoff leaves
-     * 0.15 below the weakest accepted measurement and 0.15 above RAG, while the element-boundary
-     * carry and stage-clear limits remain independent checks against actual clears.
-     */
-    medianMin: 0.65,
-    /** Stage-clear events (ink collapses below 45% of its trailing 3 s median) per 30 s; A 1.7, B 2.6, RAG 5.5. */
-    clearsPer30sMax: 2.2,
+    /** Median correlation of the ink layout with the layout two seconds earlier (see EXPLAINER_LAYOUT_MEDIAN_MIN). */
+    medianMin: EXPLAINER_LAYOUT_MEDIAN_MIN,
+    /** Stage-clear events per 30 s (see EXPLAINER_CLEARS_PER_30S_MAX). */
+    clearsPer30sMax: EXPLAINER_CLEARS_PER_30S_MAX,
     /** Element-level (film data): share of beat boundaries that keep the previous beat's elements on stage. */
     boundaryCarryMin: 0.6,
     /**
@@ -143,9 +149,9 @@ export const THRESHOLDS = {
     "reel-fast": { wpmMin: HOUSE_PACE.wpmWindow[0], wpmMax: HOUSE_PACE.reelFastWpmMax },
   },
   /**
-   * Named persistent-stage windows for criterion 1. `default` mirrors `persistence.medianMin` and
-   * `persistence.clearsPer30sMax` and is what every review uses (the explainer calibration above, unchanged).
-   * `kinetic-launch` is opt-in (a film that declares `stageProfile: "kinetic-launch"`, or a review that names it)
+   * Named persistent-stage windows for criterion 1. `default` is the explainer window shared with `persistence`
+   * and is what every review uses (the explainer calibration above, unchanged).
+   * `kinetic-launch` is opt-in (only a film that declares `stageProfile: "kinetic-launch"`, an owner-classed launch film)
    * for a launch film that restages on every feature on purpose, so each feature is a different composition and
    * the layout is not meant to correlate with two seconds earlier the way an explainer's stage does. It changes
    * only these two numbers. The element-boundary carry floor, the light-ground measure, and every other
@@ -161,11 +167,11 @@ export const THRESHOLDS = {
    * - clearsPer30sMax 4.0 sits 0.4 over the accepted cut and 0.2 under the cut-between-panels drafts (one clear in
    *   50 s is 0.6 per 30 s), and stays under the rejected explainer RAG at 5.5, so a stage cleared at RAG's rate fails.
    * Evidence is one accepted film plus its own earlier drafts: re-measure on the next launch film the owner accepts
-   * before tightening either value. The explainer references A, B and RAG are not re-run for this profile because
-   * the default window is untouched and the profile never applies to them.
+   * before tightening either value. scripts/calibrate_review.ts re-checks these films (AIDEOS_CALIBRATION_LAUNCH_*);
+   * the explainer references A, B and RAG keep their ordering under the untouched default window.
    */
   persistenceProfiles: {
-    default: { medianMin: 0.65, clearsPer30sMax: 2.2 },
+    default: { medianMin: EXPLAINER_LAYOUT_MEDIAN_MIN, clearsPer30sMax: EXPLAINER_CLEARS_PER_30S_MAX },
     "kinetic-launch": { medianMin: 0.3, clearsPer30sMax: 4.0 },
   },
   loudness: {

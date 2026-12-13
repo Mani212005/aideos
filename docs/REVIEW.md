@@ -26,8 +26,7 @@ aideos review hnsw-explainer --format reel          # explicit format (long or r
 aideos review path/to/video.mp4 --film film.json --words voiceover_words.json
 aideos review video.mp4 --words script.json        # narration text only: caption match and number grounding, no timings
 aideos review hnsw-explainer --format reel --pacing-profile reel-fast   # opt-in reel pace window (up to 240 wpm)
-aideos review path/to/launch.mp4 --film film.json --stage-profile kinetic-launch   # opt-in stage window for a kinetic launch film
-bun run review -- <slug|mp4> [--format long|reel] [--pacing-profile reel-fast] [--stage-profile kinetic-launch] [--json] [--no-ocr] [--out dir]
+bun run review -- <slug|mp4> [--format long|reel] [--pacing-profile reel-fast] [--json] [--no-ocr] [--out dir]
 ```
 
 Exit code: `0` all gates passed, `1` a gate failed, `2` the review could not run (missing file,
@@ -112,15 +111,15 @@ over 0.6 s and no story hold over 2.5 s. The window is 1.2x the 120 to 180 wpm i
 
 Criterion 1 is calibrated on explainers: one stage that transforms, a layout that correlates 0.65 with two seconds
 earlier, at most 2.2 stage clears per 30 s. A kinetic launch film restages on every feature on purpose, so each
-feature is a different composition. A film opts into the `kinetic-launch` window by declaring
-`stageProfile: "kinetic-launch"` (in `design/design.json`, which `aideos design build` copies into the film, or in the
-film itself), or a review names it (`--stage-profile kinetic-launch`, or `stageProfile` on a `ReviewRequest`, which wins
-over the film; `default` forces the explainer window). Absent, every review uses the explainer window above.
+feature is a different composition. `kinetic-launch` is for owner-classed launch films only. The film declaration is
+the only way to opt in: `stageProfile: "kinetic-launch"` in `design/design.json` (which `aideos design build` copies into
+the film) or in the film itself. Absent, every review uses the explainer window above. The review output names the
+profile it applied (`metrics.stageProfile` on criterion 1).
 
 The profile changes only two numbers of criterion 1, in `THRESHOLDS.persistenceProfiles`: the layout-correlation floor
 (0.65 to 0.30) and the stage-clear ceiling (2.2 to 4.0 per 30 s). The element-boundary carry floor (60%), the light-ground
 measure and every other criterion (overlap, pacing, hard cuts, captions) are shared with the default. A report that used it
-records `stageProfile` in the criterion metrics and the window in its thresholds.
+also records the window in the criterion thresholds.
 
 Calibrated 2026-12-13 on Bolo Reimagined (long cut, music led), through the same method as the explainer cutoff: keep
 the accepted film on the passing side with room, keep the rejected side failing.
@@ -135,8 +134,9 @@ the accepted film on the passing side with room, keep the rejected side failing.
 | explainer RAG (recorded) | 0.50 | 5.5 | n/a | rejected | fail | fail |
 
 The evidence is one owner-accepted launch film and its own earlier drafts, so the floor sits 0.044 under the accepted
-cut. Re-measure on the next launch film the owner accepts before tightening either value. The explainer references A, B
-and RAG are not re-run: the default window is untouched and never applies to them (their recorded ordering stands).
+cut. Re-measure on the next launch film the owner accepts before tightening either value. `bun run calibrate:review`
+re-checks these films through its launch references (see Calibration). The explainer references A, B and RAG keep
+their recorded ordering under the untouched default window.
 
 ### Reel pacing profile (opt-in)
 
@@ -215,7 +215,20 @@ aideos study applies this rule to every pixel-derived number of a reference stud
 reproduces their recorded ordering and gate outcomes. The mp4s are the captain's own and are not in
 the repo: point `AIDEOS_CALIBRATION_A` (the preferred explainer), `AIDEOS_CALIBRATION_B` (the
 selected comparison explainer) and `AIDEOS_CALIBRATION_RAG` at them, optionally with `AIDEOS_CALIBRATION_A_WORDS`,
-`AIDEOS_CALIBRATION_B_FILM` and `AIDEOS_CALIBRATION_B_WORDS`. Measured on 2026-10-01:
+`AIDEOS_CALIBRATION_B_FILM` and `AIDEOS_CALIBRATION_B_WORDS`.
+
+The kinetic launch references are optional and independent of the explainer ones. Each check runs when its variable
+is set, also when A, B and RAG are unset (the explainer section then reports that it did not run). With no launch
+variable set, missing explainer references still exit 2. Each launch video is measured once and criterion 1 is scored
+under both windows:
+
+- `AIDEOS_CALIBRATION_LAUNCH_ACCEPTED`: the accepted Bolo Reimagined round 2 cut (d6). It must fail the default window
+  and pass `kinetic-launch`. `AIDEOS_CALIBRATION_LAUNCH_ACCEPTED_FILM` optionally adds its film data (boundary carry).
+- `AIDEOS_CALIBRATION_LAUNCH_ROUND1`: round 1, one object on one stage. It must pass both windows.
+- `AIDEOS_CALIBRATION_LAUNCH_REJECTED`: comma-separated cut-between-panels drafts (round 2 d2 and d3). Each must fail
+  `kinetic-launch`.
+
+The explainer references, measured on 2026-10-01:
 
 | | A (preferred) | B (selected comparison) | RAG |
 |---|---|---|---|

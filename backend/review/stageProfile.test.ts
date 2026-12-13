@@ -8,14 +8,18 @@
  */
 
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
 import test from "node:test";
 import { evaluateCriteria, type ReviewInputs } from "./criteria";
-import { resolveStageProfile } from "./review";
 import { THRESHOLDS, type StageProfileName } from "./thresholds";
 import type { VideoFacts } from "./types";
 import type { FilmFacts } from "./source";
-import { filmBaseSchema } from "../../src/dl/schema";
-import { designSpecSchema } from "../designSpec/spec";
+import { filmBaseSchema, parseFilm } from "../../src/dl/schema";
+import { designSpecSchema, type LegacyDesignSpec } from "../designSpec/spec";
+import { compileDesign } from "../designSpec/compile";
+import type { TimedWord } from "../pcm";
+import { TEST_VIDEOS_DIR } from "../testSupport/fixtureVideosDir";
 
 const VIDEO: VideoFacts = { path: "x.mp4", durationSec: 50, width: 1920, height: 1080, fps: 30, hasAudio: true, audioDurationSec: 50 };
 
@@ -99,13 +103,21 @@ test("kinetic-launch: only criterion 1 changes, overlap and pacing keep their ga
   for (const c of plain.filter((c) => c.key !== "persistent-stage")) assert.deepEqual(launch.find((l) => l.key === c.key), c, c.key);
 });
 
-test("kinetic-launch: a film or design declares it, a review request wins over the film", () => {
+test("kinetic-launch: a film or its design declares it, and design build copies it into the film", () => {
   assert.equal(filmBaseSchema.shape.stageProfile.safeParse("kinetic-launch").success, true);
   assert.equal(filmBaseSchema.shape.stageProfile.safeParse("explainer").success, false);
   assert.equal(filmBaseSchema.shape.stageProfile.safeParse(undefined).success, true);
-  assert.equal(resolveStageProfile(undefined, undefined), "default");
-  assert.equal(resolveStageProfile(undefined, "kinetic-launch"), "kinetic-launch");
-  assert.equal(resolveStageProfile("default", "kinetic-launch"), "default");
-  assert.equal(resolveStageProfile("kinetic-launch", undefined), "kinetic-launch");
-  assert.ok("stageProfile" in (designSpecSchema.options[1] as unknown as { shape: Record<string, unknown> }).shape);
+  const pkg = path.join(TEST_VIDEOS_DIR, "speculative-decoding-designed");
+  const raw = JSON.parse(fs.readFileSync(path.join(pkg, "design/design.json"), "utf8"));
+  const declared = designSpecSchema.safeParse({ ...raw, stageProfile: "kinetic-launch" });
+  assert.equal(declared.success, true, declared.success ? "" : declared.error.message);
+  assert.equal(designSpecSchema.safeParse({ ...raw, stageProfile: "explainer" }).success, false);
+  const base = parseFilm(JSON.parse(fs.readFileSync(path.join(pkg, "design/base-film.json"), "utf8")));
+  const words: TimedWord[] = JSON.parse(fs.readFileSync(path.join(pkg, "voiceover_words.json"), "utf8")).words;
+  const launch = compileDesign(base, declared.data as LegacyDesignSpec, words, "agent");
+  assert.deepEqual(launch.errors, []);
+  assert.equal(launch.film?.stageProfile, "kinetic-launch");
+  const explainer = compileDesign(base, designSpecSchema.parse(raw) as LegacyDesignSpec, words, "agent");
+  assert.deepEqual(explainer.errors, []);
+  assert.equal(explainer.film?.stageProfile, undefined);
 });

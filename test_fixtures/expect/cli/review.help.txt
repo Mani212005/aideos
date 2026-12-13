@@ -21,10 +21,6 @@ Options:
   --pacing-profile <profile>  opt-in narration pace window for reel reviews:
                               reel-fast allows up to 240 words per minute
                               (default: 145 to 215)
-  --stage-profile <profile>   persistent-stage window: kinetic-launch is for a
-                              launch film that restages on every feature
-                              (default: the explainer window, or the film's own
-                              stageProfile)
   --json                      print the report as JSON on stdout (progress goes
                               to stderr)
   -h, --help                  display help for command
