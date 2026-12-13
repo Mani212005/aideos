@@ -32,7 +32,8 @@ const TONE_CLASSES: Record<ButtonTone, string> = {
   success: "border-success bg-success text-select-ink hover:brightness-95",
   warn: "border-warn bg-warn text-select-ink hover:brightness-95",
   info: "border-info bg-info text-select-ink hover:brightness-95",
-  ghost: "border-transparent bg-transparent text-ink-soft hover:bg-sunken hover:text-ink",
+  // A disabled ghost stays transparent and dims, so it never looks more prominent than an enabled one.
+  ghost: "border-transparent bg-transparent text-ink-soft hover:bg-sunken hover:text-ink disabled:border-transparent disabled:bg-transparent disabled:opacity-40",
 };
 
 const SIZE_CLASSES: Record<ButtonSize, string> = {
