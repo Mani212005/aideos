@@ -1,0 +1,264 @@
+/**
+ * File Description: The ACP driver. It runs one studio task on an agent that speaks the Agent Client Protocol over stdio
+ * (Antigravity first), through the official @agentclientprotocol/sdk client and one row of the launch table. A fresh agent
+ * process per task starts in an empty scratch folder and confined by the agent's own sandbox; the client advertises no file
+ * access and no terminal, hands the studio's aideos MCP endpoint over in `session/new` (never in the agent's global config),
+ * streams the agent's updates as run events, answers every permission request through the approval policy, and stops the run
+ * with a protocol cancel first and the process group second. The studio never signs in for the owner and never turns on an
+ * "approve everything" mode: a signed-out agent ends the run with the one command to sign in.
+ * Inputs and outputs: a prompt, scratch folder, studio MCP url, environment and abort signal -> run events and one outcome.
+ * Used by: backend/agentRun/runner.ts, backend/agentRun/agentRun.test.ts.
+ */
+
+import { spawn, type ChildProcess } from "node:child_process";
+import { Readable, Writable } from "node:stream";
+import * as acp from "@agentclientprotocol/sdk";
+import type { McpServer, NewSessionResponse, SessionNotification } from "@agentclientprotocol/sdk";
+import { decidePermission } from "./acpPolicy";
+import { agentEnvironment, RUN_AGENT_LABEL } from "./agents";
+import type { AgentDriver, DriverRunOptions, RunEvent, RunOutcome, RunStop } from "./driver";
+import { acpLaunchFor, versionAtLeast, type AcpLaunch } from "./launchTable";
+import { signalGroup, signalTree, tail, trackAgentStop } from "./processGroup";
+
+const STDERR_KEEP = 4096;
+const OUTPUT_KEEP = 4000;
+/** The JSON-RPC code an ACP agent answers with when it needs the owner to sign in. */
+const AUTH_REQUIRED_CODE = -32000;
+/** An agent also reports a missing sign-in as an internal error whose message says no browser is available to sign in. */
+const NO_BROWSER_PATTERN = /no browser is available/i;
+
+// Flattens a config option's choices, which an agent may group, into plain values.
+function configValues(option: { options?: unknown }): string[] {
+  const out: string[] = [];
+  for (const entry of Array.isArray(option.options) ? option.options : []) {
+    const item = entry as { value?: unknown; options?: unknown };
+    if (typeof item.value === "string") out.push(item.value);
+    else out.push(...configValues(item));
+  }
+  return out;
+}
+
+// True when a request failure means the agent is signed out.
+function isSignInError(error: unknown): boolean {
+  const failure = error as { code?: unknown; message?: unknown };
+  if (failure?.code === AUTH_REQUIRED_CODE) return true;
+  return typeof failure?.message === "string" && NO_BROWSER_PATTERN.test(failure.message);
+}
+
+// The aideos MCP entry handed over in session/new, or null when the agent cannot take an HTTP entry.
+function mcpEntry(launch: AcpLaunch, mcpUrl: string, httpAdvertised: boolean): McpServer | null {
+  if (!httpAdvertised && !launch.acceptsHttpMcpUnadvertised) return null;
+  return { type: "http", name: "aideos", url: mcpUrl, headers: [] };
+}
+
+// A new-session reply as agents send it: the stable fields plus the model list some agents add (Antigravity does).
+type SessionWithModels = NewSessionResponse & { models?: { availableModels?: Array<{ modelId?: string }> } | null };
+
+// Applies the owner's saved model when the session offers it, and returns a note when it cannot.
+async function applyModel(ctx: acp.ClientContext, session: SessionWithModels, model: string): Promise<string | null> {
+  const offered = session.models?.availableModels?.some((entry) => entry.modelId === model) ?? false;
+  const option = (session.configOptions ?? []).find((entry) => entry.category === "model" && entry.type === "select" && configValues(entry).includes(model));
+  try {
+    if (offered) await ctx.request("session/set_model", { sessionId: session.sessionId, modelId: model });
+    else if (option) await ctx.request("session/set_config_option", { sessionId: session.sessionId, configId: option.id, value: model });
+    else return `the model ${model} is not offered by this agent; its own default was used`;
+  } catch (error) {
+    return `the model ${model} could not be set (${error instanceof Error ? error.message : String(error)}); the agent's own default was used`;
+  }
+  return null;
+}
+
+/** Runs the task over ACP and reports what the agent did. */
+export const acpDriver: AgentDriver = {
+  // Starts the agent's ACP server, runs one prompt in one session and always ends with the agent process group stopped.
+  async run(options: DriverRunOptions, onEvent: (event: RunEvent) => void, signal: AbortSignal): Promise<RunOutcome> {
+    const launch = acpLaunchFor(options.agent);
+    const label = RUN_AGENT_LABEL[options.agent];
+    if (!launch) return { ok: false, stop: "error", exitCode: null, output: `${label} has no ACP launch row` };
+    if (signal.aborted) return { ok: false, stop: "cancelled", exitCode: null, output: "" };
+
+    let child: ChildProcess;
+    try {
+      child = spawn(launch.command, [...launch.args], {
+        cwd: options.scratch,
+        detached: process.platform !== "win32",
+        env: agentEnvironment(options.agent, options.env),
+        stdio: ["pipe", "pipe", "pipe"],
+      });
+    } catch (error) {
+      return { ok: false, stop: "error", exitCode: null, output: `${launch.command} could not start: ${error instanceof Error ? error.message : String(error)}` };
+    }
+
+    let stderr = "";
+    let spawnError = "";
+    let exitCode: number | null = null;
+    let closed = false;
+    let endReason: "cancelled" | "timeout" | null = null;
+    let sessionId: string | null = null;
+    let promptInFlight = false;
+    let forced = false;
+    let message = { id: "", text: "" };
+    const timers: { overall?: ReturnType<typeof setTimeout>; idle?: ReturnType<typeof setTimeout>; cancelWait?: ReturnType<typeof setTimeout>; escalation?: ReturnType<typeof setTimeout> } = {};
+    const toolTitles = new Map<string, string>();
+    let ctxRef: acp.ClientContext | null = null;
+
+    child.stderr?.on("data", (chunk: Buffer) => {
+      stderr = tail(stderr + chunk.toString("utf8"), STDERR_KEEP);
+    });
+    const exited = new Promise<void>((resolve) => {
+      child.once("error", (error) => {
+        spawnError = `${launch.command} could not start: ${error.message}`;
+        if (!child.pid) {
+          closed = true;
+          resolve();
+        }
+      });
+      child.once("close", (code) => {
+        exitCode = code;
+        closed = true;
+        resolve();
+      });
+    });
+
+    // Kills the whole agent tree, SIGTERM first and SIGKILL after the grace period, and releases its pipes.
+    const hardStop = (): void => {
+      if (closed && !signalGroup(child.pid, 0)) return;
+      signalTree(child, "SIGTERM");
+      timers.escalation ??= setTimeout(forceStop, options.killGraceMs);
+    };
+    // Kills surviving descendants at once and releases their pipes so they cannot hold the studio open.
+    const forceStop = (): void => {
+      if (forced) return;
+      forced = true;
+      clearTimeout(timers.escalation);
+      signalTree(child, "SIGKILL");
+      child.stdin?.destroy();
+      child.stdout?.destroy();
+      child.stderr?.destroy();
+    };
+    // Asks the agent to stop its prompt, then stops the process group when it does not end by itself in time.
+    const requestStop = (reason: "cancelled" | "timeout"): void => {
+      if (endReason) return;
+      endReason = reason;
+      if (sessionId && promptInFlight && ctxRef) {
+        void ctxRef.notify("session/cancel", { sessionId }).catch(() => undefined);
+        timers.cancelWait = setTimeout(hardStop, options.cancelWaitMs);
+      } else {
+        hardStop();
+      }
+    };
+    // Restarts the silence clock: an agent that says nothing for too long is treated as dead.
+    const touch = (): void => {
+      clearTimeout(timers.idle);
+      timers.idle = setTimeout(() => requestStop("timeout"), options.idleTimeoutMs);
+    };
+    // The host may exit on the same signal, so the grace timers cannot run during a studio shutdown.
+    const untrack = trackAgentStop(() => {
+      endReason ??= "cancelled";
+      hardStop();
+      forceStop();
+    });
+    timers.overall = setTimeout(() => requestStop("timeout"), options.timeoutMs);
+    const onAbort = (): void => requestStop("cancelled");
+    signal.addEventListener("abort", onAbort, { once: true });
+    touch();
+
+    // Turns one agent update into a run event and keeps the agent's last message for the summary.
+    const handleUpdate = ({ update }: SessionNotification): void => {
+      touch();
+      switch (update.sessionUpdate) {
+        case "agent_message_chunk": {
+          if (update.content.type !== "text") return;
+          const id = update.messageId ?? message.id;
+          message = id === message.id ? { id, text: tail(message.text + update.content.text, OUTPUT_KEEP) } : { id, text: update.content.text };
+          onEvent({ type: "text", text: update.content.text });
+          return;
+        }
+        case "agent_thought_chunk":
+          if (update.content.type === "text") onEvent({ type: "thought", text: update.content.text });
+          return;
+        case "tool_call":
+        case "tool_call_update": {
+          const title = update.title ?? toolTitles.get(update.toolCallId) ?? update.name ?? "a tool";
+          toolTitles.set(update.toolCallId, title);
+          onEvent({ type: "tool", id: update.toolCallId, title, status: update.status ?? "pending" });
+          return;
+        }
+        default:
+          return;
+      }
+    };
+
+    const stream = acp.ndJsonStream(Writable.toWeb(child.stdin!) as WritableStream<Uint8Array>, Readable.toWeb(child.stdout!) as ReadableStream<Uint8Array>);
+    const app = acp
+      .client({ name: "aideos" })
+      .onNotification("session/update", ({ params }) => handleUpdate(params))
+      .onRequest("session/request_permission", ({ params }) => {
+        touch();
+        const decision = decidePermission(params, launch.aideosServerName);
+        if (!decision.allowed) onEvent({ type: "blocked", title: decision.title });
+        return decision.response;
+      });
+
+    let outcome: RunOutcome;
+    try {
+      outcome = await app.connectWith(stream, async (ctx): Promise<RunOutcome> => {
+        ctxRef = ctx;
+        const init = await ctx.request("initialize", {
+          protocolVersion: 1,
+          clientInfo: { name: "aideos", version: "1" },
+          // No client file access and no terminal: the agent's own sandboxed tools stay in charge, and the studio serves none.
+          clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false },
+        });
+        const version = init.agentInfo?.version ?? "";
+        if (!versionAtLeast(version, launch.minVersion)) {
+          return { ok: false, stop: "error", exitCode: null, output: `${label} ${version || "(unknown version)"} is older than ${launch.minVersion}`, hint: `update ${label} to ${launch.minVersion} or newer` };
+        }
+        const entry = mcpEntry(launch, options.mcpUrl, init.agentCapabilities?.mcpCapabilities?.http === true);
+        if (!entry) return { ok: false, stop: "error", exitCode: null, output: `${label} does not take an HTTP MCP server and no stdio relay is built yet` };
+
+        let session: SessionWithModels;
+        try {
+          session = await ctx.request("session/new", { cwd: options.scratch, mcpServers: [entry] });
+        } catch (error) {
+          if (isSignInError(error)) return { ok: false, stop: "needs_sign_in", exitCode: null, output: `${label} is signed out`, hint: `${label} is signed out. Run \`${launch.signInHint}\` in a terminal, then run the task again.` };
+          throw error;
+        }
+        sessionId = session.sessionId;
+        if (endReason) return { ok: false, stop: endReason, exitCode: null, output: message.text };
+        if (session.modes && session.modes.currentModeId !== launch.sessionMode) {
+          return { ok: false, stop: "error", exitCode: null, output: `${label} opened in the session mode "${session.modes.currentModeId}", not "${launch.sessionMode}"; the studio does not run an agent in a more permissive mode` };
+        }
+        if (options.model) {
+          const note = await applyModel(ctx, session, options.model);
+          if (note) onEvent({ type: "note", text: note });
+        }
+        promptInFlight = true;
+        const response = await ctx.request("session/prompt", { sessionId: session.sessionId, prompt: [{ type: "text", text: options.prompt }] });
+        promptInFlight = false;
+        const stop: RunStop = endReason ?? (response.stopReason === "end_turn" ? "end_turn" : response.stopReason === "cancelled" ? "cancelled" : response.stopReason === "refusal" ? "refusal" : "max_tokens");
+        return { ok: stop === "end_turn", stop, exitCode: null, output: message.text };
+      });
+    } catch (error) {
+      const failure = error instanceof Error ? error.message : String(error);
+      const detail = spawnError || [failure, stderr.trim().split("\n").slice(-3).join(" ")].filter(Boolean).join(" - ");
+      outcome = endReason ? { ok: false, stop: endReason, exitCode: null, output: message.text } : { ok: false, stop: "error", exitCode: null, output: tail(`${label} stopped: ${detail}`, OUTPUT_KEEP) };
+    } finally {
+      clearTimeout(timers.overall);
+      clearTimeout(timers.idle);
+      clearTimeout(timers.cancelWait);
+      signal.removeEventListener("abort", onAbort);
+      // A fresh process per task: the run is over, so the agent and anything it started are stopped now.
+      child.stdin?.end();
+      hardStop();
+      let giveUp: ReturnType<typeof setTimeout> | undefined;
+      await Promise.race([exited, new Promise<void>((resolve) => (giveUp = setTimeout(resolve, options.killGraceMs * 2 + 100)))]);
+      clearTimeout(giveUp);
+      forceStop();
+      clearTimeout(timers.escalation);
+      untrack();
+    }
+    if (outcome.stop === "timeout") outcome = { ...outcome, output: tail(`${outcome.output}\nstopped: the agent ran past its time limit or went silent`, OUTPUT_KEEP) };
+    return { ...outcome, exitCode: outcome.exitCode ?? (closed ? exitCode : null) };
+  },
+};
