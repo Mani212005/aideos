@@ -147,8 +147,27 @@ function claimTitle(root: string, claims: string, stage: string, filmId: string,
   throw new Error(`A delivery directory could not be reserved for ${JSON.stringify(title)} in ${root}`);
 }
 
+// Creates the title library when it is missing and explains a root that delivery cannot use, before any render depends on it.
+export function prepareDeliveryRoot(): string {
+  const root = deliveryRoot();
+  fs.mkdirSync(path.dirname(root), { recursive: true });
+  const entry = fs.lstatSync(root, { throwIfNoEntry: false });
+  if (entry?.isSymbolicLink()) {
+    const real = fs.realpathSync(root, { encoding: "utf8" });
+    throw new Error(
+      `DELIVERY_ROOT_SYMLINK: the title library ${root} is a symbolic link to ${real}. Delivery does not follow symbolic links, so nothing was written. ` +
+      `Set AIDEOS_DELIVERY_DIR=${real} to use the real folder and export again.`,
+    );
+  }
+  if (entry && !entry.isDirectory()) {
+    throw new Error(`DELIVERY_ROOT_NOT_DIRECTORY: the title library ${root} exists but is not a folder. Move it or set AIDEOS_DELIVERY_DIR to another folder and export again.`);
+  }
+  ensureDirectory(root);
+  return root;
+}
+
 // Reads a regular MP4 in chunks and refuses symlinks and special files.
-async function fileDigest(file: string, signal?: AbortSignal): Promise<string> {
+export async function fileDigest(file: string, signal?: AbortSignal): Promise<string> {
   const handle = await fsp.open(file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK);
   try {
     if (!(await handle.stat()).isFile()) throw new Error(`Delivery target is not a regular file: ${file}`);
@@ -157,6 +176,22 @@ async function fileDigest(file: string, signal?: AbortSignal): Promise<string> {
     return hash.digest("hex");
   } finally {
     await handle.close();
+  }
+}
+
+// Hashes a regular file the same way as fileDigest, for the synchronous lookups of review and receipts.
+export function fileDigestSync(file: string): string {
+  const descriptor = fs.openSync(file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK);
+  try {
+    if (!fs.fstatSync(descriptor).isFile()) throw new Error(`Delivery target is not a regular file: ${file}`);
+    const hash = createHash("sha256");
+    const chunk = Buffer.allocUnsafe(1 << 20);
+    for (let read = fs.readSync(descriptor, chunk, 0, chunk.length, null); read > 0; read = fs.readSync(descriptor, chunk, 0, chunk.length, null)) {
+      hash.update(chunk.subarray(0, read));
+    }
+    return hash.digest("hex");
+  } finally {
+    fs.closeSync(descriptor);
   }
 }
 
@@ -207,9 +242,7 @@ export async function deliverMaster(
   if (typeof title !== "string" || !title.trim() || title.includes("\0") || /\p{Surrogate}/u.test(title)) {
     throw new Error("Delivery requires a valid film title");
   }
-  const root = deliveryRoot();
-  fs.mkdirSync(path.dirname(root), { recursive: true });
-  ensureDirectory(root);
+  const root = prepareDeliveryRoot();
   const state = path.join(root, ".aideos");
   ensureDirectory(state);
   const claims = path.join(state, "titles");
@@ -270,7 +303,7 @@ export async function deliverMaster(
   }
 }
 
-// Finds the most recently delivered master for a slug review, with the time of that delivery.
+// Finds the most recently delivered master for a slug review whose bytes still match its receipt, with the time of that delivery.
 export function latestDeliveredMaster(filmId: string, title: string, format: ProductionFormat): { path: string; deliveredAtMs: number } | null {
   const root = deliveryRoot();
   const proofs = path.join(filmEvidence(root, filmId, title), format);
@@ -282,12 +315,12 @@ export function latestDeliveredMaster(filmId: string, title: string, format: Pro
     .filter((entry) => entry.modified !== undefined)
     .sort((a, b) => b.modified! - a.modified!);
   for (const { receipt, modified } of candidates) {
-    const record = JSON.parse(fs.readFileSync(receipt, "utf8")) as { relativePath?: string };
-    if (typeof record.relativePath !== "string") continue;
+    const record = JSON.parse(fs.readFileSync(receipt, "utf8")) as { relativePath?: string; sha256?: string };
+    // A receipt names the exact bytes it delivered: it only counts while the file at its path still hashes to them.
+    if (typeof record.relativePath !== "string" || record.sha256 !== path.basename(path.dirname(receipt))) continue;
     const target = path.resolve(root, record.relativePath);
-    if (target.startsWith(root + path.sep) && fs.lstatSync(target, { throwIfNoEntry: false })?.isFile()) {
-      return { path: target, deliveredAtMs: modified! };
-    }
+    if (!target.startsWith(root + path.sep) || !fs.lstatSync(target, { throwIfNoEntry: false })?.isFile()) continue;
+    if (fileDigestSync(target) === record.sha256) return { path: target, deliveredAtMs: modified! };
   }
   return null;
 }

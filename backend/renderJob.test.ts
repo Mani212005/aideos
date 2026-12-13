@@ -374,6 +374,77 @@ test("a failed concurrent attempt cannot remove another job's published artifact
   assert.equal(fs.readFileSync(`${f.outPath}.master.json`, "utf8"), masterReport);
 });
 
+/** Runs one explicit-output job that must not replace anything, returning the lifecycle result. */
+function explicitJob(f: ReturnType<typeof fixture>, bytes?: string) {
+  const renderer: Renderer = bytes === undefined ? f.renderer : {
+    ...f.renderer,
+    render: async (request) => {
+      fs.writeFileSync(request.outPath, bytes);
+    },
+  };
+  return createRenderJob(
+    { film: f.film, format: "long", outPath: f.outPath, profile: "final", noReplace: true },
+    renderer,
+    { services: f.services },
+  );
+}
+
+test("an explicit output rerun with identical bytes succeeds and leaves every published file as it was", async (t) => {
+  const f = fixture(t);
+  await explicitJob(f).run();
+  const before = fs.statSync(f.outPath);
+  const records = [".render.json", ".master.json"].map((suffix) => fs.readFileSync(`${f.outPath}${suffix}`, "utf8"));
+
+  const retry = explicitJob(f);
+  await retry.run();
+
+  assert.equal(retry.state, "done");
+  const after = fs.statSync(f.outPath);
+  assert.equal(after.ino, before.ino, "the published MP4 is the same file, not a replacement");
+  assert.equal(after.mtimeMs, before.mtimeMs);
+  assert.deepEqual([".render.json", ".master.json"].map((suffix) => fs.readFileSync(`${f.outPath}${suffix}`, "utf8")), records);
+  assert.deepEqual(fs.readdirSync(path.dirname(f.outPath)).filter((name) => name.includes(".job-")), [], "no attempt folder is left behind");
+});
+
+test("an explicit output rerun that renders different bytes refuses and keeps the original and its records", async (t) => {
+  const f = fixture(t);
+  await explicitJob(f).run();
+  const original = fs.readFileSync(f.outPath, "utf8");
+  const records = [".render.json", ".master.json"].map((suffix) => fs.readFileSync(`${f.outPath}${suffix}`, "utf8"));
+
+  await assert.rejects(explicitJob(f, "a different render").run(), /Refusing to replace the existing .*result\.mp4 with different bytes/);
+
+  assert.equal(fs.readFileSync(f.outPath, "utf8"), original);
+  assert.deepEqual([".render.json", ".master.json"].map((suffix) => fs.readFileSync(`${f.outPath}${suffix}`, "utf8")), records);
+  assert.deepEqual(fs.readdirSync(path.dirname(f.outPath)).filter((name) => name.includes(".job-")), []);
+});
+
+test("an explicit output rerun completes a partial publication without replacing what exists", async (t) => {
+  const f = fixture(t);
+  await explicitJob(f).run();
+  const master = fs.readFileSync(`${f.outPath}.master.json`, "utf8");
+  fs.rmSync(`${f.outPath}.render.json`);
+
+  await explicitJob(f).run();
+
+  assert.ok(fs.existsSync(`${f.outPath}.render.json`), "the missing record is restored");
+  assert.equal(fs.readFileSync(`${f.outPath}.master.json`, "utf8"), master);
+});
+
+test("an explicit output refuses to publish beside records left by a moved MP4 and keeps those records", async (t) => {
+  const f = fixture(t);
+  fs.writeFileSync(`${f.outPath}.render.json`, "moved render record");
+  fs.writeFileSync(`${f.outPath}.master.json`, "moved master record");
+  fs.writeFileSync(`${f.outPath}.rights.json`, "moved rights list");
+
+  await assert.rejects(explicitJob(f).run(), /Refusing to publish .*result\.mp4: .*already exists/);
+
+  assert.equal(fs.existsSync(f.outPath), false);
+  assert.equal(fs.readFileSync(`${f.outPath}.render.json`, "utf8"), "moved render record");
+  assert.equal(fs.readFileSync(`${f.outPath}.master.json`, "utf8"), "moved master record");
+  assert.equal(fs.readFileSync(`${f.outPath}.rights.json`, "utf8"), "moved rights list");
+});
+
 test("separate render processes publish matching artifacts with a stale lock file", async (t) => {
   const f = fixture(t);
   const lockPath = `${path.resolve(f.outPath)}.publish.lock`;
