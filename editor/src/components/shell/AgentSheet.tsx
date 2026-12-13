@@ -310,7 +310,7 @@ export function AgentSheet({ onLocalChange }: { onLocalChange: (local: boolean |
                 <div className="flex items-center justify-between">
                   <h3 className="font-sans text-xs font-semibold text-ink-soft">Work</h3>
                   {trace.steps.length > 0 ? (
-                    <Button tone="ghost" size="xs" onClick={trace.clear} title="Clear">
+                    <Button tone="ghost" size="xs" onClick={trace.clear} title="Clear" disabled={status?.local !== true}>
                       <Trash2 className="h-3 w-3" /> Clear
                     </Button>
                   ) : null}
