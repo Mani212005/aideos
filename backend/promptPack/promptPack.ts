@@ -1,6 +1,6 @@
 /**
  * File Description: The prompt pack of a shot film. From a film's shots (the screenplay's narration and visual direction), and when they exist the blocking references, the film's style and the takes already handed over, it writes for each shot the text a connected agent (Codex, Antigravity, Claude) gives its OWN image and video tools: a set prompt (the place only, no people), one prompt per character (kept apart from the set, as the reference reel does), a start-frame prompt that joins them, a video prompt in the reel's structure (visual, a SOUND RULE line, timed AUDIO lines), and a take and cost log skeleton the agent fills. aideos generates nothing and calls no image or video service (docs/GOOD_VIDEO.md, "Where pictures come from"); this module is pure text and data and does no I/O.
- * Inputs and outputs: a PromptPackInput (shots, optional style, setting, characters, sound rule, audio beats, blocking and takes) -> a PromptPack (per-shot prompts, log skeletons, warnings and policy problems) or its markdown form.
+ * Inputs and outputs: a PromptPackInput (shots, optional style, setting, characters, sound rule, audio beats, blocking and takes) -> a PromptPack (per-shot prompts, log skeletons, warnings and policy problems).
  * Used by: backend/promptPack/load.ts, backend/mcp/promptPackTools.ts, backend/promptPack/promptPack.test.ts.
  */
 
@@ -53,7 +53,7 @@ export interface PackKeyframe {
 
 /** The blocking reference of one shot. */
 export interface PackBlockingShot {
-  /** The start frame, relative to the film package. */
+  /** The start frame: an absolute path on this machine (the loader resolves it against the film package). */
   referenceFile: string;
   fov?: number;
   keyframes?: PackKeyframe[];
@@ -96,7 +96,7 @@ export interface PromptPackInput {
 /** The set prompt: the place only. */
 export interface SetPrompt {
   prompt: string;
-  /** The grey-box reference frame to hand to the image tool for layout, light and camera. */
+  /** The blocking reference frame (an absolute path) to hand to the image tool for layout, light and camera. */
   referenceImage?: string;
 }
 
@@ -218,19 +218,52 @@ function mentions(text: string, name: string): boolean {
   return new RegExp(`(^|[^a-z0-9])${escaped}($|[^a-z0-9])`, "i").test(text);
 }
 
-/** Describes a camera move from its keyframes: locked off, push in, pull back or a move. */
+/** Names the kind of one keyframe segment: a hold, a push in, a pull back or a move. */
+function segmentKind(from: PackKeyframe, to: PackKeyframe): "hold" | "push in" | "pull back" | "move" {
+  const same = (a: number[], b: number[]): boolean => a.every((v, i) => Math.abs(v - b[i]) < 1e-6);
+  if (same(from.position, to.position) && same(from.lookAt, to.lookAt)) return "hold";
+  const distance = (frame: PackKeyframe): number => Math.hypot(...frame.position.map((v, i) => v - frame.lookAt[i]));
+  const start = distance(from);
+  const end = distance(to);
+  return end < start * 0.95 ? "push in" : end > start * 1.05 ? "pull back" : "move";
+}
+
+/** Describes a camera move from its keyframes: locked off, or a push in, pull back or move over the keyframe span, with the holds before and after it. */
 function describeCamera(shot: PackBlockingShot | undefined, durationSec: number): string | null {
   const frames = shot?.keyframes;
   if (!shot || !frames || frames.length === 0) return null;
   const fov = shot.fov !== undefined ? `, ${secText(shot.fov)} degree vertical field of view` : "";
-  if (frames.length === 1) return `locked off${fov}`;
   const first = frames[0];
   const last = frames[frames.length - 1];
-  const distance = (frame: PackKeyframe): number => Math.hypot(...frame.position.map((v, i) => v - frame.lookAt[i]) as [number, number, number]);
-  const from = distance(first);
-  const to = distance(last);
-  const kind = to < from * 0.95 ? "push in" : to > from * 1.05 ? "pull back" : "move";
-  return `${kind} over ${secText(durationSec)} s, fast start and a long settle (ease-out-expo)${fov}`;
+  const span = last.t - first.t;
+  const kinds = [...new Set(frames.slice(1).map((frame, i) => segmentKind(frames[i], frame)).filter((kind) => kind !== "hold"))];
+  if (!(span > 0) || kinds.length === 0) return `locked off${fov}`;
+  const kind = kinds.length === 1 ? kinds[0] : "move";
+  const lead = first.t > 0.01 ? `holds for ${secText(first.t)} s, then ` : "";
+  const tail = durationSec - last.t > 0.01 ? `, then holds for ${secText(durationSec - last.t)} s` : "";
+  return `${lead}${kind} over ${secText(span)} s, fast start and a long settle (ease-out-expo)${tail}${fov}`;
+}
+
+/** A blocking colour code as a plain colour word for a prompt: a hex code becomes its nearest hue name, a plain word is kept, anything else is dropped. */
+function colourName(color: string | undefined): string | undefined {
+  if (!color) return undefined;
+  const word = oneLine(color).toLowerCase();
+  if (/^[a-z]+( [a-z]+)*$/.test(word)) return word;
+  const hex = /^#?([0-9a-f]{3}|[0-9a-f]{6})$/.exec(word)?.[1];
+  if (!hex) return undefined;
+  const full = hex.length === 3 ? hex.replace(/./g, "$&$&") : hex;
+  const [r, g, b] = [0, 2, 4].map((i) => parseInt(full.slice(i, i + 2), 16) / 255);
+  const max = Math.max(r, g, b);
+  const min = Math.min(r, g, b);
+  const lightness = (max + min) / 2;
+  const chroma = max - min;
+  const saturation = chroma === 0 ? 0 : chroma / (1 - Math.abs(2 * lightness - 1));
+  if (lightness < 0.12) return "black";
+  if (lightness > 0.92) return "white";
+  if (saturation < 0.15) return "grey";
+  const hue = max === r ? (((g - b) / chroma) * 60 + 360) % 360 : max === g ? ((b - r) / chroma) * 60 + 120 : ((r - g) / chroma) * 60 + 240;
+  const names: Array<[number, string]> = [[15, "red"], [40, "orange"], [70, "yellow"], [165, "green"], [195, "teal"], [255, "blue"], [290, "purple"], [345, "pink"], [360, "red"]];
+  return names.find(([limit]) => hue < limit)?.[1];
 }
 
 /** Lines of timed sound: the film's own beats when given, else one line per sentence of the visual direction across the shot. */
@@ -269,7 +302,7 @@ function buildShotPack(input: PromptPackInput, shot: PromptPackShot, index: numb
   for (const beat of given ?? []) checkText("audio", beat.sound);
 
   const referenceLine = reference
-    ? `Match the layout, light and camera of the grey-box reference frame ${reference}: its grey figures only mark where people stand and are not drawn.`
+    ? "Match the layout, light and camera of the supplied blocking reference frame: its coloured mannequins only mark where people stand and are not drawn."
     : "";
   const setLines = [
     style,
@@ -283,14 +316,14 @@ function buildShotPack(input: PromptPackInput, shot: PromptPackShot, index: numb
 
   const text = `${shot.visual ?? ""} ${shot.narration ?? ""}`;
   const present = characters.filter((c) => mentions(text, c.label) || mentions(text, c.id));
-  const colourOf = (c: PackCharacter): string | undefined => input.blocking?.cast.find((m) => m.id === c.id || (m.label && nameKey(m.label) === nameKey(c.label)))?.color;
+  const colourOf = (c: PackCharacter): string | undefined => colourName(input.blocking?.cast.find((m) => m.id === c.id || (m.label && nameKey(m.label) === nameKey(c.label)))?.color);
   const characterPrompts: CharacterPrompt[] = present.map((c) => {
     const colour = colourOf(c);
     const lines = [
       style,
       `Character reference for ${c.label}: ${sentence(c.description ?? c.label)}`,
       "One figure only, full body, relaxed neutral pose, plain neutral background, soft even light.",
-      colour ? `In the grey-box reference frame the ${colour} figure is ${c.label}.` : "",
+      colour ? `In the blocking reference frame the ${colour} mannequin is ${c.label}.` : "",
       `${NO_TEXT_RULE} ${NO_LOGO_RULE}`,
     ].filter(Boolean);
     return { id: c.id, label: c.label, prompt: lines.join("\n") };
@@ -301,7 +334,7 @@ function buildShotPack(input: PromptPackInput, shot: PromptPackShot, index: numb
     "Compose the start frame of the shot from the set image and the character references: the place as in the set image, each character looking exactly as in their reference.",
     visualText ? `The shot: ${sentence(visualText)}` : "",
     camera ? `Camera: ${camera}.` : "",
-    reference ? `Match the layout, light and camera of the grey-box reference frame ${reference}: put each character where its grey figure stands.` : "",
+    reference ? "Match the layout, light and camera of the supplied blocking reference frame: put each character where its mannequin stands." : "",
     `${NO_TEXT_RULE} ${NO_LOGO_RULE}`,
   ].filter(Boolean);
 
@@ -372,7 +405,13 @@ export function buildPromptPack(input: PromptPackInput): PromptPack {
   }
   const characters = (input.characters ?? []).map((c) => ({ ...c }));
   for (const c of characters) {
-    for (const problem of promptProblems(c.description ?? c.label, SHOT_PROMPT_RULES)) problems.push({ shot: null, field: `character ${c.id}`, problem });
+    for (const [key, text] of [["label", c.label], ["description", c.description]] as const) {
+      if (!text) continue;
+      for (const problem of promptProblems(text, SHOT_PROMPT_RULES)) problems.push({ shot: null, field: `character ${c.id} ${key}`, problem });
+    }
+  }
+  for (const id of Object.keys(input.audio ?? {})) {
+    if (!seen.has(id)) warnings.push(`audio lines were given for "${id}", which is not a shot of this film: they are not used`);
   }
   if (characters.length === 0) warnings.push("no characters were given: the shots get a set prompt and a video prompt only; pass `characters` to get a prompt per character");
   if (input.blocking) {
@@ -396,31 +435,12 @@ export function buildPromptPack(input: PromptPackInput): PromptPack {
     notes: [
       "aideos generates nothing and calls no image or video service: run each prompt on your own image and video tools.",
       "Per shot: make the set image and each character image (image.set, image.characters), compose the start frame (image.startFrame), then make the clip (video.prompt) from that start frame.",
-      "Hand each clip and picture back with aideos_add_clip and aideos_add_picture, and fill log.entry for every take (tool, model, seed, credits or cost, verdict).",
+      "When a shot has image.set.referenceImage or image.startFrame.referenceImage, give that file (an absolute path on this machine) to your image tool with the prompt, as the layout, light and camera reference.",
+      "Hand each picture and clip back through AIDeos's hand-over tools when your AIDeos exposes them, and fill log.entry for every take (tool, model, seed, credits or cost, verdict).",
       "A prompt carries no narration: the voiceover, captions and music are laid by AIDeos.",
     ],
     warnings,
     problems,
     shots,
   };
-}
-
-/** Renders a pack as markdown an owner can read: one section per shot with its prompts and log skeleton. */
-export function renderPromptPackMarkdown(pack: PromptPack): string {
-  const out: string[] = [];
-  out.push(`# Prompt pack: ${pack.title ?? pack.film}`, "");
-  out.push(`Film \`${pack.film}\`, ${pack.shots.length} ${pack.shots.length === 1 ? "shot" : "shots"}, ${secText(pack.totalDurationSec)} s. Blocking: ${pack.blocking ?? "none"}.`, "");
-  for (const note of pack.notes) out.push(`- ${note}`);
-  if (pack.warnings.length) out.push("", "## Warnings", "", ...pack.warnings.map((w) => `- ${w}`));
-  if (pack.problems.length) out.push("", "## Policy problems", "", ...pack.problems.map((p) => `- ${p.shot ? `shot \`${p.shot}\`` : "film"}, ${p.field}: ${p.problem}`));
-  for (const shot of pack.shots) {
-    out.push("", `## Shot ${shot.index}: \`${shot.id}\` (${secText(shot.durationSec)} s)`, "");
-    if (shot.narration) out.push(`Narration (not in any prompt): ${shot.narration}`, "");
-    out.push("### Image: set", "", "```", shot.image.set.prompt, "```", "");
-    for (const c of shot.image.characters) out.push(`### Image: character ${c.label}`, "", "```", c.prompt, "```", "");
-    out.push("### Image: start frame", "", "```", shot.image.startFrame.prompt, "```", "");
-    out.push("### Video", "", "```", shot.video.prompt, "```", "");
-    out.push("### Take and cost log", "", "```json", JSON.stringify(shot.log, null, 2), "```");
-  }
-  return `${out.join("\n")}\n`;
 }

@@ -1,6 +1,6 @@
 /**
- * File Description: Reads a film package into the input of the prompt pack. The shots come from film.json (narration `scriptText`, `visualDirection`, duration, chapter); the style paragraph from design/design.json `pictures.style`; the blocking references from the newest `blocking/<name>-<hash>/manifest.json` (or the one asked for); the takes already handed over from `clips/<shot>/take-<N>.json` and `pin.json`. Every optional source is read defensively: a missing or unreadable file means "not there" and never fails the pack. Read-only: nothing is written and nothing leaves the machine.
- * Inputs and outputs: a film id and the agent's optional overrides (style, setting, characters, sound rule, audio, blocking name) -> a PromptPackInput, or an Error naming what is wrong.
+ * File Description: Reads a film package into the input of the prompt pack. The shots come from film.json (narration `scriptText`, `visualDirection`, duration, chapter); the style paragraph from design/design.json `pictures.style`; the blocking references from the newest `blocking/<name>-<hash>/manifest.json`, with each reference frame resolved to an absolute path; the takes already handed over from `clips/<shot>/take-<N>.json` and `pin.json`. Every optional source is read defensively: a missing or unreadable file means "not there" and never fails the pack. Read-only: nothing is written and nothing leaves the machine.
+ * Inputs and outputs: a film id and the agent's optional overrides (style, setting, characters, sound rule, audio) -> a PromptPackInput, or an Error naming what is wrong.
  * Used by: backend/mcp/promptPackTools.ts, backend/promptPack/promptPack.test.ts.
  */
 
@@ -17,8 +17,6 @@ export interface PromptPackOverrides {
   characters?: PackCharacter[];
   soundRule?: string;
   audio?: Record<string, AudioBeat[]>;
-  /** The name of a blocking render folder (`blocking/<name>`); the newest one when absent. */
-  blocking?: string;
 }
 
 /** Reads and parses a JSON file, or null when it is missing or not valid JSON. */
@@ -78,8 +76,8 @@ function sceneCameras(renderDir: string): Record<string, { fov?: number; keyfram
   return out;
 }
 
-/** The blocking render to read: the one named, else the newest folder (most recent manifest, ties by name), or null when there is none. */
-function readBlocking(packageDir: string, wanted: string | undefined): PackBlocking | null {
+/** The newest blocking render (most recent manifest, ties by name), or null when there is none or it cannot be read. */
+function readBlocking(packageDir: string): PackBlocking | null {
   const root = path.join(packageDir, "blocking");
   let names: string[];
   try {
@@ -87,25 +85,15 @@ function readBlocking(packageDir: string, wanted: string | undefined): PackBlock
   } catch {
     return null;
   }
-  if (wanted !== undefined) {
-    if (!/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(wanted) || !names.includes(wanted)) throw new Error(`there is no blocking render "${wanted}" in this film (found: ${names.join(", ") || "none"})`);
-    names = [wanted];
-  }
   const candidates = names
     .map((name) => ({ name, file: path.join(root, name, "manifest.json") }))
     .filter((c) => fs.existsSync(c.file))
     .map((c) => ({ ...c, mtime: fs.statSync(c.file).mtimeMs }))
     .sort((a, b) => b.mtime - a.mtime || a.name.localeCompare(b.name));
   const chosen = candidates[0];
-  if (!chosen) {
-    if (wanted !== undefined) throw new Error(`the blocking render "${wanted}" has no readable manifest.json`);
-    return null;
-  }
+  if (!chosen) return null;
   const manifest = asObject(readJson(chosen.file));
-  if (!manifest) {
-    if (wanted !== undefined) throw new Error(`the blocking render "${wanted}" has no readable manifest.json`);
-    return null;
-  }
+  if (!manifest) return null;
   const cameras = sceneCameras(path.join(root, chosen.name));
   const shots: Record<string, PackBlockingShot> = {};
   for (const raw of Array.isArray(manifest.shots) ? manifest.shots : []) {
@@ -114,7 +102,7 @@ function readBlocking(packageDir: string, wanted: string | undefined): PackBlock
     const referenceFile = asString(asObject(shot?.reference)?.file);
     if (!id || !referenceFile) continue;
     const camera = cameras[id];
-    shots[id] = { referenceFile, ...(camera?.fov !== undefined ? { fov: camera.fov } : {}), ...(camera && camera.keyframes.length ? { keyframes: camera.keyframes } : {}) };
+    shots[id] = { referenceFile: path.resolve(packageDir, referenceFile), ...(camera?.fov !== undefined ? { fov: camera.fov } : {}), ...(camera && camera.keyframes.length ? { keyframes: camera.keyframes } : {}) };
   }
   const cast: PackBlocking["cast"] = [];
   for (const raw of Array.isArray(manifest.cast) ? manifest.cast : []) {
@@ -157,7 +145,7 @@ export function loadPromptPackInput(filmId: string, overrides: PromptPackOverrid
   const packageDir = resolvePackageDir(filmId);
   const main = film.shots.filter((shot) => (shot.layer ?? shot.track ?? 0) === 0);
   if (main.length === 0) throw new Error(`film "${filmId}" has no main shots to write prompts for`);
-  const blocking = readBlocking(packageDir, overrides.blocking);
+  const blocking = readBlocking(packageDir);
   const takes = readTakes(packageDir, main.map((s) => s.id));
   return {
     film: filmId,

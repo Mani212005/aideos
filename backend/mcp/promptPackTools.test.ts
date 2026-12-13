@@ -1,6 +1,6 @@
 /**
  * File Description: End-to-end test of the aideos_prompt_pack MCP tool over an in-memory MCP client. It encodes the captain's 2026-12-13 decision that AIDeos must not call paid hosted image or video services and that a connected agent uses its own image and video tools: the tool returns per-shot prompts read from a real film package (shots, design style, blocking render, handed-over takes), is in both the full and the studio's confined toolset, writes nothing into the package and has no network or provider code behind it.
- * Inputs and outputs: a temporary film package under the test videos directory and MCP tool calls -> the returned JSON and markdown packs and an unchanged package folder.
+ * Inputs and outputs: a temporary film package under the test videos directory and MCP tool calls -> the returned JSON packs and an unchanged package folder.
  * Used by: npm test.
  */
 
@@ -60,7 +60,7 @@ function makePackage(filmId: string): string {
   const render = path.join(dir, "blocking", "palace-hall-abc123def456");
   writeJson(path.join(render, "manifest.json"), {
     name: "palace-hall",
-    cast: [{ id: "king", label: "the king", color: "green" }, { id: "archer", label: "the archer", color: "yellow" }],
+    cast: [{ id: "king", label: "the king", color: "#2c8a4f" }, { id: "archer", label: "the archer", color: "#d9a21b" }],
     shots: [
       { id: "hall", reference: { file: "blocking/palace-hall-abc123def456/references/hall.png" } },
       { id: "draw", reference: { file: "blocking/palace-hall-abc123def456/references/draw.png" } },
@@ -115,7 +115,7 @@ test("aideos_prompt_pack: an agent gets per-shot image and video prompts read fr
       assert.equal(pack.blocking, "palace-hall");
       assert.deepEqual(pack.shots.map((s) => s.id), ["hall", "draw"]);
       const hall = pack.shots[0];
-      assert.equal(hall.image.set.referenceImage, "blocking/palace-hall-abc123def456/references/hall.png");
+      assert.equal(hall.image.set.referenceImage, path.join(dir, "blocking", "palace-hall-abc123def456", "references", "hall.png"));
       assert.match(hall.image.set.prompt, /no people, no figures, no creatures and no silhouettes/);
       assert.match(hall.camera ?? "", /^push in over 4 s/);
       assert.deepEqual(hall.image.characters.map((c) => c.id), ["king"]);
@@ -132,7 +132,7 @@ test("aideos_prompt_pack: an agent gets per-shot image and video prompts read fr
   }
 });
 
-test("aideos_prompt_pack: the studio's confined toolset has it too, and markdown is the owner-readable form", async () => {
+test("aideos_prompt_pack: the studio's confined toolset has it too", async () => {
   const filmId = `prompt-pack-${Date.now().toString(36)}-r`;
   const dir = makePackage(filmId);
   try {
@@ -140,17 +140,17 @@ test("aideos_prompt_pack: the studio's confined toolset has it too, and markdown
       const { tools } = await client.listTools();
       assert.ok(tools.some((t) => t.name === "aideos_prompt_pack"), "the confined toolset lists the tool");
       assert.ok(!tools.some((t) => t.name === "aideos_produce_film"), "the confined toolset still has no production run");
-      const result = await client.callTool({ name: "aideos_prompt_pack", arguments: { filmId, format: "markdown" } });
-      assert.match(toolText(result), /^# Prompt pack: Palace archery\n/);
-      assert.match(toolText(result), /## Shot 2: `draw` \(3 s\)/);
-      assert.match(toolText(result), /no characters were given/);
+      const result = await client.callTool({ name: "aideos_prompt_pack", arguments: { filmId } });
+      const pack = JSON.parse(toolText(result)) as PromptPack;
+      assert.equal(pack.shots[1].id, "draw");
+      assert.match(pack.warnings.join("\n"), /no characters were given/);
     });
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
 
-test("aideos_prompt_pack: a missing film, a bad film id and an unknown blocking render are refused with a reason", async () => {
+test("aideos_prompt_pack: a missing film and a bad film id are refused with a reason", async () => {
   await withClient(false, async (client) => {
     const missing = await client.callTool({ name: "aideos_prompt_pack", arguments: { filmId: "no-such-film-anywhere" } });
     assert.equal(missing.isError, true);
@@ -159,15 +159,4 @@ test("aideos_prompt_pack: a missing film, a bad film id and an unknown blocking 
     assert.equal(bad.isError, true);
     assert.match(toolText(bad), /is not a film id/);
   });
-  const filmId = `prompt-pack-${Date.now().toString(36)}-b`;
-  const dir = makePackage(filmId);
-  try {
-    await withClient(false, async (client) => {
-      const result = await client.callTool({ name: "aideos_prompt_pack", arguments: { filmId, blocking: "nope" } });
-      assert.equal(result.isError, true);
-      assert.match(toolText(result), /there is no blocking render "nope"/);
-    });
-  } finally {
-    fs.rmSync(dir, { recursive: true, force: true });
-  }
 });

@@ -26,7 +26,7 @@
 
 | Command | Result | Notes / artifacts |
 | --- | --- | --- |
-| `AIDEOS_TOOLCHAIN=npm node scripts/run.mjs scripts/runTests.ts backend/promptPack/promptPack.test.ts backend/mcp/promptPackTools.test.ts backend/mcp/mcp.test.ts backend/pictures/cache.test.ts backend/pictures/cli.test.ts` | PASS | 10 + 3 new tests and the existing MCP and pictures tests |
+| `AIDEOS_TOOLCHAIN=npm node scripts/run.mjs scripts/runTests.ts backend/promptPack/promptPack.test.ts backend/mcp/promptPackTools.test.ts backend/mcp/mcp.test.ts backend/pictures/cache.test.ts backend/pictures/cli.test.ts` | PASS | 9 + 3 new tests and the existing MCP and pictures tests |
 | `AIDEOS_TOOLCHAIN=npm node scripts/run.mjs scripts/ci.ts static` | PASS except eslint | file headers, tests wired, tsc, editor build, oxlint, ruff pass; eslint cannot start in this checkout (`eslint-plugin-react-hooks` is not installed, an environment gap that does not depend on this change) |
 
 ## Fix attempts
