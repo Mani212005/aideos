@@ -13,6 +13,7 @@ import type { Film } from "../../src/dl/schema";
 import fs from "node:fs";
 import path from "node:path";
 import { resolvePackageDir } from "../videoPackageLoader";
+import { errorMessage } from "../fsErrors";
 import { lookPlanSchema, parseLookPlan, safeParseLookPlan, type LookPlan } from "../lookPlan/schema";
 import { fieldIssues } from "../../src/dl/schemaIssues";
 import { readVisualChoices, type VisualChoice } from "../pipeline/visualChoices";
@@ -64,7 +65,8 @@ function readLookOverview(filmId: string): { look: DesignOverview["look"]; lookE
       lookError: null,
     };
   } catch (err) {
-    return { look: null, lookError: err instanceof SyntaxError ? "Check the JSON syntax." : "Could not read the plan files." };
+    const cause = errorMessage(err);
+    return { look: null, lookError: err instanceof SyntaxError ? `Check the JSON syntax: ${cause}` : `Could not read the plan files: ${cause}` };
   }
 }
 
