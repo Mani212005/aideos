@@ -9,6 +9,7 @@
  * Used by: editor/src/App.tsx.
  */
 
+import { useStudioReadOnly } from "../state/studioAccess";
 import { DEFAULT_FPS } from "../../../src/dl/defaults";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -72,6 +73,7 @@ export function EditStage({
   onReject,
   onGoToScript,
 }: EditStageProps) {
+  const readOnly = useStudioReadOnly();
   const [timelineHeight, setTimelineHeight] = useState(300);
   const [isResizing, setIsResizing] = useState(false);
   // The media bin is the first thing to fold away on a narrow window, because the preview and the
@@ -226,6 +228,7 @@ export function EditStage({
         <ToolbarGroup>
           <Button
             size="sm"
+            disabled={readOnly}
             tone={captionsSelected ? "select" : "default"}
             active={captionsSelected}
             aria-pressed={captionsSelected}
@@ -247,15 +250,15 @@ export function EditStage({
 
         <div className="ml-auto flex gap-2">
           <Button size="sm" active={reelOpen} onClick={() => { preview.pause(); setMixOpen(false); setReelOpen((open) => !open); }} title="Reel cut, checks and vertical preview"><Clapperboard className="h-3.5 w-3.5" />Reel</Button>
-          <Button size="sm" active={mixOpen} onClick={() => { preview.pause(); setReelOpen(false); setMixOpen((open) => !open); setMixSection(null); }} title="Music sections, sound effects and credits">Mix</Button>
-          <Button size="sm" active={binOpen} onClick={() => setBinOpen((p) => !p)} title="Show or hide the media bin">
+          <Button size="sm" disabled={readOnly} active={mixOpen} onClick={() => { preview.pause(); setReelOpen(false); setMixOpen((open) => !open); setMixSection(null); }} title="Music sections, sound effects and credits">Mix</Button>
+          <Button size="sm" disabled={readOnly} active={binOpen} onClick={() => setBinOpen((p) => !p)} title="Show or hide the media bin">
             Media bin
           </Button>
         </div>
       </Toolbar>
 
       <div className="relative flex min-h-0 flex-1 overflow-hidden">
-        {binOpen ? (
+        {!readOnly && binOpen ? (
           <div className="w-56 shrink-0 overflow-y-auto border-r border-line bg-paper-2">
             <AssetBin onInsertAssetAsShot={insertAsset} />
           </div>
@@ -284,7 +287,7 @@ export function EditStage({
                   clickToPlay={!captionsSelected}
                   refreshKey={previewKey}
                 />
-                <OnCanvasAiEditor film={film} onUpdateFilm={(next) => project.commit(next, "On-canvas AI edit")} accent={accent} folded={captionsSelected} avoidRect={captionRect} yieldToCaption={captionHot} />
+                {!readOnly ? <OnCanvasAiEditor film={film} onUpdateFilm={(next) => project.commit(next, "On-canvas AI edit")} accent={accent} folded={captionsSelected} avoidRect={captionRect} yieldToCaption={captionHot} /> : null}
               </>
             ) : (
               <p className="p-6 text-center font-mono text-xs text-matte-text">
@@ -293,7 +296,7 @@ export function EditStage({
             )}
           </div>
 
-          {api.hasVisibleVisuals && previewTimeline ? <CaptionObject key={`${film.id}-${format}`} film={film} previewFilm={previewFilm} previewTimeline={previewTimeline} format={format} frame={currentFrame} preview={preview} host={previewHost} selected={captionsSelected} onSelectedChange={changeCaptionSelection} onDraft={setCaptionDraft} onCommit={project.commit} onTargetRect={setCaptionRect} onHotChange={setCaptionHot} /> : null}
+          {!readOnly && api.hasVisibleVisuals && previewTimeline ? <CaptionObject key={`${film.id}-${format}`} film={film} previewFilm={previewFilm} previewTimeline={previewTimeline} format={format} frame={currentFrame} preview={preview} host={previewHost} selected={captionsSelected} onSelectedChange={changeCaptionSelection} onDraft={setCaptionDraft} onCommit={project.commit} onTargetRect={setCaptionRect} onHotChange={setCaptionHot} /> : null}
 
           <div
             role="separator"
@@ -329,7 +332,7 @@ export function EditStage({
             />
           </div>
         </div>
-        {selectedClipIds.length > 0 && !mixOpen && !reelOpen ? (
+        {!readOnly && selectedClipIds.length > 0 && !mixOpen && !reelOpen ? (
           <aside className="w-[300px] shrink-0 overflow-y-auto border-l border-line bg-paper" aria-label="Clip">
             <ClipInspector
               api={api}
@@ -341,7 +344,7 @@ export function EditStage({
             />
           </aside>
         ) : null}
-        {mixOpen ? <SoundtrackPanel key={film.id} film={film} selectedSection={mixSection} onCommit={project.commit} onClose={() => setMixOpen(false)} onPreview={() => preview.pause()} /> : null}
+        {!readOnly && mixOpen ? <SoundtrackPanel key={film.id} film={film} selectedSection={mixSection} onCommit={project.commit} onClose={() => setMixOpen(false)} onPreview={() => preview.pause()} /> : null}
         {reelOpen ? <ReelPanel key={film.id} filmId={film.id} onClose={() => setReelOpen(false)} onPreviewStart={() => preview.pause()} /> : null}
       </div>
     </div>

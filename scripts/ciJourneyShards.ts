@@ -71,6 +71,7 @@ export const JOURNEY_WEIGHTS_SECONDS: Readonly<Record<string, number>> = {
   "stage_review_truth.journey.ts": 28,
   "j9_svg_repeatability.journey.ts": 28,
   "j3_studio_edit.journey.ts": 28,
+  "studio_read_only.journey.ts": 7, // 6.84 s in local headless Chrome.
   "pictures_stage.journey.ts": 20,
   "svg_filters.journey.ts": 15,
   "character_resume.journey.ts": 22,
