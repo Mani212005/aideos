@@ -27,14 +27,13 @@ function text(value: unknown, key: string): string {
 }
 
 /**
- * True when the request is a call of one of the studio's own aideos tools: an MCP tool call whose server is the aideos entry
- * this run handed over in `session/new` (the agent may add a suffix to the name, which the launch row's pattern allows for)
- * and whose tool name is an aideos tool. Any other server, however similarly named, does not match.
+ * True when the request is a call of one of the studio's own aideos tools: its raw input names the aideos server this run
+ * handed over in `session/new` (the agent may add a suffix to the name, which the launch row's pattern allows for) and an
+ * aideos tool. Any other server, however similarly named, and any request without both fields does not match.
  */
 export function isAideosToolRequest(request: RequestPermissionRequest, serverName: RegExp): boolean {
-  const call = request.toolCall as { name?: string | null; rawInput?: unknown };
-  if (call.name !== "call_mcp_tool") return false;
-  return serverName.test(text(call.rawInput, "ServerName")) && /^aideos_[a-z0-9_]+$/.test(text(call.rawInput, "ToolName"));
+  const rawInput = request.toolCall.rawInput;
+  return serverName.test(text(rawInput, "ServerName")) && /^aideos_[a-z0-9_]+$/.test(text(rawInput, "ToolName"));
 }
 
 // Picks the option of a kind, never by id: agents name their option ids freely.

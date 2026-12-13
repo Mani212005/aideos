@@ -4,24 +4,26 @@
  * process per task starts in an empty scratch folder and confined by the agent's own sandbox; the client advertises no file
  * access and no terminal, hands the studio's aideos MCP endpoint over in `session/new` (never in the agent's global config),
  * streams the agent's updates as run events, answers every permission request through the approval policy, and stops the run
- * with a protocol cancel first and the process group second. The studio never signs in for the owner and never turns on an
- * "approve everything" mode: a signed-out agent ends the run with the one command to sign in.
+ * with a protocol cancel first and the process group second. The studio only asks the agent to load the owner's stored sign-in
+ * (ACP `authenticate` with the launch row's method, when the agent advertises it); it never drives a login, never changes an
+ * account and never turns on an "approve everything" mode: a signed-out agent ends the run with the one command to sign in.
  * Inputs and outputs: a prompt, scratch folder, studio MCP url, environment and abort signal -> run events and one outcome.
  * Used by: backend/agentRun/runner.ts, backend/agentRun/agentRun.test.ts.
  */
 
-import { spawn, type ChildProcess } from "node:child_process";
+import { execFile, spawn, type ChildProcess } from "node:child_process";
 import { Readable, Writable } from "node:stream";
 import * as acp from "@agentclientprotocol/sdk";
 import type { McpServer, NewSessionResponse, SessionNotification } from "@agentclientprotocol/sdk";
 import { decidePermission } from "./acpPolicy";
 import { agentEnvironment, RUN_AGENT_LABEL } from "./agents";
 import type { AgentDriver, DriverRunOptions, RunEvent, RunOutcome, RunStop } from "./driver";
-import { acpLaunchFor, versionAtLeast, type AcpLaunch } from "./launchTable";
+import { acpLaunchFor, isOlderThan, type AcpLaunch } from "./launchTable";
 import { signalGroup, signalTree, tail, trackAgentStop } from "./processGroup";
 
 const STDERR_KEEP = 4096;
 const OUTPUT_KEEP = 4000;
+const VERSION_TIMEOUT_MS = 10 * 1000;
 /** The JSON-RPC code an ACP agent answers with when it needs the owner to sign in. */
 const AUTH_REQUIRED_CODE = -32000;
 /** An agent also reports a missing sign-in as an internal error whose message says no browser is available to sign in. */
@@ -43,6 +45,15 @@ function isSignInError(error: unknown): boolean {
   const failure = error as { code?: unknown; message?: unknown };
   if (failure?.code === AUTH_REQUIRED_CODE) return true;
   return typeof failure?.message === "string" && NO_BROWSER_PATTERN.test(failure.message);
+}
+
+// Reads the dotted version the agent program prints for `--version`, or "" when it cannot be read.
+function programVersion(command: string, env: NodeJS.ProcessEnv, signal: AbortSignal): Promise<string> {
+  return new Promise((resolve) => {
+    execFile(command, ["--version"], { env, signal, timeout: VERSION_TIMEOUT_MS, windowsHide: true }, (error, stdout) => {
+      resolve(error ? "" : (/\d+(?:\.\d+)+/.exec(String(stdout))?.[0] ?? ""));
+    });
+  });
 }
 
 // The aideos MCP entry handed over in session/new, or null when the agent cannot take an HTTP entry.
@@ -210,33 +221,52 @@ export const acpDriver: AgentDriver = {
           // No client file access and no terminal: the agent's own sandboxed tools stay in charge, and the studio serves none.
           clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false },
         });
-        const version = init.agentInfo?.version ?? "";
-        if (!versionAtLeast(version, launch.minVersion)) {
-          return { ok: false, stop: "error", exitCode: null, output: `${label} ${version || "(unknown version)"} is older than ${launch.minVersion}`, hint: `update ${label} to ${launch.minVersion} or newer` };
+        const version = init.agentInfo?.version || (await programVersion(launch.command, agentEnvironment(options.agent, options.env), signal));
+        if (isOlderThan(version, launch.minVersion)) {
+          return { ok: false, stop: "error", exitCode: null, output: `${label} ${version} is older than ${launch.minVersion}`, hint: `update ${label} to ${launch.minVersion} or newer` };
         }
         const entry = mcpEntry(launch, options.mcpUrl, init.agentCapabilities?.mcpCapabilities?.http === true);
         if (!entry) return { ok: false, stop: "error", exitCode: null, output: `${label} does not take an HTTP MCP server and no stdio relay is built yet` };
 
+        const signedOut: RunOutcome = { ok: false, stop: "needs_sign_in", exitCode: null, output: `${label} is signed out`, hint: `${label} is signed out. Run \`${launch.signInHint}\` in a terminal, then run the task again.` };
+        if (init.authMethods?.some((method) => method.id === launch.authMethodId)) {
+          try {
+            await ctx.request("authenticate", { methodId: launch.authMethodId });
+          } catch (error) {
+            if (endReason) throw error;
+            return signedOut;
+          }
+        }
         let session: SessionWithModels;
         try {
           session = await ctx.request("session/new", { cwd: options.scratch, mcpServers: [entry] });
         } catch (error) {
-          if (isSignInError(error)) return { ok: false, stop: "needs_sign_in", exitCode: null, output: `${label} is signed out`, hint: `${label} is signed out. Run \`${launch.signInHint}\` in a terminal, then run the task again.` };
+          if (isSignInError(error)) return signedOut;
           throw error;
         }
         sessionId = session.sessionId;
         if (endReason) return { ok: false, stop: endReason, exitCode: null, output: message.text };
-        if (session.modes && session.modes.currentModeId !== launch.sessionMode) {
-          return { ok: false, stop: "error", exitCode: null, output: `${label} opened in the session mode "${session.modes.currentModeId}", not "${launch.sessionMode}"; the studio does not run an agent in a more permissive mode` };
+        const modes = session.modes;
+        if (modes && modes.currentModeId !== launch.sessionMode) {
+          const refused = `${label} opened in the session mode "${modes.currentModeId}" and could not be switched to "${launch.sessionMode}"; the studio does not run an agent in a more permissive mode`;
+          if (!modes.availableModes.some((mode) => mode.id === launch.sessionMode)) return { ok: false, stop: "error", exitCode: null, output: refused };
+          try {
+            await ctx.request("session/set_mode", { sessionId: session.sessionId, modeId: launch.sessionMode });
+          } catch (error) {
+            if (endReason) throw error;
+            return { ok: false, stop: "error", exitCode: null, output: `${refused} (${error instanceof Error ? error.message : String(error)})` };
+          }
         }
         if (options.model) {
           const note = await applyModel(ctx, session, options.model);
           if (note) onEvent({ type: "note", text: note });
         }
+        // The first prompt is sent unchecked: the agent registers the session's MCP tools on its own and exposes no cheap signal
+        // that they are ready; live runs showed the aideos tools present at the first prompt. A readiness check is a follow-up.
         promptInFlight = true;
         const response = await ctx.request("session/prompt", { sessionId: session.sessionId, prompt: [{ type: "text", text: options.prompt }] });
         promptInFlight = false;
-        const stop: RunStop = endReason ?? (response.stopReason === "end_turn" ? "end_turn" : response.stopReason === "cancelled" ? "cancelled" : response.stopReason === "refusal" ? "refusal" : "max_tokens");
+        const stop: RunStop = endReason ?? response.stopReason;
         return { ok: stop === "end_turn", stop, exitCode: null, output: message.text };
       });
     } catch (error) {

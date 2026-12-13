@@ -2,7 +2,8 @@
  * File Description: The launch table of the agents the studio drives over the Agent Client Protocol (ACP): for each one the
  * program and arguments that start its ACP server, the oldest version the driver trusts, how it takes the aideos MCP entry and
  * what to tell the owner when it is signed out. Adding an ACP agent is adding a row. Antigravity is the first row; its quirks
- * (HTTP MCP accepted, session mode kept at "default", sign-in left to `agy login`) are fields, not branches in the driver.
+ * (HTTP MCP accepted, session mode kept at "default", the stored sign-in loaded with `oauth-personal`, a login left to
+ * `agy login`) are fields, not branches in the driver.
  * Inputs and outputs: an agent id -> its launch row, or undefined when the agent is not driven over ACP.
  * Used by: backend/agentRun/runner.ts, backend/agentRun/acpDriver.ts.
  */
@@ -21,9 +22,11 @@ export interface AcpLaunch {
   acceptsHttpMcpUnadvertised: boolean;
   /** Matches the name the agent gives the aideos MCP server it was handed: Antigravity uses "aideos", or "aideos_" and a hash when the owner already has a server of that name. Any other server never matches. */
   aideosServerName: RegExp;
+  /** The ACP auth method that loads the owner's stored sign-in; sent only when the agent advertises it, and never a login. */
+  authMethodId: string;
   /** The one command the owner runs to sign in, shown when a run finds the agent signed out. */
   signInHint: string;
-  /** The session mode to stay in; the driver never asks the agent for a more permissive one. */
+  /** The session mode to run in; the driver switches a session that opened in another mode to it and never to a more permissive one. */
   sessionMode: string;
 }
 
@@ -35,6 +38,7 @@ const ACP_LAUNCH: Partial<Record<RunAgent, AcpLaunch>> = {
     minVersion: "1.5.1",
     acceptsHttpMcpUnadvertised: true,
     aideosServerName: /^aideos(_[0-9a-f]{8})?$/,
+    authMethodId: "oauth-personal",
     signInHint: "agy login",
     sessionMode: "default",
   },
@@ -45,8 +49,8 @@ export function acpLaunchFor(agent: RunAgent): AcpLaunch | undefined {
   return ACP_LAUNCH[agent];
 }
 
-/** True when the first dotted version is at least the second; a version without numbers counts as too old. */
-export function versionAtLeast(version: string, minimum: string): boolean {
+/** True when the first dotted version is below the second; a version without numbers is unknown, not old, and never too old. */
+export function isOlderThan(version: string, minimum: string): boolean {
   const parse = (value: string) => (/\d+(?:\.\d+)*/.exec(value)?.[0] ?? "").split(".").filter(Boolean).map(Number);
   const have = parse(version);
   const need = parse(minimum);
@@ -54,7 +58,7 @@ export function versionAtLeast(version: string, minimum: string): boolean {
   for (let i = 0; i < Math.max(have.length, need.length); i++) {
     const a = have[i] ?? 0;
     const b = need[i] ?? 0;
-    if (a !== b) return a > b;
+    if (a !== b) return a < b;
   }
-  return true;
+  return false;
 }

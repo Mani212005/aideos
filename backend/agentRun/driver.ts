@@ -19,7 +19,7 @@ export type RunEvent =
   | { type: "note"; text: string };
 
 /** Why a run ended. */
-export type RunStop = "end_turn" | "cancelled" | "refusal" | "max_tokens" | "error" | "needs_sign_in" | "timeout";
+export type RunStop = "end_turn" | "cancelled" | "refusal" | "max_tokens" | "max_turn_requests" | "error" | "needs_sign_in" | "timeout";
 
 /** How a run ended. */
 export interface RunOutcome {

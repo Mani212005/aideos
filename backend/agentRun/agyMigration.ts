@@ -3,8 +3,9 @@
  * wrote an "aideos" server (the studio's loopback address and the port of that day) into the owner's own Antigravity MCP
  * config with `agy mcp add`, and left it there. The studio now hands its endpoint over in the session itself, so that old entry
  * is only stale and can point at a port some other program owns later. This removes it once, only when it still looks like the
- * studio's own loopback entry, says so in the activity line, and records a marker so it never runs again. It never runs
- * silently on every task and never touches any other server the owner configured.
+ * studio's own loopback entry, says so in the activity line, and records a marker so it never runs again. The marker is
+ * written only once the listing shows no "aideos" server left: an "aideos" entry it does not recognise is left in place and
+ * reported on each task until the owner removes it, never skipped silently. It never touches any other server the owner configured.
  * Inputs and outputs: the agent environment and the marker file path -> an optional note for the activity line.
  * Used by: backend/agentRun/runner.ts.
  */
@@ -27,21 +28,26 @@ function agy(args: string[], env: NodeJS.ProcessEnv): Promise<string | null> {
   });
 }
 
-/** True when `agy mcp list` shows an "aideos" server at the studio's loopback MCP address. */
-export function listsStaleAideosServer(listing: string): boolean {
-  return listing.split("\n").some((line) => {
-    const [name, , , target] = line.trim().split(/\s+/);
-    return name === "aideos" && STALE_URL.test(target ?? "");
-  });
+// The lines of an `agy mcp list` listing that name an "aideos" server.
+function aideosLines(listing: string): string[] {
+  return listing.split("\n").filter((line) => /\baideos\b/.test(line));
 }
 
-/** Removes the old global "aideos" Antigravity MCP entry once; returns a note when it removed it, null when there was nothing to do or the check could not run. */
+// True when a listing line is an "aideos" server at the studio's loopback MCP address, in a table row or a "name: url" row.
+function isStaleAideosLine(line: string): boolean {
+  const [name, ...rest] = line.trim().split(/\s+/);
+  return name.replace(/:$/, "") === "aideos" && rest.some((token) => STALE_URL.test(token));
+}
+
+/** Removes the old global "aideos" Antigravity MCP entry once; returns a note when it removed it or left an unrecognised "aideos" entry in place, null when there was nothing to do or the check could not run. */
 export async function removeStaleAgyServerOnce(env: NodeJS.ProcessEnv, markerFile: string): Promise<string | null> {
   if (fs.existsSync(markerFile)) return null;
   const listing = await agy(["mcp", "list"], env);
   if (listing === null) return null; // Not checked: try again on the next task rather than record a clean-up that did not happen.
+  const named = aideosLines(listing);
   let note: string | null = null;
-  if (listsStaleAideosServer(listing)) {
+  if (named.length > 0) {
+    if (!named.every(isStaleAideosLine)) return "Antigravity's global MCP config has an aideos server that is not the studio's old loopback entry, so it was left in place; if it is the studio's old entry, remove it with `agy mcp remove aideos`";
     const removed = await agy(["mcp", "remove", "aideos"], env);
     if (removed === null) return null;
     note = "removed the old aideos server from Antigravity's global MCP config (one time; the studio now hands its endpoint over per run)";
