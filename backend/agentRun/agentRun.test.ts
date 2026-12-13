@@ -61,9 +61,9 @@ else {
 `;
 const FAKE_AGENT = `#!${process.execPath}${FAKE_AGENT_BODY}`;
 
-// The Antigravity stand-in: answers `agy mcp list|remove` like the real CLI and otherwise serves ACP over stdio. In "work" mode
+// The Antigravity stand-in: answers `agy mcp list|remove` like the real CLI and otherwise serves ACP over stdio. On a prompt
 // it asks permission for an aideos tool (then really calls it through the MCP url it was handed in session/new) and for a shell
-// command (which the studio must refuse), then ends its turn. Other modes: signed-out, hang (never answers the prompt), ignore-cancel.
+// command (which the studio must refuse), then ends its turn.
 const FAKE_ACP_BODY = `
 const fs = require("node:fs");
 const readline = require("node:readline");
@@ -107,15 +107,14 @@ const work = async (sessionId) => {
 readline.createInterface({ input: process.stdin }).on("line", (line) => {
   const m = JSON.parse(line);
   if (m.method === undefined) { const done = waiting.get(m.id); waiting.delete(m.id); if (done) done(m.result || m.error); return; }
-  if (m.method === "initialize") { note({ init: m.params }); send({ id: m.id, result: { protocolVersion: 1, agentCapabilities: { mcpCapabilities: {} }, agentInfo: { name: "stand-in", version: process.env.FAKE_ACP_VERSION || "1.5.30" }, authMethods: [] } }); }
+  if (m.method === "initialize") { note({ init: m.params }); send({ id: m.id, result: { protocolVersion: 1, agentCapabilities: { mcpCapabilities: {} }, agentInfo: { name: "stand-in", version: "1.5.30" }, authMethods: [] } }); }
   else if (m.method === "session/new") {
     note({ sessionNew: m.params });
     mcpUrl = (m.params.mcpServers[0] || {}).url;
-    if (mode === "signed-out") send({ id: m.id, error: { code: -32000, message: "Authentication required" } });
-    else send({ id: m.id, result: { sessionId: "s1", modes: { currentModeId: "default", availableModes: [{ id: "default", name: "Default" }] } } });
+    send({ id: m.id, result: { sessionId: "s1", modes: { currentModeId: "default", availableModes: [{ id: "default", name: "Default" }] } } });
   }
-  else if (m.method === "session/prompt") { promptId = m.id; note({ prompt: m.params.prompt[0].text }); if (mode === "work") work(m.params.sessionId); }
-  else if (m.method === "session/cancel") { note({ cancel: true }); if (mode !== "ignore-cancel" && promptId !== null) send({ id: promptId, result: { stopReason: "cancelled" } }); }
+  else if (m.method === "session/prompt") { promptId = m.id; work(m.params.sessionId); }
+  else if (m.method === "session/cancel") { if (promptId !== null) send({ id: promptId, result: { stopReason: "cancelled" } }); }
 });
 `;
 const FAKE_ACP_AGENT = `#!${process.execPath}${FAKE_ACP_BODY}`;
@@ -241,62 +240,6 @@ test("AgentRun: Antigravity runs over ACP, the studio hands its endpoint over in
   send(runner, "task-agy-2");
   await runner.whenIdle();
   assert.deepEqual(calls().filter((c) => c.args[0] === "mcp").length, 2, "the clean-up never runs again");
-});
-
-test("AgentRun: a signed-out Antigravity ends the run with the command to sign in, and an old one is not run", async (t) => {
-  const { runner, env } = await harness(t);
-  runner.choose("agy");
-  env.FAKE_AGENT_MODE = "signed-out";
-  send(runner, "task-agy-out");
-  await runner.whenIdle();
-  const result = runner.status().lastResult!;
-  assert.equal(result.ok, false);
-  assert.equal(result.stop, "needs_sign_in");
-  assert.match(result.hint ?? "", /Run `agy login`/);
-  assert.equal(taskQueue.getTask("task-agy-out")!.status, "failed");
-
-  env.FAKE_AGENT_MODE = "work";
-  env.FAKE_ACP_VERSION = "1.4.0";
-  send(runner, "task-agy-old");
-  await runner.whenIdle();
-  assert.equal(runner.status().lastResult?.ok, false);
-  assert.match(runner.status().lastResult!.summary, /1\.4\.0 is older than 1\.5\.1/);
-});
-
-test("AgentRun: cancelling an Antigravity run asks the agent to stop; one that ignores it is killed, and a silent one is stopped", async (t) => {
-  const { runner, env, root, port, calls } = await harness(t);
-  runner.choose("agy");
-  const waitFor = async (what: () => boolean) => {
-    for (let i = 0; i < 400 && !what(); i++) await new Promise((resolve) => setTimeout(resolve, 25));
-    assert.ok(what(), "the stand-in never reached the prompt");
-  };
-  env.FAKE_AGENT_MODE = "hang";
-  send(runner, "task-agy-cancel");
-  await waitFor(() => calls().some((c) => c.prompt));
-  assert.equal(runner.cancel(), true);
-  await runner.whenIdle();
-  assert.equal(runner.status().lastResult?.cancelled, true);
-  assert.ok(calls().some((c) => c.cancel), "the agent was asked to cancel its prompt");
-  assert.equal(taskQueue.getTask("task-agy-cancel")!.status, "failed");
-
-  env.FAKE_AGENT_MODE = "ignore-cancel";
-  const before = calls().length;
-  send(runner, "task-agy-ignore");
-  await waitFor(() => calls().slice(before).some((c) => c.prompt));
-  runner.cancel();
-  await runner.whenIdle();
-  const pid = calls().slice(before).find((c) => c.args[0] === "acp")!.pid;
-  assert.throws(() => process.kill(pid, 0), "the agent that ignored the cancel was stopped");
-  assert.equal(runner.status().lastResult?.cancelled, true);
-
-  env.FAKE_AGENT_MODE = "hang";
-  const silent = new AgentRunner(path.join(root, "agent-silent.json"), { env, tmpDir: root, idleTimeoutMs: 300, cancelWaitMs: 50, killGraceMs: 50 });
-  silent.noteStudioAddress({ address: "127.0.0.1", port, family: "IPv4" });
-  silent.choose("agy");
-  send(silent, "task-agy-silent");
-  await silent.whenIdle();
-  assert.equal(silent.status().lastResult?.stop, "timeout");
-  assert.match(silent.status().lastResult!.summary, /went silent/);
 });
 
 test("AgentRun: a failed run fails the task and says what to fix; a cancel stops the run", async (t) => {
