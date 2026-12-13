@@ -235,6 +235,9 @@ async function main(): Promise<void> {
     const problems: string[] = [];
 
     await page.goto(server.url, 8000);
+    // The selected Signal entrance must lead to Films before the production stages are available.
+    await page.clickButton("Explore more", { exact: true });
+    await page.waitFor(`location.hash === "#films" && document.querySelector('[data-testid="films-home"]')`, "Films after Explore more");
     if (!(await page.eval<boolean>(`!!document.querySelector('${RENDERED_SELECTOR}')`))) problems.push("the studio shell did not render (blank page)");
 
     problems.push(...(await scrubSaveReload(page, server.url, path.join(videosDir, SLUG, "film.json"))));

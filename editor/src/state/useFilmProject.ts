@@ -620,6 +620,8 @@ export function useFilmProject(initialFilm: Film, knownFilmIds: string[]): FilmP
         eventSource = es;
 
         es.addEventListener("connected", () => {
+          // On entry the temporary film has no package to refresh. Real films can also be named "untitled".
+          if (filmRef.current === initialFilm) return;
           void fetchFilm(activeId)
             .then((remote) => {
               if (remote) deliver(remote.rev, remote.order, parseFilm(remote.film));
@@ -659,7 +661,7 @@ export function useFilmProject(initialFilm: Film, knownFilmIds: string[]): FilmP
       if (reconnectTimer) clearTimeout(reconnectTimer);
       if (eventSource) eventSource.close();
     };
-  }, [dispatchSync, film.id]);
+  }, [dispatchSync, film.id, initialFilm]);
 
   const timeline = useMemo(() => {
     try {

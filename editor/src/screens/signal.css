@@ -1,0 +1,167 @@
+/**
+ * File Description: Signal wordmark, entrance choreography and waveform ruler.
+ * Inputs and outputs: Studio tokens and viewport -> themed full-screen composition.
+ * Used by: screens/Signal.tsx.
+ */
+
+.signal {
+  --edge: round(nearest, 5vw, 4px);
+  --inset: round(nearest, 4.5dvh, 4px);
+  position: relative;
+  isolation: isolate;
+  height: 100dvh;
+  overflow: auto;
+  color: var(--signal-ink);
+  background: var(--signal-bg);
+  padding: var(--inset) var(--edge);
+}
+
+.signal header button {
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  border-color: color-mix(in srgb, currentColor 19%, transparent);
+  background: transparent;
+  color: inherit;
+}
+
+.signal header button:hover { background: color-mix(in srgb, currentColor 10%, transparent); }
+.signal header button svg { width: 20px; height: 20px; }
+
+.signal-lead {
+  position: absolute;
+  inset: max(17%, 88px) var(--edge) auto;
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: var(--nb-space-6);
+}
+
+.signal-lead h1 {
+  margin: var(--nb-space-6) 0 0 -0.044em;
+  font-size: min(17.4vw, 28dvh);
+  font-weight: 700;
+  line-height: 0.8;
+  letter-spacing: -0.055em;
+}
+
+.signal-lead p {
+  color: var(--signal-soft);
+  margin-bottom: var(--nb-space-6);
+  font-size: clamp(17px, 1.54vw, 28px);
+  font-weight: 550;
+  line-height: 1.35;
+  letter-spacing: -0.04em;
+}
+
+.signal .signal-explore {
+  min-width: 208px;
+  height: 60px;
+  gap: var(--nb-space-6);
+  padding: 0 var(--nb-space-6);
+  background: var(--signal-ink);
+  color: var(--signal-bg);
+  border: none;
+  border-radius: 8px;
+  font-size: 16px;
+  letter-spacing: -0.02em;
+  box-shadow: 0 6px 24px color-mix(in srgb, var(--nb-ink) 9%, transparent);
+}
+
+.signal-art {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+}
+
+.signal-art canvas {
+  position: absolute;
+  width: 100%;
+  height: 40%;
+  top: 48%;
+}
+
+.signal-ruler {
+  position: absolute;
+  inset: auto var(--edge) var(--inset);
+  height: 48px;
+}
+
+.signal-ruler::before {
+  content: "";
+  display: block;
+  height: 12px;
+  background: repeating-linear-gradient(90deg, currentColor 0 1px, transparent 1px calc(100% / 120));
+  opacity: 0.5;
+  margin-bottom: var(--nb-space-3);
+}
+
+.signal-marker {
+  position: absolute;
+  top: 0;
+  width: 2px;
+  height: 20px;
+  color: var(--nb-select);
+  background: currentColor;
+}
+
+.signal-marker::before {
+  content: "";
+  position: absolute;
+  bottom: 100%;
+  width: 1px;
+  height: max(0px, 47dvh - var(--inset) - 48px);
+  background: var(--signal-ink);
+  opacity: 0.42;
+}
+
+.signal-marker::after {
+  content: "";
+  position: absolute;
+  top: -3px;
+  left: -6px;
+  border: 7px solid transparent;
+  border-top-color: currentColor;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .signal-lead > div { animation: nb-arrive 720ms var(--nb-ease) backwards; }
+  .signal-lead > div + div { animation-delay: 60ms; }
+  .signal-explore svg { transition: transform 240ms var(--nb-ease); }
+  .signal-explore:is(:hover, :focus-visible) svg { transform: translateX(4px); }
+}
+
+@media (max-aspect-ratio: 4/3) {
+  .signal-lead { top: 23%; }
+}
+
+@media (max-width: 1140px), (max-height: 795px) {
+  .signal-lead p { font-size: 16px; }
+  .signal .signal-explore { height: 52px; }
+}
+
+@media (max-width: 880px) {
+  .signal-lead { top: max(14%, 88px); flex-direction: column; align-items: start; }
+  .signal-lead h1 { font-size: min(29vw, 16dvh); }
+  .signal-lead p { margin-bottom: var(--nb-space-4); }
+  .signal-art canvas { top: 62%; height: 24%; }
+  .signal-marker::before { height: max(0px, 38dvh - var(--inset) - 48px); }
+  .signal-ruler span:nth-child(even) { display: none; }
+}
+
+/* Short windows scroll the composition as one piece, keeping the action clear of the wave. */
+@media (max-height: 680px) {
+  .signal { --inset: var(--nb-space-4); }
+  .signal-lead { top: 76px; }
+  .signal-lead h1 { font-size: min(17.4vw, 23dvh); margin-top: var(--nb-space-4); }
+  .signal-art { min-height: 560px; }
+  .signal-marker::before { height: max(0px, 47dvh - var(--inset) - 48px); }
+}
+
+@media (max-width: 880px) and (max-height: 680px) {
+  .signal-lead { gap: var(--nb-space-4); }
+  .signal-lead h1 { font-size: min(29vw, 96px); }
+  .signal-art { min-height: 620px; }
+  .signal-marker::before { height: max(170px, 38dvh - var(--inset) - 48px); }
+}
