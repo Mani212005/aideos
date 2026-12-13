@@ -441,6 +441,8 @@ Tools:
 | `aideos_design_check`    | Run design checks (schema, palette, accent, typography, pacing, honest numbers). |
 | `aideos_frame_stills`    | Fetch sampled 1920x1080 review stills as images with frame metadata.       |
 | `aideos_submit_frame_review` | Submit notes, suggestions, and image-text similarity scores.           |
+| `aideos_blocking_check`  | Validate a grey-box blocking scene (see `docs/BLOCKING.md`).                |
+| `aideos_blocking_render` | Render a blocking scene's reference frames for your own image tool (see `docs/BLOCKING.md`). |
 
 `aideos_produce_film` (and its CLI forms `aideos film` and `aideos direct`, whose flag is `--final-export`) is a draft by default: without `finalExport: true` the run stops after the `assemble` stage, and the agent checks its work with stills. Set `finalExport` only when the user explicitly asked for the final export in the terminal; the user otherwise exports from the studio (Export, then Start, with Cancel available at any time and an explicit Download button when it finishes).
 

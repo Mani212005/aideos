@@ -27,6 +27,7 @@ import { appendEditProvenanceRecord, readEditProvenanceLog } from "../editPlanne
 import { readTranscriptWords } from "../transcribe";
 import { taskQueue, traceBus } from "../agentBridge";
 import { registerDesignTools } from "./designTools";
+import { registerBlockingTools } from "./blockingTools";
 
 /** Everything known about one background production run. */
 interface RunRecord {
@@ -188,7 +189,9 @@ export function createMcpServer(options: McpServerOptions = {}): McpServer {
         "call aideos_look_check, then call aideos_produce_film again with the same slug. A character film names " +
         "characters from the brief's list; author a new one first with aideos character check --stamp and aideos character sheet. If status " +
         "is needs_design, read design/BRIEF.md, write design/design.json and its SVGs, build the design, " +
-        "then call aideos_produce_film again with the same slug.",
+        "then call aideos_produce_film again with the same slug. To lay out a shot's composition for your own image tool, " +
+        "write a grey-box blocking scene, call aideos_blocking_check then aideos_blocking_render, and give the reference PNGs it writes " +
+        "to your own image tool; aideos never calls an image service itself.",
     },
   );
 
@@ -629,6 +632,7 @@ export function createMcpServer(options: McpServerOptions = {}): McpServer {
   );
 
   registerDesignTools(server);
+  registerBlockingTools(server);
 
   return server;
 }

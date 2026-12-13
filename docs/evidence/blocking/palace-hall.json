@@ -1,0 +1,345 @@
+{
+  "schema": "aideos.blocking/1",
+  "name": "palace-hall",
+  "size": {
+    "width": 360,
+    "height": 640
+  },
+  "fps": 4,
+  "background": "#8a7f90",
+  "fog": {
+    "color": "#8a7f90",
+    "near": 14,
+    "far": 40
+  },
+  "ground": {
+    "color": "#b8a79a",
+    "size": 40
+  },
+  "light": {
+    "direction": [
+      -8,
+      12,
+      4
+    ],
+    "color": "#ffe2b0",
+    "intensity": 2.4
+  },
+  "blocks": [
+    {
+      "id": "carpet",
+      "kind": "box",
+      "position": [
+        0,
+        0.02,
+        4
+      ],
+      "size": [
+        2,
+        0.04,
+        22
+      ],
+      "color": "#a01830",
+      "castShadow": false
+    },
+    {
+      "id": "pool",
+      "kind": "cylinder",
+      "position": [
+        0,
+        0.15,
+        -2
+      ],
+      "radius": 3.2,
+      "height": 0.3,
+      "color": "#4aa7a8",
+      "castShadow": false
+    },
+    {
+      "id": "pillar-l1",
+      "kind": "box",
+      "position": [
+        -6,
+        4.5,
+        10
+      ],
+      "size": [
+        1.1,
+        9,
+        1.1
+      ],
+      "color": "#c9674a"
+    },
+    {
+      "id": "pillar-r1",
+      "kind": "box",
+      "position": [
+        6,
+        4.5,
+        10
+      ],
+      "size": [
+        1.1,
+        9,
+        1.1
+      ],
+      "color": "#c9674a"
+    },
+    {
+      "id": "pillar-l2",
+      "kind": "box",
+      "position": [
+        -6,
+        4.5,
+        5.5
+      ],
+      "size": [
+        1.1,
+        9,
+        1.1
+      ],
+      "color": "#c9674a"
+    },
+    {
+      "id": "pillar-r2",
+      "kind": "box",
+      "position": [
+        6,
+        4.5,
+        5.5
+      ],
+      "size": [
+        1.1,
+        9,
+        1.1
+      ],
+      "color": "#c9674a"
+    },
+    {
+      "id": "back-wall",
+      "kind": "box",
+      "position": [
+        0,
+        4.5,
+        -10
+      ],
+      "size": [
+        18,
+        9,
+        0.5
+      ],
+      "color": "#9a5a48"
+    },
+    {
+      "id": "lattice-1",
+      "kind": "box",
+      "position": [
+        -3.2,
+        8,
+        6
+      ],
+      "size": [
+        0.25,
+        6,
+        0.25
+      ],
+      "color": "#333333"
+    },
+    {
+      "id": "lattice-2",
+      "kind": "box",
+      "position": [
+        -1.6,
+        8,
+        6
+      ],
+      "size": [
+        0.25,
+        6,
+        0.25
+      ],
+      "color": "#333333"
+    },
+    {
+      "id": "lattice-3",
+      "kind": "box",
+      "position": [
+        0,
+        8,
+        6
+      ],
+      "size": [
+        0.25,
+        6,
+        0.25
+      ],
+      "color": "#333333"
+    },
+    {
+      "id": "lattice-4",
+      "kind": "box",
+      "position": [
+        1.6,
+        8,
+        6
+      ],
+      "size": [
+        0.25,
+        6,
+        0.25
+      ],
+      "color": "#333333"
+    }
+  ],
+  "mannequins": [
+    {
+      "id": "king",
+      "label": "the king",
+      "position": [
+        -2.4,
+        0,
+        -5.2
+      ],
+      "facingDeg": 10,
+      "color": "#2c8a4f"
+    },
+    {
+      "id": "minister",
+      "label": "the minister",
+      "position": [
+        -1.2,
+        0,
+        -5.2
+      ],
+      "facingDeg": 5,
+      "color": "#5a3fa0"
+    },
+    {
+      "id": "archer",
+      "label": "the archer",
+      "position": [
+        0,
+        0,
+        -5.2
+      ],
+      "facingDeg": 0,
+      "color": "#d9a21b"
+    },
+    {
+      "id": "guard",
+      "label": "a guard",
+      "position": [
+        1.2,
+        0,
+        -5.2
+      ],
+      "facingDeg": -5,
+      "color": "#b02a2a"
+    },
+    {
+      "id": "herald",
+      "label": "the herald",
+      "position": [
+        2.4,
+        0,
+        -5.2
+      ],
+      "facingDeg": -10,
+      "color": "#274a9a"
+    }
+  ],
+  "shots": [
+    {
+      "id": "wide-push",
+      "durationSec": 3,
+      "camera": {
+        "fov": 50,
+        "keyframes": [
+          {
+            "t": 0,
+            "position": [
+              0.8,
+              1.6,
+              20
+            ],
+            "lookAt": [
+              0,
+              1.3,
+              -5
+            ]
+          },
+          {
+            "t": 3,
+            "position": [
+              0,
+              1.1,
+              11
+            ],
+            "lookAt": [
+              0,
+              1.3,
+              -5
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "over-shoulder",
+      "durationSec": 2,
+      "camera": {
+        "fov": 40,
+        "keyframes": [
+          {
+            "t": 0,
+            "position": [
+              -3.2,
+              1.7,
+              -1
+            ],
+            "lookAt": [
+              0,
+              1.3,
+              -5.2
+            ]
+          },
+          {
+            "t": 2,
+            "position": [
+              -2.4,
+              1.5,
+              -2.6
+            ],
+            "lookAt": [
+              0.6,
+              1.4,
+              -5.2
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "archer-close",
+      "durationSec": 1,
+      "camera": {
+        "fov": 35,
+        "keyframes": [
+          {
+            "t": 0,
+            "position": [
+              1.5,
+              1.5,
+              -1.5
+            ],
+            "lookAt": [
+              0,
+              1.4,
+              -5.2
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}
