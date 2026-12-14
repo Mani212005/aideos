@@ -120,8 +120,8 @@ a drag. Touch uses the same path: tap selects, a press and move drags after a 4 
 Owner-placed caption phrases are measured with `aideos-render measure` on the vendored Geist (see [REVIEW.md](../../docs/REVIEW.md) for the Chrome fallback).
 
 The same `carryCaptionPlacement` helper carries an existing film's legacy `endCard` entry
-through rebuilds. The end card is compulsory on every delivered video (turning it off is refused;
-see [Compulsory finishing steps](../../docs/WORKFLOW.md#compulsory-finishing-steps-every-video)).
+through rebuilds. The end card is compulsory on every delivered video unless the film's production controls
+select `cta: "off"` (`aideos end-card <film> off` is refused; see [Compulsory finishing steps](../../docs/WORKFLOW.md#compulsory-finishing-steps-every-video)).
 
 ## Frame safe areas and the palette guard (moved from AGENTS.md)
 

@@ -388,7 +388,8 @@ aideos all-check status hnsw                              # rounds so far
    the reviewer as context), runs the cross-review for the long cut when `--reference` was given, and extracts stills
    every 4 s. `frames --round N --format F --clean | --issue "..."` records the agent's own frame check;
    `rollback --round N` restores a backup; `finish` closes the run. Order: long until it passes, then reel, then one
-   final `round --format both`. Two rules are enforced by the tool, not the prompt: a round that scores lower than
+   final `round --format both`. A film whose production controls select one format checks only that format: `round`
+   defaults to it, `both` means just that format, and the other format is refused. Two rules are enforced by the tool, not the prompt: a round that scores lower than
    the best earlier round (compared on the formats both measured) restores that round's `film.json` and reel package automatically
    and says "ROLLED BACK"; and a new round is refused until the previous round's frame check is recorded.
 5. **Pass** = per format, the reviewer's score (the mean of the criteria scores, over both draws when two ran, section 2) is at least the target (9.0) with every hard gate passing, AND

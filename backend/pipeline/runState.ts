@@ -11,6 +11,7 @@ import fs from "fs";
 import path from "path";
 import { packageDir } from "./filmStore";
 import { applyStageEvent } from "./runMachine";
+import { productionControlsSchema } from "../../src/dl/productionControls";
 import { PRODUCTION_STAGES, ProductionError, type BrollClip, type RenderedOutput, type RunState, type StageRecord } from "./types";
 
 const STATES = new Set(["pending", "running", "done", "failed", "needs_input"]);
@@ -87,7 +88,8 @@ export function loadRunState(slug: string, title: string, runId: string): Loaded
   let parsed: RunState | null = null;
   try {
     const raw = JSON.parse(fs.readFileSync(file, "utf8")) as RunState;
-    if (Array.isArray(raw.stages) && raw.stages.every(validRecord) &&
+    if ((raw.production === undefined || productionControlsSchema.safeParse(raw.production).success) &&
+      Array.isArray(raw.stages) && raw.stages.every(validRecord) &&
       Array.isArray(raw.outputs) && raw.outputs.every(validOutput) &&
       Array.isArray(raw.brollClips) && raw.brollClips.every(validBrollClip)) parsed = raw;
   } catch {

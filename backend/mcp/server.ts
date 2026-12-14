@@ -12,6 +12,7 @@
 import fs from "fs";
 import path from "path";
 import { z } from "zod";
+import { productionControlsSchema } from "../../src/dl/productionControls";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { runProduction } from "../pipeline/run";
@@ -227,6 +228,7 @@ export function createMcpServer(options: McpServerOptions = {}): McpServer {
               "Either way the design stage fills the visual and on-screen slots; narration is never reformatted.",
           ),
         title: z.string().optional().describe("Film title. Defaults to the script's top-level heading."),
+        production: productionControlsSchema.optional().describe("Explicit per-film timing, component and format controls. Omit on resume to reuse saved controls."),
         slug: z
           .string()
           .regex(/^[a-z0-9-]+$/)

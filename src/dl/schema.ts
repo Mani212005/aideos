@@ -5,6 +5,7 @@
  */
 
 import { z } from "zod";
+import { productionControlsSchema } from "./productionControls";
 import { sceneSchema } from "./scene/schema";
 import { MAX_HOLD_PUSH, MIN_HOLD_PUSH } from "./holdPush";
 import { NARRATION_RATE, minFilmSecAt } from "./pacingProfile";
@@ -792,6 +793,7 @@ export const filmBaseSchema = z.object({
     })
     .optional(),
   shots: z.array(shotSchema).min(1),
+  production: productionControlsSchema.optional(),
   audio: z.object({ src: z.string().min(1), trimBefore: z.number().min(0).default(0) }).optional(),
   voiceover: z
     .object({

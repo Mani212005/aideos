@@ -148,7 +148,11 @@ export function bindLookContract(film: Film, spec: DesignSpec, plan: LookPlan, e
     if (shot.treatment === "scene" && !(plan.schema === "aideos.look/2" && "performances" in shot && shot.performances.length)) {
       assess(`motion:${shot.id}`, "motion", shot.id, () => {
         let cue: number;
-        try { cue = cues.word(shot.id, shot.cue); } catch { return `look scene shot "${shot.id}" cue "${shot.cue}" was not found in narration word timings`; }
+        try {
+          cue = film.production?.timeSource?.kind === "shots" ? resolveCue(shot.cue, cues) : cues.word(shot.id, shot.cue);
+        } catch {
+          return `look scene shot "${shot.id}" cue "${shot.cue}" could not be resolved on the film timeline`;
+        }
         const timely = spec.clips.some((clip) => {
           const frame = resolveCue(clip.start, cues);
           return shot.carries.some((id) => carries(id, clip)) && frame >= cues.from(shot.id) && frame < cues.to(shot.id) && Math.abs(frame - cue) / film.fps <= 0.4;

@@ -8,7 +8,7 @@ This folder records durable decisions about how aideos is built and run, one fil
 
 - One file per decision: `YYYY-MM-DD-<short-slug>.md`. The date is the day the decision was made, or the day the pull request that carried it merged when the exact day was not recorded.
 - Never rewrite an old entry to change what was decided. When a decision is reversed or replaced, add a new entry and set the old entry's `Status` to `Superseded by <new file>`.
-- Statuses: `In force`, `Decided, not yet on main` (the work is still in flight), `Superseded by <file>`.
+- Statuses: `In force`, `Decided, not yet on main` (the work is still in flight), `Amended <date> (<scope>)` (a later, narrower change recorded as a dated scope note at the top of the entry, with the original wording kept below it), `Superseded by <file>`.
 - Use plain hyphens, colons and parentheses. No long dashes anywhere (see `AGENTS.md`).
 
 ## Required fields
@@ -27,7 +27,7 @@ Every entry has this shape:
 | Date | Decision | Decided by | Status |
 | --- | --- | --- | --- |
 | 2026-10-25 | [Never loosen a test to get green](2026-10-25-never-loosen-tests.md) | owner | In force |
-| 2026-11-02 | [The end card is compulsory on every video](2026-11-02-end-card-compulsory.md) | owner | In force |
+| 2026-11-02 | [The end card is compulsory on every video](2026-11-02-end-card-compulsory.md) | owner | Amended 2026-12-13 (explicit production controls) |
 | 2026-11-20 | [The owner's cloned voice is the default narrator](2026-11-20-cloned-voice-default-narrator.md) | owner | In force |
 | 2026-11-21 | [Narration about 1.2x and edits 20 to 30 percent faster](2026-11-21-faster-narration-and-edits.md) | owner | Decided, not yet on main |
 | 2026-11-21 | [Illustrated stage: one plate and about 8 pictures, SVG keeps all text and motion](2026-11-21-illustrated-stage-picture-format.md) | owner | In force (phase 1) |

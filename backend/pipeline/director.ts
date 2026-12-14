@@ -49,18 +49,25 @@ export function buildDirectorSystemInstruction(): string {
 }
 
 /** The real screenplay generator: asks the configured LLM to write the film from the prompt. */
-async function defaultGenerateScreenplay(prompt: string, rejectionReason?: string): Promise<string> {
+async function defaultGenerateScreenplay(prompt: string, rejectionReason?: string, shotCount?: number): Promise<string> {
   const userPrompt = rejectionReason
     ? `${prompt}\n\nYour previous draft was rejected: ${rejectionReason}\nWrite a corrected screenplay from scratch, not a patch.`
     : prompt;
-  return generateText(userPrompt, { systemInstruction: buildDirectorSystemInstruction(), temperature: 0.6 });
+  const systemInstruction = shotCount === undefined ? buildDirectorSystemInstruction() :
+    `${readDirectorGuide()}\n\nWrite a Markdown title and exactly ${shotCount} sections with headers "## SHOT <number> - <title>". Each section uses [VISUAL] to describe a change on the same stage and may use [ON SCREEN] for its visible words. Voice is disabled. Use no [NARRATION] beats. The shot lengths are supplied externally. Return only the screenplay.`;
+  return generateText(userPrompt, { systemInstruction, temperature: 0.6 });
 }
 
 /** Names why a drafted screenplay is unusable, or null when it is fine to produce. */
-function screenplayIssue(text: string): string | null {
+function screenplayIssue(text: string, shotCount?: number): string | null {
   if (!text.trim()) return "the draft was empty";
   const sections = parseClaudeScript(text);
   if (sections.length === 0) return "no screenplay sections (## headers with beats) were found";
+  if (shotCount !== undefined) {
+    if (sections.length !== shotCount) return `the shot timing expects ${shotCount} sections, and the draft has ${sections.length}`;
+    if (sections.some((s) => s.beats.some((b) => b.type === "narration"))) return "voice is disabled for these shots";
+    return null;
+  }
   if (!sections.some((s) => s.beats.some((b) => b.type === "narration"))) {
     return "no section carries a [NARRATION] beat, so there is nothing for the narrator to speak";
   }
@@ -73,6 +80,7 @@ function titleFromScreenplay(screenplay: string, prompt: string): string {
 }
 
 export interface DraftScreenplayOptions {
+  shotCount?: number;
   /** Overrides the real LLM call; tests inject a fake here instead of reaching the network. */
   generateScreenplay?: GenerateScreenplayFn;
   /** How many drafts to attempt before giving up. Defaults to 3. */
@@ -96,14 +104,15 @@ export async function draftScreenplay(
 ): Promise<DraftedScreenplay> {
   if (!prompt.trim()) throw new Error("a director prompt cannot be empty");
 
-  const generate = options?.generateScreenplay ?? defaultGenerateScreenplay;
+  const generate = options?.generateScreenplay ??
+    ((text: string, reason?: string) => defaultGenerateScreenplay(text, reason, options?.shotCount));
   const maxAttempts = Math.max(1, options?.maxAttempts ?? 3);
 
   let rejectionReason: string | undefined;
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
     const rawOutput = await generate(prompt, rejectionReason);
     const screenplay = stripCodeFence(rawOutput);
-    const issue = screenplayIssue(screenplay);
+    const issue = screenplayIssue(screenplay, options?.shotCount);
     if (!issue) return { screenplay, title: titleFromScreenplay(screenplay, prompt), attempts: attempt };
     rejectionReason = issue;
   }
@@ -139,7 +148,9 @@ export async function runDirector(
 ): Promise<DirectorResult> {
   const { prompt, generateScreenplay, maxAttempts, title: titleOverride, ...productionOptions } = request;
 
-  const drafted = await draftScreenplay(prompt, { generateScreenplay, maxAttempts });
+  const timing = request.production?.timeSource;
+  const drafted = await draftScreenplay(prompt, { generateScreenplay, maxAttempts,
+    shotCount: timing?.kind === "shots" ? timing.seconds.length : undefined });
   const title = titleOverride?.trim() || drafted.title;
 
   const result = await runProduction({ ...productionOptions, script: drafted.screenplay, title }, onProgress);

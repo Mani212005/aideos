@@ -25,9 +25,11 @@ Aideos is engineered around 4 strict architectural invariants:
 
 Three things are part of making every video, not options. Delivery is refused with a plain-language message naming the missing piece when a Long or a Reel lacks any of them (`backend/deliveryGate.ts`, `aideos design build` (which warns), `runProduction` before any frame renders, `bun run render`, the all-check render and the Studio export). A fourth check, the film's own textured ground, sits beside them in the same delivery gate; [GOOD_VIDEO.md "A textured ground"](GOOD_VIDEO.md#a-textured-ground) owns it.
 
+The only exception is a film whose explicit [production controls](PRODUCTION_PIPELINE.md#opt-in-production-controls) select `music: "off"`, `sfx: "off"` or `cta: "off"`. The gate then refuses that film if it still carries the switched-off source. Films without production controls keep all three steps.
+
 1. **Music**: a soundtrack for the whole delivered video. Author it in the `soundtrack` block of `design/design.json`, or let `aideos design build <film>` assign the deterministic default score from the audio library.
 2. **Sound effects**: effects on real visual events (chapter cuts, counters, cards, the end card). Author them in the same block, or let `aideos design build <film>` place the default effects.
-3. **The call to action end card**: appended after the story in both formats by delivery itself, with its copy and length from `aideos.config.json`. It cannot be switched off for a film: `aideos end-card <film> off` is refused, and an old per-film `endCard.enabled: false` is ignored.
+3. **The call to action end card**: appended after the story in both formats by delivery itself, with its copy and length from `aideos.config.json`. `aideos end-card <film> off` is refused, and an old per-film `endCard.enabled: false` is ignored; only `cta: "off"` in the film's production controls removes it.
 
 Run `aideos audio fetch` once before the first design build, because the default music and effects only use verified cached library items; without the cache the gate refuses the film and says so.
 
@@ -35,7 +37,7 @@ Run `aideos audio fetch` once before the first design build, because the default
 
 ## The voice of choice (every video)
 
-Every video is narrated with the owner's cloned voice (the local `vcd` service, Studio keys `vcd-my-voice` and `vcd-my-voice-hi`). It is the default and the voice of choice for every worker, run and test; no worker may swap to another voice without the captain's word, and a missing service fails plainly instead of changing voice. Start it with `vcd serve` on the Linux machine (loopback only), or from another machine through an SSH tunnel, `ssh -N -L 8740:127.0.0.1:8740 <the Linux machine>`. Tests use a deterministic fake of the service that reports the owner voice. The design check (also run by the design stage and the reel build) fails a film narrated by another voice unless the captain allowed it with `AIDEOS_ALLOW_OTHER_VOICE=1`. Details: [Voice of choice](PRODUCTION_PIPELINE.md#voice-of-choice).
+Every narrated video uses the owner's cloned voice (the local `vcd` service, Studio keys `vcd-my-voice` and `vcd-my-voice-hi`). It is the default and the voice of choice for every worker, run and test; no worker may swap to another voice without the captain's word, and a missing service fails plainly instead of changing voice. Start it with `vcd serve` on the Linux machine (loopback only), or from another machine through an SSH tunnel, `ssh -N -L 8740:127.0.0.1:8740 <the Linux machine>`. Tests use a deterministic fake of the service that reports the owner voice. The design check (also run by the design stage and the reel build) fails a film narrated by another voice unless the captain allowed it with `AIDEOS_ALLOW_OTHER_VOICE=1`. Details: [Voice of choice](PRODUCTION_PIPELINE.md#voice-of-choice).
 
 ---
 
@@ -150,7 +152,8 @@ Studio Start, `aideos render`, `aideos reel` and the default `--final-export` pa
 `<Title> - Vertical.mp4`. Changed MP4s go in `Versions/` with their full SHA-256 in the filename.
 An identical export reuses its existing path. If two titles resolve to the same portable
 directory name, the second uses a stable suffix derived from its film ID and title.
-The MP4 carries the original title.
+The MP4 carries the original title. A film with production controls also gets `<file>.render.json`
+beside its master, recording the delivered bytes, so `aideos review` can match the master to its film.
 
 Studio's Delivery receipt and the terminal output give the exact title, absolute path,
 SHA-256, runtime and evidence location. Evidence is under the library's hidden `.aideos/evidence/`
@@ -198,7 +201,7 @@ existing file whose checksum differs from the manifest.
 | `aideos reel brief <film> [--max-sec <seconds>] [--target-sec <seconds>]` | Writes the condensed narration brief with locks, hashes and motion budgets | `videos/<film>/reel/REEL_BRIEF.md` |
 | `aideos reel check <film> [--max-sec <seconds>] [--target-sec <seconds>] [--json]` | Checks the authored reel cut without changing source data; see the [production pipeline reference](PRODUCTION_PIPELINE.md#reel-cut-delivery) for limits | Terminal report |
 | `aideos reel build <film> [--delivery <mode>]` | Compiles condensed reel cut into derived reel film and audio | `videos/<film>/reel/film.json`, `voiceover.wav`, `status.json` |
-| `aideos end-card <film> on` | Re-stamps the compulsory end card on one film (`off` is refused: every video has it) | Updated `videos/<film>/film.json` |
+| `aideos end-card <film> on` | Re-stamps the compulsory end card on one film (`off` is refused; use `cta: "off"` in the production controls instead) | Updated `videos/<film>/film.json` |
 | `aideos studio` | Opens the Studio with no terminal agent | Studio browser tab (localhost:3001) |
 | `aideos test` | Executes full automated verification suite | Test TAP results |
 | `aideos produce` | Runs audio-first produce pipeline | `voiceover.wav`, `captions.vtt`, `film.ts` |

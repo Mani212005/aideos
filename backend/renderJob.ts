@@ -5,6 +5,7 @@
  */
 
 import { createHash } from "node:crypto";
+import { hashFile } from "./assets/store";
 import fs from "node:fs";
 import path from "node:path";
 import lockfile from "proper-lockfile";
@@ -181,6 +182,18 @@ export function renderFilmHash(film: Film): string {
       }),
     )
     .digest("hex");
+}
+
+// Verifies that this complete native export came from the film whose controls are being reviewed.
+export async function matchesProductionRender(film: Film, file: string, format: ProductionFormat): Promise<boolean> {
+  try {
+    const record = JSON.parse(await fs.promises.readFile(`${file}.render.json`, "utf8"));
+    return record.renderer === "native" && record.output?.format === format && record.frames === undefined &&
+      record.filmHash === renderFilmHash(film) && typeof record.outputHash === "string" &&
+      record.outputHash === await hashFile(file);
+  } catch {
+    return false;
+  }
 }
 
 /** Polls interval between attempts to take a publication lock another job holds. */
@@ -388,6 +401,11 @@ export function createRenderJob(
           {
             filmId: request.film.id,
             filmHash,
+            ...(request.film.production ? {
+              production: request.film.production,
+              outputHash: await hashFile(attemptRequest.outPath),
+              ...(request.frames ? { frames: request.frames } : {}),
+            } : {}),
             ...(renderer.name ? { renderer: renderer.name } : {}),
             // A plain ground declared on purpose is delivered only with its written reason, recorded here.
             ...(declaredPlainGround(request.film) ? { plainGround: { reason: declaredPlainGround(request.film) } } : {}),
@@ -411,7 +429,13 @@ export function createRenderJob(
       await cleanup();
       checkCancelled();
       if (request.delivery) {
-        output = await deliverMaster(request.film.id, request.delivery.title, attemptRequest.outPath, request.format, controller.signal);
+        const delivered = await deliverMaster(request.film.id, request.delivery.title, attemptRequest.outPath, request.format, controller.signal);
+        output = delivered;
+        if (request.film.production) {
+          const { delivery, ...facts } = delivered;
+          const record = JSON.parse(fs.readFileSync(`${attemptRequest.outPath}.render.json`, "utf8")) as Record<string, unknown>;
+          fs.writeFileSync(`${delivered.path}.render.json`, JSON.stringify({ ...record, outputHash: delivery.sha256, output: facts }, null, 2) + "\n");
+        }
         fs.rmSync(attemptDir, { recursive: true, force: true });
         move("done");
         return { output, master, filmHash };

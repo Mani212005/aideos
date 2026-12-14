@@ -1,11 +1,15 @@
-<!-- File Description: Decision record that the like-and-subscribe end card (call to action) is compulsory on every video and can no longer be turned off. -->
+<!-- File Description: Decision record that the like-and-subscribe end card (call to action) is compulsory on every video and can no longer be turned off, amended on 2026-12-13 for explicit per-film production controls. -->
 
 # The end card is compulsory on every video
 
 - **Date**: 2026-11-02 (day the pull request merged)
-- **Status**: In force
+- **Status**: Amended 2026-12-13 (explicit production controls; see the scope note below)
 - **Decided by**: owner
 - **Pull requests**: https://github.com/Mani212005/aideos/pull/166 (made it compulsory), https://github.com/Mani212005/aideos/pull/161 (the per-film off switch it replaced), https://github.com/Mani212005/aideos/pull/133 (first end card, per the PR 161 description)
+
+## Amendment (2026-12-13): explicit production controls
+
+Scope note, added later; the sections below keep the original decision and reasoning as history. The owner authorized reusable opt-in production controls for music-led films while keeping the legacy defaults. A film whose explicit production controls select `cta: "off"`, `music: "off"` or `sfx: "off"` is delivered without that step, and the delivery gate then refuses it if it still carries the switched-off source. This is not a repeal: a film without production controls still needs all three, `aideos end-card <film> off` is still refused, and legacy per-film disable flags are still ignored. The full all-check (including the Gemini review) still gates film delivery. The controls live in [PRODUCTION_PIPELINE.md "Opt-in production controls"](../PRODUCTION_PIPELINE.md#opt-in-production-controls) and `src/dl/productionControls.ts`.
 
 ## Context
 

@@ -69,7 +69,8 @@ function actsFor(film: Film, format: DeliveryFormat, library: AudioLibrary, comp
   const end = delivery.totalFrames / film.fps;
   const storyEnd = delivery.storyFrames / film.fps;
   const single: Act[] = [{ role: format === "reel" ? "reel" : "hook", from: 0, to: end }];
-  if (format === "reel" && candidates(single[0], 0, 1, film, format, library).length) return single;
+  if ((format === "reel" || (cuts.length === 1 && !delivery.card)) &&
+      candidates(single[0], 0, 1, film, format, library).length) return single;
   const last = cuts[cuts.length - 1];
   const plans: Act[][] = [];
   if (cuts.length > 1) {
@@ -157,8 +158,8 @@ export function defaultEffects(film: Film, format: DeliveryFormat, library: Audi
 // Preserves owner audio and fills whichever of music and sound effects the film lacks with stable library choices.
 export function scoreDefaultSoundtrack(film: Film, format: DeliveryFormat, library: AudioLibrary = loadAudioLibrary()): Film {
   const base = withoutGenerated(film);
-  const needsMusic = !hasExplicitMusic(base);
-  const needsEffects = !hasExplicitEffects(base);
+  const needsMusic = base.production?.music !== "off" && !hasExplicitMusic(base);
+  const needsEffects = base.production?.sfx !== "off" && !hasExplicitEffects(base);
   if (!needsMusic && !needsEffects) return base;
   const cachedLibrary: AudioLibrary = { ...library, items: library.items.filter((item) => verifyAudioItem(item).status === "valid") };
   const fade = Math.round((format === "reel" ? 1.5 : 3) * film.fps);

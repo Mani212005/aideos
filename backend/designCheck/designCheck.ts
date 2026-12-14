@@ -286,8 +286,9 @@ function checkAudioLock(film: Film, findings: DesignFinding[]): void {
   const shotFrames = Math.round(film.shots.reduce((sum, s) => sum + s.dur, 0) * fps);
   const scene = film.scene;
   if (scene && Math.abs(scene.durationFrames - shotFrames) > 2) {
-    findings.push({ rule: "audio-lock", severity: "error", where: "scene", message: `scene runs ${scene.durationFrames} frames but the shots add up to ${shotFrames}; derive both from the measured narration.` });
+    findings.push({ rule: "audio-lock", severity: "error", where: "scene", message: `scene runs ${scene.durationFrames} frames but the shots add up to ${shotFrames}; derive both from the film's time source.` });
   }
+  if (film.production?.voice === "off") return;
   // Unnarrated shots at the very end (an editor's closing footage) play after the voice has
   // finished, so they do not unlock anything: the narration is compared with the shots before them.
   let tail = film.shots.length;
@@ -555,7 +556,7 @@ export function checkFilmDesign(raw: unknown, context: DesignCheckContext = {}):
 
   let clips = 0;
   const scene = film.scene;
-  const formats = context.formats ?? ["long", "reel"];
+  const formats = context.formats ?? film.production?.formats ?? ["long", "reel"];
   findings.push(...checkCaptionPlacements(film, scene, undefined, film, formats));
   const assets: EnvironmentAsset[] = scene ? [...(scene.background ? [scene.background] : []), ...(scene.props ?? [])] : [];
   if (scene) {
@@ -652,13 +653,14 @@ export function checkFilmDesignById(filmId: string): DesignReport {
   if (!fs.existsSync(file)) throw new Error(`no film at ${path.relative(REPO_ROOT, file)}`);
   const film = parseFilm(JSON.parse(fs.readFileSync(file, "utf8")));
   const pkg = resolvePackageDir(filmId);
-  const narrator = narratorContext(pkg);
+  const narrator = film.production?.voice === "off" ? {} : narratorContext(pkg);
   const lookFile = path.join(pkg, "design", "look.json");
   if (!fs.existsSync(lookFile)) return checkFilmDesign(film, narrator);
   const parsed = safeParseLookPlan(JSON.parse(fs.readFileSync(lookFile, "utf8")));
   if (!parsed.success) return checkFilmDesign(film, narrator);
   const wordsFile = path.join(pkg, "voiceover_words.json");
-  const words: TimedWord[] = fs.existsSync(wordsFile) ? JSON.parse(fs.readFileSync(wordsFile, "utf8")).words ?? [] : [];
+  const words: TimedWord[] = film.production?.voice !== "off" && fs.existsSync(wordsFile)
+    ? JSON.parse(fs.readFileSync(wordsFile, "utf8")).words ?? [] : [];
   const designFile = path.join(pkg, "design", "design.json");
   let designCamera: Array<{ at: string | number; focus?: string }> = [];
   try {

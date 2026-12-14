@@ -25,6 +25,7 @@ const FRAME_SAMPLES = 480;
 
 export type MusicUnderVoice =
   | { status: "absent" }
+  | { status: "voice-disabled" }
   | { status: "unavailable"; reason: string }
   | { status: "measured"; gapDb: number; minimumGapDb: number; worstTimeSec: number; speechWindows: number };
 
@@ -145,6 +146,7 @@ export async function mixFilmAudioNatively(film: Film, format: DeliveryFormat, o
 
 // Renders both buses through the production mixer so trims, envelopes, retiming, ducking and chapter overlaps match delivery.
 export async function measureMusicUnderVoice(film: Film, format: DeliveryFormat, onProgress?: (message: string) => void): Promise<MusicUnderVoice> {
+  if (film.production?.voice === "off") return { status: "voice-disabled" };
   const soundtrack = normalizeFilmSoundtrack(film);
   if (!soundtrack.sections.length && !film.audioClips?.some((clip) => clip.channel === "music")) return { status: "absent" };
   const blocker = nativeStemBlocker(film, format);

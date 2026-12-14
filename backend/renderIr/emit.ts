@@ -1686,7 +1686,7 @@ function build(input: EmitInput, width_: LayoutCtx["width_"], metrics: LayoutCtx
   }
 
   // The chapter rail (Film.tsx `Rail`), until the end card; left out, like Film.tsx leaves it out, when `showRail` is false.
-  if (input.showRail !== false) {
+  if (input.showRail ?? film.production?.chapterRail !== "off") {
     const railSize = 16 * (format === "long" ? 1.4 : 1) * layout.k * 0.75;
     const railFont = monoId(400);
     const railLine = metrics(railFont, railSize).height;

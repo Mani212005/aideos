@@ -20,6 +20,11 @@ export const AGENT_NAMES: readonly AgentName[] = ["claude", "agy", "codex", "ope
 export const DEFAULT_ROUNDS = 6;
 export const DEFAULT_TARGET = 9.0;
 
+// Names the format a run checks first: long for legacy and two-format runs, else the one selected format.
+export function firstCheckFormat(formats: CheckFormat[] | undefined): CheckFormat {
+  return formats?.length === 1 ? formats[0] : "long";
+}
+
 /** An error whose message is already the one clear line (plus the fix) a user should read. */
 export class AllCheckError extends Error {}
 
@@ -45,6 +50,8 @@ export interface AllCheckConfig {
   schema: "aideos.all-check.config/1";
   slug: string;
   reference?: string;
+  /** Omitted for legacy runs, which require both formats. */
+  formats?: CheckFormat[];
   rounds: number;
   target: number;
   /** The agent doing the fixing: the originating session itself (inSession) or a replacement started because that session was gone. */
@@ -131,6 +138,7 @@ export interface AllCheckResult {
   target: number;
   roundBudget: number;
   roundsUsed: number;
+  formats?: CheckFormat[];
   reference?: string;
   agent: string;
   /** The round the verdict is taken from (the passing re-check of both, or the best round). */

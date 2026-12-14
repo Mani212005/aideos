@@ -337,7 +337,7 @@ export function compileDesign(
     sceneId: film.id,
     fps,
     durationFrames: cues.durationFrames,
-    audioSource: film.voiceover?.src ?? "",
+    audioSource: film.voiceover?.src ?? (film.production?.voice === "off" ? "none" : ""),
     audioDurationMs: Math.round((film.voiceover?.durationSec ?? cues.durationFrames / fps) * 1000),
     sceneSize: { ...SCENE_SIZE },
     ...(camera ? { camera } : {}),

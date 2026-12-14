@@ -275,6 +275,9 @@ export async function runFormatRound(req: RoundRequest, round: number, config: A
   if (!fs.existsSync(rendered)) throw new AllCheckError(`no rendered video at ${rendered}`);
   const videoPath = path.join(dir, `${format}.mp4`);
   fs.copyFileSync(rendered, videoPath);
+  const renderSidecar = `${rendered}.render.json`;
+  if (fs.existsSync(renderSidecar)) fs.copyFileSync(renderSidecar, `${videoPath}.render.json`);
+  else fs.rmSync(`${videoPath}.render.json`, { force: true });
   const filmHash = hashFile(filmFile);
 
   const wordsFile = inputs.words;
@@ -379,7 +382,11 @@ export async function runRound(
       );
     }
   }
-  const formats: CheckFormat[] = req.format === "both" ? ["long", "reel"] : [req.format];
+  const selected: CheckFormat[] = config.formats ?? ["long", "reel"];
+  if (req.format !== "both" && !selected.includes(req.format)) {
+    throw new AllCheckError(`${req.format} is outside the selected all-check formats (${selected.join(", ")})`);
+  }
+  const formats = req.format === "both" ? selected : [req.format];
   const records: FormatRoundRecord[] = [];
   for (const format of formats) {
     records.push(await runFormatRound({ ...req, format }, round, config, deps));

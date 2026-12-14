@@ -141,7 +141,7 @@ rendering frames, so another renderer can use the same acceptance policy.
 
 ## Soundtrack
 
-Music and sound effects are compulsory on every video, and so is the end card (see [Compulsory finishing steps](WORKFLOW.md#compulsory-finishing-steps-every-video)). `runProduction` checks every requested format before the first frame renders and refuses, with a `ProductionError` at the render stage whose message names what is missing and the command that fixes it. The design stage warns when it could not assign the default music and effects (for example when the audio library is not cached).
+Music and sound effects are compulsory on every video, and so is the end card, unless the film's [production controls](#opt-in-production-controls) switch one off (see [Compulsory finishing steps](WORKFLOW.md#compulsory-finishing-steps-every-video)). `runProduction` checks every requested format before the first frame renders and refuses, with a `ProductionError` at the render stage whose message names what is missing and the command that fixes it. The design stage warns when it could not assign the default music and effects (for example when the audio library is not cached).
 
 `Film.soundtrack` records music sections, measured narration intervals, mix levels,
 sound effects, and credits. The native emitter resolves them into the audio plan `aideos-encode` mixes (`resolveAudio` in `backend/renderIr/emit.ts`), and the Studio preview mixes the same audio plan natively (`docs/NATIVE_RENDERER.md`, section "The Studio preview"). The [workflow soundtrack overview](WORKFLOW.md#2-soundtrack-mixing) links to the full
@@ -476,6 +476,46 @@ clipping, or more than two and a half seconds of silence during the story.
 
 `analyseAudio` and `contactSheet` in `backend/pipeline/render.ts` are exported, so the same checks
 can be run against any file.
+
+## Opt-in production controls
+
+`aideos film --script-file screenplay.md --production production.json` takes an optional JSON file
+for the film. `aideos direct` takes the same flag. For `aideos_produce_film`, pass the object as
+`production`. A normal resume takes the saved choices when the object is omitted. A new object
+replaces the previous choices, and `--no-resume` with no object starts from the defaults.
+
+```json
+{
+  "timeSource": { "kind": "shots", "seconds": [4, 6, 5] },
+  "voice": "off",
+  "captions": "off",
+  "music": "on",
+  "sfx": "off",
+  "background": "textured",
+  "cta": "off",
+  "chapterRail": "off",
+  "formats": ["long"]
+}
+```
+
+Shot timing uses one duration in seconds per screenplay section in document order. Tag the sections
+as `## SHOT 1 - Title`, `## SHOT 2 - Title`, and so on. Use `[VISUAL]` and `[ON SCREEN]` in each shot.
+Intake refuses a shot-timed script with `[NARRATION]` text, which includes every plain-text story,
+because voice-off films would drop those words. Move them into `[ON SCREEN]` or select narration timing.
+Shot timing and `voice: "off"` are selected together. Narrated productions use
+`{ "kind": "narration" }` or omit the time source. Voice-off films have no narration captions.
+Time motion for shot-timed films with frame or shot cues such as `beat-02+15`.
+
+Supply a score with `--music` or author the soundtrack in the design. The default scorer fills
+missing enabled music and effects. An explicit off choice is checked against the manifest at delivery.
+Select a plain ground with `{ "plain": "Your reason for a solid ground." }`. A textured ground uses
+the existing texture and coverage check. An omitted CTA uses the shared settings. Selecting
+`cta: "off"` delivers the story without extra CTA frames. `formats` accepts `long`, `reel`, or both.
+
+Run `aideos all-check <slug>` to review the selected outputs (round order: [REVIEW.md](REVIEW.md#3-the-whole-check-in-your-own-agent-session-aideos-all-check), step 4). Reviews of an explicitly disabled
+caption track verify the native render sidecar against the film and the complete MP4. Gemini also
+checks the picture and sound, including visible cue timing against the music in a music-led cut.
+Keep the render sidecar with the export when passing the MP4 to a separate measured review.
 
 ## Preserve owner caption placement
 
