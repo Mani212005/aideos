@@ -152,7 +152,8 @@ Studio Start, `aideos render`, `aideos reel` and the default `--final-export` pa
 `<Title> - Vertical.mp4`. Changed MP4s go in `Versions/` with their full SHA-256 in the filename.
 An identical export reuses its existing path. If two titles resolve to the same portable
 directory name, the second uses a stable suffix derived from its film ID and title.
-The MP4 carries the original title.
+The MP4 carries the original title. A film with production controls also gets `<file>.render.json`
+beside its master, recording the delivered bytes, so `aideos review` can match the master to its film.
 
 Studio's Delivery receipt and the terminal output give the exact title, absolute path,
 SHA-256, runtime and evidence location. Evidence is under the library's hidden `.aideos/evidence/`

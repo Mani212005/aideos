@@ -429,7 +429,13 @@ export function createRenderJob(
       await cleanup();
       checkCancelled();
       if (request.delivery) {
-        output = await deliverMaster(request.film.id, request.delivery.title, attemptRequest.outPath, request.format, controller.signal);
+        const delivered = await deliverMaster(request.film.id, request.delivery.title, attemptRequest.outPath, request.format, controller.signal);
+        output = delivered;
+        if (request.film.production) {
+          const { delivery, ...facts } = delivered;
+          const record = JSON.parse(fs.readFileSync(`${attemptRequest.outPath}.render.json`, "utf8")) as Record<string, unknown>;
+          fs.writeFileSync(`${delivered.path}.render.json`, JSON.stringify({ ...record, outputHash: delivery.sha256, output: facts }, null, 2) + "\n");
+        }
         fs.rmSync(attemptDir, { recursive: true, force: true });
         move("done");
         return { output, master, filmHash };
