@@ -13,7 +13,11 @@ audio, asks the backend to check its disk budget, renders, masters audio, probes
 then writes `<output>.render.json`. That sidecar records the prepared film's canonical SHA-256 hash,
 requested profile policy, the renderer that drew the file (`renderer`: `native`), a per-setting `profileSettingsApplied` map, and probed video stream facts
 (codec, pixel format and color range). This is input provenance, not an acceptance verdict or a hash
-of external footage, fonts or audio assets.
+of external footage, fonts or audio assets. For a film with production controls the sidecar also
+records the `production` controls, the SHA-256 of the MP4 (`outputHash`) and any partial `frames`
+range. `matchesProductionRender` accepts a file only when its native, full-length sidecar matches the
+film hash, format and current file bytes. A delivered master gets its own sidecar with the delivered
+hash ([Final delivery](WORKFLOW.md#final-delivery)).
 
 `RENDER_PROFILES` is the shared policy table for `draft`, `review` and `final`. All currently request
 lossless intermediates, H.264 CRF 16, limited-range yuv420p and AAC at 320 kbps. The native
