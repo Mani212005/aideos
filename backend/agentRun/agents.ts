@@ -1,10 +1,11 @@
 /**
- * File Description: The coding agents the studio can run for a task, and how to run each one headless and confined to the
- * studio's aideos MCP tools: which of them are installed, the exact command line for one task, and a plain hint when a run
- * fails for a model or credential reason.
+ * File Description: The coding agents the studio can run for a task, and how to run each one-shot agent headless and confined
+ * to the studio's aideos MCP tools: which of them are installed, the exact command line for one task, and a plain hint when a
+ * run fails for a model or credential reason. Antigravity does not run as a command line: its launch row is in launchTable.ts.
  * Inputs and outputs: agent id, task prompt, studio MCP url, scratch folder, optional model, PATH -> spawnable command lines,
  * filtered child environments, the installed agent list and failure hints.
- * Used by: backend/agentRun/runner.ts, backend/agentRun/agentRun.test.ts.
+ * Used by: backend/agentRun/runner.ts, backend/agentRun/oneShotDriver.ts, backend/agentRun/launchTable.ts,
+ * backend/agentRun/acpDriver.ts, backend/agentRun/agentRun.test.ts.
  */
 
 import { environment } from "../env";
@@ -60,6 +61,9 @@ export function agentEnvironment(agent: RunAgent, env: NodeJS.ProcessEnv): NodeJ
   return Object.fromEntries(Object.entries(env).filter(([name]) => !blocked.includes(name.toUpperCase())));
 }
 
+/** The agents run as one headless command (the rest are driven over ACP, see launchTable.ts). */
+export type OneShotAgent = Exclude<RunAgent, "agy">;
+
 /** True for a known agent id. */
 export function isRunAgent(value: unknown): value is RunAgent {
   return typeof value === "string" && (RUN_AGENTS as readonly string[]).includes(value);
@@ -89,12 +93,8 @@ function writeConfig(scratch: string, name: string, value: unknown): string {
   return file;
 }
 
-/**
- * The command that runs one task through an agent, confined to the aideos MCP tools: no shell, no file edits, and an empty
- * scratch folder as its working directory. Antigravity keeps MCP servers only in its global config, so its run relies on
- * `agyServerCommand` having registered the studio endpoint first.
- */
-export function agentCommand(agent: RunAgent, prompt: string, options: AgentCommandOptions): AgentCommand {
+/** The command that runs one task through a one-shot agent, confined to the aideos MCP tools: no shell, no file edits, and an empty scratch folder as its working directory. */
+export function agentCommand(agent: OneShotAgent, prompt: string, options: AgentCommandOptions): AgentCommand {
   const { mcpUrl, scratch, model } = options;
   const modelArgs = model ? ["--model", model] : [];
   if (agent === "claude") {
@@ -113,19 +113,11 @@ export function agentCommand(agent: RunAgent, prompt: string, options: AgentComm
       env: {},
     };
   }
-  if (agent === "agy") {
-    return { cmd: "agy", args: ["-p", prompt, "--sandbox", "--dangerously-skip-permissions", ...modelArgs], env: {} };
-  }
   const config = writeConfig(scratch, "opencode.json", {
     mcp: { aideos: { type: "remote", url: mcpUrl, enabled: true } },
     permission: { edit: "deny", bash: "deny", webfetch: "deny" },
   });
   return { cmd: "opencode", args: ["run", ...modelArgs, "--dir", scratch, prompt], env: { OPENCODE_CONFIG: config } };
-}
-
-/** The command that points Antigravity's global "aideos" MCP server at this studio. It carries no secret, so it never goes stale. */
-export function agyServerCommand(mcpUrl: string): AgentCommand {
-  return { cmd: "agy", args: ["mcp", "add", "aideos", mcpUrl], env: {} };
 }
 
 /** The agents whose program is on PATH, in the studio's display order. */

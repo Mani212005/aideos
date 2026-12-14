@@ -1,34 +1,42 @@
 /**
  * File Description: The studio-run agent. The owner picks one installed coding agent in the Agent sheet; every task the
- * studio sends then starts that agent at once in its headless mode, in an empty scratch folder, confined to the studio's
- * aideos MCP tools. Tasks run one at a time in order. Status is the process itself (idle or running a task), never a guess
- * from check-in times, and the task's state in the task queue follows the process: claimed when it starts, completed or
- * failed when it exits.
- * Inputs and outputs: the agent choice (kept in .aideos/agent.json) and tasks from the dispatcher -> agent processes, task
- * queue transitions (which the task queue reports on the trace bus), and the status the Agent sheet shows.
+ * studio sends then starts that agent at once, in an empty scratch folder, confined to the studio's aideos MCP tools, through
+ * the driver that fits the agent (ACP for Antigravity, one headless command for the others). Tasks run one at a time in order.
+ * Status is the run itself (idle or running a task), never a guess from check-in times, and the task's state in the task queue
+ * follows the run: claimed when it starts, completed or failed when it ends. What the agent does while it runs (its messages,
+ * tool calls and refused requests) goes to the trace bus and the activity the Agent sheet shows.
+ * Inputs and outputs: the agent choice (kept in .aideos/agent.json) and tasks from the dispatcher -> agent runs, task queue
+ * transitions (which the task queue reports on the trace bus), trace steps, and the status the Agent sheet shows.
  * Used by: backend/agentBridge/dispatcher.ts, backend/agentRun/mcpRoute.ts, editor/vite.config.ts,
  * backend/agentRun/agentRun.test.ts.
  */
 
 import { environment } from "../env";
 
-import { spawn, type ChildProcess } from "node:child_process";
 import fs from "node:fs";
 import type { AddressInfo } from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { taskQueue } from "../agentBridge/taskQueue";
-import { execFileSyncBounded } from "../proc";
-import { agentCommand, agentEnvironment, agyServerCommand, installedAgents, isRunAgent, runFailureHint, RUN_AGENT_LABEL, type AgentCommand, type RunAgent } from "./agents";
+import { traceBus, type TraceStatus } from "../agentBridge/traceBus";
+import { acpDriver } from "./acpDriver";
+import { removeStaleAgyServerOnce } from "./agyMigration";
+import { installedAgents, isRunAgent, runFailureHint, RUN_AGENT_LABEL, type RunAgent } from "./agents";
+import type { AgentDriver, RunEvent, RunStop } from "./driver";
+import { acpLaunchFor } from "./launchTable";
+import { oneShotDriver } from "./oneShotDriver";
 
 /** Longest a single task may run before it is stopped. */
 export const RUN_TIMEOUT_MS = 30 * 60 * 1000;
-/** Longest the Antigravity server registration may take. */
-const REGISTER_TIMEOUT_MS = 60 * 1000;
+/** How long a cancelled ACP run has to end by itself before its process group is stopped. */
+const CANCEL_WAIT_MS = 10 * 1000;
+/** Longest an ACP agent may stay silent before it is treated as dead. */
+const IDLE_TIMEOUT_MS = 15 * 60 * 1000;
 const KILL_GRACE_MS = 5000;
 const ACTIVITY_KEEP = 60;
 const CONFINED_EVENT_TYPES: ReadonlySet<string> = new Set(["design_film"]);
-const OUTPUT_KEEP = 4000;
+/** How many characters of the agent's own words one trace step keeps. */
+const TRACE_TEXT_KEEP = 600;
 
 /** A task handed to the agent. */
 export interface RunTask {
@@ -44,8 +52,10 @@ export interface RunResult {
   ok: boolean;
   /** The process exit code; null when it never started or was stopped by a signal. */
   exitCode: number | null;
-  /** The last lines the agent printed. */
+  /** The last lines the agent said or printed. */
   summary: string;
+  /** Why the run ended, when the driver knows. */
+  stop?: RunStop;
   /** What to do about a model or login failure, when the output shows one. */
   hint?: string;
   cancelled?: boolean;
@@ -86,6 +96,10 @@ export interface RunnerDeps {
   timeoutMs?: number;
   /** How long a stopped agent has to exit after SIGTERM before it is killed. */
   killGraceMs?: number;
+  /** How long a cancelled ACP agent has to end its prompt before its process group is stopped. */
+  cancelWaitMs?: number;
+  /** Longest an ACP agent may stay silent before the run is stopped. */
+  idleTimeoutMs?: number;
 }
 
 // The host agents reach the studio on: loopback for a wildcard or loopback bind, the bound address itself for a specific interface.
@@ -96,71 +110,17 @@ function studioHost(address: string): string {
   return plain.includes(":") ? `[${plain}]` : plain;
 }
 
-// Keeps the last `max` characters of a growing text.
-function tail(text: string, max: number): string {
-  return text.length > max ? text.slice(-max) : text;
-}
-
-// Signals a private POSIX process group, or checks for surviving members with signal 0.
-function signalGroup(pid: number | undefined, signal: "SIGTERM" | "SIGKILL" | 0): boolean {
-  if (!pid) return false;
-  try {
-    return process.kill(-pid, signal);
-  } catch (error) {
-    return signal === 0 && (error as NodeJS.ErrnoException).code === "EPERM";
-  }
-}
-
-// Stops the whole agent tree. Windows uses taskkill because negative PIDs are a POSIX feature.
-function signalTree(child: ChildProcess, signal: "SIGTERM" | "SIGKILL"): void {
-  if (process.platform !== "win32") {
-    signalGroup(child.pid, signal);
-    return;
-  }
-  if (!child.pid || child.exitCode !== null || child.signalCode !== null) return;
-  try {
-    execFileSyncBounded("taskkill", ["/PID", String(child.pid), "/T", "/F"], { stdio: "ignore", windowsHide: true, timeout: 1000 });
-  } catch {
-    child.kill(signal);
-  }
-}
-
-const activeAgentStops = new Set<() => void>();
-// The signals Studio re-sends after its own cleanup; the default action ends node without an "exit" event.
-const SHUTDOWN_SIGNALS = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
-
-// Stops every active agent before the host exits or re-sends its shutdown signal.
-function stopAgentsOnShutdown(signal: NodeJS.Signals | number): void {
-  for (const stop of activeAgentStops) stop();
-  if (typeof signal === "string" && process.listenerCount(signal) === 0) {
-    // Outside Studio there may be no host handler to re-send the signal after this once-listener.
-    setImmediate(() => process.kill(process.pid, signal));
-  }
-}
-
-// Shares one set of shutdown hooks across the agent groups, only while a group is active.
-function trackAgentStop(stop: () => void): () => void {
-  if (activeAgentStops.size === 0) {
-    // Studio's handler re-sends the signal immediately, so this once-listener must run first.
-    for (const signal of SHUTDOWN_SIGNALS) process.prependOnceListener(signal, stopAgentsOnShutdown);
-    process.once("exit", stopAgentsOnShutdown);
-  }
-  activeAgentStops.add(stop);
-  // Removes the shutdown hooks when the last agent finishes.
-  return () => {
-    activeAgentStops.delete(stop);
-    if (activeAgentStops.size > 0) return;
-    for (const signal of SHUTDOWN_SIGNALS) process.removeListener(signal, stopAgentsOnShutdown);
-    process.removeListener("exit", stopAgentsOnShutdown);
-  };
-}
-
-// The task being run, how to stop its current process and whether the owner cancelled it.
+// The task being run, the signal that stops its agent and whether the owner cancelled it.
 interface Running {
   task: RunTask;
   startedAt: string;
-  stop?: () => void;
+  abort: AbortController;
   cancelled: boolean;
+}
+
+// Maps an agent tool status onto a trace step status.
+function traceStatusOf(status: "pending" | "in_progress" | "completed" | "failed"): TraceStatus {
+  return status === "completed" ? "done" : status === "failed" ? "failed" : "running";
 }
 
 /** The agent the studio runs for its tasks. */
@@ -179,6 +139,8 @@ export class AgentRunner {
   private readonly tmpDir: string;
   private readonly timeoutMs: number;
   private readonly killGraceMs: number;
+  private readonly cancelWaitMs: number;
+  private readonly idleTimeoutMs: number;
 
   // Plain fields rather than parameter properties: the editor build allows only erasable syntax.
   constructor(file: string, deps: RunnerDeps = {}) {
@@ -187,6 +149,8 @@ export class AgentRunner {
     this.tmpDir = deps.tmpDir ?? os.tmpdir();
     this.timeoutMs = deps.timeoutMs ?? RUN_TIMEOUT_MS;
     this.killGraceMs = deps.killGraceMs ?? KILL_GRACE_MS;
+    this.cancelWaitMs = deps.cancelWaitMs ?? CANCEL_WAIT_MS;
+    this.idleTimeoutMs = deps.idleTimeoutMs ?? IDLE_TIMEOUT_MS;
     this.choice = this.load();
   }
 
@@ -278,7 +242,7 @@ export class AgentRunner {
   cancel(): boolean {
     if (!this.current) return false;
     this.current.cancelled = true;
-    this.current.stop?.();
+    this.current.abort.abort();
     return true;
   }
 
@@ -317,8 +281,10 @@ export class AgentRunner {
     }
     const choice = this.choice!;
     const startedAt = new Date().toISOString();
-    const current: Running = { task, startedAt, cancelled: false };
+    const current: Running = { task, startedAt, abort: new AbortController(), cancelled: false };
     this.current = current;
+    const driver: AgentDriver = acpLaunchFor(choice.agent) ? acpDriver : oneShotDriver;
+    const trace = this.traceFor(task);
     let scratch: string | undefined;
     let result: RunResult;
     try {
@@ -328,25 +294,34 @@ export class AgentRunner {
       scratch = fs.mkdtempSync(path.join(this.tmpDir, "aideos-task-"));
       const mcpUrl = this.mcpUrl()!;
       if (choice.agent === "agy") {
-        const registered = await this.exec(choice.agent, agyServerCommand(mcpUrl), scratch, REGISTER_TIMEOUT_MS);
-        if (registered.code !== 0 && !current.cancelled) throw new Error(`could not register the studio with Antigravity: ${registered.output.trim().split("\n").slice(-3).join(" ")}`);
+        const note = await removeStaleAgyServerOnce(this.env, path.join(path.dirname(this.file), "agy-global-mcp-cleaned"));
+        if (note) this.record(note);
       }
-      const ran = current.cancelled ? { code: null, output: "" } : await this.exec(choice.agent, agentCommand(choice.agent, task.prompt, { mcpUrl, scratch, model: choice.model }), scratch, this.timeoutMs);
+      const ran = current.cancelled
+        ? { ok: false, stop: "cancelled" as const, exitCode: null, output: "", hint: undefined }
+        : await driver.run(
+            { agent: choice.agent, prompt: task.prompt, mcpUrl, scratch, model: choice.model, env: this.env, timeoutMs: this.timeoutMs, killGraceMs: this.killGraceMs, cancelWaitMs: this.cancelWaitMs, idleTimeoutMs: this.idleTimeoutMs },
+            trace.onEvent,
+            current.abort.signal,
+          );
+      trace.finish(ran.stop);
       const cancelled = current.cancelled;
-      const ok = ran.code === 0 && !cancelled;
-      const hint = ok || cancelled ? null : runFailureHint(choice.agent, ran.output, choice.model);
+      const ok = ran.ok && !cancelled;
+      const hint = ok || cancelled ? null : (ran.hint ?? runFailureHint(choice.agent, ran.output, choice.model));
       const lines = ran.output.trim().split("\n").slice(-8).join("\n");
       result = {
         taskId: task.id,
         ok,
-        exitCode: ran.code,
-        summary: cancelled ? "cancelled in the studio" : lines || (ok ? "done" : `exited with code ${ran.code}`),
+        exitCode: ran.exitCode,
+        stop: cancelled ? "cancelled" : ran.stop,
+        summary: cancelled ? "cancelled in the studio" : lines || (ok ? "done" : ran.exitCode === null ? `stopped (${ran.stop})` : `exited with code ${ran.exitCode}`),
         ...(hint ? { hint } : {}),
         ...(cancelled ? { cancelled: true } : {}),
         endedAt: new Date().toISOString(),
       };
     } catch (err) {
-      result = { taskId: task.id, ok: false, exitCode: null, summary: err instanceof Error ? err.message : String(err), endedAt: new Date().toISOString() };
+      trace.finish("error");
+      result = { taskId: task.id, ok: false, exitCode: null, stop: "error", summary: err instanceof Error ? err.message : String(err), endedAt: new Date().toISOString() };
     } finally {
       if (scratch) fs.rmSync(scratch, { recursive: true, force: true });
     }
@@ -361,86 +336,36 @@ export class AgentRunner {
     }
   }
 
-  // Runs one agent process group to the end, keeping the tail of its output.
-  private exec(agent: RunAgent, command: AgentCommand, cwd: string, timeoutMs: number): Promise<{ code: number | null; output: string }> {
-    return new Promise((resolve) => {
-      let output = "";
-      let child: ChildProcess;
-      try {
-        child = spawn(command.cmd, command.args, {
-          cwd,
-          detached: process.platform !== "win32",
-          env: agentEnvironment(agent, { ...this.env, ...command.env }),
-          stdio: ["ignore", "pipe", "pipe"],
-        });
-      } catch (err) {
-        resolve({ code: null, output: `${command.cmd} could not start: ${err instanceof Error ? err.message : String(err)}` });
-        return;
-      }
-      let escalation: ReturnType<typeof setTimeout> | undefined;
-      let closed: { code: number | null } | undefined;
-      let stopping = false;
-      let forced = false;
-      let timedOut = false;
-
-      // Releases timers and the Studio shutdown hook before the next task starts.
-      const finish = (code: number | null, summary = output) => {
-        clearTimeout(deadline);
-        clearTimeout(escalation);
-        untrack();
-        if (this.current?.stop === stop) this.current.stop = undefined;
-        resolve({ code: timedOut ? null : code, output: summary });
-      };
-      // Kills surviving descendants and releases their pipes so they cannot hold the Studio open.
-      const forceStop = () => {
-        if (forced) return;
-        forced = true;
-        clearTimeout(escalation);
-        escalation = undefined;
-        signalTree(child, "SIGKILL");
-        child.stdout?.destroy();
-        child.stderr?.destroy();
-        if (closed) finish(closed.code);
-      };
-      // Gives descendants time to exit, even if the leader closes its pipes first.
-      const stop = () => {
-        if (stopping) return;
-        stopping = true;
-        clearTimeout(deadline);
-        signalTree(child, "SIGTERM");
-        escalation = setTimeout(forceStop, this.killGraceMs);
-      };
-      if (this.current) this.current.stop = stop;
-      // The host may exit on the same signal, so the normal grace timer cannot run during shutdown.
-      const untrack = trackAgentStop(() => {
-        stop();
-        forceStop();
-      });
-
-      // Retains a bounded tail across stdout and stderr.
-      const keep = (chunk: Buffer) => {
-        output = tail(output + chunk.toString("utf8"), OUTPUT_KEEP);
-      };
-      child.stdout?.on("data", keep);
-      child.stderr?.on("data", keep);
-      const deadline = setTimeout(() => {
-        timedOut = true;
-        output = tail(`${output}\nstopped after ${Math.round(timeoutMs / 60000)} min`, OUTPUT_KEEP);
-        stop();
-      }, timeoutMs);
-      child.once("error", (err) => {
-        if (!child.pid) finish(null, `${command.cmd} could not start: ${err.message}`);
-      });
-      child.once("exit", () => {
-        if (!stopping && process.platform !== "win32") signalTree(child, "SIGKILL");
-      });
-      child.once("close", (code) => {
-        if (!child.pid) return; // The spawn error was already reported.
-        closed = { code };
-        if (escalation && process.platform !== "win32" && signalGroup(child.pid, 0)) return;
-        finish(code);
-      });
-    });
+  // Sends what a driver reports to the trace bus and the activity the Agent sheet shows; finish() closes the run's last open message.
+  private traceFor(task: RunTask): { onEvent: (event: RunEvent) => void; finish: (stop: RunStop) => void } {
+    const base = { phase: "authoring", source: "agent", filmId: task.filmId } as const;
+    let said = "";
+    let sayCount = 0;
+    // Records the agent's words since the last tool call as one trace step.
+    const flush = (): void => {
+      const text = said.trim();
+      said = "";
+      if (!text) return;
+      traceBus.recordStep({ ...base, id: `agent-${task.id}-say-${++sayCount}`, title: "Agent message", description: text.slice(0, TRACE_TEXT_KEEP), status: "done", metadata: { taskId: task.id } });
+    };
+    return {
+      onEvent: (event) => {
+        if (event.type === "text") {
+          said += event.text;
+        } else if (event.type === "tool") {
+          flush();
+          traceBus.recordStep({ ...base, id: `agent-${task.id}-tool-${event.id}`, title: event.title.slice(0, 160), status: traceStatusOf(event.status), metadata: { taskId: task.id, toolCallId: event.id } });
+        } else if (event.type === "blocked") {
+          flush();
+          const title = event.title.slice(0, 160);
+          this.record(`refused: ${title}`);
+          traceBus.recordStep({ ...base, id: `agent-${task.id}-refused-${++sayCount}`, title: `Refused: ${title}`, description: "The studio lets this agent use only its own aideos tools.", status: "failed", metadata: { taskId: task.id, refused: true } });
+        } else if (event.type === "note") {
+          this.record(event.text);
+        }
+      },
+      finish: flush,
+    };
   }
 }
 

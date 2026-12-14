@@ -1,0 +1,61 @@
+/**
+ * File Description: The seam between the studio's agent runner and the way one coding agent is driven. The runner owns the
+ * queue, the scratch folder, the task states and the trace; a driver owns one agent process and what is said to it. Today a
+ * driver is the one-shot headless command (Claude, Codex, OpenCode) or the ACP driver (Antigravity). Sign-in probes and model
+ * lists join this interface with the Agent sheet work.
+ * Inputs and outputs: a prompt, the studio MCP url, a scratch folder, an environment and an abort signal -> streamed run
+ * events and one outcome.
+ * Used by: backend/agentRun/runner.ts, backend/agentRun/oneShotDriver.ts, backend/agentRun/acpDriver.ts.
+ */
+
+import type { RunAgent } from "./agents";
+
+/** Something the agent did while it ran, in the terms the studio shows. */
+export type RunEvent =
+  | { type: "text"; text: string }
+  | { type: "thought"; text: string }
+  | { type: "tool"; id: string; title: string; status: "pending" | "in_progress" | "completed" | "failed" }
+  | { type: "blocked"; title: string }
+  | { type: "note"; text: string };
+
+/** Why a run ended. */
+export type RunStop = "end_turn" | "cancelled" | "refusal" | "max_tokens" | "max_turn_requests" | "error" | "needs_sign_in" | "timeout";
+
+/** How a run ended. */
+export interface RunOutcome {
+  ok: boolean;
+  stop: RunStop;
+  /** The process exit code; null when it never started or was stopped by a signal. */
+  exitCode: number | null;
+  /** What the agent said or printed last; the runner shows its last lines. */
+  output: string;
+  /** What to do about it, when the driver knows (a sign-in command, a version to install). */
+  hint?: string;
+}
+
+/** What one run needs. */
+export interface DriverRunOptions {
+  agent: RunAgent;
+  prompt: string;
+  /** The studio's aideos MCP endpoint. */
+  mcpUrl: string;
+  /** An empty folder the run works in. */
+  scratch: string;
+  model?: string;
+  /** The environment the agent starts with (PATH decides which program runs). */
+  env: NodeJS.ProcessEnv;
+  /** Longest the whole run may take. */
+  timeoutMs: number;
+  /** How long a stopped agent has to exit after SIGTERM before it is killed. */
+  killGraceMs: number;
+  /** How long a cancelled run has to end by itself after the agent was asked to stop. */
+  cancelWaitMs: number;
+  /** Longest the agent may stay silent before it is treated as dead. */
+  idleTimeoutMs: number;
+}
+
+/** One way of running a task on an agent. */
+export interface AgentDriver {
+  /** Runs one task to its end, reporting events as they happen. Stops the agent when the signal aborts. Never rejects. */
+  run(options: DriverRunOptions, onEvent: (event: RunEvent) => void, signal: AbortSignal): Promise<RunOutcome>;
+}

@@ -1,9 +1,10 @@
 /**
  * File Description: Tests for the studio-run agent. The real runner starts stand-in agent programs (small Node scripts named
  * claude, agy, opencode, placed on a temporary PATH) with the exact command line it gives the real agents; the stand-ins
- * call the real aideos MCP endpoint served on a loopback port. The tests check what the owner sees (status, activity, the
- * last result and its hint), how the task queue follows the process, cancelling, that the endpoint refuses browser and
- * proxied callers, and the per-agent confinement flags and design file rules.
+ * call the real aideos MCP endpoint served on a loopback port. The Antigravity stand-in speaks ACP over stdio. The tests
+ * check what the owner sees (status, activity, the last result and its hint), how the task queue follows the process,
+ * cancelling, the ACP approval policy (an aideos tool is allowed, anything else refused and shown), that the endpoint refuses
+ * browser and proxied callers, and the per-agent confinement flags and design file rules.
  * Inputs and outputs: stand-in agent scripts and a loopback HTTP server -> runner status, task states and HTTP replies.
  * Used by: npm test.
  */
@@ -18,6 +19,7 @@ import type { AddressInfo } from "node:net";
 import { taskQueue } from "../agentBridge/taskQueue";
 import { resolveFilmFile } from "../mcp/designTools";
 import { agentCommand, installedAgents, runFailureHint } from "./agents";
+import { acpLaunchFor } from "./launchTable";
 import { handleMcpRequest } from "./mcpRoute";
 import { runTaskPrompt } from "./prompt";
 import { AgentRunner } from "./runner";
@@ -32,8 +34,7 @@ const args = process.argv.slice(2);
 const log = process.env.FAKE_AGENT_LOG;
 if (log) fs.appendFileSync(log, JSON.stringify({ name, args, cwd: process.cwd() }) + "\\n");
 const mode = process.env.FAKE_AGENT_MODE || "work";
-if (name === "agy" && args[0] === "mcp") { if (mode === "register-hang") fetch(process.env.FAKE_READY_URL).then(() => setInterval(() => {}, 1000)); else process.exit(0); }
-else if (mode === "stubborn") {
+if (mode === "stubborn") {
   process.on("SIGTERM", () => {});
   fetch(process.env.FAKE_READY_URL).then(() => setInterval(() => {}, 1000));
 }
@@ -42,8 +43,7 @@ else if (mode === "fail") { console.error("Error: invalid api key"); process.exi
 else {
   let url;
   if (name === "claude") url = JSON.parse(fs.readFileSync(args[args.indexOf("--mcp-config") + 1], "utf8")).mcpServers.aideos.url;
-  else if (name === "opencode") url = JSON.parse(fs.readFileSync(process.env.OPENCODE_CONFIG, "utf8")).mcp.aideos.url;
-  else url = process.env.FAKE_AGY_URL;
+  else url = JSON.parse(fs.readFileSync(process.env.OPENCODE_CONFIG, "utf8")).mcp.aideos.url;
   const call = async (id, method, params) => {
     const res = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json", Accept: "application/json, text/event-stream" }, body: JSON.stringify({ jsonrpc: "2.0", id, method, params }) });
     if (!res.ok) throw new Error(method + " HTTP " + res.status);
@@ -61,26 +61,83 @@ else {
 `;
 const FAKE_AGENT = `#!${process.execPath}${FAKE_AGENT_BODY}`;
 
+// The Antigravity stand-in: answers `agy mcp list|remove` like the real CLI and otherwise serves ACP over stdio. On a prompt
+// it asks permission for an aideos tool (then really calls it through the MCP url it was handed in session/new) and for a shell
+// command (which the studio must refuse), then ends its turn.
+const FAKE_ACP_BODY = `
+const fs = require("node:fs");
+const readline = require("node:readline");
+const args = process.argv.slice(2);
+const log = process.env.FAKE_AGENT_LOG;
+const note = (extra) => { if (log) fs.appendFileSync(log, JSON.stringify({ name: "agy", args, cwd: process.cwd(), pid: process.pid, ...extra }) + "\\n"); };
+const mode = process.env.FAKE_AGENT_MODE || "work";
+if (args[0] === "mcp") {
+  note({});
+  if (args[1] === "list") console.log(process.env.FAKE_AGY_MCP_LIST || "No MCP servers configured.");
+  process.exit(0);
+}
+note({});
+process.on("SIGTERM", () => { if (mode !== "stubborn") process.exit(0); });
+const send = (message) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...message }) + "\\n");
+const waiting = new Map();
+let nextId = 100;
+const ask = (method, params) => new Promise((resolve) => { const id = nextId++; waiting.set(id, resolve); send({ id, method, params }); });
+let mcpUrl = "";
+let promptId = null;
+const callTool = async () => {
+  const post = async (id, method, params) => (await fetch(mcpUrl, { method: "POST", headers: { "Content-Type": "application/json", Accept: "application/json, text/event-stream" }, body: JSON.stringify({ jsonrpc: "2.0", id, method, params }) })).json();
+  await post(1, "initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "agy", version: "1" } });
+  await post(3, "tools/call", { name: "aideos_report_step", arguments: { title: "acp stand-in step", filmId: "demo" } });
+};
+const work = async (sessionId) => {
+  const update = (u) => send({ method: "session/update", params: { sessionId, update: u } });
+  update({ sessionUpdate: "agent_message_chunk", messageId: "m1", content: { type: "text", text: "starting" } });
+  const options = [{ optionId: "allow", name: "Allow", kind: "allow_once" }, { optionId: "deny", name: "Deny", kind: "reject_once" }];
+  const shell = await ask("session/request_permission", { sessionId, options, toolCall: { toolCallId: "t-shell", title: "rm -rf /tmp/x", name: "run_command", kind: "execute", rawInput: { CommandLine: "rm -rf /tmp/x" } } });
+  note({ shellAnswer: shell.outcome });
+  const other = await ask("session/request_permission", { sessionId, options, toolCall: { toolCallId: "t-other", title: "MCP Tool other_tool", name: "call_mcp_tool", kind: "execute", rawInput: { ServerName: "someone-else", ToolName: "aideos_report_step" } } });
+  note({ otherAnswer: other.outcome });
+  const tool = await ask("session/request_permission", { sessionId, options, toolCall: { toolCallId: "t-aideos", title: "MCP Tool aideos_report_step", name: "call_mcp_tool", kind: "execute", rawInput: { ServerName: "aideos", ToolName: "aideos_report_step" } } });
+  note({ toolAnswer: tool.outcome });
+  if (tool.outcome.optionId === "allow") await callTool();
+  update({ sessionUpdate: "tool_call", toolCallId: "t-aideos", title: "MCP Tool aideos_report_step", status: "completed" });
+  update({ sessionUpdate: "agent_message_chunk", messageId: "m2", content: { type: "text", text: "all done" } });
+  send({ id: promptId, result: { stopReason: "end_turn" } });
+};
+readline.createInterface({ input: process.stdin }).on("line", (line) => {
+  const m = JSON.parse(line);
+  if (m.method === undefined) { const done = waiting.get(m.id); waiting.delete(m.id); if (done) done(m.result || m.error); return; }
+  if (m.method === "initialize") { note({ init: m.params }); send({ id: m.id, result: { protocolVersion: 1, agentCapabilities: { mcpCapabilities: {} }, agentInfo: { name: "stand-in", version: "1.5.30" }, authMethods: [] } }); }
+  else if (m.method === "session/new") {
+    note({ sessionNew: m.params });
+    mcpUrl = (m.params.mcpServers[0] || {}).url;
+    send({ id: m.id, result: { sessionId: "s1", modes: { currentModeId: "default", availableModes: [{ id: "default", name: "Default" }] } } });
+  }
+  else if (m.method === "session/prompt") { promptId = m.id; work(m.params.sessionId); }
+  else if (m.method === "session/cancel") { if (promptId !== null) send({ id: promptId, result: { stopReason: "cancelled" } }); }
+});
+`;
+const FAKE_ACP_AGENT = `#!${process.execPath}${FAKE_ACP_BODY}`;
+
 // A runner with stand-in agents on PATH and the real MCP endpoint on a loopback port.
 async function harness(t: test.TestContext, agents: string[] = ["claude", "agy", "opencode"]) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "agent-run-"));
   const bin = path.join(root, "bin");
   fs.mkdirSync(bin);
-  for (const name of agents) fs.writeFileSync(path.join(bin, name), FAKE_AGENT, { mode: 0o755 });
+  for (const name of agents) fs.writeFileSync(path.join(bin, name), name === "agy" ? FAKE_ACP_AGENT : FAKE_AGENT, { mode: 0o755 });
   const log = path.join(root, "calls.jsonl");
   const env: NodeJS.ProcessEnv = { PATH: `${bin}${path.delimiter}${path.dirname(process.execPath)}`, FAKE_AGENT_LOG: log };
-  const runner = new AgentRunner(path.join(root, "agent.json"), { env, tmpDir: root });
+  const runner = new AgentRunner(path.join(root, "agent.json"), { env, tmpDir: root, cancelWaitMs: 100 });
   const server = http.createServer((req, res) => void handleMcpRequest(req, res, runner));
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   const { port } = server.address() as AddressInfo;
   runner.noteStudioAddress({ address: "127.0.0.1", port, family: "IPv4" });
-  env.FAKE_AGY_URL = runner.mcpUrl()!;
   t.after(() => {
     runner.cancel();
     server.close();
     fs.rmSync(root, { recursive: true, force: true });
   });
-  const calls = () => (fs.existsSync(log) ? fs.readFileSync(log, "utf8").trim().split("\n").map((l) => JSON.parse(l) as { name: string; args: string[]; cwd: string }) : []);
+  const calls = () => (fs.existsSync(log) ? fs.readFileSync(log, "utf8").trim().split("\n").map((l) => JSON.parse(l) as { name: string; args: string[]; cwd: string; pid: number } & Record<string, any>) : []);
   return { runner, env, root, port, calls };
 }
 
@@ -148,15 +205,41 @@ test("AgentRun: tasks run one at a time in order, and the choice outlives a stud
   assert.deepEqual(restarted.chosen(), { agent: "opencode", model: "anthropic/claude-sonnet-4-5" });
 });
 
-test("AgentRun: Antigravity is pointed at the studio endpoint with no secret before its run", async (t) => {
-  const { runner, calls } = await harness(t);
+test("AgentRun: Antigravity runs over ACP, the studio hands its endpoint over in the session, and nothing is written to its global config", async (t) => {
+  const { runner, env, root, calls } = await harness(t);
+  env.FAKE_AGY_MCP_LIST = "NAME    TYPE  STATUS   COMMAND/URL\naideos  http  enabled  http://127.0.0.1:45873/api/mcp\nother   http  enabled  http://127.0.0.1:9999/mcp";
   runner.choose("agy");
   send(runner, "task-agy-1");
   await runner.whenIdle();
-  const agy = calls().filter((c) => c.name === "agy");
-  assert.deepEqual(agy[0].args, ["mcp", "add", "aideos", runner.mcpUrl()]);
-  assert.ok(agy[1].args.includes("--sandbox"));
-  assert.equal(runner.status().lastResult?.ok, true, String(runner.status().lastResult?.summary));
+  const status = runner.status();
+  assert.equal(status.lastResult?.ok, true, String(status.lastResult?.summary));
+  assert.equal(status.lastResult?.stop, "end_turn");
+  assert.equal(status.lastResult?.summary, "all done", "the summary is what the agent said last");
+  assert.equal(taskQueue.getTask("task-agy-1")!.status, "completed");
+
+  const all = calls();
+  const acp = all.find((c) => c.args[0] === "acp")!;
+  assert.deepEqual(acp.args, ["acp", "--sandbox"], "the agent's own sandbox, no skip-permissions flag");
+  const init = all.find((c) => c.init)!.init;
+  assert.deepEqual([init.clientCapabilities.fs, init.clientCapabilities.terminal], [{ readTextFile: false, writeTextFile: false }, false], "no client file access and no terminal");
+  const session = all.find((c) => c.sessionNew)!.sessionNew;
+  assert.deepEqual(session.mcpServers, [{ type: "http", name: "aideos", url: runner.mcpUrl(), headers: [] }], "the endpoint travels in the session");
+  assert.equal(session.cwd, acp.cwd);
+  assert.ok(!fs.existsSync(acp.cwd), "the scratch folder is removed after the run");
+
+  assert.equal(all.find((c) => c.toolAnswer)!.toolAnswer.optionId, "allow", "an aideos tool is allowed once");
+  assert.equal(all.find((c) => c.shellAnswer)!.shellAnswer.optionId, "deny", "a shell command is refused");
+  assert.equal(all.find((c) => c.otherAnswer)!.otherAnswer.optionId, "deny", "another server's tool is refused even under an aideos tool name");
+  assert.ok(status.activity.some((a) => a.text === "report_step demo"), "the allowed tool really reached the studio endpoint");
+  assert.ok(status.activity.some((a) => a.text === "refused: rm -rf /tmp/x"), "a refused request is shown: " + JSON.stringify(status.activity));
+  assert.ok(status.activity.some((a) => a.text.startsWith("removed the old aideos server from Antigravity's global MCP config")), "the one-time clean-up says what it did");
+
+  const mcp = all.filter((c) => c.args[0] === "mcp").map((c) => c.args.slice(1).join(" "));
+  assert.deepEqual(mcp, ["list", "remove aideos"], "only the old loopback aideos entry is removed, never added to or any other server touched");
+  assert.ok(fs.existsSync(path.join(root, "agy-global-mcp-cleaned")), "the clean-up leaves a marker");
+  send(runner, "task-agy-2");
+  await runner.whenIdle();
+  assert.deepEqual(calls().filter((c) => c.args[0] === "mcp").length, 2, "the clean-up never runs again");
 });
 
 test("AgentRun: a failed run fails the task and says what to fix; a cancel stops the run", async (t) => {
@@ -179,29 +262,6 @@ test("AgentRun: a failed run fails the task and says what to fix; a cancel stops
   assert.equal(runner.status().lastResult?.cancelled, true);
   assert.equal(taskQueue.getTask("task-cancel-1")!.status, "failed");
   assert.equal(runner.cancel(), false, "nothing left to cancel");
-});
-
-test("AgentRun: a cancel during the Antigravity registration reports cancelled, not a registration failure", async (t) => {
-  const { runner, env, calls } = await harness(t);
-  runner.choose("agy");
-  env.FAKE_AGENT_MODE = "register-hang";
-  // Wait until the registration process is really up (it tells us), so the cancel lands during registration, not before the process starts.
-  let ready!: () => void;
-  const started = new Promise<void>((resolve) => (ready = resolve));
-  const readyServer = http.createServer((_req, res) => {
-    res.end("ok");
-    ready();
-  });
-  await new Promise<void>((resolve) => readyServer.listen(0, "127.0.0.1", resolve));
-  t.after(() => readyServer.close());
-  env.FAKE_READY_URL = `http://127.0.0.1:${(readyServer.address() as AddressInfo).port}/`;
-  send(runner, "task-cancel-register");
-  await started;
-  assert.equal(runner.cancel(), true);
-  await runner.whenIdle();
-  assert.equal(runner.status().lastResult?.cancelled, true);
-  assert.doesNotMatch(runner.status().lastResult!.summary, /could not register/);
-  assert.equal(calls().filter((c) => c.name === "agy").length, 1, "the run itself never started");
 });
 
 test("AgentRun: an agent that ignores the stop signal is killed after the grace period and the queue moves on", async (t) => {
@@ -305,7 +365,7 @@ test("AgentRun: every agent command is confined to the aideos MCP tools", () => 
   assert.deepEqual(codex.args.slice(codex.args.indexOf("--sandbox"), codex.args.indexOf("--sandbox") + 2), ["--sandbox", "read-only"]);
   assert.ok(codex.args.includes(`mcp_servers.aideos.url="${opts.mcpUrl}"`));
   assert.equal(codex.args[codex.args.length - 1], "do it", "the prompt stays the last arg");
-  assert.ok(agentCommand("agy", "do it", opts).args.includes("--sandbox"));
+  assert.deepEqual(acpLaunchFor("agy")?.args, ["acp", "--sandbox"], "Antigravity starts inside its own sandbox and never skips permission prompts");
   const oc = agentCommand("opencode", "do it", opts);
   assert.deepEqual(JSON.parse(fs.readFileSync(oc.env.OPENCODE_CONFIG, "utf8")).permission, { edit: "deny", bash: "deny", webfetch: "deny" });
   assert.ok(!agentCommand("claude", "x", opts).args.includes("--model"), "no model flag without a model");
