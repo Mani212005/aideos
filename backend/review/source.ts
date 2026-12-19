@@ -19,7 +19,8 @@ import path from "node:path";
 import { buildTimeline, lookBox, nodeBox, solveCam } from "../../src/dl/camera";
 import { stageSegments, stageTimeline, type StageSpan } from "../stageTimeline";
 import { MS } from "../../src/dl/motion";
-import { parseFilm, type Film } from "../../src/dl/schema";
+import { parseFilm, type DeclaredEdit, type Film } from "../../src/dl/schema";
+import { filmDirection, type FilmDirection } from "../../src/dl/productionControls";
 import type { Scene } from "../../src/dl/scene/types";
 import { stageEvidence, prepareStageFacts, characterIdentity } from "../../src/dl/scene/stageFacts";
 import { compileCameraTrack } from "../../src/dl/scene/cameraTrack";
@@ -28,7 +29,7 @@ import { createPerformanceEvaluator } from "../../src/dl/performance/evaluate";
 import { rigFromCharacter } from "../../src/dl/characters/rig";
 import { resolveStageCharacter } from "../../src/dl/characters/resolve";
 import type { LookPlan } from "../lookPlan/schema";
-import { safeParseLookPlan } from "../lookPlan/schema";
+import { resolvePackageLookPlan, type FormatPlanSelection } from "../reelCut/keptLook";
 import { THRESHOLDS } from "./thresholds";
 import type { TimedWord } from "../pcm";
 
@@ -147,6 +148,12 @@ export interface FilmFacts {
   endCard?: { startSec: number; endSec: number; words: TimedWord[] } | null;
   /** Optional plan loaded beside film.json for the non-gating plan-adherence criterion. */
   lookPlan?: LookPlan | null;
+  /** Provenance of the resolved look plan (long, kept-from-cut, absent, missing-cut, stale-cut, invalid). */
+  lookPlanSelection?: FormatPlanSelection;
+  /** Creative direction resolved from the film ("canvas" default or "cinema"). */
+  direction?: FilmDirection;
+  /** Authored editorial transitions declared in film data (or cut shot boundaries in cinema direction). */
+  declaredEdits?: DeclaredEdit[];
   /** Real pictures the film data places on screen (imported image overlays and footage clips), with their spans in video seconds. */
   pictures?: PictureSpan[];
   /** Rights records read from `evidence/hook-rights.json` beside the package, keyed by picture source; null when the file is absent or unreadable. */
@@ -370,9 +377,32 @@ function overlappingNodes(film: Film): string[] {
   return out;
 }
 
+// Derives authored declared edits from film data: explicit declaredEdits, or cut shot boundaries in cinema direction.
+function declaredEditsFromFilm(film: Film, shotBoundaries: number[]): DeclaredEdit[] | undefined {
+  if (film.declaredEdits && film.declaredEdits.length > 0) return film.declaredEdits;
+  if (filmDirection(film) !== "cinema") return undefined;
+  const edits: DeclaredEdit[] = [];
+  for (let i = 1; i < film.shots.length; i++) {
+    const shot = film.shots[i];
+    if (shot.move === "cut" || shot.transition) {
+      edits.push({ timeSec: shotBoundaries[i - 1], kind: "cut", shotId: shot.id });
+    }
+  }
+  return edits.length > 0 ? edits : undefined;
+}
+
 // Reads every film-data fact the review uses from a parsed film, measuring stage presence and camera in the given output.
 export function readFilmFacts(film: Film, viewport: ReviewViewport = FRAME): FilmFacts {
-  return { ...readStoryFacts(film, viewport), endCard: endCardFacts(film, formatOfViewport(viewport)), pictures: readPictureSpans(film) };
+  const story = readStoryFacts(film, viewport);
+  const direction = filmDirection(film);
+  const declaredEdits = declaredEditsFromFilm(film, story.shotBoundaries);
+  return {
+    ...story,
+    direction,
+    ...(declaredEdits ? { declaredEdits } : {}),
+    endCard: endCardFacts(film, formatOfViewport(viewport)),
+    pictures: readPictureSpans(film),
+  };
 }
 
 // The first frame a scene picture can show: frame 0 when it starts visible, else the first opacity key or opacity clip that raises it; null when it never shows.
@@ -559,21 +589,26 @@ function readStoryFacts(film: Film, viewport: ReviewViewport): FilmFacts {
   return { filmId: film.id, kind: "node-graph", durationSec: timedDurations.reduce((a, b) => a + b, 0), fps, shotBoundaries: starts, shotDurations: timedDurations, camera, boundaries, clipStarts: [], performanceContacts: [], nodeOverlaps: overlappingNodes(film), voiceoverSec };
 }
 
+/** Options for loading film facts alongside format-aware plan provenance. */
+export interface LoadFilmFactsOptions {
+  /** Pre-resolved plan selection (for example from formatInputs); when omitted, derived from filmJson location. */
+  planSelection?: FormatPlanSelection;
+}
+
 // Loads and parses a film.json, returning the facts (measured in the given output) and the parsed film.
-export function loadFilmFacts(filmJson: string, viewport?: ReviewViewport): { film: Film; facts: FilmFacts } {
+export function loadFilmFacts(filmJson: string, viewport?: ReviewViewport, options?: LoadFilmFactsOptions): { film: Film; facts: FilmFacts } {
   const film = parseFilm(JSON.parse(fs.readFileSync(filmJson, "utf8")));
   const facts = readFilmFacts(film, viewport);
   const filmDir = path.dirname(filmJson);
-  const packageDir = path.basename(filmDir) === "reel" ? path.dirname(filmDir) : filmDir;
+  const isReelSubdir = path.basename(filmDir) === "reel";
+  const packageDir = isReelSubdir ? path.dirname(filmDir) : filmDir;
   facts.pictureRights = readPictureRights(packageDir);
-  const lookPath = path.join(packageDir, "design", "look.json");
-  if (fs.existsSync(lookPath)) {
-    try {
-      const parsed = safeParseLookPlan(JSON.parse(fs.readFileSync(lookPath, "utf8")));
-      facts.lookPlan = parsed.success ? parsed.data : null;
-    } catch {
-      facts.lookPlan = null;
-    }
-  }
+  const planSelection = options?.planSelection ?? resolvePackageLookPlan({
+    packageDir,
+    format: isReelSubdir ? "reel" : "long",
+    ...(isReelSubdir ? { reelFilm: film } : { longFilm: film }),
+  });
+  facts.lookPlanSelection = planSelection;
+  facts.lookPlan = planSelection.plan;
   return { film, facts };
 }

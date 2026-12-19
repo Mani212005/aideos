@@ -14,6 +14,17 @@ Every video, in both formats, has music, sound effects and the call to action en
 
 Every video is narrated with the owner's cloned voice (the local `vcd` service). It is the voice of choice for every worker, run and test, and no worker may swap to another voice without the captain's word. Start the service with `vcd serve` on the Linux machine, or through an SSH tunnel to it from another machine (loopback only). `aideos design check <film>` fails a film whose recorded narrator is another voice (rule `voice-of-choice`). See [Voice of choice](PRODUCTION_PIPELINE.md#voice-of-choice).
 
+## Direction modes: `canvas` (default) and `cinema` (opt-in)
+
+Every film defaults to `direction: "canvas"`: one persistent textured stage with continuous transforms, carry-over, wide establishing and payoff views, and at most 2.4 hard cuts per minute.
+
+A film may opt into `direction: "cinema"` (in `film.json`, `production.direction`, `design/design.json`, or `design/look.json`) for shot-directed filmmaking:
+
+- **Multi-ground color blocking**: shots may cut cleanly across intentional color worlds and tactile surfaces without requiring one shared textured stage ground (`backend/deliveryGround.ts`).
+- **Editorial rhythm and declared transitions**: deliberate shot cuts are declared in `film.declaredEdits` or a SHA-256-verified `cinema-evidence.json` sidecar, so `aideos review` verifies intra-shot stability, zero blank or corrupt frames, and transition alignment instead of applying the 2.4 cuts/min ceiling or 2 s cross-cut layout correlation floor.
+- **Closely timed authored SFX clusters**: physical contact and mechanical sound clusters (for example latch, spring and click within 100 ms) are permitted without the canvas 5 s / 8 s SFX spacing floor.
+- **Same objective truth and technical bar**: audio/video sync, loudness (-18 to -14 LUFS, true peak <= -1 dBTP, music >= 12 dB under narration), readability, no overlap or clipping, number/fact grounding, narration flow, reel length (<= 179 s), and reel hook remain strictly enforced.
+
 ## A textured ground
 
 Every video stands on its own textured ground, chosen or generated for that video and kept the same behind every

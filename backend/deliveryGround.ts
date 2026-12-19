@@ -12,6 +12,7 @@
  */
 
 import type { Film } from "../src/dl/schema";
+import { filmDirection } from "../src/dl/productionControls";
 import type { DeliveryFormat } from "../src/dl/delivery";
 import { compileScene } from "../src/dl/scene/compile";
 import { BACKGROUND_THEMES } from "../src/dl/tokens";
@@ -27,7 +28,7 @@ export function declaredPlainGround(film: Film): string | null {
   return reason ? reason : null;
 }
 
-// Lists why one format of a film would be delivered without its own textured ground.
+// Lists why one format of a film would be delivered without its own textured ground (skipped for cinema multi-ground direction).
 export function groundGaps(film: Film, format: DeliveryFormat): DeliveryGap[] {
   const label = `"${film.id}" (${format})`;
   const gap = (message: string): DeliveryGap => ({ requirement: "ground", format, message: `${label} ${message}` });
@@ -38,6 +39,13 @@ export function groundGaps(film: Film, format: DeliveryFormat): DeliveryGap[] {
   }
   if (typeof film.production?.background === "object" && declaredPlainGround(film) !== film.production.background.plain) {
     return [gap("must carry the plain ground reason from its production controls.")];
+  }
+  if (filmDirection(film) === "cinema") {
+    // Cinema direction permits multi-ground color-blocking shifts across shots instead of a single textured stage ground.
+    return [];
+  }
+  if (film.production?.background === "multi-ground") {
+    return [gap('declares multi-ground background without opting into direction: "cinema".')];
   }
   if (declaredPlainGround(film)) return [];
   const scene = film.scene;

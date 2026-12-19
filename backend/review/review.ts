@@ -11,6 +11,7 @@
 import { REPO_ROOT as repositoryRoot } from "../paths";
 
 import type { Film } from "../../src/dl/schema";
+import { filmDirection, type FilmDirection } from "../../src/dl/productionControls";
 import { measureMusicUnderVoice } from "./music";
 import fs from "node:fs";
 import path from "node:path";
@@ -25,8 +26,9 @@ import { measureRender, type RenderOptions } from "./renderFacts";
 import { loadFilmFacts, type FilmFacts } from "./source";
 import { loadNarration, type Narration } from "./speech";
 import { stageTruth } from "./stageTruth";
+import { captionLookupFromEvidence, loadCinemaEvidence, type CinemaEvidenceLoadResult } from "./cinemaEvidence";
 import type { CriterionResult, ReviewReport } from "./types";
-import { formatInputs } from "../reelCut/store";
+import { formatInputs, type FormatPlanSelection } from "../reelCut/store";
 import { latestDeliveredMaster } from "../deliveredMaster";
 import { readFilm } from "../pipeline/filmStore";
 
@@ -41,6 +43,10 @@ export interface ReviewRequest {
   film?: string;
   /** Path of word timings (JSON) or narration text for audio sync, caption matching and grounding. */
   words?: string;
+  /** Optional path to a SHA-256-verified cinema-evidence.json sidecar with declared edits and caption rectangles. */
+  evidence?: string;
+  /** Opt-in creative direction override ("canvas" default, or "cinema"). */
+  direction?: FilmDirection;
   /** Where review.json and review/ evidence frames go. */
   outDir?: string;
   /** Do not write anything (used by tests and dry runs). */
@@ -58,6 +64,7 @@ export interface ResolvedTarget {
   mp4: string;
   film: string | null;
   words: string | null;
+  plan?: FormatPlanSelection;
   outDir: string;
 }
 
@@ -136,6 +143,7 @@ export function resolveTarget(req: ReviewRequest): ResolvedTarget {
     mp4,
     film: req.film ? path.resolve(req.film) : filmJson,
     words: req.words ? path.resolve(req.words) : fs.existsSync(inputs.words) ? inputs.words : null,
+    ...(req.film ? {} : { plan: inputs.plan }),
     outDir: path.resolve(req.outDir ?? pkgDir),
   };
 }
@@ -165,6 +173,7 @@ export interface MeasuredReview {
   target: ResolvedTarget;
   format: "long" | "reel";
   inputs: ReviewInputs;
+  cinemaEvidence: CinemaEvidenceLoadResult;
 }
 
 // Measures the video, film data and narration of one review into the inputs the criteria score.
@@ -175,10 +184,11 @@ export async function measureReview(req: ReviewRequest): Promise<MeasuredReview>
   let film: FilmFacts | null = null;
   let audioFilm: Film | null = null;
   let captionRectAt: RenderOptions["captionRectAt"] = undefined;
+  let captionTextAt: RenderOptions["captionTextAt"] = undefined;
   if (target.film) {
     if (!fs.existsSync(target.film)) throw new Error(`no film data at ${target.film}`);
     // Stage presence and camera are measured in this video's own output, so a reel is never judged by the long crop.
-    const loaded = loadFilmFacts(target.film, { width: video.width, height: video.height });
+    const loaded = loadFilmFacts(target.film, { width: video.width, height: video.height }, { planSelection: target.plan });
     film = loaded.facts;
     audioFilm = loaded.film;
     const prepared = prepareCaptionReview(loaded.film, video.width, video.height);
@@ -186,40 +196,115 @@ export async function measureReview(req: ReviewRequest): Promise<MeasuredReview>
       throw new Error(`Placed caption review unavailable: ${prepared.unavailable}`);
     captionRectAt = prepared;
   }
+  const explicitEvidence = req.evidence
+    ? path.resolve(req.evidence)
+    : audioFilm?.cinemaEvidence && target.film
+      ? path.resolve(path.dirname(target.film), audioFilm.cinemaEvidence)
+      : null;
+  const cinemaEvidence = await loadCinemaEvidence(target.mp4, explicitEvidence);
+  const verifiedEvidence = cinemaEvidence.status === "verified" ? cinemaEvidence.evidence : null;
+  if (verifiedEvidence?.captions?.length && captionRectAt === undefined) {
+    const lookup = captionLookupFromEvidence(verifiedEvidence);
+    captionRectAt = lookup.rectAt;
+    captionTextAt = lookup.textAt;
+  } else if (verifiedEvidence?.captions?.length) {
+    captionTextAt = captionLookupFromEvidence(verifiedEvidence).textAt;
+  }
+  const declaredEditTimes = verifiedEvidence?.edits.length
+    ? verifiedEvidence.edits.map((e) => e.timeSec)
+    : film?.declaredEdits?.length
+      ? film.declaredEdits.map((e) => e.timeSec)
+      : undefined;
+  const declaredEditSource: RenderOptions["declaredEditSource"] = verifiedEvidence?.edits.length
+    ? "sidecar"
+    : film?.declaredEdits?.length
+      ? "film"
+      : undefined;
+  const direction: FilmDirection = req.direction ?? verifiedEvidence?.direction ?? (audioFilm ? filmDirection(audioFilm) : "canvas");
+
   let narration: Narration | null = null;
   if (target.words && audioFilm?.production?.voice !== "off") {
     if (!fs.existsSync(target.words)) throw new Error(`no narration at ${target.words}`);
     narration = loadNarration(target.words);
   }
   req.onProgress?.(`measuring ${path.basename(target.mp4)} (${video.width}x${video.height}, ${video.durationSec.toFixed(1)} s)`);
-  const render = await measureRender(target.mp4, video, { skipOcr: req.skipOcr, onProgress: req.onProgress, captionRectAt, storyEndSec: film?.endCard?.startSec ?? null });
+  const render = await measureRender(target.mp4, video, {
+    skipOcr: req.skipOcr,
+    onProgress: req.onProgress,
+    captionRectAt,
+    captionTextAt,
+    declaredEditTimes,
+    declaredEditSource,
+    storyEndSec: film?.endCard?.startSec ?? null,
+  });
   const loudness = video.hasAudio ? measureLoudness(target.mp4) : null;
   const silences = video.hasAudio ? detectSilences(target.mp4, video.durationSec) : [];
   const musicUnderVoice = audioFilm ? await measureMusicUnderVoice(audioFilm, format, req.onProgress) : undefined;
   const production = audioFilm?.production;
   const productionVerified = audioFilm?.production ? await matchesProductionRender(audioFilm, target.mp4, format) : undefined;
-  return { target, format, inputs: { video, render, film, narration, loudness, silences, format, musicUnderVoice, production, productionVerified, pacingProfile: req.pacingProfile, stageProfile: audioFilm?.stageProfile } };
+  return {
+    target,
+    format,
+    cinemaEvidence,
+    inputs: {
+      video,
+      render,
+      film,
+      narration,
+      loudness,
+      silences,
+      format,
+      direction,
+      cinemaEvidenceStatus: cinemaEvidence.status,
+      cinemaEvidenceReason: "reason" in cinemaEvidence ? cinemaEvidence.reason : undefined,
+      musicUnderVoice,
+      production,
+      productionVerified,
+      pacingProfile: req.pacingProfile,
+      stageProfile: audioFilm?.stageProfile,
+    },
+  };
 }
 
 // Reviews one video end to end and returns the report (and writes it unless asked not to).
 export async function reviewVideo(req: ReviewRequest): Promise<ReviewReport> {
-  const { target, format, inputs } = await measureReview(req);
-  const { video, film, narration, production } = inputs;
+  const { target, format, inputs, cinemaEvidence } = await measureReview(req);
+  const { video, film, narration, production, direction } = inputs;
   const truth = film ? stageTruth(film, narration) : undefined;
   const criteria = evaluateCriteria(inputs);
 
   if (!req.noWrite) attachEvidenceFrames(target.mp4, criteria, target.outDir, video.durationSec, format);
   const scored = criteria.filter((c) => c.score !== null);
   const gateFailures = criteria.filter((c) => c.gate && c.status === "fail").map((c) => c.key);
+  const planSelection = film?.lookPlanSelection;
   const report: ReviewReport = {
     schema: "aideos.review/1",
     format,
+    ...(direction === "cinema" ? { direction } : {}),
     subject: target.subject,
     createdAt: new Date().toISOString(),
     video,
     ...(film?.stage ? { stage: film.stage } : {}),
     ...(truth ? { stageTruth: truth } : {}),
-    sources: { film: target.film, words: production?.voice === "off" ? null : target.words, narrationTextOnly: Boolean(narration && !narration.timed) },
+    sources: {
+      film: target.film,
+      words: production?.voice === "off" ? null : target.words,
+      narrationTextOnly: Boolean(narration && !narration.timed),
+      ...(planSelection && planSelection.kind !== "absent"
+        ? {
+            planSource: planSelection.kind,
+            expectedShots: planSelection.expectedShots,
+            ...(planSelection.reason ? { planReason: planSelection.reason } : {}),
+          }
+        : {}),
+      ...(cinemaEvidence.status !== "absent"
+        ? {
+            cinemaEvidence: cinemaEvidence.path,
+            cinemaEvidenceStatus: cinemaEvidence.status,
+            ...("reason" in cinemaEvidence ? { cinemaEvidenceReason: cinemaEvidence.reason } : {}),
+          }
+        : {}),
+    },
     criteria,
     gateFailures,
     softFailures: criteria.filter((c) => !c.gate && c.status === "fail").map((c) => c.key),
@@ -250,7 +335,13 @@ export function formatReview(report: ReviewReport): string {
   if (report.passed && softFailures > 0) {
     verdict = `GATES PASSED WITH ${softFailures} NON-GATE FAILURE${softFailures === 1 ? "" : "S"}`;
   }
-  const lines = [`${verdict} ${report.subject}: ${report.video.width}x${report.video.height}, ${report.video.durationSec.toFixed(1)} s, mean score ${report.meanScore ?? "n/a"}/4`, `  stage profile: ${reportStageProfile(report) ?? "not scored"}`];
+  const lines = [
+    `${verdict} ${report.subject}: ${report.video.width}x${report.video.height}, ${report.video.durationSec.toFixed(1)} s, mean score ${report.meanScore ?? "n/a"}/4`,
+    ...(report.direction === "cinema" ? ["  direction: cinema"] : []),
+    `  stage profile: ${reportStageProfile(report) ?? "not scored"}`,
+    ...(report.sources.planSource ? [`  plan source: ${report.sources.planSource}${report.sources.expectedShots !== null && report.sources.expectedShots !== undefined ? ` (${report.sources.expectedShots} expected shots)` : ""}${report.sources.planReason ? ` - ${report.sources.planReason}` : ""}`] : []),
+    ...(report.sources.cinemaEvidenceStatus && report.sources.cinemaEvidenceStatus !== "absent" ? [`  cinema evidence: ${report.sources.cinemaEvidenceStatus}${report.sources.cinemaEvidenceReason ? ` - ${report.sources.cinemaEvidenceReason}` : ""}`] : []),
+  ];
   const truth = report.stageTruth;
   if (truth) {
     lines.push(`  stage (${truth.format}): ${truth.characters.length} character(s) drawn, ${truth.hidden.length} hidden; camera ${truth.camera.summary}`);

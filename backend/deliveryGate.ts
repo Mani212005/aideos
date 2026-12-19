@@ -6,10 +6,15 @@
 
 import { deliveryTimeline, DELIVERY_CONFIG, type DeliveryConfig, type DeliveryFormat } from "../src/dl/delivery";
 import { normalizeFilmSoundtrack, type Film } from "../src/dl/schema";
-import { productionCaptionsOff } from "../src/dl/productionControls";
+import { filmDirection, productionCaptionsOff } from "../src/dl/productionControls";
 
 /** The things no video ships without: music, sound effects, the end card (this file) and its own textured ground (backend/deliveryGround.ts). */
 export type DeliveryRequirement = "music" | "sound-effects" | "end-card" | "ground" | "voice" | "captions" | "format" | "timing";
+
+// Returns whether a film's direction permits authored closely timed SFX clusters without the canvas 5s/8s spacing floor.
+export function allowsClusteredSfx(film: Film): boolean {
+  return filmDirection(film) === "cinema";
+}
 
 /** One requirement a film does not meet in one format. */
 export interface DeliveryGap {

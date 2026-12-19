@@ -69,6 +69,12 @@ export const THRESHOLDS = {
     bandTopRatio: 0.75,
     /** Vertical 9:16 reel default platform safe zone (y 40-60%, x 6-84%, shared with fullScreenHeroLayout.ts). */
     reelSafeZone: REEL_CAPTION_SAFE_ZONE,
+    /** Persistent platform HUD obstruction zones on 9:16 Shorts/Reels, evaluated separately from caption visibility. */
+    reelHudZones: {
+      topHeader: { left: 0, right: 1, top: 0, bottom: 0.08 },
+      rightActions: { left: 0.87, right: 1, top: 0.4, bottom: 0.8 },
+      bottomInfo: { left: 0, right: 1, top: 0.62, bottom: 1 },
+    },
     /** Seconds between OCR samples. */
     sampleEverySec: 2,
   },
@@ -213,6 +219,24 @@ export const THRESHOLDS = {
   narrationFlow: {
     /** Maximum silence (seconds) allowed strictly inside a sentence before the standing flow gate fails (2026-11-28 decision). */
     maxInSentenceGapSec: DEFAULT_MAX_IN_SENTENCE_GAP_SEC,
+  },
+  /**
+   * Opt-in `direction: "cinema"` review thresholds. Cinema allows deliberate cross-cut color-world shifts
+   * while strictly enforcing intra-shot stability, zero blank/corrupt frame runs and declared transition alignment.
+   */
+  cinema: {
+    /** Tolerance (seconds) for matching a pixel-diff spike at 10 fps against a declared transition timestamp. */
+    declaredEditToleranceSec: 0.15,
+    /** Maximum ink coverage on a frame before it counts as blank/flat when its luminance spread is also negligible. */
+    blankFrameCoverageMax: 0.0005,
+    /** Maximum 1st-to-99th percentile gray spread (0..255) on a blank/corrupt frame. */
+    blankFrameSpreadMax: 8,
+    /** Minimum consecutive duration (seconds) of blank frames required to fail as a blank/corrupt dropout (ignores 1-frame 57ms cut flashes). */
+    blankFrameRunMinSec: 0.2,
+    /** Minimum median intra-shot layout correlation (0.2 s lag strictly inside shots, never crossing a declared cut). */
+    intraShotCorrelationMin: 0.35,
+    /** Minimum share of declared transitions that align with an observable visual transition at 10 fps. */
+    declaredTransitionMatchMin: 0.75,
   },
 } as const;
 

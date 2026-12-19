@@ -16,6 +16,7 @@ import { environment } from "../env";
 import type { CaptionRect } from "../../src/dl/captionPlacement";
 import { spawn } from "node:child_process";
 import { THRESHOLDS } from "./thresholds";
+import { normalizeWord, parseCaptionNumericValue, spokenNumericValues } from "./speech";
 
 /** One word tesseract found, in pixels of the sampled frame. */
 export interface OcrWord {
@@ -25,6 +26,12 @@ export interface OcrWord {
   top: number;
   width: number;
   height: number;
+}
+
+/** One candidate line read inside the checked caption region, including 1-2 word rows. */
+export interface CaptionCandidateRow {
+  text: string;
+  words: number;
 }
 
 /** What one sampled frame shows. */
@@ -37,6 +44,12 @@ export interface SampleAnalysis {
   captionLines: number;
   /** The caption words read in the band, in reading order. */
   captionText: string;
+  /** All confident caption-sized rows in the checked region (including 1-2 word rows for scheduled matching). */
+  captionCandidateRows?: CaptionCandidateRow[];
+  /** Actual pixel rectangle checked for captions at this sample, when resolved. */
+  captionRectUsed?: CaptionRect | null;
+  /** Scheduled caption phrase expected at this sample time, when supplied by film or sidecar evidence. */
+  scheduledCaptionText?: string | null;
   smallWords: number;
   lowContrastWords: number;
   /** Pairs of words whose boxes overlap each other. */
@@ -171,9 +184,10 @@ function readOcr(gray: Uint8Array, width: number, height: number, mode: "sparse"
 }
 
 // Runs one tesseract mode over an encoded PGM and parses its word boxes.
-function readOcrPgm(input: Buffer, mode: "sparse" | "number" | "word"): Promise<OcrWord[]> {
+function readOcrPgm(input: Buffer, mode: "sparse" | "number" | "word" | "block" | "line"): Promise<OcrWord[]> {
   return new Promise((resolve, reject) => {
-    const args = ["stdin", "stdout", "--psm", mode === "sparse" ? "11" : "8"];
+    const psm = mode === "sparse" ? "11" : mode === "block" ? "6" : mode === "line" ? "7" : "8";
+    const args = ["stdin", "stdout", "--psm", psm];
     if (mode === "number") args.push("-c", "tessedit_char_whitelist=0123456789,.%");
     args.push("tsv");
     const child = spawn("tesseract", args, { stdio: ["pipe", "pipe", "pipe"], env: { ...environment, OMP_THREAD_LIMIT: "1" } });
@@ -216,7 +230,19 @@ export async function ocrCaptionRegion(gray: Uint8Array, width: number, height: 
   const crop = new Uint8Array(w * h);
   for (let row = 0; row < h; row++) crop.set(gray.subarray((y + row) * width + x, (y + row) * width + x + w), row * w);
   const window = Math.max(3, Math.round(CAPTION_BACKGROUND_WINDOW * Math.min(width, height)));
-  const words = await readOcrPgm(pgm(textContrastImage(crop, w, h, window), w, h), "sparse");
+  const encoded = pgm(textContrastImage(crop, w, h, window), w, h);
+  let words = await readOcrPgm(encoded, "sparse");
+  // Isolated 1-2 word caption pills (such as "65,536" or "0.39%") can miss sparse layout segmentation; retry with block/line PSM.
+  const hasUsable = (list: OcrWord[]) => list.some((word) => word.conf >= THRESHOLDS.readability.confidenceMin && /[A-Za-z0-9]/.test(word.text));
+  if (!hasUsable(words)) {
+    const blockWords = await readOcrPgm(encoded, "block");
+    if (hasUsable(blockWords)) {
+      words = blockWords;
+    } else {
+      const lineWords = await readOcrPgm(encoded, "line");
+      if (hasUsable(lineWords)) words = lineWords;
+    }
+  }
   return words.map((word) => ({ ...word, left: word.left + x, top: word.top + y }));
 }
 
@@ -297,22 +323,73 @@ function confidentWords(words: OcrWord[]): OcrWord[] {
   return words.filter((w) => w.conf >= THRESHOLDS.readability.confidenceMin && w.text.length > 1 && /[A-Za-z0-9]/.test(w.text));
 }
 
+// Keeps confident caption-region words, including single-character letters or digits (such as "A" in "Matrix A" or "1%" -> "1") when verifying scheduled captions.
+function confidentCaptionWords(words: OcrWord[], allowSingleChar: boolean): OcrWord[] {
+  return words.filter(
+    (w) =>
+      w.conf >= THRESHOLDS.readability.confidenceMin &&
+      /[A-Za-z0-9]/.test(w.text) &&
+      (allowSingleChar || w.text.length > 1),
+  );
+}
+
+// Checks whether a short (1-2 word) OCR row inside a resolved caption region genuinely matches the scheduled caption text or timed narration.
+export function matchesScheduledCaption(ocrText: string, scheduledText: string): boolean {
+  const scheduledRaw = scheduledText.trim();
+  const ocrRaw = ocrText.trim();
+  if (!scheduledRaw || !ocrRaw) return false;
+  const scheduledTokens = new Set(scheduledRaw.split(/\s+/).map(normalizeWord).filter(Boolean));
+  const scheduledNums = new Set(spokenNumericValues(scheduledRaw));
+  for (const part of scheduledRaw.split(/\s+/)) {
+    const parsed = parseCaptionNumericValue(part);
+    if (parsed !== null) scheduledNums.add(parsed);
+  }
+  const ocrParts = ocrRaw.split(/\s+/).map((raw) => ({ raw, norm: normalizeWord(raw) })).filter((p) => p.norm.length > 0);
+  if (ocrParts.length === 0) return false;
+  let matched = 0;
+  for (const part of ocrParts) {
+    if (scheduledTokens.has(part.norm)) {
+      matched++;
+      continue;
+    }
+    const num = parseCaptionNumericValue(part.raw);
+    if (num !== null && scheduledNums.has(num)) {
+      matched++;
+    }
+  }
+  // Require strict majority (>= 60%): 1/1 for a 1-word caption, 2/2 for a 2-word caption so unrelated scene labels cannot impersonate captions.
+  return matched > 0 && matched / ocrParts.length >= 0.6;
+}
+
 /**
  * Measures one sampled frame: caption card, small and faint words, overlaps, edge crowding, numbers.
  * `captionWords` are the words of the caption-region pass (`ocrCaptionRegion`); when given, captions
  * are judged from them, otherwise from the whole-frame words. That pass redraws faint text as black,
  * so its words must also meet the readability contrast floor in the frame's own pixels, when given.
+ * When `scheduledCaptionText` is provided, 1-2 word caption rows qualify only if their recognized
+ * text matches the scheduled phrase inside the resolved caption rectangle.
  */
-export function analyzeSample(words: OcrWord[], gray: Uint8Array | null, width: number, height: number, t: number, captionRect?: CaptionRect | null, captionWords?: OcrWord[]): SampleAnalysis {
+export function analyzeSample(
+  words: OcrWord[],
+  gray: Uint8Array | null,
+  width: number,
+  height: number,
+  t: number,
+  captionRect?: CaptionRect | null,
+  captionWords?: OcrWord[],
+  scheduledCaptionText?: string | null,
+): SampleAnalysis {
   const unit = Math.min(width, height) / 1080;
   const T = THRESHOLDS;
   const confident = confidentWords(words);
 
   const isReel = width < height;
   const reelZone = T.captions.reelSafeZone;
+  const allowSingleCharCaption = Boolean(captionRect || scheduledCaptionText);
+  const bandSource = captionWords ? confidentCaptionWords(captionWords, allowSingleCharCaption) : (allowSingleCharCaption ? confidentCaptionWords(words, true) : confident);
   const band = captionRect === null
     ? []
-    : (captionWords ? confidentWords(captionWords) : confident).filter((w) => {
+    : bandSource.filter((w) => {
         if (w.height / unit < T.captions.wordHeightMin) return false;
         if (captionWords && gray && boxContrast(gray, width, height, w) < T.readability.contrastMin) return false;
         if (captionRect) {
@@ -345,11 +422,24 @@ export function analyzeSample(words: OcrWord[], gray: Uint8Array | null, width: 
     if (i > 0 && k - keys[i - 1] <= 1 && merged.length) merged[merged.length - 1].push(...lines.get(k)!);
     else merged.push([...lines.get(k)!]);
   });
-  const captionRows = merged.filter((row) => row.length >= 3);
+  const sortedRows = merged
+    .map((row) => [...row].sort((a, b) => a.left - b.left))
+    .sort((a, b) => a[0].top - b[0].top);
+  const captionCandidateRows: CaptionCandidateRow[] = sortedRows.map((row) => ({
+    text: row.map((w) => w.text).join(" "),
+    words: row.length,
+  }));
+  const captionRows = sortedRows.filter((row) => {
+    if (row.length >= 3) return true;
+    if (scheduledCaptionText) {
+      return matchesScheduledCaption(row.map((w) => w.text).join(" "), scheduledCaptionText);
+    }
+    return false;
+  });
   const captionText = captionRows
-    .sort((a, b) => a[0].top - b[0].top)
-    .map((row) => row.sort((a, b) => a.left - b.left).map((w) => w.text).join(" "))
+    .map((row) => row.map((w) => w.text).join(" "))
     .join(" ");
+  const resolvedRect = captionRect === null ? null : captionRegion(width, height, captionRect);
 
   let small = 0;
   let faint = 0;
@@ -377,6 +467,9 @@ export function analyzeSample(words: OcrWord[], gray: Uint8Array | null, width: 
     hasCaption: captionRows.length > 0,
     captionLines: captionRows.length,
     captionText,
+    ...(captionCandidateRows.length > 0 ? { captionCandidateRows } : {}),
+    captionRectUsed: resolvedRect,
+    ...(scheduledCaptionText ? { scheduledCaptionText } : {}),
     smallWords: small,
     lowContrastWords: faint,
     overlaps,

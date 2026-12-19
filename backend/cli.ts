@@ -687,19 +687,24 @@ program
   .option("--format <format>", "review long or reel; default reviews every rendered format")
   .option("--film <film.json>", "film data to read the camera, persistence and geometry from (a slug review finds it itself)")
   .option("--words <file>", "word timings (voiceover_words.json) or narration text, for audio sync, caption matching and grounding")
+  .option("--evidence <file>", "path to a SHA-256-verified cinema-evidence.json sidecar with declared edits and caption rectangles")
+  .option("--direction <direction>", "creative direction mode for review: canvas (default) or cinema")
   .option("--out <dir>", "where review.json and the review/ evidence frames are written")
   .option("--no-ocr", "skip the OCR pass (no caption, readability, overlap or grounding checks)")
   .option("--pacing-profile <profile>", "opt-in narration pace window for reel reviews: reel-fast allows up to 240 words per minute (default: 145 to 215)")
   .option("--json", "print the report as JSON on stdout (progress goes to stderr)")
-  .action(async (target: string, options: { format?: string; film?: string; words?: string; out?: string; ocr: boolean; pacingProfile?: string; json?: boolean }) => {
+  .action(async (target: string, options: { format?: string; film?: string; words?: string; evidence?: string; direction?: string; out?: string; ocr: boolean; pacingProfile?: string; json?: boolean }) => {
     const { reviewFormats, formatReview } = await import("./review/review");
     try {
       if (options.format !== undefined && options.format !== "long" && options.format !== "reel") throw new Error("--format must be long or reel");
+      if (options.direction !== undefined && options.direction !== "canvas" && options.direction !== "cinema") throw new Error("--direction must be canvas or cinema");
       if (options.pacingProfile !== undefined && options.pacingProfile !== "default" && options.pacingProfile !== "reel-fast") throw new Error("--pacing-profile must be default or reel-fast");
       const reports = await reviewFormats({
         target, format: options.format,
         film: options.film,
         words: options.words,
+        evidence: options.evidence,
+        direction: options.direction as "canvas" | "cinema" | undefined,
         outDir: options.out,
         skipOcr: !options.ocr,
         pacingProfile: options.pacingProfile as "default" | "reel-fast" | undefined,

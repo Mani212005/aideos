@@ -5,7 +5,7 @@
  */
 
 import { z } from "zod";
-import { productionControlsSchema } from "./productionControls";
+import { filmDirectionSchema, productionControlsSchema } from "./productionControls";
 import { sceneSchema } from "./scene/schema";
 import { MAX_HOLD_PUSH, MIN_HOLD_PUSH } from "./holdPush";
 import { NARRATION_RATE, minFilmSecAt } from "./pacingProfile";
@@ -374,6 +374,11 @@ export const shotSchema = z.preprocess(dropLegacyBlocks, z.object({
   visualDirection: z.string().optional(),
   /** Per-shot transition to use when entering this shot. */
   transition: z.enum(["paper-rip", "zoom-morph", "matrix-glitch", "whip-pan", "film-burn"]).optional(),
+  /** Optional per-shot ground declaration for multi-ground color-blocking in cinema direction. */
+  ground: z.object({
+    color: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional(),
+    label: z.string().min(1).max(80).optional(),
+  }).optional(),
   /** Optional semantic metaphor cue for script-driven visual depictions. */
   metaphor: metaphorSchema.optional(),
   /** Flag for visual pipeline B-roll generation */
@@ -742,6 +747,15 @@ export type MusicTrack = z.infer<typeof musicTrackSchema>;
 export type AudioClip = z.infer<typeof audioClipSchema>;
 export type TimelineLayer = z.infer<typeof timelineLayerSchema>;
 
+/** One authored editorial transition declared in film data for deterministic cut verification. */
+export const declaredEditSchema = z.object({
+  timeSec: z.number().min(0),
+  kind: z.enum(["cut", "dissolve", "camera-cut", "wipe", "match-cut"]).default("cut").optional(),
+  shotId: z.string().min(1).optional(),
+  note: z.string().max(200).optional(),
+});
+export type DeclaredEdit = z.infer<typeof declaredEditSchema>;
+
 export const filmBaseSchema = z.object({
   schemaVersion: z.string().default("1.0.0").optional(),
   id: z.string().regex(/^[a-z0-9-]+$/),
@@ -774,6 +788,15 @@ export const filmBaseSchema = z.object({
    * `persistenceProfiles`); it changes only the layout-correlation floor and the stage-clear ceiling.
    */
   stageProfile: z.enum(["kinetic-launch"]).optional(),
+  /**
+   * Opt-in creative direction mode. Default "canvas" keeps the continuous persistent-stage explainer contract.
+   * "cinema" enables shot-directed multi-ground editing, declared transitions and closely timed authored SFX clusters.
+   */
+  direction: filmDirectionSchema.optional(),
+  /** Optional authored edit transition list used by review to distinguish intentional cuts from pixel-diff noise. */
+  declaredEdits: z.array(declaredEditSchema).optional(),
+  /** Optional relative path to a hash-verified cinema-evidence.json sidecar for this film's render. */
+  cinemaEvidence: z.string().min(1).optional(),
   /**
    * Who made this film's design. "agent" and "server-model" are bespoke designs built from
    * videos/<id>/design/design.json and passed by the design check; "templates" means both bespoke

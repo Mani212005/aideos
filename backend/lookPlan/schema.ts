@@ -7,6 +7,7 @@
 import { z } from "zod";
 import { stageTreatmentSchema } from "../../src/dl/scene/materials/treatment";
 import { decisiveSchema } from "../../src/dl/scene/stageContract";
+import { filmDirectionSchema } from "../../src/dl/productionControls";
 
 const hexColor = z.string().regex(/^#[0-9a-fA-F]{6}$/, "colours must be #rrggbb hex");
 
@@ -60,7 +61,15 @@ export const lookCaptionsSchema = z.object({
 /** Film-level look configuration. */
 export const lookFilmSchema = z.object({
   mode: z.literal("scene"),
+  /** Creative direction mode ("canvas" default continuous stage, or opt-in "cinema" shot-directed). */
+  direction: filmDirectionSchema.optional(),
   stage: z.string().min(1),
+  /** Optional chromatic rhythm plan across shots/acts (used in cinema direction). */
+  chromaticRhythm: z.string().min(1).optional(),
+  /** Optional tactile materiality notes (surface feel, light direction, physical craft). */
+  materiality: z.string().min(1).optional(),
+  /** Optional optical polish plan (lens feel, focus hierarchy, captions outside blur). */
+  opticalPolish: z.string().min(1).optional(),
   cast: z.array(lookCastItemSchema).min(1),
   camera: z.array(lookCameraPoseSchema).min(1),
   palette: z.object({
@@ -80,6 +89,12 @@ export const lookShotSchema = z.object({
   criterion: z.string().min(1),
   why: z.string().min(1),
   device: z.string().optional(),
+  /** Optional per-shot ground colour or surface for cinema multi-ground color-blocking. */
+  ground: z.string().min(1).optional(),
+  /** Optional per-shot visual metaphor summary for cinema direction. */
+  metaphor: z.string().min(1).optional(),
+  /** Optional shot-to-shot editorial bridge (repeated shape, motion match, causal payoff, sound bridge). */
+  editorialBridge: z.string().min(1).optional(),
 });
 export type LookShot = z.infer<typeof lookShotSchema>;
 

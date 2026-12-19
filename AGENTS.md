@@ -30,13 +30,9 @@ File Description: This file defines the core guidelines, coding principles, and 
 - `aideos look brief` writes `design/LOOK_BRIEF.md` for each package.
 - Until that brief exists, follow the six questions and criteria in the plan docs.
 - Write or inspect `videos/<slug>/design/look.json` before you author `design.json` or SVGs.
-- Make each new explainer a scene film.
-- Keep one visible stage.
-- Name the objects that carry between shots.
-- Choose each shot's treatment from the plan.
-- Prefer scene motion.
-- Put a precise device in an inset that leaves the stage visible. Or redraw it as SVG parts on the stage.
-- Never paint a full panel or card over the stage.
+- Make each new explainer a scene film (`direction: "canvas"`, the default) or opt into `direction: "cinema"` for shot-directed multi-ground films.
+- In `canvas` direction, keep one visible stage, name the objects that carry between shots, prefer scene motion, put a precise device in an inset or SVG parts, and never paint a full panel or card over the stage.
+- In `cinema` direction, use `aideos look brief` for the cinema brief (visual metaphor per shot, chromatic rhythm, typography hierarchy, tactile materiality, optical polish, and shot-to-shot editorial bridges). Multi-ground color blocking and closely timed authored SFX clusters are permitted while all objective sync, loudness, readability, overlap, grounding, narration-flow, reel-length, and hook gates stay strict.
 - When a run reports `needs_look`, `needs_design` or `needs_reel_cut`, complete the named plan, design or cut. Then rerun the same command.
 - Do not use `--design templates` unless someone explicitly requests a template film.
 - The look plan owns treatment and cast.
@@ -293,6 +289,7 @@ File Description: This file defines the core guidelines, coding principles, and 
 ## Review
 
 - Take camera and carry-over from film data and element identity. Never take them from pixels.
+- Resolve derived-reel look plans from validated `reel/cut.json` drop decisions (`formatInputs` / `resolvePackageLookPlan`); never infer expected shots from rendered output, and reject stale cuts or SHA-256-mismatched `cinema-evidence.json` sidecars.
 - Mark a criterion with missing inputs `skipped`. Never mark it a pass.
 - Keep every threshold in `backend/review/thresholds.ts`.
 - Re-run `bun run calibrate:review` after you change a threshold.
