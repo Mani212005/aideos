@@ -278,6 +278,7 @@ export async function renderCinemaFilm(options: CinemaRenderOptions): Promise<Ci
 
 // Re-renders a single named shot quickly into its own MP4 clip and contact sheet.
 export async function renderCinemaShot(options: {
+  sceneProgram?: CinemaSceneProgram;
   manifestPath: string;
   shotId: string;
   wordsPath?: string;
@@ -297,7 +298,7 @@ export async function renderCinemaShot(options: {
   const manifest = loadCinemaManifest(options.manifestPath);
   const wordsPath = options.wordsPath ?? path.join(path.dirname(options.manifestPath), "words.json");
   const rawWords = loadTimedWords(wordsPath);
-  const { program: scene } = await loadCinemaScene(options.manifestPath, manifest.scene);
+  const scene = options.sceneProgram ?? (await loadCinemaScene(options.manifestPath, manifest.scene)).program;
   const outDir = path.resolve(options.outDir);
   fs.mkdirSync(outDir, { recursive: true });
 

@@ -6,51 +6,11 @@
 
 import fs from "node:fs";
 import path from "node:path";
+import { PORTRAIT_HUD_ZONES, type HudExclusionZone } from "../../../src/dl/hudZones";
 import { spawnSyncBounded } from "../../proc";
 import type { ScreenRect } from "./math3d";
 
-/** Normalized exclusion zone on a portrait YouTube Shorts / Reels frame. */
-export interface HudExclusionZone {
-  id: "top" | "rightRail" | "bottomChrome";
-  label: string;
-  /** Normalized bounds in [0, 1] relative to frame width and height. */
-  x0: number;
-  y0: number;
-  x1: number;
-  y1: number;
-  colorRgb: [number, number, number];
-}
-
-/** Standard YouTube Shorts / Instagram Reels exclusion zones. */
-export const PORTRAIT_HUD_ZONES: readonly HudExclusionZone[] = [
-  {
-    id: "top",
-    label: "TOP HUD 0-8%",
-    x0: 0,
-    y0: 0,
-    x1: 1,
-    y1: 0.08,
-    colorRgb: [235, 64, 52],
-  },
-  {
-    id: "rightRail",
-    label: "ACTION RAIL 87-100%",
-    x0: 0.87,
-    y0: 0.4,
-    x1: 1,
-    y1: 0.8,
-    colorRgb: [245, 166, 35],
-  },
-  {
-    id: "bottomChrome",
-    label: "BOTTOM CHROME 62-100%",
-    x0: 0,
-    y0: 0.62,
-    x1: 1,
-    y1: 1,
-    colorRgb: [235, 64, 52],
-  },
-];
+export { PORTRAIT_HUD_ZONES, type HudExclusionZone };
 
 // Uses playback controls instead of the Shorts action rail for widescreen masters.
 function hudZones(width: number, height: number): readonly HudExclusionZone[] {

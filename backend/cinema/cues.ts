@@ -5,13 +5,14 @@
  */
 
 import type { TimedWord } from "../pcm";
-import type {
-  CinemaAudioCue,
-  CinemaCaptionPhrase,
-  CinemaContactCue,
-  CinemaManifest,
-  CinemaShotManifest,
-  CueRef,
+import {
+  colorSpecToRgb,
+  type CinemaAudioCue,
+  type CinemaCaptionPhrase,
+  type CinemaContactCue,
+  type CinemaManifest,
+  type CinemaShotManifest,
+  type CueRef,
 } from "./schema";
 
 /** Resolved shot with strictly half-open frame interval [startFrame, endFrame). */
@@ -104,6 +105,8 @@ export interface FrameContext {
   contactsById: Record<string, ResolvedContact>;
   activeCaption: ResolvedCaption | null;
   cutFlash: number;
+  /** Resolved RGB palette map from the manifest so Look Test presets re-theme every frame dynamically. */
+  palette: Record<string, [number, number, number]>;
 }
 
 /** Normalized word record used for robust case- and punctuation-insensitive cue matching. */
@@ -478,6 +481,11 @@ export function resolveFrameContext(timeline: ResolvedCinemaTimeline, frame: num
   // Warm optical cut flash lasts ~57 ms on shots that declare flashOnCut.
   const cutFlash = shot.manifest.flashOnCut && shotLocalSec >= 0 && shotLocalSec < 0.057 ? 0.18 : 0;
 
+  const palette: Record<string, [number, number, number]> = {};
+  for (const [key, spec] of Object.entries(timeline.manifest.palette)) {
+    palette[key] = colorSpecToRgb(spec);
+  }
+
   return {
     frame,
     timeSec,
@@ -489,6 +497,7 @@ export function resolveFrameContext(timeline: ResolvedCinemaTimeline, frame: num
     contactsById,
     activeCaption,
     cutFlash,
+    palette,
   };
 }
 

@@ -43,6 +43,8 @@ import { getVideosDir, getExamplesDir, listVideoPackages, resolvePackageDir } fr
 import { DEFAULT_PRONUNCIATION_LEXICON, isNarrationDeliveryError, lexiconVoiceKey, verifyAndPublishNarration, splitSentencesForTTS, stripSpokenMarkup, toSpokenForm, trimSilence, resolveAudioSourcePath, buildCaptionsVtt } from '../backend/audio.ts'
 import { setActiveFilm } from '../backend/pipeline/generatedFiles.ts';
 import { handlePreviewRoute } from '../backend/preview/previewRoutes.ts';
+import { handleCinemaRoute } from '../backend/preview/cinemaRoutes.ts';
+import { sharedCinemaPreviewEngine } from '../backend/preview/cinemaPreview.ts';
 import { agentRunner } from '../backend/agentRun/runner.ts';
 import { ensureEndCardVoice } from '../backend/endCard/voice.ts'
 import { createExportJobs } from '../backend/exportJobs.ts'
@@ -661,6 +663,7 @@ function setupApiMiddlewares(server: { middlewares: any; httpServer?: { address(
 
     // The native preview: sessions, frames, the mixed soundtrack and caption word widths (backend/preview/).
     if (handlePreviewRoute(req, res, url, { readBody, sendJson, serveFile: serveFileWithRange })) return;
+    if (handleCinemaRoute(req, res, url, { readBody, sendJson, serveFile: serveFileWithRange })) return;
 
     if (url === '/api/release-channel' && (req.method === 'GET' || req.method === 'HEAD')) {
       sendJson(res, 200, releaseChannel(path.resolve(__dirname, '..')));
@@ -2386,6 +2389,22 @@ function setupApiMiddlewares(server: { middlewares: any; httpServer?: { address(
             }
             // This studio save endpoint is the trusted owner path; placement locks bind agents and rebuilds.
             const { film: written, rev } = writeFilm(id, parsed.data, { owner: true });
+
+            // Keep Cinema manifests on disk synchronized with Studio undoable minute tweaks and look picks.
+            if (parsed.data.cinema?.manifest) {
+              try {
+                sharedCinemaPreviewEngine().saveManifest(id, 'long', parsed.data.cinema.manifest);
+              } catch (syncErr) {
+                console.warn(`[Cinema] Could not sync cinema/manifest.json for ${id}:`, syncErr);
+              }
+            }
+            if (parsed.data.cinema?.reelManifest) {
+              try {
+                sharedCinemaPreviewEngine().saveManifest(id, 'reel', parsed.data.cinema.reelManifest);
+              } catch (syncErr) {
+                console.warn(`[Cinema] Could not sync reel/cinema/manifest.json for ${id}:`, syncErr);
+              }
+            }
 
             setActiveFilm(id);
 
