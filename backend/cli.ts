@@ -19,6 +19,7 @@ import type { TtsBackendName } from "./tts";
 import type { VcdLanguagePreference } from "./vcdClient";
 import { registerAllCheckCommands, rewriteAllCheckArgv } from "./allCheck/cli";
 import { registerVerdictCommands } from "./lessons/cli";
+import { registerVoicePolish } from "./audio/voiceBooth/cli";
 import { registerAudioCommands } from "./audioLibrary/cli";
 import { registerCharacterCommands } from "./characters/commands";
 import { registerReelCommands } from "./reelCut/cli";
@@ -811,6 +812,7 @@ program
 registerAllCheckCommands(program);
 registerCharacterCommands(program);
 registerAudioCommands(program);
+registerVoicePolish(program);
 registerStudyCommands(program);
 registerCompareCommands(program);
 registerVerdictCommands(program);
