@@ -82,7 +82,7 @@ run_backend() {
 # The banner comes first on every call. A backend command (the calls below that reach run_backend) prints it from its
 # own process; every other call, usage errors included, prints it here.
 case "${1:-}" in
-  review|study|compare|verdict|gemini-review|all-check) ;;
+  review|study|compare|verdict|gemini-review|all-check|cinema) ;;
   design) case "${2:-}" in check|build|brief) ;; *) load_channel ;; esac ;;
   pictures) case "${2:-}" in status|add|takes|pin-take|exhibit) ;; *) load_channel ;; esac ;;
   blocking) case "${2:-}" in check|render) ;; *) load_channel ;; esac ;;
@@ -97,11 +97,11 @@ esac
 # Reject unknown commands before resolving a checkout or touching Studio state.
 if [ "$#" -gt 0 ]; then
   case "$1" in
-    version|--version|which|exit|stop|down|kill|validate|review|study|compare|verdict|all-check|design|look|pictures|blocking|assets|clips|character|render|render:reel|reel|studio|test|lint|produce|engine-test|film|direct|mcp|gemini-review|audio|end-card|help|--help|-h)
+    version|--version|which|exit|stop|down|kill|validate|review|study|compare|verdict|all-check|cinema|design|look|pictures|blocking|assets|clips|character|render|render:reel|reel|studio|test|lint|produce|engine-test|film|direct|mcp|gemini-review|audio|end-card|help|--help|-h)
       ;;
     *)
       echo "Error: unknown aideos command '$1'." >&2
-      echo "Commands: exit (stop/down/kill), validate, review, study, compare, verdict, all-check, design, look, pictures, blocking, assets, clips, character, render, reel, studio, test, lint, produce, engine-test, film, direct, mcp, gemini-review, audio, help" >&2
+      echo "Commands: exit (stop/down/kill), validate, review, study, compare, verdict, all-check, cinema, design, look, pictures, blocking, assets, clips, character, render, reel, studio, test, lint, produce, engine-test, film, direct, mcp, gemini-review, audio, help" >&2
       echo "Run 'aideos help' for usage." >&2
       exit 2
       ;;
@@ -193,6 +193,10 @@ if [ "$#" -gt 0 ]; then
       # Runs the whole video check (render long and reel, measured and Gemini review, fix, repeat); the agent
       # session it is run from does the fixing (a replacement agent only when no session is running). Also: all-check status|wait|round|frames|rollback|finish <slug>.
       run_backend all-check "$@"
+      ;;
+    cinema)
+      # aideos cinema render|shot|verify-determinism|hud-sheet <manifest> ...
+      export AIDEOS_CALLER_CWD="${AIDEOS_CALLER_CWD:-$PWD}"; run_backend cinema "$@"
       ;;
     design)
       # aideos design check|brief|build <film>
@@ -389,6 +393,7 @@ if [ "$#" -gt 0 ]; then
       echo "  aideos film          One call from a screenplay to a draft film (--final-export renders verified mp4s)"
       echo "  aideos gemini-review <mp4>  Gemini 3.8 Flash native video quality review"
       echo "  aideos all-check <slug>     Full check of long cut and reel in a background agent (see docs/REVIEW.md)"
+      echo "  aideos cinema render|shot|verify-determinism|hud-sheet <manifest>  Render and verify code-first Cinema shot films"
       echo "  aideos review <slug|mp4>    Measured (deterministic) review of a rendered video"
       echo "  aideos study <mp4...>       Measure local reference videos as numbers only (craft, never identity); writes a style bible and a look seed (docs/STUDY.md)"
       echo "  aideos compare <ours.mp4> <ref.mp4>  Compare our video with a local reference as numbers only: contact sheet plus metric diff (docs/COMPARE.md)"

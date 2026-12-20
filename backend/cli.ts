@@ -28,6 +28,7 @@ import { registerPictureCommands } from "./pictures/commands";
 import { registerBlockingCommands } from "./blocking/commands";
 import { registerAssetCommands } from "./assets/cli";
 import { registerClipCommands } from "./clips/commands";
+import { registerCinemaCommands } from "./cinema/cli";
 import { environment } from "./env";
 import { channelBanner, releaseChannel } from "./releaseChannel";
 
@@ -780,6 +781,7 @@ registerAudioCommands(program);
 registerStudyCommands(program);
 registerCompareCommands(program);
 registerVerdictCommands(program);
+registerCinemaCommands(program);
 
 export { program };
 
