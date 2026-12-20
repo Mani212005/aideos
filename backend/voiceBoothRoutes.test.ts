@@ -102,22 +102,24 @@ test("Voice Booth API routes split scripts, process Long and Short takes with ad
   const filmId = "voice-booth-api-test";
   const wavBase64 = makeTestVoiceWav().toString("base64");
 
-  // Take 1: Long (quiet room)
+  // Take 1: Long (quiet room, useWhisper enabled by default)
   const longRes = await callRoute("POST", "/api/voice-booth/process", {
     filmId,
     takeKind: "long",
     audioBase64: wavBase64,
     mimeType: "audio/wav",
     roomNoiseMode: "quiet",
+    useWhisper: true,
   });
   assert.equal(longRes.status, 200);
   const longData = longRes.body as {
     rawUrl: string;
     masterUrl: string;
     savedProjectTrackPath: string;
-    metrics: { rawDurationSec: number; masterDurationSec: number; trimmedSec: number; roomNoiseMode: string; integratedLufs: number };
+    metrics: { rawDurationSec: number; masterDurationSec: number; trimmedSec: number; roomNoiseMode: string; autoTrimMode: string; integratedLufs: number };
   };
   assert.equal(longData.metrics.roomNoiseMode, "quiet");
+  assert.ok(longData.metrics.autoTrimMode === "whisper" || longData.metrics.autoTrimMode === "silence");
   assert.ok(longData.metrics.rawDurationSec > 2.0);
   assert.ok(longData.metrics.trimmedSec > 0.2, "expected silence trim to shorten take");
   assert.equal(fs.existsSync(longData.savedProjectTrackPath), true);

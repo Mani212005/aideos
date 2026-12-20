@@ -215,6 +215,7 @@ export function VoiceBoothModal({
             mimeType: blob.type || "audio/webm",
             roomNoiseMode,
             saveToProject: true,
+            useWhisper: true,
           }),
         });
         const data = (await res.json()) as ProcessedTake & { error?: string };
@@ -250,7 +251,15 @@ export function VoiceBoothModal({
       if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
         throw new Error("Microphone recording is unavailable in this browser. Use Upload Audio below.");
       }
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: {
+          sampleRate: { ideal: 48000 },
+          channelCount: { ideal: 1 },
+          echoCancellation: false,
+          noiseSuppression: false,
+          autoGainControl: false,
+        },
+      });
       mediaStreamRef.current = stream;
 
       const audioCtx = new AudioContext();

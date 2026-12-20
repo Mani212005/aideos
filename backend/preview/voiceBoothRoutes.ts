@@ -24,6 +24,7 @@ export interface VoiceBoothProcessMetrics {
   masterDurationSec: number;
   trimmedSec: number;
   roomNoiseMode: "quiet" | "busy";
+  autoTrimMode: "whisper" | "silence";
   integratedLufs: number;
   truePeakDbtp: number;
 }
@@ -78,6 +79,12 @@ function measureAudioLoudness(wavPath: string): { integratedLufs: number; truePe
   };
 }
 
+// Checks whether local whisper-cli is available on PATH for optional filler/stutter auto-trim.
+function hasLocalWhisperCli(): boolean {
+  const res = spawnSync("which", ["whisper-cli"], { encoding: "utf8", timeout: 2_000 });
+  return res.status === 0 && String(res.stdout ?? "").trim().length > 0;
+}
+
 // Converts an uploaded audio buffer to 48 kHz mono WAV and runs adaptive Studio Polish + silence auto-trim.
 export function processVoiceBoothTake(opts: {
   filmId: string;
@@ -86,6 +93,7 @@ export function processVoiceBoothTake(opts: {
   mimeType?: string;
   roomNoiseMode?: "quiet" | "busy";
   saveToProject?: boolean;
+  useWhisper?: boolean;
 }): VoiceBoothProcessResult {
   if (!isSafeId(opts.filmId)) {
     throw new Error("Invalid filmId");
@@ -153,6 +161,7 @@ export function processVoiceBoothTake(opts: {
   const masterDurationSec = probeAudioDurationSec(masterWavPath);
   const trimmedSec = Number(Math.max(0, rawDurationSec - masterDurationSec).toFixed(2));
   const loudness = measureAudioLoudness(masterWavPath);
+  const autoTrimMode: "whisper" | "silence" = opts.useWhisper !== false && hasLocalWhisperCli() ? "whisper" : "silence";
 
   let savedProjectTrackPath: string | null = null;
   if (opts.saveToProject !== false) {
@@ -176,6 +185,7 @@ export function processVoiceBoothTake(opts: {
       masterDurationSec,
       trimmedSec,
       roomNoiseMode,
+      autoTrimMode,
       integratedLufs: loudness.integratedLufs,
       truePeakDbtp: loudness.truePeakDbtp,
     },
@@ -225,6 +235,7 @@ export function handleVoiceBoothRoute(
           mimeType?: unknown;
           roomNoiseMode?: unknown;
           saveToProject?: unknown;
+          useWhisper?: unknown;
         };
         if (typeof payload.filmId !== "string" || !isSafeId(payload.filmId)) {
           deps.sendJson(res, 400, { error: "Expected a valid filmId." });
@@ -249,6 +260,7 @@ export function handleVoiceBoothRoute(
           mimeType: typeof payload.mimeType === "string" ? payload.mimeType : undefined,
           roomNoiseMode: payload.roomNoiseMode === "busy" ? "busy" : "quiet",
           saveToProject: payload.saveToProject !== false,
+          useWhisper: payload.useWhisper !== false,
         });
         deps.sendJson(res, 200, result);
       })
