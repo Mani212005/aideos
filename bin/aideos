@@ -82,7 +82,7 @@ run_backend() {
 # The banner comes first on every call. A backend command (the calls below that reach run_backend) prints it from its
 # own process; every other call, usage errors included, prints it here.
 case "${1:-}" in
-  review|study|compare|verdict|gemini-review|all-check|cinema|channel|voice-polish) ;;
+  review|study|compare|verdict|gemini-review|all-check|cinema|channel|voice-clean|voice-polish) ;;
   design) case "${2:-}" in check|build|brief) ;; *) load_channel ;; esac ;;
   pictures) case "${2:-}" in status|add|takes|pin-take|exhibit) ;; *) load_channel ;; esac ;;
   blocking) case "${2:-}" in check|render) ;; *) load_channel ;; esac ;;
@@ -97,11 +97,11 @@ esac
 # Reject unknown commands before resolving a checkout or touching Studio state.
 if [ "$#" -gt 0 ]; then
   case "$1" in
-    version|--version|which|exit|stop|down|kill|validate|review|study|compare|verdict|all-check|cinema|channel|design|look|pictures|blocking|assets|clips|character|render|render:reel|reel|studio|test|lint|produce|engine-test|film|direct|mcp|gemini-review|audio|voice-polish|end-card|help|--help|-h)
+    version|--version|which|exit|stop|down|kill|validate|review|study|compare|verdict|all-check|cinema|channel|design|look|pictures|blocking|assets|clips|character|render|render:reel|reel|studio|test|lint|produce|engine-test|film|direct|mcp|gemini-review|audio|voice-clean|voice-polish|end-card|help|--help|-h)
       ;;
     *)
       echo "Error: unknown aideos command '$1'." >&2
-      echo "Commands: exit (stop/down/kill), validate, review, study, compare, verdict, all-check, cinema, channel, design, look, pictures, blocking, assets, clips, character, render, reel, studio, test, lint, produce, engine-test, film, direct, mcp, gemini-review, audio, voice-polish, help" >&2
+      echo "Commands: exit (stop/down/kill), validate, review, study, compare, verdict, all-check, cinema, channel, design, look, pictures, blocking, assets, clips, character, render, reel, studio, test, lint, produce, engine-test, film, direct, mcp, gemini-review, audio, voice-clean, voice-polish, help" >&2
       echo "Run 'aideos help' for usage." >&2
       exit 2
       ;;
@@ -193,6 +193,9 @@ if [ "$#" -gt 0 ]; then
       # Runs the whole video check (render long and reel, measured and Gemini review, fix, repeat); the agent
       # session it is run from does the fixing (a replacement agent only when no session is running). Also: all-check status|wait|round|frames|rollback|finish <slug>.
       run_backend all-check "$@"
+      ;;
+    voice-clean)
+      export AIDEOS_CALLER_CWD="$PWD"; run_backend voice-clean "$@"
       ;;
     voice-polish)
       export AIDEOS_CALLER_CWD="$PWD"; run_backend voice-polish "$@"
@@ -408,6 +411,7 @@ if [ "$#" -gt 0 ]; then
       echo "  aideos verdict <slug> [publish|fix|reject] [--note \"...\"]  Record or show the owner's watch verdict for a film"
       echo "  aideos character check <spec>  Validate a character spec, naming bad fields (--stamp writes its hash)"
       echo "  aideos character sheet <spec>  Render its model sheet, expression sheet and receive stills"
+      echo "  aideos voice-clean <input> --out <output>   Trim pauses and timed fillers or retakes"
       echo "  aideos voice-polish <input> --out <output>  Clean and master speech to WAV or MP3"
       echo "  aideos audio fetch [--item <id>]    Fetch background music and sound effects into shared cache"
       echo "  aideos audio verify [--json]        Verify cached audio against hash locks"

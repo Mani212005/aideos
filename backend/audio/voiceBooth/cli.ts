@@ -1,8 +1,11 @@
 /**
- * File Description: Register the local voice polish command and format its A/B report.
+ * File Description: Register local voice cleanup and polish commands with preview reports.
  * Inputs and outputs: CLI file arguments and cleanup mode -> mastered audio and optional metrics.
  * Used by: backend/cli.ts.
  */
+import fs from "node:fs";
+import { autoTrim } from "./autoTrim";
+import { scriptSplit } from "./scriptSplit";
 import path from "node:path";
 import { Option, type Command } from "commander";
 import { environment } from "../../env";
@@ -17,6 +20,29 @@ function metrics(room: RoomAnalysis): string {
 
 // Resolve paths relative to the invocation directory even when launched from outside the checkout.
 export function registerVoicePolish(program: Command): void {
+  program.command("voice-clean <input>")
+    .description("Trim pauses and timed speech mistakes, optionally master the result")
+    .requiredOption("--out <output>", "destination WAV or MP3")
+    .option("--script <file>", "expected script or Markdown for retake matching and reading decks")
+    .addOption(new Option("--words <file>", "JSON words or segments with start and end seconds").conflicts("whisper"))
+    .option("--whisper", "use locally cached faster-whisper small.en word timings")
+    .option("--polish", "master the cleaned audio to -14 LUFS")
+    .addOption(new Option("--mode <mode>", "polish strength").choices(["adaptive", "quiet", "max-dry"]).default("adaptive"))
+    .option("--report", "print the edit map and optional reading decks as JSON")
+    .action((input: string, options: { out: string; script?: string; words?: string; whisper?: boolean;
+      polish?: boolean; mode: PolishMode; report?: boolean }) => {
+      const cwd = environment.AIDEOS_CALLER_CWD || callerWorkingDirectory();
+      const decks = options.script ? scriptSplit(fs.readFileSync(path.resolve(cwd, options.script), "utf8")) : undefined;
+      const transcript = options.words ? JSON.parse(fs.readFileSync(path.resolve(cwd, options.words), "utf8")) : undefined;
+      const output = path.resolve(cwd, options.out);
+      const report = autoTrim(path.resolve(cwd, input), output, {
+        transcript, expectedLines: decks?.longDeck.map((line) => line.text), whisper: options.whisper,
+        polish: options.polish, mode: options.mode,
+      });
+      if (options.report) console.log(JSON.stringify({ ...report, ...decks }, null, 2));
+      else console.log(`Voice Booth ${report.rawDurationSec.toFixed(2)}s -> ${report.cleanedDurationSec.toFixed(2)}s (${output})`);
+      if (!options.words && !options.whisper) console.error("Silence only. Supply --words or --whisper to identify spoken mistakes.");
+    });
   program.command("voice-polish <input>")
     .description("Clean and master speech to -14 LUFS at 48 kHz")
     .requiredOption("--out <output>", "destination WAV or MP3")

@@ -1,0 +1,156 @@
+/**
+ * File Description: Plan conservative sample-aligned edits for a spoken recording.
+ * Inputs and outputs: Transcript, silence windows and script hints -> source and preview ranges in seconds.
+ * Used by: Voice Booth autoTrim and offline tests.
+ */
+import { z } from "zod";
+import { detectFillers } from "../../editContext/detectFillers";
+import type { TranscribedWord } from "../../transcribe";
+
+export const RATE = 48000;
+const FADE = 1200;
+const span = z.object({ start: z.number().finite().nonnegative(), end: z.number().finite().positive() });
+const word = span.extend({ word: z.string().trim().min(1), confidence: z.number().min(0).max(1).optional() });
+const segment = span.extend({ text: z.string().trim().min(1), words: z.array(word).optional() });
+export const transcriptSchema = z.union([z.array(word), z.object({ words: z.array(word) }),
+  z.object({ segments: z.array(segment) }), z.array(segment)]);
+export type Transcript = z.input<typeof transcriptSchema>;
+export type Span = z.infer<typeof span>;
+export interface KeptSegment extends Span {
+  outputStart: number;
+  outputEnd: number;
+  crossfadeSec: number;
+}
+export interface TrimReport {
+  rawDurationSec: number;
+  cleanedDurationSec: number;
+  removedFillers: number;
+  removedRetakes: number;
+  trimmedSilenceSec: number;
+  keptSegments: KeptSegment[];
+}
+
+// Never invent individual word boundaries inside a coarsely timed segment.
+export function transcriptWords(input: Transcript, duration: number): TranscribedWord[] {
+  const parsed = transcriptSchema.parse(input);
+  const entries = Array.isArray(parsed) ? parsed : "words" in parsed ? parsed.words : parsed.segments;
+  const words: TranscribedWord[] = [];
+  for (const entry of entries) {
+    if ("word" in entry) words.push(entry);
+    else if (entry.words?.length) words.push(...entry.words);
+    else words.push({ word: entry.text, start: entry.start, end: entry.end });
+  }
+  let end = 0;
+  for (const item of words) {
+    if (item.start < end || item.end <= item.start || item.end > duration + 1 / RATE) {
+      throw new Error("Timestamps must be ordered, non-overlapping and inside the recording");
+    }
+    end = item.end;
+  }
+  return words;
+}
+
+// Compare speech independently of punctuation and case.
+function normalize(text: string): string {
+  return text.toLowerCase().replace(/[^\p{L}\p{N}'\s]/gu, "").replace(/\s+/g, " ").trim();
+}
+
+// Match a paused unfinished prefix against a longer restart, keeping the last attempt.
+export function detectRetakes(words: TranscribedWord[], expectedLines: string[] = []): Span[] {
+  const script = " " + normalize(expectedLines.join(" ")) + " ";
+  const parts = words.map((item) => normalize(item.word));
+  const cuts: Span[] = [];
+  let earliest = 0;
+  for (let next = 1; next < words.length; next++) {
+    if (words[next].start - words[next - 1].end < 0.15) continue;
+    for (let first = Math.max(earliest, next - 14); first < next; first++) {
+      if (first > 0 && first !== earliest && words[first].start - words[first - 1].end < 0.15
+        && !/[.!?]$/.test(words[first - 1].word)) continue;
+      const attempt = parts.slice(first, next).join(" ");
+      if (!attempt || script.includes(` ${attempt} ${attempt} `)) continue;
+      const restart = parts.slice(next, next + 16).join(" ");
+      const prefix = attempt.split(" ");
+      let matched = 0;
+      const following = restart.split(" ");
+      while (matched < prefix.length && following[matched] === prefix[matched]) matched++;
+      const guided = expectedLines.length > 0 && script.includes(" " + following.slice(0, matched + 1).join(" ") + " ");
+      if (matched < 2 && !(guided && matched === 1 && prefix.length === 1)) continue;
+      if (matched < prefix.length && (!guided || prefix.length - matched > 2)) continue;
+      if (following.length <= matched && !guided) continue;
+      // Preserve complete scripted sentences even when the next sentence shares a lead-in.
+      if (/[.!?]$/.test(words[next - 1].word) && (!guided || script.includes(" " + attempt + " "))) continue;
+      if (matched < prefix.length && script.includes(" " + attempt + " ")) continue;
+      cuts.push({ start: words[first].start, end: words[next - 1].end });
+      earliest = next;
+      break;
+    }
+  }
+  return cuts;
+}
+
+// Combine touching windows so a filler inside a restart never causes a second cut.
+function union(ranges: Span[]): Span[] {
+  const merged: Span[] = [];
+  for (const range of ranges.slice().sort((a, b) => a.start - b.start)) {
+    const last = merged[merged.length - 1];
+    if (last && range.start <= last.end) last.end = Math.max(last.end, range.end);
+    else merged.push({ start: range.start, end: range.end });
+  }
+  return merged;
+}
+
+// A filler between two quiet stretches becomes one pause after removal. Keep quiet edges only.
+function compressPauses(speech: Span[], silence: Span[]): Span[] {
+  const cuts: Span[] = [];
+  let index = 0;
+  for (const group of union([...speech, ...silence])) {
+    const first = index;
+    let quiet = group.end - group.start;
+    while (index < speech.length && speech[index].start < group.end) {
+      quiet -= speech[index].end - speech[index].start;
+      index++;
+    }
+    if (Math.round(quiet * RATE) <= 0.45 * RATE) {
+      cuts.push(...speech.slice(first, index));
+      continue;
+    }
+    const left = first === index ? quiet : speech[first].start - group.start;
+    const right = first === index ? quiet : group.end - speech[index - 1].end;
+    const head = Math.min(left, Math.max(0.12, 0.24 - right));
+    const tail = Math.min(right, 0.24 - head);
+    cuts.push({ start: group.start + head, end: group.end - tail });
+  }
+  return cuts;
+}
+
+// Compress gaps to 215 ms after the 25 ms overlap and account for each sample once.
+export function planTrim(duration: number, words: TranscribedWord[], silence: Span[], expectedLines: string[] = []): TrimReport {
+  const fillers = detectFillers(words);
+  const excluded = new Set(fillers.flatMap((item) => [item.startIndex, item.endIndex]));
+  const retakes = detectRetakes(words.filter((_, index) => !excluded.has(index)), expectedLines);
+  const speechCuts = union([...fillers, ...retakes]);
+  const cuts = compressPauses(speechCuts, silence);
+  const keptSegments: KeptSegment[] = [];
+  let cursor = 0;
+  let output = 0;
+  const total = Math.round(duration * RATE);
+  for (const cut of [...cuts, { start: duration, end: duration }]) {
+    const stop = Math.min(total, Math.round(cut.start * RATE));
+    const length = stop - cursor;
+    if (length > 0) {
+      const prev = keptSegments[keptSegments.length - 1];
+      const fade = prev ? Math.min(FADE, Math.floor(length / 2), Math.floor((prev.end - prev.start) * RATE / 2)) : 0;
+      output -= fade;
+      keptSegments.push({ start: cursor / RATE, end: stop / RATE, outputStart: output / RATE,
+        outputEnd: (output + length) / RATE, crossfadeSec: fade / RATE });
+      output += length;
+    }
+    cursor = Math.round(cut.end * RATE);
+  }
+  if (!keptSegments.length) throw new Error("No audio remains after trimming");
+  // Count source samples independently of the crossfade overlaps.
+  const removed = (ranges: Span[]) => ranges.reduce((sum, item) =>
+    sum + Math.round(item.end * RATE) - Math.round(item.start * RATE), 0);
+  return { rawDurationSec: duration, cleanedDurationSec: output / RATE, removedFillers: fillers.length,
+    removedRetakes: retakes.length, trimmedSilenceSec: (removed(cuts) - removed(speechCuts)) / RATE, keptSegments };
+}
