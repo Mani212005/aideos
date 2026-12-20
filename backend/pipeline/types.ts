@@ -43,13 +43,16 @@ export type DesignMode = (typeof DESIGN_MODES)[number];
 
 /** Everything a caller can ask the pipeline for. */
 export interface ProductionRequest {
+  direction?: ProductionControls["direction"];
+  /** Cinema exports require explicit consent even for direct programmatic callers. */
+  finalExport?: boolean;
   /** Narration script or Claude screenplay. The primary input. */
   script: string;
   /** Human-readable title; also the source of the package slug when none is given. */
   title?: string;
   /** Package slug under videos/. Derived from the title when omitted. */
   slug?: string;
-  /** Which formats to render. Defaults to both. */
+  /** Which formats to render. Defaults to both for Canvas and long for Cinema. */
   formats?: ProductionFormat[];
   /** Explicit per-film controls. Omit on resume to reuse the saved controls. */
   production?: ProductionControls;
@@ -169,6 +172,7 @@ export interface RenderedOutput {
   fps: number;
   durationSec: number;
   sizeBytes: number;
+  cinema?: { evidence: string; words: string; report: string; inputHash: string };
   delivery?: DeliveryReceipt;
   /** Codec facts read from the delivered video stream. */
   videoStream?: {
@@ -192,7 +196,7 @@ export interface BrollClip {
 
 /** Everything a finished run produced. */
 export interface ProductionResult {
-  status: "completed" | "stopped" | "needs_look" | "needs_design" | "needs_reel_cut";
+  status: "completed" | "stopped" | "needs_cinema" | "needs_look" | "needs_design" | "needs_reel_cut";
   /** Exact brief, authoring and check steps for a resumable stop. */
   nextSteps?: string[];
   slug: string;

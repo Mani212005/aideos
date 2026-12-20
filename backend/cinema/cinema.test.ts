@@ -108,7 +108,7 @@ test("shifting 'swap' by +0.50 s moves cut, visual contact frame, and latch SFX 
 
     // 2. Sidecar cinema-evidence.json SHA-256 matches the rendered MP4.
     const verified = verifyCinemaEvidence(baseRes.mp4Path, baseRes.evidencePath);
-    assert.equal(verified.ok, true, verified.reason);
+    assert.equal(verified.ok, true, verified.reason ?? "Cinema evidence must match the rendered MP4");
     assert.equal(verified.evidence.edits.length, 4);
     assert.equal(verified.evidence.captions.length, 6);
 

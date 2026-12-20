@@ -52,6 +52,14 @@ export const PORTRAIT_HUD_ZONES: readonly HudExclusionZone[] = [
   },
 ];
 
+// Uses playback controls instead of the Shorts action rail for widescreen masters.
+function hudZones(width: number, height: number): readonly HudExclusionZone[] {
+  return width <= height ? PORTRAIT_HUD_ZONES : [
+    PORTRAIT_HUD_ZONES[0],
+    { ...PORTRAIT_HUD_ZONES[2], y0: 0.92, label: "PLAYER CONTROLS 92-100%" },
+  ];
+}
+
 /** Single collision measurement between a caption or focal rect and one HUD zone. */
 export interface HudOverlapDetail {
   targetKind: "caption" | "focal";
@@ -100,7 +108,7 @@ export function evaluateHudSafety(
   captions: ReadonlyArray<{ id: string; rect: ScreenRect }>,
   focals: ReadonlyArray<{ id: string; rect: ScreenRect }> = [],
 ): HudCheckSummary {
-  const zoneRects = PORTRAIT_HUD_ZONES.map((z) => ({
+  const zoneRects = hudZones(width, height).map((z) => ({
     zone: z,
     rect: zoneToPixelRect(z, width, height),
   }));
@@ -233,7 +241,7 @@ export function overlayHudZonesOnFrame(
 ): Buffer {
   const out = Buffer.from(sourceRgba);
 
-  for (const zone of PORTRAIT_HUD_ZONES) {
+  for (const zone of hudZones(width, height)) {
     const pxRect = zoneToPixelRect(zone, width, height);
     blendRect(out, width, height, pxRect, zone.colorRgb, 0.24);
     hatchRect(out, width, height, pxRect, zone.colorRgb, 28);
@@ -242,21 +250,21 @@ export function overlayHudZonesOnFrame(
 
   // Draw mock platform action-rail icon circles so the reviewer immediately recognizes YouTube Shorts / Reels controls.
   const railCenterX = Math.round(width * 0.935);
-  for (const fracY of [0.46, 0.55, 0.64, 0.73]) {
+  if (width <= height) for (const fracY of [0.46, 0.55, 0.64, 0.73]) {
     const cy = Math.round(height * fracY);
     const r = Math.round(width * 0.032);
     blendRect(out, width, height, { x: railCenterX - r, y: cy - r, width: r * 2, height: r * 2 }, [255, 255, 255], 0.45);
   }
 
   if (options?.focalRect) {
-    const focalCollides = PORTRAIT_HUD_ZONES.some(
+    const focalCollides = hudZones(width, height).some(
       (z) => rectIntersectionArea(options.focalRect!, zoneToPixelRect(z, width, height)) > 0,
     );
     strokeRect(out, width, height, options.focalRect, focalCollides ? [255, 50, 50] : [80, 210, 255], 5);
   }
 
   if (options?.captionRect) {
-    const capCollides = PORTRAIT_HUD_ZONES.some(
+    const capCollides = hudZones(width, height).some(
       (z) => rectIntersectionArea(options.captionRect!, zoneToPixelRect(z, width, height)) > 0,
     );
     strokeRect(out, width, height, options.captionRect, capCollides ? [255, 40, 40] : [45, 235, 110], 6);

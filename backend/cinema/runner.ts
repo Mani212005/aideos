@@ -67,6 +67,7 @@ export interface CinemaRenderOptions {
   narrationWavPath?: string;
   outDir: string;
   mp4Name?: string;
+  evidenceName?: string;
   backend?: CinemaRenderBackend;
   width?: number;
   height?: number;
@@ -139,7 +140,7 @@ export function selectRepresentativeFrames(timeline: ResolvedCinemaTimeline): nu
 }
 
 // Prepares narration PCM and optionally applies BPM grid pause quantization.
-function prepareNarration(
+export function prepareNarration(
   manifest: CinemaManifest,
   wordsInput: readonly TimedWord[],
   narrationWavPath?: string,
@@ -188,6 +189,7 @@ export async function renderCinemaFilm(options: CinemaRenderOptions): Promise<Ci
 
   const { words, mono, sampleRate } = prepareNarration(manifest, rawWords, options.narrationWavPath);
   const timeline = resolveCinemaTimeline(manifest, words);
+  fs.writeFileSync(path.join(outDir, "rendered-words.json"), JSON.stringify({ words }, null, 2) + "\n");
   const atlasSpec = scene.buildAtlasSpec(timeline);
   const atlas = buildCinemaAtlas(atlasSpec, path.join(outDir, "atlas"), {
     preferSoftware: options.preferSoftwareAtlas,
@@ -264,9 +266,11 @@ export async function renderCinemaFilm(options: CinemaRenderOptions): Promise<Ci
     writeContactSheetJpeg(hudPanels, hudSheetPath, { columns: 5, panelWidth: 320 });
   }
 
-  const evidencePath = path.join(outDir, mp4Name.replace(/\.mp4$/i, "") === manifest.id ? "cinema-evidence.json" : `${mp4Name.replace(/\.mp4$/i, "")}.evidence.json`);
+  const evidencePath = path.join(outDir, options.evidenceName ?? (mp4Name.replace(/\.mp4$/i, "") === manifest.id ? "cinema-evidence.json" : `${mp4Name.replace(/\.mp4$/i, "")}.cinema-evidence.json`));
   const { evidence } = writeCinemaEvidence({
     mp4Path,
+    width,
+    height,
     evidencePath,
     timeline,
     captionRects,

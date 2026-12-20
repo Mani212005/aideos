@@ -35,7 +35,7 @@ export interface EvidenceCaptionRecord {
   endSec: number;
   startFrame: number;
   endFrame: number;
-  rect: ScreenRect;
+  rect: { x: number; y: number; w: number; h: number };
 }
 
 /** Resolved cue-bound contact or audio event written to cinema-evidence.json. */
@@ -52,6 +52,7 @@ export interface EvidenceCueRecord {
 /** Complete verifiable sidecar evidence record written alongside every Cinema MP4. */
 export interface CinemaEvidence {
   schema: typeof CINEMA_EVIDENCE_SCHEMA;
+  direction: "cinema";
   generatedAt: string;
   filmId: string;
   title: string;
@@ -97,6 +98,8 @@ export function computeFileSha256(filePath: string): string {
 // Builds and writes cinema-evidence.json beside a rendered Cinema MP4.
 export function writeCinemaEvidence(params: {
   mp4Path: string;
+  width?: number;
+  height?: number;
   evidencePath?: string;
   timeline: ResolvedCinemaTimeline;
   captionRects: Record<string, ScreenRect>;
@@ -108,6 +111,10 @@ export function writeCinemaEvidence(params: {
   const evidencePath = params.evidencePath ?? path.join(path.dirname(mp4Path), "cinema-evidence.json");
   const mp4Sha256 = computeFileSha256(mp4Path);
 
+  const width = params.width ?? timeline.manifest.width;
+  const height = params.height ?? timeline.manifest.height;
+  const sx = width / timeline.manifest.width;
+  const sy = height / timeline.manifest.height;
   const edits: EvidenceEditRecord[] = timeline.edits.map((e) => ({
     index: e.index,
     frame: e.frame,
@@ -129,7 +136,7 @@ export function writeCinemaEvidence(params: {
       endSec: Number(c.endSec.toFixed(4)),
       startFrame: c.startFrame,
       endFrame: c.endFrame,
-      rect,
+      rect: { x: rect.x * sx, y: rect.y * sy, w: rect.width * sx, h: rect.height * sy },
     };
   });
 
@@ -155,14 +162,15 @@ export function writeCinemaEvidence(params: {
 
   const evidence: CinemaEvidence = {
     schema: CINEMA_EVIDENCE_SCHEMA,
+    direction: "cinema",
     generatedAt: new Date().toISOString(),
     filmId: timeline.manifest.id,
     title: timeline.manifest.title,
     mp4File: path.basename(mp4Path),
     mp4Sha256,
     fps: timeline.fps,
-    width: timeline.manifest.width,
-    height: timeline.manifest.height,
+    width,
+    height,
     frameCount: timeline.frameCount,
     durationSec: Number(timeline.durationSec.toFixed(4)),
     rendererVersion: renderMetrics.rendererVersion,

@@ -16,7 +16,7 @@ import path from "path";
 import { generateText } from "../modelClient";
 import { parseClaudeScript } from "../scriptIntake";
 import { stripCodeFence } from "../modelReply";
-import { ROOT } from "./filmStore";
+import { ROOT, packageDir, slugify } from "./filmStore";
 import { runProduction, type ProgressHandler } from "./run";
 import type { ProductionRequest, ProductionResult } from "./types";
 
@@ -49,13 +49,14 @@ export function buildDirectorSystemInstruction(): string {
 }
 
 /** The real screenplay generator: asks the configured LLM to write the film from the prompt. */
-async function defaultGenerateScreenplay(prompt: string, rejectionReason?: string, shotCount?: number): Promise<string> {
+async function defaultGenerateScreenplay(prompt: string, rejectionReason?: string, shotCount?: number, cinema = false): Promise<string> {
   const userPrompt = rejectionReason
     ? `${prompt}\n\nYour previous draft was rejected: ${rejectionReason}\nWrite a corrected screenplay from scratch, not a patch.`
     : prompt;
   const systemInstruction = shotCount === undefined ? buildDirectorSystemInstruction() :
     `${readDirectorGuide()}\n\nWrite a Markdown title and exactly ${shotCount} sections with headers "## SHOT <number> - <title>". Each section uses [VISUAL] to describe a change on the same stage and may use [ON SCREEN] for its visible words. Voice is disabled. Use no [NARRATION] beats. The shot lengths are supplied externally. Return only the screenplay.`;
-  return generateText(userPrompt, { systemInstruction, temperature: 0.6 });
+  const direction = cinema ? "\nFor Cinema, use shot-specific grounds and concrete visual metaphors linked by editorial bridges. Open with a 10 to 16 word factual hook." : "";
+  return generateText(userPrompt, { systemInstruction: systemInstruction + direction, temperature: 0.6 });
 }
 
 /** Names why a drafted screenplay is unusable, or null when it is fine to produce. */
@@ -80,6 +81,7 @@ function titleFromScreenplay(screenplay: string, prompt: string): string {
 }
 
 export interface DraftScreenplayOptions {
+  cinema?: boolean;
   shotCount?: number;
   /** Overrides the real LLM call; tests inject a fake here instead of reaching the network. */
   generateScreenplay?: GenerateScreenplayFn;
@@ -105,7 +107,7 @@ export async function draftScreenplay(
   if (!prompt.trim()) throw new Error("a director prompt cannot be empty");
 
   const generate = options?.generateScreenplay ??
-    ((text: string, reason?: string) => defaultGenerateScreenplay(text, reason, options?.shotCount));
+    ((text: string, reason?: string) => defaultGenerateScreenplay(text, reason, options?.shotCount, options?.cinema));
   const maxAttempts = Math.max(1, options?.maxAttempts ?? 3);
 
   let rejectionReason: string | undefined;
@@ -149,11 +151,26 @@ export async function runDirector(
   const { prompt, generateScreenplay, maxAttempts, title: titleOverride, ...productionOptions } = request;
 
   const timing = request.production?.timeSource;
-  const drafted = await draftScreenplay(prompt, { generateScreenplay, maxAttempts,
+  const cinema = (request.direction ?? request.production?.direction) === "cinema";
+  const slug = cinema ? request.slug?.trim() || slugify(titleOverride || prompt) : request.slug;
+  const dir = cinema && slug ? packageDir(slug) : undefined;
+  const promptPath = dir && path.join(dir, "cinema/director-prompt.txt");
+  const screenplayPath = dir && path.join(dir, "script.md");
+  // Reuse the approved narration while the director authors the missing program.
+  const saved = request.resume !== false && !request.force?.includes("intake") &&
+    promptPath && fs.existsSync(promptPath) && fs.readFileSync(promptPath, "utf8") === prompt &&
+    screenplayPath && fs.existsSync(screenplayPath) ? fs.readFileSync(screenplayPath, "utf8") : undefined;
+  const drafted = saved && !screenplayIssue(saved) ?
+    { screenplay: saved, title: titleFromScreenplay(saved, prompt), attempts: 0 } :
+    await draftScreenplay(prompt, { generateScreenplay, maxAttempts, cinema,
     shotCount: timing?.kind === "shots" ? timing.seconds.length : undefined });
   const title = titleOverride?.trim() || drafted.title;
 
-  const result = await runProduction({ ...productionOptions, script: drafted.screenplay, title }, onProgress);
+  const result = await runProduction({ ...productionOptions, slug, script: drafted.screenplay, title }, onProgress);
+  if (promptPath && !saved) {
+    fs.mkdirSync(path.dirname(promptPath), { recursive: true });
+    fs.writeFileSync(promptPath, prompt);
+  }
 
   return { ...result, prompt, screenplay: drafted.screenplay, draftAttempts: drafted.attempts };
 }

@@ -46,6 +46,7 @@ export function writeReelFilm(slug: string, film: Film): Film {
 // Names each format's authoritative inputs and resolved look-plan provenance, using the long words and long plan for an identity reel.
 export function formatInputs(slug: string, format: DeliveryFormat): { film: string; words: string; plan: FormatPlanSelection } {
   const pkg = resolvePackageDir(slug);
+  if (cinemaInputs(slug, format).independent) throw new Error("Independent Cinema reel requires Cinema inputs");
   const reelFile = path.join(pkg, "reel/film.json");
   const longFile = path.join(pkg, "film.json");
   const long = fs.existsSync(longFile) ? parseFilm(JSON.parse(fs.readFileSync(longFile, "utf8"))) : null;
@@ -89,6 +90,7 @@ export function assertReelCap(film: Film, stage: "reel" | "render" = "reel", con
 
 // Checks a derived reel is current before any expensive renderer starts; short films reuse the long.
 export function reelForRender(slug: string): Film {
+  if (cinemaInputs(slug, "reel").independent) throw new ProductionError("render", "Independent Cinema reel requires aideos film --final-export");
   const pkg = resolvePackageDir(slug);
   const long = parseFilm(JSON.parse(fs.readFileSync(path.join(pkg, "film.json"), "utf8")));
   if (deliveryTimeline(long, "reel").totalFrames / long.fps <= DELIVERY_CONFIG.reel.maxSec && !long.soundtrack?.defaultScore) return long;
@@ -102,4 +104,18 @@ export function reelForRender(slug: string): Film {
   const film = parseFilm(JSON.parse(fs.readFileSync(inputs.film, "utf8")));
   assertReelCap(film, "render");
   return film;
+}
+
+// Selects an authored reel before any duration-based identity or derived-cut decision.
+export function cinemaInputs(slug: string, format: DeliveryFormat) {
+  const pkg = resolvePackageDir(slug);
+  const independent = format === "reel" && fs.existsSync(path.join(pkg, "reel/cinema/manifest.json"));
+  const dir = path.join(pkg, independent ? "reel/cinema" : "cinema");
+  // A leftover derived cut must never supply the independent program's audio.
+  const local = independent && (fs.existsSync(path.join(dir, "voiceover.wav")) || fs.existsSync(path.join(dir, "words.json")));
+  return {
+    independent, format, manifestPath: path.join(dir, "manifest.json"),
+    narrationWavPath: path.join(local ? dir : pkg, "voiceover.wav"),
+    wordsPath: local ? path.join(dir, "words.json") : path.join(pkg, "voiceover_words.json"),
+  };
 }

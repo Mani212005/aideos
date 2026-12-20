@@ -12,7 +12,7 @@ import { REPO_ROOT as repositoryRoot } from "../paths";
 
 import type { Film } from "../../src/dl/schema";
 import { filmDirection, type FilmDirection } from "../../src/dl/productionControls";
-import { measureMusicUnderVoice } from "./music";
+import { measureCinemaMusic, measureMusicUnderVoice } from "./music";
 import fs from "node:fs";
 import path from "node:path";
 import { loadVideoPackage, resolvePackageDir } from "../videoPackageLoader";
@@ -28,7 +28,7 @@ import { loadNarration, type Narration } from "./speech";
 import { stageTruth } from "./stageTruth";
 import { captionLookupFromEvidence, loadCinemaEvidence, type CinemaEvidenceLoadResult } from "./cinemaEvidence";
 import type { CriterionResult, ReviewReport } from "./types";
-import { formatInputs, type FormatPlanSelection } from "../reelCut/store";
+import { cinemaInputs, formatInputs, type FormatPlanSelection } from "../reelCut/store";
 import { latestDeliveredMaster } from "../deliveredMaster";
 import { readFilm } from "../pipeline/filmStore";
 
@@ -64,13 +64,15 @@ export interface ResolvedTarget {
   mp4: string;
   film: string | null;
   words: string | null;
+  evidence?: string;
   plan?: FormatPlanSelection;
   outDir: string;
 }
 
 // Finds the most recent title delivery or package render of a slug and identifies its format.
 function findSlugOutput(slug: string, format?: "long" | "reel"): { mp4: string; format: "long" | "reel" } | null {
-  const title = loadVideoPackage(slug)?.film.title;
+  const film = loadVideoPackage(slug)?.film;
+  const title = film?.title;
   const pkgDir = resolvePackageDir(slug);
   const rendersDir = path.join(pkgDir, "renders");
   const candidates: string[] = [];
@@ -100,6 +102,12 @@ function findSlugOutput(slug: string, format?: "long" | "reel"): { mp4: string; 
   }
 
   for (const cut of format ? [format] : ["long", "reel"] as const) {
+    const cinema = path.join(rendersDir, "cinema", cut, cut + ".mp4");
+    const inputs = cinemaInputs(slug, cut);
+    if (inputs.independent || (fs.existsSync(inputs.manifestPath) && (!film || filmDirection(film) === "cinema"))) {
+      if (fs.existsSync(cinema)) return { mp4: cinema, format: cut };
+      continue;
+    }
     const rendered = candidates.find((mp4) => (/(?:^|[-_])reel\.mp4$/.test(path.basename(mp4)) ? "reel" : "long") === cut && fs.existsSync(mp4));
     const delivered = title ? latestDeliveredMaster(slug, title, cut) : null;
     if (delivered && (!rendered || delivered.deliveredAtMs >= fs.statSync(rendered).mtimeMs)) return { mp4: delivered.path, format: cut };
@@ -130,10 +138,14 @@ export function resolveTarget(req: ReviewRequest): ResolvedTarget {
   }
   const slug = req.target;
   const pkgDir = resolvePackageDir(slug);
-  if (!fs.existsSync(path.join(pkgDir, "film.json"))) throw new Error(`"${slug}" is neither an mp4 nor a film: no videos/${slug}/film.json`);
+
   const output = findSlugOutput(slug, req.format);
   if (!output) throw new Error(`no rendered video for "${slug}": checked the title library, package renders and out/. Run aideos render or pass an mp4 path.`);
   const { mp4, format } = output;
+  if (mp4 === path.join(pkgDir, "renders/cinema", format, format + ".mp4")) {
+    return { subject: slug, format, mp4, film: null, words: path.join(path.dirname(mp4), "rendered-words.json"),
+      evidence: path.join(path.dirname(mp4), "cinema-evidence.json"), outDir: path.resolve(req.outDir ?? pkgDir) };
+  }
   const inputs = formatInputs(slug, format);
   const filmJson = inputs.film;
   if (!fs.existsSync(filmJson)) throw new Error(`"${slug}" is neither an mp4 nor a film: no videos/${slug}/film.json`);
@@ -180,7 +192,7 @@ export interface MeasuredReview {
 export async function measureReview(req: ReviewRequest): Promise<MeasuredReview> {
   const target = resolveTarget(req);
   const video = probeVideo(target.mp4);
-  const format = req.format ?? (video.width < video.height ? "reel" : "long");
+  const format = target.format ?? (video.width < video.height ? "reel" : "long");
   let film: FilmFacts | null = null;
   let audioFilm: Film | null = null;
   let captionRectAt: RenderOptions["captionRectAt"] = undefined;
@@ -200,7 +212,7 @@ export async function measureReview(req: ReviewRequest): Promise<MeasuredReview>
     ? path.resolve(req.evidence)
     : audioFilm?.cinemaEvidence && target.film
       ? path.resolve(path.dirname(target.film), audioFilm.cinemaEvidence)
-      : null;
+      : target.evidence ?? null;
   const cinemaEvidence = await loadCinemaEvidence(target.mp4, explicitEvidence);
   const verifiedEvidence = cinemaEvidence.status === "verified" ? cinemaEvidence.evidence : null;
   if (verifiedEvidence?.captions?.length && captionRectAt === undefined) {
@@ -220,7 +232,7 @@ export async function measureReview(req: ReviewRequest): Promise<MeasuredReview>
     : film?.declaredEdits?.length
       ? "film"
       : undefined;
-  const direction: FilmDirection = req.direction ?? verifiedEvidence?.direction ?? (audioFilm ? filmDirection(audioFilm) : "canvas");
+  const direction: FilmDirection = req.direction ?? verifiedEvidence?.direction ?? (target.evidence ? "cinema" : filmDirection(audioFilm));
 
   let narration: Narration | null = null;
   if (target.words && audioFilm?.production?.voice !== "off") {
@@ -239,7 +251,8 @@ export async function measureReview(req: ReviewRequest): Promise<MeasuredReview>
   });
   const loudness = video.hasAudio ? measureLoudness(target.mp4) : null;
   const silences = video.hasAudio ? detectSilences(target.mp4, video.durationSec) : [];
-  const musicUnderVoice = audioFilm ? await measureMusicUnderVoice(audioFilm, format, req.onProgress) : undefined;
+  const musicUnderVoice = audioFilm ? await measureMusicUnderVoice(audioFilm, format, req.onProgress)
+    : verifiedEvidence?.direction === "cinema" ? await measureCinemaMusic(path.dirname(target.mp4)) : undefined;
   const production = audioFilm?.production;
   const productionVerified = audioFilm?.production ? await matchesProductionRender(audioFilm, target.mp4, format) : undefined;
   return {
@@ -365,7 +378,8 @@ export function formatReview(report: ReviewReport): string {
 export async function reviewFormats(req: ReviewRequest): Promise<ReviewReport[]> {
   if (req.format || !/^[a-z0-9-]+$/.test(req.target)) return [await reviewVideo(req)];
   const selected = readFilm(req.target)?.production?.formats;
-  const formats = selected ?? (["long", "reel"] as const).filter((format) => findSlugVideo(req.target, format));
+  const formats = [...(selected ?? (["long", "reel"] as const).filter((format) => findSlugVideo(req.target, format)))];
+  if (!formats.includes("reel") && cinemaInputs(req.target, "reel").independent) formats.push("reel");
   if (!formats.length) return [await reviewVideo(req)];
   const reports: ReviewReport[] = [];
   for (const format of formats) reports.push(await reviewVideo({ ...req, format }));

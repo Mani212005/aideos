@@ -1,9 +1,11 @@
 {
   "words": [
     { "word": "take", "punctuated_word": "Take", "start": 0.10, "end": 0.30 },
-    { "word": "one", "punctuated_word": "one", "start": 0.32, "end": 0.50 },
-    { "word": "support", "punctuated_word": "support", "start": 0.52, "end": 0.80 },
-    { "word": "ticket", "punctuated_word": "ticket:", "start": 0.82, "end": 1.06 },
+    { "word": "one", "punctuated_word": "one", "start": 0.32, "end": 0.44 },
+    { "word": "support", "punctuated_word": "support", "start": 0.45, "end": 0.63 },
+    { "word": "ticket", "punctuated_word": "ticket,", "start": 0.64, "end": 0.80 },
+    { "word": "two", "punctuated_word": "two", "start": 0.81, "end": 0.93 },
+    { "word": "adapters", "punctuated_word": "adapters:", "start": 0.94, "end": 1.12 },
     { "word": "i", "punctuated_word": "I", "start": 1.16, "end": 1.28 },
     { "word": "was", "punctuated_word": "was", "start": 1.30, "end": 1.46 },
     { "word": "charged", "punctuated_word": "charged", "start": 1.48, "end": 1.76 },
@@ -28,7 +30,7 @@
     { "word": "the", "punctuated_word": "the", "start": 6.78, "end": 6.88 },
     { "word": "blue", "punctuated_word": "blue", "start": 6.90, "end": 7.12 },
     { "word": "summary", "punctuated_word": "summary", "start": 7.14, "end": 7.52 },
-    { "word": "adapter", "punctuated_word": "adapter.", "start": 7.54, "end": 7.96 },
+    { "word": "adapter", "punctuated_word": "adapter.", "start": 7.70, "end": 8.36 },
     { "word": "same", "punctuated_word": "Same", "start": 8.90, "end": 9.16 },
     { "word": "ticket", "punctuated_word": "ticket,", "start": 9.18, "end": 9.48 },
     { "word": "same", "punctuated_word": "same", "start": 9.52, "end": 9.76 },

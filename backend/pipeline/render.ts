@@ -7,6 +7,8 @@
  */
 
 import fs from "fs";
+import { renderCinemaFilm } from "../cinema/runner";
+import type { CinemaPlan } from "./cinema";
 import path from "path";
 import type { ProductionFormat, RenderedOutput } from "./types";
 import { execFileSyncBounded, spawnSyncBounded } from "../proc";
@@ -191,4 +193,38 @@ export function contactSheet(
   ]);
 
   return { framePaths, sheetPath: outPath };
+}
+
+// Renders one isolated Cinema bundle, preserving unchanged outputs across reel-only edits.
+export async function renderCinemaOutput(plan: CinemaPlan, outDir: string, previous?: RenderedOutput, noReplace = false): Promise<RenderedOutput> {
+  const { format, inputHash } = plan;
+  const dir = path.join(outDir, "cinema", format);
+  const mp4Name = format + ".mp4";
+  const target = path.join(dir, mp4Name);
+  if (previous?.cinema?.inputHash === inputHash && previous.path === target &&
+      [target, previous.cinema.evidence, previous.cinema.words, ...["contact-sheet.jpg", "hud-sheet.jpg",
+        "stems/narration.wav", "stems/music.wav", "stems/fx.wav", "stems/master.wav"].map((name) => path.join(dir, name))].every((file) => fs.existsSync(file))) {
+    return previous;
+  }
+  if (noReplace && fs.existsSync(target)) throw new Error(`Cinema output already exists: ${target}`);
+  const result = await renderCinemaFilm({ ...plan, outDir: dir, mp4Name, evidenceName: "cinema-evidence.json" });
+  if (!result.hudCheck.passed) throw new Error(`${format} Cinema HUD collision: inspect ${result.hudSheetPath}`);
+  return {
+    ...describeVideo(format, result.mp4Path),
+    cinema: { inputHash, evidence: result.evidencePath, words: path.join(dir, "rendered-words.json"),
+      report: path.join(dir, format === "reel" ? "review.reel.json" : "review.json") },
+  };
+}
+
+// Runs the CLI's deterministic reviewer on the exact master and its retimed narration.
+export async function verifyCinemaOutput(output: RenderedOutput): Promise<void> {
+  if (!output.cinema) throw new Error("Missing Cinema output metadata");
+  const { reviewVideo } = await import("../review/review.js");
+  const report = await reviewVideo({
+    target: output.path, format: output.format, direction: "cinema", words: output.cinema.words,
+    evidence: output.cinema.evidence, outDir: path.dirname(output.path),
+  });
+  if (!report.passed || report.sources.cinemaEvidenceStatus !== "verified") {
+    throw new Error(`Cinema review failed (${report.gateFailures.join(", ")}): ${output.cinema.report}`);
+  }
 }

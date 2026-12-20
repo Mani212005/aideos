@@ -60,7 +60,7 @@ function buildCartridgeSwapAtlasSpec(timeline: ResolvedCinemaTimeline): AtlasBui
       height: 620,
       background: HEX_ORANGE,
       ops: [
-        { kind: "text", text: "ADAPTER  01", x: 40, y: 42, w: 560, h: 44, color: HEX_INK, role: "mono" },
+        { kind: "text", text: "ADAPTER  A", x: 40, y: 42, w: 560, h: 44, color: HEX_INK, role: "mono" },
         { kind: "polygon", points: [[742, 42], [770, 42], [750, 91], [722, 91]], fill: HEX_INK },
         { kind: "polygon", points: [[782, 42], [810, 42], [790, 91], [762, 91]], fill: HEX_INK },
         { kind: "polygon", points: [[822, 42], [850, 42], [830, 91], [802, 91]], fill: HEX_INK },
@@ -78,7 +78,7 @@ function buildCartridgeSwapAtlasSpec(timeline: ResolvedCinemaTimeline): AtlasBui
       height: 620,
       background: HEX_COBALT,
       ops: [
-        { kind: "text", text: "ADAPTER  02", x: 40, y: 42, w: 560, h: 44, color: HEX_CREAM, role: "mono" },
+        { kind: "text", text: "ADAPTER  B", x: 40, y: 42, w: 560, h: 44, color: HEX_CREAM, role: "mono" },
         { kind: "polygon", points: [[742, 42], [770, 42], [750, 91], [722, 91]], fill: HEX_CREAM },
         { kind: "polygon", points: [[782, 42], [810, 42], [790, 91], [762, 91]], fill: HEX_CREAM },
         { kind: "polygon", points: [[822, 42], [850, 42], [830, 91], [802, 91]], fill: HEX_CREAM },
@@ -272,7 +272,10 @@ function renderCartridgeSwapFrame(ctx: FrameContext, stage: CinemaStageBuilder, 
   const colors = { cream, orange, cobalt, ink, slate, gold, silver };
 
   // Keep focal 3D framing comfortably between the top eyebrow (y=205) and caption pill (y=1120), clear of the x=87% right rail.
-  const defaultFocal: ScreenRect = { x: 140, y: 270, width: 740, height: 755 };
+  const wide = stage.refWidth > stage.refHeight;
+  const center = wide ? stage.refWidth / 2 : 505;
+  const lens = wide ? 0.45 : 1;
+  const defaultFocal: ScreenRect = wide ? { x: center - 370, y: 130, width: 740, height: 710 } : { x: 140, y: 270, width: 740, height: 755 };
   stage.setFocalRect(defaultFocal);
 
   switch (ctx.shot.id) {
@@ -280,12 +283,12 @@ function renderCartridgeSwapFrame(ctx: FrameContext, stage: CinemaStageBuilder, 
       const feed = snap((u + 0.05) / 1.15);
       stage.cam({
         bg,
-        zoom: 0.68 - 0.03 * smoothstep(u / 1.8),
+        zoom: lens * (0.68 - 0.03 * smoothstep(u / 1.8)),
         rx: 0.12,
         ry: 0.1 - 0.03 * u,
         rz: -0.09 + 0.03 * u,
-        cx: 505,
-        cy: 710,
+        cx: center,
+        cy: wide ? 516 : 695,
         dist: 10.3,
         dof: 1.5,
         focus: 0.1,
@@ -293,7 +296,7 @@ function renderCartridgeSwapFrame(ctx: FrameContext, stage: CinemaStageBuilder, 
         timeSec: t,
       });
       drawThermalPrinter(stage, feed, colors);
-      stage.text("@SUPPORT TICKET", { x: 505, y: 198, h: 32, maxWidth: 720, color: cream, alpha: snap(u / 0.32) });
+      stage.text("@SUPPORT TICKET", { x: center, y: wide ? 105 : 198, h: 32, maxWidth: 720, color: cream, alpha: snap(u / 0.32) });
       break;
     }
 
@@ -308,12 +311,12 @@ function renderCartridgeSwapFrame(ctx: FrameContext, stage: CinemaStageBuilder, 
 
       stage.cam({
         bg,
-        zoom: 0.61 - 0.03 * smoothstep(u / 1.8),
+        zoom: lens * (0.51 - 0.03 * smoothstep(u / 1.8)),
         rx: -0.22 - 0.12 * seatProgress,
         ry: 0.14 - 0.05 * u,
         rz: -0.14 + 0.04 * u,
-        cx: 505,
-        cy: 635,
+        cx: center,
+        cy: wide ? 435 : 590,
         dist: 10.4,
         dof: 1.9,
         focus: 0.15,
@@ -326,7 +329,7 @@ function renderCartridgeSwapFrame(ctx: FrameContext, stage: CinemaStageBuilder, 
       stage.withTransform([0, cartY, 0], rotXYZ(0, cartTilt, 0), () => {
         drawCartridge(stage, "cardBilling", orange, colors);
       });
-      stage.text("@BASE MODEL + ADAPTER", { x: 505, y: 188, h: 30, maxWidth: 740, color: ink, alpha: snap(u / 0.32) });
+      stage.text("@BASE MODEL + ADAPTER", { x: center, y: wide ? 105 : 188, h: 30, maxWidth: 740, color: ink, alpha: snap(u / 0.32) });
       break;
     }
 
@@ -337,12 +340,12 @@ function renderCartridgeSwapFrame(ctx: FrameContext, stage: CinemaStageBuilder, 
 
       stage.cam({
         bg,
-        zoom: 0.98 - 0.08 * u,
+        zoom: lens * (0.98 - 0.08 * u),
         rx: -0.52,
         ry: 0.22,
         rz: -0.13 + 0.03 * u,
-        cx: 505,
-        cy: 660,
+        cx: center,
+        cy: wide ? 500 : 660,
         dist: 9.9,
         dof: 3.1,
         focus: 0.35,
@@ -350,7 +353,7 @@ function renderCartridgeSwapFrame(ctx: FrameContext, stage: CinemaStageBuilder, 
         timeSec: t,
       });
       drawOutputKeybed(stage, press, colors);
-      stage.text("@OUTPUT 01 / TAG", { x: 505, y: 205, h: 32, maxWidth: 720, color: orange, alpha: snap(u / 0.3) });
+      stage.text("@OUTPUT 01 / TAG", { x: center, y: wide ? 105 : 205, h: 32, maxWidth: 720, color: orange, alpha: snap(u / 0.3) });
       break;
     }
 
@@ -369,12 +372,12 @@ function renderCartridgeSwapFrame(ctx: FrameContext, stage: CinemaStageBuilder, 
 
       stage.cam({
         bg,
-        zoom: 0.59 + 0.025 * seatW,
+        zoom: lens * (0.49 + 0.025 * seatW),
         rx: -0.25,
         ry: -0.3 + 0.24 * smoothstep(u / Math.max(1.2, ctx.shot.durationSec)),
         rz: 0.12 - 0.09 * smoothstep(u / Math.max(1.2, ctx.shot.durationSec)),
-        cx: 505,
-        cy: 640,
+        cx: center,
+        cy: wide ? 435 : 590,
         dist: 10.4,
         dof: 1.9,
         focus: 0.1,
@@ -384,16 +387,16 @@ function renderCartridgeSwapFrame(ctx: FrameContext, stage: CinemaStageBuilder, 
       drawBaseDock(stage, isSeated ? cobalt : null, colors);
 
       // Outgoing orange BILLING cartridge lifts out of the socket and clears cleanly to the left below the eyebrow.
-      stage.withTransform([-5.8 * ejectExit, 0.5 - 1.15 * ejectV, 0], rotXYZ(0, -ejectV * 0.42, -ejectV * 0.32), () => {
+      stage.withTransform([-(wide ? 14 : 7) * ejectExit, 0.5 - 1.15 * ejectV, 0], rotXYZ(0, -ejectV * 0.42, -ejectV * 0.32), () => {
         drawCartridge(stage, "cardBilling", orange, colors);
       });
 
       // Incoming cobalt SUMMARY cartridge arcs in from the right and locks into the exact same socket on swap-seat.
-      stage.withTransform([5.6 * (1 - enterX), -1.15 + 1.65 * seatW, 0], rotXYZ(0, 0.58 * (1 - seatW), 0.16 * (1 - seatW)), () => {
+      stage.withTransform([(wide ? 14 : 7) * (1 - enterX), -1.15 + 1.65 * seatW, 0], rotXYZ(0, 0.58 * (1 - seatW), 0.16 * (1 - seatW)), () => {
         drawCartridge(stage, "cardSummary", cobalt, colors);
       });
 
-      stage.text("@SWAP ADAPTERS", { x: 505, y: 188, h: 30, maxWidth: 720, color: ink, alpha: snap(u / 0.28) });
+      stage.text("@SWAP ADAPTERS", { x: center, y: wide ? 105 : 188, h: 30, maxWidth: 720, color: ink, alpha: snap(u / 0.28) });
       break;
     }
 
@@ -402,12 +405,12 @@ function renderCartridgeSwapFrame(ctx: FrameContext, stage: CinemaStageBuilder, 
       const slideIn = snap(u / 0.68);
       stage.cam({
         bg,
-        zoom: 0.74 + 0.035 * smoothstep(u / Math.max(1, ctx.shot.durationSec)),
+        zoom: lens * (0.74 + 0.035 * smoothstep(u / Math.max(1, ctx.shot.durationSec))),
         rx: -0.09,
         ry: 0.11 - 0.03 * u,
         rz: -0.06 + 0.04 * u,
-        cx: 505,
-        cy: 670,
+        cx: center,
+        cy: wide ? 500 : 650,
         dist: 10.1,
         dof: 1.5,
         focus: 0.1,
@@ -421,11 +424,11 @@ function renderCartridgeSwapFrame(ctx: FrameContext, stage: CinemaStageBuilder, 
       });
 
       // Primary printed summary answer slides cleanly into foreground below the ticket.
-      stage.withTransform([0.1, 1.02 + 1.3 * (1 - slideIn), 0.14], rotXYZ(0, -0.05, 0.02), () => {
+      stage.withTransform([0.1 + 1.3 * (1 - slideIn), 1.02, 0.14], rotXYZ(0, -0.05, 0.02), () => {
         stage.box(ZERO_VEC3, [3.55, 1.98, 0.06], cream, { tex: "responseSummary", shine: 0.15 });
       });
 
-      stage.text("@SAME TICKET / NEW OUTPUT", { x: 505, y: 198, h: 30, maxWidth: 760, color: cream, alpha: snap(u / 0.3) });
+      stage.text("@SAME TICKET / NEW OUTPUT", { x: center, y: wide ? 105 : 198, h: 30, maxWidth: 760, color: cream, alpha: snap(u / 0.3) });
       break;
     }
   }
@@ -434,8 +437,8 @@ function renderCartridgeSwapFrame(ctx: FrameContext, stage: CinemaStageBuilder, 
   if (ctx.activeCaption) {
     const capAge = ctx.timeSec - ctx.activeCaption.startSec;
     stage.caption(`cap:${ctx.activeCaption.id}`, {
-      x: 500,
-      y: 1122,
+      x: wide ? center : 500,
+      y: wide ? 929 : 1122,
       maxHeight: 42,
       maxWidth: 660,
       padX: 52,

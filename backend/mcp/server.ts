@@ -228,6 +228,7 @@ export function createMcpServer(options: McpServerOptions = {}): McpServer {
               "Either way the design stage fills the visual and on-screen slots; narration is never reformatted.",
           ),
         title: z.string().optional().describe("Film title. Defaults to the script's top-level heading."),
+        direction: z.enum(["canvas", "cinema"]).optional().describe("Cinema pauses at needs_cinema for cinema/manifest.json after narration."),
         production: productionControlsSchema.optional().describe("Explicit per-film timing, component and format controls. Omit on resume to reuse saved controls."),
         slug: z
           .string()
@@ -237,7 +238,7 @@ export function createMcpServer(options: McpServerOptions = {}): McpServer {
         formats: z
           .array(z.enum(["long", "reel"]))
           .optional()
-          .describe("Which deliverables to render: long is 1920x1080, reel is 1080x1920. Defaults to both."),
+          .describe("Which deliverables to render: long is 1920x1080, reel is 1080x1920. Canvas defaults to both, Cinema defaults to long."),
         design: z.enum(DESIGN_MODES).default("inline").describe("Look and design delivery policy. Defaults to inline and returns needs_look/needs_design steps when authoring is needed."),
         broll: z
           .boolean()

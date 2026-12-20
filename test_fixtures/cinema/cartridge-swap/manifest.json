@@ -141,8 +141,8 @@
     {
       "id": "c1",
       "startCue": { "kind": "word", "word": "take", "occurrence": 1, "anchor": "start", "offsetSec": 0 },
-      "endCue": { "kind": "word", "word": "ticket", "occurrence": 1, "anchor": "end", "offsetSec": 0 },
-      "text": "Take one support ticket:"
+      "endCue": { "kind": "word", "word": "adapters", "occurrence": 1, "anchor": "end", "offsetSec": 0 },
+      "text": "One ticket, two adapters."
     },
     {
       "id": "c2",

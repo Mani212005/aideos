@@ -239,8 +239,8 @@ export function computeCaptionRect(
 /** Ergonomic per-frame builder emitting packed 3D box instances and 2D screen overlays for Metal or software rendering. */
 export class CinemaStageBuilder {
   private readonly atlas: AtlasMeta;
-  private readonly refWidth: number;
-  private readonly refHeight: number;
+  readonly refWidth: number;
+  readonly refHeight: number;
   private readonly frameIndex: number;
   private currentRot: Mat3;
   private currentTrans: [number, number, number];

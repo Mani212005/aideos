@@ -103,6 +103,9 @@ export const generatedFilm: Film = ${JSON.stringify(film, null, 2)};
 program
   .command("produce")
   .description("Produce an audio-first Aideos film from a narration script")
+  .addOption(new Option("--direction <mode>", "creative direction (default canvas)").choices(["canvas", "cinema"]))
+  .option("--slug <slug>", "Cinema package to create or resume")
+  .option("--final-export", "render and review the Cinema draft")
   .requiredOption("--script <script>", "Narration script text")
   .option("--out <dir>", "Output directory for generated files", "public")
   .option("--tts <backend>", "speech synthesizer (vcd for My voice, the voice of choice [default]; kokoro, google, say, tone only with the captain's word)")
@@ -118,6 +121,9 @@ program
   .action(
     async (options: {
       script: string;
+      slug?: string;
+      direction?: ProductionRequest["direction"];
+      finalExport?: boolean;
       out: string;
       tts?: TtsBackendName;
       voice?: string;
@@ -130,6 +136,21 @@ program
         throw new Error("A shot with no narration is not allowed mid-script in v1");
       }
 
+      if (options.direction === "cinema") {
+        const { runProduction } = await import("./pipeline/run");
+        const result = await runProduction({
+          script: options.script, title: options.script.slice(0, 30).trim(), slug: options.slug,
+          direction: "cinema", finalExport: options.finalExport, ttsBackend: options.tts,
+          voice: options.voice, language: options.language,
+          formats: options.format === "both" ? ["long", "reel"] : options.format === "none" ? undefined : [options.format],
+          outDir: options.out === "public" ? undefined : options.out,
+        }, (event) => console.log(formatProgress(event)));
+        console.log(result.status, result.filmPath);
+        for (const step of result.nextSteps ?? []) console.log(step);
+        for (const output of result.outputs) printProductionOutput(output);
+        if (result.status === "needs_cinema") process.exitCode = 3;
+        return;
+      }
       const { produceAudioPipeline, buildFilmFromAudioResult } = await import("./audio");
       const { runPreRenderSyncGate } = await import("./ideation/segmentSync");
       const outDir = path.resolve(ROOT, options.out);
@@ -242,6 +263,7 @@ export interface FilmCliOptions {
   title?: string;
   slug?: string;
   formats?: string;
+  direction?: ProductionRequest["direction"];
   production?: string;
   out?: string;
   broll?: boolean;
@@ -279,6 +301,7 @@ export function buildFilmProductionRequest(
     slug: options.slug,
     formats: options.formats?.split(",").map((f) => f.trim()).filter(Boolean) as ProductionFormat[] | undefined,
     outDir: options.out,
+    direction: options.direction,
     deliver: options.finalExport,
     broll: Boolean(options.broll),
     brollEngine: options.brollEngine,
@@ -301,6 +324,7 @@ export function buildFilmProductionRequest(
 
 // Prints the owner's receipt for a delivered master, or technical facts for an explicit render output.
 function printProductionOutput(output: RenderedOutput): void {
+  if (output.cinema) console.log(`  ${output.format} Cinema evidence: ${path.relative(ROOT, output.cinema.evidence)}`);
   if (output.delivery) {
     console.log(`  ${output.format}: ${JSON.stringify(output.delivery)}`);
     return;
@@ -320,7 +344,8 @@ program
   .option("--script-file <path>", "path to a screenplay markdown file")
   .option("--title <title>", "film title; also the source of the package slug")
   .option("--slug <slug>", "package slug under videos/ (lowercase letters, digits, dashes)")
-  .option("--formats <list>", "comma-separated formats to render (default: long,reel)")
+  .option("--formats <list>", "comma-separated formats (Canvas defaults to long,reel and Cinema to long)")
+  .addOption(new Option("--direction <mode>", "creative direction (default canvas)").choices(["canvas", "cinema"]))
   .option("--production <path>", "per-film production controls as a JSON file")
   .option("--out <dir>", "where the finished mp4s land instead of the title library (never replaces an existing file)")
   .option("--broll", "generate b-roll footage on the GPU and wire it into the film")
@@ -356,7 +381,7 @@ program
         (event) => console.log(formatProgress(event)),
       );
 
-      if (result.status === "needs_look" || result.status === "needs_design" || result.status === "needs_reel_cut") {
+      if (result.status === "needs_cinema" || result.status === "needs_look" || result.status === "needs_design" || result.status === "needs_reel_cut") {
         console.log(`\n${result.status}: ${result.title} (${result.slug})`);
         for (const step of result.nextSteps ?? []) console.log(`  ${step}`);
         for (const warning of result.warnings) console.log(`  ${warning}`);
@@ -406,6 +431,7 @@ export interface DirectCliOptions {
   title?: string;
   slug?: string;
   formats?: string;
+  direction?: ProductionRequest["direction"];
   production?: string;
   out?: string;
   broll?: boolean;
@@ -439,6 +465,7 @@ export function buildDirectorRequest(
     slug: options.slug,
     formats: options.formats?.split(",").map((f) => f.trim()).filter(Boolean) as ProductionFormat[] | undefined,
     outDir: options.out,
+    direction: options.direction,
     deliver: options.finalExport,
     broll: Boolean(options.broll),
     brollEngine: options.brollEngine,
@@ -468,7 +495,8 @@ program
   .argument("<prompt>", "what the film should explain, as plain language")
   .option("--title <title>", "film title; overrides the one the director drafts for itself")
   .option("--slug <slug>", "package slug under videos/ (lowercase letters, digits, dashes)")
-  .option("--formats <list>", "comma-separated formats to render (default: long,reel)")
+  .option("--formats <list>", "comma-separated formats (Canvas defaults to long,reel and Cinema to long)")
+  .addOption(new Option("--direction <mode>", "creative direction (default canvas)").choices(["canvas", "cinema"]))
   .option("--production <path>", "per-film production controls as a JSON file")
   .option("--out <dir>", "where the finished mp4s land instead of the title library (never replaces an existing file)")
   .option("--broll", "generate b-roll footage on the GPU and wire it into the film")
@@ -500,7 +528,7 @@ program
         (event) => console.log(formatProgress(event)),
       );
 
-      if (result.status === "needs_look" || result.status === "needs_design" || result.status === "needs_reel_cut") {
+      if (result.status === "needs_cinema" || result.status === "needs_look" || result.status === "needs_design" || result.status === "needs_reel_cut") {
         console.log(`\n${result.status}: ${result.title} (${result.slug})`);
         for (const step of result.nextSteps ?? []) console.log(`  ${step}`);
         for (const warning of result.warnings) console.log(`  ${warning}`);

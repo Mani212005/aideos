@@ -46,7 +46,7 @@ export class IllegalTransitionError extends Error {
 /** A resumable authoring stop: the stage cannot continue until someone supplies input. */
 export interface InputNeeded {
   readonly kind: "needs_input";
-  readonly status: "needs_look" | "needs_design" | "needs_reel_cut";
+  readonly status: "needs_cinema" | "needs_look" | "needs_design" | "needs_reel_cut";
   readonly nextSteps: string[];
   readonly message: string;
 }

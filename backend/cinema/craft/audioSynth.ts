@@ -6,6 +6,7 @@
 
 import fs from "node:fs";
 import path from "node:path";
+import { THRESHOLDS } from "../../review/thresholds";
 import type { TimedWord } from "../../pcm";
 import type { ResolvedAudioCue, ResolvedCinemaTimeline } from "../cues";
 
@@ -780,12 +781,26 @@ export function renderCinemaSoundtrack(
     const fxGain = 0.96 - 0.16 * duck;
     const tailFade = i >= totalSamples - fadeOutSamples ? (totalSamples - 1 - i) / Math.max(1, fadeOutSamples) : 1;
 
-    bed.left[i] = (music.left[i] * musicGain + fx.left[i] * fxGain) * tailFade;
-    bed.right[i] = (music.right[i] * musicGain + fx.right[i] * fxGain) * tailFade;
+    music.left[i] *= musicGain * tailFade;
+    music.right[i] *= musicGain * tailFade;
+    fx.left[i] *= fxGain * tailFade;
+    fx.right[i] *= fxGain * tailFade;
+    bed.left[i] = music.left[i] + fx.left[i];
+    bed.right[i] = music.right[i] + fx.right[i];
   }
 
+  // Leave headroom for quieter speech windows when setting the whole-program bed level.
+  const voiceLevel = stdDev(voiceFiltered);
+  const bedLevel = Math.hypot(stdDev(bed.left), stdDev(bed.right)) / Math.SQRT2;
+  const bedGain = voiceLevel > 0 && bedLevel > 0 ? Math.min(1, voiceLevel * 10 ** (-THRESHOLDS.loudness.musicUnderVoiceTargetDb / 20) / bedLevel) : 1;
   const master: StereoTrack = { left: new Float32Array(totalSamples), right: new Float32Array(totalSamples) };
   for (let i = 0; i < totalSamples; i++) {
+    music.left[i] *= bedGain;
+    music.right[i] *= bedGain;
+    fx.left[i] *= bedGain;
+    fx.right[i] *= bedGain;
+    bed.left[i] *= bedGain;
+    bed.right[i] *= bedGain;
     master.left[i] = voiceTrack.left[i] + bed.left[i];
     master.right[i] = voiceTrack.right[i] + bed.right[i];
   }
