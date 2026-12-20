@@ -1,0 +1,10 @@
+{
+  "lens": "miniature-set",
+  "id": "blender-tabletop-ref",
+  "engine": "blender",
+  "scenePath": "tabletop.blend",
+  "durationSec": 3.0,
+  "width": 1080,
+  "height": 1920,
+  "fps": 30
+}

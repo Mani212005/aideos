@@ -1,0 +1,9 @@
+{
+  "lens": "live-stage",
+  "id": "kinetic-poster-ref",
+  "durationSec": 3.0,
+  "description": "3-second Swiss poster color-block reference rendered with live-stage.",
+  "manifestPath": "../../../../../test_fixtures/cinema/cartridge-swap/manifest.json",
+  "wordsPath": "../../../../../test_fixtures/cinema/cartridge-swap/words.json",
+  "darkroomPreset": "35mm-warm"
+}

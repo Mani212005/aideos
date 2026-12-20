@@ -1,0 +1,8 @@
+{
+  "lens": "live-stage",
+  "id": "cartridge-swap-ref",
+  "durationSec": 3.0,
+  "description": "3-second reference pointing to the flagship Cartridge Swap fixture manifest.",
+  "manifestPath": "../../../../../test_fixtures/cinema/cartridge-swap/manifest.json",
+  "wordsPath": "../../../../../test_fixtures/cinema/cartridge-swap/words.json"
+}

@@ -1,0 +1,25 @@
+{
+  "lens": "painters-desk",
+  "id": "watercolor-parallax",
+  "width": 720,
+  "height": 1280,
+  "fps": 30,
+  "durationSec": 3.0,
+  "background": "#f5efe2",
+  "camera": {
+    "zoomStart": 1.0,
+    "zoomEnd": 1.12,
+    "panXStart": -28,
+    "panXEnd": 28,
+    "tiltDegStart": -0.6,
+    "tiltDegEnd": 0.6,
+    "focusZStart": -0.3,
+    "focusZEnd": 0.25,
+    "blurStrength": 4
+  },
+  "plates": [
+    { "id": "sky-wash", "path": "plates/sky.png", "z": -0.7, "opacity": 0.95 },
+    { "id": "hills", "path": "plates/hills.png", "z": -0.2, "reveal": { "kind": "ink-bloom", "startSec": 0.1, "durationSec": 0.9 } },
+    { "id": "subject", "path": "plates/subject.png", "z": 0.1, "cadence": "on-2s", "boilPx": 1.5, "shadow": { "offsetX": 10, "offsetY": 14, "alpha": 0.28, "color": "#1a1412" } }
+  ]
+}

@@ -1,0 +1,23 @@
+{
+  "lens": "painters-desk",
+  "id": "anime-rack-focus",
+  "width": 720,
+  "height": 1280,
+  "fps": 30,
+  "durationSec": 3.0,
+  "background": "#151a2e",
+  "camera": {
+    "zoomStart": 1.0,
+    "zoomEnd": 1.06,
+    "panYStart": -18,
+    "panYEnd": 18,
+    "focusZStart": 0.45,
+    "focusZEnd": -0.25,
+    "blurStrength": 6
+  },
+  "plates": [
+    { "id": "city-bg", "path": "plates/city.png", "z": -0.4 },
+    { "id": "hero-cel", "path": "plates/hero.png", "z": 0.0, "cadence": "on-3s", "boilPx": 1.0 },
+    { "id": "foreground-petals", "path": "plates/petals.png", "z": 0.5, "blendMode": "screen" }
+  ]
+}

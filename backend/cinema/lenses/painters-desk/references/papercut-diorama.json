@@ -1,0 +1,22 @@
+{
+  "lens": "painters-desk",
+  "id": "papercut-diorama",
+  "width": 720,
+  "height": 1280,
+  "fps": 30,
+  "durationSec": 3.0,
+  "background": "#efe6d5",
+  "camera": {
+    "zoomStart": 1.02,
+    "zoomEnd": 1.1,
+    "panXStart": -24,
+    "panXEnd": 24,
+    "parallaxStrength": 0.75,
+    "blurStrength": 2
+  },
+  "plates": [
+    { "id": "backdrop", "path": "plates/paper-sky.png", "z": -0.6 },
+    { "id": "mid-cutout", "path": "plates/paper-mid.png", "z": 0.0, "shadow": { "offsetX": 14, "offsetY": 18, "alpha": 0.36, "color": "#181210" } },
+    { "id": "front-cutout", "path": "plates/paper-front.png", "z": 0.45, "shadow": { "offsetX": 18, "offsetY": 22, "alpha": 0.42, "color": "#181210" } }
+  ]
+}
