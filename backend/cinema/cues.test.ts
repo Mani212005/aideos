@@ -1,0 +1,133 @@
+/**
+ * File Description: Unit tests for aideos.cinema/1 schema validation, cue-bound timeline resolution, half-open cut invariants, and BPM pause quantization.
+ * Inputs and outputs: Fixture manifests and synthetic narration PCM -> assertions on frame boundaries, retiming shifts, and sample-domain alignment.
+ * Used by: bun run test.
+ */
+
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import test from "node:test";
+import { REPO_ROOT } from "../paths";
+import type { TimedWord } from "../pcm";
+import { resolveCinemaTimeline, resolveFrameContext, shiftWordTimings, shotAtFrame } from "./cues";
+import { quantizeNarrationPauses } from "./rhythm";
+import { parseCinemaManifest } from "./schema";
+
+const FIXTURE_DIR = path.join(REPO_ROOT, "test_fixtures/cinema/cartridge-swap");
+
+// Loads the committed cartridge-swap fixture manifest and word timings.
+function loadCartridgeFixture() {
+  const manifest = parseCinemaManifest(
+    JSON.parse(fs.readFileSync(path.join(FIXTURE_DIR, "manifest.json"), "utf8")),
+  );
+  const words = (JSON.parse(fs.readFileSync(path.join(FIXTURE_DIR, "words.json"), "utf8")) as { words: TimedWord[] }).words;
+  return { manifest, words };
+}
+
+test("resolves half-open shot intervals cleanly with zero gaps or cross-cut bleed", () => {
+  const { manifest, words } = loadCartridgeFixture();
+  const tl = resolveCinemaTimeline(manifest, words);
+
+  assert.equal(tl.shots.length, 5);
+  assert.equal(tl.edits.length, 4);
+  assert.equal(tl.shots[0].startFrame, 0);
+  assert.equal(tl.shots[tl.shots.length - 1].endFrame, tl.frameCount);
+
+  for (let i = 1; i < tl.shots.length; i++) {
+    const prev = tl.shots[i - 1];
+    const curr = tl.shots[i];
+    assert.equal(prev.endFrame, curr.startFrame, `cut ${i} must tile half-open intervals`);
+    assert.equal(shotAtFrame(tl, curr.startFrame - 1).id, prev.id, "frame N-1 belongs solely to outgoing shot");
+    assert.equal(shotAtFrame(tl, curr.startFrame).id, curr.id, "frame N belongs solely to incoming shot");
+
+    const prevCtx = resolveFrameContext(tl, curr.startFrame - 1);
+    const currCtx = resolveFrameContext(tl, curr.startFrame);
+    assert.equal(prevCtx.shot.id, prev.id);
+    assert.equal(currCtx.shot.id, curr.id);
+    assert.equal(currCtx.shotLocalFrame, 0);
+    assert.equal(currCtx.shotLocalSec, 0);
+  }
+});
+
+test("shifting the word 'swap' by +0.50 s moves cut, contacts, caption, and latch SFX by exactly +15 frames", () => {
+  const { manifest, words } = loadCartridgeFixture();
+  const base = resolveCinemaTimeline(manifest, words);
+  const shiftedWords = shiftWordTimings(words, "swap", 0.5);
+  const shifted = resolveCinemaTimeline(manifest, shiftedWords);
+
+  const baseSwapShot = base.shots.find((s) => s.id === "cartridge-swap")!;
+  const shiftedSwapShot = shifted.shots.find((s) => s.id === "cartridge-swap")!;
+  assert.equal(shiftedSwapShot.startFrame - baseSwapShot.startFrame, 15);
+
+  const baseSeat = base.contacts.find((c) => c.id === "swap-seat")!;
+  const shiftedSeat = shifted.contacts.find((c) => c.id === "swap-seat")!;
+  assert.equal(shiftedSeat.frame - baseSeat.frame, 15);
+
+  const baseLatch = base.audioCues.find((a) => a.id === "sfx-swap-latch")!;
+  const shiftedLatch = shifted.audioCues.find((a) => a.id === "sfx-swap-latch")!;
+  assert.equal(shiftedLatch.frame - baseLatch.frame, 15);
+  assert.ok(Math.abs(shiftedLatch.timeSec - baseLatch.timeSec - 0.5) < 1e-6);
+
+  const baseCap = base.captions.find((c) => c.id === "c5")!;
+  const shiftedCap = shifted.captions.find((c) => c.id === "c5")!;
+  assert.equal(shiftedCap.startFrame - baseCap.startFrame, 15);
+});
+
+test("BPM rhythm quantizer snaps inter-clause pauses onto the eighth-note grid without stretching speech", () => {
+  const sampleRate = 48000;
+  const words: TimedWord[] = [
+    { word: "first", punctuated_word: "First", start: 0.1, end: 0.45 },
+    { word: "clause", punctuated_word: "clause.", start: 0.48, end: 0.92 },
+    { word: "second", punctuated_word: "Second", start: 1.5, end: 1.85 },
+    { word: "line", punctuated_word: "line.", start: 1.88, end: 2.24 },
+  ];
+  const pcm = new Float32Array(Math.round(3.0 * sampleRate));
+  for (let i = 0; i < pcm.length; i++) {
+    pcm[i] = 0.25 * Math.sin((2 * Math.PI * 220 * i) / sampleRate);
+  }
+
+  const res = quantizeNarrationPauses(pcm, sampleRate, words, { bpm: 128, subdivision: 2, fps: 30 });
+  assert.equal(res.clauses.length, 2);
+  assert.equal(res.words.length, 4);
+
+  // Speech duration inside each clause must remain identical (zero time-stretching).
+  const c0SrcSpan = words[1].end - words[0].start;
+  const c0OutSpan = res.words[1].end - res.words[0].start;
+  assert.ok(Math.abs(c0OutSpan - c0SrcSpan) < 0.001, "clause 0 duration must not stretch");
+
+  const c1SrcSpan = words[3].end - words[2].start;
+  const c1OutSpan = res.words[3].end - res.words[2].start;
+  assert.ok(Math.abs(c1OutSpan - c1SrcSpan) < 0.001, "clause 1 duration must not stretch");
+
+  // Second clause start must land cleanly on the 128 BPM eighth-note grid.
+  const gridStep = 60 / 128 / 2;
+  const gridIndex = Math.round(res.clauses[1].placedStartSec / gridStep);
+  assert.ok(Math.abs(res.clauses[1].placedStartSec - gridIndex * gridStep) < 0.001);
+});
+
+test("rejects duplicate shot IDs and unknown word cues cleanly", () => {
+  const { manifest, words } = loadCartridgeFixture();
+  assert.throws(
+    () =>
+      parseCinemaManifest({
+        ...manifest,
+        shots: [manifest.shots[0], { ...manifest.shots[0] }],
+      }),
+    /Duplicate shot id/,
+  );
+
+  const badManifest = parseCinemaManifest({
+    ...manifest,
+    audioCues: [
+      {
+        id: "missing-word-cue",
+        cue: { kind: "word", word: "nonexistenttoken", occurrence: 1, anchor: "start", offsetSec: 0 },
+        kind: "clack",
+        gain: 1,
+        pan: 0,
+      },
+    ],
+  });
+  assert.throws(() => resolveCinemaTimeline(badManifest, words), /not found in word timings/);
+});
