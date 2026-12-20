@@ -7,6 +7,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { AlertTriangle, Pause, Play, Volume2, VolumeX } from "lucide-react";
 import type { Film } from "../../../src/dl/schema";
+import { HudSafeOverlay } from "../components/cinema/HudSafeOverlay";
 import { cn, Skeleton } from "../components/ui";
 import type { PreviewController } from "./previewController";
 import {
@@ -54,6 +55,8 @@ export interface FilmPreviewCanvasProps {
   refreshKey?: string | number;
   /** Hides one stage object (journey checks only); each new object redraws the frame, even when equal by value. */
   visibility?: { character?: string; prop?: string };
+  /** Overlays Shorts / Reels platform HUD exclusion zones on top of the active preview frame. */
+  showHudOverlay?: boolean;
   className?: string;
 }
 
@@ -98,6 +101,7 @@ export function FilmPreviewCanvas({
   clickToPlay = false,
   refreshKey,
   visibility,
+  showHudOverlay = false,
   className,
 }: FilmPreviewCanvasProps) {
   const containerRef = useRef<HTMLDivElement>(null);
@@ -386,6 +390,9 @@ export function FilmPreviewCanvas({
               </div>
             ))}
           </div>
+          {showHudOverlay && !status ? (
+            <HudSafeOverlay format={format} width={size.width} height={size.height} captions={captions} />
+          ) : null}
         </div>
       ) : null}
 

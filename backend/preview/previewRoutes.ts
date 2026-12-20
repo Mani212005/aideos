@@ -7,6 +7,7 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { z } from "zod";
 import { parseFilm } from "../../src/dl/schema";
+import { sharedCinemaPreviewEngine, type CinemaPreviewEngine } from "./cinemaPreview";
 import { createPreviewEngine, PreviewRequestError, PreviewSessionGone, type PreviewEngine } from "./previewEngine";
 import { PreviewWorkerRefusal } from "./previewWorker";
 
@@ -18,6 +19,8 @@ export interface PreviewRouteDeps {
   serveFile: (req: IncomingMessage, res: ServerResponse, filePath: string) => void;
   /** The engine; default the process-wide one. */
   engine?: () => PreviewEngine;
+  /** Optional Cinema preview engine override for testing. */
+  cinemaEngine?: () => CinemaPreviewEngine;
 }
 
 /** The most caption words one widths request may measure. */
@@ -67,6 +70,7 @@ function wholeParam(params: URLSearchParams, name: string): number | null {
 export function handlePreviewRoute(req: IncomingMessage, res: ServerResponse, url: string, deps: PreviewRouteDeps): boolean {
   if (!url.startsWith("/api/preview/")) return false;
   const engine = deps.engine ?? sharedPreviewEngine;
+  const cinema = deps.cinemaEngine ?? sharedCinemaPreviewEngine;
   const params = new URL(req.url ?? "", "http://localhost").searchParams;
 
   if (url === "/api/preview/session" && req.method === "POST") {
@@ -83,6 +87,11 @@ export function handlePreviewRoute(req: IncomingMessage, res: ServerResponse, ur
           film = parseFilm(parsed.data.film);
         } catch (error) {
           deps.sendJson(res, 400, { error: `The film is not valid: ${error instanceof Error ? error.message : String(error)}` });
+          return;
+        }
+        const cinemaApi = cinema();
+        if (cinemaApi.isCinemaFilm(film, parsed.data.format)) {
+          deps.sendJson(res, 200, await cinemaApi.openSession(film, parsed.data.format, { refresh: parsed.data.refresh }));
           return;
         }
         deps.sendJson(res, 200, await engine().openSession(film, parsed.data.format, { visibility: parsed.data.visibility, refresh: parsed.data.refresh }));
@@ -105,8 +114,11 @@ export function handlePreviewRoute(req: IncomingMessage, res: ServerResponse, ur
       deps.sendJson(res, 400, { error: `width applies to jpeg only, from ${JPEG_WIDTH.min} to ${JPEG_WIDTH.max}` });
       return true;
     }
-    void engine()
-      .frame(session, frame, { encoding, width, quality })
+    const cinemaApi = cinema();
+    const framePromise = cinemaApi.hasSession(session)
+      ? cinemaApi.frame(session, frame, { encoding, width, quality })
+      : engine().frame(session, frame, { encoding, width, quality });
+    void framePromise
       .then((drawn) => {
         res.statusCode = 200;
         res.setHeader("Content-Type", drawn.contentType);
@@ -137,8 +149,11 @@ export function handlePreviewRoute(req: IncomingMessage, res: ServerResponse, ur
       return true;
     }
     const frames = Array.from({ length: count }, (_, i) => from + i);
-    void engine()
-      .frames(session, frames, { encoding, width, quality })
+    const cinemaApi = cinema();
+    const framesPromise = cinemaApi.hasSession(session)
+      ? cinemaApi.frames(session, frames, { encoding, width, quality })
+      : engine().frames(session, frames, { encoding, width, quality });
+    void framesPromise
       .then((drawn) => {
         const index = Buffer.from(JSON.stringify(drawn.map((d) => ({ frame: d.frame, width: d.width, height: d.height, bytes: d.bytes.length, captions: d.captions }))));
         const length = Buffer.alloc(4);
@@ -159,6 +174,14 @@ export function handlePreviewRoute(req: IncomingMessage, res: ServerResponse, ur
     if (!SESSION_ID.test(key)) {
       deps.sendJson(res, 400, { error: "Expected the audio key of an open session" });
       return true;
+    }
+    const cinemaApi = cinema();
+    if (cinemaApi.hasAudio(key)) {
+      const file = cinemaApi.audio(key);
+      if (file) {
+        deps.serveFile(req, res, file);
+        return true;
+      }
     }
     void engine()
       .audio(key)

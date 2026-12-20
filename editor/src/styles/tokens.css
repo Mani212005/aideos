@@ -46,6 +46,10 @@
   --nb-clip-image: #e4edc8;
   --nb-matte: #0e0e12;
   --nb-matte-text: #efede6;
+  --nb-hud-danger: #eb4034;
+  --nb-hud-warn: #f5a623;
+  --nb-hud-safe: #2deb6e;
+  --nb-hud-scrim: rgba(14, 14, 18, 0.78);
   --nb-shadow-frame: 0 1px 2px rgba(0, 0, 0, 0.12);
 
   --nb-space-1: 4px;

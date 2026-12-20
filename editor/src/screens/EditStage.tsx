@@ -13,8 +13,9 @@ import { useStudioReadOnly } from "../state/studioAccess";
 import { DEFAULT_FPS } from "../../../src/dl/defaults";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { EyeOff, FileText, GripHorizontal, Mic, RefreshCw, Clapperboard, Subtitles } from "lucide-react";
+import { EyeOff, FileText, GripHorizontal, LayoutGrid, Mic, RefreshCw, Clapperboard, Sparkles, Subtitles } from "lucide-react";
 import type { Film } from "../../../src/dl/schema";
+import { filmDirection } from "../../../src/dl/productionControls";
 import { buildTimeline } from "../../../src/dl/camera";
 import { deliveryTimeline } from "../../../src/dl/delivery";
 import type { FilmProject } from "../state/useFilmProject";
@@ -24,6 +25,8 @@ import { TimelineEditor } from "../components/TimelineEditor";
 import { AssetBin, type MediaAsset } from "../components/AssetBin";
 import { SoundtrackPanel } from "../components/SoundtrackPanel";
 import { ReelPanel } from "../components/ReelPanel";
+import { CinemaShotInspector } from "../components/cinema/CinemaShotInspector";
+import { CinemaLookScout } from "../components/cinema/CinemaLookScout";
 import { CaptionObject, type CaptionTargetRect } from "../components/captions/CaptionObject";
 import { OnCanvasAiEditor } from "../components/OnCanvasAiEditor";
 import { ClipInspector } from "../components/ClipInspector";
@@ -81,8 +84,27 @@ export function EditStage({
   const [binOpen, setBinOpen] = useState(() => window.innerWidth >= 1280);
   const [mixOpen, setMixOpen] = useState(false);
   const [reelOpen, setReelOpen] = useState(false);
+  const [hudOverlay, setHudOverlay] = useState(false);
+  const [cinemaAvailable, setCinemaAvailable] = useState(false);
+  const [cinemaOpen, setCinemaOpen] = useState(false);
+  const [lookScoutOpen, setLookScoutOpen] = useState(false);
   const [mixSection, setMixSection] = useState<{ index: number } | null>(null);
   const [previewKey, setPreviewKey] = useState(0);
+  const isCinemaProject = cinemaAvailable || filmDirection(film) === "cinema" || Boolean(film.cinema?.manifest || film.cinema?.reelManifest);
+
+  // Probes whether this film/format has a Cinema manifest on disk so Cinema controls appear automatically.
+  useEffect(() => {
+    const abort = new AbortController();
+    fetch(`/api/cinema/project?slug=${encodeURIComponent(film.id)}&format=${format}`, { signal: abort.signal })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: { available?: boolean } | null) => {
+        if (!abort.signal.aborted) setCinemaAvailable(Boolean(data?.available));
+      })
+      .catch(() => {
+        if (!abort.signal.aborted) setCinemaAvailable(false);
+      });
+    return () => abort.abort();
+  }, [film.id, format]);
   // The captions are an object in the preview, not a mode: selected by clicking them or the toolbar Captions button.
   const [captionsSelected, setCaptionsSelected] = useState(false);
   const [captionRect, setCaptionRect] = useState<CaptionTargetRect | null>(null);
@@ -240,6 +262,18 @@ export function EditStage({
           </Button>
           <Button
             size="sm"
+            tone={hudOverlay ? "select" : "default"}
+            active={hudOverlay}
+            aria-pressed={hudOverlay}
+            data-testid="toggle-hud-overlay"
+            onClick={() => setHudOverlay((on) => !on)}
+            title="Overlay YouTube Shorts / Reels HUD safe zones on the live preview"
+          >
+            <LayoutGrid className="h-3.5 w-3.5" />
+            HUD Safe Zones
+          </Button>
+          <Button
+            size="sm"
             onClick={() => setPreviewKey((k) => k + 1)}
             title="Rebuild the preview from the current film"
           >
@@ -249,8 +283,40 @@ export function EditStage({
         </ToolbarGroup>
 
         <div className="ml-auto flex gap-2">
-          <Button size="sm" active={reelOpen} onClick={() => { preview.pause(); setMixOpen(false); setReelOpen((open) => !open); }} title="Reel cut, checks and vertical preview"><Clapperboard className="h-3.5 w-3.5" />Reel</Button>
-          <Button size="sm" disabled={readOnly} active={mixOpen} onClick={() => { preview.pause(); setReelOpen(false); setMixOpen((open) => !open); setMixSection(null); }} title="Music sections, sound effects and credits">Mix</Button>
+          {isCinemaProject ? (
+            <>
+              <Button
+                size="sm"
+                tone={cinemaOpen ? "select" : "default"}
+                active={cinemaOpen}
+                data-testid="toggle-cinema-inspector"
+                onClick={() => {
+                  preview.pause();
+                  setMixOpen(false);
+                  setReelOpen(false);
+                  setCinemaOpen((open) => !open);
+                }}
+                title="Cue-bound Cinema shot list and minute tweaks"
+              >
+                <Clapperboard className="h-3.5 w-3.5" />
+                Cinema Shots
+              </Button>
+              <Button
+                size="sm"
+                data-testid="open-look-scout"
+                onClick={() => {
+                  preview.pause();
+                  setLookScoutOpen(true);
+                }}
+                title="Compare 3 Cinema visual directions side-by-side (5s Style Scout)"
+              >
+                <Sparkles className="h-3.5 w-3.5" />
+                Style Scout
+              </Button>
+            </>
+          ) : null}
+          <Button size="sm" active={reelOpen} onClick={() => { preview.pause(); setMixOpen(false); setCinemaOpen(false); setReelOpen((open) => !open); }} title="Reel cut, checks and vertical preview"><Clapperboard className="h-3.5 w-3.5" />Reel</Button>
+          <Button size="sm" disabled={readOnly} active={mixOpen} onClick={() => { preview.pause(); setReelOpen(false); setCinemaOpen(false); setMixOpen((open) => !open); setMixSection(null); }} title="Music sections, sound effects and credits">Mix</Button>
           <Button size="sm" disabled={readOnly} active={binOpen} onClick={() => setBinOpen((p) => !p)} title="Show or hide the media bin">
             Media bin
           </Button>
@@ -286,8 +352,9 @@ export function EditStage({
                   controls
                   clickToPlay={!captionsSelected}
                   refreshKey={previewKey}
+                  showHudOverlay={hudOverlay}
                 />
-                {!readOnly ? <OnCanvasAiEditor film={film} onUpdateFilm={(next) => project.commit(next, "On-canvas AI edit")} accent={accent} folded={captionsSelected} avoidRect={captionRect} yieldToCaption={captionHot} /> : null}
+                {!readOnly ? <OnCanvasAiEditor film={film} onUpdateFilm={(next) => project.commit(next, "On-canvas AI edit")} accent={accent} folded={captionsSelected || hudOverlay || cinemaOpen} avoidRect={captionRect} yieldToCaption={captionHot} /> : null}
               </>
             ) : (
               <p className="p-6 text-center font-mono text-xs text-matte-text">
@@ -332,7 +399,7 @@ export function EditStage({
             />
           </div>
         </div>
-        {!readOnly && selectedClipIds.length > 0 && !mixOpen && !reelOpen ? (
+        {!readOnly && selectedClipIds.length > 0 && !mixOpen && !reelOpen && !cinemaOpen ? (
           <aside className="w-[300px] shrink-0 overflow-y-auto border-l border-line bg-paper" aria-label="Clip">
             <ClipInspector
               api={api}
@@ -344,9 +411,29 @@ export function EditStage({
             />
           </aside>
         ) : null}
+        {cinemaOpen ? (
+          <CinemaShotInspector
+            film={film}
+            format={format}
+            currentFrame={currentFrame}
+            readOnly={readOnly}
+            onSeekFrame={onSeekFrame}
+            onCommit={project.commit}
+            onOpenLookScout={() => setLookScoutOpen(true)}
+            onClose={() => setCinemaOpen(false)}
+          />
+        ) : null}
         {!readOnly && mixOpen ? <SoundtrackPanel key={film.id} film={film} selectedSection={mixSection} onCommit={project.commit} onClose={() => setMixOpen(false)} onPreview={() => preview.pause()} /> : null}
         {reelOpen ? <ReelPanel key={film.id} filmId={film.id} onClose={() => setReelOpen(false)} onPreviewStart={() => preview.pause()} /> : null}
       </div>
+      <CinemaLookScout
+        open={lookScoutOpen}
+        film={film}
+        format={format}
+        readOnly={readOnly}
+        onCommit={project.commit}
+        onClose={() => setLookScoutOpen(false)}
+      />
     </div>
   );
 }

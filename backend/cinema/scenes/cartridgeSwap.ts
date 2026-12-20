@@ -251,19 +251,20 @@ function drawOutputKeybed(
 // Renders a single deterministic frame of the Cartridge Swap film using cue-resolved shot timing.
 function renderCartridgeSwapFrame(ctx: FrameContext, stage: CinemaStageBuilder, _atlas: AtlasMeta): void {
   const pal = ctx.shot.manifest.params?.paletteOverride as Record<string, [number, number, number]> | undefined;
+  const manifestPal = ctx.palette;
   const palette = ctx.shot.manifest.ground;
   const t = ctx.timeSec;
   const u = ctx.shotLocalSec;
 
-  const cream: Rgb = pal?.cream ?? [0.99, 0.939, 0.813];
-  const orange: Rgb = pal?.orange ?? [1.0, 0.286, 0.048];
-  const cobalt: Rgb = pal?.cobalt ?? [0.082, 0.228, 0.991];
-  const ink: Rgb = pal?.ink ?? [0.052, 0.055, 0.068];
-  const slate: Rgb = pal?.slate ?? [0.38, 0.389, 0.398];
-  const gold: Rgb = pal?.gold ?? [1.0, 0.703, 0.16];
-  const silver: Rgb = pal?.silver ?? [0.65, 0.71, 0.78];
+  const cream: Rgb = pal?.cream ?? manifestPal.cream ?? [0.99, 0.939, 0.813];
+  const orange: Rgb = pal?.orange ?? manifestPal.orange ?? [1.0, 0.286, 0.048];
+  const cobalt: Rgb = pal?.cobalt ?? manifestPal.cobalt ?? [0.082, 0.228, 0.991];
+  const ink: Rgb = pal?.ink ?? manifestPal.ink ?? [0.052, 0.055, 0.068];
+  const slate: Rgb = pal?.slate ?? manifestPal.slate ?? [0.38, 0.389, 0.398];
+  const gold: Rgb = pal?.gold ?? manifestPal.gold ?? [1.0, 0.703, 0.16];
+  const silver: Rgb = pal?.silver ?? manifestPal.silver ?? [0.65, 0.71, 0.78];
 
-  const paletteMap: Record<string, Rgb> = { cream, orange, cobalt, ink, slate, gold, silver };
+  const paletteMap: Record<string, Rgb> = { ...manifestPal, cream, orange, cobalt, ink, slate, gold, silver };
   const bg = paletteMap[palette] ?? resolvePaletteColor(paletteMap, palette);
   const colors = { cream, orange, cobalt, ink, slate, gold, silver };
 
@@ -432,9 +433,10 @@ function renderCartridgeSwapFrame(ctx: FrameContext, stage: CinemaStageBuilder, 
   // Burn in the timed phrase caption strictly above y=62% (1190px) and clear of the x=87% right action rail (940px).
   if (ctx.activeCaption) {
     const capAge = ctx.timeSec - ctx.activeCaption.startSec;
+    const customCaptionY = typeof ctx.shot.manifest.params?.captionY === "number" ? ctx.shot.manifest.params.captionY : undefined;
     stage.caption(`cap:${ctx.activeCaption.id}`, {
       x: wide ? center : 500,
-      y: wide ? 929 : 1122,
+      y: customCaptionY ?? (wide ? 929 : 1122),
       maxHeight: 42,
       maxWidth: 660,
       padX: 52,

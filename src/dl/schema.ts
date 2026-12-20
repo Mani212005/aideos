@@ -797,6 +797,14 @@ export const filmBaseSchema = z.object({
   declaredEdits: z.array(declaredEditSchema).optional(),
   /** Optional relative path to a hash-verified cinema-evidence.json sidecar for this film's render. */
   cinemaEvidence: z.string().min(1).optional(),
+  /** Optional Cinema manifest and Style Scout state kept in Studio undo history for live minute tweaks. */
+  cinema: z
+    .object({
+      lookPreset: z.string().min(1).optional(),
+      manifest: z.record(z.string(), z.unknown()).optional(),
+      reelManifest: z.record(z.string(), z.unknown()).optional(),
+    })
+    .optional(),
   /**
    * Who made this film's design. "agent" and "server-model" are bespoke designs built from
    * videos/<id>/design/design.json and passed by the design check; "templates" means both bespoke
