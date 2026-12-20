@@ -1,0 +1,157 @@
+/**
+ * File Description: Unit and HTTP route tests for the Guided Voice Booth deck splitter and Studio API endpoints (/api/voice-booth/split, /process, /audio).
+ * Inputs and outputs: Sample tagged screenplays and synthetic WAV takes -> verified Long/Short decks, trimmed/polished WAV tracks, and security rejections.
+ * Used by: bun run test and CI unit test suite.
+ */
+
+import "./testSupport/fixtureVideosDir";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import type { IncomingMessage, ServerResponse } from "node:http";
+import path from "node:path";
+import { Readable } from "node:stream";
+import test from "node:test";
+import { encodeWav } from "./pcm";
+import { resolvePackageDir } from "./videoPackageLoader";
+import { handleVoiceBoothRoute } from "./preview/voiceBoothRoutes";
+import { splitScriptIntoDecks } from "../editor/src/utils/voiceBoothSplitter";
+
+// Synthesizes a 48 kHz mono WAV buffer with leading silence, speech-band burst, mid pause, and second burst.
+function makeTestVoiceWav(): Buffer {
+  const sr = 48000;
+  const totalSec = 2.6;
+  const samples = new Float32Array(Math.round(sr * totalSec));
+  // 0.0 -> 0.5s silence, 0.5 -> 1.1s voice tone, 1.1 -> 1.8s silence, 1.8 -> 2.4s voice tone
+  for (let i = 0; i < samples.length; i++) {
+    const t = i / sr;
+    const active = (t >= 0.5 && t <= 1.1) || (t >= 1.8 && t <= 2.4);
+    if (active) {
+      samples[i] = 0.25 * Math.sin(2 * Math.PI * 220 * t) + 0.12 * Math.sin(2 * Math.PI * 440 * t);
+    }
+  }
+  return encodeWav(samples, sr);
+}
+
+// Invokes handleVoiceBoothRoute against an in-memory mock IncomingMessage and captures JSON/file responses.
+async function callRoute(
+  method: "GET" | "POST",
+  url: string,
+  jsonBody?: unknown,
+): Promise<{ status: number; body: unknown; servedFile: string | null }> {
+  const payload = jsonBody === undefined ? "" : JSON.stringify(jsonBody);
+  const req = Readable.from(payload ? [Buffer.from(payload, "utf8")] : []) as unknown as IncomingMessage;
+  req.method = method;
+  req.url = url;
+  req.headers = {};
+
+  return new Promise((resolve) => {
+    let resolved = false;
+    const finish = (out: { status: number; body: unknown; servedFile: string | null }) => {
+      if (resolved) return;
+      resolved = true;
+      resolve(out);
+    };
+    const res = {} as ServerResponse;
+    const handled = handleVoiceBoothRoute(req, res, url, {
+      sendJson: (_res, status, body) => finish({ status, body, servedFile: null }),
+      serveFile: (_req, _res, filePath) => finish({ status: 200, body: null, servedFile: filePath }),
+    });
+    if (!handled) finish({ status: 404, body: { error: "not handled" }, servedFile: null });
+  });
+}
+
+test("splitScriptIntoDecks strips screenplay tags, splits long lines into single breaths, and builds Long + Short decks", () => {
+  const script = [
+    "# Title Heading",
+    "[VISUAL] Glowing neural nodes",
+    "[NARRATION] Researchers opened an AI brain mid-poem and caught it planning the last word before writing line two.",
+    "[ON SCREEN] RABBIT",
+    "[NARRATION] Why does that matter? Because we always assumed AI writes one word at a time.",
+    "[NARRATION] Instead, it picks the rhyme target first, then steers the whole sentence to land on it.",
+    "[NARRATION] When they turned that signal off, the line immediately changed to habit.",
+    "[NARRATION] When they injected green, it dropped the rhyme completely and ended in green.",
+    "[NARRATION] Then they tested 36 plus 59 and found two parallel shortcuts running at once.",
+    "[NARRATION] Ask Claude how it solved it, and it claims it carried the 1.",
+    "[NARRATION] That's not what happened. Follow for more real AI research.",
+  ].join("\n");
+
+  const decks = splitScriptIntoDecks(script);
+  assert.ok(decks.longDeck.length >= 8, "expected at least 8 single-breath long lines");
+  assert.ok(decks.shortDeck.length >= 4, "expected non-empty short reel deck");
+  assert.ok(decks.shortDeck.length <= decks.longDeck.length, "short deck should not exceed long deck");
+  assert.equal(decks.longDeck[0].cue, "CURIOUS - LEAN IN");
+  assert.equal(decks.longDeck[decks.longDeck.length - 1].cue, "PUNCHLINE");
+  for (const line of decks.longDeck) {
+    assert.ok(!line.text.includes("[VISUAL]") && !line.text.includes("[NARRATION]"));
+    assert.ok(line.wordCount <= 16, `expected <= 16 words per breath, got ${line.wordCount}: "${line.text}"`);
+  }
+});
+
+test("Voice Booth API routes split scripts, process Long and Short takes with adaptive polish, and serve WAVs safely", async () => {
+  const splitRes = await callRoute("POST", "/api/voice-booth/split", {
+    script: "[NARRATION] First hook line.\n[NARRATION] Final punchline!",
+  });
+  assert.equal(splitRes.status, 200);
+  const splitData = splitRes.body as { longDeck: unknown[]; shortDeck: unknown[] };
+  assert.equal(splitData.longDeck.length, 2);
+  assert.equal(splitData.shortDeck.length, 2);
+
+  const emptySplit = await callRoute("POST", "/api/voice-booth/split", { script: "   " });
+  assert.equal(emptySplit.status, 400);
+
+  const filmId = "voice-booth-api-test";
+  const wavBase64 = makeTestVoiceWav().toString("base64");
+
+  // Take 1: Long (quiet room)
+  const longRes = await callRoute("POST", "/api/voice-booth/process", {
+    filmId,
+    takeKind: "long",
+    audioBase64: wavBase64,
+    mimeType: "audio/wav",
+    roomNoiseMode: "quiet",
+  });
+  assert.equal(longRes.status, 200);
+  const longData = longRes.body as {
+    rawUrl: string;
+    masterUrl: string;
+    savedProjectTrackPath: string;
+    metrics: { rawDurationSec: number; masterDurationSec: number; trimmedSec: number; roomNoiseMode: string; integratedLufs: number };
+  };
+  assert.equal(longData.metrics.roomNoiseMode, "quiet");
+  assert.ok(longData.metrics.rawDurationSec > 2.0);
+  assert.ok(longData.metrics.trimmedSec > 0.2, "expected silence trim to shorten take");
+  assert.equal(fs.existsSync(longData.savedProjectTrackPath), true);
+  assert.equal(fs.existsSync(path.join(resolvePackageDir(filmId), "voiceover.wav")), true);
+
+  // Take 2: Short Reel (busy room -> adaptive cleanup)
+  const shortRes = await callRoute("POST", "/api/voice-booth/process", {
+    filmId,
+    takeKind: "short",
+    audioBase64: wavBase64,
+    mimeType: "audio/wav",
+    roomNoiseMode: "busy",
+  });
+  assert.equal(shortRes.status, 200);
+  const shortData = shortRes.body as {
+    rawUrl: string;
+    masterUrl: string;
+    metrics: { roomNoiseMode: string };
+  };
+  assert.equal(shortData.metrics.roomNoiseMode, "busy");
+  assert.equal(fs.existsSync(path.join(resolvePackageDir(filmId), "reel", "voiceover.wav")), true);
+
+  // Audio streaming endpoint serves valid master WAV and rejects path traversal
+  const streamRes = await callRoute("GET", longData.masterUrl);
+  assert.equal(streamRes.status, 200);
+  assert.ok(streamRes.servedFile?.endsWith("long-master.wav"));
+
+  const badTraversal = await callRoute("GET", `/api/voice-booth/audio/${filmId}/..%2Fsecret.wav`);
+  assert.equal(badTraversal.status, 400);
+
+  const badFilm = await callRoute("POST", "/api/voice-booth/process", {
+    filmId: "../evil",
+    takeKind: "long",
+    audioBase64: wavBase64,
+  });
+  assert.equal(badFilm.status, 400);
+});

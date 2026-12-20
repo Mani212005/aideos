@@ -44,6 +44,7 @@ import { DEFAULT_PRONUNCIATION_LEXICON, isNarrationDeliveryError, lexiconVoiceKe
 import { setActiveFilm } from '../backend/pipeline/generatedFiles.ts';
 import { handlePreviewRoute } from '../backend/preview/previewRoutes.ts';
 import { handleCinemaRoute } from '../backend/preview/cinemaRoutes.ts';
+import { handleVoiceBoothRoute } from '../backend/preview/voiceBoothRoutes.ts';
 import { sharedCinemaPreviewEngine } from '../backend/preview/cinemaPreview.ts';
 import { agentRunner } from '../backend/agentRun/runner.ts';
 import { ensureEndCardVoice } from '../backend/endCard/voice.ts'
@@ -653,6 +654,9 @@ function setupApiMiddlewares(server: { middlewares: any; httpServer?: { address(
       sendJson(res, guard.status, { error: guard.error, code: guard.code });
       return;
     }
+
+    // Voice Booth routes (script split, audio upload + adaptive polish up to 48 MB, and WAV streaming).
+    if (handleVoiceBoothRoute(req, res, url, { sendJson, serveFile: serveFileWithRange })) return;
 
     // Refuse a body that announces more than its route accepts before reading a byte of it.
     if (declaredBodyTooLarge(req.headers, req.url)) {

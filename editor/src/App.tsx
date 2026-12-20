@@ -11,6 +11,7 @@ import {
   Download,
   FileText,
   Loader2,
+  Mic,
   Palette,
   Redo2,
   Save,
@@ -29,6 +30,7 @@ import { Brand } from "./components/shell/Brand";
 import { LensBar } from "./components/shell/LensBar";
 import { FilmsHome } from "./components/shell/FilmsHome";
 import { AgentSheet } from "./components/shell/AgentSheet";
+import { VoiceBoothModal } from "./components/VoiceBoothModal";
 import { Signal } from "./screens/Signal";
 import { ScriptStage } from "./screens/ScriptStage";
 import { LookStage } from "./screens/LookStage";
@@ -113,6 +115,7 @@ function Studio({ stage, setStage }: { stage: View | null; setStage: (view: View
   const { film, commit, notify } = project;
 
   const [format, setFormat] = useState<Format>("long");
+  const [voiceBoothOpen, setVoiceBoothOpen] = useState(false);
   // A finished render is announced, never downloaded: the user presses Download in the export dialog.
   const exportJob = useExportJob(
     useCallback(
@@ -280,6 +283,18 @@ function Studio({ stage, setStage }: { stage: View | null; setStage: (view: View
                 size="md"
                 tone="ghost"
                 className="max-sm:px-2"
+                onClick={() => setVoiceBoothOpen(true)}
+                disabled={readOnly}
+                title={readOnly ? "Voice Booth requires local Studio" : "Open Guided Long-to-Short Voice Booth"}
+              >
+                <Mic className="h-4 w-4" />
+                <span className="hidden sm:inline">Voice Booth</span>
+              </Button>
+
+              <Button
+                size="md"
+                tone="ghost"
+                className="max-sm:px-2"
                 onClick={() => void project.save()}
                 disabled={readOnly || project.saving}
                 title={readOnly ? "Editing requires local Studio" : "Save the project to disk (Cmd+S)"}
@@ -420,6 +435,16 @@ function Studio({ stage, setStage }: { stage: View | null; setStage: (view: View
               </main>
             </div>
           </div>
+
+          <VoiceBoothModal
+            open={voiceBoothOpen}
+            filmId={film.id}
+            filmTitle={film.title}
+            initialScript=""
+            readOnly={readOnly}
+            onClose={() => setVoiceBoothOpen(false)}
+            onNotify={notify}
+          />
 
           <ToastStack toasts={project.toasts} onDismiss={project.dismissToast} />
         </div>
