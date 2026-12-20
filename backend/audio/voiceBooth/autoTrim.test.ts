@@ -12,6 +12,7 @@ import { encodeWav } from "../../pcm";
 import { execFileSyncBounded } from "../../proc";
 import { analyzeRoom } from "./analyzeRoom";
 import { autoTrim } from "./autoTrim";
+import { cachedModel, whisperWords } from "./localWhisper";
 import { scriptSplit } from "./scriptSplit";
 import { detectRetakes, planTrim, RATE, transcriptWords } from "./trimPlan";
 
@@ -132,4 +133,49 @@ test("voice-clean masters a quiet 16 kHz mic take with large transient peaks wit
   assert.ok(master.integratedLufs >= -14.3 && master.integratedLufs <= -13.7);
   assert.ok(master.truePeakDbtp <= -1);
   assert.ok(master.lraLu >= 6 && master.lraLu <= 10);
+});
+
+test("local Whisper probes only cached models and prioritizes the explicit override", (t) => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "voice-model-"));
+  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  assert.equal(cachedModel(home), undefined);
+  const fallback = path.join(home, ".cache/whisper/model.bin");
+  const shared = path.join(home, ".local/share/whisper/model.bin");
+  const recorder = path.join(home, ".local/share/bolo/models/ggml-small.en.bin");
+  for (const file of [fallback, shared, recorder]) {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, "fixture");
+    assert.equal(cachedModel(home), file);
+  }
+  assert.equal(cachedModel(home, fallback), fallback);
+  assert.throws(() => cachedModel(home, path.join(home, "missing.bin")), /not a readable file/);
+});
+
+test("Whisper full JSON uses aligned token times, skips markers and clamps the last word", () => {
+  const words = whisperWords({ transcription: [
+    { text: "", offsets: { from: 0, to: 100 } },
+    { text: " I,", offsets: { from: 100, to: 140 }, tokens: [{ text: " I", t_dtw: 20 }] },
+    { text: " I", offsets: { from: 140, to: 500 }, tokens: [{ text: " I", t_dtw: 60 }] },
+    { text: " want", offsets: { from: 500, to: 1100 }, tokens: [{ text: " want", t_dtw: 90 }] },
+  ] }, 1, [{ start: 0.375, end: 0.625 }]);
+  assert.deepEqual(detectRetakes(words), [{ start: 0.1, end: 0.5 }]);
+  assert.equal(words[2].end, 1);
+  assert.deepEqual(whisperWords({ transcription: [{ text: "uh", offsets: { from: 10, to: 80 } }] }, 1, []),
+    [{ word: "uh", start: 0.01, end: 0.08 }]);
+});
+
+test("immediate one to four word restarts drop earlier takes and keep the final phrase", () => {
+  for (const phrase of ["I", "then", "like", "in the", "it should", "we can now", "I will show you"]) {
+    const tokens = phrase.split(" ");
+    const words = ["before", ...tokens, ...tokens, "after"].map((word, i) => ({
+      word: i === tokens.length ? word + "..." : word, start: i / 4, end: (i + 1) / 4,
+    }));
+    assert.deepEqual(detectRetakes(words), [{ start: 0.25, end: (tokens.length + 1) / 4 }]);
+  }
+  const words = ["um", "umm", "uh", "uhh", "er", "ah", "hmm", "mm", "uhhh", "I", "I", "I", "want"]
+    .map((word, i) => ({ word, start: i / 4, end: (i + 1) / 4 }));
+  const report = planTrim(3.25, words, []);
+  assert.equal(report.removedFillers, 9);
+  assert.equal(report.removedRetakes, 2);
+  assert.equal(report.keptSegments[0].start, 2.75);
 });

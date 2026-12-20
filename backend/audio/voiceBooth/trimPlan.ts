@@ -22,6 +22,7 @@ export interface KeptSegment extends Span {
   crossfadeSec: number;
 }
 export interface TrimReport {
+  transcriptSource?: "supplied" | "whisper-cli" | "faster-whisper" | "silence-only";
   rawDurationSec: number;
   cleanedDurationSec: number;
   removedFillers: number;
@@ -62,7 +63,20 @@ export function detectRetakes(words: TranscribedWord[], expectedLines: string[] 
   const cuts: Span[] = [];
   let earliest = 0;
   for (let next = 1; next < words.length; next++) {
-    if (words[next].start - words[next - 1].end < 0.15) continue;
+    // Whisper often emits touching timestamps even for an audible restart.
+    const gap = words[next].start - words[next - 1].end;
+    if (gap <= 3 && !/(?:[!?]|(?<!\.)\.)$/.test(words[next - 1].word)) {
+      for (let size = Math.min(4, next - earliest, words.length - next); size >= 1; size--) {
+        const first = next - size;
+        const phrase = parts.slice(first, next).join(" ");
+        if (!phrase || phrase !== parts.slice(next, next + size).join(" ")) continue;
+        if (script.includes(` ${phrase} ${phrase} `)) continue;
+        cuts.push({ start: words[first].start, end: words[next - 1].end });
+        earliest = next;
+        break;
+      }
+    }
+    if (earliest === next || gap < 0.15) continue;
     for (let first = Math.max(earliest, next - 14); first < next; first++) {
       if (first > 0 && first !== earliest && words[first].start - words[first - 1].end < 0.15
         && !/[.!?]$/.test(words[first - 1].word)) continue;
@@ -125,7 +139,10 @@ function compressPauses(speech: Span[], silence: Span[]): Span[] {
 
 // Compress gaps to 215 ms after the 25 ms overlap and account for each sample once.
 export function planTrim(duration: number, words: TranscribedWord[], silence: Span[], expectedLines: string[] = []): TrimReport {
-  const fillers = detectFillers(words);
+  // Normalize drawn-out vocal hesitations without changing the shared detector's vocabulary.
+  const fillers = detectFillers(words.map((item) =>
+    /^(?:u+h+|u+m+|h+m+|m{2,}|a+h+|e+r+|e+h+|erm+)$/i.test(normalize(item.word))
+      ? { ...item, word: "um" } : item));
   const excluded = new Set(fillers.flatMap((item) => [item.startIndex, item.endIndex]));
   const retakes = detectRetakes(words.filter((_, index) => !excluded.has(index)), expectedLines);
   const speechCuts = union([...fillers, ...retakes]);

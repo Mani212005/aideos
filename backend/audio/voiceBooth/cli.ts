@@ -24,8 +24,9 @@ export function registerVoicePolish(program: Command): void {
     .description("Trim pauses and timed speech mistakes, optionally master the result")
     .requiredOption("--out <output>", "destination WAV or MP3")
     .option("--script <file>", "expected script or Markdown for retake matching and reading decks")
-    .addOption(new Option("--words <file>", "JSON words or segments with start and end seconds").conflicts("whisper"))
-    .option("--whisper", "use locally cached faster-whisper small.en word timings")
+    .option("--words <file>", "JSON words or segments with start and end seconds")
+    .option("--whisper", "require local recognition, allowing cached faster-whisper as fallback")
+    .option("--no-whisper", "disable automatic local whisper-cli recognition")
     .option("--polish", "master the cleaned audio to -14 LUFS")
     .addOption(new Option("--mode <mode>", "polish strength").choices(["adaptive", "quiet", "max-dry"]).default("adaptive"))
     .option("--report", "print the edit map and optional reading decks as JSON")
@@ -41,7 +42,7 @@ export function registerVoicePolish(program: Command): void {
       });
       if (options.report) console.log(JSON.stringify({ ...report, ...decks }, null, 2));
       else console.log(`Voice Booth ${report.rawDurationSec.toFixed(2)}s -> ${report.cleanedDurationSec.toFixed(2)}s (${output})`);
-      if (!options.words && !options.whisper) console.error("Silence only. Supply --words or --whisper to identify spoken mistakes.");
+      if (report.transcriptSource === "silence-only") console.error("Silence only. Local Whisper disabled or unavailable.");
     });
   program.command("voice-polish <input>")
     .description("Clean and master speech to -14 LUFS at 48 kHz")

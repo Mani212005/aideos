@@ -8,6 +8,7 @@ import path from "node:path";
 import { environment } from "../../env";
 import { execFileSyncBounded } from "../../proc";
 import { analyzeRoom, runAudio } from "./analyzeRoom";
+import { localWhisper } from "./localWhisper";
 import { studioPolish, type PolishMode } from "./studioPolish";
 import { planTrim, RATE, transcriptWords, type KeptSegment, type Span, type Transcript, type TrimReport } from "./trimPlan";
 
@@ -20,8 +21,9 @@ export interface TrimOptions {
   mode?: PolishMode;
 }
 
-// Keep Whisper opt-in and offline. A missing model must not silently downgrade a requested transcript.
+// Retain the explicit offline Python fallback for installations without whisper.cpp.
 function whisperTranscript(wav: string): Transcript {
+  if (environment.NODE_TEST_CONTEXT || environment.NODE_ENV === "test") throw new Error("Real ASR is disabled in tests");
   const python = environment.AIDEOS_STT_PYTHON || "python3";
   const result = execFileSyncBounded(python, [path.join(__dirname, "whisper.py"), wav], {
     encoding: "utf8", maxBuffer: 32 * 1024 * 1024, env: { ...environment, HF_HUB_OFFLINE: "1" },
@@ -82,9 +84,13 @@ export function autoTrim(input: string, output: string, options: TrimOptions = {
   try {
     const wav = path.join(work, "source.wav");
     const { duration, silence } = scan(source, wav);
-    const transcript = options.transcript ?? (options.whisper ? whisperTranscript(wav) : []);
+    const local = options.transcript === undefined && options.whisper !== false
+      ? localWhisper(wav, duration, silence) : undefined;
+    const transcript = options.transcript ?? local ?? (options.whisper ? whisperTranscript(wav) : []);
     const words = transcriptWords(transcript, duration);
     const report = planTrim(duration, words, silence, options.expectedLines);
+    report.transcriptSource = options.transcript !== undefined ? "supplied" : local ? "whisper-cli"
+      : options.whisper ? "faster-whisper" : "silence-only";
     const edit = path.join(work, options.polish ? "trim.wav" : "trim" + ext);
     const codec = options.polish ? ["pcm_f32le"] : ext === ".mp3" ? ["libmp3lame", "-b:a", "256k"] : ["pcm_s24le"];
     const graph = stitchGraph(report.keptSegments);
