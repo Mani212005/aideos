@@ -8,7 +8,8 @@ import path from "node:path";
 import { createHash } from "node:crypto";
 import { DELIVERY_CONFIG } from "../../src/dl/delivery";
 import { resolveCinemaTimeline } from "../cinema/cues";
-import { getCinemaScene, loadCinemaManifest, loadTimedWords, prepareNarration } from "../cinema/runner";
+import { loadCinemaScene } from "../cinema/sceneProgram";
+import { loadCinemaManifest, loadTimedWords, prepareNarration } from "../cinema/runner";
 import { cinemaInputs } from "../reelCut/store";
 import { inputNeeded } from "./runMachine";
 import type { ProductionFormat } from "./types";
@@ -20,10 +21,12 @@ export function cinemaBrief(pkg: string, formats: ProductionFormat[]) {
   fs.writeFileSync(file, `# Cinema authoring brief
 
 Read ../script.md and ../voiceover_words.json. Listen to ../voiceover.wav.
-Author manifest.json using aideos.cinema/1 and a registered scene program.
+Author manifest.json using aideos.cinema/1 and a scene ID.
 See backend/cinema/schema.ts and test_fixtures/cinema/cartridge-swap/manifest.json.
-The scene key selects a CinemaSceneProgram registered in backend/cinema/runner.ts.
-For new subjects, write and register a scene module using the craft kit before resuming.
+For a new subject put scene.ts or scene.mjs beside its manifest. Default-export
+a CinemaSceneProgram with the same id, buildAtlasSpec(timeline) and
+renderFrame(ctx, stage, atlas). Use @aideos/cinema/math3d for math helpers.
+Only run trusted source. Omit the module to use a registered scene.
 Requested formats: ${formats.join(", ")}. Compose long at 1920x1080 and reel at 1080x1920.
 For a separately directed reel use ../reel/cinema/manifest.json with its own shots,
 score and cues. Keep claims tied to the same sources. Supply words.json and
@@ -38,8 +41,8 @@ the draft. Only --final-export produces masters, stems, sheets and review report
   return file;
 }
 
-// Validates registered shots and resolves the exact post-quantization timeline before export.
-export function planCinema(slug: string, format: ProductionFormat, requireIndependent = false) {
+// Validates the scene program and resolves the exact post-quantization timeline before export.
+export async function planCinema(slug: string, format: ProductionFormat, requireIndependent = false) {
   const inputs = cinemaInputs(slug, format);
   const { manifestPath, wordsPath, narrationWavPath } = inputs;
   if (!fs.existsSync(manifestPath) || (requireIndependent && !inputs.independent)) {
@@ -60,7 +63,7 @@ export function planCinema(slug: string, format: ProductionFormat, requireIndepe
       }
     }
   }
-  getCinemaScene(manifest.scene);
+  const scene = await loadCinemaScene(manifestPath, manifest.scene);
   const sourceWords = loadTimedWords(wordsPath);
   if (!sourceWords.length || sourceWords.some((word, index) => !Number.isFinite(word.start) || !Number.isFinite(word.end) ||
     word.start < 0 || word.end <= word.start || (index > 0 && word.start < sourceWords[index - 1].start))) {
@@ -69,9 +72,9 @@ export function planCinema(slug: string, format: ProductionFormat, requireIndepe
   const { words } = prepareNarration(manifest, sourceWords, narrationWavPath);
   const timeline = resolveCinemaTimeline(manifest, words);
   if (format === "reel" && timeline.durationSec > DELIVERY_CONFIG.reel.maxSec) throw new Error("Cinema reel exceeds the reel duration cap");
-  const hash = createHash("sha256").update(JSON.stringify([format, inputs.independent, manifest, words]));
+  const hash = createHash("sha256").update(JSON.stringify([format, inputs.independent, manifest, words, scene.hash]));
   hash.update(fs.readFileSync(narrationWavPath));
-  return { ...inputs, inputHash: hash.digest("hex"), shotCount: timeline.shots.length, durationSec: timeline.durationSec };
+  return { ...inputs, sceneProgram: scene.program, inputHash: hash.digest("hex"), shotCount: timeline.shots.length, durationSec: timeline.durationSec };
 }
 
-export type CinemaPlan = Exclude<ReturnType<typeof planCinema>, { kind: "needs_input" }>;
+export type CinemaPlan = Exclude<Awaited<ReturnType<typeof planCinema>>, { kind: "needs_input" }>;

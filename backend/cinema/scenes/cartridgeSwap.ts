@@ -21,12 +21,8 @@ import {
 } from "../craft/math3d";
 import { resolvePaletteColor } from "../schema";
 
-/** Contract every code-first Cinema director scene implements. */
-export interface CinemaSceneProgram {
-  id: string;
-  buildAtlasSpec: (timeline: ResolvedCinemaTimeline) => AtlasBuildSpec;
-  renderFrame: (ctx: FrameContext, stage: CinemaStageBuilder, atlas: AtlasMeta) => void;
-}
+import type { CinemaSceneProgram } from "../sceneProgram";
+export type { CinemaSceneProgram } from "../sceneProgram";
 
 const HEX_CREAM = "#fff2d7";
 const HEX_INK = "#14151a";

@@ -556,7 +556,7 @@ export async function runProduction(
         primaryPlan ??= plan;
         if (shouldStop(stage)) return buildResult(stage);
       }
-      const identity = fingerprint(plans, outDir);
+      const identity = fingerprint(plans.map((plan) => plan.inputHash), outDir);
       await runPlainStage("assemble", identity, () => null, async () => plans);
       if (!exportCinema || shouldStop("assemble")) {
         // Keep matching cache entries across a draft-only pass without exposing them as new exports.
@@ -723,7 +723,7 @@ export async function runProduction(
     }
 
     // ---- reel: same picture and voice, separate condensed narration when the long does not fit.
-    const reelPlan = independent ? planCinema(slug, "reel", true) : undefined;
+    const reelPlan = independent ? await planCinema(slug, "reel", true) : undefined;
     if (isInputNeeded(reelPlan)) return haltForInput(reelPlan);
     // Cinema edits affect the render, never the Canvas long assembly or its audio.
     const reelFingerprint = () => fingerprint(reelSourceFingerprint(slug), request.reel ?? mode, formats.includes("reel"), ...(reelPlan ? ["cinema"] : []));

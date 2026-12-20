@@ -22,26 +22,8 @@ import { renderFrames, renderFramesToMp4, type CinemaRenderBackend, type RenderS
 import { writeCinemaEvidence, type CinemaEvidence } from "./evidence";
 import { quantizeNarrationPauses } from "./rhythm";
 import { parseCinemaManifest, type CinemaManifest } from "./schema";
-import { cartridgeSwapScene, type CinemaSceneProgram } from "./scenes/cartridgeSwap";
-
-/** Registry of built-in code-first Cinema scene programs. */
-const SCENE_REGISTRY: Record<string, CinemaSceneProgram> = {
-  [cartridgeSwapScene.id]: cartridgeSwapScene,
-};
-
-// Registers a custom director scene program at runtime.
-export function registerCinemaScene(program: CinemaSceneProgram): void {
-  SCENE_REGISTRY[program.id] = program;
-}
-
-// Looks up a registered Cinema scene program by manifest scene id.
-export function getCinemaScene(sceneId: string): CinemaSceneProgram {
-  const found = SCENE_REGISTRY[sceneId];
-  if (!found) {
-    throw new Error(`Unknown Cinema scene "${sceneId}". Registered scenes: ${Object.keys(SCENE_REGISTRY).join(", ")}`);
-  }
-  return found;
-}
+import { loadCinemaScene, type CinemaSceneProgram } from "./sceneProgram";
+export { getCinemaScene, registerCinemaScene } from "./sceneProgram";
 
 // Reads word timings from a JSON file accepting either `{ words: [...] }` or a bare TimedWord[].
 export function loadTimedWords(wordsPath: string): TimedWord[] {
@@ -61,6 +43,7 @@ export function loadCinemaManifest(manifestPath: string): CinemaManifest {
 
 /** Options for rendering a full Cinema film or subset of frames. */
 export interface CinemaRenderOptions {
+  sceneProgram?: CinemaSceneProgram;
   manifestPath: string;
   wordsPath?: string;
   wordsOverride?: TimedWord[];
@@ -182,7 +165,7 @@ export async function renderCinemaFilm(options: CinemaRenderOptions): Promise<Ci
   const manifest = loadCinemaManifest(options.manifestPath);
   const wordsPath = options.wordsPath ?? path.join(path.dirname(options.manifestPath), "words.json");
   const rawWords = options.wordsOverride ?? loadTimedWords(wordsPath);
-  const scene = getCinemaScene(manifest.scene);
+  const scene = options.sceneProgram ?? (await loadCinemaScene(options.manifestPath, manifest.scene)).program;
 
   const outDir = path.resolve(options.outDir);
   fs.mkdirSync(outDir, { recursive: true });
@@ -314,7 +297,7 @@ export async function renderCinemaShot(options: {
   const manifest = loadCinemaManifest(options.manifestPath);
   const wordsPath = options.wordsPath ?? path.join(path.dirname(options.manifestPath), "words.json");
   const rawWords = loadTimedWords(wordsPath);
-  const scene = getCinemaScene(manifest.scene);
+  const { program: scene } = await loadCinemaScene(options.manifestPath, manifest.scene);
   const outDir = path.resolve(options.outDir);
   fs.mkdirSync(outDir, { recursive: true });
 
@@ -373,7 +356,7 @@ export async function verifyCinemaDeterminism(options: {
   const manifest = loadCinemaManifest(options.manifestPath);
   const wordsPath = options.wordsPath ?? path.join(path.dirname(options.manifestPath), "words.json");
   const rawWords = loadTimedWords(wordsPath);
-  const scene = getCinemaScene(manifest.scene);
+  const { program: scene } = await loadCinemaScene(options.manifestPath, manifest.scene);
   const timeline = resolveCinemaTimeline(manifest, rawWords);
   const atlas = buildCinemaAtlas(scene.buildAtlasSpec(timeline), path.join(options.workDir, "atlas"));
 
@@ -450,7 +433,7 @@ export async function generateCinemaHudSheet(options: {
   const manifest = loadCinemaManifest(options.manifestPath);
   const wordsPath = options.wordsPath ?? path.join(path.dirname(options.manifestPath), "words.json");
   const rawWords = loadTimedWords(wordsPath);
-  const scene = getCinemaScene(manifest.scene);
+  const { program: scene } = await loadCinemaScene(options.manifestPath, manifest.scene);
   const timeline = resolveCinemaTimeline(manifest, rawWords);
 
   const outDir = path.resolve(options.outDir);

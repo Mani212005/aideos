@@ -2,6 +2,8 @@
 File Description: Reference for the Aideos production pipeline - the single programmatic entry
 point that takes a script to finished mp4s, the stages it moves through, how resuming works, and
 the MCP tool surface that exposes the same thing to an agent.
+Inputs and outputs: Production request and package files -> drafts, renders and evidence.
+Used by: Directors and maintainers of the production pipeline.
 -->
 
 # Production pipeline
@@ -46,8 +48,8 @@ The audio-first `produce` command uses `--format reel` or `--format both`.
 1. Run without `--final-export`. After narration, `needs_cinema` (CLI exit 3)
    points to the package's `cinema/BRIEF.md`. The director reuses its saved
    screenplay for the same prompt and slug. Use `--no-resume` for a fresh draft.
-2. Author `cinema/manifest.json` using `aideos.cinema/1`. The scene key must
-   name a registered program in `backend/cinema/runner.ts`. The cartridge
+2. Author `cinema/manifest.json` using `aideos.cinema/1`. Use a package-local
+   scene module or a registered scene ID such as `cartridge-swap`. The cartridge
    fixture shows the cue syntax. Set `score.quantizePauses` and `score.bpm`
    to move clause pauses onto the beat. The source WAV and word file stay intact.
 3. For two Cinema outputs, author a separate `reel/cinema/manifest.json`.
@@ -62,6 +64,23 @@ The audio-first `produce` command uses `--format reel` or `--format both`.
    `--out` replaces the renders directory and refuses to overwrite a master.
    Use `aideos review <slug>` for the package or supply the MP4, `--direction cinema`,
    `--words` and `--evidence` for a custom output directory.
+
+### Package-local Cinema scenes
+
+Place one regular file, `scene.ts` or `scene.mjs`, beside each manifest that
+needs a custom scene. Long and reel resolve their own modules independently.
+The default export implements `CinemaSceneProgram` in `backend/cinema/sceneProgram.ts`.
+Its `id` must match the manifest's `scene`. Use `buildAtlasSpec(timeline)` for
+text and textures, and `renderFrame(ctx, stage, atlas)` for each frame. Keep
+frames deterministic and independent of playback order. The bundler supports
+the math helpers from `@aideos/cinema/math3d`. Bundle other logic in the file.
+
+Only draft or render packages whose code you trust. The module executes in
+the host process during draft validation and rendering, without a sandbox.
+A broken local module stops production even if the ID is registered. Omit
+the module to use the registry. Changing the compiled scene invalidates the
+render cache for that format. Reviewing an existing MP4 uses its evidence
+without executing the scene.
 
 ## Stages
 

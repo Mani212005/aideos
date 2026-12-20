@@ -5,6 +5,7 @@
  */
 
 import { spawn } from "node:child_process";
+import { pipeline } from "node:stream/promises";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -152,6 +153,47 @@ function parseStageStderr(stderrText: string): { shaderCompileMs: number; atlasU
   return { shaderCompileMs, atlasUploadMs, frameMs };
 }
 
+// Generate only the next requested software frame so long encodes respect FFmpeg backpressure.
+function softwareFrames(frames: readonly PackedFrame[], options: RenderStageOptions) {
+  const t0 = performance.now();
+  const raw = fs.readFileSync(options.atlasRawPath);
+  const atlas: SoftwareAtlas = {
+    width: options.atlasMeta.width,
+    height: options.atlasMeta.height,
+    rgba: new Uint8Array(raw.buffer, raw.byteOffset, raw.byteLength),
+  };
+  const atlasUploadMs = performance.now() - t0;
+  const frameMs: number[] = [];
+  // Yield each buffer directly to the encoder or the still-image collector.
+  function* render() {
+    for (const frame of frames) {
+      const start = performance.now();
+      const rgba = renderFrameSoftware(frame, atlas, options.width, options.height);
+      frameMs.push(performance.now() - start);
+      yield rgba;
+    }
+  }
+  // Measure raster work independently of pipe stalls.
+  function metrics(): RenderStageMetrics {
+    const totalRenderMs = frameMs.reduce((sum, ms) => sum + ms, 0);
+    return {
+      backend: "software",
+      rendererVersion: "aideos-cinema-software-1",
+      binaryCompiled: false,
+      coldCompileMs: 0,
+      shaderCompileMs: 0,
+      atlasUploadMs: Number(atlasUploadMs.toFixed(3)),
+      frameCount: frames.length,
+      totalRenderMs: Number(totalRenderMs.toFixed(3)),
+      exportFps: totalRenderMs > 0 ? Number(((frames.length * 1000) / totalRenderMs).toFixed(2)) : 0,
+      frameMs,
+      warmSeekP50Ms: percentile(frameMs, 0.5),
+      warmSeekP95Ms: percentile(frameMs, 0.95),
+    };
+  }
+  return { buffers: render(), metrics };
+}
+
 // Renders an arbitrary list of PackedFrames (sequential or random-access) into RGBA8 Buffers with full telemetry.
 export async function renderFrames(
   frames: readonly PackedFrame[],
@@ -161,40 +203,8 @@ export async function renderFrames(
   const frameBytes = options.width * options.height * 4;
 
   if (backend === "software") {
-    const t0 = performance.now();
-    const raw = fs.readFileSync(options.atlasRawPath);
-    const atlas: SoftwareAtlas = {
-      width: options.atlasMeta.width,
-      height: options.atlasMeta.height,
-      rgba: new Uint8Array(raw.buffer, raw.byteOffset, raw.byteLength),
-    };
-    const atlasUploadMs = performance.now() - t0;
-    const rgbaFrames: Buffer[] = [];
-    const frameMs: number[] = [];
-    const tRender0 = performance.now();
-    for (const f of frames) {
-      const tf0 = performance.now();
-      rgbaFrames.push(renderFrameSoftware(f, atlas, options.width, options.height));
-      frameMs.push(performance.now() - tf0);
-    }
-    const totalRenderMs = performance.now() - tRender0;
-    return {
-      rgbaFrames,
-      metrics: {
-        backend: "software",
-        rendererVersion: "aideos-cinema-software-1",
-        binaryCompiled: false,
-        coldCompileMs: 0,
-        shaderCompileMs: 0,
-        atlasUploadMs: Number(atlasUploadMs.toFixed(3)),
-        frameCount: frames.length,
-        totalRenderMs: Number(totalRenderMs.toFixed(3)),
-        exportFps: totalRenderMs > 0 ? Number(((frames.length * 1000) / totalRenderMs).toFixed(2)) : 0,
-        frameMs,
-        warmSeekP50Ms: percentile(frameMs, 0.5),
-        warmSeekP95Ms: percentile(frameMs, 0.95),
-      },
-    };
+    const stream = softwareFrames(frames, options);
+    return { rgbaFrames: Array.from(stream.buffers), metrics: stream.metrics() };
   }
 
   const bin = ensureMetalBinary(options.cacheDir);
@@ -283,9 +293,9 @@ export async function renderFramesToMp4(
   const crf = options.crf ?? 18;
 
   if (backend === "software") {
-    const { rgbaFrames, metrics } = await renderFrames(frames, { ...options, backend: "software" });
-    await encodeRgbaStreamToMp4(rgbaFrames, audioWavPath, outMp4Path, options.width, options.height, options.fps, crf);
-    return metrics;
+    const stream = softwareFrames(frames, options);
+    await encodeRgbaStreamToMp4(stream.buffers, audioWavPath, outMp4Path, options.width, options.height, options.fps, crf);
+    return stream.metrics();
   }
 
   const bin = ensureMetalBinary(options.cacheDir);
@@ -430,9 +440,9 @@ export async function renderFramesToMp4(
   });
 }
 
-// Encodes an in-memory sequence of RGBA frames plus a WAV audio file into an H.264/AAC MP4.
+// Encodes a lazy sequence of RGBA frames plus a WAV audio file into an H.264/AAC MP4.
 function encodeRgbaStreamToMp4(
-  rgbaFrames: readonly Buffer[],
+  rgbaFrames: Iterable<Buffer>,
   audioWavPath: string,
   outMp4Path: string,
   width: number,
@@ -495,9 +505,6 @@ function encodeRgbaStreamToMp4(
       else reject(new Error(`ffmpeg encode failed (${code}): ${stderr}`));
     });
 
-    for (const buf of rgbaFrames) {
-      ff.stdin.write(buf);
-    }
-    ff.stdin.end();
+    pipeline(rgbaFrames, ff.stdin).catch(reject);
   });
 }
