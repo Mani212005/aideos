@@ -58,6 +58,7 @@ import { withFootage } from "../../src/dl/footageWiring";
 import { renderCinemaOutput, verifyCinemaOutput, analyseAudio, contactSheet, describeVideo, FORMAT_SIZES } from "./render";
 import { writeDescriptionCredits } from "../masterAudio";
 import { assertVideoDeliverable } from "../deliveryGround";
+import { resolveChannelDefaults } from "../channels/store";
 import { filmEditState } from "../filmAcceptance/store";
 import { boundTheme } from "../../src/projectTheme";
 import { createRenderJob } from "../renderJob";
@@ -252,21 +253,25 @@ export async function runProduction(
   const loaded = loadRunState(slug, title, runId);
   const state = loaded.state;
   const previousOutputs = resume && !forced.has("render") ? state.outputs : [];
+  const channelDefaults = request.channel ? resolveChannelDefaults(request.channel) : undefined;
+  const effectiveTtsBackend = request.ttsBackend ?? channelDefaults?.ttsBackend;
+  const effectiveVoice = request.voice ?? channelDefaults?.voice;
   const savedControls = request.production !== undefined
     ? productionControlsSchema.parse(request.production)
     : resume ? state.production : undefined;
   if (request.direction && request.production?.direction && request.direction !== request.production.direction) {
     throw new ProductionError("intake", "direction differs from the production controls");
   }
-  const controls = request.direction === undefined ? savedControls :
-    productionControlsSchema.parse({ ...savedControls, direction: request.direction, formats: request.production?.formats ?? request.formats ?? savedControls?.formats });
+  const resolvedDirection = request.direction ?? (savedControls?.direction === undefined ? channelDefaults?.direction : undefined);
+  const controls = resolvedDirection === undefined ? savedControls :
+    productionControlsSchema.parse({ ...savedControls, direction: resolvedDirection, formats: request.production?.formats ?? request.formats ?? savedControls?.formats ?? channelDefaults?.formats });
   const cinema = controls?.direction === "cinema";
   const requestedFormats = request.formats?.length ? productionFormatsSchema.parse(request.formats) : undefined;
   if (controls?.formats && requestedFormats &&
       (controls.formats.length !== requestedFormats.length || requestedFormats.some((format) => !controls.formats!.includes(format)))) {
     throw new ProductionError("intake", "formats differs from the production controls");
   }
-  const formats: ProductionFormat[] = requestedFormats ?? controls?.formats ?? (cinema ? ["long"] : ["long", "reel"]);
+  const formats: ProductionFormat[] = requestedFormats ?? controls?.formats ?? channelDefaults?.formats ?? (cinema ? ["long"] : ["long", "reel"]);
   const exportCinema = request.finalExport ?? request.deliver ?? false;
   const independent = formats.includes("reel") && cinemaInputs(slug, "reel").independent;
   if ((cinema || independent) && request.renderFrames) throw new ProductionError("intake", "Cinema requires a complete timeline");
@@ -459,8 +464,8 @@ export async function runProduction(
     // ---- narrate: synthesize the voiceover and derive the timing spine -----------------------
     const narrationFingerprint = fingerprint(
       script,
-      request.ttsBackend ?? "auto",
-      request.voice ?? "default",
+      effectiveTtsBackend ?? "auto",
+      effectiveVoice ?? "default",
       request.speed ?? DEFAULT_KOKORO_SPEED,
       // The house narration rate, pronunciation lexicon and voice cleanup setting all shape the final narration.
       `rate:${HOUSE_PACE.narrationRate}`,
@@ -496,8 +501,8 @@ export async function runProduction(
       async () => {
         const result = await produceAudioPipeline(script, pkgDir, {
           intakeSource: request.script ?? "",
-          backend: request.ttsBackend,
-          voice: request.voice,
+          backend: effectiveTtsBackend,
+          voice: effectiveVoice,
           language: request.language,
           speed: request.speed,
           syncToPreview: request.syncToPreview,
@@ -576,7 +581,7 @@ export async function runProduction(
       });
       if (shouldStop("render")) return buildResult("render");
       await runPlainStage("verify", identity, () => null, async () => {
-        for (const output of outputResults) await verifyCinemaOutput(output);
+        for (const output of outputResults) await verifyCinemaOutput(output, { channel: request.channel });
         return true;
       });
       return buildResult();
@@ -939,7 +944,7 @@ export async function runProduction(
 
         for (const output of outputs) {
           if (output.cinema) {
-            await verifyCinemaOutput(output);
+            await verifyCinemaOutput(output, { channel: request.channel });
             continue;
           }
           const outputFilm = output.format === "reel" && reelFilm ? reelFilm : assembled;
@@ -958,6 +963,8 @@ export async function runProduction(
               outputFilm.shots.reduce((sum, shot) => sum + shot.dur, 0),
             silences: audio.silences,
             renderFrames: request.renderFrames,
+            allowSilencePauses: channelDefaults?.allowSilencePauses,
+            silenceToleranceSec: channelDefaults?.silenceToleranceSec,
           }));
           if (audio.channels === 0) {
             warnings.push(`${output.format} has no audio stream`);
@@ -998,8 +1005,10 @@ export function deliveredOutputWarnings(input: {
   narrationSec: number;
   silences: Array<{ startSec: number; durationSec: number }>;
   renderFrames?: [number, number];
+  allowSilencePauses?: boolean;
+  silenceToleranceSec?: number;
 }): string[] {
-  const { film, format, durationSec, narrationSec, silences, renderFrames } = input;
+  const { film, format, durationSec, narrationSec, silences, renderFrames, allowSilencePauses, silenceToleranceSec } = input;
   const warnings: string[] = [];
   const delivery = stageSegments(film, format);
   const cardSec = delivery.card ? delivery.card.durationInFrames / delivery.fps : 0;
@@ -1015,9 +1024,10 @@ export function deliveredOutputWarnings(input: {
   const storyEndSec = renderFrames
     ? Math.max(0, Math.min(renderFrames[1] + 1, storyEndFrame) - renderFrames[0]) / delivery.fps
     : storyEndFrame / delivery.fps;
+  const maxSilenceSec = allowSilencePauses ? Math.max(2.5, silenceToleranceSec ?? 2.5) : 2.5;
   const longSilence = storyRanges(silences.map((s) => ({ start: s.startSec, end: s.startSec + s.durationSec })), storyEndSec)
     .map((s) => ({ startSec: s.start, durationSec: s.end - s.start }))
-    .find((s) => s.durationSec > 2.5);
+    .find((s) => s.durationSec > maxSilenceSec);
   if (longSilence) {
     warnings.push(`${format} has ${longSilence.durationSec.toFixed(1)}s of silence at ${longSilence.startSec.toFixed(1)}s`);
   }

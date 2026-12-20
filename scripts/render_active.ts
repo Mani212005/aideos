@@ -13,22 +13,39 @@ import { reelForRender } from "../backend/reelCut/store";
 import { createRenderJob } from "../backend/renderJob";
 import { createNativeRenderer } from "../backend/nativeRenderer";
 import { requestedShowRail } from "../backend/renderArgs";
+import { resolveChannelDefaults } from "../backend/channels/store";
 
-// Refuses any argument other than `--props` and its value, so a mistyped or retired flag is never silently ignored.
-function assertOnlyProps(argv: string[]): void {
+// Parses and validates render flags, allowing only --props and --channel so mistyped flags are never silently ignored.
+function parseRenderOptions(argv: string[]): { channel?: string; propArgs: string[] } {
+  let channel: string | undefined;
+  const propArgs: string[] = [];
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
-    if (arg === "--props") i++;
-    else if (!arg.startsWith("--props=")) throw new Error(`Unknown render argument "${arg}": only --props (for example --props='{"showRail":false}') is accepted`);
+    if (arg === "--props") {
+      if (i + 1 >= argv.length) throw new Error("Missing value after --props");
+      propArgs.push(arg, argv[++i]);
+    } else if (arg.startsWith("--props=")) {
+      propArgs.push(arg);
+    } else if (arg === "--channel") {
+      if (i + 1 >= argv.length) throw new Error("Missing channel slug after --channel");
+      channel = argv[++i];
+    } else if (arg.startsWith("--channel=")) {
+      channel = arg.slice("--channel=".length);
+    } else {
+      throw new Error(
+        `Unknown render argument "${arg}": only --props (for example --props='{"showRail":false}') and --channel <slug> are accepted`,
+      );
+    }
   }
+  return { channel, propArgs };
 }
 
 // Resolves the active package and renders it natively in the requested format.
 async function main(): Promise<void> {
   const format = (process.argv[2] || "Long").toLowerCase() === "reel" ? "reel" : "long";
-  const options = process.argv.slice(3);
-  assertOnlyProps(options);
-  const showRail = requestedShowRail(options);
+  const { channel, propArgs } = parseRenderOptions(process.argv.slice(3));
+  const channelDefaults = channel ? resolveChannelDefaults(channel) : undefined;
+  const showRail = requestedShowRail(propArgs);
   const { activeFilm } = ensureGenerated();
   if (!activeFilm) throw new Error("No active film found. Ensure a video package exists in videos/ or examples/.");
   const original = readFilm(activeFilm);
@@ -41,6 +58,13 @@ async function main(): Promise<void> {
     onLog: (message) => console.log(`[render] ${message}`),
     onReport: (r) => console.log(`[render] native: ${r.frames} frames in ${r.elapsedSec.toFixed(1)} s (${r.framesPerSecond.toFixed(1)} fps), encoder ${r.encoder}${r.fallbackReason ? ` (${r.fallbackReason})` : ""}`),
   });
+  if (channelDefaults) {
+    console.log(
+      `[render] Channel ${channelDefaults.profile.displayName} (${channelDefaults.profile.slug}): ` +
+        `lens=${channelDefaults.profile.visual.defaultLens}, cadence=${channelDefaults.profile.visual.cadence}, ` +
+        `darkroom=${channelDefaults.profile.visual.darkroomPreset}, allowSilencePauses=${channelDefaults.allowSilencePauses}`,
+    );
+  }
   console.log(`[render] Rendering ${JSON.stringify(original.title)} (${format}, native)...`);
   writeDescriptionCredits(rendersDir, [film]);
   const { output } = await createRenderJob({ film, format, outPath, profile: "final", delivery: { title: original.title } }, renderer).run();

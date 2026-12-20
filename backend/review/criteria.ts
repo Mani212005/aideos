@@ -60,6 +60,12 @@ export interface ReviewInputs {
   pacingProfile?: PacingProfileName;
   /** Persistent-stage window: `default` (explainers) or the opt-in `kinetic-launch`; absent means `default`. */
   stageProfile?: StageProfileName;
+  /** Optional local channel profile slug applied to this review. */
+  channel?: string;
+  /** When true (for atmospheric/horror channel pacing), intentional pauses up to silenceToleranceSec do not fail silence gates. */
+  allowSilencePauses?: boolean;
+  /** Maximum intentional silence duration in seconds when allowSilencePauses is enabled. */
+  silenceToleranceSec?: number;
 }
 
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
@@ -722,10 +728,13 @@ function pacing(i: ReviewInputs, profile: PacingProfileName): CriterionResult {
   if (!isCinema && cutsPerMin > T.pacing.hardCutsPerMinMax) {
     failures.push(`${authoredCutCount} hard cuts (${round(cutsPerMin, 1)} per minute, max ${T.pacing.hardCutsPerMinMax}): the film plays as separate panels`);
   }
+  const deadAirMaxSec = i.allowSilencePauses
+    ? Math.max(T.pacing.deadAirMaxSec, i.silenceToleranceSec ?? T.pacing.deadAirMaxSec)
+    : T.pacing.deadAirMaxSec;
   let deadAir = 0;
-  if (narration?.timed) deadAir = pauses(narration.words, T.pacing.deadAirMaxSec).length;
-  else if (video.audioDurationSec !== null) deadAir = storyRanges(silences, storyEnd).filter((s) => s.start > 1 && s.end < storyEnd - 1 && s.end - s.start > T.pacing.deadAirMaxSec).length;
-  if (deadAir > 0) failures.push(`${deadAir} stretches of dead air longer than ${T.pacing.deadAirMaxSec} s inside the narration`);
+  if (narration?.timed) deadAir = pauses(narration.words, deadAirMaxSec).length;
+  else if (video.audioDurationSec !== null) deadAir = storyRanges(silences, storyEnd).filter((s) => s.start > 1 && s.end < storyEnd - 1 && s.end - s.start > deadAirMaxSec).length;
+  if (deadAir > 0) failures.push(`${deadAir} stretches of dead air longer than ${deadAirMaxSec} s inside the narration`);
   const wpm = narration?.timed ? wordsPerMinute(narration.words) : narration ? (narration.text.split(/\s+/).filter(Boolean).length / video.durationSec) * 60 : null;
   const band = T.pacingProfiles[profile];
   if (wpm !== null && (wpm < band.wpmMin || wpm > band.wpmMax) && narration?.timed) failures.push(`narration runs at ${Math.round(wpm)} words per minute (window ${band.wpmMin} to ${band.wpmMax})`);
@@ -770,11 +779,12 @@ function pacing(i: ReviewInputs, profile: PacingProfileName): CriterionResult {
       meanBeatSec: meanBeat === null ? null : round(meanBeat, 1),
       ...(profile === "default" ? {} : { pacingProfile: profile }),
       ...(isCinema ? { direction: "cinema" } : {}),
+      ...(i.allowSilencePauses ? { allowSilencePauses: true } : {}),
     },
     threshold: {
       staticRunMaxSec: T.pacing.staticRunMaxSec,
       ...(isCinema ? {} : { hardCutsPerMinMax: T.pacing.hardCutsPerMinMax }),
-      deadAirMaxSec: T.pacing.deadAirMaxSec,
+      deadAirMaxSec,
       wpmMin: band.wpmMin,
       wpmMax: band.wpmMax,
       meanBeatMaxSec: beatMax,
@@ -877,7 +887,9 @@ export function narrationFlow(i: ReviewInputs): CriterionResult {
   if (sentences.length === 0) {
     return skipped(16, "narration-flow", name, true, "the narration words carry no sentence punctuation, so sentence spans cannot be measured");
   }
-  const maxGapSec = T.narrationFlow.maxInSentenceGapSec;
+  const maxGapSec = i.allowSilencePauses
+    ? Math.max(T.narrationFlow.maxInSentenceGapSec, i.silenceToleranceSec ?? T.narrationFlow.maxInSentenceGapSec)
+    : T.narrationFlow.maxInSentenceGapSec;
   const wordGaps = detectInSentenceWordGaps(narration.words, maxGapSec);
   const audioSilences = detectInSentenceSilences(narration.words, silences, maxGapSec);
   // Combine acoustic and word-timing gaps, deduplicating overlapping detections of the same pause.
@@ -899,7 +911,12 @@ export function narrationFlow(i: ReviewInputs): CriterionResult {
     summary: ok
       ? `all ${sentences.length} sentences flow with no mid-sentence silence over ${maxGapSec} s`
       : `${combined.length} unwanted silence gap(s) over ${maxGapSec} s inside a sentence (longest ${round(worstSec, 2)} s)`,
-    metrics: { sentencesChecked: sentences.length, inSentenceGaps: combined.length, longestInSentenceGapSec: round(worstSec, 3) },
+    metrics: {
+      sentencesChecked: sentences.length,
+      inSentenceGaps: combined.length,
+      longestInSentenceGapSec: round(worstSec, 3),
+      ...(i.allowSilencePauses ? { allowSilencePauses: true } : {}),
+    },
     threshold: { maxInSentenceGapSec: maxGapSec },
     evidence: combined.slice(0, 4).map((g) => ({
       t: g.startSec,

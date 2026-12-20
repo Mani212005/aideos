@@ -31,6 +31,7 @@ import type { CriterionResult, ReviewReport } from "./types";
 import { cinemaInputs, formatInputs, type FormatPlanSelection } from "../reelCut/store";
 import { latestDeliveredMaster } from "../deliveredMaster";
 import { readFilm } from "../pipeline/filmStore";
+import { resolveChannelDefaults } from "../channels/store";
 
 const REPO_ROOT = repositoryRoot;
 
@@ -54,6 +55,12 @@ export interface ReviewRequest {
   skipOcr?: boolean;
   /** Opt-in narration pace window (for example `reel-fast`); applies to reel reviews only. */
   pacingProfile?: PacingProfileName;
+  /** Optional local channel slug (~/.aideos/channels/<slug>) to apply silence tolerance and rubric defaults. */
+  channel?: string;
+  /** Override atmospheric silence pause tolerance directly; defaults to the channel profile when --channel is set. */
+  allowSilencePauses?: boolean;
+  /** Maximum intentional silence duration in seconds when allowSilencePauses is enabled. */
+  silenceToleranceSec?: number;
   onProgress?: (message: string) => void;
 }
 
@@ -261,6 +268,9 @@ export async function measureReview(req: ReviewRequest): Promise<MeasuredReview>
     : verifiedEvidence?.direction === "cinema" ? await measureCinemaMusic(path.dirname(target.mp4)) : undefined;
   const production = audioFilm?.production;
   const productionVerified = audioFilm?.production ? await matchesProductionRender(audioFilm, target.mp4, format) : undefined;
+  const channelDefaults = req.channel ? resolveChannelDefaults(req.channel) : undefined;
+  const allowSilencePauses = req.allowSilencePauses ?? channelDefaults?.allowSilencePauses;
+  const silenceToleranceSec = req.silenceToleranceSec ?? channelDefaults?.silenceToleranceSec;
   return {
     target,
     format,
@@ -281,6 +291,9 @@ export async function measureReview(req: ReviewRequest): Promise<MeasuredReview>
       productionVerified,
       pacingProfile: req.pacingProfile,
       stageProfile: audioFilm?.stageProfile,
+      ...(req.channel ? { channel: req.channel } : {}),
+      ...(allowSilencePauses !== undefined ? { allowSilencePauses } : {}),
+      ...(silenceToleranceSec !== undefined ? { silenceToleranceSec } : {}),
     },
   };
 }

@@ -29,6 +29,7 @@ import { registerBlockingCommands } from "./blocking/commands";
 import { registerAssetCommands } from "./assets/cli";
 import { registerClipCommands } from "./clips/commands";
 import { registerCinemaCommands } from "./cinema/cli";
+import { registerChannelCommands } from "./channels/cli";
 import { environment } from "./env";
 import { channelBanner, releaseChannel } from "./releaseChannel";
 
@@ -104,6 +105,7 @@ program
   .command("produce")
   .description("Produce an audio-first Aideos film from a narration script")
   .addOption(new Option("--direction <mode>", "creative direction (default canvas)").choices(["canvas", "cinema"]))
+  .option("--channel <slug>", "apply defaults from a local channel profile (~/.aideos/channels/<slug>)")
   .option("--slug <slug>", "Cinema package to create or resume")
   .option("--final-export", "render and review the Cinema draft")
   .requiredOption("--script <script>", "Narration script text")
@@ -122,6 +124,7 @@ program
     async (options: {
       script: string;
       slug?: string;
+      channel?: string;
       direction?: ProductionRequest["direction"];
       finalExport?: boolean;
       out: string;
@@ -136,10 +139,16 @@ program
         throw new Error("A shot with no narration is not allowed mid-script in v1");
       }
 
-      if (options.direction === "cinema") {
+      const channelDefaults = options.channel
+        ? (await import("./channels/store")).resolveChannelDefaults(options.channel)
+        : undefined;
+      const effectiveDirection = options.direction ?? channelDefaults?.direction;
+
+      if (effectiveDirection === "cinema") {
         const { runProduction } = await import("./pipeline/run");
         const result = await runProduction({
           script: options.script, title: options.script.slice(0, 30).trim(), slug: options.slug,
+          channel: options.channel,
           direction: "cinema", finalExport: options.finalExport, ttsBackend: options.tts,
           voice: options.voice, language: options.language,
           formats: options.format === "both" ? ["long", "reel"] : options.format === "none" ? undefined : [options.format],
@@ -157,8 +166,8 @@ program
       console.log(`[Audio-First Pipeline] Synthesizing script into audio timing spine...`);
 
       const audioResult = await produceAudioPipeline(options.script, outDir, {
-        backend: options.tts,
-        voice: options.voice,
+        backend: options.tts ?? channelDefaults?.ttsBackend,
+        voice: options.voice ?? channelDefaults?.voice,
         language: options.language,
       });
       console.log(
@@ -234,7 +243,8 @@ program
         for (const key of formats) {
           console.log(`Rendering ${FORMATS[key].label}...`);
           try {
-            execFileSyncBounded(NPM, ["run", FORMATS[key].script], { stdio: "inherit", cwd: ROOT, timeout: RENDER_TIMEOUT_MS, shell: process.platform === "win32" });
+            const extraArgs = options.channel ? ["--", "--channel", options.channel] : [];
+            execFileSyncBounded(NPM, ["run", FORMATS[key].script, ...extraArgs], { stdio: "inherit", cwd: ROOT, timeout: RENDER_TIMEOUT_MS, shell: process.platform === "win32" });
           } catch {
             throw new Error(`Render failed for the ${key} format.`);
           }
@@ -262,6 +272,7 @@ export interface FilmCliOptions {
   scriptFile?: string;
   title?: string;
   slug?: string;
+  channel?: string;
   formats?: string;
   direction?: ProductionRequest["direction"];
   production?: string;
@@ -299,6 +310,7 @@ export function buildFilmProductionRequest(
     script,
     title,
     slug: options.slug,
+    channel: options.channel,
     formats: options.formats?.split(",").map((f) => f.trim()).filter(Boolean) as ProductionFormat[] | undefined,
     outDir: options.out,
     direction: options.direction,
@@ -344,6 +356,7 @@ program
   .option("--script-file <path>", "path to a screenplay markdown file")
   .option("--title <title>", "film title; also the source of the package slug")
   .option("--slug <slug>", "package slug under videos/ (lowercase letters, digits, dashes)")
+  .option("--channel <slug>", "apply defaults from a local channel profile (~/.aideos/channels/<slug>)")
   .option("--formats <list>", "comma-separated formats (Canvas defaults to long,reel and Cinema to long)")
   .addOption(new Option("--direction <mode>", "creative direction (default canvas)").choices(["canvas", "cinema"]))
   .option("--production <path>", "per-film production controls as a JSON file")
@@ -430,6 +443,7 @@ program
 export interface DirectCliOptions {
   title?: string;
   slug?: string;
+  channel?: string;
   formats?: string;
   direction?: ProductionRequest["direction"];
   production?: string;
@@ -463,6 +477,7 @@ export function buildDirectorRequest(
     prompt,
     title: options.title,
     slug: options.slug,
+    channel: options.channel,
     formats: options.formats?.split(",").map((f) => f.trim()).filter(Boolean) as ProductionFormat[] | undefined,
     outDir: options.out,
     direction: options.direction,
@@ -495,6 +510,7 @@ program
   .argument("<prompt>", "what the film should explain, as plain language")
   .option("--title <title>", "film title; overrides the one the director drafts for itself")
   .option("--slug <slug>", "package slug under videos/ (lowercase letters, digits, dashes)")
+  .option("--channel <slug>", "apply defaults from a local channel profile (~/.aideos/channels/<slug>)")
   .option("--formats <list>", "comma-separated formats (Canvas defaults to long,reel and Cinema to long)")
   .addOption(new Option("--direction <mode>", "creative direction (default canvas)").choices(["canvas", "cinema"]))
   .option("--production <path>", "per-film production controls as a JSON file")
@@ -718,11 +734,12 @@ program
   .option("--words <file>", "word timings (voiceover_words.json) or narration text, for audio sync, caption matching and grounding")
   .option("--evidence <file>", "path to a SHA-256-verified cinema-evidence.json sidecar with declared edits and caption rectangles")
   .option("--direction <direction>", "creative direction mode for review: canvas (default) or cinema")
+  .option("--channel <slug>", "apply silence tolerance and rubric defaults from a local channel profile (~/.aideos/channels/<slug>)")
   .option("--out <dir>", "where review.json and the review/ evidence frames are written")
   .option("--no-ocr", "skip the OCR pass (no caption, readability, overlap or grounding checks)")
   .option("--pacing-profile <profile>", "opt-in narration pace window for reel reviews: reel-fast allows up to 240 words per minute (default: 145 to 215)")
   .option("--json", "print the report as JSON on stdout (progress goes to stderr)")
-  .action(async (target: string, options: { format?: string; film?: string; words?: string; evidence?: string; direction?: string; out?: string; ocr: boolean; pacingProfile?: string; json?: boolean }) => {
+  .action(async (target: string, options: { format?: string; film?: string; words?: string; evidence?: string; direction?: string; channel?: string; out?: string; ocr: boolean; pacingProfile?: string; json?: boolean }) => {
     const { reviewFormats, formatReview } = await import("./review/review");
     try {
       if (options.format !== undefined && options.format !== "long" && options.format !== "reel") throw new Error("--format must be long or reel");
@@ -734,6 +751,7 @@ program
         words: options.words,
         evidence: options.evidence,
         direction: options.direction as "canvas" | "cinema" | undefined,
+        channel: options.channel,
         outDir: options.out,
         skipOcr: !options.ocr,
         pacingProfile: options.pacingProfile as "default" | "reel-fast" | undefined,
@@ -815,6 +833,7 @@ registerStudyCommands(program);
 registerCompareCommands(program);
 registerVerdictCommands(program);
 registerCinemaCommands(program);
+registerChannelCommands(program);
 
 export { program };
 
