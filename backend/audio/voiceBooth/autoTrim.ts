@@ -7,7 +7,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { environment } from "../../env";
 import { execFileSyncBounded } from "../../proc";
-import { runAudio } from "./analyzeRoom";
+import { analyzeRoom, runAudio } from "./analyzeRoom";
 import { studioPolish, type PolishMode } from "./studioPolish";
 import { planTrim, RATE, transcriptWords, type KeptSegment, type Span, type Transcript, type TrimReport } from "./trimPlan";
 
@@ -97,8 +97,10 @@ export function autoTrim(input: string, output: string, options: TrimOptions = {
     }
     runAudio(["-v", "error", "-i", wav, ...filters,
       "-map", `[mix${report.keptSegments.length - 1}]`, "-c:a", ...codec, edit]);
-    if (options.polish) studioPolish(edit, target, options.mode);
-    else fs.renameSync(edit, target);
+    if (options.polish) {
+      const originalRange = report.trimmedSilenceSec > 0 ? analyzeRoom(wav).lraLu : undefined;
+      studioPolish(edit, target, options.mode, originalRange);
+    } else fs.renameSync(edit, target);
     return report;
   } finally {
     fs.rmSync(work, { recursive: true, force: true });

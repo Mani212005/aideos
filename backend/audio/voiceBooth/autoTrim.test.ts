@@ -110,3 +110,26 @@ test("a removed filler between short pauses leaves one natural breath and respec
   ] }, 3);
   assert.deepEqual(detectRetakes(words, ["We go north.", "We go south."]), []);
 });
+
+test("voice-clean masters a quiet 16 kHz mic take with large transient peaks without flattening phrases", (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "voice-clean-mic-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const input = path.join(dir, "mic.wav");
+  const output = path.join(dir, "master.mp3");
+  const rate = 16000;
+  const samples = new Float32Array(rate * 12);
+  for (let i = 0; i < samples.length; i++) {
+    const loud = i >= rate * 6;
+    const transient = loud && i % 2000 < 16 ? 0.65 : 0;
+    samples[i] = ((loud ? 0.068 : 0.032) + transient) * Math.sin(2 * Math.PI * 173 * i / rate);
+  }
+  fs.writeFileSync(input, encodeWav(samples, rate));
+  const raw = analyzeRoom(input);
+  assert.ok(raw.integratedLufs < -24 && raw.integratedLufs > -30);
+  assert.ok(raw.lraLu >= 6 && raw.lraLu <= 10);
+  autoTrim(input, output, { polish: true, mode: "adaptive" });
+  const master = analyzeRoom(output);
+  assert.ok(master.integratedLufs >= -14.3 && master.integratedLufs <= -13.7);
+  assert.ok(master.truePeakDbtp <= -1);
+  assert.ok(master.lraLu >= 6 && master.lraLu <= 10);
+});

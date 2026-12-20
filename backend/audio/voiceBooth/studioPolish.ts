@@ -41,16 +41,19 @@ export function polishFilters(room: RoomAnalysis, mode: PolishMode): string {
 }
 
 // Use constant gain for natural dynamics and catch intersample peaks at four times output rate.
-export function masterFilters(gainDb: number, ceilingDb: number): string {
+export function masterFilters(gainDb: number, ceilingDb: number, softenPeaks = false): string {
+  const limit = 10 ** (ceilingDb / 20);
   return [
     `volume=${gainDb}dB`, "aresample=192000",
-    `alimiter=limit=${10 ** (ceilingDb / 20)}:attack=5:release=100:level=false:latency=true`,
+    // Round exceptional peaks before they can pull down an entire syllable in the limiter.
+    ...(softenPeaks ? [`asoftclip=type=quintic:threshold=${limit}`] : []),
+    `alimiter=limit=${limit}:attack=3:release=30:level=false:latency=true`,
     "aresample=48000",
   ].join(",");
 }
 
 // Verify the decoded delivery file, compensating for lossy overshoot before publishing it.
-export function studioPolish(input: string, output: string, mode: PolishMode = "adaptive") {
+export function studioPolish(input: string, output: string, mode: PolishMode = "adaptive", originalLraLu?: number) {
   const source = fs.realpathSync(input);
   const target = path.resolve(output);
   if (fs.existsSync(target) && fs.realpathSync(target) === source) throw new Error("Choose a separate output file");
@@ -66,20 +69,50 @@ export function studioPolish(input: string, output: string, mode: PolishMode = "
     const codec = extension === ".mp3" ? ["libmp3lame", "-b:a", "256k"] : ["pcm_s24le"];
     runAudio(["-v", "error", "-i", source, "-map", "0:a:0", "-map_metadata", "-1",
       "-af", polishFilters(before, mode), "-c:a", "pcm_f32le", clean]);
-    let gain = -14 - analyzeRoom(clean).integratedLufs;
+    const measured = analyzeRoom(clean);
+    let gain = -14 - measured.integratedLufs;
     let ceiling = extension === ".mp3" ? -1.5 : -1.1;
+    const softenPeaks = measured.truePeakDbtp + gain > ceiling + 3;
+    const best = path.join(work, "verified" + extension);
+    let closest: RoomAnalysis | undefined;
+    let bestError = Infinity;
+    let masterSource = clean;
+    // Shortening breaths changes the three-second R128 windows. Reference the uncut take when available.
+    const targetRange = Math.min(10, originalLraLu ?? before.lraLu);
+    // Always re-encode from the float source. Prefer a safe master over forcing more compression.
     for (let attempt = 0; attempt < 4; attempt++) {
-      runAudio(["-v", "error", "-y", "-i", clean, "-af", masterFilters(gain, ceiling), "-c:a", ...codec, encoded]);
+      runAudio(["-v", "error", "-y", "-i", masterSource, "-af", masterFilters(gain, ceiling, softenPeaks), "-c:a", ...codec, encoded]);
       const after = analyzeRoom(encoded);
-      const correction = -14 - after.integratedLufs;
-      if (after.truePeakDbtp <= -1 && Math.abs(correction) <= 0.3) {
-        fs.renameSync(encoded, target);
-        return { before, after, strength };
+      // EBU R128 reports tenths. Compare in those units to avoid rejecting -14.3 on rounding.
+      const correction = -140 - Math.round(after.integratedLufs * 10);
+      // Within 0.1 LU of target, prefer the render closer to the original dynamics.
+      const error = Math.max(0, Math.abs(correction) - 1);
+      if (after.truePeakDbtp <= -1 && (error < bestError || (error === bestError && closest
+        && Math.abs(after.lraLu - targetRange) < Math.abs(closest.lraLu - targetRange)))) {
+        bestError = error;
+        fs.renameSync(encoded, best);
+        closest = after;
       }
-      gain += correction;
       if (after.truePeakDbtp > -1) ceiling -= after.truePeakDbtp + 1.2;
+      // If high peaks pulled down whole phrases, restore contrast slowly before applying makeup.
+      if (attempt === 0 && softenPeaks && targetRange >= 5 && after.lraLu < targetRange - 1) {
+        // Account for the limiter attenuating the expanded phrases again on the next pass.
+        const ratio = Math.min(1.6, 1 + 1.5 * (targetRange - after.lraLu) / Math.max(1, after.lraLu));
+        const pivot = measured.integratedLufs + 6;
+        const curve = `-100/-100|${pivot - 20}/${pivot - 20 * ratio}|${pivot}/${pivot}|0/0`;
+        masterSource = path.join(work, "phrases.wav");
+        runAudio(["-v", "error", "-i", clean, "-af",
+          `compand=attacks=0.4:decays=0.8:points=${curve}:soft-knee=3:volume=${measured.integratedLufs}`,
+          "-c:a", "pcm_f32le", masterSource]);
+        gain = -14 - analyzeRoom(masterSource).integratedLufs;
+        continue;
+      }
+      if (after.truePeakDbtp <= -1 && correction === 0) break;
+      gain += correction / 10;
     }
-    throw new Error("Could not meet -14 LUFS and -1 dBTP without further limiting");
+    if (!closest) throw new Error("Encoded audio exceeds the -1 dBTP safety ceiling");
+    fs.renameSync(best, target);
+    return { before, after: closest, strength };
   } finally {
     fs.rmSync(work, { recursive: true, force: true });
   }
