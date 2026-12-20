@@ -138,6 +138,12 @@ export function resolveTarget(req: ReviewRequest): ResolvedTarget {
   }
   const slug = req.target;
   const pkgDir = resolvePackageDir(slug);
+  // Cinema packages can have a long or independent reel manifest without a Canvas film.
+  if (!fs.existsSync(path.join(pkgDir, "film.json")) &&
+      !fs.existsSync(cinemaInputs(slug, "long").manifestPath) &&
+      !cinemaInputs(slug, "reel").independent) {
+    throw new Error(`"${slug}" is neither an mp4 nor a film: no film.json or Cinema manifest in videos/${slug}/`);
+  }
 
   const output = findSlugOutput(slug, req.format);
   if (!output) throw new Error(`no rendered video for "${slug}": checked the title library, package renders and out/. Run aideos render or pass an mp4 path.`);
