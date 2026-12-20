@@ -70,11 +70,11 @@ export async function applyDarkroomPass(opts: DarkroomPassOptions): Promise<Dark
     "-c:a", "copy",
     "-movflags", "+faststart",
     targetPath,
-  ], { timeoutMs: 120_000 });
+  ], { timeout: 120_000, encoding: "utf8" });
 
   if (res.status !== 0) {
     if (sameFile && fs.existsSync(targetPath)) fs.unlinkSync(targetPath);
-    throw new Error(`Darkroom FFmpeg pass (${opts.preset}) failed: ${res.stderr.trim()}`);
+    throw new Error(`Darkroom FFmpeg pass (${opts.preset}) failed: ${String(res.stderr ?? "").trim()}`);
   }
 
   if (sameFile) {

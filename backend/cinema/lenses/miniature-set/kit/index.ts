@@ -12,8 +12,8 @@ export type BinaryCheckFn = (binaryName: string) => boolean;
 
 // Checks whether a command-line binary is installed and executable on PATH.
 export function defaultBinaryExists(binaryName: string): boolean {
-  const res = spawnSyncBounded("which", [binaryName], { timeoutMs: 2_000 });
-  return res.status === 0 && res.stdout.trim().length > 0;
+  const res = spawnSyncBounded("which", [binaryName], { timeout: 2_000, encoding: "utf8" });
+  return res.status === 0 && String(res.stdout ?? "").trim().length > 0;
 }
 
 // Probes Baku (`ba`) and Blender (`blender`) availability for Lens 03 without requiring either to be installed.

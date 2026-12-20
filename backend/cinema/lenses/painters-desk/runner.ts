@@ -60,7 +60,21 @@ const cameraSchema = z.object({
   focusZStart: z.number().default(0),
   focusZEnd: z.number().default(0),
   blurStrength: z.number().min(0).max(12).default(3),
-}).default({});
+}).default({
+  zoomStart: 1.0,
+  zoomEnd: 1.08,
+  panXStart: -20,
+  panXEnd: 20,
+  panYStart: 0,
+  panYEnd: 0,
+  tiltDegStart: 0,
+  tiltDegEnd: 0,
+  driftAmp: 4,
+  parallaxStrength: 0.55,
+  focusZStart: 0,
+  focusZEnd: 0,
+  blurStrength: 3,
+});
 
 /** Validated specification for one Lens 04 (painters-desk) shot. */
 export const paintersDeskSpecSchema = z.object({

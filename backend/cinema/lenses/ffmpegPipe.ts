@@ -127,7 +127,7 @@ export async function streamRgbaFramesToMp4(opts: StreamRgbaToMp4Options): Promi
   });
 
   const frameBytes = opts.width * opts.height * 4;
-  let curr = new Uint8Array(frameBytes);
+  let curr: Uint8Array = new Uint8Array(frameBytes);
   let prev: Uint8Array | null = null;
   let nonBlankFrames = 0;
   let deltaSum = 0;
@@ -179,11 +179,11 @@ export function probeMp4Stream(mp4Path: string): ProbedVideoStream {
     "-show_streams",
     "-show_format",
     mp4Path,
-  ]);
+  ], { encoding: "utf8" });
   if (res.status !== 0) {
-    throw new Error(`ffprobe failed for ${mp4Path}: ${res.stderr.trim()}`);
+    throw new Error(`ffprobe failed for ${mp4Path}: ${String(res.stderr ?? "").trim()}`);
   }
-  const parsed = JSON.parse(res.stdout) as {
+  const parsed = JSON.parse(String(res.stdout ?? "{}")) as {
     streams?: Array<{
       codec_type?: string;
       codec_name?: string;

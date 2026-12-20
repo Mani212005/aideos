@@ -70,7 +70,7 @@ async function renderLiveStage(request: LensRenderRequest<LiveStageSpec>): Promi
     height: result.timeline.manifest.height,
     fps: result.timeline.manifest.fps,
     frameCount: result.timeline.frameCount,
-    durationSec: result.timeline.totalDurationSec,
+    durationSec: result.timeline.durationSec,
     darkroomPreset: request.darkroomPreset ?? null,
     metrics: {
       backend: result.renderMetrics.backend,

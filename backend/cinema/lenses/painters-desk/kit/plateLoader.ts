@@ -27,10 +27,10 @@ function probeImageSize(filePath: string): { width: number; height: number } | n
     "-show_entries", "stream=width,height",
     "-of", "json",
     filePath,
-  ], { timeoutMs: 10_000 });
+  ], { timeout: 10_000, encoding: "utf8" });
   if (res.status !== 0) return null;
   try {
-    const parsed = JSON.parse(res.stdout) as { streams?: Array<{ width?: number; height?: number }> };
+    const parsed = JSON.parse(String(res.stdout ?? "{}")) as { streams?: Array<{ width?: number; height?: number }> };
     const s = parsed.streams?.[0];
     if (s?.width && s?.height) return { width: s.width, height: s.height };
   } catch {
@@ -202,8 +202,8 @@ export function writeRgbaToPng(image: PlateImage, outputPng: string): void {
     "-i", "pipe:0",
     "-frames:v", "1",
     outputPng,
-  ], { input: Buffer.from(image.rgba), timeoutMs: 15_000 });
+  ], { input: Buffer.from(image.rgba), timeout: 15_000, encoding: "utf8" });
   if (res.status !== 0) {
-    throw new Error(`Failed to write PNG ${outputPng}: ${res.stderr.trim()}`);
+    throw new Error(`Failed to write PNG ${outputPng}: ${String(res.stderr ?? "").trim()}`);
   }
 }

@@ -15,6 +15,6 @@ export {
   scaleRgb,
   smoothstep,
   snap,
-} from "../../craft/math3d";
-export { evaluateHudSafety, PORTRAIT_HUD_ZONES } from "../../craft/hudOverlay";
-export { loadCinemaManifest, renderCinemaFilm } from "../../runner";
+} from "../../../craft/math3d";
+export { evaluateHudSafety, PORTRAIT_HUD_ZONES } from "../../../craft/hudOverlay";
+export { loadCinemaManifest, renderCinemaFilm } from "../../../runner";
