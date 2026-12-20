@@ -1,0 +1,16 @@
+{
+  "lens": "expressive-2d",
+  "id": "chalkboard-formula",
+  "width": 720,
+  "height": 1280,
+  "fps": 30,
+  "durationSec": 3.0,
+  "style": "chalkboard",
+  "cadence": "on-2s",
+  "boilAmp": 2.4,
+  "elements": [
+    { "kind": "label", "text": "36 + 59 = 95", "x": 360, "y": 320, "height": 58, "color": "#f8fafc", "strokeWidth": 6, "startSec": 0.0, "durationSec": 0.9 },
+    { "kind": "circle", "cx": 575, "cy": 320, "radius": 72, "color": "#fde047", "strokeWidth": 6, "startSec": 0.8, "durationSec": 0.6 },
+    { "kind": "stickFigure", "x": 360, "y": 720, "scale": 1.1, "pose": "celebrate", "expression": "surprised", "prop": "check", "color": "#f8fafc", "accentColor": "#4ade80", "strokeWidth": 7, "startSec": 0.5, "durationSec": 1.0 }
+  ]
+}

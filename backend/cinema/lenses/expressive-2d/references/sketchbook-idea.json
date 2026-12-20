@@ -1,0 +1,15 @@
+{
+  "lens": "expressive-2d",
+  "id": "sketchbook-idea",
+  "width": 720,
+  "height": 1280,
+  "fps": 30,
+  "durationSec": 3.0,
+  "style": "sketchbook",
+  "cadence": "on-3s",
+  "boilAmp": 2.6,
+  "elements": [
+    { "kind": "stickFigure", "x": 360, "y": 600, "scale": 1.2, "pose": "think", "expression": "thinking", "prop": "question", "color": "#1e1b18", "accentColor": "#ea580c", "strokeWidth": 7, "startSec": 0.0, "durationSec": 1.0 },
+    { "kind": "label", "text": "WAIT...", "x": 360, "y": 240, "height": 52, "color": "#ea580c", "strokeWidth": 6, "startSec": 0.9, "durationSec": 0.7 }
+  ]
+}

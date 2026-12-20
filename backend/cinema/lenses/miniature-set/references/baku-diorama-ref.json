@@ -1,0 +1,10 @@
+{
+  "lens": "miniature-set",
+  "id": "baku-diorama-ref",
+  "engine": "baku",
+  "scenePath": "diorama.ba",
+  "durationSec": 3.0,
+  "width": 1080,
+  "height": 1920,
+  "fps": 30
+}
