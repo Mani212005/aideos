@@ -18,6 +18,8 @@ Options:
                               sidecar with declared edits and caption rectangles
   --direction <direction>     creative direction mode for review: canvas
                               (default) or cinema
+  --channel <slug>            apply silence tolerance and rubric defaults from a
+                              local channel profile (~/.aideos/channels/<slug>)
   --out <dir>                 where review.json and the review/ evidence frames
                               are written
   --no-ocr                    skip the OCR pass (no caption, readability,

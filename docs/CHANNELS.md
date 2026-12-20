@@ -1,0 +1,86 @@
+# Multi-Channel Brand Profiles (`aideos channel`)
+
+AIDeos supports multiple channels on one machine without mixing visual worlds, voices, review rules, or publishing accounts.
+
+## Private Storage (Outside Git)
+
+Channel profiles live in one private local folder:
+
+```text
+~/.aideos/channels/<slug>/
+  channel.json
+  visual-bible/
+    README.md
+```
+
+- Set `AIDEOS_CHANNELS_DIR` to override the root folder in tests or CI.
+- Never commit personal YouTube handles, channel IDs, account labels, or private reference plates into Git.
+- Omitting `--channel` keeps 100% backwards-compatible default AIDeos behavior.
+
+## Built-In Templates
+
+AIDeos ships three repo-safe starter templates under `backend/channels/templates/`:
+
+| Template | Identity mode | Default lens | Cadence | Pacing mode | Silence pauses | Default aspect |
+| --- | --- | --- | --- | --- | --- | --- |
+| `multi-style-lab` | `multi-style-lab` | `miniature-set` | `cinema-30` | `kinetic-narration` | `false` | `9:16` |
+| `watercolor-horror` | `signature-world` | `painters-desk` | `on-2s` | `atmospheric-silence` | `true` (up to `4.5s`) | `9:16` |
+| `tech-explainer` | `series` | `live-stage` | `cinema-30` | `kinetic-narration` | `false` | `16:9` |
+
+Every template defaults `artSourcing.mode` to `agent-handover` so agents supply artwork and clips with zero mandatory paid API keys. Channels can optionally switch to `agent-plus-api` with an explicit `optionalApiProvider`.
+
+## Managing Channels
+
+List all local channel profiles:
+
+```bash
+aideos channel list
+aideos channel list --json
+```
+
+Inspect one channel profile:
+
+```bash
+aideos channel show <slug>
+aideos channel show <slug> --json
+```
+
+Initialize a new private channel profile and `visual-bible/` folder:
+
+```bash
+aideos channel init my-channel --template multi-style-lab --name "My Channel"
+aideos channel init nocturnal-tales --template watercolor-horror --allow-silence-pauses
+```
+
+Optional overrides on `aideos channel init`:
+
+- `--name <displayName>`, `--description <text>`
+- `--lens <live-stage|expressive-2d|miniature-set|painters-desk|darkroom>`
+- `--cadence <smooth-60|cinema-30|on-2s|on-3s>`
+- `--darkroom <clean|35mm-warm|watercolor-paper|noir-grain|chalk-board>`
+- `--voice-provider <vcd|kokoro|google|say|tone>`, `--voice <voiceId>`
+- `--pacing <kinetic-narration|multi-voice-dialogue|atmospheric-silence|music-driven>`
+- `--allow-silence-pauses`
+- `--aspect <9:16|16:9>`
+- `--handle <youtubeHandle>`, `--channel-id <youtubeChannelId>`, `--account <label>` (stored privately in `~/.aideos/channels/<slug>/channel.json`)
+- `--force` (overwrite an existing `channel.json`)
+
+## Using `--channel <slug>` in Production, Render, and Review
+
+Pass `--channel <slug>` to flow channel defaults into a run:
+
+```bash
+aideos direct "A lantern flickers in a flooded hallway" --channel nocturnal-tales
+aideos film --script-file story.md --channel nocturnal-tales --final-export
+aideos produce --script "Opening line." --channel nocturnal-tales
+aideos render --channel nocturnal-tales
+aideos review my-film --channel nocturnal-tales
+```
+
+What `--channel` sets when the caller does not override it explicitly:
+
+- **Voice**: `audio.voiceProvider` and `audio.voiceId`
+- **Format**: `format.defaultAspect` (`9:16` -> `reel`, `16:9` -> `long`)
+- **Direction**: non-`live-stage` lenses default to shot-directed `cinema` direction
+- **Director brief**: `aideos direct` appends the channel's lens, cadence, darkroom, pacing, and art-sourcing brief to the LLM director system instruction
+- **Atmospheric silence tolerance**: when `audio.allowSilencePauses` is `true`, review gates (`narration-flow` and `pacing` dead-air checks) and delivered-output silence warnings widen their allowed silence window up to `qualityRubric.minSilenceToleranceSec` instead of rejecting deliberate horror or dramatic pauses. Longer stalls beyond `minSilenceToleranceSec` still fail the gate.

@@ -44,6 +44,8 @@ export type DesignMode = (typeof DESIGN_MODES)[number];
 /** Everything a caller can ask the pipeline for. */
 export interface ProductionRequest {
   direction?: ProductionControls["direction"];
+  /** Optional local channel profile slug (~/.aideos/channels/<slug>) providing visual, audio, format, and review defaults. */
+  channel?: string;
   /** Cinema exports require explicit consent even for direct programmatic callers. */
   finalExport?: boolean;
   /** Narration script or Claude screenplay. The primary input. */

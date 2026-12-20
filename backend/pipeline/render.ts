@@ -217,12 +217,13 @@ export async function renderCinemaOutput(plan: CinemaPlan, outDir: string, previ
 }
 
 // Runs the CLI's deterministic reviewer on the exact master and its retimed narration.
-export async function verifyCinemaOutput(output: RenderedOutput): Promise<void> {
+export async function verifyCinemaOutput(output: RenderedOutput, options?: { channel?: string }): Promise<void> {
   if (!output.cinema) throw new Error("Missing Cinema output metadata");
   const { reviewVideo } = await import("../review/review.js");
   const report = await reviewVideo({
     target: output.path, format: output.format, direction: "cinema", words: output.cinema.words,
     evidence: output.cinema.evidence, outDir: path.dirname(output.path),
+    ...(options?.channel ? { channel: options.channel } : {}),
   });
   if (!report.passed || report.sources.cinemaEvidenceStatus !== "verified") {
     throw new Error(`Cinema review failed (${report.gateFailures.join(", ")}): ${output.cinema.report}`);

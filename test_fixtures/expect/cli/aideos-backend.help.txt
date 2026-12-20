@@ -48,4 +48,5 @@ Commands:
   compare [options] <ours> <reference>                Compare one of our videos with a local reference as numbers only: a labelled contact sheet (REF left, OURS right) and a metric diff of the study measurements. Craft measurements only: cut cadence, camera speed, tone, caption cadence and pacing as numbers. No identity, likeness, script, voice, character or channel cloning. Reference videos are local files you are allowed to analyse; aideos does not download or scrape anything. A comparison states numbers only: it is not a verdict, not a score and not advice.
   verdict [options] <slug> [decision]                 Record or show the owner's watch verdict for a film (publish, fix, or reject) in videos/<slug>/owner-verdict.json; automated checks never mark a film owner-approved
   cinema                                              Render, inspect, and verify cue-bound code-first Cinema shot films (aideos.cinema/1)
+  channel                                             Manage local private multi-channel brand profiles (~/.aideos/channels/)
   help [command]                                      display help for command
