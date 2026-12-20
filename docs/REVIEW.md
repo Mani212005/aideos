@@ -24,9 +24,10 @@ When film data is supplied, it must match the reviewed format: long reviews use 
 aideos review hnsw-explainer                       # slug: reviews every rendered format (long and reel)
 aideos review hnsw-explainer --format reel          # explicit format (long or reel)
 aideos review path/to/video.mp4 --film film.json --words voiceover_words.json
+aideos review path/to/video.mp4 --direction cinema --evidence cinema-evidence.json --words words.json
 aideos review video.mp4 --words script.json        # narration text only: caption match and number grounding, no timings
 aideos review hnsw-explainer --format reel --pacing-profile reel-fast   # opt-in reel pace window (up to 240 wpm)
-bun run review -- <slug|mp4> [--format long|reel] [--pacing-profile reel-fast] [--json] [--no-ocr] [--out dir]
+bun run review -- <slug|mp4> [--format long|reel] [--direction canvas|cinema] [--evidence file] [--pacing-profile reel-fast] [--json] [--no-ocr] [--out dir]
 ```
 
 Exit code: `0` all gates passed, `1` a gate failed, `2` the review could not run (missing file,
@@ -106,6 +107,13 @@ Criterion 9 reviews every format at the [house pace](GOOD_VIDEO.md#house-pace) (
 decision): 145 to 215 words per minute, a mean beat of at most 10 s (shorter is fine and is the intent), no pause
 over 0.6 s and no story hold over 2.5 s. The window is 1.2x the 120 to 180 wpm it replaced. The numbers come from
 `src/dl/pacingProfile.ts`, not from the calibration videos.
+
+### Derived-reel retained-plan resolution, declared edits, short captions and `cinema` direction
+
+- **Retained-plan provenance (`backend/reelCut/keptLook.ts`, `backend/reelCut/store.ts`)**: `formatInputs` and `loadFilmFacts` resolve look-plan provenance alongside film and word inputs. Long films and identity reels use the long look plan (`planSource: "long"`). Derived reels narrow the long plan through validated `reel/cut.json` drop decisions (`planSource: "kept-from-cut"`) rather than inferring expected shots from whatever rendered, so a missing retained shot still fails `plan-adherence`. Missing `reel/cut.json` reports `missing-cut` (`skipped`), and hash/fingerprint mismatches report `stale-cut` (`fail`).
+- **Declared edits and `cinema-evidence.json` (`backend/review/cinemaEvidence.ts`, `backend/review/pixels.ts`)**: Declared transitions from `film.declaredEdits` or a sidecar `cinema-evidence.json` (strictly validated against the reviewed MP4's SHA-256; stale or mismatched sidecars are rejected and cannot certify the video) separate authored editorial cuts from raw pixel-diff spikes, reporting unexplained pixel disruptions separately with timestamp evidence.
+- **Short captions and HUD-collision diagnostics (`backend/review/ocr.ts`, `backend/review/captionRegion.ts`)**: Valid 1-2 word captions (such as "Matrix A", "65,536", "0.39%", "Billing.") qualify inside their resolved caption rectangle when their recognized text matches the scheduled phrase or spoken narration (including spoken-to-digit number equivalence), while genuinely missing captions fail and unrelated scene labels cannot impersonate captions. On 9:16 reels, overlap with Shorts/Reels HUD zones (top header y 0-8%, right action column x 87-100% y 40-80%, bottom info band y 62-100%) is reported separately via explicit HUD-collision diagnostics (`hudCollisionFrames`, `hudCollisionShare`, `hudCollisionZones`) rather than misreporting a visible caption as absent.
+- **Opt-in `direction: "cinema"`**: In `cinema` direction (`--direction cinema`, verified sidecar `direction: "cinema"`, or `film.direction === "cinema"`), criterion 1 (`persistent-stage`) verifies intra-shot layout stability, zero blank/corrupt frame runs and declared transition alignment instead of penalizing deliberate cross-cut color-world shifts; criterion 9 (`pacing`) does not enforce the 2.4 cuts/min ceiling on declared transitions while still failing static holds, dead air and out-of-range speech pace. All objective truth and technical gates (sync, loudness, speech masking, readability, overlap/clipping, grounding, narration flow, reel length and hook) stay strictly enforced.
 
 ### Kinetic launch stage profile (opt-in)
 

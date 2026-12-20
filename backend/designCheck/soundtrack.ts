@@ -10,6 +10,7 @@ import { buildTimeline } from "../../src/dl/camera";
 import { lastSectionHeadroomFrames, lastSectionTrimFrames, soundtrackItemSrc } from "../../src/dl/audio/sectionMixer";
 import { FPS } from "../sceneKit";
 import { effectFamily, getVisualEventFrames } from "../designSpec/soundtrack";
+import { allowsClusteredSfx } from "../deliveryGate";
 import type { Film } from "../../src/dl/schema";
 import type { DesignCheckContext, DesignFinding } from "./types";
 
@@ -192,7 +193,8 @@ export function checkSoundtrack(film: Film, findings: DesignFinding[], context: 
   }
 
   // Sound effects checks
-  const visualEvents = getVisualEventFrames(film);
+  const clusteredSfxAllowed = allowsClusteredSfx(film);
+  const visualEvents = clusteredSfxAllowed ? [] : getVisualEventFrames(film);
 
   for (const effect of film.soundtrack.sfx) {
     const item = library.items.find((candidate) => candidate.id === effect.item);
@@ -223,29 +225,32 @@ export function checkSoundtrack(film: Film, findings: DesignFinding[], context: 
       });
     }
 
-    // Rule: Every effect lands within plus or minus 2 frames of a real visual event
-    const effectFrame = Math.round(effect.timeSec * fps);
-    const matchingEvents = visualEvents.filter((ev) => Math.abs(ev.frame - effectFrame) <= 2);
-    if (matchingEvents.length === 0) {
-      findings.push({
-        rule: "soundtrack",
-        severity: "error",
-        where: `soundtrack.sfx.${effect.item}`,
-        message: `sound effect "${effect.item}" at ${effect.timeSec.toFixed(2)}s (frame ${effectFrame}) does not land within +/- 2 frames of a real visual event.`,
-      });
-    } else if (effect.event && !matchingEvents.some((ev) => ev.type === effect.event)) {
-      findings.push({
-        rule: "soundtrack",
-        severity: "error",
-        where: `soundtrack.sfx.${effect.item}`,
-        message: `sound effect "${effect.item}" is labeled "${effect.event}" but no matching visual event occurs within +/- 2 frames.`,
-      });
+    // Rule: In canvas direction, every effect lands within plus or minus 2 frames of a canvas visual event.
+    // Cinema direction allows authored physical-contact and transition sound clusters timed to shot events.
+    if (!clusteredSfxAllowed) {
+      const effectFrame = Math.round(effect.timeSec * fps);
+      const matchingEvents = visualEvents.filter((ev) => Math.abs(ev.frame - effectFrame) <= 2);
+      if (matchingEvents.length === 0) {
+        findings.push({
+          rule: "soundtrack",
+          severity: "error",
+          where: `soundtrack.sfx.${effect.item}`,
+          message: `sound effect "${effect.item}" at ${effect.timeSec.toFixed(2)}s (frame ${effectFrame}) does not land within +/- 2 frames of a real visual event.`,
+        });
+      } else if (effect.event && !matchingEvents.some((ev) => ev.type === effect.event)) {
+        findings.push({
+          rule: "soundtrack",
+          severity: "error",
+          where: `soundtrack.sfx.${effect.item}`,
+          message: `sound effect "${effect.item}" is labeled "${effect.event}" but no matching visual event occurs within +/- 2 frames.`,
+        });
+      }
     }
   }
 
-  // Density caps checks
+  // Density caps checks (canvas direction only; cinema direction allows closely timed authored SFX clusters).
   const sfxCount = film.soundtrack.sfx.length;
-  if (sfxCount > 0) {
+  if (sfxCount > 0 && !clusteredSfxAllowed) {
     const minInterval = isReel ? 5 : 8;
     const averageInterval = totalSec / sfxCount;
 

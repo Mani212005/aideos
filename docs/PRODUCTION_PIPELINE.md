@@ -2,6 +2,8 @@
 File Description: Reference for the Aideos production pipeline - the single programmatic entry
 point that takes a script to finished mp4s, the stages it moves through, how resuming works, and
 the MCP tool surface that exposes the same thing to an agent.
+Inputs and outputs: Production request and package files -> drafts, renders and evidence.
+Used by: Directors and maintainers of the production pipeline.
 -->
 
 # Production pipeline
@@ -34,6 +36,51 @@ bun run backend -- film \
 
 `runProduction` is the only entry point that needs to be called. Everything below it is an
 implementation detail, and every type it takes or returns lives in `backend/pipeline/types.ts`.
+
+## Cinema drafts and independent reels
+
+Canvas stays the default. For shot direction, pass `--direction cinema` to
+`aideos direct`, `aideos film` or `aideos produce`, or set `direction` on the
+production request or its production controls. Cinema defaults to long.
+Use `--formats reel` for a portrait film or `--formats long,reel` for both.
+The audio-first `produce` command uses `--format reel` or `--format both`.
+
+1. Run without `--final-export`. After narration, `needs_cinema` (CLI exit 3)
+   points to the package's `cinema/BRIEF.md`. The director reuses its saved
+   screenplay for the same prompt and slug. Use `--no-resume` for a fresh draft.
+2. Author `cinema/manifest.json` using `aideos.cinema/1`. Use a package-local
+   scene module or a registered scene ID such as `cartridge-swap`. The cartridge
+   fixture shows the cue syntax. Set `score.quantizePauses` and `score.bpm`
+   to move clause pauses onto the beat. The source WAV and word file stay intact.
+3. For two Cinema outputs, author a separate `reel/cinema/manifest.json`.
+   This also overrides the usual Canvas reel cut, even on a short film.
+   Use the same claim IDs, text, values and units as the long Cinema program.
+   The reel uses the original narration unless both `reel/cinema/voiceover.wav`
+   and `reel/cinema/words.json` are supplied together.
+4. Repeat the command to validate the draft. With explicit export approval,
+   pass `--final-export` (MCP `finalExport: true`). Each bundle under
+   `renders/cinema/<format>/` contains the MP4, stems, contact and HUD sheets,
+   retimed words, SHA-256 evidence and deterministic report. An explicit
+   `--out` replaces the renders directory and refuses to overwrite a master.
+   Use `aideos review <slug>` for the package or supply the MP4, `--direction cinema`,
+   `--words` and `--evidence` for a custom output directory.
+
+### Package-local Cinema scenes
+
+Place one regular file, `scene.ts` or `scene.mjs`, beside each manifest that
+needs a custom scene. Long and reel resolve their own modules independently.
+The default export implements `CinemaSceneProgram` in `backend/cinema/sceneProgram.ts`.
+Its `id` must match the manifest's `scene`. Use `buildAtlasSpec(timeline)` for
+text and textures, and `renderFrame(ctx, stage, atlas)` for each frame. Keep
+frames deterministic and independent of playback order. The bundler supports
+the math helpers from `@aideos/cinema/math3d`. Bundle other logic in the file.
+
+Only draft or render packages whose code you trust. The module executes in
+the host process during draft validation and rendering, without a sandbox.
+A broken local module stops production even if the ID is registered. Omit
+the module to use the registry. Changing the compiled scene invalidates the
+render cache for that format. Reviewing an existing MP4 uses its evidence
+without executing the scene.
 
 ## Stages
 

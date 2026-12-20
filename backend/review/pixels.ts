@@ -193,13 +193,150 @@ export function stageClears(coverage: number[], fps: number, ratio = 0.45, floor
   return events;
 }
 
-// Lists the times at which consecutive frames differ by more than `threshold` (hard cuts).
+// Lists the times at which consecutive frames differ by more than `threshold` (hard cuts / pixel spikes).
 export function hardCuts(diffs: number[], fps: number, threshold: number): number[] {
   const cuts: number[] = [];
   diffs.forEach((d, i) => {
     if (i > 0 && d > threshold) cuts.push(i / fps);
   });
   return cuts;
+}
+
+/** One declared edit matched to a detected pixel-diff spike within tolerance. */
+export interface MatchedDeclaredEdit {
+  editTimeSec: number;
+  spikeTimeSec: number;
+  deltaSec: number;
+}
+
+/** Result of reconciling pixel-diff spikes against declared editorial transitions. */
+export interface PixelSpikeClassification {
+  declaredCount: number;
+  matched: MatchedDeclaredEdit[];
+  unmatchedDeclaredTimes: number[];
+  unexplainedSpikeTimes: number[];
+  totalPixelSpikes: number;
+  toleranceSec: number;
+}
+
+// Reconciles detected pixel-diff spikes against declared editorial transitions in time order (at most one spike per declared edit).
+export function classifyPixelSpikes(
+  pixelSpikeTimes: number[],
+  declaredEditTimes: number[],
+  toleranceSec = 0.15,
+): PixelSpikeClassification {
+  const spikes = pixelSpikeTimes.filter((t) => Number.isFinite(t) && t > 0).sort((a, b) => a - b);
+  const rawDeclared = declaredEditTimes.filter((t) => Number.isFinite(t) && t > 0).sort((a, b) => a - b);
+  // Deduplicate identical declared timestamps within 1 ms.
+  const declared: number[] = [];
+  for (const t of rawDeclared) {
+    if (declared.length === 0 || t - declared[declared.length - 1] > 0.001) declared.push(t);
+  }
+  const usedSpikes = new Set<number>();
+  const matched: MatchedDeclaredEdit[] = [];
+  const unmatchedDeclaredTimes: number[] = [];
+  for (const editTimeSec of declared) {
+    let bestIdx = -1;
+    let bestDelta = Infinity;
+    for (let idx = 0; idx < spikes.length; idx++) {
+      if (usedSpikes.has(idx)) continue;
+      const delta = Math.abs(spikes[idx] - editTimeSec);
+      if (delta <= toleranceSec + 1e-9 && delta < bestDelta) {
+        bestDelta = delta;
+        bestIdx = idx;
+      }
+    }
+    if (bestIdx >= 0) {
+      usedSpikes.add(bestIdx);
+      matched.push({ editTimeSec, spikeTimeSec: spikes[bestIdx], deltaSec: bestDelta });
+    } else {
+      unmatchedDeclaredTimes.push(editTimeSec);
+    }
+  }
+  const unexplainedSpikeTimes = spikes.filter((_, idx) => !usedSpikes.has(idx));
+  return {
+    declaredCount: declared.length,
+    matched,
+    unmatchedDeclaredTimes,
+    unexplainedSpikeTimes,
+    totalPixelSpikes: spikes.length,
+    toleranceSec,
+  };
+}
+
+// Finds a quantile (0..1) gray level from a 256-bin pixel histogram.
+function histogramQuantile(bins: Uint32Array, counted: number, q: number): number {
+  if (counted <= 0) return 0;
+  const target = counted * q;
+  let seen = 0;
+  for (let v = 0; v < 256; v++) {
+    seen += bins[v];
+    if (seen >= target) return v;
+  }
+  return 255;
+}
+
+// Detects contiguous blank or corrupt flat-frame runs longer than `minRunSec` (ignoring single-frame cut flashes).
+export function blankFrameRuns(
+  frames: ReadonlyArray<Pick<FrameFeatures, "coverage" | "levels" | "measured">>,
+  fps: number,
+  maxCoverage = 0.0005,
+  maxSpread = 8,
+  minRunSec = 0.2,
+): StaticRun[] {
+  const runs: StaticRun[] = [];
+  let startIdx = -1;
+  const close = (endIdx: number) => {
+    if (startIdx >= 0 && (endIdx - startIdx) / fps >= minRunSec - 1e-9) {
+      runs.push({ start: startIdx / fps, end: endIdx / fps });
+    }
+    startIdx = -1;
+  };
+  for (let i = 0; i < frames.length; i++) {
+    const f = frames[i];
+    const spread = histogramQuantile(f.levels, f.measured, 0.99) - histogramQuantile(f.levels, f.measured, 0.01);
+    const isBlank = f.coverage <= maxCoverage && spread <= maxSpread;
+    if (isBlank) {
+      if (startIdx < 0) startIdx = i;
+    } else {
+      close(i);
+    }
+  }
+  close(frames.length);
+  return runs;
+}
+
+// Measures intra-shot layout stability strictly inside shots by excluding pairs that cross or touch a declared edit boundary.
+export function intraShotPersistence(
+  grids: Float32Array[],
+  fps: number,
+  declaredEditTimes: number[],
+  lagSec = 0.2,
+  stepSec = 0.2,
+  cutMarginSec = 0.15,
+): PersistenceResult | null {
+  const lag = Math.max(1, Math.round(lagSec * fps));
+  const step = Math.max(1, Math.round(stepSec * fps));
+  const edits = declaredEditTimes.filter((t) => Number.isFinite(t) && t > 0).sort((a, b) => a - b);
+  const crossesEdit = (tPrev: number, tCur: number) =>
+    edits.some((e) => e >= tPrev - cutMarginSec && e <= tCur + cutMarginSec);
+  const samples: Array<{ t: number; corr: number }> = [];
+  for (let i = lag; i < grids.length; i += step) {
+    const tPrev = (i - lag) / fps;
+    const tCur = i / fps;
+    if (crossesEdit(tPrev, tCur)) continue;
+    const c = correlation(grids[i], grids[i - lag]);
+    if (c !== null) samples.push({ t: tCur, corr: c });
+  }
+  if (samples.length === 0) return null;
+  const corrs = samples.map((s) => s.corr);
+  return {
+    median: percentile(corrs, 50),
+    p10: percentile(corrs, 10),
+    min: Math.min(...corrs),
+    weakest: [...samples].sort((a, b) => a.corr - b.corr).slice(0, 5),
+    samples: samples.length,
+  };
 }
 
 /** A stretch where the picture did not change. */
@@ -257,6 +394,10 @@ export interface StageMeasure {
   coverage: number[];
   /** Whole-frame difference from the previous frame, for every frame. */
   diffs: number[];
+  /** Coarse ink grids per frame for intra-shot stability analysis. */
+  grids: Float32Array[];
+  /** Detected blank or corrupt flat-frame runs across the story. */
+  blankRuns: StaticRun[];
 }
 
 /** Takes decoded frames one at a time and measures the stage once the video ends. */
@@ -289,9 +430,11 @@ export function createStageMeter(opts: StageMeterOptions): StageMeter {
       const storyFrames = storyEndSec !== null && Number.isFinite(storyEndSec) && storyEndSec > 0 ? Math.min(whole.length, Math.ceil(storyEndSec * fps)) : whole.length;
       const groundLevel = storyFrames ? percentile(whole.slice(0, storyFrames).map((f) => f.ground), 50) : NaN;
       const light = groundLevel >= opts.lightGroundMin;
-      const result = { groundLevel, captionCardExcluded: false, coverage: whole.map((f) => f.coverage), diffs: whole.map((f) => f.diff) };
+      const grids = whole.map((f) => f.grid);
+      const blankRuns = blankFrameRuns(whole.slice(0, storyFrames), fps);
+      const result = { groundLevel, captionCardExcluded: false, coverage: whole.map((f) => f.coverage), diffs: whole.map((f) => f.diff), grids, blankRuns };
       if (!light) {
-        return { ...result, persistence: layoutPersistence(whole.map((f) => f.grid), fps), stageClearTimes: stageClears(result.coverage, fps), measuredSec: whole.length / fps, storyOnly: false };
+        return { ...result, persistence: layoutPersistence(grids, fps), stageClearTimes: stageClears(result.coverage, fps), measuredSec: whole.length / fps, storyOnly: false };
       }
       const stage = whole.slice(0, storyFrames).map((f, i) => captionFree[i] ?? f);
       const ink = stage.map((f) => inkAgainst(f.levels, f.measured, groundLevel, inkLevels));

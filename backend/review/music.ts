@@ -81,6 +81,14 @@ async function levels(file: string, samples: number): Promise<number[]> {
   return values;
 }
 
+// Measures Cinema's post-ducking stems on the same speech windows as the native mixer.
+export async function measureCinemaMusic(dir: string): Promise<MusicUnderVoice | undefined> {
+  const narration = path.join(dir, "stems/narration.wav");
+  const music = path.join(dir, "stems/music.wav");
+  if (!fs.existsSync(narration) || !fs.existsSync(music)) return undefined;
+  return compareStemFrames(await levels(narration, FRAME_SAMPLES), await levels(music, WINDOW_SAMPLES));
+}
+
 /** The two buses the review measures: the narration spine (with the end card's spoken line) and the music beds. */
 type Stem = "narration" | "music";
 

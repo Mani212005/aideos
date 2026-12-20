@@ -13,6 +13,8 @@ import { HOUSE_PACE } from "../../src/dl/pacingProfile";
 import type { Loudness, Silence } from "./media";
 import type { RenderFacts } from "./renderFacts";
 import type { FilmFacts } from "./source";
+import { matchesScheduledCaption } from "./ocr";
+import { evaluateCaptionHudCollision, type CaptionHudZone } from "./captionRegion";
 import {
   captionMatch,
   chanceNearWordStarts,
@@ -33,12 +35,18 @@ import {
 import type { MusicUnderVoice } from "./music";
 import { THRESHOLDS as T, type PacingProfileName, type StageProfileName } from "./thresholds";
 import { DELIVERY_CONFIG } from "../../src/dl/delivery";
-import { productionCaptionsOff, type ProductionControls } from "../../src/dl/productionControls";
+import { productionCaptionsOff, type FilmDirection, type ProductionControls } from "../../src/dl/productionControls";
 import type { CriterionKey, CriterionResult, Evidence, VideoFacts } from "./types";
 
 /** Everything the criteria are computed from. */
 export interface ReviewInputs {
   format?: "long" | "reel";
+  /** Creative direction mode ("canvas" default, or opt-in "cinema"). */
+  direction?: FilmDirection;
+  /** Verification status of a cinema-evidence.json sidecar when discovered or explicitly passed. */
+  cinemaEvidenceStatus?: "verified" | "stale" | "invalid" | "absent";
+  /** Explanation when a cinema-evidence sidecar was rejected. */
+  cinemaEvidenceReason?: string;
   video: VideoFacts;
   render: RenderFacts;
   film: FilmFacts | null;
@@ -74,14 +82,94 @@ function spread(times: number[], n: number): number[] {
   return Array.from({ length: n }, (_, i) => times[Math.floor((i * (times.length - 1)) / (n - 1))]);
 }
 
-// Criterion 1: one persistent stage (gate).
+// Criterion 1: persistent stage (canvas default) or intra-shot continuity and transition integrity (cinema direction).
 function persistentStage(i: ReviewInputs): CriterionResult {
   const { render, film, video } = i;
+  const direction = i.direction ?? "canvas";
+  const stageSec = render.stage?.storyOnly ? render.stage.measuredSec : video.durationSec;
+
+  if (direction === "cinema") {
+    const blankRuns = render.blankRuns ?? [];
+    const intra = render.intraShotPersistence ?? null;
+    const declared = render.declaredEdits;
+    const p = render.persistence;
+    const per30 = (render.stageClearTimes.length / Math.max(1, stageSec)) * 30;
+    const matchShare = declared && declared.declaredCount > 0 ? declared.matched.length / declared.declaredCount : null;
+    const failures: string[] = [];
+    const evidence: Evidence[] = [];
+
+    if (i.cinemaEvidenceStatus === "stale" || i.cinemaEvidenceStatus === "invalid") {
+      failures.push(i.cinemaEvidenceReason ?? `cinema-evidence sidecar was rejected (${i.cinemaEvidenceStatus})`);
+    }
+    if (blankRuns.length > 0) {
+      const longestBlank = blankRuns.reduce((m, r) => Math.max(m, r.end - r.start), 0);
+      failures.push(`${blankRuns.length} blank or corrupt frame run(s) detected (longest ${round(longestBlank, 2)} s)`);
+      for (const run of blankRuns.slice(0, 3)) {
+        evidence.push({ t: (run.start + run.end) / 2, note: `blank or corrupt frame run from ${round(run.start, 1)} s to ${round(run.end, 1)} s` });
+      }
+    }
+    if (intra && intra.median < T.cinema.intraShotCorrelationMin) {
+      failures.push(`intra-shot layout stability median ${round(intra.median, 2)} is below ${T.cinema.intraShotCorrelationMin}`);
+      for (const w of intra.weakest.slice(0, 2)) {
+        evidence.push({ t: w.t, note: `unstable intra-shot layout (correlation ${round(w.corr, 2)})` });
+      }
+    }
+    if (matchShare !== null && matchShare < T.cinema.declaredTransitionMatchMin) {
+      failures.push(`only ${declared!.matched.length} of ${declared!.declaredCount} declared transitions align with an observed visual change (needs ${Math.round(T.cinema.declaredTransitionMatchMin * 100)}%)`);
+      for (const t of spread(declared!.unmatchedDeclaredTimes, 3)) {
+        evidence.push({ t, note: `declared transition at ${round(t, 2)} s had no matching visual transition` });
+      }
+    }
+    if (!intra && blankRuns.length === 0 && !declared && !p) {
+      return skipped(1, "persistent-stage", "Shot stability and transition integrity (cinema)", true, "video too short or flat to measure intra-shot stability");
+    }
+
+    const stabilityScore = intra ? score(intra.median, 0.15, 0.85) : 4;
+    const transitionScore = matchShare !== null ? score(matchShare, 0.4, 1.0) : 4;
+    const blankPenalty = blankRuns.length > 0 ? 0 : 4;
+    const cinemaScore = failures.length ? Math.min(2, stabilityScore, transitionScore, blankPenalty) : Math.min(stabilityScore, transitionScore);
+
+    return {
+      id: 1,
+      key: "persistent-stage",
+      name: "Shot stability and transition integrity (cinema)",
+      gate: true,
+      status: failures.length ? "fail" : "pass",
+      score: round(cinemaScore, 1),
+      summary: failures.length
+        ? failures.join("; ")
+        : `shots stay stable between cuts (intra-shot median ${intra ? round(intra.median, 2) : "n/a"}), zero blank/corrupt frames${declared ? `, ${declared.matched.length}/${declared.declaredCount} declared transitions aligned` : ""}`,
+      metrics: {
+        direction: "cinema",
+        blankFrameRuns: blankRuns.length,
+        intraShotCorrelationMedian: intra ? round(intra.median, 3) : null,
+        intraShotCorrelationP10: intra ? round(intra.p10, 3) : null,
+        declaredTransitions: declared ? declared.declaredCount : null,
+        matchedTransitions: declared ? declared.matched.length : null,
+        declaredTransitionMatchShare: matchShare === null ? null : round(matchShare, 3),
+        unexplainedPixelDisruptions: declared ? declared.unexplainedSpikeTimes.length : null,
+        layoutCorrelationMedian: p ? round(p.median, 3) : null,
+        stageClearEvents: render.stageClearTimes.length,
+        stageClearsPer30s: round(per30),
+      },
+      threshold: {
+        blankFrameRunsMax: 0,
+        blankFrameRunMinSec: T.cinema.blankFrameRunMinSec,
+        intraShotCorrelationMin: T.cinema.intraShotCorrelationMin,
+        declaredTransitionMatchMin: T.cinema.declaredTransitionMatchMin,
+        declaredEditToleranceSec: T.cinema.declaredEditToleranceSec,
+      },
+      evidence,
+      fix: failures.length
+        ? "Eliminate blank or corrupt frames, keep visuals coherent within each shot between cuts, and ensure declared transition timestamps match the rendered MP4."
+        : undefined,
+    };
+  }
+
   const profile = i.stageProfile ?? "default";
   const band = T.persistenceProfiles[profile];
   const p = render.persistence;
   // Clears are counted over the seconds the stage was measured: the story on a light ground, the whole video on a dark one.
-  const stageSec = render.stage?.storyOnly ? render.stage.measuredSec : video.durationSec;
   const per30 = (render.stageClearTimes.length / Math.max(1, stageSec)) * 30;
   const informative = film?.boundaries.filter((b) => film.kind === "node-graph" || b.outgoing > 0) ?? [];
   const cleared = informative.filter((b) => b.outgoing === 0 || b.kept / b.outgoing < 0.5);
@@ -220,6 +308,36 @@ function performanceAdherence(
 // Compares measured scene facts with the authored look plan without making it a review gate.
 function planAdherence(i: ReviewInputs): CriterionResult {
   const { film, narration, video } = i;
+  const selection = film?.lookPlanSelection;
+  if (selection?.kind === "stale-cut") {
+    return {
+      id: 13,
+      key: "plan-adherence",
+      name: "Look plan adherence",
+      gate: false,
+      status: "fail",
+      score: 0,
+      summary: selection.reason ?? "reel/cut.json is stale against the long film",
+      metrics: {
+        planSource: selection.kind,
+        expectedShots: null,
+        lookHash: selection.lookHash ? selection.lookHash.slice(0, 12) : null,
+        cutHash: selection.cutHash ? selection.cutHash.slice(0, 12) : null,
+      },
+      threshold: { gate: "non-gate until calibrated on proof and two or three more films" },
+      evidence: [],
+      fix: "Refresh reel/cut.json hashes and rebuild the derived reel (aideos reel check && aideos reel build) so the cut matches the current long film.",
+    };
+  }
+  if (selection?.kind === "missing-cut" || selection?.kind === "invalid") {
+    const res = skipped(13, "plan-adherence", "Look plan adherence", false, selection.reason ?? `look plan unavailable (${selection.kind})`);
+    res.metrics = {
+      planSource: selection.kind,
+      expectedShots: null,
+      lookHash: selection.lookHash ? selection.lookHash.slice(0, 12) : null,
+    };
+    return res;
+  }
   const lookPlan = film?.lookPlan;
   if (!film || !lookPlan) return skipped(13, "plan-adherence", "Look plan adherence", false, "needs film data with a valid design/look.json");
   if (!narration?.timed) return skipped(13, "plan-adherence", "Look plan adherence", false, "needs word timings to verify plan cues");
@@ -337,7 +455,13 @@ function planAdherence(i: ReviewInputs): CriterionResult {
     id: 13, key: "plan-adherence", name: "Look plan adherence", gate: false,
     status: failures.length ? "fail" : "pass", score: score(adherence, 0, 1),
     summary: failures.length ? failures.join("; ") : `all ${planShots.length} planned shots, ${carriedObjects} carried objects and ${poses.length} camera poses match the plan${stagePlan ? ` in the ${film.format ?? "reviewed"} output (presence from projected geometry; raster visibility unmeasured)` : ""}`,
-    metrics: { plannedShots: planShots.length, sceneMotionShots: motionShots, ...(stagePlan ? { performanceShots, performancesPlanned: stagePlan.film.performances.length } : {}), carriedObjects, visibleCarriedObjects, cameraPoses, cameraPosesPlanned: poses.length, deviceShots, devicesAllowed: maxDevices, stageClears: failures.filter((failure) => failure.includes("clears the scene")).length, adherence: round(adherence), durationSec: round(video.durationSec) },
+    metrics: {
+      planSource: selection?.kind ?? "long",
+      expectedShots: planShots.length,
+      ...(selection?.lookHash ? { lookHash: selection.lookHash.slice(0, 12) } : {}),
+      ...(selection?.cutHash ? { cutHash: selection.cutHash.slice(0, 12) } : {}),
+      plannedShots: planShots.length, sceneMotionShots: motionShots, ...(stagePlan ? { performanceShots, performancesPlanned: stagePlan.film.performances.length } : {}), carriedObjects, visibleCarriedObjects, cameraPoses, cameraPosesPlanned: poses.length, deviceShots, devicesAllowed: maxDevices, stageClears: failures.filter((failure) => failure.includes("clears the scene")).length, adherence: round(adherence), durationSec: round(video.durationSec),
+    },
     threshold: { cueToleranceSec: T.planAdherence.cueToleranceSec, visibleOpacityMin: T.planAdherence.visibleOpacityMin, ...(stagePlan ? { contactCueToleranceFrames: T.planAdherence.contactCueToleranceFrames, stagePresentShareMin: T.planAdherence.stagePresentShareMin } : {}), gate: "non-gate until calibrated on proof and two or three more films" },
     evidence: evidence.slice(0, 6),
     fix: failures.length ? "Bring scene motion, performance contacts, carry-over, camera poses, device spacing and stage treatment back into line with design/look.json." : undefined,
@@ -419,28 +543,85 @@ function captions(i: ReviewInputs): CriterionResult {
   // Only narrated moments are held to having a caption: with timed words, within a second of a word; otherwise outside any silence.
   const narratedSamples = render.samples.filter((s) => (narration?.timed ? narration.words.some((w) => s.t >= w.start - 1 && s.t <= w.end + 1) : !silences.some((x) => x.end - x.start >= 1 && s.t >= x.start && s.t <= x.end)));
   if (narratedSamples.length === 0) return skipped(5, "captions", "Captions at placed position (default bottom)", true, "no narrated moments to check");
-  const withCaption = narratedSamples.filter((s) => s.hasCaption);
-  const coverage = withCaption.length / narratedSamples.length;
-  const tooTall = withCaption.filter((s) => s.captionLines > T.captions.maxLines).length;
-  const matches = narration ? withCaption.map((s) => captionMatch(s.captionText, narration, s.t)).filter((m): m is number => m !== null) : [];
+  const format = i.format ?? (i.video.width < i.video.height ? "reel" : "long");
+  // Evaluates each narrated sample, qualifying short 1-2 word OCR rows when they match scheduled caption text or nearby spoken words.
+  const evaluated = narratedSamples.map((s) => {
+    let hasCaption = s.hasCaption;
+    let captionText = s.captionText;
+    let captionLines = s.captionLines;
+    if (!hasCaption && s.captionCandidateRows && s.captionCandidateRows.length > 0) {
+      const nearbyNarration = narration?.timed
+        ? narration.words.filter((w) => w.end >= s.t - 1.5 && w.start <= s.t + 1.5).map((w) => w.word).join(" ")
+        : "";
+      const expected = [s.scheduledCaptionText ?? "", nearbyNarration].filter(Boolean).join(" ").trim();
+      if (expected) {
+        const matchedRows = s.captionCandidateRows.filter((row) => matchesScheduledCaption(row.text, expected));
+        if (matchedRows.length > 0) {
+          hasCaption = true;
+          captionText = matchedRows.map((row) => row.text).join(" ");
+          captionLines = matchedRows.length;
+        }
+      }
+    }
+    const hud = evaluateCaptionHudCollision(s.captionRectUsed, i.video.width, i.video.height, format);
+    return { sample: s, hasCaption, captionText, captionLines, hud };
+  });
+  const withCaption = evaluated.filter((e) => e.hasCaption);
+  const coverage = withCaption.length / evaluated.length;
+  const tooTall = withCaption.filter((e) => e.captionLines > T.captions.maxLines).length;
+  const matches = narration
+    ? withCaption
+        .map((e) => {
+          // Compare against scheduled caption text when present, or spoken narration window (with numeric equivalence).
+          if (e.sample.scheduledCaptionText && matchesScheduledCaption(e.captionText, e.sample.scheduledCaptionText)) {
+            return 1;
+          }
+          return captionMatch(e.captionText, narration, e.sample.t);
+        })
+        .filter((m): m is number => m !== null)
+    : [];
   const match = matches.length ? matches.reduce((a, b) => a + b, 0) / matches.length : null;
+  const checkedHudSamples = evaluated.filter((e) => Boolean(e.sample.captionRectUsed));
+  const hudCollisions = checkedHudSamples.filter((e) => e.hud.collides);
+  const hudZones = [...new Set(hudCollisions.flatMap((e) => e.hud.zones))] as CaptionHudZone[];
   const failures: string[] = [];
   if (coverage < T.captions.coverageMin) failures.push(`captions on screen in ${Math.round(coverage * 100)}% of narrated moments (needs ${Math.round(T.captions.coverageMin * 100)}%)`);
   if (withCaption.length && tooTall / withCaption.length > 0.1) failures.push(`${tooTall} caption frames run past ${T.captions.maxLines} lines`);
   if (match !== null && match < 0.7) failures.push(`only ${Math.round(match * 100)}% of caption words are in the narration`);
-  const isReel = (i.format ?? (i.video.width < i.video.height ? "reel" : "long")) === "reel";
+  const isReel = format === "reel";
   const z = T.captions.reelSafeZone;
   const bandDesc = isReel
     ? `9:16 reel safe zone (y ${Math.round(z.top * 100)}-${Math.round(z.bottom * 100)}%, x ${Math.round(z.left * 100)}-${Math.round(z.right * 100)}%)`
     : "default bottom quarter";
-  const missing = narratedSamples.filter((s) => !s.hasCaption).map((s) => s.t);
+  const missing = evaluated.filter((e) => !e.hasCaption).map((e) => e.sample.t);
+  const hudNote = hudCollisions.length > 0
+    ? `; HUD collision diagnostic: ${hudCollisions.length}/${checkedHudSamples.length} caption frames overlap Shorts/Reels ${hudZones.join(", ")} HUD zone(s)`
+    : "";
   return {
     id: 5, key: "captions", name: "Captions at placed position (default bottom)", gate: true,
     status: failures.length ? "fail" : "pass", score: score(coverage, 0, 0.9),
-    summary: failures.length ? failures.join("; ") : `captions present in ${Math.round(coverage * 100)}% of narrated moments`,
-    metrics: { narratedSamples: narratedSamples.length, captionSamples: withCaption.length, coverage: round(coverage), overTwoLineFrames: tooTall, captionWordMatch: match === null ? null : round(match) },
+    summary: (failures.length ? failures.join("; ") : `captions present in ${Math.round(coverage * 100)}% of narrated moments`) + hudNote,
+    metrics: {
+      narratedSamples: evaluated.length,
+      captionSamples: withCaption.length,
+      coverage: round(coverage),
+      overTwoLineFrames: tooTall,
+      captionWordMatch: match === null ? null : round(match),
+      ...(checkedHudSamples.length > 0
+        ? {
+            hudCollisionFrames: hudCollisions.length,
+            hudCollisionShare: round(hudCollisions.length / checkedHudSamples.length),
+            ...(hudZones.length > 0 ? { hudCollisionZones: hudZones.join(", ") } : {}),
+          }
+        : {}),
+    },
     threshold: { coverageMin: T.captions.coverageMin, maxLines: T.captions.maxLines, wordHeightMinPx: T.captions.wordHeightMin, wordMatchMin: 0.7 },
-    evidence: spread(missing, 4).map((t) => ({ t, note: `narrated moment with no caption in the checked band (${bandDesc})` })),
+    evidence: [
+      ...spread(missing, 4).map((t) => ({ t, note: `narrated moment with no caption in the checked band (${bandDesc})` })),
+      ...(failures.length === 0 && hudCollisions.length > 0
+        ? spread(hudCollisions.map((e) => e.sample.t), 2).map((t) => ({ t, note: `caption rectangle overlaps Shorts/Reels ${hudZones.join(", ")} HUD zone` }))
+        : []),
+    ],
     fix: failures.length ? `Burn in captions at their declared position (${bandDesc}, word-highlighted, two lines at most, 36 px or more at 1080p) for all narrated time; keep artwork out of that band.` : undefined,
   };
 }
@@ -524,6 +705,9 @@ function audioSync(i: ReviewInputs): CriterionResult {
 // Criterion 9: pacing (stillness, cuts, dead air, speaking rate, beat length) at the house pace; `profile` picks the narration pace window.
 function pacing(i: ReviewInputs, profile: PacingProfileName): CriterionResult {
   const { render, video, narration, film, silences } = i;
+  const direction = i.direction ?? "canvas";
+  const isCinema = direction === "cinema";
+  const declared = render.declaredEdits;
   const failures: string[] = [];
   const storyEnd = film?.endCard?.startSec ?? video.durationSec;
   const staticRuns = storyRanges([
@@ -533,8 +717,11 @@ function pacing(i: ReviewInputs, profile: PacingProfileName): CriterionResult {
   ], storyEnd).filter((run) => run.end - run.start > T.pacing.staticRunMaxSec);
   const longest = staticRuns.reduce((m, r) => Math.max(m, r.end - r.start), 0);
   if (staticRuns.length) failures.push(`the picture holds unchanged for ${round(longest, 1)} s (max ${T.pacing.staticRunMaxSec} s)`);
-  const cutsPerMin = (render.hardCutTimes.length / Math.max(1, video.durationSec)) * 60;
-  if (cutsPerMin > T.pacing.hardCutsPerMinMax) failures.push(`${render.hardCutTimes.length} hard cuts (${round(cutsPerMin, 1)} per minute, max ${T.pacing.hardCutsPerMinMax}): the film plays as separate panels`);
+  const authoredCutCount = declared ? declared.declaredCount : render.hardCutTimes.length;
+  const cutsPerMin = (authoredCutCount / Math.max(1, video.durationSec)) * 60;
+  if (!isCinema && cutsPerMin > T.pacing.hardCutsPerMinMax) {
+    failures.push(`${authoredCutCount} hard cuts (${round(cutsPerMin, 1)} per minute, max ${T.pacing.hardCutsPerMinMax}): the film plays as separate panels`);
+  }
   let deadAir = 0;
   if (narration?.timed) deadAir = pauses(narration.words, T.pacing.deadAirMaxSec).length;
   else if (video.audioDurationSec !== null) deadAir = storyRanges(silences, storyEnd).filter((s) => s.start > 1 && s.end < storyEnd - 1 && s.end - s.start > T.pacing.deadAirMaxSec).length;
@@ -545,14 +732,64 @@ function pacing(i: ReviewInputs, profile: PacingProfileName): CriterionResult {
   const meanBeat = film && film.shotDurations.length ? film.shotDurations.reduce((a, b) => a + b, 0) / film.shotDurations.length : null;
   const beatMax = T.pacing.meanBeatMaxSec;
   if (meanBeat !== null && meanBeat > beatMax) failures.push(`the mean beat lasts ${round(meanBeat, 1)} s (max ${beatMax} s)`);
+  const unexplainedSpikes = declared ? declared.unexplainedSpikeTimes : [];
+  const summaryParts: string[] = [];
+  if (failures.length) {
+    summaryParts.push(failures.join("; "));
+  } else if (isCinema) {
+    summaryParts.push(
+      declared
+        ? `cinema pacing in range (${declared.declaredCount} declared transitions, ${round(cutsPerMin, 1)}/min, ${unexplainedSpikes.length} unexplained pixel spikes)`
+        : "cinema pacing in range: no static holds or dead air; narration pace is in range",
+    );
+  } else {
+    summaryParts.push("no static holds, cuts or dead air; narration pace is in range");
+  }
+  if (!isCinema && declared && unexplainedSpikes.length > 0) {
+    summaryParts.push(`${unexplainedSpikes.length} unexplained pixel spike(s) outside declared transitions`);
+  }
   return {
     id: 9, key: "pacing", name: "Pacing", gate: false,
     status: failures.length ? "fail" : "pass", score: Math.round(clamp(4 - failures.length * 1.5, 0, 4) * 10) / 10,
-    summary: failures.length ? failures.join("; ") : "no static holds, cuts or dead air; narration pace is in range",
-    metrics: { longestStaticSec: round(longest, 1), hardCuts: render.hardCutTimes.length, hardCutsPerMin: round(cutsPerMin, 1), deadAirStretches: deadAir, wordsPerMinute: wpm === null ? null : Math.round(wpm), meanBeatSec: meanBeat === null ? null : round(meanBeat, 1), ...(profile === "default" ? {} : { pacingProfile: profile }) },
-    threshold: { staticRunMaxSec: T.pacing.staticRunMaxSec, hardCutsPerMinMax: T.pacing.hardCutsPerMinMax, deadAirMaxSec: T.pacing.deadAirMaxSec, wpmMin: band.wpmMin, wpmMax: band.wpmMax, meanBeatMaxSec: beatMax },
-    evidence: [...staticRuns.slice(0, 2).map((r) => ({ t: (r.start + r.end) / 2, note: "picture unchanged here" })), ...spread(render.hardCutTimes, 3).map((t) => ({ t, note: "hard cut" }))],
-    fix: failures.length ? `Replace cuts with continuous transforms of the same stage, give every beat something that moves, trim pauses over ${T.pacing.deadAirMaxSec} s, and split or merge narration lines so beats average at most ${beatMax} s.` : undefined,
+    summary: summaryParts.join("; "),
+    metrics: {
+      longestStaticSec: round(longest, 1),
+      hardCuts: authoredCutCount,
+      hardCutsPerMin: round(cutsPerMin, 1),
+      ...(declared
+        ? {
+            declaredTransitions: declared.declaredCount,
+            matchedTransitions: declared.matched.length,
+            pixelSpikes: render.hardCutTimes.length,
+            unexplainedPixelDisruptions: unexplainedSpikes.length,
+            declaredEditSource: declared.source,
+          }
+        : {}),
+      deadAirStretches: deadAir,
+      wordsPerMinute: wpm === null ? null : Math.round(wpm),
+      meanBeatSec: meanBeat === null ? null : round(meanBeat, 1),
+      ...(profile === "default" ? {} : { pacingProfile: profile }),
+      ...(isCinema ? { direction: "cinema" } : {}),
+    },
+    threshold: {
+      staticRunMaxSec: T.pacing.staticRunMaxSec,
+      ...(isCinema ? {} : { hardCutsPerMinMax: T.pacing.hardCutsPerMinMax }),
+      deadAirMaxSec: T.pacing.deadAirMaxSec,
+      wpmMin: band.wpmMin,
+      wpmMax: band.wpmMax,
+      meanBeatMaxSec: beatMax,
+    },
+    evidence: [
+      ...staticRuns.slice(0, 2).map((r) => ({ t: (r.start + r.end) / 2, note: "picture unchanged here" })),
+      ...(declared
+        ? spread(unexplainedSpikes, 3).map((t) => ({ t, note: "unexplained pixel disruption (no declared transition within tolerance)" }))
+        : spread(render.hardCutTimes, 3).map((t) => ({ t, note: "hard cut" }))),
+    ],
+    fix: failures.length
+      ? isCinema
+        ? `Keep every shot in motion, trim pauses over ${T.pacing.deadAirMaxSec} s, and keep narration pace within ${band.wpmMin} to ${band.wpmMax} wpm.`
+        : `Replace cuts with continuous transforms of the same stage, give every beat something that moves, trim pauses over ${T.pacing.deadAirMaxSec} s, and split or merge narration lines so beats average at most ${beatMax} s.`
+      : undefined,
   };
 }
 

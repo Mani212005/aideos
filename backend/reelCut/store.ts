@@ -1,18 +1,24 @@
 /**
- * File Description: Persists derived reel films and resolves each delivery's film, words and source identity.
- * Inputs and outputs: package slug and derived Film -> reel manifest, generated shadow and checked delivery inputs.
+ * File Description: Persists derived reel films and resolves each delivery's film, words, look-plan provenance and source identity.
+ * Inputs and outputs: package slug and derived Film -> reel manifest, generated shadow and checked delivery inputs with plan provenance.
  * Used by: reel build, production rendering, deterministic review, Gemini facts and all-check.
  */
 import fs from "node:fs";
 import { prepareSoundtrack } from "../soundtrack";
 import path from "node:path";
-import { createHash } from "node:crypto";
 import { parseFilm, type Film } from "../../src/dl/schema";
 import { resolvePackageDir } from "../videoPackageLoader";
 import { DELIVERY_CONFIG, deliveryTimeline, type DeliveryConfig, type DeliveryFormat } from "../../src/dl/delivery";
 import { FILMS_DIR, filmModule } from "../pipeline/generatedFiles";
 import { ProductionError } from "../pipeline/types";
 import { parseReelBudget, type ReelBudget } from "./schema";
+import {
+  reelSourceFingerprintForDir,
+  resolvePackageLookPlan,
+  type FormatPlanSelection,
+} from "./keptLook";
+
+export type { FormatPlanSelection, FormatPlanSourceKind } from "./keptLook";
 
 // Derives the writer's card reserve from the same rounded span Remotion delivers.
 export function reelBudgetFor(film: Film, config: DeliveryConfig = DELIVERY_CONFIG): ReelBudget {
@@ -22,18 +28,7 @@ export function reelBudgetFor(film: Film, config: DeliveryConfig = DELIVERY_CONF
 
 // Hashes the source bytes and delivery settings that can change a reel's narration or picture.
 export function reelSourceFingerprint(slug: string): string {
-  const pkg = resolvePackageDir(slug);
-  const files = ["film.json", "narration.json", "voiceover_words.json", "reel/cut.json", "design/base-film.json", "design/design.json", "design/look.json"];
-  // Shared artwork can change without a manifest edit, so its bytes belong to the source identity.
-  const visuals = path.join(pkg, "visuals");
-  if (fs.existsSync(visuals)) files.push(...fs.readdirSync(visuals).filter((f) => f.endsWith(".svg")).sort().map((f) => `visuals/${f}`));
-  const hash = createHash("sha256").update(JSON.stringify(DELIVERY_CONFIG));
-  for (const file of files) {
-    hash.update(file);
-    const absolute = path.join(pkg, file);
-    hash.update(fs.existsSync(absolute) ? fs.readFileSync(absolute) : "missing");
-  }
-  return hash.digest("hex");
+  return reelSourceFingerprintForDir(resolvePackageDir(slug));
 }
 
 // Writes only the derived reel manifest and shadow, without mutating the long owner record.
@@ -48,21 +43,39 @@ export function writeReelFilm(slug: string, film: Film): Film {
   return validated;
 }
 
-// Names each format's authoritative inputs, using the long words for an identity reel.
-export function formatInputs(slug: string, format: DeliveryFormat): { film: string; words: string } {
+// Names each format's authoritative inputs and resolved look-plan provenance, using the long words and long plan for an identity reel.
+export function formatInputs(slug: string, format: DeliveryFormat): { film: string; words: string; plan: FormatPlanSelection } {
   const pkg = resolvePackageDir(slug);
+  if (cinemaInputs(slug, format).independent) throw new Error("Independent Cinema reel requires Cinema inputs");
   const reelFile = path.join(pkg, "reel/film.json");
   const longFile = path.join(pkg, "film.json");
-  if (format === "long") {
-    return { film: path.join(pkg, "film.json"), words: path.join(pkg, "voiceover_words.json") };
-  }
   const long = fs.existsSync(longFile) ? parseFilm(JSON.parse(fs.readFileSync(longFile, "utf8"))) : null;
-  const identity = long && deliveryTimeline(long, "reel").totalFrames / long.fps <= DELIVERY_CONFIG.reel.maxSec;
-  if (identity && !long?.soundtrack?.defaultScore) return { film: longFile, words: path.join(pkg, "voiceover_words.json") };
+  if (format === "long") {
+    return {
+      film: longFile,
+      words: path.join(pkg, "voiceover_words.json"),
+      plan: resolvePackageLookPlan({ packageDir: pkg, format: "long", longFilm: long }),
+    };
+  }
+  const identity = Boolean(long && deliveryTimeline(long, "reel").totalFrames / long.fps <= DELIVERY_CONFIG.reel.maxSec);
+  if (identity && !long?.soundtrack?.defaultScore) {
+    return {
+      film: longFile,
+      words: path.join(pkg, "voiceover_words.json"),
+      plan: resolvePackageLookPlan({ packageDir: pkg, format: "reel", longFilm: long, reelFilm: long, isIdentityReel: true }),
+    };
+  }
   if (!fs.existsSync(reelFile)) throw new Error(`needs reel cut: derived reel film is missing for "${slug}"`);
   const film = parseFilm(JSON.parse(fs.readFileSync(reelFile, "utf8")));
   const isCut = film.voiceover?.src === `videos/${slug}/reel/voiceover.wav`;
-  return { film: reelFile, words: path.join(pkg, isCut ? "reel/voiceover_words.json" : "voiceover_words.json") };
+  const plan = resolvePackageLookPlan({
+    packageDir: pkg,
+    format: "reel",
+    longFilm: long,
+    reelFilm: film,
+    isIdentityReel: identity && !isCut,
+  });
+  return { film: reelFile, words: path.join(pkg, isCut ? "reel/voiceover_words.json" : "voiceover_words.json"), plan };
 }
 
 // Refuses an over-budget reel with measured overage and the shots a writer should shorten.
@@ -77,6 +90,7 @@ export function assertReelCap(film: Film, stage: "reel" | "render" = "reel", con
 
 // Checks a derived reel is current before any expensive renderer starts; short films reuse the long.
 export function reelForRender(slug: string): Film {
+  if (cinemaInputs(slug, "reel").independent) throw new ProductionError("render", "Independent Cinema reel requires aideos film --final-export");
   const pkg = resolvePackageDir(slug);
   const long = parseFilm(JSON.parse(fs.readFileSync(path.join(pkg, "film.json"), "utf8")));
   if (deliveryTimeline(long, "reel").totalFrames / long.fps <= DELIVERY_CONFIG.reel.maxSec && !long.soundtrack?.defaultScore) return long;
@@ -90,4 +104,18 @@ export function reelForRender(slug: string): Film {
   const film = parseFilm(JSON.parse(fs.readFileSync(inputs.film, "utf8")));
   assertReelCap(film, "render");
   return film;
+}
+
+// Selects an authored reel before any duration-based identity or derived-cut decision.
+export function cinemaInputs(slug: string, format: DeliveryFormat) {
+  const pkg = resolvePackageDir(slug);
+  const independent = format === "reel" && fs.existsSync(path.join(pkg, "reel/cinema/manifest.json"));
+  const dir = path.join(pkg, independent ? "reel/cinema" : "cinema");
+  // A leftover derived cut must never supply the independent program's audio.
+  const local = independent && (fs.existsSync(path.join(dir, "voiceover.wav")) || fs.existsSync(path.join(dir, "words.json")));
+  return {
+    independent, format, manifestPath: path.join(dir, "manifest.json"),
+    narrationWavPath: path.join(local ? dir : pkg, "voiceover.wav"),
+    wordsPath: local ? path.join(dir, "words.json") : path.join(pkg, "voiceover_words.json"),
+  };
 }

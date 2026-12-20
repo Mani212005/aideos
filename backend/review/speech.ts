@@ -109,15 +109,24 @@ export function chanceNearWordStarts(words: ReviewWord[], tolSec: number): numbe
   return shareNearWordStarts(words, times, tolSec);
 }
 
-// Share of caption tokens found among the narration's words (within `windowSec` of `t` when timed).
+// Share of caption tokens found among the narration's words (within `windowSec` of `t` when timed), supporting spoken/digit number equivalence.
 export function captionMatch(caption: string, narration: Narration, t: number, windowSec = 4): number | null {
-  const tokens = caption.split(/\s+/).map(normalizeWord).filter((w) => w.length > 1);
+  const rawTokens = caption.split(/\s+/).filter(Boolean);
+  const tokens = rawTokens
+    .map((raw) => ({ raw, norm: normalizeWord(raw) }))
+    .filter((tok) => tok.norm.length > 1 || /^\d$/.test(tok.norm));
   if (tokens.length === 0) return null;
-  const pool = narration.timed
-    ? narration.words.filter((w) => w.end >= t - windowSec && w.start <= t + windowSec).map((w) => normalizeWord(w.word))
-    : narration.text.split(/\s+/).map(normalizeWord);
-  const have = new Set(pool);
-  return tokens.filter((tok) => have.has(tok)).length / tokens.length;
+  const windowText = narration.timed
+    ? narration.words.filter((w) => w.end >= t - windowSec && w.start <= t + windowSec).map((w) => w.word).join(" ")
+    : narration.text;
+  const have = new Set(windowText.split(/\s+/).map(normalizeWord).filter(Boolean));
+  const spokenNums = new Set(spokenNumericValues(windowText));
+  const matched = tokens.filter((tok) => {
+    if (have.has(tok.norm)) return true;
+    const num = parseCaptionNumericValue(tok.raw);
+    return num !== null && spokenNums.has(num);
+  }).length;
+  return matched / tokens.length;
 }
 
 const UNITS: Record<string, number> = {
@@ -170,6 +179,41 @@ export function spokenNumbers(text: string): number[] {
   });
   flush();
   return out;
+}
+
+const DIGIT_WORDS: Record<string, string> = {
+  zero: "0", oh: "0", one: "1", two: "2", three: "3", four: "4", five: "5", six: "6", seven: "7", eight: "8", nine: "9",
+};
+
+// Parses a formatted numeric caption token such as "65,536", "0.39%", or "4,096" into a finite number, or null.
+export function parseCaptionNumericValue(token: string): number | null {
+  const cleaned = token.trim().replace(/^[^0-9.-]+|[^0-9%]+$/g, "").replace(/%$/, "").replace(/,/g, "");
+  if (!/^\d+(?:\.\d+)?$/.test(cleaned)) return null;
+  const value = Number(cleaned);
+  return Number.isFinite(value) ? value : null;
+}
+
+// Extracts both integer and spoken decimal values (such as "zero point three nine" -> 0.39) from narration text.
+export function spokenNumericValues(text: string): number[] {
+  const values = spokenNumbers(text);
+  const wordNum = "zero|oh|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred";
+  const decimalRe = new RegExp(`\\b((?:${wordNum})(?:[\\s-]+(?:${wordNum}))*)\\s+point\\s+((?:${wordNum})(?:[\\s-]+(?:${wordNum}))*)\\b`, "gi");
+  for (const m of text.matchAll(decimalRe)) {
+    const whole = spokenNumbers(m[1])[0];
+    const fracTokens = m[2].toLowerCase().split(/[\s-]+/).filter(Boolean);
+    if (whole === undefined || fracTokens.length === 0) continue;
+    let frac: number | null = null;
+    if (fracTokens.every((tok) => tok in DIGIT_WORDS)) {
+      frac = Number(`0.${fracTokens.map((tok) => DIGIT_WORDS[tok]).join("")}`);
+    } else {
+      const card = spokenNumbers(m[2])[0];
+      if (card !== undefined) frac = card / 10 ** String(Math.abs(card)).length;
+    }
+    if (frac !== null && Number.isFinite(frac)) {
+      values.push(Math.round((whole + frac) * 1e6) / 1e6);
+    }
+  }
+  return values;
 }
 
 // Finds the film frame a spoken phrase starts or ends on among the words that start inside one shot, as design build resolves a word cue.

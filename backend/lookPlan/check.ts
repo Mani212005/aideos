@@ -16,7 +16,7 @@ import { createCues, type Cues } from "../sceneKit";
 import { narrationTimingForFilm } from "../designSpec/compile";
 import type { TimedWord } from "../pcm";
 import { performanceStartIssue, resolveCue } from "../designSpec/cues";
-import { productionCaptionsOff } from "../../src/dl/productionControls";
+import { filmDirection, productionCaptionsOff } from "../../src/dl/productionControls";
 
 export type LookCheckRule =
   | "schema"
@@ -127,6 +127,7 @@ export function checkLookPlan(plan: unknown, filmId: string = "unnamed", context
 
   const look = parsed.data;
   const findings: LookCheckFinding[] = [];
+  const isCinema = look.film.direction === "cinema" || (context.film ? filmDirection(context.film) === "cinema" : false);
 
   if (look.schema === "aideos.look/2") {
     const performanceIds = new Set<string>();
@@ -260,31 +261,33 @@ export function checkLookPlan(plan: unknown, filmId: string = "unnamed", context
     }
     castIds.add(item.id);
 
-    // Check carry-over change descriptions
-    for (let cIdx = 0; cIdx < item.changes.length; cIdx++) {
-      const change = item.changes[cIdx];
-      if (!change.state?.trim()) {
-        findings.push({
-          rule: "carry-over",
-          severity: "error",
-          where: `film.cast.${item.id}.changes[${cIdx}]`,
-          message: `carry-over change for "${item.id}" at "${change.at}" needs a distinct resulting state so the change can be staged and checked.`,
-        });
-      }
-      if (change.magnitude === "minor") {
-        findings.push({
-          rule: "carry-over",
-          severity: "error",
-          where: `film.cast.${item.id}.changes[${cIdx}]`,
-          message: `carry-over change for "${item.id}" at "${change.at}" is marked minor; carry-over must be visibly substantial (moderate or major) to be clearly recognized.`,
-        });
-      } else if (!change.magnitude && change.how.trim().length < 15) {
-        findings.push({
-          rule: "carry-over",
-          severity: "error",
-          where: `film.cast.${item.id}.changes[${cIdx}]`,
-          message: `carry-over change description for "${item.id}" ("${change.how}") is too brief to verify visible transformation; describe how the object visibly changes, moves, or transforms.`,
-        });
+    // Check carry-over change descriptions (canvas persistent-stage rule; cinema allows deliberate shot-level restaging).
+    if (!isCinema) {
+      for (let cIdx = 0; cIdx < item.changes.length; cIdx++) {
+        const change = item.changes[cIdx];
+        if (!change.state?.trim()) {
+          findings.push({
+            rule: "carry-over",
+            severity: "error",
+            where: `film.cast.${item.id}.changes[${cIdx}]`,
+            message: `carry-over change for "${item.id}" at "${change.at}" needs a distinct resulting state so the change can be staged and checked.`,
+          });
+        }
+        if (change.magnitude === "minor") {
+          findings.push({
+            rule: "carry-over",
+            severity: "error",
+            where: `film.cast.${item.id}.changes[${cIdx}]`,
+            message: `carry-over change for "${item.id}" at "${change.at}" is marked minor; carry-over must be visibly substantial (moderate or major) to be clearly recognized.`,
+          });
+        } else if (!change.magnitude && change.how.trim().length < 15) {
+          findings.push({
+            rule: "carry-over",
+            severity: "error",
+            where: `film.cast.${item.id}.changes[${cIdx}]`,
+            message: `carry-over change description for "${item.id}" ("${change.how}") is too brief to verify visible transformation; describe how the object visibly changes, moves, or transforms.`,
+          });
+        }
       }
     }
   }
@@ -298,7 +301,7 @@ export function checkLookPlan(plan: unknown, filmId: string = "unnamed", context
         where: `film.camera[${i}].focus`,
         message: `camera focus names unknown cast object "${focus}".`,
       });
-    } else if (i > 0 && i < look.film.camera.length - 1 && !focus) {
+    } else if (!isCinema && i > 0 && i < look.film.camera.length - 1 && !focus) {
       findings.push({
         rule: "camera",
         severity: "warning",
@@ -308,8 +311,8 @@ export function checkLookPlan(plan: unknown, filmId: string = "unnamed", context
     }
   }
 
-  // 2. Check camera poses: must start wide and end wide
-  if (look.film.camera.length > 0) {
+  // 2. Check camera poses: canvas explainers start wide and end wide; cinema direction may open or close on any deliberate shot size.
+  if (!isCinema && look.film.camera.length > 0) {
     const firstPose = look.film.camera[0].pose.toLowerCase();
     const lastPose = look.film.camera[look.film.camera.length - 1].pose.toLowerCase();
 

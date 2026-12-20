@@ -67,8 +67,23 @@ export function renderLookMd(plan: LookPlan, filmTitle?: string, shotTimings?: {
     const deviceStr = s.device ? ` (${s.device})` : "";
     const performances = plan.schema === "aideos.look/2" ? plan.film.performances.filter((p) => "performances" in s && s.performances.includes(p.id)) : [];
     const performsStr = performances.length ? ` [performs: ${performances.map((p) => p.decisive.shotId === s.id ? `${p.id}, contact on "${p.decisive.phrase}"` : p.id).join("; ")}]` : "";
-    return `- ${timeStr}\`${s.id}\` **${s.treatment}**${"stageTreatment" in s && s.stageTreatment ? ` [shading: ${s.stageTreatment}]` : ""}${deviceStr}${carriesStr}${performsStr}: on "${s.cue}" (${s.why})`;
+    const cinemaNotes = [
+      s.ground ? `ground: ${s.ground}` : "",
+      s.metaphor ? `metaphor: ${s.metaphor}` : "",
+      s.editorialBridge ? `bridge: ${s.editorialBridge}` : "",
+    ].filter(Boolean);
+    const cinemaSuffix = cinemaNotes.length ? ` [${cinemaNotes.join("; ")}]` : "";
+    return `- ${timeStr}\`${s.id}\` **${s.treatment}**${"stageTreatment" in s && s.stageTreatment ? ` [shading: ${s.stageTreatment}]` : ""}${deviceStr}${carriesStr}${performsStr}${cinemaSuffix}: on "${s.cue}" (${s.why})`;
   }).join("\n");
+
+  const cinemaHeaderLines = plan.film.direction === "cinema"
+    ? [
+        `- **Direction**: \`cinema\` (shot-directed)`,
+        ...(plan.film.chromaticRhythm ? [`- **Chromatic Rhythm**: ${plan.film.chromaticRhythm}`] : []),
+        ...(plan.film.materiality ? [`- **Materiality**: ${plan.film.materiality}`] : []),
+        ...(plan.film.opticalPolish ? [`- **Optical Polish**: ${plan.film.opticalPolish}`] : []),
+      ]
+    : [];
 
   return `# Look Plan: ${title}
 
@@ -77,7 +92,7 @@ export function renderLookMd(plan: LookPlan, filmTitle?: string, shotTimings?: {
 ## Stage
 
 ${plan.film.stage}
-
+${cinemaHeaderLines.length ? `\n${cinemaHeaderLines.join("\n")}\n` : ""}
 ${plan.schema === "aideos.look/2" ? stageSection(plan, characterNames) : ""}
 
 ## Cast (Persistent Elements)

@@ -28,6 +28,7 @@ import { registerPictureCommands } from "./pictures/commands";
 import { registerBlockingCommands } from "./blocking/commands";
 import { registerAssetCommands } from "./assets/cli";
 import { registerClipCommands } from "./clips/commands";
+import { registerCinemaCommands } from "./cinema/cli";
 import { environment } from "./env";
 import { channelBanner, releaseChannel } from "./releaseChannel";
 
@@ -102,6 +103,9 @@ export const generatedFilm: Film = ${JSON.stringify(film, null, 2)};
 program
   .command("produce")
   .description("Produce an audio-first Aideos film from a narration script")
+  .addOption(new Option("--direction <mode>", "creative direction (default canvas)").choices(["canvas", "cinema"]))
+  .option("--slug <slug>", "Cinema package to create or resume")
+  .option("--final-export", "render and review the Cinema draft")
   .requiredOption("--script <script>", "Narration script text")
   .option("--out <dir>", "Output directory for generated files", "public")
   .option("--tts <backend>", "speech synthesizer (vcd for My voice, the voice of choice [default]; kokoro, google, say, tone only with the captain's word)")
@@ -117,6 +121,9 @@ program
   .action(
     async (options: {
       script: string;
+      slug?: string;
+      direction?: ProductionRequest["direction"];
+      finalExport?: boolean;
       out: string;
       tts?: TtsBackendName;
       voice?: string;
@@ -129,6 +136,21 @@ program
         throw new Error("A shot with no narration is not allowed mid-script in v1");
       }
 
+      if (options.direction === "cinema") {
+        const { runProduction } = await import("./pipeline/run");
+        const result = await runProduction({
+          script: options.script, title: options.script.slice(0, 30).trim(), slug: options.slug,
+          direction: "cinema", finalExport: options.finalExport, ttsBackend: options.tts,
+          voice: options.voice, language: options.language,
+          formats: options.format === "both" ? ["long", "reel"] : options.format === "none" ? undefined : [options.format],
+          outDir: options.out === "public" ? undefined : options.out,
+        }, (event) => console.log(formatProgress(event)));
+        console.log(result.status, result.filmPath);
+        for (const step of result.nextSteps ?? []) console.log(step);
+        for (const output of result.outputs) printProductionOutput(output);
+        if (result.status === "needs_cinema") process.exitCode = 3;
+        return;
+      }
       const { produceAudioPipeline, buildFilmFromAudioResult } = await import("./audio");
       const { runPreRenderSyncGate } = await import("./ideation/segmentSync");
       const outDir = path.resolve(ROOT, options.out);
@@ -241,6 +263,7 @@ export interface FilmCliOptions {
   title?: string;
   slug?: string;
   formats?: string;
+  direction?: ProductionRequest["direction"];
   production?: string;
   out?: string;
   broll?: boolean;
@@ -278,6 +301,7 @@ export function buildFilmProductionRequest(
     slug: options.slug,
     formats: options.formats?.split(",").map((f) => f.trim()).filter(Boolean) as ProductionFormat[] | undefined,
     outDir: options.out,
+    direction: options.direction,
     deliver: options.finalExport,
     broll: Boolean(options.broll),
     brollEngine: options.brollEngine,
@@ -300,6 +324,7 @@ export function buildFilmProductionRequest(
 
 // Prints the owner's receipt for a delivered master, or technical facts for an explicit render output.
 function printProductionOutput(output: RenderedOutput): void {
+  if (output.cinema) console.log(`  ${output.format} Cinema evidence: ${path.relative(ROOT, output.cinema.evidence)}`);
   if (output.delivery) {
     console.log(`  ${output.format}: ${JSON.stringify(output.delivery)}`);
     return;
@@ -319,7 +344,8 @@ program
   .option("--script-file <path>", "path to a screenplay markdown file")
   .option("--title <title>", "film title; also the source of the package slug")
   .option("--slug <slug>", "package slug under videos/ (lowercase letters, digits, dashes)")
-  .option("--formats <list>", "comma-separated formats to render (default: long,reel)")
+  .option("--formats <list>", "comma-separated formats (Canvas defaults to long,reel and Cinema to long)")
+  .addOption(new Option("--direction <mode>", "creative direction (default canvas)").choices(["canvas", "cinema"]))
   .option("--production <path>", "per-film production controls as a JSON file")
   .option("--out <dir>", "where the finished mp4s land instead of the title library (never replaces an existing file)")
   .option("--broll", "generate b-roll footage on the GPU and wire it into the film")
@@ -355,7 +381,7 @@ program
         (event) => console.log(formatProgress(event)),
       );
 
-      if (result.status === "needs_look" || result.status === "needs_design" || result.status === "needs_reel_cut") {
+      if (result.status === "needs_cinema" || result.status === "needs_look" || result.status === "needs_design" || result.status === "needs_reel_cut") {
         console.log(`\n${result.status}: ${result.title} (${result.slug})`);
         for (const step of result.nextSteps ?? []) console.log(`  ${step}`);
         for (const warning of result.warnings) console.log(`  ${warning}`);
@@ -405,6 +431,7 @@ export interface DirectCliOptions {
   title?: string;
   slug?: string;
   formats?: string;
+  direction?: ProductionRequest["direction"];
   production?: string;
   out?: string;
   broll?: boolean;
@@ -438,6 +465,7 @@ export function buildDirectorRequest(
     slug: options.slug,
     formats: options.formats?.split(",").map((f) => f.trim()).filter(Boolean) as ProductionFormat[] | undefined,
     outDir: options.out,
+    direction: options.direction,
     deliver: options.finalExport,
     broll: Boolean(options.broll),
     brollEngine: options.brollEngine,
@@ -467,7 +495,8 @@ program
   .argument("<prompt>", "what the film should explain, as plain language")
   .option("--title <title>", "film title; overrides the one the director drafts for itself")
   .option("--slug <slug>", "package slug under videos/ (lowercase letters, digits, dashes)")
-  .option("--formats <list>", "comma-separated formats to render (default: long,reel)")
+  .option("--formats <list>", "comma-separated formats (Canvas defaults to long,reel and Cinema to long)")
+  .addOption(new Option("--direction <mode>", "creative direction (default canvas)").choices(["canvas", "cinema"]))
   .option("--production <path>", "per-film production controls as a JSON file")
   .option("--out <dir>", "where the finished mp4s land instead of the title library (never replaces an existing file)")
   .option("--broll", "generate b-roll footage on the GPU and wire it into the film")
@@ -499,7 +528,7 @@ program
         (event) => console.log(formatProgress(event)),
       );
 
-      if (result.status === "needs_look" || result.status === "needs_design" || result.status === "needs_reel_cut") {
+      if (result.status === "needs_cinema" || result.status === "needs_look" || result.status === "needs_design" || result.status === "needs_reel_cut") {
         console.log(`\n${result.status}: ${result.title} (${result.slug})`);
         for (const step of result.nextSteps ?? []) console.log(`  ${step}`);
         for (const warning of result.warnings) console.log(`  ${warning}`);
@@ -687,19 +716,24 @@ program
   .option("--format <format>", "review long or reel; default reviews every rendered format")
   .option("--film <film.json>", "film data to read the camera, persistence and geometry from (a slug review finds it itself)")
   .option("--words <file>", "word timings (voiceover_words.json) or narration text, for audio sync, caption matching and grounding")
+  .option("--evidence <file>", "path to a SHA-256-verified cinema-evidence.json sidecar with declared edits and caption rectangles")
+  .option("--direction <direction>", "creative direction mode for review: canvas (default) or cinema")
   .option("--out <dir>", "where review.json and the review/ evidence frames are written")
   .option("--no-ocr", "skip the OCR pass (no caption, readability, overlap or grounding checks)")
   .option("--pacing-profile <profile>", "opt-in narration pace window for reel reviews: reel-fast allows up to 240 words per minute (default: 145 to 215)")
   .option("--json", "print the report as JSON on stdout (progress goes to stderr)")
-  .action(async (target: string, options: { format?: string; film?: string; words?: string; out?: string; ocr: boolean; pacingProfile?: string; json?: boolean }) => {
+  .action(async (target: string, options: { format?: string; film?: string; words?: string; evidence?: string; direction?: string; out?: string; ocr: boolean; pacingProfile?: string; json?: boolean }) => {
     const { reviewFormats, formatReview } = await import("./review/review");
     try {
       if (options.format !== undefined && options.format !== "long" && options.format !== "reel") throw new Error("--format must be long or reel");
+      if (options.direction !== undefined && options.direction !== "canvas" && options.direction !== "cinema") throw new Error("--direction must be canvas or cinema");
       if (options.pacingProfile !== undefined && options.pacingProfile !== "default" && options.pacingProfile !== "reel-fast") throw new Error("--pacing-profile must be default or reel-fast");
       const reports = await reviewFormats({
         target, format: options.format,
         film: options.film,
         words: options.words,
+        evidence: options.evidence,
+        direction: options.direction as "canvas" | "cinema" | undefined,
         outDir: options.out,
         skipOcr: !options.ocr,
         pacingProfile: options.pacingProfile as "default" | "reel-fast" | undefined,
@@ -780,6 +814,7 @@ registerAudioCommands(program);
 registerStudyCommands(program);
 registerCompareCommands(program);
 registerVerdictCommands(program);
+registerCinemaCommands(program);
 
 export { program };
 

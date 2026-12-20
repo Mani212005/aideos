@@ -14,6 +14,10 @@ Options:
   --words <file>              word timings (voiceover_words.json) or narration
                               text, for audio sync, caption matching and
                               grounding
+  --evidence <file>           path to a SHA-256-verified cinema-evidence.json
+                              sidecar with declared edits and caption rectangles
+  --direction <direction>     creative direction mode for review: canvas
+                              (default) or cinema
   --out <dir>                 where review.json and the review/ evidence frames
                               are written
   --no-ocr                    skip the OCR pass (no caption, readability,

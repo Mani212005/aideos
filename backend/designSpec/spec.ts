@@ -19,6 +19,7 @@
 import { z } from "zod";
 import { stageTreatmentSchema } from "../../src/dl/scene/materials/treatment";
 import { blockSchema } from "../../src/dl/schema";
+import { filmDirectionSchema } from "../../src/dl/productionControls";
 import { MAX_HOLD_PUSH, MIN_HOLD_PUSH } from "../../src/dl/holdPush";
 import { SCENE_SIZE } from "../sceneKit/stage";
 import { decisiveSchema, vec3Schema } from "../../src/dl/scene/stageContract";
@@ -185,6 +186,8 @@ const legacyDesignSchema = z.object({
   accent: hex.optional(),
   /** Opts the film into the `kinetic-launch` persistent-stage window of `aideos review` (see `Film.stageProfile`). Omit for an explainer. */
   stageProfile: z.enum(["kinetic-launch"]).optional(),
+  /** Opts the film into `cinema` shot-directed mode instead of the default `canvas` continuous-stage mode. */
+  direction: filmDirectionSchema.optional(),
   /**
    * Full-bleed backdrop, the film's own textured ground: SVG artwork, or the illustrated stage's generated plate (a declared
    * picture, with either an authored scale or `fit: "cover"` for both formats), or `{ "plain": "<one-line reason>" }`

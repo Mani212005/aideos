@@ -12,6 +12,8 @@
 import type { FilmFacts } from "./source";
 import type { VideoFacts } from "../media/probe";
 import type { TimedWord } from "../pcm";
+import type { FilmDirection } from "../../src/dl/productionControls";
+import type { FormatPlanSourceKind } from "../reelCut/keptLook";
 
 /** The truthful stage description for one output. */
 export interface StageTruth {
@@ -108,11 +110,25 @@ export interface ReviewSources {
   words: string | null;
   /** True when only a plain narration text was given: no timings, grounding only. */
   narrationTextOnly: boolean;
+  /** Provenance of the look plan used for plan-adherence, when resolved. */
+  planSource?: FormatPlanSourceKind;
+  /** Expected shot count from the resolved look plan, or null when unresolved. */
+  expectedShots?: number | null;
+  /** Reason when plan evidence is missing, stale or invalid. */
+  planReason?: string;
+  /** Verified sidecar cinema-evidence.json path, when present. */
+  cinemaEvidence?: string | null;
+  /** Sidecar verification state: verified, stale, invalid, or absent. */
+  cinemaEvidenceStatus?: "verified" | "stale" | "invalid" | "absent";
+  /** Reason when a sidecar was rejected as stale or invalid. */
+  cinemaEvidenceReason?: string;
 }
 
 /** The whole review. */
 export interface ReviewReport {
   format?: "long" | "reel";
+  /** Creative direction that scored the review ("canvas" default or "cinema"). */
+  direction?: FilmDirection;
   /** Format-indexed stage facts distinguish projected geometry from unmeasured visual craft. */
   stage?: FilmFacts["stage"];
   /** The stage as measured in this video's own output: drawn cast, per-shot presence, contact against the cue, camera, and what is unmeasured. */

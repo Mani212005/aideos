@@ -1,7 +1,7 @@
 /**
- * File Description: Prepares declared caption review rectangles from film words and output format.
- * Inputs and outputs: film and output size -> sample-time card rectangle lookup, absent for legacy films.
- * Used by: measured review and Gemini deterministic OCR facts.
+ * File Description: Prepares declared caption review rectangles from film words and output format, and evaluates Shorts/Reels HUD obstruction separately.
+ * Inputs and outputs: film and output size -> sample-time card rectangle lookup and HUD-collision diagnostics.
+ * Used by: measured review, criteria evaluation and Gemini deterministic OCR facts.
  */
 import type { Film } from "../../src/dl/schema";
 import { captionWordsForFilm } from "../../src/dl/captionsParser";
@@ -11,8 +11,57 @@ import {
   captionCardRect,
   resolveCaptionPlacement,
   resolveCaptionCardWidth,
+  type CaptionRect,
 } from "../../src/dl/captionPlacement";
 import { measureCaptionWords } from "./captionMeasurements";
+import { THRESHOLDS } from "./thresholds";
+
+/** Platform HUD obstruction zone names on 9:16 vertical reels/shorts. */
+export type CaptionHudZone = "top-header" | "right-actions" | "bottom-info";
+
+/** Diagnostic result of checking whether a caption rectangle overlaps Shorts/Reels platform HUD chrome. */
+export interface CaptionHudCollision {
+  collides: boolean;
+  zones: CaptionHudZone[];
+  maxOverlapShare: number;
+}
+
+// Evaluates whether a caption rectangle overlaps any 9:16 Shorts/Reels persistent platform HUD zone.
+export function evaluateCaptionHudCollision(
+  rect: CaptionRect | null | undefined,
+  width: number,
+  height: number,
+  format: "long" | "reel",
+): CaptionHudCollision {
+  if (format !== "reel" || !rect || !(width > 0 && height > 0) || !(rect.w > 0 && rect.h > 0)) {
+    return { collides: false, zones: [], maxOverlapShare: 0 };
+  }
+  const rx0 = Math.max(0, Math.min(1, rect.x / width));
+  const ry0 = Math.max(0, Math.min(1, rect.y / height));
+  const rx1 = Math.max(0, Math.min(1, (rect.x + rect.w) / width));
+  const ry1 = Math.max(0, Math.min(1, (rect.y + rect.h) / height));
+  const rectArea = Math.max(0, rx1 - rx0) * Math.max(0, ry1 - ry0);
+  if (rectArea <= 0) return { collides: false, zones: [], maxOverlapShare: 0 };
+
+  const hud = THRESHOLDS.captions.reelHudZones;
+  const specs: Array<[CaptionHudZone, { left: number; right: number; top: number; bottom: number }]> = [
+    ["top-header", hud.topHeader],
+    ["right-actions", hud.rightActions],
+    ["bottom-info", hud.bottomInfo],
+  ];
+  const zones: CaptionHudZone[] = [];
+  let maxOverlapShare = 0;
+  for (const [name, z] of specs) {
+    const ix = Math.max(0, Math.min(rx1, z.right) - Math.max(rx0, z.left));
+    const iy = Math.max(0, Math.min(ry1, z.bottom) - Math.max(ry0, z.top));
+    const share = (ix * iy) / rectArea;
+    if (share > 0.001) {
+      zones.push(name);
+      if (share > maxOverlapShare) maxOverlapShare = share;
+    }
+  }
+  return { collides: zones.length > 0, zones, maxOverlapShare };
+}
 export type CaptionReviewRegion =
   | ((t: number) => ReturnType<typeof captionCardRect> | undefined)
   | { unavailable: string }

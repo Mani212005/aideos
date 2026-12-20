@@ -407,6 +407,7 @@ export function compileDesign(
       ...("performances" in spec && film.captions !== "off" ? { captions: captionWordsToVtt(words.map((w) => ({ text: w.punctuated_word ?? w.word, startFrame: Math.round(w.start * fps), endFrame: Math.round(w.end * fps) })), fps, 1) } : {}),
       ...(spec.accent ? { accent: spec.accent } : {}),
       ...(spec.stageProfile ? { stageProfile: spec.stageProfile } : {}),
+      ...(spec.direction ? { direction: spec.direction } : {}),
       ...(soundtrack ? { soundtrack } : {}),
       scene,
       ...(spec.background && "plain" in spec.background ? { plainGround: { reason: spec.background.plain } } : {}),

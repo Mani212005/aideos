@@ -36,7 +36,8 @@ import { productionCaptionsOff, productionControlsSchema, productionFormatsSchem
 import { ensureEndCardVoice, narrationVoiceOf, synthesizeEndCardLine } from "../endCard/voice";
 import { readRecordedNarration } from "./recordedNarration";
 import { deliverReel } from "../reelCut/writer";
-import { reelForRender, reelSourceFingerprint, writeReelFilm } from "../reelCut/store";
+import { cinemaBrief, planCinema, type CinemaPlan } from "./cinema";
+import { cinemaInputs, reelForRender, reelSourceFingerprint, writeReelFilm } from "../reelCut/store";
 import { recordReelStatus, type ReelBuildStatus } from "../reelCut/build";
 import { parseClaudeScript, plainTextToTaggedScript } from "../scriptIntake";
 import { createEngine } from "../engine";
@@ -54,7 +55,7 @@ import {
   writeFilm,
 } from "./filmStore";
 import { withFootage } from "../../src/dl/footageWiring";
-import { analyseAudio, contactSheet, describeVideo, FORMAT_SIZES } from "./render";
+import { renderCinemaOutput, verifyCinemaOutput, analyseAudio, contactSheet, describeVideo, FORMAT_SIZES } from "./render";
 import { writeDescriptionCredits } from "../masterAudio";
 import { assertVideoDeliverable } from "../deliveryGround";
 import { filmEditState } from "../filmAcceptance/store";
@@ -250,15 +251,26 @@ export async function runProduction(
   const owner = { pid: process.pid, runId };
   const loaded = loadRunState(slug, title, runId);
   const state = loaded.state;
-  const controls = request.production !== undefined
+  const previousOutputs = resume && !forced.has("render") ? state.outputs : [];
+  const savedControls = request.production !== undefined
     ? productionControlsSchema.parse(request.production)
     : resume ? state.production : undefined;
+  if (request.direction && request.production?.direction && request.direction !== request.production.direction) {
+    throw new ProductionError("intake", "direction differs from the production controls");
+  }
+  const controls = request.direction === undefined ? savedControls :
+    productionControlsSchema.parse({ ...savedControls, direction: request.direction, formats: request.production?.formats ?? request.formats ?? savedControls?.formats });
+  const cinema = controls?.direction === "cinema";
   const requestedFormats = request.formats?.length ? productionFormatsSchema.parse(request.formats) : undefined;
   if (controls?.formats && requestedFormats &&
       (controls.formats.length !== requestedFormats.length || requestedFormats.some((format) => !controls.formats!.includes(format)))) {
     throw new ProductionError("intake", "formats differs from the production controls");
   }
-  const formats: ProductionFormat[] = requestedFormats ?? controls?.formats ?? ["long", "reel"];
+  const formats: ProductionFormat[] = requestedFormats ?? controls?.formats ?? (cinema ? ["long"] : ["long", "reel"]);
+  const exportCinema = request.finalExport ?? request.deliver ?? false;
+  const independent = formats.includes("reel") && cinemaInputs(slug, "reel").independent;
+  if ((cinema || independent) && request.renderFrames) throw new ProductionError("intake", "Cinema requires a complete timeline");
+  if (cinema && controls?.voice === "off") throw new ProductionError("intake", "Cinema requires narrated word timings");
   const production = controls && { ...controls, formats };
   const authoredTiming = production?.timeSource?.kind === "shots" ? production.timeSource.seconds : undefined;
   if (production?.music === "off" && request.music) {
@@ -271,6 +283,7 @@ export async function runProduction(
 
   let current: ProductionStage = "intake";
   let narrationResult: ProduceAudioResult | null = null;
+  let primaryPlan: CinemaPlan | undefined;
   let filmResult: Film | null = null;
   let clipResults: BrollClip[] = [];
   let outputResults: RenderedOutput[] = [];
@@ -281,14 +294,14 @@ export async function runProduction(
     slug,
     title,
     packageDir: pkgDir,
-    filmPath: path.join(pkgDir, "film.json"),
+    filmPath: primaryPlan?.manifestPath ?? path.join(pkgDir, cinema ? "cinema/manifest.json" : "film.json"),
     scriptPath: path.join(pkgDir, "script.md"),
     voiceoverPath: authoredTiming ? null : path.join(pkgDir, "voiceover.wav"),
     captionsPath: productionCaptionsOff(production) ? null : path.join(pkgDir, "captions.vtt"),
     wordsPath: authoredTiming ? null : path.join(pkgDir, "voiceover_words.json"),
     ttsBackend: narrationResult?.ttsBackend ?? "none",
-    durationSec: narrationResult?.totalAudioDuration ?? authoredTiming?.reduce((sum, sec) => sum + sec, 0) ?? 0,
-    shotCount: filmResult?.shots.length ?? 0,
+    durationSec: primaryPlan?.durationSec ?? narrationResult?.totalAudioDuration ?? authoredTiming?.reduce((sum, sec) => sum + sec, 0) ?? 0,
+    shotCount: primaryPlan?.shotCount ?? filmResult?.shots.length ?? 0,
     brollClips: clipResults,
     outputs: outputResults,
     stages: state.stages,
@@ -517,7 +530,7 @@ export async function runProduction(
         // The end card's spoken line, once, in the voice the story was just narrated in.
         const line = DELIVERY_CONFIG.endCard.spokenLine.trim();
         const voice = narrationVoiceOf(result);
-        if (production?.cta !== "off" && DELIVERY_CONFIG.endCard.enabled && line && voice) {
+        if (!cinema && production?.cta !== "off" && DELIVERY_CONFIG.endCard.enabled && line && voice) {
           try {
             const record = await synthesizeEndCardLine(pkgDir, line, voice);
             emit("narrate", "running", `end card line, ${record.durationSec.toFixed(2)}s`);
@@ -529,6 +542,45 @@ export async function runProduction(
       },
     );
     if (shouldStop("narrate")) return buildResult("narrate");
+    if (cinema || (independent && formats.length === 1)) {
+      const brief = await runPlainStage("look", fingerprint(formats, script), () => null,
+        async () => cinemaBrief(pkgDir, formats));
+      if (shouldStop("look")) return buildResult("look");
+      const plans: CinemaPlan[] = [];
+      for (const format of formats) {
+        const stage = format === "long" ? "design" : "reel";
+        const plan = await runStage<CinemaPlan>(stage, fingerprint(format, brief), () => null,
+          async () => planCinema(slug, format, format === "reel" && formats.includes("long")));
+        if (isInputNeeded(plan)) return { ...buildResult(), status: plan.status, nextSteps: plan.nextSteps };
+        plans.push(plan);
+        primaryPlan ??= plan;
+        if (shouldStop(stage)) return buildResult(stage);
+      }
+      const identity = fingerprint(plans.map((plan) => plan.inputHash), outDir);
+      await runPlainStage("assemble", identity, () => null, async () => plans);
+      if (!exportCinema || shouldStop("assemble")) {
+        // Keep matching cache entries across a draft-only pass without exposing them as new exports.
+        state.outputs = previousOutputs.filter((output) => plans.some((plan) =>
+          output.format === plan.format && output.cinema?.inputHash === plan.inputHash));
+        machine.save();
+        return buildResult("assemble");
+      }
+      outputResults = await runPlainStage("render", identity, () => null, async () => {
+        const outputs: RenderedOutput[] = [];
+        for (const plan of plans) {
+          const previous = previousOutputs.find((item) => item.format === plan.format);
+          outputs.push(await renderCinemaOutput(plan, outDir, previous, Boolean(request.outDir)));
+        }
+        state.outputs = outputs;
+        return outputs;
+      });
+      if (shouldStop("render")) return buildResult("render");
+      await runPlainStage("verify", identity, () => null, async () => {
+        for (const output of outputResults) await verifyCinemaOutput(output);
+        return true;
+      });
+      return buildResult();
+    }
     const shotDurations = authoredTiming ?? narrationResult!.shotDurations;
     const narrationSegments = narrationResult?.segments ?? [];
 
@@ -671,13 +723,16 @@ export async function runProduction(
     }
 
     // ---- reel: same picture and voice, separate condensed narration when the long does not fit.
-    const reelFingerprint = () => fingerprint(reelSourceFingerprint(slug), request.reel ?? mode, formats.includes("reel"));
+    const reelPlan = independent ? await planCinema(slug, "reel", true) : undefined;
+    if (isInputNeeded(reelPlan)) return haltForInput(reelPlan);
+    // Cinema edits affect the render, never the Canvas long assembly or its audio.
+    const reelFingerprint = () => fingerprint(reelSourceFingerprint(slug), request.reel ?? mode, formats.includes("reel"), ...(reelPlan ? ["cinema"] : []));
     const reelRun = await runStage<Film | false>("reel", reelFingerprint(), () => {
-      if (!formats.includes("reel")) return false;
+      if (reelPlan || !formats.includes("reel")) return false;
       if (!fs.existsSync(path.join(pkgDir, "reel/status.json")) || !fs.existsSync(path.join(pkgDir, "reel/film.json"))) return null;
       try { return reelForRender(slug); } catch { return null; }
     }, async () => {
-      if (!formats.includes("reel")) return false;
+      if (reelPlan || !formats.includes("reel")) return false;
       const outcome = await deliverReel(slug, {
         ...delivery, mode: request.reel ?? (mode === "templates" ? "inline" : mode),
         llmCaller: request.reelLlmCaller !== undefined ? request.reelLlmCaller : request.designLlmCaller,
@@ -801,7 +856,7 @@ export async function runProduction(
       () => [{ stage: "reel", fingerprint: reelFingerprint() }],
     );
     filmResult = assembled;
-    if (shouldStop("assemble")) return buildResult("assemble");
+    if ((reelPlan && !exportCinema) || shouldStop("assemble")) return buildResult("assemble");
 
     // ---- render: produce the deliverables ----------------------------------------------------
     const stageBackend = environment.AIDEOS_STAGE_BACKEND;
@@ -811,6 +866,7 @@ export async function runProduction(
       formats,
       brollClips.map((c) => c.staticPath),
       "master-audio-v1",
+      ...(reelPlan ? ["independent-cinema"] : []),
       // Keep the existing CPU identity and distinguish explicit Vulkan renders on resume.
       ...(stageBackend === undefined || stageBackend === "cpu" ? [] : [{ stageBackend }]),
       deliver ? deliveryRoot() : outDir,
@@ -819,20 +875,35 @@ export async function runProduction(
       ...(request.renderFrames ? [request.renderFrames] : []),
     );
 
+    // The native fingerprint covers the long. Check the independent reel separately.
+    let reusableLong: RenderedOutput | undefined;
     const outputs = await runPlainStage<RenderedOutput[]>(
       "render",
       renderFingerprint,
       async () => {
         const cached = state.outputs.filter((o) => formats.includes(o.format));
-        if (cached.length !== formats.length || cached.some((o) => !fs.existsSync(o.path))) return null;
-        if (deliver && !(await Promise.all(cached.map(hasDeliveredMaster))).every(Boolean)) return null;
+        if (cached.length !== formats.length || cached.some((o) => !o.cinema && !fs.existsSync(o.path))) return null;
+        if (deliver && !(await Promise.all(cached.filter((output) => !output.cinema).map(hasDeliveredMaster))).every(Boolean)) return null;
+        if (reelPlan) {
+          reusableLong = cached.find((output) => output.format === "long");
+          return null;
+        }
         return cached;
       },
       async () => {
         // Keep the existing all-format deliverable preflight before producing any output.
-        assertVideoDeliverable(formats.map((format) => ({ film: format === "reel" ? reelForRender(slug) : assembled, format })));
+        const nativeFormats = reelPlan ? formats.filter((format) => format !== "reel") : formats;
+        assertVideoDeliverable(nativeFormats.map((format) => ({ film: format === "reel" ? reelForRender(slug) : assembled, format })));
         const produced: RenderedOutput[] = [];
         for (const format of formats) {
+          if (format === "long" && reusableLong) {
+            produced.push(reusableLong);
+            continue;
+          }
+          if (format === "reel" && reelPlan) {
+            produced.push(await renderCinemaOutput(reelPlan, outDir, previousOutputs.find((o) => o.format === "reel"), Boolean(request.outDir)));
+            continue;
+          }
           const outputFilm = format === "reel" ? reelForRender(slug) : assembled;
           const outPath = request.outDir ? path.join(outDir, `${slug}-${format}.mp4`) : path.join(outDir, `${format}.mp4`);
           // The native renderer draws every format; a film it cannot draw fails this stage with the reason.
@@ -859,7 +930,7 @@ export async function runProduction(
       fingerprint(outputs.map((o) => [o.path, o.sizeBytes])),
       () => null,
       async () => {
-        if (request.skipVerify) {
+        if (request.skipVerify && !reelPlan) {
           emit("verify", "running", "skipped at the caller's request");
           return true;
         }
@@ -867,6 +938,10 @@ export async function runProduction(
         await fsp.mkdir(reviewDir, { recursive: true });
 
         for (const output of outputs) {
+          if (output.cinema) {
+            await verifyCinemaOutput(output);
+            continue;
+          }
           const outputFilm = output.format === "reel" && reelFilm ? reelFilm : assembled;
           const spec = FORMAT_SIZES[output.format];
           if (output.width !== spec.width || output.height !== spec.height) {

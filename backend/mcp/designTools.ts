@@ -24,9 +24,9 @@ import { frameReviewSchema, writeAgentReview } from "../visionJudge/agentReview"
 import { judgeFramesDir } from "../visionJudge/sampler";
 
 /** Files an agent may read inside a film package. */
-const READABLE = /^(design\/(design|look|status|visual-choices|base-film)\.json|design\/(BRIEF|LOOK_BRIEF|LOOK)\.md|visuals\/[a-z0-9-]+\.svg|film\.json)$/;
+const READABLE = /^(cinema\/BRIEF\.md|(?:reel\/)?cinema\/manifest\.json|script\.md|voiceover_words\.json|design\/(design|look|status|visual-choices|base-film)\.json|design\/(BRIEF|LOOK_BRIEF|LOOK)\.md|visuals\/[a-z0-9-]+\.svg|film\.json)$/;
 /** Files an agent may write inside a film package. */
-const WRITABLE = /^(design\/(design|look)\.json|visuals\/[a-z0-9-]+\.svg)$/;
+const WRITABLE = /^((?:reel\/)?cinema\/manifest\.json|design\/(design|look)\.json|visuals\/[a-z0-9-]+\.svg)$/;
 /** Largest file an agent may write. */
 const MAX_WRITE_BYTES = 300_000;
 
@@ -41,7 +41,7 @@ export function resolveFilmFile(filmId: string, rel: string, rule: RegExp): stri
   const clean = rel.replace(/^\.?\//, "");
   if (!rule.test(clean)) throw new Error(`"${rel}" is not a file this tool may touch (allowed: ${rule.source})`);
   const pkg = path.join(VIDEOS_DIR, filmId);
-  if (!fs.existsSync(path.join(pkg, "film.json"))) throw new Error(`there is no film "${filmId}"`);
+  if (!fs.existsSync(path.join(pkg, "film.json")) && !fs.existsSync(path.join(pkg, "cinema/BRIEF.md"))) throw new Error(`there is no film "${filmId}"`);
   return path.join(pkg, clean);
 }
 
@@ -107,7 +107,7 @@ export function registerDesignTools(server: McpServer): void {
     "aideos_read_file",
     {
       title: "Read a design file",
-      description: "Read a file from a film package: film.json, design/design.json, design/status.json, design/visual-choices.json, design/BRIEF.md or visuals/<name>.svg.",
+      description: "Read cinema/BRIEF.md, script.md, voiceover_words.json, either Cinema manifest, or a design file from a film package: film.json, design/design.json, design/status.json, design/visual-choices.json, design/BRIEF.md or visuals/<name>.svg.",
       inputSchema: { filmId: z.string(), path: z.string().describe("Path inside the film package, e.g. design/design.json") },
     },
     async ({ filmId, path: rel }) => {
@@ -126,7 +126,7 @@ export function registerDesignTools(server: McpServer): void {
     {
       title: "Write a design file",
       description:
-        "Write design/design.json or visuals/<name>.svg (lowercase, digits and dashes) in a film package. Nothing else can be written. Run aideos_design_build afterwards: only a passing build changes the film.",
+        "Write cinema/manifest.json or reel/cinema/manifest.json and resume production. For Canvas write design/design.json or visuals/<name>.svg (lowercase, digits and dashes) in a film package. Nothing else can be written. Run aideos_design_build afterwards: only a passing build changes the film.",
       inputSchema: { filmId: z.string(), path: z.string(), content: z.string().max(MAX_WRITE_BYTES) },
     },
     async ({ filmId, path: rel, content }) => {

@@ -1,0 +1,198 @@
+{
+  "schema": "aideos.cinema/1",
+  "id": "cartridge-swap",
+  "title": "Adapter Cartridge Swap",
+  "scene": "cartridge-swap",
+  "fps": 30,
+  "width": 1080,
+  "height": 1920,
+  "sampleRate": 48000,
+  "tailPadSec": 0.45,
+  "palette": {
+    "cream": [0.99, 0.939, 0.813],
+    "orange": [1.0, 0.286, 0.048],
+    "cobalt": [0.082, 0.228, 0.991],
+    "ink": [0.052, 0.055, 0.068],
+    "slate": [0.38, 0.389, 0.398],
+    "gold": [1.0, 0.703, 0.16],
+    "silver": [0.65, 0.71, 0.78]
+  },
+  "shots": [
+    {
+      "id": "ticket-in",
+      "startCue": { "kind": "time", "sec": 0 },
+      "ground": "cobalt",
+      "cameraIntent": "macro-thermal-receipt",
+      "subject": "support-ticket",
+      "flashOnCut": false
+    },
+    {
+      "id": "billing-dock",
+      "startCue": { "kind": "word", "word": "plug", "occurrence": 1, "anchor": "start", "offsetSec": 0 },
+      "ground": "cream",
+      "cameraIntent": "dock-seat-macro",
+      "subject": "billing-cartridge",
+      "flashOnCut": false
+    },
+    {
+      "id": "billing-output",
+      "startCue": { "kind": "word", "word": "outputs", "occurrence": 1, "anchor": "start", "offsetSec": 0 },
+      "ground": "ink",
+      "cameraIntent": "keybed-stamp-macro",
+      "subject": "billing-tag",
+      "flashOnCut": true
+    },
+    {
+      "id": "cartridge-swap",
+      "startCue": { "kind": "word", "word": "swap", "occurrence": 1, "anchor": "start", "offsetSec": 0 },
+      "ground": "orange",
+      "cameraIntent": "dual-cartridge-exchange",
+      "subject": "summary-cartridge",
+      "flashOnCut": true
+    },
+    {
+      "id": "summary-output",
+      "startCue": { "kind": "word", "word": "same", "occurrence": 1, "anchor": "start", "offsetSec": 0 },
+      "ground": "cobalt",
+      "cameraIntent": "ticket-and-summary-payoff",
+      "subject": "summary-response",
+      "flashOnCut": true
+    }
+  ],
+  "contacts": [
+    {
+      "id": "billing-seat",
+      "shotId": "billing-dock",
+      "cue": { "kind": "word", "word": "base", "occurrence": 1, "anchor": "start", "offsetSec": 0.05 },
+      "description": "Orange BILLING cartridge seats into BASE MODEL dock"
+    },
+    {
+      "id": "billing-stamp",
+      "shotId": "billing-output",
+      "cue": { "kind": "word", "word": "billing", "occurrence": 2, "anchor": "start", "offsetSec": 0 },
+      "description": "BILLING output keycap strikes down"
+    },
+    {
+      "id": "swap-eject",
+      "shotId": "cartridge-swap",
+      "cue": { "kind": "word", "word": "swap", "occurrence": 1, "anchor": "start", "offsetSec": 0.04 },
+      "description": "Orange BILLING cartridge unlatches and exits left"
+    },
+    {
+      "id": "swap-seat",
+      "shotId": "cartridge-swap",
+      "cue": { "kind": "word", "word": "swap", "occurrence": 1, "anchor": "start", "offsetSec": 0.68 },
+      "description": "Cobalt SUMMARY cartridge locks into BASE MODEL dock"
+    }
+  ],
+  "audioCues": [
+    {
+      "id": "sfx-paper-feed",
+      "cue": { "kind": "time", "sec": 0.06 },
+      "kind": "paperFeed",
+      "gain": 0.85,
+      "pan": 0
+    },
+    {
+      "id": "sfx-billing-seat",
+      "cue": { "kind": "word", "word": "base", "occurrence": 1, "anchor": "start", "offsetSec": 0.05 },
+      "kind": "latchChime",
+      "gain": 0.9,
+      "pan": 0
+    },
+    {
+      "id": "sfx-billing-stamp",
+      "cue": { "kind": "word", "word": "billing", "occurrence": 2, "anchor": "start", "offsetSec": 0 },
+      "kind": "clack",
+      "gain": 0.88,
+      "pan": 0
+    },
+    {
+      "id": "sfx-swap-eject",
+      "cue": { "kind": "word", "word": "swap", "occurrence": 1, "anchor": "start", "offsetSec": 0.04 },
+      "kind": "clack",
+      "gain": 0.72,
+      "pan": -0.25
+    },
+    {
+      "id": "sfx-swap-latch",
+      "cue": { "kind": "word", "word": "swap", "occurrence": 1, "anchor": "start", "offsetSec": 0.68 },
+      "kind": "latchChime",
+      "gain": 1.35,
+      "pan": 0.1
+    },
+    {
+      "id": "sfx-summary-reveal",
+      "cue": { "kind": "word", "word": "same", "occurrence": 1, "anchor": "start", "offsetSec": 0 },
+      "kind": "sub",
+      "gain": 0.9,
+      "pan": 0
+    },
+    {
+      "id": "sfx-summary-bell",
+      "cue": { "kind": "word", "word": "different", "occurrence": 1, "anchor": "start", "offsetSec": 0 },
+      "kind": "bell",
+      "gain": 0.95,
+      "pan": 0.18,
+      "midi": 81
+    }
+  ],
+  "captions": [
+    {
+      "id": "c1",
+      "startCue": { "kind": "word", "word": "take", "occurrence": 1, "anchor": "start", "offsetSec": 0 },
+      "endCue": { "kind": "word", "word": "adapters", "occurrence": 1, "anchor": "end", "offsetSec": 0 },
+      "text": "One ticket, two adapters."
+    },
+    {
+      "id": "c2",
+      "startCue": { "kind": "word", "word": "i", "occurrence": 1, "anchor": "start", "offsetSec": 0 },
+      "endCue": { "kind": "word", "word": "twice", "occurrence": 1, "anchor": "end", "offsetSec": 0 },
+      "text": "\"I was charged twice.\""
+    },
+    {
+      "id": "c3",
+      "startCue": { "kind": "word", "word": "plug", "occurrence": 1, "anchor": "start", "offsetSec": 0 },
+      "endCue": { "kind": "word", "word": "model", "occurrence": 1, "anchor": "end", "offsetSec": 0 },
+      "text": "Plug in the billing adapter."
+    },
+    {
+      "id": "c4",
+      "startCue": { "kind": "word", "word": "it", "occurrence": 1, "anchor": "start", "offsetSec": 0 },
+      "endCue": { "kind": "word", "word": "tag", "occurrence": 1, "anchor": "end", "offsetSec": 0 },
+      "text": "It outputs a billing tag."
+    },
+    {
+      "id": "c5",
+      "startCue": { "kind": "word", "word": "swap", "occurrence": 1, "anchor": "start", "offsetSec": 0 },
+      "endCue": { "kind": "word", "word": "swap", "occurrence": 1, "anchor": "start", "offsetSec": 1.65 },
+      "text": "Swap in the summary adapter."
+    },
+    {
+      "id": "c6",
+      "startCue": { "kind": "word", "word": "same", "occurrence": 1, "anchor": "start", "offsetSec": 0 },
+      "endCue": { "kind": "word", "word": "output", "occurrence": 1, "anchor": "end", "offsetSec": 0 },
+      "text": "Same ticket, new output."
+    }
+  ],
+  "claims": [
+    {
+      "id": "adapters-count",
+      "text": "Two interchangeable adapters on one frozen base model",
+      "value": "2",
+      "unit": "adapters",
+      "shotId": "cartridge-swap"
+    }
+  ],
+  "score": {
+    "bpm": 128,
+    "seed": 576,
+    "dropBars": [1, 2, 3, 4, 5],
+    "thinBars": [0],
+    "targetLufs": -16,
+    "maxTruePeakDbtp": -1.0,
+    "autoCutSwish": true,
+    "quantizePauses": false,
+    "pauseGridSubdivision": 2
+  }
+}

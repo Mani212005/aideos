@@ -1,10 +1,10 @@
 /**
  * File Description: Measures a rendered video's picture: layout persistence and stage clears (on a light
- * ground over the story with the caption card left out of the stage ink), cuts and stillness from
- * small decoded frames, and captions, text size, contrast, overlap and on-screen numbers from OCR on
- * full-resolution samples (captions from a separate caption-region read). Everything it returns is a
- * number or a timestamp; the criteria verdicts are decided elsewhere (criteria.ts) so thresholds live
- * in one place.
+ * ground over the story with the caption card left out of the stage ink), cuts, declared-edit
+ * reconciliation, intra-shot stability, blank runs and stillness from small decoded frames, and captions,
+ * text size, contrast, overlap and on-screen numbers from OCR on full-resolution samples (captions from a
+ * separate caption-region read). Everything it returns is a number or a timestamp; the criteria verdicts
+ * are decided elsewhere (criteria.ts) so thresholds live in one place.
  * Inputs and outputs: video file path, fps, and duration -> computed RenderFacts (pixels and OCR).
  * Used by: backend/review/review.ts.
  */
@@ -13,9 +13,24 @@ import type { CaptionRect } from "../../src/dl/captionPlacement";
 import os from "node:os";
 import { streamSampleFrames, streamSmallFrames } from "./media";
 import { analyzeSample, captionRegion, ocrCaptionRegion, ocrFrame, type SampleAnalysis } from "./ocr";
-import { createStageMeter, hardCuts, staticRuns, type FrameRegion, type PersistenceResult, type StaticRun } from "./pixels";
+import {
+  classifyPixelSpikes,
+  createStageMeter,
+  hardCuts,
+  intraShotPersistence,
+  staticRuns,
+  type FrameRegion,
+  type PersistenceResult,
+  type PixelSpikeClassification,
+  type StaticRun,
+} from "./pixels";
 import { THRESHOLDS } from "./thresholds";
 import type { VideoFacts } from "./types";
+
+/** Declared-edit reconciliation summary attached when film or verified sidecar edits exist. */
+export interface DeclaredEditsMeasure extends PixelSpikeClassification {
+  source: "film" | "sidecar";
+}
 
 /** Everything measured from the picture. */
 export interface RenderFacts {
@@ -25,7 +40,14 @@ export interface RenderFacts {
   stageClearTimes: number[];
   /** What the stage was measured over: its seconds (the story on a light ground), its ground level and whether the caption card was left out. */
   stage?: { measuredSec: number; storyOnly: boolean; groundLevel: number; captionCardExcluded: boolean };
+  /** Raw pixel-diff spike times at 10 fps above hardCutDiff. */
   hardCutTimes: number[];
+  /** Reconciliation of raw pixel spikes against authored declared transitions, when declared edits exist. */
+  declaredEdits?: DeclaredEditsMeasure;
+  /** Contiguous blank or corrupt flat-frame runs across the story. */
+  blankRuns?: StaticRun[];
+  /** Layout stability measured strictly inside shots, excluding frames touching declared cuts. */
+  intraShotPersistence?: PersistenceResult | null;
   staticRuns: StaticRun[];
   /** Mean ink coverage of the frame (0 to 1). */
   meanCoverage: number;
@@ -39,6 +61,12 @@ export interface RenderOptions {
   /** Skip the OCR pass (pixel facts only). */
   skipOcr?: boolean;
   captionRectAt?: ((t: number) => CaptionRect | undefined) | null;
+  /** Optional scheduled caption phrase lookup at sample time `t` (from film captions or verified sidecar evidence). */
+  captionTextAt?: ((t: number) => string | undefined) | null;
+  /** Optional authored transition timestamps (seconds) from film data or a verified cinema-evidence sidecar. */
+  declaredEditTimes?: number[];
+  /** Where `declaredEditTimes` came from. */
+  declaredEditSource?: "film" | "sidecar";
   /** Second at which the story ends and the compulsory end card begins; the stage meter stops there on a light ground only. Null or absent when the video has none. */
   storyEndSec?: number | null;
   onProgress?: (message: string) => void;
@@ -71,18 +99,25 @@ async function pixelPass(file: string, video: VideoFacts, opts: RenderOptions) {
 }
 
 // Runs the OCR pass: one full-resolution frame per sample interval plus its caption region, several tesseract processes at once.
-async function ocrPass(file: string, video: VideoFacts, onProgress?: (m: string) => void, captionRectAt?: ((t: number) => CaptionRect | undefined) | null): Promise<SampleAnalysis[]> {
+async function ocrPass(
+  file: string,
+  video: VideoFacts,
+  onProgress?: (m: string) => void,
+  captionRectAt?: ((t: number) => CaptionRect | undefined) | null,
+  captionTextAt?: ((t: number) => string | undefined) | null,
+): Promise<SampleAnalysis[]> {
   const out: SampleAnalysis[] = [];
   const limit = Math.max(1, Math.min(4, os.cpus().length - 1));
   const inflight = new Set<Promise<void>>();
   await streamSampleFrames(file, video, THRESHOLDS.captions.sampleEverySec, async (gray, index, t) => {
     if (t > video.durationSec) return;
     const rect = captionRectAt === null ? null : captionRectAt?.(t);
+    const scheduledText = captionTextAt === null ? null : captionTextAt?.(t) ?? null;
     const region = captionRegion(video.width, video.height, rect);
     // Captions get their own pass over the caption region, so a card is read whatever the ground's tone.
     const job = ocrFrame(gray, video.width, video.height).then(async (words) => {
       const captionWords = region ? await ocrCaptionRegion(gray, video.width, video.height, region) : [];
-      out.push(analyzeSample(words, gray, video.width, video.height, t, rect, captionWords));
+      out.push(analyzeSample(words, gray, video.width, video.height, t, rect, captionWords, scheduledText));
       if (index % 10 === 9) onProgress?.(`ocr ${out.length} samples`);
     });
     const tracked = job.finally(() => inflight.delete(tracked));
@@ -98,12 +133,24 @@ export async function measureRender(file: string, video: VideoFacts, opts: Rende
   opts.onProgress?.("analysing layout");
   const px = await pixelPass(file, video, opts);
   const T = THRESHOLDS;
-  const samples = opts.skipOcr ? [] : await ocrPass(file, video, opts.onProgress, opts.captionRectAt);
+  const samples = opts.skipOcr ? [] : await ocrPass(file, video, opts.onProgress, opts.captionRectAt, opts.captionTextAt);
+  const rawSpikes = hardCuts(px.diffs, px.fps, T.pacing.hardCutDiff);
+  const declaredEditTimes = opts.declaredEditTimes?.filter((t) => Number.isFinite(t) && t > 0) ?? [];
+  const declaredEdits: DeclaredEditsMeasure | undefined = declaredEditTimes.length > 0
+    ? {
+        ...classifyPixelSpikes(rawSpikes, declaredEditTimes, T.cinema.declaredEditToleranceSec),
+        source: opts.declaredEditSource ?? "film",
+      }
+    : undefined;
+  const intraShot = intraShotPersistence(px.grids, px.fps, declaredEditTimes, 0.2, 0.2, T.cinema.declaredEditToleranceSec);
   return {
     persistence: px.persistence,
     stageClearTimes: px.stageClearTimes,
     stage: { measuredSec: px.measuredSec, storyOnly: px.storyOnly, groundLevel: px.groundLevel, captionCardExcluded: px.captionCardExcluded },
-    hardCutTimes: hardCuts(px.diffs, px.fps, T.pacing.hardCutDiff),
+    hardCutTimes: rawSpikes,
+    ...(declaredEdits ? { declaredEdits } : {}),
+    blankRuns: px.blankRuns,
+    intraShotPersistence: intraShot,
     staticRuns: staticRuns(px.diffs, px.fps, T.pacing.staticDiff, T.pacing.staticRunMaxSec),
     meanCoverage: px.coverage.reduce((a, b) => a + b, 0) / Math.max(1, px.coverage.length),
     samples,
