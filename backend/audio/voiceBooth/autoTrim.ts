@@ -9,6 +9,7 @@ import { environment } from "../../env";
 import { execFileSyncBounded } from "../../proc";
 import { analyzeRoom, runAudio } from "./analyzeRoom";
 import { localWhisper } from "./localWhisper";
+import type { VoiceEngine } from "./neuralEnhance";
 import { studioPolish, type PolishMode } from "./studioPolish";
 import { planTrim, RATE, transcriptWords, type KeptSegment, type Span, type Transcript, type TrimReport } from "./trimPlan";
 
@@ -19,6 +20,7 @@ export interface TrimOptions {
   whisper?: boolean;
   polish?: boolean;
   mode?: PolishMode;
+  engine?: VoiceEngine;
 }
 
 // Retain the explicit offline Python fallback for installations without whisper.cpp.
@@ -105,7 +107,7 @@ export function autoTrim(input: string, output: string, options: TrimOptions = {
       "-map", `[mix${report.keptSegments.length - 1}]`, "-c:a", ...codec, edit]);
     if (options.polish) {
       const originalRange = report.trimmedSilenceSec > 0 ? analyzeRoom(wav).lraLu : undefined;
-      studioPolish(edit, target, options.mode, originalRange);
+      report.polishBackend = studioPolish(edit, target, options.mode, originalRange, options.engine).backend;
     } else fs.renameSync(edit, target);
     return report;
   } finally {

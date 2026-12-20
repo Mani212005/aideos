@@ -6,6 +6,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { analyzeRoom, runAudio, type RoomAnalysis, type Strength } from "./analyzeRoom";
+import { neuralEnhance, type VoiceBackend, type VoiceEngine } from "./neuralEnhance";
 
 export type PolishMode = "adaptive" | "quiet" | "max-dry";
 const profiles = {
@@ -53,7 +54,7 @@ export function masterFilters(gainDb: number, ceilingDb: number, softenPeaks = f
 }
 
 // Verify the decoded delivery file, compensating for lossy overshoot before publishing it.
-export function studioPolish(input: string, output: string, mode: PolishMode = "adaptive", originalLraLu?: number) {
+export function studioPolish(input: string, output: string, mode: PolishMode = "adaptive", originalLraLu?: number, engine: VoiceEngine = "auto") {
   const source = fs.realpathSync(input);
   const target = path.resolve(output);
   if (fs.existsSync(target) && fs.realpathSync(target) === source) throw new Error("Choose a separate output file");
@@ -67,12 +68,17 @@ export function studioPolish(input: string, output: string, mode: PolishMode = "
     const clean = path.join(work, "clean.wav");
     const encoded = path.join(work, "master" + extension);
     const codec = extension === ".mp3" ? ["libmp3lame", "-b:a", "256k"] : ["pcm_s24le"];
-    runAudio(["-v", "error", "-i", source, "-map", "0:a:0", "-map_metadata", "-1",
-      "-af", polishFilters(before, mode), "-c:a", "pcm_f32le", clean]);
+    const device = neuralEnhance(source, clean, engine);
+    if (!device) {
+      runAudio(["-v", "error", "-i", source, "-map", "0:a:0", "-map_metadata", "-1",
+        "-af", polishFilters(before, mode), "-c:a", "pcm_f32le", clean]);
+    }
+    // Give the restored voice extra peak headroom and skip all tonal and dynamics processing.
+    const targetLufs = device ? -15 : -14;
     const measured = analyzeRoom(clean);
-    let gain = -14 - measured.integratedLufs;
+    let gain = targetLufs - measured.integratedLufs;
     let ceiling = extension === ".mp3" ? -1.5 : -1.1;
-    const softenPeaks = measured.truePeakDbtp + gain > ceiling + 3;
+    const softenPeaks = !device && measured.truePeakDbtp + gain > ceiling + 3;
     const best = path.join(work, "verified" + extension);
     let closest: RoomAnalysis | undefined;
     let bestError = Infinity;
@@ -84,7 +90,7 @@ export function studioPolish(input: string, output: string, mode: PolishMode = "
       runAudio(["-v", "error", "-y", "-i", masterSource, "-af", masterFilters(gain, ceiling, softenPeaks), "-c:a", ...codec, encoded]);
       const after = analyzeRoom(encoded);
       // EBU R128 reports tenths. Compare in those units to avoid rejecting -14.3 on rounding.
-      const correction = -140 - Math.round(after.integratedLufs * 10);
+      const correction = targetLufs * 10 - Math.round(after.integratedLufs * 10);
       // Within 0.1 LU of target, prefer the render closer to the original dynamics.
       const error = Math.max(0, Math.abs(correction) - 1);
       if (after.truePeakDbtp <= -1 && (error < bestError || (error === bestError && closest
@@ -112,7 +118,8 @@ export function studioPolish(input: string, output: string, mode: PolishMode = "
     }
     if (!closest) throw new Error("Encoded audio exceeds the -1 dBTP safety ceiling");
     fs.renameSync(best, target);
-    return { before, after: closest, strength };
+    const backend: VoiceBackend = device ?? "ffmpeg";
+    return { before, after: closest, strength, backend };
   } finally {
     fs.rmSync(work, { recursive: true, force: true });
   }

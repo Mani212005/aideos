@@ -7,6 +7,8 @@ import { z } from "zod";
 import { detectFillers } from "../../editContext/detectFillers";
 import type { TranscribedWord } from "../../transcribe";
 
+import type { VoiceBackend } from "./neuralEnhance";
+
 export const RATE = 48000;
 const FADE = 1200;
 const span = z.object({ start: z.number().finite().nonnegative(), end: z.number().finite().positive() });
@@ -22,6 +24,7 @@ export interface KeptSegment extends Span {
   crossfadeSec: number;
 }
 export interface TrimReport {
+  polishBackend?: VoiceBackend;
   transcriptSource?: "supplied" | "whisper-cli" | "faster-whisper" | "silence-only";
   rawDurationSec: number;
   cleanedDurationSec: number;
