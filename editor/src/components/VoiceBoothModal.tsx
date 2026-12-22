@@ -1,16 +1,16 @@
 /**
- * File Description: Guided 4-step Long-to-Short Voice Booth pop-up modal for Studio (script split, teleprompter recording with VU & room noise check, Raw vs Studio Master preview, and Short Reel handoff).
+ * File Description: Guided 4-step Long-to-Short Voice Booth pop-up modal with hands-free continuous voice-tracking teleprompter, WPM cadence fallback, 48 kHz studio mic capture, and Raw vs Studio Master preview.
  * Inputs and outputs: Open film metadata, readOnly flag, and toast callback -> saved raw/master long and short vocal tracks in the active project.
  * Used by: editor/src/App.tsx.
  */
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowRight,
   CheckCircle2,
-  ChevronDown,
-  ChevronUp,
   Mic,
+  Pause,
+  Play,
   RotateCcw,
   Sparkles,
   Square,
@@ -25,6 +25,7 @@ import {
   type TeleprompterLine,
   type VoiceBoothDecks,
 } from "../utils/voiceBoothSplitter";
+import { advanceWordCursor, tokenizeDeck, type TeleprompterToken } from "../utils/teleprompterTracker";
 
 /** Processed audio result returned from POST /api/voice-booth/process. */
 interface ProcessedTake {
@@ -43,7 +44,21 @@ interface ProcessedTake {
   };
 }
 
+/** Minimal browser Web Speech API interface for hands-free live voice tracking. */
+interface BrowserSpeechRecognition {
+  continuous: boolean;
+  interimResults: boolean;
+  lang: string;
+  onresult: ((ev: { results: ArrayLike<{ 0?: { transcript?: string } }> }) => void) | null;
+  onerror: ((ev: { error?: string }) => void) | null;
+  onend: (() => void) | null;
+  start: () => void;
+  stop: () => void;
+}
+
+type SpeechRecognitionCtor = new () => BrowserSpeechRecognition;
 type BoothStep = "setup" | "record-long" | "preview-long" | "record-short" | "preview-short" | "done";
+type TrackingMode = "voice" | "cadence";
 
 /** Props for the Studio Voice Booth pop-up modal. */
 export interface VoiceBoothModalProps {
@@ -54,6 +69,16 @@ export interface VoiceBoothModalProps {
   readOnly: boolean;
   onClose: () => void;
   onNotify: (tone: "success" | "warn" | "danger" | "info", message: string) => void;
+}
+
+// Returns the browser SpeechRecognition constructor when supported (Chrome/Edge/Safari).
+function getSpeechRecognitionCtor(): SpeechRecognitionCtor | null {
+  if (typeof window === "undefined") return null;
+  const win = window as unknown as {
+    SpeechRecognition?: SpeechRecognitionCtor;
+    webkitSpeechRecognition?: SpeechRecognitionCtor;
+  };
+  return win.SpeechRecognition ?? win.webkitSpeechRecognition ?? null;
 }
 
 // Converts a browser Blob or File into a raw base64 string for POST /api/voice-booth/process.
@@ -86,7 +111,7 @@ function formatSec(sec: number): string {
   return mins > 0 ? `${mins}m ${rem}s` : `${rem}s`;
 }
 
-// Guided 4-step Long-to-Short Voice Booth modal with teleprompter, VU meter, room check, and A/B polish preview.
+// Guided 4-step Long-to-Short Voice Booth modal with continuous hands-free karaoke teleprompter and A/B polish preview.
 export function VoiceBoothModal({
   open,
   filmId,
@@ -101,7 +126,15 @@ export function VoiceBoothModal({
   const [decks, setDecks] = useState<VoiceBoothDecks | null>(null);
   const [splitting, setSplitting] = useState(false);
 
-  const [lineIndex, setLineIndex] = useState(0);
+  const speechSupported = useMemo(() => getSpeechRecognitionCtor() !== null, []);
+  const [trackingMode, setTrackingMode] = useState<TrackingMode>(() =>
+    getSpeechRecognitionCtor() ? "voice" : "cadence",
+  );
+  const [cadenceWpm, setCadenceWpm] = useState(165);
+  const [cadencePaused, setCadencePaused] = useState(false);
+  const [voiceTrackActive, setVoiceTrackActive] = useState(false);
+  const [activeWordIndex, setActiveWordIndex] = useState(0);
+
   const [isRecording, setIsRecording] = useState(false);
   const [recordElapsedSec, setRecordElapsedSec] = useState(0);
   const [micLevel, setMicLevel] = useState(0);
@@ -116,18 +149,39 @@ export function VoiceBoothModal({
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const mediaStreamRef = useRef<MediaStream | null>(null);
   const audioCtxRef = useRef<AudioContext | null>(null);
+  const recognitionRef = useRef<BrowserSpeechRecognition | null>(null);
+  const isRecordingRef = useRef(false);
   const rafRef = useRef<number | null>(null);
   const timerRef = useRef<number | null>(null);
   const chunksRef = useRef<Blob[]>([]);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const lineRefs = useRef<Array<HTMLDivElement | null>>([]);
+  const lastScrolledLineRef = useRef<number>(-1);
+
+  const activeTakeKind: "long" | "short" = step === "record-short" || step === "preview-short" ? "short" : "long";
+  const activeDeck: TeleprompterLine[] = useMemo(
+    () => (activeTakeKind === "short" ? (decks?.shortDeck ?? []) : (decks?.longDeck ?? [])),
+    [activeTakeKind, decks],
+  );
+  const tokens: TeleprompterToken[] = useMemo(() => tokenizeDeck(activeDeck), [activeDeck]);
+  const tokensByLine = useMemo(() => {
+    const grouped: TeleprompterToken[][] = activeDeck.map(() => []);
+    for (const tok of tokens) {
+      if (grouped[tok.lineIndex]) grouped[tok.lineIndex].push(tok);
+    }
+    return grouped;
+  }, [activeDeck, tokens]);
+  const activeLineIndex = tokens[activeWordIndex]?.lineIndex ?? 0;
 
   // Sync script text when opening the modal for a film.
   useEffect(() => {
     if (!open) return;
     setStep("setup");
-    setLineIndex(0);
+    setActiveWordIndex(0);
+    lastScrolledLineRef.current = -1;
     setMicError(null);
     setCompareMode("master");
+    setCadencePaused(false);
     if (initialScript.trim()) {
       setScriptText(initialScript);
       setDecks(splitScriptIntoDecks(initialScript));
@@ -145,8 +199,99 @@ export function VoiceBoothModal({
     }
   }, [open, filmId, initialScript]);
 
-  // Tears down active microphone stream, analyser RAF loop, and recording timer.
+  // Smoothly keeps the currently spoken line centered in the teleprompter viewport with zero clicks.
+  useEffect(() => {
+    if (step !== "record-long" && step !== "record-short") return;
+    if (lastScrolledLineRef.current === activeLineIndex) return;
+    lastScrolledLineRef.current = activeLineIndex;
+    const node = lineRefs.current[activeLineIndex];
+    if (node && typeof node.scrollIntoView === "function") {
+      node.scrollIntoView({ behavior: "smooth", block: "center" });
+    }
+  }, [step, activeLineIndex]);
+
+  // Stops live browser SpeechRecognition cleanly.
+  const stopVoiceTracking = useCallback(() => {
+    const rec = recognitionRef.current;
+    recognitionRef.current = null;
+    if (rec) {
+      rec.onend = null;
+      rec.onresult = null;
+      rec.onerror = null;
+      try {
+        rec.stop();
+      } catch {
+        // Ignore already-stopped recognition instances.
+      }
+    }
+    setVoiceTrackActive(false);
+  }, []);
+
+  // Starts continuous browser SpeechRecognition matched forward-only against the teleprompter script tokens.
+  const startVoiceTracking = useCallback(() => {
+    stopVoiceTracking();
+    const Ctor = getSpeechRecognitionCtor();
+    if (!Ctor) {
+      setTrackingMode("cadence");
+      return;
+    }
+    try {
+      const rec = new Ctor();
+      rec.continuous = true;
+      rec.interimResults = true;
+      rec.lang = "en-US";
+      rec.onresult = (ev) => {
+        let combined = "";
+        for (let i = Math.max(0, ev.results.length - 3); i < ev.results.length; i++) {
+          const part = ev.results[i]?.[0]?.transcript;
+          if (part) combined += ` ${part}`;
+        }
+        const trimmed = combined.trim();
+        if (!trimmed) return;
+        setActiveWordIndex((prev) => advanceWordCursor(tokens, prev, trimmed));
+      };
+      rec.onerror = (ev) => {
+        if (ev.error === "not-allowed" || ev.error === "service-not-allowed") {
+          setTrackingMode("cadence");
+          setVoiceTrackActive(false);
+        }
+      };
+      rec.onend = () => {
+        // Auto-restart seamlessly if the browser pauses recognition mid-take.
+        if (isRecordingRef.current && recognitionRef.current === rec) {
+          try {
+            rec.start();
+          } catch {
+            setVoiceTrackActive(false);
+          }
+        } else {
+          setVoiceTrackActive(false);
+        }
+      };
+      recognitionRef.current = rec;
+      rec.start();
+      setVoiceTrackActive(true);
+    } catch {
+      setTrackingMode("cadence");
+      setVoiceTrackActive(false);
+    }
+  }, [stopVoiceTracking, tokens]);
+
+  // Runs smooth WPM cadence auto-scroll when in fallback cadence mode while recording.
+  useEffect(() => {
+    if ((step !== "record-long" && step !== "record-short") || !isRecording) return;
+    if (trackingMode !== "cadence" || cadencePaused || tokens.length === 0) return;
+    const msPerWord = Math.max(180, Math.round(60_000 / Math.max(80, cadenceWpm)));
+    const id = window.setInterval(() => {
+      setActiveWordIndex((prev) => Math.min(tokens.length - 1, prev + 1));
+    }, msPerWord);
+    return () => window.clearInterval(id);
+  }, [step, isRecording, trackingMode, cadencePaused, cadenceWpm, tokens.length]);
+
+  // Tears down active microphone stream, analyser RAF loop, speech recognition, and recording timer.
   const stopAudioHardware = useCallback(() => {
+    isRecordingRef.current = false;
+    stopVoiceTracking();
     if (rafRef.current !== null) {
       cancelAnimationFrame(rafRef.current);
       rafRef.current = null;
@@ -164,7 +309,7 @@ export function VoiceBoothModal({
       mediaStreamRef.current = null;
     }
     setMicLevel(0);
-  }, []);
+  }, [stopVoiceTracking]);
 
   // Clean up mic hardware whenever modal closes or unmounts.
   useEffect(() => {
@@ -239,14 +384,11 @@ export function VoiceBoothModal({
     [filmId, roomNoiseMode, onNotify],
   );
 
-  const activeTakeKind: "long" | "short" = step === "record-short" || step === "preview-short" ? "short" : "long";
-  const activeDeck: TeleprompterLine[] =
-    activeTakeKind === "short" ? (decks?.shortDeck ?? []) : (decks?.longDeck ?? []);
-
-  // Starts browser microphone capture with live VU meter and automatic room-noise detection.
+  // Starts full-bandwidth 48 kHz studio mic capture with VU meter, room-noise check, and live voice tracking.
   const startRecording = useCallback(async () => {
     if (readOnly || isRecording || processing) return;
     setMicError(null);
+    setCadencePaused(false);
     try {
       if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
         throw new Error("Microphone recording is unavailable in this browser. Use Upload Audio below.");
@@ -276,8 +418,7 @@ export function VoiceBoothModal({
         let sumSq = 0;
         for (let i = 0; i < samples.length; i++) sumSq += samples[i] * samples[i];
         const rms = Math.sqrt(sumSq / samples.length);
-        const normalized = Math.min(1, rms * 6.5);
-        setMicLevel(normalized);
+        setMicLevel(Math.min(1, rms * 6.5));
         if (noiseFloorReadings.length < 18) {
           noiseFloorReadings.push(rms);
           if (noiseFloorReadings.length === 18) {
@@ -303,8 +444,10 @@ export function VoiceBoothModal({
       };
 
       recorder.start();
+      isRecordingRef.current = true;
       setIsRecording(true);
       setRecordElapsedSec(0);
+      if (trackingMode === "voice") startVoiceTracking();
       timerRef.current = window.setInterval(() => {
         setRecordElapsedSec((prev) => prev + 1);
       }, 1000);
@@ -313,9 +456,9 @@ export function VoiceBoothModal({
       setIsRecording(false);
       setMicError(err instanceof Error ? err.message : "Microphone permission denied. Use Upload Audio below.");
     }
-  }, [readOnly, isRecording, processing, stopAudioHardware, uploadAndProcessTake, activeTakeKind]);
+  }, [readOnly, isRecording, processing, stopAudioHardware, uploadAndProcessTake, activeTakeKind, trackingMode, startVoiceTracking]);
 
-  // Stops the active MediaRecorder session and triggers processing.
+  // Stops the active MediaRecorder session and triggers auto-clean + Studio Polish.
   const stopRecording = useCallback(() => {
     const rec = mediaRecorderRef.current;
     if (rec && rec.state !== "inactive") {
@@ -326,7 +469,7 @@ export function VoiceBoothModal({
     }
   }, [stopAudioHardware]);
 
-  // Handles keyboard shortcuts (Space = next line, ArrowUp/Down = step, R = record/stop, Escape = close).
+  // Handles keyboard shortcuts (R = record/stop, Space = pause/resume cadence scroll, Escape = close).
   useEffect(() => {
     if (!open) return;
     const onKeyDown = (ev: KeyboardEvent) => {
@@ -339,12 +482,9 @@ export function VoiceBoothModal({
       if (inInput) return;
       if (step !== "record-long" && step !== "record-short") return;
 
-      if (ev.code === "Space" || ev.key === "ArrowDown") {
+      if (ev.code === "Space" && trackingMode === "cadence") {
         ev.preventDefault();
-        setLineIndex((i) => Math.min(Math.max(0, activeDeck.length - 1), i + 1));
-      } else if (ev.key === "ArrowUp") {
-        ev.preventDefault();
-        setLineIndex((i) => Math.max(0, i - 1));
+        setCadencePaused((p) => !p);
       } else if (ev.key === "r" || ev.key === "R") {
         ev.preventDefault();
         if (isRecording) stopRecording();
@@ -353,14 +493,11 @@ export function VoiceBoothModal({
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [open, step, isRecording, processing, activeDeck.length, startRecording, stopRecording, onClose]);
+  }, [open, step, isRecording, processing, trackingMode, startRecording, stopRecording, onClose]);
 
   if (!open) return null;
 
-  const currentLine = activeDeck[lineIndex] ?? null;
-  const nextLine = activeDeck[lineIndex + 1] ?? null;
   const previewTake = step === "preview-short" ? shortTake : longTake;
-
   const stepIndex =
     step === "setup" ? 1
     : step === "record-long" ? 2
@@ -375,9 +512,9 @@ export function VoiceBoothModal({
       className="fixed inset-0 z-50 flex items-center justify-center bg-matte/80 p-4 backdrop-blur-sm"
     >
       <div className="flex max-h-[92vh] w-full max-w-4xl flex-col overflow-hidden rounded-xl border border-line bg-paper text-ink shadow-xl">
-        {/* Header */}
-        <header className="flex shrink-0 items-center justify-between gap-4 border-b border-line bg-paper-2 px-6 py-4">
-          <div className="flex min-w-0 items-center gap-3">
+        {/* Header with explicit flex separation so step pills and X close button never collide */}
+        <header className="flex shrink-0 items-center justify-between gap-3 border-b border-line bg-paper-2 px-5 py-3.5">
+          <div className="flex min-w-0 flex-1 items-center gap-3">
             <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-select-tint text-select">
               <Mic className="h-5 w-5" />
             </span>
@@ -385,39 +522,42 @@ export function VoiceBoothModal({
               <h2 className="truncate font-title text-base font-semibold text-ink">
                 Voice Booth - {filmTitle || filmId}
               </h2>
-              <p className="text-xs text-ink-soft">
-                Guided Long-to-Short recording with adaptive Studio Polish
+              <p className="truncate text-xs text-ink-soft">
+                Hands-free Long-to-Short teleprompter with Studio Polish
               </p>
             </div>
           </div>
 
-          <div className="hidden items-center gap-1.5 sm:flex">
-            {[
-              { n: 1, label: "1. Split" },
-              { n: 2, label: "2. Long Take" },
-              { n: 3, label: "3. Polish" },
-              { n: 4, label: "4. Short Reel" },
-            ].map((item) => (
-              <Badge
-                key={item.n}
-                tone={stepIndex === item.n ? "select" : stepIndex > item.n ? "success" : "quiet"}
-              >
-                {item.label}
-              </Badge>
-            ))}
-          </div>
+          <div className="flex shrink-0 items-center gap-2">
+            <div className="hidden shrink-0 items-center gap-1.5 whitespace-nowrap md:flex">
+              {[
+                { n: 1, label: "1. Split" },
+                { n: 2, label: "2. Long" },
+                { n: 3, label: "3. Polish" },
+                { n: 4, label: "4. Short Reel" },
+              ].map((item) => (
+                <Badge
+                  key={item.n}
+                  tone={stepIndex === item.n ? "select" : stepIndex > item.n ? "success" : "quiet"}
+                >
+                  {item.label}
+                </Badge>
+              ))}
+            </div>
 
-          <Button
-            tone="ghost"
-            size="sm"
-            iconOnly
-            onClick={onClose}
-            disabled={isRecording || processing}
-            aria-label="Close Voice Booth"
-            title="Close Voice Booth"
-          >
-            <X className="h-4 w-4" />
-          </Button>
+            <Button
+              tone="ghost"
+              size="sm"
+              iconOnly
+              className="ml-1 shrink-0"
+              onClick={onClose}
+              disabled={isRecording || processing}
+              aria-label="Close Voice Booth"
+              title="Close Voice Booth"
+            >
+              <X className="h-4 w-4" />
+            </Button>
+          </div>
         </header>
 
         {/* Body */}
@@ -454,7 +594,6 @@ export function VoiceBoothModal({
 
               {decks && decks.longDeck.length > 0 ? (
                 <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-                  {/* Take 1: Long Script Deck */}
                   <div className="flex flex-col gap-3 rounded-lg border border-line bg-paper-2 p-4">
                     <div className="flex items-center justify-between">
                       <div>
@@ -477,7 +616,6 @@ export function VoiceBoothModal({
                     </ol>
                   </div>
 
-                  {/* Take 2: Short Reel Deck */}
                   <div className="flex flex-col gap-3 rounded-lg border border-line bg-paper-2 p-4">
                     <div className="flex items-center justify-between">
                       <div>
@@ -502,17 +640,17 @@ export function VoiceBoothModal({
                 </div>
               ) : (
                 <div className="rounded-lg border border-dashed border-line bg-sunken p-6 text-center text-sm text-ink-soft">
-                  Paste your script above to generate single-breath teleprompter decks for both Long and Short takes.
+                  Paste your script above to generate continuous teleprompter decks for both Long and Short takes.
                 </div>
               )}
             </div>
           )}
 
           {(step === "record-long" || step === "record-short") && (
-            <div className="flex flex-col gap-5">
-              {/* Top status strip: Take indicator + Room Noise Check + Live VU Meter */}
+            <div className="flex flex-col gap-4">
+              {/* Top status strip: Take indicator + Room Noise + Tracking Mode + Live VU Meter */}
               <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-line bg-paper-2 px-4 py-3">
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                   <Badge tone={activeTakeKind === "long" ? "select" : "warn"}>
                     {activeTakeKind === "long" ? "Take 1: Long Script" : "Take 2: Short Reel"}
                   </Badge>
@@ -524,11 +662,28 @@ export function VoiceBoothModal({
                   >
                     {roomNoiseMode === "quiet" ? "Quiet Room" : "Busy Room - Adaptive Cleanup Ready"}
                   </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const next: TrackingMode = trackingMode === "voice" ? "cadence" : "voice";
+                      setTrackingMode(next);
+                      if (isRecording) {
+                        if (next === "voice") startVoiceTracking();
+                        else stopVoiceTracking();
+                      }
+                    }}
+                    className="rounded-md border border-line bg-sunken px-2.5 py-1 text-xs font-medium text-ink transition hover:bg-sunken-2"
+                    title="Switch between live voice-tracking highlight and smooth WPM auto-scroll"
+                  >
+                    {trackingMode === "voice"
+                      ? (voiceTrackActive ? "Live Voice Tracking: On" : speechSupported ? "Voice Tracking Ready" : "Voice Tracking Unavailable")
+                      : `Auto-Scroll: ${cadenceWpm} WPM`}
+                  </button>
                 </div>
 
                 <div className="flex items-center gap-3">
-                  <span className="text-xs font-medium text-ink-soft">Mic Level</span>
-                  <div className="h-2.5 w-32 overflow-hidden rounded-full bg-sunken-2">
+                  <span className="text-xs font-medium text-ink-soft">Mic</span>
+                  <div className="h-2.5 w-28 overflow-hidden rounded-full bg-sunken-2">
                     <div
                       className="h-full rounded-full bg-success transition-all duration-75"
                       style={{ width: `${Math.round(micLevel * 100)}%` }}
@@ -542,53 +697,108 @@ export function VoiceBoothModal({
                 </div>
               </div>
 
-              {/* Distraction-free high-contrast teleprompter stage */}
-              <div className="flex min-h-[260px] flex-col items-center justify-center gap-5 rounded-xl bg-matte px-8 py-10 text-center text-matte-text">
-                {currentLine ? (
-                  <>
-                    <Badge tone={cueBadgeTone(currentLine.cue)}>{currentLine.cue}</Badge>
-                    <p className="max-w-2xl font-title text-2xl font-semibold leading-snug text-matte-text sm:text-3xl">
-                      {currentLine.text}
-                    </p>
-                    <p className="max-w-xl text-base text-matte-text/50">
-                      {nextLine ? nextLine.text : "End of deck - hit Stop when finished."}
-                    </p>
-                  </>
+              {/* Optional WPM Cadence controls when Auto-Scroll fallback is active */}
+              {trackingMode === "cadence" && (
+                <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-line bg-sunken px-4 py-2 text-xs text-ink">
+                  <div className="flex items-center gap-3">
+                    <span className="font-medium text-ink-soft">Scroll Speed</span>
+                    <input
+                      type="range"
+                      min={110}
+                      max={220}
+                      step={5}
+                      value={cadenceWpm}
+                      onChange={(ev) => setCadenceWpm(Number(ev.target.value))}
+                      aria-label="Teleprompter WPM speed"
+                      className="w-32 accent-primary"
+                    />
+                    <span className="font-mono tabular-nums">{cadenceWpm} WPM</span>
+                  </div>
+                  <Button
+                    size="sm"
+                    tone="ghost"
+                    onClick={() => setCadencePaused((p) => !p)}
+                    disabled={!isRecording}
+                  >
+                    {cadencePaused ? <Play className="h-3.5 w-3.5" /> : <Pause className="h-3.5 w-3.5" />}
+                    <span>{cadencePaused ? "Resume (Space)" : "Pause (Space)"}</span>
+                  </Button>
+                </div>
+              )}
+
+              {/* Continuous full-script hands-free karaoke teleprompter */}
+              <div
+                aria-label="Continuous teleprompter script"
+                className="h-[340px] overflow-y-auto scroll-smooth rounded-xl bg-matte px-8 py-12 text-matte-text sm:h-[380px]"
+              >
+                {activeDeck.length > 0 ? (
+                  <div className="mx-auto flex max-w-2xl flex-col gap-8">
+                    {activeDeck.map((line, lIdx) => {
+                      const lineTokens = tokensByLine[lIdx] ?? [];
+                      const isCurrentLine = lIdx === activeLineIndex;
+                      const isPastLine = lIdx < activeLineIndex;
+                      return (
+                        <div
+                          key={line.id}
+                          ref={(el) => {
+                            lineRefs.current[lIdx] = el;
+                          }}
+                          className={`flex flex-col gap-2 rounded-lg px-4 py-3 transition-opacity duration-200 ${
+                            isCurrentLine ? "bg-matte-text/5" : isPastLine ? "opacity-55" : "opacity-95"
+                          }`}
+                        >
+                          <div>
+                            <Badge tone={cueBadgeTone(line.cue)}>{line.cue}</Badge>
+                          </div>
+                          <p className="font-title text-2xl font-medium leading-loose tracking-normal sm:text-3xl sm:leading-loose">
+                            {lineTokens.map((tok) => {
+                              const isCurrentWord = tok.globalIndex === activeWordIndex;
+                              const isSpoken = tok.globalIndex < activeWordIndex;
+                              return (
+                                <span
+                                  key={tok.globalIndex}
+                                  onClick={() => {
+                                    if (!isRecording) setActiveWordIndex(tok.globalIndex);
+                                  }}
+                                  className={`mr-2 inline-block rounded px-1 transition-colors duration-150 ${
+                                    isCurrentWord
+                                      ? "bg-primary text-primary-ink shadow-sm"
+                                      : isSpoken
+                                        ? "text-matte-text/35"
+                                        : "text-matte-text"
+                                  } ${isRecording ? "" : "cursor-pointer hover:bg-matte-text/10"}`}
+                                >
+                                  {tok.display}
+                                </span>
+                              );
+                            })}
+                          </p>
+                        </div>
+                      );
+                    })}
+                  </div>
                 ) : (
-                  <p className="text-sm text-matte-text/70">No lines in deck.</p>
+                  <p className="text-center text-sm text-matte-text/70">No lines in deck.</p>
                 )}
               </div>
 
-              {/* Reassuring creator hint + line navigation */}
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <p className="text-xs text-ink-soft">
-                  Stumbled? Don't stop - pause half a second and repeat the line. Shortcuts: <kbd className="rounded border border-line bg-sunken px-1.5 py-0.5 font-mono text-xs">Space</kbd> next line, <kbd className="rounded border border-line bg-sunken px-1.5 py-0.5 font-mono text-xs">R</kbd> record/stop.
+              {/* Reassuring hands-free hint + reset-to-top button */}
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-ink-soft">
+                <p>
+                  Hands-free mode: just speak naturally - no clicking needed. Stumbled? Pause half a second and repeat the line.
                 </p>
-                <div className="flex items-center gap-1.5">
-                  <span className="font-mono text-xs text-ink-soft tabular-nums">
-                    Line {Math.min(activeDeck.length, lineIndex + 1)} / {activeDeck.length}
-                  </span>
-                  <Button
-                    size="sm"
-                    tone="ghost"
-                    iconOnly
-                    onClick={() => setLineIndex((i) => Math.max(0, i - 1))}
-                    disabled={lineIndex <= 0}
-                    aria-label="Previous line"
-                  >
-                    <ChevronUp className="h-4 w-4" />
-                  </Button>
-                  <Button
-                    size="sm"
-                    tone="ghost"
-                    iconOnly
-                    onClick={() => setLineIndex((i) => Math.min(Math.max(0, activeDeck.length - 1), i + 1))}
-                    disabled={lineIndex >= activeDeck.length - 1}
-                    aria-label="Next line"
-                  >
-                    <ChevronDown className="h-4 w-4" />
-                  </Button>
-                </div>
+                <Button
+                  size="sm"
+                  tone="ghost"
+                  disabled={activeWordIndex === 0}
+                  onClick={() => {
+                    lastScrolledLineRef.current = -1;
+                    setActiveWordIndex(0);
+                  }}
+                >
+                  <RotateCcw className="h-3.5 w-3.5" />
+                  <span>Reset to Top</span>
+                </Button>
               </div>
 
               {micError && (
@@ -660,7 +870,6 @@ export function VoiceBoothModal({
                 <Badge tone="success">Saved to Project</Badge>
               </div>
 
-              {/* Before / After metrics */}
               <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
                 <div className="rounded-lg border border-line bg-paper-2 p-3">
                   <p className="text-xs text-ink-soft">Raw to Clean</p>
@@ -688,7 +897,6 @@ export function VoiceBoothModal({
                 </div>
               </div>
 
-              {/* Raw vs Studio Master A/B Player */}
               <div className="flex flex-col gap-3 rounded-xl border border-line bg-paper-2 p-5">
                 <div className="flex items-center justify-between gap-3">
                   <div className="flex items-center gap-2 text-sm font-semibold text-ink">
@@ -731,7 +939,7 @@ export function VoiceBoothModal({
                 Both Mastered Vocal Tracks Ready
               </h3>
               <p className="max-w-md text-sm text-ink-soft">
-                Your Long Script (`voiceover.wav`) and Short Reel (`reel/voiceover.wav`) takes are cleaned, broadcast-leveled, and saved inside the project ready for rendering.
+                Your Long Script (voiceover.wav) and Short Reel (reel/voiceover.wav) takes are cleaned, broadcast-leveled, and saved inside the project ready for rendering.
               </p>
               <div className="mt-2 flex flex-wrap justify-center gap-3">
                 {longTake && (
@@ -754,13 +962,14 @@ export function VoiceBoothModal({
           {step === "setup" && (
             <>
               <span className="text-xs text-ink-soft">
-                Record both Long and Short takes in one calm session.
+                Record both Long and Short takes hands-free in one calm session.
               </span>
               <Button
                 tone="primary"
                 disabled={readOnly || !decks || decks.longDeck.length === 0}
                 onClick={() => {
-                  setLineIndex(0);
+                  lastScrolledLineRef.current = -1;
+                  setActiveWordIndex(0);
                   setStep("record-long");
                 }}
               >
@@ -786,7 +995,8 @@ export function VoiceBoothModal({
               <Button
                 tone="ghost"
                 onClick={() => {
-                  setLineIndex(0);
+                  lastScrolledLineRef.current = -1;
+                  setActiveWordIndex(0);
                   setStep("record-long");
                 }}
               >
@@ -796,7 +1006,8 @@ export function VoiceBoothModal({
               <Button
                 tone="primary"
                 onClick={() => {
-                  setLineIndex(0);
+                  lastScrolledLineRef.current = -1;
+                  setActiveWordIndex(0);
                   setStep("record-short");
                 }}
               >
@@ -826,7 +1037,8 @@ export function VoiceBoothModal({
               <Button
                 tone="ghost"
                 onClick={() => {
-                  setLineIndex(0);
+                  lastScrolledLineRef.current = -1;
+                  setActiveWordIndex(0);
                   setStep("record-short");
                 }}
               >

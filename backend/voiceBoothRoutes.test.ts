@@ -14,6 +14,7 @@ import test from "node:test";
 import { encodeWav } from "./pcm";
 import { resolvePackageDir } from "./videoPackageLoader";
 import { handleVoiceBoothRoute } from "./preview/voiceBoothRoutes";
+import { advanceWordCursor, normalizeSpokenWord, tokenizeDeck, wordsMatchFuzzy } from "../editor/src/utils/teleprompterTracker";
 import { splitScriptIntoDecks } from "../editor/src/utils/voiceBoothSplitter";
 
 // Synthesizes a 48 kHz mono WAV buffer with leading silence, speech-band burst, mid pause, and second burst.
@@ -156,4 +157,38 @@ test("Voice Booth API routes split scripts, process Long and Short takes with ad
     audioBase64: wavBase64,
   });
   assert.equal(badFilm.status, 400);
+});
+
+test("teleprompterTracker advances forward-only with fuzzy matching and never stalls or jumps backward", () => {
+  const decks = splitScriptIntoDecks(
+    "Hello, my name is Mani.\nModern AI knows where each word sits by spinning it like a clock hand.",
+  );
+  const tokens = tokenizeDeck(decks.longDeck);
+  assert.ok(tokens.length >= 18);
+  assert.equal(normalizeSpokenWord("Hello,"), "hello");
+  assert.equal(wordsMatchFuzzy("spining", "spinning"), true);
+  assert.equal(wordsMatchFuzzy("clock", "rabbit"), false);
+
+  let cursor = 0;
+  cursor = advanceWordCursor(tokens, cursor, "Hello my name");
+  assert.equal(tokens[cursor].normalized, "name");
+
+  cursor = advanceWordCursor(tokens, cursor, "name is Mani");
+  assert.equal(tokens[cursor].normalized, "mani");
+
+  // Repeating an earlier word must never move the cursor backward.
+  const afterRepeat = advanceWordCursor(tokens, cursor, "Hello my name");
+  assert.equal(afterRepeat, cursor);
+
+  // Minor speech recognition typo ("spining" -> "spinning") still advances cleanly inside lookahead.
+  cursor = advanceWordCursor(tokens, cursor, "modern ai knows where each word sits by spining");
+  assert.equal(tokens[cursor].normalized, "spinning");
+
+  // Common stop word ("the" / "a") alone should not jump far ahead prematurely.
+  const beforeStop = cursor;
+  assert.equal(advanceWordCursor(tokens, beforeStop, "a"), beforeStop);
+
+  // Advancing to the end lands cleanly on the final token.
+  cursor = advanceWordCursor(tokens, cursor, "like a clock hand");
+  assert.equal(cursor, tokens.length - 1);
 });
