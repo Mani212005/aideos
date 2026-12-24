@@ -1,7 +1,7 @@
 /**
  * File Description: Discover an offline whisper.cpp installation and align its word output to local speech.
  * Inputs and outputs: Decoded WAV and measured pauses -> word timings, or undefined when unavailable (with the reason from localWhisperStatus).
- * Used by: Voice Booth autoTrim and backend/preview/voiceBoothRoutes.ts.
+ * Used by: Voice Booth autoTrim and followVoice, backend/preview/voiceBoothRoutes.ts.
  */
 import fs from "node:fs";
 import os from "node:os";
@@ -83,14 +83,14 @@ export interface LocalWhisperStatus {
   reason?: string;
 }
 
-// Finds whisper-cli and a cached model without running anything; tests never use a real recognizer.
-export function localWhisperStatus(): LocalWhisperStatus {
+// Finds a whisper.cpp tool and a cached model without running anything; tests never use a real recognizer.
+export function localWhisperStatus(tool: "whisper-cli" | "whisper-server" = "whisper-cli"): LocalWhisperStatus {
   if (environment.NODE_TEST_CONTEXT || environment.NODE_ENV === "test") return { reason: "local speech recognition is not used in tests" };
   const dirs = [...(environment.PATH ?? "").split(path.delimiter).filter(Boolean), "/opt/homebrew/bin"];
-  const binary = dirs.map((dir) => path.join(dir, "whisper-cli")).find((file) => available(file, fs.constants.X_OK));
-  if (!binary) return { reason: "whisper-cli is not installed on this machine" };
+  const binary = dirs.map((dir) => path.join(dir, tool)).find((file) => available(file, fs.constants.X_OK));
+  if (!binary) return { reason: `${tool} is not installed on this machine` };
   const model = cachedModel(os.homedir(), environment.AIDEOS_WHISPER_MODEL);
-  if (!model) return { binary, reason: "whisper-cli has no cached model on this machine" };
+  if (!model) return { binary, reason: `${tool} has no cached model on this machine` };
   return { binary, model };
 }
 

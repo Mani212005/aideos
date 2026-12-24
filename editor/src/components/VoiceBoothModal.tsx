@@ -1,5 +1,5 @@
 /**
- * File Description: Guided 4-step Long-to-Short Voice Booth pop-up modal with hands-free continuous voice-tracking teleprompter, WPM cadence fallback, 48 kHz studio mic capture, Raw vs Studio Master preview with what the cleanup really did and measured before/after levels, and a cleaned copy of the film's current narration.
+ * File Description: Guided 4-step Long-to-Short Voice Booth pop-up modal with a hands-free teleprompter that follows the voice on this computer (or through the browser's speech service when chosen), WPM cadence scrolling, 48 kHz studio mic capture, Raw vs Studio Master preview with what the cleanup really did and measured before/after levels, and a cleaned copy of the film's current narration.
  * Inputs and outputs: Open film metadata, readOnly flag, and toast callback -> every take (and every cleaned narration copy) saved under its own name, and the film's narration changed only by the explicit "Use for <film>" action.
  * Used by: editor/src/App.tsx.
  */
@@ -25,6 +25,7 @@ import {
   type TeleprompterLine,
   type VoiceBoothDecks,
 } from "../utils/voiceBoothSplitter";
+import { followVoiceOnDevice, getReadyToFollow, readFollowStatus, type FollowStatus } from "../utils/followVoice";
 import { advanceWordCursor, tokenizeDeck, type TeleprompterToken } from "../utils/teleprompterTracker";
 
 /** Measured cleanliness of one file (noise floor, breath level, cut discontinuity) as the server reports it. */
@@ -90,7 +91,15 @@ interface BrowserSpeechRecognition {
 
 type SpeechRecognitionCtor = new () => BrowserSpeechRecognition;
 type BoothStep = "setup" | "record-long" | "preview-long" | "record-short" | "preview-short" | "done";
-type TrackingMode = "voice" | "cadence";
+/** How the teleprompter moves: on-device listening, the browser's cloud speech service, or a fixed speed. */
+type TrackingMode = "device" | "browser" | "cadence";
+
+/** The choices as the page names them, each with a plain statement of where the voice goes. */
+const TRACKING_CHOICES: Array<{ mode: TrackingMode; label: string; privacy: string }> = [
+  { mode: "device", label: "Follow on this computer", privacy: "Follows your voice on this computer. For this, your voice is not sent to the internet." },
+  { mode: "browser", label: "Follow with browser service", privacy: "Your browser sends your microphone audio to its speech service while you record. In Chrome that is Google." },
+  { mode: "cadence", label: "Scroll at a set speed", privacy: "Scrolls at the speed you set. It does not listen to your voice." },
+];
 
 /** Props for the Studio Voice Booth pop-up modal. */
 export interface VoiceBoothModalProps {
@@ -159,9 +168,12 @@ export function VoiceBoothModal({
   const [splitting, setSplitting] = useState(false);
 
   const speechSupported = useMemo(() => getSpeechRecognitionCtor() !== null, []);
-  const [trackingMode, setTrackingMode] = useState<TrackingMode>(() =>
-    getSpeechRecognitionCtor() ? "voice" : "cadence",
-  );
+  // Scrolls at a set speed until the Studio says whether it can listen on this computer, so no audio leaves by default meanwhile.
+  const [trackingMode, setTrackingMode] = useState<TrackingMode>("cadence");
+  const [followStatus, setFollowStatus] = useState<FollowStatus | null>(null);
+  const [followError, setFollowError] = useState<string | null>(null);
+  const trackingChosenRef = useRef(false);
+  const stopFollowRef = useRef<(() => void) | null>(null);
   const [cadenceWpm, setCadenceWpm] = useState(165);
   const [cadencePaused, setCadencePaused] = useState(false);
   const [voiceTrackActive, setVoiceTrackActive] = useState(false);
@@ -246,8 +258,33 @@ export function VoiceBoothModal({
     }
   }, [step, activeLineIndex]);
 
-  // Stops live browser SpeechRecognition cleanly.
+  // Picks the default once per opening: follow on this computer when it can, else scroll at a set speed. The browser service sends audio away, so only the reader turns it on.
+  useEffect(() => {
+    if (!open) return;
+    let current = true;
+    void readFollowStatus().then((status) => {
+      if (!current) return;
+      setFollowStatus(status);
+      if (trackingChosenRef.current || isRecordingRef.current) return;
+      setTrackingMode(status.available ? "device" : "cadence");
+    });
+    return () => {
+      current = false;
+    };
+  }, [open]);
+
+  // Loads the on-device recognizer as soon as the recording step opens; a failure is reported when the take starts.
+  useEffect(() => {
+    if (!open || trackingMode !== "device" || (step !== "record-long" && step !== "record-short")) return;
+    const abort = new AbortController();
+    void getReadyToFollow(abort.signal).catch(() => {});
+    return () => abort.abort();
+  }, [open, step, trackingMode]);
+
+  // Stops whichever live voice tracking is running.
   const stopVoiceTracking = useCallback(() => {
+    stopFollowRef.current?.();
+    stopFollowRef.current = null;
     const rec = recognitionRef.current;
     recognitionRef.current = null;
     if (rec) {
@@ -263,9 +300,32 @@ export function VoiceBoothModal({
     setVoiceTrackActive(false);
   }, []);
 
-  // Starts continuous browser SpeechRecognition matched forward-only against the teleprompter script tokens.
-  const startVoiceTracking = useCallback(() => {
+  // Starts following the voice the chosen way, matched forward-only against the teleprompter script tokens. A failure never switches to a service the reader did not choose.
+  const startVoiceTracking = useCallback((mode: TrackingMode) => {
     stopVoiceTracking();
+    setFollowError(null);
+    if (mode === "cadence") return;
+    if (mode === "device") {
+      const stream = mediaStreamRef.current;
+      if (!stream) return;
+      try {
+        stopFollowRef.current = followVoiceOnDevice(
+          stream,
+          () => setVoiceTrackActive(true),
+          (words) => setActiveWordIndex((prev) => advanceWordCursor(tokens, prev, words)),
+          (reason) => {
+            stopFollowRef.current = null;
+            setVoiceTrackActive(false);
+            setTrackingMode("cadence");
+            setFollowError(`Following on this computer stopped (${reason}). The script now scrolls at a set speed. Your recording continues.`);
+          },
+        );
+      } catch (err) {
+        setTrackingMode("cadence");
+        setFollowError(`Following on this computer could not start (${err instanceof Error ? err.message : String(err)}). The script scrolls at a set speed.`);
+      }
+      return;
+    }
     const Ctor = getSpeechRecognitionCtor();
     if (!Ctor) {
       setTrackingMode("cadence");
@@ -543,7 +603,7 @@ export function VoiceBoothModal({
       isRecordingRef.current = true;
       setIsRecording(true);
       setRecordElapsedSec(0);
-      if (trackingMode === "voice") startVoiceTracking();
+      startVoiceTracking(trackingMode);
       timerRef.current = window.setInterval(() => {
         setRecordElapsedSec((prev) => prev + 1);
       }, 1000);
@@ -794,23 +854,6 @@ export function VoiceBoothModal({
                   >
                     {roomNoiseMode === "quiet" ? "Quiet Room" : "Busy Room - Adaptive Cleanup Ready"}
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const next: TrackingMode = trackingMode === "voice" ? "cadence" : "voice";
-                      setTrackingMode(next);
-                      if (isRecording) {
-                        if (next === "voice") startVoiceTracking();
-                        else stopVoiceTracking();
-                      }
-                    }}
-                    className="rounded-md border border-line bg-sunken px-2.5 py-1 text-xs font-medium text-ink transition hover:bg-sunken-2"
-                    title="Switch between live voice-tracking highlight and smooth WPM auto-scroll"
-                  >
-                    {trackingMode === "voice"
-                      ? (voiceTrackActive ? "Live Voice Tracking: On" : speechSupported ? "Voice Tracking Ready" : "Voice Tracking Unavailable")
-                      : `Auto-Scroll: ${cadenceWpm} WPM`}
-                  </button>
                 </div>
 
                 <div className="flex items-center gap-3">
@@ -829,7 +872,44 @@ export function VoiceBoothModal({
                 </div>
               </div>
 
-              {/* Optional WPM Cadence controls when Auto-Scroll fallback is active */}
+              {/* How the script moves, and where the voice goes for it */}
+              <div data-testid="vb-follow" className="flex flex-col gap-2 rounded-lg border border-line bg-paper-2 px-4 py-3">
+                <div role="group" aria-label="How the script follows you" className="flex flex-wrap items-center gap-2">
+                  {TRACKING_CHOICES.map((choice) => {
+                    const unavailable = (choice.mode === "device" && !followStatus?.available) || (choice.mode === "browser" && !speechSupported);
+                    return (
+                      <Button
+                        key={choice.mode}
+                        size="sm"
+                        tone={trackingMode === choice.mode ? "select" : "ghost"}
+                        aria-pressed={trackingMode === choice.mode}
+                        disabled={unavailable}
+                        onClick={() => {
+                          trackingChosenRef.current = true;
+                          setTrackingMode(choice.mode);
+                          if (isRecording) startVoiceTracking(choice.mode);
+                        }}
+                      >
+                        <span>{choice.label}</span>
+                      </Button>
+                    );
+                  })}
+                  {isRecording && trackingMode !== "cadence" && (
+                    <Badge tone={voiceTrackActive ? "success" : "quiet"}>{voiceTrackActive ? "Listening" : "Getting ready"}</Badge>
+                  )}
+                </div>
+                <p data-testid="vb-follow-privacy" className="text-xs text-ink">
+                  {TRACKING_CHOICES.find((choice) => choice.mode === trackingMode)?.privacy}
+                </p>
+                {followStatus && !followStatus.available && (
+                  <p className="text-xs text-ink-soft">
+                    Following on this computer is not available{followStatus.reason ? `: ${followStatus.reason}` : ""}.
+                  </p>
+                )}
+                {followError && <p role="alert" className="text-xs font-semibold text-warn">{followError}</p>}
+              </div>
+
+              {/* Scroll speed, when the script scrolls at a set speed */}
               {trackingMode === "cadence" && (
                 <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-line bg-sunken px-4 py-2 text-xs text-ink">
                   <div className="flex items-center gap-3">
