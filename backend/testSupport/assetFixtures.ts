@@ -63,6 +63,9 @@ export function makeClip(dir: string, name: string, spec: ClipSpec = {}): string
   if (spec.sar) filters.push(`setsar=${spec.sar}`);
   if (spec.interlaced) filters.push("interlace=scan=tff");
   const tags = spec.tags ?? {};
+  // ffmpeg 7 and later take the colour tags from the frames, not from the output options below.
+  const frameTags = [["colorspace", tags.colorspace], ["color_primaries", tags.primaries], ["color_trc", tags.trc], ["range", tags.range]].filter(([, value]) => value);
+  if (frameTags.length) filters.push(`format=${spec.pixFmt ?? "yuv420p"}`, `setparams=${frameTags.map((pair) => pair.join("=")).join(":")}`);
   const codec = spec.codec ?? "libx264";
   const args = ["-f", "lavfi", "-i", source({ size, seconds, rate, quadrants: spec.quadrants ?? false })];
   if (spec.sound) args.push("-f", "lavfi", "-i", `sine=frequency=440:sample_rate=44100:duration=${seconds}`);

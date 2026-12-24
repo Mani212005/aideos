@@ -60,9 +60,15 @@ export function masterSize(video: Pick<MediaVideoStream, "width" | "height" | "s
 }
 
 const MATRICES: Record<string, string> = { bt709: "709", bt470bg: "470bg", smpte170m: "170m", smpte240m: "240m", bt2020nc: "2020_ncl", bt2020c: "2020_cl" };
-const PRIMARIES: Record<string, string> = { bt709: "709", bt470m: "470m", bt470bg: "470bg", smpte170m: "170m", smpte240m: "240m", film: "film", bt2020: "2020" };
+const PRIMARIES: Record<string, string> = { bt709: "709", bt470m: "bt470m", bt470bg: "bt470bg", smpte170m: "170m", smpte240m: "240m", film: "film", bt2020: "2020", smpte431: "smpte431", smpte432: "smpte432" };
 const TRANSFERS: Record<string, string> = { bt709: "709", smpte170m: "601", bt470bg: "601", bt470m: "601", smpte240m: "709", linear: "linear", "bt2020-10": "2020_10", "bt2020-12": "2020_12", smpte2084: "smpte2084", "arib-std-b67": "arib-std-b67", "iec61966-2-1": "iec61966-2-1" };
 const SWSCALE_MATRICES: Record<string, string> = { "709": "bt709", "470bg": "bt470", "170m": "smpte170m", "240m": "smpte240m", "2020_ncl": "bt2020", "2020_cl": "bt2020" };
+
+/** The transfers (as zscale names them) that share BT.709's curve, so a clip tagged with one needs no brightness conversion. */
+const BT709_CURVES = new Set(["709", "601", "2020_10", "2020_12"]);
+
+/** Labels every frame as limited-range BT.709, which the finished picture is. ffmpeg 7 and later take the tags from the frames, not from the output options, and may convert an unlabelled picture. */
+const TAG_BT709 = "setparams=range=tv:color_primaries=bt709:color_trc=bt709:colorspace=bt709";
 
 /** The colour description the stream has when its tags are read the way a player reads them: an untagged clip is BT.709 from 720 rows up and BT.601 below. */
 export function effectiveColor(video: Pick<MediaVideoStream, "height" | "colorSpace" | "colorPrimaries" | "colorTransfer" | "colorRange" | "pixFmt">): { matrix: string; primaries: string; transfer: string; fullRange: boolean } {
@@ -73,6 +79,15 @@ export function effectiveColor(video: Pick<MediaVideoStream, "height" | "colorSp
     transfer: TRANSFERS[video.colorTransfer] ?? (hd ? "709" : "601"),
     fullRange: video.colorRange === "pc" || video.pixFmt.startsWith("yuvj"),
   };
+}
+
+// The step that converts a clip tagged with other primaries or another transfer curve to BT.709 without zscale, from limited-range BT.709-matrix video; nothing when its tags need none.
+function taggedColorSteps(video: MediaVideoStream): string[] {
+  const c = effectiveColor(video);
+  const primaries = video.colorPrimaries !== "unknown" && c.primaries !== "709";
+  const curve = video.colorTransfer !== "unknown" && !BT709_CURVES.has(c.transfer);
+  if (!primaries && !curve) return [];
+  return ["format=yuv444p10le", `colorspace=all=bt709:ispace=bt709:irange=tv:iprimaries=${primaries ? video.colorPrimaries : "bt709"}:itrc=${curve ? video.colorTransfer : "bt709"}:range=tv`];
 }
 
 // Builds the colour part of a filter chain and says which conversion it is; refuses an HDR clip when the host has no zscale.
@@ -93,7 +108,7 @@ function colorStep(video: MediaVideoStream, host: HostFilters): { conversion: Co
     return { conversion: "zscale", steps: [`zscale=tin=${c.transfer}:min=${c.matrix}:pin=${c.primaries}:rin=${c.fullRange ? "pc" : "tv"}:t=709:m=709:p=709:r=tv:d=error_diffusion`, "format=yuv420p"] };
   }
   const matrix = SWSCALE_MATRICES[c.matrix] ?? "bt709";
-  return { conversion: "swscale", steps: [`scale=in_range=${c.fullRange ? "pc" : "tv"}:out_range=tv:in_color_matrix=${matrix}:out_color_matrix=bt709`, "format=yuv420p"] };
+  return { conversion: "swscale", steps: [`scale=in_range=${c.fullRange ? "pc" : "tv"}:out_range=tv:in_color_matrix=${matrix}:out_color_matrix=bt709`, ...taggedColorSteps(video), "format=yuv420p"] };
 }
 
 /**
@@ -115,7 +130,7 @@ export function planVideoMaster(video: MediaVideoStream, limits: AssetLimits, ho
   // Last of the geometry steps: a scale keeps the display aspect by changing the pixel aspect, so square pixels are set after it.
   steps.push("setsar=1");
   const color = colorStep(video, host);
-  steps.push(...color.steps, "format=yuv420p", "setpts=PTS-STARTPTS");
+  steps.push(...color.steps, "format=yuv420p", TAG_BT709, "setpts=PTS-STARTPTS");
   return { width: size.width, height: size.height, rotation: video.rotation, interlaced, hdr: video.hdr, color: color.conversion, filter: steps.join(",") };
 }
 
