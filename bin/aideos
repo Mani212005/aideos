@@ -82,7 +82,7 @@ run_backend() {
 # The banner comes first on every call. A backend command (the calls below that reach run_backend) prints it from its
 # own process; every other call, usage errors included, prints it here.
 case "${1:-}" in
-  review|gate|study|compare|verdict|gemini-review|all-check|cinema|channel|voice-clean|voice-polish) ;;
+  review|gate|study|compare|verdict|gemini-review|all-check|cinema|channel|voice-clean|voice-polish|voice-setup) ;;
   design) case "${2:-}" in check|build|brief) ;; *) load_channel ;; esac ;;
   pictures) case "${2:-}" in status|add|takes|pin-take|exhibit) ;; *) load_channel ;; esac ;;
   blocking) case "${2:-}" in check|render) ;; *) load_channel ;; esac ;;
@@ -97,11 +97,11 @@ esac
 # Reject unknown commands before resolving a checkout or touching Studio state.
 if [ "$#" -gt 0 ]; then
   case "$1" in
-    version|--version|which|exit|stop|down|kill|validate|review|gate|study|compare|verdict|all-check|cinema|channel|design|look|pictures|blocking|assets|clips|character|render|render:reel|reel|studio|test|lint|produce|engine-test|film|direct|mcp|gemini-review|audio|voice-clean|voice-polish|end-card|help|--help|-h)
+    version|--version|which|exit|stop|down|kill|validate|review|gate|study|compare|verdict|all-check|cinema|channel|design|look|pictures|blocking|assets|clips|character|render|render:reel|reel|studio|test|lint|produce|engine-test|film|direct|mcp|gemini-review|audio|voice-clean|voice-polish|voice-setup|end-card|help|--help|-h)
       ;;
     *)
       echo "Error: unknown aideos command '$1'." >&2
-      echo "Commands: exit (stop/down/kill), validate, review, gate, study, compare, verdict, all-check, cinema, channel, design, look, pictures, blocking, assets, clips, character, render, reel, studio, test, lint, produce, engine-test, film, direct, mcp, gemini-review, audio, voice-clean, voice-polish, help" >&2
+      echo "Commands: exit (stop/down/kill), validate, review, gate, study, compare, verdict, all-check, cinema, channel, design, look, pictures, blocking, assets, clips, character, render, reel, studio, test, lint, produce, engine-test, film, direct, mcp, gemini-review, audio, voice-clean, voice-polish, voice-setup, help" >&2
       echo "Run 'aideos help' for usage." >&2
       exit 2
       ;;
@@ -204,6 +204,9 @@ if [ "$#" -gt 0 ]; then
       ;;
     voice-polish)
       export AIDEOS_CALLER_CWD="$PWD"; run_backend voice-polish "$@"
+      ;;
+    voice-setup)
+      run_backend voice-setup "$@"
       ;;
     cinema)
       # aideos cinema render|shot|verify-determinism|hud-sheet <manifest> ...
@@ -419,6 +422,7 @@ if [ "$#" -gt 0 ]; then
       echo "  aideos character sheet <spec>  Render its model sheet, expression sheet and receive stills"
       echo "  aideos voice-clean <input> --out <output>   Trim pauses and timed fillers or retakes"
       echo "  aideos voice-polish <input> --out <output>  Clean and master speech to WAV or MP3"
+      echo "  aideos voice-setup              Install the local voice enhancer the Voice Booth uses (about 1.7 GB)"
       echo "  aideos audio fetch [--item <id>]    Fetch background music and sound effects into shared cache"
       echo "  aideos audio verify [--json]        Verify cached audio against hash locks"
       echo "  aideos audio import <id> <file>     Import manual audio file into shared cache"
