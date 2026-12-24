@@ -10,6 +10,8 @@ File Description: This file defines the core guidelines, coding principles, and 
 - Run `aideos review <slug>` after that.
 - Attach the generated per-format review reports to your handoff.
 - Run `aideos review <slug|mp4>` on any video you make. Attach the report.
+- Run `aideos gate <slug>` before you call a film finished. Only the export gate decides that. Read `docs/EXPORT_GATE.md`.
+- Send every new export path through the gate. A check that did not run is "not checked", never a pass.
 - `aideos review` exits 1 on a failed gate. It exits 2 when it cannot run.
 
 ## Drafts and final export

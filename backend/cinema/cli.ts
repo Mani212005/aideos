@@ -73,11 +73,17 @@ export function registerCinemaCommands(program: Command): void {
           height: opts.height ? Number(opts.height) : undefined,
           generateSheets: opts.sheets,
         });
+        const { formatGateReport, gateCinemaRender } = await import("../exportGate/index.js");
+        const gate = await gateCinemaRender({
+          mp4: res.mp4Path, evidence: res.evidencePath, words: path.join(path.dirname(res.mp4Path), "rendered-words.json"),
+          title: res.timeline.manifest.title, format: res.evidence.width < res.evidence.height ? "reel" : "long",
+        });
         if (opts.json) {
           console.log(
             JSON.stringify(
               {
                 mp4Path: res.mp4Path,
+                gate,
                 evidencePath: res.evidencePath,
                 contactSheetPath: res.contactSheetPath,
                 hudSheetPath: res.hudSheetPath,
@@ -102,6 +108,7 @@ export function registerCinemaCommands(program: Command): void {
           `  HUD check: ${res.hudCheck.passed ? "PASS" : "FAIL"} (captionCollisions=${res.hudCheck.captionCollisions}, focalCollisions=${res.hudCheck.focalCollisions})`,
         );
         console.log(`  evidence: ${res.evidencePath}`);
+        console.log(formatGateReport(gate));
       },
     );
 

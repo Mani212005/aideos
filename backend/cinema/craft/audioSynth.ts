@@ -627,6 +627,31 @@ function renderAudioCue(
   }
 }
 
+/** Strength of the automatic swish on a cut, on the scale of an authored effect of gain 1: loud enough to be heard under speech. */
+const CUT_SWISH_GAIN = 0.08;
+
+/** How far the loudest effect sits under the narration's usual level, both heard in 50 ms steps. */
+const EFFECTS_UNDER_VOICE_DB = 2;
+
+// Returns the level of each 50 ms step above 150 Hz, the part of a sound that a phone speaker plays.
+function stepLevels(samples: Float32Array, sampleRate: number): number[] {
+  const heard = bandpassFilter(samples, 150, 11200, sampleRate);
+  const step = Math.round(0.05 * sampleRate);
+  const levels: number[] = [];
+  for (let at = 0; at < heard.length; at += step) levels.push(stdDev(heard.subarray(at, at + step)));
+  return levels;
+}
+
+// Returns the gain that puts the loudest effect just under the narration, or 1 when either of them is silent.
+function effectsGainFor(fx: StereoTrack, voice: Float32Array, sampleRate: number): number {
+  const loudest = Math.max(...stepLevels(fx.left, sampleRate), ...stepLevels(fx.right, sampleRate));
+  const voiceSteps = stepLevels(voice, sampleRate);
+  const floor = Math.max(...voiceSteps) * 0.05;
+  const spoken = voiceSteps.filter((level) => level > floor).sort((a, b) => a - b);
+  if (!(loudest > 0) || spoken.length === 0) return 1;
+  return (spoken[Math.floor(spoken.length / 2)] * 10 ** (-EFFECTS_UNDER_VOICE_DB / 20)) / loudest;
+}
+
 // Synthesizes the complete reactive score, cue-bound FX, voice ducking, and LUFS-mastered stereo WAV stems.
 export function renderCinemaSoundtrack(
   timeline: ResolvedCinemaTimeline,
@@ -758,7 +783,7 @@ export function renderCinemaSoundtrack(
   if (score.autoCutSwish) {
     for (const edit of timeline.edits) {
       const dir: 1 | -1 = edit.index % 2 === 0 ? 1 : -1;
-      synthSwish(fx, edit.timeSec, edit.index % 2 === 0 ? 0.27 : 0.36, 0.022, dir, sampleRate, rng);
+      synthSwish(fx, edit.timeSec, edit.index % 2 === 0 ? 0.27 : 0.36, CUT_SWISH_GAIN, dir, sampleRate, rng);
     }
   }
 
@@ -772,7 +797,6 @@ export function renderCinemaSoundtrack(
   for (let i = 0; i < totalSamples; i++) absVoice[i] = Math.abs(voiceFiltered[i]);
   const voiceEnv = slidingMean(slidingMax(absVoice, Math.round(0.18 * sampleRate)), Math.round(0.12 * sampleRate));
 
-  const bed: StereoTrack = { left: new Float32Array(totalSamples), right: new Float32Array(totalSamples) };
   const fadeOutSamples = Math.min(totalSamples, Math.round(0.45 * sampleRate));
 
   for (let i = 0; i < totalSamples; i++) {
@@ -785,24 +809,23 @@ export function renderCinemaSoundtrack(
     music.right[i] *= musicGain * tailFade;
     fx.left[i] *= fxGain * tailFade;
     fx.right[i] *= fxGain * tailFade;
-    bed.left[i] = music.left[i] + fx.left[i];
-    bed.right[i] = music.right[i] + fx.right[i];
   }
 
   // Leave headroom for quieter speech windows when setting the whole-program bed level.
   const voiceLevel = stdDev(voiceFiltered);
-  const bedLevel = Math.hypot(stdDev(bed.left), stdDev(bed.right)) / Math.SQRT2;
+  const bedLevel = Math.hypot(stdDev(music.left), stdDev(music.right)) / Math.SQRT2;
   const bedGain = voiceLevel > 0 && bedLevel > 0 ? Math.min(1, voiceLevel * 10 ** (-THRESHOLDS.loudness.musicUnderVoiceTargetDb / 20) / bedLevel) : 1;
+  // The bed target is for music alone. Held to the music's level the effects are buried under the voice, and the export gate
+  // refuses a visual event whose sound nobody can hear (docs/EXPORT_GATE.md).
+  const effectsGain = effectsGainFor(fx, voiceFiltered, sampleRate);
   const master: StereoTrack = { left: new Float32Array(totalSamples), right: new Float32Array(totalSamples) };
   for (let i = 0; i < totalSamples; i++) {
     music.left[i] *= bedGain;
     music.right[i] *= bedGain;
-    fx.left[i] *= bedGain;
-    fx.right[i] *= bedGain;
-    bed.left[i] *= bedGain;
-    bed.right[i] *= bedGain;
-    master.left[i] = voiceTrack.left[i] + bed.left[i];
-    master.right[i] = voiceTrack.right[i] + bed.right[i];
+    fx.left[i] *= effectsGain;
+    fx.right[i] *= effectsGain;
+    master.left[i] = voiceTrack.left[i] + music.left[i] + fx.left[i];
+    master.right[i] = voiceTrack.right[i] + music.right[i] + fx.right[i];
   }
 
   // 5. Normalize master to target LUFS (default -16 LUFS) with true-peak ceiling <= maxTruePeakDbtp.
@@ -822,7 +845,7 @@ export function renderCinemaSoundtrack(
 
   const finalMetrics = measureStereoLoudness(master, sampleRate);
   const voiceRmsSq = Math.pow(stdDev(voiceFiltered), 2);
-  const bedRmsSq = 0.5 * (Math.pow(stdDev(bed.left), 2) + Math.pow(stdDev(bed.right), 2));
+  const bedRmsSq = 0.5 * (Math.pow(stdDev(music.left), 2) + Math.pow(stdDev(music.right), 2));
   const voiceToBedDb = Number((10 * Math.log10(Math.max(1e-9, voiceRmsSq) / Math.max(1e-9, bedRmsSq))).toFixed(2));
 
   // 6. Write all 4 stereo 48 kHz WAV stems.

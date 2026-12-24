@@ -1,6 +1,6 @@
 /**
  * File Description: One measured round of an all-check run, for one format or both. It backs up
- * film.json, renders the film natively, runs the deterministic `aideos review`, the Gemini
+ * film.json, renders the film natively, runs the deterministic `aideos review`, the export gate, the Gemini
  * 3.8 Flash review (and, for the long cut, the cross-review against the reference video when one was
  * given), extracts stills every few seconds for the agent's own frame check, and writes a record the
  * agent reads. The agent never scores its own work: `passed` needs the reviewer's score, the measured
@@ -16,6 +16,7 @@ import { resolvePackageDir } from "../videoPackageLoader";
 import { reviewPairwise, reviewVideo as geminiReview, formatReviewSummary, renderVideoForSlug, assertSlugDeliverable } from "../geminiReview";
 import { decisionScore, formatScore, reachesBar } from "../geminiReview";
 import type { GeminiReviewReport, PairwiseRunReport } from "../geminiReview";
+import { gateProblems, runExportGate, type GateReport } from "../exportGate";
 import { extractStill } from "../review/media";
 import { probeVideo } from "../media/probe";
 import { findSlugVideo, reportStageProfile, reviewVideo as measuredReview } from "../review/review";
@@ -37,6 +38,8 @@ import {
 export interface RoundDeps {
   render: (slug: string, format: CheckFormat) => Promise<string>;
   measure: (req: { target: string; film: string; words?: string; outDir: string }) => Promise<ReviewReport>;
+  /** The export gate on one format of the film; the real round always has it. */
+  gate?: (slug: string, format: CheckFormat) => Promise<GateReport>;
   gemini: (video: string, opts: { filmPath: string; reviewContextPath?: string }) => Promise<GeminiReviewReport>;
   pairwise: (video: string, reference: string) => Promise<PairwiseRunReport>;
   durationOf: (video: string) => number;
@@ -53,6 +56,7 @@ export function realRoundDeps(onProgress: (message: string) => void): RoundDeps 
       return renderVideoForSlug(slug, format, onProgress);
     },
     measure: (req) => measuredReview({ target: req.target, film: req.film, words: req.words, outDir: req.outDir, onProgress }),
+    gate: async (slug, format) => (await runExportGate({ target: slug, format, onProgress }))[0],
     gemini: (video, opts) => geminiReview(video, { filmPath: opts.filmPath, reviewContextPath: opts.reviewContextPath, onProgress }),
     pairwise: (video, reference) => reviewPairwise(video, reference, { onProgress }),
     durationOf: (video) => probeVideo(video).durationSec,
@@ -178,6 +182,8 @@ export function evaluateRecord(
   } else if (rec.measured.passed !== true) {
     failing.push(`measured gates failed: ${rec.measured.gateFailures.join(", ") || "see the measured report"}`);
   }
+  if (rec.exportGate?.error) failing.push(`the export gate could not run: ${rec.exportGate.error}`);
+  else if (rec.exportGate && !rec.exportGate.finished) failing.push(...rec.exportGate.problems.map((problem) => `export gate: ${problem}`));
   if (rec.pairwise) {
     if (rec.pairwise.error) failing.push(`the cross-review against the reference could not run: ${rec.pairwise.error}`);
     else if (rec.pairwise.passed !== true) {
@@ -200,6 +206,7 @@ export function recordMarkdown(rec: FormatRoundRecord): string {
     `- Reviewer: ${rec.review.error ? `error: ${rec.review.error}` : `${rec.review.score === null ? "n/a" : formatScore(rec.review.score)} / 10, ${rec.review.verdict}${rec.review.drawNote ? ` (${rec.review.drawNote})` : ""}`}`,
     `- Measured checks: ${rec.measured.error ? `error: ${rec.measured.error}` : rec.measured.passed ? "pass" : `FAIL (${rec.measured.gateFailures.join(", ")})`}${rec.measured.softFailures.length ? `; soft failures: ${rec.measured.softFailures.join(", ")}` : ""}${!rec.measured.error && rec.measured.stageProfile ? `; stage profile: ${rec.measured.stageProfile}` : ""}`,
   ];
+  if (rec.exportGate) lines.push(`- Export gate: ${rec.exportGate.error ? `error: ${rec.exportGate.error}` : rec.exportGate.finished ? "finished" : "NOT FINISHED"}`);
   if (rec.pairwise) lines.push(`- Cross-review against ${path.basename(rec.pairwise.reference)}: ${rec.pairwise.error ? `error: ${rec.pairwise.error}` : `${rec.pairwise.winner} (${rec.pairwise.candidateScore?.toFixed(2)} vs ${rec.pairwise.referenceScore?.toFixed(2)})`}`);
   lines.push(`- Frame check: ${rec.frameCheck.status}${rec.frameCheck.issues.length ? ` (${rec.frameCheck.issues.join("; ")})` : ""}`);
   lines.push(`- Video: ${rec.videoPath}`, `- Stills: ${rec.frameCheck.stillsDir} (${rec.frameCheck.stills.length})`, ``);
@@ -296,6 +303,17 @@ export async function runFormatRound(req: RoundRequest, round: number, config: A
     measured.error = err instanceof Error ? err.message : String(err);
   }
 
+  let exportGate: FormatRoundRecord["exportGate"];
+  if (deps.gate) {
+    deps.onProgress(`[round ${round} ${format}] export gate`);
+    try {
+      const report = await deps.gate(slug, format);
+      exportGate = { finished: report.finished, problems: gateProblems(report) };
+    } catch (err) {
+      exportGate = { finished: false, problems: [], error: err instanceof Error ? err.message : String(err) };
+    }
+  }
+
   const review: FormatRoundRecord["review"] = {
     score: null, verdict: null, gatesPassed: null, summary: "", failedCriteria: [], feedback: [], reportPath: null,
   };
@@ -353,6 +371,7 @@ export async function runFormatRound(req: RoundRequest, round: number, config: A
     createdAt: new Date().toISOString(),
     review,
     measured,
+    ...(exportGate ? { exportGate } : {}),
     pairwise,
     frameCheck: { status: "pending", issues: [], stillsDir: framesDir, stills },
   };

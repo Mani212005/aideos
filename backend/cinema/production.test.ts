@@ -8,7 +8,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import test from "node:test";
-import { encodeWav } from "../pcm";
+import { encodeWav, type TimedWord } from "../pcm";
 import { runDirector } from "../pipeline/director";
 import { runProduction } from "../pipeline/run";
 import { resolvePackageDir } from "../videoPackageLoader";
@@ -16,19 +16,42 @@ import { resolveTarget, reviewVideo } from "../review/review";
 import { synthesizeCadenceNarration } from "./craft/audioSynth";
 import { computeFileSha256 } from "./evidence";
 import { loadCinemaManifest, loadTimedWords } from "./runner";
+import type { CinemaManifest } from "./schema";
 
 const fixture = path.resolve(__dirname, "../../test_fixtures/cinema/cartridge-swap");
 
+const DURATION_SEC = 13.6;
+
+// The fixture's narration plus a spoken ask, so the exported film meets the owner's export rules of 2026-12-22 (docs/EXPORT_GATE.md).
+function finishedWords(): TimedWord[] {
+  const ask: Array<[string, number, number]> = [["Try", 11.3, 11.5], ["one", 11.52, 11.7], ["adapter", 11.72, 12.1], ["on", 12.12, 12.25],
+    ["your", 12.27, 12.45], ["own", 12.47, 12.7], ["model.", 12.72, 13.1]];
+  return [...loadTimedWords(path.join(fixture, "words.json")), ...ask.map(([text, start, end]) => ({
+    word: text.toLowerCase().replace(".", ""), punctuated_word: text, start, end,
+  }))];
+}
+
+// The fixture's manifest with a change on screen, and its sound, wherever the export rules of 2026-12-22 need one.
+function finishedManifest(): CinemaManifest {
+  const manifest = loadCinemaManifest(path.join(fixture, "manifest.json"));
+  for (const [id, shotId, word] of [["ticket-stamp", "ticket-in", "charged"], ["summary-print", "summary-output", "different"], ["summary-press", "summary-output", "try"]] as const) {
+    const cue = { kind: "word", word, occurrence: 1, anchor: "start", offsetSec: 0 } as const;
+    manifest.contacts.push({ id, shotId, cue, description: id });
+    if (id !== "summary-print") manifest.audioCues.push({ id: `sfx-${id}`, cue, kind: "clack", gain: 0.9, pan: 0 });
+  }
+  return manifest;
+}
+
 // Seeds only synthetic recordings so the real narration resume path stays offline.
 function seedRecording(dir: string): string {
-  const words = loadTimedWords(path.join(fixture, "words.json"));
+  const words = finishedWords();
   const text = words.map((word) => word.punctuated_word).join(" ");
   fs.mkdirSync(dir, { recursive: true });
-  fs.writeFileSync(path.join(dir, "voiceover.wav"), encodeWav(synthesizeCadenceNarration(words, 11.1, 48000), 48000));
+  fs.writeFileSync(path.join(dir, "voiceover.wav"), encodeWav(synthesizeCadenceNarration(words, DURATION_SEC, 48000), 48000));
   fs.writeFileSync(path.join(dir, "voiceover_words.json"), JSON.stringify({ words }));
   fs.writeFileSync(path.join(dir, "captions.vtt"), "WEBVTT\n");
   fs.writeFileSync(path.join(dir, "narration.json"), JSON.stringify({
-    segments: [{ text }], shotDurations: [11.1], totalAudioDuration: 11.1, ttsBackend: "tone",
+    segments: [{ text }], shotDurations: [DURATION_SEC], totalAudioDuration: DURATION_SEC, ttsBackend: "tone",
   }));
   return `# Adapter demo\n\n## One\n\n[NARRATION] ${text}\n`;
 }
@@ -42,7 +65,7 @@ test("Cinema director resumes the recorded script, gates export, verifies sideca
   const first = await runDirector(request);
   assert.equal(first.status, "needs_cinema");
   assert.ok(fs.existsSync(path.join(dir, "cinema/BRIEF.md")));
-  const manifest = loadCinemaManifest(path.join(fixture, "manifest.json"));
+  const manifest = finishedManifest();
   const longFile = path.join(dir, "cinema/manifest.json");
   fs.writeFileSync(longFile, JSON.stringify({ ...manifest, width: 1920, height: 1080 }));
   const missing = await runDirector(request);
@@ -64,7 +87,7 @@ test("Cinema director resumes the recorded script, gates export, verifies sideca
   const hashes = protectedFiles.map(computeFileSha256);
   const original = computeFileSha256(reel.path);
   const reelDir = path.dirname(reelFile);
-  const words = loadTimedWords(path.join(fixture, "words.json"));
+  const words = finishedWords();
   fs.writeFileSync(path.join(reelDir, "words.json"), JSON.stringify({ words }));
   fs.copyFileSync(path.join(dir, "voiceover.wav"), path.join(reelDir, "voiceover.wav"));
   manifest.shots[0].ground = "ink";

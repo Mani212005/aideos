@@ -174,7 +174,9 @@ narration. Every threshold lives in `backend/review/thresholds.ts`.
 
 The first line of the `aideos review` text summary is `PASS` or `FAIL` for the gates. When every gate
 passes but a non-gate criterion failed, it reads `GATES PASSED WITH <n> NON-GATE FAILURE(S)` instead of a bare
-`PASS`; the failing criteria are marked `FAIL` in the lines below it.
+`PASS`; the failing criteria are marked `FAIL` in the lines below it. A gate that could not be measured is named after
+`NOT CHECKED:` in that line and marked `not checked` below, because it is not a pass. The review never says a film is
+finished: only the [export gate](EXPORT_GATE.md) (`aideos gate`) does.
 
 For a film with configured soundtrack music, criterion 12 measures music against narration from the
 review mixer's isolated stems, considering only 400 ms windows with any speech overlap according to
@@ -401,7 +403,8 @@ aideos all-check status hnsw                              # rounds so far
    the best earlier round (compared on the formats both measured) restores that round's `film.json` and reel package automatically
    and says "ROLLED BACK"; and a new round is refused until the previous round's frame check is recorded.
 5. **Pass** = per format, the reviewer's score (the mean of the criteria scores, over both draws when two ran, section 2) is at least the target (9.0) with every hard gate passing, AND
-   the measured checks pass (`aideos review`: no failed gate; soft failures are listed, not blocking), AND (long
+   the measured checks pass (`aideos review`: no failed gate; soft failures are listed, not blocking), AND the
+   [export gate](EXPORT_GATE.md) calls the format finished, AND (long
    only) the cross-review against the reference is a win or a tie, AND the agent's frame check is clean. The agent
    never scores its own work and never writes the round records: a tool that cannot run (agy signed out, quota)
    is recorded as an error, never a pass. **All good** = one round holds a passing long and a passing reel, each at

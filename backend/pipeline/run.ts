@@ -26,7 +26,7 @@ import fs from "fs";
 import fsp from "fs/promises";
 import path from "path";
 import type { Film } from "../../src/dl/schema";
-import { produceAudioPipeline, type ProduceAudioResult } from "../audio";
+import { produceAudioPipeline, splitIntoSentences, type ProduceAudioResult } from "../audio";
 import { DEFAULT_PRONUNCIATION_LEXICON, lexiconFingerprint } from "../narrationPronunciation";
 import { narrationCleanupFingerprint } from "../narrationCleanup";
 import { DEFAULT_KOKORO_SPEED } from "../tts";
@@ -54,6 +54,8 @@ import {
   slugify,
   writeFilm,
 } from "./filmStore";
+import { assertFilmFinished, assertFilmsFinished, ExportGateError, formatGateReport } from "../exportGate";
+import { findClosingAsk } from "../exportGate/cta";
 import { withFootage } from "../../src/dl/footageWiring";
 import { renderCinemaOutput, verifyCinemaOutput, analyseAudio, contactSheet, describeVideo, FORMAT_SIZES } from "./render";
 import { writeDescriptionCredits } from "../masterAudio";
@@ -212,6 +214,15 @@ async function renderOneClip(
       console.warn(`Could not release B-roll job ${handle.jobId}`, error);
     });
   }
+}
+
+/** One exported video, with what its checks need: the canvas film it was drawn from (none for Cinema) and how long its story should run. */
+interface ExportedOutput {
+  output: RenderedOutput;
+  film?: Film;
+  storySec: number;
+  /** True when this run's render job already held the film to the export gate. */
+  gated?: boolean;
 }
 
 /**
@@ -424,6 +435,47 @@ export async function runProduction(
     return result;
   };
 
+  /**
+   * The one way a run that exported video ends: every output, canvas or Cinema, long or short, passes the export gate and is
+   * probed here before the run is called completed. skipVerify only drops the probe of a canvas video, never the gate.
+   */
+  const finishOutputs = async (identity: string, outputs: ExportedOutput[]): Promise<ProductionResult> => {
+    await runPlainStage("verify", identity, () => null, async () => {
+      for (const { output, film, gated } of outputs) {
+        if (!film) {
+          const unchecked = await verifyCinemaOutput(output, { channel: request.channel });
+          if (unchecked.length) warnings.push(`${output.format}: the reviewer did not check ${unchecked.join(", ")}`);
+        } else if (request.renderFrames) emit("verify", "running", `${output.format}: not checked by the export gate, because only frames ${request.renderFrames.join(" to ")} were rendered`);
+        else if (!gated) await assertFilmFinished(film, output.format, (message) => emit("verify", "running", message));
+      }
+      if (request.skipVerify && outputs.every(({ film }) => film)) {
+        emit("verify", "running", "the probe of the rendered video was skipped at the caller's request");
+        return true;
+      }
+      const reviewDir = path.join(pkgDir, "review");
+      await fsp.mkdir(reviewDir, { recursive: true });
+      for (const { output, film, storySec } of outputs) {
+        const spec = FORMAT_SIZES[output.format];
+        if (output.width !== spec.width || output.height !== spec.height) {
+          warnings.push(`${output.format} rendered at ${output.width}x${output.height}, expected ${spec.width}x${spec.height}`);
+        }
+        const audio = analyseAudio(output.path);
+        const silence = { silences: audio.silences, allowSilencePauses: channelDefaults?.allowSilencePauses, silenceToleranceSec: channelDefaults?.silenceToleranceSec };
+        warnings.push(...(film
+          ? deliveredOutputWarnings({ film, format: output.format, durationSec: output.durationSec, narrationSec: storySec, renderFrames: request.renderFrames, ...silence })
+          : cinemaOutputWarnings({ format: output.format, durationSec: output.durationSec, storySec, ...silence })));
+        if (audio.channels === 0) warnings.push(`${output.format} has no audio stream`);
+        if (audio.peakDb > -0.5) warnings.push(`${output.format} peaks at ${audio.peakDb.toFixed(2)} dBFS; that is clipping territory`);
+
+        contactSheet(output.path, path.join(reviewDir, `${output.format}-sheet.jpg`), { count: 12, columns: 4 });
+        emit("verify", "running", `${output.format}: peak ${audio.peakDb.toFixed(1)} dBFS, contact sheet written`);
+      }
+      return true;
+    });
+    machine.save();
+    return buildResult();
+  };
+
   /** Ends the run at a stage that needs authoring input, with the exact continuation steps. */
   const haltForInput = (needed: InputNeeded): ProductionResult => {
     filmResult = readFilm(slug);
@@ -456,6 +508,14 @@ export async function runProduction(
         await fsp.mkdir(pkgDir, { recursive: true });
         await fsp.writeFile(path.join(pkgDir, "script.md"), script, "utf8");
         emit("intake", "running", `${sections.length} section(s) parsed`);
+        // Said before the narration is recorded, because the export gate refuses the film for it at the end.
+        if (!authoredTiming && production?.cta !== "off") {
+          const spoken = sections.flatMap((section) => section.beats).filter((beat) => beat.type === "narration").flatMap((beat) => splitIntoSentences(beat.text));
+          const ask = findClosingAsk(spoken.map((text) => ({ text })), title);
+          if (ask.state === "none" || ask.state === "generic") {
+            emit("intake", "running", "the script does not end by asking the viewer to act on this video; the export gate will refuse it, so add one closing sentence that names the action and the subject before you record");
+          }
+        }
         return true;
       },
     );
@@ -559,6 +619,8 @@ export async function runProduction(
         if (isInputNeeded(plan)) return { ...buildResult(), status: plan.status, nextSteps: plan.nextSteps };
         plans.push(plan);
         primaryPlan ??= plan;
+        // What the draft already breaks is said now, while it is cheap to fix; only a passing film is exported.
+        if (plan.draftGate.checks.some((check) => check.status === "fail")) emit(stage, "running", formatGateReport(plan.draftGate));
         if (shouldStop(stage)) return buildResult(stage);
       }
       const identity = fingerprint(plans.map((plan) => plan.inputHash), outDir);
@@ -571,6 +633,8 @@ export async function runProduction(
         return buildResult("assemble");
       }
       outputResults = await runPlainStage("render", identity, () => null, async () => {
+        const refused = plans.filter((plan) => plan.draftGate.checks.some((check) => check.status === "fail"));
+        if (refused.length) throw new ExportGateError(refused.map((plan) => plan.draftGate));
         const outputs: RenderedOutput[] = [];
         for (const plan of plans) {
           const previous = previousOutputs.find((item) => item.format === plan.format);
@@ -580,11 +644,7 @@ export async function runProduction(
         return outputs;
       });
       if (shouldStop("render")) return buildResult("render");
-      await runPlainStage("verify", identity, () => null, async () => {
-        for (const output of outputResults) await verifyCinemaOutput(output, { channel: request.channel });
-        return true;
-      });
-      return buildResult();
+      return await finishOutputs(identity, outputResults.map((output, index) => ({ output, storySec: plans[index].durationSec })));
     }
     const shotDurations = authoredTiming ?? narrationResult!.shotDurations;
     const narrationSegments = narrationResult?.segments ?? [];
@@ -882,6 +942,8 @@ export async function runProduction(
 
     // The native fingerprint covers the long. Check the independent reel separately.
     let reusableLong: RenderedOutput | undefined;
+    // The formats whose render job ran the export gate in this run; a reused video is held to it again.
+    const gated = new Set<ProductionFormat>();
     const outputs = await runPlainStage<RenderedOutput[]>(
       "render",
       renderFingerprint,
@@ -899,6 +961,11 @@ export async function runProduction(
         // Keep the existing all-format deliverable preflight before producing any output.
         const nativeFormats = reelPlan ? formats.filter((format) => format !== "reel") : formats;
         assertVideoDeliverable(nativeFormats.map((format) => ({ film: format === "reel" ? reelForRender(slug) : assembled, format })));
+        if (!request.renderFrames) {
+          if (reelPlan?.draftGate.checks.some((check) => check.status === "fail")) throw new ExportGateError([reelPlan.draftGate]);
+          await assertFilmsFinished(nativeFormats.map((format) => ({ film: format === "reel" ? reelForRender(slug) : assembled, format })),
+            (message) => emit("render", "running", message));
+        }
         const produced: RenderedOutput[] = [];
         for (const format of formats) {
           if (format === "long" && reusableLong) {
@@ -918,6 +985,7 @@ export async function runProduction(
             delivery: deliver ? { title: assembled.title } : undefined, noReplace: Boolean(request.outDir),
           }, renderer, { onLog: (message) => emit("render", "running", message) });
           const { output, master } = await job.run();
+          gated.add(format);
           if (master.status === "skipped") warnings.push(`${format} master skipped: ${master.reason}`);
           produced.push(output);
         }
@@ -929,59 +997,11 @@ export async function runProduction(
     outputResults = outputs;
     if (shouldStop("render")) return buildResult("render");
 
-    // ---- verify: probe what actually came out ------------------------------------------------
-    await runPlainStage(
-      "verify",
-      fingerprint(outputs.map((o) => [o.path, o.sizeBytes])),
-      () => null,
-      async () => {
-        if (request.skipVerify && !reelPlan) {
-          emit("verify", "running", "skipped at the caller's request");
-          return true;
-        }
-        const reviewDir = path.join(pkgDir, "review");
-        await fsp.mkdir(reviewDir, { recursive: true });
-
-        for (const output of outputs) {
-          if (output.cinema) {
-            await verifyCinemaOutput(output, { channel: request.channel });
-            continue;
-          }
-          const outputFilm = output.format === "reel" && reelFilm ? reelFilm : assembled;
-          const spec = FORMAT_SIZES[output.format];
-          if (output.width !== spec.width || output.height !== spec.height) {
-            warnings.push(
-              `${output.format} rendered at ${output.width}x${output.height}, expected ${spec.width}x${spec.height}`,
-            );
-          }
-          const audio = analyseAudio(output.path);
-          warnings.push(...deliveredOutputWarnings({
-            film: outputFilm,
-            format: output.format,
-            durationSec: output.durationSec,
-            narrationSec: outputFilm.voiceover?.durationSec ?? narrationResult?.totalAudioDuration ??
-              outputFilm.shots.reduce((sum, shot) => sum + shot.dur, 0),
-            silences: audio.silences,
-            renderFrames: request.renderFrames,
-            allowSilencePauses: channelDefaults?.allowSilencePauses,
-            silenceToleranceSec: channelDefaults?.silenceToleranceSec,
-          }));
-          if (audio.channels === 0) {
-            warnings.push(`${output.format} has no audio stream`);
-          }
-          if (audio.peakDb > -0.5) {
-            warnings.push(`${output.format} peaks at ${audio.peakDb.toFixed(2)} dBFS; that is clipping territory`);
-          }
-
-          contactSheet(output.path, path.join(reviewDir, `${output.format}-sheet.jpg`), { count: 12, columns: 4 });
-          emit("verify", "running", `${output.format}: peak ${audio.peakDb.toFixed(1)} dBFS, contact sheet written`);
-        }
-        return true;
-      },
-    );
-
-    machine.save();
-    return buildResult();
+    return await finishOutputs(fingerprint(outputs.map((o) => [o.path, o.sizeBytes])), outputs.map((output) => {
+      if (output.cinema) return { output, storySec: reelPlan?.durationSec ?? output.durationSec };
+      const film = output.format === "reel" && reelFilm ? reelFilm : assembled;
+      return { output, film, gated: gated.has(output.format), storySec: film.voiceover?.durationSec ?? narrationResult?.totalAudioDuration ?? film.shots.reduce((sum, shot) => sum + shot.dur, 0) };
+    }));
   } catch (err) {
     throw err instanceof ProductionError
       ? err
@@ -1024,14 +1044,31 @@ export function deliveredOutputWarnings(input: {
   const storyEndSec = renderFrames
     ? Math.max(0, Math.min(renderFrames[1] + 1, storyEndFrame) - renderFrames[0]) / delivery.fps
     : storyEndFrame / delivery.fps;
+  return [...warnings, ...longSilenceWarnings({ format, storyEndSec, silences, allowSilencePauses, silenceToleranceSec })];
+}
+
+interface SilenceCheck {
+  format: ProductionFormat;
+  silences: Array<{ startSec: number; durationSec: number }>;
+  allowSilencePauses?: boolean;
+  silenceToleranceSec?: number;
+}
+
+// Finds the first silence inside the story that is too long to be a pause.
+function longSilenceWarnings({ format, silences, storyEndSec, allowSilencePauses, silenceToleranceSec }: SilenceCheck & { storyEndSec: number }): string[] {
   const maxSilenceSec = allowSilencePauses ? Math.max(2.5, silenceToleranceSec ?? 2.5) : 2.5;
   const longSilence = storyRanges(silences.map((s) => ({ start: s.startSec, end: s.startSec + s.durationSec })), storyEndSec)
     .map((s) => ({ startSec: s.start, durationSec: s.end - s.start }))
     .find((s) => s.durationSec > maxSilenceSec);
-  if (longSilence) {
-    warnings.push(`${format} has ${longSilence.durationSec.toFixed(1)}s of silence at ${longSilence.startSec.toFixed(1)}s`);
-  }
-  return warnings;
+  return longSilence ? [`${format} has ${longSilence.durationSec.toFixed(1)}s of silence at ${longSilence.startSec.toFixed(1)}s`] : [];
+}
+
+// The verify stage's length and silence findings for a Cinema video, whose program has no end card of its own.
+function cinemaOutputWarnings({ durationSec, storySec, ...silence }: SilenceCheck & { durationSec: number; storySec: number }): string[] {
+  return [
+    ...(Math.abs(durationSec - storySec) > 1.0 ? [`${silence.format} runs ${durationSec.toFixed(2)}s but its Cinema timeline is ${storySec.toFixed(2)}s`] : []),
+    ...longSilenceWarnings({ ...silence, storyEndSec: storySec }),
+  ];
 }
 
 // The film minus its derived end card line, for fingerprints of what the design produced.

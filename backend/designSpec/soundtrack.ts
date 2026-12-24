@@ -4,6 +4,7 @@
  * Used by: backend/designSpec/compile.ts, backend/designSpec/build.ts, backend/reelCut/build.ts.
  */
 
+import { stageContactFrames } from "../review/source";
 import { computeFileSha256, getDefaultLibraryPath, loadAudioLibrary } from "../audioLibrary/library";
 import { deliveryTimeline } from "../../src/dl/delivery";
 import { FPS, type Cues } from "../sceneKit";
@@ -66,7 +67,9 @@ export function getVisualEventFrames(film: Film): VisualEvent[] {
         }
       }
     }
+    for (const frame of stageContactFrames(film.scene)) events.push({ frame, type: "contact" });
   }
+  for (const clip of film.videoClips ?? []) events.push({ frame: Math.round(clip.position * fps), type: "video-clip" });
 
   return events;
 }
@@ -78,7 +81,7 @@ export function detectVisualEvent(film: Film, timeSec: number, fps: number): str
   const matching = events.filter((e) => Math.abs(e.frame - frame) <= 2);
   if (matching.length === 0) return "visual-event";
 
-  const priorityOrder = ["end-card", "chapter-cut", "counter-end", "counter-start", "camera-pose", "scene-clip", "text-card", "shot-boundary"];
+  const priorityOrder = ["end-card", "chapter-cut", "counter-end", "counter-start", "camera-pose", "contact", "video-clip", "scene-clip", "text-card", "shot-boundary"];
   for (const prio of priorityOrder) {
     if (matching.some((m) => m.type === prio)) return prio;
   }

@@ -56,6 +56,7 @@ function fixture(t: test.TestContext) {
     retimeAudio: () => {
       calls.push("retime");
     },
+    checkFinished: () => null,
     master: (file) => {
       calls.push("master");
       fs.appendFileSync(file, " mastered");
@@ -471,7 +472,7 @@ test("separate render processes publish matching artifacts with a stale lock fil
       },
     };
     const services = {
-      checkDeliverable: () => {}, checkBroll: () => {}, retimeAudio: () => {},
+      checkDeliverable: () => {}, checkBroll: () => {}, retimeAudio: () => {}, checkFinished: () => null,
       master: (file) => {
         fs.writeFileSync(file + ".master.json", name);
         return { status: "skipped", reason: "fixture" };

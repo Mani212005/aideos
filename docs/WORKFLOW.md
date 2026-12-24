@@ -207,6 +207,7 @@ existing file whose checksum differs from the manifest.
 | `aideos produce` | Runs audio-first produce pipeline | `voiceover.wav`, `captions.vtt`, `film.ts` |
 | `aideos direct "<prompt>" [--final-export]` | Auto-prompt: LLM director plans and produces a draft film from a prompt, stopping after `assemble`; `--final-export` (only when the user explicitly asked) also renders and verifies | Draft: `videos/<slug>/film.json`, narration and design. Final export: title library (or `<outDir>/<slug>-<format>.mp4` when `--out` is set) |
 | `aideos review <slug\|mp4> [--format <format>]` | Runs deterministic quality review checks (default reviews every rendered format) | `<out>/review.json`, `review.reel.json`, evidence stills |
+| `aideos gate <slug\|mp4> [--format <format>]` | Says whether a film is finished, and in plain sentences what stops it ([export gate](EXPORT_GATE.md)) | Terminal report; exit 1 when not finished |
 | `aideos gemini-review <mp4>` | Evaluates video against 12-criterion rubric via Gemini 3.8 Flash (agy) | Terminal score & verdict, JSON |
 | `aideos all-check <slug>` | Full check and repair, fixed by your own agent session (long and reel, 9.0+ bar) | `videos/<slug>/all-check/`, final MP4s |
 | `aideos verdict <slug> [publish\|fix\|reject] [--note "..."] [--json]` | Records the owner's own watch verdict on a film (`fix` stores `publish-after-fixes`), or shows the saved one when no decision is given; automated checks never write it | `videos/<slug>/owner-verdict.json` |
