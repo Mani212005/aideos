@@ -43,8 +43,9 @@ bridge for each shot. Bind cuts, captions, contact and sound to spoken words.
 Give shots a "camera" list of push, pull or pan moves bound to the words they
 serve, so the picture changes about every 3 s. Pick music with
 "music": {"source": "library", "track": "<audio/library.json music id>"}; when
-omitted the default scorer picks a cached track and records it here. Effects
-are layered on every cut, camera move, contact and the hook automatically
+omitted the default scorer picks a cached track and records it here. Recorded
+foley effects (paper, latch, click, soft whoosh; never synthesized sounds) are
+laid on every cut, camera move, contact and the hook automatically
 ("effects": {"auto": false} turns that off) and leveled audibly under the voice.
 Set score.quantizePauses and score.bpm to snap pauses without stretching speech.
 Check HUD clearance and the opening hook.

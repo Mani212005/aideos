@@ -1,7 +1,7 @@
 {
   "schema": "aideos.audio-library/1",
   "version": 1,
-  "updatedAt": "2026-10-25",
+  "updatedAt": "2026-12-24",
   "items": [
     {
       "id": "mk-556",
@@ -652,7 +652,8 @@
         "Movement"
       ],
       "energy": 2,
-      "contentIdRisk": "low"
+      "contentIdRisk": "low",
+      "foley": true
     },
     {
       "id": "whoosh-fast",
@@ -1269,6 +1270,347 @@
       ],
       "energy": 3,
       "contentIdRisk": "low"
+    },
+    {
+      "id": "paper-slide",
+      "kind": "sfx",
+      "title": "Paper slide",
+      "artist": "Mixkit",
+      "source": "mixkit",
+      "url": "https://assets.mixkit.co/active_storage/sfx/1530/1530.wav",
+      "licence": {
+        "id": "mixkit-sound-effects-free",
+        "url": "https://mixkit.co/license/#sfxFree",
+        "attribution": null,
+        "checkedAt": "2026-12-24"
+      },
+      "sha256": "2e945267f56208884153867d062838888e6bddc92b512e130aa9566255ad36bb",
+      "bytes": 193072,
+      "durationSec": 1.09,
+      "loudness": {
+        "integratedLufs": -24.4,
+        "truePeakDb": -0.6,
+        "lra": 0.0
+      },
+      "roles": [
+        "camera-push",
+        "card-enter"
+      ],
+      "moods": [
+        "Paper",
+        "Slide",
+        "Foley"
+      ],
+      "energy": 2,
+      "contentIdRisk": "none",
+      "foley": true
+    },
+    {
+      "id": "page-turn",
+      "kind": "sfx",
+      "title": "Page turn single",
+      "artist": "Mixkit",
+      "source": "mixkit",
+      "url": "https://assets.mixkit.co/active_storage/sfx/1104/1104.wav",
+      "licence": {
+        "id": "mixkit-sound-effects-free",
+        "url": "https://mixkit.co/license/#sfxFree",
+        "attribution": null,
+        "checkedAt": "2026-12-24"
+      },
+      "sha256": "d1ccce088b96216c6ed725c1b56333722ba77c658d2327fc7aef3e7f3b98640f",
+      "bytes": 80386,
+      "durationSec": 0.45,
+      "loudness": {
+        "integratedLufs": -29.2,
+        "truePeakDb": -2.9,
+        "lra": 0.0
+      },
+      "roles": [
+        "transition",
+        "reveal"
+      ],
+      "moods": [
+        "Paper",
+        "Page",
+        "Foley"
+      ],
+      "energy": 2,
+      "contentIdRisk": "none",
+      "foley": true
+    },
+    {
+      "id": "paper-move",
+      "kind": "sfx",
+      "title": "Paper quick movement",
+      "artist": "Mixkit",
+      "source": "mixkit",
+      "url": "https://assets.mixkit.co/active_storage/sfx/2380/2380.wav",
+      "licence": {
+        "id": "mixkit-sound-effects-free",
+        "url": "https://mixkit.co/license/#sfxFree",
+        "attribution": null,
+        "checkedAt": "2026-12-24"
+      },
+      "sha256": "a6cf4c34aaeb090641b3464b9a76af2f1b7d0140a306797d46ccd9daf6cdb74d",
+      "bytes": 159812,
+      "durationSec": 0.9,
+      "loudness": {
+        "integratedLufs": -21.1,
+        "truePeakDb": -1.4,
+        "lra": 0.0
+      },
+      "roles": [
+        "camera-pan",
+        "transition"
+      ],
+      "moods": [
+        "Paper",
+        "Office",
+        "Foley"
+      ],
+      "energy": 2,
+      "contentIdRisk": "none",
+      "foley": true
+    },
+    {
+      "id": "paper-pages",
+      "kind": "sfx",
+      "title": "Pages of paper moving",
+      "artist": "Mixkit",
+      "source": "mixkit",
+      "url": "https://assets.mixkit.co/active_storage/sfx/2386/2386.wav",
+      "licence": {
+        "id": "mixkit-sound-effects-free",
+        "url": "https://mixkit.co/license/#sfxFree",
+        "attribution": null,
+        "checkedAt": "2026-12-24"
+      },
+      "sha256": "a11fb9636ca80617dfb822aade04d53a8801aa27d7586ac133af1e87464800db",
+      "bytes": 256782,
+      "durationSec": 1.45,
+      "loudness": {
+        "integratedLufs": -30.8,
+        "truePeakDb": -7.2,
+        "lra": 0.0
+      },
+      "roles": [
+        "camera-pull"
+      ],
+      "moods": [
+        "Paper",
+        "Office",
+        "Foley"
+      ],
+      "energy": 2,
+      "contentIdRisk": "none",
+      "foley": true
+    },
+    {
+      "id": "safe-lock",
+      "kind": "sfx",
+      "title": "Safe lock",
+      "artist": "Mixkit",
+      "source": "mixkit",
+      "url": "https://assets.mixkit.co/active_storage/sfx/2853/2853.wav",
+      "licence": {
+        "id": "mixkit-sound-effects-free",
+        "url": "https://mixkit.co/license/#sfxFree",
+        "attribution": null,
+        "checkedAt": "2026-12-24"
+      },
+      "sha256": "cba7147796500554df9f61421ddb932e495c4be87172387eeadefa83cb465f5f",
+      "bytes": 203042,
+      "durationSec": 1.15,
+      "loudness": {
+        "integratedLufs": -19.8,
+        "truePeakDb": -1.0,
+        "lra": 0.0
+      },
+      "roles": [
+        "latch",
+        "impact"
+      ],
+      "moods": [
+        "Lock",
+        "Metal",
+        "Latch",
+        "Foley"
+      ],
+      "energy": 2,
+      "contentIdRisk": "none",
+      "foley": true
+    },
+    {
+      "id": "shut-lock",
+      "kind": "sfx",
+      "title": "Shut and lock",
+      "artist": "Mixkit",
+      "source": "mixkit",
+      "url": "https://assets.mixkit.co/active_storage/sfx/2849/2849.wav",
+      "licence": {
+        "id": "mixkit-sound-effects-free",
+        "url": "https://mixkit.co/license/#sfxFree",
+        "attribution": null,
+        "checkedAt": "2026-12-24"
+      },
+      "sha256": "067e7b7cacf6be940f0e101f76ebc0e1447f4193b91809662f225390c1ecb2f9",
+      "bytes": 206584,
+      "durationSec": 1.17,
+      "loudness": {
+        "integratedLufs": -26.7,
+        "truePeakDb": -1.2,
+        "lra": 0.0
+      },
+      "roles": [
+        "latch",
+        "arrival",
+        "endcard"
+      ],
+      "moods": [
+        "Lock",
+        "Metal",
+        "Latch",
+        "Foley"
+      ],
+      "energy": 2,
+      "contentIdRisk": "none",
+      "foley": true
+    },
+    {
+      "id": "switch-click",
+      "kind": "sfx",
+      "title": "On or off light switch tap",
+      "artist": "Mixkit",
+      "source": "mixkit",
+      "url": "https://assets.mixkit.co/active_storage/sfx/2585/2585.wav",
+      "licence": {
+        "id": "mixkit-sound-effects-free",
+        "url": "https://mixkit.co/license/#sfxFree",
+        "attribution": null,
+        "checkedAt": "2026-12-24"
+      },
+      "sha256": "f8bcc70fca395b92ab2ef111ef874bf38c8659bc574452341f4e30bef4ec2397",
+      "bytes": 195092,
+      "durationSec": 1.11,
+      "loudness": {
+        "integratedLufs": -21.9,
+        "truePeakDb": -0.0,
+        "lra": 0.0
+      },
+      "roles": [
+        "click",
+        "counter-finish"
+      ],
+      "moods": [
+        "Click",
+        "Switch",
+        "Foley"
+      ],
+      "energy": 2,
+      "contentIdRisk": "none",
+      "foley": true
+    },
+    {
+      "id": "typewriter-click",
+      "kind": "sfx",
+      "title": "Typewriter soft click",
+      "artist": "Mixkit",
+      "source": "mixkit",
+      "url": "https://assets.mixkit.co/active_storage/sfx/1125/1125.wav",
+      "licence": {
+        "id": "mixkit-sound-effects-free",
+        "url": "https://mixkit.co/license/#sfxFree",
+        "attribution": null,
+        "checkedAt": "2026-12-24"
+      },
+      "sha256": "04837e10d65b23aede5626d833e4e46001e90e908817200da1dcf21a51d36205",
+      "bytes": 58022,
+      "durationSec": 0.22,
+      "loudness": {
+        "integratedLufs": -70.0,
+        "truePeakDb": -5.8,
+        "lra": 0.0
+      },
+      "roles": [
+        "click"
+      ],
+      "moods": [
+        "Click",
+        "Typewriter",
+        "Foley"
+      ],
+      "energy": 2,
+      "contentIdRisk": "none",
+      "foley": true
+    },
+    {
+      "id": "stapler",
+      "kind": "sfx",
+      "title": "Stapling paper",
+      "artist": "Mixkit",
+      "source": "mixkit",
+      "url": "https://assets.mixkit.co/active_storage/sfx/2995/2995.wav",
+      "licence": {
+        "id": "mixkit-sound-effects-free",
+        "url": "https://mixkit.co/license/#sfxFree",
+        "attribution": null,
+        "checkedAt": "2026-12-24"
+      },
+      "sha256": "73a31866d60da782a37aa0d53d595cd555428f03f0b650524f870d2aeffe64c0",
+      "bytes": 204100,
+      "durationSec": 1.15,
+      "loudness": {
+        "integratedLufs": -21.8,
+        "truePeakDb": 0.0,
+        "lra": 0.0
+      },
+      "roles": [
+        "impact"
+      ],
+      "moods": [
+        "Office",
+        "Click",
+        "Impact",
+        "Foley"
+      ],
+      "energy": 2,
+      "contentIdRisk": "none",
+      "foley": true
+    },
+    {
+      "id": "arrow-whoosh",
+      "kind": "sfx",
+      "title": "Arrow whoosh",
+      "artist": "Mixkit",
+      "source": "mixkit",
+      "url": "https://assets.mixkit.co/active_storage/sfx/1491/1491.wav",
+      "licence": {
+        "id": "mixkit-sound-effects-free",
+        "url": "https://mixkit.co/license/#sfxFree",
+        "attribution": null,
+        "checkedAt": "2026-12-24"
+      },
+      "sha256": "c9aa08de97e5a1235f9b2b4eb7a1096f2fe09586995859e46aa83e9066badca2",
+      "bytes": 193972,
+      "durationSec": 1.1,
+      "loudness": {
+        "integratedLufs": -22.3,
+        "truePeakDb": -1.0,
+        "lra": 0.0
+      },
+      "roles": [
+        "transition",
+        "camera-pan"
+      ],
+      "moods": [
+        "Whoosh",
+        "Air",
+        "Foley"
+      ],
+      "energy": 2,
+      "contentIdRisk": "none",
+      "foley": true
     }
   ]
 }

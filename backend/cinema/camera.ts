@@ -46,7 +46,7 @@ export interface ResolvedCameraMove {
   panY: number;
   /** Total pan travel as a share of the frame width (0 for push and pull). */
   travelWidth: number;
-  /** Fastest instantaneous pan speed as a share of the frame width per second (0 for push and pull). */
+  /** Fastest instantaneous speed in frame widths per second: pan travel, or ln(zoom ratio) for push and pull. */
   peakSpeedWidthPerSec: number;
 }
 
@@ -147,6 +147,13 @@ export function resolveCameraMove(params: {
       );
     }
     zoomRatio = move.move === "push" ? ratio : 1 / ratio;
+    // The review measures zoom speed as ln(ratio) frame widths per second (backend/review/source.ts); the same limit applies at the ease's peak.
+    peakSpeedWidthPerSec = (Math.log(ratio) / durationSec) * cameraEasePeakSlope(move.ease);
+    if (peakSpeedWidthPerSec > THRESHOLDS.camera.maxSpeedWidthPerSec + 1e-9) {
+      throw new Error(
+        `Camera move "${id}" (${move.move}) zooms at up to ${peakSpeedWidthPerSec.toFixed(3)} frame widths per second (ease "${move.ease}" over ${durationSec.toFixed(2)}s); the limit is ${THRESHOLDS.camera.maxSpeedWidthPerSec}. Lengthen the move, lower the amount or use the smooth ease.`,
+      );
+    }
   } else {
     if (!move.direction) {
       throw new Error(`Camera move "${id}" is a pan and needs a direction (left, right, up or down).`);

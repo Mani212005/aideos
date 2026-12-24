@@ -79,7 +79,7 @@ Every final export, canvas or Cinema, ends in one step (`finishOutputs` in `back
   The renderer applies the move on top of the scene's own camera, so every scene gets it without code.
   A finished move holds its framing until the cut. Moves compose inside a shot.
   The focal rect follows the move, so the HUD check sees where the subject lands.
-  A move must be purposeful and not too fast: the zoom ratio, pan distance and peak pan speed are checked against `THRESHOLDS.camera`.
+  A move must be purposeful and not too fast: the zoom ratio, pan distance and peak zoom or pan speed are checked against `THRESHOLDS.camera`.
   `cameraIntent` stays a free-text label that no renderer reads.
 - **Music.** `music: {"source": "library", "track": "<id>", "offsetSec", "gainDb"}` plays one
   hash-locked track from `audio/library.json`. The track is never looped, so it must cover the film from its offset.
@@ -87,12 +87,15 @@ Every final export, canvas or Cinema, ends in one step (`finishOutputs` in `back
   When `music` is omitted, the default scorer (`backend/musicSelector.ts`, role `reel` or `explain`)
   picks a cached, credit-free track. Planning writes that choice into the package manifest with `chosenBy: "default-scorer"`.
   With no eligible cached track, the film falls back to the synth score and the evidence records why.
-- **Effects.** `effects.auto` (default true) puts a layered effect event on every visual event (`backend/cinema/soundDesign.ts`):
-  - every cut gets a library transition plus a synth swish, and an impact on a flash cut;
-  - every camera move gets a library zoom or pan effect plus a synth swish;
-  - every contact gets a library pop;
+- **Effects.** `effects.auto` (default true) puts an effect event of recorded foley on every visual event (`backend/cinema/soundDesign.ts`).
+  Only library items marked `foley` are used, and never a synthesized sound (the owner's 2026-12-24 call):
+  - every cut gets a paper or whoosh transition, plus a second, different one 6 dB under it when the library has one;
+  - a flash cut also gets a recorded impact;
+  - every camera move gets a paper or whoosh effect;
+  - every contact gets a latch or click;
   - the first event inside 3 s also carries the hook impact.
-  Authored `audioCues` ride on the event they land on, and their `gain` becomes a relative layer weight.
+  `score.autoCutSwish` no longer adds a synth swish.
+  Authored `audioCues` (synthesized foley, the author's own choice) ride on the event they land on, and their `gain` becomes a relative layer weight.
   Each event is leveled as a whole to a target of -6 to -10 dB relative to the narration's speech RMS. Effects are not ducked.
   Music sits `THRESHOLDS.loudness.musicUnderVoiceTargetDb` under speech and rises 8 dB in speech gaps.
 - **Evidence.** `cinema-evidence.json` records:

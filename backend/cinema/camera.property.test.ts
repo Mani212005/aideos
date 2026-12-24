@@ -1,5 +1,5 @@
 /**
- * File Description: Seeded property tests for Cinema camera moves (captain's 2026-12-24 camera order): every accepted move lands exactly on its last shown frame and holds, push and pull change zoom monotonically, composed moves multiply, and no accepted pan ever moves faster than the review camera speed limit between two frames.
+ * File Description: Seeded property tests for Cinema camera moves (captain's 2026-12-24 camera order): every accepted move lands exactly on its last shown frame and holds, push and pull change zoom monotonically, composed moves multiply, and no accepted pan or zoom ever moves faster than the review camera speed limit between two frames.
  * Inputs and outputs: Randomly generated shot spans and push/pull/pan declarations -> assertions on cameraStateAtFrame over every frame.
  * Used by: bun run test.
  */
@@ -48,7 +48,7 @@ function generate(rand: () => number): Case {
   return { shotStart, shotEnd, moves };
 }
 
-test("camera property 2026-12-24: accepted moves land on their last shown frame, hold, compose and never exceed the pan speed limit", () => {
+test("camera property 2026-12-24: accepted moves land on their last shown frame, hold, compose and never exceed the pan or zoom speed limit", () => {
   forAll("cinema camera moves", generate, ({ shotStart, shotEnd, moves }) => {
     const before = cameraStateAtFrame(moves, "s", shotStart);
     if (moves.every((move) => move.startFrame > shotStart)) assert.deepEqual(before, { zoom: 1, panX: 0, panY: 0 });
@@ -71,6 +71,8 @@ test("camera property 2026-12-24: accepted moves land on their last shown frame,
         if (move.zoomRatio < 1) assert.ok(state.zoom <= previous.zoom + 1e-12, `${move.id} pull never zooms back in`);
         const speed = (Math.hypot(state.panX - previous.panX, state.panY - previous.panY) / WIDTH) * FPS;
         assert.ok(speed <= THRESHOLDS.camera.maxSpeedWidthPerSec + 1e-6, `${move.id} pans at ${speed.toFixed(4)} widths/s between frames ${frame - 1} and ${frame}`);
+        const zoomSpeed = Math.abs(Math.log(state.zoom / previous.zoom)) * FPS;
+        assert.ok(zoomSpeed <= THRESHOLDS.camera.maxSpeedWidthPerSec + 1e-6, `${move.id} zooms at ${zoomSpeed.toFixed(4)} ln-units/s between frames ${frame - 1} and ${frame}`);
         previous = state;
       }
     }

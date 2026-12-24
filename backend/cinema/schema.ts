@@ -161,6 +161,7 @@ export const cinemaScoreSchema = z.object({
   thinBars: z.array(z.number().int().min(0)).optional(),
   targetLufs: z.number().min(-24).max(-10).default(-16),
   maxTruePeakDbtp: z.number().min(-6).max(-0.5).default(-1.0),
+  /** Kept for manifest compatibility; Cinema no longer lays synthesized swishes (cuts get recorded foley from effects.auto). */
   autoCutSwish: z.boolean().default(true),
   quantizePauses: z.boolean().default(false),
   pauseGridSubdivision: z.number().int().min(1).max(8).default(2),

@@ -1,7 +1,7 @@
 /**
- * File Description: Pure Cinema sound design planner: picks the film's library music (author choice or default scorer) and lays layered effect events on every visual event (cuts, camera moves, contacts and the hook).
+ * File Description: Pure Cinema sound design planner: picks the film's library music (author choice or default scorer) and lays recorded foley effects (library items marked `foley`, never synthesized sounds) on every visual event (cuts, camera moves, contacts and the hook).
  * Inputs and outputs: ResolvedCinemaTimeline plus the cache-verified audio library items -> CinemaMusicDecision and CinemaEffectEvent[] (no I/O).
- * Used by: backend/cinema/craft/libraryAudio.ts, backend/cinema/craft/audioSynth.ts, backend/pipeline/cinema.ts and backend/cinema/soundDesign.test.ts.
+ * Used by: backend/cinema/craft/libraryAudio.ts, backend/cinema/craft/audioSynth.ts, backend/pipeline/cinema.ts and backend/cinema/cameraSound.test.ts.
  */
 
 import { createHash } from "node:crypto";
@@ -37,15 +37,21 @@ export const CINEMA_EFFECT_TARGET_DB: Readonly<Record<CinemaEffectKind, number>>
   hook: -6,
 };
 
-/** Library roles each visual event looks for, most specific first. */
-const LIBRARY_ROLES: Readonly<Record<Exclude<CinemaEffectKind, "authored">, readonly string[]>> = {
-  cut: ["transition"],
-  push: ["camera-push", "transition"],
-  pull: ["camera-pull", "transition"],
-  pan: ["camera-pan", "transition"],
-  contact: ["card-enter", "element-enter"],
-  hook: ["impact"],
+/**
+ * Library role groups each visual event looks for, most specific group first; a group pools every foley item that has
+ * any of its roles. The owner's 2026-12-24 call: automatic effects are natural recorded sounds (soft whoosh, paper,
+ * click, latch), never synthesized or tech and sci-fi sounds.
+ */
+const LIBRARY_ROLES: Readonly<Record<Exclude<CinemaEffectKind, "authored">, readonly (readonly string[])[]>> = {
+  cut: [["transition"]],
+  push: [["camera-push"], ["transition"]],
+  pull: [["camera-pull"], ["transition"]],
+  pan: [["camera-pan"], ["transition"]],
+  contact: [["latch", "click"], ["card-enter"]],
+  hook: [["impact"]],
 };
+/** A second, different recorded layer from the same pool sits this many dB under the first. */
+const SECOND_LAYER_DB = -6;
 
 /** When visual events merge, the event is named after the strongest one: a cut, then a camera move, then a contact. */
 const KIND_PRIORITY: readonly CinemaEffectKind[] = ["cut", "push", "pull", "pan", "contact", "authored", "hook"];
@@ -53,13 +59,9 @@ const KIND_PRIORITY: readonly CinemaEffectKind[] = ["cut", "push", "pull", "pan"
 /** Visual event kinds that carry an effect event. */
 export type CinemaEffectKind = "cut" | "push" | "pull" | "pan" | "contact" | "authored" | "hook";
 
-/** Synth effect voices the soundtrack renderer can lay as a layer. */
-export type CinemaSynthLayerKind = "swish" | "sub" | "clack" | "bell" | "arpeggio" | "paperFeed" | "latchChime";
-
-/** One sound layer inside an effect event; gainDb is relative to the event's other layers. */
+/** One sound layer inside an effect event: a recorded library effect or an authored cue; gainDb is relative to the event's other layers. */
 export type CinemaEffectLayer =
   | { source: "library"; item: string; align: "peak" | "onset"; gainDb: number; pan: number }
-  | { source: "synth"; kind: CinemaSynthLayerKind; gainDb: number; pan: number; durationSec?: number; direction?: 1 | -1; midi?: number }
   | { source: "authored"; cueId: string; gainDb: number };
 
 /** One layered effect event tied to a visual event, normalized as a whole to its target level. */
@@ -141,13 +143,16 @@ export function resolveCinemaMusic(params: {
   return { source: "library", choice: { source: "library", track: item.id, offsetSec: 0, gainDb: 0, chosenBy: "default-scorer" }, item };
 }
 
-// Picks one library effect for a visual event by role, deterministically per film and event.
-function pickEffect(roles: readonly string[], effects: readonly AudioItem[], seed: number): AudioItem | null {
-  for (const role of roles) {
-    const pool = effects.filter((item) => item.roles.includes(role));
-    if (pool.length > 0) return pool[seed % pool.length];
+// Picks up to `count` different foley items for a visual event from the first role group that has any, deterministically per film and event.
+function pickEffects(groups: readonly (readonly string[])[], effects: readonly AudioItem[], seed: number, count: number): AudioItem[] {
+  for (const roles of groups) {
+    const pool = effects.filter((item) => item.roles.some((role) => roles.includes(role)));
+    if (pool.length === 0) continue;
+    const picked: AudioItem[] = [];
+    for (let i = 0; i < Math.min(count, pool.length); i++) picked.push(pool[(seed + i) % pool.length]);
+    return picked;
   }
-  return null;
+  return [];
 }
 
 /** A visual event before effect layers are attached. */
@@ -157,66 +162,40 @@ interface VisualEvent {
   timeSec: number;
   frame: number;
   pan: number;
-  direction: 1 | -1;
   flash: boolean;
-  durationSec: number;
 }
 
 // Lists the film's visual events: every cut, every camera move start and every contact.
 function visualEvents(timeline: ResolvedCinemaTimeline): VisualEvent[] {
   const events: VisualEvent[] = [];
   for (const edit of timeline.edits) {
-    events.push({
-      id: `edit-${edit.index + 1}`,
-      kind: "cut",
-      timeSec: edit.timeSec,
-      frame: edit.frame,
-      pan: edit.index % 2 === 0 ? 0.2 : -0.2,
-      direction: edit.index % 2 === 0 ? 1 : -1,
-      flash: edit.flashOnCut,
-      durationSec: edit.index % 2 === 0 ? 0.27 : 0.36,
-    });
+    events.push({ id: `edit-${edit.index + 1}`, kind: "cut", timeSec: edit.timeSec, frame: edit.frame, pan: edit.index % 2 === 0 ? 0.2 : -0.2, flash: edit.flashOnCut });
   }
   for (const move of timeline.cameraMoves) {
     const pan = move.move !== "pan" ? 0 : move.direction === "left" ? -0.35 : move.direction === "right" ? 0.35 : 0;
-    events.push({
-      id: move.id,
-      kind: move.move,
-      timeSec: move.startSec,
-      frame: move.startFrame,
-      pan,
-      direction: move.move === "pull" || move.direction === "left" || move.direction === "down" ? -1 : 1,
-      flash: false,
-      durationSec: Math.min(0.5, move.endSec - move.startSec),
-    });
+    events.push({ id: move.id, kind: move.move, timeSec: move.startSec, frame: move.startFrame, pan, flash: false });
   }
   for (const contact of timeline.contacts) {
-    events.push({ id: contact.id, kind: "contact", timeSec: contact.timeSec, frame: contact.frame, pan: 0, direction: 1, flash: false, durationSec: 0.3 });
+    events.push({ id: contact.id, kind: "contact", timeSec: contact.timeSec, frame: contact.frame, pan: 0, flash: false });
   }
   return events.sort((a, b) => a.timeSec - b.timeSec || a.id.localeCompare(b.id));
 }
 
-// Builds the layers an automatic visual event gets: a library effect plus a synth body, so no transition plays a single thin sound.
+// Builds the recorded layers an automatic visual event gets: a foley effect for its role, a second different one under it when the pool has one, and a recorded impact on a flash cut.
 function autoLayers(event: VisualEvent, timeline: ResolvedCinemaTimeline, effects: readonly AudioItem[]): CinemaEffectLayer[] {
-  const layers: CinemaEffectLayer[] = [];
   const seed = seedOf([timeline.manifest.id, event.id]);
-  const library = pickEffect(LIBRARY_ROLES[event.kind], effects, seed);
-  if (library) {
-    const align = event.kind === "cut" || event.kind === "pan" ? "peak" : "onset";
-    layers.push({ source: "library", item: library.id, align, gainDb: 0, pan: event.pan });
-  }
-  if (event.kind === "cut") {
-    if (timeline.manifest.score.autoCutSwish || !library) {
-      layers.push({ source: "synth", kind: "swish", gainDb: library ? -4 : 0, pan: 0, durationSec: event.durationSec, direction: event.direction });
+  const align = event.kind === "cut" || event.kind === "pan" ? "peak" : "onset";
+  const layers: CinemaEffectLayer[] = pickEffects(LIBRARY_ROLES[event.kind], effects, seed, 2).map((item, index) => ({
+    source: "library",
+    item: item.id,
+    align,
+    gainDb: index === 0 ? 0 : SECOND_LAYER_DB,
+    pan: event.pan,
+  }));
+  if (event.kind === "cut" && event.flash) {
+    for (const impact of pickEffects(LIBRARY_ROLES.hook, effects, seed, 1)) {
+      layers.push({ source: "library", item: impact.id, align: "onset", gainDb: SECOND_LAYER_DB, pan: 0 });
     }
-    if (event.flash) {
-      const impact = pickEffect(LIBRARY_ROLES.hook, effects, seed);
-      layers.push(impact ? { source: "library", item: impact.id, align: "onset", gainDb: -6, pan: 0 } : { source: "synth", kind: "sub", gainDb: -6, pan: 0 });
-    }
-  } else if (event.kind === "contact") {
-    if (!library) layers.push({ source: "synth", kind: "clack", gainDb: 0, pan: 0 });
-  } else {
-    layers.push({ source: "synth", kind: "swish", gainDb: library ? -6 : 0, pan: event.pan, durationSec: event.durationSec, direction: event.direction });
   }
   return layers;
 }
@@ -224,7 +203,7 @@ function autoLayers(event: VisualEvent, timeline: ResolvedCinemaTimeline, effect
 // Plans every layered effect event: automatic layers on cuts, camera moves and contacts, authored cues as layers on the event they land on, and the hook on the first event.
 export function planCinemaEffects(timeline: ResolvedCinemaTimeline, libraryEffects: readonly AudioItem[]): CinemaEffectEvent[] {
   const effects = libraryEffects
-    .filter((item) => item.kind === "sfx" && creditFree(item) && item.durationSec <= CINEMA_EFFECT_MAX_SOURCE_SEC)
+    .filter((item) => item.kind === "sfx" && item.foley === true && creditFree(item) && item.durationSec <= CINEMA_EFFECT_MAX_SOURCE_SEC)
     .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
   const auto = timeline.manifest.effects.auto;
   const events: CinemaEffectEvent[] = [];
@@ -232,6 +211,7 @@ export function planCinemaEffects(timeline: ResolvedCinemaTimeline, libraryEffec
   if (auto) {
     for (const visual of visualEvents(timeline)) {
       const layers = autoLayers(visual, timeline, effects);
+      if (layers.length === 0) continue;
       const last = events[events.length - 1];
       if (last && visual.timeSec - last.timeSec <= CINEMA_EFFECT_MERGE_SEC) {
         last.visualIds.push(visual.id);
@@ -280,17 +260,20 @@ export function planCinemaEffects(timeline: ResolvedCinemaTimeline, libraryEffec
 
   if (auto) {
     const seed = seedOf([timeline.manifest.id, "hook"]);
-    const impact = pickEffect(LIBRARY_ROLES.hook, effects, seed);
-    const hookLayers: CinemaEffectLayer[] = [
-      ...(impact ? [{ source: "library" as const, item: impact.id, align: "onset" as const, gainDb: 0, pan: 0 }] : []),
-      { source: "synth", kind: "sub", gainDb: impact ? -6 : 0, pan: 0 },
-    ];
+    const hookLayers: CinemaEffectLayer[] = pickEffects(LIBRARY_ROLES.hook, effects, seed, 1).map((item) => ({
+      source: "library",
+      item: item.id,
+      align: "onset",
+      gainDb: 0,
+      pan: 0,
+    }));
     const first = events.find((event) => event.timeSec <= CINEMA_HOOK_WINDOW_SEC);
     if (first) {
       first.hook = true;
-      first.layers.push(...hookLayers);
+      const used = new Set(first.layers.flatMap((layer) => (layer.source === "library" ? [layer.item] : [])));
+      first.layers.push(...hookLayers.filter((layer) => layer.source !== "library" || !used.has(layer.item)));
       first.targetDb = Math.max(first.targetDb, CINEMA_EFFECT_TARGET_DB.hook);
-    } else {
+    } else if (hookLayers.length > 0) {
       events.unshift({ id: "fx-hook", kind: "hook", visualIds: ["hook"], timeSec: 0, frame: 0, targetDb: CINEMA_EFFECT_TARGET_DB.hook, hook: true, layers: hookLayers });
     }
   }

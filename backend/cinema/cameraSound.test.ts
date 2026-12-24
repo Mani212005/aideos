@@ -1,5 +1,5 @@
 /**
- * File Description: Tests for the captain's 2026-12-24 camera-and-sound order in the Cinema engine: manifest camera moves (push, pull, pan) that the renderer applies, library music chosen and recorded in the manifest instead of the synth score, and layered effects on every visual event that stay audible under the voice.
+ * File Description: Tests for the captain's 2026-12-24 camera-and-sound order in the Cinema engine: manifest camera moves (push, pull, pan) that the renderer applies, library music chosen and recorded in the manifest instead of the synth score, and recorded foley effects (never synthesized) on every visual event that stay audible under the voice.
  * Inputs and outputs: The cartridge-swap fixture with camera moves and music choices added, synthetic narration and the synthetic test audio library -> assertions on packed camera params, focal rects, music stem content, manifest records and measured effect levels.
  * Used by: bun run test.
  */
@@ -12,6 +12,7 @@ import path from "node:path";
 import test from "node:test";
 import { REPO_ROOT } from "../paths";
 import type { TimedWord } from "../pcm";
+import { loadAudioLibrary } from "../audioLibrary/library";
 import { recordCinemaMusicChoice } from "../pipeline/cinema";
 import { THRESHOLDS } from "../review/thresholds";
 import { resolveCinemaTimeline, resolveFrameContext, type ResolvedCinemaTimeline } from "./cues";
@@ -72,7 +73,7 @@ function toneEnergy(samples: Float32Array, sampleRate: number, hz: number): numb
 
 test("camera order 2026-12-24: a shot's push bound to a spoken word is applied by the renderer and holds after it lands", () => {
   const raw = rawFixture();
-  raw.shots[1].camera = [{ move: "push", amount: 0.2, startCue: { kind: "word", word: "base" } }];
+  raw.shots[1].camera = [{ move: "push", amount: 0.08, startCue: { kind: "word", word: "base" } }];
   const moved = timelineOf(raw);
   const still = timelineOf(rawFixture());
   const [move] = moved.cameraMoves;
@@ -84,9 +85,9 @@ test("camera order 2026-12-24: a shot's push bound to a spoken word is applied b
   const before = move.startFrame - 1;
   const after = move.endFrame - 1;
   assert.deepEqual(resolveFrameContext(moved, before).camera, { zoom: 1, panX: 0, panY: 0 });
-  assert.ok(Math.abs(resolveFrameContext(moved, after).camera.zoom - 1.2) < 1e-6);
+  assert.ok(Math.abs(resolveFrameContext(moved, after).camera.zoom - 1.08) < 1e-6);
   const ratio = paramsAt(moved, after)[1] / paramsAt(still, after)[1];
-  assert.ok(Math.abs(ratio - 1.2) < 1e-4, `renderer focal scale must grow 1.2x at the end of the push, got ${ratio}`);
+  assert.ok(Math.abs(ratio - 1.08) < 1e-4, `renderer focal scale must grow 1.08x at the end of the push, got ${ratio}`);
   assert.equal(paramsAt(moved, before)[1], paramsAt(still, before)[1], "before the push the framing is the scene's own");
 });
 
@@ -121,6 +122,9 @@ test("camera order 2026-12-24: moves that are too small or too fast for the revi
   const tooFast = rawFixture();
   tooFast.shots[2].camera = [{ move: "pan", direction: "right", distance: 0.3, ease: "expo" }];
   assert.throws(() => timelineOf(tooFast), /frame widths per second/);
+  const snapZoom = rawFixture();
+  snapZoom.shots[1].camera = [{ move: "push", amount: 0.12, startCue: { kind: "word", word: "base" }, endCue: { kind: "word", word: "model" } }];
+  assert.throws(() => timelineOf(snapZoom), /zooms at up to/);
   const noDirection = rawFixture();
   noDirection.shots[0].camera = [{ move: "pan" }];
   assert.throws(() => parseCinemaManifest(noDirection), /direction/);
@@ -178,7 +182,7 @@ test("music order 2026-12-24: with no music named, the default scorer's cached l
   }
 });
 
-test("effects order 2026-12-24: every cut, camera move and contact gets a layered effect, audible under the voice", () => {
+test("effects order 2026-12-24: every cut, camera move and contact gets recorded foley (never a synthesized sound), audible under the voice", () => {
   const raw = rawFixture();
   raw.shots[0].camera = [{ move: "push", amount: 0.15 }];
   raw.shots[2].camera = [{ move: "pull", amount: 0.1 }];
@@ -189,9 +193,16 @@ test("effects order 2026-12-24: every cut, camera move and contact gets a layere
   for (const edit of timeline.edits) assert.ok(visualIds.has(`edit-${edit.index + 1}`), `cut ${edit.index + 1} has an effect`);
   for (const move of timeline.cameraMoves) assert.ok(visualIds.has(move.id), `camera move ${move.id} has an effect`);
   for (const contact of timeline.contacts) assert.ok(visualIds.has(contact.id), `contact ${contact.id} has an effect`);
+  // Owner 2026-12-24: automatic effects are recorded foley from the library, never synthesized sounds.
+  const library = loadAudioLibrary();
   for (const event of assets.effects.filter((item) => item.kind !== "authored")) {
-    assert.ok(event.layers.length >= 2, `${event.id} is layered`);
-    assert.ok(event.layers.some((layer) => layer.source === "library"), `${event.id} carries a real library effect`);
+    const auto = event.layers.filter((layer) => layer.source !== "authored");
+    assert.ok(auto.length >= 1, `${event.id} carries an effect`);
+    for (const layer of auto) {
+      assert.equal(layer.source, "library", `${event.id} lays only library recordings`);
+      const item = library.items.find((candidate) => layer.source === "library" && candidate.id === layer.item);
+      assert.equal(item?.foley, true, `${event.id} uses foley, not ${layer.source === "library" ? layer.item : layer.source}`);
+    }
   }
   assert.ok(assets.effects.some((event) => event.hook && event.timeSec <= 3), "the hook lands inside the first 3 s");
 
@@ -206,6 +217,11 @@ test("effects order 2026-12-24: every cut, camera move and contact gets a layere
         `${effect.id} measures ${effect.levelDb} dB under the voice; audible needs >= ${THRESHOLDS.cinemaSound.effectAudibleMinDb}`,
       );
       assert.ok(effect.levelDb < 0, `${effect.id} stays under the voice (${effect.levelDb} dB)`);
+      assert.ok(effect.sounds.length > 0, `${effect.id} reports the sounds it played`);
+      // Authored cues are the author's explicit choice; every automatic sound must be a recording.
+      for (const sound of effect.sounds.filter((item) => item.source !== "authored")) {
+        assert.equal(sound.origin, "recorded", `${effect.id} plays ${sound.layer}, which must be a recording`);
+      }
     }
     assert.equal(metrics.mix.allEffectsAudible, true);
   } finally {

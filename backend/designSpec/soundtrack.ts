@@ -90,7 +90,11 @@ export function detectVisualEvent(film: Film, timeSec: number, fps: number): str
 
 // Returns the family name of a sound effect from its item id.
 export function effectFamily(itemId: string): string {
-  if (itemId.startsWith("whoosh") || itemId.startsWith("swoosh") || itemId.startsWith("sweep")) return "transition";
+  if (itemId.startsWith("whoosh") || itemId.startsWith("swoosh") || itemId.startsWith("sweep") || itemId === "arrow-whoosh") return "transition";
+  // Recorded foley groups by the object heard, so the foley-only default stays within the design check's four families.
+  if (itemId.startsWith("paper") || itemId.startsWith("page")) return "paper";
+  if (itemId.endsWith("-lock")) return "latch";
+  if (itemId.endsWith("-click") || itemId === "stapler") return "click";
   if (itemId.startsWith("zoom")) return "zoom";
   if (itemId.startsWith("tick") || itemId.startsWith("counter")) return "counter";
   if (itemId.startsWith("pop") || itemId.startsWith("card")) return "card";

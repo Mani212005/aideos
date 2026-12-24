@@ -51,3 +51,42 @@ Each of these was found during the work and fixed at its root cause, one attempt
 ## Artifacts and links
 
 - Proof clips, frames, stems, evidence and review reports (outside the repo): `/home/mani/aideos-linux-home/data/aideos-camera-and-sound/proof/` (README.md has the tables).
+
+## Round 2 (2026-12-25): owner feedback, recorded foley only
+
+- **Owner feedback:**
+  - "clear betterment";
+  - remove the robotic sound effects;
+  - take every synthesized and tech or sci-fi effect out of the automatic choice, everywhere, and use natural recorded sounds instead.
+- **Change:**
+  - The `foley` library label is new. Ten Mixkit foley items were added and hash-locked: paper slide, page turn, paper movement, pages of paper, safe lock, shut and lock, light switch tap, typewriter click, stapler and arrow whoosh. The existing "Air woosh" is labelled foley too.
+  - Cinema auto effects and the canvas default effects take only foley.
+  - The synth layers are gone.
+- **Fixes from the aborted run's review:**
+  - zoom speed is now checked;
+  - library decodes are windowed and the cache is size-bounded;
+  - an authored cue's effect window covers its declared duration, with an end fade.
+- **Leveling fixes found by measuring the proof:**
+  - layers are leveled by their peak;
+  - each event is leveled on its measured window;
+  - the peak cap is relative to speech RMS (+12 dB);
+  - clips are onset-aligned past their lead-in silence.
+- **Evidence:** the new after clip has 9 events and 28 sounds, all recorded, at -6 to -10 dB vs speech RMS (floor -14). `aideos review` passes: music 14.9 dB under speech, -16 LUFS, -3.9 dBTP. The sound list is in `proof/SOUND-LIST.md`.
+- **Tests:** `cameraSound.test.ts` (7/7) and `camera.property.test.ts` (1/1). The affected-suites result is recorded below.
+
+### Round 2 commands
+
+| Command | Result | Notes |
+| --- | --- | --- |
+| Affected suites (cinema, preview, designCheck, deliveryGate, defaultSoundtrack, audioLibrary, review, musicSelector, soundtrack) | 230/231, then 231/231 | See the test change below. |
+| `backend/pipeline/pipeline.test.ts`, `backend/defaultSoundtrackMusic.test.ts` | PASS (54/54) | |
+| eslint on the changed files, `scripts/check_headers.ts`, `tsc --noEmit` | PASS | |
+
+### Test change
+
+One existing assertion changed, and it should go to the captain for review:
+
+- **Test:** `backend/deliveryGate.test.ts`, "default effects sit on real visual events, end with the end card cue and pass the design check".
+- **Before:** it pinned the end card effect to `card-arrive` ("Software interface start", a UI sound).
+- **Why it changed:** the owner's 2026-12-24 decision is that automatic effects are recorded foley only, everywhere. That rule removes `card-arrive` from the automatic choice.
+- **After:** the assertion encodes exactly that rule: the end card cue must be a `foley` item with the `endcard` role. Every other assertion in the test is unchanged, and the test still passes the design check.

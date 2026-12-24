@@ -1,6 +1,6 @@
 /**
- * File Description: Loads the Cinema soundtrack's library assets: resolves the film's music decision and effect plan against the hash-verified audio cache, then decodes each used item to stereo PCM.
- * Inputs and outputs: ResolvedCinemaTimeline (and optional library override) -> CinemaSoundAssets (music decision, effect plan, decoded stereo clips keyed by item id).
+ * File Description: Loads the Cinema soundtrack's library assets: resolves the film's music decision and effect plan against the hash-verified audio cache, then decodes only the part of each used item that plays to stereo PCM, through a size-bounded cache.
+ * Inputs and outputs: ResolvedCinemaTimeline (and optional library override) -> CinemaSoundAssets (music decision, effect plan, the music window from its offset, decoded effect heads keyed by item id).
  * Used by: backend/cinema/runner.ts, backend/preview/cinemaPreview.ts and backend/pipeline/cinema.ts.
  */
 
@@ -8,25 +8,43 @@ import { loadAudioLibrary, getAudioItemCachePath, verifyAudioItem } from "../../
 import type { AudioItem, AudioLibrary } from "../../audioLibrary/schema";
 import { spawnSyncBounded } from "../../proc";
 import type { ResolvedCinemaTimeline } from "../cues";
-import { libraryItemsInPlan, planCinemaEffects, resolveCinemaMusic, type CinemaEffectEvent, type CinemaMusicDecision } from "../soundDesign";
+import {
+  CINEMA_EFFECT_PLAY_MAX_SEC,
+  CINEMA_MUSIC_TAIL_HEADROOM_SEC,
+  libraryItemsInPlan,
+  planCinemaEffects,
+  resolveCinemaMusic,
+  type CinemaEffectEvent,
+  type CinemaMusicDecision,
+} from "../soundDesign";
 import type { StereoTrack } from "./audioSynth";
 
 /** Everything the soundtrack renderer needs from the audio library for one film. */
 export interface CinemaSoundAssets {
   music: CinemaMusicDecision;
   effects: CinemaEffectEvent[];
-  /** Decoded stereo clips at the timeline sample rate, keyed by library item id (music and effects). */
+  /** The library music decoded from its source offset through the film's end (null for the synth score). */
+  musicClip: StereoTrack | null;
+  /** Decoded heads of the effect items the plan uses, keyed by library item id, at the timeline sample rate. */
   clips: Map<string, StereoTrack>;
 }
 
-/** Decoded clips shared across renders in one process, keyed by content hash and sample rate. */
+/** Most decoded audio the process keeps for reuse (the Studio dev server is long lived), in bytes. */
+export const DECODE_CACHE_MAX_BYTES = 256 * 1024 * 1024;
+/** Decoded windows shared across renders, keyed by content hash, sample rate and window; oldest use is evicted first. */
 const decodeCache = new Map<string, StereoTrack>();
 
-// Decodes one audio file to interleaved-free stereo float PCM at the given sample rate with ffmpeg.
-export function decodeAudioFileStereo(filePath: string, sampleRate: number): StereoTrack {
+// Returns the memory a decoded stereo window holds, in bytes.
+function trackBytes(track: StereoTrack): number {
+  return track.left.byteLength + track.right.byteLength;
+}
+
+// Decodes an audio file, or the window [startSec, startSec + durationSec) of it, to stereo float PCM at the given sample rate with ffmpeg.
+export function decodeAudioFileStereo(filePath: string, sampleRate: number, window?: { startSec: number; durationSec: number }): StereoTrack {
+  const seek = window ? ["-ss", window.startSec.toFixed(4), "-t", window.durationSec.toFixed(4)] : [];
   const result = spawnSyncBounded(
     "ffmpeg",
-    ["-v", "error", "-i", filePath, "-vn", "-ac", "2", "-ar", String(sampleRate), "-f", "f32le", "-"],
+    ["-v", "error", ...seek, "-i", filePath, "-vn", "-ac", "2", "-ar", String(sampleRate), "-f", "f32le", "-"],
     { maxBuffer: 2 * 1024 * 1024 * 1024 },
   );
   if (result.error) throw new Error(`ffmpeg could not decode ${filePath}: ${result.error.message}`);
@@ -43,17 +61,28 @@ export function decodeAudioFileStereo(filePath: string, sampleRate: number): Ste
   return { left, right };
 }
 
-// Decodes a hash-verified library item, reusing an earlier decode of the same bytes.
-function decodeLibraryItem(item: AudioItem, sampleRate: number): StereoTrack {
-  const key = `${item.sha256}@${sampleRate}`;
+// Decodes the playing window of a hash-verified library item, reusing an earlier decode of the same window and evicting the least recently used beyond the cache budget.
+function decodeLibraryItem(item: AudioItem, sampleRate: number, window: { startSec: number; durationSec: number }): StereoTrack {
+  const key = `${item.sha256}@${sampleRate}@${window.startSec.toFixed(4)}+${window.durationSec.toFixed(4)}`;
   const cached = decodeCache.get(key);
-  if (cached) return cached;
+  if (cached) {
+    decodeCache.delete(key);
+    decodeCache.set(key, cached);
+    return cached;
+  }
   const status = verifyAudioItem(item).status;
   if (status !== "valid") {
     throw new Error(`Audio library item "${item.id}" is ${status} in the audio cache. Run "aideos audio fetch ${item.id}".`);
   }
-  const decoded = decodeAudioFileStereo(getAudioItemCachePath(item), sampleRate);
+  const decoded = decodeAudioFileStereo(getAudioItemCachePath(item), sampleRate, window);
   decodeCache.set(key, decoded);
+  let total = 0;
+  for (const track of decodeCache.values()) total += trackBytes(track);
+  for (const [oldest, track] of decodeCache) {
+    if (total <= DECODE_CACHE_MAX_BYTES || oldest === key) break;
+    decodeCache.delete(oldest);
+    total -= trackBytes(track);
+  }
   return decoded;
 }
 
@@ -83,12 +112,18 @@ export function loadCinemaSoundAssets(timeline: ResolvedCinemaTimeline, options:
   });
   const effects = planCinemaEffects(timeline, library.items.filter((item) => item.kind === "sfx" && isCached(item)));
 
+  const musicClip =
+    music.source === "library"
+      ? decodeLibraryItem(music.item, timeline.sampleRate, {
+          startSec: music.choice.offsetSec,
+          durationSec: timeline.durationSec + CINEMA_MUSIC_TAIL_HEADROOM_SEC,
+        })
+      : null;
   const clips = new Map<string, StereoTrack>();
-  if (music.source === "library") clips.set(music.item.id, decodeLibraryItem(music.item, timeline.sampleRate));
   for (const id of libraryItemsInPlan(effects)) {
     const item = library.items.find((candidate) => candidate.id === id);
     if (!item) throw new Error(`Effect plan names unknown library item "${id}".`);
-    clips.set(id, decodeLibraryItem(item, timeline.sampleRate));
+    clips.set(id, decodeLibraryItem(item, timeline.sampleRate, { startSec: 0, durationSec: CINEMA_EFFECT_PLAY_MAX_SEC + 0.1 }));
   }
-  return { music, effects, clips };
+  return { music, effects, musicClip, clips };
 }

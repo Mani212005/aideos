@@ -20,7 +20,7 @@ const FIXTURES = path.resolve(__dirname, "../../test_fixtures/packages");
 const REAL_LIBRARY = path.resolve(__dirname, "../../audio/library.json");
 
 /** Bump when the synthetic tracks or items below change, so a stale shared copy is rebuilt. */
-const SYNTHETIC_LIBRARY_VERSION = "2";
+const SYNTHETIC_LIBRARY_VERSION = "3";
 const SAMPLE_RATE = 8000;
 /** Long enough for any fixture film's story plus its end card; never looped. */
 const MUSIC_SEC = 360;
@@ -79,6 +79,8 @@ function ensureSyntheticLibrary(): { manifest: string; filesDir: string } {
       licence: { id: "test-synthetic", url: "https://example.com/", attribution: null, checkedAt: "2026-11-01" },
       sha256: crypto.createHash("sha256").update(wav).digest("hex"), bytes: wav.length, durationSec: item.durationSec,
       loudness: { integratedLufs: -16, truePeakDb: -3, lra: 0 }, roles: [...item.roles], moods: ["test"], energy: 1, contentIdRisk: "none",
+      // Automatic effect choices take only foley; these tones stand in for recorded effects so tests need no real audio.
+      ...(item.kind === "sfx" ? { foley: true } : {}),
     };
   });
   fs.writeFileSync(path.join(staging, "library.json"), JSON.stringify({ ...real, items: [...real.items, ...items] }, null, 2));

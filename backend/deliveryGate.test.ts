@@ -82,7 +82,10 @@ test("captain's rule: default effects sit on real visual events, end with the en
     assert.ok(sfx.length >= 1, `${format} gets at least one effect`);
     assert.ok(sfx.every((effect) => effect.generated === true));
     assert.equal(sfx[sfx.length - 1].event, "end-card");
-    assert.equal(sfx[sfx.length - 1].item, "card-arrive");
+    // Owner decision 2026-12-24: automatic effects are recorded foley only, so the end card cue is a foley end-card item (no longer the "Software interface start" UI sound).
+    const endCardItem = library.items.find((item) => item.id === sfx[sfx.length - 1].item);
+    assert.equal(endCardItem?.foley, true, `end card cue ${sfx[sfx.length - 1].item} must be recorded foley`);
+    assert.ok(endCardItem?.roles.includes("endcard"), `end card cue ${sfx[sfx.length - 1].item} has the endcard role`);
     const findings: Parameters<typeof checkSoundtrack>[1] = [];
     checkSoundtrack({ ...film, soundtrack: { sections: [], speech: [], mix: soundtrackMixDefault, sfx, credits: [] } }, findings, { formats: [format], library });
     assert.deepEqual(findings, [], findings.map((finding) => finding.message).join("\n"));
