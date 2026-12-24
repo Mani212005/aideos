@@ -8,6 +8,7 @@ import { detectFillers } from "../../editContext/detectFillers";
 import type { TranscribedWord } from "../../transcribe";
 
 import type { VoiceBackend } from "./neuralEnhance";
+import type { ContinuityReport } from "./voiceContinuity";
 
 export const RATE = 48000;
 const FADE = 1200;
@@ -25,7 +26,19 @@ export interface KeptSegment extends Span {
 }
 export interface TrimReport {
   polishBackend?: VoiceBackend;
+  /** Cleanup strength the FFmpeg polish chose from the measured room (absent for neural polish or no polish). */
+  polishStrength?: "quiet" | "moderate" | "noisy-room";
+  /** Why the neural enhancer did not run when polish fell back to FFmpeg. */
+  neuralSkipped?: string;
   transcriptSource?: "supplied" | "whisper-cli" | "faster-whisper" | "silence-only";
+  /** Why local whisper-cli alignment did not run when the edit used pauses only. */
+  whisperSkipped?: string;
+  /** Room tone and breath work done before the edit; absent when the continuity pass was turned off. */
+  continuity?: ContinuityReport;
+  /** Breaths found in the source, in source seconds (map them through keptSegments for the output). */
+  breaths?: Span[];
+  /** True when no cut was made, so the output keeps the source's exact timing. */
+  keptTiming?: boolean;
   rawDurationSec: number;
   cleanedDurationSec: number;
   removedFillers: number;

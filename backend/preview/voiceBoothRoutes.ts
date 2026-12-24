@@ -1,6 +1,6 @@
 /**
- * File Description: Studio HTTP route handlers for the Guided Voice Booth (/api/voice-booth/split, /process, /attach, /audio/:filmId/:takeId/:file). Recording a take only writes under voice-booth/takes/<takeId>/ and never touches a film's narration; /attach is the one explicit action that makes a take the film's narration.
- * Inputs and outputs: HTTP requests with script text, base64 audio takes or a take to attach -> cue-tagged teleprompter decks, per-take raw/master WAV files with loudness/trim metrics, and an attach result (kept earlier narration, saved or out-of-date word timings).
+ * File Description: Studio HTTP route handlers for the Guided Voice Booth (/api/voice-booth/split, /process, /clean-narration, /attach, /audio/:filmId/:takeId/:file). Recording a take only writes under voice-booth/takes/<takeId>/ and never touches a film's narration; /attach is the one explicit action that makes a take the film's narration. Every take is cleaned by the shared voice cleanup (autoTrim with Studio Polish): room tone over digital gaps, lowered breaths, crossfaded cuts and the best local denoise engine, and the report says only what really ran.
+ * Inputs and outputs: HTTP requests with script text, base64 audio takes, a film narration to clean or a take to attach -> cue-tagged teleprompter decks, per-take raw/master WAV files with loudness, trim, cleanup and measured before/after metrics, and an attach result (kept earlier narration, saved, kept or out-of-date word timings).
  * Used by: editor/vite.config.ts and backend/voiceBoothRoutes.test.ts.
  */
 
@@ -11,7 +11,10 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { buildCaptionsVtt } from "../audio";
+import { autoTrim, readSamples } from "../audio/voiceBooth/autoTrim";
 import { localWhisper } from "../audio/voiceBooth/localWhisper";
+import type { TrimReport } from "../audio/voiceBooth/trimPlan";
+import { mapSpansThroughEdit, measureCleanliness, type CleanlinessMetrics } from "../audio/voiceBooth/voiceContinuity";
 import { isSafeId, readJsonBody, resolveInside, safeDecodeURIComponent } from "../studioRequest";
 import type { TranscribedWord } from "../transcribe";
 import { resolvePackageDir } from "../videoPackageLoader";
@@ -23,30 +26,68 @@ export interface VoiceBoothRouteDeps {
   serveFile: (req: IncomingMessage, res: ServerResponse, filePath: string, contentType: string) => void;
 }
 
-/** Processed audio metrics returned after Voice Booth auto-clean + Studio Polish. */
+/** What the shared voice cleanup really did to one take; every field is taken from what ran, never from what was asked for. */
+export interface VoiceBoothCleanup {
+  /** Denoise and tone engine that ran: the local neural enhancer, or the FFmpeg adaptive chain. */
+  denoise: "neural" | "ffmpeg";
+  /** Device the neural enhancer ran on, when it ran. */
+  neuralDevice?: "mps" | "cpu";
+  /** Cleanup strength the FFmpeg chain applied, chosen from the room measured on the uncut take and the Booth room switch. */
+  ffmpegStrength?: "quiet" | "moderate" | "noisy-room";
+  /** Why the neural enhancer did not run on this machine. */
+  neuralSkipped?: string;
+  /** Word alignment used for the edit: local whisper-cli, or none (cuts from pauses only). */
+  alignment: "whisper-cli" | "none";
+  /** Why whisper-cli did not run on this machine. */
+  alignmentSkipped?: string;
+  /** Cuts made in the take; each one is crossfaded. */
+  cuts: number;
+  /** Longest crossfade used at a cut, in milliseconds (0 when there was no cut). */
+  crossfadeMs: number;
+  /** Fillers and restarts removed (whisper-cli only). */
+  removedFillers: number;
+  removedRetakes: number;
+  breathsLowered: number;
+  maxBreathReductionDb: number;
+  /** Digital-silence gaps filled with the take's own room tone. */
+  digitalGapsFilled: number;
+  roomToneFilledSec: number;
+  /** True when no cut was made, so the master keeps the source timing exactly. */
+  keptTiming: boolean;
+  /** Plain sentences, one per step, saying what ran and what did not. */
+  steps: string[];
+}
+
+/** Processed audio metrics returned after Voice Booth cleanup. */
 export interface VoiceBoothProcessMetrics {
   rawDurationSec: number;
   masterDurationSec: number;
   trimmedSec: number;
   roomNoiseMode: "quiet" | "busy";
+  /** "whisper" only when whisper-cli really aligned the take; "silence" when cuts came from pauses alone. */
   autoTrimMode: "whisper" | "silence";
   integratedLufs: number;
   truePeakDbtp: number;
+  cleanup: VoiceBoothCleanup;
+  /** Measured noise floor, breath level and cut discontinuity of the raw take and of the master. */
+  measured: { raw: CleanlinessMetrics; master: CleanlinessMetrics };
 }
 
-/** Response payload returned by POST /api/voice-booth/process: the take lives under its own name and the film is untouched. */
+/** Response payload returned by POST /api/voice-booth/process and /clean-narration: the take lives under its own name and the film is untouched. */
 export interface VoiceBoothProcessResult {
   filmId: string;
   takeId: string;
   takeKind: "long" | "short";
+  /** Where the raw audio came from: a recording or upload, or a copy of the film's current narration. */
+  source: "recording" | "film-narration";
   rawUrl: string;
   masterUrl: string;
   metrics: VoiceBoothProcessMetrics;
 }
 
-/** Whether attaching saved word timings and captions.vtt for the new audio, or left them out of date. Neither re-times film.json. */
+/** Whether attaching saved word timings and captions.vtt for the new audio, kept the earlier ones because the timing did not change, or left them out of date. None re-times film.json. */
 export interface VoiceBoothCaptionStatus {
-  status: "saved" | "out-of-date";
+  status: "saved" | "kept" | "out-of-date";
   wordCount?: number;
   /** Plain-language account of what happened to the timings and what the film still needs. */
   message: string;
@@ -113,13 +154,155 @@ function measureAudioLoudness(wavPath: string): { integratedLufs: number; truePe
   };
 }
 
-// Checks whether local whisper-cli is available on PATH for optional filler/stutter auto-trim.
-function hasLocalWhisperCli(): boolean {
-  const res = spawnSync("which", ["whisper-cli"], { encoding: "utf8", timeout: 2_000 });
-  return res.status === 0 && String(res.stdout ?? "").trim().length > 0;
+/** Maps the Booth's room switch to the shared polish mode: quiet still denoises from the measured room and never lighter than moderate, busy forces the strongest cleanup. */
+function polishModeFor(roomNoiseMode: "quiet" | "busy"): "clean" | "max-dry" {
+  return roomNoiseMode === "busy" ? "max-dry" : "clean";
 }
 
-// Converts an uploaded audio buffer to 48 kHz mono WAV and runs adaptive Studio Polish + silence auto-trim, keeping the take under its own name and never touching the film's narration.
+// Describes in plain sentences what the cleanup really ran, including what is missing on this machine.
+function cleanupSteps(report: TrimReport): string[] {
+  const steps: string[] = [];
+  const continuity = report.continuity;
+  if (continuity) {
+    if (continuity.digitalGapsFilled > 0) {
+      steps.push(`Filled ${continuity.digitalGapsFilled} digital-silence gap(s) (${continuity.roomToneFilledSec.toFixed(2)} s) with room tone from this take.`);
+    } else if (continuity.roomToneAvailableSec === 0) {
+      steps.push("Found digital-silence gaps but no room tone in this take to fill them with; they were left as they were.");
+    }
+    steps.push(continuity.breathsLowered > 0
+      ? `Lowered ${continuity.breathsLowered} breath(s) by up to ${continuity.maxBreathReductionDb.toFixed(1)} dB; nothing was boosted.`
+      : "No breaths needed lowering; nothing was boosted.");
+  }
+  const cuts = Math.max(0, report.keptSegments.length - 1);
+  if (report.keptTiming) steps.push("Made no cuts, so the timing matches the source exactly.");
+  else if (cuts > 0) {
+    const fadeMs = Math.round(Math.max(...report.keptSegments.map((segment) => segment.crossfadeSec)) * 1000);
+    steps.push(`Shortened pauses with ${cuts} cut(s), each crossfaded (up to ${fadeMs} ms), keeping the take's own room tone in every pause.`);
+  } else steps.push("Made no cuts: there were no long pauses to shorten.");
+  if (report.keptTiming) {
+    steps.push("Word alignment was not needed: nothing was cut.");
+  } else if (report.transcriptSource === "whisper-cli") {
+    steps.push(`Aligned words with whisper-cli; removed ${report.removedFillers} filler(s) and ${report.removedRetakes} restart(s).`);
+  } else {
+    steps.push(`Did not align words (${report.whisperSkipped ?? "whisper-cli was not used"}); cuts came from pauses only and no fillers or restarts were removed.`);
+  }
+  if (report.polishBackend === "mps" || report.polishBackend === "cpu") {
+    steps.push(`Denoised and restored the voice with the local neural enhancer (${report.polishBackend}).`);
+  } else if (report.polishBackend === "ffmpeg") {
+    steps.push(`Denoised with the FFmpeg chain at ${report.polishStrength ?? "measured"} strength, chosen from the room measured on the uncut take${report.neuralSkipped ? `; the neural enhancer did not run because ${report.neuralSkipped}` : ""}.`);
+  }
+  steps.push("Mastered at constant gain with a true-peak limiter; no compressor makeup gain lifts quiet sounds.");
+  return steps;
+}
+
+// Builds the truthful cleanup record from the shared cleanup report.
+function cleanupRecord(report: TrimReport): VoiceBoothCleanup {
+  const neural = report.polishBackend === "mps" || report.polishBackend === "cpu";
+  const cuts = Math.max(0, report.keptSegments.length - 1);
+  return {
+    denoise: neural ? "neural" : "ffmpeg",
+    ...(neural ? { neuralDevice: report.polishBackend as "mps" | "cpu" } : {}),
+    ...(report.polishStrength ? { ffmpegStrength: report.polishStrength } : {}),
+    ...(report.neuralSkipped ? { neuralSkipped: report.neuralSkipped } : {}),
+    alignment: report.transcriptSource === "whisper-cli" ? "whisper-cli" : "none",
+    ...(report.whisperSkipped ? { alignmentSkipped: report.whisperSkipped } : {}),
+    cuts,
+    crossfadeMs: cuts ? Math.round(Math.max(...report.keptSegments.map((segment) => segment.crossfadeSec)) * 1000) : 0,
+    removedFillers: report.removedFillers,
+    removedRetakes: report.removedRetakes,
+    breathsLowered: report.continuity?.breathsLowered ?? 0,
+    maxBreathReductionDb: report.continuity?.maxBreathReductionDb ?? 0,
+    digitalGapsFilled: report.continuity?.digitalGapsFilled ?? 0,
+    roomToneFilledSec: report.continuity?.roomToneFilledSec ?? 0,
+    keptTiming: report.keptTiming === true,
+    steps: cleanupSteps(report),
+  };
+}
+
+// Measures the raw take and the master the same way, measuring breaths at the spans found in the raw take (moved through the edit for the master).
+function measureTake(rawPath: string, masterPath: string, report: TrimReport): { raw: CleanlinessMetrics; master: CleanlinessMetrics } {
+  const breaths = report.breaths ?? [];
+  const raw = readSamples(rawPath);
+  const master = readSamples(masterPath);
+  return {
+    raw: measureCleanliness(raw.samples, 48000, raw.channels, breaths),
+    master: measureCleanliness(master.samples, 48000, master.channels, mapSpansThroughEdit(breaths, report.keptSegments)),
+  };
+}
+
+// Runs the shared cleanup on a take's raw WAV into its master WAV (48 kHz mono 16-bit, the narration format films read) and writes take.json. raw.wav is only read.
+function cleanTake(opts: {
+  filmId: string;
+  takeId: string;
+  takeKind: "long" | "short";
+  takeDir: string;
+  source: "recording" | "film-narration";
+  roomNoiseMode: "quiet" | "busy";
+  useWhisper: boolean;
+  keepTiming: boolean;
+  extra?: Record<string, unknown>;
+}): VoiceBoothProcessResult {
+  const rawWavPath = path.join(opts.takeDir, "raw.wav");
+  const masterWavPath = path.join(opts.takeDir, "master.wav");
+  const cleanedPath = path.join(opts.takeDir, ".cleaned.wav");
+  let report: TrimReport;
+  try {
+    report = autoTrim(rawWavPath, cleanedPath, {
+      polish: true,
+      engine: "auto",
+      mode: polishModeFor(opts.roomNoiseMode),
+      whisper: opts.useWhisper ? undefined : false,
+      keepTiming: opts.keepTiming,
+    });
+    const convert = spawnSync("ffmpeg", [
+      "-y", "-loglevel", "error",
+      "-i", cleanedPath,
+      "-af", "aresample=48000:dither_method=triangular",
+      "-ac", "1", "-c:a", "pcm_s16le",
+      masterWavPath,
+    ], { encoding: "utf8", timeout: 120_000 });
+    if (convert.status !== 0) throw new Error(`Could not write the master take: ${String(convert.stderr ?? "").trim()}`);
+  } catch (err) {
+    throw new Error(`Voice cleanup failed: ${err instanceof Error ? err.message : String(err)}`);
+  } finally {
+    fs.rmSync(cleanedPath, { force: true });
+  }
+
+  const rawDurationSec = probeAudioDurationSec(rawWavPath);
+  const masterDurationSec = probeAudioDurationSec(masterWavPath);
+  const loudness = measureAudioLoudness(masterWavPath);
+  const metrics: VoiceBoothProcessMetrics = {
+    rawDurationSec,
+    masterDurationSec,
+    trimmedSec: Number(Math.max(0, rawDurationSec - masterDurationSec).toFixed(2)),
+    roomNoiseMode: opts.roomNoiseMode,
+    autoTrimMode: report.transcriptSource === "whisper-cli" ? "whisper" : "silence",
+    integratedLufs: loudness.integratedLufs,
+    truePeakDbtp: loudness.truePeakDbtp,
+    cleanup: cleanupRecord(report),
+    measured: measureTake(rawWavPath, masterWavPath, report),
+  };
+  fs.writeFileSync(
+    path.join(opts.takeDir, "take.json"),
+    JSON.stringify({
+      takeId: opts.takeId, takeKind: opts.takeKind, filmId: opts.filmId, source: opts.source,
+      createdAt: new Date().toISOString(), ...opts.extra, metrics,
+    }, null, 2),
+  );
+
+  const base = `/api/voice-booth/audio/${encodeURIComponent(opts.filmId)}/${opts.takeId}`;
+  return {
+    filmId: opts.filmId,
+    takeId: opts.takeId,
+    takeKind: opts.takeKind,
+    source: opts.source,
+    rawUrl: `${base}/raw.wav`,
+    masterUrl: `${base}/master.wav`,
+    metrics,
+  };
+}
+
+// Converts an uploaded audio buffer to 48 kHz mono WAV and runs the shared voice cleanup, keeping the upload and raw.wav as they were, writing the master under its own name and never touching the film's narration.
 export function processVoiceBoothTake(opts: {
   filmId: string;
   takeKind: "long" | "short";
@@ -150,7 +333,6 @@ export function processVoiceBoothTake(opts: {
         : "wav";
   const uploadPath = path.join(takeDir, `upload.${ext}`);
   const rawWavPath = path.join(takeDir, "raw.wav");
-  const masterWavPath = path.join(takeDir, "master.wav");
 
   fs.writeFileSync(uploadPath, opts.audioBuffer);
 
@@ -165,59 +347,54 @@ export function processVoiceBoothTake(opts: {
     throw new Error(`Could not decode recorded audio: ${String(decodeRes.stderr ?? "").trim()}`);
   }
 
-  const roomNoiseMode: "quiet" | "busy" = opts.roomNoiseMode === "busy" ? "busy" : "quiet";
-
-  // Adaptive Studio Polish chain: high-pass rumble cut, optional adaptive denoise, silence trim, gentle compression, -16 LUFS broadcast norm.
-  const filters: string[] = ["highpass=f=80"];
-  if (roomNoiseMode === "busy") {
-    filters.push("afftdn=nf=-22");
-  }
-  filters.push(
-    "silenceremove=start_periods=1:start_duration=0.05:start_threshold=-42dB:stop_periods=-1:stop_duration=0.45:stop_threshold=-42dB",
-    "acompressor=threshold=-20dB:ratio=2.8:attack=10:release=140:makeup=2",
-    "loudnorm=I=-16:TP=-1.5:LRA=9",
-  );
-
-  const polishRes = spawnSync("ffmpeg", [
-    "-y", "-loglevel", "error",
-    "-i", rawWavPath,
-    "-af", filters.join(","),
-    "-ar", "48000", "-ac", "1", "-c:a", "pcm_s16le",
-    masterWavPath,
-  ], { encoding: "utf8", timeout: 60_000 });
-  if (polishRes.status !== 0) {
-    throw new Error(`Studio Polish failed: ${String(polishRes.stderr ?? "").trim()}`);
-  }
-
-  const rawDurationSec = probeAudioDurationSec(rawWavPath);
-  const masterDurationSec = probeAudioDurationSec(masterWavPath);
-  const trimmedSec = Number(Math.max(0, rawDurationSec - masterDurationSec).toFixed(2));
-  const loudness = measureAudioLoudness(masterWavPath);
-  const autoTrimMode: "whisper" | "silence" = opts.useWhisper !== false && hasLocalWhisperCli() ? "whisper" : "silence";
-
-  const metrics: VoiceBoothProcessMetrics = {
-    rawDurationSec,
-    masterDurationSec,
-    trimmedSec,
-    roomNoiseMode,
-    autoTrimMode,
-    integratedLufs: loudness.integratedLufs,
-    truePeakDbtp: loudness.truePeakDbtp,
-  };
-  fs.writeFileSync(
-    path.join(takeDir, "take.json"),
-    JSON.stringify({ takeId, takeKind: opts.takeKind, filmId: opts.filmId, createdAt: new Date().toISOString(), metrics }, null, 2),
-  );
-
-  const base = `/api/voice-booth/audio/${encodeURIComponent(opts.filmId)}/${takeId}`;
-  return {
+  return cleanTake({
     filmId: opts.filmId,
     takeId,
     takeKind: opts.takeKind,
-    rawUrl: `${base}/raw.wav`,
-    masterUrl: `${base}/master.wav`,
-    metrics,
-  };
+    takeDir,
+    source: "recording",
+    roomNoiseMode: opts.roomNoiseMode === "busy" ? "busy" : "quiet",
+    useWhisper: opts.useWhisper !== false,
+    keepTiming: false,
+  });
+}
+
+/** Thrown when a film has no narration to clean, so the route answers 404 instead of 400. */
+export class VoiceBoothNarrationNotFoundError extends Error {}
+
+// SHA-256 of a file's bytes, used to prove which narration a cleaned take was made from.
+function sha256File(file: string): string {
+  return crypto.createHash("sha256").update(fs.readFileSync(file)).digest("hex");
+}
+
+// Cleans the narration a film already uses into a new take: the film's file is only read, raw.wav is a byte copy of it, and the master keeps its exact timing so the film's word timings, captions and shot timing still fit.
+export function cleanFilmNarration(opts: {
+  filmId: string;
+  takeKind: "long" | "short";
+  roomNoiseMode?: "quiet" | "busy";
+}): VoiceBoothProcessResult {
+  if (!isSafeId(opts.filmId)) throw new Error("Invalid filmId");
+  if (opts.takeKind !== "long" && opts.takeKind !== "short") throw new Error("takeKind must be 'long' or 'short'");
+  const pkgDir = resolvePackageDir(opts.filmId);
+  const narrationPath = path.join(opts.takeKind === "long" ? pkgDir : path.join(pkgDir, "reel"), "voiceover.wav");
+  const relNarration = opts.takeKind === "long" ? "voiceover.wav" : "reel/voiceover.wav";
+  if (!fs.existsSync(narrationPath)) {
+    throw new VoiceBoothNarrationNotFoundError(`${opts.filmId} has no ${relNarration} to clean.`);
+  }
+  const sourceSha256 = sha256File(narrationPath);
+  const { takeId, takeDir } = createTakeDir(path.join(pkgDir, "voice-booth", "takes"), opts.takeKind);
+  fs.copyFileSync(narrationPath, path.join(takeDir, "raw.wav"), fs.constants.COPYFILE_EXCL);
+  return cleanTake({
+    filmId: opts.filmId,
+    takeId,
+    takeKind: opts.takeKind,
+    takeDir,
+    source: "film-narration",
+    roomNoiseMode: opts.roomNoiseMode === "busy" ? "busy" : "quiet",
+    useWhisper: false,
+    keepTiming: true,
+    extra: { sourcePath: relNarration, sourceSha256 },
+  });
 }
 
 // Creates a new, never-before-used take folder named by kind, UTC time and a random suffix.
@@ -260,6 +437,31 @@ function sameBytes(a: string, b: string): boolean {
   return fs.statSync(a).size === fs.statSync(b).size && fs.readFileSync(a).equals(fs.readFileSync(b));
 }
 
+// True when the take was cleaned without cuts from exactly the narration now at dest and is just as long, so timings made for dest still fit it.
+function cleanedFromCurrentNarration(takeDir: string, dest: string, master: string): boolean {
+  if (!fs.existsSync(dest)) return false;
+  try {
+    const meta = JSON.parse(fs.readFileSync(path.join(takeDir, "take.json"), "utf8")) as {
+      source?: unknown; sourceSha256?: unknown; metrics?: { cleanup?: { keptTiming?: unknown } };
+    };
+    if (meta.source !== "film-narration" || meta.metrics?.cleanup?.keptTiming !== true) return false;
+    if (typeof meta.sourceSha256 !== "string" || meta.sourceSha256 !== sha256File(dest)) return false;
+    return Math.abs(probeAudioDurationSec(dest) - probeAudioDurationSec(master)) <= 0.01;
+  } catch {
+    return false;
+  }
+}
+
+// Number of words in a saved voiceover_words.json, or undefined when it cannot be read.
+function countSavedWords(file: string): number | undefined {
+  try {
+    const words = (JSON.parse(fs.readFileSync(file, "utf8")) as { words?: unknown }).words;
+    return Array.isArray(words) ? words.length : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 // Message for timings saved beside the narration: film.json is not re-timed, so the film's own captions and length still follow the earlier narration.
 function savedTimingsMessage(wordCount: number, earlier: boolean): string {
   return `Word timings (${wordCount} words) and captions.vtt ${earlier ? "were already saved" : "were saved"} for this audio. `
@@ -299,6 +501,9 @@ export function attachVoiceBoothTake(
   const rel = (file: string): string => path.relative(pkgDir, file).split(path.sep).join("/");
   const logPath = path.join(pkgDir, "voice-booth", "attach-log.jsonl");
   const alreadyAttached = fs.existsSync(dest) && sameBytes(dest, master);
+  // A take cleaned from exactly this narration without any cut keeps its timing, so the timings beside it still fit.
+  const timingKept = !alreadyAttached && cleanedFromCurrentNarration(takeDir, dest, master)
+    && NARRATION_COMPANIONS.every((name) => fs.existsSync(path.join(destDir, name)));
 
   // The earlier narration and its timings are copied here, once, before anything in the film is replaced.
   let keepDir: string | null = null;
@@ -326,11 +531,21 @@ export function attachVoiceBoothTake(
   // A repeat attach whose timings this take already saved keeps them instead of aligning again.
   const previous = alreadyAttached ? lastAttachFor(logPath, rel(dest)) : undefined;
   const earlierTimings = previous?.takeId === opts.takeId
-    && previous.captions?.status === "saved"
+    && (previous.captions?.status === "saved" || previous.captions?.status === "kept")
     && NARRATION_COMPANIONS.every((name) => fs.existsSync(path.join(destDir, name)));
 
   let captions: VoiceBoothCaptionStatus;
-  if (earlierTimings) {
+  if (timingKept) {
+    const wordCount = countSavedWords(path.join(destDir, "voiceover_words.json"));
+    captions = {
+      status: "kept",
+      ...(wordCount !== undefined ? { wordCount } : {}),
+      message: "This cleaned narration keeps the exact timing of the narration it replaces, so its word timings and captions.vtt were kept and still match. "
+        + "The film does not need re-timing.",
+    };
+  } else if (earlierTimings && previous.captions.status === "kept") {
+    captions = previous.captions;
+  } else if (earlierTimings) {
     const wordCount = previous.captions.wordCount ?? 0;
     captions = { status: "saved", wordCount, message: savedTimingsMessage(wordCount, true) };
   } else {
@@ -370,7 +585,7 @@ export function attachVoiceBoothTake(
   return result;
 }
 
-// Handles /api/voice-booth/split, /process, /attach, and /audio/:filmId/:takeId/:file routes.
+// Handles /api/voice-booth/split, /process, /clean-narration, /attach, and /audio/:filmId/:takeId/:file routes.
 export function handleVoiceBoothRoute(
   req: IncomingMessage,
   res: ServerResponse,
@@ -442,6 +657,32 @@ export function handleVoiceBoothRoute(
       })
       .catch((err: unknown) => {
         deps.sendJson(res, 400, { error: err instanceof Error ? err.message : String(err) });
+      });
+    return true;
+  }
+
+  if (pathname === "/api/voice-booth/clean-narration" && req.method === "POST") {
+    void readJsonBody(req, 64 * 1024)
+      .then((body: unknown) => {
+        const payload = body as { filmId?: unknown; takeKind?: unknown; roomNoiseMode?: unknown };
+        if (typeof payload.filmId !== "string" || !isSafeId(payload.filmId)) {
+          deps.sendJson(res, 400, { error: "Expected a valid filmId." });
+          return;
+        }
+        if (payload.takeKind !== "long" && payload.takeKind !== "short") {
+          deps.sendJson(res, 400, { error: "Expected takeKind to be 'long' or 'short'." });
+          return;
+        }
+        deps.sendJson(res, 200, cleanFilmNarration({
+          filmId: payload.filmId,
+          takeKind: payload.takeKind,
+          roomNoiseMode: payload.roomNoiseMode === "busy" ? "busy" : "quiet",
+        }));
+      })
+      .catch((err: unknown) => {
+        deps.sendJson(res, err instanceof VoiceBoothNarrationNotFoundError ? 404 : 400, {
+          error: err instanceof Error ? err.message : String(err),
+        });
       });
     return true;
   }

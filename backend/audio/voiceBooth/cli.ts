@@ -29,11 +29,13 @@ export function registerVoicePolish(program: Command): void {
     .option("--whisper", "require local recognition, allowing cached faster-whisper as fallback")
     .option("--no-whisper", "disable automatic local whisper-cli recognition")
     .option("--polish", "master the cleaned audio for broadcast")
+    .option("--keep-timing", "make no cuts, so the output keeps the input timing exactly (for a narration a film is timed to)")
+    .option("--no-continuity", "do not fill digital silence with room tone or lower breaths")
     .addOption(new Option("--engine <engine>", "local enhancement engine").choices(["auto", "ffmpeg", "neural"]).default("auto"))
-    .addOption(new Option("--mode <mode>", "polish strength").choices(["adaptive", "quiet", "max-dry"]).default("adaptive"))
+    .addOption(new Option("--mode <mode>", "polish strength").choices(["adaptive", "clean", "quiet", "max-dry"]).default("adaptive"))
     .option("--report", "print the edit map and optional reading decks as JSON")
     .action((input: string, options: { out: string; script?: string; words?: string; whisper?: boolean;
-      polish?: boolean; mode: PolishMode; engine: VoiceEngine; report?: boolean }) => {
+      polish?: boolean; mode: PolishMode; engine: VoiceEngine; report?: boolean; keepTiming?: boolean; continuity: boolean }) => {
       const cwd = environment.AIDEOS_CALLER_CWD || callerWorkingDirectory();
       const decks = options.script ? scriptSplit(fs.readFileSync(path.resolve(cwd, options.script), "utf8")) : undefined;
       const transcript = options.words ? JSON.parse(fs.readFileSync(path.resolve(cwd, options.words), "utf8")) : undefined;
@@ -41,16 +43,24 @@ export function registerVoicePolish(program: Command): void {
       const report = autoTrim(path.resolve(cwd, input), output, {
         transcript, expectedLines: decks?.longDeck.map((line) => line.text), whisper: options.whisper,
         polish: options.polish, mode: options.mode, engine: options.engine,
+        keepTiming: options.keepTiming, continuity: options.continuity,
       });
       if (options.report) console.log(JSON.stringify({ ...report, ...decks }, null, 2));
       else console.log(`Voice Booth ${report.rawDurationSec.toFixed(2)}s -> ${report.cleanedDurationSec.toFixed(2)}s (${output})`);
-      if (report.transcriptSource === "silence-only") console.error("Silence only. Local Whisper disabled or unavailable.");
+      if (report.transcriptSource === "silence-only" && !report.keptTiming) {
+        console.error(`Silence only: ${report.whisperSkipped ?? "local Whisper disabled or unavailable"}.`);
+      }
+      if (report.continuity) {
+        const c = report.continuity;
+        console.error(`Room tone filled ${c.roomToneFilledSec.toFixed(2)}s in ${c.digitalGapsFilled} gap(s); lowered ${c.breathsLowered} breath(s).`);
+      }
+      if (report.neuralSkipped) console.error(`Polished with FFmpeg: ${report.neuralSkipped}.`);
     });
   program.command("voice-polish <input>")
     .description("Clean and master speech for broadcast at 48 kHz")
     .requiredOption("--out <output>", "destination WAV or MP3")
     .addOption(new Option("--engine <engine>", "local enhancement engine").choices(["auto", "ffmpeg", "neural"]).default("auto"))
-    .addOption(new Option("--mode <mode>", "cleanup strength").choices(["adaptive", "quiet", "max-dry"]).default("adaptive"))
+    .addOption(new Option("--mode <mode>", "cleanup strength").choices(["adaptive", "clean", "quiet", "max-dry"]).default("adaptive"))
     .option("--report", "show before and after measurements")
     .action((input: string, options: { out: string; mode: PolishMode; engine: VoiceEngine; report?: boolean }) => {
       const cwd = environment.AIDEOS_CALLER_CWD || callerWorkingDirectory();
