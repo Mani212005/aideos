@@ -258,7 +258,7 @@ export function VoiceBoothModal({
     }
   }, [step, activeLineIndex]);
 
-  // Picks the default way to follow once per opening: on this computer when it can, else the browser service, unless the reader already chose.
+  // Picks the default once per opening: follow on this computer when it can, else scroll at a set speed. The browser service sends audio away, so only the reader turns it on.
   useEffect(() => {
     if (!open) return;
     let current = true;
@@ -266,12 +266,12 @@ export function VoiceBoothModal({
       if (!current) return;
       setFollowStatus(status);
       if (trackingChosenRef.current || isRecordingRef.current) return;
-      setTrackingMode(status.available ? "device" : speechSupported ? "browser" : "cadence");
+      setTrackingMode(status.available ? "device" : "cadence");
     });
     return () => {
       current = false;
     };
-  }, [open, speechSupported]);
+  }, [open]);
 
   // Loads the on-device recognizer as soon as the recording step opens; a failure is reported when the take starts.
   useEffect(() => {

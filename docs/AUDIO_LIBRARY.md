@@ -142,8 +142,8 @@ Studio edits target the Long film. The server rebuilds and checks the soundtrack
 The recording step has three ways to move the script, and the page says what each one does with the voice:
 
 - **Follow on this computer** (the default when `whisper-server` and a cached whisper model are installed): the Studio's own machine hears the last 4 seconds of speech. Nothing is saved or sent to the internet for this. The recognizer uses about 740 MB with the small model while the recording step is open, and stops when the take ends or after 60 seconds without use.
-- **Follow with browser service**: the browser sends the microphone audio to its speech service. In Chrome that is Google (`www.google.com/speech-api`). It is the default only when following on this computer is not available.
-- **Scroll at a set speed**: does not listen.
+- **Follow with browser service**: the browser sends the microphone audio to its speech service. In Chrome that is Google (`www.google.com/speech-api`). It is never the default: only the reader turns it on.
+- **Scroll at a set speed** (the default when following on this computer is not available): does not listen.
 
 If following on this computer fails during a take, the script scrolls at a set speed and the recording continues. It never switches to the browser service by itself.
 
