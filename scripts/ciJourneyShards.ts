@@ -80,6 +80,7 @@ export const JOURNEY_WEIGHTS_SECONDS: Readonly<Record<string, number>> = {
   "master_audio.journey.ts": 1,
   "end_card_audio.journey.ts": 2,
   "studio_examples.journey.ts": 10,
+  "voice_booth_keep_narration.journey.ts": 12, // 9.2 s in local headless Chrome.
   [SMOKE_ITEM]: 27,
 };
 
