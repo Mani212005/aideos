@@ -4,17 +4,17 @@
  * Used by: editor/vite.config.ts and backend/voiceBoothRoutes.test.ts.
  */
 
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { buildCaptionsVtt } from "../audio";
-import { autoTrim, readSamples } from "../audio/voiceBooth/autoTrim";
 import { localWhisper } from "../audio/voiceBooth/localWhisper";
 import type { TrimReport } from "../audio/voiceBooth/trimPlan";
-import { mapSpansThroughEdit, measureCleanliness, type CleanlinessMetrics } from "../audio/voiceBooth/voiceContinuity";
+import type { CleanlinessMetrics } from "../audio/voiceBooth/voiceContinuity";
+import { REPO_ROOT } from "../paths";
 import { isSafeId, readJsonBody, resolveInside, safeDecodeURIComponent } from "../studioRequest";
 import type { TranscribedWord } from "../transcribe";
 import { resolvePackageDir } from "../videoPackageLoader";
@@ -135,28 +135,83 @@ function probeAudioDurationSec(wavPath: string): number {
   return Number.isFinite(parsed) && parsed >= 0 ? Number(parsed.toFixed(2)) : 0;
 }
 
-// Measures integrated LUFS and true peak dBTP of a WAV file via FFmpeg loudnorm analysis pass.
-function measureAudioLoudness(wavPath: string): { integratedLufs: number; truePeakDbtp: number } {
-  const res = spawnSync("ffmpeg", [
-    "-v", "info",
-    "-i", wavPath,
-    "-af", "loudnorm=I=-16:TP=-1.5:LRA=9:print_format=json",
-    "-f", "null",
-    "-",
-  ], { encoding: "utf8", timeout: 30_000 });
-  const stderr = String(res.stderr ?? "");
-  const match = /\{[\s\S]*"input_i"\s*:\s*"([^"]+)"[\s\S]*"input_tp"\s*:\s*"([^"]+)"[\s\S]*\}/.exec(stderr);
+/** Longest a child cleanup may run: whisper-cli (up to 10 min) plus the neural enhancer (up to 30 min) plus the FFmpeg passes. */
+export const VOICE_CLEANUP_TIMEOUT_MS = 45 * 60_000;
+
+/** The program that runs one Booth cleanup: by default the repo's own `voice-clean` CLI under tsx. Tests inject another program to prove failures and timeouts are reported. */
+export interface VoiceCleanupChild {
+  program: string;
+  /** Arguments before the voice-clean arguments (for the default: backend/cli.ts voice-clean). */
+  prefixArgs: string[];
+  timeoutMs: number;
+}
+
+// The default child: `tsx backend/cli.ts voice-clean ...` from this checkout.
+function defaultCleanupChild(): VoiceCleanupChild {
+  return {
+    program: path.join(REPO_ROOT, "node_modules", ".bin", "tsx"),
+    prefixArgs: [path.join(REPO_ROOT, "backend", "cli.ts"), "voice-clean"],
+    timeoutMs: VOICE_CLEANUP_TIMEOUT_MS,
+  };
+}
+
+// Runs a program without blocking the event loop and resolves with its stdout; rejects with its stderr on failure or with a plain timeout message.
+function runAsync(program: string, args: string[], timeoutMs: number, label: string): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const child = spawn(program, args, { cwd: REPO_ROOT, stdio: ["ignore", "pipe", "pipe"] });
+    const stdout: Buffer[] = [];
+    const stderr: Buffer[] = [];
+    let timedOut = false;
+    const timer = setTimeout(() => {
+      timedOut = true;
+      child.kill("SIGKILL");
+    }, timeoutMs);
+    child.stdout.on("data", (chunk: Buffer) => stdout.push(chunk));
+    child.stderr.on("data", (chunk: Buffer) => stderr.push(chunk));
+    child.on("error", (err) => {
+      clearTimeout(timer);
+      reject(new Error(`${label} could not start: ${err.message}`));
+    });
+    child.on("close", (code, signal) => {
+      clearTimeout(timer);
+      const errText = Buffer.concat(stderr).toString("utf8").trim().slice(-1200);
+      if (timedOut) reject(new Error(`${label} timed out after ${Math.round(timeoutMs / 1000)} s and was stopped.`));
+      else if (code !== 0) reject(new Error(`${label} failed (${signal ? `signal ${signal}` : `exit ${code}`})${errText ? `: ${errText}` : "."}`));
+      else resolve(Buffer.concat(stdout).toString("utf8"));
+    });
+  });
+}
+
+// Probes audio duration in seconds with ffprobe, without blocking the event loop.
+async function probeAudioDurationSecAsync(wavPath: string): Promise<number> {
+  try {
+    const out = await runAsync("ffprobe", ["-v", "error", "-show_entries", "format=duration",
+      "-of", "default=noprint_wrappers=1:nokey=1", wavPath], 15_000, "ffprobe");
+    const parsed = Number.parseFloat(out.trim());
+    return Number.isFinite(parsed) && parsed >= 0 ? Number(parsed.toFixed(2)) : 0;
+  } catch {
+    return 0;
+  }
+}
+
+// Measures integrated LUFS and true peak dBTP of a WAV file with the FFmpeg loudnorm analysis pass, without blocking the event loop.
+async function measureAudioLoudness(wavPath: string): Promise<{ integratedLufs: number; truePeakDbtp: number }> {
+  const res = await new Promise<string>((resolve) => {
+    const child = spawn("ffmpeg", ["-v", "info", "-i", wavPath, "-af", "loudnorm=I=-16:TP=-1.5:LRA=9:print_format=json", "-f", "null", "-"],
+      { stdio: ["ignore", "ignore", "pipe"] });
+    const err: Buffer[] = [];
+    const timer = setTimeout(() => child.kill("SIGKILL"), 120_000);
+    child.stderr.on("data", (chunk: Buffer) => err.push(chunk));
+    child.on("error", () => { clearTimeout(timer); resolve(""); });
+    child.on("close", () => { clearTimeout(timer); resolve(Buffer.concat(err).toString("utf8")); });
+  });
+  const match = /\{[\s\S]*"input_i"\s*:\s*"([^"]+)"[\s\S]*"input_tp"\s*:\s*"([^"]+)"[\s\S]*\}/.exec(res);
   const integratedLufs = match ? Number.parseFloat(match[1]) : -16;
   const truePeakDbtp = match ? Number.parseFloat(match[2]) : -1.5;
   return {
     integratedLufs: Number.isFinite(integratedLufs) ? Number(integratedLufs.toFixed(1)) : -16,
     truePeakDbtp: Number.isFinite(truePeakDbtp) ? Number(truePeakDbtp.toFixed(1)) : -1.5,
   };
-}
-
-/** Maps the Booth's room switch to the shared polish mode: quiet still denoises from the measured room and never lighter than moderate, busy forces the strongest cleanup. */
-function polishModeFor(roomNoiseMode: "quiet" | "busy"): "clean" | "max-dry" {
-  return roomNoiseMode === "busy" ? "max-dry" : "clean";
 }
 
 // Describes in plain sentences what the cleanup really ran, including what is missing on this machine.
@@ -219,19 +274,14 @@ function cleanupRecord(report: TrimReport): VoiceBoothCleanup {
   };
 }
 
-// Measures the raw take and the master the same way, measuring breaths at the spans found in the raw take (moved through the edit for the master).
-function measureTake(rawPath: string, masterPath: string, report: TrimReport): { raw: CleanlinessMetrics; master: CleanlinessMetrics } {
-  const breaths = report.breaths ?? [];
-  const raw = readSamples(rawPath);
-  const master = readSamples(masterPath);
-  return {
-    raw: measureCleanliness(raw.samples, 48000, raw.channels, breaths),
-    master: measureCleanliness(master.samples, 48000, master.channels, mapSpansThroughEdit(breaths, report.keptSegments)),
-  };
+/** What the child cleanup prints: the shared cleanup report and the measured raw take and master. */
+interface BoothChildResult {
+  report: TrimReport;
+  measured: { raw: CleanlinessMetrics; master: CleanlinessMetrics };
 }
 
-// Runs the shared cleanup on a take's raw WAV into its master WAV (48 kHz mono 16-bit, the narration format films read) and writes take.json. raw.wav is only read.
-function cleanTake(opts: {
+// Runs the shared Booth cleanup for one take in a child process (voice-clean --booth-room), so the Studio never blocks on whisper-cli, the neural enhancer or the sample scans; raw.wav is only read. Writes take.json.
+async function cleanTake(opts: {
   filmId: string;
   takeId: string;
   takeKind: "long" | "short";
@@ -240,37 +290,29 @@ function cleanTake(opts: {
   roomNoiseMode: "quiet" | "busy";
   useWhisper: boolean;
   keepTiming: boolean;
+  child?: VoiceCleanupChild;
   extra?: Record<string, unknown>;
-}): VoiceBoothProcessResult {
+}): Promise<VoiceBoothProcessResult> {
   const rawWavPath = path.join(opts.takeDir, "raw.wav");
   const masterWavPath = path.join(opts.takeDir, "master.wav");
-  const cleanedPath = path.join(opts.takeDir, ".cleaned.wav");
-  let report: TrimReport;
+  const child = opts.child ?? defaultCleanupChild();
+  const args = [...child.prefixArgs, rawWavPath, "--out", masterWavPath, "--booth-room", opts.roomNoiseMode,
+    ...(opts.useWhisper ? [] : ["--no-whisper"]), ...(opts.keepTiming ? ["--keep-timing"] : [])];
+  let result: BoothChildResult;
   try {
-    report = autoTrim(rawWavPath, cleanedPath, {
-      polish: true,
-      engine: "auto",
-      mode: polishModeFor(opts.roomNoiseMode),
-      whisper: opts.useWhisper ? undefined : false,
-      keepTiming: opts.keepTiming,
-    });
-    const convert = spawnSync("ffmpeg", [
-      "-y", "-loglevel", "error",
-      "-i", cleanedPath,
-      "-af", "aresample=48000:dither_method=triangular",
-      "-ac", "1", "-c:a", "pcm_s16le",
-      masterWavPath,
-    ], { encoding: "utf8", timeout: 120_000 });
-    if (convert.status !== 0) throw new Error(`Could not write the master take: ${String(convert.stderr ?? "").trim()}`);
+    const stdout = await runAsync(child.program, args, child.timeoutMs, "Voice cleanup");
+    const json = stdout.slice(stdout.indexOf("{"));
+    result = JSON.parse(json) as BoothChildResult;
+    if (!result?.report || !result.measured || !fs.existsSync(masterWavPath)) throw new Error("Voice cleanup finished without a master take or its report.");
   } catch (err) {
-    throw new Error(`Voice cleanup failed: ${err instanceof Error ? err.message : String(err)}`);
-  } finally {
-    fs.rmSync(cleanedPath, { force: true });
+    fs.rmSync(masterWavPath, { force: true });
+    throw new Error(err instanceof SyntaxError ? "Voice cleanup printed an unreadable report." : err instanceof Error ? err.message : String(err));
   }
 
-  const rawDurationSec = probeAudioDurationSec(rawWavPath);
-  const masterDurationSec = probeAudioDurationSec(masterWavPath);
-  const loudness = measureAudioLoudness(masterWavPath);
+  const report = result.report;
+  const rawDurationSec = await probeAudioDurationSecAsync(rawWavPath);
+  const masterDurationSec = await probeAudioDurationSecAsync(masterWavPath);
+  const loudness = await measureAudioLoudness(masterWavPath);
   const metrics: VoiceBoothProcessMetrics = {
     rawDurationSec,
     masterDurationSec,
@@ -280,9 +322,9 @@ function cleanTake(opts: {
     integratedLufs: loudness.integratedLufs,
     truePeakDbtp: loudness.truePeakDbtp,
     cleanup: cleanupRecord(report),
-    measured: measureTake(rawWavPath, masterWavPath, report),
+    measured: result.measured,
   };
-  fs.writeFileSync(
+  await fs.promises.writeFile(
     path.join(opts.takeDir, "take.json"),
     JSON.stringify({
       takeId: opts.takeId, takeKind: opts.takeKind, filmId: opts.filmId, source: opts.source,
@@ -302,15 +344,16 @@ function cleanTake(opts: {
   };
 }
 
-// Converts an uploaded audio buffer to 48 kHz mono WAV and runs the shared voice cleanup, keeping the upload and raw.wav as they were, writing the master under its own name and never touching the film's narration.
-export function processVoiceBoothTake(opts: {
+// Converts an uploaded audio buffer to 48 kHz mono WAV and runs the shared voice cleanup in a child process, keeping the upload and raw.wav as they were, writing the master under its own name and never touching the film's narration.
+export async function processVoiceBoothTake(opts: {
   filmId: string;
   takeKind: "long" | "short";
   audioBuffer: Buffer;
   mimeType?: string;
   roomNoiseMode?: "quiet" | "busy";
   useWhisper?: boolean;
-}): VoiceBoothProcessResult {
+  child?: VoiceCleanupChild;
+}): Promise<VoiceBoothProcessResult> {
   if (!isSafeId(opts.filmId)) {
     throw new Error("Invalid filmId");
   }
@@ -334,17 +377,14 @@ export function processVoiceBoothTake(opts: {
   const uploadPath = path.join(takeDir, `upload.${ext}`);
   const rawWavPath = path.join(takeDir, "raw.wav");
 
-  fs.writeFileSync(uploadPath, opts.audioBuffer);
+  await fs.promises.writeFile(uploadPath, opts.audioBuffer);
 
   // Decode uploaded browser blob (WebM/Opus/M4A/WAV) to standard 48 kHz mono WAV.
-  const decodeRes = spawnSync("ffmpeg", [
-    "-y", "-loglevel", "error",
-    "-i", uploadPath,
-    "-ar", "48000", "-ac", "1", "-c:a", "pcm_s16le",
-    rawWavPath,
-  ], { encoding: "utf8", timeout: 45_000 });
-  if (decodeRes.status !== 0) {
-    throw new Error(`Could not decode recorded audio: ${String(decodeRes.stderr ?? "").trim()}`);
+  try {
+    await runAsync("ffmpeg", ["-y", "-loglevel", "error", "-i", uploadPath, "-ar", "48000", "-ac", "1", "-c:a", "pcm_s16le", rawWavPath],
+      120_000, "Decoding the recording");
+  } catch (err) {
+    throw new Error(`Could not decode recorded audio: ${err instanceof Error ? err.message : String(err)}`);
   }
 
   return cleanTake({
@@ -356,6 +396,7 @@ export function processVoiceBoothTake(opts: {
     roomNoiseMode: opts.roomNoiseMode === "busy" ? "busy" : "quiet",
     useWhisper: opts.useWhisper !== false,
     keepTiming: false,
+    child: opts.child,
   });
 }
 
@@ -368,11 +409,12 @@ function sha256File(file: string): string {
 }
 
 // Cleans the narration a film already uses into a new take: the film's file is only read, raw.wav is a byte copy of it, and the master keeps its exact timing so the film's word timings, captions and shot timing still fit.
-export function cleanFilmNarration(opts: {
+export async function cleanFilmNarration(opts: {
   filmId: string;
   takeKind: "long" | "short";
   roomNoiseMode?: "quiet" | "busy";
-}): VoiceBoothProcessResult {
+  child?: VoiceCleanupChild;
+}): Promise<VoiceBoothProcessResult> {
   if (!isSafeId(opts.filmId)) throw new Error("Invalid filmId");
   if (opts.takeKind !== "long" && opts.takeKind !== "short") throw new Error("takeKind must be 'long' or 'short'");
   const pkgDir = resolvePackageDir(opts.filmId);
@@ -383,7 +425,7 @@ export function cleanFilmNarration(opts: {
   }
   const sourceSha256 = sha256File(narrationPath);
   const { takeId, takeDir } = createTakeDir(path.join(pkgDir, "voice-booth", "takes"), opts.takeKind);
-  fs.copyFileSync(narrationPath, path.join(takeDir, "raw.wav"), fs.constants.COPYFILE_EXCL);
+  await fs.promises.copyFile(narrationPath, path.join(takeDir, "raw.wav"), fs.constants.COPYFILE_EXCL);
   return cleanTake({
     filmId: opts.filmId,
     takeId,
@@ -393,6 +435,7 @@ export function cleanFilmNarration(opts: {
     roomNoiseMode: opts.roomNoiseMode === "busy" ? "busy" : "quiet",
     useWhisper: false,
     keepTiming: true,
+    child: opts.child,
     extra: { sourcePath: relNarration, sourceSha256 },
   });
 }
@@ -501,8 +544,11 @@ export function attachVoiceBoothTake(
   const rel = (file: string): string => path.relative(pkgDir, file).split(path.sep).join("/");
   const logPath = path.join(pkgDir, "voice-booth", "attach-log.jsonl");
   const alreadyAttached = fs.existsSync(dest) && sameBytes(dest, master);
-  // A take cleaned from exactly this narration without any cut keeps its timing, so the timings beside it still fit.
-  const timingKept = !alreadyAttached && cleanedFromCurrentNarration(takeDir, dest, master)
+  // A take cleaned from exactly this narration without any cut keeps its timing, so the timings beside it still fit,
+  // but only when those timing files belong to that narration: an earlier attach that left them out of date means they do not.
+  const lastHere = lastAttachFor(logPath, rel(dest));
+  const companionsFitDest = !lastHere || lastHere.captions?.status === "saved" || lastHere.captions?.status === "kept";
+  const timingKept = !alreadyAttached && companionsFitDest && cleanedFromCurrentNarration(takeDir, dest, master)
     && NARRATION_COMPANIONS.every((name) => fs.existsSync(path.join(destDir, name)));
 
   // The earlier narration and its timings are copied here, once, before anything in the film is replaced.
@@ -620,7 +666,7 @@ export function handleVoiceBoothRoute(
 
   if (pathname === "/api/voice-booth/process" && req.method === "POST") {
     void readJsonBody(req, MAX_AUDIO_JSON_BYTES)
-      .then((body: unknown) => {
+      .then(async (body: unknown) => {
         const payload = body as {
           filmId?: unknown;
           takeKind?: unknown;
@@ -645,7 +691,7 @@ export function handleVoiceBoothRoute(
           ? payload.audioBase64.slice(payload.audioBase64.indexOf(",") + 1)
           : payload.audioBase64;
         const audioBuffer = Buffer.from(stripped, "base64");
-        const result = processVoiceBoothTake({
+        const result = await processVoiceBoothTake({
           filmId: payload.filmId,
           takeKind: payload.takeKind,
           audioBuffer,
@@ -663,7 +709,7 @@ export function handleVoiceBoothRoute(
 
   if (pathname === "/api/voice-booth/clean-narration" && req.method === "POST") {
     void readJsonBody(req, 64 * 1024)
-      .then((body: unknown) => {
+      .then(async (body: unknown) => {
         const payload = body as { filmId?: unknown; takeKind?: unknown; roomNoiseMode?: unknown };
         if (typeof payload.filmId !== "string" || !isSafeId(payload.filmId)) {
           deps.sendJson(res, 400, { error: "Expected a valid filmId." });
@@ -673,7 +719,7 @@ export function handleVoiceBoothRoute(
           deps.sendJson(res, 400, { error: "Expected takeKind to be 'long' or 'short'." });
           return;
         }
-        deps.sendJson(res, 200, cleanFilmNarration({
+        deps.sendJson(res, 200, await cleanFilmNarration({
           filmId: payload.filmId,
           takeKind: payload.takeKind,
           roomNoiseMode: payload.roomNoiseMode === "busy" ? "busy" : "quiet",

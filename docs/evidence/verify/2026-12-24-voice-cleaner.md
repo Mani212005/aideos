@@ -47,3 +47,16 @@
 ## Artifacts and links
 
 - Before/after samples, measurements, table and screenshots (local only, never published): `/home/mani/aideos-linux-home/data/aideos-voice-cleaner/evidence/`
+
+## Round 2 (review fixes F1-F3, decided by Firstmate)
+
+- F1: attach claims "kept" timings only when the last attach of that narration left its timing files valid (`saved` or `kept`); new route test for the out-of-date-then-cleaned sequence.
+- F2: the Booth cleanup (autoTrim, continuity pass, 16-bit master, before/after measurements) runs in a child process (`voice-clean --booth-room`, hidden option), spawned asynchronously with a 45 min timeout; the route's own FFmpeg calls are async too. New tests: the event loop keeps ticking during a cleanup, and a failed or timed-out child is reported truthfully with no master left behind.
+- F3: `--no-continuity` and the `continuity` option are gone (the cleanup is always on); the `clean` mode is no longer offered on the `voice-clean` / `voice-polish` CLI.
+
+| Command | Result |
+| --- | --- |
+| `NODE_ENV=test tsx --test backend/voiceBoothRoutes.test.ts` | PASS (10/10) |
+| `NODE_ENV=test tsx --test` voiceContinuity, autoTrim, voiceBooth suites | 19 PASS, 2 FAIL (the same two FFmpeg 4.4 host cases as round 1) |
+| `voice_booth_keep_narration.journey.ts` (real Chrome, through the dev server and the child process) | PASS |
+| `tsx scripts/typecheck_tracked.ts`, editor `tsc -b`, eslint, headers | PASS |
