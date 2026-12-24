@@ -99,3 +99,19 @@ One existing assertion changed, and it should go to the captain for review:
 - **F4 and F5:** the stale comments are fixed, and an author's track must now cover the 0.75 s decode headroom at plan time.
 - **Tests:** the latch peak shift (`audioSynth.test.ts`) and fx peak (`cinema.test.ts`) assertions are unchanged and pass. `renderCinemaSoundtrack` now loads the library itself. New rule test: "sound order 2026-12-25" in `cameraSound.test.ts`. Results: cinema and preview suites pass; deliveryGate, defaultSoundtrack and designCheck pass (76/76); `tsc --noEmit` and eslint are clean.
 - **Not done this round:** no real-library render of the proof clip was repeated.
+
+## Round 3 (2026-12-25): rebased onto main 1bb1a31a (the export gate)
+
+- **Rebase:** my 3 commits are on main 1bb1a31a, none lost. Five conflicts were resolved:
+  - `audioSynth.ts`: main's effects-vs-voice gain is superseded by per-event leveling.
+  - `pipeline/cinema.ts`: main's draft gate and mix version were kept, and the hash covers the recorded music choice.
+  - Three docs: kept both sides.
+- **Integration fixes:**
+  - Cinema evidence now lists camera moves as `camera` cues, which is how the gate reads cinema camera events, and the draft gate facts include them too.
+  - The brief no longer says autoCutSwish covers the cuts.
+  - The mix version is now `cinema-mix/3`.
+  - `effectFamily` groups the foley ids (paper, latch, click, transition) so the foley-only canvas default stays within four families.
+- **Real export gate on the real proof render:** `aideos gate after/after.mp4 --format reel` says FINISHED, with all 5 checks passing and nothing unchecked.
+  - To get there, the proof got a closing call-to-action line ("Follow for more adapter swaps.") and an opening camera split.
+  - The fixture script has no call to action. The narration is the synthesized stand-in.
+- **Affected suites on the rebased branch:** 390 pass, 0 fail, and 2 skipped because the native renderer binary is not built on this host.

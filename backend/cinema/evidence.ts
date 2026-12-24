@@ -41,7 +41,7 @@ export interface EvidenceCaptionRecord {
 /** Resolved cue-bound contact or audio event written to cinema-evidence.json. */
 export interface EvidenceCueRecord {
   id: string;
-  category: "contact" | "audio";
+  category: "contact" | "audio" | "camera";
   kind: string;
   shotId?: string;
   frame: number;
@@ -248,6 +248,16 @@ export function writeCinemaEvidence(params: {
       frame: a.frame,
       timeSec: Number(a.timeSec.toFixed(4)),
       sourceCue: a.sourceCue,
+    })),
+    // The export gate reads camera moves from here as visual events (backend/exportGate/events.ts).
+    ...timeline.cameraMoves.map((move) => ({
+      id: move.id,
+      category: "camera" as const,
+      kind: move.move,
+      shotId: move.shotId,
+      frame: move.startFrame,
+      timeSec: Number(move.startSec.toFixed(4)),
+      sourceCue: { kind: "time" as const, sec: Number(move.startSec.toFixed(4)) },
     })),
   ];
 

@@ -17,8 +17,11 @@ import { gateCinemaDraft } from "../exportGate";
 import { inputNeeded } from "./runMachine";
 import type { ProductionFormat } from "./types";
 
-/** Changes when the soundtrack mixer changes what an unchanged manifest sounds like: 2 places effects against the voice, not the music. */
-const CINEMA_MIX_VERSION = "cinema-mix/2";
+/**
+ * Changes when the soundtrack mixer changes what an unchanged manifest sounds like: 2 placed effects against the voice, not
+ * the music; 3 lays recorded foley on every visual event, each leveled under the speech, and plays library music.
+ */
+const CINEMA_MIX_VERSION = "cinema-mix/3";
 
 // Writes a package-local brief that stays useful across edits to the narration.
 export function cinemaBrief(pkg: string, formats: ProductionFormat[]) {
@@ -56,13 +59,14 @@ Check HUD clearance and the opening hook.
 
 The export gate refuses a film that breaks any of these (docs/EXPORT_GATE.md):
 - The last thing the narration says asks the viewer to act and names this subject.
-- The first 3 seconds hold two visual events after the opening frame (a cut or a
-  contact) and one impact sound as loud as the voice.
+- The first 3 seconds hold two visual events after the opening frame (a cut, a
+  contact or a camera move) and one impact sound as loud as the voice.
 - No stretch longer than about 3 seconds (reel) or 5 seconds (long) passes
-  without a cut or a contact. List every one of them in shots or contacts.
-- Every cut and contact has its own audio cue within half a second. autoCutSwish
-  covers the cuts.
- Rerun the same command to validate
+  without a cut, a contact or a camera move. List every one of them in shots,
+  contacts or camera.
+- Every cut, camera move and contact has its own sound within half a second. The
+  automatic recorded foley covers them, and the hook gets the impact.
+Rerun the same command to validate
 the draft. Only --final-export produces masters, stems, sheets and review reports.
 `);
   return file;

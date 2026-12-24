@@ -147,7 +147,10 @@ export function cinemaDraftFacts(timeline: ResolvedCinemaTimeline, words: readon
     events: { value: evidenceEvents({
       schema: "aideos.cinema-evidence/1", mp4Sha256: "",
       edits: timeline.edits.map((edit) => ({ timeSec: edit.timeSec })),
-      cues: timeline.contacts.map((contact) => ({ category: "contact", timeSec: contact.timeSec })),
+      cues: [
+        ...timeline.contacts.map((contact) => ({ category: "contact", timeSec: contact.timeSec })),
+        ...timeline.cameraMoves.map((move) => ({ category: "camera", timeSec: move.startSec })),
+      ],
     }) },
     captionSec: { value: timeline.captions.map((caption) => caption.startSec) },
     sound: { missing }, declaredEffects: null, delivery: { missing }, switchedOff: {},
