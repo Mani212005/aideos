@@ -16,6 +16,7 @@ import { filmDirection } from "../../src/dl/productionControls";
 import type { Film } from "../../src/dl/schema";
 import { buildCinemaAtlas, type BuiltAtlas } from "../cinema/craft/atlas";
 import { renderCinemaSoundtrack } from "../cinema/craft/audioSynth";
+import { loadCinemaSoundAssets } from "../cinema/craft/libraryAudio";
 import { evaluateHudSafety, type HudCheckSummary } from "../cinema/craft/hudOverlay";
 import { CinemaStageBuilder, type PackedFrame, type ScreenRect } from "../cinema/craft/math3d";
 import { ensureMetalBinary, resolveStageBackend, type CinemaRenderBackend } from "../cinema/craft/metalStage";
@@ -521,9 +522,12 @@ export function createCinemaPreviewEngine(options?: { backend?: CinemaRenderBack
       Object.entries(focalRects).map(([id, rect]) => ({ id, rect })),
     );
 
-    // Synthesize audio once per unique audio content key.
+    // Synthesize audio once per unique audio content key (music choice and effect plan included).
+    const soundAssets = loadCinemaSoundAssets(timeline);
     const audioKey = hashKey({
-      v: "cinema-audio-1",
+      v: "cinema-audio-2",
+      music: soundAssets.music.source === "library" ? { ...soundAssets.music.choice, sha256: soundAssets.music.item.sha256 } : soundAssets.music,
+      effects: soundAssets.effects,
       score: manifest.score,
       audioCues: timeline.audioCues,
       edits: timeline.edits,
@@ -533,7 +537,7 @@ export function createCinemaPreviewEngine(options?: { backend?: CinemaRenderBack
     let audioPath = audioFiles.get(audioKey) ?? null;
     if (!audioPath || !fs.existsSync(audioPath)) {
       const stemsDir = path.join(rootDir, "audio", audioKey);
-      const audioMetrics = renderCinemaSoundtrack(timeline, narrationMono, sampleRate, stemsDir);
+      const audioMetrics = renderCinemaSoundtrack(timeline, narrationMono, sampleRate, stemsDir, soundAssets);
       audioPath = audioMetrics.stems.masterPath;
       audioFiles.set(audioKey, audioPath);
     }
@@ -591,6 +595,7 @@ export function createCinemaPreviewEngine(options?: { backend?: CinemaRenderBack
       session.manifest.width,
       session.manifest.height,
     );
+    stage.setCameraMove(ctx.camera);
     session.scene.renderFrame(ctx, stage, session.atlas.meta);
     const packed = stage.pack();
 

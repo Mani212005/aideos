@@ -1,7 +1,7 @@
 /**
  * File Description: Pure TypeScript 3D math, transform stack, and packed binary frame builder for the Cinema optical stage.
- * Inputs and outputs: Director-authored 3D boxes, cameras, and 2D screen overlays -> packed binary frame packets and screen rect metadata.
- * Used by: backend/cinema/craft/metalStage.ts, backend/cinema/craft/softwareStage.ts, backend/cinema/scenes/cartridgeSwap.ts.
+ * Inputs and outputs: Director-authored 3D boxes, cameras, manifest camera moves, and 2D screen overlays -> packed binary frame packets and screen rect metadata.
+ * Used by: backend/cinema/runner.ts, backend/preview/cinemaPreview.ts, backend/cinema/craft/metalStage.ts, backend/cinema/craft/softwareStage.ts, backend/cinema/scenes/cartridgeSwap.ts.
  */
 
 /** 3D vector tuple [x, y, z]. */
@@ -121,6 +121,16 @@ export interface PackedFrame {
   captionRect: ScreenRect | null;
   /** Optional focal subject bounds hint for HUD overlap verification. */
   focalRect: ScreenRect | null;
+}
+
+/**
+ * Manifest camera move applied on top of the scene's own camera at pack time (structurally equal to
+ * CameraMoveState in backend/cinema/camera.ts; kept local so scene modules bundle with this file alone).
+ */
+export interface StageCameraMove {
+  zoom: number;
+  panX: number;
+  panY: number;
 }
 
 /** 3x3 identity matrix. */
@@ -249,6 +259,7 @@ export class CinemaStageBuilder {
   private readonly overlays: number[];
   private captionRect: ScreenRect | null;
   private focalRect: ScreenRect | null;
+  private cameraMove: StageCameraMove;
 
   // Initializes a clean frame stage bound to an atlas and virtual resolution (default 1080x1920).
   constructor(atlas: AtlasMeta, frameIndex: number, refWidth = 1080, refHeight = 1920) {
@@ -263,6 +274,7 @@ export class CinemaStageBuilder {
     this.overlays = [];
     this.captionRect = null;
     this.focalRect = null;
+    this.cameraMove = { zoom: 1, panX: 0, panY: 0 };
     this.cam({});
   }
 
@@ -520,6 +532,40 @@ export class CinemaStageBuilder {
     this.focalRect = rect;
   }
 
+  // Sets the manifest camera move (push, pull or pan) the renderer applies over the scene's camera for this frame.
+  setCameraMove(move: StageCameraMove): void {
+    if (!Number.isFinite(move.zoom) || move.zoom <= 0 || !Number.isFinite(move.panX) || !Number.isFinite(move.panY)) {
+      throw new Error(`Invalid camera move state zoom=${move.zoom} panX=${move.panX} panY=${move.panY}`);
+    }
+    this.cameraMove = { zoom: move.zoom, panX: move.panX, panY: move.panY };
+  }
+
+  // Returns the camera params with the manifest move applied: zoom scales about the projection centre and pan shifts it.
+  private movedParams(): Float32Array {
+    const { zoom, panX, panY } = this.cameraMove;
+    if (zoom === 1 && panX === 0 && panY === 0) return this.params;
+    const halfW = this.refWidth * 0.5;
+    const moved = new Float32Array(this.params);
+    moved[1] = this.params[1] * zoom;
+    moved[2] = this.params[2] + panX / halfW;
+    moved[3] = this.params[3] + panY / halfW;
+    return moved;
+  }
+
+  // Maps the scene's focal rect through the camera move so HUD checks see where the subject really lands on screen.
+  private movedFocalRect(): ScreenRect | null {
+    const rect = this.focalRect;
+    const { zoom, panX, panY } = this.cameraMove;
+    if (!rect || (zoom === 1 && panX === 0 && panY === 0)) return rect;
+    const halfW = this.refWidth * 0.5;
+    const halfH = this.refHeight * 0.5;
+    const centerX = halfW + this.params[2] * halfW;
+    const centerY = halfH + this.params[3] * halfW;
+    const x0 = centerX + (rect.x - centerX) * zoom + panX;
+    const y0 = centerY + (rect.y - centerY) * zoom + panY;
+    return { x: Math.round(x0), y: Math.round(y0), width: Math.round(rect.width * zoom), height: Math.round(rect.height * zoom) };
+  }
+
   // Packs the frame into the exact binary layout expected by stage.mm and softwareStage.ts.
   pack(): PackedFrame {
     const boxCount = this.boxes.length / 24;
@@ -531,7 +577,7 @@ export class CinemaStageBuilder {
     buffer.writeInt32LE(overlayCount, 4);
 
     const floatView = new Float32Array(buffer.buffer, buffer.byteOffset + 8, 24 + this.boxes.length + this.overlays.length);
-    floatView.set(this.params, 0);
+    floatView.set(this.movedParams(), 0);
     if (this.boxes.length > 0) {
       floatView.set(this.boxes, 24);
     }
@@ -545,7 +591,7 @@ export class CinemaStageBuilder {
       overlayCount,
       buffer,
       captionRect: this.captionRect,
-      focalRect: this.focalRect,
+      focalRect: this.movedFocalRect(),
     };
   }
 }

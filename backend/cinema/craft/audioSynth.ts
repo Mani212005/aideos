@@ -1,7 +1,7 @@
 /**
- * File Description: Pure TypeScript 48 kHz stereo procedural tactile synth, BPM electronic score, voice-activity ducking, ITU-R BS.1770-4 LUFS normalization, and stem WAV writer.
- * Inputs and outputs: ResolvedCinemaTimeline and narration PCM -> narration.wav, music.wav, fx.wav, master.wav and measured loudness/peak telemetry.
- * Used by: backend/cinema/runner.ts, backend/cinema/audioSynth.test.ts, backend/cinema/cinema.test.ts.
+ * File Description: Cinema soundtrack renderer: library music (or the procedural BPM score), layered effect events leveled under the voice, speech ducking, ITU-R BS.1770-4 LUFS normalization, mix measurement, and stem WAV writer.
+ * Inputs and outputs: ResolvedCinemaTimeline, narration PCM and optional decoded library assets -> narration.wav, music.wav, fx.wav, master.wav and measured loudness, mix and effect telemetry.
+ * Used by: backend/cinema/runner.ts, backend/preview/cinemaPreview.ts, backend/cinema/audioSynth.test.ts, backend/cinema/cinema.test.ts.
  */
 
 import fs from "node:fs";
@@ -9,6 +9,31 @@ import path from "node:path";
 import { THRESHOLDS } from "../../review/thresholds";
 import type { TimedWord } from "../../pcm";
 import type { ResolvedAudioCue, ResolvedCinemaTimeline } from "../cues";
+import {
+  CINEMA_EFFECT_MAX_PREROLL_SEC,
+  CINEMA_EFFECT_PLAY_MAX_SEC,
+  planCinemaEffects,
+  type CinemaEffectEvent,
+  type CinemaEffectLayer,
+  type CinemaMusicDecision,
+} from "../soundDesign";
+import type { CinemaSoundAssets } from "./libraryAudio";
+import {
+  maxWindowRms,
+  measureSpeech,
+  monoOf,
+  musicGuardGain,
+  rmsOverSpeech,
+  speechDuckEnvelope,
+  stereoRms,
+  toDb,
+  type SpeechActivity,
+} from "./mixMeter";
+
+/** The music guard keeps every speech span this many dB beyond the review's musicUnderVoiceMinDb floor. */
+const MUSIC_GUARD_MARGIN_DB = 3;
+/** Music rises this many dB in speech gaps over its level under speech (canvas mixer: -18 dB in speech, -10 dB in pauses). */
+const MUSIC_PAUSE_LIFT_DB = 8;
 
 /** Stereo 48 kHz PCM buffers separated by stem. */
 export interface StereoTrack {
@@ -23,12 +48,60 @@ export interface AudioMasterMetrics {
   integratedLufs: number;
   truePeakDbtp: number;
   voiceToBedDb: number;
+  /** The music that played: a library track with its identity, or the synth score and why. */
+  music: CinemaMusicRecord;
+  /** Delivered stem levels (dBFS) and the music level under the voice. */
+  mix: CinemaMixLevels;
+  /** Every layered effect event with its measured level under the voice. */
+  effects: CinemaEffectRecord[];
   stems: {
     narrationPath: string;
     musicPath: string;
     fxPath: string;
     masterPath: string;
   };
+}
+
+/** The film's music as rendered. */
+export type CinemaMusicRecord =
+  | {
+      source: "library";
+      track: string;
+      title: string;
+      artist: string;
+      sha256: string;
+      licence: string;
+      offsetSec: number;
+      gainDb: number;
+      chosenBy: "author" | "default-scorer";
+    }
+  | { source: "synth"; reason: string };
+
+/** Delivered stem levels; RMS values are whole-program dBFS, relative values are dB against the narration speech RMS. */
+export interface CinemaMixLevels {
+  voiceRmsDb: number;
+  musicRmsDb: number;
+  fxRmsDb: number;
+  voiceSpeechRmsDb: number;
+  musicUnderVoiceDb: number;
+  effectAudibleMinDb: number;
+  effectCount: number;
+  effectLayerCount: number;
+  allEffectsAudible: boolean;
+}
+
+/** One rendered effect event with its measured short-term level relative to the narration speech RMS. */
+export interface CinemaEffectRecord {
+  id: string;
+  kind: string;
+  hook: boolean;
+  timeSec: number;
+  frame: number;
+  visualIds: string[];
+  layers: string[];
+  targetDb: number;
+  levelDb: number;
+  audible: boolean;
 }
 
 /** Deterministic PRNG state for repeatable noise and groove synthesis. */
@@ -627,61 +700,12 @@ function renderAudioCue(
   }
 }
 
-/** Strength of the automatic swish on a cut, on the scale of an authored effect of gain 1: loud enough to be heard under speech. */
-const CUT_SWISH_GAIN = 0.08;
-
-/** How far the loudest effect sits under the narration's usual level, both heard in 50 ms steps. */
-const EFFECTS_UNDER_VOICE_DB = 2;
-
-// Returns the level of each 50 ms step above 150 Hz, the part of a sound that a phone speaker plays.
-function stepLevels(samples: Float32Array, sampleRate: number): number[] {
-  const heard = bandpassFilter(samples, 150, 11200, sampleRate);
-  const step = Math.round(0.05 * sampleRate);
-  const levels: number[] = [];
-  for (let at = 0; at < heard.length; at += step) levels.push(stdDev(heard.subarray(at, at + step)));
-  return levels;
-}
-
-// Returns the gain that puts the loudest effect just under the narration, or 1 when either of them is silent.
-function effectsGainFor(fx: StereoTrack, voice: Float32Array, sampleRate: number): number {
-  const loudest = Math.max(...stepLevels(fx.left, sampleRate), ...stepLevels(fx.right, sampleRate));
-  const voiceSteps = stepLevels(voice, sampleRate);
-  const floor = Math.max(...voiceSteps) * 0.05;
-  const spoken = voiceSteps.filter((level) => level > floor).sort((a, b) => a - b);
-  if (!(loudest > 0) || spoken.length === 0) return 1;
-  return (spoken[Math.floor(spoken.length / 2)] * 10 ** (-EFFECTS_UNDER_VOICE_DB / 20)) / loudest;
-}
-
-// Synthesizes the complete reactive score, cue-bound FX, voice ducking, and LUFS-mastered stereo WAV stems.
-export function renderCinemaSoundtrack(
-  timeline: ResolvedCinemaTimeline,
-  narrationMono: Float32Array,
-  narrationSampleRate: number,
-  outDir: string,
-): AudioMasterMetrics {
+// Synthesizes the procedural BPM groove (kick, snare, hats, bass, pad and FM bell topline) onto the music stem.
+function synthesizeScore(music: StereoTrack, timeline: ResolvedCinemaTimeline, rng: SeededRng): void {
   const sampleRate = timeline.sampleRate;
-  const totalSamples = timeline.totalSamples;
   const durationSec = timeline.durationSec;
   const score = timeline.manifest.score;
   const beatSec = 60 / score.bpm;
-  const rng = createRng(score.seed);
-
-  const music: StereoTrack = { left: new Float32Array(totalSamples), right: new Float32Array(totalSamples) };
-  const fx: StereoTrack = { left: new Float32Array(totalSamples), right: new Float32Array(totalSamples) };
-  const voiceTrack: StereoTrack = { left: new Float32Array(totalSamples), right: new Float32Array(totalSamples) };
-
-  // Resample and fit narration cleanly into the exact timeline sample length.
-  const resampledVoice = resampleMono(narrationMono, narrationSampleRate, sampleRate);
-  const voiceRaw = new Float32Array(totalSamples);
-  voiceRaw.set(resampledVoice.subarray(0, Math.min(totalSamples, resampledVoice.length)));
-  const voiceFiltered = bandpassFilter(voiceRaw, 77, 11200, sampleRate);
-
-  for (let i = 0; i < totalSamples; i++) {
-    voiceTrack.left[i] = voiceFiltered[i];
-    voiceTrack.right[i] = voiceFiltered[i];
-  }
-
-  // 1. Synthesize syncopated BPM groove with drop/thin bar structure.
   const barSec = 4 * beatSec;
   const totalBars = Math.ceil(durationSec / barSec);
   const dropSet = score.dropBars ? new Set(score.dropBars) : null;
@@ -778,77 +802,287 @@ export function renderCinemaSoundtrack(
       );
     }
   }
+}
 
-  // 2. Optional automatic stereo cut swishes on editorial transitions.
-  if (score.autoCutSwish) {
-    for (const edit of timeline.edits) {
-      const dir: 1 | -1 = edit.index % 2 === 0 ? 1 : -1;
-      synthSwish(fx, edit.timeSec, edit.index % 2 === 0 ? 0.27 : 0.36, CUT_SWISH_GAIN, dir, sampleRate, rng);
+// Places a decoded library music track on the music stem from its source offset, never looped, with a short fade-in.
+function placeLibraryMusic(music: StereoTrack, clip: StereoTrack, offsetSec: number, gainDb: number, sampleRate: number): void {
+  const total = music.left.length;
+  const offset = Math.round(offsetSec * sampleRate);
+  const available = clip.left.length - offset;
+  if (available < total) {
+    throw new Error(
+      `Library music is ${(clip.left.length / sampleRate).toFixed(2)}s after decoding but the film needs ${(total / sampleRate).toFixed(2)}s from offset ${offsetSec}s; library music is never looped.`,
+    );
+  }
+  const gain = Math.pow(10, gainDb / 20);
+  const fadeIn = Math.min(total, Math.round(0.04 * sampleRate));
+  for (let i = 0; i < total; i++) {
+    const g = gain * (i < fadeIn ? i / fadeIn : 1);
+    music.left[i] = clip.left[offset + i] * g;
+    music.right[i] = clip.right[offset + i] * g;
+  }
+}
+
+/** Seconds an effect event window opens before its visual event (covers peak-aligned pre-roll and synth pre-laps). */
+const EFFECT_WINDOW_PRE_SEC = 0.8;
+/** Seconds an effect event window stays open after its visual event (covers bell echoes and trimmed library tails). */
+const EFFECT_WINDOW_POST_SEC = 2.6;
+/** An effect never peaks closer than this to the narration peak, in dB. */
+const EFFECT_PEAK_HEADROOM_DB = 3;
+/** An effect event's level is its loudest 50 ms fx window from this long before its visual event... */
+const EFFECT_MEASURE_PRE_SEC = 0.25;
+/** ...to this long after it (peak-aligned layers peak on the event; onset-aligned ones peak just after). */
+const EFFECT_MEASURE_POST_SEC = 0.5;
+/** Fade applied where a library effect is trimmed, in seconds. */
+const EFFECT_TRIM_FADE_SEC = 0.04;
+
+// Scales a local stereo buffer so its loudest short-term window has unit RMS (silent buffers stay silent).
+function normalizeShortTerm(track: StereoTrack, sampleRate: number): void {
+  const level = maxWindowRms(monoOf(track.left, track.right), sampleRate, 0, track.left.length);
+  if (level <= 1e-9) return;
+  const g = 1 / level;
+  for (let i = 0; i < track.left.length; i++) {
+    track.left[i] *= g;
+    track.right[i] *= g;
+  }
+}
+
+// Writes a library effect clip into a local window, trimmed with a fade and aligned on its onset or its peak.
+function renderLibraryLayer(
+  local: StereoTrack,
+  clip: StereoTrack,
+  eventLocalSec: number,
+  align: "peak" | "onset",
+  pan: number,
+  sampleRate: number,
+): void {
+  const playLen = Math.min(clip.left.length, Math.round(CINEMA_EFFECT_PLAY_MAX_SEC * sampleRate));
+  let startSec = eventLocalSec;
+  if (align === "peak") {
+    const searchLen = Math.min(playLen, Math.round(1.0 * sampleRate));
+    let peakIdx = 0;
+    let peak = 0;
+    for (let i = 0; i < searchLen; i++) {
+      const v = Math.abs(clip.left[i]) + Math.abs(clip.right[i]);
+      if (v > peak) {
+        peak = v;
+        peakIdx = i;
+      }
+    }
+    startSec = eventLocalSec - Math.min(peakIdx / sampleRate, CINEMA_EFFECT_MAX_PREROLL_SEC);
+  }
+  const start = Math.round(startSec * sampleRate);
+  const fade = playLen < clip.left.length ? Math.min(playLen, Math.round(EFFECT_TRIM_FADE_SEC * sampleRate)) : 0;
+  const p = Math.max(-1, Math.min(1, pan));
+  const gL = Math.sqrt(1 - p);
+  const gR = Math.sqrt(1 + p);
+  for (let i = 0; i < playLen; i++) {
+    const at = start + i;
+    if (at < 0 || at >= local.left.length) continue;
+    const g = fade > 0 && i >= playLen - fade ? (playLen - i) / fade : 1;
+    local.left[at] += clip.left[i] * g * gL;
+    local.right[at] += clip.right[i] * g * gR;
+  }
+}
+
+// Renders one synth effect voice into a local window at eventLocalSec.
+function renderSynthLayer(
+  local: StereoTrack,
+  layer: Extract<CinemaEffectLayer, { source: "synth" }>,
+  eventLocalSec: number,
+  beatSec: number,
+  sampleRate: number,
+  rng: SeededRng,
+): void {
+  const cue: ResolvedAudioCue = {
+    id: "layer",
+    kind: layer.kind,
+    timeSec: eventLocalSec,
+    frame: 0,
+    sample: 0,
+    gain: 1,
+    pan: layer.pan,
+    durationSec: layer.durationSec,
+    midi: layer.midi,
+    direction: layer.direction,
+    sourceCue: { kind: "time", sec: eventLocalSec },
+  };
+  renderAudioCue(local, cue, beatSec, sampleRate, rng);
+}
+
+// Renders one layered effect event (each layer leveled on its own, then the sum set to the event's target level under the voice) onto the fx stem.
+function renderEffectEvent(
+  fx: StereoTrack,
+  event: CinemaEffectEvent,
+  context: {
+    timeline: ResolvedCinemaTimeline;
+    clips: ReadonlyMap<string, StereoTrack>;
+    referenceRms: number;
+    voicePeak: number;
+    beatSec: number;
+    rng: SeededRng;
+  },
+): void {
+  const { timeline, clips, referenceRms, voicePeak, beatSec, rng } = context;
+  const sampleRate = timeline.sampleRate;
+  const windowStartSec = event.timeSec - EFFECT_WINDOW_PRE_SEC;
+  const windowLen = Math.round((EFFECT_WINDOW_PRE_SEC + EFFECT_WINDOW_POST_SEC) * sampleRate);
+  const eventLocalSec = EFFECT_WINDOW_PRE_SEC;
+  const sum: StereoTrack = { left: new Float32Array(windowLen), right: new Float32Array(windowLen) };
+
+  for (const layer of event.layers) {
+    const local: StereoTrack = { left: new Float32Array(windowLen), right: new Float32Array(windowLen) };
+    if (layer.source === "library") {
+      const clip = clips.get(layer.item);
+      if (!clip) throw new Error(`Effect event "${event.id}" needs library item "${layer.item}", which was not decoded.`);
+      renderLibraryLayer(local, clip, eventLocalSec, layer.align, layer.pan, sampleRate);
+    } else if (layer.source === "synth") {
+      renderSynthLayer(local, layer, eventLocalSec, beatSec, sampleRate, rng);
+    } else {
+      const cue = timeline.audioCues.find((candidate) => candidate.id === layer.cueId);
+      if (!cue) throw new Error(`Effect event "${event.id}" names unknown authored cue "${layer.cueId}".`);
+      renderAudioCue(local, { ...cue, gain: 1, timeSec: eventLocalSec + (cue.timeSec - event.timeSec) }, beatSec, sampleRate, rng);
+    }
+    normalizeShortTerm(local, sampleRate);
+    const g = Math.pow(10, layer.gainDb / 20);
+    for (let i = 0; i < windowLen; i++) {
+      sum.left[i] += local.left[i] * g;
+      sum.right[i] += local.right[i] * g;
     }
   }
 
-  // 3. Render every authored cue-bound tactile foley event onto fx stem.
-  for (const cue of timeline.audioCues) {
-    renderAudioCue(fx, cue, beatSec, sampleRate, rng);
+  const level = maxWindowRms(monoOf(sum.left, sum.right), sampleRate, 0, windowLen);
+  if (level <= 1e-9) return;
+  let gain = (referenceRms * Math.pow(10, event.targetDb / 20)) / level;
+  let peak = 0;
+  for (let i = 0; i < windowLen; i++) peak = Math.max(peak, Math.abs(sum.left[i]), Math.abs(sum.right[i]));
+  if (voicePeak > 0 && peak * gain > voicePeak * Math.pow(10, -EFFECT_PEAK_HEADROOM_DB / 20)) {
+    gain = (voicePeak * Math.pow(10, -EFFECT_PEAK_HEADROOM_DB / 20)) / peak;
   }
+  const offset = Math.round(windowStartSec * sampleRate);
+  for (let i = 0; i < windowLen; i++) {
+    const at = offset + i;
+    if (at < 0 || at >= fx.left.length) continue;
+    fx.left[at] += sum.left[i] * gain;
+    fx.right[at] += sum.right[i] * gain;
+  }
+}
 
-  // 4. Voice-activity envelope ducking so speech always stays crisp and intelligible.
-  const absVoice = new Float32Array(totalSamples);
-  for (let i = 0; i < totalSamples; i++) absVoice[i] = Math.abs(voiceFiltered[i]);
-  const voiceEnv = slidingMean(slidingMax(absVoice, Math.round(0.18 * sampleRate)), Math.round(0.12 * sampleRate));
+// Synthesizes or places the music, lays every layered effect event at its level under the voice, ducks the music under speech, masters to LUFS and writes the stems.
+export function renderCinemaSoundtrack(
+  timeline: ResolvedCinemaTimeline,
+  narrationMono: Float32Array,
+  narrationSampleRate: number,
+  outDir: string,
+  assets?: CinemaSoundAssets,
+): AudioMasterMetrics {
+  const sampleRate = timeline.sampleRate;
+  const totalSamples = timeline.totalSamples;
+  const durationSec = timeline.durationSec;
+  const score = timeline.manifest.score;
+  const beatSec = 60 / score.bpm;
+  const rng = createRng(score.seed);
+  const musicDecision: CinemaMusicDecision = assets?.music ?? { source: "synth", reason: "no library assets were loaded for this render" };
+  const effectPlan = assets?.effects ?? planCinemaEffects(timeline, []);
+  const clips = assets?.clips ?? new Map<string, StereoTrack>();
 
-  const fadeOutSamples = Math.min(totalSamples, Math.round(0.45 * sampleRate));
+  const music: StereoTrack = { left: new Float32Array(totalSamples), right: new Float32Array(totalSamples) };
+  const fx: StereoTrack = { left: new Float32Array(totalSamples), right: new Float32Array(totalSamples) };
+  const voiceTrack: StereoTrack = { left: new Float32Array(totalSamples), right: new Float32Array(totalSamples) };
 
+  // Resample and fit narration cleanly into the exact timeline sample length.
+  const resampledVoice = resampleMono(narrationMono, narrationSampleRate, sampleRate);
+  const voiceRaw = new Float32Array(totalSamples);
+  voiceRaw.set(resampledVoice.subarray(0, Math.min(totalSamples, resampledVoice.length)));
+  const voiceFiltered = bandpassFilter(voiceRaw, 77, 11200, sampleRate);
   for (let i = 0; i < totalSamples; i++) {
-    const duck = Math.max(0, Math.min(1, (voiceEnv[i] - 0.03) * 5.0));
-    const musicGain = 0.82 - 0.36 * duck;
-    const fxGain = 0.96 - 0.16 * duck;
-    const tailFade = i >= totalSamples - fadeOutSamples ? (totalSamples - 1 - i) / Math.max(1, fadeOutSamples) : 1;
+    voiceTrack.left[i] = voiceFiltered[i];
+    voiceTrack.right[i] = voiceFiltered[i];
+  }
+  const speech = measureSpeech(voiceFiltered, sampleRate);
+  // Without narration, effects and music are leveled against a nominal -20 dBFS speech level.
+  const referenceRms = speech.speechRms > 0 ? speech.speechRms : 0.1;
 
-    music.left[i] *= musicGain * tailFade;
-    music.right[i] *= musicGain * tailFade;
-    fx.left[i] *= fxGain * tailFade;
-    fx.right[i] *= fxGain * tailFade;
+  // 1. Music: the chosen library track, or the procedural score.
+  if (musicDecision.source === "library") {
+    const clip = clips.get(musicDecision.item.id);
+    if (!clip) throw new Error(`Library music "${musicDecision.item.id}" was chosen but not decoded.`);
+    placeLibraryMusic(music, clip, musicDecision.choice.offsetSec, musicDecision.choice.gainDb, sampleRate);
+  } else {
+    synthesizeScore(music, timeline, rng);
   }
 
-  // Leave headroom for quieter speech windows when setting the whole-program bed level.
-  const voiceLevel = stdDev(voiceFiltered);
-  const bedLevel = Math.hypot(stdDev(music.left), stdDev(music.right)) / Math.SQRT2;
-  const bedGain = voiceLevel > 0 && bedLevel > 0 ? Math.min(1, voiceLevel * 10 ** (-THRESHOLDS.loudness.musicUnderVoiceTargetDb / 20) / bedLevel) : 1;
-  // The bed target is for music alone. Held to the music's level the effects are buried under the voice, and the export gate
-  // refuses a visual event whose sound nobody can hear (docs/EXPORT_GATE.md).
-  const effectsGain = effectsGainFor(fx, voiceFiltered, sampleRate);
+  // 2. Every layered effect event, each set to its target level under the narration's speech RMS.
+  for (const event of effectPlan) {
+    renderEffectEvent(fx, event, { timeline, clips, referenceRms, voicePeak: speech.peak, beatSec, rng });
+  }
+
+  // 3. Music ducks under speech phrases and rises in gaps; its speech level sits musicUnderVoiceTargetDb under the voice.
+  const duck = speechDuckEnvelope(speech, totalSamples, sampleRate);
+  const pauseLift = Math.pow(10, MUSIC_PAUSE_LIFT_DB / 20);
+  for (let i = 0; i < totalSamples; i++) {
+    const g = pauseLift - (pauseLift - 1) * duck[i];
+    music.left[i] *= g;
+    music.right[i] *= g;
+  }
+  const musicMono = monoOf(music.left, music.right);
+  const musicSpeechRms = speech.speechRms > 0 ? rmsOverSpeech(musicMono, speech) : stereoRms(music.left, music.right);
+  const musicTarget = referenceRms * Math.pow(10, -THRESHOLDS.loudness.musicUnderVoiceTargetDb / 20);
+  const musicLevel = musicSpeechRms > 1e-9 ? musicTarget / musicSpeechRms : 1;
+  const fadeOutSamples = Math.min(totalSamples, Math.round(0.45 * sampleRate));
+  for (let i = 0; i < totalSamples; i++) {
+    music.left[i] *= musicLevel;
+    music.right[i] *= musicLevel;
+  }
+  // No speech span may hear the music closer than the review floor plus a margin, whatever the track does.
+  const guard = musicGuardGain(voiceFiltered, monoOf(music.left, music.right), speech, sampleRate, THRESHOLDS.loudness.musicUnderVoiceMinDb + MUSIC_GUARD_MARGIN_DB);
+  for (let i = 0; i < totalSamples; i++) {
+    const tailFade = i >= totalSamples - fadeOutSamples ? (totalSamples - 1 - i) / Math.max(1, fadeOutSamples) : 1;
+    music.left[i] *= guard[i] * tailFade;
+    music.right[i] *= guard[i] * tailFade;
+    fx.left[i] *= tailFade;
+    fx.right[i] *= tailFade;
+  }
+
+  // 4. Master to the target LUFS with a true-peak ceiling; stems carry the same gain so their levels match the master.
   const master: StereoTrack = { left: new Float32Array(totalSamples), right: new Float32Array(totalSamples) };
   for (let i = 0; i < totalSamples; i++) {
-    music.left[i] *= bedGain;
-    music.right[i] *= bedGain;
-    fx.left[i] *= effectsGain;
-    fx.right[i] *= effectsGain;
     master.left[i] = voiceTrack.left[i] + music.left[i] + fx.left[i];
     master.right[i] = voiceTrack.right[i] + music.right[i] + fx.right[i];
   }
-
-  // 5. Normalize master to target LUFS (default -16 LUFS) with true-peak ceiling <= maxTruePeakDbtp.
   const ceilingLinear = Math.pow(10, (score.maxTruePeakDbtp - 0.25) / 20);
   applySmoothLimiter(master, ceilingLinear);
-
+  let gainLin = 1;
   const preMeasure = measureStereoLoudness(master, sampleRate);
   if (preMeasure.integratedLufs > -65) {
     const gainDb = score.targetLufs - preMeasure.integratedLufs;
-    const gainLin = Math.pow(10, Math.max(-18, Math.min(18, gainDb)) / 20);
+    gainLin = Math.pow(10, Math.max(-18, Math.min(18, gainDb)) / 20);
     for (let i = 0; i < totalSamples; i++) {
       master.left[i] *= gainLin;
       master.right[i] *= gainLin;
     }
     applySmoothLimiter(master, ceilingLinear);
   }
+  for (const stem of [voiceTrack, music, fx]) {
+    for (let i = 0; i < totalSamples; i++) {
+      stem.left[i] *= gainLin;
+      stem.right[i] *= gainLin;
+    }
+  }
 
   const finalMetrics = measureStereoLoudness(master, sampleRate);
-  const voiceRmsSq = Math.pow(stdDev(voiceFiltered), 2);
-  const bedRmsSq = 0.5 * (Math.pow(stdDev(music.left), 2) + Math.pow(stdDev(music.right), 2));
+  const voiceRmsSq = Math.pow(stdDev(voiceFiltered) * gainLin, 2);
+  const bedLeft = new Float32Array(totalSamples);
+  const bedRight = new Float32Array(totalSamples);
+  for (let i = 0; i < totalSamples; i++) {
+    bedLeft[i] = music.left[i] + fx.left[i];
+    bedRight[i] = music.right[i] + fx.right[i];
+  }
+  const bedRmsSq = 0.5 * (Math.pow(stdDev(bedLeft), 2) + Math.pow(stdDev(bedRight), 2));
   const voiceToBedDb = Number((10 * Math.log10(Math.max(1e-9, voiceRmsSq) / Math.max(1e-9, bedRmsSq))).toFixed(2));
+  const mix = measureCinemaMix({ voiceTrack, music, fx, speech, effectPlan, sampleRate });
 
-  // 6. Write all 4 stereo 48 kHz WAV stems.
+  // 5. Write all 4 stereo 48 kHz WAV stems.
   fs.mkdirSync(outDir, { recursive: true });
   const narrationPath = path.join(outDir, "narration.wav");
   const musicPath = path.join(outDir, "music.wav");
@@ -866,12 +1100,83 @@ export function renderCinemaSoundtrack(
     integratedLufs: finalMetrics.integratedLufs,
     truePeakDbtp: finalMetrics.truePeakDbtp,
     voiceToBedDb,
+    music: musicRecord(musicDecision),
+    mix: mix.levels,
+    effects: mix.effects,
     stems: {
       narrationPath,
       musicPath,
       fxPath,
       masterPath,
     },
+  };
+}
+
+// Describes the film's music decision for metrics and evidence.
+function musicRecord(decision: CinemaMusicDecision): CinemaMusicRecord {
+  if (decision.source === "synth") return { source: "synth", reason: decision.reason };
+  return {
+    source: "library",
+    track: decision.item.id,
+    title: decision.item.title,
+    artist: decision.item.artist,
+    sha256: decision.item.sha256,
+    licence: decision.item.licence.id,
+    offsetSec: decision.choice.offsetSec,
+    gainDb: decision.choice.gainDb,
+    chosenBy: decision.choice.chosenBy,
+  };
+}
+
+// Measures the delivered stem levels and each effect event's short-term level relative to the narration's speech RMS.
+function measureCinemaMix(params: {
+  voiceTrack: StereoTrack;
+  music: StereoTrack;
+  fx: StereoTrack;
+  speech: SpeechActivity;
+  effectPlan: readonly CinemaEffectEvent[];
+  sampleRate: number;
+}): { levels: CinemaMixLevels; effects: CinemaEffectRecord[] } {
+  const { voiceTrack, music, fx, speech, effectPlan, sampleRate } = params;
+  const voiceMono = monoOf(voiceTrack.left, voiceTrack.right);
+  const musicMono = monoOf(music.left, music.right);
+  const fxMono = monoOf(fx.left, fx.right);
+  const speechRms = rmsOverSpeech(voiceMono, speech);
+  const reference = speechRms > 0 ? speechRms : 1e-6;
+  const minDb = THRESHOLDS.cinemaSound.effectAudibleMinDb;
+  const effects: CinemaEffectRecord[] = effectPlan.map((event) => {
+    const start = (event.timeSec - EFFECT_MEASURE_PRE_SEC) * sampleRate;
+    const end = (event.timeSec + EFFECT_MEASURE_POST_SEC) * sampleRate;
+    const levelDb = Number((toDb(maxWindowRms(fxMono, sampleRate, start, end)) - toDb(reference)).toFixed(2));
+    return {
+      id: event.id,
+      kind: event.kind,
+      hook: event.hook,
+      timeSec: Number(event.timeSec.toFixed(4)),
+      frame: event.frame,
+      visualIds: [...event.visualIds],
+      layers: event.layers.map((layer) =>
+        layer.source === "library" ? `library:${layer.item}` : layer.source === "synth" ? `synth:${layer.kind}` : `authored:${layer.cueId}`,
+      ),
+      targetDb: Number(event.targetDb.toFixed(2)),
+      levelDb,
+      audible: levelDb >= minDb,
+    };
+  });
+  const musicDuringSpeech = rmsOverSpeech(musicMono, speech);
+  return {
+    levels: {
+      voiceRmsDb: Number(toDb(stereoRms(voiceTrack.left, voiceTrack.right)).toFixed(2)),
+      musicRmsDb: Number(toDb(stereoRms(music.left, music.right)).toFixed(2)),
+      fxRmsDb: Number(toDb(stereoRms(fx.left, fx.right)).toFixed(2)),
+      voiceSpeechRmsDb: Number(toDb(reference).toFixed(2)),
+      musicUnderVoiceDb: Number((toDb(reference) - toDb(musicDuringSpeech)).toFixed(2)),
+      effectAudibleMinDb: minDb,
+      effectCount: effects.length,
+      effectLayerCount: effectPlan.reduce((n, event) => n + event.layers.length, 0),
+      allEffectsAudible: effects.every((effect) => effect.audible),
+    },
+    effects,
   };
 }
 

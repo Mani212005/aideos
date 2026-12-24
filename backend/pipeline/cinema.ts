@@ -1,13 +1,15 @@
 /**
- * File Description: Preflights narration-bound Cinema drafts and independent reel programs.
- * Inputs and outputs: package inputs and requested format -> authoring instructions or validated timeline identity.
+ * File Description: Preflights narration-bound Cinema drafts and independent reel programs, and records the film's music choice in its manifest.
+ * Inputs and outputs: package inputs and requested format -> authoring instructions or validated timeline identity (the manifest gains the default scorer's library track when it named none).
  * Used by: backend/pipeline/run.ts and backend/pipeline/render.ts.
  */
 import fs from "node:fs";
 import path from "node:path";
 import { createHash } from "node:crypto";
 import { DELIVERY_CONFIG } from "../../src/dl/delivery";
-import { resolveCinemaTimeline } from "../cinema/cues";
+import { loadAudioLibrary, verifyAudioItem } from "../audioLibrary/library";
+import { resolveCinemaTimeline, type ResolvedCinemaTimeline } from "../cinema/cues";
+import { resolveCinemaMusic } from "../cinema/soundDesign";
 import { loadCinemaScene } from "../cinema/sceneProgram";
 import { loadCinemaManifest, loadTimedWords, prepareNarration } from "../cinema/runner";
 import { cinemaInputs } from "../reelCut/store";
@@ -38,6 +40,12 @@ voiceover.wav together beside the reel manifest for its own narration.
 
 Plan a visual metaphor, ground, typography, material, camera intent and editorial
 bridge for each shot. Bind cuts, captions, contact and sound to spoken words.
+Give shots a "camera" list of push, pull or pan moves bound to the words they
+serve, so the picture changes about every 3 s. Pick music with
+"music": {"source": "library", "track": "<audio/library.json music id>"}; when
+omitted the default scorer picks a cached track and records it here. Effects
+are layered on every cut, camera move, contact and the hook automatically
+("effects": {"auto": false} turns that off) and leveled audibly under the voice.
 Set score.quantizePauses and score.bpm to snap pauses without stretching speech.
 Check HUD clearance and the opening hook.
 
@@ -84,13 +92,32 @@ export async function planCinema(slug: string, format: ProductionFormat, require
     throw new Error(`Invalid Cinema word timings in ${wordsPath}`);
   }
   const { words } = prepareNarration(manifest, sourceWords, narrationWavPath);
-  const timeline = resolveCinemaTimeline(manifest, words);
+  let timeline = resolveCinemaTimeline(manifest, words);
+  if (recordCinemaMusicChoice(manifestPath, timeline)) {
+    timeline = resolveCinemaTimeline(loadCinemaManifest(manifestPath), words);
+  }
   if (format === "reel" && timeline.durationSec > DELIVERY_CONFIG.reel.maxSec) throw new Error("Cinema reel exceeds the reel duration cap");
   const draftGate = gateCinemaDraft(timeline, words, format);
   // The mix is made by code, so its version is part of what an earlier render was made from.
-  const hash = createHash("sha256").update(JSON.stringify([CINEMA_MIX_VERSION, format, inputs.independent, manifest, words, scene.hash]));
+  const hash = createHash("sha256").update(JSON.stringify([CINEMA_MIX_VERSION, format, inputs.independent, timeline.manifest, words, scene.hash]));
   hash.update(fs.readFileSync(narrationWavPath));
   return { ...inputs, sceneProgram: scene.program, inputHash: hash.digest("hex"), title: manifest.title, draftGate, shotCount: timeline.shots.length, durationSec: timeline.durationSec };
+}
+
+// Checks the manifest's music choice against the cached library and, when it names none, writes the default scorer's pick into it; returns true when it wrote.
+export function recordCinemaMusicChoice(manifestPath: string, timeline: ResolvedCinemaTimeline): boolean {
+  const decision = resolveCinemaMusic({
+    manifest: timeline.manifest,
+    durationSec: timeline.durationSec,
+    meanShotSec: timeline.shots.length ? timeline.durationSec / timeline.shots.length : null,
+    library: loadAudioLibrary().items,
+    isCached: (item) => verifyAudioItem(item).status === "valid",
+  });
+  if (timeline.manifest.music || decision.source !== "library") return false;
+  const raw = JSON.parse(fs.readFileSync(manifestPath, "utf8")) as Record<string, unknown>;
+  raw.music = decision.choice;
+  fs.writeFileSync(manifestPath, JSON.stringify(raw, null, 2) + "\n");
+  return true;
 }
 
 export type CinemaPlan = Exclude<Awaited<ReturnType<typeof planCinema>>, { kind: "needs_input" }>;

@@ -187,6 +187,15 @@ export const THRESHOLDS = {
     musicUnderVoiceMinDb: 12,
     musicUnderVoiceTargetDb: 18,
   },
+  cinemaSound: {
+    /**
+     * A Cinema effect event counts as audible when its loudest 50 ms window is at least this many dB relative to the
+     * narration's speech RMS. The captain's 2026-12-24 order: effects on every transition, zoom, reveal and hook,
+     * audible under the voice. The audit measured RoPE effects 29 dB under the voice (inaudible); the planner's
+     * targets sit at -6 to -10 dB, and canvas caps effect peaks at least 8 dB under the narration peak.
+     */
+    effectAudibleMinDb: -14,
+  },
   camera: {
     /** At least one purposeful move per this many seconds (house pace). */
     movePerSec: HOUSE_PACE.cameraMovePerSec,

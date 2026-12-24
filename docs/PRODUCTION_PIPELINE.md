@@ -69,6 +69,38 @@ Every final export, canvas or Cinema, ends in one step (`finishOutputs` in `back
 [export gate](EXPORT_GATE.md), then the probe of size, length, silence and level, and a contact sheet. A run is
 `completed` only when the gate calls every output finished. A draft prints what the gate would refuse.
 `skipVerify` drops the probe of a canvas video, never the gate.
+### Cinema camera moves, music and effects
+
+- **Camera moves.** A shot's `camera` list declares `push`, `pull` or `pan` moves
+  (`backend/cinema/camera.ts`). `amount` sets the push or pull zoom change (default 0.12).
+  `direction` and `distance` (a share of the frame width, default 0.08) set a pan.
+  `startCue` and `endCue` bind the move to the words it serves; they default to the shot's bounds.
+  `ease` is `smooth` (default) or `expo`.
+  The renderer applies the move on top of the scene's own camera, so every scene gets it without code.
+  A finished move holds its framing until the cut. Moves compose inside a shot.
+  The focal rect follows the move, so the HUD check sees where the subject lands.
+  A move must be purposeful and not too fast: the zoom ratio, pan distance and peak pan speed are checked against `THRESHOLDS.camera`.
+  `cameraIntent` stays a free-text label that no renderer reads.
+- **Music.** `music: {"source": "library", "track": "<id>", "offsetSec", "gainDb"}` plays one
+  hash-locked track from `audio/library.json`. The track is never looped, so it must cover the film from its offset.
+  `{"source": "synth"}` keeps the procedural score.
+  When `music` is omitted, the default scorer (`backend/musicSelector.ts`, role `reel` or `explain`)
+  picks a cached, credit-free track. Planning writes that choice into the package manifest with `chosenBy: "default-scorer"`.
+  With no eligible cached track, the film falls back to the synth score and the evidence records why.
+- **Effects.** `effects.auto` (default true) puts a layered effect event on every visual event (`backend/cinema/soundDesign.ts`):
+  - every cut gets a library transition plus a synth swish, and an impact on a flash cut;
+  - every camera move gets a library zoom or pan effect plus a synth swish;
+  - every contact gets a library pop;
+  - the first event inside 3 s also carries the hook impact.
+  Authored `audioCues` ride on the event they land on, and their `gain` becomes a relative layer weight.
+  Each event is leveled as a whole to a target of -6 to -10 dB relative to the narration's speech RMS. Effects are not ducked.
+  Music sits `THRESHOLDS.loudness.musicUnderVoiceTargetDb` under speech and rises 8 dB in speech gaps.
+- **Evidence.** `cinema-evidence.json` records:
+  - the applied camera moves;
+  - visual pacing from the timeline (event gaps, and the longest stretch with no event and no camera motion);
+  - the music identity;
+  - the delivered stem levels;
+  - each effect event's measured level against `THRESHOLDS.cinemaSound.effectAudibleMinDb`.
 
 ### Package-local Cinema scenes
 

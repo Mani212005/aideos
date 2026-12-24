@@ -20,18 +20,23 @@ const FIXTURES = path.resolve(__dirname, "../../test_fixtures/packages");
 const REAL_LIBRARY = path.resolve(__dirname, "../../audio/library.json");
 
 /** Bump when the synthetic tracks or items below change, so a stale shared copy is rebuilt. */
-const SYNTHETIC_LIBRARY_VERSION = "1";
+const SYNTHETIC_LIBRARY_VERSION = "2";
 const SAMPLE_RATE = 8000;
 /** Long enough for any fixture film's story plus its end card; never looped. */
 const MUSIC_SEC = 360;
 
-/** The synthetic items: every music role on three tracks, and one effect per role the default scorer lays on a visual event. */
+/** The synthetic items: every music role on three tracks, and one effect per role the canvas default scorer or Cinema lays on a visual event. */
 const SYNTHETIC_ITEMS = [
   ...["a", "b", "c"].map((letter, index) => ({ id: `test-music-${letter}`, kind: "music", roles: ["hook", "explain", "payoff", "outro", "reel"], durationSec: MUSIC_SEC, hz: 110 * (index + 1) })),
   { id: "test-sfx-endcard", kind: "sfx", roles: ["arrival", "endcard"], durationSec: 0.6, hz: 880 },
   { id: "test-sfx-transition", kind: "sfx", roles: ["transition"], durationSec: 0.8, hz: 660 },
   { id: "test-sfx-counter", kind: "sfx", roles: ["counter-finish"], durationSec: 0.4, hz: 990 },
   { id: "test-sfx-card", kind: "sfx", roles: ["card-enter"], durationSec: 0.3, hz: 770 },
+  // Cinema lays an effect on every camera move and the hook, so each of those roles has one too.
+  { id: "test-sfx-camera-push", kind: "sfx", roles: ["camera-push"], durationSec: 0.5, hz: 550 },
+  { id: "test-sfx-camera-pull", kind: "sfx", roles: ["camera-pull"], durationSec: 0.5, hz: 495 },
+  { id: "test-sfx-camera-pan", kind: "sfx", roles: ["camera-pan"], durationSec: 0.7, hz: 440 },
+  { id: "test-sfx-impact", kind: "sfx", roles: ["impact"], durationSec: 0.6, hz: 165 },
 ] as const;
 
 // Encodes a quiet 8-bit mono sine as a WAV file body.

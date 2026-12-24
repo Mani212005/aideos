@@ -1,10 +1,11 @@
 /**
- * File Description: Cue-bound timeline resolver turning word timings and aideos.cinema/1 manifests into exact half-open frame intervals, shot local time, and contact/audio/caption schedules.
- * Inputs and outputs: CinemaManifest and TimedWord[] -> ResolvedCinemaTimeline and per-frame FrameContext.
+ * File Description: Cue-bound timeline resolver turning word timings and aideos.cinema/1 manifests into exact half-open frame intervals, shot local time, camera moves, and contact/audio/caption schedules.
+ * Inputs and outputs: CinemaManifest and TimedWord[] -> ResolvedCinemaTimeline and per-frame FrameContext (including the composed camera move state).
  * Used by: backend/cinema/runner.ts, backend/cinema/craft/audioSynth.ts, backend/cinema/evidence.ts, backend/cinema/cues.test.ts.
  */
 
 import type { TimedWord } from "../pcm";
+import { cameraStateAtFrame, resolveCameraMove, type CameraMoveState, type ResolvedCameraMove } from "./camera";
 import {
   colorSpecToRgb,
   type CinemaAudioCue,
@@ -88,6 +89,8 @@ export interface ResolvedCinemaTimeline {
   totalSamples: number;
   shots: ResolvedShot[];
   edits: ResolvedEdit[];
+  /** Manifest-declared camera moves in shot order, frame-locked to the cumulative clock. */
+  cameraMoves: ResolvedCameraMove[];
   contacts: ResolvedContact[];
   audioCues: ResolvedAudioCue[];
   captions: ResolvedCaption[];
@@ -105,6 +108,8 @@ export interface FrameContext {
   contactsById: Record<string, ResolvedContact>;
   activeCaption: ResolvedCaption | null;
   cutFlash: number;
+  /** Camera move state the renderer applies on top of the scene's framing at this frame. */
+  camera: CameraMoveState;
   /** Resolved RGB palette map from the manifest so Look Test presets re-theme every frame dynamically. */
   palette: Record<string, [number, number, number]>;
 }
@@ -360,6 +365,27 @@ export function resolveCinemaTimeline(
     });
   }
 
+  const cameraMoves: ResolvedCameraMove[] = shots.flatMap((shot) =>
+    shot.manifest.camera.map((move, index) => {
+      const startSec = move.startCue ? resolveCueSeconds(move.startCue, words, bpm, exactStarts, exactEnds) : shot.startSec;
+      const endSec = move.endCue ? resolveCueSeconds(move.endCue, words, bpm, exactStarts, exactEnds) : shot.endSec;
+      if (startSec === null || endSec === null) {
+        throw new Error(`Could not resolve camera move ${index + 1} of shot "${shot.id}".`);
+      }
+      return resolveCameraMove({
+        move,
+        shotId: shot.id,
+        index,
+        startSec,
+        endSec,
+        shotStartFrame: shot.startFrame,
+        shotEndFrame: shot.endFrame,
+        fps,
+        refWidth: manifest.width,
+      });
+    }),
+  );
+
   const contacts: ResolvedContact[] = manifest.contacts.map((c: CinemaContactCue) => {
     const timeSec = resolveCueSeconds(c.cue, words, bpm, exactStarts, exactEnds);
     if (timeSec === null) {
@@ -438,6 +464,7 @@ export function resolveCinemaTimeline(
     totalSamples,
     shots,
     edits,
+    cameraMoves,
     contacts,
     audioCues,
     captions,
@@ -497,6 +524,7 @@ export function resolveFrameContext(timeline: ResolvedCinemaTimeline, frame: num
     contactsById,
     activeCaption,
     cutFlash,
+    camera: cameraStateAtFrame(timeline.cameraMoves, shot.id, frame),
     palette,
   };
 }
