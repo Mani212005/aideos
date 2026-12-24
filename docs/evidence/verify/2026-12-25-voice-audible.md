@@ -15,7 +15,21 @@
 | Word check, raw take against master, in 18 matching windows of the 455 s take | no spoken word lost; the only voiced sounds removed are the recording beep and two knocks |
 | `tsx scripts/check_headers.ts` | PASS |
 
-The full suite was not run: it hangs on the shared machine. `aideos voice-setup` has not been run end to end yet; its package list was checked with a uv dry run against the working environment.
+## In the studio, on a copy of a real film
+
+- "Clean current narration": neural (mps), 335.32 s in and out, 16095349 samples in and out, -15.1 LUFS. The film kept its narration until "Use for" was pressed, and the earlier narration was then kept. The result plays in the Booth.
+- The Booth's own recording of a real take, handed to the upload input: 82.5 s to 61 s, neural (mps), -15 LUFS, and it plays. The same recording again made a second take, left the first unchanged and gave identical audio.
+- The narration used for the timing check was an old master. Its earlier hard cuts stay, because that action never changes timing.
+- `aideos voice-setup` ran end to end and its self test passed. The runs above used the enhancer it installed.
+
+## Listening
+
+- The strict mark of the blind listening test was not met: naturalness scored 8 against 9 on two of four excerpts when the order was swapped.
+- The owner then chose the softer pauses by ear. That variant is the default, and it was not part of the blind test. The shipped code gives output identical to the softer masters on all four excerpts.
+
+## Full suite
+
+Still to be run on the rebased branch.
 
 ## Test changes
 
