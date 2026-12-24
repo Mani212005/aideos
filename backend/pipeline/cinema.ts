@@ -1,6 +1,6 @@
 /**
  * File Description: Preflights narration-bound Cinema drafts and independent reel programs, and records the film's music choice in its manifest.
- * Inputs and outputs: package inputs and requested format -> authoring instructions or validated timeline identity (the manifest gains the default scorer's library track when it named none).
+ * Inputs and outputs: package inputs and requested format -> authoring instructions or validated timeline identity, hashed with the cache-verified sound plan (the manifest gains the default scorer's library track when it named none).
  * Used by: backend/pipeline/run.ts and backend/pipeline/render.ts.
  */
 import fs from "node:fs";
@@ -10,6 +10,7 @@ import { DELIVERY_CONFIG } from "../../src/dl/delivery";
 import { loadAudioLibrary, verifyAudioItem } from "../audioLibrary/library";
 import { resolveCinemaTimeline, type ResolvedCinemaTimeline } from "../cinema/cues";
 import { resolveCinemaMusic } from "../cinema/soundDesign";
+import { cinemaSoundPlanIdentity } from "../cinema/craft/libraryAudio";
 import { loadCinemaScene } from "../cinema/sceneProgram";
 import { loadCinemaManifest, loadTimedWords, prepareNarration } from "../cinema/runner";
 import { cinemaInputs } from "../reelCut/store";
@@ -107,8 +108,9 @@ export async function planCinema(slug: string, format: ProductionFormat, require
   }
   if (format === "reel" && timeline.durationSec > DELIVERY_CONFIG.reel.maxSec) throw new Error("Cinema reel exceeds the reel duration cap");
   const draftGate = gateCinemaDraft(timeline, words, format);
-  // The mix is made by code, so its version is part of what an earlier render was made from.
+  // The mix is made by code and the cache-verified library, so its version and sound plan are part of what an earlier render was made from.
   const hash = createHash("sha256").update(JSON.stringify([CINEMA_MIX_VERSION, format, inputs.independent, timeline.manifest, words, scene.hash]));
+  hash.update(cinemaSoundPlanIdentity(timeline));
   hash.update(fs.readFileSync(narrationWavPath));
   return { ...inputs, sceneProgram: scene.program, inputHash: hash.digest("hex"), title: manifest.title, draftGate, shotCount: timeline.shots.length, durationSec: timeline.durationSec };
 }

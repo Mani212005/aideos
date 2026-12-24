@@ -1,7 +1,7 @@
 /**
  * File Description: Loads the Cinema soundtrack's library assets: resolves the film's music decision and effect plan against the hash-verified audio cache, warns on the console about every planned sound the cache could not supply, then decodes only the part of each used item that plays to stereo PCM, through a size-bounded cache.
- * Inputs and outputs: ResolvedCinemaTimeline (and optional library override) -> CinemaSoundAssets (music decision, effect plan, missing-sound warnings, the music window from its offset, decoded effect heads keyed by item id).
- * Used by: backend/cinema/runner.ts, backend/preview/cinemaPreview.ts, backend/cinema/craft/audioSynth.ts and backend/cinema/cameraSound.test.ts.
+ * Inputs and outputs: ResolvedCinemaTimeline (and optional library override) -> CinemaSoundAssets (music decision, effect plan, missing-sound warnings, the music window from its offset, decoded effect heads keyed by item id), or the undecoded sound plan and its identity string for the render input hash.
+ * Used by: backend/cinema/runner.ts, backend/preview/cinemaPreview.ts, backend/cinema/craft/audioSynth.ts, backend/pipeline/cinema.ts and backend/cinema/cameraSound.test.ts.
  */
 
 import { loadAudioLibrary, getAudioItemCachePath, verifyAudioItem } from "../../audioLibrary/library";
@@ -93,9 +93,11 @@ function meanShotSec(timeline: ResolvedCinemaTimeline): number | null {
   return timeline.shots.length ? timeline.durationSec / timeline.shots.length : null;
 }
 
-// Resolves the music decision and effect plan from the cache-verified library, warns about every sound the cache could not supply and decodes every item they use.
-export function loadCinemaSoundAssets(timeline: ResolvedCinemaTimeline, options: { library?: AudioLibrary } = {}): CinemaSoundAssets {
-  const library = options.library ?? loadAudioLibrary();
+/** The film's sound plan before any decode: the music decision, the effect plan and its missing-sound warnings. */
+export type CinemaSoundPlanResolved = Pick<CinemaSoundAssets, "music" | "effects" | "warnings">;
+
+// Resolves the music decision and effect plan from the cache-verified library without decoding or printing anything.
+export function resolveCinemaSoundPlan(timeline: ResolvedCinemaTimeline, library: AudioLibrary = loadAudioLibrary()): CinemaSoundPlanResolved {
   const verified = new Map<string, boolean>();
   const isCached = (item: AudioItem): boolean => {
     let ok = verified.get(item.id);
@@ -115,6 +117,21 @@ export function loadCinemaSoundAssets(timeline: ResolvedCinemaTimeline, options:
   const plan = planCinemaEffects(timeline, library.items.filter((item) => item.kind === "sfx" && isCached(item)));
   const effects = plan.events;
   const warnings = [...(music.source === "synth" ? [`Cinema music falls back to the synth score: ${music.reason}.`] : []), ...plan.warnings];
+  return { music, effects, warnings };
+}
+
+// Returns the identity of the sound a render makes from the library: the music decision, the effect plan and the content hash of every item they use.
+export function cinemaSoundPlanIdentity(timeline: ResolvedCinemaTimeline, library: AudioLibrary = loadAudioLibrary()): string {
+  const { music, effects } = resolveCinemaSoundPlan(timeline, library);
+  const sha256 = Object.fromEntries(libraryItemsInPlan(effects).map((id) => [id, library.items.find((item) => item.id === id)?.sha256 ?? null]));
+  const musicIdentity = music.source === "library" ? { choice: music.choice, sha256: music.item.sha256 } : { source: music.source };
+  return JSON.stringify({ music: musicIdentity, effects, sha256 });
+}
+
+// Resolves the music decision and effect plan from the cache-verified library, warns about every sound the cache could not supply and decodes every item they use.
+export function loadCinemaSoundAssets(timeline: ResolvedCinemaTimeline, options: { library?: AudioLibrary } = {}): CinemaSoundAssets {
+  const library = options.library ?? loadAudioLibrary();
+  const { music, effects, warnings } = resolveCinemaSoundPlan(timeline, library);
   for (const warning of warnings) console.warn(warning);
 
   const musicClip =

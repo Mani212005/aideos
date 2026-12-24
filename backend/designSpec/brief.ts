@@ -70,7 +70,7 @@ export const EXAMPLE_SPEC = {
     ],
     sfx: [
       { item: "whoosh-soft", at: "how-it-works" },
-      { item: "card-arrive", at: "end" },
+      { item: "shut-lock", at: "end" },
     ],
   },
 };
@@ -217,7 +217,7 @@ function renderSoundSection(): string {
     .filter((item) => item.kind === "sfx")
     .map(
       (item) =>
-        `| \`${item.id}\` | ${item.title} (${item.source}) | ${item.roles.join(", ")} | ${item.durationSec.toFixed(2)}s | ${item.loudness.truePeakDb > 0 ? "+" : ""}${item.loudness.truePeakDb.toFixed(1)} |`,
+        `| \`${item.id}\` | ${item.title} (${item.source}) | ${item.foley === true ? "yes" : "no"} | ${item.roles.join(", ")} | ${item.durationSec.toFixed(2)}s | ${item.loudness.truePeakDb > 0 ? "+" : ""}${item.loudness.truePeakDb.toFixed(1)} |`,
     )
     .join("\n");
 
@@ -231,8 +231,10 @@ Choose music tracks and sound effects ONLY from the curated library tables below
 - **Tracks per story act**: One track per story act (3 to 4 tracks for a long cut, changing only at chapter cuts; 1 track, at most 2, for a reel) (Decision D3).
 - **Cue grammar**: Author sections and effects with cues (e.g. \`"intro"\`, \`"intro@end"\`, \`'intro:"word"'\`, \`"end"\`).
 - **Every effect has a picture**: Every sound effect must land within +/- 2 frames of a real visual event (shot boundary, chapter cut, scene clip start, camera pose arrival, counter start or end, text card appearing, end card).
-- **Effects are a floor, not a cap** (docs/EXPORT_GATE.md): every scene change, camera move and reveal has an effect that can be heard beside the voice and music. The first event of the opening gets an impact (\`hit-soft\`). A film without authored effects gets this by default.
-  - Transition sounds (\`whoosh-*\`, \`sweep-tech\`) are ducked under speech: use them in a gap, and a card or element sound under a spoken line.
+- **Effects are a floor, not a cap** (docs/EXPORT_GATE.md): every scene change, camera move and reveal has an effect that can be heard beside the voice and music. The first event of the opening gets a recorded impact (\`safe-lock\` or \`stapler\`). A film without authored effects gets this by default.
+  - **Recorded foley only**: choose effects marked "yes" in the Foley column (paper, latch, click, soft whoosh). Never pick a synthesized, tech or sci-fi sound (Foley "no"); the default scorer never does either.
+  - Defaults by event: \`shut-lock\` on the end card, \`arrow-whoosh\`, \`page-turn\`, \`paper-move\` or \`whoosh-soft\` on a scene change, \`paper-slide\` on a card, element or camera move and \`switch-click\` on a counter end.
+  - Transition sounds (\`whoosh-soft\`, \`arrow-whoosh\`, \`page-turn\`, \`paper-move\`) are ducked under speech: use them in a gap, and a card sound (\`paper-slide\`) under a spoken line.
   - Never two effects within 0.5 seconds, except a tick run (\`"tick"\` on consecutive frames/steps).
   - At most 4 effect families per film.
 - **Section limits & back-timing**: A section must not exceed its track length (no silent looping). The final section (outro) is automatically back-timed so its musical ending lands on the last frame of the end card.
@@ -247,8 +249,8 @@ ${musicRows}
 
 ### Curated Sound Effects
 
-| ID | Title / Source | Roles | Length | Peak dBTP |
-|---|---|---|---|---|
+| ID | Title / Source | Foley | Roles | Length | Peak dBTP |
+|---|---|---|---|---|---|
 ${sfxRows}
 `;
 }

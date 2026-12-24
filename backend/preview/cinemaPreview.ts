@@ -875,6 +875,7 @@ export function createCinemaPreviewEngine(options?: { backend?: CinemaRenderBack
         const frameIdx = Math.max(0, Math.min(variantTl.frameCount - 1, Math.round(slotDef.sec * variantTl.fps)));
         const ctx = resolveFrameContext(variantTl, frameIdx);
         const stage = new CinemaStageBuilder(atlas.meta, frameIdx, variant.width, variant.height);
+        stage.setCameraMove(ctx.camera);
         scene.renderFrame(ctx, stage, atlas.meta);
         const packed = stage.pack();
         if (ctx.activeCaption && packed.captionRect) {
