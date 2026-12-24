@@ -12,7 +12,7 @@ import { localWhisper, localWhisperStatus } from "./localWhisper";
 import type { VoiceEngine } from "./neuralEnhance";
 import { studioPolish, type PolishMode } from "./studioPolish";
 import { planTrim, RATE, transcriptWords, type KeptSegment, type Span, type Transcript, type TrimReport } from "./trimPlan";
-import { improveContinuity } from "./voiceContinuity";
+import { improveContinuity, mapSpansThroughEdit, measureCleanliness, type CleanlinessMetrics } from "./voiceContinuity";
 
 export type { TrimReport, Transcript, KeptSegment } from "./trimPlan";
 export interface TrimOptions {
@@ -22,8 +22,6 @@ export interface TrimOptions {
   polish?: boolean;
   mode?: PolishMode;
   engine?: VoiceEngine;
-  /** Fill digital silence with the take's own room tone and lower breaths before editing (default on). */
-  continuity?: boolean;
   /** Make no cut at all, so the output keeps the source timing exactly (for a narration a film is already timed to). */
   keepTiming?: boolean;
 }
@@ -125,17 +123,15 @@ export function autoTrim(input: string, output: string, options: TrimOptions = {
     if (report.transcriptSource === "silence-only") {
       report.whisperSkipped = autoWhisper ? localWhisperStatus().reason ?? "whisper-cli was not used" : "local recognition was turned off";
     }
-    // Room tone over digital gaps and lowered breaths, on a scratch copy of the decoded take.
+    // Room tone over digital gaps and lowered breaths, always, on a scratch copy of the decoded take.
     let wav = decoded;
-    if (options.continuity !== false) {
-      const { samples, channels } = readSamples(decoded);
-      const continuity = improveContinuity(samples, RATE, channels, words);
-      report.continuity = continuity.report;
-      report.breaths = continuity.breaths.map(({ start, end }) => ({ start, end }));
-      if (continuity.report.breathsLowered > 0 || continuity.report.digitalGapsFilled > 0) {
-        wav = path.join(work, "continuity.wav");
-        writeFloatWav(continuity.samples, channels, wav);
-      }
+    const { samples, channels } = readSamples(decoded);
+    const continuity = improveContinuity(samples, RATE, channels, words);
+    report.continuity = continuity.report;
+    report.breaths = continuity.breaths.map(({ start, end }) => ({ start, end }));
+    if (continuity.report.breathsLowered > 0 || continuity.report.digitalGapsFilled > 0) {
+      wav = path.join(work, "continuity.wav");
+      writeFloatWav(continuity.samples, channels, wav);
     }
     const edit = path.join(work, options.polish ? "trim.wav" : "trim" + ext);
     const codec = options.polish ? ["pcm_f32le"] : ext === ".mp3" ? ["libmp3lame", "-b:a", "256k"] : ["pcm_s24le"];
@@ -160,5 +156,43 @@ export function autoTrim(input: string, output: string, options: TrimOptions = {
     return report;
   } finally {
     fs.rmSync(work, { recursive: true, force: true });
+  }
+}
+
+/** One Booth cleanup: what ran, and the raw take and master measured the same way. */
+export interface BoothCleanResult {
+  report: TrimReport;
+  measured: { raw: CleanlinessMetrics; master: CleanlinessMetrics };
+}
+
+// The Voice Booth's whole cleanup for one take: autoTrim with polish (quiet room: never lighter than moderate, busy room: strongest),
+// a 48 kHz mono 16-bit master (the narration format films read), and raw and master measured alike. The input is only read.
+export function cleanBoothTake(
+  input: string,
+  output: string,
+  options: { room: "quiet" | "busy"; whisper?: boolean; keepTiming?: boolean },
+): BoothCleanResult {
+  if (path.extname(output).toLowerCase() !== ".wav") throw new Error("The Booth master must be a .wav file");
+  const target = path.resolve(output);
+  const cleaned = path.join(path.dirname(target), `.${path.basename(target, ".wav")}.cleaning.wav`);
+  try {
+    const report = autoTrim(input, cleaned, {
+      polish: true, engine: "auto", mode: options.room === "busy" ? "max-dry" : "clean",
+      whisper: options.whisper, keepTiming: options.keepTiming,
+    });
+    runAudio(["-v", "error", "-y", "-i", cleaned, "-af", "aresample=48000:dither_method=triangular",
+      "-ac", "1", "-c:a", "pcm_s16le", target]);
+    const breaths = report.breaths ?? [];
+    const raw = readSamples(input);
+    const master = readSamples(target);
+    return {
+      report,
+      measured: {
+        raw: measureCleanliness(raw.samples, RATE, raw.channels, breaths),
+        master: measureCleanliness(master.samples, RATE, master.channels, mapSpansThroughEdit(breaths, report.keptSegments)),
+      },
+    };
+  } finally {
+    fs.rmSync(cleaned, { force: true });
   }
 }
