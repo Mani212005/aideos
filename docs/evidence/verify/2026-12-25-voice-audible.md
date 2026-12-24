@@ -29,8 +29,20 @@
 
 ## Full suite
 
-Still to be run on the rebased branch.
+The full suite ran on this Mac one file at a time on main `1bb1a31a`: 210 files, 193 passed, 17 failed or timed out. Each of the 17 was then run on plain main `1bb1a31a` on the same Mac.
+
+| Result | Files under `backend/` unless shown |
+| --- | --- |
+| Caused by this branch, now fixed | `cli.expect` (the saved help text lacked the new `voice-setup` command) |
+| Same tests fail on plain main (13 files) | `agentRun/agentRun` (1), `assets/assets` (23), `assets/cli` (1), `assets/rights` (1), `captionPlacement` (1), `clips/clips` (11), `envPaths` (1), `mcp/takeTools` (3), `renderJob` (15), `review/review` (5), `study/study` (1), `voiceOfChoice` (1, the test Studio did not answer in 180 s), `scripts/ci` (1, no `bun` on this Mac) |
+| Freezes at the same point on plain main | `pipeline/pipeline` (a child process hangs after test 34) |
+| Partly compared | `farm/loadTest`: the first of its 2 failures is the same on main; main reached the 5 minute cap before the second |
+| Not compared | `aideosLauncherMenuFirst`: 10 tests fail here with "launcher hung" (403 s, before the cap was set); on main it reached the 5 minute cap with no output |
+
+The `assets/assets` and `clips/clips` failures come from FFmpeg 9.1, see #439. On GitHub (Linux), the unit job on this branch passed 2022 tests, and `cli.expect` was its only failing file before the fix.
 
 ## Test changes
 
-- None. No test was added, loosened or removed.
+- Added 11 tests for the owner's 2026-12-24 request for a cleaner voice and the review decisions on it: 5 in `backend/voiceBoothRoutes.test.ts`, 6 in `backend/audio/voiceBooth/voiceContinuity.test.ts`.
+- Updated the reviewed CLI help text for the new `voice-setup` command (one added line).
+- No existing assertion, timeout or tolerance was changed or removed.
