@@ -67,6 +67,9 @@ const SWSCALE_MATRICES: Record<string, string> = { "709": "bt709", "470bg": "bt4
 /** The transfers (as zscale names them) that share BT.709's curve, so a clip tagged with one needs no brightness conversion. */
 const BT709_CURVES = new Set(["709", "601", "2020_10", "2020_12"]);
 
+/** The sRGB transfer. A film's own graphics are sRGB values written as they are, so an sRGB clip keeps its brightness values too and matches them. */
+const SRGB = "iec61966-2-1";
+
 /** Labels every frame as limited-range BT.709, which the finished picture is. ffmpeg 7 and later take the tags from the frames, not from the output options, and may convert an unlabelled picture. */
 const TAG_BT709 = "setparams=range=tv:color_primaries=bt709:color_trc=bt709:colorspace=bt709";
 
@@ -85,8 +88,9 @@ export function effectiveColor(video: Pick<MediaVideoStream, "height" | "colorSp
 function taggedColorSteps(video: MediaVideoStream): string[] {
   const c = effectiveColor(video);
   const primaries = video.colorPrimaries !== "unknown" && c.primaries !== "709";
-  const curve = video.colorTransfer !== "unknown" && !BT709_CURVES.has(c.transfer);
+  const curve = video.colorTransfer !== "unknown" && !BT709_CURVES.has(c.transfer) && c.transfer !== SRGB;
   if (!primaries && !curve) return [];
+  if (c.transfer === SRGB) return ["format=yuv444p10le", `colorspace=all=bt709:trc=${SRGB}:ispace=bt709:irange=tv:iprimaries=${video.colorPrimaries}:itrc=${SRGB}:range=tv`];
   return ["format=yuv444p10le", `colorspace=all=bt709:ispace=bt709:irange=tv:iprimaries=${primaries ? video.colorPrimaries : "bt709"}:itrc=${curve ? video.colorTransfer : "bt709"}:range=tv`];
 }
 
@@ -105,7 +109,7 @@ function colorStep(video: MediaVideoStream, host: HostFilters): { conversion: Co
   const already = video.pixFmt === "yuv420p" && !c.fullRange && c.matrix === "709" && c.primaries === "709" && c.transfer === "709";
   if (already) return { conversion: "none", steps: [] };
   if (host.zscale) {
-    return { conversion: "zscale", steps: [`zscale=tin=${c.transfer}:min=${c.matrix}:pin=${c.primaries}:rin=${c.fullRange ? "pc" : "tv"}:t=709:m=709:p=709:r=tv:d=error_diffusion`, "format=yuv420p"] };
+    return { conversion: "zscale", steps: [`zscale=tin=${c.transfer}:min=${c.matrix}:pin=${c.primaries}:rin=${c.fullRange ? "pc" : "tv"}:t=${c.transfer === SRGB ? SRGB : "709"}:m=709:p=709:r=tv:d=error_diffusion`, "format=yuv420p"] };
   }
   const matrix = SWSCALE_MATRICES[c.matrix] ?? "bt709";
   return { conversion: "swscale", steps: [`scale=in_range=${c.fullRange ? "pc" : "tv"}:out_range=tv:in_color_matrix=${matrix}:out_color_matrix=bt709`, ...taggedColorSteps(video), "format=yuv420p"] };
