@@ -29,7 +29,7 @@
 
 ## Full suite
 
-The full suite ran on this Mac one file at a time on main `1bb1a31a`: 210 files, 193 passed, 17 failed or timed out. Each of the 17 was then run on plain main `1bb1a31a` on the same Mac.
+The full suite ran on this Mac one file at a time, on this branch rebased onto main `1bb1a31a`: 210 files, 193 passed, 17 failed or timed out. Each of the 17 was then run on plain main `1bb1a31a` on the same Mac.
 
 | Result | Files under `backend/` unless shown |
 | --- | --- |
