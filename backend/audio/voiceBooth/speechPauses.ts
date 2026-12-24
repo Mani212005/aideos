@@ -36,9 +36,9 @@ const PHRASE_RULES = {
   minPauseSec: 0.12,
 };
 
-/** Furthest a pause is turned down, and the level under the speech where turning down stops: a pause stays a quiet room, never dead silence. */
-const MAX_HUSH_DB = 24;
-const PAUSE_BELOW_SPEECH_DB = 50;
+/** Furthest a pause is turned down, and the level under the speech where turning down stops: a pause stays a quiet room, never dead silence. The owner chose these softer pauses by ear on 2026-12-25. */
+const MAX_HUSH_DB = 18;
+const PAUSE_BELOW_SPEECH_DB = 45;
 const HUSH_RAMP_SEC = 0.06;
 
 /** Natural pause lengths in seconds. The untouched audio around each word (about 0.13 s) and its fading tail come on top, so a sentence break sounds like half a second. */

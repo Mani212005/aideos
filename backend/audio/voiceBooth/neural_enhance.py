@@ -53,8 +53,9 @@ def compatibility(torch):
     scipy.optimize.fsolve = scalar_solution
 
 
-# Share of the removed sound (room, air) that stays in, so the voice never sits in dead silence: 0.18 is 15 dB down.
-AMBIENCE = 0.18
+# Share of the removed sound (room, air) that stays in, so the voice never sits in dead silence: 0.28 is 11 dB down.
+# The owner chose this level by ear on 2026-12-25.
+AMBIENCE = 0.28
 # Pieces stay short enough for a shared 16 GB machine.
 MAX_PIECE_SEC = 8.0
 MIN_PIECE_SEC = 3.0
