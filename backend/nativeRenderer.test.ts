@@ -86,6 +86,7 @@ function setup(t: test.TestContext, env: Record<string, string> = {}) {
     checkDeliverable: () => {},
     checkBroll: () => {},
     retimeAudio: () => {},
+    checkFinished: () => null,
     master: () => ({ status: "skipped", reason: "stub" }),
     probe: (format, file) => ({ format, path: file, width: 1920, height: 1080, fps: 30, durationSec: 2, sizeBytes: fs.statSync(file).size }),
   };

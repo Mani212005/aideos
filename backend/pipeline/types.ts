@@ -174,7 +174,7 @@ export interface RenderedOutput {
   fps: number;
   durationSec: number;
   sizeBytes: number;
-  cinema?: { evidence: string; words: string; report: string; inputHash: string };
+  cinema?: { title: string; evidence: string; words: string; report: string; inputHash: string };
   delivery?: DeliveryReceipt;
   /** Codec facts read from the delivered video stream. */
   videoStream?: {

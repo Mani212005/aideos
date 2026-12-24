@@ -17,6 +17,7 @@ import { assertVideoDeliverable, declaredPlainGround } from "./deliveryGround";
 import { masterAudio, type MasterResult } from "./masterAudio";
 import { describeVideo } from "./pipeline/render";
 import { deliverMaster, fileDigest, prepareDeliveryRoot } from "./deliveredMaster";
+import { assertFilmFinished, type GateReport } from "./exportGate";
 import { assertFilmRights } from "./assets/rightsGate";
 import { buildRightsManifest, deriveHookRights, rightsManifestPath, writeRightsManifest, type RightsManifest } from "./assets/rightsOutputs";
 
@@ -127,6 +128,8 @@ export interface RenderServices {
   checkRights?: (film: Film) => RightsManifest | null;
   checkBroll: (film: Film) => void;
   retimeAudio: (film: Film) => void;
+  /** The export gate (docs/EXPORT_GATE.md): refuses a final export of a film that is not finished, before a frame is drawn. Returns its report, or null when the check ran elsewhere. */
+  checkFinished: (request: RenderRequest, onLog?: (message: string) => void) => Promise<GateReport | null> | GateReport | null;
   master: (
     file: string,
     onLog?: (message: string) => void,
@@ -163,6 +166,7 @@ const SERVICES: RenderServices = {
   },
   checkBroll: assertBrollReady,
   retimeAudio: ensureRetimedAudio,
+  checkFinished: ({ film, format }, onLog) => assertFilmFinished(film, format, onLog),
   master: masterAudio,
   probe: describeVideo,
 };
@@ -361,6 +365,9 @@ export function createRenderJob(
       const rightsManifest = services.checkRights?.(request.film) ?? null;
       services.checkBroll(request.film);
       services.retimeAudio(request.film);
+      // A frame window or a draft is not an export of the film, so only a complete final render is held to the gate.
+      const gate = request.profile === "final" && !request.frames ? await services.checkFinished(request, options.onLog) : null;
+      checkCancelled();
       fs.mkdirSync(path.dirname(request.outPath), { recursive: true });
       attemptDir = fs.mkdtempSync(
         path.join(
@@ -409,6 +416,7 @@ export function createRenderJob(
             ...(renderer.name ? { renderer: renderer.name } : {}),
             // A plain ground declared on purpose is delivered only with its written reason, recorded here.
             ...(declaredPlainGround(request.film) ? { plainGround: { reason: declaredPlainGround(request.film) } } : {}),
+            ...(gate ? { gate } : {}),
             profile: request.profile,
             profilePolicy: RENDER_PROFILES[request.profile],
             profileSettingsApplied: Object.fromEntries(

@@ -82,7 +82,7 @@ run_backend() {
 # The banner comes first on every call. A backend command (the calls below that reach run_backend) prints it from its
 # own process; every other call, usage errors included, prints it here.
 case "${1:-}" in
-  review|study|compare|verdict|gemini-review|all-check|cinema|channel|voice-clean|voice-polish) ;;
+  review|gate|study|compare|verdict|gemini-review|all-check|cinema|channel|voice-clean|voice-polish) ;;
   design) case "${2:-}" in check|build|brief) ;; *) load_channel ;; esac ;;
   pictures) case "${2:-}" in status|add|takes|pin-take|exhibit) ;; *) load_channel ;; esac ;;
   blocking) case "${2:-}" in check|render) ;; *) load_channel ;; esac ;;
@@ -97,11 +97,11 @@ esac
 # Reject unknown commands before resolving a checkout or touching Studio state.
 if [ "$#" -gt 0 ]; then
   case "$1" in
-    version|--version|which|exit|stop|down|kill|validate|review|study|compare|verdict|all-check|cinema|channel|design|look|pictures|blocking|assets|clips|character|render|render:reel|reel|studio|test|lint|produce|engine-test|film|direct|mcp|gemini-review|audio|voice-clean|voice-polish|end-card|help|--help|-h)
+    version|--version|which|exit|stop|down|kill|validate|review|gate|study|compare|verdict|all-check|cinema|channel|design|look|pictures|blocking|assets|clips|character|render|render:reel|reel|studio|test|lint|produce|engine-test|film|direct|mcp|gemini-review|audio|voice-clean|voice-polish|end-card|help|--help|-h)
       ;;
     *)
       echo "Error: unknown aideos command '$1'." >&2
-      echo "Commands: exit (stop/down/kill), validate, review, study, compare, verdict, all-check, cinema, channel, design, look, pictures, blocking, assets, clips, character, render, reel, studio, test, lint, produce, engine-test, film, direct, mcp, gemini-review, audio, voice-clean, voice-polish, help" >&2
+      echo "Commands: exit (stop/down/kill), validate, review, gate, study, compare, verdict, all-check, cinema, channel, design, look, pictures, blocking, assets, clips, character, render, reel, studio, test, lint, produce, engine-test, film, direct, mcp, gemini-review, audio, voice-clean, voice-polish, help" >&2
       echo "Run 'aideos help' for usage." >&2
       exit 2
       ;;
@@ -183,6 +183,11 @@ if [ "$#" -gt 0 ]; then
       # aideos verdict <slug> [publish|fix|reject] [--note "..."] [--json]
       # Records or displays the owner's own watch verdict in videos/<slug>/owner-verdict.json.
       run_backend verdict "$@"
+      ;;
+    gate)
+      # aideos gate <slug|mp4> [--format long|reel] [--film film.json] [--words words.json] [--evidence file] [--voice wav --music wav --effects wav] [--json]
+      # The only way a film is called finished. Exits 1 when it is not finished, 2 when the gate could not run.
+      run_backend gate "$@"
       ;;
     gemini-review)
       # gemini-review --json must keep npm lifecycle banners off stdout.
@@ -401,6 +406,7 @@ if [ "$#" -gt 0 ]; then
       echo "  aideos produce       Audio-first timing spine generation"
       echo "  aideos direct <prompt>  Auto-prompt: LLM director plans and produces a draft film (--final-export renders mp4s)"
       echo "  aideos film          One call from a screenplay to a draft film (--final-export renders verified mp4s)"
+      echo "  aideos gate <slug|mp4>      Is this film finished? Call to action, first 3 seconds, pace, sound effects"
       echo "  aideos gemini-review <mp4>  Gemini 3.8 Flash native video quality review"
       echo "  aideos all-check <slug>     Full check of long cut and reel in a background agent (see docs/REVIEW.md)"
       echo "  aideos cinema render|shot|verify-determinism|hud-sheet <manifest>  Render and verify code-first Cinema shot films"

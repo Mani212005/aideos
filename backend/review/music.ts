@@ -1,7 +1,7 @@
 /**
  * File Description: Measures the music-to-narration gap from isolated production mixer stems during speech, as the shared voice activity machine defines it. The stems come from the native mixer: the emitter's own audio resolution (`resolveAudio`, the one description of every gain and duck the delivered film carries, legacy music, timeline clips and effects included) is split into a narration bus and a music bus and mixed by `aideos-encode --mix-wav` with the delivered film's mono upmix, with no browser. A film the native renderer does not draw (nativeSupport refuses it), or a machine without the built native binaries, is not measured: the result is unavailable with the reason.
  * Inputs and outputs: Film and delivery format -> measured 400 ms speech-window level gaps or an explicit unavailable reason.
- * Used by: backend/review/review.ts, backend/review/music.test.ts (D6), backend/soundtrack.golden.test.ts and backend/soundtrackEffectDuck.test.ts (the D6 mixer measurements).
+ * Used by: backend/review/review.ts, backend/review/music.test.ts (D6), backend/exportGate/sound.ts (stem mixing and levels), backend/soundtrack.golden.test.ts and backend/soundtrackEffectDuck.test.ts (the D6 mixer measurements).
  */
 
 import { execFile } from "node:child_process";
@@ -68,9 +68,9 @@ export function compareStemFrames(narrationFrameDb: number[], musicDb: number[])
 }
 
 // Decodes one stem into time-aligned RMS frames of the given sample count using the actual stereo samples.
-async function levels(file: string, samples: number): Promise<number[]> {
+export async function levels(file: string, samples: number, options: { highpassHz?: number } = {}): Promise<number[]> {
   const { stdout } = await execute("ffmpeg", ["-v", "error", "-i", file, "-vn", "-af",
-    `aresample=48000,aformat=channel_layouts=stereo,asetnsamples=n=${samples}:p=0,astats=metadata=1:reset=1,ametadata=print:key=lavfi.astats.Overall.RMS_level:file=-`,
+    `${options.highpassHz ? `highpass=f=${options.highpassHz},` : ""}aresample=48000,aformat=channel_layouts=stereo,asetnsamples=n=${samples}:p=0,astats=metadata=1:reset=1,ametadata=print:key=lavfi.astats.Overall.RMS_level:file=-`,
     "-f", "null", "-"], { maxBuffer: 64 * 1024 * 1024 });
   const values = [...stdout.matchAll(/lavfi\.astats\.Overall\.RMS_level=([^\r\n]+)/g)].map((match) => {
     // FFmpeg spells zero energy "-inf"; Number only recognizes "-Infinity".
@@ -89,8 +89,8 @@ export async function measureCinemaMusic(dir: string): Promise<MusicUnderVoice |
   return compareStemFrames(await levels(narration, FRAME_SAMPLES), await levels(music, WINDOW_SAMPLES));
 }
 
-/** The two buses the review measures: the narration spine (with the end card's spoken line) and the music beds. */
-type Stem = "narration" | "music";
+/** The buses that are measured apart: the narration spine (with the end card's spoken line), the music beds and the sound effects. */
+export type Stem = "narration" | "music" | "effects";
 
 /**
  * Why this film's stems cannot be measured on the native mixer (null when they can). The stems must be the mix that
@@ -98,7 +98,7 @@ type Stem = "narration" | "music";
  * `aideos-encode`; a film `nativeSupport` refuses is not delivered at all, so it has no stems to measure. The mixer
  * plays a mono narration at -3.01 dB on each channel.
  */
-function nativeStemBlocker(film: Film, format: DeliveryFormat, binary = nativeRendererBinary()): string | null {
+export function nativeStemBlocker(film: Film, format: DeliveryFormat, binary = nativeRendererBinary()): string | null {
   const problem = nativeBinaryProblem(binary);
   if (problem) return problem;
   if (!fs.existsSync(encodeBinary(binary))) return `the native encoder binary is not built (${encodeBinary(binary)})`;
@@ -111,13 +111,13 @@ function encodeBinary(renderBinary: string): string {
   return path.join(path.dirname(renderBinary), "aideos-encode");
 }
 
-// Whether an emitted audio clip belongs to a bus, as the removed Remotion Soundtrack.tsx split its stems: the voiceover, the end card voice and voiceover clips are narration; library sections, the legacy bed and music clips are music; effects and external clips are neither.
+// Whether an emitted audio clip belongs to a bus, as the removed Remotion Soundtrack.tsx split its stems: the voiceover, the end card voice and voiceover clips are narration; library sections, the legacy bed and music clips are music; effects are their own bus and external clips are none.
 function belongsToStem(clipId: string, stem: Stem): boolean {
-  return stem === "narration" ? clipId === "voiceover" || clipId === "end-card-voice" || clipId.startsWith("voice-clip-") : clipId.startsWith("music-");
+  return stem === "narration" ? clipId === "voiceover" || clipId === "end-card-voice" || clipId.startsWith("voice-clip-") : clipId.startsWith(stem === "music" ? "music-" : "sfx-");
 }
 
 // Mixes one bus of the emitter's resolved audio to a stereo float WAV with aideos-encode, the way the delivered mp4's audio is mixed.
-async function mixStemNatively(film: Film, format: DeliveryFormat, stem: Stem, output: string, work: string): Promise<void> {
+export async function mixStemNatively(film: Film, format: DeliveryFormat, stem: Stem, output: string, work: string): Promise<void> {
   await mixFilmAudioNatively(film, format, output, work, { keep: (clipId) => belongsToStem(clipId, stem), name: stem });
 }
 
@@ -161,7 +161,7 @@ export async function measureMusicUnderVoice(film: Film, format: DeliveryFormat,
   if (blocker) return { status: "unavailable", reason: blocker };
   const work = fs.mkdtempSync(path.join(os.tmpdir(), "aideos-review-stems-"));
   try {
-    const measurements: Record<Stem, number[]> = { narration: [], music: [] };
+    const measurements: Record<"narration" | "music", number[]> = { narration: [], music: [] };
     for (const stem of ["narration", "music"] as const) {
       onProgress?.(`measuring ${format} ${stem} stem through the production mixer`);
       const output = path.join(work, `${stem}.wav`);

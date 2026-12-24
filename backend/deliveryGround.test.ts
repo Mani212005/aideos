@@ -152,6 +152,7 @@ test("owner decision 2026-11-28 (D1): a plain ground declared with a written rea
     services: {
       checkBroll: () => {},
       retimeAudio: () => {},
+      checkFinished: () => null,
       master: () => ({ status: "skipped", reason: "synthetic audio" }),
       probe: (format, file) => ({ format, path: file, width: 16, height: 16, fps: 30, durationSec: 0.1, sizeBytes: fs.statSync(file).size }),
     },

@@ -30,6 +30,7 @@ import { registerBlockingCommands } from "./blocking/commands";
 import { registerAssetCommands } from "./assets/cli";
 import { registerClipCommands } from "./clips/commands";
 import { registerCinemaCommands } from "./cinema/cli";
+import { registerGateCommand } from "./exportGate/cli";
 import { registerChannelCommands } from "./channels/cli";
 import { environment } from "./env";
 import { channelBanner, releaseChannel } from "./releaseChannel";
@@ -835,6 +836,7 @@ registerStudyCommands(program);
 registerCompareCommands(program);
 registerVerdictCommands(program);
 registerCinemaCommands(program);
+registerGateCommand(program);
 registerChannelCommands(program);
 
 export { program };

@@ -7,6 +7,7 @@
  */
 
 import fs from "fs";
+import { assertCinemaFinished } from "../exportGate";
 import { renderCinemaFilm } from "../cinema/runner";
 import type { CinemaPlan } from "./cinema";
 import path from "path";
@@ -211,15 +212,15 @@ export async function renderCinemaOutput(plan: CinemaPlan, outDir: string, previ
   if (!result.hudCheck.passed) throw new Error(`${format} Cinema HUD collision: inspect ${result.hudSheetPath}`);
   return {
     ...describeVideo(format, result.mp4Path),
-    cinema: { inputHash, evidence: result.evidencePath, words: path.join(dir, "rendered-words.json"),
+    cinema: { inputHash, title: plan.title, evidence: result.evidencePath, words: path.join(dir, "rendered-words.json"),
       report: path.join(dir, format === "reel" ? "review.reel.json" : "review.json") },
   };
 }
 
-// Runs the CLI's deterministic reviewer on the exact master and its retimed narration.
-export async function verifyCinemaOutput(output: RenderedOutput, options?: { channel?: string }): Promise<void> {
+// Runs the CLI's deterministic reviewer and then the export gate on the exact master and its retimed narration. Returns the reviewer gates it could not measure.
+export async function verifyCinemaOutput(output: RenderedOutput, options?: { channel?: string }): Promise<string[]> {
   if (!output.cinema) throw new Error("Missing Cinema output metadata");
-  const { reviewVideo } = await import("../review/review.js");
+  const { reviewVideo, uncheckedGates } = await import("../review/review.js");
   const report = await reviewVideo({
     target: output.path, format: output.format, direction: "cinema", words: output.cinema.words,
     evidence: output.cinema.evidence, outDir: path.dirname(output.path),
@@ -228,4 +229,9 @@ export async function verifyCinemaOutput(output: RenderedOutput, options?: { cha
   if (!report.passed || report.sources.cinemaEvidenceStatus !== "verified") {
     throw new Error(`Cinema review failed (${report.gateFailures.join(", ")}): ${output.cinema.report}`);
   }
+  await assertCinemaFinished({
+    mp4: output.path, title: output.cinema.title, format: output.format,
+    evidence: output.cinema.evidence, words: output.cinema.words,
+  });
+  return uncheckedGates(report);
 }

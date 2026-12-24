@@ -14,6 +14,9 @@ import { allowsClusteredSfx } from "../deliveryGate";
 import type { Film } from "../../src/dl/schema";
 import type { DesignCheckContext, DesignFinding } from "./types";
 
+/** More effects than this inside half a second are a pile, not a sound. */
+const MAX_PILED_EFFECTS = 2;
+
 // Enforces standard-layer soundtrack rules for audio library usage, timing, density, and chapter alignment (Decision D6).
 export function checkSoundtrack(film: Film, findings: DesignFinding[], context: DesignCheckContext = {}): void {
   if (!film.soundtrack || (film.soundtrack.sections.length === 0 && film.soundtrack.sfx.length === 0)) {
@@ -248,23 +251,24 @@ export function checkSoundtrack(film: Film, findings: DesignFinding[], context: 
     }
   }
 
-  // Density caps checks (canvas direction only; cinema direction allows closely timed authored SFX clusters).
+  // How often effects may sound is not capped (owner rule of 2026-12-22): the export gate wants one on every visual event
+  // (docs/EXPORT_GATE.md). What stays refused is several effects piled on one moment (canvas direction only; cinema direction
+  // allows closely timed authored SFX clusters).
   const sfxCount = film.soundtrack.sfx.length;
   if (sfxCount > 0 && !clusteredSfxAllowed) {
-    const minInterval = isReel ? 5 : 8;
-    const averageInterval = totalSec / sfxCount;
-
-    if (averageInterval < minInterval - 1e-4) {
+    // Rule: Never two within 0.5s except a tick run
+    const sortedSfx = [...film.soundtrack.sfx].sort((a, b) => a.timeSec - b.timeSec);
+    const piled = sortedSfx.filter((effect) => effect.item !== "tick");
+    const pile = piled.find((effect, i) => (piled[i + MAX_PILED_EFFECTS]?.timeSec ?? Infinity) - effect.timeSec < 0.5 - 1e-4);
+    if (pile) {
+      const count = piled.filter((effect) => effect.timeSec >= pile.timeSec && effect.timeSec - pile.timeSec < 0.5 - 1e-4).length;
       findings.push({
         rule: "soundtrack",
         severity: "error",
         where: "soundtrack.sfx",
-        message: `sound effect density too high: average interval is ${averageInterval.toFixed(1)}s per effect (${sfxCount} effects in ${totalSec.toFixed(1)}s), exceeding limit of at most one effect per ${minInterval}s on ${isReel ? "reel" : "long"} format.`,
+        message: `sound effect density too high: ${count} effects start within 0.5s at ${pile.timeSec.toFixed(2)}s; keep the one that fits the picture there and spread the others over the film's other visual events.`,
       });
     }
-
-    // Rule: Never two within 0.5s except a tick run
-    const sortedSfx = [...film.soundtrack.sfx].sort((a, b) => a.timeSec - b.timeSec);
     for (let i = 0; i < sortedSfx.length - 1; i++) {
       const gap = sortedSfx[i + 1].timeSec - sortedSfx[i].timeSec;
       if (gap < 0.5 - 1e-4) {

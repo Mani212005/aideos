@@ -65,6 +65,11 @@ The audio-first `produce` command uses `--format reel` or `--format both`.
    Use `aideos review <slug>` for the package or supply the MP4, `--direction cinema`,
    `--words` and `--evidence` for a custom output directory.
 
+Every final export, canvas or Cinema, ends in one step (`finishOutputs` in `backend/pipeline/run.ts`): the
+[export gate](EXPORT_GATE.md), then the probe of size, length, silence and level, and a contact sheet. A run is
+`completed` only when the gate calls every output finished. A draft prints what the gate would refuse.
+`skipVerify` drops the probe of a canvas video, never the gate.
+
 ### Package-local Cinema scenes
 
 Place one regular file, `scene.ts` or `scene.mjs`, beside each manifest that

@@ -360,12 +360,21 @@ export function reportStageProfile(report: ReviewReport): StageProfileName | nul
   return typeof recorded === "string" && Object.prototype.hasOwnProperty.call(THRESHOLDS.persistenceProfiles, recorded) ? (recorded as StageProfileName) : "default";
 }
 
+// Names the gate criteria that could not be measured. They are not passes, so every place that says a review passed names them.
+export function uncheckedGates(report: ReviewReport): string[] {
+  return report.criteria.filter((c) => c.gate && c.status === "skipped").map((c) => c.key);
+}
+
 // Formats a report as plain text a person or an agent can act on.
 export function formatReview(report: ReviewReport): string {
   let verdict = report.passed ? "PASS" : "FAIL";
   const softFailures = report.softFailures.length;
   if (report.passed && softFailures > 0) {
     verdict = `GATES PASSED WITH ${softFailures} NON-GATE FAILURE${softFailures === 1 ? "" : "S"}`;
+  }
+  const unchecked = uncheckedGates(report);
+  if (report.passed && unchecked.length > 0) {
+    verdict = `${softFailures > 0 ? verdict : "GATES PASSED"}, NOT CHECKED: ${unchecked.join(", ")};`;
   }
   const lines = [
     `${verdict} ${report.subject}: ${report.video.width}x${report.video.height}, ${report.video.durationSec.toFixed(1)} s, mean score ${report.meanScore ?? "n/a"}/4`,
@@ -381,7 +390,7 @@ export function formatReview(report: ReviewReport): string {
     lines.push(`    unmeasured: ${truth.unmeasured.join("; ")}`);
   }
   for (const c of report.criteria) {
-    const mark = c.status === "pass" ? "pass" : c.status === "fail" ? "FAIL" : "skip";
+    const mark = c.status === "pass" ? "pass" : c.status === "fail" ? "FAIL" : "not checked";
     lines.push(`  ${mark} ${String(c.id).padStart(2)} ${c.gate ? "[gate] " : "       "}${c.name}${c.score === null ? "" : ` (${c.score}/4)`}: ${c.summary}`);
     if (c.status === "fail") for (const e of c.evidence.slice(0, 3)) lines.push(`         at ${e.t.toFixed(1)} s${e.frame ? ` (${e.frame})` : ""}: ${e.note}`);
   }
@@ -389,6 +398,7 @@ export function formatReview(report: ReviewReport): string {
     lines.push("Recommendations:");
     report.recommendations.forEach((r, i) => lines.push(`  ${i + 1}. ${r}`));
   }
+  lines.push("This review does not say the film is finished: run aideos gate for that.");
   if (report.outDir) lines.push(`Report: ${path.join(report.outDir, report.format === "reel" ? "review.reel.json" : "review.json")}`);
   return lines.join("\n");
 }

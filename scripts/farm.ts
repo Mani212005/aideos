@@ -22,6 +22,7 @@ import { nativeRendererVersion } from "../backend/farm/rendererVersion";
 import { createWorker } from "../backend/farm/worker";
 import { assertVideoDeliverable } from "../backend/deliveryGround";
 import { ensureRetimedAudio } from "../backend/audio";
+import { assertFilmFinished } from "../backend/exportGate";
 import { assertBrollReady, type RenderProfile } from "../backend/renderJob";
 import { emitFilmIr, nativeBinaryProblem } from "../backend/nativeRenderer";
 import { nativeSupport } from "../backend/renderIr/emit";
@@ -146,6 +147,7 @@ async function submitCommand(flags: Map<string, string>, words: string[]): Promi
     assertVideoDeliverable([{ film, format }]);
     assertBrollReady(film);
     ensureRetimedAudio(film);
+    if (profile === "final") await assertFilmFinished(film, format, (message) => console.log(`[farm] ${message}`));
     const emitted = emitFilmIr(film, format);
     const result = await submitFilmTask({ queue, store }, { film, emitted, format, profile, rendererVersion, owner: flags.get("owner") ?? os.userInfo().username, priorityClass });
     console.log(`${slug} ${format}: ${result.outcome} (task ${result.id.slice(0, 16)}, ${result.state})`);

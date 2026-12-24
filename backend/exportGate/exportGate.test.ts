@@ -1,0 +1,150 @@
+/**
+ * File Description: The owner's export rules of 2026-12-22, one test per rule: a spoken call to action, a strong first 3 seconds, a pace limit, effects that can be heard on every visual event, and "not checked" never counting as a pass.
+ * Inputs and outputs: synthetic facts, the canvas and Cinema fixtures -> assertions on gate reports and on a refused export.
+ * Used by: npm test.
+ */
+import "../testSupport/fixtureVideosDir";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import test from "node:test";
+import { resolveCinemaTimeline } from "../cinema/cues";
+import { loadCinemaManifest, loadTimedWords } from "../cinema/runner";
+import { createRenderJob } from "../renderJob";
+import { loadFixtureFilm } from "../testSupport/fixtureFilms";
+import type { SpokenSentence } from "./cta";
+import type { VisualEvent } from "./events";
+import { evaluateExportGate, type GateCheckKey, type GateFacts, type GateReport } from "./gate";
+import { ExportGateError, gateCinemaDraft } from "./index";
+import type { StemLevels } from "./sound";
+
+const STORY_SEC = 12;
+const WINDOWS = STORY_SEC * 20;
+
+// Builds sentences of a 12 second story that ends on the given line.
+function spoken(last: string): SpokenSentence[] {
+  return [
+    { text: "A clock hand can hold the order of words.", startSec: 0.1, endSec: 4 },
+    { text: "Each word spins its vector by its position.", startSec: 4.2, endSec: 8 },
+    { text: last, startSec: 8.4, endSec: 11.8 },
+  ];
+}
+
+// Builds the stems of a mix: steady voice and quiet music, with an effect of the given level at each time.
+function stems(effectTimes: number[], effectDb: number): StemLevels {
+  const effectsDb = new Array<number>(WINDOWS).fill(-90);
+  for (const time of effectTimes) for (let i = 0; i < 3; i++) effectsDb[Math.floor(time * 20) + i] = effectDb;
+  return { voiceDb: new Array<number>(WINDOWS).fill(-22), musicDb: new Array<number>(WINDOWS).fill(-42), effectsDb };
+}
+
+const CHANGES = [1, 2.2, 3.6, 5, 6.4, 7.8, 9.2, 10.6];
+const cuts = (times: number[]): VisualEvent[] => times.map((timeSec) => ({ timeSec, kind: "scene" }));
+
+// A short that meets every rule, with the given facts replaced.
+function facts(over: Partial<GateFacts> = {}): GateFacts {
+  return {
+    subject: "Word order", title: "How AI knows word order", format: "reel", direction: "cinema", storySec: STORY_SEC,
+    sentences: { value: spoken("Try spinning a word vector yourself and tell me what breaks.") },
+    events: { value: cuts(CHANGES) }, captionSec: { value: [] },
+    sound: { value: stems(CHANGES, -26) }, declaredEffects: null, delivery: { value: [] }, switchedOff: {}, ...over,
+  };
+}
+
+// Returns one check of a report.
+function check(report: GateReport, key: GateCheckKey) {
+  return report.checks.find((item) => item.key === key)!;
+}
+
+test("owner rules 2026-12-22: a film that meets every rule is finished, long and short, canvas and cinema", () => {
+  for (const format of ["long", "reel"] as const) {
+    for (const direction of ["canvas", "cinema"] as const) {
+      const report = evaluateExportGate(facts({ format, direction }));
+      assert.equal(report.finished, true, JSON.stringify(report.checks));
+    }
+  }
+});
+
+test("owner rule 1 of 2026-12-22: the narration ends on a spoken ask tied to this video, and the voice is really there", () => {
+  const cases: Array<[string, RegExp]> = [
+    ["At position three they spin like clocks.", /at 0:08\.4 .*does not ask the viewer.*record one closing sentence/],
+    ["Like and subscribe for more.", /would fit the end of any video: rewrite it/],
+  ];
+  for (const [line, message] of cases) {
+    const report = evaluateExportGate(facts({ sentences: { value: spoken(line) } }));
+    assert.equal(report.finished, false);
+    assert.match(check(report, "spoken-cta").failures.join(), message);
+  }
+  const silent = stems(CHANGES, -26);
+  silent.voiceDb.fill(-90, Math.floor(8.4 * 20));
+  const unspoken = evaluateExportGate(facts({ sound: { value: silent } }));
+  assert.match(check(unspoken, "spoken-cta").failures.join(), /the voice is silent there: record it/);
+});
+
+test("owner rule 2 of 2026-12-22: the first 3 seconds hold two visual events and one impact that can be heard", () => {
+  const late = CHANGES.slice(2);
+  const slow = check(evaluateExportGate(facts({ events: { value: cuts(late) } })), "opening");
+  assert.match(slow.failures.join(), /between 0:00\.0 and 0:03\.0, and the next one is at 0:03\.6: add two there/);
+  const quiet = check(evaluateExportGate(facts({ sound: { value: stems(late, -26) } })), "opening");
+  assert.match(quiet.failures.join(), /No impact sound can be heard between 0:00\.0 and 0:03\.0/);
+});
+
+test("owner rule 3 of 2026-12-22: the longest gap between visual events is about 3 s in a short and 5 s in a long film", () => {
+  const events = { value: cuts([1, 2.2, 6.4, 10]) };
+  const short = check(evaluateExportGate(facts({ events })), "pace");
+  assert.match(short.failures.join(), /goes 4\.2 s without .* from 0:02\.2 to 0:06\.4, and the limit is about 3 s .*add one inside each stretch/);
+  assert.equal(check(evaluateExportGate(facts({ events, format: "long" })), "pace").status, "pass");
+  const still = check(evaluateExportGate(facts({ events: { value: cuts([1, 2.2, 8]) }, format: "long" })), "pace");
+  assert.match(still.failures.join(), /the limit is about 5 s/);
+});
+
+test("reference reels, decision of 2026-12-24: something in a short changes every 1.5 s or faster, captions included", () => {
+  const events = { value: cuts([1, 2.5, 5, 7.5, 10]) };
+  assert.match(check(evaluateExportGate(facts({ events })), "pace").failures.join(), /reference reels change every 1\.5 s/);
+  const captionSec = { value: [0.1, 1.8, 3.7, 6.2, 8.8, 11] };
+  assert.equal(check(evaluateExportGate(facts({ events, captionSec })), "pace").status, "pass");
+  assert.equal(check(evaluateExportGate(facts({ events, format: "long" })), "pace").status, "pass");
+});
+
+test("owner rule 4 of 2026-12-22: every visual event has an effect that can be heard next to voice and music", () => {
+  const missing = check(evaluateExportGate(facts({ sound: { value: stems(CHANGES.slice(0, -1), -26) } })), "sound-effects");
+  assert.match(missing.failures.join(), /1 of 8 visual events .* at 0:10\.6: add an effect there/);
+  const buried = check(evaluateExportGate(facts({ sound: { value: stems(CHANGES, -45) } })), "sound-effects");
+  assert.match(buried.failures.join(), /8 of 8 visual events have no sound effect a viewer can hear/);
+});
+
+test("owner rule 5 of 2026-12-22: what could not be checked is reported as not checked and never counts as a pass", () => {
+  const missing = "the file is missing";
+  const cases: Array<[Partial<GateFacts>, GateCheckKey[]]> = [
+    [{ sentences: { missing } }, ["spoken-cta"]],
+    [{ events: { missing } }, ["opening", "pace", "sound-effects"]],
+    [{ sound: { missing } }, ["spoken-cta", "opening", "sound-effects"]],
+    [{ delivery: { missing } }, ["delivery"]],
+  ];
+  for (const [over, keys] of cases) {
+    const report = evaluateExportGate(facts(over));
+    assert.equal(report.finished, false);
+    assert.deepEqual(report.checks.filter((item) => item.status === "not_checked").map((item) => item.key), keys);
+    for (const key of keys) assert.match(check(report, key).notChecked.join(), /the file is missing/);
+  }
+});
+
+test("owner rules 2026-12-22: a canvas final export is refused before a frame is drawn, and a Cinema draft says what is wrong", async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "aideos-export-gate-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  let drawn = 0;
+  const job = createRenderJob(
+    { film: loadFixtureFilm("fixture-canvas-a"), format: "long", outPath: path.join(dir, "long.mp4"), profile: "final" },
+    { checkDiskBudget: async () => {}, render: async () => { drawn++; } },
+    // The gate under test is the real one; the checks before it have their own tests.
+    { services: { checkDeliverable: () => {}, checkRights: () => null, checkBroll: () => {}, retimeAudio: () => {} } },
+  );
+  await assert.rejects(job.run(), (error: unknown) => error instanceof ExportGateError && /NOT FINISHED/.test(error.message));
+  assert.equal(drawn, 0);
+
+  const fixture = path.resolve(__dirname, "../../test_fixtures/cinema/cartridge-swap");
+  const words = loadTimedWords(path.join(fixture, "words.json"));
+  const draft = gateCinemaDraft(resolveCinemaTimeline(loadCinemaManifest(path.join(fixture, "manifest.json")), words), words, "reel");
+  assert.equal(check(draft, "spoken-cta").status, "fail");
+  assert.equal(draft.finished, false);
+});

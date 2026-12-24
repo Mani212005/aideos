@@ -40,6 +40,9 @@ While your artistic choices are completely free, your screenplay must respect th
    - Keep beats brisk: each narration line is one beat, and at the house pace beats average at most 10 s
      (roughly 12 to 30 spoken words). Split a longer line at a sentence so the picture can change with it.
    The whole film must run at least 8.3 s at the house pace (the 10 s minimum scaled by the 1.2x narration rate).
+   - Finished films only: the [export gate](EXPORT_GATE.md) refuses a film without a spoken call to action, two visual
+     events and an impact in the first 3 seconds, a clear change about every 3 s (short) or 5 s (long), and a sound that
+     can be heard on every visual event.
 4. **Audio Sync**: Every shot duration (`dur`) locks to the measured narration audio timing (+-50ms).
 5. **A Textured Ground**: Every film stands on its own textured ground, chosen for this film and kept behind every
    shot of both formats. Never leave the stage on the plain default slate: name the ground's material in the look
@@ -62,8 +65,9 @@ The owner approved this algorithm for every reel (2026-12-01). Length target: ab
 4. **Bridge** in sentence 2 or 3: point at one detail inside the image and turn to how or why.
 5. **Problem, then build.** State the problem in one sentence. Each beat builds on the one before. Pace follows the [house pace](GOOD_VIDEO.md#house-pace).
 6. **Payoff.** One beat restates the result with pictures the viewer already saw.
-7. **Twist.** The last line is a few words that recast the opening claim.
-8. **End card** in the last 3 to 4 s.
+7. **Twist.** A few words that recast the opening claim.
+8. **Spoken call to action.** The last sentence of the narration asks the viewer to act and names what this video is about ("Try position encoding on your own model and tell me what breaks."). It is recorded, not only shown on the card, and a line that would fit any video does not count. Every film needs it, long and short.
+9. **End card** in the last 3 to 4 s.
 
 No green-list image for the topic: write the plain fact hook of step 3, and expect the review to say "no real image" in its criterion 15 line. That is a pass with a fallback line, not a failure.
 
@@ -82,7 +86,7 @@ shots or voice.
    silent title or logo lead-in before it.
 3. **Pivot to the explanation**: sentence 2 or 3 turns from the claim to how or why ("Here is what
    happens inside"), and the picture starts showing the mechanism there.
-4. **End on a short twist**: the last line is a few words that recast the opening claim, not a recap.
+4. **End on a short twist, then the ask**: a few words that recast the opening claim, not a recap, and then the spoken call to action (step 8 of the story algorithm).
 
 `aideos review` checks rules 1 and 2 on the reel as criterion 15, `hook`, which is a gate (see [REVIEW.md](REVIEW.md#reel-hook-criterion-15)).
 It also checks any real picture in the first 3 s against the green list: a non-green picture fails and names the owner's yes; no picture passes with a fallback line.

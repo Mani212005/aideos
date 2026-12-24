@@ -103,7 +103,7 @@ function fixture(mode: "run" | "stubborn" | "fail" = "run", rendered = 4, total 
       }, deps),
     }),
     services: {
-      checkDeliverable: () => {}, checkBroll: () => {}, retimeAudio: () => {},
+      checkDeliverable: () => {}, checkBroll: () => {}, retimeAudio: () => {}, checkFinished: () => null,
       master: () => ({ status: "skipped", reason: "fixture has no audio" }),
       probe: (format, file) => ({ format, path: file, width: 1920, height: 1080, fps: 30, durationSec: 1, sizeBytes: fs.statSync(file).size }),
     },

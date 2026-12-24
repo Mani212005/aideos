@@ -114,6 +114,8 @@ export interface FormatRoundRecord {
     stageProfile?: StageProfileName;
     error?: string;
   };
+  /** The export gate on this format (docs/EXPORT_GATE.md), one line per rule that failed or was not checked. Absent in records made before the gate. */
+  exportGate?: { finished: boolean; problems: string[]; error?: string };
   pairwise?: {
     reference: string;
     winner: string | null;
@@ -124,7 +126,7 @@ export interface FormatRoundRecord {
     error?: string;
   };
   frameCheck: FrameCheck;
-  /** True only when the reviewer, the measured checks, the pairwise check (if any) and the frame check are all clean. */
+  /** True only when the reviewer, the measured checks, the export gate, the pairwise check (if any) and the frame check are all clean. */
   passed: boolean;
   /** Every reason `passed` is false, in the words the agent should act on. */
   failing: string[];

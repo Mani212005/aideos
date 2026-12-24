@@ -44,6 +44,12 @@ export const cinemaEvidenceSchema = z.object({
   format: z.enum(["long", "reel"]).optional(),
   edits: z.array(cinemaEvidenceEditSchema).default([]),
   captions: z.array(cinemaEvidenceCaptionSchema).optional(),
+  /** Contacts, camera moves and sound cues at their rendered times; the export gate reads them as visual events and declared effects. */
+  cues: z.array(z.object({
+    category: z.string().min(1),
+    kind: z.string().min(1).optional(),
+    timeSec: z.number().min(0),
+  })).optional(),
   groundShifts: z.array(z.object({
     timeSec: z.number().min(0),
     ground: z.string().max(80).optional(),

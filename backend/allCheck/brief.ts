@@ -108,6 +108,7 @@ A format passes when all of these hold in one record:
 - it satisfies the delivery gate for its components, ground and format,
 - the score the tool computes from the Gemini review (the mean of the criteria scores, over both draws when a second draw ran) reaches ${target.toFixed(1)} with every hard gate passing,
 - the measured checks (\`aideos review\`) pass,
+- the export gate (\`aideos gate\`) calls the film finished,
 ${reference ? "- (long) it wins or ties the cross-review against the reference,\n" : ""}- your own frame check is clean.
 
 All good = one round contains a pass for every selected format at its own current film hash when you run \`finish\`. A selected reel must fit the configured delivered cap.

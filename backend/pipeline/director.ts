@@ -34,6 +34,14 @@ Write the screenplay as a Claude-style screenplay in markdown:
   an inset or SVG parts when a device is needed; [ON SCREEN] a short on-screen phrase (optional);
   [NARRATION] the sentence(s) the narrator speaks for the beat.
 - Every section must carry at least one [NARRATION] beat: that is the only text a viewer ever hears.
+- The last [NARRATION] sentence of the film asks the viewer to act on this video: begin it with the action
+  ("Try", "Send", "Tell me", "Follow for") and name the subject in the same sentence. It is spoken, so an
+  [ON SCREEN] line or the end card does not replace it, and a line that would fit any video ("like and
+  subscribe") is refused. The export gate checks this in the recorded audio.
+- Open fast: the first 3 seconds need two visible changes and one hit, so give the first section two or
+  more short beats and make the first [VISUAL] an action that lands with a sound.
+- Never let the picture rest: something clearly changes at least every 3 seconds in a short and every 5
+  seconds in a long film, so write a [VISUAL] for each change and split a beat that holds longer.
 - Do not include timestamps, camera moves, shot durations, or JSON. The production pipeline measures
   the narration audio and derives all of that automatically; the screenplay only supplies the story.
 - Output ONLY the screenplay markdown. No preamble, no commentary, no surrounding code fence.
@@ -62,7 +70,7 @@ async function defaultGenerateScreenplay(
     : prompt;
   const systemInstruction = shotCount === undefined ? buildDirectorSystemInstruction() :
     `${readDirectorGuide()}\n\nWrite a Markdown title and exactly ${shotCount} sections with headers "## SHOT <number> - <title>". Each section uses [VISUAL] to describe a change on the same stage and may use [ON SCREEN] for its visible words. Voice is disabled. Use no [NARRATION] beats. The shot lengths are supplied externally. Return only the screenplay.`;
-  const direction = cinema ? "\nFor Cinema, use shot-specific grounds and concrete visual metaphors linked by editorial bridges. Open with a 10 to 16 word factual hook." : "";
+  const direction = cinema ? "\nFor Cinema, use shot-specific grounds and concrete visual metaphors linked by editorial bridges. Open with a 10 to 16 word factual hook. Put a cut or a physical contact, each with its own sound, at least every 3 seconds in a reel and every 5 seconds in a long film." : "";
   const channelBrief = channelNote ? `\n\n${channelNote}` : "";
   return generateText(userPrompt, { systemInstruction: systemInstruction + direction + channelBrief, temperature: 0.6 });
 }

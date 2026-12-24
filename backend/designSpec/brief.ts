@@ -136,6 +136,7 @@ ${RUBRIC_SUMMARY}
 - **Camera framing:** a pose at centre (cx, cy) and zoom z shows scene x cx +/- 960/z by y cy +/- 960/z, then each format crops that view: the wide cut keeps the middle 1080 rows (y +/- 540/z) and the reel the middle 1080 columns (x +/- 540/z). So at zoom 1.25 the reel sees only 864 scene columns. Pose so everything a beat needs stays inside both crops, and do not push in so far that artwork at the edge of the safe square is cut off.
 - **Length:** the film schema refuses a film shorter than ${HOUSE_PACE.minFilmSec} s at the house pace (10 s at narration rate 1, scaled by the narration rate), so narrate enough for the whole film to reach it.
 - **Timing:** never write frames. Cue every clip to the narration: \`"shot"\`, \`"shot@0.4"\`, \`"shot@end"\`, \`'shot:"spoken phrase"'\`, \`'shot:"spoken phrase"@end'\`, \`"end"\`, each optionally \`+N\`/\`-N\` frames. Aim at the word being said: every visual depicts what is spoken at that moment. A cue naming a phrase that is not spoken in that shot fails the build.
+- **Export gate:** the film is refused at export unless \`aideos gate ${film.id}\` calls it finished. The picture needs two visual events in the first 3 seconds after the opening frame, and no stretch over about 5 seconds (3 in the reel) without a camera move, an object that enters, leaves, travels, grows or turns, or a card. A slow drift does not count. Rules: docs/EXPORT_GATE.md.
 - **Honest data:** any number, label or chart on screen must come from the narration. A counter must show a number that is actually said.
 - **Quality review gate:** Every rendered video must pass the Gemini 3.8 Flash quality review (\`aideos all-check ${film.id}\` for the long cut and the reel, or \`aideos gemini-review\` for one rendered mp4). The model evaluates the real video and audio against the 12-criterion rubric. An agent may only claim done once Gemini rates the video 9.0 or higher with all 6 hard gates passing (verdict: ACCEPT).
 
@@ -230,9 +231,8 @@ Choose music tracks and sound effects ONLY from the curated library tables below
 - **Tracks per story act**: One track per story act (3 to 4 tracks for a long cut, changing only at chapter cuts; 1 track, at most 2, for a reel) (Decision D3).
 - **Cue grammar**: Author sections and effects with cues (e.g. \`"intro"\`, \`"intro@end"\`, \`'intro:"word"'\`, \`"end"\`).
 - **Every effect has a picture**: Every sound effect must land within +/- 2 frames of a real visual event (shot boundary, chapter cut, scene clip start, camera pose arrival, counter start or end, text card appearing, end card).
-- **Density caps**:
-  - Long cut: on average at most one effect per 8 seconds.
-  - Reel cut: on average at most one effect per 5 seconds.
+- **Effects are a floor, not a cap** (docs/EXPORT_GATE.md): every scene change, camera move and reveal has an effect that can be heard beside the voice and music. The first event of the opening gets an impact (\`hit-soft\`). A film without authored effects gets this by default.
+  - Transition sounds (\`whoosh-*\`, \`sweep-tech\`) are ducked under speech: use them in a gap, and a card or element sound under a spoken line.
   - Never two effects within 0.5 seconds, except a tick run (\`"tick"\` on consecutive frames/steps).
   - At most 4 effect families per film.
 - **Section limits & back-timing**: A section must not exceed its track length (no silent looping). The final section (outro) is automatically back-timed so its musical ending lands on the last frame of the end card.

@@ -391,6 +391,17 @@ function declaredEditsFromFilm(film: Film, shotBoundaries: number[]): DeclaredEd
   return edits.length > 0 ? edits : undefined;
 }
 
+// Lists the camera moves of any canvas film as they appear in one output, by the same rule the review's camera criterion uses.
+export function filmCameraMoves(film: Film, viewport: ReviewViewport): CameraFacts {
+  if (!film.scene) return nodeGraphCamera(film, film.voiceover?.durationSec ?? null).camera;
+  return film.scene.renderer === "three" ? projectedCameraMoves(film.scene, film.fps, viewport) : sceneCameraMoves(film.scene, film.fps);
+}
+
+// Lists the frames at which a Three stage performer takes hold of its prop.
+export function stageContactFrames(scene: Scene): number[] {
+  return stagePerformances(scene).flatMap((performance) => performance.contactFrame === null ? [] : [performance.contactFrame]);
+}
+
 // Reads every film-data fact the review uses from a parsed film, measuring stage presence and camera in the given output.
 export function readFilmFacts(film: Film, viewport: ReviewViewport = FRAME): FilmFacts {
   const story = readStoryFacts(film, viewport);

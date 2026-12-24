@@ -11,8 +11,12 @@ import { resolveCinemaTimeline } from "../cinema/cues";
 import { loadCinemaScene } from "../cinema/sceneProgram";
 import { loadCinemaManifest, loadTimedWords, prepareNarration } from "../cinema/runner";
 import { cinemaInputs } from "../reelCut/store";
+import { gateCinemaDraft } from "../exportGate";
 import { inputNeeded } from "./runMachine";
 import type { ProductionFormat } from "./types";
+
+/** Changes when the soundtrack mixer changes what an unchanged manifest sounds like: 2 places effects against the voice, not the music. */
+const CINEMA_MIX_VERSION = "cinema-mix/2";
 
 // Writes a package-local brief that stays useful across edits to the narration.
 export function cinemaBrief(pkg: string, formats: ProductionFormat[]) {
@@ -35,7 +39,17 @@ voiceover.wav together beside the reel manifest for its own narration.
 Plan a visual metaphor, ground, typography, material, camera intent and editorial
 bridge for each shot. Bind cuts, captions, contact and sound to spoken words.
 Set score.quantizePauses and score.bpm to snap pauses without stretching speech.
-Check HUD clearance and the opening hook. Rerun the same command to validate
+Check HUD clearance and the opening hook.
+
+The export gate refuses a film that breaks any of these (docs/EXPORT_GATE.md):
+- The last thing the narration says asks the viewer to act and names this subject.
+- The first 3 seconds hold two visual events after the opening frame (a cut or a
+  contact) and one impact sound as loud as the voice.
+- No stretch longer than about 3 seconds (reel) or 5 seconds (long) passes
+  without a cut or a contact. List every one of them in shots or contacts.
+- Every cut and contact has its own audio cue within half a second. autoCutSwish
+  covers the cuts.
+ Rerun the same command to validate
 the draft. Only --final-export produces masters, stems, sheets and review reports.
 `);
   return file;
@@ -72,9 +86,11 @@ export async function planCinema(slug: string, format: ProductionFormat, require
   const { words } = prepareNarration(manifest, sourceWords, narrationWavPath);
   const timeline = resolveCinemaTimeline(manifest, words);
   if (format === "reel" && timeline.durationSec > DELIVERY_CONFIG.reel.maxSec) throw new Error("Cinema reel exceeds the reel duration cap");
-  const hash = createHash("sha256").update(JSON.stringify([format, inputs.independent, manifest, words, scene.hash]));
+  const draftGate = gateCinemaDraft(timeline, words, format);
+  // The mix is made by code, so its version is part of what an earlier render was made from.
+  const hash = createHash("sha256").update(JSON.stringify([CINEMA_MIX_VERSION, format, inputs.independent, manifest, words, scene.hash]));
   hash.update(fs.readFileSync(narrationWavPath));
-  return { ...inputs, sceneProgram: scene.program, inputHash: hash.digest("hex"), shotCount: timeline.shots.length, durationSec: timeline.durationSec };
+  return { ...inputs, sceneProgram: scene.program, inputHash: hash.digest("hex"), title: manifest.title, draftGate, shotCount: timeline.shots.length, durationSec: timeline.durationSec };
 }
 
 export type CinemaPlan = Exclude<Awaited<ReturnType<typeof planCinema>>, { kind: "needs_input" }>;

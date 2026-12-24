@@ -8,7 +8,7 @@ Before you make or change any video: read this document, run deterministic check
 
 ## Compulsory finishing steps
 
-Every video, in both formats, has music, sound effects and the call to action end card. They are steps of making a video, not options: delivery is refused with a plain message when any is missing. Author the music and effects in the `soundtrack` block of `design/design.json` or let `aideos design build <film>` assign the default score and effects (run `aideos audio fetch` first). The end card is appended automatically. Only a film's explicit production controls can switch any of the three off. See [Compulsory finishing steps](WORKFLOW.md#compulsory-finishing-steps-every-video).
+Every video, in both formats, has music, sound effects and the call to action end card. They are steps of making a video, not options: delivery is refused with a plain message when any is missing. Author the music and effects in the `soundtrack` block of `design/design.json` or let `aideos design build <film>` assign the default score and effects (run `aideos audio fetch` first). The end card is appended automatically. Only a film's explicit production controls can switch any of the three off. See [Compulsory finishing steps](WORKFLOW.md#compulsory-finishing-steps-every-video). A film is finished only when the [export gate](EXPORT_GATE.md) says so: `aideos gate <slug>`.
 
 ## The voice of choice
 
@@ -186,8 +186,9 @@ The owner approved this one algorithm for every reel (2026-12-01). The full craf
 4. Sentence 2 or 3: the bridge, pointing at one detail inside the image.
 5. Problem, then build step by step (criteria 2, 4 and 9 hold the pace).
 6. Payoff: restate the result with pictures the viewer already saw.
-7. Last line: a short twist that recasts the opening claim.
-8. Last 3 to 4 s: the end card.
+7. A short twist that recasts the opening claim.
+8. Last spoken sentence: a call to action that names this video's subject.
+9. Last 3 to 4 s: the end card.
 
 Criterion 15 gates steps 2 and 3. Green-list images only: own screen recordings, a public chart or release post with credit, your own chart redrawn from published numbers, openly licensed media. Anything else (news photos of named people, social screenshots, film, TV, music or news agency clips) needs the owner's yes through the main firstmate and is never used silently. With no green-list image, the reel keeps the plain fact hook and the review says so.
 

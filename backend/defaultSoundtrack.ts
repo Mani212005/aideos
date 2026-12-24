@@ -14,7 +14,10 @@ import { computeFileSha256, getDefaultLibraryPath, loadAudioLibrary, verifyAudio
 import type { AudioItem, AudioLibrary } from "./audioLibrary/schema";
 import { checkSoundtrack } from "./designCheck/soundtrack";
 import { resolveAudioSourcePath } from "./audio";
-import { detectVisualEvent, getVisualEventFrames } from "./designSpec/soundtrack";
+import { detectVisualEvent, effectFamily, getVisualEventFrames } from "./designSpec/soundtrack";
+import { generateWordsFromFilm } from "../src/dl/captionsParser";
+import { filmEvents, visualMoments, type VisualEventKind } from "./exportGate/events";
+import { GATE_RULES } from "./exportGate/rules";
 import { pickMusic, rankMusic, type MusicAct, type MusicCandidate } from "./musicSelector";
 
 type Act = Pick<SoundtrackSection, "role" | "from" | "to">;
@@ -116,41 +119,74 @@ function sourceWindow(item: AudioItem, act: Act, index: number, count: number, f
 /** Longest library effect the default scorer places; keeps long beds such as typing out of the accents. */
 const DEFAULT_EFFECT_MAX_SEC = 4;
 
-/** Library roles the default scorer lays on each kind of visual event, most preferred first; a film's seed picks among the items of the first role that has one, except the end card, which takes the first by id. */
-const EFFECT_ROLES_FOR_EVENT: Record<string, string[]> = {
+/** Library roles the default scorer lays on each kind of visual moment, most preferred first; a film's seed picks among the items of the first role that fits, except the end card, which takes the first by id. */
+const EFFECT_ROLES: Record<VisualEventKind | "impact" | "counter", string[]> = {
   "end-card": ["endcard", "card-enter"],
-  "chapter-cut": ["transition"],
-  "counter-end": ["counter-finish"],
-  "text-card": ["card-enter"],
+  impact: ["impact", "card-enter"],
+  scene: ["transition", "card-enter"],
+  counter: ["counter-finish", "card-enter"],
+  camera: ["camera-push", "card-enter"],
+  object: ["element-enter", "card-enter"],
+  card: ["card-enter"],
 };
 
-/** Event kinds in the order the scorer spends its effect budget on them. */
-const EFFECT_EVENT_PRIORITY = ["end-card", "chapter-cut", "counter-end", "text-card"];
+/** Which kind names a moment that several events form, most telling first. */
+const MOMENT_KINDS = ["end-card", "scene", "card", "object", "camera"] as const satisfies readonly VisualEventKind[];
 
-// Places library effects on real visual events within the design check's density, spacing and family limits.
+/** The mixer ducks a transition sound under speech, so it is chosen only where nobody speaks for this long; elsewhere a card sound is heard. */
+const TRANSITION_CLEAR_SEC = 0.5;
+
+/** Most effect families the design check allows in one film. */
+const MAX_EFFECT_FAMILIES = 4;
+
+// Names the frame an effect may sit on for a visual moment: the nearest declared visual event inside the span in which its effect counts.
+function effectFrame(timeSec: number, eventFrames: number[], fps: number): number | null {
+  const { leadSec, lagSec } = GATE_RULES.sound;
+  const near = eventFrames.filter((frame) => frame > 0 && frame / fps >= timeSec - leadSec && frame / fps <= timeSec + lagSec);
+  return near.length ? near.reduce((best, frame) => (Math.abs(frame / fps - timeSec) < Math.abs(best / fps - timeSec) ? frame : best)) : null;
+}
+
+// Places a library effect on every visual moment (the export gate's floor), within the design check's spacing and family limits. The first moment of the opening gets an impact.
 export function defaultEffects(film: Film, format: DeliveryFormat, library: AudioLibrary): SoundtrackSfx[] {
   const fps = film.fps;
-  const totalSec = deliveryTimeline(film, format).totalFrames / fps;
-  const spacingSec = format === "reel" ? 5 : 8;
-  const budget = Math.floor(totalSec / spacingSec);
-  const events = getVisualEventFrames(film).filter((event) => event.frame > 0 && EFFECT_ROLES_FOR_EVENT[event.type]);
-  const chosen: { frame: number; type: string }[] = [];
-  for (const type of EFFECT_EVENT_PRIORITY) {
-    const frames = [...new Set(events.filter((event) => event.type === type).map((event) => event.frame))].sort((a, b) => a - b);
-    for (const frame of frames) {
-      if (chosen.length >= budget) break;
-      if (chosen.every((other) => Math.abs(other.frame - frame) / fps >= spacingSec)) chosen.push({ frame, type });
+  const declared = getVisualEventFrames(film);
+  const frames = [...new Set(declared.map((event) => event.frame))];
+  const counters = new Set(declared.filter((event) => event.type === "counter-end").map((event) => event.frame));
+  const cuts = new Set(declared.filter((event) => event.type === "chapter-cut").map((event) => event.frame));
+  const words = generateWordsFromFilm(film);
+  // Whether somebody speaks while a sound that starts on this frame is at its loudest.
+  const spokenOver = (frame: number) => words.some((word) => word.startFrame < frame + TRANSITION_CLEAR_SEC * fps && word.endFrame > frame);
+  const cues: { frame: number; kind: keyof typeof EFFECT_ROLES }[] = [];
+  const events = [...filmEvents(film, format), ...[...counters].map((frame) => ({ timeSec: frame / fps, kind: "card" as const }))].sort((a, b) => a.timeSec - b.timeSec);
+  for (const moment of visualMoments(events)) {
+    const frame = effectFrame(moment.timeSec, frames, fps);
+    if (frame === null) continue;
+    const named = MOMENT_KINDS.find((candidate) => moment.kinds.includes(candidate))!;
+    const opening = cues.length === 0 && frame / fps < GATE_RULES.opening.windowSec;
+    const kind = named === "end-card" ? named : opening ? "impact" : counters.has(frame) ? "counter"
+      : cuts.has(frame) || named === "scene" ? (spokenOver(frame) ? "card" : "scene") : named;
+    const last = cues[cues.length - 1];
+    if (last && (frame - last.frame) / fps < GATE_RULES.momentSec) {
+      // The end card always gets its own sound, so an effect that crowds it gives way.
+      if (kind !== "end-card") continue;
+      cues.pop();
     }
+    cues.push({ frame, kind });
   }
   const usable = library.items
     .filter((item) => item.kind === "sfx" && item.licence.attribution === null && item.durationSec <= DEFAULT_EFFECT_MAX_SEC)
     .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
-  return chosen.sort((a, b) => a.frame - b.frame).flatMap((event, index): SoundtrackSfx[] => {
-    const pool = EFFECT_ROLES_FOR_EVENT[event.type].map((role) => usable.filter((item) => item.roles.includes(role))).find((items) => items.length > 0) ?? [];
+  // The end card's own family is spoken for from the start, because the last effect may not be the one that breaks the limit.
+  const endCard = EFFECT_ROLES["end-card"].flatMap((role) => usable.filter((item) => item.roles.includes(role)))[0];
+  const families = new Set(endCard && cues.some((cue) => cue.kind === "end-card") ? [effectFamily(endCard.id)] : []);
+  return cues.flatMap(({ frame, kind }, index): SoundtrackSfx[] => {
+    const fits = (item: AudioItem) => families.has(effectFamily(item.id)) || families.size < MAX_EFFECT_FAMILIES;
+    const pool = EFFECT_ROLES[kind].map((role) => usable.filter((item) => item.roles.includes(role) && fits(item))).find((items) => items.length > 0) ?? [];
     if (pool.length === 0) return [];
-    const seed = createHash("sha256").update(JSON.stringify([film.id, format, event.type, index])).digest().readUInt32BE(0);
-    const item = event.type === "end-card" ? pool[0] : pool[seed % pool.length];
-    const timeSec = Number((event.frame / fps).toFixed(3));
+    const seed = createHash("sha256").update(JSON.stringify([film.id, format, kind, index])).digest().readUInt32BE(0);
+    const item = kind === "end-card" ? pool[0] : pool[seed % pool.length];
+    families.add(effectFamily(item.id));
+    const timeSec = Number((frame / fps).toFixed(3));
     return [{ item: item.id, sha256: item.sha256, timeSec, gainDb: 0, event: detectVisualEvent(film, timeSec, fps), volume: 1, generated: true }];
   });
 }
