@@ -31,7 +31,7 @@ Everything is built in `assets/.incoming-*` and published by one rename, so a re
 
 2 GB or 10 minutes per file, 10 GB per package (`assets/` folder, retired assets included), and the disk must keep 1 GiB free after the work. A refusal carries a stable code (`backend/assets/limits.ts`): `missing`, `not-a-file`, `empty`, `too-large`, `too-long`, `package-full`, `disk-full`, `unsupported-type`, `undecodable`, `audio-only`, `bad-rotation`, `no-zscale`, `master-invalid`, `conflict`, `unknown-asset`, `bad-package`, `interrupted`, and for rights `bad-rights` (a declaration that is incomplete or not allowed), `rights-log-damaged` (the log fails its check, nothing is written) and `busy` (another command holds the film's rights lock).
 
-HDR needs an ffmpeg with the `zscale` filter (libzimg); without it an HDR clip is refused with `no-zscale`. An interlaced clip that also carries a rotation is refused (`bad-rotation`).
+HDR (PQ and HLG) is tone-mapped to BT.709 with the `zscale` filter (libzimg), or with a computed colour table and `lut3d` when ffmpeg has no `zscale`; with neither filter an HDR clip is refused with `no-zscale`. An interlaced clip that also carries a rotation is refused (`bad-rotation`).
 
 ## Proof that a master is drawable
 
