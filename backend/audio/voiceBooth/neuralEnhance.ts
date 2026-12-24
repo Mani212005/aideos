@@ -3,12 +3,11 @@
  * Inputs and outputs: Local media, scratch directory and engine choice -> restored WAV, or FFmpeg fallback with the plain reason the neural engine did not run.
  * Used by: studioPolish for voice-clean, voice-polish and the Studio Voice Booth.
  */
-import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { environment } from "../../env";
 import { spawnSyncBounded } from "../../proc";
 import { runAudio } from "./analyzeRoom";
+import { enhancerPython } from "./enhancerHome";
 
 export type VoiceEngine = "auto" | "ffmpeg" | "neural";
 export type VoiceBackend = "ffmpeg" | "mps" | "cpu";
@@ -24,14 +23,7 @@ function neuralPython(): { python?: string; reason?: string } {
   if (environment.NODE_TEST_CONTEXT || environment.NODE_ENV === "test" || environment.CI === "true") {
     return { reason: "the neural enhancer is not used in tests or CI" };
   }
-  const python = environment.AIDEOS_NEURAL_PYTHON || path.join(os.homedir(), ".aideos/voice-booth-venv/bin/python");
-  try {
-    fs.accessSync(python, fs.constants.X_OK);
-    if (fs.statSync(python).isFile()) return { python };
-  } catch {
-    // Reported below.
-  }
-  return { reason: `the neural enhancer is not installed on this machine (no Python at ${python})` };
+  return enhancerPython();
 }
 
 // A forced neural run should report a missing runtime instead of silently changing engines.
@@ -53,9 +45,13 @@ export function neuralEnhance(source: string, clean: string, engine: VoiceEngine
   const result = spawnSyncBounded(python, [path.join(__dirname, "neural_enhance.py"), mono, restored], {
     encoding: "utf8", timeout: 1800000, maxBuffer: 4 * 1024 * 1024,
   });
-  if (result.error) throw result.error;
-  if (result.status === 3) return unavailable(engine, "the neural enhancer is installed but its packages or stage 2 weights are missing");
-  if (result.status !== 0) throw new Error(`Neural enhancement failed: ${result.stderr.slice(-1200)}`);
+  if (result.status === 3) return unavailable(engine, "the neural enhancer is installed but its packages or model weights are missing (run: aideos voice-setup)");
+  if (result.error || result.status !== 0) {
+    // A crash must not cost the owner the take: automatic runs finish with FFmpeg and say so.
+    const detail = result.error?.message ?? String(result.stderr ?? "").trim().split("\n").pop()?.slice(0, 300) ?? "";
+    if (engine === "neural") throw new Error(`Neural enhancement failed: ${detail}`);
+    return { skipped: `the neural enhancer stopped with an error (${detail || `exit ${result.status ?? result.signal}`})` };
+  }
   const match = result.stdout.trim().match(/(mps|cpu) (\d+)$/);
   const samples = Number(match?.[2]);
   if (!match || !Number.isSafeInteger(samples) || samples <= 0) throw new Error("Invalid neural enhancement result");

@@ -90,7 +90,10 @@ export function denoiseFilters(room: RoomAnalysis, mode: PolishMode, sourceSampl
 }
 
 // Give a cleaned voice its broadcast sound: match the measured tone to a clear narration balance, soften harsh "s" sounds, then even out loud words. Length and timing never change.
-function shapeVoice(clean: string, work: string): ToneReport {
+// The pauses come from the recording as edited, because restoring the voice can add a faint puff of its own before a word.
+function shapeVoice(recorded: string, clean: string, work: string, denoised: boolean): ToneReport {
+  const before = readSamples(recorded);
+  const pauses = findPauses(before.samples, 48000, before.channels);
   const source = readSamples(clean);
   const voice = new Float32Array(source.samples.length / source.channels);
   for (let i = 0; i < voice.length; i++) voice[i] = source.samples[i * source.channels];
@@ -107,11 +110,11 @@ function shapeVoice(clean: string, work: string): ToneReport {
     for (let i = 0; i < soft.samples.length; i++) samples[i * channels + c] = soft.samples[i];
   }
   // Restoring and lifting the voice also lifts what is left in the pauses, so they are brought down to one steady level again.
-  writeFloatWav(hushPauses(samples, 48000, channels, findPauses(samples, 48000, channels)).samples, channels, equalized);
+  writeFloatWav(hushPauses(samples, 48000, channels, pauses, denoised).samples, channels, equalized);
   // The threshold follows the voice, so a quiet and a loud recording are leveled alike; makeup=1 adds no gain of its own.
   const threshold = Math.min(1, Math.max(0.001, 10 ** ((speechDb - 7) / 20)));
   runAudio(["-v", "error", "-y", "-i", equalized, "-af",
-    `acompressor=threshold=${threshold}:ratio=2.5:knee=6:attack=12:release=150:detection=rms:makeup=1`, "-c:a", "pcm_f32le", clean]);
+    `acompressor=threshold=${threshold}:ratio=2:knee=6:attack=12:release=150:detection=rms:makeup=1`, "-c:a", "pcm_f32le", clean]);
   return { gainsDb: tone.gainsDb, deEssDb };
 }
 
@@ -138,7 +141,7 @@ export function studioPolish(input: string, output: string, mode: PolishMode = "
       runAudio(["-v", "error", "-i", source, "-map", "0:a:0", "-map_metadata", "-1",
         "-af", (narration ? denoiseFilters : polishFilters)(room, mode, samplesAt48k(source)), "-c:a", "pcm_f32le", clean]);
     }
-    const tone = narration ? shapeVoice(clean, work) : undefined;
+    const tone = narration ? shapeVoice(source, clean, work, device !== undefined) : undefined;
     // Give the restored or shaped voice extra peak headroom.
     const targetLufs = device || narration ? -15 : -14;
     const measured = analyzeRoom(clean);

@@ -99,7 +99,7 @@ export function autoTrim(input: string, output: string, options: TrimOptions = {
     const transcript = options.transcript ?? local ?? (options.whisper ? whisperTranscript(decoded) : []);
     const words = transcriptWords(transcript, duration);
     const { samples, channels } = readSamples(decoded);
-    const pauses = options.narration ? findPauses(samples, RATE, channels) : [];
+    const pauses = options.narration ? findPauses(samples, RATE, channels, words) : [];
     // Cuts come from the pauses of the recording as it was; keepTiming makes none at all.
     const report = options.keepTiming ? planTrim(duration, [], [])
       : planTrim(duration, words, silence, options.expectedLines, pauses.length ? pauses : undefined);

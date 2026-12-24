@@ -6,6 +6,7 @@
 import fs from "node:fs";
 import type { VoiceEngine } from "./neuralEnhance";
 import { autoTrim, cleanBoothTake } from "./autoTrim";
+import { setupEnhancer } from "./setupEnhancer";
 import { scriptSplit } from "./scriptSplit";
 import path from "node:path";
 import { Option, type Command } from "commander";
@@ -62,6 +63,11 @@ export function registerVoicePolish(program: Command): void {
         console.error(`Room tone filled ${c.roomToneFilledSec.toFixed(2)}s in ${c.digitalGapsFilled} gap(s); lowered ${c.breathsLowered} breath(s).`);
       }
       if (report.neuralSkipped) console.error(`Polished with FFmpeg: ${report.neuralSkipped}.`);
+    });
+  program.command("voice-setup")
+    .description("Install the local neural voice enhancer the Voice Booth uses (about 1.7 GB, stays on this machine)")
+    .action(async () => {
+      console.log(`Voice enhancer ready in ${await setupEnhancer()}`);
     });
   program.command("voice-polish <input>")
     .description("Clean and master speech for broadcast at 48 kHz")

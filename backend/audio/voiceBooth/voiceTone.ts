@@ -25,11 +25,11 @@ const REGIONS: Region[] = [
     filter: (g) => `equalizer=f=780:t=q:w=1.1:g=${g}` },
   { name: "middle", centres: [1250, 1600, 2000], target: [53, 52.5, 50.5], min: -4, max: 4,
     filter: (g) => `equalizer=f=1600:t=q:w=1:g=${g}` },
-  { name: "presence", centres: [2500, 3150, 4000], target: [51.5, 51, 50], min: -3, max: 8,
+  { name: "presence", centres: [2500, 3150, 4000], target: [52.5, 52.5, 52], min: -3, max: 8,
     filter: (g) => `equalizer=f=3300:t=q:w=0.9:g=${g}` },
-  { name: "clarity", centres: [5000, 6300, 8000], target: [48, 47.5, 47], min: -4, max: 7,
+  { name: "clarity", centres: [5000, 6300, 8000], target: [49.5, 49, 48.5], min: -4, max: 3,
     filter: (g) => `equalizer=f=6200:t=q:w=0.9:g=${g}` },
-  { name: "air", centres: [10000, 12500], target: [47, 44.5], min: -3, max: 9,
+  { name: "air", centres: [10000, 12500], target: [47, 44.5], min: -3, max: 4,
     filter: (g) => `highshelf=f=10500:t=q:w=0.7:g=${g}` },
 ];
 

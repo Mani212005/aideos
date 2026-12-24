@@ -16,22 +16,33 @@ const PHRASE_RULES = {
   minCoreSec: 0.05,
   /** Consonants around a core belong to the word while they stay this close to the speech level. */
   edgeBelowSpeechDb: 38,
+  /** Further out than closeSec only a real "s" or "sh" still belongs to the word; a breath right beside a word is weaker than this. */
+  farEdgeBelowSpeechDb: 29,
+  closeSec: 0.13,
   /** Furthest a word can start before its first voiced sound, and ring on after its last one. */
   leadSec: 0.22,
   tailSec: 0.36,
   /** Extra untouched audio on both sides, so an attack or a room tail is never clipped. */
   leadPadSec: 0.05,
   tailPadSec: 0.08,
+  /** A phrase that never comes this close to the speech level is weak, and dropped when it stands alone by this many seconds. */
+  strongBelowSpeechDb: 15,
+  islandSec: 0.3,
+  /** A sound this short, this far from every phrase and not at full voice is a recording beep or a knock, whatever the recognizer called it. */
+  loneSec: 1,
+  loneMaxSec: 0.45,
+  loneBelowSpeechDb: 8,
   /** A shorter silence is a stop consonant or a word gap, never a pause. */
   minPauseSec: 0.12,
 };
 
-/** Quietest a pause may be pushed (dB of reduction): the room stays, breaths and rustles go. */
+/** Furthest a pause is turned down, and the level under the speech where turning down stops: a pause stays a quiet room, never dead silence. */
 const MAX_HUSH_DB = 24;
-const HUSH_RAMP_SEC = 0.03;
+const PAUSE_BELOW_SPEECH_DB = 50;
+const HUSH_RAMP_SEC = 0.06;
 
-/** Natural pause lengths in seconds between the end of one phrase and the start of the next. */
-export const PAUSE_SEC = { sentence: 0.62, clause: 0.4, phrase: 0.26, unknownLong: 0.5 };
+/** Natural pause lengths in seconds. The untouched audio around each word (about 0.13 s) and its fading tail come on top, so a sentence break sounds like half a second. */
+export const PAUSE_SEC = { sentence: 0.38, clause: 0.24, phrase: 0.14, unknownLong: 0.3 };
 
 // Filters one channel with a single biquad section.
 export function biquad(input: Float32Array, [b0, b1, b2, a1, a2]: number[]): Float32Array {
@@ -78,7 +89,8 @@ function frameDb(samples: Float32Array, size: number): Float32Array {
 }
 
 // Finds the pauses between spoken phrases. A pause may hold breaths, rustles and clicks; it never holds part of a word.
-export function findPauses(samples: Float32Array, rate: number, channels = 1): Span[] {
+// Word timings, when there are any, protect a very quiet word from being taken for a rustle.
+export function findPauses(samples: Float32Array, rate: number, channels = 1, words: TimedWord[] = []): Span[] {
   const levels = voiceLevels(samples, rate, channels);
   if (!levels || levels.speechDb - levels.floorDb < 15) return [];
   const voice = mono(samples, channels);
@@ -87,7 +99,10 @@ export function findPauses(samples: Float32Array, rate: number, channels = 1): S
   const low = frameDb(biquad(biquad(voice, section("high", 90, 0.7, rate)), section("low", 1000, 0.7, rate)), size);
   const frames = (sec: number) => Math.round(sec / FRAME_SEC);
   const speech = new Uint8Array(total.length);
+  const phrases: { from: number; to: number; strong: boolean; coreSec: number; peakDb: number }[] = [];
   const edge = Math.max(levels.floorDb + 6, levels.speechDb - PHRASE_RULES.edgeBelowSpeechDb);
+  const farEdge = Math.max(edge, levels.speechDb - PHRASE_RULES.farEdgeBelowSpeechDb);
+  const close = frames(PHRASE_RULES.closeSec);
   for (let f = 0; f < total.length; f++) {
     if (low[f] < levels.speechDb - PHRASE_RULES.coreBelowSpeechDb) continue;
     let end = f;
@@ -95,13 +110,28 @@ export function findPauses(samples: Float32Array, rate: number, channels = 1): S
     if (end - f >= frames(PHRASE_RULES.minCoreSec)) {
       // Walk outwards over consonants, bridging the short closure of a stop such as "t" or "p".
       let from = f;
-      for (let i = f - 1; i >= Math.max(0, f - frames(PHRASE_RULES.leadSec)); i--) if (total[i] >= edge) from = i; else if (from - i > 6) break;
+      for (let i = f - 1; i >= Math.max(0, f - frames(PHRASE_RULES.leadSec)); i--) if (total[i] >= (f - i > close ? farEdge : edge)) from = i; else if (from - i > 6) break;
       let to = end;
-      for (let i = end; i < Math.min(total.length, end + frames(PHRASE_RULES.tailSec)); i++) if (total[i] >= edge) to = i + 1; else if (i - to > 8) break;
-      speech.fill(1, Math.max(0, from - frames(PHRASE_RULES.leadPadSec)), Math.min(total.length, to + frames(PHRASE_RULES.tailPadSec)));
+      for (let i = end; i < Math.min(total.length, end + frames(PHRASE_RULES.tailSec)); i++) if (total[i] >= (i - end >= close ? farEdge : edge)) to = i + 1; else if (i - to > 8) break;
+      const strong = low.subarray(f, end).filter((db) => db >= levels.speechDb - PHRASE_RULES.strongBelowSpeechDb).length >= 3;
+      phrases.push({
+        from: Math.max(0, from - frames(PHRASE_RULES.leadPadSec)), to: Math.min(total.length, to + frames(PHRASE_RULES.tailPadSec)), strong,
+        coreSec: (end - f) * FRAME_SEC, peakDb: low.subarray(f, end).reduce((top, db) => Math.max(top, db), -120),
+      });
     }
     f = end;
   }
+  // A weak sound far from any real syllable is a gust, a chair or a mouth noise. Close to speech it may be a quiet word ending, so it stays.
+  const near = frames(PHRASE_RULES.islandSec);
+  const far = frames(PHRASE_RULES.loneSec);
+  phrases.forEach((item) => {
+    const company = phrases.some((other) => other !== item && other.coreSec > PHRASE_RULES.loneMaxSec / 3
+      && other.from < item.to + far && other.to > item.from - far);
+    if (!company && item.coreSec <= PHRASE_RULES.loneMaxSec && item.peakDb < levels.speechDb - PHRASE_RULES.loneBelowSpeechDb) return;
+    const spoken = item.strong || phrases.some((other) => other.strong && other.from < item.to + near && other.to > item.from - near)
+      || words.some((word) => (word.start + word.end) / 2 > item.from * FRAME_SEC && (word.start + word.end) / 2 < item.to * FRAME_SEC);
+    if (spoken) speech.fill(1, item.from, item.to);
+  });
   const pauses: Span[] = [];
   const duration = voice.length / rate;
   for (let f = 0; f < speech.length; f++) {
@@ -118,14 +148,16 @@ export function findPauses(samples: Float32Array, rate: number, channels = 1): S
 }
 
 // Turns every pause down to the room floor with smooth ramps. Gain is never above 1, and nothing outside a pause changes.
+// Before denoising the room under the words is still there, so pauses stop at that level. Once the voice is denoised they go down to one steady quiet level.
 export function hushPauses(
-  samples: Float32Array, rate: number, channels: number, pauses: Span[],
+  samples: Float32Array, rate: number, channels: number, pauses: Span[], denoised = false,
 ): { samples: Float32Array; hushed: number; maxReductionDb: number } {
   const out = new Float32Array(samples);
   const levels = voiceLevels(samples, rate, channels);
   if (!levels) return { samples: out, hushed: 0, maxReductionDb: 0 };
   const size = Math.round(rate * FRAME_SEC);
   const db = frameDb(mono(samples, channels), size);
+  const target = Math.max(denoised ? -120 : levels.floorDb + 3, levels.speechDb - PAUSE_BELOW_SPEECH_DB);
   const length = samples.length / channels;
   const ramp = Math.round(HUSH_RAMP_SEC * rate);
   let hushed = 0;
@@ -140,7 +172,7 @@ export function hushPauses(
     for (let f = from; f < to; f++) {
       let loudest = -120;
       for (let k = Math.max(from, f - 5); k < Math.min(to, f + 6); k++) loudest = Math.max(loudest, db[k]);
-      cut[f - from] = Math.min(MAX_HUSH_DB, Math.max(0, loudest - (levels.floorDb + 3)));
+      cut[f - from] = Math.min(MAX_HUSH_DB, Math.max(0, loudest - target));
       deepest = Math.max(deepest, cut[f - from]);
     }
     if (deepest < 1) continue;
@@ -169,7 +201,7 @@ export function pauseLength(pause: Span, words: TimedWord[] & { word?: string }[
     if ((item.start + item.end) / 2 > middle) break;
     before = item;
   }
-  if (!before?.word) return pause.end - pause.start > 0.9 ? PAUSE_SEC.unknownLong : PAUSE_SEC.phrase + 0.08;
+  if (!before?.word) return pause.end - pause.start > 0.9 ? PAUSE_SEC.unknownLong : PAUSE_SEC.phrase + 0.06;
   if (/[.!?]["')\]]*$/.test(before.word)) return PAUSE_SEC.sentence;
   return /[,;:-]["')\]]*$/.test(before.word) ? PAUSE_SEC.clause : PAUSE_SEC.phrase;
 }

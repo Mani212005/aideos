@@ -239,6 +239,9 @@ function cleanupSteps(report: TrimReport): string[] {
       ? `Lowered ${continuity.breathsLowered} breath(s) by up to ${continuity.maxBreathReductionDb.toFixed(1)} dB; nothing was boosted.`
       : "No breaths needed lowering; nothing was boosted.");
   }
+  if (report.hushedPauses) {
+    steps.push(`Turned ${report.hushedPauses.count} pause(s) between phrases down to room level (breaths, rustles and clicks by up to ${report.hushedPauses.maxReductionDb.toFixed(1)} dB).`);
+  }
   const cuts = Math.max(0, report.keptSegments.length - 1);
   if (report.keptTiming) steps.push("Made no cuts, so the timing matches the source exactly.");
   else if (cuts > 0) {
@@ -253,9 +256,15 @@ function cleanupSteps(report: TrimReport): string[] {
     steps.push(`Did not align words (${report.whisperSkipped ?? "whisper-cli was not used"}); cuts came from pauses only and no fillers or restarts were removed.`);
   }
   if (report.polishBackend === "mps" || report.polishBackend === "cpu") {
-    steps.push(`Denoised and restored the voice with the local neural enhancer (${report.polishBackend}).`);
+    steps.push(`Cleaned room noise and echo from the voice with the local neural enhancer (${report.polishBackend}).`);
   } else if (report.polishBackend === "ffmpeg") {
     steps.push(`Denoised with the FFmpeg chain at ${report.polishStrength ?? "measured"} strength, chosen from the room measured on the uncut take${report.neuralSkipped ? `; the neural enhancer did not run because ${report.neuralSkipped}` : ""}.`);
+  }
+  if (report.tone) {
+    const moves = Object.entries(report.tone.gainsDb).filter(([, gain]) => Math.abs(gain) >= 0.3)
+      .map(([name, gain]) => `${name} ${gain > 0 ? "+" : ""}${gain.toFixed(1)} dB`);
+    steps.push(`Matched the voice to a clear, warm narration tone (${moves.join(", ") || "it already matched"}) and softened "s" sounds by up to ${report.tone.deEssDb.toFixed(1)} dB.`);
+    steps.push("Evened out loud words with light downward compression.");
   }
   steps.push("Mastered at constant gain with a true-peak limiter; no compressor makeup gain lifts quiet sounds.");
   return steps;

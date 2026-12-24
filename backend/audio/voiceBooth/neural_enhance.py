@@ -53,11 +53,11 @@ def compatibility(torch):
     scipy.optimize.fsolve = scalar_solution
 
 
-# Low strength keeps the owner's own voice: the enhancer restores clarity without rewriting how he sounds.
-STRENGTH = 0.1
-# The vocoder needs about 0.7 GB per second of audio, so phrases stay short enough for a shared 16 GB machine.
-MAX_PIECE_SEC = 4.5
-MIN_PIECE_SEC = 1.5
+# Share of the removed sound (room, air) that stays in, so the voice never sits in dead silence: 0.18 is 15 dB down.
+AMBIENCE = 0.18
+# Pieces stay short enough for a shared 16 GB machine.
+MAX_PIECE_SEC = 8.0
+MIN_PIECE_SEC = 3.0
 CONTEXT_SEC = 0.3
 FADE_SEC = 0.02
 
@@ -83,7 +83,10 @@ def main():
     package = importlib.util.find_spec("resemble_enhance")
     if not package or not package.origin:
         return 3
-    run_dir = Path(package.origin).parent / "model_repo" / "enhancer_stage2"
+    # The permanent install keeps its weights beside the environment; older installs keep them inside the package.
+    run_dir = Path(sys.prefix) / "weights" / "enhancer_stage2"
+    if not run_dir.is_dir():
+        run_dir = Path(package.origin).parent / "model_repo" / "enhancer_stage2"
     if not (run_dir / "ds/G/default/mp_rank_00_model_states.pt").is_file() or not (run_dir / "hparams.yaml").is_file():
         return 3
 
@@ -99,9 +102,9 @@ def main():
 
     audio, sr = soundfile.read(sys.argv[1], dtype="float32")
     wav = torch.from_numpy(audio)
-    strength = float(sys.argv[3]) if len(sys.argv) > 3 else STRENGTH
 
-    # Use the same solver and denoising settings on both accelerators.
+    # Only the denoiser runs. Resynthesizing the voice cleaned pauses a little more, but it changed words ("giant" became
+    # "jank") and moved the sound away from the speaker. The denoiser keeps every word and the speaker's own voice.
     def restore(device):
         rate = 44100
         source = resample(wav, sr, rate, lowpass_filter_width=64)
@@ -109,11 +112,11 @@ def main():
         context, fade = int(CONTEXT_SEC * rate), int(FADE_SEC * rate)
         cuts = split_points(source.numpy(), rate)
         for start, stop in zip(cuts, cuts[1:]):
-            # Each phrase is restored with a little of its surroundings, then joined inside the pause.
+            # Each phrase is cleaned with a little of its surroundings, then joined inside the pause.
             left, right = max(0, start - context), min(len(source), stop + context)
-            piece, _ = runtime.enhance(source[left:right], rate, device, nfe=32, solver="midpoint",
-                                       lambd=strength, tau=0.5, run_dir=run_dir)
+            piece, _ = runtime.denoise(source[left:right], rate, device, run_dir=run_dir)
             piece = piece.cpu()
+            piece = piece + AMBIENCE * (source[left:right] - piece)
             begin, end = max(0, start - fade // 2), min(len(source), stop + fade // 2)
             gain = torch.ones(end - begin)
             if start > 0:
