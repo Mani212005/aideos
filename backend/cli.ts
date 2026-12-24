@@ -32,6 +32,7 @@ import { registerClipCommands } from "./clips/commands";
 import { registerCinemaCommands } from "./cinema/cli";
 import { registerGateCommand } from "./exportGate/cli";
 import { registerChannelCommands } from "./channels/cli";
+import { registerYoutubeCommands } from "./youtube/cli";
 import { environment } from "./env";
 import { channelBanner, releaseChannel } from "./releaseChannel";
 
@@ -838,6 +839,7 @@ registerVerdictCommands(program);
 registerCinemaCommands(program);
 registerGateCommand(program);
 registerChannelCommands(program);
+registerYoutubeCommands(program);
 
 export { program };
 

@@ -1,0 +1,3 @@
+date,channel_id,video_id,video_thumbnail_impressions,video_thumbnail_impressions_ctr
+20261201,UCsample0000000000000000,SampleVid01,1000,0.08
+20261201,UCsample0000000000000000,OtherVideo1,500,0.5

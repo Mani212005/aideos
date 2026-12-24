@@ -14,6 +14,7 @@ import { useAcceptanceCheck } from "../state/useAcceptanceCheck";
 import type { ExportJobApi } from "../state/useExportJob";
 import { CheckExport } from "../components/CheckExport";
 import { StateChip } from "../components/StateChip";
+import { YouTubePanel } from "../components/YouTubePanel";
 import { Button, Note, Panel, PanelBody, PanelHeader, Skeleton, SkeletonRows, cn } from "../components/ui";
 
 /** The lens a fix item opens. */
@@ -251,6 +252,7 @@ export function CheckStage({ film, renderFilm, format, durationInFrames, validat
             </Panel>
           </div>
         </div>
+        <YouTubePanel filmId={film.id} filmSeconds={film.shots.reduce((sum, shot) => sum + shot.dur, 0)} readOnly={readOnly} />
       </div>
     </div>
   );
