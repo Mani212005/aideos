@@ -101,7 +101,7 @@ Set `instrumental` on a music item only from proof, never from a guess. Accepted
 
 Only `false` changes the choice (it costs 50), and an unlabelled bed already counts as instrumental, so a `true` changes nothing that plays: it records a proven fact. Leave the field out when a bed is not proven, and set `false` as soon as the owner hears a voice in it.
 
-Labelled `true` from the source tag: `mk-615` (Tapis). Not yet labelled, waiting for the owner to listen: `mk-556`, `mk-554`, `mk-184`, `mk-570`, `mk-107`, `mk-634`, `mk-1023`, `mk-543`, `mk-1167`, `mk-175`, `mk-148`. Remove an id from this list when it gets a label.
+Labelled `true` from the source tag: `mk-615` (Tapis). Not yet labelled, waiting for the owner to listen: `mk-556`, `mk-554`, `mk-184`, `mk-570`, `mk-107`, `mk-634`, `mk-1023`, `mk-543`, `mk-1167`, `mk-175`, `mk-148`, `mk-126`, `mk-777`, `mk-1012`. Remove an id from this list when it gets a label.
 
 ### Mixing and speech pauses
 
@@ -131,7 +131,7 @@ Studio edits target the Long film. The server rebuilds and checks the soundtrack
 
 ## 3. Storage and Cache Layout
 
-- **Manifest**: `audio/library.json` (schema `aideos.audio-library/1`) holds IDs, metadata, source URLs, licenses, SHA256 hashes, duration, and measured loudness (integrated LUFS, true peak dB, and LRA). Music items also carry the measured `profile` (speech-band share and swells) and may carry `instrumental`. An item may set `"required": false` so that a failed fetch of it does not fail `aideos audio fetch`.
+- **Manifest**: `audio/library.json` (schema `aideos.audio-library/1`) holds IDs, metadata, source URLs, licenses (an item may quote the licence wording in `licence.text`), SHA256 hashes, duration, and measured loudness (integrated LUFS, true peak dB, and LRA). Music items also carry the measured `profile` (speech-band share and swells) and may carry `instrumental`. An item may set `"required": false` so that a failed fetch of it does not fail `aideos audio fetch`.
 - **Cache**: Assets are saved to `.audio-library/` inside the active videos directory. By default this is `videos/.audio-library/`; setting `AIDEOS_VIDEOS_DIR` moves the cache with personal video packages.
 - **Serving**: The editor's `/videos/*` middleware serves files from the active videos directory, including the audio cache. A native render stages the audio it plays inside its own render package, read from the active videos directory, `.audio-library` included. `listVideoPackages()` skips the hidden cache directory.
 - **Test override**: `AIDEOS_AUDIO_LIBRARY` names a manifest to use instead of `audio/library.json` in Node and in the Studio dev server. Only `backend/testSupport/fixtureVideosDir.ts` sets it: each test process gets the real library plus a few tiny hash-locked synthetic tracks and effects cached in its throwaway videos directory, so the compulsory music and effects can be assigned with no network and no real tracks.

@@ -90,7 +90,7 @@ case "${1:-}" in
   clips) case "${2:-}" in add|list|pin) ;; *) load_channel ;; esac ;;
   character) case "${2:-}" in check|sheet) ;; *) load_channel ;; esac ;;
   look) case "${2:-}" in brief|check) ;; *) load_channel ;; esac ;;
-  audio) case "${2:-}" in fetch|verify|import) ;; *) load_channel ;; esac ;;
+  audio) case "${2:-}" in fetch|verify|profile|import) ;; *) load_channel ;; esac ;;
   *) load_channel ;;
 esac
 
@@ -125,6 +125,7 @@ look_usage() {
 audio_usage() {
   echo "Usage: aideos audio fetch [--item <id>] [--force] [--json]"
   echo "       aideos audio verify [--item <id>] [--json]"
+  echo "       aideos audio profile [--item <id>] [--write]"
   echo "       aideos audio import <id> <file>"
 }
 
@@ -337,11 +338,11 @@ if [ "$#" -gt 0 ]; then
       esac
       ;;
     audio)
-      # aideos audio fetch|verify|import ...
+      # aideos audio fetch|verify|profile|import ...
       SUB="${1:-}"
       shift || true
       case "$SUB" in
-        fetch|verify|import)
+        fetch|verify|profile|import)
           run_backend audio "$SUB" "$@"
           ;;
         --help|-h|help|"")
@@ -425,6 +426,7 @@ if [ "$#" -gt 0 ]; then
       echo "  aideos voice-setup              Install the local voice enhancer the Voice Booth uses (about 1.7 GB)"
       echo "  aideos audio fetch [--item <id>]    Fetch background music and sound effects into shared cache"
       echo "  aideos audio verify [--json]        Verify cached audio against hash locks"
+      echo "  aideos audio profile [--write]      Measure how much each cached music bed competes with narration"
       echo "  aideos audio import <id> <file>     Import manual audio file into shared cache"
       echo "  aideos look brief|check <film>      Write or check a film's look plan (aideos look --help)"
       echo "  aideos reel brief|check|build <film> Write, check or build a condensed reel narration cut"
