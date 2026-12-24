@@ -28,7 +28,6 @@ import {
 import {
   buildBlocksForPrimitive,
   buildFilmPartsFromScript,
-  buildFilmPartsFromScriptAsync,
   selectScenePrimitives,
   parseClaudeScript,
 } from "./scriptIntake";
@@ -393,38 +392,6 @@ Simply run the training script via python train.py.
     assert.deepEqual(capturedStates[0].activeComponents, []);
     assert.deepEqual(capturedStates[1].activeComponents, ["TextReveal"]);
     assert.deepEqual(capturedStates[2].activeComponents, ["TextReveal", "StatCounter"]);
-  } finally {
-    clearMockJevHandler();
-  }
-});
-
-test("Jev: buildFilmPartsFromScriptAsync produces conforming Remotion shots with Jev decisions", async () => {
-  const screenplay = `## 0:00-0:15 - INTRO
-[VISUAL]
-Terminal prompt executing the install script.
-[NARRATION]
-Let us set up the environment in seconds.
-[ON SCREEN]
-\`npm install @typesafe-ai/sdk\`
-`;
-
-  setMockJevHandler(async () => ({
-    choice: "CodeBlock",
-    confidence: 0.93,
-    probabilities: { CodeBlock: 0.93 },
-  }));
-
-  try {
-    const result = await buildFilmPartsFromScriptAsync(screenplay, 15);
-    assert.equal(result.shots.length, 1);
-    const shot = result.shots[0];
-    assert.equal(shot.dur, 15);
-
-    // Conforms to Remotion shot schema
-    assert.doesNotThrow(() => shotSchema.parse(shot), "Shot must pass shotSchema validation");
-
-    // The shot blocks contain the selected CodeBlock primitive
-    assert.ok(shot.blocks.some((b) => b.c === "CodeBlock"));
   } finally {
     clearMockJevHandler();
   }

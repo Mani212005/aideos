@@ -260,7 +260,6 @@ journey(
       broll: false,
       skipAgent: true,
       stopAfter: "design",
-      syncToPreview: false,
       deviceCaller: null,
     });
     assert.equal(produced.status, "stopped");

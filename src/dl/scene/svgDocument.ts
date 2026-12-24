@@ -35,30 +35,6 @@ export class SvgParseError extends Error {
   }
 }
 
-/** SVG tags that never have children and may be written without a closing tag. */
-const VOID_TAGS = new Set([
-  "path",
-  "rect",
-  "circle",
-  "ellipse",
-  "line",
-  "polyline",
-  "polygon",
-  "image",
-  "use",
-  "stop",
-  "animate",
-  "animateTransform",
-  "animateMotion",
-  "feGaussianBlur",
-  "feOffset",
-  "feFlood",
-  "feComposite",
-  "feBlend",
-  "feColorMatrix",
-  "feMergeNode",
-]);
-
 /** Tags whose literal character content is meaningful and must survive the round trip. */
 const TEXT_TAGS = new Set(["text", "tspan", "textPath", "title", "desc", "style"]);
 
@@ -84,15 +60,6 @@ function decodeEntities(raw: string): string {
     const named = NAMED_ENTITIES[body];
     return named === undefined ? match : named;
   });
-}
-
-/** Escapes a string so it is safe to emit inside an XML attribute value. */
-export function escapeXmlAttribute(value: string): string {
-  return value
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;");
 }
 
 /** Escapes a string so it is safe to emit as XML character data. */
@@ -260,24 +227,4 @@ export function parseViewBox(
   if (parts.length !== 4 || parts.some((n) => !Number.isFinite(n))) return null;
   if (parts[2] <= 0 || parts[3] <= 0) return null;
   return { minX: parts[0], minY: parts[1], width: parts[2], height: parts[3] };
-}
-
-/** Serializes a parsed document tree back to an SVG string, preserving attribute order. */
-export function serializeSvgDocument(doc: SvgDocument): string {
-  const serializeNode = (node: SvgNode): string => {
-    const attrs = Object.entries(node.attrs)
-      .map(([k, v]) => ` ${k}="${escapeXmlAttribute(v)}"`)
-      .join("");
-    const inner =
-      (node.text ? escapeXmlText(node.text) : "") + node.children.map(serializeNode).join("");
-    if (inner.length === 0 && VOID_TAGS.has(node.tag)) {
-      return `<${node.tag}${attrs}/>`;
-    }
-    return `<${node.tag}${attrs}>${inner}</${node.tag}>`;
-  };
-
-  const rootAttrs = Object.entries(doc.rootAttrs)
-    .map(([k, v]) => ` ${k}="${escapeXmlAttribute(v)}"`)
-    .join("");
-  return `<svg${rootAttrs}>${doc.children.map(serializeNode).join("")}</svg>`;
 }

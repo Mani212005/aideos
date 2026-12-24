@@ -4,7 +4,6 @@
  * - Splitting and trimming voiceover audio clips.
  * - Deleting audio sections leaving silent gaps (U-8).
  * - Close-Gap action that ripples following audio clips AND shifts dependent visual/subtitle clips (U-9).
- * - Audio drift calculation between voiceover source duration and timeline duration.
  * This module stays free of Node-only imports so the editor bundle can use it in the browser;
  * PCM waveform extraction lives in ./waveform.ts because it shells out to ffmpeg.
  * Inputs and outputs: voiceover clips, split points, and trim bounds -> shifted dependent audio and caption clips.
@@ -17,14 +16,6 @@ import {
   generateUUID,
 } from "./updates";
 import { resolveLayerCollisions } from "./layer_engine";
-
-export interface SyncDriftReport {
-  totalTimelineDurationSec: number;
-  totalAudioDurationSec: number;
-  driftSec: number;
-  isSynchronized: boolean;
-  statusLabel: string;
-}
 
 /**
  * Split an audio clip at an exact playhead timestamp.
@@ -256,43 +247,5 @@ export function closeAudioGapWithDependencies(
     film: { ...film, clips: newClips },
     actions,
     transactionId: txId,
-  };
-}
-
-/**
- * Compute real-time narration drift between the narration track and the visual timeline length.
- * Only voiceover-channel audio counts: music and sound effects are free to run past or stop short
- * of the visuals, so including them reported drift on perfectly synchronised films.
- */
-export function calculateSyncDrift(film: LayeredFilm): SyncDriftReport {
-  let maxVisualEnd = 0;
-  let totalAudioDur = 0;
-
-  for (const clip of film.clips) {
-    const dur = clip.end - clip.start;
-    const clipEnd = clip.position + dur;
-
-    if (clip.kind === "animation" || clip.kind === "video" || clip.kind === "text") {
-      maxVisualEnd = Math.max(maxVisualEnd, clipEnd);
-    }
-    if (clip.kind === "audio") {
-      const channel = (clip.payload as { channel?: string })?.channel ?? "voiceover";
-      if (channel === "voiceover") totalAudioDur += dur;
-    }
-  }
-
-  const driftSec = Number((maxVisualEnd - totalAudioDur).toFixed(3));
-  const isSynchronized = Math.abs(driftSec) <= 0.05;
-
-  const statusLabel = isSynchronized
-    ? "In sync (within 0.05s)"
-    : `Drifted ${driftSec > 0 ? "+" : ""}${driftSec.toFixed(1)}s`;
-
-  return {
-    totalTimelineDurationSec: maxVisualEnd,
-    totalAudioDurationSec: totalAudioDur,
-    driftSec,
-    isSynchronized,
-    statusLabel,
   };
 }

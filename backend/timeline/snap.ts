@@ -8,7 +8,7 @@
  *   snapping feels identical at every zoom level.
  * - Grid density that scales with zoom, so a zoomed-out timeline is not sticky everywhere.
  * Inputs and outputs: drag coordinate, snap targets, and threshold -> snapped coordinate and active guide.
- * Used by: backend/timeline/drag_machine.ts, backend/timeline/timeline.ts.
+ * Used by: backend/timeline/drag_machine.ts, backend/timeline/layer_engine.ts, editor/src/components/TimelineEditor.tsx.
  */
 
 import type { Film } from "../../src/dl/schema";

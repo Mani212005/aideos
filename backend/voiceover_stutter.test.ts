@@ -13,7 +13,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  chunkTextForTTS,
   trimSilence,
   splitScriptIntoSegments,
   buildCaptionsVtt,
@@ -55,68 +54,6 @@ function paddedChunk(text: string, speechSec: number, padSec: number): PcmChunk 
   }
   return { text, samples };
 }
-
-// Unit test verifying that normal multi-sentence shots up to 800 chars are not sliced into sub-chunks
-test("chunkTextForTTS: preserves multi-sentence shot within 800-char threshold as a single chunk", () => {
-  const shotText =
-    "Meet Yann LeCun, the pioneer Meta hired to lead its artificial intelligence lab. " +
-    "While the tech industry went all in on chatbots, he has been arguing the one thing almost nobody wanted to hear: " +
-    "LLMs are a dead end that will never achieve real physical understanding.";
-
-  assert.ok(shotText.length > 220, "Shot text length exceeds old 220-char threshold");
-  assert.ok(shotText.length < 800, "Shot text length is within new 800-char threshold");
-
-  const chunks = chunkTextForTTS(shotText, 800);
-  assert.equal(chunks.length, 1, "Expected single chunk for normal multi-sentence shot");
-  assert.equal(chunks[0], shotText);
-});
-
-// Unit test verifying that text genuinely exceeding 800 chars splits cleanly at sentence boundaries
-test("chunkTextForTTS: splits text exceeding maxChars at sentence boundaries", () => {
-  const sentence1 = "A".repeat(500) + ".";
-  const sentence2 = "B".repeat(400) + ".";
-  const longParagraph = `${sentence1} ${sentence2}`;
-
-  assert.ok(longParagraph.length > 800, "Paragraph exceeds 800 chars");
-
-  const chunks = chunkTextForTTS(longParagraph, 800);
-  assert.equal(chunks.length, 2, "Expected 2 chunks split at sentence boundary");
-  assert.equal(chunks[0], sentence1);
-  assert.equal(chunks[1], sentence2);
-});
-
-// Unit test verifying that an unpunctuated sentence or starting block exceeding maxChars is chunked into word-level pieces
-test("chunkTextForTTS: splits unpunctuated text exceeding maxChars into sub-chunks", () => {
-  const longSentence = "word ".repeat(250).trim(); // ~1250 chars without sentence punctuation
-  assert.ok(longSentence.length > 800);
-
-  const chunks = chunkTextForTTS(longSentence, 800);
-  assert.ok(chunks.length >= 2, "Expected at least 2 chunks");
-  for (const chunk of chunks) {
-    assert.ok(chunk.length <= 800, `Chunk length ${chunk.length} should not exceed 800`);
-  }
-  assert.equal(chunks.join(" "), longSentence);
-});
-
-// Unit test verifying no narration is lost when a chunk is split for a small backend limit
-test("chunkTextForTTS: loses no words when splitting for Kokoro's 300-char limit", () => {
-  const paragraph =
-    "A U-Net is a funnel. It squeezes the image down through a stack of convolutions, then expands " +
-    "it back up, and it does that at every single denoising step. That shape was inherited from " +
-    "medical image segmentation, where the job really was to compress and reconstruct. Diffusion " +
-    "borrowed the architecture before anyone checked whether the funnel was doing useful work.";
-
-  const chunks = chunkTextForTTS(paragraph, 300);
-  assert.ok(chunks.length >= 2, "Expected the paragraph to split at Kokoro's limit");
-  for (const chunk of chunks) {
-    assert.ok(chunk.length <= 300, `Chunk of ${chunk.length} chars exceeds the backend limit`);
-  }
-  assert.equal(
-    chunks.join(" ").replace(/\s+/g, " "),
-    paragraph.replace(/\s+/g, " "),
-    "Rejoining the chunks must reproduce the narration exactly - no word may be dropped",
-  );
-});
 
 // Unit test verifying that trimSilence strips leading and trailing zero-amplitude and low-noise samples
 test("trimSilence: trims leading and trailing silence below amplitude threshold", () => {
