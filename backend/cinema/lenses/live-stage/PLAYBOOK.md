@@ -1,7 +1,7 @@
 # Lens 01: Live Stage (`live-stage`)
 
 ## What this Lens is for
-Code-first 3D optical geometry, Swiss poster typography, kinetic cards, and procedural synth/foley rendered through the Cinema Metal/software stage (`backend/cinema/`).
+Code-first 3D optical geometry, Swiss poster typography, kinetic cards, library music and recorded foley effects (see `docs/PRODUCTION_PIPELINE.md`, "Cinema camera moves, music and effects") rendered through the Cinema Metal/software stage (`backend/cinema/`).
 
 ## When to pick `live-stage`
 - Explainer videos with crisp hardware, diagrams, charts, data cards, and bold Swiss typography.

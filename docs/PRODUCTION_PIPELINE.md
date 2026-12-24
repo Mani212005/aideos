@@ -69,6 +69,7 @@ Every final export, canvas or Cinema, ends in one step (`finishOutputs` in `back
 [export gate](EXPORT_GATE.md), then the probe of size, length, silence and level, and a contact sheet. A run is
 `completed` only when the gate calls every output finished. A draft prints what the gate would refuse.
 `skipVerify` drops the probe of a canvas video, never the gate.
+
 ### Cinema camera moves, music and effects
 
 - **Camera moves.** A shot's `camera` list declares `push`, `pull` or `pan` moves
