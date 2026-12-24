@@ -16,7 +16,6 @@ import {
   prefetchShotVisualAnswers,
   resolveShotVisual,
 } from "./jev";
-import { selectScenePrimitives, parseClaudeScript } from "./scriptIntake";
 import { compileFilmFromScreenplayAsync } from "./pipeline/design";
 import { readQuantity } from "./shotVisualCues";
 import type { SegmentAudioInfo } from "./audio";
@@ -137,18 +136,9 @@ test("JevBatch: compiling a multi-beat film makes exactly one Jev request", asyn
   assert.equal(result.film.shots.length, 3);
 });
 
-test("JevBatch: screenplay primitive selection makes exactly one Jev request", async () => {
+test("JevBatch: prefetchPrimitiveAnswers with nothing to ask makes no Jev request", async () => {
   clearMockJevHandler();
-  const segments = parseClaudeScript(`## 0:00 - One (one)
-[NARRATION] First scene narration.
-
-## 0:10 - Two (two)
-[NARRATION] Second scene narration with a code snippet.
-`);
-  const { fetchFn, calls } = fakeFetch(() => ({ choice: "TextReveal", confidence: 0.9 }));
-  const results = await selectScenePrimitives(segments, { apiKey: "k", endpoint: "https://jev.test", fetchFn });
-  assert.equal(calls.length, 1);
-  assert.equal(results.size, segments.length);
+  const { fetchFn } = fakeFetch(() => ({ choice: "TextReveal", confidence: 0.9 }));
   assert.ok(await prefetchPrimitiveAnswers([], { apiKey: "k", fetchFn }) === null, "nothing to ask costs nothing");
 });
 

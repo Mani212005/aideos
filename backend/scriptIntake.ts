@@ -15,12 +15,7 @@ import { formatDurationSec } from "./formatDurationSec";
 import {
   type AnimatedPrimitive,
   type JevDecisionState,
-  type JevDecisionOptions,
-  type PrimitiveSelectionResult,
   heuristicPrimitiveSelection,
-  selectPrimitive,
-  prefetchPrimitiveAnswers,
-  resolvePrimitive,
 } from "./jev";
 import {
   type BeatType,
@@ -700,65 +695,6 @@ export function buildBlocksForPrimitive(
       ];
     }
   }
-}
-
-// Selects animated primitives for all beat groups across segments using Jev with state tracking.
-export async function selectScenePrimitives(
-  segments: ScriptSegment[],
-  options?: JevDecisionOptions,
-): Promise<Map<string, PrimitiveSelectionResult>> {
-  const results = new Map<string, PrimitiveSelectionResult>();
-  const activeComponents: string[] = [];
-
-  // Every group is asked about in one batched Jev request; each answer is then gated against
-  // the group's live state (including the components already on screen) in order.
-  const groupsBySegment = segments.map((seg) => groupSegmentBeats(seg.beats));
-  // The camera is the move the compile below gives that shot: a cut to open, then alternating pan and zoom-out.
-  const flatStates: JevDecisionState[] = segments.flatMap((seg, segIdx) =>
-    groupsBySegment[segIdx].map((group, gi) => ({
-      visual: group.visual,
-      narration: group.narration,
-      onscreen: group.onscreen,
-      sceneTitle: seg.title,
-      camera: segIdx === 0 && gi === 0 ? "cut" : gi % 2 === 0 ? "pan" : "zoom-out",
-    })),
-  );
-  const prefetched = await prefetchPrimitiveAnswers(flatStates, options);
-  let flatIndex = 0;
-
-  for (let segIdx = 0; segIdx < segments.length; segIdx++) {
-    const seg = segments[segIdx];
-    const groups = groupsBySegment[segIdx];
-    const split = groups.length > 1;
-
-    for (let gi = 0; gi < groups.length; gi++) {
-      const group = groups[gi];
-      const shotId = split ? `${seg.id}-${gi + 1}` : seg.id;
-
-      const state: JevDecisionState = {
-        visual: group.visual,
-        narration: group.narration,
-        onscreen: group.onscreen,
-        activeComponents: [...activeComponents],
-        sceneTitle: seg.title,
-        camera: flatStates[flatIndex].camera,
-        ...(activeComponents.length ? { previousPick: activeComponents[activeComponents.length - 1] } : {}),
-      };
-
-      const decision = prefetched
-        ? resolvePrimitive(prefetched[flatIndex], state, options)
-        : await selectPrimitive(state, options);
-      flatIndex += 1;
-      results.set(shotId, decision);
-
-      activeComponents.push(decision.primitive);
-      if (activeComponents.length > 8) {
-        activeComponents.shift();
-      }
-    }
-  }
-
-  return results;
 }
 
 /**

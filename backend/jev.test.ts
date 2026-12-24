@@ -28,8 +28,6 @@ import {
 import {
   buildBlocksForPrimitive,
   buildFilmPartsFromScript,
-  selectScenePrimitives,
-  parseClaudeScript,
 } from "./scriptIntake";
 import { shotSchema } from "../src/dl/schema";
 
@@ -330,71 +328,6 @@ test("Jev: selectPrimitive catches network error and falls back gracefully", asy
   assert.equal(result.primitive, "ProgressBar");
   assert.equal(result.source, "heuristic-fallback");
   assert.ok(result.fallbackReason?.includes("Connection refused"));
-});
-
-test("Jev: selectScenePrimitives tracks active components and maps screenplay scenes", async () => {
-  const screenplay = `## 0:00-0:10 - Overview
-[VISUAL]
-Clean title card introducing the architecture.
-[NARRATION]
-In this guide we explore deep learning architectures.
-[ON SCREEN]
-Deep Learning Architectures
-
-## 0:10-0:25 - Metrics
-[VISUAL]
-Animated numerical readout of latency.
-[NARRATION]
-Our benchmark achieved a 12x throughput gain.
-[ON SCREEN]
-12x Throughput Gain
-
-## 0:25-0:40 - Terminal
-[VISUAL]
-Code snippet showing command execution.
-[NARRATION]
-Simply run the training script via python train.py.
-[ON SCREEN]
-\`python train.py --epochs 100\`
-`;
-
-  const segments = parseClaudeScript(screenplay);
-  assert.equal(segments.length, 3);
-
-  // Use mocked Jev to verify activeComponents tracking and selection
-  const capturedStates: JevDecisionState[] = [];
-  setMockJevHandler(async (state): Promise<JevChoiceAnswer> => {
-    capturedStates.push(state);
-    if (state.onscreen?.some((t) => t.includes("12x"))) {
-      return { choice: "StatCounter", confidence: 0.92, probabilities: { StatCounter: 0.92 } };
-    }
-    if (state.onscreen?.some((t) => t.includes("train.py"))) {
-      return { choice: "CodeBlock", confidence: 0.89, probabilities: { CodeBlock: 0.89 } };
-    }
-    return { choice: "TextReveal", confidence: 0.90, probabilities: { TextReveal: 0.90 } };
-  });
-
-  try {
-    const decisions = await selectScenePrimitives(segments);
-    assert.equal(decisions.size, 3);
-
-    const shot1Decision = decisions.get("overview");
-    assert.equal(shot1Decision?.primitive, "TextReveal");
-
-    const shot2Decision = decisions.get("metrics");
-    assert.equal(shot2Decision?.primitive, "StatCounter");
-
-    const shot3Decision = decisions.get("terminal");
-    assert.equal(shot3Decision?.primitive, "CodeBlock");
-
-    // Verify activeComponents chained across scenes
-    assert.equal(capturedStates.length, 3);
-    assert.deepEqual(capturedStates[0].activeComponents, []);
-    assert.deepEqual(capturedStates[1].activeComponents, ["TextReveal"]);
-    assert.deepEqual(capturedStates[2].activeComponents, ["TextReveal", "StatCounter"]);
-  } finally {
-    clearMockJevHandler();
-  }
 });
 
 test("Jev: buildBlocksForPrimitive builds valid blocks for all 7 primitives", () => {
