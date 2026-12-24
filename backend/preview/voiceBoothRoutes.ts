@@ -1,5 +1,5 @@
 /**
- * File Description: Studio HTTP route handlers for the Guided Voice Booth (/api/voice-booth/split, /process, /clean-narration, /attach, /audio/:filmId/:takeId/:file). Recording a take only writes under voice-booth/takes/<takeId>/ and never touches a film's narration; /attach is the one explicit action that makes a take the film's narration. Every take is cleaned by the shared voice cleanup (autoTrim with Studio Polish): room tone over digital gaps, lowered breaths, crossfaded cuts and the best local denoise engine, and the report says only what really ran.
+ * File Description: Studio HTTP route handlers for the Guided Voice Booth (/api/voice-booth/split, /follow, /process, /clean-narration, /attach, /audio/:filmId/:takeId/:file). /follow hears a few seconds of speech on this machine for the teleprompter and keeps nothing. Recording a take only writes under voice-booth/takes/<takeId>/ and never touches a film's narration; /attach is the one explicit action that makes a take the film's narration. Every take is cleaned by the shared voice cleanup (autoTrim with Studio Polish): room tone over digital gaps, lowered breaths, crossfaded cuts and the best local denoise engine, and the report says only what really ran.
  * Inputs and outputs: HTTP requests with script text, base64 audio takes, a film narration to clean or a take to attach -> cue-tagged teleprompter decks, per-take raw/master WAV files with loudness, trim, cleanup and measured before/after metrics, and an attach result (kept earlier narration, saved, kept or out-of-date word timings).
  * Used by: editor/vite.config.ts and backend/voiceBoothRoutes.test.ts.
  */
@@ -11,6 +11,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { buildCaptionsVtt } from "../audio";
+import { followVoiceStatus, getReadyToFollow, hearVoice, stopFollowing } from "../audio/voiceBooth/followVoice";
 import { localWhisper } from "../audio/voiceBooth/localWhisper";
 import type { TrimReport } from "../audio/voiceBooth/trimPlan";
 import type { CleanlinessMetrics } from "../audio/voiceBooth/voiceContinuity";
@@ -111,6 +112,8 @@ export interface VoiceBoothAttachResult {
 export type VoiceBoothAligner = (wavPath: string, durationSec: number) => TranscribedWord[] | undefined;
 
 const MAX_AUDIO_JSON_BYTES = 48 * 1024 * 1024;
+/** Room for about 15 s of 16 kHz speech as base64; the teleprompter sends about 4 s. */
+const MAX_FOLLOW_JSON_BYTES = 640 * 1024;
 /** Take folder names: kind, UTC second, and a random suffix so two takes in one second never collide. */
 const TAKE_ID = /^(long|short)-\d{8}T\d{6}Z-[0-9a-f]{6}$/;
 const TAKE_FILES = new Set(["raw.wav", "master.wav"]);
@@ -671,7 +674,7 @@ export function attachVoiceBoothTake(
   return result;
 }
 
-// Handles /api/voice-booth/split, /process, /clean-narration, /attach, and /audio/:filmId/:takeId/:file routes.
+// Handles /api/voice-booth/split, /follow, /process, /clean-narration, /attach, and /audio/:filmId/:takeId/:file routes.
 export function handleVoiceBoothRoute(
   req: IncomingMessage,
   res: ServerResponse,
@@ -702,6 +705,39 @@ export function handleVoiceBoothRoute(
         deps.sendJson(res, 400, { error: err instanceof Error ? err.message : String(err) });
       });
     return true;
+  }
+
+  if (pathname === "/api/voice-booth/follow") {
+    if (req.method === "GET") {
+      deps.sendJson(res, 200, followVoiceStatus());
+      return true;
+    }
+    if (req.method === "DELETE") {
+      stopFollowing();
+      deps.sendJson(res, 200, { stopped: true });
+      return true;
+    }
+    if (req.method === "POST") {
+      void readJsonBody(req, MAX_FOLLOW_JSON_BYTES)
+        .then(async (body: unknown) => {
+          const { audioBase64, getReady } = (body ?? {}) as { audioBase64?: unknown; getReady?: unknown };
+          if (getReady === true) {
+            await getReadyToFollow();
+            deps.sendJson(res, 200, { ready: true });
+            return;
+          }
+          const wav = Buffer.from(typeof audioBase64 === "string" ? audioBase64 : "", "base64");
+          if (wav.length <= 44 || wav.toString("latin1", 0, 4) !== "RIFF" || wav.toString("latin1", 8, 12) !== "WAVE") {
+            deps.sendJson(res, 400, { error: "Expected a few seconds of WAV audio." });
+            return;
+          }
+          deps.sendJson(res, 200, { text: await hearVoice(wav) });
+        })
+        .catch((err: unknown) => {
+          deps.sendJson(res, 503, { error: err instanceof Error ? err.message : String(err) });
+        });
+      return true;
+    }
   }
 
   if (pathname === "/api/voice-booth/process" && req.method === "POST") {

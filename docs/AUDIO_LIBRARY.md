@@ -137,6 +137,16 @@ Studio edits target the Long film. The server rebuilds and checks the soundtrack
 - **Test override**: `AIDEOS_AUDIO_LIBRARY` names a manifest to use instead of `audio/library.json` in Node and in the Studio dev server. Only `backend/testSupport/fixtureVideosDir.ts` sets it: each test process gets the real library plus a few tiny hash-locked synthetic tracks and effects cached in its throwaway videos directory, so the compulsory music and effects can be assigned with no network and no real tracks.
 - **Git Ignore**: Git ignores `*.mp3`, `*.wav`, `*.ogg`, and the `videos/.audio-library/` directory.
 
+## Voice Booth teleprompter: where the voice goes
+
+The recording step has three ways to move the script, and the page says what each one does with the voice:
+
+- **Follow on this computer** (the default when `whisper-server` and a cached whisper model are installed): the Studio's own machine hears the last 4 seconds of speech. Nothing is saved or sent to the internet for this. The recognizer uses about 740 MB with the small model while the recording step is open, and stops when the take ends or after 60 seconds without use.
+- **Follow with browser service**: the browser sends the microphone audio to its speech service. In Chrome that is Google (`www.google.com/speech-api`). It is the default only when following on this computer is not available.
+- **Scroll at a set speed**: does not listen.
+
+If following on this computer fails during a take, the script scrolls at a set speed and the recording continues. It never switches to the browser service by itself.
+
 ## Voice Booth cleanup
 
 Every Voice Booth take, and "Clean current narration" on a film, runs one chain (`cleanBoothTake` in
