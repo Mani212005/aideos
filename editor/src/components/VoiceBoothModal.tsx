@@ -1080,6 +1080,12 @@ export function VoiceBoothModal({
                 </div>
               </div>
 
+              {previewTake.metrics.cleanup.denoise !== "neural" && (
+                <p role="status" data-testid="vb-simple-cleanup" className="text-xs font-semibold text-warn">
+                  Simpler cleanup used: {previewTake.metrics.cleanup.neuralSkipped ?? "the neural enhancer did not run"}. Room noise and echo are reduced less than usual.
+                </p>
+              )}
+
               <div data-testid="vb-cleanup" className="grid gap-3 rounded-xl border border-line bg-paper-2 p-4 md:grid-cols-2">
                 <div className="flex flex-col gap-1.5">
                   <p className="text-xs font-semibold text-ink">What the cleanup did</p>

@@ -136,3 +136,20 @@ Studio edits target the Long film. The server rebuilds and checks the soundtrack
 - **Serving**: The editor's `/videos/*` middleware serves files from the active videos directory, including the audio cache. A native render stages the audio it plays inside its own render package, read from the active videos directory, `.audio-library` included. `listVideoPackages()` skips the hidden cache directory.
 - **Test override**: `AIDEOS_AUDIO_LIBRARY` names a manifest to use instead of `audio/library.json` in Node and in the Studio dev server. Only `backend/testSupport/fixtureVideosDir.ts` sets it: each test process gets the real library plus a few tiny hash-locked synthetic tracks and effects cached in its throwaway videos directory, so the compulsory music and effects can be assigned with no network and no real tracks.
 - **Git Ignore**: Git ignores `*.mp3`, `*.wav`, `*.ogg`, and the `videos/.audio-library/` directory.
+
+## Voice Booth cleanup
+
+Every Voice Booth take, and "Clean current narration" on a film, runs one chain (`cleanBoothTake` in
+`backend/audio/voiceBooth/autoTrim.ts`). The upload and `raw.wav` are never changed.
+
+1. Find the pauses between phrases (`speechPauses.ts`). A pause never contains part of a word.
+2. Turn pauses down to a quiet room: breaths, rustles, clicks and the recording beep.
+3. Shorten long pauses by the punctuation before them, with crossfaded cuts inside the pause. Film narration skips this step, so its timing stays exact.
+4. Remove room noise and echo with the local neural denoiser (`neural_enhance.py`). A little of the room stays in, so the voice never sits in dead silence.
+5. Match the voice to a warm, clear narration tone, soften harsh "s" sounds and even out loud words (`voiceTone.ts`).
+6. Master to -15 LUFS with a true-peak limit.
+
+Install the denoiser once with `aideos voice-setup`. It needs `uv` and 3 GB of free disk, and puts pinned packages and
+checksummed weights in `~/.aideos/voice-enhancer`. Without it the Booth uses FFmpeg for step 4 and says so in the take report.
+
+Narration made by a speech engine keeps its own cleanup setting; see [Natural narration](NATURAL_NARRATION.md).
