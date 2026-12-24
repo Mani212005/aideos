@@ -34,3 +34,23 @@
 
 The 132 files of the RoPE folder have the same SHA-1 list before and after.
 
+## Commands run and results
+
+| Command | Result | Notes |
+| --- | --- | --- |
+| `npx tsx scripts/ci.ts static` | PASS | headers, wiring, eslint, tsc, oxlint, editor build, ruff |
+| `backend/exportGate/exportGate.test.ts` | PASS (8 of 8) | one test per rule |
+| `backend/cinema/production.test.ts` | PASS (1 of 1, 65 s) | Cinema long and reel rendered, reviewed and gated |
+| Scratch canvas film (hello-scene plus a voice, words and six moves), `createRenderJob` final, long and reel | PASS | effects placed by default, gate report `finished: true` in both sidecars |
+| 21 touched test files, each with a time limit | PASS except two files | `renderJob` and `review/review` fail on this Mac exactly as on `origin/main` |
+| Full unit suite on this Mac | STOPPED | hung in `pipeline.test.ts` (`cli.ts film --script`); the same two tests hang on `origin/main` here. GitHub runs the full suite |
+
+Every failing file of the stopped run was compared with `origin/main` on the same Mac. The change caused one failure, the CLI help baseline, which gained the `gate` line. The rest also fail on main: ffmpeg without `-vsync` (assets, clips, take tools), `/private` temp paths (agentRun, envPaths), the launcher menu, caption word widths and the farm load test.
+
+## Fix attempts
+
+- CLI help baseline: 1 of 3.
+
+## Weak-test removals
+
+- None.
