@@ -69,7 +69,7 @@ def split_points(samples, rate):
 
     size = rate // 50
     count = len(samples) // size
-    level = (samples[:count * size].reshape(count, size) ** 2).mean(axis=1)
+    level = (samples[: count * size].reshape(count, size) ** 2).mean(axis=1)
     level = numpy.convolve(level, numpy.ones(5) / 5, mode="same")
     points = [0]
     while len(samples) - points[-1] > MAX_PIECE_SEC * rate:
@@ -124,7 +124,7 @@ def main():
                 gain[:fade] = torch.linspace(0, 1, fade)
             if stop < len(source):
                 gain[-fade:] = torch.linspace(1, 0, fade)
-            out[begin:end] += piece[begin - left:end - left] * gain
+            out[begin:end] += piece[begin - left : end - left] * gain
             if device == "mps":
                 torch.mps.empty_cache()
         return out, rate
