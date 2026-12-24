@@ -4,7 +4,6 @@
 import importlib.abc
 import importlib.util
 import sys
-from functools import partial
 from pathlib import Path
 
 
@@ -54,6 +53,31 @@ def compatibility(torch):
     scipy.optimize.fsolve = scalar_solution
 
 
+# Low strength keeps the owner's own voice: the enhancer restores clarity without rewriting how he sounds.
+STRENGTH = 0.1
+# The vocoder needs about 0.7 GB per second of audio, so phrases stay short enough for a shared 16 GB machine.
+MAX_PIECE_SEC = 4.5
+MIN_PIECE_SEC = 1.5
+CONTEXT_SEC = 0.3
+FADE_SEC = 0.02
+
+
+# Cut the take at its quietest moments, so no seam between restored pieces ever falls inside a word.
+def split_points(samples, rate):
+    import numpy
+
+    size = rate // 50
+    count = len(samples) // size
+    level = (samples[:count * size].reshape(count, size) ** 2).mean(axis=1)
+    level = numpy.convolve(level, numpy.ones(5) / 5, mode="same")
+    points = [0]
+    while len(samples) - points[-1] > MAX_PIECE_SEC * rate:
+        first = int((points[-1] + MIN_PIECE_SEC * rate) // size)
+        last = min(count - 1, int((points[-1] + MAX_PIECE_SEC * rate) // size))
+        points.append((first + int(level[first:last].argmin())) * size)
+    return points + [len(samples)]
+
+
 # Resolve weights explicitly so the package never invokes its download helper.
 def main():
     package = importlib.util.find_spec("resemble_enhance")
@@ -69,17 +93,37 @@ def main():
 
         compatibility(torch)
         from resemble_enhance.enhancer import inference as runtime
+        from torchaudio.functional import resample
     except ModuleNotFoundError:
         return 3
 
-    # Bound working memory while retaining the library's overlap alignment and crossfades.
-    runtime.inference = partial(runtime.inference, chunk_seconds=8.0)
     audio, sr = soundfile.read(sys.argv[1], dtype="float32")
     wav = torch.from_numpy(audio)
+    strength = float(sys.argv[3]) if len(sys.argv) > 3 else STRENGTH
 
     # Use the same solver and denoising settings on both accelerators.
     def restore(device):
-        return runtime.enhance(wav, sr, device, nfe=32, solver="midpoint", lambd=0.9, tau=0.5, run_dir=run_dir)
+        rate = 44100
+        source = resample(wav, sr, rate, lowpass_filter_width=64)
+        out = torch.zeros_like(source)
+        context, fade = int(CONTEXT_SEC * rate), int(FADE_SEC * rate)
+        cuts = split_points(source.numpy(), rate)
+        for start, stop in zip(cuts, cuts[1:]):
+            # Each phrase is restored with a little of its surroundings, then joined inside the pause.
+            left, right = max(0, start - context), min(len(source), stop + context)
+            piece, _ = runtime.enhance(source[left:right], rate, device, nfe=32, solver="midpoint",
+                                       lambd=strength, tau=0.5, run_dir=run_dir)
+            piece = piece.cpu()
+            begin, end = max(0, start - fade // 2), min(len(source), stop + fade // 2)
+            gain = torch.ones(end - begin)
+            if start > 0:
+                gain[:fade] = torch.linspace(0, 1, fade)
+            if stop < len(source):
+                gain[-fade:] = torch.linspace(1, 0, fade)
+            out[begin:end] += piece[begin - left:end - left] * gain
+            if device == "mps":
+                torch.mps.empty_cache()
+        return out, rate
 
     device = "mps" if torch.backends.mps.is_available() else "cpu"
     if device == "mps":

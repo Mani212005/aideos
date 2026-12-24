@@ -8,6 +8,10 @@ import path from "node:path";
 import { spawnSyncBounded } from "../../proc";
 import { analyzeRoom, runAudio, type RoomAnalysis, type Strength } from "./analyzeRoom";
 import { filterHasOption } from "./ffmpegCaps";
+import { readSamples, writeFloatWav } from "./sampleFiles";
+import { findPauses, hushPauses } from "./speechPauses";
+import { deEss, planTone, type ToneReport } from "./voiceTone";
+import { voiceLevels } from "./voiceContinuity";
 import { neuralEnhance, type VoiceBackend, type VoiceEngine } from "./neuralEnhance";
 
 /** adaptive follows the measured room; clean follows it but never goes lighter than moderate, so every recorded voiceover is really denoised; quiet and max-dry force the lightest and strongest cleanup. */
@@ -52,13 +56,15 @@ export function polishFilters(room: RoomAnalysis, mode: PolishMode, sourceSample
   ].join(",");
 }
 
-// Length of the first audio stream in 48 kHz samples, or undefined when FFmpeg cannot say.
+// Length of the first audio stream in 48 kHz samples, or undefined when FFmpeg cannot say. duration_ts counts in time_base units, which are samples only in some containers.
 function samplesAt48k(input: string): number | undefined {
   const result = spawnSyncBounded("ffprobe", ["-v", "error", "-select_streams", "a:0",
-    "-show_entries", "stream=duration_ts,sample_rate", "-of", "default=noprint_wrappers=1", input], { encoding: "utf8" });
-  const ts = Number(/duration_ts=(\d+)/.exec(String(result.stdout ?? ""))?.[1]);
-  const rate = Number(/sample_rate=(\d+)/.exec(String(result.stdout ?? ""))?.[1]);
-  return ts > 0 && rate > 0 ? Math.round((ts * 48000) / rate) : undefined;
+    "-show_entries", "stream=duration_ts,time_base", "-of", "default=noprint_wrappers=1", input], { encoding: "utf8" });
+  const text = String(result.stdout ?? "");
+  const ts = Number(/duration_ts=(\d+)/.exec(text)?.[1]);
+  const base = /time_base=(\d+)\/(\d+)/.exec(text);
+  const seconds = base ? (ts * Number(base[1])) / Number(base[2]) : NaN;
+  return seconds > 0 && Number.isFinite(seconds) ? Math.round(seconds * 48000) : undefined;
 }
 
 // Use constant gain for natural dynamics and catch intersample peaks at four times output rate.
@@ -77,9 +83,41 @@ export function masterFilters(gainDb: number, ceilingDb: number, softenPeaks = f
   ].join(",");
 }
 
+// Denoise only: the FFmpeg stand-in for the neural enhancer before the narration tone stage, which does all equalizing and leveling itself.
+export function denoiseFilters(room: RoomAnalysis, mode: PolishMode, sourceSamples?: number): string {
+  return polishFilters(room, mode, sourceSamples).split(",")
+    .filter((filter) => !/^(?:lowshelf|equalizer|highshelf|acompressor)=/.test(filter)).join(",");
+}
+
+// Give a cleaned voice its broadcast sound: match the measured tone to a clear narration balance, soften harsh "s" sounds, then even out loud words. Length and timing never change.
+function shapeVoice(clean: string, work: string): ToneReport {
+  const source = readSamples(clean);
+  const voice = new Float32Array(source.samples.length / source.channels);
+  for (let i = 0; i < voice.length; i++) voice[i] = source.samples[i * source.channels];
+  const tone = planTone(voice, 48000);
+  const equalized = path.join(work, "equalized.wav");
+  runAudio(["-v", "error", "-y", "-i", clean, "-af", ["highpass=f=70:p=2", ...tone.filters].join(","), "-c:a", "pcm_f32le", equalized]);
+  const { samples, channels } = readSamples(equalized);
+  const speechDb = voiceLevels(samples, 48000, channels)?.speechDb ?? -20;
+  let deEssDb = 0;
+  for (let c = 0; c < channels; c++) {
+    const one = channels === 1 ? samples : samples.filter((_, i) => i % channels === c);
+    const soft = deEss(one, 48000, speechDb);
+    deEssDb = Math.max(deEssDb, soft.maxReductionDb);
+    for (let i = 0; i < soft.samples.length; i++) samples[i * channels + c] = soft.samples[i];
+  }
+  // Restoring and lifting the voice also lifts what is left in the pauses, so they are brought down to one steady level again.
+  writeFloatWav(hushPauses(samples, 48000, channels, findPauses(samples, 48000, channels)).samples, channels, equalized);
+  // The threshold follows the voice, so a quiet and a loud recording are leveled alike; makeup=1 adds no gain of its own.
+  const threshold = Math.min(1, Math.max(0.001, 10 ** ((speechDb - 7) / 20)));
+  runAudio(["-v", "error", "-y", "-i", equalized, "-af",
+    `acompressor=threshold=${threshold}:ratio=2.5:knee=6:attack=12:release=150:detection=rms:makeup=1`, "-c:a", "pcm_f32le", clean]);
+  return { gainsDb: tone.gainsDb, deEssDb };
+}
+
 // Verify the decoded delivery file, compensating for lossy overshoot before publishing it.
 // originalRoom is the analysis of the uncut take: shortened pauses hide the room, so its noise floor and strength come from the take as recorded.
-export function studioPolish(input: string, output: string, mode: PolishMode = "adaptive", originalLraLu?: number, engine: VoiceEngine = "auto", originalRoom?: RoomAnalysis) {
+export function studioPolish(input: string, output: string, mode: PolishMode = "adaptive", originalLraLu?: number, engine: VoiceEngine = "auto", originalRoom?: RoomAnalysis, narration = false) {
   const source = fs.realpathSync(input);
   const target = path.resolve(output);
   if (fs.existsSync(target) && fs.realpathSync(target) === source) throw new Error("Choose a separate output file");
@@ -98,14 +136,15 @@ export function studioPolish(input: string, output: string, mode: PolishMode = "
     const device = neural.device;
     if (!device) {
       runAudio(["-v", "error", "-i", source, "-map", "0:a:0", "-map_metadata", "-1",
-        "-af", polishFilters(room, mode, samplesAt48k(source)), "-c:a", "pcm_f32le", clean]);
+        "-af", (narration ? denoiseFilters : polishFilters)(room, mode, samplesAt48k(source)), "-c:a", "pcm_f32le", clean]);
     }
-    // Give the restored voice extra peak headroom and skip all tonal and dynamics processing.
-    const targetLufs = device ? -15 : -14;
+    const tone = narration ? shapeVoice(clean, work) : undefined;
+    // Give the restored or shaped voice extra peak headroom.
+    const targetLufs = device || narration ? -15 : -14;
     const measured = analyzeRoom(clean);
     let gain = targetLufs - measured.integratedLufs;
     let ceiling = extension === ".mp3" ? -1.5 : -1.1;
-    const softenPeaks = !device && measured.truePeakDbtp + gain > ceiling + 3;
+    const softenPeaks = !device && !narration && measured.truePeakDbtp + gain > ceiling + 3;
     const best = path.join(work, "verified" + extension);
     let closest: RoomAnalysis | undefined;
     let bestError = Infinity;
@@ -146,7 +185,7 @@ export function studioPolish(input: string, output: string, mode: PolishMode = "
     if (!closest) throw new Error("Encoded audio exceeds the -1 dBTP safety ceiling");
     fs.renameSync(best, target);
     const backend: VoiceBackend = device ?? "ffmpeg";
-    return { before, after: closest, strength, backend, ...(neural.skipped ? { neuralSkipped: neural.skipped } : {}) };
+    return { before, after: closest, strength, backend, ...(tone ? { tone } : {}), ...(neural.skipped ? { neuralSkipped: neural.skipped } : {}) };
   } finally {
     fs.rmSync(work, { recursive: true, force: true });
   }

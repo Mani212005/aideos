@@ -4,7 +4,7 @@
 
 - **Date**: 2026-12-24
 - **Branch / PR**: fm/aideos-voice-cleaner (PR URL added by the pipeline)
-- **Scope**: Feature Map row "Voice Booth (takes, Use for <film>, kept narration, captions status, voice cleanup)": `backend/preview/voiceBoothRoutes.ts`, `backend/audio/voiceBooth/` (autoTrim, studioPolish, neuralEnhance, localWhisper, new voiceContinuity and ffmpegCaps), `editor/src/components/VoiceBoothModal.tsx`, `aideos voice-clean` (`--keep-timing`, `--no-continuity`)
+- **Scope**: Feature Map row "Voice Booth (takes, Use for <film>, kept narration, captions status, voice cleanup)": `backend/preview/voiceBoothRoutes.ts`, `backend/audio/voiceBooth/` (autoTrim, studioPolish, neuralEnhance, localWhisper, new voiceContinuity and ffmpegCaps), `editor/src/components/VoiceBoothModal.tsx`, `aideos voice-clean` (`--keep-timing`)
 - **Risk tier**: Medium (changes how every Booth take is processed and adds a route; originals are only read; no render, review or golden path touched)
 
 ## Reliability checklist

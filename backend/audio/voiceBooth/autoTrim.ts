@@ -10,11 +10,14 @@ import { execFileSyncBounded } from "../../proc";
 import { analyzeRoom, runAudio } from "./analyzeRoom";
 import { localWhisper, localWhisperStatus } from "./localWhisper";
 import type { VoiceEngine } from "./neuralEnhance";
+import { readSamples, writeFloatWav } from "./sampleFiles";
+import { findPauses, hushPauses } from "./speechPauses";
 import { studioPolish, type PolishMode } from "./studioPolish";
 import { planTrim, RATE, transcriptWords, type KeptSegment, type Span, type Transcript, type TrimReport } from "./trimPlan";
 import { improveContinuity, mapSpansThroughEdit, measureCleanliness, type CleanlinessMetrics } from "./voiceContinuity";
 
 export type { TrimReport, Transcript, KeptSegment } from "./trimPlan";
+export { readSamples } from "./sampleFiles";
 export interface TrimOptions {
   transcript?: Transcript;
   expectedLines?: string[];
@@ -24,6 +27,8 @@ export interface TrimOptions {
   engine?: VoiceEngine;
   /** Make no cut at all, so the output keeps the source timing exactly (for a narration a film is already timed to). */
   keepTiming?: boolean;
+  /** Full narration treatment (Voice Booth and film narration): quiet pauses of natural length and a broadcast voice tone. */
+  narration?: boolean;
 }
 
 // Retain the explicit offline Python fallback for installations without whisper.cpp.
@@ -56,28 +61,6 @@ function scan(source: string, wav: string): { duration: number; silence: Span[] 
   }
   if (silence.some((gap) => gap.start === 0 && duration - gap.end < 1 / RATE)) throw new Error("Recording is silent");
   return { duration, silence };
-}
-
-// Reads the first audio stream of a local file as interleaved float samples at 48 kHz, plus its channel count.
-export function readSamples(file: string): { samples: Float32Array; channels: number } {
-  const channels = Number(execFileSyncBounded("ffprobe", ["-v", "error", "-select_streams", "a:0",
-    "-show_entries", "stream=channels", "-of", "csv=p=0", file], { encoding: "utf8" }));
-  if (!Number.isInteger(channels) || channels < 1) throw new Error("Could not read the channel count of the recording");
-  const bytes = execFileSyncBounded("ffmpeg", ["-v", "error", "-i", file, "-map", "0:a:0", "-ar", String(RATE), "-f", "f32le", "-"],
-    { encoding: "buffer", maxBuffer: 2 * 1024 * 1024 * 1024 });
-  const copy = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.length - (bytes.length % 4));
-  return { samples: new Float32Array(copy), channels };
-}
-
-// Writes interleaved float samples as a 48 kHz float WAV.
-function writeFloatWav(samples: Float32Array, channels: number, wav: string): void {
-  const raw = `${wav}.f32`;
-  fs.writeFileSync(raw, Buffer.from(samples.buffer, samples.byteOffset, samples.byteLength));
-  try {
-    runAudio(["-v", "error", "-f", "f32le", "-ar", String(RATE), "-ac", String(channels), "-i", raw, "-c:a", "pcm_f32le", wav]);
-  } finally {
-    fs.rmSync(raw, { force: true });
-  }
 }
 
 // Chain sample-accurate linear crossfades, avoiding gain spikes on correlated material.
@@ -115,8 +98,11 @@ export function autoTrim(input: string, output: string, options: TrimOptions = {
     const local = autoWhisper ? localWhisper(decoded, duration, silence) : undefined;
     const transcript = options.transcript ?? local ?? (options.whisper ? whisperTranscript(decoded) : []);
     const words = transcriptWords(transcript, duration);
+    const { samples, channels } = readSamples(decoded);
+    const pauses = options.narration ? findPauses(samples, RATE, channels) : [];
     // Cuts come from the pauses of the recording as it was; keepTiming makes none at all.
-    const report = options.keepTiming ? planTrim(duration, [], []) : planTrim(duration, words, silence, options.expectedLines);
+    const report = options.keepTiming ? planTrim(duration, [], [])
+      : planTrim(duration, words, silence, options.expectedLines, pauses.length ? pauses : undefined);
     if (options.keepTiming) report.keptTiming = true;
     report.transcriptSource = options.transcript !== undefined ? "supplied" : local ? "whisper-cli"
       : options.whisper ? "faster-whisper" : "silence-only";
@@ -125,13 +111,14 @@ export function autoTrim(input: string, output: string, options: TrimOptions = {
     }
     // Room tone over digital gaps and lowered breaths, always, on a scratch copy of the decoded take.
     let wav = decoded;
-    const { samples, channels } = readSamples(decoded);
     const continuity = improveContinuity(samples, RATE, channels, words);
     report.continuity = continuity.report;
     report.breaths = continuity.breaths.map(({ start, end }) => ({ start, end }));
-    if (continuity.report.breathsLowered > 0 || continuity.report.digitalGapsFilled > 0) {
+    const hush = hushPauses(continuity.samples, RATE, channels, pauses);
+    if (hush.hushed > 0) report.hushedPauses = { count: hush.hushed, maxReductionDb: Number(hush.maxReductionDb.toFixed(1)) };
+    if (continuity.report.breathsLowered > 0 || continuity.report.digitalGapsFilled > 0 || hush.hushed > 0) {
       wav = path.join(work, "continuity.wav");
-      writeFloatWav(continuity.samples, channels, wav);
+      writeFloatWav(hush.samples, channels, wav);
     }
     const edit = path.join(work, options.polish ? "trim.wav" : "trim" + ext);
     const codec = options.polish ? ["pcm_f32le"] : ext === ".mp3" ? ["libmp3lame", "-b:a", "256k"] : ["pcm_s24le"];
@@ -148,8 +135,9 @@ export function autoTrim(input: string, output: string, options: TrimOptions = {
     if (options.polish) {
       // Shortened pauses hide the room and change the R128 windows: measure both on the uncut take.
       const original = report.trimmedSilenceSec > 0 ? analyzeRoom(wav) : undefined;
-      const polished = studioPolish(edit, target, options.mode, original?.lraLu, options.engine, original);
+      const polished = studioPolish(edit, target, options.mode, original?.lraLu, options.engine, original, options.narration);
       report.polishBackend = polished.backend;
+      if (polished.tone) report.tone = polished.tone;
       if (polished.neuralSkipped) report.neuralSkipped = polished.neuralSkipped;
       if (polished.backend === "ffmpeg") report.polishStrength = polished.strength;
     } else fs.renameSync(edit, target);
@@ -177,7 +165,7 @@ export function cleanBoothTake(
   const cleaned = path.join(path.dirname(target), `.${path.basename(target, ".wav")}.cleaning.wav`);
   try {
     const report = autoTrim(input, cleaned, {
-      polish: true, engine: "auto", mode: options.room === "busy" ? "max-dry" : "clean",
+      polish: true, narration: true, engine: "auto", mode: options.room === "busy" ? "max-dry" : "clean",
       whisper: options.whisper, keepTiming: options.keepTiming,
     });
     runAudio(["-v", "error", "-y", "-i", cleaned, "-af", "aresample=48000:dither_method=triangular",

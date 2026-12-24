@@ -4,7 +4,7 @@
  * Used by: editor/vite.config.ts and backend/voiceBoothRoutes.test.ts.
  */
 
-import { spawn, spawnSync } from "node:child_process";
+import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
@@ -155,16 +155,27 @@ function defaultCleanupChild(): VoiceCleanupChild {
   };
 }
 
+// Stops a detached child and everything it started; falls back to the child alone when it has no group of its own.
+function stopProcessGroup(child: ChildProcess): void {
+  try {
+    if (child.pid && process.platform !== "win32") process.kill(-child.pid, "SIGKILL");
+    else child.kill("SIGKILL");
+  } catch {
+    child.kill("SIGKILL");
+  }
+}
+
 // Runs a program without blocking the event loop and resolves with its stdout; rejects with its stderr on failure or with a plain timeout message.
 function runAsync(program: string, args: string[], timeoutMs: number, label: string): Promise<string> {
   return new Promise((resolve, reject) => {
-    const child = spawn(program, args, { cwd: REPO_ROOT, stdio: ["ignore", "pipe", "pipe"] });
+    // The launcher (tsx) starts the real worker as a grandchild, so the whole process group is stopped on a timeout.
+    const child = spawn(program, args, { cwd: REPO_ROOT, stdio: ["ignore", "pipe", "pipe"], detached: process.platform !== "win32" });
     const stdout: Buffer[] = [];
     const stderr: Buffer[] = [];
     let timedOut = false;
     const timer = setTimeout(() => {
       timedOut = true;
-      child.kill("SIGKILL");
+      stopProcessGroup(child);
     }, timeoutMs);
     child.stdout.on("data", (chunk: Buffer) => stdout.push(chunk));
     child.stderr.on("data", (chunk: Buffer) => stderr.push(chunk));
@@ -460,6 +471,9 @@ function createTakeDir(takesRoot: string, takeKind: "long" | "short"): { takeId:
 /** Thrown when the take to attach does not exist, so the route answers 404 instead of 400. */
 export class VoiceBoothTakeNotFoundError extends Error {}
 
+/** The pipeline writes a narration and its timings in one run, so they are at most this far apart. */
+const TIMING_WRITE_TOLERANCE_MS = 60_000;
+
 /** Timing files a film carries beside one narration; the earlier ones are kept with it before they are replaced. */
 const NARRATION_COMPANIONS = ["voiceover_words.json", "captions.vtt"] as const;
 
@@ -493,6 +507,16 @@ function cleanedFromCurrentNarration(takeDir: string, dest: string, master: stri
   } catch {
     return false;
   }
+}
+
+// True when no timing file is clearly older than the narration. Earlier Booth versions replaced voiceover.wav without a log entry and left the old timings behind, which shows as a narration newer than its timings.
+function timingsNotOlderThanNarration(destDir: string, narration: string): boolean {
+  if (!fs.existsSync(narration)) return false;
+  const written = fs.statSync(narration).mtimeMs;
+  return NARRATION_COMPANIONS.every((name) => {
+    const file = path.join(destDir, name);
+    return fs.existsSync(file) && fs.statSync(file).mtimeMs >= written - TIMING_WRITE_TOLERANCE_MS;
+  });
 }
 
 // Number of words in a saved voiceover_words.json, or undefined when it cannot be read.
@@ -547,7 +571,9 @@ export function attachVoiceBoothTake(
   // A take cleaned from exactly this narration without any cut keeps its timing, so the timings beside it still fit,
   // but only when those timing files belong to that narration: an earlier attach that left them out of date means they do not.
   const lastHere = lastAttachFor(logPath, rel(dest));
-  const companionsFitDest = !lastHere || lastHere.captions?.status === "saved" || lastHere.captions?.status === "kept";
+  const companionsFitDest = lastHere
+    ? lastHere.captions?.status === "saved" || lastHere.captions?.status === "kept"
+    : timingsNotOlderThanNarration(destDir, dest);
   const timingKept = !alreadyAttached && companionsFitDest && cleanedFromCurrentNarration(takeDir, dest, master)
     && NARRATION_COMPANIONS.every((name) => fs.existsSync(path.join(destDir, name)));
 
@@ -583,7 +609,12 @@ export function attachVoiceBoothTake(
   let captions: VoiceBoothCaptionStatus;
   if (timingKept) {
     const wordCount = countSavedWords(path.join(destDir, "voiceover_words.json"));
-    captions = {
+    // Timings saved for a new recording fit this copy too, but the film was not re-timed to that recording.
+    captions = lastHere?.captions?.status === "saved" ? {
+      status: "saved",
+      ...(wordCount !== undefined ? { wordCount } : {}),
+      message: savedTimingsMessage(wordCount ?? 0, true),
+    } : {
       status: "kept",
       ...(wordCount !== undefined ? { wordCount } : {}),
       message: "This cleaned narration keeps the exact timing of the narration it replaces, so its word timings and captions.vtt were kept and still match. "
