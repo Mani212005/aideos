@@ -64,14 +64,14 @@ export async function ffmpegLog(args: string[], code: AssetRefusalCode, what: st
 
 let filterNames: Set<string> | null = null;
 
-/** True when the host's ffmpeg has the named filter (the list is read once). */
+/** True when the host's ffmpeg has the named filter (the list is read once). Its flags column is three wide in older ffmpeg and two wide in ffmpeg 9. */
 export function ffmpegHasFilter(name: string): boolean {
   if (!filterNames) {
     const result = spawnSyncBounded("ffmpeg", ["-hide_banner", "-filters"], { encoding: "utf8", maxBuffer: 4 * 1024 * 1024 });
     filterNames = new Set(
       String(result.stdout ?? "")
         .split("\n")
-        .map((line) => /^\s*[A-Z.]{3}\s+(\S+)\s/.exec(line)?.[1])
+        .map((line) => /^\s*[A-Z.]{2,3}\s+(\S+)\s/.exec(line)?.[1])
         .filter((value): value is string => Boolean(value)),
     );
   }
@@ -80,11 +80,11 @@ export function ffmpegHasFilter(name: string): boolean {
 
 let frameSyncArgs: string[] | null = null;
 
-/** The ffmpeg arguments that keep every frame at its own time (no duplicated or dropped frame): `-fps_mode passthrough` where the host knows it, else `-vsync passthrough`. */
+/** The ffmpeg arguments that keep every frame at its own time (no duplicated or dropped frame): `-fps_mode passthrough` where the host knows it (ffmpeg 9 lists it as `-fps_mode[:<stream_spec>]`), else `-vsync passthrough`. */
 export function passthroughFrames(): string[] {
   if (!frameSyncArgs) {
     const result = spawnSyncBounded("ffmpeg", ["-hide_banner", "-h", "full"], { encoding: "utf8", maxBuffer: 16 * 1024 * 1024 });
-    frameSyncArgs = /(^|\n)-fps_mode\s/.test(String(result.stdout ?? "")) ? ["-fps_mode", "passthrough"] : ["-vsync", "passthrough"];
+    frameSyncArgs = /(^|\n)-fps_mode[\s[]/.test(String(result.stdout ?? "")) ? ["-fps_mode", "passthrough"] : ["-vsync", "passthrough"];
   }
   return frameSyncArgs;
 }
