@@ -8,6 +8,9 @@ import { detectFillers } from "../../editContext/detectFillers";
 import type { TranscribedWord } from "../../transcribe";
 
 import type { VoiceBackend } from "./neuralEnhance";
+import type { ToneReport } from "./voiceTone";
+import { pauseCuts } from "./speechPauses";
+import type { ContinuityReport } from "./voiceContinuity";
 
 export const RATE = 48000;
 const FADE = 1200;
@@ -25,7 +28,23 @@ export interface KeptSegment extends Span {
 }
 export interface TrimReport {
   polishBackend?: VoiceBackend;
+  /** Cleanup strength the FFmpeg polish chose from the measured room (absent for neural polish or no polish). */
+  polishStrength?: "quiet" | "moderate" | "noisy-room";
+  /** Why the neural enhancer did not run when polish fell back to FFmpeg. */
+  neuralSkipped?: string;
   transcriptSource?: "supplied" | "whisper-cli" | "faster-whisper" | "silence-only";
+  /** Why local whisper-cli alignment did not run when the edit used pauses only. */
+  whisperSkipped?: string;
+  /** Room tone and breath work done before the edit. */
+  continuity?: ContinuityReport;
+  /** Pauses between phrases turned down to the room floor, and by how much at most. */
+  hushedPauses?: { count: number; maxReductionDb: number };
+  /** Tone, sibilance and level work done on the voice after denoising. */
+  tone?: ToneReport;
+  /** Breaths found in the source, in source seconds (map them through keptSegments for the output). */
+  breaths?: Span[];
+  /** True when no cut was made, so the output keeps the source's exact timing. */
+  keptTiming?: boolean;
   rawDurationSec: number;
   cleanedDurationSec: number;
   removedFillers: number;
@@ -141,7 +160,10 @@ function compressPauses(speech: Span[], silence: Span[]): Span[] {
 }
 
 // Compress gaps to 215 ms after the 25 ms overlap and account for each sample once.
-export function planTrim(duration: number, words: TranscribedWord[], silence: Span[], expectedLines: string[] = []): TrimReport {
+// With phrase pauses, each pause gets its natural length for the punctuation before it instead.
+export function planTrim(
+  duration: number, words: TranscribedWord[], silence: Span[], expectedLines: string[] = [], phrasePauses?: Span[],
+): TrimReport {
   // Normalize drawn-out vocal hesitations without changing the shared detector's vocabulary.
   const fillers = detectFillers(words.map((item) =>
     /^(?:u+h+|u+m+|h+m+|m{2,}|a+h+|e+r+|e+h+|erm+)$/i.test(normalize(item.word))
@@ -149,7 +171,7 @@ export function planTrim(duration: number, words: TranscribedWord[], silence: Sp
   const excluded = new Set(fillers.flatMap((item) => [item.startIndex, item.endIndex]));
   const retakes = detectRetakes(words.filter((_, index) => !excluded.has(index)), expectedLines);
   const speechCuts = union([...fillers, ...retakes]);
-  const cuts = compressPauses(speechCuts, silence);
+  const cuts = phrasePauses ? pauseCuts(phrasePauses, speechCuts, words, duration, FADE / RATE) : compressPauses(speechCuts, silence);
   const keptSegments: KeptSegment[] = [];
   let cursor = 0;
   let output = 0;

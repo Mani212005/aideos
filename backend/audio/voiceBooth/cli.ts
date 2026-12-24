@@ -1,11 +1,12 @@
 /**
- * File Description: Register local voice cleanup and polish commands with preview reports.
- * Inputs and outputs: CLI file arguments and cleanup mode -> mastered audio and optional metrics.
- * Used by: backend/cli.ts.
+ * File Description: Register local voice cleanup and polish commands with preview reports, including the hidden Booth mode the Studio runs in a child process.
+ * Inputs and outputs: CLI file arguments and cleanup mode -> mastered audio and optional metrics (with --booth-room: a 16-bit master plus one JSON report of what ran and the measured before/after levels on stdout).
+ * Used by: backend/cli.ts and backend/preview/voiceBoothRoutes.ts (spawns `voice-clean --booth-room`).
  */
 import fs from "node:fs";
 import type { VoiceEngine } from "./neuralEnhance";
-import { autoTrim } from "./autoTrim";
+import { autoTrim, cleanBoothTake } from "./autoTrim";
+import { setupEnhancer } from "./setupEnhancer";
 import { scriptSplit } from "./scriptSplit";
 import path from "node:path";
 import { Option, type Command } from "commander";
@@ -29,22 +30,44 @@ export function registerVoicePolish(program: Command): void {
     .option("--whisper", "require local recognition, allowing cached faster-whisper as fallback")
     .option("--no-whisper", "disable automatic local whisper-cli recognition")
     .option("--polish", "master the cleaned audio for broadcast")
+    .option("--keep-timing", "make no cuts, so the output keeps the input timing exactly (for a narration a film is timed to)")
     .addOption(new Option("--engine <engine>", "local enhancement engine").choices(["auto", "ffmpeg", "neural"]).default("auto"))
     .addOption(new Option("--mode <mode>", "polish strength").choices(["adaptive", "quiet", "max-dry"]).default("adaptive"))
     .option("--report", "print the edit map and optional reading decks as JSON")
+    // The Studio Voice Booth runs this in a child process so its server never blocks; not a user option.
+    .addOption(new Option("--booth-room <room>", "Voice Booth cleanup for this room").choices(["quiet", "busy"]).hideHelp())
     .action((input: string, options: { out: string; script?: string; words?: string; whisper?: boolean;
-      polish?: boolean; mode: PolishMode; engine: VoiceEngine; report?: boolean }) => {
+      polish?: boolean; mode: PolishMode; engine: VoiceEngine; report?: boolean; keepTiming?: boolean; boothRoom?: "quiet" | "busy" }) => {
       const cwd = environment.AIDEOS_CALLER_CWD || callerWorkingDirectory();
+      const output = path.resolve(cwd, options.out);
+      if (options.boothRoom) {
+        const booth = cleanBoothTake(path.resolve(cwd, input), output, {
+          room: options.boothRoom, whisper: options.whisper, keepTiming: options.keepTiming,
+        });
+        console.log(JSON.stringify(booth));
+        return;
+      }
       const decks = options.script ? scriptSplit(fs.readFileSync(path.resolve(cwd, options.script), "utf8")) : undefined;
       const transcript = options.words ? JSON.parse(fs.readFileSync(path.resolve(cwd, options.words), "utf8")) : undefined;
-      const output = path.resolve(cwd, options.out);
       const report = autoTrim(path.resolve(cwd, input), output, {
         transcript, expectedLines: decks?.longDeck.map((line) => line.text), whisper: options.whisper,
-        polish: options.polish, mode: options.mode, engine: options.engine,
+        polish: options.polish, mode: options.mode, engine: options.engine, keepTiming: options.keepTiming,
       });
       if (options.report) console.log(JSON.stringify({ ...report, ...decks }, null, 2));
       else console.log(`Voice Booth ${report.rawDurationSec.toFixed(2)}s -> ${report.cleanedDurationSec.toFixed(2)}s (${output})`);
-      if (report.transcriptSource === "silence-only") console.error("Silence only. Local Whisper disabled or unavailable.");
+      if (report.transcriptSource === "silence-only" && !report.keptTiming) {
+        console.error(`Silence only: ${report.whisperSkipped ?? "local Whisper disabled or unavailable"}.`);
+      }
+      if (report.continuity) {
+        const c = report.continuity;
+        console.error(`Room tone filled ${c.roomToneFilledSec.toFixed(2)}s in ${c.digitalGapsFilled} gap(s); lowered ${c.breathsLowered} breath(s).`);
+      }
+      if (report.neuralSkipped) console.error(`Polished with FFmpeg: ${report.neuralSkipped}.`);
+    });
+  program.command("voice-setup")
+    .description("Install the local neural voice enhancer the Voice Booth uses (about 1.7 GB, stays on this machine)")
+    .action(async () => {
+      console.log(`Voice enhancer ready in ${await setupEnhancer()}`);
     });
   program.command("voice-polish <input>")
     .description("Clean and master speech for broadcast at 48 kHz")

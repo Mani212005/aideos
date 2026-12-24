@@ -1,19 +1,23 @@
 /**
- * File Description: Render a non-destructive spoken recording edit with short crossfades.
- * Inputs and outputs: Local media, timing hints and polish options -> WAV or MP3 and source-to-preview map.
- * Used by: voice-clean and Voice Booth preview callers.
+ * File Description: Render a non-destructive spoken recording edit: room tone over digital gaps, lowered breaths, crossfaded cuts and optional mastering. The input is never written.
+ * Inputs and outputs: Local media, timing hints and polish options -> WAV or MP3, source-to-output map and a report of what really ran.
+ * Used by: aideos voice-clean, the Studio Voice Booth (backend/preview/voiceBoothRoutes.ts) and its film-narration cleanup.
  */
 import fs from "node:fs";
 import path from "node:path";
 import { environment } from "../../env";
 import { execFileSyncBounded } from "../../proc";
 import { analyzeRoom, runAudio } from "./analyzeRoom";
-import { localWhisper } from "./localWhisper";
+import { localWhisper, localWhisperStatus } from "./localWhisper";
 import type { VoiceEngine } from "./neuralEnhance";
+import { readSamples, writeFloatWav } from "./sampleFiles";
+import { findPauses, hushPauses } from "./speechPauses";
 import { studioPolish, type PolishMode } from "./studioPolish";
 import { planTrim, RATE, transcriptWords, type KeptSegment, type Span, type Transcript, type TrimReport } from "./trimPlan";
+import { improveContinuity, mapSpansThroughEdit, measureCleanliness, type CleanlinessMetrics } from "./voiceContinuity";
 
 export type { TrimReport, Transcript, KeptSegment } from "./trimPlan";
+export { readSamples } from "./sampleFiles";
 export interface TrimOptions {
   transcript?: Transcript;
   expectedLines?: string[];
@@ -21,6 +25,10 @@ export interface TrimOptions {
   polish?: boolean;
   mode?: PolishMode;
   engine?: VoiceEngine;
+  /** Make no cut at all, so the output keeps the source timing exactly (for a narration a film is already timed to). */
+  keepTiming?: boolean;
+  /** Full narration treatment (Voice Booth and film narration): quiet pauses of natural length and a broadcast voice tone. */
+  narration?: boolean;
 }
 
 // Retain the explicit offline Python fallback for installations without whisper.cpp.
@@ -84,15 +92,34 @@ export function autoTrim(input: string, output: string, options: TrimOptions = {
   fs.mkdirSync(path.dirname(target), { recursive: true });
   const work = fs.mkdtempSync(path.join(path.dirname(target), ".voice-clean-"));
   try {
-    const wav = path.join(work, "source.wav");
-    const { duration, silence } = scan(source, wav);
-    const local = options.transcript === undefined && options.whisper !== false
-      ? localWhisper(wav, duration, silence) : undefined;
-    const transcript = options.transcript ?? local ?? (options.whisper ? whisperTranscript(wav) : []);
+    const decoded = path.join(work, "source.wav");
+    const { duration, silence } = scan(source, decoded);
+    const autoWhisper = options.transcript === undefined && options.whisper !== false;
+    const local = autoWhisper ? localWhisper(decoded, duration, silence) : undefined;
+    const transcript = options.transcript ?? local ?? (options.whisper ? whisperTranscript(decoded) : []);
     const words = transcriptWords(transcript, duration);
-    const report = planTrim(duration, words, silence, options.expectedLines);
+    const { samples, channels } = readSamples(decoded);
+    const pauses = options.narration ? findPauses(samples, RATE, channels, words) : [];
+    // Cuts come from the pauses of the recording as it was; keepTiming makes none at all.
+    const report = options.keepTiming ? planTrim(duration, [], [])
+      : planTrim(duration, words, silence, options.expectedLines, pauses.length ? pauses : undefined);
+    if (options.keepTiming) report.keptTiming = true;
     report.transcriptSource = options.transcript !== undefined ? "supplied" : local ? "whisper-cli"
       : options.whisper ? "faster-whisper" : "silence-only";
+    if (report.transcriptSource === "silence-only") {
+      report.whisperSkipped = autoWhisper ? localWhisperStatus().reason ?? "whisper-cli was not used" : "local recognition was turned off";
+    }
+    // Room tone over digital gaps and lowered breaths, always, on a scratch copy of the decoded take.
+    let wav = decoded;
+    const continuity = improveContinuity(samples, RATE, channels, words);
+    report.continuity = continuity.report;
+    report.breaths = continuity.breaths.map(({ start, end }) => ({ start, end }));
+    const hush = hushPauses(continuity.samples, RATE, channels, pauses);
+    if (hush.hushed > 0) report.hushedPauses = { count: hush.hushed, maxReductionDb: Number(hush.maxReductionDb.toFixed(1)) };
+    if (continuity.report.breathsLowered > 0 || continuity.report.digitalGapsFilled > 0 || hush.hushed > 0) {
+      wav = path.join(work, "continuity.wav");
+      writeFloatWav(hush.samples, channels, wav);
+    }
     const edit = path.join(work, options.polish ? "trim.wav" : "trim" + ext);
     const codec = options.polish ? ["pcm_f32le"] : ext === ".mp3" ? ["libmp3lame", "-b:a", "256k"] : ["pcm_s24le"];
     const graph = stitchGraph(report.keptSegments);
@@ -106,11 +133,54 @@ export function autoTrim(input: string, output: string, options: TrimOptions = {
     runAudio(["-v", "error", "-i", wav, ...filters,
       "-map", `[mix${report.keptSegments.length - 1}]`, "-c:a", ...codec, edit]);
     if (options.polish) {
-      const originalRange = report.trimmedSilenceSec > 0 ? analyzeRoom(wav).lraLu : undefined;
-      report.polishBackend = studioPolish(edit, target, options.mode, originalRange, options.engine).backend;
+      // Shortened pauses hide the room and change the R128 windows: measure both on the uncut take.
+      const original = report.trimmedSilenceSec > 0 ? analyzeRoom(wav) : undefined;
+      const polished = studioPolish(edit, target, options.mode, original?.lraLu, options.engine, original, options.narration);
+      report.polishBackend = polished.backend;
+      if (polished.tone) report.tone = polished.tone;
+      if (polished.neuralSkipped) report.neuralSkipped = polished.neuralSkipped;
+      if (polished.backend === "ffmpeg") report.polishStrength = polished.strength;
     } else fs.renameSync(edit, target);
     return report;
   } finally {
     fs.rmSync(work, { recursive: true, force: true });
+  }
+}
+
+/** One Booth cleanup: what ran, and the raw take and master measured the same way. */
+export interface BoothCleanResult {
+  report: TrimReport;
+  measured: { raw: CleanlinessMetrics; master: CleanlinessMetrics };
+}
+
+// The Voice Booth's whole cleanup for one take: autoTrim with polish (quiet room: never lighter than moderate, busy room: strongest),
+// a 48 kHz mono 16-bit master (the narration format films read), and raw and master measured alike. The input is only read.
+export function cleanBoothTake(
+  input: string,
+  output: string,
+  options: { room: "quiet" | "busy"; whisper?: boolean; keepTiming?: boolean },
+): BoothCleanResult {
+  if (path.extname(output).toLowerCase() !== ".wav") throw new Error("The Booth master must be a .wav file");
+  const target = path.resolve(output);
+  const cleaned = path.join(path.dirname(target), `.${path.basename(target, ".wav")}.cleaning.wav`);
+  try {
+    const report = autoTrim(input, cleaned, {
+      polish: true, narration: true, engine: "auto", mode: options.room === "busy" ? "max-dry" : "clean",
+      whisper: options.whisper, keepTiming: options.keepTiming,
+    });
+    runAudio(["-v", "error", "-y", "-i", cleaned, "-af", "aresample=48000:dither_method=triangular",
+      "-ac", "1", "-c:a", "pcm_s16le", target]);
+    const breaths = report.breaths ?? [];
+    const raw = readSamples(input);
+    const master = readSamples(target);
+    return {
+      report,
+      measured: {
+        raw: measureCleanliness(raw.samples, RATE, raw.channels, breaths),
+        master: measureCleanliness(master.samples, RATE, master.channels, mapSpansThroughEdit(breaths, report.keptSegments)),
+      },
+    };
+  } finally {
+    fs.rmSync(cleaned, { force: true });
   }
 }

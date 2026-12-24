@@ -1,6 +1,6 @@
 /**
- * File Description: Guided 4-step Long-to-Short Voice Booth pop-up modal with hands-free continuous voice-tracking teleprompter, WPM cadence fallback, 48 kHz studio mic capture, and Raw vs Studio Master preview.
- * Inputs and outputs: Open film metadata, readOnly flag, and toast callback -> every take saved under its own name, and the film's narration changed only by the explicit "Use for <film>" action.
+ * File Description: Guided 4-step Long-to-Short Voice Booth pop-up modal with hands-free continuous voice-tracking teleprompter, WPM cadence fallback, 48 kHz studio mic capture, Raw vs Studio Master preview with what the cleanup really did and measured before/after levels, and a cleaned copy of the film's current narration.
+ * Inputs and outputs: Open film metadata, readOnly flag, and toast callback -> every take (and every cleaned narration copy) saved under its own name, and the film's narration changed only by the explicit "Use for <film>" action.
  * Used by: editor/src/App.tsx.
  */
 
@@ -27,11 +27,22 @@ import {
 } from "../utils/voiceBoothSplitter";
 import { advanceWordCursor, tokenizeDeck, type TeleprompterToken } from "../utils/teleprompterTracker";
 
-/** Processed audio result returned from POST /api/voice-booth/process. The film's narration is not touched. */
+/** Measured cleanliness of one file (noise floor, breath level, cut discontinuity) as the server reports it. */
+interface MeasuredAudio {
+  noiseBelowSpeechDb: number;
+  breathBelowSpeechDb: number | null;
+  breathsMeasured: number;
+  digitalSilenceSec: number;
+  noiseSwitches: number;
+  hardCuts: number;
+}
+
+/** Processed audio result returned from POST /api/voice-booth/process or /clean-narration. The film's narration is not touched. */
 interface ProcessedTake {
   filmId: string;
   takeId: string;
   takeKind: "long" | "short";
+  source: "recording" | "film-narration";
   rawUrl: string;
   masterUrl: string;
   metrics: {
@@ -41,6 +52,16 @@ interface ProcessedTake {
     roomNoiseMode: "quiet" | "busy";
     integratedLufs: number;
     truePeakDbtp: number;
+    cleanup: {
+      denoise: "neural" | "ffmpeg";
+      neuralDevice?: "mps" | "cpu";
+      ffmpegStrength?: string;
+      neuralSkipped?: string;
+      alignment: "whisper-cli" | "none";
+      keptTiming: boolean;
+      steps: string[];
+    };
+    measured: { raw: MeasuredAudio; master: MeasuredAudio };
   };
 }
 
@@ -52,7 +73,7 @@ interface AttachResult {
   attachedPath: string;
   alreadyAttached: boolean;
   keptPreviousPath: string | null;
-  captions: { status: "saved" | "out-of-date"; wordCount?: number; message: string };
+  captions: { status: "saved" | "kept" | "out-of-date"; wordCount?: number; message: string };
 }
 
 /** Minimal browser Web Speech API interface for hands-free live voice tracking. */
@@ -398,6 +419,36 @@ export function VoiceBoothModal({
     [filmId, filmName, roomNoiseMode, onNotify],
   );
 
+  // Cleans the narration the open film already uses into a new take through POST /api/voice-booth/clean-narration (the film's file is only read).
+  const cleanCurrentNarration = useCallback(
+    async (takeKind: "long" | "short") => {
+      setProcessing(true);
+      setCompareMode("master");
+      try {
+        const res = await fetch("/api/voice-booth/clean-narration", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ filmId, takeKind, roomNoiseMode }),
+        });
+        const data = (await res.json()) as ProcessedTake & { error?: string };
+        if (!res.ok) throw new Error(data.error || "Could not clean the narration.");
+        if (takeKind === "long") {
+          setLongTake(data);
+          setStep("preview-long");
+        } else {
+          setShortTake(data);
+          setStep("preview-short");
+        }
+        onNotify("success", `Cleaned copy of ${filmName}'s ${takeKind === "long" ? "narration" : "reel narration"} saved as its own take. The original is unchanged.`);
+      } catch (err) {
+        onNotify("danger", err instanceof Error ? err.message : "Could not clean the narration.");
+      } finally {
+        setProcessing(false);
+      }
+    },
+    [filmId, filmName, roomNoiseMode, onNotify],
+  );
+
   // Attaches one processed take as the open film's narration through POST /api/voice-booth/attach (the only action that changes it).
   const attachTake = useCallback(
     async (take: ProcessedTake) => {
@@ -413,10 +464,12 @@ export function VoiceBoothModal({
         setAttachedByTake((prev) => ({ ...prev, [take.takeId]: data }));
         setInUse((prev) => ({ ...prev, [take.takeKind]: take }));
         onNotify(
-          "warn",
-          data.captions.status === "saved"
-            ? `${filmName} now uses this take. Word timings saved; re-time or rebuild the film so its captions match.`
-            : `${filmName} now uses this take. Captions are out of date.`,
+          data.captions.status === "kept" ? "success" : "warn",
+          data.captions.status === "kept"
+            ? `${filmName} now uses the cleaned narration. Its timing is unchanged, so captions still match.`
+            : data.captions.status === "saved"
+              ? `${filmName} now uses this take. Word timings saved; re-time or rebuild the film so its captions match.`
+              : `${filmName} now uses this take. Captions are out of date.`,
         );
       } catch (err) {
         onNotify("danger", err instanceof Error ? err.message : "Could not attach the take.");
@@ -613,6 +666,30 @@ export function VoiceBoothModal({
           <span className="text-ink-soft">
             Recording never changes this film's narration. Every take is kept under its own name until you choose Use for {filmName}.
           </span>
+          {step === "setup" && (
+            <span className="ml-auto flex flex-wrap items-center gap-2">
+              <Button
+                size="sm"
+                tone="ghost"
+                data-testid="vb-clean-narration"
+                disabled={readOnly || processing}
+                onClick={() => void cleanCurrentNarration("long")}
+                title="Make a cleaned copy of the narration this film already uses: room tone instead of digital silence, quieter breaths, less noise, same timing"
+              >
+                {processing ? <Spinner /> : <Sparkles className="h-4 w-4" />}
+                <span>Clean current narration</span>
+              </Button>
+              <Button
+                size="sm"
+                tone="ghost"
+                disabled={readOnly || processing}
+                onClick={() => void cleanCurrentNarration("short")}
+                title="Make a cleaned copy of this film's reel narration (reel/voiceover.wav), same timing"
+              >
+                <span>Clean reel narration</span>
+              </Button>
+            </span>
+          )}
         </div>
 
         {/* Body */}
@@ -916,7 +993,9 @@ export function VoiceBoothModal({
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
                   <h3 className="font-title text-lg font-semibold text-ink">
-                    {step === "preview-long" ? "Take 1 (Long) Polished" : "Take 2 (Short Reel) Polished"}
+                    {previewTake.source === "film-narration"
+                      ? `Cleaned ${step === "preview-long" ? "Narration" : "Reel Narration"}`
+                      : step === "preview-long" ? "Take 1 (Long) Polished" : "Take 2 (Short Reel) Polished"}
                   </h3>
                   <p className="text-xs text-ink-soft">
                     Compare Raw vs Studio Master before moving on.
@@ -978,15 +1057,19 @@ export function VoiceBoothModal({
                   </p>
                 </div>
                 <div className="rounded-lg border border-line bg-paper-2 p-3">
-                  <p className="text-xs text-ink-soft">Silence Trimmed</p>
+                  <p className="text-xs text-ink-soft">{previewTake.metrics.cleanup.keptTiming ? "Timing" : "Silence Trimmed"}</p>
                   <p className="mt-1 font-mono text-sm font-semibold text-success">
-                    -{previewTake.metrics.trimmedSec}s
+                    {previewTake.metrics.cleanup.keptTiming
+                      ? "Unchanged"
+                      : previewTake.metrics.trimmedSec > 0 ? `-${previewTake.metrics.trimmedSec}s` : "None"}
                   </p>
                 </div>
                 <div className="rounded-lg border border-line bg-paper-2 p-3">
-                  <p className="text-xs text-ink-soft">Room Cleanup</p>
-                  <p className="mt-1 text-sm font-semibold text-ink">
-                    {previewTake.metrics.roomNoiseMode === "busy" ? "Busy (Adaptive)" : "Quiet Room"}
+                  <p className="text-xs text-ink-soft">Denoise Engine</p>
+                  <p className="mt-1 text-sm font-semibold text-ink" title={previewTake.metrics.cleanup.neuralSkipped}>
+                    {previewTake.metrics.cleanup.denoise === "neural"
+                      ? `Neural (${previewTake.metrics.cleanup.neuralDevice ?? "local"})`
+                      : `FFmpeg (${previewTake.metrics.cleanup.ffmpegStrength ?? "adaptive"})`}
                   </p>
                 </div>
                 <div className="rounded-lg border border-line bg-paper-2 p-3">
@@ -995,6 +1078,49 @@ export function VoiceBoothModal({
                     {previewTake.metrics.integratedLufs} LUFS
                   </p>
                 </div>
+              </div>
+
+              {previewTake.metrics.cleanup.denoise !== "neural" && (
+                <p role="status" data-testid="vb-simple-cleanup" className="text-xs font-semibold text-warn">
+                  Simpler cleanup used: {previewTake.metrics.cleanup.neuralSkipped ?? "the neural enhancer did not run"}. Room noise and echo are reduced less than usual.
+                </p>
+              )}
+
+              <div data-testid="vb-cleanup" className="grid gap-3 rounded-xl border border-line bg-paper-2 p-4 md:grid-cols-2">
+                <div className="flex flex-col gap-1.5">
+                  <p className="text-xs font-semibold text-ink">What the cleanup did</p>
+                  <ul className="flex list-disc flex-col gap-1 pl-4 text-xs text-ink-soft">
+                    {previewTake.metrics.cleanup.steps.map((line) => (
+                      <li key={line}>{line}</li>
+                    ))}
+                  </ul>
+                </div>
+                <table className="self-start text-xs text-ink">
+                  <thead>
+                    <tr className="text-ink-soft">
+                      <th className="py-1 pr-3 text-left font-medium">Measured</th>
+                      <th className="py-1 pr-3 text-right font-medium">Raw</th>
+                      <th className="py-1 text-right font-medium">Master</th>
+                    </tr>
+                  </thead>
+                  <tbody className="font-mono">
+                    {(
+                      [
+                        ["Room noise below speech", (m: MeasuredAudio) => `${m.noiseBelowSpeechDb} dB`],
+                        ["Breaths below speech", (m: MeasuredAudio) => (m.breathBelowSpeechDb === null ? "none found" : `${m.breathBelowSpeechDb} dB`)],
+                        ["Digital silence", (m: MeasuredAudio) => `${m.digitalSilenceSec} s`],
+                        ["Noise on/off switches", (m: MeasuredAudio) => String(m.noiseSwitches)],
+                        ["Hard cuts (clicks)", (m: MeasuredAudio) => String(m.hardCuts)],
+                      ] as Array<[string, (m: MeasuredAudio) => string]>
+                    ).map(([label, show]) => (
+                      <tr key={label} className="border-t border-line">
+                        <td className="py-1 pr-3 font-sans text-ink-soft">{label}</td>
+                        <td className="py-1 pr-3 text-right">{show(previewTake.metrics.measured.raw)}</td>
+                        <td className="py-1 text-right">{show(previewTake.metrics.measured.master)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
               </div>
 
               <div className="flex flex-col gap-3 rounded-xl border border-line bg-paper-2 p-5">

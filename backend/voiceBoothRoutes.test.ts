@@ -1,11 +1,12 @@
 /**
- * File Description: Unit and HTTP route tests for the Guided Voice Booth deck splitter and Studio API endpoints (/api/voice-booth/split, /process, /audio).
- * Inputs and outputs: Sample tagged screenplays and synthetic WAV takes -> verified Long/Short decks, trimmed/polished WAV tracks, and security rejections.
+ * File Description: Unit and HTTP route tests for the Guided Voice Booth deck splitter and Studio API endpoints (/api/voice-booth/split, /process, /clean-narration, /attach, /audio).
+ * Inputs and outputs: Sample tagged screenplays and synthetic WAV takes (some over seeded room noise with exact-zero gaps) -> verified Long/Short decks, trimmed/polished WAV tracks, truthful cleanup reports, untouched originals, kept timings and security rejections.
  * Used by: bun run test and CI unit test suite.
  */
 
 import "./testSupport/fixtureVideosDir";
 import assert from "node:assert/strict";
+import crypto from "node:crypto";
 import fs from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import path from "node:path";
@@ -13,7 +14,7 @@ import { Readable } from "node:stream";
 import test from "node:test";
 import { encodeWav } from "./pcm";
 import { resolvePackageDir } from "./videoPackageLoader";
-import { attachVoiceBoothTake, handleVoiceBoothRoute } from "./preview/voiceBoothRoutes";
+import { attachVoiceBoothTake, handleVoiceBoothRoute, processVoiceBoothTake, type VoiceBoothProcessResult } from "./preview/voiceBoothRoutes";
 import { advanceWordCursor, normalizeSpokenWord, tokenizeDeck, wordsMatchFuzzy } from "../editor/src/utils/teleprompterTracker";
 import { splitScriptIntoDecks } from "../editor/src/utils/voiceBoothSplitter";
 
@@ -31,6 +32,28 @@ function makeTestVoiceWav(): Buffer {
     }
   }
   return encodeWav(samples, sr);
+}
+
+// Synthesizes a 4 s 48 kHz mono take over seeded -60 dBFS room noise: two voiced phrases, a long pause, and a 0.3 s exact-zero gap where an editor once spliced in digital silence.
+function makeRoomNoiseTakeWav(): Buffer {
+  const sr = 48000;
+  const samples = new Float32Array(sr * 4);
+  let seed = 99;
+  for (let i = 0; i < samples.length; i++) {
+    seed = (seed * 1664525 + 1013904223) >>> 0;
+    samples[i] = 0.0014 * ((seed / 4294967296) * 2 - 1);
+    const t = i / sr;
+    if ((t >= 0.3 && t < 1.3) || (t >= 2.6 && t < 3.6)) {
+      samples[i] += 0.18 * Math.sin(2 * Math.PI * 150 * t) + 0.08 * Math.sin(2 * Math.PI * 300 * t);
+    }
+  }
+  samples.fill(0, Math.round(1.6 * sr), Math.round(1.9 * sr));
+  return encodeWav(samples, sr);
+}
+
+// SHA-256 of a file, to prove an original was never written.
+function fileHash(file: string): string {
+  return crypto.createHash("sha256").update(fs.readFileSync(file)).digest("hex");
 }
 
 // Invokes handleVoiceBoothRoute against an in-memory mock IncomingMessage and captures JSON/file responses.
@@ -245,6 +268,165 @@ test("Voice Booth attach does not claim the film's captions match when film.json
   assert.equal(notAligned.captions.status, "out-of-date");
   assert.match(notAligned.captions.message, /^Captions are out of date\./);
   assert.match(notAligned.captions.message, /recognizer/);
+});
+
+// Captain intent (2026-12-24, cleaner voice): the Booth uses the shared cleanup, crossfades every cut, fills pauses with the take's own room tone, never boosts breaths, says only what really ran, and never changes the original recording.
+test("Voice Booth cleanup reports only what ran, keeps the upload and raw take unchanged, and leaves no digital silence or hard cut in the master", async () => {
+  const filmId = "voice-booth-cleanup-test";
+  const upload = makeRoomNoiseTakeWav();
+  const res = await callRoute("POST", "/api/voice-booth/process", {
+    filmId,
+    takeKind: "long",
+    audioBase64: upload.toString("base64"),
+    mimeType: "audio/wav",
+    roomNoiseMode: "quiet",
+  });
+  assert.equal(res.status, 200);
+  const take = res.body as VoiceBoothProcessResult;
+  const takeDir = path.join(resolvePackageDir(filmId), "voice-booth", "takes", take.takeId);
+  assert.ok(fs.readFileSync(path.join(takeDir, "upload.wav")).equals(upload), "the uploaded original was changed");
+  const rawHash = fileHash(path.join(takeDir, "raw.wav"));
+
+  const { cleanup, measured } = take.metrics;
+  // Tests run without whisper-cli and without the neural enhancer, and the report must say so.
+  assert.equal(take.metrics.autoTrimMode, "silence");
+  assert.equal(cleanup.alignment, "none");
+  assert.match(cleanup.alignmentSkipped ?? "", /not used in tests/);
+  assert.equal(cleanup.denoise, "ffmpeg");
+  assert.match(cleanup.neuralSkipped ?? "", /not used in tests/);
+  assert.ok(cleanup.steps.some((line) => /did not align words/i.test(line)));
+  assert.ok(cleanup.steps.some((line) => /neural enhancer did not run/i.test(line)));
+  assert.ok(cleanup.steps.some((line) => /no compressor makeup gain/i.test(line)));
+  assert.ok(cleanup.cuts >= 1 && cleanup.crossfadeMs > 0, "pauses are shortened with crossfaded cuts");
+  assert.equal(cleanup.digitalGapsFilled, 1);
+
+  assert.ok(measured.raw.digitalSilenceSec >= 0.29);
+  assert.equal(measured.raw.noiseSwitches, 2);
+  assert.equal(measured.master.digitalSilenceSec, 0, "room noise never switches off in the master");
+  assert.equal(measured.master.noiseSwitches, 0);
+  assert.equal(measured.master.hardCuts, 0);
+  assert.ok(measured.master.noiseBelowSpeechDb <= measured.raw.noiseBelowSpeechDb + 1, "room noise was lifted against the speech");
+  assert.equal(fileHash(path.join(takeDir, "raw.wav")), rawHash);
+  assert.ok(JSON.parse(fs.readFileSync(path.join(takeDir, "take.json"), "utf8")).metrics.cleanup.steps.length > 0);
+});
+
+// Captain intent (2026-12-24, cleaner voice): the same cleanup applies to a finished film's narration, as a processed copy under its own name.
+test("Cleaning a film's narration leaves the film's file alone, keeps the exact length, and attaching it keeps the word timings", async () => {
+  const filmId = "voice-booth-clean-narration-test";
+  const pkg = resolvePackageDir(filmId);
+  fs.mkdirSync(pkg, { recursive: true });
+  const narration = path.join(pkg, "voiceover.wav");
+  fs.writeFileSync(narration, makeRoomNoiseTakeWav());
+  const captions = "WEBVTT\n\n00:00.300 --> 00:01.300\nhello\n";
+  const words = JSON.stringify({ words: [{ word: "hello", start: 0.3, end: 1.3 }, { word: "again.", start: 2.6, end: 3.6 }] });
+  fs.writeFileSync(path.join(pkg, "captions.vtt"), captions);
+  fs.writeFileSync(path.join(pkg, "voiceover_words.json"), words);
+  const original = fileHash(narration);
+
+  const missingReel = await callRoute("POST", "/api/voice-booth/clean-narration", { filmId, takeKind: "short" });
+  assert.equal(missingReel.status, 404);
+  const invalid = await callRoute("POST", "/api/voice-booth/clean-narration", { filmId: "../evil", takeKind: "long" });
+  assert.equal(invalid.status, 400);
+
+  const res = await callRoute("POST", "/api/voice-booth/clean-narration", { filmId, takeKind: "long" });
+  assert.equal(res.status, 200);
+  const take = res.body as VoiceBoothProcessResult;
+  assert.equal(take.source, "film-narration");
+  assert.equal(fileHash(narration), original, "cleaning changed the film's narration");
+  const takeDir = path.join(pkg, "voice-booth", "takes", take.takeId);
+  assert.equal(fileHash(path.join(takeDir, "raw.wav")), original, "raw.wav is a byte copy of the narration");
+  assert.equal(take.metrics.cleanup.keptTiming, true);
+  assert.equal(take.metrics.cleanup.cuts, 0);
+  assert.equal(take.metrics.masterDurationSec, take.metrics.rawDurationSec);
+  assert.equal(take.metrics.measured.master.durationSec, take.metrics.measured.raw.durationSec);
+  assert.equal(take.metrics.measured.master.digitalSilenceSec, 0);
+  assert.equal(take.metrics.measured.master.hardCuts, 0);
+
+  const attached = attachVoiceBoothTake({ filmId, takeId: take.takeId, align: () => { throw new Error("must not re-align a narration whose timing did not change"); } });
+  assert.equal(attached.captions.status, "kept");
+  assert.equal(attached.captions.wordCount, 2);
+  assert.equal(fs.readFileSync(path.join(pkg, "captions.vtt"), "utf8"), captions);
+  assert.equal(fs.readFileSync(path.join(pkg, "voiceover_words.json"), "utf8"), words);
+  assert.equal(fileHash(narration), fileHash(path.join(takeDir, "master.wav")));
+  assert.equal(fileHash(path.join(pkg, attached.keptPreviousPath ?? "", "voiceover.wav")), original, "the original narration is kept byte for byte");
+
+  // A later attach of the same cleaned copy over a different narration must not claim its timings still fit.
+  fs.writeFileSync(narration, makeTestVoiceWav());
+  const stale = attachVoiceBoothTake({ filmId, takeId: take.takeId, align: () => undefined });
+  assert.equal(stale.captions.status, "out-of-date");
+});
+
+// Captain intent (2026-12-24, cleaner voice), review decision F1: a cleaned copy never claims timings that an earlier attach left out of date.
+test("Attaching a cleaned narration after an out-of-date attach does not claim the captions still match", async () => {
+  const filmId = "voice-booth-kept-after-stale-test";
+  const pkg = resolvePackageDir(filmId);
+  fs.mkdirSync(pkg, { recursive: true });
+  fs.writeFileSync(path.join(pkg, "voiceover.wav"), makeRoomNoiseTakeWav());
+  fs.writeFileSync(path.join(pkg, "captions.vtt"), "WEBVTT\n\n00:00.300 --> 00:01.300\nold narration\n");
+  fs.writeFileSync(path.join(pkg, "voiceover_words.json"), JSON.stringify({ words: [{ word: "old", start: 0.3, end: 1.3 }] }));
+
+  const recorded = await callRoute("POST", "/api/voice-booth/process", {
+    filmId, takeKind: "long", audioBase64: makeRoomNoiseTakeWav().toString("base64"), mimeType: "audio/wav",
+  });
+  assert.equal(recorded.status, 200);
+  const first = attachVoiceBoothTake({ filmId, takeId: (recorded.body as VoiceBoothProcessResult).takeId, align: () => undefined });
+  assert.equal(first.captions.status, "out-of-date");
+
+  const cleaned = await callRoute("POST", "/api/voice-booth/clean-narration", { filmId, takeKind: "long" });
+  assert.equal(cleaned.status, 200);
+  const second = attachVoiceBoothTake({ filmId, takeId: (cleaned.body as VoiceBoothProcessResult).takeId, align: () => undefined });
+  assert.notEqual(second.captions.status, "kept", "the timing files beside the narration were made for an earlier narration");
+  assert.equal(second.captions.status, "out-of-date");
+});
+
+// Firstmate decision on review F2: the cleanup runs in a child process, so the Studio server keeps answering while a take is cleaned.
+test("The Studio event loop keeps running while a Booth take is cleaned", async () => {
+  let ticks = 0;
+  let worstGapMs = 0;
+  let last = Date.now();
+  const timer = setInterval(() => {
+    const now = Date.now();
+    worstGapMs = Math.max(worstGapMs, now - last);
+    last = now;
+    ticks++;
+  }, 20);
+  const started = Date.now();
+  try {
+    const res = await callRoute("POST", "/api/voice-booth/process", {
+      filmId: "voice-booth-responsive-test", takeKind: "long", audioBase64: makeRoomNoiseTakeWav().toString("base64"), mimeType: "audio/wav",
+    });
+    assert.equal(res.status, 200);
+  } finally {
+    clearInterval(timer);
+  }
+  const elapsed = Date.now() - started;
+  assert.ok(elapsed > 500, `the cleanup took ${elapsed} ms, too short to show anything`);
+  assert.ok(ticks >= elapsed / 20 / 4, `only ${ticks} timer ticks in ${elapsed} ms: the event loop was blocked`);
+  assert.ok(worstGapMs < 400, `the event loop stalled for ${worstGapMs} ms during the cleanup`);
+});
+
+// Firstmate decision on review F2: a cleanup child that fails or runs too long is reported as it happened, and leaves no master behind.
+test("A failed or timed-out cleanup child is reported truthfully and leaves the raw take alone", async () => {
+  const filmId = "voice-booth-child-failure-test";
+  const audioBuffer = makeRoomNoiseTakeWav();
+  const takesDir = path.join(resolvePackageDir(filmId), "voice-booth", "takes");
+  const failing = { program: process.execPath, prefixArgs: ["-e", "process.stderr.write('boom from the cleanup');process.exit(3)"], timeoutMs: 60_000 };
+  await assert.rejects(
+    processVoiceBoothTake({ filmId, takeKind: "long", audioBuffer, mimeType: "audio/wav", child: failing }),
+    /Voice cleanup failed \(exit 3\): boom from the cleanup/,
+  );
+  const hanging = { program: process.execPath, prefixArgs: ["-e", "setTimeout(() => {}, 60000)"], timeoutMs: 1000 };
+  await assert.rejects(
+    processVoiceBoothTake({ filmId, takeKind: "short", audioBuffer, mimeType: "audio/wav", child: hanging }),
+    /Voice cleanup timed out after 1 s and was stopped\./,
+  );
+  for (const takeId of fs.readdirSync(takesDir)) {
+    assert.ok(fs.existsSync(path.join(takesDir, takeId, "raw.wav")), "the raw take must stay");
+    assert.equal(fs.existsSync(path.join(takesDir, takeId, "master.wav")), false, "a failed cleanup must not leave a master");
+  }
+  const routeFailure = await callRoute("POST", "/api/voice-booth/process", { filmId, takeKind: "long", audioBase64: Buffer.from("not audio at all, long enough to pass the size check").toString("base64"), mimeType: "audio/wav" });
+  assert.equal(routeFailure.status, 400);
+  assert.match((routeFailure.body as { error: string }).error, /Could not decode recorded audio/);
 });
 
 test("teleprompterTracker advances forward-only with fuzzy matching and never stalls or jumps backward", () => {
