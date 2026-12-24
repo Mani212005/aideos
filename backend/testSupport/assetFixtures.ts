@@ -6,6 +6,7 @@
 
 import fs from "node:fs";
 import path from "node:path";
+import { passthroughFrames } from "../assets/ffmpeg";
 import { spawnSyncBounded } from "../proc";
 
 /** What a fixture clip looks like. Every field has a default (a 2 second 24 fps 160 x 90 BT.709 clip with no sound). */
@@ -73,7 +74,7 @@ export function makeClip(dir: string, name: string, spec: ClipSpec = {}): string
   if (tags.primaries) args.push("-color_primaries", tags.primaries);
   if (tags.trc) args.push("-color_trc", tags.trc);
   if (tags.range) args.push("-color_range", tags.range);
-  if (spec.vfr || spec.startSec) args.push("-vsync", "0");
+  if (spec.vfr || spec.startSec) args.push(...passthroughFrames());
   if (spec.sound) args.push("-c:a", spec.ext === "mkv" ? "pcm_s16le" : "aac", "-shortest");
   args.push(out);
   ffmpeg(args);
