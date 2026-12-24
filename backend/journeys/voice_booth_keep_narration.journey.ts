@@ -143,6 +143,8 @@ journey("Voice Booth keeps every take and never changes the open film's narratio
     const text = await boothText(page);
     assert.match(text, /Earlier narration kept/i, "the Booth did not say the earlier narration was kept");
     assert.match(text, /Captions are out of date/i, "the Booth did not say captions are out of date");
+    assert.match(text, /re-timed or rebuilt/i, "the Booth did not say the film still needs re-timing");
+    assert.doesNotMatch(text, /Captions updated/i, "the Booth claimed captions were updated");
     assert.equal(fs.readFileSync(path.join(film, "captions.vtt"), "utf8"), OLD_CAPTIONS, "stale captions were rewritten without word timings");
     assert.deepEqual(page.errors, []);
   } finally {

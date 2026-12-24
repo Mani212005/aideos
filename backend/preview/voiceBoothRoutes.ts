@@ -1,6 +1,6 @@
 /**
  * File Description: Studio HTTP route handlers for the Guided Voice Booth (/api/voice-booth/split, /process, /attach, /audio/:filmId/:takeId/:file). Recording a take only writes under voice-booth/takes/<takeId>/ and never touches a film's narration; /attach is the one explicit action that makes a take the film's narration.
- * Inputs and outputs: HTTP requests with script text, base64 audio takes or a take to attach -> cue-tagged teleprompter decks, per-take raw/master WAV files with loudness/trim metrics, and an attach result (kept earlier narration, caption status).
+ * Inputs and outputs: HTTP requests with script text, base64 audio takes or a take to attach -> cue-tagged teleprompter decks, per-take raw/master WAV files with loudness/trim metrics, and an attach result (kept earlier narration, saved or out-of-date word timings).
  * Used by: editor/vite.config.ts and backend/voiceBoothRoutes.test.ts.
  */
 
@@ -44,11 +44,12 @@ export interface VoiceBoothProcessResult {
   metrics: VoiceBoothProcessMetrics;
 }
 
-/** Whether attaching refreshed the film's word timings and captions, or left them out of date. */
+/** Whether attaching saved word timings and captions.vtt for the new audio, or left them out of date. Neither re-times film.json. */
 export interface VoiceBoothCaptionStatus {
-  status: "updated" | "out-of-date";
+  status: "saved" | "out-of-date";
   wordCount?: number;
-  reason?: string;
+  /** Plain-language account of what happened to the timings and what the film still needs. */
+  message: string;
 }
 
 /** Response payload returned by POST /api/voice-booth/attach. */
@@ -239,7 +240,7 @@ function createTakeDir(takesRoot: string, takeKind: "long" | "short"): { takeId:
 /** Thrown when the take to attach does not exist, so the route answers 404 instead of 400. */
 export class VoiceBoothTakeNotFoundError extends Error {}
 
-/** Files a film carries for one narration; the earlier ones are kept before they are replaced. */
+/** Timing files a film carries beside one narration; the earlier ones are kept with it before they are replaced. */
 const NARRATION_COMPANIONS = ["voiceover_words.json", "captions.vtt"] as const;
 
 // Aligns a master take with the existing local whisper.cpp code on a scratch copy, so its recognition files never land in the take folder.
@@ -259,7 +260,29 @@ function sameBytes(a: string, b: string): boolean {
   return fs.statSync(a).size === fs.statSync(b).size && fs.readFileSync(a).equals(fs.readFileSync(b));
 }
 
-// Makes a processed take the film's narration: keeps whatever narration was there, writes word timings and captions for the new audio when a local recognizer exists, and says so when it does not.
+// Message for timings saved beside the narration: film.json is not re-timed, so the film's own captions and length still follow the earlier narration.
+function savedTimingsMessage(wordCount: number, earlier: boolean): string {
+  return `Word timings (${wordCount} words) and captions.vtt ${earlier ? "were already saved" : "were saved"} for this audio. `
+    + "The film itself has not been re-timed: re-time or rebuild it before its captions and length match the new narration.";
+}
+
+// Reads the most recent attach-log entry for one narration path, or undefined when there is none.
+function lastAttachFor(logPath: string, attachedPath: string): VoiceBoothAttachResult | undefined {
+  if (!fs.existsSync(logPath)) return undefined;
+  let last: VoiceBoothAttachResult | undefined;
+  for (const line of fs.readFileSync(logPath, "utf8").split("\n")) {
+    if (!line.trim()) continue;
+    try {
+      const entry = JSON.parse(line) as VoiceBoothAttachResult;
+      if (entry && entry.attachedPath === attachedPath) last = entry;
+    } catch {
+      // A torn or foreign line says nothing about the current narration.
+    }
+  }
+  return last;
+}
+
+// Makes a processed take the film's narration: keeps whatever narration was there, saves word timings and captions.vtt for the new audio when a local recognizer exists, and says so when it does not.
 export function attachVoiceBoothTake(
   opts: { filmId: string; takeId: string; align?: VoiceBoothAligner },
 ): VoiceBoothAttachResult {
@@ -274,23 +297,22 @@ export function attachVoiceBoothTake(
   const destDir = takeKind === "long" ? pkgDir : path.join(pkgDir, "reel");
   const dest = path.join(destDir, "voiceover.wav");
   const rel = (file: string): string => path.relative(pkgDir, file).split(path.sep).join("/");
+  const logPath = path.join(pkgDir, "voice-booth", "attach-log.jsonl");
   const alreadyAttached = fs.existsSync(dest) && sameBytes(dest, master);
 
-  // The earlier narration is copied here, once, before anything in the film is replaced.
+  // The earlier narration and its timings are copied here, once, before anything in the film is replaced.
   let keepDir: string | null = null;
-  const keepEarlier = (name: string): void => {
-    const file = path.join(destDir, name);
-    if (!fs.existsSync(file)) return;
-    if (!keepDir) {
-      const stamp = new Date().toISOString().replace(/[-:]/g, "").replace(/\.\d+Z$/, "Z");
-      keepDir = path.join(pkgDir, "voice-booth", "replaced", `${stamp}-${takeKind}-${crypto.randomBytes(3).toString("hex")}`);
-      fs.mkdirSync(keepDir, { recursive: true });
-    }
-    fs.copyFileSync(file, path.join(keepDir, name));
-  };
-
   if (!alreadyAttached) {
-    keepEarlier("voiceover.wav");
+    for (const name of ["voiceover.wav", ...NARRATION_COMPANIONS]) {
+      const file = path.join(destDir, name);
+      if (!fs.existsSync(file)) continue;
+      if (!keepDir) {
+        const stamp = new Date().toISOString().replace(/[-:]/g, "").replace(/\.\d+Z$/, "Z");
+        keepDir = path.join(pkgDir, "voice-booth", "replaced", `${stamp}-${takeKind}-${crypto.randomBytes(3).toString("hex")}`);
+        fs.mkdirSync(keepDir, { recursive: true });
+      }
+      fs.copyFileSync(file, path.join(keepDir, name));
+    }
     fs.mkdirSync(destDir, { recursive: true });
     const staging = `${dest}.attach-${process.pid}.tmp`;
     try {
@@ -301,26 +323,37 @@ export function attachVoiceBoothTake(
     }
   }
 
-  // Word timings for the new audio, from the existing local alignment code.
-  let words: TranscribedWord[] | undefined;
-  let failure: string | undefined;
-  try {
-    words = (opts.align ?? alignWithLocalWhisper)(master, probeAudioDurationSec(master));
-  } catch (err) {
-    failure = err instanceof Error ? err.message : String(err);
-  }
+  // A repeat attach whose timings this take already saved keeps them instead of aligning again.
+  const previous = alreadyAttached ? lastAttachFor(logPath, rel(dest)) : undefined;
+  const earlierTimings = previous?.takeId === opts.takeId
+    && previous.captions?.status === "saved"
+    && NARRATION_COMPANIONS.every((name) => fs.existsSync(path.join(destDir, name)));
+
   let captions: VoiceBoothCaptionStatus;
-  if (words && words.length > 0) {
-    for (const name of NARRATION_COMPANIONS) keepEarlier(name);
-    fs.writeFileSync(path.join(destDir, "voiceover_words.json"), JSON.stringify({ words }, null, 2));
-    fs.writeFileSync(path.join(destDir, "captions.vtt"), buildCaptionsVtt(words));
-    captions = { status: "updated", wordCount: words.length };
+  if (earlierTimings) {
+    const wordCount = previous.captions.wordCount ?? 0;
+    captions = { status: "saved", wordCount, message: savedTimingsMessage(wordCount, true) };
   } else {
-    captions = {
-      status: "out-of-date",
-      reason: failure
-        ?? "No local speech recognizer (whisper-cli with a model) was found, so word timings were not made.",
-    };
+    // Word timings for the new audio, from the existing local alignment code.
+    let words: TranscribedWord[] | undefined;
+    let failure: string | undefined;
+    try {
+      words = (opts.align ?? alignWithLocalWhisper)(master, probeAudioDurationSec(master));
+    } catch (err) {
+      failure = err instanceof Error ? err.message : String(err);
+    }
+    if (words && words.length > 0) {
+      fs.writeFileSync(path.join(destDir, "voiceover_words.json"), JSON.stringify({ words }, null, 2));
+      fs.writeFileSync(path.join(destDir, "captions.vtt"), buildCaptionsVtt(words));
+      captions = { status: "saved", wordCount: words.length, message: savedTimingsMessage(words.length, false) };
+    } else {
+      const reason = failure
+        ?? "No local speech recognizer (whisper-cli with a model) was found, so word timings were not made.";
+      captions = {
+        status: "out-of-date",
+        message: `Captions are out of date. ${reason} The film still has to be re-timed or rebuilt before its captions match the new narration.`,
+      };
+    }
   }
 
   const result: VoiceBoothAttachResult = {
@@ -332,10 +365,8 @@ export function attachVoiceBoothTake(
     keptPreviousPath: keepDir ? rel(keepDir) : null,
     captions,
   };
-  fs.appendFileSync(
-    path.join(pkgDir, "voice-booth", "attach-log.jsonl"),
-    `${JSON.stringify({ at: new Date().toISOString(), ...result })}\n`,
-  );
+  fs.mkdirSync(path.dirname(logPath), { recursive: true });
+  fs.appendFileSync(logPath, `${JSON.stringify({ at: new Date().toISOString(), ...result })}\n`);
   return result;
 }
 

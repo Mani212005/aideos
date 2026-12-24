@@ -52,7 +52,7 @@ interface AttachResult {
   attachedPath: string;
   alreadyAttached: boolean;
   keptPreviousPath: string | null;
-  captions: { status: "updated" | "out-of-date"; wordCount?: number; reason?: string };
+  captions: { status: "saved" | "out-of-date"; wordCount?: number; message: string };
 }
 
 /** Minimal browser Web Speech API interface for hands-free live voice tracking. */
@@ -157,6 +157,7 @@ export function VoiceBoothModal({
   const [shortTake, setShortTake] = useState<ProcessedTake | null>(null);
   const [compareMode, setCompareMode] = useState<"master" | "raw">("master");
   const [attachedByTake, setAttachedByTake] = useState<Record<string, AttachResult>>({});
+  const [inUse, setInUse] = useState<{ long: ProcessedTake | null; short: ProcessedTake | null }>({ long: null, short: null });
   const [attachingTakeId, setAttachingTakeId] = useState<string | null>(null);
 
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
@@ -410,10 +411,11 @@ export function VoiceBoothModal({
         const data = (await res.json()) as AttachResult & { error?: string };
         if (!res.ok) throw new Error(data.error || "Could not attach the take.");
         setAttachedByTake((prev) => ({ ...prev, [take.takeId]: data }));
+        setInUse((prev) => ({ ...prev, [take.takeKind]: take }));
         onNotify(
-          data.captions.status === "updated" ? "success" : "warn",
-          data.captions.status === "updated"
-            ? `${filmName} now uses this take. Captions updated.`
+          "warn",
+          data.captions.status === "saved"
+            ? `${filmName} now uses this take. Word timings saved; re-time or rebuild the film so its captions match.`
             : `${filmName} now uses this take. Captions are out of date.`,
         );
       } catch (err) {
@@ -960,13 +962,9 @@ export function VoiceBoothModal({
                           Earlier narration kept in <span className="font-mono">{attached.keptPreviousPath}</span>.
                         </p>
                       )}
-                      {attached.captions.status === "updated" ? (
-                        <p>Captions updated from {attached.captions.wordCount} timed words.</p>
-                      ) : (
-                        <p role="alert" className="font-semibold text-warn">
-                          Captions are out of date. {attached.captions.reason}
-                        </p>
-                      )}
+                      <p role="alert" className="font-semibold text-warn">
+                        {attached.captions.message}
+                      </p>
                     </div>
                   );
                 })()}
@@ -1039,33 +1037,36 @@ export function VoiceBoothModal({
               </span>
               <h3 className="font-title text-xl font-semibold text-ink">Takes saved</h3>
               <p className="max-w-md text-sm text-ink-soft">
-                Every take is kept under its own name in {filmName}. Only takes marked "In use" below changed the film's narration.
+                Every take is kept under its own name in {filmName}. Only takes marked "In use" below are the film's narration now.
               </p>
               <div className="mt-2 flex flex-col items-center gap-2">
-                {[longTake, shortTake].map((take) =>
-                  take ? (
-                    <div key={take.takeId} className="flex flex-wrap items-center justify-center gap-2">
-                      <Badge tone={attachedByTake[take.takeId] ? "success" : "quiet"}>
-                        {take.takeKind === "long" ? "Long" : "Short Reel"}: {take.metrics.masterDurationSec}s ({take.metrics.integratedLufs} LUFS)
-                      </Badge>
-                      {attachedByTake[take.takeId] ? (
-                        <Badge tone="success">In use by {filmName}</Badge>
-                      ) : (
-                        <>
-                          <Badge tone="quiet">Not attached</Badge>
-                          <Button
-                            size="sm"
-                            tone="ghost"
-                            disabled={readOnly || attachingTakeId !== null}
-                            onClick={() => void attachTake(take)}
-                          >
-                            Use for {filmName}
-                          </Button>
-                        </>
-                      )}
-                    </div>
-                  ) : null,
-                )}
+                {[inUse.long, longTake, inUse.short, shortTake]
+                  .filter((take, i, all): take is ProcessedTake => take !== null && all.findIndex((t) => t?.takeId === take.takeId) === i)
+                  .map((take) => {
+                    const takeInUse = inUse[take.takeKind]?.takeId === take.takeId;
+                    return (
+                      <div key={take.takeId} className="flex flex-wrap items-center justify-center gap-2">
+                        <Badge tone={takeInUse ? "success" : "quiet"}>
+                          {take.takeKind === "long" ? "Long" : "Short Reel"}: {take.metrics.masterDurationSec}s ({take.metrics.integratedLufs} LUFS)
+                        </Badge>
+                        {takeInUse ? (
+                          <Badge tone="success">In use by {filmName}</Badge>
+                        ) : (
+                          <>
+                            <Badge tone="quiet">Not in use</Badge>
+                            <Button
+                              size="sm"
+                              tone="ghost"
+                              disabled={readOnly || attachingTakeId !== null}
+                              onClick={() => void attachTake(take)}
+                            >
+                              Use for {filmName}
+                            </Button>
+                          </>
+                        )}
+                      </div>
+                    );
+                  })}
               </div>
             </div>
           )}

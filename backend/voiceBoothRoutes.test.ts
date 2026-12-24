@@ -162,7 +162,7 @@ test("Voice Booth API routes split scripts, process Long and Short takes with ad
   assert.equal(badFilm.status, 400);
 });
 
-// Captain decision: recording never changes a film's narration; "Use for <film>" attaches, keeps the earlier narration and refreshes word timings.
+// Captain decision: recording never changes a film's narration; "Use for <film>" attaches, keeps the earlier narration and saves word timings for the new audio.
 test("Voice Booth attach keeps earlier narration and captions, writes word timings for the new take, and refuses a missing take", async () => {
   const filmId = "voice-booth-attach-test";
   const pkg = resolvePackageDir(filmId);
@@ -187,7 +187,7 @@ test("Voice Booth attach keeps earlier narration and captions, writes word timin
     { word: "world.", start: 1.8, end: 2.3 },
   ];
   const attached = attachVoiceBoothTake({ filmId, takeId, align: () => words });
-  assert.equal(attached.captions.status, "updated");
+  assert.equal(attached.captions.status, "saved");
   assert.equal(attached.captions.wordCount, 2);
   assert.ok(attached.keptPreviousPath);
   const kept = path.join(pkg, attached.keptPreviousPath ?? "");
@@ -196,18 +196,55 @@ test("Voice Booth attach keeps earlier narration and captions, writes word timin
   assert.equal(JSON.parse(fs.readFileSync(path.join(pkg, "voiceover_words.json"), "utf8")).words.length, 2);
   assert.match(fs.readFileSync(path.join(pkg, "captions.vtt"), "utf8"), /hello world\./);
 
-  // Attaching the same take again replaces nothing and keeps nothing new.
+  // Attaching the same take again replaces nothing, keeps nothing as earlier narration, and keeps the timings it already saved.
+  const replacedRoot = path.join(pkg, "voice-booth", "replaced");
+  const replacedBefore = fs.readdirSync(replacedRoot).sort();
   const again = attachVoiceBoothTake({ filmId, takeId, align: () => undefined });
   assert.equal(again.alreadyAttached, true);
   assert.equal(again.keptPreviousPath, null);
-  assert.equal(again.captions.status, "out-of-date");
-  assert.match(again.captions.reason ?? "", /recognizer/);
-  assert.match(fs.readFileSync(path.join(pkg, "captions.vtt"), "utf8"), /hello world\./, "out-of-date captions must be reported, not rewritten");
+  assert.deepEqual(fs.readdirSync(replacedRoot).sort(), replacedBefore, "a repeat attach archived same-audio timings as earlier narration");
+  assert.equal(again.captions.status, "saved");
+  assert.equal(again.captions.wordCount, 2);
+  assert.match(fs.readFileSync(path.join(pkg, "captions.vtt"), "utf8"), /hello world\./);
 
   const missing = await callRoute("POST", "/api/voice-booth/attach", { filmId, takeId: "long-20260101T000000Z-abcdef" });
   assert.equal(missing.status, 404);
   const invalid = await callRoute("POST", "/api/voice-booth/attach", { filmId, takeId: "../evil" });
   assert.equal(invalid.status, 400);
+});
+
+// Captain decision: attach never claims the film's captions match, because it saves timings beside the narration and does not re-time film.json.
+test("Voice Booth attach does not claim the film's captions match when film.json was not re-timed", async () => {
+  const filmId = "voice-booth-attach-honest-test";
+  const pkg = resolvePackageDir(filmId);
+  fs.mkdirSync(pkg, { recursive: true });
+  const film = JSON.stringify({ id: filmId, captions: "bottom", voiceover: { durationSec: 220 } });
+  fs.writeFileSync(path.join(pkg, "film.json"), film);
+  fs.writeFileSync(path.join(pkg, "voiceover.wav"), Buffer.from("earlier narration bytes"));
+
+  const takeIdFor = async (): Promise<string> => {
+    const processed = await callRoute("POST", "/api/voice-booth/process", {
+      filmId,
+      takeKind: "long",
+      audioBase64: makeTestVoiceWav().toString("base64"),
+      mimeType: "audio/wav",
+    });
+    assert.equal(processed.status, 200);
+    return (processed.body as { takeId: string }).takeId;
+  };
+
+  const aligned = attachVoiceBoothTake({ filmId, takeId: await takeIdFor(), align: () => [{ word: "hi", start: 0.5, end: 0.9 }] });
+  const notAligned = attachVoiceBoothTake({ filmId, takeId: await takeIdFor(), align: () => undefined });
+  assert.equal(fs.readFileSync(path.join(pkg, "film.json"), "utf8"), film, "attach re-timed film.json");
+  for (const result of [aligned, notAligned]) {
+    assert.notEqual(result.captions.status as string, "updated");
+    assert.doesNotMatch(result.captions.message, /updated/i);
+    assert.match(result.captions.message, /re-timed or rebuilt|re-time or rebuild/i);
+  }
+  assert.equal(aligned.captions.status, "saved");
+  assert.equal(notAligned.captions.status, "out-of-date");
+  assert.match(notAligned.captions.message, /^Captions are out of date\./);
+  assert.match(notAligned.captions.message, /recognizer/);
 });
 
 test("teleprompterTracker advances forward-only with fuzzy matching and never stalls or jumps backward", () => {
