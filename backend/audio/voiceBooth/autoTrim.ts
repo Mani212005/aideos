@@ -1,17 +1,18 @@
 /**
- * File Description: Render a non-destructive spoken recording edit with short crossfades.
- * Inputs and outputs: Local media, timing hints and polish options -> WAV or MP3 and source-to-preview map.
- * Used by: voice-clean and Voice Booth preview callers.
+ * File Description: Render a non-destructive spoken recording edit: room tone over digital gaps, lowered breaths, crossfaded cuts and optional mastering. The input is never written.
+ * Inputs and outputs: Local media, timing hints and polish options -> WAV or MP3, source-to-output map and a report of what really ran.
+ * Used by: aideos voice-clean, the Studio Voice Booth (backend/preview/voiceBoothRoutes.ts) and its film-narration cleanup.
  */
 import fs from "node:fs";
 import path from "node:path";
 import { environment } from "../../env";
 import { execFileSyncBounded } from "../../proc";
 import { analyzeRoom, runAudio } from "./analyzeRoom";
-import { localWhisper } from "./localWhisper";
+import { localWhisper, localWhisperStatus } from "./localWhisper";
 import type { VoiceEngine } from "./neuralEnhance";
 import { studioPolish, type PolishMode } from "./studioPolish";
 import { planTrim, RATE, transcriptWords, type KeptSegment, type Span, type Transcript, type TrimReport } from "./trimPlan";
+import { improveContinuity } from "./voiceContinuity";
 
 export type { TrimReport, Transcript, KeptSegment } from "./trimPlan";
 export interface TrimOptions {
@@ -21,6 +22,10 @@ export interface TrimOptions {
   polish?: boolean;
   mode?: PolishMode;
   engine?: VoiceEngine;
+  /** Fill digital silence with the take's own room tone and lower breaths before editing (default on). */
+  continuity?: boolean;
+  /** Make no cut at all, so the output keeps the source timing exactly (for a narration a film is already timed to). */
+  keepTiming?: boolean;
 }
 
 // Retain the explicit offline Python fallback for installations without whisper.cpp.
@@ -55,6 +60,28 @@ function scan(source: string, wav: string): { duration: number; silence: Span[] 
   return { duration, silence };
 }
 
+// Reads the first audio stream of a local file as interleaved float samples at 48 kHz, plus its channel count.
+export function readSamples(file: string): { samples: Float32Array; channels: number } {
+  const channels = Number(execFileSyncBounded("ffprobe", ["-v", "error", "-select_streams", "a:0",
+    "-show_entries", "stream=channels", "-of", "csv=p=0", file], { encoding: "utf8" }));
+  if (!Number.isInteger(channels) || channels < 1) throw new Error("Could not read the channel count of the recording");
+  const bytes = execFileSyncBounded("ffmpeg", ["-v", "error", "-i", file, "-map", "0:a:0", "-ar", String(RATE), "-f", "f32le", "-"],
+    { encoding: "buffer", maxBuffer: 2 * 1024 * 1024 * 1024 });
+  const copy = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.length - (bytes.length % 4));
+  return { samples: new Float32Array(copy), channels };
+}
+
+// Writes interleaved float samples as a 48 kHz float WAV.
+function writeFloatWav(samples: Float32Array, channels: number, wav: string): void {
+  const raw = `${wav}.f32`;
+  fs.writeFileSync(raw, Buffer.from(samples.buffer, samples.byteOffset, samples.byteLength));
+  try {
+    runAudio(["-v", "error", "-f", "f32le", "-ar", String(RATE), "-ac", String(channels), "-i", raw, "-c:a", "pcm_f32le", wav]);
+  } finally {
+    fs.rmSync(raw, { force: true });
+  }
+}
+
 // Chain sample-accurate linear crossfades, avoiding gain spikes on correlated material.
 function stitchGraph(segments: KeptSegment[]): string {
   const filters: string[] = [];
@@ -84,15 +111,32 @@ export function autoTrim(input: string, output: string, options: TrimOptions = {
   fs.mkdirSync(path.dirname(target), { recursive: true });
   const work = fs.mkdtempSync(path.join(path.dirname(target), ".voice-clean-"));
   try {
-    const wav = path.join(work, "source.wav");
-    const { duration, silence } = scan(source, wav);
-    const local = options.transcript === undefined && options.whisper !== false
-      ? localWhisper(wav, duration, silence) : undefined;
-    const transcript = options.transcript ?? local ?? (options.whisper ? whisperTranscript(wav) : []);
+    const decoded = path.join(work, "source.wav");
+    const { duration, silence } = scan(source, decoded);
+    const autoWhisper = options.transcript === undefined && options.whisper !== false;
+    const local = autoWhisper ? localWhisper(decoded, duration, silence) : undefined;
+    const transcript = options.transcript ?? local ?? (options.whisper ? whisperTranscript(decoded) : []);
     const words = transcriptWords(transcript, duration);
-    const report = planTrim(duration, words, silence, options.expectedLines);
+    // Cuts come from the pauses of the recording as it was; keepTiming makes none at all.
+    const report = options.keepTiming ? planTrim(duration, [], []) : planTrim(duration, words, silence, options.expectedLines);
+    if (options.keepTiming) report.keptTiming = true;
     report.transcriptSource = options.transcript !== undefined ? "supplied" : local ? "whisper-cli"
       : options.whisper ? "faster-whisper" : "silence-only";
+    if (report.transcriptSource === "silence-only") {
+      report.whisperSkipped = autoWhisper ? localWhisperStatus().reason ?? "whisper-cli was not used" : "local recognition was turned off";
+    }
+    // Room tone over digital gaps and lowered breaths, on a scratch copy of the decoded take.
+    let wav = decoded;
+    if (options.continuity !== false) {
+      const { samples, channels } = readSamples(decoded);
+      const continuity = improveContinuity(samples, RATE, channels, words);
+      report.continuity = continuity.report;
+      report.breaths = continuity.breaths.map(({ start, end }) => ({ start, end }));
+      if (continuity.report.breathsLowered > 0 || continuity.report.digitalGapsFilled > 0) {
+        wav = path.join(work, "continuity.wav");
+        writeFloatWav(continuity.samples, channels, wav);
+      }
+    }
     const edit = path.join(work, options.polish ? "trim.wav" : "trim" + ext);
     const codec = options.polish ? ["pcm_f32le"] : ext === ".mp3" ? ["libmp3lame", "-b:a", "256k"] : ["pcm_s24le"];
     const graph = stitchGraph(report.keptSegments);
@@ -106,8 +150,12 @@ export function autoTrim(input: string, output: string, options: TrimOptions = {
     runAudio(["-v", "error", "-i", wav, ...filters,
       "-map", `[mix${report.keptSegments.length - 1}]`, "-c:a", ...codec, edit]);
     if (options.polish) {
-      const originalRange = report.trimmedSilenceSec > 0 ? analyzeRoom(wav).lraLu : undefined;
-      report.polishBackend = studioPolish(edit, target, options.mode, originalRange, options.engine).backend;
+      // Shortened pauses hide the room and change the R128 windows: measure both on the uncut take.
+      const original = report.trimmedSilenceSec > 0 ? analyzeRoom(wav) : undefined;
+      const polished = studioPolish(edit, target, options.mode, original?.lraLu, options.engine, original);
+      report.polishBackend = polished.backend;
+      if (polished.neuralSkipped) report.neuralSkipped = polished.neuralSkipped;
+      if (polished.backend === "ffmpeg") report.polishStrength = polished.strength;
     } else fs.renameSync(edit, target);
     return report;
   } finally {

@@ -1,7 +1,7 @@
 /**
  * File Description: Discover an offline whisper.cpp installation and align its word output to local speech.
- * Inputs and outputs: Decoded WAV and measured pauses -> word timings, or undefined when unavailable.
- * Used by: Voice Booth autoTrim.
+ * Inputs and outputs: Decoded WAV and measured pauses -> word timings, or undefined when unavailable (with the reason from localWhisperStatus).
+ * Used by: Voice Booth autoTrim and backend/preview/voiceBoothRoutes.ts.
  */
 import fs from "node:fs";
 import os from "node:os";
@@ -76,14 +76,28 @@ export function whisperWords(data: unknown, duration: number, silence: Span[]): 
   return words;
 }
 
-// Do not invoke a real recognizer from tests or download models. Installed decoder errors propagate.
-export function localWhisper(wav: string, duration: number, silence: Span[]): TranscribedWord[] | undefined {
-  if (environment.NODE_TEST_CONTEXT || environment.NODE_ENV === "test") return undefined;
+/** Whether offline whisper.cpp alignment can run here, and the plain reason when it cannot. */
+export interface LocalWhisperStatus {
+  binary?: string;
+  model?: string;
+  reason?: string;
+}
+
+// Finds whisper-cli and a cached model without running anything; tests never use a real recognizer.
+export function localWhisperStatus(): LocalWhisperStatus {
+  if (environment.NODE_TEST_CONTEXT || environment.NODE_ENV === "test") return { reason: "local speech recognition is not used in tests" };
   const dirs = [...(environment.PATH ?? "").split(path.delimiter).filter(Boolean), "/opt/homebrew/bin"];
   const binary = dirs.map((dir) => path.join(dir, "whisper-cli")).find((file) => available(file, fs.constants.X_OK));
-  if (!binary) return undefined;
+  if (!binary) return { reason: "whisper-cli is not installed on this machine" };
   const model = cachedModel(os.homedir(), environment.AIDEOS_WHISPER_MODEL);
-  if (!model) return undefined;
+  if (!model) return { binary, reason: "whisper-cli has no cached model on this machine" };
+  return { binary, model };
+}
+
+// Do not invoke a real recognizer from tests or download models. Installed decoder errors propagate.
+export function localWhisper(wav: string, duration: number, silence: Span[]): TranscribedWord[] | undefined {
+  const { binary, model } = localWhisperStatus();
+  if (!binary || !model) return undefined;
   const prefix = path.join(path.dirname(wav), "recognition");
   runAudio(["-v", "error", "-i", wav, "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", prefix + ".wav"]);
   // DTW needs flash attention disabled. Other model families still provide word offsets via -ml 1.
