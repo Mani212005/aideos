@@ -1,0 +1,152 @@
+/**
+ * File Description: Reproduces the owner's Voice Booth bug in real Chrome: recording takes while a film was open replaced that film's narration. The journey records two takes (a retake included) with synthetic audio, checks the open film's narration is untouched, then attaches with "Use for <film>" and checks the earlier narration is kept and stale captions are called out.
+ * Inputs and outputs: a scratch copy of hello-scene with its own narration and captions, plus synthetic WAV takes uploaded through the Booth -> byte-level checks of voiceover.wav, reel/voiceover.wav, every take file and the visible Booth text.
+ * Used by: the test:journeys suite and CI journey shards (needs Chrome; AIDEOS_SMOKE_REQUIRED=1 turns a missing Chrome into a failure).
+ */
+
+import assert from "node:assert/strict";
+import crypto from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
+import { journey, REPO_ROOT } from "./harness";
+import { encodeWav } from "../pcm";
+import { findChromeBinary } from "../scene/renderStill";
+import { startEditor, StudioPage } from "../testSupport/studioDriver";
+
+const FILM = "hello-scene";
+const SCRIPT = "[NARRATION] A short line to read aloud.\n[NARRATION] And one more line to finish.";
+const OLD_CAPTIONS = "WEBVTT\n\n00:00.000 --> 00:01.000\nold caption\n";
+
+// Synthesizes mono speech-like audio: silence, a tone burst, a pause and a second burst, so takes differ by pitch.
+function syntheticTake(hz: number): Buffer {
+  const rate = 16000;
+  const samples = new Float32Array(rate * 3);
+  for (let i = 0; i < samples.length; i++) {
+    const t = i / rate;
+    if ((t >= 0.4 && t <= 1.2) || (t >= 1.8 && t <= 2.5)) samples[i] = 0.3 * Math.sin(2 * Math.PI * hz * t);
+  }
+  return encodeWav(samples, rate);
+}
+
+// Hex SHA-256 of a file, so byte identity is compared instead of sizes.
+function sha(file: string): string {
+  return crypto.createHash("sha256").update(fs.readFileSync(file)).digest("hex");
+}
+
+// Lists the files directly inside a directory, or none when it does not exist yet.
+function listFiles(dir: string): string[] {
+  return fs.existsSync(dir) ? fs.readdirSync(dir).sort() : [];
+}
+
+// Hands a WAV to the Booth's hidden upload input the way the file picker would, then fires the change event React listens to.
+async function uploadTake(page: StudioPage, wav: Buffer, name: string): Promise<void> {
+  const ok = await page.eval<boolean>(`(() => {
+    const input = document.querySelector('input[type="file"][accept="audio/*"]');
+    if (!input) return false;
+    const bytes = Uint8Array.from(atob(${JSON.stringify(wav.toString("base64"))}), (c) => c.charCodeAt(0));
+    const transfer = new DataTransfer();
+    transfer.items.add(new File([bytes], ${JSON.stringify(name)}, { type: "audio/wav" }));
+    input.files = transfer.files;
+    input.dispatchEvent(new Event("change", { bubbles: true }));
+    return true;
+  })()`);
+  assert.ok(ok, "the Booth has no upload input on this step");
+}
+
+// The visible text of the Booth dialog.
+async function boothText(page: StudioPage): Promise<string> {
+  return page.eval<string>(`document.querySelector('[role="dialog"][aria-label="Guided Voice Booth"]')?.innerText ?? ""`);
+}
+
+// Waits until the preview step shows a processed take and returns its take id (read from the audio source URL).
+async function waitForPreviewTake(page: StudioPage, previousId: string | null): Promise<string> {
+  await page.waitFor(
+    `(() => { const a = document.querySelector('[role="dialog"] audio'); return a && /voice-booth\\/audio\\//.test(a.getAttribute('src') || '') && ${previousId ? `!(a.getAttribute('src') || '').includes(${JSON.stringify(previousId)})` : "true"}; })()`,
+    "the processed take preview",
+  );
+  const src = await page.eval<string>(`document.querySelector('[role="dialog"] audio').getAttribute('src')`);
+  const match = /voice-booth\/audio\/[^/]+\/([^/]+)\//.exec(src);
+  assert.ok(match, `the preview source names no take: ${src}`);
+  return match[1];
+}
+
+journey("Voice Booth keeps every take and never changes the open film's narration until Use for <film>", async ({ workDir }) => {
+  const chrome = findChromeBinary();
+  if (!chrome) {
+    if (process.env.AIDEOS_SMOKE_REQUIRED === "1") throw new Error("Chrome required for the Voice Booth journey");
+    return;
+  }
+  const film = path.join(workDir, FILM);
+  fs.cpSync(path.join(REPO_ROOT, "examples/hello-scene"), film, { recursive: true });
+  const title = (JSON.parse(fs.readFileSync(path.join(film, "film.json"), "utf8")) as { title: string }).title;
+  const original = syntheticTake(220);
+  fs.writeFileSync(path.join(film, "voiceover.wav"), original);
+  fs.mkdirSync(path.join(film, "reel"), { recursive: true });
+  fs.writeFileSync(path.join(film, "reel", "voiceover.wav"), original);
+  fs.writeFileSync(path.join(film, "captions.vtt"), OLD_CAPTIONS);
+  const narrationBefore = sha(path.join(film, "voiceover.wav"));
+  const reelBefore = sha(path.join(film, "reel", "voiceover.wav"));
+
+  const server = await startEditor(workDir);
+  let page: StudioPage | undefined;
+  try {
+    page = await StudioPage.open(chrome);
+    await page.goto(server.url);
+    await page.eval(`localStorage.setItem("aideos_active_film_id", ${JSON.stringify(FILM)})`);
+    await page.goto(`${server.url}#look`);
+    await page.reload();
+    await page.waitFor(`document.body.innerText.includes("beat-01") && [...document.querySelectorAll("button")].some((b) => b.innerText.includes("Voice Booth") && !b.disabled)`, "the opened film and its Voice Booth button");
+    await page.clickButton("Voice Booth");
+    await page.waitFor(`document.querySelector('[role="dialog"][aria-label="Guided Voice Booth"]')`, "the Voice Booth");
+
+    // Before recording starts the Booth must say which film is open.
+    const banner = await page.eval<string | null>(`document.querySelector('[data-testid="vb-open-film"]')?.innerText ?? null`);
+
+    await page.focus("#vb-script-input");
+    await page.typeText(SCRIPT);
+    await page.waitFor(`[...document.querySelectorAll("button")].some((b) => b.innerText.includes("Start Take 1") && !b.disabled)`, "the Start Take 1 button");
+    await page.clickButton("Start Take 1");
+    await page.waitFor(`document.querySelector('input[type="file"][accept="audio/*"]')`, "the take 1 recording step");
+
+    // Take 1: recorded (uploaded), cleaned, previewed. Recording alone must not touch the film.
+    await uploadTake(page, syntheticTake(330), "take-one.wav");
+    const first = await waitForPreviewTake(page, null);
+    assert.equal(sha(path.join(film, "voiceover.wav")), narrationBefore, "recording take 1 replaced the open film's narration (voiceover.wav)");
+    assert.equal(sha(path.join(film, "reel", "voiceover.wav")), reelBefore, "recording take 1 replaced the open film's reel narration");
+    assert.match(banner ?? "", new RegExp(`Open film: ${title}`), "the Booth did not say which film is open before recording started");
+    assert.match(banner ?? "", new RegExp(FILM), "the Booth did not show the open film's id before recording started");
+
+    const takes = path.join(film, "voice-booth", "takes");
+    const firstRaw = sha(path.join(takes, first, "raw.wav"));
+    const firstMaster = sha(path.join(takes, first, "master.wav"));
+
+    // Retake: a second take must land under its own name and leave take 1 byte for byte.
+    await page.clickButton("Re-record Long");
+    await page.waitFor(`document.querySelector('input[type="file"][accept="audio/*"]')`, "the retake recording step");
+    await uploadTake(page, syntheticTake(440), "take-two.wav");
+    const second = await waitForPreviewTake(page, first);
+    assert.notEqual(second, first, "the retake reused the first take's name");
+    assert.equal(sha(path.join(takes, first, "raw.wav")), firstRaw, "the retake overwrote take 1's raw file");
+    assert.equal(sha(path.join(takes, first, "master.wav")), firstMaster, "the retake overwrote take 1's cleaned file");
+    assert.ok(fs.existsSync(path.join(takes, second, "raw.wav")) && fs.existsSync(path.join(takes, second, "master.wav")), "take 2 files are missing");
+    assert.equal(sha(path.join(film, "voiceover.wav")), narrationBefore, "the retake replaced the open film's narration");
+    assert.match(await boothText(page), new RegExp(`Use for ${title}`), "no clear Use for <film> action in the preview");
+
+    // Attaching is the one explicit action that changes narration, and it keeps what was there.
+    await page.clickButton(`Use for ${title}`);
+    await page.waitFor(`document.querySelector('[data-testid="vb-attached"]')`, "the attach result");
+    assert.equal(sha(path.join(film, "voiceover.wav")), sha(path.join(takes, second, "master.wav")), "Use for <film> did not attach the cleaned take");
+    assert.equal(sha(path.join(film, "reel", "voiceover.wav")), reelBefore, "attaching the long take changed the reel narration");
+    const replaced = listFiles(path.join(film, "voice-booth", "replaced"));
+    assert.equal(replaced.length, 1, `the earlier narration was not kept exactly once: ${replaced.join(", ")}`);
+    assert.equal(sha(path.join(film, "voice-booth", "replaced", replaced[0], "voiceover.wav")), narrationBefore, "the kept file is not the earlier narration");
+    const text = await boothText(page);
+    assert.match(text, /Earlier narration kept/i, "the Booth did not say the earlier narration was kept");
+    assert.match(text, /Captions are out of date/i, "the Booth did not say captions are out of date");
+    assert.equal(fs.readFileSync(path.join(film, "captions.vtt"), "utf8"), OLD_CAPTIONS, "stale captions were rewritten without word timings");
+    assert.deepEqual(page.errors, []);
+  } finally {
+    await page?.close();
+    server.stop();
+  }
+});

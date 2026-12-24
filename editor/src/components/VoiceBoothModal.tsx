@@ -1,6 +1,6 @@
 /**
  * File Description: Guided 4-step Long-to-Short Voice Booth pop-up modal with hands-free continuous voice-tracking teleprompter, WPM cadence fallback, 48 kHz studio mic capture, and Raw vs Studio Master preview.
- * Inputs and outputs: Open film metadata, readOnly flag, and toast callback -> saved raw/master long and short vocal tracks in the active project.
+ * Inputs and outputs: Open film metadata, readOnly flag, and toast callback -> every take saved under its own name, and the film's narration changed only by the explicit "Use for <film>" action.
  * Used by: editor/src/App.tsx.
  */
 
@@ -27,13 +27,13 @@ import {
 } from "../utils/voiceBoothSplitter";
 import { advanceWordCursor, tokenizeDeck, type TeleprompterToken } from "../utils/teleprompterTracker";
 
-/** Processed audio result returned from POST /api/voice-booth/process. */
+/** Processed audio result returned from POST /api/voice-booth/process. The film's narration is not touched. */
 interface ProcessedTake {
   filmId: string;
+  takeId: string;
   takeKind: "long" | "short";
   rawUrl: string;
   masterUrl: string;
-  savedProjectTrackPath: string | null;
   metrics: {
     rawDurationSec: number;
     masterDurationSec: number;
@@ -42,6 +42,17 @@ interface ProcessedTake {
     integratedLufs: number;
     truePeakDbtp: number;
   };
+}
+
+/** Result returned from POST /api/voice-booth/attach. */
+interface AttachResult {
+  filmId: string;
+  takeId: string;
+  takeKind: "long" | "short";
+  attachedPath: string;
+  alreadyAttached: boolean;
+  keptPreviousPath: string | null;
+  captions: { status: "updated" | "out-of-date"; wordCount?: number; reason?: string };
 }
 
 /** Minimal browser Web Speech API interface for hands-free live voice tracking. */
@@ -145,6 +156,8 @@ export function VoiceBoothModal({
   const [longTake, setLongTake] = useState<ProcessedTake | null>(null);
   const [shortTake, setShortTake] = useState<ProcessedTake | null>(null);
   const [compareMode, setCompareMode] = useState<"master" | "raw">("master");
+  const [attachedByTake, setAttachedByTake] = useState<Record<string, AttachResult>>({});
+  const [attachingTakeId, setAttachingTakeId] = useState<string | null>(null);
 
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const mediaStreamRef = useRef<MediaStream | null>(null);
@@ -158,6 +171,7 @@ export function VoiceBoothModal({
   const lineRefs = useRef<Array<HTMLDivElement | null>>([]);
   const lastScrolledLineRef = useRef<number>(-1);
 
+  const filmName = filmTitle || filmId;
   const activeTakeKind: "long" | "short" = step === "record-short" || step === "preview-short" ? "short" : "long";
   const activeDeck: TeleprompterLine[] = useMemo(
     () => (activeTakeKind === "short" ? (decks?.shortDeck ?? []) : (decks?.longDeck ?? [])),
@@ -359,7 +373,6 @@ export function VoiceBoothModal({
             audioBase64,
             mimeType: blob.type || "audio/webm",
             roomNoiseMode,
-            saveToProject: true,
             useWhisper: true,
           }),
         });
@@ -374,14 +387,42 @@ export function VoiceBoothModal({
           setShortTake(data);
           setStep("preview-short");
         }
-        onNotify("success", `${takeKind === "long" ? "Long" : "Short Reel"} take polished (${data.metrics.integratedLufs} LUFS).`);
+        onNotify("success", `${takeKind === "long" ? "Long" : "Short Reel"} take polished and saved as its own take (${data.metrics.integratedLufs} LUFS). ${filmName} is unchanged.`);
       } catch (err) {
         onNotify("danger", err instanceof Error ? err.message : "Could not process recording.");
       } finally {
         setProcessing(false);
       }
     },
-    [filmId, roomNoiseMode, onNotify],
+    [filmId, filmName, roomNoiseMode, onNotify],
+  );
+
+  // Attaches one processed take as the open film's narration through POST /api/voice-booth/attach (the only action that changes it).
+  const attachTake = useCallback(
+    async (take: ProcessedTake) => {
+      setAttachingTakeId(take.takeId);
+      try {
+        const res = await fetch("/api/voice-booth/attach", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ filmId, takeId: take.takeId }),
+        });
+        const data = (await res.json()) as AttachResult & { error?: string };
+        if (!res.ok) throw new Error(data.error || "Could not attach the take.");
+        setAttachedByTake((prev) => ({ ...prev, [take.takeId]: data }));
+        onNotify(
+          data.captions.status === "updated" ? "success" : "warn",
+          data.captions.status === "updated"
+            ? `${filmName} now uses this take. Captions updated.`
+            : `${filmName} now uses this take. Captions are out of date.`,
+        );
+      } catch (err) {
+        onNotify("danger", err instanceof Error ? err.message : "Could not attach the take.");
+      } finally {
+        setAttachingTakeId(null);
+      }
+    },
+    [filmId, filmName, onNotify],
   );
 
   // Starts full-bandwidth 48 kHz studio mic capture with VU meter, room-noise check, and live voice tracking.
@@ -559,6 +600,18 @@ export function VoiceBoothModal({
             </Button>
           </div>
         </header>
+
+        {/* Open-film strip: shown on every step so it is clear which film a take could be attached to, and that recording alone changes nothing */}
+        <div
+          data-testid="vb-open-film"
+          className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 border-b border-line bg-sunken px-6 py-2 text-xs text-ink"
+        >
+          <span className="font-semibold">Open film: {filmName}</span>
+          {filmName !== filmId && <span className="font-mono text-ink-soft">{filmId}</span>}
+          <span className="text-ink-soft">
+            Recording never changes this film's narration. Every take is kept under its own name until you choose Use for {filmName}.
+          </span>
+        </div>
 
         {/* Body */}
         <div className="min-h-0 flex-1 overflow-y-auto p-6">
@@ -867,7 +920,56 @@ export function VoiceBoothModal({
                     Compare Raw vs Studio Master before moving on.
                   </p>
                 </div>
-                <Badge tone="success">Saved to Project</Badge>
+                <Badge tone="success">Saved as its own take</Badge>
+              </div>
+
+              <div
+                data-testid="vb-attach"
+                className="flex flex-col gap-3 rounded-xl border border-line bg-paper-2 p-4"
+              >
+                {(() => {
+                  const attached = attachedByTake[previewTake.takeId];
+                  const reelWord = previewTake.takeKind === "short" ? "reel narration (reel/voiceover.wav)" : "narration (voiceover.wav)";
+                  if (!attached) {
+                    return (
+                      <div className="flex flex-wrap items-center justify-between gap-3">
+                        <p className="max-w-xl text-xs text-ink-soft">
+                          Take <span className="font-mono">{previewTake.takeId}</span> is saved in {filmName} under voice-booth/takes.
+                          {" "}{filmName}'s {reelWord} has not changed. Using this take replaces it; any earlier narration is kept.
+                        </p>
+                        <Button
+                          tone="primary"
+                          disabled={readOnly || attachingTakeId !== null}
+                          onClick={() => void attachTake(previewTake)}
+                        >
+                          {attachingTakeId === previewTake.takeId ? <Spinner /> : <CheckCircle2 className="h-4 w-4" />}
+                          <span>Use for {filmName}</span>
+                        </Button>
+                      </div>
+                    );
+                  }
+                  return (
+                    <div data-testid="vb-attached" className="flex flex-col gap-1.5 text-xs text-ink">
+                      <p className="font-semibold text-success">
+                        {attached.alreadyAttached
+                          ? `${filmName} already uses this take (${attached.attachedPath}).`
+                          : `${filmName} now uses this take as ${attached.attachedPath}.`}
+                      </p>
+                      {attached.keptPreviousPath && (
+                        <p>
+                          Earlier narration kept in <span className="font-mono">{attached.keptPreviousPath}</span>.
+                        </p>
+                      )}
+                      {attached.captions.status === "updated" ? (
+                        <p>Captions updated from {attached.captions.wordCount} timed words.</p>
+                      ) : (
+                        <p role="alert" className="font-semibold text-warn">
+                          Captions are out of date. {attached.captions.reason}
+                        </p>
+                      )}
+                    </div>
+                  );
+                })()}
               </div>
 
               <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
@@ -935,22 +1037,34 @@ export function VoiceBoothModal({
               <span className="flex h-12 w-12 items-center justify-center rounded-full bg-success/15 text-success">
                 <CheckCircle2 className="h-7 w-7" />
               </span>
-              <h3 className="font-title text-xl font-semibold text-ink">
-                Both Mastered Vocal Tracks Ready
-              </h3>
+              <h3 className="font-title text-xl font-semibold text-ink">Takes saved</h3>
               <p className="max-w-md text-sm text-ink-soft">
-                Your Long Script (voiceover.wav) and Short Reel (reel/voiceover.wav) takes are cleaned, broadcast-leveled, and saved inside the project ready for rendering.
+                Every take is kept under its own name in {filmName}. Only takes marked "In use" below changed the film's narration.
               </p>
-              <div className="mt-2 flex flex-wrap justify-center gap-3">
-                {longTake && (
-                  <Badge tone="success">
-                    Long: {longTake.metrics.masterDurationSec}s ({longTake.metrics.integratedLufs} LUFS)
-                  </Badge>
-                )}
-                {shortTake && (
-                  <Badge tone="success">
-                    Short Reel: {shortTake.metrics.masterDurationSec}s ({shortTake.metrics.integratedLufs} LUFS)
-                  </Badge>
+              <div className="mt-2 flex flex-col items-center gap-2">
+                {[longTake, shortTake].map((take) =>
+                  take ? (
+                    <div key={take.takeId} className="flex flex-wrap items-center justify-center gap-2">
+                      <Badge tone={attachedByTake[take.takeId] ? "success" : "quiet"}>
+                        {take.takeKind === "long" ? "Long" : "Short Reel"}: {take.metrics.masterDurationSec}s ({take.metrics.integratedLufs} LUFS)
+                      </Badge>
+                      {attachedByTake[take.takeId] ? (
+                        <Badge tone="success">In use by {filmName}</Badge>
+                      ) : (
+                        <>
+                          <Badge tone="quiet">Not attached</Badge>
+                          <Button
+                            size="sm"
+                            tone="ghost"
+                            disabled={readOnly || attachingTakeId !== null}
+                            onClick={() => void attachTake(take)}
+                          >
+                            Use for {filmName}
+                          </Button>
+                        </>
+                      )}
+                    </div>
+                  ) : null,
                 )}
               </div>
             </div>
@@ -1001,7 +1115,7 @@ export function VoiceBoothModal({
                 }}
               >
                 <RotateCcw className="h-4 w-4" />
-                <span>Re-record Long</span>
+                <span>Re-record Long (keeps this take)</span>
               </Button>
               <Button
                 tone="primary"
@@ -1043,11 +1157,11 @@ export function VoiceBoothModal({
                 }}
               >
                 <RotateCcw className="h-4 w-4" />
-                <span>Re-record Short Reel</span>
+                <span>Re-record Short Reel (keeps this take)</span>
               </Button>
               <Button tone="primary" onClick={() => setStep("done")}>
                 <CheckCircle2 className="h-4 w-4" />
-                <span>Save Both Tracks & Finish</span>
+                <span>Finish</span>
               </Button>
             </>
           )}
