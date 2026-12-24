@@ -5,24 +5,29 @@
  */
 
 import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { frameTiming, probeFrameTimes, probeMedia, type MediaVideoStream } from "../media/probe";
 import { decodePng, readPngHeader } from "../pictures/png";
 import { ffmpegHasFilter, passthroughFrames, runFfmpeg } from "./ffmpeg";
 import { jpegOrientation, orientationFilters } from "./exif";
+import { hdrToSdrCube, type HdrTransfer } from "./hdrLut";
 import { AssetRefusal, type AssetLimits } from "./limits";
 
 /** What the host's ffmpeg can do that a conversion may need. */
 export interface HostFilters {
   /** True when ffmpeg has the zscale filter (libzimg), which HDR tone mapping and exact colour conversion use. */
   zscale: boolean;
+  /** True when ffmpeg has the lut3d filter, which tone-maps HDR with a computed table when there is no zscale. */
+  lut3d?: boolean;
 }
 
 /** The host's filters, read from ffmpeg. */
 export function hostFilters(): HostFilters {
-  return { zscale: ffmpegHasFilter("zscale") };
+  return { zscale: ffmpegHasFilter("zscale"), lut3d: ffmpegHasFilter("lut3d") };
 }
 
-/** How a master's colours are converted: not at all (already limited-range BT.709 8-bit 4:2:0), by swscale, by zscale, or by zscale with tone mapping (HDR). */
+/** How a master's colours are converted: not at all (already limited-range BT.709 8-bit 4:2:0), by swscale, by zscale, or with tone mapping (HDR). */
 export type ColorConversion = "none" | "swscale" | "zscale" | "tonemap";
 
 /** Everything the ffmpeg pass needs to make a video master from an original. */
@@ -34,8 +39,10 @@ export interface VideoMasterPlan {
   interlaced: boolean;
   hdr: boolean;
   color: ColorConversion;
-  /** The ffmpeg video filter chain, in order. */
+  /** The ffmpeg video filter chain, in order; `LUT_SLOT` stands for the path of the tone-mapping table. */
   filter: string;
+  /** The HDR transfer the tone-mapping table is computed for, when the chain uses one. */
+  lut?: HdrTransfer;
 }
 
 /** The nearest even number to `value` that is at least 2. */
@@ -70,6 +77,9 @@ const BT709_CURVES = new Set(["709", "601", "2020_10", "2020_12"]);
 /** Labels every frame as limited-range BT.709, which the finished picture is. ffmpeg 7 and later take the tags from the frames, not from the output options, and may convert an unlabelled picture. */
 const TAG_BT709 = "setparams=range=tv:color_primaries=bt709:color_trc=bt709:colorspace=bt709";
 
+/** Where the chain names the tone-mapping table, whose file exists only while the master is made. */
+const LUT_SLOT = "@HDR_LUT@";
+
 /** The colour description the stream has when its tags are read the way a player reads them: an untagged clip is BT.709 from 720 rows up and BT.601 below. */
 export function effectiveColor(video: Pick<MediaVideoStream, "height" | "colorSpace" | "colorPrimaries" | "colorTransfer" | "colorRange" | "pixFmt">): { matrix: string; primaries: string; transfer: string; fullRange: boolean } {
   const hd = video.height >= 720;
@@ -91,15 +101,22 @@ function taggedColorSteps(video: MediaVideoStream): string[] {
 }
 
 // Builds the colour part of a filter chain and says which conversion it is; refuses an HDR clip when the host has no zscale.
-function colorStep(video: MediaVideoStream, host: HostFilters): { conversion: ColorConversion; steps: string[] } {
+function colorStep(video: MediaVideoStream, host: HostFilters): { conversion: ColorConversion; steps: string[]; lut?: HdrTransfer } {
   const c = effectiveColor(video);
   if (video.hdr) {
+    if (!host.zscale && host.lut3d) {
+      const matrix = SWSCALE_MATRICES[c.matrix] ?? "bt2020";
+      return {
+        conversion: "tonemap",
+        lut: video.colorTransfer === "arib-std-b67" ? "arib-std-b67" : "smpte2084",
+        steps: [`scale=in_range=${c.fullRange ? "pc" : "tv"}:out_range=pc:in_color_matrix=${matrix}:flags=accurate_rnd+full_chroma_int`, "format=gbrp16le", `lut3d=file=${LUT_SLOT}:interp=tetrahedral`, "scale=in_range=pc:out_range=tv:out_color_matrix=bt709:flags=accurate_rnd", "format=yuv420p"],
+      };
+    }
     if (!host.zscale) throw new AssetRefusal("no-zscale", "this clip is HDR and this machine's ffmpeg has no zscale filter to tone-map it to SDR; install an ffmpeg built with libzimg");
-    const npl = video.colorTransfer === "arib-std-b67" ? 1000 : 100;
     const input = `tin=${c.transfer}:min=${c.matrix}:pin=${c.primaries}:rin=${c.fullRange ? "pc" : "tv"}`;
     return {
       conversion: "tonemap",
-      steps: [`zscale=${input}:t=linear:npl=${npl}`, "format=gbrpf32le", "zscale=p=709", "tonemap=tonemap=hable:desat=0", "zscale=t=709:m=709:r=tv:d=error_diffusion", "format=yuv420p"],
+      steps: [`zscale=${input}:t=linear:npl=100`, "format=gbrpf32le", "zscale=p=709", "tonemap=tonemap=hable:desat=0", "zscale=t=709:m=709:r=tv:d=error_diffusion", "format=yuv420p"],
     };
   }
   const already = video.pixFmt === "yuv420p" && !c.fullRange && c.matrix === "709" && c.primaries === "709" && c.transfer === "709";
@@ -131,15 +148,30 @@ export function planVideoMaster(video: MediaVideoStream, limits: AssetLimits, ho
   steps.push("setsar=1");
   const color = colorStep(video, host);
   steps.push(...color.steps, "format=yuv420p", TAG_BT709, "setpts=PTS-STARTPTS");
-  return { width: size.width, height: size.height, rotation: video.rotation, interlaced, hdr: video.hdr, color: color.conversion, filter: steps.join(",") };
+  return { width: size.width, height: size.height, rotation: video.rotation, interlaced, hdr: video.hdr, color: color.conversion, filter: steps.join(","), ...(color.lut ? { lut: color.lut } : {}) };
 }
 
 /** Makes master.mp4 from an original in one ffmpeg pass (video only, every frame kept at its own time, colour tags written as BT.709 limited range). */
 export async function buildVideoMaster(original: string, out: string, video: MediaVideoStream, plan: VideoMasterPlan): Promise<void> {
+  if (!plan.lut) return runVideoMaster(original, out, video, plan.filter);
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), "aideos-hdr-"));
+  try {
+    const table = path.join(folder, "hdr.cube");
+    fs.writeFileSync(table, hdrToSdrCube(plan.lut));
+    // ffmpeg reads a filter option twice (the graph, then the option), so a special character in the path is escaped for both.
+    const escaped = table.replace(/[\\':]/g, "\\$&").replace(/[\\'[\],;]/g, "\\$&");
+    await runVideoMaster(original, out, video, plan.filter.replace(LUT_SLOT, () => escaped));
+  } finally {
+    fs.rmSync(folder, { recursive: true, force: true });
+  }
+}
+
+// Runs the one ffmpeg pass of a video master with a finished filter chain.
+async function runVideoMaster(original: string, out: string, video: MediaVideoStream, filter: string): Promise<void> {
   await runFfmpeg(
     [
       "-i", original, "-map", `0:${video.index}`, "-an", "-sn", "-dn", "-map_metadata", "-1", "-map_chapters", "-1",
-      "-vf", plan.filter, ...passthroughFrames(),
+      "-vf", filter, ...passthroughFrames(),
       "-c:v", "libx264", "-preset", "medium", "-crf", "18", "-profile:v", "high", "-pix_fmt", "yuv420p",
       "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-color_range", "tv",
       "-max_muxing_queue_size", "4096", "-movflags", "+faststart", out,
