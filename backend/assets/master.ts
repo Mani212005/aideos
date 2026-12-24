@@ -6,7 +6,7 @@
 
 import fs from "node:fs";
 import { frameTiming, probeFrameTimes, probeMedia, type MediaVideoStream } from "../media/probe";
-import { decodePng, readPngHeader } from "../pictures/png";
+import { decodePng, readPngHeader, withoutPngChunk } from "../pictures/png";
 import { ffmpegHasFilter, passthroughFrames, runFfmpeg } from "./ffmpeg";
 import { jpegOrientation, orientationFilters } from "./exif";
 import { AssetRefusal, type AssetLimits } from "./limits";
@@ -210,8 +210,11 @@ export async function buildImageMaster(original: string, out: string, hasAlpha: 
   }
   steps.push(`format=${hasAlpha ? "rgba" : "rgb24"}`);
   await runFfmpeg(["-noautorotate", "-i", original, "-map_metadata", "-1", "-frames:v", "1", "-vf", steps.join(","), "-c:v", "png", "-compression_level", "6", "-f", "image2", "-update", "1", out], "undecodable", "ffmpeg could not decode the image");
-  const bytes = fs.readFileSync(out);
   try {
+    const written = fs.readFileSync(out);
+    // ffmpeg 9 copies the photo's EXIF block into the PNG, so a viewer would turn the already upright picture a second time.
+    const bytes = withoutPngChunk(written, "eXIf");
+    if (bytes !== written) fs.writeFileSync(out, bytes);
     const header = readPngHeader(bytes);
     decodePng(bytes);
     if (header.width > 16_384 || header.height > 16_384) throw new Error("the picture is larger than 16384 pixels");
