@@ -1294,7 +1294,8 @@
       },
       "roles": [
         "camera-push",
-        "card-enter"
+        "card-enter",
+        "paper"
       ],
       "moods": [
         "Paper",
@@ -1328,7 +1329,8 @@
       },
       "roles": [
         "transition",
-        "reveal"
+        "reveal",
+        "paper"
       ],
       "moods": [
         "Paper",
@@ -1362,7 +1364,8 @@
       },
       "roles": [
         "camera-pan",
-        "transition"
+        "transition",
+        "paper"
       ],
       "moods": [
         "Paper",
@@ -1395,7 +1398,8 @@
         "lra": 0.0
       },
       "roles": [
-        "camera-pull"
+        "camera-pull",
+        "paper"
       ],
       "moods": [
         "Paper",

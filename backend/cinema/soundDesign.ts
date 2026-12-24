@@ -1,6 +1,6 @@
 /**
- * File Description: Pure Cinema sound design planner: picks the film's library music (author choice or default scorer) and lays recorded foley effects (library items marked `foley`, never synthesized sounds) on every visual event (cuts, camera moves, contacts and the hook).
- * Inputs and outputs: ResolvedCinemaTimeline plus the cache-verified audio library items -> CinemaMusicDecision and CinemaEffectEvent[] (no I/O).
+ * File Description: Pure Cinema sound design planner: picks the film's library music (author choice or default scorer) and lays recorded foley effects (library items marked `foley`, never synthesized sounds) on every visual event (cuts, camera moves, contacts and the hook) and on authored foley cues, naming every planned sound the cache could not supply.
+ * Inputs and outputs: ResolvedCinemaTimeline plus the cache-verified audio library items -> CinemaMusicDecision and a CinemaSoundPlan (effect events and missing-sound warnings) (no I/O).
  * Used by: backend/cinema/craft/libraryAudio.ts, backend/cinema/craft/audioSynth.ts, backend/pipeline/cinema.ts and backend/cinema/cameraSound.test.ts.
  */
 
@@ -59,12 +59,15 @@ const KIND_PRIORITY: readonly CinemaEffectKind[] = ["cut", "push", "pull", "pan"
 /** Visual event kinds that carry an effect event. */
 export type CinemaEffectKind = "cut" | "push" | "pull" | "pan" | "contact" | "authored" | "hook";
 
-/** One sound layer inside an effect event: a recorded library effect or an authored cue; gainDb is relative to the event's other layers. */
+/**
+ * One sound layer inside an effect event: a recorded library effect (automatic, or the authored foley cue `cueId`) or a
+ * synthesized authored cue; gainDb is relative to the event's other layers.
+ */
 export type CinemaEffectLayer =
-  | { source: "library"; item: string; align: "peak" | "onset"; gainDb: number; pan: number }
+  | { source: "library"; item: string; align: "peak" | "onset"; gainDb: number; pan: number; cueId?: string }
   | { source: "authored"; cueId: string; gainDb: number };
 
-/** One layered effect event tied to a visual event, normalized as a whole to its target level. */
+/** One layered effect event tied to a visual event, normalized as a whole to its target level; no layers means the cache had no sound for it. */
 export interface CinemaEffectEvent {
   id: string;
   kind: CinemaEffectKind;
@@ -78,10 +81,16 @@ export interface CinemaEffectEvent {
   layers: CinemaEffectLayer[];
 }
 
-/** The film's resolved music: a library track with its identity, or the synth score and why. */
+/** The film's resolved music: a library track with its identity, or the synth score fallback and why. */
 export type CinemaMusicDecision =
-  | { source: "library"; choice: Extract<CinemaMusic, { source: "library" }>; item: AudioItem }
+  | { source: "library"; choice: CinemaMusic; item: AudioItem }
   | { source: "synth"; reason: string };
+
+/** The film's effect events plus one warning for every planned sound the audio cache could not supply. */
+export interface CinemaSoundPlan {
+  events: CinemaEffectEvent[];
+  warnings: string[];
+}
 
 // Derives a stable 32-bit seed from JSON-serializable parts.
 function seedOf(parts: unknown[]): number {
@@ -98,7 +107,7 @@ function creditFree(item: AudioItem): boolean {
   return item.licence.attribution === null;
 }
 
-// Resolves the film's music: the manifest's own choice when present, else the default scorer's cached library pick, else the synth score.
+// Resolves the film's music: the manifest's own choice when present, else the default scorer's cached library pick, else the synth score fallback.
 export function resolveCinemaMusic(params: {
   manifest: CinemaManifest;
   durationSec: number;
@@ -108,15 +117,14 @@ export function resolveCinemaMusic(params: {
 }): CinemaMusicDecision {
   const { manifest, durationSec, library, isCached } = params;
   const declared = manifest.music;
-  if (declared?.source === "synth") return { source: "synth", reason: "manifest chose the synth score" };
-  if (declared?.source === "library") {
+  if (declared) {
     const item = library.find((candidate) => candidate.id === declared.track);
     if (!item) throw new Error(`Cinema music track "${declared.track}" is not in the audio library manifest.`);
     if (item.kind !== "music") throw new Error(`Cinema music track "${declared.track}" is a ${item.kind} item, not music.`);
-    const needed = declared.offsetSec + durationSec;
+    const needed = declared.offsetSec + durationSec + CINEMA_MUSIC_TAIL_HEADROOM_SEC;
     if (item.durationSec < needed) {
       throw new Error(
-        `Cinema music track "${declared.track}" lasts ${item.durationSec.toFixed(2)}s but the film needs ${needed.toFixed(2)}s from offset ${declared.offsetSec}s; library music is never looped.`,
+        `Cinema music track "${declared.track}" lasts ${item.durationSec.toFixed(2)}s but the film needs ${needed.toFixed(2)}s (with ${CINEMA_MUSIC_TAIL_HEADROOM_SEC}s decode headroom) from offset ${declared.offsetSec}s; library music is never looped.`,
       );
     }
     if (!isCached(item)) {
@@ -200,48 +208,60 @@ function autoLayers(event: VisualEvent, timeline: ResolvedCinemaTimeline, effect
   return layers;
 }
 
-// Plans every layered effect event: automatic layers on cuts, camera moves and contacts, authored cues as layers on the event they land on, and the hook on the first event.
-export function planCinemaEffects(timeline: ResolvedCinemaTimeline, libraryEffects: readonly AudioItem[]): CinemaEffectEvent[] {
+// Returns the warning for a planned sound that no cache-verified foley item could supply.
+function missingSound(what: string, timeSec: number, roles: readonly (readonly string[])[]): string {
+  const wanted = [...new Set(roles.flat())].join(", ");
+  return `Cinema ${what} at ${timeSec.toFixed(2)}s has no recorded sound: no cache-verified foley item with role ${wanted}. Run "aideos audio fetch".`;
+}
+
+// Plans every layered effect event: recorded layers on cuts, camera moves and contacts, authored cues as layers on the event they land on, and the hook on the first event; events the cache cannot voice stay in the plan with no layers.
+export function planCinemaEffects(timeline: ResolvedCinemaTimeline, libraryEffects: readonly AudioItem[]): CinemaSoundPlan {
   const effects = libraryEffects
     .filter((item) => item.kind === "sfx" && item.foley === true && creditFree(item) && item.durationSec <= CINEMA_EFFECT_MAX_SOURCE_SEC)
     .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
-  const auto = timeline.manifest.effects.auto;
   const events: CinemaEffectEvent[] = [];
+  const warnings: string[] = [];
 
-  if (auto) {
-    for (const visual of visualEvents(timeline)) {
-      const layers = autoLayers(visual, timeline, effects);
-      if (layers.length === 0) continue;
-      const last = events[events.length - 1];
-      if (last && visual.timeSec - last.timeSec <= CINEMA_EFFECT_MERGE_SEC) {
-        last.visualIds.push(visual.id);
-        // A merged event never stacks the same library clip twice.
-        const used = new Set(last.layers.flatMap((layer) => (layer.source === "library" ? [layer.item] : [])));
-        last.layers.push(...layers.filter((layer) => layer.source !== "library" || !used.has(layer.item)));
-        last.targetDb = Math.max(last.targetDb, CINEMA_EFFECT_TARGET_DB[visual.kind]);
-        if (KIND_PRIORITY.indexOf(visual.kind) < KIND_PRIORITY.indexOf(last.kind)) last.kind = visual.kind;
-        continue;
-      }
-      events.push({
-        id: `fx-${visual.id}`,
-        kind: visual.kind,
-        visualIds: [visual.id],
-        timeSec: visual.timeSec,
-        frame: visual.frame,
-        targetDb: CINEMA_EFFECT_TARGET_DB[visual.kind],
-        hook: false,
-        layers,
-      });
+  for (const visual of visualEvents(timeline)) {
+    const layers = autoLayers(visual, timeline, effects);
+    if (layers.length === 0) warnings.push(missingSound(`${visual.kind} ${visual.id}`, visual.timeSec, LIBRARY_ROLES[visual.kind]));
+    const last = events[events.length - 1];
+    if (last && visual.timeSec - last.timeSec <= CINEMA_EFFECT_MERGE_SEC) {
+      last.visualIds.push(visual.id);
+      // A merged event never stacks the same library clip twice.
+      const used = new Set(last.layers.flatMap((layer) => (layer.source === "library" ? [layer.item] : [])));
+      last.layers.push(...layers.filter((layer) => layer.source !== "library" || !used.has(layer.item)));
+      last.targetDb = Math.max(last.targetDb, CINEMA_EFFECT_TARGET_DB[visual.kind]);
+      if (KIND_PRIORITY.indexOf(visual.kind) < KIND_PRIORITY.indexOf(last.kind)) last.kind = visual.kind;
+      continue;
     }
+    events.push({
+      id: `fx-${visual.id}`,
+      kind: visual.kind,
+      visualIds: [visual.id],
+      timeSec: visual.timeSec,
+      frame: visual.frame,
+      targetDb: CINEMA_EFFECT_TARGET_DB[visual.kind],
+      hook: false,
+      layers,
+    });
   }
 
-  // Authored cues ride on the event they land on, keeping their gain as a relative layer weight.
+  // Authored cues ride on the event they land on, keeping their gain as a relative layer weight; a foley cue plays a recorded library item for its role.
   for (const cue of timeline.audioCues) {
     if (cue.gain <= 0) continue;
     const gainDb = 20 * Math.log10(cue.gain);
     const host = events.find((event) => Math.abs(event.timeSec - cue.timeSec) <= CINEMA_EFFECT_MERGE_SEC);
+    let layer: CinemaEffectLayer | null = { source: "authored", cueId: cue.id, gainDb: host ? gainDb : 0 };
+    if (cue.kind === "foley") {
+      const roles = [[cue.role ?? ""]];
+      const [item] = pickEffects(roles, effects, seedOf([timeline.manifest.id, cue.id]), 1);
+      if (!item) warnings.push(missingSound(`foley cue ${cue.id}`, cue.timeSec, roles));
+      const taken = host?.layers.some((other) => other.source === "library" && other.item === item?.id) ?? false;
+      layer = item && !taken ? { source: "library", item: item.id, align: "onset", gainDb: host ? gainDb : 0, pan: cue.pan, cueId: cue.id } : null;
+    }
     if (host) {
-      host.layers.push({ source: "authored", cueId: cue.id, gainDb });
+      if (layer) host.layers.push(layer);
       host.visualIds.push(cue.id);
       continue;
     }
@@ -253,31 +273,30 @@ export function planCinemaEffects(timeline: ResolvedCinemaTimeline, libraryEffec
       frame: cue.frame,
       targetDb: CINEMA_EFFECT_TARGET_DB.authored + gainDb,
       hook: false,
-      layers: [{ source: "authored", cueId: cue.id, gainDb: 0 }],
+      layers: layer ? [layer] : [],
     });
   }
   events.sort((a, b) => a.timeSec - b.timeSec || a.id.localeCompare(b.id));
 
-  if (auto) {
-    const seed = seedOf([timeline.manifest.id, "hook"]);
-    const hookLayers: CinemaEffectLayer[] = pickEffects(LIBRARY_ROLES.hook, effects, seed, 1).map((item) => ({
-      source: "library",
-      item: item.id,
-      align: "onset",
-      gainDb: 0,
-      pan: 0,
-    }));
-    const first = events.find((event) => event.timeSec <= CINEMA_HOOK_WINDOW_SEC);
-    if (first) {
-      first.hook = true;
-      const used = new Set(first.layers.flatMap((layer) => (layer.source === "library" ? [layer.item] : [])));
-      first.layers.push(...hookLayers.filter((layer) => layer.source !== "library" || !used.has(layer.item)));
-      first.targetDb = Math.max(first.targetDb, CINEMA_EFFECT_TARGET_DB.hook);
-    } else if (hookLayers.length > 0) {
-      events.unshift({ id: "fx-hook", kind: "hook", visualIds: ["hook"], timeSec: 0, frame: 0, targetDb: CINEMA_EFFECT_TARGET_DB.hook, hook: true, layers: hookLayers });
-    }
+  const seed = seedOf([timeline.manifest.id, "hook"]);
+  const hookLayers: CinemaEffectLayer[] = pickEffects(LIBRARY_ROLES.hook, effects, seed, 1).map((item) => ({
+    source: "library",
+    item: item.id,
+    align: "onset",
+    gainDb: 0,
+    pan: 0,
+  }));
+  if (hookLayers.length === 0) warnings.push(missingSound("hook", 0, LIBRARY_ROLES.hook));
+  const first = events.find((event) => event.timeSec <= CINEMA_HOOK_WINDOW_SEC);
+  if (first) {
+    first.hook = true;
+    const used = new Set(first.layers.flatMap((layer) => (layer.source === "library" ? [layer.item] : [])));
+    first.layers.push(...hookLayers.filter((layer) => layer.source !== "library" || !used.has(layer.item)));
+    first.targetDb = Math.max(first.targetDb, CINEMA_EFFECT_TARGET_DB.hook);
+  } else {
+    events.unshift({ id: "fx-hook", kind: "hook", visualIds: ["hook"], timeSec: 0, frame: 0, targetDb: CINEMA_EFFECT_TARGET_DB.hook, hook: true, layers: hookLayers });
   }
-  return events;
+  return { events, warnings };
 }
 
 // Returns the library item ids an effect plan needs decoded.

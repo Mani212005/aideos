@@ -7,7 +7,7 @@
 - **Scope**: the "Cinema engine: camera moves, library music and layered effects" row, which is new in `docs/verify/FEATURE_MAP.md`. It touches:
   - the Soundtrack and Audio Library row (test library fixture, `THRESHOLDS.cinemaSound`);
   - the Review row (threshold file only; no gate changed).
-- **Risk tier**: Medium. It changes the Cinema audio mix and frame packing for every Cinema film. Canvas is untouched.
+- **Risk tier**: Medium. It changes the Cinema audio mix and frame packing for every Cinema film. On canvas, only the default effects change: since round 2 they take recorded foley items only (`backend/defaultSoundtrack.ts`).
 
 ## Reliability checklist
 
@@ -90,3 +90,12 @@ One existing assertion changed, and it should go to the captain for review:
 - **Before:** it pinned the end card effect to `card-arrive` ("Software interface start", a UI sound).
 - **Why it changed:** the owner's 2026-12-24 decision is that automatic effects are recorded foley only, everywhere. That rule removes `card-arrive` from the automatic choice.
 - **After:** the assertion encodes exactly that rule: the end card cue must be a `foley` item with the `endcard` role. Every other assertion in the test is unchanged, and the test still passes the design check.
+
+## Round 3 (2026-12-25): review decisions F1 to F5
+
+- **F1:** authored cues can be `"kind": "foley"` with a library `role`. They play a cache-verified foley item. The cartridge-swap fixture's 7 synthesized cues are now foley cues, with the same ids, cue words and offsets. The paper items in `audio/library.json` gained a `paper` role. The test library gained latch, click and paper stand-ins (version 4). The agent brief steers authors away from the synthesized cue kinds.
+- **F2:** a missing library item does not stop the render. It prints a warning that names the item and `aideos audio fetch`, and `cinema-evidence.json` lists it under `audio.warnings`. An event with no recorded sound stays in the plan and is never counted audible. `mix.allEffectsAudible` is false then, and also when there are no events.
+- **F3:** `music: {"source": "synth"}` and `effects.auto` are removed. The synth score plays only as the warned fallback.
+- **F4 and F5:** the stale comments are fixed, and an author's track must now cover the 0.75 s decode headroom at plan time.
+- **Tests:** the latch peak shift (`audioSynth.test.ts`) and fx peak (`cinema.test.ts`) assertions are unchanged and pass. `renderCinemaSoundtrack` now loads the library itself. New rule test: "sound order 2026-12-25" in `cameraSound.test.ts`. Results: cinema and preview suites pass; deliveryGate, defaultSoundtrack and designCheck pass (76/76); `tsc --noEmit` and eslint are clean.
+- **Not done this round:** no real-library render of the proof clip was repeated.

@@ -1,7 +1,7 @@
 /**
- * File Description: Loads the Cinema soundtrack's library assets: resolves the film's music decision and effect plan against the hash-verified audio cache, then decodes only the part of each used item that plays to stereo PCM, through a size-bounded cache.
- * Inputs and outputs: ResolvedCinemaTimeline (and optional library override) -> CinemaSoundAssets (music decision, effect plan, the music window from its offset, decoded effect heads keyed by item id).
- * Used by: backend/cinema/runner.ts, backend/preview/cinemaPreview.ts and backend/pipeline/cinema.ts.
+ * File Description: Loads the Cinema soundtrack's library assets: resolves the film's music decision and effect plan against the hash-verified audio cache, warns on the console about every planned sound the cache could not supply, then decodes only the part of each used item that plays to stereo PCM, through a size-bounded cache.
+ * Inputs and outputs: ResolvedCinemaTimeline (and optional library override) -> CinemaSoundAssets (music decision, effect plan, missing-sound warnings, the music window from its offset, decoded effect heads keyed by item id).
+ * Used by: backend/cinema/runner.ts, backend/preview/cinemaPreview.ts, backend/cinema/craft/audioSynth.ts and backend/cinema/cameraSound.test.ts.
  */
 
 import { loadAudioLibrary, getAudioItemCachePath, verifyAudioItem } from "../../audioLibrary/library";
@@ -23,6 +23,8 @@ import type { StereoTrack } from "./audioSynth";
 export interface CinemaSoundAssets {
   music: CinemaMusicDecision;
   effects: CinemaEffectEvent[];
+  /** One line for every planned sound (music or effect) the audio cache could not supply. */
+  warnings: string[];
   /** The library music decoded from its source offset through the film's end (null for the synth score). */
   musicClip: StereoTrack | null;
   /** Decoded heads of the effect items the plan uses, keyed by library item id, at the timeline sample rate. */
@@ -91,7 +93,7 @@ function meanShotSec(timeline: ResolvedCinemaTimeline): number | null {
   return timeline.shots.length ? timeline.durationSec / timeline.shots.length : null;
 }
 
-// Resolves the music decision and effect plan from the cache-verified library and decodes every item they use.
+// Resolves the music decision and effect plan from the cache-verified library, warns about every sound the cache could not supply and decodes every item they use.
 export function loadCinemaSoundAssets(timeline: ResolvedCinemaTimeline, options: { library?: AudioLibrary } = {}): CinemaSoundAssets {
   const library = options.library ?? loadAudioLibrary();
   const verified = new Map<string, boolean>();
@@ -110,7 +112,10 @@ export function loadCinemaSoundAssets(timeline: ResolvedCinemaTimeline, options:
     library: library.items,
     isCached,
   });
-  const effects = planCinemaEffects(timeline, library.items.filter((item) => item.kind === "sfx" && isCached(item)));
+  const plan = planCinemaEffects(timeline, library.items.filter((item) => item.kind === "sfx" && isCached(item)));
+  const effects = plan.events;
+  const warnings = [...(music.source === "synth" ? [`Cinema music falls back to the synth score: ${music.reason}.`] : []), ...plan.warnings];
+  for (const warning of warnings) console.warn(warning);
 
   const musicClip =
     music.source === "library"
@@ -125,5 +130,5 @@ export function loadCinemaSoundAssets(timeline: ResolvedCinemaTimeline, options:
     if (!item) throw new Error(`Effect plan names unknown library item "${id}".`);
     clips.set(id, decodeLibraryItem(item, timeline.sampleRate, { startSec: 0, durationSec: CINEMA_EFFECT_PLAY_MAX_SEC + 0.1 }));
   }
-  return { music, effects, musicClip, clips };
+  return { music, effects, warnings, musicClip, clips };
 }

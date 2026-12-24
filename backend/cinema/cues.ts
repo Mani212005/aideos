@@ -46,6 +46,8 @@ export interface ResolvedContact {
 export interface ResolvedAudioCue {
   id: string;
   kind: CinemaAudioCue["kind"];
+  /** The library role a foley cue plays. */
+  role?: string;
   timeSec: number;
   frame: number;
   sample: number;
@@ -412,6 +414,7 @@ export function resolveCinemaTimeline(
     return {
       id: a.id,
       kind: a.kind,
+      role: a.role,
       timeSec,
       frame,
       sample: Math.round(timeSec * sampleRate),

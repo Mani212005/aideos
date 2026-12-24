@@ -45,8 +45,12 @@ serve, so the picture changes about every 3 s. Pick music with
 "music": {"source": "library", "track": "<audio/library.json music id>"}; when
 omitted the default scorer picks a cached track and records it here. Recorded
 foley effects (paper, latch, click, soft whoosh; never synthesized sounds) are
-laid on every cut, camera move, contact and the hook automatically
-("effects": {"auto": false} turns that off) and leveled audibly under the voice.
+laid on every cut, camera move, contact and the hook automatically and leveled
+audibly under the voice. For an extra sound on a spoken word add an audioCues
+entry with "kind": "foley" and a library "role" (latch, click, impact, paper);
+it plays a recorded library item. Do not use the synthesized cue kinds (clack,
+swish, sub, bell, arpeggio, paperFeed, latchChime). Run "aideos audio fetch"
+when a render warns that a sound is missing from the audio cache.
 Set score.quantizePauses and score.bpm to snap pauses without stretching speech.
 Check HUD clearance and the opening hook.
 

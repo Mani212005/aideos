@@ -170,10 +170,6 @@ test("music order 2026-12-24: with no music named, the default scorer's cached l
     assert.match(written.music.track, /^test-music-/, "only cache-verified tracks are eligible");
     assert.equal(recordCinemaMusicChoice(manifestPath, timelineOf(written)), false, "a recorded choice is kept");
 
-    const synth = rawFixture();
-    synth.music = { source: "synth" };
-    assert.equal(loadCinemaSoundAssets(timelineOf(synth)).music.source, "synth");
-
     const uncached = rawFixture();
     uncached.music = { source: "library", track: "mk-175" };
     assert.throws(() => loadCinemaSoundAssets(timelineOf(uncached)), /aideos audio fetch mk-175/);
@@ -193,15 +189,17 @@ test("effects order 2026-12-24: every cut, camera move and contact gets recorded
   for (const edit of timeline.edits) assert.ok(visualIds.has(`edit-${edit.index + 1}`), `cut ${edit.index + 1} has an effect`);
   for (const move of timeline.cameraMoves) assert.ok(visualIds.has(move.id), `camera move ${move.id} has an effect`);
   for (const contact of timeline.contacts) assert.ok(visualIds.has(contact.id), `contact ${contact.id} has an effect`);
-  // Owner 2026-12-24: automatic effects are recorded foley from the library, never synthesized sounds.
+  for (const cue of timeline.audioCues) assert.ok(visualIds.has(cue.id), `foley cue ${cue.id} has an effect`);
+  // Owner 2026-12-24: automatic effects and the fixture's authored foley cues are recorded foley from the library, never synthesized sounds.
+  assert.deepEqual(assets.warnings, [], "the synthetic test library supplies every planned sound");
   const library = loadAudioLibrary();
-  for (const event of assets.effects.filter((item) => item.kind !== "authored")) {
-    const auto = event.layers.filter((layer) => layer.source !== "authored");
-    assert.ok(auto.length >= 1, `${event.id} carries an effect`);
-    for (const layer of auto) {
+  for (const event of assets.effects) {
+    assert.ok(event.layers.length >= 1, `${event.id} carries an effect`);
+    for (const layer of event.layers) {
       assert.equal(layer.source, "library", `${event.id} lays only library recordings`);
-      const item = library.items.find((candidate) => layer.source === "library" && candidate.id === layer.item);
-      assert.equal(item?.foley, true, `${event.id} uses foley, not ${layer.source === "library" ? layer.item : layer.source}`);
+      if (layer.source !== "library") continue;
+      const item = library.items.find((candidate) => candidate.id === layer.item);
+      assert.equal(item?.foley, true, `${event.id} uses foley, not ${layer.item}`);
     }
   }
   assert.ok(assets.effects.some((event) => event.hook && event.timeSec <= 3), "the hook lands inside the first 3 s");
@@ -218,12 +216,44 @@ test("effects order 2026-12-24: every cut, camera move and contact gets recorded
       );
       assert.ok(effect.levelDb < 0, `${effect.id} stays under the voice (${effect.levelDb} dB)`);
       assert.ok(effect.sounds.length > 0, `${effect.id} reports the sounds it played`);
-      // Authored cues are the author's explicit choice; every automatic sound must be a recording.
-      for (const sound of effect.sounds.filter((item) => item.source !== "authored")) {
+      for (const sound of effect.sounds) {
         assert.equal(sound.origin, "recorded", `${effect.id} plays ${sound.layer}, which must be a recording`);
       }
     }
     assert.equal(metrics.mix.allEffectsAudible, true);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("sound order 2026-12-25: with no cached foley or music, every planned event is kept with no sound, warned about and never counted audible", () => {
+  const timeline = timelineOf(rawFixture());
+  const library = loadAudioLibrary();
+  const bare = { ...library, items: library.items.filter((item) => item.kind !== "sfx" && item.kind !== "music") };
+  const assets = loadCinemaSoundAssets(timeline, { library: bare });
+  assert.equal(assets.music.source, "synth");
+  const visualIds = new Set(assets.effects.flatMap((event) => event.visualIds));
+  for (const edit of timeline.edits) assert.ok(visualIds.has(`edit-${edit.index + 1}`), `cut ${edit.index + 1} is planned`);
+  for (const contact of timeline.contacts) assert.ok(visualIds.has(contact.id), `contact ${contact.id} is planned`);
+  for (const cue of timeline.audioCues) assert.ok(visualIds.has(cue.id), `foley cue ${cue.id} is planned`);
+  assert.ok(assets.effects.some((event) => event.hook), "the hook is planned");
+  for (const event of assets.effects) assert.deepEqual(event.layers, [], `${event.id} has no recorded sound`);
+  assert.ok(assets.warnings.some((warning) => /music falls back to the synth score/.test(warning)), "the music fallback is named");
+  for (const cue of timeline.audioCues) assert.ok(assets.warnings.some((warning) => warning.includes(`foley cue ${cue.id}`)), `${cue.id} is named`);
+  assert.ok(assets.warnings.some((warning) => warning.includes("hook")), "the missing hook sound is named");
+  for (const warning of assets.warnings) assert.match(warning, /aideos audio fetch/);
+
+  const narration = synthesizeCadenceNarration(WORDS, timeline.durationSec, timeline.sampleRate);
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "aideos-cinema-bare-"));
+  try {
+    const metrics = renderCinemaSoundtrack(timeline, narration, timeline.sampleRate, tmp, assets);
+    assert.deepEqual(metrics.warnings, assets.warnings);
+    assert.equal(metrics.effects.length, assets.effects.length);
+    for (const effect of metrics.effects) {
+      assert.deepEqual(effect.sounds, [], `${effect.id} played nothing`);
+      assert.equal(effect.audible, false, `${effect.id} is not audible`);
+    }
+    assert.equal(metrics.mix.allEffectsAudible, false);
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }

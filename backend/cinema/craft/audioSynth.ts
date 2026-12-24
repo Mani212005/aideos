@@ -1,6 +1,6 @@
 /**
  * File Description: Cinema soundtrack renderer: library music (or the procedural BPM score), layered effect events leveled under the voice, speech ducking, ITU-R BS.1770-4 LUFS normalization, mix measurement, and stem WAV writer.
- * Inputs and outputs: ResolvedCinemaTimeline, narration PCM and optional decoded library assets -> narration.wav, music.wav, fx.wav, master.wav and measured loudness, mix and effect telemetry.
+ * Inputs and outputs: ResolvedCinemaTimeline, narration PCM and decoded library assets (loaded from the audio cache when not passed) -> narration.wav, music.wav, fx.wav, master.wav and measured loudness, mix, effect telemetry and missing-sound warnings.
  * Used by: backend/cinema/runner.ts, backend/preview/cinemaPreview.ts, backend/cinema/audioSynth.test.ts, backend/cinema/cinema.test.ts.
  */
 
@@ -12,11 +12,10 @@ import type { ResolvedAudioCue, ResolvedCinemaTimeline } from "../cues";
 import {
   CINEMA_EFFECT_MAX_PREROLL_SEC,
   CINEMA_EFFECT_PLAY_MAX_SEC,
-  planCinemaEffects,
   type CinemaEffectEvent,
   type CinemaMusicDecision,
 } from "../soundDesign";
-import type { CinemaSoundAssets } from "./libraryAudio";
+import { loadCinemaSoundAssets, type CinemaSoundAssets } from "./libraryAudio";
 import {
   maxWindowRms,
   measureSpeech,
@@ -53,6 +52,8 @@ export interface AudioMasterMetrics {
   mix: CinemaMixLevels;
   /** Every layered effect event with its measured level under the voice. */
   effects: CinemaEffectRecord[];
+  /** Every planned sound (music or effect) the audio cache could not supply. */
+  warnings: string[];
   stems: {
     narrationPath: string;
     musicPath: string;
@@ -89,7 +90,7 @@ export interface CinemaMixLevels {
   allEffectsAudible: boolean;
 }
 
-/** One rendered effect event with its measured short-term level relative to the narration speech RMS. */
+/** One rendered effect event with its measured short-term level relative to the narration speech RMS; an event with no sounds is never audible. */
 export interface CinemaEffectRecord {
   id: string;
   kind: string;
@@ -105,7 +106,7 @@ export interface CinemaEffectRecord {
   sounds: CinemaEffectSound[];
 }
 
-/** One sound inside an effect event: a recorded library effect or a synthesized authored cue, and when it starts on the film clock. */
+/** One sound inside an effect event: a recorded library effect (automatic, or an authored foley cue) or a synthesized authored cue, and when it starts on the film clock. */
 export interface CinemaEffectSound {
   layer: string;
   source: "library" | "authored";
@@ -696,6 +697,8 @@ function renderAudioCue(
     case "latchChime":
       synthLatchChime(fx, cue.timeSec, cue.gain, beatSec, sampleRate, rng);
       break;
+    case "foley":
+      throw new Error(`Foley cue "${cue.id}" plays a recorded library item and is never synthesized.`);
     case "bell":
       synthBell(fx, cue.timeSec, cue.midi ?? 81, cue.gain * 0.05, cue.pan, cue.durationSec ?? 0.48, 0.9, beatSec, sampleRate, false);
       break;
@@ -938,7 +941,12 @@ function renderEffectEvent(
       if (!clip) throw new Error(`Effect event "${event.id}" needs library item "${layer.item}", which was not decoded.`);
       const startLocal = renderLibraryLayer(local, clip, eventLocalSec, layer.align, layer.pan, sampleRate);
       // The planner lays only foley items (backend/cinema/soundDesign.ts), so a library layer is a recording.
-      sounds.push({ layer: layer.item, source: "library", origin: "recorded", startSec: Number(Math.max(0, windowStartSec + startLocal).toFixed(4)) });
+      sounds.push({
+        layer: layer.cueId ? `${layer.cueId} (${layer.item})` : layer.item,
+        source: layer.cueId ? "authored" : "library",
+        origin: "recorded",
+        startSec: Number(Math.max(0, windowStartSec + startLocal).toFixed(4)),
+      });
     } else {
       const cue = timeline.audioCues.find((candidate) => candidate.id === layer.cueId);
       if (!cue) throw new Error(`Effect event "${event.id}" names unknown authored cue "${layer.cueId}".`);
@@ -989,7 +997,7 @@ export function renderCinemaSoundtrack(
   narrationMono: Float32Array,
   narrationSampleRate: number,
   outDir: string,
-  assets?: CinemaSoundAssets,
+  assets: CinemaSoundAssets = loadCinemaSoundAssets(timeline),
 ): AudioMasterMetrics {
   const sampleRate = timeline.sampleRate;
   const totalSamples = timeline.totalSamples;
@@ -997,9 +1005,9 @@ export function renderCinemaSoundtrack(
   const score = timeline.manifest.score;
   const beatSec = 60 / score.bpm;
   const rng = createRng(score.seed);
-  const musicDecision: CinemaMusicDecision = assets?.music ?? { source: "synth", reason: "no library assets were loaded for this render" };
-  const effectPlan = assets?.effects ?? planCinemaEffects(timeline, []);
-  const clips = assets?.clips ?? new Map<string, StereoTrack>();
+  const musicDecision = assets.music;
+  const effectPlan = assets.effects;
+  const clips = assets.clips;
 
   const music: StereoTrack = { left: new Float32Array(totalSamples), right: new Float32Array(totalSamples) };
   const fx: StereoTrack = { left: new Float32Array(totalSamples), right: new Float32Array(totalSamples) };
@@ -1020,7 +1028,7 @@ export function renderCinemaSoundtrack(
 
   // 1. Music: the chosen library track, or the procedural score.
   if (musicDecision.source === "library") {
-    const clip = assets?.musicClip;
+    const clip = assets.musicClip;
     if (!clip) throw new Error(`Library music "${musicDecision.item.id}" was chosen but not decoded.`);
     placeLibraryMusic(music, clip, musicDecision.choice.offsetSec, musicDecision.choice.gainDb, sampleRate);
   } else {
@@ -1119,6 +1127,7 @@ export function renderCinemaSoundtrack(
     music: musicRecord(musicDecision),
     mix: mix.levels,
     effects: mix.effects,
+    warnings: [...assets.warnings],
     stems: {
       narrationPath,
       musicPath,
@@ -1165,6 +1174,7 @@ function measureCinemaMix(params: {
     const start = (event.timeSec - EFFECT_MEASURE_PRE_SEC) * sampleRate;
     const end = (event.timeSec + EFFECT_MEASURE_POST_SEC) * sampleRate;
     const levelDb = Number((toDb(maxWindowRms(fxMono, sampleRate, start, end)) - toDb(reference)).toFixed(2));
+    const sounds = soundsByEvent.get(event.id) ?? [];
     return {
       id: event.id,
       kind: event.kind,
@@ -1175,8 +1185,8 @@ function measureCinemaMix(params: {
       layers: event.layers.map((layer) => (layer.source === "library" ? `library:${layer.item}` : `authored:${layer.cueId}`)),
       targetDb: Number(event.targetDb.toFixed(2)),
       levelDb,
-      audible: levelDb >= minDb,
-      sounds: soundsByEvent.get(event.id) ?? [],
+      audible: sounds.length > 0 && levelDb >= minDb,
+      sounds,
     };
   });
   const musicDuringSpeech = rmsOverSpeech(musicMono, speech);
@@ -1190,7 +1200,7 @@ function measureCinemaMix(params: {
       effectAudibleMinDb: minDb,
       effectCount: effects.length,
       effectLayerCount: effectPlan.reduce((n, event) => n + event.layers.length, 0),
-      allEffectsAudible: effects.every((effect) => effect.audible),
+      allEffectsAudible: effects.length > 0 && effects.every((effect) => effect.audible),
     },
     effects,
   };

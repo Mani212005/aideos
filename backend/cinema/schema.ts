@@ -114,17 +114,30 @@ export const cinemaContactCueSchema = z.object({
   description: z.string().default(""),
 });
 
-/** Cue-bound tactile sound effect or musical accent. */
-export const cinemaAudioCueSchema = z.object({
-  id: z.string().min(1),
-  cue: cueRefSchema,
-  kind: z.enum(["clack", "swish", "sub", "bell", "arpeggio", "paperFeed", "latchChime"]),
-  gain: z.number().min(0).max(4).default(1),
-  pan: z.number().min(-1).max(1).default(0),
-  durationSec: z.number().positive().optional(),
-  midi: z.number().int().min(12).max(120).optional(),
-  direction: z.union([z.literal(1), z.literal(-1)]).optional(),
-});
+/**
+ * Cue-bound tactile sound effect or musical accent. `foley` plays a recorded library effect marked foley that has
+ * `role` (for example latch, click, impact or paper); the other kinds are synthesized accents.
+ */
+export const cinemaAudioCueSchema = z
+  .object({
+    id: z.string().min(1),
+    cue: cueRefSchema,
+    kind: z.enum(["foley", "clack", "swish", "sub", "bell", "arpeggio", "paperFeed", "latchChime"]),
+    role: z.string().regex(/^[a-z0-9][a-z0-9-]*$/, "role must be an audio library role").optional(),
+    gain: z.number().min(0).max(4).default(1),
+    pan: z.number().min(-1).max(1).default(0),
+    durationSec: z.number().positive().optional(),
+    midi: z.number().int().min(12).max(120).optional(),
+    direction: z.union([z.literal(1), z.literal(-1)]).optional(),
+  })
+  .superRefine((cue, ctx) => {
+    if (cue.kind === "foley" && !cue.role) {
+      ctx.addIssue({ code: "custom", message: "a foley cue needs a library role (for example latch, click, impact or paper)", path: ["role"] });
+    }
+    if (cue.kind !== "foley" && cue.role !== undefined) {
+      ctx.addIssue({ code: "custom", message: "role applies to a foley cue only", path: ["role"] });
+    }
+  });
 
 /** Timed caption phrase bound to narration cues. */
 export const cinemaCaptionSchema = z.object({
@@ -161,34 +174,23 @@ export const cinemaScoreSchema = z.object({
   thinBars: z.array(z.number().int().min(0)).optional(),
   targetLufs: z.number().min(-24).max(-10).default(-16),
   maxTruePeakDbtp: z.number().min(-6).max(-0.5).default(-1.0),
-  /** Kept for manifest compatibility; Cinema no longer lays synthesized swishes (cuts get recorded foley from effects.auto). */
+  /** Kept for manifest compatibility; Cinema no longer lays synthesized swishes (every cut gets recorded foley automatically). */
   autoCutSwish: z.boolean().default(true),
   quantizePauses: z.boolean().default(false),
   pauseGridSubdivision: z.number().int().min(1).max(8).default(2),
 });
 
 /**
- * The film's music choice. `library` plays one hash-locked track from audio/library.json (never looped) and records
- * who chose it; `synth` keeps the procedural score from `score`. When a manifest omits it, the default scorer picks
- * a cached library track and the production pipeline writes that choice back into the manifest.
+ * The film's music choice: one hash-locked track from audio/library.json (never looped) and who chose it. When a
+ * manifest omits it, the default scorer picks a cached library track and the production pipeline writes that choice
+ * back into the manifest; the procedural score from `score` plays only when no cached library track fits.
  */
-export const cinemaMusicSchema = z.discriminatedUnion("source", [
-  z.object({
-    source: z.literal("library"),
-    track: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]*$/, "track must be an audio library item id"),
-    offsetSec: z.number().min(0).default(0),
-    gainDb: z.number().min(-12).max(12).default(0),
-    chosenBy: z.enum(["author", "default-scorer"]).default("author"),
-  }),
-  z.object({
-    source: z.literal("synth"),
-  }),
-]);
-
-/** Layered sound effects on visual events (cuts, camera moves, contacts and the hook). */
-export const cinemaEffectsSchema = z.object({
-  /** Lay library and synth effect layers on every visual event automatically. */
-  auto: z.boolean().default(true),
+export const cinemaMusicSchema = z.object({
+  source: z.literal("library"),
+  track: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]*$/, "track must be an audio library item id"),
+  offsetSec: z.number().min(0).default(0),
+  gainDb: z.number().min(-12).max(12).default(0),
+  chosenBy: z.enum(["author", "default-scorer"]).default("author"),
 });
 
 /** Complete versioned Cinema manifest (aideos.cinema/1). */
@@ -217,7 +219,6 @@ export const cinemaManifestSchema = z.object({
   captions: z.array(cinemaCaptionSchema).default([]),
   claims: z.array(cinemaClaimSchema).default([]),
   music: cinemaMusicSchema.optional(),
-  effects: cinemaEffectsSchema.default({ auto: true }),
   score: cinemaScoreSchema.default({
     bpm: 128,
     seed: 576,
@@ -241,7 +242,6 @@ export type CueRef = z.infer<typeof cueRefSchema>;
 export type CinemaCameraMove = z.infer<typeof cinemaCameraMoveSchema>;
 export type CinemaShotManifest = z.infer<typeof cinemaShotSchema>;
 export type CinemaMusic = z.infer<typeof cinemaMusicSchema>;
-export type CinemaEffects = z.infer<typeof cinemaEffectsSchema>;
 export type CinemaContactCue = z.infer<typeof cinemaContactCueSchema>;
 export type CinemaAudioCue = z.infer<typeof cinemaAudioCueSchema>;
 export type CinemaCaptionPhrase = z.infer<typeof cinemaCaptionSchema>;

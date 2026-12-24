@@ -110,6 +110,8 @@ export interface CinemaEvidence {
     music: CinemaMusicRecord;
     mix: CinemaMixLevels;
     effects: CinemaEffectRecord[];
+    /** Every planned sound (music or effect) the audio cache could not supply. */
+    warnings: string[];
   };
   performance: {
     binaryCompiled: boolean;
@@ -294,6 +296,7 @@ export function writeCinemaEvidence(params: {
       music: audioMetrics.music,
       mix: audioMetrics.mix,
       effects: audioMetrics.effects,
+      warnings: audioMetrics.warnings,
     },
     performance: {
       binaryCompiled: renderMetrics.binaryCompiled,

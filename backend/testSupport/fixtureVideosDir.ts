@@ -20,12 +20,12 @@ const FIXTURES = path.resolve(__dirname, "../../test_fixtures/packages");
 const REAL_LIBRARY = path.resolve(__dirname, "../../audio/library.json");
 
 /** Bump when the synthetic tracks or items below change, so a stale shared copy is rebuilt. */
-const SYNTHETIC_LIBRARY_VERSION = "3";
+const SYNTHETIC_LIBRARY_VERSION = "4";
 const SAMPLE_RATE = 8000;
 /** Long enough for any fixture film's story plus its end card; never looped. */
 const MUSIC_SEC = 360;
 
-/** The synthetic items: every music role on three tracks, and one effect per role the canvas default scorer or Cinema lays on a visual event. */
+/** The synthetic items: every music role on three tracks, and one effect per role the canvas default scorer or Cinema lays on a visual event or an authored foley cue. */
 const SYNTHETIC_ITEMS = [
   ...["a", "b", "c"].map((letter, index) => ({ id: `test-music-${letter}`, kind: "music", roles: ["hook", "explain", "payoff", "outro", "reel"], durationSec: MUSIC_SEC, hz: 110 * (index + 1) })),
   { id: "test-sfx-endcard", kind: "sfx", roles: ["arrival", "endcard"], durationSec: 0.6, hz: 880 },
@@ -37,6 +37,10 @@ const SYNTHETIC_ITEMS = [
   { id: "test-sfx-camera-pull", kind: "sfx", roles: ["camera-pull"], durationSec: 0.5, hz: 495 },
   { id: "test-sfx-camera-pan", kind: "sfx", roles: ["camera-pan"], durationSec: 0.7, hz: 440 },
   { id: "test-sfx-impact", kind: "sfx", roles: ["impact"], durationSec: 0.6, hz: 165 },
+  // Cinema foley cues name a library role (the cartridge-swap fixture uses latch, click, paper and impact).
+  { id: "test-sfx-latch", kind: "sfx", roles: ["latch"], durationSec: 0.4, hz: 1100 },
+  { id: "test-sfx-click", kind: "sfx", roles: ["click"], durationSec: 0.2, hz: 1320 },
+  { id: "test-sfx-paper", kind: "sfx", roles: ["paper"], durationSec: 0.5, hz: 605 },
 ] as const;
 
 // Encodes a quiet 8-bit mono sine as a WAV file body.
