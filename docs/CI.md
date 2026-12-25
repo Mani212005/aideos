@@ -116,9 +116,12 @@ split and is the single place to read it:
   install `ffmpeg` (the journeys shards also install the headless Chrome libraries). APT packages
   are cached across runs under `/home/runner/.apt-cache` with retry-hardened installs through one composite action, `.github/actions/setup-apt` (detailed under
   [Runner hardening and red-main alert](#runner-hardening-and-red-main-alert)).
-* The `unit` job restores the Cargo registry and `native/target` cache through the `.github/actions/restore-rust-cache` composite action (key: OS, the exact `rustc` version and `native/Cargo.lock`; the `journeys` shards share one `release` cache, `unit` has its own `test` cache because it also holds the debug test build, and `lavapipe` has a `wgpu-stage` cache for its release Vulkan tests), builds the release
+* The `unit` job restores the Cargo registry and `native/target` cache through the `.github/actions/restore-rust-cache` composite action (key: OS, the exact `rustc` version and `native/Cargo.lock`; the `release` cache serves the `journeys` shards and the nightly, `unit` has its own `test` cache because it also holds the debug test build, and `lavapipe` has a `wgpu-stage` cache for its release Vulkan tests), builds the release
   `aideos-render` and `aideos-encode` (the review and design-check helpers measure caption words, draw design-check stills and mix D6 stems with them), runs the Rust
   Render IR and renderer tests, and installs `tesseract-ocr` so OCR features run without skipping.
+* The `journeys` shards get the release binaries from `.github/actions/build-native`. It keeps the two finished files under a key of
+  the OS, the exact `rustc` version and every file under `native/`, with no fallback key: the same source restores them, any change
+  there builds them again from the `release` cache above.
 * The `unit` job and every `journeys` shard start by warming the system Chrome (`scripts/warmChrome.ts`): it reads
   Chrome's install folder once and makes one headless launch, and prints both timings. On a fresh
   GitHub runner the first launch of `/usr/bin/google-chrome` took a median 8 s and up to 34 s, while
