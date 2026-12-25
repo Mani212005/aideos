@@ -324,6 +324,7 @@ export function compileDesign(
       position: { x: SCENE_SIZE.w / 2, y: SCENE_SIZE.h / 2 },
       scale: spec.background && "scale" in spec.background ? spec.background.scale : 4.8,
     };
+  const groundReason = spec.background && ("plain" in spec.background ? spec.background.plain : spec.background.why);
   const background: EnvironmentAsset = {
     assetId: "background",
     ...(plate ? { raster: plate } : { svgSource: `${pkg}/${spec.background && "file" in spec.background ? spec.background.file : DEFAULT_BACKGROUND_FILE}` }),
@@ -410,7 +411,7 @@ export function compileDesign(
       ...(spec.direction ? { direction: spec.direction } : {}),
       ...(soundtrack ? { soundtrack } : {}),
       scene,
-      ...(spec.background && "plain" in spec.background ? { plainGround: { reason: spec.background.plain } } : {}),
+      ...(groundReason ? { plainGround: { reason: groundReason } } : {}),
       shots,
       design: { source, brief: spec.brief },
     } as Film,

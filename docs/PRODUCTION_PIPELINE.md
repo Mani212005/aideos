@@ -662,7 +662,7 @@ Time motion for shot-timed films with frame or shot cues such as `beat-02+15`.
 
 Supply a score with `--music` or author the soundtrack in the design. The default scorer fills
 missing enabled music and effects. An explicit off choice is checked against the manifest at delivery.
-Select a plain ground with `{ "plain": "Your reason for a solid ground." }`. A textured ground uses
+Select a plain ground with `{ "plain": "Your reason for a solid ground." }`, or `"plain"` when the owner asked for it. A textured ground uses
 the existing texture and coverage check. `cta` is the spoken request and the end card, `tempo`
 (`quick` or `free`) the strong first 3 seconds and the steady changes, `narrationRate` how fast the voice plays (1 is as
 spoken). A new film has none of them unless its [channel rules](CHANNELS.md#rules-every-film-follows) or its plan ask;

@@ -5,7 +5,7 @@
  */
 
 import type { Film } from "../src/dl/schema";
-import { filmDirection, flatGroundAllowed } from "../src/dl/productionControls";
+import { filmDirection, flatGroundAllowed, plainGroundWanted } from "../src/dl/productionControls";
 import { themeWasChosen } from "../src/projectTheme";
 import type { DeliveryFormat } from "../src/dl/delivery";
 import { compileScene } from "../src/dl/scene/compile";
@@ -41,8 +41,9 @@ export function groundGaps(film: Film, format: DeliveryFormat): DeliveryGap[] {
   if (film.production?.background === "multi-ground") {
     return [gap('declares multi-ground background without opting into direction: "cinema".')];
   }
-  if (declaredPlainGround(film)) return [];
   const scene = film.scene;
+  // A new film's own artwork is still measured: it may be flat, not empty.
+  if (plainGroundWanted(film) && !(scene && flatGroundAllowed(film.production))) return [];
   if (!scene) {
     if (flatGroundAllowed(film.production)) {
       return themeWasChosen(film) ? [] : [gap("stands on the default theme, and nobody chose it. Let the owner approve a style (aideos approval), pick another theme in the Studio Look lens, or design a scene with a ground of its own.")];

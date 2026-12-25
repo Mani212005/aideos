@@ -30,6 +30,8 @@ export const ruleSettingsShape = {
   narrationRate: z.number().min(0.7).max(1.5).optional(),
   /** `quick`: a strong first 3 seconds, and a change with its own sound every few seconds. `free`: the film sets its own pace. */
   tempo: z.enum(["quick", "free"]).optional(),
+  /** The owner's word on the ground: `plain` needs no reason, `textured` refuses a flat one. */
+  background: z.enum(["plain", "textured"]).optional(),
   music: component.optional(),
   sfx: component.optional(),
 };
@@ -44,6 +46,11 @@ export function flatGroundAllowed(controls: { tempo?: string; background?: unkno
   return hasOwnSettings(controls) && controls?.background !== "textured";
 }
 
+// True when a plain ground is wanted: the owner asked for it, or the design says why.
+export function plainGroundWanted(film: { production?: { background?: unknown }; plainGround?: { reason: string } }): boolean {
+  return film.production?.background === "plain" || Boolean(film.plainGround?.reason.trim());
+}
+
 export const productionControlsSchema = z.strictObject({
   ...ruleSettingsShape,
   direction: filmDirectionSchema.optional(),
@@ -55,8 +62,7 @@ export const productionControlsSchema = z.strictObject({
   captions: component.optional(),
   narrator: narratorSchema.optional(),
   background: z.union([
-    z.literal("textured"),
-    z.literal("multi-ground"),
+    z.enum(["plain", "textured", "multi-ground"]),
     z.strictObject({ plain: z.string().trim().min(1).max(200) }),
   ]).optional(),
   chapterRail: component.optional(),

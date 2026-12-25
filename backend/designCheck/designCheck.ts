@@ -51,7 +51,8 @@ import { resolveCue } from "../designSpec/cues";
 import { checkThreeStage } from "./threeStage";
 import { checkSoundtrack } from "./soundtrack";
 import { SERIF, TYPEFACES } from "../../src/dl/tokens";
-import { checkPictures } from "./pictures";
+import { checkGround, checkPictures } from "./pictures";
+import { filmDirection, flatGroundAllowed } from "../../src/dl/productionControls";
 import { styleValue } from "./svgBounds";
 import { checkPictureComposition } from "./pictureComposition";
 import { chosenVoiceFinding, otherVoiceOverrideActive, voiceOfChoiceFinding } from "../voiceOfChoice";
@@ -565,6 +566,8 @@ export function checkFilmDesign(raw: unknown, context: DesignCheckContext = {}):
     }
     // Pictures are measured on their pixels: provenance, planned words, label contrast and resolution.
     if (result.errors.length === 0) findings.push(...checkPictures(film, scene, { formats, ...(context.pictureOcr ? { ocr: context.pictureOcr } : {}) }));
+    // Advice about a flat ground. What a delivery refuses is the ground half of the delivery gate (backend/deliveryGround.ts).
+    if (flatGroundAllowed(film.production) && filmDirection(film) !== "cinema") findings.push(...checkGround(film, scene, undefined, formats).filter((f) => f.severity === "warning"));
     // SVG composed with pictures: callouts stay on their picture, no picture hides a label, leaders keep contrast.
     if (compiled) findings.push(...checkPictureComposition(film, scene, compiled, formats));
     checkCamera(scene, findings, context.cameraTargets);

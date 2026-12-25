@@ -27,6 +27,7 @@ import { encodePng } from "./pictures/png";
 import { flatPlatePicture, PICTURES_STAGE } from "./testSupport/pictureFixtures";
 import { assertVideoDeliverable, groundGaps } from "./deliveryGround";
 import { DeliveryRefusedError } from "./deliveryGate";
+import { checkGround } from "./designCheck/pictures";
 import { createRenderJob, type Renderer } from "./renderJob";
 import { texturedGroundSvg, TEXTURED_GROUND_FILE } from "./testSupport/texturedGround";
 
@@ -224,6 +225,19 @@ test("2026-12-25: a film with its own settings may stand on any ground its desig
     standOn("sheet.svg", empty);
     assert.match(refusals(), /paints nothing you can see/, empty);
   }
+  const advice = (): string => checkGround(film, sceneOf(film), undefined, BOTH).filter((f) => f.severity === "warning").map((f) => f.message).join();
+  standOn("sheet.svg");
+  assert.match(advice(), /write one line why/, "an agent chose a flat ground without a reason");
+  film.plainGround = { reason: "It is a letter." };
+  assert.equal(advice() + refusals(), "");
+  film.plainGround = undefined;
+  film.production = { ...film.production, background: "plain" };
+  assert.equal(advice() + refusals(), "", "the owner asked for a plain ground");
+  standOn("canvas.svg");
+  assert.equal(advice() + refusals(), "", "also the bare canvas");
+  standOn("sheet.svg", clear);
+  assert.match(refusals(), /paints nothing you can see/, "a mistake stays a mistake");
+  film.production = { ...film.production, background: undefined };
   film.scene = undefined;
   film.theme = { ...film.theme, background: "smooth-dark" };
   assert.match(refusals(), /default theme, and nobody chose it/);

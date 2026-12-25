@@ -46,6 +46,10 @@ Not run here: a whole rendered video, a Cinema film and a Studio session.
 
 Whole suites run on CI.
 
+After this table the rule changed once more: a flat ground an agent chose without a reason gets advice, and the owner's own
+word (`aideos vision <film> --ground plain`, or a channel rule with `background=plain`) needs no reason. That part was written
+while the Mac was kept quiet, so only CI ran its checks, and no film was built with it here.
+
 ## Review findings
 
 Fixed: the default theme and an empty ground passed; `background: "textured"` was ignored; a film that only listed the serif

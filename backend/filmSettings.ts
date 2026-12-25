@@ -54,11 +54,12 @@ export function settlingAnswers(slug: string, vision: { answers: VisionAnswers }
 }
 
 // Completes the settings of a film. A channel rule wins over what was asked, and says so.
-export function settleFilm(answers: VisionAnswers | undefined, asked: ProductionControls | undefined): { controls: ProductionControls | undefined; notes: string[] } {
-  if (!answers) return { controls: asked, notes: [] };
+export function settleFilm(answers: VisionAnswers | undefined, wanted: ProductionControls | undefined): { controls: ProductionControls | undefined; notes: string[] } {
+  if (!answers) return { controls: wanted, notes: [] };
+  const asked: ProductionControls | undefined = answers.ground === "plain" ? { ...wanted, background: "plain" } : wanted;
   const { settings, from } = ruleSettings(filmRules(answers));
   const notes = RULE_SETTINGS
     .filter((key) => settings[key] !== undefined && asked?.[key] !== undefined && asked[key] !== settings[key])
-    .map((key) => `${key} is ${settings[key]}, not ${asked![key]}: the ${from[key]} rule of channel "${answers.channel}" says so.`);
+    .map((key) => `${key} is ${settings[key]}, not ${typeof asked![key] === "object" ? "what this film asked" : asked![key]}: the ${from[key]} rule of channel "${answers.channel}" says so.`);
   return { controls: { ...UNFORCED, ...asked, ...settings, narrator: NARRATORS[answers.voice] }, notes };
 }

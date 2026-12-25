@@ -53,7 +53,8 @@ function colourLine(film: Film): string {
 // What the export asks of the ground of this film.
 function groundLine(film: Film): string {
   const rule = film.production?.background === "textured" ? "This film asks for texture you can see, so the export refuses a flat ground and the bare canvas."
-    : flatGroundAllowed(film.production) ? "Texture is a choice. An export without a chosen ground is refused."
+    : film.production?.background === "plain" ? "The owner asked for a plain ground."
+    : flatGroundAllowed(film.production) ? "Films have a texture you can see. A flat ground is fine too, with one line in `why`. An export without a chosen ground is refused."
     : "The export refuses a ground without texture you can see, unless it is the bare canvas with its reason.";
   return `- The ground is \`background\`: your own SVG, a picture, or \`{ "plain": "<why>" }\` for the bare near-black canvas. ${rule} The strip under the picture keeps the colour of \`film.theme.background\`, now \`${film.theme?.background ?? "paper-white"}\`.`;
 }

@@ -3,9 +3,9 @@
 # A new film may stand on any ground somebody chose
 
 - **Date**: 2026-12-25
-- **Status**: Waits for the owner's word. It would amend [Every film stands on its own textured ground](2026-11-28-every-film-has-a-textured-ground.md) for films started since 2026-12-25
-- **Decided by**: agent (check 7 of the rule audit the owner asked for)
-- **Pull requests**: none yet
+- **Status**: Accepted 2026-12-26. It amends [Every film stands on its own textured ground](2026-11-28-every-film-has-a-textured-ground.md) for films started since 2026-12-25
+- **Decided by**: the lead agent, from the owner's decision of 2026-11-28 (proposed in check 7 of the rule audit the owner asked for)
+- **Pull requests**: #526
 
 ## Context
 
@@ -13,7 +13,11 @@ In November the owner objected to a plain slate "that is there by default". The 
 
 ## Decision
 
-A film with settings of its own fails the ground check when nobody chose its ground: no ground, the default canvas, or the theme every new film is given. A flat colour, a smooth plate and a chosen theme pass. A ground that paints nothing, fades out, ends inside the picture or cannot be read is still refused. A film that asks for `background: "textured"`, and a film started before, keep the November rule.
+A film with settings of its own fails the ground check when nobody chose its ground: no ground, the default canvas, or the theme every new film is given. A flat colour, a smooth plate and a chosen theme pass.
+
+The written reason of November stays for a ground without texture that an agent chose: it writes one line as `why`. Without it the design check gives advice, and the film goes on. When the owner asked for a plain ground, in his answers about the film or in a channel rule (`background: plain`), nobody writes a reason.
+
+A ground that paints nothing, fades out, ends inside the picture or cannot be read is still refused. A film that asks for `background: "textured"`, and a film started before, keep the November rule.
 
 ## Why
 
@@ -21,7 +25,8 @@ The point behind the November decision is to choose on purpose, and that part st
 
 ## Alternatives rejected
 
-- **Ask for a written reason for each flat ground.** The film plan will hold the reason for every choice, so a second place for it would drift.
+- **Refuse a flat ground without a reason.** A missing sentence is not a broken film.
+- **Drop the reason.** Then a plain slate "that is there by default" could come back unseen.
 
 ## Where it lives now
 
