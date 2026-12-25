@@ -1,16 +1,17 @@
 /**
- * File Description: The Studio preview engine. A preview session is one film (as the editor shows it, drafts included) in one format: its Render IR is emitted by the same emitter the export uses, staged as a render package in this process's own temp directory, and loaded once into the native preview worker, so every frame the editor shows is the frame the mp4 export draws. A film the native renderer cannot draw yet comes back as an unsupported session with the emitter's or the loader's reasons, never a fallback. The engine also mixes a session's audio once (the export's own audio plan and mixer, transcoded to MP3 for the browser) and measures caption words in the font that draws them.
+ * File Description: The Studio preview engine. A preview session is one film (as the editor shows it, drafts included) in one format: its Render IR is emitted by the same emitter the export uses, staged as a render package in this process's own temp directory, and loaded once into the native preview worker, so every frame the editor shows is the frame the mp4 export draws. A film the native renderer cannot draw yet comes back as an unsupported session with the emitter's or the loader's reasons, never a fallback. The engine also mixes a session's audio once on a dedicated native audio worker (so frame draws never wait behind a long soundtrack mix), transcoded to MP3 for the browser, and measures caption words in the font that draws them.
  * Inputs and outputs: a film, a format and options -> session facts or the reasons it cannot be previewed; (session, frame) -> PNG or JPEG bytes plus the caption cards drawn; (audio key) -> the mixed MP3 path; (session, texts) -> widths.
  * Used by: backend/preview/previewRoutes.ts (the /api/preview routes of the Studio server).
  */
 
-import { execFile } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 import type { Film } from "../../src/dl/schema";
+import { environment } from "../env";
 import { REPO_ROOT } from "../paths";
 import { ensureRetimedAudio } from "../audio";
 import { getRetimedAudioRelPath } from "../../src/dl/audio/retime";
@@ -120,8 +121,10 @@ interface Session {
 export interface PreviewEngineOptions {
   /** The renderer binary; default the release build (or AIDEOS_RENDER_BIN). */
   binary?: string;
-  /** The worker client; default one that runs `<binary> preview`. */
+  /** The worker client for frame rendering and text widths; default one that runs `<binary> preview`. */
   worker?: PreviewWorker;
+  /** Dedicated worker client for audio mixing so frame requests never wait behind a soundtrack mix; defaults to a separate `<binary> preview` worker (or `worker` when a single mock `worker` is injected). */
+  audioWorker?: PreviewWorker;
   /** Emits a film's Render IR; default the export's own emitter. */
   emit?: (film: Film, format: NativeFormat) => EmitResult;
   /** ffmpeg, which transcodes the mixed soundtrack. */
@@ -223,10 +226,19 @@ function hideStageObjects(emitted: EmitResult, visibility: PreviewVisibility): E
   return { ...emitted, ir: { ...emitted.ir, stage } as EmitResult["ir"] };
 }
 
-/** Creates a preview engine with its own temp directory; `close` stops the worker and removes the directory. */
+/** Spawns a dedicated `aideos-render preview` worker for audio mixing with a single render thread (it only handles `load`, `audio` and `unload`). */
+function spawnAudioPreviewWorker(binary: string) {
+  return spawn(binary, ["preview"], {
+    stdio: ["pipe", "pipe", "pipe"],
+    env: { ...environment, AIDEOS_PREVIEW_THREADS: "1" },
+  });
+}
+
+/** Creates a preview engine with its own temp directory; `close` stops the workers and removes the directory. */
 export function createPreviewEngine(options: PreviewEngineOptions = {}) {
   const binary = options.binary ?? nativeRendererBinary();
   const worker = options.worker ?? createPreviewWorker(binary);
+  const audioWorker = options.audioWorker ?? options.worker ?? createPreviewWorker(binary, spawnAudioPreviewWorker);
   const emit = options.emit ?? ((film: Film, format: NativeFormat) => emitFilmIr(film, format, binary));
   const ffmpeg = options.ffmpeg ?? "ffmpeg";
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "aideos-preview-"));
@@ -234,21 +246,30 @@ export function createPreviewEngine(options: PreviewEngineOptions = {}) {
   const opening = new Map<string, Promise<PreviewSessionInfo>>();
   const audioFiles = new Map<string, string>();
   const mixing = new Map<string, Promise<string>>();
+  const audioLoaded = new Set<string>();
+  const activeAudioSessions = new Map<string, number>();
   const emittedFilms = new Map<string, { emitted: EmitResult; sources: string[]; stamp: string }>();
   const latest = new Map<string, string>();
   let closed = false;
 
-  // Marks a session most recently used and drops the oldest beyond the cap, from the worker and the disk.
+  // Marks a session most recently used and drops the oldest idle sessions beyond the cap, from the workers and the disk.
   const remember = (session: Session) => {
     sessions.delete(session.id);
     sessions.set(session.id, session);
     while (sessions.size > MAX_SESSIONS) {
-      const [oldest] = sessions.values();
+      const oldest = [...sessions.values()].find((candidate) => !activeAudioSessions.has(candidate.id));
+      if (!oldest) break;
       sessions.delete(oldest.id);
       if (latest.get(oldest.baseId) === oldest.id) latest.delete(oldest.baseId);
       void worker.request({ op: "unload", key: oldest.id }, TIMEOUT_MS.widths).catch((error) => {
         console.warn(`[Preview] Could not unload session ${oldest.id}`, error);
       });
+      if (audioWorker !== worker && audioLoaded.has(oldest.id)) {
+        audioLoaded.delete(oldest.id);
+        void audioWorker.request({ op: "unload", key: oldest.id }, TIMEOUT_MS.widths).catch((error) => {
+          console.warn(`[Preview] Could not unload audio session ${oldest.id}`, error);
+        });
+      }
       fs.rmSync(oldest.dir, { recursive: true, force: true });
     }
   };
@@ -261,17 +282,19 @@ export function createPreviewEngine(options: PreviewEngineOptions = {}) {
     return session;
   };
 
-  // Loads a session into the worker.
-  const load = (session: Session) => worker.request({ op: "load", key: session.id, ir: session.irPath, package: session.dir }, TIMEOUT_MS.load);
+  // Loads a session into the given worker.
+  const loadOn = (target: PreviewWorker, session: Session) =>
+    target.request({ op: "load", key: session.id, ir: session.irPath, package: session.dir }, TIMEOUT_MS.load);
 
-  // Runs a request on a loaded session, loading it again once when the worker dropped it (evicted or restarted).
-  const onLoaded = async (session: Session, message: Record<string, unknown>, timeoutMs: number) => {
+  // Runs a request on a loaded session on the given worker, loading it again once when the worker dropped it (evicted or restarted).
+  const onLoaded = async (target: PreviewWorker, session: Session, message: Record<string, unknown>, timeoutMs: number) => {
     try {
-      return await worker.request({ ...message, key: session.id }, timeoutMs);
+      return await target.request({ ...message, key: session.id }, timeoutMs);
     } catch (error) {
       if (!(error instanceof PreviewWorkerRefusal) || !/no film is loaded/.test(error.message)) throw error;
-      await load(session);
-      return worker.request({ ...message, key: session.id }, timeoutMs);
+      await loadOn(target, session);
+      if (target === audioWorker && audioWorker !== worker) audioLoaded.add(session.id);
+      return target.request({ ...message, key: session.id }, timeoutMs);
     }
   };
 
@@ -326,7 +349,7 @@ export function createPreviewEngine(options: PreviewEngineOptions = {}) {
     const session: Session = { id, baseId, sources, stamp, dir, irPath, format, emitted, audioKey: audioKeyOf(emitted) };
     let header: Record<string, unknown>;
     try {
-      header = (await load(session)).header;
+      header = (await loadOn(worker, session)).header;
     } catch (error) {
       fs.rmSync(dir, { recursive: true, force: true });
       if (error instanceof PreviewWorkerRefusal) return { supported: false, kind: "unsupported", reasons: [error.message] };
@@ -374,7 +397,7 @@ export function createPreviewEngine(options: PreviewEngineOptions = {}) {
     /** Draws one frame of a session. */
     async frame(sessionId: string, frame: number, encoding: FrameEncoding): Promise<PreviewFrame> {
       const session = need(sessionId);
-      const reply = await onLoaded(session, { op: "frame", format: session.format, frame, encoding: encoding.encoding, ...(encoding.width ? { width: encoding.width } : {}), ...(encoding.quality ? { quality: encoding.quality } : {}) }, TIMEOUT_MS.frame);
+      const reply = await onLoaded(worker, session, { op: "frame", format: session.format, frame, encoding: encoding.encoding, ...(encoding.width ? { width: encoding.width } : {}), ...(encoding.quality ? { quality: encoding.quality } : {}) }, TIMEOUT_MS.frame);
       const h = reply.header;
       return {
         bytes: reply.body,
@@ -389,7 +412,7 @@ export function createPreviewEngine(options: PreviewEngineOptions = {}) {
     /** Draws several frames of a session in parallel on the worker's render threads (playback), in the order asked. */
     async frames(sessionId: string, frames: number[], encoding: FrameEncoding): Promise<PreviewFrame[]> {
       const session = need(sessionId);
-      const reply = await onLoaded(session, { op: "frames", format: session.format, frames, encoding: encoding.encoding, ...(encoding.width ? { width: encoding.width } : {}), ...(encoding.quality ? { quality: encoding.quality } : {}) }, TIMEOUT_MS.frame);
+      const reply = await onLoaded(worker, session, { op: "frames", format: session.format, frames, encoding: encoding.encoding, ...(encoding.width ? { width: encoding.width } : {}), ...(encoding.quality ? { quality: encoding.quality } : {}) }, TIMEOUT_MS.frame);
       const headers = (reply.header.frames as Array<Record<string, unknown>> | undefined) ?? [];
       let offset = 0;
       return headers.map((h) => {
@@ -407,7 +430,7 @@ export function createPreviewEngine(options: PreviewEngineOptions = {}) {
       });
     },
 
-    /** The mixed soundtrack with this audio key as an MP3 file, mixed once through a session that has it; throws PreviewSessionGone when no open session has that audio. */
+    /** The mixed soundtrack with this audio key as an MP3 file, mixed once on the dedicated audio worker through a session that has it; throws PreviewSessionGone when no open session has that audio. */
     async audio(audioKey: string): Promise<string> {
       const ready = audioFiles.get(audioKey);
       if (ready && fs.existsSync(ready)) return ready;
@@ -416,6 +439,7 @@ export function createPreviewEngine(options: PreviewEngineOptions = {}) {
         const session = [...sessions.values()].reverse().find((s) => s.audioKey === audioKey);
         if (!session) throw new PreviewSessionGone(audioKey);
         remember(session);
+        activeAudioSessions.set(session.id, (activeAudioSessions.get(session.id) ?? 0) + 1);
         running = (async () => {
           const dir = path.join(root, "audio");
           fs.mkdirSync(dir, { recursive: true });
@@ -423,8 +447,14 @@ export function createPreviewEngine(options: PreviewEngineOptions = {}) {
           const partial = path.join(dir, `${audioKey}.partial.mp3`);
           const out = path.join(dir, `${audioKey}.mp3`);
           try {
-            await onLoaded(session, { op: "audio", out: wav }, TIMEOUT_MS.audio);
+            if (audioWorker !== worker && !audioLoaded.has(session.id)) {
+              await loadOn(audioWorker, session);
+              audioLoaded.add(session.id);
+            }
+            await onLoaded(audioWorker, session, { op: "audio", out: wav }, TIMEOUT_MS.audio);
+            if (closed) throw new Error("the preview engine was closed");
             await execFileAsync(ffmpeg, ["-nostdin", "-v", "error", "-y", "-i", wav, "-c:a", "libmp3lame", "-b:a", AUDIO_BITRATE, "-f", "mp3", partial], { timeout: TIMEOUT_MS.audio, killSignal: "SIGKILL" });
+            if (closed) throw new Error("the preview engine was closed");
             fs.renameSync(partial, out);
           } finally {
             fs.rmSync(wav, { force: true });
@@ -437,7 +467,12 @@ export function createPreviewEngine(options: PreviewEngineOptions = {}) {
             fs.rmSync(oldestPath, { force: true });
           }
           return out;
-        })().finally(() => mixing.delete(audioKey));
+        })().finally(() => {
+          mixing.delete(audioKey);
+          const count = (activeAudioSessions.get(session.id) ?? 1) - 1;
+          if (count <= 0) activeAudioSessions.delete(session.id);
+          else activeAudioSessions.set(session.id, count);
+        });
         mixing.set(audioKey, running);
       }
       return running;
@@ -446,15 +481,18 @@ export function createPreviewEngine(options: PreviewEngineOptions = {}) {
     /** The widths of caption words in the font and size the session's captions are drawn in; null when it shows no captions. */
     async captionWidths(sessionId: string, texts: string[]): Promise<number[] | null> {
       const session = need(sessionId);
-      const reply = await onLoaded(session, { op: "captionWidths", format: session.format, texts }, TIMEOUT_MS.widths);
+      const reply = await onLoaded(worker, session, { op: "captionWidths", format: session.format, texts }, TIMEOUT_MS.widths);
       return (reply.header.widths as number[] | null) ?? null;
     },
 
-    /** Stops the worker and removes every staged package and mixed track. */
+    /** Stops the workers and removes every staged package and mixed track. */
     close(): void {
       if (closed) return;
       closed = true;
       worker.close();
+      if (audioWorker !== worker) audioWorker.close();
+      audioLoaded.clear();
+      activeAudioSessions.clear();
       sessions.clear();
       emittedFilms.clear();
       latest.clear();
