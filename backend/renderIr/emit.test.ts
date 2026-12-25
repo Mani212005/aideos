@@ -278,6 +278,17 @@ test("a transition effect's gain envelope ducks under the measured speech, as th
   }
 });
 
+// Captain's round-2 fault list of 2026-12-25: "late effects". paper-slide holds 0.14 s of near silence before its paper is heard.
+test("a recorded effect is heard on the frame of its change, not after the silence at the start of its file", () => {
+  const cue = { item: "paper-slide", timeSec: 3, gainDb: 0, event: "element-enter" } as const;
+  const soundtrack = { sections: [{ item: "mk-556", from: 0, to: 12.5 }], speech: [], sfx: [cue, { ...cue, timeSec: 5, src: "videos/own/paper.wav" }] };
+  const audio = emit(nativeSceneFilm({ soundtrack })).audio;
+  const [library, own] = ["sfx-0", "sfx-1"].map((id) => audio.find((clip) => clip.id === id)!);
+  assert.equal(library.startFrame, 90);
+  assert.ok(library.sourceStartMs >= 100 && library.sourceStartMs <= 180, `the file starts playing at ${library.sourceStartMs} ms, so its paper is heard late`);
+  assert.equal(own.sourceStartMs, 0, "a file the film brings itself plays from its start");
+});
+
 test("the measurer is asked once, for exactly the vendored fonts", () => {
   const seen: Parameters<ReturnType<typeof fakeMeasurer>>[0][] = [];
   emitRenderIr({ film: nativeSceneFilm(), format: "reel", svgSources: NATIVE_SVG_SOURCES, measure: fakeMeasurer(seen), resolvePath: (p) => `/repo/${p}` });

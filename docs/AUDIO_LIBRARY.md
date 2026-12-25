@@ -93,7 +93,7 @@ For each act (hook, explain, payoff, or the reel's single section) the scorer fi
 
 Beds within 0.25 of the best cost are a tie, and the film's seed (film ID, format, role, section) picks among them in id order. A bed without a `profile` is neutral, so an unmeasured library behaves as it did before the profile existed.
 
-`aideos audio profile` measures every cached music item with ffmpeg (two passes, 0.5 s windows) and `--write` stores `profile` on its manifest item; run it after adding a music item to the manifest. The profile is part of the committed manifest, so the choice stays deterministic and needs no audio at selection time.
+`aideos audio profile` measures every cached music item with ffmpeg (two passes, 0.5 s windows) and every recorded effect (`foley: true`) for where it becomes audible, and `--write` stores `profile` or `onsetSec` on the manifest item; run it after adding an item to the manifest. The profile is part of the committed manifest, so the choice stays deterministic and needs no audio at selection time.
 
 ### Labelling `foley`
 
@@ -138,7 +138,7 @@ Studio edits target the Long film. The server rebuilds and checks the soundtrack
 
 ## 3. Storage and Cache Layout
 
-- **Manifest**: `audio/library.json` (schema `aideos.audio-library/1`) holds IDs, metadata, source URLs, licenses (an item may quote the licence wording in `licence.text`), SHA256 hashes, duration, and measured loudness (integrated LUFS, true peak dB, and LRA). Music items also carry the measured `profile` (speech-band share and swells) and may carry `instrumental`. An item may set `"required": false` so that a failed fetch of it does not fail `aideos audio fetch`.
+- **Manifest**: `audio/library.json` (schema `aideos.audio-library/1`) holds IDs, metadata, source URLs, licenses (an item may quote the licence wording in `licence.text`), SHA256 hashes, duration, and measured loudness (integrated LUFS, true peak dB, and LRA). Music items also carry the measured `profile` (speech-band share and swells) and may carry `instrumental`. Recorded effects carry the measured `onsetSec`: many files open with 0.1 to 0.4 s of near silence, so the mixer plays a library recording from its onset and it is heard on the change it belongs to. An item may set `"required": false` so that a failed fetch of it does not fail `aideos audio fetch`.
 - **Cache**: Assets are saved to `.audio-library/` inside the active videos directory. By default this is `videos/.audio-library/`; setting `AIDEOS_VIDEOS_DIR` moves the cache with personal video packages.
 - **Serving**: The editor's `/videos/*` middleware serves files from the active videos directory, including the audio cache. A native render stages the audio it plays inside its own render package, read from the active videos directory, `.audio-library` included. `listVideoPackages()` skips the hidden cache directory.
 - **Test override**: `AIDEOS_AUDIO_LIBRARY` names a manifest to use instead of `audio/library.json` in Node and in the Studio dev server. Only `backend/testSupport/fixtureVideosDir.ts` sets it: each test process gets the real library plus a few tiny hash-locked synthetic tracks and effects cached in its throwaway videos directory, so the compulsory music and effects can be assigned with no network and no real tracks.

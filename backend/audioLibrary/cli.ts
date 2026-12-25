@@ -11,6 +11,7 @@ import fs from "node:fs";
 import path from "node:path";
 import type { Command } from "commander";
 import type { AudioLibraryVerifyReport, AudioFetchItemResult } from "./library";
+import type { AudioItem } from "./schema";
 
 /** Loads the audio library implementation only when an audio command runs, so every other command starts without it. */
 const loadLibrary = () => import("./library");
@@ -148,36 +149,41 @@ export function registerAudioCommands(program: Command): void {
 
   audio
     .command("profile")
-    .description("Measure how much each cached music bed competes with narration (speech-band share and swells) and where its music ends")
-    .option("--item <id>", "profile a single music item by id")
-    .option("--write", "store the measured profiles on the manifest (audio/library.json)")
+    .description("Measure how much each cached music bed competes with narration (speech-band share and swells) and where its music ends, and where each recorded effect starts to sound")
+    .option("--item <id>", "profile a single music item or recorded effect by id")
+    .option("--write", "store the measurements on the manifest (audio/library.json)")
     .action(async (options: { item?: string; write?: boolean }) => {
       const { loadAudioLibrary, verifyAudioItem, getAudioItemCachePath, getDefaultLibraryPath } = await loadLibrary();
-      const { measureMusicProfile } = await import("./musicProfile");
+      const { measureMusicProfile, measureEffectOnset } = await import("./musicProfile");
       const library = loadAudioLibrary();
-      const music = library.items.filter((item) => item.kind === "music" && (!options.item || item.id === options.item));
-      if (options.item && music.length === 0) throw new Error(`Music item "${options.item}" not found in library manifest`);
-      const measured = new Map<string, Awaited<ReturnType<typeof measureMusicProfile>>>();
-      for (const item of music) {
+      const items = library.items.filter((item) => (item.kind === "music" || item.foley) && (!options.item || item.id === options.item));
+      if (options.item && items.length === 0) throw new Error(`"${options.item}" is not a music item or a recorded effect of the library manifest`);
+      const measured = new Map<string, Pick<AudioItem, "profile" | "onsetSec">>();
+      for (const item of items) {
         if (verifyAudioItem(item).status !== "valid") {
           console.log(`  [skipped] ${item.id.padEnd(16)} not in the cache or not verified; run "aideos audio fetch"`);
           process.exitCode = 1;
           continue;
         }
+        if (item.kind === "sfx") {
+          const onsetSec = await measureEffectOnset(getAudioItemCachePath(item));
+          measured.set(item.id, { onsetSec });
+          console.log(`  [profiled] ${item.id.padEnd(16)} starts to sound at ${onsetSec} s`);
+          continue;
+        }
         const profile = await measureMusicProfile(getAudioItemCachePath(item));
-        measured.set(item.id, profile);
+        measured.set(item.id, { profile });
         const biggest = profile.swells.reduce((max, swell) => Math.max(max, swell.riseDb), 0);
         console.log(`  [profiled] ${item.id.padEnd(16)} speech band ${profile.midrangeDb.toFixed(1)} dB, ${profile.swells.length} swells, largest +${biggest.toFixed(1)} dB, music ends at ${profile.endSec} s of ${item.durationSec} s`);
       }
       if (!options.write) return;
       const file = getDefaultLibraryPath();
-      const raw = JSON.parse(fs.readFileSync(file, "utf8")) as { items: { id: string; profile?: unknown }[] };
+      const raw = JSON.parse(fs.readFileSync(file, "utf8")) as { items: { id: string }[] };
       for (const item of raw.items) {
-        const profile = measured.get(item.id);
-        if (profile) item.profile = profile;
+        Object.assign(item, measured.get(item.id));
       }
       fs.writeFileSync(file, `${JSON.stringify(raw, null, 2)}\n`);
-      console.log(`Wrote ${measured.size} profiles to ${file}`);
+      console.log(`Wrote ${measured.size} measurements to ${file}`);
     });
 
   audio
