@@ -179,7 +179,6 @@ test("aideos outside tmux still launches the agent in its own tmux session after
   });
 });
 
-// Web Studio only starts the server and the browser (after the choice) and no agent.
 test("aideos Web Studio only starts Studio and the browser after the choice and launches no agent", { skip: !HAVE_PYTHON }, () => {
   withSandbox("dev", (box) => {
     fs.writeFileSync(box.session, JSON.stringify({ agent: "claude", tmuxPane: "%99" }));

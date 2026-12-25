@@ -46,7 +46,7 @@ File Description: This file defines the core guidelines, coding principles, and 
 
 - Put a header comment at the very top of every code file you create or update.
 - The header has three fields: "File Description: <description>", "Inputs and outputs: <inputs> -> <outputs>", "Used by: <callers or entry point>".
-- Put a clear one-line comment before every function. The comment says what the function is for.
+- Put a clear one-line comment before a function only when the name does not already say it. The comment says what the function is for.
 - Never use long dashes (em dash or en dash) anywhere. This covers code, UI text, video text, comments, documentation and agent messages.
 - Use hyphens (-), colons (:) or parentheses () instead.
 - When dash-handling code or its test fixtures must show a dash, write the `\u2014` or `\u2013` escape. Never write the raw character.

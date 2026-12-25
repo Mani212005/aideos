@@ -80,7 +80,6 @@ export function clipEndSec(clip: Clip): number {
   return clip.position + clipDuration(clip);
 }
 
-/** Look a layer up by id, returning undefined when the film has no such layer. */
 export function findLayer(film: LayeredFilm, layerId: string): Layer | undefined {
   return film.layers.find((l) => l.id === layerId);
 }

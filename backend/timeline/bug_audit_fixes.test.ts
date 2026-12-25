@@ -122,7 +122,6 @@ test("Finding 1 & 2: calculateDuckingVolume dynamically evaluates frame inputs f
   assert.ok(volInside <= musicVolume * 0.3, "Ducking volume must attenuate under speech");
 });
 
-// Finding 3: trimLayerClipEdge resolves layer collisions when expanding right edge.
 test("Finding 3: trimLayerClipEdge resolves layer collisions when expanding clip duration", () => {
   const layeredFilm: LayeredFilm = {
     id: "lf-test",
@@ -147,7 +146,6 @@ test("Finding 3: trimLayerClipEdge resolves layer collisions when expanding clip
   assert.doesNotThrow(() => validateLayeredFilm(result.film));
 });
 
-// Finding 4: Cascading ripple collision resolution across 3 or more layer clips.
 test("Finding 4: resolveLayerCollisions cascades downstream clips without overlaps", () => {
   const clips = [
     { id: "c1", layerId: "layer-1", position: 0, start: 0, end: 5, kind: "audio" as const, payload: { src: "1.wav", channel: "voiceover" as const }, opacity: 1, volume: 1 },
@@ -167,7 +165,6 @@ test("Finding 4: resolveLayerCollisions cascades downstream clips without overla
   assert.ok(rc3.position >= rc2.position + (rc2.end - rc2.start));
 });
 
-// Finding 6: Left-edge audio trim clamps delta to prevent negative start.
 test("Finding 6: Left edge audio trim clamps start to non-negative numbers", () => {
   const ac: AudioClip = {
     id: "clip-vo",
@@ -230,7 +227,6 @@ test("Finding 7: generateWordsFromFilm calculates word timestamps using explicit
   assert.ok(s2FirstWord!.startFrame >= 180, `Second shot word start frame (${s2FirstWord!.startFrame}) must be >= 180`);
 });
 
-// Finding 8: Lossless bidirectional conversion preserves audioClips, music, and sfx.
 test("Finding 8: convertFilmToLayeredFilm and convertLayeredFilmToFilm roundtrip audio, music, and sfx", () => {
   const film = createTestFilm([
     { id: "s1", ch: "ch1", position: 0, startSec: 0, dur: 4, stage: "frame", look: "n1", move: "cut", blocks: [] },
@@ -256,7 +252,6 @@ test("Finding 8: convertFilmToLayeredFilm and convertLayeredFilmToFilm roundtrip
   assert.equal(roundtripped.sfx[0].src, "whoosh.wav");
 });
 
-// Finding 9: reorderLayer emits update actions for both target and colliding layers.
 test("Finding 9: reorderLayer emits update actions for target and colliding layers", () => {
   const layeredFilm: LayeredFilm = {
     id: "lf-reorder",
@@ -305,7 +300,6 @@ test("Finding 11: closeAudioGapWithDependencies avoids stacking overlapping clip
   assert.ok(c3.position >= c2.position + (c2.end - c2.start), "Clip 3 must not overlap Clip 2");
 });
 
-// Finding 12: Audio split on speed-adjusted clip calculates source offsets accurately.
 test("Finding 12: Speed-adjusted audio clip calculates split offsets in source time domain", () => {
   const speed = 1.5;
   const targetAudio: AudioClip = {
@@ -348,7 +342,6 @@ test("Finding 12: Speed-adjusted audio clip calculates split offsets in source t
   assert.equal(rightTimelineDur, 2.0);
 });
 
-// Finding 13: validateFilmAudioAndAssets accounts for voiceover speed in duration-sum check.
 test("Finding 13: validateFilm accounts for voiceover.speed in duration sum validation", () => {
   const film = createTestFilm([
     { id: "s1", ch: "ch1", position: 0, startSec: 0, dur: 24, stage: "frame", look: "n1", move: "cut", blocks: [] },

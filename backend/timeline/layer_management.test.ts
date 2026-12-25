@@ -98,7 +98,6 @@ function createMockMultiLayerFilm(): LayeredFilm {
   };
 }
 
-// L6-1: Adding a layer persists and survives serialization
 test("L6-1: Adding a user-created layer persists with unique number and validates", () => {
   const film = createMockMultiLayerFilm();
   const { film: withNewLayer, newLayerId } = addLayer(film, "Lower Thirds", 40);
@@ -111,7 +110,6 @@ test("L6-1: Adding a user-created layer persists with unique number and validate
   assert.doesNotThrow(() => validateLayeredFilm(withNewLayer));
 });
 
-// L6-2: Reordering layers changes composite render order (topmost layer paints last)
 test("L6-2: Reordering layers changes composite render order in getRenderableClipsAtFrame", () => {
   const film = createMockMultiLayerFilm();
   // Frame 60 (2.0s): initial visual render list is sorted [clip-video (10), clip-anim (20), clip-title-top (30)]
@@ -130,7 +128,6 @@ test("L6-2: Reordering layers changes composite render order in getRenderableCli
   assert.equal(reorderedClips[2].id, "clip-video");
 });
 
-// L6-3: Locked layer refuses edits
 test("L6-3: A locked layer's clips cannot be moved or trimmed", () => {
   const film = createMockMultiLayerFilm();
   const { film: lockedFilm } = setLayerProperty(film, "layer-anim", { locked: true });
@@ -139,17 +136,14 @@ test("L6-3: A locked layer's clips cannot be moved or trimmed", () => {
   assert.equal(animLayer.locked, true);
 });
 
-// L6-4: A hidden layer's clips are excluded from the render list
 test("L6-4: A hidden layer's clips are excluded from getRenderableClipsAtFrame", () => {
   const film = createMockMultiLayerFilm();
-  // Hide the titles layer
   const { film: hiddenFilm } = setLayerProperty(film, "layer-titles", { hidden: true });
 
   const renderClips = getRenderableClipsAtFrame(hiddenFilm, 60);
   assert.equal(renderClips.some((c) => c.id === "clip-title-top"), false);
 });
 
-// L6-5: Multiple text layers with overlapping times both render in layer order
 test("L6-5: Multiple text layers with overlapping times both render in ascending z-order", () => {
   const film = createMockMultiLayerFilm();
   // Add a second text layer for subtitles / lower-third
@@ -169,14 +163,12 @@ test("L6-5: Multiple text layers with overlapping times both render in ascending
   const renderClips = getRenderableClipsAtFrame(withLayer, 60);
   const textClips = renderClips.filter((c) => c.kind === "text");
 
-  // Both text clips render!
   assert.equal(textClips.length, 2);
   // Lower third (number: 25) paints before Title Top (number: 30)
   assert.equal(textClips[0].id, "clip-lower-third");
   assert.equal(textClips[1].id, "clip-title-top");
 });
 
-// L6-6: Deleting a layer removes the layer and all its child clips
 test("L6-6: Deleting a layer removes the layer and all clips residing on it", () => {
   const film = createMockMultiLayerFilm();
   const { film: deletedFilm } = deleteLayer(film, "layer-titles");
@@ -186,10 +178,6 @@ test("L6-6: Deleting a layer removes the layer and all clips residing on it", ()
 
   assert.doesNotThrow(() => validateLayeredFilm(deletedFilm));
 });
-
-// ==============================================================================
-// REGRESSION: MUTE, Z-ORDER STABILITY AND LAYER PROPERTY BOUNDS
-// ==============================================================================
 
 test("Regression: a muted layer is excluded from the audio mix but still renders", () => {
   const film = createMockMultiLayerFilm();

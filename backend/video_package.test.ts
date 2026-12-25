@@ -39,7 +39,6 @@ test("Video Package: loads the sample-explainer package correctly", () => {
   assert.strictEqual(pkg.film.accent, "#635BFF");
 });
 
-// Verifies that film.json and the shadow TypeScript film module are deeply equal.
 test("Video Package: the generated shadow TypeScript module is rebuilt from film.json", async () => {
   ensureGenerated();
   const pkgDir = path.join(getVideosDir(), SLUG);
@@ -93,7 +92,6 @@ test("Video Package: satisfies all Aideos pacing and rhythm rules", () => {
   assert.ok(deviceBlockCount > 0, "Film must contain animated device blocks");
 });
 
-// Verifies that the spatial 2D canvas graph has valid nodes, edges, and valid shot look references.
 test("Video Package: 2D spatial canvas graph has valid connected nodes and look references", () => {
   const film = parseFilm(packageFilm());
   const nodeIds = new Set(film.canvas.nodes.map((n) => n.id));
@@ -149,7 +147,6 @@ test("Video Package: voiceover_words.json and captions.vtt exist and have valid 
   assert.ok(captions.startsWith("WEBVTT"), "captions.vtt must begin with WEBVTT header");
 });
 
-// Verifies that the film converts losslessly to LayeredFilm and back.
 test("Video Package: converts to LayeredFilm and back losslessly", () => {
   const film = parseFilm(packageFilm());
   const layered = convertFilmToLayeredFilm(film);

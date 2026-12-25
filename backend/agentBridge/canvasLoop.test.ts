@@ -74,7 +74,6 @@ function createTestFilm(id: string = "test-canvas-loop"): Film {
   };
 }
 
-// Test 1: Surface 1 - Canvas Node & Spatial Graph Additions dispatch to Agent Bridge and emit trace
 test("Surface 1: Canvas node additions dispatch to Agent Bridge with full context and emit trace steps", async () => {
   const film = createTestFilm("canvas-add-node-film");
   const tempInbox = fs.mkdtempSync(path.join(os.tmpdir(), "aideos-canvas-inbox-"));

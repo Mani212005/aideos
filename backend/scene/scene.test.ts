@@ -45,7 +45,6 @@ function makeValidScene(): Scene {
   };
 }
 
-// S-1: A valid scene produces zero errors
 test("S-1: A valid scene produces zero errors", () => {
   const scene = makeValidScene();
   const res = validateScene(scene);
@@ -143,7 +142,6 @@ test("S-2 Negative Case 15 (S-7): Rule 15 rejects any retired RotatingSubGroup a
   assert.match(err.message, /SVG sub-group rotation \(subGroups\) is retired: rotate the element with a linear "rotate" clip in the asset's animation, its origin at the old pivot/);
 });
 
-// S-5: Round-trip pure JSON serialization deep-equality
 test("S-5: Round-trip JSON.parse(JSON.stringify(scene)) deep-equals original (pure data)", () => {
   const scene = makeValidScene();
   const serialized = JSON.stringify(scene);

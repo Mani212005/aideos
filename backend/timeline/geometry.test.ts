@@ -77,10 +77,8 @@ function createMockFilm(): Film {
   };
 }
 
-// G-4: Pattern 3 Sticky Snapping with Self-Ignore
 test("G-4: Snapping excludes dragged clip ID and maintains 12px stickiness", () => {
   const film = createMockFilm();
-  // Collect targets ignoring shot-2 (id: "shot-2")
   const targets = collectSnapTargets(film, 5.0, 15.0, ["shot-2"]);
   // Target list must contain shot-1 (0s, 4.0s) and shot-3 (10.0s, 15.0s), but NOT shot-2
   const shot2Targets = targets.filter((t) => t.sourceId === "shot-2");
@@ -98,7 +96,6 @@ test("G-4: Snapping excludes dragged clip ID and maintains 12px stickiness", () 
   assert.equal(brokenResult.hasSnapped, false);
 });
 
-// TB-3: A drag released within the snap threshold of the playhead lands exactly on the playhead frame
 test("TB-3: A drag released within snap threshold of the playhead lands exactly on the playhead frame", () => {
   const snapTargets: SnapTarget[] = [{ timeSec: 7.233, type: "playhead", label: "playhead" }];
   const { snappedTimeSec, activeSnap } = calculateStickySnap(7.3, snapTargets, 40, null, 12);
@@ -106,7 +103,6 @@ test("TB-3: A drag released within snap threshold of the playhead lands exactly 
   assert.equal(activeSnap?.type, "playhead");
 });
 
-// TB-4: Snapping to another track's clip boundary produces an exact boundary match, not an approximate one
 test("TB-4: Snapping to another track's clip boundary produces an exact boundary match, not an approximate one", () => {
   const snapTargets: SnapTarget[] = [{ timeSec: 10.0, type: "boundary", label: "shot-2 cut" }];
   const { snappedTimeSec, activeSnap } = calculateStickySnap(10.15, snapTargets, 40, null, 12);
@@ -114,7 +110,6 @@ test("TB-4: Snapping to another track's clip boundary produces an exact boundary
   assert.equal(activeSnap?.type, "boundary");
 });
 
-// TB-5: Alt-drag places the clip at the raw cursor position with no snap applied
 test("TB-5: Alt-drag places the clip at the raw cursor position with no snap applied", () => {
   const snapTargets: SnapTarget[] = [{ timeSec: 10.0, type: "boundary" }];
   const { snappedTimeSec, activeSnap } = calculateStickySnap(10.15, snapTargets, 40, null, 0);

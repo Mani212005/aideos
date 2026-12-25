@@ -46,7 +46,6 @@ function makeValidScene(): Scene {
   };
 }
 
-// C-1: Compiling a valid scene produces exactly durationFrames entries
 test("C-1: Compiling a valid scene produces exactly durationFrames entries", () => {
   const scene = makeValidScene();
   const compiled = compileScene(scene);
@@ -55,7 +54,6 @@ test("C-1: Compiling a valid scene produces exactly durationFrames entries", () 
   assert.equal(compiled.frames[89].frame, 89);
 });
 
-// C-2: Every frame's entities array is sorted ascending by resolvedLayer
 test("C-2: Every frame's entities array is sorted ascending by resolvedLayer", () => {
   const scene = makeValidScene();
   const compiled = compileScene(scene);
@@ -72,7 +70,6 @@ test("C-2: Every frame's entities array is sorted ascending by resolvedLayer", (
   }
 });
 
-// C-3: Compilation is deterministic: two compiles of the same scene are deep-equal
 test("C-3: Compilation is deterministic: two compiles of the same scene are deep-equal", () => {
   const scene = makeValidScene();
   const run1 = compileScene(scene);
@@ -112,7 +109,6 @@ test("C-11: a scene with a retired SVG sub-group fails to compile and names the 
   assert.throws(() => compileScene(scene), /SCENE_VALIDATION_FAILED: \[Rule 15\] Asset "prop-bicycle": SVG sub-group rotation \(subGroups\) is retired: rotate the element with a linear "rotate" clip/);
 });
 
-// C-13: D5 DOM Key Stability: Entity IDs remain invariant and uniquely keyed across depth crossings
 test("C-13: D5 DOM Key Stability: Entity IDs remain invariant across depth crossings", () => {
   const scene = makeValidScene();
   const compiled = compileScene(scene);

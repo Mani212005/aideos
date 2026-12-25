@@ -118,7 +118,6 @@ function createMockLayeredFilm(): LayeredFilm {
   };
 }
 
-// L2-1: Dragging a clip sets position to the drop point within one frame
 test("L2-1: Dragging a clip sets position to the drop point within one frame", () => {
   const film = createMockLayeredFilm();
   const { film: moved } = moveLayerClip(film, "clip-anim-2", 8.233);
@@ -128,7 +127,6 @@ test("L2-1: Dragging a clip sets position to the drop point within one frame", (
   assert.equal(Math.round(target.position * 30), 247);
 });
 
-// L2-2: Right-edge drag changes end only; left-edge drag changes start and position together
 test("L2-2: Right-edge drag changes end only; left-edge drag changes start and position together", () => {
   const film = createMockLayeredFilm();
 
@@ -149,7 +147,6 @@ test("L2-2: Right-edge drag changes end only; left-edge drag changes start and p
   assert.equal(cLeft.end - cLeft.start, 3.0);
 });
 
-// L2-3: Dragging to another layer changes layerId and render order changes accordingly
 test("L2-3: Dragging to another layer changes layerId and composite order updates", () => {
   const film = createMockLayeredFilm();
   // Move clip-anim-1 from layer-anim (number: 20) to layer-video (number: 10) at position 8.0s
@@ -159,7 +156,6 @@ test("L2-3: Dragging to another layer changes layerId and composite order update
   assert.equal(target.position, 8.0);
 });
 
-// L2-4: Snap to playhead
 test("L2-4: A drag released within tolerance of playhead lands exactly on the playhead frame", () => {
   const targets: SnapTarget[] = [{ timeSec: 7.233, type: "playhead", label: "Playhead" }];
   const snapRes = calculateStickySnap(7.28, targets, 40, null, 12);
@@ -167,7 +163,6 @@ test("L2-4: A drag released within tolerance of playhead lands exactly on the pl
   assert.equal(snapRes.activeSnap?.type, "playhead");
 });
 
-// L2-5: Snap targets exclude dragged clip's own edges
 test("L2-5: Snap targets exclude the dragged clip's own edges (self-ignore)", () => {
   const film = createMockLayeredFilm() as any;
   const targets = collectSnapTargets(film, 0, 20.0, ["clip-anim-1"]);
@@ -175,7 +170,6 @@ test("L2-5: Snap targets exclude the dragged clip's own edges (self-ignore)", ()
   assert.equal(selfTargets.length, 0);
 });
 
-// L2-6: Sticky snapping holds target until cursor exceeds 12px tolerance
 test("L2-6: Snapped target holds until cursor exceeds tolerance without jitter", () => {
   const targets: SnapTarget[] = [
     { timeSec: 4.0, type: "boundary", label: "Target A" },
@@ -194,7 +188,6 @@ test("L2-6: Snapped target holds until cursor exceeds tolerance without jitter",
   assert.equal(brokeRes.activeSnap, null);
 });
 
-// L2-7: Multi-select drag preserves relative offsets exactly
 test("L2-7: Multi-select drag preserves relative offsets between all selected clips exactly", () => {
   const film = createMockLayeredFilm();
   const { film: multiMoved } = moveMultipleLayerClips(film, ["clip-anim-1", "clip-anim-2"], 2.0);
@@ -205,7 +198,6 @@ test("L2-7: Multi-select drag preserves relative offsets between all selected cl
   assert.equal(c2.position - c1.position, 4.0);
 });
 
-// L2-8: One gesture rippling N clips produces one atomic undo transaction
 test("L2-8: One gesture rippling N clips produces one undo transaction", () => {
   const txManager = new TimelineTransactionManager(50);
   const film = createMockLayeredFilm();
@@ -224,7 +216,6 @@ test("L2-8: One gesture rippling N clips produces one undo transaction", () => {
   assert.equal(undoRes.transaction.id, transactionId);
 });
 
-// L2-9: Undo restores exact prior state; 50 operations then 50 undos returns deep-equal
 test("L2-9: Undo restores exact prior state; 50 operations then 50 undos returns deep-equal", () => {
   const txManager = new TimelineTransactionManager(60);
   const film = createMockLayeredFilm();
@@ -246,7 +237,6 @@ test("L2-9: Undo restores exact prior state; 50 operations then 50 undos returns
   assert.deepEqual(current, film);
 });
 
-// L2-10: During drag, committed film data is unchanged; changes only on release
 test("L2-10: During drag, committed film data is unchanged; changes only on commit", () => {
   const film = createMockLayeredFilm();
   const pendingOverrides: Record<string, { position?: number }> = {
@@ -265,7 +255,6 @@ test("L2-10: During drag, committed film data is unchanged; changes only on comm
   assert.equal(committed.clips.find((c) => c.id === "clip-anim-1")!.position, 11.5);
 });
 
-// L2-11: Every operation leaves a film that passes validation
 test("L2-11: Every operation leaves a film that passes validation", () => {
   const film = createMockLayeredFilm();
   const { film: moved } = moveLayerClip(film, "clip-anim-2", 10.0);
@@ -280,10 +269,6 @@ test("L2-11: Every operation leaves a film that passes validation", () => {
   const { film: deleted } = deleteLayerClip(split, "clip-video-1");
   assert.doesNotThrow(() => validateLayeredFilm(deleted));
 });
-
-// ==============================================================================
-// NEGATIVE ASSERTIONS
-// ==============================================================================
 
 test("L2 Negative 1: Left-edge trim causing negative timeline position throws error", () => {
   const film = createMockLayeredFilm();
@@ -309,10 +294,7 @@ test("L2 Negative 3: Moving nonexistent clip throws error", () => {
   );
 });
 
-// ==============================================================================
-// REGRESSION: LOCKED LAYERS, LINKED PAIRS, DETERMINISTIC RIPPLE AND SNAPPING
 // Each test below pins a defect found by driving the real editor in a browser.
-// ==============================================================================
 
 /** Build a film whose video and audio clips are a symmetrically linked A/V pair. */
 function createLinkedPairFilm(): LayeredFilm {
