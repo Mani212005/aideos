@@ -206,10 +206,3 @@ export type ReorderSegmentsOp = z.infer<typeof reorderSegmentsOpSchema>;
 
 export const editProgramSchema = z.array(editOpSchema);
 export type EditProgram = z.infer<typeof editProgramSchema>;
-
-export const plannerOutputSchema = z.object({
-  plan: z.string().min(1).describe("Human-readable natural language summary of the edit plan"),
-  ops: editProgramSchema.describe("Sequence of discrete edit operations to apply"),
-});
-
-export type PlannerOutput = z.infer<typeof plannerOutputSchema>;

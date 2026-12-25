@@ -60,7 +60,7 @@ Every lens reads and writes the film through one state layer, described in `edit
   - **Magnetic Snapping (`backend/timeline/snap.ts`)**: Snaps clip boundaries to playhead, markers, and other clips with self-ignore and zoom-adaptive thresholds.
   - **Audio Waveforms (`src/components/timeline/useAudioPeaks.ts`)**: Server pre-computed peak fetching (`/api/audio/peaks`) with Web Audio API fallback rendered directly on clip bodies.
   - **Clip panel**: A selected clip opens its numbers in a panel on the right of the Cut lens (`ClipInspector.tsx`). A selected caption word clip shows one text control (`captions/captionWordEdit.ts`): Enter saves the word into the film's caption track as one undo step. The timeline footer shows the clip and lane count (`data-testid="cut-footer"`).
-  - **Model-Driven AI Editor Panel (`OnCanvasAiEditor.tsx`)**: Interprets natural-language editing instructions into discrete, validated `EditOp` sequences with dry-run preview, atomic rollback, and automatic dispatch across Agent Bridge channels.
+  - **Film chat (`components/chat/FilmChat.tsx`)**: The one place to talk to the agent, docked beside the film. See [WORKFLOW.md](WORKFLOW.md#film-chat-the-one-place-to-talk-to-the-agent).
 
 ### 4. Check lens (`CheckStage.tsx` / `CheckExport.tsx`)
 - **Purpose**: One answer to whether the film can go out: its state, the 6 hard gates and the 9.0 bar, a fix list, and video export.
@@ -149,9 +149,9 @@ Every lens reads and writes the film through one state layer, described in `edit
 - The editor must not import `src/dl/films/*`. Those modules are rewritten on every autosave, so
   importing them makes Vite hot-reload the whole page mid-edit. `editor/vite.config.ts` also lists
   them (and `videos/**`) under `server.watch.ignored` for the same reason.
-- `src/dl/validateLayeredFilm.ts` and `backend/editPlanner/interpreter.ts` run in the page (the AI edit Apply gesture), so they
+- `src/dl/validateLayeredFilm.ts` and `backend/editPlanner/interpreter.ts` are checked to run without Node (the page converts and checks films), so they
   must stay free of Node built-ins and `process`: the on-disk source check lives in `backend/timeline/layerAssetCheck.ts`.
-  The server runs that check before it persists a film: `POST /api/films/:id`, the `/api/ai-edit` Apply and the MCP `aideos_edit_film` tool
+  The server runs that check before it persists a film: `POST /api/films/:id` and the MCP `aideos_edit_film` tool
   refuse (422, or `applied: false`) a write that introduces a video, audio or image source missing on disk (Rule 6). Sources the film
   already carried and soundtrack library items are not checked, so an old film with a broken reference can still be saved and fixed.
   A Node import on a browser path passes every Node test and only fails in Chrome, so `backend/editPlanner/browserSafety.test.ts`

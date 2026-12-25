@@ -6,14 +6,16 @@
  * and visuals folder, so an agent can never touch anything else on the studio server; the build still
  * refuses any design that fails the design check.
  * Inputs and outputs: MCP tool calls for look plan, design and brief -> updated look.json, design.json and SVG files.
- * Used by: backend/mcp/server.ts.
+ * Used by: backend/mcp/server.ts, backend/mcp/chatTools.ts.
  */
 
 import fs from "node:fs";
 import path from "node:path";
 import { z } from "zod";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { FILM_ID, VIDEOS_DIR } from "../pipeline/filmStore";
+import type { Film } from "../../src/dl/schema";
+import { FILM_ID, readFilm, VIDEOS_DIR } from "../pipeline/filmStore";
+import { validateSceneWithNodeAssets } from "../scene/validateSceneNode";
 import { buildDesign, formatBuildStatus } from "../designSpec/build";
 import { writeDesignBrief } from "../designSpec/brief";
 import { checkFilmDesignById, formatDesignReport } from "../designCheck/designCheck";
@@ -24,11 +26,22 @@ import { frameReviewSchema, writeAgentReview } from "../visionJudge/agentReview"
 import { judgeFramesDir } from "../visionJudge/sampler";
 
 /** Files an agent may read inside a film package. */
-const READABLE = /^(cinema\/BRIEF\.md|(?:reel\/)?cinema\/manifest\.json|script\.md|voiceover_words\.json|design\/(design|look|status|visual-choices|base-film)\.json|design\/(BRIEF|LOOK_BRIEF|LOOK)\.md|visuals\/[a-z0-9-]+\.svg|film\.json)$/;
+export const READABLE = /^(cinema\/BRIEF\.md|(?:reel\/)?cinema\/manifest\.json|script\.md|voiceover_words\.json|design\/(design|look|status|visual-choices|base-film)\.json|design\/(BRIEF|LOOK_BRIEF|LOOK)\.md|visuals\/[a-z0-9-]+\.svg|film\.json)$/;
 /** Files an agent may write inside a film package. */
-const WRITABLE = /^((?:reel\/)?cinema\/manifest\.json|design\/(design|look)\.json|visuals\/[a-z0-9-]+\.svg)$/;
+export const WRITABLE = /^((?:reel\/)?cinema\/manifest\.json|design\/(design|look)\.json|visuals\/[a-z0-9-]+\.svg)$/;
 /** Largest file an agent may write. */
 const MAX_WRITE_BYTES = 300_000;
+
+/** The one sentence for a wish that only a new build of the film can carry out. */
+export const NEEDS_REBUILD = "This needs the film to be built again, and your own changes could be lost; that is being fixed.";
+/** A drawing already in the film. Its new content shows without a build. */
+const DRAWING = /^visuals\/[a-z0-9-]+\.svg$/;
+
+/** How an agent may change a film's design. */
+export interface DesignToolOptions {
+  /** Only the drawings already in the film can change: a build makes the whole film anew and can lose what the owner changed by hand. */
+  drawingsOnly?: boolean;
+}
 
 // Wraps text in the content shape MCP tool results use.
 function text(body: string, isError = false) {
@@ -45,8 +58,41 @@ export function resolveFilmFile(filmId: string, rel: string, rule: RegExp): stri
   return path.join(pkg, clean);
 }
 
+// What is wrong with a film's scene as its files are now.
+function sceneProblems(film: Film | null): string[] {
+  return film?.scene ? validateSceneWithNodeAssets(film.scene).errors.map((error) => error.message) : [];
+}
+
+/** Writes one design file whole. With `drawingsOnly`, anything but a drawing in the film is refused, and so is a drawing the film's own scene no longer works with. */
+export function writeDesignFile(filmId: string, rel: string, contents: string, { drawingsOnly = false }: DesignToolOptions = {}): void {
+  const file = resolveFilmFile(filmId, rel, WRITABLE);
+  const name = path.relative(path.join(VIDEOS_DIR, filmId), file);
+  const film = drawingsOnly ? readFilm(filmId) : null;
+  if (drawingsOnly) {
+    const drawn = [film?.scene?.background, ...(film?.scene?.props ?? [])].some((asset) => asset && "svgSource" in asset && asset.svgSource?.endsWith(`/${filmId}/${name}`));
+    if (!DRAWING.test(name) || !drawn) throw new Error(`Nothing was changed. Only drawings that are in the film can change now. Tell the owner: "${NEEDS_REBUILD}"`);
+  }
+  if (name.endsWith(".json")) JSON.parse(contents);
+  const known = new Set(sceneProblems(film));
+  const before = drawingsOnly ? fs.readFileSync(file) : null;
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  replaceFile(file, contents);
+  if (!before) return;
+  const problems = sceneProblems(film).filter((problem) => !known.has(problem));
+  if (problems.length === 0) return;
+  replaceFile(file, before);
+  throw new Error(`Nothing was changed. The film does not work with this drawing: ${problems.join("; ")}`);
+}
+
+// Swaps a file in one step, so the preview never reads half of it.
+function replaceFile(file: string, contents: string | Buffer): void {
+  const temp = `${file}.${process.pid}.tmp`;
+  fs.writeFileSync(temp, contents);
+  fs.renameSync(temp, file);
+}
+
 /** Registers the design tools on a server. */
-export function registerDesignTools(server: McpServer): void {
+export function registerDesignTools(server: McpServer, options: DesignToolOptions = {}): void {
   server.registerTool(
     "aideos_look_brief",
     {
@@ -131,10 +177,7 @@ export function registerDesignTools(server: McpServer): void {
     },
     async ({ filmId, path: rel, content }) => {
       try {
-        const file = resolveFilmFile(filmId, rel, WRITABLE);
-        if (rel.endsWith(".json")) JSON.parse(content);
-        fs.mkdirSync(path.dirname(file), { recursive: true });
-        fs.writeFileSync(file, content);
+        writeDesignFile(filmId, rel, content, options);
         return text(`wrote videos/${filmId}/${rel.replace(/^\.?\//, "")} (${Buffer.byteLength(content)} bytes)`);
       } catch (err) {
         return text(err instanceof Error ? err.message : String(err), true);
@@ -152,6 +195,7 @@ export function registerDesignTools(server: McpServer): void {
     },
     async ({ filmId, requestId }) => {
       if (!FILM_ID.test(filmId)) return text(`"${filmId}" is not a film id`, true);
+      if (options.drawingsOnly) return text(`The film was not built. Tell the owner: "${NEEDS_REBUILD}"`, true);
       const status = buildDesign(filmId, "agent", requestId ? { requestId } : {});
       return text(formatBuildStatus(filmId, status), status.state !== "passed");
     },

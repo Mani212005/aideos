@@ -25,11 +25,13 @@ import { StudioReadOnly } from "./state/studioAccess";
 import { LocalStudioGuide } from "./components/shell/LocalStudioGuide";
 import { FilmSaveContext } from "./state/FilmSaveContext";
 import { useLayeredTimeline } from "./state/useLayeredTimeline";
-import { Button, Panel, SkeletonRows, Spinner, ToastStack } from "./components/ui";
+import { Button, Panel, SkeletonRows, Spinner, ToastStack, cn } from "./components/ui";
 import { Brand } from "./components/shell/Brand";
 import { LensBar } from "./components/shell/LensBar";
 import { FilmsHome } from "./components/shell/FilmsHome";
 import { AgentSheet } from "./components/shell/AgentSheet";
+import { clock, FilmChat } from "./components/chat/FilmChat";
+import { describeSelection, sceneAt } from "./components/chat/filmWords";
 import { VoiceBoothModal } from "./components/VoiceBoothModal";
 import { Signal } from "./screens/Signal";
 import { ScriptStage } from "./screens/ScriptStage";
@@ -37,6 +39,8 @@ import { LookStage } from "./screens/LookStage";
 import { EditStage } from "./screens/EditStage";
 import { CheckStage } from "./screens/CheckStage";
 import { useExportJob } from "./state/useExportJob";
+import { agentName, useAgentStatus } from "./state/useAgentStatus";
+import { useFilmChat } from "./state/useFilmChat";
 import type { ExportJobSnapshot } from "../../backend/exportJobTypes";
 import type { Format } from "./formats";
 import { previewAccent } from "../../src/projectTheme";
@@ -48,6 +52,11 @@ import { usePreviewController } from "./preview/previewController";
  * modules) as a source change and hot-reloads the whole page out from under the user.
  */
 const bundledFilmIds: string[] = [PLACEHOLDER_FILM.id];
+
+/** Remembers whether the owner hid the chat panel. */
+const CHAT_HIDDEN_KEY = "aideos_chat_hidden";
+/** How long film updates still count as the agent's after its message ended: they arrive on their own stream (ms). */
+const CHAT_EDIT_TAIL_MS = 3000;
 
 type Stage = "script" | "look" | "cut" | "review";
 
@@ -228,6 +237,58 @@ function Studio({ stage, setStage }: { stage: View | null; setStage: (view: View
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [project, stage, setStage, readOnly]);
 
+  const [agentSheetOpen, setAgentSheetOpen] = useState(false);
+  const agent = useAgentStatus(agentSheetOpen, updateAccess);
+  const [chatHidden, setChatHidden] = useState(() => localStorage.getItem(CHAT_HIDDEN_KEY) === "1");
+  /** Shows or hides the chat panel, and keeps it so. */
+  const showChat = useCallback((shown: boolean) => {
+    setChatHidden(!shown);
+    localStorage.setItem(CHAT_HIDDEN_KEY, shown ? "0" : "1");
+  }, []);
+  // The temporary film shown before one is loaded has no chat.
+  const chatFilmId = readOnly || project.isLoading || film === PLACEHOLDER_FILM ? null : film.id;
+  const chat = useFilmChat(chatFilmId);
+  const [pointing, setPointing] = useState(false);
+  const [point, setPoint] = useState<{ x: number; y: number } | null>(null);
+  const clearPoint = useCallback(() => setPoint(null), []);
+  // A spot belongs to the picture it was chosen in.
+  useEffect(() => clearPoint(), [currentFrame, format, film.id, clearPoint]);
+  useEffect(() => {
+    if (!pointing) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setPointing(false);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [pointing]);
+  /** Starts choosing a spot: the film stands still and is on screen. */
+  const startPointing = useCallback((on: boolean) => {
+    if (on) {
+      preview.pause();
+      if (stage !== "cut") setStage("cut");
+    }
+    setPointing(on);
+  }, [preview, setStage, stage]);
+
+  // Everything the agent writes for one message is one step in Undo.
+  const { setChatEdit } = project;
+  const workingId = chat.working?.id;
+  const workingText = chat.working?.text;
+  useEffect(() => {
+    if (!workingId || !workingText) return;
+    setChatEdit({ messageId: workingId, label: `"${workingText.slice(0, 40)}"` });
+    return () => {
+      window.setTimeout(() => setChatEdit(null), CHAT_EDIT_TAIL_MS);
+    };
+  }, [workingId, workingText, setChatEdit]);
+  // A changed drawing is not in film.json, so every settled change asks for the picture again.
+  const pictureVersion = chat.messages.filter((message) => message.change).map((message) => `${message.id}${message.change?.undone ? "u" : ""}`).slice(-2).join();
+
+  const scene = useMemo(() => sceneAt(film, currentFrame), [film, currentFrame]);
+  const selection = useMemo(() => describeSelection(film, timelineApi.layered.clips, selectedClipIds), [film, timelineApi.layered.clips, selectedClipIds]);
+  const atSec = currentFrame / film.fps;
+  const name = agentName(readOnly ? null : agent.status);
+
   /** Opens the Check lens, where Export, Start, Cancel and Download live. Nothing renders until the user presses Start there. */
   const handleExport = useCallback(() => setStage("review"), [setStage]);
 
@@ -277,7 +338,19 @@ function Studio({ stage, setStage }: { stage: View | null; setStage: (view: View
                 <Redo2 className="h-4 w-4" />
               </Button>
 
-              <AgentSheet onLocalChange={updateAccess} />
+              <Button
+                size="sm"
+                active={!readOnly && !chatHidden && stage !== "films"}
+                aria-expanded={readOnly ? agentSheetOpen : !chatHidden}
+                onClick={() => {
+                  if (readOnly) setAgentSheetOpen(true);
+                  else showChat(chatHidden);
+                }}
+                title={readOnly ? "Agent" : chatHidden ? `Talk to ${name}` : `Hide ${name}`}
+              >
+                <span aria-hidden className={cn("h-2 w-2 rounded-full", readOnly || !agent.status?.agent ? "bg-ink-mute" : agent.status.running ? "animate-pulse bg-info" : "bg-success")} />
+                <span>{name}</span>
+              </Button>
 
               <Button
                 size="md"
@@ -390,7 +463,6 @@ function Studio({ stage, setStage }: { stage: View | null; setStage: (view: View
                         film={film}
                         project={project}
                         api={timelineApi}
-                        accent={accent}
                         format={format}
                         onFormatChange={setFormat}
                         preview={preview}
@@ -402,6 +474,15 @@ function Studio({ stage, setStage }: { stage: View | null; setStage: (view: View
                         onSelectionChange={setSelectedClipIds}
                         onReject={handleReject}
                         onGoToScript={() => setStage("script")}
+                        pictureVersion={pictureVersion}
+                        pointing={{
+                          active: pointing,
+                          point,
+                          onPoint: (spot) => {
+                            setPoint(spot);
+                            setPointing(false);
+                          },
+                        }}
                       />
                     )}
                     {stage === "films" && (
@@ -433,6 +514,29 @@ function Studio({ stage, setStage }: { stage: View | null; setStage: (view: View
                 )}
               </main>
             </div>
+            {chatFilmId && !chatHidden && stage !== "films" ? (
+              <FilmChat
+                chat={chat}
+                status={agent.status}
+                film={{
+                  id: film.id,
+                  label: `At ${clock(atSec)}${scene ? `, scene ${scene}` : ""}`,
+                  moment: { atSec, format, ...(selection.length ? { selected: selection } : {}), ...(point ? { point } : {}) },
+                  picture: preview.getContainerNode,
+                  onWrite: preview.pause,
+                  pointing,
+                  onPointingChange: startPointing,
+                  onPointClear: clearPoint,
+                }}
+                onSee={(second) => {
+                  setStage("cut");
+                  preview.pause();
+                  seekFrame(second * film.fps);
+                }}
+                onSettings={() => setAgentSheetOpen(true)}
+                onClose={() => showChat(false)}
+              />
+            ) : null}
           </div>
 
           <VoiceBoothModal
@@ -444,6 +548,8 @@ function Studio({ stage, setStage }: { stage: View | null; setStage: (view: View
             onClose={() => setVoiceBoothOpen(false)}
             onNotify={notify}
           />
+
+          <AgentSheet agent={agent} open={agentSheetOpen} onClose={() => setAgentSheetOpen(false)} />
 
           <ToastStack toasts={project.toasts} onDismiss={project.dismissToast} />
         </div>

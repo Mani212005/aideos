@@ -711,7 +711,7 @@ and `placement` (`{x,y,w}` or `{preset:"top"|"middle"|"bottom"}`). Locked target
   Whisper transcribe function and `writeImportWords` were removed once nothing but tests called them.
   `readTranscriptWords` loads a package's `import_words.json` (`{words: TranscribedWord[]}`), else its
   `voiceover_words.json`, and returns a warning instead of an empty list when a file exists but is unusable.
-  `backend/mcp/server.ts` and the studio `/api/ai-edit` route use it.
+  `backend/mcp/editTools.ts` uses it.
 - `backend/editContext/` holds the pure signal-detection and context-assembly modules
   `detectFillers`, `detectSilences` and `buildEditContext`, each taking plain data and a
   `TranscribedWord[]`/`LayeredFilm` and returning a typed result with no I/O. `detectFillers`

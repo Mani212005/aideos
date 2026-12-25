@@ -1,0 +1,178 @@
+/**
+ * File Description: The tools the Studio's film chat adds for its agent: see the pictures of the message, look at any moment of the film as the Studio draws it, find and change a few lines of a long design file, and put a question with ready answers to the owner. Together with the design and edit tools they are everything a chat agent has, for one film only.
+ * Inputs and outputs: MCP tool calls naming the film -> pictures, lines of a design file, a changed design file, or a stored question.
+ * Used by: backend/agentRun/mcpRoute.ts.
+ */
+
+import fs from "node:fs";
+import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { z } from "zod";
+import { readFilm } from "../pipeline/filmStore";
+import { sharedCinemaPreviewEngine } from "../preview/cinemaPreview";
+import { sharedPreviewEngine } from "../preview/previewRoutes";
+import { currentMessage, offerChoices } from "../studioChat/chat";
+import { picturePath, pictureType } from "../studioChat/store";
+import { READABLE, registerDesignTools, resolveFilmFile, WRITABLE, writeDesignFile, type DesignToolOptions } from "./designTools";
+import { registerEditTools } from "./editTools";
+
+/** The width of a still in each format: enough to judge a picture, small enough to look at several. */
+const STILL_WIDTH = { long: 1280, reel: 720 } as const;
+/** The most lines one search or read returns. */
+const MAX_LINES = 400;
+/** The most characters of one line that are shown: an SVG can be a single line. */
+const MAX_LINE = 2000;
+
+type Content = { type: "text"; text: string } | { type: "image"; data: string; mimeType: string };
+
+// Wraps text or pictures in the shape MCP results use.
+function reply(content: string | Content[], isError = false) {
+  return { content: typeof content === "string" ? [{ type: "text" as const, text: content }] : content, ...(isError ? { isError: true } : {}) };
+}
+
+// Runs a tool body and turns a throw into an answer the agent can act on.
+async function guarded(body: () => Promise<ReturnType<typeof reply>> | ReturnType<typeof reply>) {
+  try {
+    return await body();
+  } catch (error) {
+    return reply(error instanceof Error ? error.message : String(error), true);
+  }
+}
+
+// Numbers lines the way the find and read answers show them.
+function numbered(lines: string[], from: number, to: number): string {
+  return lines.slice(from, to).map((line, index) => `${from + index + 1}: ${line.length > MAX_LINE ? `${line.slice(0, MAX_LINE)}... (${line.length} characters)` : line}`).join("\n");
+}
+
+/** Until a rebuild keeps what the owner changed by hand, a chat changes only drawings and what the edit tools can. */
+const DESIGN: DesignToolOptions = { drawingsOnly: true };
+
+/** Builds the server of one film's chat. */
+export function createChatMcpServer(): McpServer {
+  const server = new McpServer({ name: "aideos", version: "1.0.0" }, { instructions: "The tools of the AIDeos Studio for the film its owner is looking at." });
+  registerDesignTools(server, DESIGN);
+  registerEditTools(server);
+
+  server.registerTool(
+    "aideos_get_pictures",
+    {
+      title: "See the pictures of this message",
+      description: "The pictures the owner sent with the message you are answering: first the film exactly as they saw it (a ring marks the spot they pointed at), then the reference pictures they added.",
+      inputSchema: { filmId: z.string() },
+    },
+    ({ filmId }) => guarded(() => {
+      const pictures = currentMessage(filmId)?.pictures ?? [];
+      if (pictures.length === 0) return reply("There are no pictures with this message.");
+      return reply(pictures.flatMap((picture): Content[] => {
+        const file = picturePath(filmId, picture.file);
+        if (!file) return [];
+        return [{ type: "text", text: picture.kind === "moment" ? "The film as the owner sees it:" : "A reference picture from the owner:" }, { type: "image", data: fs.readFileSync(file).toString("base64"), mimeType: pictureType(file) }];
+      }));
+    }),
+  );
+
+  server.registerTool(
+    "aideos_look_at_film",
+    {
+      title: "Look at the film",
+      description: "Draws the film as it is on disk now, at up to six moments, exactly as the Studio shows it. Use it to understand what is on screen and to check your change.",
+      inputSchema: {
+        filmId: z.string(),
+        atSec: z.array(z.number().min(0)).min(1).max(6).describe("The moments to look at, in seconds"),
+        format: z.enum(["long", "reel"]).default("long").describe("long is the wide 16:9 film, reel the tall 9:16 one"),
+      },
+    },
+    ({ filmId, atSec, format }) => guarded(async () => {
+      const film = readFilm(filmId);
+      if (!film) return reply(`There is no film "${filmId}".`, true);
+      const cinema = sharedCinemaPreviewEngine();
+      const engine = cinema.isCinemaFilm(film, format) ? cinema : sharedPreviewEngine();
+      // The refresh key makes a changed drawing show even when film.json is the same.
+      const session = await engine.openSession(film, format, { refresh: Date.now().toString(36) });
+      if (!session.supported) return reply(`The film cannot be drawn here: ${session.reasons.join("; ")}`, true);
+      const content: Content[] = [];
+      for (const second of atSec) {
+        const frame = Math.min(session.durationFrames - 1, Math.round(second * session.fps));
+        const drawn = await engine.frame(session.session, frame, { encoding: "jpeg", width: STILL_WIDTH[format], quality: 85 });
+        content.push({ type: "text", text: `At second ${(frame / session.fps).toFixed(2)}:` }, { type: "image", data: drawn.bytes.toString("base64"), mimeType: "image/jpeg" });
+      }
+      return reply(content);
+    }),
+  );
+
+  server.registerTool(
+    "aideos_find_in_file",
+    {
+      title: "Find or read lines of a film file",
+      description: `Reads part of a long file of the film (design/design.json, a drawing, voiceover_words.json...). Give "find" to get every line holding that text with some lines around it, or "fromLine" to read on from a line. At most ${MAX_LINES} lines come back.`,
+      inputSchema: {
+        filmId: z.string(),
+        path: z.string().describe("For example design/design.json or visuals/chat.svg"),
+        find: z.string().min(1).optional().describe("Text to look for, exactly as written"),
+        around: z.number().int().min(0).max(80).default(12).describe("Lines to show before and after each match"),
+        fromLine: z.number().int().min(1).optional(),
+      },
+    },
+    ({ filmId, path: rel, find, around, fromLine }) => guarded(() => {
+      const lines = fs.readFileSync(resolveFilmFile(filmId, rel, READABLE), "utf8").split("\n");
+      if (!find) {
+        const from = (fromLine ?? 1) - 1;
+        return reply(`${numbered(lines, from, from + MAX_LINES)}\n(${lines.length} lines in all)`);
+      }
+      const hits = lines.flatMap((line, index) => (line.includes(find) ? [index] : []));
+      if (hits.length === 0) return reply(`"${find}" is not in ${rel} (${lines.length} lines).`);
+      const parts: string[] = [];
+      let [shown, end] = [0, 0];
+      for (const hit of hits) {
+        const [from, to] = [Math.max(end, hit - around), Math.min(lines.length, hit + around + 1)];
+        if (to <= from) continue;
+        if (shown + to - from > MAX_LINES) {
+          parts.push(`(more matches follow; ${hits.length} in all. Search for something more exact.)`);
+          break;
+        }
+        parts.push(numbered(lines, from, to));
+        shown += to - from;
+        end = to;
+      }
+      return reply(parts.join("\n...\n"));
+    }),
+  );
+
+  server.registerTool(
+    "aideos_change_file",
+    {
+      title: "Change lines of a drawing",
+      description: "Replaces exact pieces of text in a drawing of the film (visuals/<name>.svg). Each old text must occur exactly once (add a neighbouring line to make it unique). All replacements are made, or none. The change is in the film at once.",
+      inputSchema: {
+        filmId: z.string(),
+        path: z.string(),
+        changes: z.array(z.object({ old: z.string().min(1), new: z.string() })).min(1).max(60),
+      },
+    },
+    ({ filmId, path: rel, changes }) => guarded(() => {
+      const file = resolveFilmFile(filmId, rel, WRITABLE);
+      let contents = fs.readFileSync(file, "utf8");
+      for (const [index, change] of changes.entries()) {
+        const found = contents.split(change.old).length - 1;
+        if (found !== 1) return reply(`Nothing was changed. The old text of change ${index + 1} occurs ${found} times in ${rel}; it must occur exactly once.`, true);
+        contents = contents.replace(change.old, () => change.new);
+      }
+      writeDesignFile(filmId, rel, contents, DESIGN);
+      return reply(`Changed ${changes.length} ${changes.length === 1 ? "place" : "places"} in ${rel}.`);
+    }),
+  );
+
+  server.registerTool(
+    "aideos_ask_owner",
+    {
+      title: "Ask the owner",
+      description: "Offers the owner ready answers to the question you are about to ask; they appear as buttons under your message, and the owner can also write something else. Call it, then write the question itself as your last words and stop: their answer comes as the next message.",
+      inputSchema: { filmId: z.string(), answers: z.array(z.string().min(1).max(400)).min(1).max(4).describe("Each answer in the owner's words, complete enough to act on") },
+    },
+    ({ filmId, answers }) => guarded(() => {
+      offerChoices(filmId, answers);
+      return reply("The answers are ready. Now write your question and stop.");
+    }),
+  );
+
+  return server;
+}

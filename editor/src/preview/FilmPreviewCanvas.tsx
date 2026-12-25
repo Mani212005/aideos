@@ -4,7 +4,7 @@
  * Used by: editor/src/screens/EditStage.tsx, editor/src/components/LookAsk.tsx, editor/src/components/ReelPanel.tsx, editor/journeys/player.tsx.
  */
 
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { AlertTriangle, Pause, Play, Volume2, VolumeX } from "lucide-react";
 import type { Film } from "../../../src/dl/schema";
 import { HudSafeOverlay } from "../components/cinema/HudSafeOverlay";
@@ -57,6 +57,8 @@ export interface FilmPreviewCanvasProps {
   visibility?: { character?: string; prop?: string };
   /** Overlays Shorts / Reels platform HUD exclusion zones on top of the active preview frame. */
   showHudOverlay?: boolean;
+  /** Drawn over the picture, exactly as large as it. */
+  overlay?: ReactNode;
   className?: string;
 }
 
@@ -102,6 +104,7 @@ export function FilmPreviewCanvas({
   refreshKey,
   visibility,
   showHudOverlay = false,
+  overlay,
   className,
 }: FilmPreviewCanvasProps) {
   const containerRef = useRef<HTMLDivElement>(null);
@@ -405,6 +408,7 @@ export function FilmPreviewCanvas({
           {showHudOverlay && !status ? (
             <HudSafeOverlay format={format} width={size.width} height={size.height} captions={captions} />
           ) : null}
+          {status ? null : overlay}
         </div>
       ) : null}
 

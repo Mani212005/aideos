@@ -211,9 +211,18 @@ Reel-cut behavior, delivery modes, timing limits, shot-drop rules and review gui
 - `backend/editPlanner/schema.ts` defines the closed Zod discriminated union `EditOp` representing the entire editing vocabulary (text overlays, lower-thirds, slides, caption track, filler word removal, dead air removal, range trim, splitting, moving clips, clip speed, volume, mute/hide lanes, accent, theme, reordering). Unknown op kinds are rejected.
 - `backend/editPlanner/validator.ts`'s `validateEditProgram(ops, context)` enforces semantic timeline bounds, entity references, and runs a dry-run simulation against `validateLayeredFilm`.
 - `backend/editPlanner/interpreter.ts`'s `applyEditProgram(film, ops, context)` is a pure transactional interpreter mapping `EditOp[]` to timeline and voiceover engine operations with atomic rollback on failure. Supports `add_lower_third` for broadcast-style name/role callout cards, and synchronous video/audio clip speed adjustments.
-- `backend/editPlanner/planner.ts`'s `planEdits(request, context, llmCaller)` uses a 3-attempt validate-then-repair loop feeding validation errors back to the model, returning `{ plan, ops }`.
+- The agent itself plans the ops: `aideos_edit_context` (`backend/mcp/editTools.ts`) gives it the film's words, pauses, lanes, clips and a `rev`, and `aideos_edit_film` takes that `rev` with the ops, checks them and writes them. A refusal names each problem, so the agent can correct its plan.
 - `backend/editPlanner/provenanceLog.ts`'s `appendEditProvenanceRecord` / `readEditProvenanceLog` records an append-only JSON Lines audit trail to `videos/<slug>/edit_log.jsonl` capturing natural-language requests, generated plans, resolved ops, repair attempts, dry-run status, and source tags, queryable via `GET /api/edit-log` and MCP tool `aideos_list_edit_log`. A missing log reads as empty history and an unparseable line is skipped with a warning; any other read failure (for example a permission error) is thrown to the caller.
-- `editor/src/components/OnCanvasAiEditor.tsx` renders the model-driven AI edit panel with dry-run-then-apply UX, folding committed edits through `convertLayeredFilmToFilm` for a single undo step.
+
+### Film chat (the one place to talk to the agent)
+
+- `editor/src/components/chat/FilmChat.tsx` is a panel docked beside the film, never over it. It is open when a film is open. `backend/studioChat/` keeps the conversation in `videos/<slug>/chat/` and serves it at `/api/chat/<slug>` (local Studio only).
+- The studio-run agent answers it. Claude Code does it when it is installed and nobody chose another agent. No API key is involved.
+- A message carries the moment of the film, the selected clips, the spot pointed at, a picture of the film as the owner sees it, and reference pictures.
+- A chat run reaches `/api/mcp?film=<slug>`, which offers only the design, edit and picture tools and refuses every other film. Claude gets no built-in tools, no user settings and no hooks.
+- A chat never rebuilds the film, because a rebuild can lose what the owner changed by hand. It changes drawings that are in the film (`drawingsOnly` in `backend/mcp/designTools.ts`) and what the edit steps can. For any other wish it says that the film would have to be built again, and does nothing.
+- Follow-ups continue Claude's own session. For an agent without one, the earlier conversation is written into the prompt.
+- The panel says what changed by comparing the film before and after (`backend/studioChat/changes.ts`), never from the agent's words. Undo puts back the film and its drawings as they were before that message, and refuses when the film was changed since.
 
 ### Connected Agent Bridge Hub (Phase 2)
 
@@ -246,6 +255,6 @@ Reel-cut behavior, delivery modes, timing limits, shot-drop rules and review gui
 
 ### Bi-Directional Canvas & Edit Loop (Phase 4)
 
-- User actions across the two canvas surfaces (On-Canvas AI-edit requests in `editor/src/components/OnCanvasAiEditor.tsx`; the Review Critique Studio is gone) dispatch tasks with rich video context to the connected coding agent via `backend/agentBridge/dispatcher.ts` and emit live telemetry steps to `traceBus`.
+- User actions across the Studio (Auto-Prompt in Words, Ask in Look) dispatch tasks with rich video context to the connected coding agent via `backend/agentBridge/dispatcher.ts` and emit live telemetry steps to `traceBus`.
 - Instant studio hot-reload: When `videos/<slug>/film.json` is modified on disk by an agent or written via `backend/pipeline/filmStore.ts` / `writeFilm`, `traceBus.notifyFilmUpdated` broadcasts `event: film_updated` over the SSE `/api/agent/trace` stream. `editor/src/state/useFilmProject.ts` receives the event and updates the open film live without a manual refresh.
 - `backend/agentBridge/canvasLoop.test.ts` covers the complete bi-directional loop, fallback handling, and instant studio update path.
