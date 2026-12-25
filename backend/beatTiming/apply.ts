@@ -10,7 +10,7 @@ import path from "node:path";
 import { buildTimeline } from "../../src/dl/camera";
 import { captionWordsToVtt, generateWordsFromFilm } from "../../src/dl/captionsParser";
 import { deliveryTimeline, type DeliveryFormat } from "../../src/dl/delivery";
-import { isLibrarySource, lastSectionHeadroomFrames, lastSectionTrackFrames, mixSections } from "../../src/dl/audio/sectionMixer";
+import { isLibrarySource, mixSections } from "../../src/dl/audio/sectionMixer";
 import { filmDirection } from "../../src/dl/productionControls";
 import type { BeatTiming, Film } from "../../src/dl/schema";
 import { trackBeat, type TrackBeat } from "../audioLibrary/beats";
@@ -143,9 +143,7 @@ function musicSpans(film: Film, format: DeliveryFormat, beats: Beat[]): MusicSpa
   return beats.map(({ index, beat }) => {
     const section = mixed[index], item = library.items.find((one) => one.id === ordered[index].item)!;
     const last = index === mixed.length - 1;
-    // The last track ends with its music, not with its file: a silent tail is no room to move into.
-    const usable = last ? lastSectionTrackFrames(item, section.durationInFrames, fps, ordered[index].src) - lastSectionHeadroomFrames(fps, section.src) : Math.floor(item.durationSec * fps);
-    const spare = usable - section.trimBefore - section.durationInFrames;
+    const spare = Math.floor(item.durationSec * fps) - section.trimBefore - section.durationInFrames;
     // Moving a chapter cut moves the start of its music as well, so both ends keep room for the longest move.
     const slack = Math.round(0.25 * fps);
     return {
@@ -154,7 +152,8 @@ function musicSpans(film: Film, format: DeliveryFormat, beats: Beat[]): MusicSpa
       beatFrame: section.from - section.trimBefore + beat.firstBeatSec * fps,
       framesPerBeat: (60 / beat.bpm) * fps,
       heard: beat.heard.map(([from, to]) => ({ from: section.from - section.trimBefore + from * fps, to: section.from - section.trimBefore + to * fps })),
-      shift: { min: Math.min(0, -section.trimBefore + slack), max: Math.max(0, spare - slack) },
+      // The last track is placed so that the film ends on its last note, and that never moves: its cuts go to the beats where they are.
+      shift: last ? { min: 0, max: 0 } : { min: Math.min(0, -section.trimBefore + slack), max: Math.max(0, spare - slack) },
     };
   });
 }
@@ -277,9 +276,8 @@ function moveCuts(film: Film, plan: ReturnType<typeof planBeats>, input: BeatPla
     return to - from;
   });
   beats.forEach(({ index }, k) => {
-    const last = index === order.length - 1;
-    // The last track is timed back from its end, so it follows its own start; any other starts at a fixed point and needs the difference.
-    const shift = plan.shifts[k] + (last ? 0 : startMoves[index]);
+    // The last track is timed back from its end, so it stays where it is; any other starts with its chapter and needs the difference.
+    const shift = index === order.length - 1 ? 0 : plan.shifts[k] + startMoves[index];
     if (shift !== 0) write(`soundtrack/sections/${order[index].i}/beatShiftFrames`, shift);
   });
   return { film: next, changed };
