@@ -181,6 +181,18 @@ export function FilmPreviewCanvas({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [film, format, refreshKey, visibility, reopen]);
 
+  // Opens the preview again when the network returns after a failure.
+  const failed = error !== null;
+  useEffect(() => {
+    if (!failed) return;
+    const retry = () => {
+      setError(null);
+      setReopen((n) => n + 1);
+    };
+    window.addEventListener("online", retry);
+    return () => window.removeEventListener("online", retry);
+  }, [failed]);
+
   // Gives the controller the open film's timing and session, and the initial frame on the first one.
   useEffect(() => {
     if (!live) {

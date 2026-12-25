@@ -1,5 +1,5 @@
 /**
- * File Description: J3 Studio journeys in headless Chrome cover Look styling from another directory, AI edit Apply, project creation, script save and reload, and input gating while the stored script loads.
+ * File Description: J3 Studio journeys in headless Chrome cover Look styling from another directory, AI edit Apply, project creation, script save and reload, input gating while the stored script loads, and an edit made while the connection is down.
  * The journey makes the model-backed `/api/ai-edit` endpoint deterministic by answering it from the test (a valid `set_accent` plan) and leaves every other request real: the click on Apply Edits runs the real interpreter in the page, and the save, the edit log and the reload hit the real dev server and disk.
  * Inputs and outputs: a throwaway videos folder with a film made by the real pipeline (owner voice through the fake voice service, template design, no model or key) -> asserts the edit is applied, written to film.json, logged, and still there after a reload, where the native preview's frame matches the native export of the edited film; a new project's script is on disk and in the editor after a reload.
  * Used by: npm run test:journeys and npm run ci journeys (needs Chrome; AIDEOS_SMOKE_REQUIRED=1 turns a missing Chrome into a failure).
@@ -223,5 +223,36 @@ journey("J3 studio: the story takes no input until the stored script has loaded,
     await page.typeText(replacement);
     assert.equal(await page.eval<string>(`document.querySelector('textarea[aria-label="Narration paragraph"]').value`), replacement, "typing over the selected narration did not replace it");
     assertNoErrors(page, serverLog());
+  });
+});
+
+journey("J3 studio: an edit made while the connection is down saves itself when the connection returns", async () => {
+  await withStudio([AI_SLUG], async ({ page, url, videosDir }) => {
+    const filmFile = path.join(videosDir, AI_SLUG, "film.json");
+    await openProject(page, url, AI_SLUG, "cut");
+    await page.waitFor(`document.querySelector('[data-film-preview]')?.getAttribute('data-preview-state') === 'ready'`, "the preview to show the film");
+    await waitForSaved(page);
+    const before = fs.readFileSync(filmFile, "utf8");
+    const connection = (offline: boolean) => page.send("Network.emulateNetworkConditions", { offline, latency: 0, downloadThroughput: -1, uploadThroughput: -1 });
+
+    await page.send("Network.enable");
+    await connection(true);
+    await page.key("End");
+    for (let i = 0; i < 3; i++) await page.key("ArrowLeft", { shift: true });
+    await page.key("s");
+    await page.waitFor(`document.body.innerText.includes('Autosave failed')`, "the studio to say the edit could not be saved");
+    assert.equal(fs.readFileSync(filmFile, "utf8"), before, "the edit reached the disk without a connection");
+
+    // Closing or reloading the page now would drop the edit, so the browser must ask first.
+    const asksBeforeLeaving = () => page.eval<boolean>(`!window.dispatchEvent(new Event('beforeunload', { cancelable: true }))`);
+    assert.equal(await asksBeforeLeaving(), true, "the page would close without a word while the edit is not saved");
+
+    await connection(false);
+    const deadline = Date.now() + 15000;
+    while (fs.readFileSync(filmFile, "utf8") === before && Date.now() < deadline) await new Promise((r) => setTimeout(r, 150));
+    assert.notEqual(fs.readFileSync(filmFile, "utf8"), before, "the edit was still not on disk 15 s after the connection returned");
+    await waitForSaved(page);
+    assert.equal(await asksBeforeLeaving(), false, "the page still asks before closing after the edit was saved");
+    await page.waitFor(`document.querySelector('[data-film-preview]')?.getAttribute('data-preview-state') === 'ready'`, "the preview to draw again", 20000);
   });
 });

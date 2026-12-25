@@ -442,6 +442,11 @@ export function useFilmProject(initialFilm: Film, knownFilmIds: string[], readOn
     await saveWhenReady(true);
   }, [saveWhenReady]);
 
+  /** Save edits whose last save failed, once the server can be reached again; a save refused for a conflict still needs the user's choice. */
+  const retryFailedSave = useCallback(() => {
+    if (syncRef.current.phase === "dirty" && syncRef.current.failed) void saveWhenReady(false);
+  }, [saveWhenReady]);
+
   /** Commit a film (unless it is already the open one) and save exactly that film, or follow the revision a server route wrote it at. */
   const saveFilm = useCallback(
     async (next: Film, label: string, options: SaveFilmOptions = {}): Promise<SaveOutcome> => {
@@ -582,7 +587,7 @@ export function useFilmProject(initialFilm: Film, knownFilmIds: string[], readOn
   }, [dispatchSync, notify, openFilmState]);
 
   // Autosave shortly after the film settles, so edits survive a reload without a manual save. A save
-  // that failed is not retried on a timer (the next edit or a manual save retries it).
+  // that failed is not retried on a timer: the next edit, a manual save or the connection's return retries it.
   useEffect(() => {
     if (sync.phase !== "dirty" || sync.failed) return;
     const timer = window.setTimeout(() => {
@@ -590,6 +595,20 @@ export function useFilmProject(initialFilm: Film, knownFilmIds: string[], readOn
     }, AUTOSAVE_DELAY_MS);
     return () => window.clearTimeout(timer);
   }, [sync, film, saveWhenReady]);
+
+  // Edits whose save failed exist only on this page: save them when the network returns, and ask before the page closes or
+  // reloads (Vite reloads it by itself when the Studio server comes back).
+  const saveFailed = sync.phase === "dirty" && sync.failed;
+  useEffect(() => {
+    if (!saveFailed) return;
+    const askBeforeLeaving = (event: BeforeUnloadEvent) => event.preventDefault();
+    window.addEventListener("online", retryFailedSave);
+    window.addEventListener("beforeunload", askBeforeLeaving);
+    return () => {
+      window.removeEventListener("online", retryFailedSave);
+      window.removeEventListener("beforeunload", askBeforeLeaving);
+    };
+  }, [saveFailed, retryFailedSave]);
 
   // Live studio hot-reload: subscribe to film_updated events over the SSE trace transport. Every
   // (re)connection also reads the film from disk, because events missed while disconnected are not replayed.
@@ -627,6 +646,7 @@ export function useFilmProject(initialFilm: Film, knownFilmIds: string[], readOn
           void fetchFilm(activeId)
             .then((remote) => {
               if (remote) deliver(remote.rev, remote.order, parseFilm(remote.film));
+              if (isMounted) retryFailedSave();
             })
             .catch((error) => {
               if (isMounted) console.warn(`[Studio] Could not refresh ${activeId} after reconnecting`, error);
@@ -663,7 +683,7 @@ export function useFilmProject(initialFilm: Film, knownFilmIds: string[], readOn
       if (reconnectTimer) clearTimeout(reconnectTimer);
       if (eventSource) eventSource.close();
     };
-  }, [dispatchSync, film.id, initialFilm]);
+  }, [dispatchSync, film.id, initialFilm, retryFailedSave]);
 
   const timeline = useMemo(() => {
     try {
