@@ -236,6 +236,8 @@ function AssetCard({ filmId, asset, job, previewsOn, onTag, onSaveConsent }: Ass
   const [note, setNote] = useState("");
   const [saving, setSaving] = useState(false);
   const running = job?.state === "running";
+  const jobError = job?.state === "failed" ? job.error || "tagging stopped with no reason given" : undefined;
+  const attemptError = asset.visionAttempt && asset.visionAttempt.assetSha256 === asset.sha256 ? asset.visionAttempt.error : undefined;
   const vision = asset.vision && asset.vision.assetSha256 === asset.sha256 ? asset.vision : undefined;
   const consent = asset.facesConsent && asset.facesConsent.sha256 === asset.sha256 ? asset.facesConsent : undefined;
   const faces = vision?.faces ?? 0;
@@ -297,16 +299,22 @@ function AssetCard({ filmId, asset, job, previewsOn, onTag, onSaveConsent }: Ass
           <p className="flex items-center gap-1 font-sans text-xs text-ink-mute">
             <CloudOff className="h-3 w-3 shrink-0" /> Not described: previews are off.
           </p>
-        ) : !running && asset.visionAttempt && asset.visionAttempt.assetSha256 === asset.sha256 ? (
-          <Note tone="warn" icon={<AlertTriangle className="h-3.5 w-3.5" />} title={asset.visionAttempt.error} className="font-sans">
-            Not described: {shortError(asset.visionAttempt.error)}
+        ) : null}
+
+        {!running && jobError ? (
+          <Note tone="warn" icon={<AlertTriangle className="h-3.5 w-3.5" />} title={jobError} className="font-sans" data-testid={`tag-failed-${asset.id}`}>
+            Tagging failed: {shortError(jobError)}
+          </Note>
+        ) : !running && previewsOn && !vision && attemptError ? (
+          <Note tone="warn" icon={<AlertTriangle className="h-3.5 w-3.5" />} title={attemptError} className="font-sans">
+            Not described: {shortError(attemptError)}
           </Note>
         ) : null}
 
-        {!running && previewsOn && !vision ? (
-          <Button size="xs" className="self-start" onClick={() => void onTag(asset.id, Boolean(asset.visionAttempt))} data-testid={`describe-${asset.id}`}>
+        {!running && (jobError || (previewsOn && !vision)) ? (
+          <Button size="xs" className="self-start" onClick={() => void onTag(asset.id, Boolean(attemptError))} data-testid={`describe-${asset.id}`}>
             <RefreshCw className="h-3 w-3" />
-            {asset.visionAttempt ? "Try again" : "Describe"}
+            {jobError || attemptError ? "Try again" : "Describe"}
           </Button>
         ) : null}
 

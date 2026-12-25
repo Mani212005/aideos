@@ -1,6 +1,6 @@
 /**
- * File Description: Makes the small pictures of an asset from its master: poster.jpg (one frame, long edge at most 1280), sheet.jpg (a contact sheet of up to 12 evenly spaced frames, or the one picture for an image), proxy.mp4 (a 540p H.264 copy for scrubbing in the studio, video only) and tagsheet.jpg (the preview sheet the tagging pass may send: up to 12 small stills chosen per segment, in reading order, never any sound). They are looked at by people and the tagging pass; the renderer never reads them.
- * Inputs and outputs: a master (master.mp4 or master.png) and its duration -> poster.jpg, sheet.jpg and (for a video) proxy.mp4 on disk; a master, its frame times and segments -> tagsheet.jpg and which segment each tile shows.
+ * File Description: Makes the small pictures of an asset from its master: poster.jpg (one frame, long edge at most 1280), sheet.jpg (a contact sheet of up to 12 evenly spaced frames, or the one picture for an image), proxy.mp4 (a 540p H.264 copy for scrubbing in the studio, video only) and tagsheet.jpg (the preview sheet the tagging pass may send: up to 12 small stills chosen per segment, in reading order, never any sound; for an image, the one picture fitted inside the sheet limits on both sides). They are looked at by people and the tagging pass; the renderer never reads them.
+ * Inputs and outputs: a master (master.mp4 or master.png) and its duration -> poster.jpg, sheet.jpg and (for a video) proxy.mp4 on disk; a master, its frame times and segments -> tagsheet.jpg and which segment each tile shows; an image master -> its tagsheet.jpg.
  * Used by: backend/assets/store.ts, backend/assets/tagging.ts.
  */
 
@@ -144,4 +144,13 @@ export async function buildTagSheet(master: string, out: string, tiles: readonly
   const filter = `select='${select}',scale='if(gt(iw,ih),${edge},-2)':'if(gt(iw,ih),-2,${edge})':flags=lanczos,tile=${columns}x${rows}:padding=4:margin=4:color=0x101010,format=yuvj420p`;
   await runFfmpeg(["-i", master, "-an", "-vf", filter, ...passthroughFrames(), "-frames:v", "1", "-q:v", "5", "-update", "1", out], "undecodable", "ffmpeg could not make the preview sheet");
   return checkTagSheet(fs.readFileSync(out), tiles.length);
+}
+
+/** Writes tagsheet.jpg for an image master: the one picture fitted inside the sheet's edge limit on both sides (never enlarged), made half as large when a very detailed picture is over the byte limit, and checks it is small. */
+export async function buildImageTagSheet(master: string, out: string): Promise<TagSheetFacts> {
+  for (const edge of [TAG_SHEET.maxEdge, TAG_SHEET.maxEdge / 2]) {
+    await runFfmpeg(["-i", master, "-frames:v", "1", "-vf", `${fitLongEdge(edge)},format=yuvj420p`, "-q:v", "5", "-update", "1", out], "undecodable", "ffmpeg could not make the preview sheet");
+    if (fs.statSync(out).size <= TAG_SHEET.maxBytes) break;
+  }
+  return checkTagSheet(fs.readFileSync(out), 1);
 }

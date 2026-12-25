@@ -1,5 +1,5 @@
 /**
- * File Description: The executable contract of slice 3 of the user-assets feature (tagging), as the owner ordered it on 2026-12-25: scene cuts are deterministic and found on generated clips; the vision pass goes only through an injected client (a fake here, so no test reaches a network) and receives only a small JPEG preview sheet, never the clip or its sound; results are saved in the asset's record so the same clip is never sent twice (a second run, a second film and a failed send all send nothing); the off switch sends nothing; and faces in the previews make a consent note required before the rights gate lets the asset be used. Media is synthetic ffmpeg lavfi material only.
+ * File Description: The executable contract of slice 3 of the user-assets feature (tagging), as the owner ordered it on 2026-12-25: scene cuts are deterministic and found on generated clips; the vision pass goes only through an injected client (a fake here, so no test reaches a network) and receives only a small JPEG preview sheet, never the clip or its sound; results are saved in the asset's record so the same clip is never sent twice (a second run, a second film, a run in another process and a failed send all send nothing); the off switch sends nothing; and faces in the previews make a consent note required before the rights gate lets the asset be used. Media is synthetic ffmpeg lavfi material only.
  * Inputs and outputs: generated clips, packages under temporary and test video directories, a fake vision client -> assertions on cuts, records, what the client received and the gate's refusals.
  * Used by: npm test (found by glob), the CI unit job.
  */
@@ -17,9 +17,9 @@ import { previewSettingPath, readPreviewSetting, writePreviewSetting } from "./p
 import { chooseTagTiles, TAG_SHEET } from "./previews";
 import { declareRights, recordFacesConsent } from "./rights";
 import { assessFilmRights } from "./rightsGate";
-import { addAsset, readAsset } from "./store";
-import { needsFacesConsent, tagAsset } from "./tagging";
-import { parseVisionReply, type VisionClient, type VisionSheet } from "./vision";
+import { addAsset, readAsset, updateAssetRecord } from "./store";
+import { claimTagging, needsFacesConsent, tagAsset, tagClaimPath } from "./tagging";
+import { parseVisionReply, VISION_PROMPT_VERSION, type VisionClient, type VisionSheet } from "./vision";
 import { assetFiles, type AssetRecord } from "./schema";
 
 let work: string;
@@ -172,6 +172,47 @@ test("tagging sends one small JPEG sheet and nothing of the clip or its sound, s
   const both = await Promise.all([tagAsset(racePkg, race.id, { client, previews: true, videosDir }), tagAsset(racePkg, race.id, { client, previews: true, videosDir })]);
   assert.deepEqual(both.map((outcome) => outcome.vision).sort(), ["kept", "sent"]);
   assert.equal(calls.length, 2);
+});
+
+// Firstmate decision on the review of 2026-12-25: "no clip is sent twice" holds across processes (Studio and CLI), and a claim left by a dead process never blocks forever.
+test("while another process holds a file's claim a run waits and then keeps that process's result, and a claim left by a dead process is taken over", async () => {
+  const pkg = freshPackage();
+  const record = await added(pkg, threeShotClip("claimed", "teal"));
+  const { client, calls } = fakeClient();
+
+  // Another process (the Studio, say) has claimed this file and is still waiting on Gemini.
+  const releaseOther = await claimTagging(record.sha256, videosDir);
+  let settled = false;
+  const waiting = tagAsset(pkg, record.id, { client, previews: true, videosDir }).finally(() => {
+    settled = true;
+  });
+  await new Promise((resolve) => setTimeout(resolve, 1000));
+  assert.equal(settled, false, "the run waits while the other process holds the claim");
+  assert.equal(calls.length, 0);
+  assert.equal(readAsset(pkg, record.id)?.cutScan, undefined, "the waiting run has not started on the file");
+
+  // The other process's description lands, then it lets go of the claim.
+  updateAssetRecord(pkg, record.id, (current) => ({
+    ...current,
+    vision: { by: "model", client: "agy", model: "other-process", promptVersion: VISION_PROMPT_VERSION, assetSha256: current.sha256, sheet: { sha256: "0".repeat(64), bytes: 1000, width: 500, height: 200, tiles: 3 }, sentAt: new Date().toISOString(), description: "described by the other process", faces: 0, onScreenText: { present: false, text: "" }, screen: false, logos: [], focus: null },
+  }));
+  await releaseOther();
+  const outcome = await waiting;
+  assert.equal(outcome.vision, "kept");
+  assert.equal(outcome.record.vision?.description, "described by the other process");
+  assert.equal(calls.length, 0, "the file is not sent a second time");
+
+  // A claim left by a process that died is no longer kept fresh, so it goes stale and the next run takes it over.
+  const orphanPkg = freshPackage();
+  const orphan = await added(orphanPkg, threeShotClip("orphan", "olive"));
+  const claim = tagClaimPath(orphan.sha256, videosDir);
+  fs.mkdirSync(claim, { recursive: true });
+  const longAgo = new Date(Date.now() - 60 * 60 * 1000);
+  fs.utimesSync(claim, longAgo, longAgo);
+  const taken = await tagAsset(orphanPkg, orphan.id, { client, previews: true, videosDir });
+  assert.equal(taken.vision, "sent");
+  assert.equal(calls.length, 1);
+  assert.equal(fs.existsSync(claim), false, "the claim is let go after the run");
 });
 
 // Owner's order 2026-12-25: an off switch in the Studio; when it is off nothing is sent.

@@ -1,5 +1,5 @@
 /**
- * File Description: The tagging pass of a user asset. It finds the scene cuts of the master (deterministic, local, always) and the segments they make, each with a small poster; then, only when the owner's previews switch is on, it describes the asset by sending one small preview sheet (never the clip, never its sound) through an injected vision client. Results are saved in the asset's own record and keyed by the file's sha256, so the same clip is never sent twice: an asset already described is kept, the same file already described in another film is copied from there, and a send that failed is not retried unless the owner asks. When the description reports faces, the rights gate refuses the asset until the owner writes a consent note (backend/assets/rights.ts recordFacesConsent).
+ * File Description: The tagging pass of a user asset. It finds the scene cuts of the master (deterministic, local, always) and the segments they make, each with a small poster; then, only when the owner's previews switch is on, it describes the asset by sending one small preview sheet (never the clip, never its sound) through an injected vision client. Results are saved in the asset's own record and keyed by the file's sha256, so the same clip is never sent twice: a run first claims the file's sha256 with a lock under the videos folder that every process (Studio and CLI) shares, so a second run waits and then finds the first one's result (a claim left by a dead process goes stale and is taken over); an asset already described is kept, the same file already described in another film is copied from there, and a send that failed is not retried unless the owner asks. When the description reports faces, the rights gate refuses the asset until the owner writes a consent note (backend/assets/rights.ts recordFacesConsent).
  * Inputs and outputs: a package, an asset id and options (client, switch, retry, clock) -> the updated record and what happened (cuts found or kept; description sent, kept, reused, off, failed or held after a failure; the facts of what was sent).
  * Used by: backend/assets/cli.ts (`aideos assets tag`), the studio asset routes in editor/vite.config.ts, the tagging tests.
  */
@@ -7,11 +7,12 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import lockfile from "proper-lockfile";
 import { getVideosDir } from "../videoPackageLoader";
 import { buildSegmentPosters, CUT_METHOD, findCuts, frameSeconds, segmentsFromCuts } from "./cuts";
 import { AssetRefusal } from "./limits";
 import { readPreviewSetting, type PreviewSetting } from "./previewSetting";
-import { buildTagSheet, checkTagSheet, chooseTagTiles, type TagSheetFacts, type TagTile } from "./previews";
+import { buildImageTagSheet, buildTagSheet, checkTagSheet, chooseTagTiles, type TagSheetFacts, type TagTile } from "./previews";
 import { assetFiles, assetIdSchema, parseAssetRecord, type AssetRecord, type AssetVision } from "./schema";
 import { readAsset, updateAssetRecord } from "./store";
 import { parseVisionReply, VISION_PROMPT_VERSION, visionPrompt, type VisionClient } from "./vision";
@@ -39,12 +40,14 @@ export interface TagOptions {
   /** Send again although an earlier send of this file failed (the owner's explicit retry). */
   retry?: boolean;
   now?: () => Date;
-  /** The folder of film packages searched for the same file already described (default: getVideosDir()). */
+  /** The folder of film packages searched for the same file already described, which also holds the claims every process shares (default: getVideosDir()). */
   videosDir?: string;
 }
 
-/** Tagging runs in this process, by file sha256, so two requests for the same clip never send it twice at once. */
-const running = new Map<string, Promise<unknown>>();
+/** How long a claim may go without its holder keeping it fresh before another process takes it over (the holder died). */
+const CLAIM_STALE_MS = 30_000;
+/** How long a run waits for another run of the same file to finish before it gives up. */
+const CLAIM_WAIT_MS = 10 * 60 * 1000;
 
 // Reads the switch the caller chose: a fixed value, a reader, or the owner's file.
 function previewsAllowed(option: TagOptions["previews"]): boolean {
@@ -124,19 +127,16 @@ async function ensureCuts(pkg: string, record: AssetRecord, now: () => Date): Pr
   }
 }
 
-// Writes the preview sheet of an asset and returns its bytes, facts and tiles. A still image sends its existing small sheet.
+// Writes the preview sheet of an asset (the chosen stills of a video, or the one picture of an image) and returns its bytes, facts and tiles.
 async function prepareSheet(pkg: string, record: AssetRecord): Promise<{ jpeg: Buffer; facts: TagSheetFacts; tiles: TagTile[] }> {
   const files = assetFiles(record.id, record.extension, record.kind);
-  if (record.kind === "image") {
-    const jpeg = fs.readFileSync(path.join(pkg, files.sheet));
-    return { jpeg, facts: checkTagSheet(jpeg, 1), tiles: [{ frame: 0, seconds: 0, segment: 0 }] };
-  }
   const master = path.join(pkg, files.master);
-  const tiles = chooseTagTiles(record.segments, frameSeconds(master));
+  const tiles = record.kind === "image" ? [{ frame: 0, seconds: 0, segment: 0 }] : chooseTagTiles(record.segments, frameSeconds(master));
   const out = path.join(pkg, files.tagSheet);
   const temp = `${out}.${process.pid}.tmp.jpg`;
   try {
-    await buildTagSheet(master, temp, tiles);
+    if (record.kind === "image") await buildImageTagSheet(master, temp);
+    else await buildTagSheet(master, temp, tiles);
     fs.renameSync(temp, out);
   } finally {
     fs.rmSync(temp, { force: true });
@@ -145,7 +145,7 @@ async function prepareSheet(pkg: string, record: AssetRecord): Promise<{ jpeg: B
   return { jpeg, facts: checkTagSheet(jpeg, tiles.length), tiles };
 }
 
-// Runs the tagging pass once (callers go through tagAsset, which keeps one run per file at a time).
+// Runs the tagging pass once (callers go through tagAsset, which holds the file's claim).
 async function tagOnce(pkg: string, id: string, options: TagOptions): Promise<TagOutcome> {
   const now = options.now ?? (() => new Date());
   const start = readAsset(pkg, id);
@@ -188,7 +188,7 @@ async function tagOnce(pkg: string, id: string, options: TagOptions): Promise<Ta
   const sheetFacts = { sha256: hashBytes(sheet.jpeg), bytes: sheet.facts.bytes, width: sheet.facts.width, height: sheet.facts.height, tiles: sheet.facts.tiles };
   let result: ReturnType<typeof parseVisionReply>;
   try {
-    const reply = await client.describeSheet({ jpeg: sheet.jpeg, width: sheet.facts.width, height: sheet.facts.height, tiles: sheet.facts.tiles }, visionPrompt(sheet.facts.tiles));
+    const reply = await client.describeSheet({ jpeg: sheet.jpeg, width: sheet.facts.width, height: sheet.facts.height, tiles: sheet.facts.tiles }, visionPrompt(sheet.facts.tiles, record.kind));
     result = parseVisionReply(reply, sheet.tiles);
   } catch (error) {
     const message = (error instanceof Error ? error.message : String(error)).replace(/\s+/g, " ").slice(0, 480);
@@ -228,25 +228,40 @@ function hashBytes(bytes: Buffer): string {
   return crypto.createHash("sha256").update(bytes).digest("hex");
 }
 
+/** The lock folder that claims the tagging of one file (by its sha256) for every process using this videos folder. */
+export function tagClaimPath(sha256: string, videosDir: string = getVideosDir()): string {
+  return path.join(videosDir, ".asset-tagging", `${sha256}.lock`);
+}
+
+/** Claims the tagging of one file across processes, waiting while another run holds it, and returns the release. */
+export async function claimTagging(sha256: string, videosDir: string = getVideosDir()): Promise<() => Promise<void>> {
+  const lockfilePath = tagClaimPath(sha256, videosDir);
+  const target = lockfilePath.slice(0, -".lock".length);
+  fs.mkdirSync(path.dirname(lockfilePath), { recursive: true });
+  const deadline = Date.now() + CLAIM_WAIT_MS;
+  for (;;) {
+    try {
+      const release = await lockfile.lock(target, { realpath: false, lockfilePath, stale: CLAIM_STALE_MS, onCompromised: () => {} });
+      return () => release().catch(() => {});
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ELOCKED") throw error;
+      if (Date.now() > deadline) throw new AssetRefusal("busy", `another run is still tagging this file after ${CLAIM_WAIT_MS / 60_000} minutes; try again later`);
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+  }
+}
+
 /**
  * Tags one asset: scene cuts and segments (local), then a description of its preview sheet when previews are on and the file was
- * never described. Two calls for the same file in this process run one after the other, so the second finds the first's result.
+ * never described. Runs for the same file, in this process or another, take turns on the file's claim, so a later one finds the earlier one's result.
  */
 export async function tagAsset(pkg: string, id: string, options: TagOptions = {}): Promise<TagOutcome> {
   const record = readAsset(pkg, id);
   if (!record) throw new AssetRefusal("unknown-asset", `this film has no asset ${id}`);
-  const key = record.sha256;
-  const before = running.get(key) ?? Promise.resolve();
-  const run = before.catch(() => undefined).then(() => tagOnce(pkg, id, options));
-  running.set(key, run);
+  const release = await claimTagging(record.sha256, options.videosDir);
   try {
-    return await run;
+    return await tagOnce(pkg, id, options);
   } finally {
-    if (running.get(key) === run) running.delete(key);
+    await release();
   }
-}
-
-/** True while this process is tagging the file with this sha256 (for the Studio's busy state). */
-export function isTagging(sha256: string): boolean {
-  return running.has(sha256);
 }
