@@ -15,6 +15,7 @@ import * as fs from "fs";
 import * as os from "os";
 import * as path from "path";
 import { spawnSyncBounded } from "../proc";
+import { headlessChromeArgs } from "../scene/chromeBinary";
 import { findChromeBinary } from "../scene/renderStill";
 import { binaryMeasurer, nativeBinaryProblem, resolveRepoPath } from "../nativeRenderer";
 import { NATIVE_FONT_FILES } from "../renderIr/emit";
@@ -89,7 +90,7 @@ const words = ${JSON.stringify(missing)};
 })();
 </script></body></html>`,
   );
-  const run = spawnSyncBounded(chrome, ["--headless=new", "--disable-gpu", "--virtual-time-budget=15000", "--dump-dom", `file://${page}`], { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
+  const run = spawnSyncBounded(chrome, headlessChromeArgs(["--disable-gpu", "--virtual-time-budget=15000", "--dump-dom", `file://${page}`]), { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
   fs.rmSync(dir, { recursive: true, force: true });
   const match = (run.stdout || "").match(/RESULT(\{.*?\})END/s);
   if (!match) {

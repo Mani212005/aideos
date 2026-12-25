@@ -10,6 +10,7 @@ import os from "node:os";
 import path from "node:path";
 import { spawn, spawnSync } from "node:child_process";
 import { z } from "zod";
+import { headlessChromeArgs } from "../scene/chromeBinary";
 import { findChromeBinary } from "../scene/renderStill";
 import { binaryMeasurer, binaryMeasurerAsync, nativeBinaryProblem, resolveRepoPath } from "../nativeRenderer";
 import { NATIVE_FONT_FILES, type MeasureReport, type MeasureRequest } from "../renderIr/emit";
@@ -147,8 +148,7 @@ function captionChromeEnvironment(): NodeJS.ProcessEnv {
 function runChromeSync(chrome: string, file: string) {
   return spawnSync(
     chrome,
-    [
-      "--headless=new",
+    headlessChromeArgs([
       "--disable-gpu",
       ...(environment.CI === "true"
         ? ["--no-sandbox", "--disable-dev-shm-usage"]
@@ -156,7 +156,7 @@ function runChromeSync(chrome: string, file: string) {
       "--virtual-time-budget=15000",
       "--dump-dom",
       `file://${file}`,
-    ],
+    ]),
     { encoding: "utf8", timeout: 25000, maxBuffer: 16 * 1024 * 1024, env: captionChromeEnvironment() },
   );
 }
@@ -164,8 +164,7 @@ function runChromeSync(chrome: string, file: string) {
 // Executes Chrome asynchronously for editor requests that must not block.
 function runChromeAsync(chrome: string, file: string): Promise<string> {
   return new Promise<string>((resolve, reject) => {
-    const child = spawn(chrome, [
-      "--headless=new",
+    const child = spawn(chrome, headlessChromeArgs([
       "--disable-gpu",
       ...(environment.CI === "true"
         ? ["--no-sandbox", "--disable-dev-shm-usage"]
@@ -173,7 +172,7 @@ function runChromeAsync(chrome: string, file: string): Promise<string> {
       "--virtual-time-budget=15000",
       "--dump-dom",
       `file://${file}`,
-    ], { env: captionChromeEnvironment() });
+    ]), { env: captionChromeEnvironment() });
     let stdout = "";
     let stderr = "";
     const timeout = setTimeout(() => child.kill("SIGKILL"), 25000);

@@ -8,6 +8,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
+import { headlessChromeArgs } from "../scene/chromeBinary";
 import { findChromeBinary } from "../scene/renderStill";
 import { freePort } from "../freePort";
 
@@ -37,8 +38,8 @@ export async function evaluatePage<T>(htmlFile: string, expression: string, opti
   const timeoutMs = options.timeoutMs ?? 120000;
   const profile = fs.mkdtempSync(path.join(os.tmpdir(), "aideos-character-"));
   const port = await freePort();
-  const browser = spawn(chrome, ["--headless=new", "--no-first-run", "--no-default-browser-check", "--disable-extensions", "--hide-scrollbars", "--force-device-scale-factor=1",
-    ...(options.flags ?? SOFTWARE_GL_FLAGS), `--user-data-dir=${profile}`, `--remote-debugging-port=${port}`, "about:blank"], { stdio: "ignore" });
+  const browser = spawn(chrome, headlessChromeArgs(["--no-first-run", "--no-default-browser-check", "--disable-extensions", "--hide-scrollbars", "--force-device-scale-factor=1",
+    ...(options.flags ?? SOFTWARE_GL_FLAGS), `--user-data-dir=${profile}`, `--remote-debugging-port=${port}`, "about:blank"]), { stdio: "ignore" });
   let deadline: ReturnType<typeof setTimeout> | undefined;
   try {
     await waitForChrome(port, 30000);

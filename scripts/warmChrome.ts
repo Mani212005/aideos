@@ -15,7 +15,7 @@ import { spawn } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { findChromeBinary } from "../backend/scene/chromeBinary";
+import { findChromeBinary, headlessChromeArgs } from "../backend/scene/chromeBinary";
 
 /** A launch that has not finished by then is reported as a failure rather than left to hang the job. */
 const LAUNCH_LIMIT_MS = 120000;
@@ -48,8 +48,7 @@ function launchOnce(chrome: string): Promise<void> {
   return new Promise<void>((resolve, reject) => {
     const child = spawn(
       chrome,
-      [
-        "--headless=new",
+      headlessChromeArgs([
         "--disable-gpu",
         "--no-first-run",
         "--no-default-browser-check",
@@ -57,7 +56,7 @@ function launchOnce(chrome: string): Promise<void> {
         `--user-data-dir=${profile}`,
         "--dump-dom",
         "about:blank",
-      ],
+      ]),
       { stdio: ["ignore", "ignore", "pipe"] },
     );
     let stderr = "";

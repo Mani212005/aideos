@@ -13,6 +13,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { freePort } from "../freePort";
+import { headlessChromeArgs } from "../scene/chromeBinary";
 
 const ROOT = repositoryRoot;
 const EDITOR_DIR = path.join(ROOT, "editor");
@@ -210,8 +211,7 @@ export class StudioPage {
       const debugPort = await freePort();
       browser = spawn(
         chrome,
-        [
-          "--headless=new",
+        headlessChromeArgs([
           "--disable-gpu",
           "--no-first-run",
           "--no-default-browser-check",
@@ -222,7 +222,7 @@ export class StudioPage {
           `--user-data-dir=${profile}`,
           `--remote-debugging-port=${debugPort}`,
           "about:blank",
-        ],
+        ]),
         // Its own process group, so closing can kill Chrome's helper processes along with it.
         { stdio: "ignore", detached: true },
       );
