@@ -324,20 +324,3 @@ export function writeCinemaEvidence(params: {
   fs.writeFileSync(evidencePath, JSON.stringify(evidence, null, 2), "utf8");
   return { evidence, evidencePath };
 }
-
-// Verifies that cinema-evidence.json matches the current SHA-256 digest of its target MP4.
-export function verifyCinemaEvidence(mp4Path: string, evidencePath: string): { ok: boolean; reason?: string; evidence: CinemaEvidence } {
-  const evidence = JSON.parse(fs.readFileSync(evidencePath, "utf8")) as CinemaEvidence;
-  if (evidence.schema !== CINEMA_EVIDENCE_SCHEMA) {
-    return { ok: false, reason: `Unexpected evidence schema "${String(evidence.schema)}"`, evidence };
-  }
-  const actualHash = computeFileSha256(mp4Path);
-  if (actualHash !== evidence.mp4Sha256) {
-    return {
-      ok: false,
-      reason: `MP4 SHA-256 mismatch: evidence recorded ${evidence.mp4Sha256}, actual is ${actualHash}`,
-      evidence,
-    };
-  }
-  return { ok: true, evidence };
-}

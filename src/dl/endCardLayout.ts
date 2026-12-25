@@ -84,13 +84,6 @@ export function defaultCaptionRect(width: number, height: number): CardRect {
   };
 }
 
-// The reel's action-button strip as a rectangle in render pixels.
-export function reelActionZoneRect(width: number, height: number): CardRect {
-  const x = width * END_CARD_REEL_ACTION_ZONE.x;
-  const y = height * END_CARD_REEL_ACTION_ZONE.y;
-  return { x, y, w: width - x, h: height - y };
-}
-
 // Whether two rectangles share any area.
 export function rectsIntersect(a: CardRect, b: CardRect): boolean {
   return a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;

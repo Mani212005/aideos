@@ -59,7 +59,7 @@ export interface ParallaxCameraTrack {
 }
 
 // Applies a fast separable box blur to an RGBA buffer for rack-focus depth-of-field simulation.
-export function boxBlurRgba(src: PlateImage, radius: number): PlateImage {
+function boxBlurRgba(src: PlateImage, radius: number): PlateImage {
   const r = Math.min(18, Math.max(0, Math.round(radius)));
   if (r <= 0) return src;
   const { width: w, height: h, rgba } = src;

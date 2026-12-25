@@ -9,9 +9,7 @@ import fs from "node:fs";
 import path from "node:path";
 import type { RasterSource } from "../../src/dl/scene/types";
 import { readPngHeader, sha256Hex } from "./png";
-import { composePicturePrompt, PICTURE_ASPECTS, type PictureAspect, type PictureRole } from "./policy";
-
-export { PICTURE_ASPECTS, type PictureAspect };
+import { composePicturePrompt, type PictureAspect, type PictureRole } from "./policy";
 
 /** Bump to make every stored picture a different fingerprint when the way prompts are composed changes. */
 const CACHE_VERSION = 1;

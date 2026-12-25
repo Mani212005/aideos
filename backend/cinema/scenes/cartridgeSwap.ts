@@ -23,7 +23,6 @@ import { portraitCaptionPlacement, portraitLayoutBands } from "../portraitLayout
 import { resolvePaletteColor } from "../schema";
 
 import type { CinemaSceneProgram } from "../sceneProgram";
-export type { CinemaSceneProgram } from "../sceneProgram";
 
 const HEX_CREAM = "#fff2d7";
 const HEX_INK = "#14151a";

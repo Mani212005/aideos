@@ -15,7 +15,7 @@ import { resolveCinemaTimeline, shiftWordTimings } from "./cues";
 import { buildCinemaAtlas } from "./craft/atlas";
 import { findWavPeakTimeInWindow } from "./craft/audioSynth";
 import { renderFrames } from "./craft/metalStage";
-import { verifyCinemaEvidence } from "./evidence";
+import { loadCinemaEvidence } from "../review/cinemaEvidence";
 import {
   buildPackedFrames,
   getCinemaScene,
@@ -107,10 +107,11 @@ test("shifting 'swap' by +0.50 s moves cut, visual contact frame, and latch SFX 
     assert.ok(baseRes.hudSheetPath && fs.existsSync(baseRes.hudSheetPath));
 
     // 2. Sidecar cinema-evidence.json SHA-256 matches the rendered MP4.
-    const verified = verifyCinemaEvidence(baseRes.mp4Path, baseRes.evidencePath);
-    assert.equal(verified.ok, true, verified.reason ?? "Cinema evidence must match the rendered MP4");
+    const verified = await loadCinemaEvidence(baseRes.mp4Path, baseRes.evidencePath);
+    assert.equal(verified.status, "verified", "reason" in verified ? verified.reason : "Cinema evidence must match the rendered MP4");
+    assert.ok(verified.evidence);
     assert.equal(verified.evidence.edits.length, 4);
-    assert.equal(verified.evidence.captions.length, 6);
+    assert.equal(verified.evidence.captions?.length, 6);
 
     // 3. Exact +15 frame shift on the cut boundary and contact cue.
     const baseCut = baseRes.evidence.edits.find((e) => e.toShotId === "cartridge-swap")!;

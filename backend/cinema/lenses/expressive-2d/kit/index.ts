@@ -6,10 +6,4 @@
 
 export { layoutHandText, type Point2 } from "./handFont";
 export { StrokeCanvas, type ExpressiveSurfaceStyle } from "./strokeCanvas";
-export {
-  drawStickFigure,
-  type StickExpression,
-  type StickFigureConfig,
-  type StickPose,
-  type StickProp,
-} from "./stickFigure";
+export { drawStickFigure } from "./stickFigure";

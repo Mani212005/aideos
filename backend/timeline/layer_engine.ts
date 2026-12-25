@@ -17,15 +17,10 @@ import { DEFAULT_FPS } from "../../src/dl/defaults";
 import type { LayeredFilm, Layer, Clip } from "../../src/dl/layeredSchema";
 import {
   type UpdateAction,
-  type TimelineTransaction,
-  TimelineTransactionManager,
   generateUUID,
   uniqueSuffixedId,
 } from "./updates";
 import { freeLayerNumber } from "./layer_manager";
-import { type SnapTarget, type SnapResult } from "./snap";
-
-export { TimelineTransactionManager, type UpdateAction, type TimelineTransaction, type SnapTarget, type SnapResult };
 
 /** Minimum clip duration in seconds. Below this a clip is not selectable or renderable. */
 export const MIN_CLIP_DURATION = 0.05;

@@ -19,26 +19,6 @@ export interface PlateImage {
   rgba: Uint8Array;
 }
 
-// Probes image dimensions via ffprobe so raw RGBA decoding knows exact width and height.
-function probeImageSize(filePath: string): { width: number; height: number } | null {
-  const res = spawnSyncBounded("ffprobe", [
-    "-v", "error",
-    "-select_streams", "v:0",
-    "-show_entries", "stream=width,height",
-    "-of", "json",
-    filePath,
-  ], { timeout: 10_000, encoding: "utf8" });
-  if (res.status !== 0) return null;
-  try {
-    const parsed = JSON.parse(String(res.stdout ?? "{}")) as { streams?: Array<{ width?: number; height?: number }> };
-    const s = parsed.streams?.[0];
-    if (s?.width && s?.height) return { width: s.width, height: s.height };
-  } catch {
-    return null;
-  }
-  return null;
-}
-
 // Decodes a raster image (PNG/WebP/JPG/SVG if supported by ffmpeg) into a scaled RGBA buffer via FFmpeg.
 function decodeWithFfmpeg(filePath: string, width: number, height: number): PlateImage | null {
   const expected = width * height * 4;
@@ -144,14 +124,11 @@ export function loadPlateImage(filePath: string, targetWidth: number, targetHeig
   if (!fs.existsSync(filePath)) {
     throw new Error(`Painter's Desk plate file not found: ${filePath}`);
   }
-  const probed = probeImageSize(filePath);
-  const w = targetWidth > 0 ? targetWidth : (probed?.width ?? 1080);
-  const h = targetHeight > 0 ? targetHeight : (probed?.height ?? 1920);
-  const decoded = decodeWithFfmpeg(filePath, w, h);
+  const decoded = decodeWithFfmpeg(filePath, targetWidth, targetHeight);
   if (decoded) return decoded;
 
   if (filePath.toLowerCase().endsWith(".svg")) {
-    return decodeSimpleSvgFallback(filePath, w, h);
+    return decodeSimpleSvgFallback(filePath, targetWidth, targetHeight);
   }
   throw new Error(`Failed to decode Painter's Desk plate image: ${filePath}`);
 }
