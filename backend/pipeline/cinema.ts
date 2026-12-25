@@ -21,6 +21,9 @@ import { loadCinemaManifest, loadTimedWords, prepareNarration } from "../cinema/
 import { cinemaInputs } from "../reelCut/store";
 import { gateCinemaDraft } from "../exportGate";
 import { cinemaSwitchedOff } from "../exportGate/facts";
+import { cinemaManifestSchema } from "../cinema/schema";
+import { schemaText } from "../schemaText";
+import { shortToolList } from "../toolbox/catalog";
 import { filmGuide } from "../filmGuide";
 import { inputNeeded } from "./runMachine";
 import type { ProductionFormat } from "./types";
@@ -77,50 +80,54 @@ function gateSection(controls: ProductionControls | undefined): string {
 - Every cut, camera move and contact has its own sound within half a second. The
   automatic recorded foley covers them, and the hook gets the impact.`]),
   ];
-  return rules.length ? `The export gate refuses a film that breaks any of these (docs/EXPORT_GATE.md):\n${rules.join("\n")}\n` : "";
+  return rules.length ? `The export gate refuses a film that breaks any of these:\n${rules.join("\n")}\n` : "";
 }
 
-// Writes a package-local brief that stays useful across edits to the narration.
+// Writes cinema/BRIEF.md. It shows no sample manifest, because agents copy the look of a sample, and names no file a confined agent cannot read.
 export function cinemaBrief(pkg: string, formats: ProductionFormat[], preset?: CinemaLookPreset, controls?: ProductionControls) {
   const file = path.join(pkg, "cinema/BRIEF.md");
   fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(file, withFilmContext(path.basename(pkg), `# Cinema authoring brief
+  fs.writeFileSync(file, withFilmContext(path.basename(pkg), `# Cinema brief
 
 ${filmGuide()}
 
 ## This film
 
-Read ../script.md and ../voiceover_words.json. Listen to ../voiceover.wav.
-Author manifest.json using aideos.cinema/1 and a scene ID.
-See backend/cinema/schema.ts and test_fixtures/cinema/cartridge-swap/manifest.json.
-For a new subject put scene.ts or scene.mjs beside its manifest. Default-export
-a CinemaSceneProgram with the same id, buildAtlasSpec(timeline) and
-renderFrame(ctx, stage, atlas). Use @aideos/cinema/math3d for math helpers.
-Only run trusted source. Omit the module to use a registered scene.
-Requested formats: ${formats.join(", ")}. Compose long at 1920x1080 and reel at 1080x1920.
-For a separately directed reel use ../reel/cinema/manifest.json with its own shots,
-score and cues. Keep claims tied to the same sources. Supply words.json and
-voiceover.wav together beside the reel manifest for its own narration.
+This film is cut from shots on a 3D stage. Read \`script.md\` and \`voiceover_words.json\` in the film's folder, and listen to \`voiceover.wav\` if you can. Plan every shot first: what we see happen, why this picture, how it arrives from the shot before, and the spoken word it lands on. Then write \`cinema/manifest.json\`.
 
-Plan a visual metaphor, ground, typography, material, camera intent and editorial
-bridge for each shot. Bind cuts, captions, contact and sound to spoken words.
-Give shots a "camera" list of push, pull or pan moves bound to the words they
-serve. Pick music with
-"music": {"source": "library", "track": "<audio/library.json music id>"}; when
-omitted the default scorer picks a cached track and records it here. Recorded
-foley effects (paper, latch, click, soft whoosh; never synthesized sounds) are
-laid on every cut, camera move, contact and the hook automatically and leveled
-audibly under the voice. For an extra sound on a spoken word add an audioCues
-entry with "kind": "foley" and a library "role" (latch, click, impact, paper);
-it plays a recorded library item. Do not use the synthesized cue kinds (clack,
-swish, sub, bell, arpeggio, paperFeed, latchChime). Run "aideos audio fetch"
-when a render warns that a sound is missing from the audio cache.
-Set score.quantizePauses and score.bpm to snap pauses without stretching speech.
-Check HUD clearance and the opening hook.
+- Formats: ${formats.join(", ")}. Long is 1920x1080, reel is 1080x1920.
+- A tall film with its own shots has its own manifest, \`reel/cinema/manifest.json\`. For its own narration, put \`words.json\` and \`voiceover.wav\` beside it, both together.
+- Every number on screen is said in the narration.
+${preset ? presetBriefSection(preset) : ""}
+## Every tool there is
 
-${gateSection(controls)}Rerun the same command to validate
-the draft. Only --final-export produces masters, stems, sheets and review reports.
-${preset ? presetBriefSection(preset) : ""}`));
+${shortToolList()}
+
+For how a tool works and where it stops: \`aideos toolbox <area, tool or word>\`.
+
+## The format of manifest.json
+
+Cues tie cuts, captions, contacts and sounds to spoken words. Choose your own palette and score; the defaults are only there to keep old films rendering.
+
+\`\`\`text
+${schemaText(cinemaManifestSchema)}
+\`\`\`
+
+- \`camera\`: a push or pull has an \`amount\` (0.12 is 12 percent closer or wider), a pan has a \`direction\` and a \`distance\` in frame widths. Its cues say when it starts and ends; without them it lasts the whole shot.
+- \`contacts\`: the moments something touches, lands or changes.
+- \`music\`: a track id from \`aideos toolbox music\`. Leave it out and a scorer picks one.
+- \`audioCues\`: every cut, camera move and contact already gets a recorded sound. For another one use \`kind: "foley"\` and a \`role\`. The other kinds are synthesized and sound cheap. If a check says a sound is missing, run \`aideos audio fetch\`.
+- \`score.quantizePauses\` with \`score.bpm\` moves pauses onto the beat without changing the speech.
+
+## Your own objects
+
+Objects, words and light for a new subject live in \`scene.ts\` or \`scene.mjs\` beside the manifest. That needs a shell. Default-export \`{ id, buildAtlasSpec(timeline), renderFrame(ctx, stage, atlas) }\` with the manifest's \`scene\` as its id. The only import allowed is \`@aideos/cinema/math3d\`. Without this file a film can only reuse a finished scene, and a finished scene tells its own story.
+
+## Check
+
+Run the same command again to check the draft. Only \`--final-export\` makes the finished video, so leave it out until the owner asks.
+
+${gateSection(controls)}`));
   return file;
 }
 
