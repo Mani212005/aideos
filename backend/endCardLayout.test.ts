@@ -13,11 +13,11 @@ import { getFrameMargins, getStageSafeRegion } from "../src/dl/fullScreenHeroLay
 import {
   contrastRatio,
   defaultCaptionRect,
+  END_CARD_REEL_ACTION_ZONE,
   getEndCardLayout,
   pressDepth,
   readableInkOn,
   rectsIntersect,
-  reelActionZoneRect,
   subscribePressFrame,
   type CardRect,
 } from "../src/dl/endCardLayout";
@@ -72,11 +72,14 @@ test("end card layout: captions moved into the stage middle send the card to the
 test("end card layout: the reel card never reaches the action-button strip", () => {
   for (const width of [1080, 720]) {
     const height = (width * 16) / 9;
+    const ax = width * END_CARD_REEL_ACTION_ZONE.x;
+    const ay = height * END_CARD_REEL_ACTION_ZONE.y;
+    const actionZone: CardRect = { x: ax, y: ay, w: width - ax, h: height - ay };
     const layout = getEndCardLayout({ format: "reel", width, height, ...COPY });
-    assert.equal(rectsIntersect(layout.card, reelActionZoneRect(width, height)), false);
+    assert.equal(rectsIntersect(layout.card, actionZone), false);
     assert.ok(layout.card.x + layout.card.w <= width * 0.88);
     const moved = getEndCardLayout({ format: "reel", width, height, avoid: [{ x: 0.07 * width, y: 0.5 * height, w: 0.86 * width, h: 0.1 * height }], ...COPY });
-    assert.equal(rectsIntersect(moved.card, reelActionZoneRect(width, height)), false);
+    assert.equal(rectsIntersect(moved.card, actionZone), false);
   }
 });
 

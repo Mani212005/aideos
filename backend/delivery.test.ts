@@ -12,7 +12,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { buildTimeline, totalFrames } from "../src/dl/camera";
-import { DELIVERY_CONFIG, deliveredSeconds, deliveryTimeline, endCardSeconds, formatForSize, parseDeliveryConfig } from "../src/dl/delivery";
+import { DELIVERY_CONFIG, deliveryTimeline, endCardSeconds, formatForSize, parseDeliveryConfig } from "../src/dl/delivery";
 import type { Film } from "../src/dl/schema";
 import { loadAideosConfig } from "./aideosConfig";
 import { loadFixtureFilm } from "./testSupport/fixtureFilms";
@@ -78,7 +78,7 @@ test("delivery: each format is its story plus its own card", () => {
     assert.deepEqual(d.card, { from: story, to: story + sec * 30, durationInFrames: sec * 30, lineFrom: null });
     assert.equal(d.totalFrames, story + sec * 30);
     assert.deepEqual(d.cardWords, []);
-    assert.equal(deliveredSeconds(film, format), 20 + sec);
+    assert.equal(d.totalFrames / d.fps, 20 + sec);
     assert.equal(endCardSeconds(film, format), sec);
   }
   // A prebuilt timeline is used as given, so a caller's own timeline and the delivery agree.

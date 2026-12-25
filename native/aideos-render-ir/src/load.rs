@@ -12,32 +12,32 @@ use crate::types::RenderIr;
 use crate::{semantic, SUPPORTED, VERSION, VERSION_2, VERSION_3, VERSION_4, VERSION_5, VERSION_7, VERSION_8, VERSION_9, VERSION_10, VERSION_11, VERSION_12, VERSION_13, VERSION_EFFECTS};
 
 /// The committed `/1` JSON Schema, embedded so a built binary needs no file next to it.
-pub const SCHEMA_JSON: &str = include_str!("../schema/aideos.render.1.schema.json");
+const SCHEMA_JSON: &str = include_str!("../schema/aideos.render.1.schema.json");
 /// The committed `/2` JSON Schema.
-pub const SCHEMA_V2_JSON: &str = include_str!("../schema/aideos.render.2.schema.json");
+const SCHEMA_V2_JSON: &str = include_str!("../schema/aideos.render.2.schema.json");
 /// The committed `/3` JSON Schema.
-pub const SCHEMA_V3_JSON: &str = include_str!("../schema/aideos.render.3.schema.json");
+const SCHEMA_V3_JSON: &str = include_str!("../schema/aideos.render.3.schema.json");
 /// The committed /4 JSON Schema.
-pub const SCHEMA_V4_JSON: &str = include_str!("../schema/aideos.render.4.schema.json");
+const SCHEMA_V4_JSON: &str = include_str!("../schema/aideos.render.4.schema.json");
 /// The committed `/5` JSON Schema.
-pub const SCHEMA_V5_JSON: &str = include_str!("../schema/aideos.render.5.schema.json");
+const SCHEMA_V5_JSON: &str = include_str!("../schema/aideos.render.5.schema.json");
 
 /// The committed native effects JSON Schema.
-pub const SCHEMA_EFFECTS_JSON: &str = include_str!("../schema/aideos.render.6.schema.json");
+const SCHEMA_EFFECTS_JSON: &str = include_str!("../schema/aideos.render.6.schema.json");
 /// The committed `/7` JSON Schema.
-pub const SCHEMA_V7_JSON: &str = include_str!("../schema/aideos.render.7.schema.json");
+const SCHEMA_V7_JSON: &str = include_str!("../schema/aideos.render.7.schema.json");
 /// The committed `/8` JSON Schema.
-pub const SCHEMA_V8_JSON: &str = include_str!("../schema/aideos.render.8.schema.json");
+const SCHEMA_V8_JSON: &str = include_str!("../schema/aideos.render.8.schema.json");
 /// The committed `/9` JSON Schema.
-pub const SCHEMA_V9_JSON: &str = include_str!("../schema/aideos.render.9.schema.json");
+const SCHEMA_V9_JSON: &str = include_str!("../schema/aideos.render.9.schema.json");
 /// The committed `/10` JSON Schema.
-pub const SCHEMA_V10_JSON: &str = include_str!("../schema/aideos.render.10.schema.json");
+const SCHEMA_V10_JSON: &str = include_str!("../schema/aideos.render.10.schema.json");
 /// The committed `/11` JSON Schema.
-pub const SCHEMA_V11_JSON: &str = include_str!("../schema/aideos.render.11.schema.json");
+const SCHEMA_V11_JSON: &str = include_str!("../schema/aideos.render.11.schema.json");
 /// The committed `/12` JSON Schema.
-pub const SCHEMA_V12_JSON: &str = include_str!("../schema/aideos.render.12.schema.json");
+const SCHEMA_V12_JSON: &str = include_str!("../schema/aideos.render.12.schema.json");
 /// The committed `/13` JSON Schema.
-pub const SCHEMA_V13_JSON: &str = include_str!("../schema/aideos.render.13.schema.json");
+const SCHEMA_V13_JSON: &str = include_str!("../schema/aideos.render.13.schema.json");
 
 /// One problem in a document: a stable machine code, a JSON Pointer to the offending value and a sentence.
 #[derive(Debug, Clone, PartialEq, Eq)]
