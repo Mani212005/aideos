@@ -85,8 +85,15 @@ export const liveStageLens: LensAdapter<LiveStageSpec> = {
   descriptor: {
     id: "live-stage",
     lensNumber: 1,
-    name: "Live Stage",
-    summary: "Code-first 3D optical geometry, Swiss poster typography, and cue-bound motion graphics.",
+    card: {
+      id: "look/live-stage", name: "3D poster stage",
+      does: "A code-built 3D studio with solid objects, poster colours and cuts between shots.",
+      goodFor: "products, machines, bold design, stories told in strong separate shots",
+      notFor: "hand-drawn, painted or gentle stories",
+      use: 'direction "cinema": write cinema/manifest.json, and cinema/scene.ts for your own objects; the brief is cinema/BRIEF.md',
+      reach: "film", direction: "cinema",
+      limits: "Your own objects need a scene program in TypeScript, which needs a shell. The studio light cannot be changed from the manifest.",
+    },
     folderPath: LENS_DIR,
     playbookPath: path.join(LENS_DIR, "PLAYBOOK.md"),
     referencesDir: path.join(LENS_DIR, "references"),

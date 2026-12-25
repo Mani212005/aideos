@@ -36,6 +36,7 @@ import { registerGateCommand } from "./exportGate/cli";
 import { registerChannelCommands } from "./channels/cli";
 import { registerYoutubeCommands } from "./youtube/cli";
 import { registerFilmApprovalCommands } from "./filmApproval/cli";
+import { registerToolboxCommand } from "./toolbox/cli";
 import { environment } from "./env";
 import { channelBanner, releaseChannel } from "./releaseChannel";
 
@@ -847,6 +848,7 @@ registerGateCommand(program);
 registerChannelCommands(program);
 registerYoutubeCommands(program);
 registerFilmApprovalCommands(program);
+registerToolboxCommand(program);
 
 export { program };
 

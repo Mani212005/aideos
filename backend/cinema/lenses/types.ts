@@ -4,6 +4,7 @@
  * Used by: backend/cinema/lenses/registry.ts, all lens runners, and backend/cinema/lenses/lenses.test.ts.
  */
 
+import type { ToolCard } from "../../../src/toolbox/card";
 import type { DarkroomPresetId } from "../darkroom/presets";
 
 /** Built-in Lens identifiers in the 5-Lens Engine (Lens 01-04 registered now; Lens 05 reserved for future live-action/archival). */
@@ -71,8 +72,8 @@ export interface LensRenderResult {
 export interface LensDescriptor {
   id: string;
   lensNumber: number;
-  name: string;
-  summary: string;
+  /** What this Lens says about itself in the toolbox. */
+  card: ToolCard;
   folderPath: string;
   playbookPath: string;
   referencesDir: string;
