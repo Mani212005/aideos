@@ -124,6 +124,8 @@ export const THRESHOLDS = {
     meanBeatMaxSec: HOUSE_PACE.meanBeatMaxSec,
     /** Hard cuts (frame difference above this at 10 fps) allowed per minute. */
     hardCutDiff: 12,
+    /** How many times larger a hard cut's difference is than the ones just before and after it. In a film with no cuts, 187 of its 191 differences over hardCutDiff stay under 2 (moves and pops); the same picture spliced at 23 places still reads 23. */
+    hardCutStandsClear: 2,
     /** Hard cuts allowed per minute (house pace: 2 before 2026-11-21, scaled by the narration rate). */
     hardCutsPerMinMax: HOUSE_PACE.hardCutsPerMinMax,
   },

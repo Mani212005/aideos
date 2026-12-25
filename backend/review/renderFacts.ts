@@ -17,6 +17,7 @@ import {
   classifyPixelSpikes,
   createStageMeter,
   hardCuts,
+  pixelSpikes,
   intraShotPersistence,
   staticRuns,
   type FrameRegion,
@@ -40,7 +41,7 @@ export interface RenderFacts {
   stageClearTimes: number[];
   /** What the stage was measured over: its seconds (the story on a light ground), its ground level and whether the caption card was left out. */
   stage?: { measuredSec: number; storyOnly: boolean; groundLevel: number; captionCardExcluded: boolean };
-  /** Raw pixel-diff spike times at 10 fps above hardCutDiff. */
+  /** Times of the hard cuts found in the picture (10 fps); used when the film declares no edits. */
   hardCutTimes: number[];
   /** Reconciliation of raw pixel spikes against authored declared transitions, when declared edits exist. */
   declaredEdits?: DeclaredEditsMeasure;
@@ -134,7 +135,7 @@ export async function measureRender(file: string, video: VideoFacts, opts: Rende
   const px = await pixelPass(file, video, opts);
   const T = THRESHOLDS;
   const samples = opts.skipOcr ? [] : await ocrPass(file, video, opts.onProgress, opts.captionRectAt, opts.captionTextAt);
-  const rawSpikes = hardCuts(px.diffs, px.fps, T.pacing.hardCutDiff);
+  const rawSpikes = pixelSpikes(px.diffs, px.fps, T.pacing.hardCutDiff);
   const declaredEditTimes = opts.declaredEditTimes?.filter((t) => Number.isFinite(t) && t > 0) ?? [];
   const declaredEdits: DeclaredEditsMeasure | undefined = declaredEditTimes.length > 0
     ? {
@@ -147,7 +148,7 @@ export async function measureRender(file: string, video: VideoFacts, opts: Rende
     persistence: px.persistence,
     stageClearTimes: px.stageClearTimes,
     stage: { measuredSec: px.measuredSec, storyOnly: px.storyOnly, groundLevel: px.groundLevel, captionCardExcluded: px.captionCardExcluded },
-    hardCutTimes: rawSpikes,
+    hardCutTimes: hardCuts(px.diffs, px.fps, T.pacing.hardCutDiff),
     ...(declaredEdits ? { declaredEdits } : {}),
     blankRuns: px.blankRuns,
     intraShotPersistence: intraShot,

@@ -115,6 +115,13 @@ const strokes = (level: number) => [
 ];
 const captionCard = (t: number, level: number) => (t % 3 < 2.6 ? { left: 0.1, top: 0.8, right: 0.9, bottom: 0.92, level } : { left: 0.45, top: 0.8, right: 0.55, bottom: 0.92, level });
 
+// Captain's round-2 fault list of 2026-12-25: "pops counted as cuts". A film with no cut at all was failed for 191 hard cuts.
+test("a camera move or a pop is not a hard cut, and a cut between two calmer shots is", () => {
+  const move = [1, 6, 14, 19, 22, 20, 15, 7, 1], cut = [1, 2, 30, 3, 1];
+  assert.deepEqual(hardCuts(move, 10, 12), []);
+  assert.deepEqual(hardCuts([...move, ...cut], 10, 12), [1.1]);
+});
+
 test("pixels: on a light ground a caption swap is not a stage clear, because the caption card is left out of the stage ink", () => {
   const { meter, wholeClears } = meterOver((t) => paint(96, 54, 238, [...strokes(90), captionCard(t, 30)]), 24);
   assert.ok(wholeClears.length >= 3, `whole-frame ink reads every caption swap as a clear (the Phase 1B failure), got ${wholeClears.length}`);

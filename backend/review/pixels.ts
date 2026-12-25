@@ -13,7 +13,7 @@
  * Inputs and outputs: grayscale video frames -> layout persistence metrics, cut locations, and stillness scores.
  * Used by: backend/review/renderFacts.ts.
  */
-
+import { THRESHOLDS } from "./thresholds";
 export const GRID_W = 48;
 export const GRID_H = 27;
 
@@ -193,13 +193,21 @@ export function stageClears(coverage: number[], fps: number, ratio = 0.45, floor
   return events;
 }
 
-// Lists the times at which consecutive frames differ by more than `threshold` (hard cuts / pixel spikes).
-export function hardCuts(diffs: number[], fps: number, threshold: number): number[] {
+// Lists the times at which consecutive frames differ by more than `threshold`: cuts, fast moves and pops alike.
+export function pixelSpikes(diffs: number[], fps: number, threshold: number): number[] {
   const cuts: number[] = [];
   diffs.forEach((d, i) => {
     if (i > 0 && d > threshold) cuts.push(i / fps);
   });
   return cuts;
+}
+
+// Lists the pixel spikes that are hard cuts. A cut changes the picture between two frames and stands clear of the frames beside it; a camera move or a pop spreads its change over several.
+export function hardCuts(diffs: number[], fps: number, threshold: number): number[] {
+  return pixelSpikes(diffs, fps, threshold).filter((t) => {
+    const i = Math.round(t * fps);
+    return diffs[i] >= THRESHOLDS.pacing.hardCutStandsClear * Math.max(diffs[i - 1] ?? 0, diffs[i + 1] ?? 0);
+  });
 }
 
 /** One declared edit matched to a detected pixel-diff spike within tolerance. */
