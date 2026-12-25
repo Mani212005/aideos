@@ -144,7 +144,6 @@ export function buildTaskContext(opts: DispatchOptions, rootDir: string = ROOT):
     voiceoverWords,
     durationSec,
     shotCount,
-    directorGuideRef: "docs/DIRECTOR_GUIDE.md",
     designInvariants: DESIGN_INVARIANTS,
     customInstruction: opts.customInstruction,
     metadata: opts.metadata,
@@ -233,7 +232,6 @@ A text-only judge (Jev) then rules on every frame and rates every suggestion, so
 - Film Spec: ${ctx.filmPath}
 - Audio Spine: ${audioRef} (${durationText}, ${shotsText})
 ${wordTimingInfo}
-- Director Guide: ${ctx.directorGuideRef || "docs/DIRECTOR_GUIDE.md"}
 
 ${themeLine}${RUBRIC_SUMMARY}
 
