@@ -1,8 +1,8 @@
 /**
  * File Description: The film revision: a short content hash of a film's contents on disk, plus the
- * pure rule the studio save endpoint applies to decide whether a save was based on the film that
+ * pure rule the film store and the studio save endpoint apply to decide whether a save was based on the film that
  * is now on disk. Every writer (the studio, an agent, a pipeline stage) produces a revision just
- * by writing film.json, so no writer has to cooperate to bump a counter.
+ * by writing film.json, so no writer has to cooperate to bump a counter, and the film store refuses a write based on another one.
  * Inputs and outputs: film.json contents or a Film, a base revision and the current revision -> a
  * revision string or a write/stale decision.
  * Used by: editor/vite.config.ts (save endpoint, file watcher), backend/agentBridge/traceBus.ts,

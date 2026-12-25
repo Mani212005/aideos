@@ -16,7 +16,7 @@ import path from "node:path";
 import { parseFilm, type Film } from "../../src/dl/schema";
 import { boundTheme } from "../../src/projectTheme";
 import { collectSvgElementIds, parseSvgDocument } from "../../src/dl/scene/svgDocument";
-import { writeFilm } from "../pipeline/filmStore";
+import { filmFileRevision, StaleFilmError, writeFilm } from "../pipeline/filmStore";
 import { buildSvgSources } from "../scene/buildSvgSources";
 import { checkFilmDesign, narratorContext, type DesignFinding, type DesignCheckContext } from "../designCheck/designCheck";
 import { compileDesign, DEFAULT_BACKGROUND_FILE, narrationTimingForFilm, type DesignSource } from "./compile";
@@ -176,6 +176,7 @@ export function buildDesign(filmId: string, source: DesignSource = "agent", opti
   if (!fs.existsSync(specFile)) return fail([`no design spec at videos/${filmId}/design/design.json`]);
   const filmFile = path.join(pkg, "film.json");
   if (!fs.existsSync(filmFile)) return fail([`no film at videos/${filmId}/film.json; run the pipeline through narrate and design first`]);
+  const startedFrom = filmFileRevision(filmFile);
 
   let rawSpec: unknown;
   try {
@@ -333,7 +334,12 @@ export function buildDesign(filmId: string, source: DesignSource = "agent", opti
       ]);
     }
   }
-  writeFilm(filmId, finalFilm, { owner: false, protectHandEdits: true });
+  try {
+    writeFilm(filmId, finalFilm, { owner: false, protectHandEdits: true, baseRev: startedFrom });
+  } catch (error) {
+    if (error instanceof StaleFilmError) return fail([error.message]);
+    throw error;
+  }
   // The browser bundle reads artwork through the generated source map, so refresh it.
   buildSvgSources();
 
