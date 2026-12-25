@@ -11,7 +11,7 @@ use super::super::dots::{window_depth, DotsCamera};
 use super::super::light::PCF_HALF_TAPS;
 use super::super::setup::Prepared;
 use super::super::{Stage3dScene, SUBPIXEL};
-use super::{pack_triangles, util_buffer, Crop, COLOR, DEPTH, TOON};
+use super::{pack_triangles, util_buffer, Crop, Material, COLOR, DEPTH, TOON};
 
 /// The shadow map's depth format.
 const SHADOW: TextureFormat = TextureFormat::Depth32Float;
@@ -152,8 +152,8 @@ pub(super) struct LitFrame {
     casters: Option<(Buffer, u32)>,
     shadow_bind: BindGroup,
     bind: BindGroup,
-    triangles: Buffer,
-    triangle_count: u32,
+    /// The lit triangle vertices and their count, when any triangle is on screen.
+    triangles: Option<(Buffer, u32)>,
     catcher: Buffer,
 }
 
@@ -211,6 +211,9 @@ impl LitFrame {
             ),
         };
         let (mut materials, mut data, vertices) = pack_triangles(scene, prepared, crop);
+        if materials.is_empty() {
+            materials.push(Material::zeroed());
+        }
         // The lit shader reads the ramp itself and each toon material's linear diffuse, in place of the cel look's precomputed bands.
         let ramp_offset = u32::try_from(data.len()).map_err(|_| "too much stage shader data")?;
         data.extend(lit.ramp.iter().map(|r| r.to_bits()));
@@ -372,8 +375,12 @@ impl LitFrame {
             casters,
             shadow_bind,
             bind,
-            triangles: buffer(bytemuck::cast_slice(&lit_vertices), BufferUsages::VERTEX),
-            triangle_count,
+            triangles: (triangle_count > 0).then(|| {
+                (
+                    buffer(bytemuck::cast_slice(&lit_vertices), BufferUsages::VERTEX),
+                    triangle_count,
+                )
+            }),
             catcher: buffer(
                 bytemuck::cast_slice(&catcher_vertices),
                 BufferUsages::VERTEX,
@@ -412,9 +419,11 @@ impl LitFrame {
             &pipelines.single_sample
         };
         pass.set_bind_group(0, &self.bind, &[]);
-        pass.set_pipeline(&pipelines_at.triangles);
-        pass.set_vertex_buffer(0, self.triangles.slice(..));
-        pass.draw(0..self.triangle_count, 0..1);
+        if let Some((buffer, count)) = &self.triangles {
+            pass.set_pipeline(&pipelines_at.triangles);
+            pass.set_vertex_buffer(0, buffer.slice(..));
+            pass.draw(0..*count, 0..1);
+        }
         pass.set_pipeline(&pipelines_at.catcher);
         pass.set_vertex_buffer(0, self.catcher.slice(..));
         pass.draw(0..6, 0..1);

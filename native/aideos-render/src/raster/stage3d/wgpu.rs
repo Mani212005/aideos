@@ -219,11 +219,8 @@ impl StageGpu {
     ) -> Result<Option<Layer>, String> {
         let prepared =
             scene.prepare_frame(frame, camera, scene_size, frame_size.0, frame_size.1)?;
-        let Some(crop) = Crop::for_frame(&prepared) else {
-            return Ok(None);
-        };
-        // The lit look's backdrop shadows can fall anywhere in the frame.
-        let crop = if scene.lit.is_some() {
+        // The lit look's backdrop shadows can fall anywhere in the frame, even when no cast is on screen.
+        let crop = if scene.is_lit() {
             Crop {
                 x: 0,
                 y: 0,
@@ -231,6 +228,9 @@ impl StageGpu {
                 height: frame_size.1,
             }
         } else {
+            let Some(crop) = Crop::for_frame(&prepared) else {
+                return Ok(None);
+            };
             crop
         };
         let scope = self.device.push_error_scope(ErrorFilter::Validation);
