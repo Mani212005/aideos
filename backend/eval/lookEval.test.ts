@@ -5,8 +5,10 @@
  */
 
 import assert from "node:assert/strict";
+import path from "node:path";
 import test from "node:test";
 import { evaluateLookPlans, loadLookEvalCases, parseLookEvalArgs, scoreLookEvalCase } from "./lookEval";
+import { spawnSyncBounded } from "../proc";
 import { parseLookPlan, type LookPlan, type LookTreatment } from "../lookPlan/schema";
 
 /** Builds the smallest valid look plan for exercising one labelled shot. */
@@ -87,4 +89,14 @@ test("LookEval: opt-in threshold passes by default on partial agreement and fail
   const passingEval = evaluateLookPlans(cases, plans, { minimum: 70 });
   assert.equal(passingEval.agreement, 75);
   assert.equal(passingEval.passed, true);
+});
+
+// CI runs this file with bun and the npm path with tsx; a main guard that is false under one of them would make the check pass without looking.
+test("LookEval: run as a script it scores the cases, and a bad plan path fails", () => {
+  const runner = process.versions.bun ? [] : ["--import", "tsx"];
+  const run = (plans: string) => spawnSyncBounded(process.execPath, [...runner, path.join(__dirname, "lookEval.ts"), "--plans", plans, "--min", "0"], { encoding: "utf8", timeout: 60_000 });
+  const scored = run("test_fixtures/packages");
+  assert.equal(scored.status, 0, String(scored.stderr));
+  assert.match(String(scored.stdout), /overall agreement:/);
+  assert.equal(run("no/such/folder").status, 1);
 });
