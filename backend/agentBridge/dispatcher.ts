@@ -221,12 +221,7 @@ function idempotencyKey(opts: DispatchOptions, prompt: string): string {
   return JSON.stringify([opts.filmId, opts.eventType, prompt]);
 }
 
-/**
- * The still-open task with this key and where its prompt stands in the agent's terminal, if there is one. An idempotent
- * task counts as open only while younger than OPEN_AFTER_TIMEOUT_MS (10 minutes, measured from when the task was created
- * or last sent) regardless of whether it is pending, claimed, or timed out with a sent pane; completed or failed tasks,
- * or those whose pane delivery failed, are not open.
- */
+/** The still-open task with this key and where its prompt stands; see DispatchOptions.idempotent for the rule. */
 function findOpenTask(key: string, nowMs: number): { task: AgentTask; pane?: PaneDelivery } | undefined {
   const panes = paneDelivery.list();
   for (const task of taskQueue.listAllTasks()) {
