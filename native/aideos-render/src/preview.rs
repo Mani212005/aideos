@@ -211,8 +211,10 @@ fn encode_frame(
                 }
                 &scaled_pixmap
             };
-            let mut options = skia_safe::jpeg_encoder::Options::default();
-            options.quality = quality;
+            let options = skia_safe::jpeg_encoder::Options {
+                quality,
+                ..Default::default()
+            };
             let data = skia_safe::jpeg_encoder::encode_pixmap(target, &options)
                 .ok_or("JPEG encoding failed")?;
             Ok((data.as_bytes().to_vec(), target_w, target_h))
