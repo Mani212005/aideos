@@ -35,6 +35,8 @@ export const musicProfileSchema = z.object({
   // Share of the bed's energy in the 300 to 3400 Hz speech band, in dB (0 is all of it; lower leaves the voice more room).
   midrangeDb: z.number().max(0),
   swells: z.array(musicSwellSchema),
+  // Where the music audibly ends (source time, seconds). Many files carry seconds of silence after it.
+  endSec: z.number().positive().optional(),
 });
 
 export const audioItemIdSchema = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]*$/);

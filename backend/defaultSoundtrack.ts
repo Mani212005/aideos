@@ -7,7 +7,7 @@
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import { buildTimeline } from "../src/dl/camera";
-import { lastSectionHeadroomFrames, soundtrackItemSrc } from "../src/dl/audio/sectionMixer";
+import { lastSectionHeadroomFrames, lastSectionTrackFrames, soundtrackItemSrc } from "../src/dl/audio/sectionMixer";
 import { deliveryTimeline, type DeliveryFormat } from "../src/dl/delivery";
 import { soundtrackMixDefault, type Film, type SoundtrackSection, type SoundtrackSfx } from "../src/dl/schema";
 import { computeFileSha256, getDefaultLibraryPath, loadAudioLibrary, verifyAudioItem } from "./audioLibrary/library";
@@ -107,12 +107,12 @@ function meanShotSec(film: Film, act: Act): number | null {
   return shots.length ? shots.reduce((sum, entry) => sum + entry.durationInFrames, 0) / shots.length / film.fps : null;
 }
 
-// Returns where in the track a section would play: the last section is back-timed to the track's end, every other starts at 0, and both fades are included in its span.
+// Returns where in the track a section would play: the last section is back-timed to where the track's music ends, every other starts at 0, and both fades are included in its span.
 function sourceWindow(item: AudioItem, act: Act, index: number, count: number, film: Film, fade: number): MusicCandidate["window"] {
   const startFrame = Math.max(0, Math.round(act.from * film.fps) - (index > 0 ? Math.ceil(fade / 2) : 0));
   const endFrame = Math.round(act.to * film.fps) + (index < count - 1 ? Math.ceil(fade / 2) : 0);
   const spanSec = (endFrame - startFrame) / film.fps;
-  const startSec = index === count - 1 ? Math.floor(item.durationSec * film.fps) / film.fps - spanSec : 0;
+  const startSec = index === count - 1 ? lastSectionTrackFrames(item, endFrame - startFrame, film.fps) / film.fps - spanSec : 0;
   return { startSec: Math.max(0, startSec), endSec: Math.max(0, startSec) + spanSec };
 }
 

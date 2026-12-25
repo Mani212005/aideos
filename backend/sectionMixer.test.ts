@@ -1,5 +1,5 @@
 /**
- * File Description: Checks the final music bed keeps tail headroom on lossy sources (the reel music-stem coverage bug).
+ * File Description: Checks the final music bed ends on its last audible sound and keeps tail headroom on lossy sources (the reel music-stem coverage bug).
  * Inputs and outputs: a fixture film with a library MP3 outro section -> the mixed span's distance from the source ending.
  * Used by: npm test (backend/**\/*.test.ts glob).
  */
@@ -11,19 +11,22 @@ import { LAST_SECTION_TAIL_HEADROOM_SEC, lastSectionTrimFrames, mixSections, sou
 import { normalizeFilmSoundtrack, parseFilm } from "../src/dl/schema";
 import { loadFixtureFilm } from "./testSupport/fixtureFilms";
 
-test("the final MP3 bed stops 0.5 to 1.0 s before its source ends, so a short decode still covers the delivery", () => {
+// Owner rule of 2026-12-25: no silent ending, the music carries through the subscribe card.
+test("the last track's audible ending, not its silent tail, lands on the end of the film", () => {
   const base = loadFixtureFilm("fixture-canvas-a");
-  const item = soundtrackItem("mk-1023");
-  const film = parseFilm({
-    ...base,
-    soundtrack: { sections: [{ item: item.id, from: 0, to: 20, role: "outro" }], sfx: [] },
-  });
-  const delivery = deliveryTimeline(film, "long");
-  const [section] = mixSections(normalizeFilmSoundtrack(film), delivery);
-  const trackFrames = Math.floor(item.durationSec * delivery.fps);
-  const headroomSec = (trackFrames - (section.trimBefore + section.durationInFrames)) / delivery.fps;
+  for (const id of ["mk-634", "mk-1023", "mk-1167"]) {
+    const item = soundtrackItem(id);
+    const delivery = deliveryTimeline(base, "long");
+    const film = parseFilm({ ...base, soundtrack: { sections: [{ item: id, from: 0, to: delivery.totalFrames / delivery.fps, role: "outro" }], sfx: [] } });
+    const [section] = mixSections(normalizeFilmSoundtrack(film), delivery);
+    const endsAtSec = (section.trimBefore + section.durationInFrames) / delivery.fps;
+    const audibleEndSec = (item as { profile?: { endSec?: number } }).profile?.endSec ?? Number.NaN;
 
-  assert.ok(headroomSec >= 0.5 && headroomSec <= 1.0, `tail headroom ${headroomSec.toFixed(2)} s is outside 0.5 to 1.0 s`);
+    assert.equal(section.from + section.durationInFrames, delivery.totalFrames, `${id} stops before the film does`);
+    assert.ok(Math.abs(endsAtSec - audibleEndSec) <= 1 / delivery.fps, `${id} ends at ${endsAtSec.toFixed(2)} s of its file, but its music ends at ${audibleEndSec} s`);
+    // An MP3 can decode a little shorter than its manifest duration, so the bed still stops short of the file's end.
+    assert.ok(item.durationSec - endsAtSec >= 0.5, `${id} leaves ${(item.durationSec - endsAtSec).toFixed(2)} s for a short decode`);
+  }
 });
 
 test("an exact PCM source is still back-timed to end exactly at the delivery end", () => {
