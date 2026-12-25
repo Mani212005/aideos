@@ -6,7 +6,7 @@ description: Restore the native Rust build cache keyed on the exact rustc versio
 
 inputs:
   kind:
-    description: "Build shape the cache serves: `release` (release binaries), `test` (release binaries and debug tests), or `wgpu-stage` (release Vulkan tests). Each has its own key."
+    description: "Build shape the cache serves: `release` (release binaries), `test` (release binaries and debug tests), `clippy` (cargo clippy targets), or `wgpu-stage` (release Vulkan tests). Each has its own key."
     required: true
 
 runs:

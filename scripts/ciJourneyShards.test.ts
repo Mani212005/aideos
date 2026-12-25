@@ -195,7 +195,7 @@ test("ci.yml runs each sharded job as matrix shards 1..N derived from the matrix
 test("all-green is still the one required check and fails unless the aggregate journeys result is success", () => {
   const ci = YAML.parse(fs.readFileSync(path.join(ROOT, ".github/workflows/ci.yml"), "utf8")) as { jobs: Record<string, WorkflowJob & { if?: string }> };
   const allGreen = ci.jobs["all-green"];
-  assert.deepEqual(allGreen.needs, ["changes", "static", "unit", "lavapipe", "journeys"]);
+  assert.deepEqual(allGreen.needs, ["changes", "static", "rust", "unit", "lavapipe", "journeys"]);
   assert.equal(allGreen.if, "always()");
   const text = JSON.stringify(allGreen);
   assert.match(text, /needs\.journeys\.result/);

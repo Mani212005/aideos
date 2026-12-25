@@ -221,6 +221,22 @@ export function jobsFor(toolchain: Toolchain): CiJob[] {
       ],
     },
     {
+      id: "rust",
+      title: "Rust checks: cargo fmt --check and cargo clippy",
+      steps: [
+        {
+          name: "native rustfmt (cargo fmt --check)",
+          cmd: ["cargo", "fmt", "--manifest-path", "native/Cargo.toml", "--check"],
+          skip: cargoMissing,
+        },
+        {
+          name: "native clippy (cargo clippy --locked --all-targets -- -D warnings)",
+          cmd: ["cargo", "clippy", "--locked", "--manifest-path", "native/Cargo.toml", "--all-targets", "--", "-D", "warnings"],
+          skip: cargoMissing,
+        },
+      ],
+    },
+    {
       id: "unit",
       title: "Unit and feature tests, fixture design checks, evals",
       planShard: (shard) => planUnitShard(shard, ROOT, unitChecks.map((step) => step.name)),
@@ -256,7 +272,7 @@ export const TOOLCHAIN: Toolchain = activeToolchain(environment);
 export const JOBS: CiJob[] = jobsFor(TOOLCHAIN);
 
 /** The jobs `bun run ci` runs when none is named: everything a pull request runs. */
-export const PR_JOBS = ["static", "unit", "journeys"];
+export const PR_JOBS = ["static", "rust", "unit", "journeys"];
 
 /** Resolves the bare program name `bun` to this runner's own Bun binary when it is not on PATH (Bun lifecycle scripts); other programs pass through. */
 function resolveProgram(program: string): string {
