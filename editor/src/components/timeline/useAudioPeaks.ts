@@ -63,9 +63,7 @@ async function loadPeaks(src: string): Promise<void> {
     const res = await fetch(src);
     if (!res.ok) throw new Error(`${res.status} ${res.statusText}`);
     const bytes = await res.arrayBuffer();
-    const AudioCtor: typeof AudioContext =
-      window.AudioContext ?? (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-    const ctx = new AudioCtor();
+    const ctx = new AudioContext();
     const buffer = await ctx.decodeAudioData(bytes);
     peakCache.set(src, { peaks: extractPeaks(buffer, PEAK_BUCKETS), durationSec: buffer.duration });
     void ctx.close();

@@ -29,11 +29,9 @@ function narrate(sentences: string[], startSec = 0, wordSec = 0.3): Narration {
 }
 
 const OPENER = "Honey found in Egyptian tombs is still perfectly edible after three thousand years.";
-// Runs the hook criterion on a narration.
-const hook = (n: Narration | null) => reelHook(n);
 
 test("hook: a 13 word statement of fact voiced at 0.0 s passes with its measurements", () => {
-  const r = hook(narrate([OPENER, "Here is why."]));
+  const r = reelHook(narrate([OPENER, "Here is why."]));
   assert.equal(r.key, "hook");
   assert.equal(r.gate, true);
   assert.equal(r.status, "pass");
@@ -45,24 +43,24 @@ test("hook: a 13 word statement of fact voiced at 0.0 s passes with its measurem
 
 // The 0.25 s bound is the 2026-11-21 house pace decision (captain: "I want a bit more faster editing"), 0.3 s before it.
 test("hook: the first word must start under 0.25 s", () => {
-  assert.equal(hook(narrate([OPENER], 0.24)).status, "pass");
-  const late = hook(narrate([OPENER], 0.25));
+  assert.equal(reelHook(narrate([OPENER], 0.24)).status, "pass");
+  const late = reelHook(narrate([OPENER], 0.25));
   assert.equal(late.status, "fail");
   assert.match(late.summary, /voice starts at 0\.25 s/);
-  assert.equal(hook(narrate([OPENER], 1.2)).status, "fail");
+  assert.equal(reelHook(narrate([OPENER], 1.2)).status, "fail");
 });
 
 test("hook: the length of the first sentence is measured and never fails a reel", () => {
   const sentence = (n: number) => `${Array.from({ length: n }, (_, i) => `word${i}`).join(" ")}.`;
   for (const n of [3, 10, 16, 25]) {
-    const r = hook(narrate([sentence(n), "More."]));
+    const r = reelHook(narrate([sentence(n), "More."]));
     assert.equal(r.status, "pass", `${n} words`);
     assert.equal(r.metrics.firstSentenceWords, n);
   }
 });
 
 test("hook: only the first sentence is counted, and ! and ? end it", () => {
-  const r = hook(narrate(["Nothing in nature is truly straight, not even a bolt of lightning?", "It zigzags down in steps."]));
+  const r = reelHook(narrate(["Nothing in nature is truly straight, not even a bolt of lightning?", "It zigzags down in steps."]));
   assert.equal(r.metrics.firstSentenceWords, 12);
   assert.equal(r.status, "pass");
 });
@@ -77,20 +75,20 @@ test("hook: a greeting or intro opener fails even at the right length and timing
     "Good morning, here is how a bridge carries a heavy load across a wide river.",
   ];
   for (const opener of openers) {
-    const r = hook(narrate([opener, "Next."]));
+    const r = reelHook(narrate([opener, "Next."]));
     assert.equal(r.status, "fail", opener);
     assert.equal(r.metrics.greetingOpener, true, opener);
   }
 });
 
 test("hook: a statement that merely starts with a greeting-like word is not a greeting", () => {
-  const r = hook(narrate(["Today a single bridge in Norway weighs less than the cars it carries over water."]));
+  const r = reelHook(narrate(["Today a single bridge in Norway weighs less than the cars it carries over water."]));
   assert.equal(r.metrics.greetingOpener, false);
   assert.equal(r.status, "pass");
 });
 
 test("hook: abbreviations do not end the first sentence", () => {
-  const r = hook(narrate(["The U.S. mint once made a coin so rare that nobody was able to spend one.", "Odd."]));
+  const r = reelHook(narrate(["The U.S. mint once made a coin so rare that nobody was able to spend one.", "Odd."]));
   assert.equal(r.metrics.firstSentenceWords, 16);
 });
 
@@ -102,7 +100,7 @@ test("hook: missing inputs are skipped, never a pass", () => {
     ["no sentence punctuation in the words", narrate(["honey found in egyptian tombs is still edible after three thousand years"])],
   ];
   for (const [name, n] of cases) {
-    const r = hook(n);
+    const r = reelHook(n);
     assert.equal(r.status, "skipped", name);
     assert.equal(r.score, null, name);
     assert.match(r.summary, /^not measured/, name);
