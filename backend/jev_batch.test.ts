@@ -101,7 +101,17 @@ test("JevBatch: a missing answer falls back for that beat only; a failed request
 
 test("JevBatch: no API key means no request; callers use the per-beat heuristic path", async () => {
   clearMockShotVisualHandler();
-  assert.equal(await prefetchShotVisualAnswers([{ narration: "x" }], { apiKey: "" }), null);
+  const saved = { a: process.env.TYPESAFE_API_KEY, b: process.env.JEV_API_KEY, c: process.env.OPENROUTER_API_KEY };
+  delete process.env.TYPESAFE_API_KEY;
+  delete process.env.JEV_API_KEY;
+  delete process.env.OPENROUTER_API_KEY;
+  try {
+    assert.equal(await prefetchShotVisualAnswers([{ narration: "x" }], { apiKey: "" }), null);
+  } finally {
+    if (saved.a !== undefined) process.env.TYPESAFE_API_KEY = saved.a;
+    if (saved.b !== undefined) process.env.JEV_API_KEY = saved.b;
+    if (saved.c !== undefined) process.env.OPENROUTER_API_KEY = saved.c;
+  }
 });
 
 test("JevBatch: compiling a multi-beat film makes exactly one Jev request", async () => {

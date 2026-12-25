@@ -416,7 +416,11 @@ function parseChoiceAnswer(val: unknown, questionKey: string, normalize: (raw: s
 // Parses the JSON response for a shot-visual CHOICE into a typed answer.
 export function parseShotVisualResponse(val: unknown): ShotVisualAnswer {
   const parsed = parseChoiceAnswer(val, "shotVisual", (raw) => normalizeShotVisualName(raw));
-  return { choice: parsed.choice as ShotVisual, confidence: parsed.confidence, probabilities: parsed.probabilities };
+  const choice = normalizeShotVisualName(parsed.choice);
+  if (!choice) {
+    throw new Error(`Jev returned unknown shotVisual choice: "${parsed.choice}"`);
+  }
+  return { choice, confidence: parsed.confidence, probabilities: parsed.probabilities };
 }
 
 // Selects a shot-level visual deterministically using fast heuristic rules.
