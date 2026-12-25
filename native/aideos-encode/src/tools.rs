@@ -18,10 +18,3 @@ impl Tools {
         Tools { ffmpeg: pick("AIDEOS_FFMPEG", "ffmpeg"), ffprobe: pick("AIDEOS_FFPROBE", "ffprobe") }
     }
 }
-
-impl Default for Tools {
-    /// Same as `from_env`.
-    fn default() -> Tools {
-        Tools::from_env()
-    }
-}

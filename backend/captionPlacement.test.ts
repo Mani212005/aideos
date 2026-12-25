@@ -1302,6 +1302,8 @@ test("review phrase measurement matches rendered word widths", async () => {
   // Await the async Chrome launch first so launches never overlap, then reload the module so the sync
   // call starts with an empty measurement cache and measures independently instead of reading the async result.
   const asynchronous = await measureCaptionWordsAsync(parityWords, 47);
+  // Before Node 22.22.3 tsx answers the ?independent= import from the require cache, so that entry goes first.
+  delete require.cache[require.resolve("./review/captionMeasurements")];
   const freshSpecifier = `./review/captionMeasurements.ts?independent=${Date.now()}`;
   const independent = (await import(freshSpecifier)) as typeof import("./review/captionMeasurements");
   assert.notEqual(independent.measureCaptionWords, measureCaptionWords);

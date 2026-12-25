@@ -92,12 +92,5 @@ export function createJanitor(options: JanitorOptions) {
       }
       return report;
     },
-
-    /** Bytes still under the work root: the number that must be zero when no task runs. */
-    tempBytes(): number {
-      return directoryBytes(options.workRoot);
-    },
   };
 }
-
-export type Janitor = ReturnType<typeof createJanitor>;

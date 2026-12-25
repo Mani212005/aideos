@@ -52,7 +52,6 @@ impl MediaFacts {
     }
 }
 
-/// Reads a string field.
 fn text(v: &Value, key: &str) -> Option<String> {
     v.get(key).and_then(Value::as_str).map(str::to_string)
 }

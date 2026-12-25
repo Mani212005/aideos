@@ -65,7 +65,6 @@ export const DEFAULT_BACKGROUND_SVG = `<svg xmlns="http://www.w3.org/2000/svg" v
 </svg>
 `;
 
-// Returns the design folder of a film package.
 export function designDir(filmId: string): string {
   return path.join(resolvePackageDir(filmId), "design");
 }
@@ -149,7 +148,6 @@ export function checkDesignAgainstLook(film: Film, spec: DesignSpec, words: Time
   return bindDesignLook(film, spec, words, pkg, plan, options).errors;
 }
 
-// Writes the status file and returns it.
 function record(filmId: string, status: DesignBuildStatus): DesignBuildStatus {
   fs.mkdirSync(designDir(filmId), { recursive: true });
   if (status.ledger) fs.writeFileSync(path.join(designDir(filmId), "plan-ledger.json"), JSON.stringify(status.ledger, null, 2) + "\n");

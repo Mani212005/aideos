@@ -48,7 +48,6 @@ impl Profile {
 }
 
 impl fmt::Display for Profile {
-    /// Writes the lowercase profile name.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
             Profile::Draft => "draft",
@@ -110,7 +109,6 @@ impl Backend {
 }
 
 impl fmt::Display for Backend {
-    /// Writes the lowercase backend name.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
             Backend::Software => "software",

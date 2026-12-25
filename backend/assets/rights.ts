@@ -29,10 +29,6 @@ export function rendersRights(state: RightsClass): boolean {
   return state === "own" || state === "green";
 }
 
-/** Why a green item is green: an open licence, or a public release or chart the owner credits (stills only). */
-export { GREEN_BASES };
-export type GreenBasis = (typeof GREEN_BASES)[number];
-
 /** The hash a log's first line chains to. */
 const GENESIS = "0".repeat(64);
 

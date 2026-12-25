@@ -1,21 +1,20 @@
 /**
  * File Description: Studio HTTP route handlers for the Guided Voice Booth (/api/voice-booth/split, /follow, /process, /clean-narration, /attach, /audio/:filmId/:takeId/:file). /follow hears a few seconds of speech on this machine for the teleprompter and keeps nothing. Recording a take only writes under voice-booth/takes/<takeId>/ and never touches a film's narration; /attach is the one explicit action that makes a take the film's narration. Every take is cleaned by the shared voice cleanup (autoTrim with Studio Polish): room tone over digital gaps, lowered breaths, crossfaded cuts and the best local denoise engine, and the report says only what really ran.
- * Inputs and outputs: HTTP requests with script text, base64 audio takes, a film narration to clean or a take to attach -> cue-tagged teleprompter decks, per-take raw/master WAV files with loudness, trim, cleanup and measured before/after metrics, and an attach result (kept earlier narration, saved, kept or out-of-date word timings).
+ * Inputs and outputs: HTTP requests with script text, base64 audio takes, a film narration to clean or a take to attach -> cue-tagged teleprompter decks, per-take raw/master WAV files with loudness, trim, cleanup and measured before/after metrics, and an attach result (kept earlier narration, saved, kept or out-of-date word timings). A cleaned take is recognised in the background (takeWords.ts), so /attach finds its words ready and never blocks the server.
  * Used by: editor/vite.config.ts and backend/voiceBoothRoutes.test.ts.
  */
 
-import { spawn, spawnSync, type ChildProcess } from "node:child_process";
+import { spawn } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
-import os from "node:os";
 import path from "node:path";
 import { buildCaptionsVtt } from "../audio";
+import { cliChild, probeAudioDurationSecAsync, runAsync, type BoothChild } from "../audio/voiceBooth/childRun";
 import { followVoiceStatus, getReadyToFollow, hearVoice, stopFollowing } from "../audio/voiceBooth/followVoice";
-import { localWhisper } from "../audio/voiceBooth/localWhisper";
+import { recogniseInBackground, setRecognitionAside, sha256File, wordsOfTake } from "../audio/voiceBooth/takeWords";
 import type { TrimReport } from "../audio/voiceBooth/trimPlan";
 import type { CleanlinessMetrics } from "../audio/voiceBooth/voiceContinuity";
-import { REPO_ROOT } from "../paths";
 import { isSafeId, readJsonBody, resolveInside, safeDecodeURIComponent } from "../studioRequest";
 import type { TranscribedWord } from "../transcribe";
 import { resolvePackageDir } from "../videoPackageLoader";
@@ -25,6 +24,8 @@ import { splitScriptIntoDecks } from "../../editor/src/utils/voiceBoothSplitter"
 export interface VoiceBoothRouteDeps {
   sendJson: (res: ServerResponse, status: number, body: unknown) => void;
   serveFile: (req: IncomingMessage, res: ServerResponse, filePath: string, contentType: string) => void;
+  /** Replaces the local recogniser child; tests inject a stand-in. */
+  recogniser?: BoothChild;
 }
 
 /** What the shared voice cleanup really did to one take; every field is taken from what ran, never from what was asked for. */
@@ -109,7 +110,7 @@ export interface VoiceBoothAttachResult {
 }
 
 /** Aligns a WAV to word timings; undefined means no local recognizer is available. Injected by tests. */
-export type VoiceBoothAligner = (wavPath: string, durationSec: number) => TranscribedWord[] | undefined;
+export type VoiceBoothAligner = (wavPath: string, durationSec: number) => TranscribedWord[] | undefined | Promise<TranscribedWord[] | undefined>;
 
 const MAX_AUDIO_JSON_BYTES = 48 * 1024 * 1024;
 /** Room for about 15 s of 16 kHz speech as base64; the teleprompter sends about 4 s. */
@@ -125,88 +126,8 @@ const LEGACY_AUDIO_FILES = new Set([
   "short-master.wav",
 ]);
 
-// Probes audio duration in seconds using ffprobe.
-function probeAudioDurationSec(wavPath: string): number {
-  const res = spawnSync("ffprobe", [
-    "-v", "error",
-    "-show_entries", "format=duration",
-    "-of", "default=noprint_wrappers=1:nokey=1",
-    wavPath,
-  ], { encoding: "utf8", timeout: 15_000 });
-  if (res.status !== 0) return 0;
-  const parsed = Number.parseFloat(String(res.stdout ?? "").trim());
-  return Number.isFinite(parsed) && parsed >= 0 ? Number(parsed.toFixed(2)) : 0;
-}
-
 /** Longest a child cleanup may run: whisper-cli (up to 10 min) plus the neural enhancer (up to 30 min) plus the FFmpeg passes. */
 export const VOICE_CLEANUP_TIMEOUT_MS = 45 * 60_000;
-
-/** The program that runs one Booth cleanup: by default the repo's own `voice-clean` CLI under tsx. Tests inject another program to prove failures and timeouts are reported. */
-export interface VoiceCleanupChild {
-  program: string;
-  /** Arguments before the voice-clean arguments (for the default: backend/cli.ts voice-clean). */
-  prefixArgs: string[];
-  timeoutMs: number;
-}
-
-// The default child: `tsx backend/cli.ts voice-clean ...` from this checkout.
-function defaultCleanupChild(): VoiceCleanupChild {
-  return {
-    program: path.join(REPO_ROOT, "node_modules", ".bin", "tsx"),
-    prefixArgs: [path.join(REPO_ROOT, "backend", "cli.ts"), "voice-clean"],
-    timeoutMs: VOICE_CLEANUP_TIMEOUT_MS,
-  };
-}
-
-// Stops a detached child and everything it started; falls back to the child alone when it has no group of its own.
-function stopProcessGroup(child: ChildProcess): void {
-  try {
-    if (child.pid && process.platform !== "win32") process.kill(-child.pid, "SIGKILL");
-    else child.kill("SIGKILL");
-  } catch {
-    child.kill("SIGKILL");
-  }
-}
-
-// Runs a program without blocking the event loop and resolves with its stdout; rejects with its stderr on failure or with a plain timeout message.
-function runAsync(program: string, args: string[], timeoutMs: number, label: string): Promise<string> {
-  return new Promise((resolve, reject) => {
-    // The launcher (tsx) starts the real worker as a grandchild, so the whole process group is stopped on a timeout.
-    const child = spawn(program, args, { cwd: REPO_ROOT, stdio: ["ignore", "pipe", "pipe"], detached: process.platform !== "win32" });
-    const stdout: Buffer[] = [];
-    const stderr: Buffer[] = [];
-    let timedOut = false;
-    const timer = setTimeout(() => {
-      timedOut = true;
-      stopProcessGroup(child);
-    }, timeoutMs);
-    child.stdout.on("data", (chunk: Buffer) => stdout.push(chunk));
-    child.stderr.on("data", (chunk: Buffer) => stderr.push(chunk));
-    child.on("error", (err) => {
-      clearTimeout(timer);
-      reject(new Error(`${label} could not start: ${err.message}`));
-    });
-    child.on("close", (code, signal) => {
-      clearTimeout(timer);
-      const errText = Buffer.concat(stderr).toString("utf8").trim().slice(-1200);
-      if (timedOut) reject(new Error(`${label} timed out after ${Math.round(timeoutMs / 1000)} s and was stopped.`));
-      else if (code !== 0) reject(new Error(`${label} failed (${signal ? `signal ${signal}` : `exit ${code}`})${errText ? `: ${errText}` : "."}`));
-      else resolve(Buffer.concat(stdout).toString("utf8"));
-    });
-  });
-}
-
-// Probes audio duration in seconds with ffprobe, without blocking the event loop.
-async function probeAudioDurationSecAsync(wavPath: string): Promise<number> {
-  try {
-    const out = await runAsync("ffprobe", ["-v", "error", "-show_entries", "format=duration",
-      "-of", "default=noprint_wrappers=1:nokey=1", wavPath], 15_000, "ffprobe");
-    const parsed = Number.parseFloat(out.trim());
-    return Number.isFinite(parsed) && parsed >= 0 ? Number(parsed.toFixed(2)) : 0;
-  } catch {
-    return 0;
-  }
-}
 
 // Measures integrated LUFS and true peak dBTP of a WAV file with the FFmpeg loudnorm analysis pass, without blocking the event loop.
 async function measureAudioLoudness(wavPath: string): Promise<{ integratedLufs: number; truePeakDbtp: number }> {
@@ -313,17 +234,17 @@ async function cleanTake(opts: {
   roomNoiseMode: "quiet" | "busy";
   useWhisper: boolean;
   keepTiming: boolean;
-  child?: VoiceCleanupChild;
+  child?: BoothChild;
   extra?: Record<string, unknown>;
 }): Promise<VoiceBoothProcessResult> {
   const rawWavPath = path.join(opts.takeDir, "raw.wav");
   const masterWavPath = path.join(opts.takeDir, "master.wav");
-  const child = opts.child ?? defaultCleanupChild();
+  const child = opts.child ?? cliChild("voice-clean", VOICE_CLEANUP_TIMEOUT_MS);
   const args = [...child.prefixArgs, rawWavPath, "--out", masterWavPath, "--booth-room", opts.roomNoiseMode,
     ...(opts.useWhisper ? [] : ["--no-whisper"]), ...(opts.keepTiming ? ["--keep-timing"] : [])];
   let result: BoothChildResult;
   try {
-    const stdout = await runAsync(child.program, args, child.timeoutMs, "Voice cleanup");
+    const stdout = await runAsync(child.program, args, { timeoutMs: child.timeoutMs }, "Voice cleanup");
     const json = stdout.slice(stdout.indexOf("{"));
     result = JSON.parse(json) as BoothChildResult;
     if (!result?.report || !result.measured || !fs.existsSync(masterWavPath)) throw new Error("Voice cleanup finished without a master take or its report.");
@@ -375,7 +296,7 @@ export async function processVoiceBoothTake(opts: {
   mimeType?: string;
   roomNoiseMode?: "quiet" | "busy";
   useWhisper?: boolean;
-  child?: VoiceCleanupChild;
+  child?: BoothChild;
 }): Promise<VoiceBoothProcessResult> {
   if (!isSafeId(opts.filmId)) {
     throw new Error("Invalid filmId");
@@ -405,7 +326,7 @@ export async function processVoiceBoothTake(opts: {
   // Decode uploaded browser blob (WebM/Opus/M4A/WAV) to standard 48 kHz mono WAV.
   try {
     await runAsync("ffmpeg", ["-y", "-loglevel", "error", "-i", uploadPath, "-ar", "48000", "-ac", "1", "-c:a", "pcm_s16le", rawWavPath],
-      120_000, "Decoding the recording");
+      { timeoutMs: 120_000 }, "Decoding the recording");
   } catch (err) {
     throw new Error(`Could not decode recorded audio: ${err instanceof Error ? err.message : String(err)}`);
   }
@@ -426,17 +347,12 @@ export async function processVoiceBoothTake(opts: {
 /** Thrown when a film has no narration to clean, so the route answers 404 instead of 400. */
 export class VoiceBoothNarrationNotFoundError extends Error {}
 
-// SHA-256 of a file's bytes, used to prove which narration a cleaned take was made from.
-function sha256File(file: string): string {
-  return crypto.createHash("sha256").update(fs.readFileSync(file)).digest("hex");
-}
-
 // Cleans the narration a film already uses into a new take: the film's file is only read, raw.wav is a byte copy of it, and the master keeps its exact timing so the film's word timings, captions and shot timing still fit.
 export async function cleanFilmNarration(opts: {
   filmId: string;
   takeKind: "long" | "short";
   roomNoiseMode?: "quiet" | "busy";
-  child?: VoiceCleanupChild;
+  child?: BoothChild;
 }): Promise<VoiceBoothProcessResult> {
   if (!isSafeId(opts.filmId)) throw new Error("Invalid filmId");
   if (opts.takeKind !== "long" && opts.takeKind !== "short") throw new Error("takeKind must be 'long' or 'short'");
@@ -480,6 +396,11 @@ function createTakeDir(takesRoot: string, takeKind: "long" | "short"): { takeId:
   throw new Error("Could not allocate a new take folder");
 }
 
+// The folder of a take a clean-up made.
+function takeFolder(take: VoiceBoothProcessResult): string {
+  return path.join(resolvePackageDir(take.filmId), "voice-booth", "takes", take.takeId);
+}
+
 /** Thrown when the take to attach does not exist, so the route answers 404 instead of 400. */
 export class VoiceBoothTakeNotFoundError extends Error {}
 
@@ -489,25 +410,13 @@ const TIMING_WRITE_TOLERANCE_MS = 60_000;
 /** Timing files a film carries beside one narration; the earlier ones are kept with it before they are replaced. */
 const NARRATION_COMPANIONS = ["voiceover_words.json", "captions.vtt"] as const;
 
-// Aligns a master take with the existing local whisper.cpp code on a scratch copy, so its recognition files never land in the take folder.
-function alignWithLocalWhisper(wavPath: string, durationSec: number): TranscribedWord[] | undefined {
-  const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "voice-booth-align-"));
-  try {
-    const copy = path.join(scratch, "take.wav");
-    fs.copyFileSync(wavPath, copy);
-    return localWhisper(copy, durationSec, []);
-  } finally {
-    fs.rmSync(scratch, { recursive: true, force: true });
-  }
-}
-
 // True when two files hold exactly the same bytes.
 function sameBytes(a: string, b: string): boolean {
   return fs.statSync(a).size === fs.statSync(b).size && fs.readFileSync(a).equals(fs.readFileSync(b));
 }
 
 // True when the take was cleaned without cuts from exactly the narration now at dest and is just as long, so timings made for dest still fit it.
-function cleanedFromCurrentNarration(takeDir: string, dest: string, master: string): boolean {
+async function cleanedFromCurrentNarration(takeDir: string, dest: string, master: string): Promise<boolean> {
   if (!fs.existsSync(dest)) return false;
   try {
     const meta = JSON.parse(fs.readFileSync(path.join(takeDir, "take.json"), "utf8")) as {
@@ -515,7 +424,7 @@ function cleanedFromCurrentNarration(takeDir: string, dest: string, master: stri
     };
     if (meta.source !== "film-narration" || meta.metrics?.cleanup?.keptTiming !== true) return false;
     if (typeof meta.sourceSha256 !== "string" || meta.sourceSha256 !== sha256File(dest)) return false;
-    return Math.abs(probeAudioDurationSec(dest) - probeAudioDurationSec(master)) <= 0.01;
+    return Math.abs(await probeAudioDurationSecAsync(dest) - await probeAudioDurationSecAsync(master)) <= 0.01;
   } catch {
     return false;
   }
@@ -563,45 +472,92 @@ function lastAttachFor(logPath: string, attachedPath: string): VoiceBoothAttachR
   return last;
 }
 
-// Makes a processed take the film's narration: keeps whatever narration was there, saves word timings and captions.vtt for the new audio when a local recognizer exists, and says so when it does not.
-export function attachVoiceBoothTake(
-  opts: { filmId: string; takeId: string; align?: VoiceBoothAligner },
-): VoiceBoothAttachResult {
-  if (!isSafeId(opts.filmId)) throw new Error("Invalid filmId");
-  if (typeof opts.takeId !== "string" || !TAKE_ID.test(opts.takeId)) throw new Error("Invalid takeId");
+interface AttachRequest {
+  filmId: string;
+  takeId: string;
+  align?: VoiceBoothAligner;
+  recogniser?: BoothChild;
+}
+
+// The status of the timings already beside the narration when they fit the take, so it needs no recognition; undefined when they do not.
+async function timingsThatFit(takeId: string, takeDir: string, destDir: string, last: VoiceBoothAttachResult | undefined): Promise<VoiceBoothCaptionStatus | undefined> {
+  const dest = path.join(destDir, "voiceover.wav");
+  const master = path.join(takeDir, "master.wav");
+  if (!NARRATION_COMPANIONS.every((name) => fs.existsSync(path.join(destDir, name)))) return undefined;
+  const lastFits = last?.captions?.status === "saved" || last?.captions?.status === "kept";
+  if (fs.existsSync(dest) && sameBytes(dest, master)) {
+    // A repeat attach whose timings this take already saved keeps them instead of aligning again.
+    if (!last || last.takeId !== takeId || !lastFits) return undefined;
+    if (last.captions.status === "kept") return last.captions;
+    const wordCount = last.captions.wordCount ?? 0;
+    return { status: "saved", wordCount, message: savedTimingsMessage(wordCount, true) };
+  }
+  // A take cleaned from exactly this narration without any cut keeps its timing, so the timings beside it still fit,
+  // but only when those timing files belong to that narration: an earlier attach that left them out of date means they do not.
+  if (!(last ? lastFits : timingsNotOlderThanNarration(destDir, dest))) return undefined;
+  if (!await cleanedFromCurrentNarration(takeDir, dest, master)) return undefined;
+  const wordCount = countSavedWords(path.join(destDir, "voiceover_words.json"));
+  // Timings saved for a new recording fit this copy too, but the film was not re-timed to that recording.
+  return last?.captions.status === "saved" ? {
+    status: "saved",
+    ...(wordCount !== undefined ? { wordCount } : {}),
+    message: savedTimingsMessage(wordCount ?? 0, true),
+  } : {
+    status: "kept",
+    ...(wordCount !== undefined ? { wordCount } : {}),
+    message: "This cleaned narration keeps the exact timing of the narration it replaces, so its word timings and captions.vtt were kept and still match. "
+      + "The film does not need re-timing.",
+  };
+}
+
+// Copies the narration and its timings to a folder of their own before they are replaced; null when the film had none.
+function keepEarlierNarration(pkgDir: string, destDir: string, takeKind: "long" | "short"): string | null {
+  const files = ["voiceover.wav", ...NARRATION_COMPANIONS].filter((name) => fs.existsSync(path.join(destDir, name)));
+  if (!files.length) return null;
+  const stamp = new Date().toISOString().replace(/[-:]/g, "").replace(/\.\d+Z$/, "Z");
+  const keepDir = path.join(pkgDir, "voice-booth", "replaced", `${stamp}-${takeKind}-${crypto.randomBytes(3).toString("hex")}`);
+  fs.mkdirSync(keepDir, { recursive: true });
+  for (const name of files) fs.copyFileSync(path.join(destDir, name), path.join(keepDir, name));
+  return keepDir;
+}
+
+// Attaches one take. The film is not touched until the words are ready; then everything changes in one go, so its narration never waits beside older timings.
+async function attachTake(opts: AttachRequest): Promise<VoiceBoothAttachResult> {
   const takeKind: "long" | "short" = opts.takeId.startsWith("long-") ? "long" : "short";
   const pkgDir = resolvePackageDir(opts.filmId);
   const takeDir = path.join(pkgDir, "voice-booth", "takes", opts.takeId);
   const master = path.join(takeDir, "master.wav");
-  if (!fs.existsSync(master)) throw new VoiceBoothTakeNotFoundError(`Take ${opts.takeId} was not found for ${opts.filmId}.`);
+  const requireTake = (): void => {
+    if (!fs.existsSync(master)) throw new VoiceBoothTakeNotFoundError(`Take ${opts.takeId} was not found for ${opts.filmId}.`);
+  };
+  requireTake();
 
   const destDir = takeKind === "long" ? pkgDir : path.join(pkgDir, "reel");
   const dest = path.join(destDir, "voiceover.wav");
   const rel = (file: string): string => path.relative(pkgDir, file).split(path.sep).join("/");
   const logPath = path.join(pkgDir, "voice-booth", "attach-log.jsonl");
-  const alreadyAttached = fs.existsSync(dest) && sameBytes(dest, master);
-  // A take cleaned from exactly this narration without any cut keeps its timing, so the timings beside it still fit,
-  // but only when those timing files belong to that narration: an earlier attach that left them out of date means they do not.
-  const lastHere = lastAttachFor(logPath, rel(dest));
-  const companionsFitDest = lastHere
-    ? lastHere.captions?.status === "saved" || lastHere.captions?.status === "kept"
-    : timingsNotOlderThanNarration(destDir, dest);
-  const timingKept = !alreadyAttached && companionsFitDest && cleanedFromCurrentNarration(takeDir, dest, master)
-    && NARRATION_COMPANIONS.every((name) => fs.existsSync(path.join(destDir, name)));
 
-  // The earlier narration and its timings are copied here, once, before anything in the film is replaced.
-  let keepDir: string | null = null;
-  if (!alreadyAttached) {
-    for (const name of ["voiceover.wav", ...NARRATION_COMPANIONS]) {
-      const file = path.join(destDir, name);
-      if (!fs.existsSync(file)) continue;
-      if (!keepDir) {
-        const stamp = new Date().toISOString().replace(/[-:]/g, "").replace(/\.\d+Z$/, "Z");
-        keepDir = path.join(pkgDir, "voice-booth", "replaced", `${stamp}-${takeKind}-${crypto.randomBytes(3).toString("hex")}`);
-        fs.mkdirSync(keepDir, { recursive: true });
+  let captions = await timingsThatFit(opts.takeId, takeDir, destDir, lastAttachFor(logPath, rel(dest)));
+  let words: TranscribedWord[] | undefined;
+  let failure: string | undefined;
+  if (!captions) {
+    try {
+      if (opts.align) words = await opts.align(master, await probeAudioDurationSecAsync(master));
+      else {
+        const heard = await wordsOfTake(takeDir, opts.recogniser);
+        if (heard && heard.masterSha256 !== sha256File(master)) throw new Error("The take changed while its words were recognised.");
+        words = heard?.words;
       }
-      fs.copyFileSync(file, path.join(keepDir, name));
+    } catch (err) {
+      failure = err instanceof Error ? err.message : String(err);
     }
+    // The take may have been deleted during the wait.
+    requireTake();
+  }
+
+  const alreadyAttached = fs.existsSync(dest) && sameBytes(dest, master);
+  const keepDir = alreadyAttached ? null : keepEarlierNarration(pkgDir, destDir, takeKind);
+  if (!alreadyAttached) {
     fs.mkdirSync(destDir, { recursive: true });
     const staging = `${dest}.attach-${process.pid}.tmp`;
     try {
@@ -611,54 +567,17 @@ export function attachVoiceBoothTake(
       fs.rmSync(staging, { force: true });
     }
   }
-
-  // A repeat attach whose timings this take already saved keeps them instead of aligning again.
-  const previous = alreadyAttached ? lastAttachFor(logPath, rel(dest)) : undefined;
-  const earlierTimings = previous?.takeId === opts.takeId
-    && (previous.captions?.status === "saved" || previous.captions?.status === "kept")
-    && NARRATION_COMPANIONS.every((name) => fs.existsSync(path.join(destDir, name)));
-
-  let captions: VoiceBoothCaptionStatus;
-  if (timingKept) {
-    const wordCount = countSavedWords(path.join(destDir, "voiceover_words.json"));
-    // Timings saved for a new recording fit this copy too, but the film was not re-timed to that recording.
-    captions = lastHere?.captions?.status === "saved" ? {
-      status: "saved",
-      ...(wordCount !== undefined ? { wordCount } : {}),
-      message: savedTimingsMessage(wordCount ?? 0, true),
-    } : {
-      status: "kept",
-      ...(wordCount !== undefined ? { wordCount } : {}),
-      message: "This cleaned narration keeps the exact timing of the narration it replaces, so its word timings and captions.vtt were kept and still match. "
-        + "The film does not need re-timing.",
-    };
-  } else if (earlierTimings && previous.captions.status === "kept") {
-    captions = previous.captions;
-  } else if (earlierTimings) {
-    const wordCount = previous.captions.wordCount ?? 0;
-    captions = { status: "saved", wordCount, message: savedTimingsMessage(wordCount, true) };
-  } else {
-    // Word timings for the new audio, from the existing local alignment code.
-    let words: TranscribedWord[] | undefined;
-    let failure: string | undefined;
-    try {
-      words = (opts.align ?? alignWithLocalWhisper)(master, probeAudioDurationSec(master));
-    } catch (err) {
-      failure = err instanceof Error ? err.message : String(err);
-    }
-    if (words && words.length > 0) {
-      fs.writeFileSync(path.join(destDir, "voiceover_words.json"), JSON.stringify({ words }, null, 2));
-      fs.writeFileSync(path.join(destDir, "captions.vtt"), buildCaptionsVtt(words));
-      captions = { status: "saved", wordCount: words.length, message: savedTimingsMessage(words.length, false) };
-    } else {
-      const reason = failure
-        ?? "No local speech recognizer (whisper-cli with a model) was found, so word timings were not made.";
-      captions = {
-        status: "out-of-date",
-        message: `Captions are out of date. ${reason} The film still has to be re-timed or rebuilt before its captions match the new narration.`,
-      };
-    }
+  if (words && words.length > 0) {
+    fs.writeFileSync(path.join(destDir, "voiceover_words.json"), JSON.stringify({ words }, null, 2));
+    fs.writeFileSync(path.join(destDir, "captions.vtt"), buildCaptionsVtt(words));
+    captions = { status: "saved", wordCount: words.length, message: savedTimingsMessage(words.length, false) };
   }
+  const reason = failure
+    ?? "No local speech recognizer (whisper-cli with a model) was found, so word timings were not made.";
+  captions ??= {
+    status: "out-of-date",
+    message: `Captions are out of date. ${reason} The film still has to be re-timed or rebuilt before its captions match the new narration.`,
+  };
 
   const result: VoiceBoothAttachResult = {
     filmId: opts.filmId,
@@ -672,6 +591,23 @@ export function attachVoiceBoothTake(
   fs.mkdirSync(path.dirname(logPath), { recursive: true });
   fs.appendFileSync(logPath, `${JSON.stringify({ at: new Date().toISOString(), ...result })}\n`);
   return result;
+}
+
+/** The last attach asked for on each film, so a film is only ever changed by one attach at a time. */
+const attaching = new Map<string, Promise<VoiceBoothAttachResult>>();
+
+/** Makes a processed take the film's narration: keeps whatever narration was there, saves word timings and captions.vtt for the new audio when a local recognizer exists, and says so when it does not. Attaches of one film run in turn. */
+export async function attachVoiceBoothTake(opts: AttachRequest): Promise<VoiceBoothAttachResult> {
+  if (!isSafeId(opts.filmId)) throw new Error("Invalid filmId");
+  if (typeof opts.takeId !== "string" || !TAKE_ID.test(opts.takeId)) throw new Error("Invalid takeId");
+  const run = (): Promise<VoiceBoothAttachResult> => attachTake(opts);
+  const mine = attaching.get(opts.filmId)?.then(run, run) ?? run();
+  attaching.set(opts.filmId, mine);
+  try {
+    return await mine;
+  } finally {
+    if (attaching.get(opts.filmId) === mine) attaching.delete(opts.filmId);
+  }
 }
 
 // Handles /api/voice-booth/split, /follow, /process, /clean-narration, /attach, and /audio/:filmId/:takeId/:file routes.
@@ -722,6 +658,7 @@ export function handleVoiceBoothRoute(
         .then(async (body: unknown) => {
           const { audioBase64, getReady } = (body ?? {}) as { audioBase64?: unknown; getReady?: unknown };
           if (getReady === true) {
+            setRecognitionAside();
             await getReadyToFollow();
             deps.sendJson(res, 200, { ready: true });
             return;
@@ -767,6 +704,7 @@ export function handleVoiceBoothRoute(
           ? payload.audioBase64.slice(payload.audioBase64.indexOf(",") + 1)
           : payload.audioBase64;
         const audioBuffer = Buffer.from(stripped, "base64");
+        setRecognitionAside();
         const result = await processVoiceBoothTake({
           filmId: payload.filmId,
           takeKind: payload.takeKind,
@@ -776,6 +714,7 @@ export function handleVoiceBoothRoute(
           useWhisper: payload.useWhisper !== false,
         });
         deps.sendJson(res, 200, result);
+        recogniseInBackground(takeFolder(result), deps.recogniser);
       })
       .catch((err: unknown) => {
         deps.sendJson(res, 400, { error: err instanceof Error ? err.message : String(err) });
@@ -795,11 +734,15 @@ export function handleVoiceBoothRoute(
           deps.sendJson(res, 400, { error: "Expected takeKind to be 'long' or 'short'." });
           return;
         }
-        deps.sendJson(res, 200, await cleanFilmNarration({
+        setRecognitionAside();
+        const result = await cleanFilmNarration({
           filmId: payload.filmId,
           takeKind: payload.takeKind,
           roomNoiseMode: payload.roomNoiseMode === "busy" ? "busy" : "quiet",
-        }));
+        });
+        deps.sendJson(res, 200, result);
+        // A copy that kept its timing normally keeps the film's words, so nothing has to be heard.
+        if (!result.metrics.cleanup.keptTiming) recogniseInBackground(takeFolder(result), deps.recogniser);
       })
       .catch((err: unknown) => {
         deps.sendJson(res, err instanceof VoiceBoothNarrationNotFoundError ? 404 : 400, {
@@ -811,7 +754,7 @@ export function handleVoiceBoothRoute(
 
   if (pathname === "/api/voice-booth/attach" && req.method === "POST") {
     void readJsonBody(req, 64 * 1024)
-      .then((body: unknown) => {
+      .then(async (body: unknown) => {
         const payload = body as { filmId?: unknown; takeId?: unknown };
         if (typeof payload.filmId !== "string" || !isSafeId(payload.filmId)) {
           deps.sendJson(res, 400, { error: "Expected a valid filmId." });
@@ -821,7 +764,7 @@ export function handleVoiceBoothRoute(
           deps.sendJson(res, 400, { error: "Expected a valid takeId." });
           return;
         }
-        deps.sendJson(res, 200, attachVoiceBoothTake({ filmId: payload.filmId, takeId: payload.takeId }));
+        deps.sendJson(res, 200, await attachVoiceBoothTake({ filmId: payload.filmId, takeId: payload.takeId, recogniser: deps.recogniser }));
       })
       .catch((err: unknown) => {
         deps.sendJson(res, err instanceof VoiceBoothTakeNotFoundError ? 404 : 400, {

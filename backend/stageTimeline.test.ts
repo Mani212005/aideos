@@ -128,7 +128,6 @@ test("stage geometry: projected vertex changes detect rotation with unchanged bo
   mesh.material.dispose();
 });
 
-// Applies the shared opacity cutoff to transparent Three materials used by stage geometry checks.
 test("stage geometry: transparent meshes follow the shared visibility cutoff", () => {
   const material = new MeshBasicMaterial({ transparent: true, opacity: 0.1 });
   const mesh = new Mesh(new BufferGeometry(), material);

@@ -49,7 +49,6 @@ const reelConfigSchema = z
 
 const deliveryConfigSchema = z.object({ endCard: endCardConfigSchema, reel: reelConfigSchema });
 
-export type ReelConfig = z.infer<typeof reelConfigSchema>;
 export type DeliveryConfig = z.infer<typeof deliveryConfigSchema>;
 
 // Validates the `endCard` and `reel` sections of a parsed aideos.config.json, filling defaults.
@@ -159,10 +158,4 @@ export function deliveryTimeline(
     totalFrames: to,
     cardWords,
   };
-}
-
-// Seconds one format's delivered video runs (story plus card).
-export function deliveredSeconds(film: Film, format: DeliveryFormat, options: { timeline?: TimedShot[]; config?: DeliveryConfig } = {}): number {
-  const delivery = deliveryTimeline(film, format, options);
-  return delivery.totalFrames / delivery.fps;
 }

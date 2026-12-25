@@ -1,7 +1,7 @@
 /**
- * File Description: Tests that the journeys CI shards cover every journey file exactly once, stay balanced within 10 percent, are deterministic, still assign a journey that has no weight, and that the workflow matrix, the evidence names and the single all-green check agree with the shard plan.
- * Inputs and outputs: the real backend/journeys/*.journey.ts files, scripts/ci.ts JOBS and .github/workflows/ci.yml -> assertions about the shard partition.
- * Used by: npm test (captain decision: journeys CI is sharded, every journey runs in exactly one shard).
+ * File Description: Tests that the CI shards of the journeys and unit jobs cover every test file and every other step exactly once, stay balanced, are deterministic, still assign a file that has no weight, and that the workflow matrices, the evidence names and the single all-green check agree with the shard plan.
+ * Inputs and outputs: the real test files, scripts/ci.ts JOBS and .github/workflows/ci.yml -> assertions about the shard partition.
+ * Used by: npm test (captain decision: CI is sharded, every test file runs in exactly one shard).
  */
 
 import test from "node:test";
@@ -10,36 +10,89 @@ import fs from "node:fs";
 import path from "node:path";
 import YAML from "yaml";
 import {
-  DEFAULT_WEIGHT_SECONDS,
   JOURNEY_WEIGHTS_SECONDS,
   SMOKE_ITEM,
+  UNIT_TESTS,
+  UNIT_WEIGHTS_SECONDS,
+  groupSeconds,
   listJourneyFiles,
+  listUnitFiles,
   parseShardSpec,
   partitionItems,
   planJourneyShard,
-  planShard,
+  planUnitShard,
+  type ShardPlan,
+  type ShardSpec,
 } from "./ciJourneyShards";
+import { expandPatterns } from "./bunTest";
 import { JOBS, TOOLCHAIN, parseArgs } from "./ci";
 import { testCommand } from "./toolchain";
 
 const ROOT = path.resolve(__dirname, "..");
-const SHARDS = 3;
+const UNIT_CHECKS = JOBS.find((j) => j.id === "unit")!.steps.filter((step) => step.forShard && step.name !== UNIT_TESTS).map((step) => step.name);
 
-/** Plans every shard of `total` over the journey files on disk (or the given list). */
-function planAll(total: number, files = listJourneyFiles(ROOT), weights = JOURNEY_WEIGHTS_SECONDS) {
-  return Array.from({ length: total }, (_, i) => planShard({ index: i + 1, total }, files, weights));
+/** How each sharded job is planned: its shard count in ci.yml, everything it must run, and its planner. */
+const SHARDED = {
+  journeys: { shards: 4, files: listJourneyFiles(ROOT), steps: [SMOKE_ITEM], plan: (shard: ShardSpec, files?: string[]) => planJourneyShard(shard, ROOT, files) },
+  unit: { shards: 2, files: listUnitFiles(ROOT), steps: UNIT_CHECKS, plan: (shard: ShardSpec, files?: string[]) => planUnitShard(shard, ROOT, UNIT_CHECKS, files) },
+};
+
+/** Plans every shard of `total` of one job over its files on disk (or the given list). */
+function planAll(job: keyof typeof SHARDED, total: number = SHARDED[job].shards, files?: string[]): ShardPlan[] {
+  return Array.from({ length: total }, (_, i) => SHARDED[job].plan({ index: i + 1, total }, files));
 }
 
-test("every real journey file runs in exactly one shard, for 1 to 6 shards", () => {
-  const files = listJourneyFiles(ROOT);
-  assert.ok(files.length >= 20, `expected the real journey list, found ${files.length}`);
-  for (let total = 1; total <= 6; total++) {
-    const plans = planAll(total, files);
-    const placed = plans.flatMap((p) => p.journeyFiles);
-    assert.deepEqual([...placed].sort(), files, `${total} shards must run every journey file once and only once`);
-    assert.equal(new Set(placed).size, placed.length, `${total} shards must be disjoint`);
-    assert.equal(plans.filter((p) => p.runsSmoke).length, 1, `${total} shards must run the studio smoke step exactly once`);
-  }
+for (const job of ["journeys", "unit"] as const) {
+  const { files, steps } = SHARDED[job];
+
+  test(`${job}: every test file and every other step runs in exactly one shard, for 1 to 8 shards`, () => {
+    assert.ok(files.length >= 50, `expected the real list, found ${files.length}`);
+    for (let total = 1; total <= 8; total++) {
+      const plans = planAll(job, total);
+      assert.deepEqual(plans.flatMap((p) => p.files).sort(), [...files].sort(), `${total} shards must run every file once and only once`);
+      assert.deepEqual(plans.flatMap((p) => p.steps).sort(), [...steps].sort(), `${total} shards must run every other step once and only once`);
+    }
+  });
+
+  test(`${job}: a file added without a weight is still assigned to one shard`, () => {
+    const added = [...files, "backend/journeys/j99_brand_new.journey.ts"];
+    assert.deepEqual(planAll(job, undefined, added).flatMap((p) => p.files).sort(), added.sort());
+  });
+
+  test(`${job}: the planned shards finish within 10 percent of each other`, () => {
+    const seconds = planAll(job).map((p) => p.plannedSeconds);
+    const spread = (Math.max(...seconds) - Math.min(...seconds)) / Math.max(...seconds);
+    assert.ok(spread <= 0.1, `shards planned ${seconds.map(Math.round).join(", ")} s: spread ${(spread * 100).toFixed(1)}%`);
+  });
+
+  test(`${job}: the plan is the same whatever the order of the input`, () => {
+    assert.deepEqual(planAll(job, undefined, [...files].reverse()), planAll(job));
+  });
+}
+
+test("the unit file list is the same set the unit step's globs select", () => {
+  const step = JOBS.find((j) => j.id === "unit")!.steps.find((s) => s.name === UNIT_TESTS)!;
+  const globs = step.cmd.filter((arg) => arg.includes("**"));
+  assert.deepEqual(listUnitFiles(ROOT), expandPatterns(globs, ROOT).map((f) => path.relative(ROOT, f).split(path.sep).join("/")).sort());
+  assert.equal(globs.length, 2);
+});
+
+test("every committed unit weight names a unit test file or a step of the unit job", () => {
+  const known = new Set([...SHARDED.unit.files, ...UNIT_CHECKS]);
+  for (const key of Object.keys(UNIT_WEIGHTS_SECONDS)) assert.ok(known.has(key), `weight for a file or step that does not exist: ${key}`);
+  for (const step of UNIT_CHECKS) assert.ok(step in UNIT_WEIGHTS_SECONDS, `step without a weight: ${step}`);
+});
+
+test("every step of a sharded job is a set-up step or belongs to the shard plan", () => {
+  const everyShard = JOBS.filter((j) => j.planShard).flatMap((j) => j.steps.filter((s) => !s.forShard).map((s) => s.name));
+  assert.deepEqual([...new Set(everyShard)], ["warm the system Chrome (first launch on a fresh runner)"]);
+});
+
+test("a group takes its lone files one by one and its parallel files side by side", () => {
+  assert.equal(groupSeconds([{ id: "a", weight: 10 }, { id: "b", weight: 5 }]), 15);
+  assert.equal(groupSeconds([{ id: "a", weight: 10 }, { id: "b", weight: 30, parallel: true }, { id: "c", weight: 30, parallel: true }]), 49);
+  assert.equal(groupSeconds(Array.from({ length: 5 }, (_, i) => ({ id: String(i), weight: 30, parallel: true }))), 50);
+  assert.equal(groupSeconds([{ id: "a", weight: 30, parallel: true }]), 30);
 });
 
 test("the journey file list is the same set the journey glob selects", () => {
@@ -51,38 +104,12 @@ test("the journey file list is the same set the journey glob selects", () => {
   assert.deepEqual(listJourneyFiles(ROOT), onDisk);
 });
 
-test("a journey added without a weight is still assigned to one shard and costed at the default", () => {
-  const files = [...listJourneyFiles(ROOT), "backend/journeys/j99_brand_new.journey.ts"];
-  const plans = planAll(SHARDS, files);
-  const owners = plans.filter((p) => p.journeyFiles.includes("backend/journeys/j99_brand_new.journey.ts"));
-  assert.equal(owners.length, 1);
-  assert.deepEqual(plans.flatMap((p) => p.journeyFiles).sort(), [...files].sort());
-  const total = plans.reduce((sum, p) => sum + p.plannedSeconds, 0);
-  const known = Object.values(JOURNEY_WEIGHTS_SECONDS).reduce((a, b) => a + b, 0);
-  assert.equal(total, known + DEFAULT_WEIGHT_SECONDS);
-});
-
 test("every committed weight names a journey file or the smoke step, and every journey file has a weight", () => {
   const files = listJourneyFiles(ROOT).map((f) => f.replace("backend/journeys/", ""));
   for (const key of Object.keys(JOURNEY_WEIGHTS_SECONDS)) {
     assert.ok(key === SMOKE_ITEM || files.includes(key), `weight for a journey that does not exist: ${key}`);
   }
   for (const file of files) assert.ok(file in JOURNEY_WEIGHTS_SECONDS, `journey without a measured weight: ${file}`);
-});
-
-test("the planned shards finish within 10 percent of each other", () => {
-  const seconds = planAll(SHARDS).map((p) => p.plannedSeconds);
-  const spread = (Math.max(...seconds) - Math.min(...seconds)) / Math.max(...seconds);
-  assert.ok(spread <= 0.1, `shards planned ${seconds.join(", ")} s: spread ${(spread * 100).toFixed(1)}%`);
-});
-
-test("the plan is deterministic: the same input always gives the same shards, whatever the order of the input", () => {
-  const files = listJourneyFiles(ROOT);
-  const forward = planAll(SHARDS, files).map((p) => p.journeyFiles);
-  const again = planAll(SHARDS, files).map((p) => p.journeyFiles);
-  const reversed = planAll(SHARDS, [...files].reverse()).map((p) => p.journeyFiles);
-  assert.deepEqual(again, forward);
-  assert.deepEqual(reversed, forward);
 });
 
 test("partitionItems places longest first, ties to the lowest shard, and refuses more shards than items", () => {
@@ -116,22 +143,25 @@ test("--shard accepts only index/total with 1 <= index <= total, and only on a n
   assert.equal(parseArgs(["journeys"]).shard, undefined);
 });
 
-test("a sharded journeys job runs only its files and its smoke share; an empty shard is skipped, never widened to every test", () => {
-  const job = JOBS.find((j) => j.id === "journeys")!;
-  const tests = job.steps.find((s) => s.name === "journey tests")!;
-  const smoke = job.steps.find((s) => s.name === "studio smoke and scrub")!;
-  const plans = Array.from({ length: SHARDS }, (_, i) => planJourneyShard({ index: i + 1, total: SHARDS }, ROOT));
-  for (const plan of plans) {
-    const sharded = tests.forShard!(plan);
-    assert.deepEqual(sharded.cmd, testCommand(TOOLCHAIN, plan.journeyFiles), "a shard runs exactly its own files with the active toolchain's test command");
-    assert.equal(sharded.todoCases, true, "unfinished journey cases must still fail a shard");
-    assert.equal(sharded.skip?.() ?? null, null);
-    assert.equal(smoke.forShard!(plan).skip?.() == null, plan.runsSmoke);
+test("a shard runs only its files and its steps; an empty shard is skipped, never widened to every test", () => {
+  for (const [id, testStep] of [["journeys", "journey tests"], ["unit", UNIT_TESTS]] as const) {
+    const job = JOBS.find((j) => j.id === id)!;
+    const tests = job.steps.find((s) => s.name === testStep)!;
+    const plans = Array.from({ length: SHARDED[id].shards }, (_, i) => job.planShard!({ index: i + 1, total: SHARDED[id].shards }));
+    for (const plan of plans) {
+      const sharded = tests.forShard!(plan);
+      assert.deepEqual(sharded.cmd, testCommand(TOOLCHAIN, plan.files), "a shard runs exactly its own files with the active toolchain's test command");
+      assert.equal(sharded.todoCases, true, "unfinished cases must still fail a shard");
+      assert.equal(sharded.skip?.() ?? null, null);
+    }
+    for (const name of SHARDED[id].steps) {
+      const step = job.steps.find((s) => s.name === name)!;
+      const skipped = plans.filter((p) => /runs in another shard/.test(step.forShard!(p).skip?.() ?? ""));
+      assert.equal(skipped.length, plans.length - 1, `${name} runs in exactly one shard`);
+    }
+    assert.match(tests.forShard!({ ...plans[0], files: [] }).skip!() ?? "", /no test files are planned/);
+    assert.ok(tests.cmd.some((arg) => arg.includes("**")), "an unsharded run still selects every file by glob");
   }
-  assert.equal(plans.filter((p) => smoke.forShard!(p).skip?.() == null).length, 1, "the smoke step runs in exactly one shard");
-  const empty = tests.forShard!({ ...plans[0], journeyFiles: [] });
-  assert.match(empty.skip!() ?? "", /no journey files are planned/);
-  assert.ok(tests.cmd.includes("backend/journeys/**/*.journey.ts"), "an unsharded run still selects every journey by glob");
 });
 
 interface WorkflowJob {
@@ -142,23 +172,23 @@ interface WorkflowJob {
   steps?: { name?: string; run?: string; with?: { name?: string } }[];
 }
 
-test("ci.yml runs the journeys as matrix shards 1..N derived from the matrix, with per-shard evidence, no retries and the unchanged timeout", () => {
+test("ci.yml runs each sharded job as matrix shards 1..N derived from the matrix, with per-shard evidence, no retries and the unchanged timeouts", () => {
   const ci = YAML.parse(fs.readFileSync(path.join(ROOT, ".github/workflows/ci.yml"), "utf8")) as { jobs: Record<string, WorkflowJob> };
-  const journeys = ci.jobs.journeys;
-  const shards = journeys.strategy?.matrix?.shard ?? [];
-  assert.ok(shards.length >= 2, "the journeys job must be a matrix of at least 2 shards");
-  assert.deepEqual(shards, shards.map((_, i) => i + 1), "the matrix must be exactly 1..N so no shard index is missing or repeated");
-  assert.equal(journeys.strategy?.["fail-fast"], false, "a failing shard must not cancel the others");
-  assert.equal(journeys["timeout-minutes"], 30, "the journeys timeout is unchanged");
-  const run = journeys.steps?.find((s) => s.name === "Journeys")?.run ?? "";
-  const lines = run.split("\n").map((line) => line.trim());
-  // Both toolchain forms (scripts/toolchain.ts) must take the shard index and total from the matrix itself.
-  for (const form of ["bun scripts/ci.ts journeys", "npx tsx scripts/ci.ts journeys"]) {
-    assert.ok(lines.includes(`${form} --shard \${{ matrix.shard }}/\${{ strategy.job-total }}`), `the ${form.split(" ")[0]} form must take the shard total from the matrix itself`);
+  for (const [id, stepName, timeout] of [["journeys", "Journeys", 30], ["unit", "Unit and feature tests", 20]] as const) {
+    const job = ci.jobs[id];
+    assert.deepEqual(job.strategy?.matrix?.shard, Array.from({ length: SHARDED[id].shards }, (_, i) => i + 1), `the ${id} matrix must be exactly 1..${SHARDED[id].shards}, the count the balance is tested at`);
+    assert.equal(job.strategy?.["fail-fast"], false, "a failing shard must not cancel the others");
+    assert.equal(job["timeout-minutes"], timeout, `the ${id} timeout is unchanged`);
+    assert.match(job.name ?? "", /\$\{\{ matrix\.shard \}\}/, "each leg shows its shard in the job name");
+    const lines = (job.steps?.find((s) => s.name === stepName)?.run ?? "").split("\n").map((line) => line.trim());
+    // Both toolchain forms (scripts/toolchain.ts) must take the shard index and total from the matrix itself.
+    for (const form of [`bun scripts/ci.ts ${id}`, `npx tsx scripts/ci.ts ${id}`]) {
+      assert.ok(lines.includes(`${form} --shard \${{ matrix.shard }}/\${{ strategy.job-total }}`), `${form} must take the shard total from the matrix itself`);
+    }
   }
+  const journeys = ci.jobs.journeys;
   const upload = journeys.steps?.find((s) => s.name === "Keep failing frames and reports");
   assert.equal(upload?.with?.name, "journeys-evidence-${{ matrix.shard }}", "each shard uploads under its own artifact name");
-  assert.match(journeys.name ?? "", /\$\{\{ matrix\.shard \}\}/, "each leg shows its shard in the job name");
   assert.doesNotMatch(fs.readFileSync(path.join(ROOT, ".github/workflows/ci.yml"), "utf8"), /nick-fields\/retry|attempt_limit/, "no retry action");
 });
 

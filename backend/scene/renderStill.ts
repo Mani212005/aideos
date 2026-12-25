@@ -53,9 +53,6 @@ export function renderFrameSvgMarkup(frame: CompiledFrame, options: RenderStillO
 
 /**
  * Renders a CompiledFrame into a true PNG image file on disk at the requested pixel size.
- * @param frame Compiled frame data.
- * @param outputPath Target PNG output path.
- * @param options Render size and asset sources.
  */
 export function renderFrameStill(
   frame: CompiledFrame,

@@ -93,8 +93,3 @@ export function rgbTupleToHex(rgb: readonly [number, number, number]): string {
   const part = (v: number) => Math.max(0, Math.min(255, Math.round(v * 255))).toString(16).padStart(2, "0");
   return `#${part(rgb[0])}${part(rgb[1])}${part(rgb[2])}`;
 }
-
-// Finds a Cinema look preset by id, returning undefined when unknown.
-export function findCinemaLookPreset(id: string): CinemaLookPreset | undefined {
-  return CINEMA_LOOK_PRESETS.find((preset) => preset.id === id);
-}

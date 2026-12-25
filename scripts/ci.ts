@@ -19,7 +19,7 @@ import { spawnSyncBounded } from "../backend/proc";
 import fs from "node:fs";
 import path from "node:path";
 import { findChromeBinary } from "../backend/scene/chromeBinary";
-import { parseShardSpec, planJourneyShard, type ShardPlan, type ShardSpec } from "./ciJourneyShards";
+import { SMOKE_ITEM, UNIT_TESTS, UNIT_TEST_GLOBS, parseShardSpec, planJourneyShard, planUnitShard, type ShardPlan, type ShardSpec } from "./ciJourneyShards";
 import { activeToolchain, pick, testCommand, withTestReport, type Toolchain } from "./toolchain";
 
 const ROOT = repositoryRoot;
@@ -39,7 +39,7 @@ export interface CiStep {
   todoCases?: boolean;
   /** A reason this step does not apply here (reported as skipped, never as a pass). */
   skip?: () => string | null;
-  /** Makes this step the part of itself that one shard runs (only the journeys job has sharded steps). */
+  /** Makes this step the part of itself that one shard runs (only the unit and journeys jobs have sharded steps). */
   forShard?: (plan: ShardPlan) => CiStep;
 }
 
@@ -48,6 +48,8 @@ export interface CiJob {
   id: string;
   title: string;
   steps: CiStep[];
+  /** Plans one shard of the job; absent when the job cannot be split. */
+  planShard?: (shard: ShardSpec) => ShardPlan;
 }
 
 /** The outcome of one step. */
@@ -101,6 +103,26 @@ const cargoMissing = (): string | null =>
     ? null
     : "cargo is not installed (see https://rustup.rs); CI always runs it";
 
+/** Makes a step run only in the shard that owns `item` (its own name unless given); every other shard reports it skipped. */
+function oneShard(step: CiStep, item: string = step.name): CiStep {
+  return {
+    ...step,
+    forShard: (plan) => (plan.steps.includes(item) ? step : { ...step, skip: () => `runs in another shard (this is ${plan.shard.index}/${plan.shard.total})` }),
+  };
+}
+
+/** Makes a test step run only its shard's files; a shard with none is skipped, never widened (a bare test runner would run everything). */
+function shardFiles(step: CiStep, toolchain: Toolchain): CiStep {
+  return {
+    ...step,
+    forShard: (plan) => ({
+      ...step,
+      cmd: testCommand(toolchain, plan.files),
+      skip: () => (plan.files.length ? null : `no test files are planned for shard ${plan.shard.index}/${plan.shard.total}`),
+    }),
+  };
+}
+
 /** Every job for one toolchain. Add a step here (both its bun and its npm form) and it runs in CI, in the local validation tool and for contributors. */
 export function jobsFor(toolchain: Toolchain): CiJob[] {
   /** A step command in its npm form and its bun form; the active toolchain picks one. The npm forms never run a
@@ -114,44 +136,23 @@ export function jobsFor(toolchain: Toolchain): CiJob[] {
     skip: () => (findChromeBinary() || inCi() ? null : "no Chrome installed; CI always runs it"),
   };
 
-  /** The journey tests. In a shard it runs only that shard's files; a shard with none is skipped, never widened (a bare test runner would run everything). */
-  const journeyTestsStep: CiStep = {
+  const journeyTestsStep = shardFiles({
     name: "journey tests",
     cmd: testCommand(toolchain, ["backend/journeys/**/*.journey.ts"]),
     // The studio journeys (backend/journeys/j3_studio_edit.journey.ts) need Chrome: under CI a missing one fails, never skips.
     env: { npm_config_loglevel: "silent", ...(inCi() ? { AIDEOS_SMOKE_REQUIRED: "1" } : {}) },
     todoCases: true,
-    forShard: (plan) => ({
-      ...journeyTestsStep,
-      forShard: undefined,
-      cmd: testCommand(toolchain, plan.journeyFiles),
-      skip: () => (plan.journeyFiles.length ? null : `no journey files are planned for shard ${plan.shard.index}/${plan.shard.total}`),
-    }),
-  };
+  }, toolchain);
 
-  /** The studio smoke check. In a shard it runs only where the plan put it; every other shard reports it skipped. */
-  const studioSmokeStep: CiStep = {
-    name: "studio smoke and scrub",
+  const studioSmokeStep = oneShard({
+    name: SMOKE_ITEM,
     cmd: cmd(["npx", "tsx", "scripts/smoke_studio.ts"], ["bun", "scripts/smoke_studio.ts"]),
     env: inCi() ? { AIDEOS_SMOKE_REQUIRED: "1" } : {},
-    forShard: (plan) => ({
-      ...studioSmokeStep,
-      forShard: undefined,
-      skip: () => (plan.runsSmoke ? null : `runs in another shard (this is ${plan.shard.index}/${plan.shard.total})`),
-    }),
-  };
+  });
 
   /** Regenerates the files the journey tests may have left changed (what the `presmoke:studio` pre-hook does), in the shard that runs the smoke. */
   const ensureGeneratedCmd = cmd(["npx", "tsx", "scripts/ensure_generated.ts"], ["bun", "scripts/ensure_generated.ts"]);
-  const ensureGeneratedBeforeSmokeStep: CiStep = {
-    name: "ensure generated files",
-    cmd: ensureGeneratedCmd,
-    forShard: (plan) => ({
-      name: "ensure generated files",
-      cmd: ensureGeneratedCmd,
-      skip: () => (plan.runsSmoke ? null : `runs in another shard (this is ${plan.shard.index}/${plan.shard.total})`),
-    }),
-  };
+  const ensureGeneratedBeforeSmokeStep = oneShard({ name: "ensure generated files", cmd: ensureGeneratedCmd }, SMOKE_ITEM);
 
   /** The editor build: one npm script on the npm path; on the bun path its two commands run on the Bun runtime in editor/ (no npm pre-hook). */
   const editorBuildSteps: CiStep[] = toolchain === "bun"
@@ -160,6 +161,33 @@ export function jobsFor(toolchain: Toolchain): CiJob[] {
         { name: "editor build (vite build)", cmd: ["bun", "x", "--bun", "--no-install", "vite", "build"], cwd: "editor" },
       ]
     : [{ name: "editor build (tsc -b plus vite)", cmd: ["npm", "--prefix", "editor", "run", "build"] }];
+
+  /** The unit job after its test files: each check runs whole, in one shard. */
+  const unitChecks: CiStep[] = [
+    {
+      name: "native render IR and renderer (cargo test)",
+      cmd: ["cargo", "test", "--locked", "--manifest-path", "native/Cargo.toml"],
+      skip: cargoMissing,
+    },
+    {
+      name: "validate hello-scene",
+      cmd: cmd(["npm", "run", "validate", "--silent", "--", "examples/hello-scene/film.json"], ["bun", "scripts/validate_film.ts", "examples/hello-scene/film.json"]),
+    },
+    {
+      name: "design:check fixtures",
+      cmd: cmd(["npm", "run", "design:check", "--silent", "--", "--all"], ["bun", "backend/cli.ts", "design-check", "--all"]),
+      env: { AIDEOS_VIDEOS_DIR: "test_fixtures/packages" },
+    },
+    {
+      name: "eval:look (every committed look plan parses)",
+      cmd: cmd(
+        ["npx", "tsx", "backend/eval/lookEval.ts", "--plans", "test_fixtures/packages", "--min", "0"],
+        ["bun", "backend/eval/lookEval.ts", "--plans", "test_fixtures/packages", "--min", "0"],
+      ),
+    },
+    { name: "eval:visuals", cmd: cmd(["npx", "tsx", "backend/eval/shotVisualEval.ts"], ["bun", "backend/eval/shotVisualEval.ts"]) },
+    { name: "performance:check", cmd: cmd(["npx", "tsx", "scripts/performance_check.ts"], ["bun", "scripts/performance_check.ts"]) },
+  ];
 
   return [
     {
@@ -188,41 +216,17 @@ export function jobsFor(toolchain: Toolchain): CiJob[] {
     {
       id: "unit",
       title: "Unit and feature tests, fixture design checks, evals",
+      planShard: (shard) => planUnitShard(shard, ROOT, unitChecks.map((step) => step.name)),
       steps: [
         warmChromeStep,
-        {
-          name: "unit and feature tests",
-          cmd: testCommand(toolchain, ["backend/**/*.test.ts", "scripts/**/*.test.ts"]),
-          todoCases: true,
-        },
-        {
-          name: "native render IR and renderer (cargo test)",
-          cmd: ["cargo", "test", "--locked", "--manifest-path", "native/Cargo.toml"],
-          skip: cargoMissing,
-        },
-        {
-          name: "validate hello-scene",
-          cmd: cmd(["npm", "run", "validate", "--silent", "--", "examples/hello-scene/film.json"], ["bun", "scripts/validate_film.ts", "examples/hello-scene/film.json"]),
-        },
-        {
-          name: "design:check fixtures",
-          cmd: cmd(["npm", "run", "design:check", "--silent", "--", "--all"], ["bun", "backend/cli.ts", "design-check", "--all"]),
-          env: { AIDEOS_VIDEOS_DIR: "test_fixtures/packages" },
-        },
-        {
-          name: "eval:look (every committed look plan parses)",
-          cmd: cmd(
-            ["npx", "tsx", "backend/eval/lookEval.ts", "--plans", "test_fixtures/packages", "--min", "0"],
-            ["bun", "backend/eval/lookEval.ts", "--plans", "test_fixtures/packages", "--min", "0"],
-          ),
-        },
-        { name: "eval:visuals", cmd: cmd(["npx", "tsx", "backend/eval/shotVisualEval.ts"], ["bun", "backend/eval/shotVisualEval.ts"]) },
-        { name: "performance:check", cmd: cmd(["npx", "tsx", "scripts/performance_check.ts"], ["bun", "scripts/performance_check.ts"]) },
+        shardFiles({ name: UNIT_TESTS, cmd: testCommand(toolchain, UNIT_TEST_GLOBS), todoCases: true }, toolchain),
+        ...unitChecks.map((step) => oneShard(step)),
       ],
     },
     {
       id: "journeys",
       title: "Headless user journeys: character and Three-stage checks, real pipeline, real render, real studio",
+      planShard: (shard) => planJourneyShard(shard, ROOT),
       steps: [
         warmChromeStep,
         journeyTestsStep,
@@ -352,16 +356,16 @@ function banner(text: string, open: boolean): void {
   else if (open) console.log(`\n=== ${text}`);
 }
 
-/** One line per file of a shard plan, for the console and the job summary, so a reader can see what this shard ran. */
-export function describeShardPlan(plan: ShardPlan): string {
-  const files = plan.journeyFiles.map((f) => `  - ${f}`).join("\n");
+/** One line per file and step of a shard plan, for the console and the job summary, so a reader can see what this shard ran. */
+export function describeShardPlan(job: string, plan: ShardPlan): string {
+  const { index, total } = plan.shard;
   return [
-    `journeys shard ${plan.shard.index}/${plan.shard.total}: ${plan.journeyFiles.length} journey file(s)${plan.runsSmoke ? " and the studio smoke step" : ""}, planned ${plan.plannedSeconds} s`,
-    files,
+    `${job} shard ${index}/${total}: ${plan.files.length} test file(s), ${plan.steps.length} other step(s), planned ${Math.round(plan.plannedSeconds)} s`,
+    ...[...plan.files, ...plan.steps].map((name) => `  - ${name}`),
   ].join("\n");
 }
 
-/** Runs the named jobs in order and returns every step result. `bail` stops at the first failure; `shard` runs one shard of the journeys job. */
+/** Runs the named jobs in order and returns every step result. `bail` stops at the first failure; `shard` runs one shard of a job that can be split. */
 export async function runJobs(ids: string[], options: { bail?: boolean; shard?: ShardSpec } = {}): Promise<StepResult[]> {
   const results: StepResult[] = [];
   for (const id of ids) {
@@ -369,9 +373,9 @@ export async function runJobs(ids: string[], options: { bail?: boolean; shard?: 
     if (!job) throw new Error(`unknown job "${id}"; valid jobs: ${JOBS.map((j) => j.id).join(", ")}`);
     let plan: ShardPlan | null = null;
     if (options.shard) {
-      if (!job.steps.some((s) => s.forShard)) throw new Error(`job "${id}" cannot be sharded; --shard applies to the journeys job only`);
-      plan = planJourneyShard(options.shard, ROOT);
-      console.log(`[ci] ${describeShardPlan(plan)}`);
+      if (!job.planShard) throw new Error(`job "${id}" cannot be sharded; --shard applies to the unit and journeys jobs only`);
+      plan = job.planShard(options.shard);
+      console.log(`[ci] ${describeShardPlan(id, plan)}`);
     }
     for (const step of job.steps) {
       const runnable = plan && step.forShard ? step.forShard(plan) : step;
@@ -417,7 +421,7 @@ async function main(): Promise<void> {
   const table = summaryTable(results);
   console.log(`\n${table}\n`);
   if (environment.GITHUB_STEP_SUMMARY) {
-    const heading = shard ? `**${describeShardPlan(planJourneyShard(shard, ROOT)).split("\n")[0]}**\n\n` : "";
+    const heading = shard ? `**${named.join(", ")} shard ${shard.index}/${shard.total}**\n\n` : "";
     fs.appendFileSync(environment.GITHUB_STEP_SUMMARY, `${heading}${table}\n`);
   }
   // Skipped tests are never a pass line: a warning annotation, a note in the job summary, exit code still 0.
