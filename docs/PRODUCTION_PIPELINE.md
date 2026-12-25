@@ -426,8 +426,7 @@ bun run backend -- direct "Why attention scales quadratically" --broll --formats
 ```
 
 `aideos direct "<prompt>"` does the same from the CLI launcher. Both stop at a draft after `assemble`;
-add `--final-export` only when the user explicitly asked for the final mp4s. See docs/DIRECTOR_GUIDE.md section 4
-for the details; the plan is always model-driven, so there is no canned screenplay in the path.
+add `--final-export` only when the user explicitly asked for the final mp4s. The plan is always model-driven, so there is no canned screenplay in the path.
 
 ## Narration
 
@@ -465,7 +464,7 @@ changes the narration length by more than 0.05 s fails, and the narration is pub
 and both checks pass; the Studio `/api/generate-voiceover` route runs the same `verifyAndPublishNarration` step and returns its
 `cleanup`, `flowCheck` and `pronunciationCheck` reports in the 200 response (and in `narration.json` for the cloned voice). The
 default pause is 170 ms between narration segments and 750 ms before a segment that opens a new
-chapter (the [house pace](GOOD_VIDEO.md#house-pace) gaps, `HOUSE_PACE` in `src/dl/pacingProfile.ts`). For tagged screenplays, chapter boundaries are inferred from narration-bearing sections;
+chapter (the house pace gaps, `HOUSE_PACE` in `src/dl/pacingProfile.ts`). For tagged screenplays, chapter boundaries are inferred from narration-bearing sections;
 scene-film voiceover beats can provide chapter names explicitly. Both pause lengths and explicit
 chapter-start flags can be overridden through the audio options. The longer chapter breath gives
 later music changes room to land between spoken lines. The assembled audio is then normalized to
@@ -528,7 +527,7 @@ film narrated by another voice is not built or rendered. Only the captain may al
 
 Other backends exist only for the captain's explicit choice. Kokoro-82M runs locally through ONNX with no
 API key and is configured with a default pace multiplier of 1.05 (`DEFAULT_KOKORO_SPEED`:
-the smallest 0.05 step whose fixture take clears the [house pace](GOOD_VIDEO.md#house-pace) wpm floor, measured; `AIDEOS_TTS_SPEED` or `--speed` overrides);
+the smallest 0.05 step whose fixture take clears the house pace wpm floor, measured; `AIDEOS_TTS_SPEED` or `--speed` overrides);
 `AIDEOS_TTS` or the `ttsBackend` option pins `kokoro`, `google`, `say` or the offline `tone`
 placeholder instead. A backend without its own speaking-rate setting (`vcd`, `google`, `say`, `tone`) is
 re-paced to the house narration rate line by line with a pitch-preserving time-stretch (`timeStretch` in

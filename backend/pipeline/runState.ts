@@ -4,14 +4,14 @@
  * replaced, and a stage left `running` by a dead process is closed as interrupted while a stage owned
  * by a live run is refused as already in flight.
  * Inputs and outputs: slug, title and run id -> RunState plus notices; RunState -> run-state.json.
- * Used by: backend/pipeline/run.ts.
+ * Used by: backend/pipeline/run.ts, backend/pipeline/director.ts.
  */
 
 import fs from "fs";
 import path from "path";
 import { packageDir } from "./filmStore";
 import { applyStageEvent } from "./runMachine";
-import { productionControlsSchema } from "../../src/dl/productionControls";
+import { productionControlsSchema, type ProductionControls } from "../../src/dl/productionControls";
 import { PRODUCTION_STAGES, ProductionError, type BrollClip, type RenderedOutput, type RunState, type StageRecord } from "./types";
 
 const STATES = new Set(["pending", "running", "done", "failed", "needs_input"]);
@@ -69,6 +69,15 @@ export function saveRunState(state: RunState): void {
   const temp = `${file}.${process.pid}.tmp`;
   fs.writeFileSync(temp, JSON.stringify(state, null, 2), "utf8");
   fs.renameSync(temp, file);
+}
+
+/** The production controls a resumed run goes on with. Undefined when nothing usable is saved, as loadRunState then starts afresh. */
+export function savedProductionControls(slug: string): ProductionControls | undefined {
+  try {
+    return productionControlsSchema.safeParse(JSON.parse(fs.readFileSync(runStatePath(slug), "utf8")).production).data;
+  } catch {
+    return undefined;
+  }
 }
 
 /** What loading found: the state to run on and anything the caller should tell the user. */

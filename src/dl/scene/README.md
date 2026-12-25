@@ -234,8 +234,8 @@ plate, a generated object or a supplied exhibit original, which also carries `ex
 is the asset id, so its clips (`translateX`, `translateY`, `scale`, `scaleX`, `scaleY`, `rotate`, `opacity`; never
 `drawOn`) drive it exactly as they drive an SVG element. SceneView reads each picture's URL from `rasterUrls`
 (keyed by `src`): still renders pass the `file://` URLs `loadSceneAssets` returns. The native renderer draws the same
-picture from the `/3` Render IR (docs/NATIVE_RENDERER.md, "Pictures"). The rules of the format are in
-docs/GOOD_VIDEO.md, "Pictures" and "Supplied pictures (exhibits)".
+picture from the `/3` Render IR (docs/NATIVE_RENDERER.md, "Pictures"). The design check
+states the rules of the format (`backend/designCheck/pictures.ts`, `backend/designCheck/exhibits.ts`).
 
 ## Determinism
 

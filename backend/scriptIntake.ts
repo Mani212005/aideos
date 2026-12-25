@@ -828,8 +828,8 @@ export interface DirectorTaskOptions {
 export function generateAgentPrompt(opts: DirectorTaskOptions): string {
   const title = opts.filmTitle || opts.projectId;
   return `Direct the explainer video for "${title}" (${opts.projectId}):
-1. **Look task first:** read videos/${opts.projectId}/design/LOOK_BRIEF.md, docs/DIRECTOR_GUIDE.md, the screenplay and film. Write design/look.json and run \`aideos look check ${opts.projectId}\` until PASS.
-2. **Design task second:** read design/LOOK.md and design/BRIEF.md, then author design/design.json and its SVG artwork to follow the checked treatment and cast on one persistent scene stage.
+1. **Look task first:** read videos/${opts.projectId}/design/LOOK_BRIEF.md, the screenplay and film. Write design/look.json and run \`aideos look check ${opts.projectId}\` until PASS.
+2. **Design task second:** read design/LOOK.md and design/BRIEF.md, then author design/design.json and its SVG artwork to follow the checked treatment and cast.
 3. Run \`aideos design build ${opts.projectId}\`, then \`npm run validate:film videos/${opts.projectId}/film.json\` until both pass.
 4. ${STORY_SCRIPT_RULES}`;
 }
@@ -844,12 +844,11 @@ export function generateDirectorTaskDocument(opts: DirectorTaskOptions): string 
   return `# 🎬 Aideos Creative Director Directive: ${title}
 
 The screenplay narration spine for **${title}** has been compiled (${shots} shots, ${duration} runtime, ${words} spoken words).
-As the Creative Director, your mission is to transform this structure into a captivating, visually stunning explainer video.
+Give it its picture. The look brief says how.
 
 ---
 
 ## 📋 Key Files & References:
-- **Director Guide**: [\`docs/DIRECTOR_GUIDE.md\`](docs/DIRECTOR_GUIDE.md) (Directing principles, visual rhythm, and pacing invariants)
 - **Active Film JSON**: [\`videos/${opts.projectId}/film.json\`](videos/${opts.projectId}/film.json)
 - **Screenplay / Narration**: [\`videos/${opts.projectId}/script.md\`](videos/${opts.projectId}/script.md)
 
@@ -860,13 +859,8 @@ As the Creative Director, your mission is to transform this structure into a cap
    - Read \`videos/${opts.projectId}/design/LOOK_BRIEF.md\`, then write \`design/look.json\` and run
      \`aideos look check ${opts.projectId}\` until PASS before creating any picture assets.
    - Read the generated \`design/LOOK.md\` and \`design/BRIEF.md\`; make \`design/design.json\` and
-     artwork follow the checked shot treatments and cast on one persistent scene stage.
-2. **Camera Rhythm & Spatial Flow**:
-   - Use slow, purposeful \`pan\`, \`zoom-in\`, and \`zoom-out\` moves across the persistent stage.
-3. **Pacing Invariants**:
-   - Keep the stage visible and evolving; device treatments are secondary to the stage.
-   - Maintain audio sync (shot durations lock to narration audio).
-4. **The script**: ${STORY_SCRIPT_RULES}
+     artwork follow the checked shot treatments and cast.
+2. **The script**: ${STORY_SCRIPT_RULES}
 
 ---
 
