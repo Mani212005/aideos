@@ -1,8 +1,8 @@
 /**
  * File Description: Cut lens for Aideos Studio.
  * The film is always whole and as large as the space allows, with its controls under it; "Just watch" and full screen
- * give it everything. Below it the layer-model timeline, which can be folded away; the split between them is remembered. Also owns the format switcher, the media bin that feeds drag and drop into the timeline, and
- * the guidance shown before a voiceover exists to lock the timeline to.
+ * give it everything. Below it the layer-model timeline, which can be folded away; the split between them is remembered. Also owns the format switcher, the media bin that feeds drag and drop into the timeline,
+ * the Your clips panel (the owner's own clips, their tags and the Gemini previews switch), and the guidance shown before a voiceover exists to lock the timeline to.
  * A selected clip opens its numbers in a panel on the right (the clip inspector), where a caption word is edited.
  * Inputs and outputs: film project, layered timeline, media assets -> multi-track video editing stage.
  * Used by: editor/src/App.tsx.
@@ -22,6 +22,7 @@ import type { LayeredTimelineApi } from "../state/useLayeredTimeline";
 import { Button, EmptyState, SegmentedTabs, Toolbar, ToolbarDivider, ToolbarGroup, cn } from "../components/ui";
 import { TimelineEditor } from "../components/TimelineEditor";
 import { AssetBin, type MediaAsset } from "../components/AssetBin";
+import { UserAssetsPanel } from "../components/UserAssetsPanel";
 import { SoundtrackPanel } from "../components/SoundtrackPanel";
 import { ReelPanel } from "../components/ReelPanel";
 import { CinemaShotInspector } from "../components/cinema/CinemaShotInspector";
@@ -112,6 +113,7 @@ export function EditStage({
   const pane = useTimelinePane(format, areaRef);
   // The media bin takes room from the film, so it opens only when it is asked for.
   const [binOpen, setBinOpen] = useState(false);
+  const [clipsOpen, setClipsOpen] = useState(false);
   const [mixOpen, setMixOpen] = useState(false);
   const [reelOpen, setReelOpen] = useState(false);
   const [hudOverlay, setHudOverlay] = useState(false);
@@ -317,6 +319,9 @@ export function EditStage({
           ) : null}
           <Button size="sm" active={reelOpen} onClick={() => { preview.pause(); setMixOpen(false); setCinemaOpen(false); setReelOpen((open) => !open); }} title="Reel cut, checks and vertical preview"><Clapperboard className="h-3.5 w-3.5" />Reel cut</Button>
           <Button size="sm" disabled={readOnly} active={mixOpen} onClick={() => { preview.pause(); setReelOpen(false); setCinemaOpen(false); setMixOpen((open) => !open); setMixSection(null); }} title="Music sections, sound effects and credits">Mix</Button>
+          <Button size="sm" disabled={readOnly} active={clipsOpen} onClick={() => setClipsOpen((p) => !p)} title="Your own clips and photos: scene cuts, descriptions and the Gemini previews switch" data-testid="toggle-user-clips">
+            Your clips
+          </Button>
           <Button size="sm" disabled={readOnly} active={binOpen} onClick={() => setBinOpen((p) => !p)} title="Show or hide the media bin">
             Media bin
           </Button>
@@ -324,6 +329,11 @@ export function EditStage({
       </Toolbar>
 
       <div className="relative flex min-h-0 flex-1 overflow-hidden">
+        {!readOnly && clipsOpen ? (
+          <div className="w-72 shrink-0 overflow-hidden border-r border-line bg-paper-2">
+            <UserAssetsPanel key={film.id} filmId={film.id} />
+          </div>
+        ) : null}
         {!readOnly && binOpen ? (
           <div className="w-56 shrink-0 overflow-y-auto border-r border-line bg-paper-2">
             <AssetBin onInsertAssetAsShot={insertAsset} />

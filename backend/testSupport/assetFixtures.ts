@@ -1,7 +1,7 @@
 /**
- * File Description: Generates the synthetic media the asset intake tests need with ffmpeg's lavfi sources (no third-party footage, no personal video, no voice data): clips with a rotation flag, HDR tags, a variable frame rate, a sound track, an odd size, a non-square pixel aspect, a late start, full range or SD colour, and still images with transparency or an EXIF orientation. A quadrant picture (red, green, blue and white corners) makes a turned master checkable by its corner colours.
+ * File Description: Generates the synthetic media the asset intake tests need with ffmpeg's lavfi sources (no third-party footage, no personal video, no voice data): clips with a rotation flag, HDR tags, hard scene cuts between known shots, a variable frame rate, a sound track, an odd size, a non-square pixel aspect, a late start, full range or SD colour, and still images with transparency or an EXIF orientation. A quadrant picture (red, green, blue and white corners) makes a turned master checkable by its corner colours.
  * Inputs and outputs: a directory and a spec -> one media file on disk (its path); a picture file -> the colour class of each quadrant.
- * Used by: backend/assets/assets.test.ts, backend/journeys/user_asset_masters.journey.ts.
+ * Used by: backend/assets/assets.test.ts, backend/assets/tagging.test.ts, backend/journeys/user_asset_masters.journey.ts.
  */
 
 import fs from "node:fs";
@@ -206,4 +206,38 @@ export function makeIntakeForm(dir: string, form: IntakeForm): string {
   fs.mkdirSync(sub, { recursive: true });
   const clip = makeClip(sub, "clip", form.spec);
   return form.rotate ? setDisplayRotation(clip, form.rotate) : clip;
+}
+
+/** One shot of a cut fixture: a flat colour, the moving test pattern, or a slow pan across the test pattern (camera motion, not a cut). */
+export interface ShotSpec {
+  kind: "color" | "pattern" | "pan";
+  seconds: number;
+  /** The colour of a "color" shot, as ffmpeg names it. */
+  color?: string;
+}
+
+/**
+ * Writes a clip made of hard cuts between the given shots (each `size` and `rate`), optionally with a sound track over the whole
+ * clip, and returns its path. The cuts fall exactly at the running sum of the shot lengths.
+ */
+export function makeShotsClip(dir: string, name: string, shots: readonly ShotSpec[], options: { size?: [number, number]; rate?: number; sound?: boolean } = {}): string {
+  const [w, h] = options.size ?? [320, 180];
+  const rate = options.rate ?? 24;
+  const out = path.join(dir, `${name}.mp4`);
+  const args: string[] = [];
+  shots.forEach((shot) => {
+    const d = shot.seconds;
+    if (shot.kind === "color") args.push("-f", "lavfi", "-i", `color=c=${shot.color ?? "red"}:s=${w}x${h}:r=${rate}:d=${d}`);
+    else if (shot.kind === "pattern") args.push("-f", "lavfi", "-i", `testsrc2=s=${w}x${h}:r=${rate}:d=${d}`);
+    else args.push("-f", "lavfi", "-i", `testsrc2=s=${w * 2}x${h}:r=${rate}:d=${d}`);
+  });
+  const total = shots.reduce((sum, shot) => sum + shot.seconds, 0);
+  if (options.sound) args.push("-f", "lavfi", "-i", `sine=frequency=440:sample_rate=48000:duration=${total}`);
+  const prepared = shots.map((shot, i) => (shot.kind === "pan" ? `[${i}]crop=${w}:${h}:'(iw-${w})*t/${shot.seconds}':0,setsar=1[v${i}]` : `[${i}]setsar=1[v${i}]`));
+  const graph = `${prepared.join(";")};${shots.map((_, i) => `[v${i}]`).join("")}concat=n=${shots.length}:v=1:a=0,format=yuv420p[v]`;
+  args.push("-filter_complex", graph, "-map", "[v]");
+  if (options.sound) args.push("-map", `${shots.length}:a`, "-c:a", "aac", "-shortest");
+  args.push("-c:v", "libx264", "-preset", "ultrafast", "-crf", "18", "-pix_fmt", "yuv420p", out);
+  ffmpeg(args);
+  return out;
 }

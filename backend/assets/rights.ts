@@ -1,6 +1,6 @@
 /**
  * File Description: The rights record of user assets. Every asset has one of four rights states: `own` (the owner made it), `green` (licensed material on the owner's green list, with its licence, credit and source page), `unknown` (nothing declared, the default) or `blocked` (declared not usable). Each change is one line in the append-only `assets/rights-log.jsonl`: who set it, when, why and the source record, chained to the line before by a hash so an edit or a cut in the middle is found. The log is the authority; the `rights` field of `asset.json` is only a copy of its head, used for cards. Only `own` and `green` ever render (the gate is backend/assets/rightsGate.ts).
- * Inputs and outputs: a package, an asset id and a rights declaration -> a new log line and the updated asset.json copy; a package -> the verified log entries (or the line where the log is damaged).
+ * Inputs and outputs: a package, an asset id and a rights declaration -> a new log line and the updated asset.json copy; a package -> the verified log entries (or the line where the log is damaged); an asset id and a consent note -> the record with its faces consent note.
  * Used by: backend/assets/cli.ts (`aideos assets add --rights` and `aideos assets rights`), backend/assets/rightsGate.ts, backend/assets/rightsOutputs.ts, the rights tests.
  */
 
@@ -11,8 +11,8 @@ import path from "node:path";
 import lockfile from "proper-lockfile";
 import { z } from "zod";
 import { AssetRefusal } from "./limits";
-import { assetFiles, assetIdSchema, assetRecordSchema, GREEN_BASES, singleLine, type AssetRecord } from "./schema";
-import { readAsset } from "./store";
+import { assetIdSchema, GREEN_BASES, singleLine, type AssetRecord } from "./schema";
+import { readAsset, updateAssetRecord } from "./store";
 
 /** The schema tag every rights log line carries. */
 export const RIGHTS_ENTRY_SCHEMA = "aideos.rights-entry/1";
@@ -201,21 +201,9 @@ function sameDeclaration(a: Pick<RightsEntry, "class" | "reason" | "source">, b:
   return a.class === b.class && a.reason === b.reason && JSON.stringify(a.source) === JSON.stringify(b.source);
 }
 
-/**
- * Rewrites asset.json with the rights copy, by a temporary file and one rename so a reader never sees half a record. It reads the
- * record again right before writing (the caller holds the log lock), so a retire that landed earlier is never overwritten with
- * `retired: false`. The opposite race, a retire overwriting a just-declared right with the stale record, fails safe: the right then
- * falls back to unknown (the log decides, the copy does not), and unknown never renders.
- */
+/** Rewrites the rights copy in asset.json under the record's own lock (the caller also holds the log lock), keeping every other field as it is now, so a retire or a tagging result that landed earlier is never lost. */
 function writeRecordCopy(pkg: string, assetId: string, entry: RightsEntry): AssetRecord {
-  const record = readAsset(pkg, assetId);
-  if (!record) throw new AssetRefusal("unknown-asset", `this film has no asset ${assetId}`);
-  const next = assetRecordSchema.parse({ ...record, rights: { class: entry.class, seq: entry.seq } });
-  const file = path.join(pkg, assetFiles(record.id, record.extension, record.kind).record);
-  const temp = `${file}.${crypto.randomBytes(4).toString("hex")}.tmp`;
-  fs.writeFileSync(temp, `${JSON.stringify(next, null, 2)}\n`);
-  fs.renameSync(temp, file);
-  return next;
+  return updateAssetRecord(pkg, assetId, (record) => ({ ...record, rights: { class: entry.class, seq: entry.seq } }));
 }
 
 /** Takes the one lock that serialises writers of a package's log (a dot name, so it never shows as an asset). */
@@ -265,4 +253,20 @@ export function declareRights(pkg: string, assetId: string, declaration: RightsD
   } finally {
     release();
   }
+}
+
+/**
+ * Records the owner's faces consent note on an asset: that the people whose faces its previews show agreed to be in the film, or
+ * that the face is the owner's own. The note is tied to the asset's sha256 so a different file never inherits it. Writing the same
+ * note again changes nothing. Refuses an unknown asset and a note that is not one line of 1 to 500 characters.
+ */
+export function recordFacesConsent(pkg: string, assetId: string, note: string, by?: string, now: () => Date = () => new Date()): AssetRecord {
+  const text = singleLine(500).safeParse(typeof note === "string" ? note.trim() : "");
+  if (!text.success) throw new AssetRefusal("bad-rights", "the consent note must be one line of 1 to 500 characters, for example: everyone shown agreed to be in this film");
+  const who = singleLine(64).safeParse((by ?? defaultDeclarer()).trim());
+  if (!who.success) throw new AssetRefusal("bad-rights", "the name of who writes the note must be one line of 1 to 64 characters");
+  return updateAssetRecord(pkg, assetId, (record) => {
+    if (record.facesConsent && record.facesConsent.sha256 === record.sha256 && record.facesConsent.note === text.data) return null;
+    return { ...record, facesConsent: { note: text.data, by: who.data, at: now().toISOString(), sha256: record.sha256 } };
+  });
 }

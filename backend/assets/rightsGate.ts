@@ -1,5 +1,5 @@
 /**
- * File Description: The rights gate for user assets. It finds every user asset a film uses (a string that names `assets/<assetId>/...` in the film data, or an id of an asset the film's package holds), looks up each one's rights in the verified rights log, and refuses the film when any asset is not `own` or `green`: unknown, blocked, retired, missing, changed since it was declared, or covered by a damaged log. The refusal names the asset, the shots that use it and the exact reason. A film that uses no user asset is not touched: no package folder is read.
+ * File Description: The rights gate for user assets. It finds every user asset a film uses (a string that names `assets/<assetId>/...` in the film data, or an id of an asset the film's package holds), looks up each one's rights in the verified rights log, and refuses the film when any asset is not `own` or `green`: unknown, blocked, retired, missing, changed since it was declared, or covered by a damaged log; it also refuses an asset whose previews show faces until the owner's consent note for that exact file is recorded. The refusal names the asset, the shots that use it and the exact reason. A film that uses no user asset is not touched: no package folder is read.
  * Inputs and outputs: a film (parsed or raw JSON) -> the assets it uses, each with its rights, and the refusals (empty when the film may render).
  * Used by: backend/designCheck/designCheck.ts (the `rights` rule), backend/renderJob.ts (before any renderer starts), backend/assets/rightsOutputs.ts, the rights tests.
  */
@@ -30,7 +30,7 @@ export interface AssetUse {
 }
 
 /** Why a film may not use an asset. */
-export type RightsRefusalKind = "unknown" | "blocked" | "retired" | "missing" | "changed" | "log-damaged";
+export type RightsRefusalKind = "unknown" | "blocked" | "retired" | "missing" | "changed" | "log-damaged" | "faces-consent";
 
 /** One asset a film uses, with what the rights log says about it. */
 export interface AssessedAsset {
@@ -189,6 +189,10 @@ function assessAsset(slug: string, assetId: string, uses: AssetUse[], logs: Map<
   }
   if (masterSha !== record.master.sha256) {
     return refuse("changed", `Asset ${name} is used in ${places} but its working copy ${files.master} ${masterSha === null ? "is missing" : "differs from the sha256 in its record"}, so the file that would render is not the file that was cleared. Add the original again or take it out of the film.`, withRights);
+  }
+  if (record.vision && record.vision.assetSha256 === record.sha256 && record.vision.faces > 0 && !(record.facesConsent && record.facesConsent.sha256 === record.sha256)) {
+    const faces = record.vision.faces;
+    return refuse("faces-consent", `Asset ${name} is used in ${places} but its previews show ${faces} ${faces === 1 ? "face" : "faces"}, and no consent note is recorded. Write one (that the people shown agreed to be in this film, or that the face is your own) with: aideos assets consent ${slug} ${assetId} --note "<note>", or in the Studio under Your clips, or take it out of the film.`, withRights);
   }
   return { assetId, slug, record, state, entry, uses, refusal: null };
 }

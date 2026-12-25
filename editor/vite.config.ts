@@ -101,6 +101,9 @@ import { AssetRefusal, type AssetRefusalCode } from '../backend/assets/limits.ts
 import { writablePackageDir } from '../backend/assets/package.ts'
 import { listAssets } from '../backend/assets/store.ts'
 import { receiveAssetUpload } from '../backend/assets/upload.ts'
+import { PREVIEWS_NOTICE, readPreviewSetting, writePreviewSetting } from '../backend/assets/previewSetting.ts'
+import { recordFacesConsent } from '../backend/assets/rights.ts'
+import { startTagJob, tagJobsOf } from '../backend/assets/tagJobs.ts'
 import { storeUploadedMedia } from '../backend/media/uploadStore.ts'
 import { probeDuration } from '../backend/media/probe.ts'
 import { bodyLimitFor, declaredBodyTooLarge, isSafeId, readJsonBody, resolveInside, safeDecodeURIComponent, SAFE_ID } from '../backend/studioRequest.ts'
@@ -1577,7 +1580,9 @@ function setupApiMiddlewares(server: { middlewares: any; httpServer?: { address(
               const pkg = writablePackageDir(qs.get('film') ?? '');
               const declared = Number(req.headers['content-length']);
               const result = await receiveAssetUpload(req, { pkg, filename: qs.get('filename') ?? '', declaredBytes: Number.isFinite(declared) ? declared : undefined });
-              sendJson(res, result.created ? 201 : 200, { ok: true, created: result.created, asset: result.record });
+              // Tagging starts at once in the background: scene cuts always, the preview description only while the previews switch is on.
+              const job = result.record.retired ? null : startTagJob(pkg, qs.get('film') ?? '', result.record.id);
+              sendJson(res, result.created ? 201 : 200, { ok: true, created: result.created, asset: result.record, tagging: job });
             } catch (err) {
               if (err instanceof AssetRefusal) {
                 res.setHeader('Connection', 'close');
@@ -1594,12 +1599,60 @@ function setupApiMiddlewares(server: { middlewares: any; httpServer?: { address(
         if (url === '/api/assets/list' && req.method === 'GET') {
           try {
             const qs = new URL(req.url ?? '/', 'http://localhost').searchParams;
-            const listed = listAssets(writablePackageDir(qs.get('film') ?? ''), { includeRetired: qs.get('all') === '1' });
-            sendJson(res, 200, { ok: true, assets: listed.assets, problems: listed.problems });
+            const film = qs.get('film') ?? '';
+            const listed = listAssets(writablePackageDir(film), { includeRetired: qs.get('all') === '1' });
+            sendJson(res, 200, { ok: true, assets: listed.assets, problems: listed.problems, tagging: tagJobsOf(film), previews: { ...readPreviewSetting(), notice: PREVIEWS_NOTICE } });
           } catch (err) {
             if (err instanceof AssetRefusal) sendJson(res, assetRefusalStatus(err.code), { error: err.message, code: err.code });
             else sendJson(res, 500, { error: String(err) });
           }
+          return;
+        }
+
+        // Handle GET|POST /api/assets/previews (the switch for sending clip preview sheets to Google; POST {allowed: boolean})
+        if (url === '/api/assets/previews' && (req.method === 'GET' || req.method === 'POST')) {
+          if (req.method === 'GET') {
+            sendJson(res, 200, { ok: true, previews: { ...readPreviewSetting(), notice: PREVIEWS_NOTICE } });
+            return;
+          }
+          void readBody(req).then((body: unknown) => {
+            const allowed = (body as { allowed?: unknown } | null)?.allowed;
+            if (typeof allowed !== 'boolean') {
+              sendJson(res, 400, { error: 'allowed must be true or false' });
+              return;
+            }
+            sendJson(res, 200, { ok: true, previews: { ...writePreviewSetting(allowed, 'studio'), notice: PREVIEWS_NOTICE } });
+          }).catch((err) => sendJson(res, 500, { error: String(err) }));
+          return;
+        }
+
+        // Handle POST /api/assets/tag?film=<slug>&id=<assetId>[&retry=1] (start tagging one asset in the background; the list shows its state)
+        if (url === '/api/assets/tag' && req.method === 'POST') {
+          try {
+            const qs = new URL(req.url ?? '/', 'http://localhost').searchParams;
+            const film = qs.get('film') ?? '';
+            const pkg = writablePackageDir(film);
+            const id = qs.get('id') ?? '';
+            if (!listAssets(pkg).assets.some((asset) => asset.id === id)) throw new AssetRefusal('unknown-asset', `this film has no asset ${id} in use`);
+            sendJson(res, 202, { ok: true, tagging: startTagJob(pkg, film, id, { retry: qs.get('retry') === '1' }) });
+          } catch (err) {
+            if (err instanceof AssetRefusal) sendJson(res, assetRefusalStatus(err.code), { error: err.message, code: err.code });
+            else sendJson(res, 500, { error: String(err) });
+          }
+          return;
+        }
+
+        // Handle POST /api/assets/consent?film=<slug>&id=<assetId> {note} (the consent note an asset whose previews show faces needs before use)
+        if (url === '/api/assets/consent' && req.method === 'POST') {
+          const qs = new URL(req.url ?? '/', 'http://localhost').searchParams;
+          void readBody(req).then((body: unknown) => {
+            const note = (body as { note?: unknown } | null)?.note;
+            const record = recordFacesConsent(writablePackageDir(qs.get('film') ?? ''), qs.get('id') ?? '', typeof note === 'string' ? note : '', undefined);
+            sendJson(res, 200, { ok: true, asset: record });
+          }).catch((err) => {
+            if (err instanceof AssetRefusal) sendJson(res, assetRefusalStatus(err.code), { error: err.message, code: err.code });
+            else sendJson(res, 500, { error: String(err) });
+          });
           return;
         }
 
