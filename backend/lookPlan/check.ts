@@ -295,6 +295,10 @@ export function checkLookPlan(plan: unknown, filmId: string = "unnamed", context
     }
     shotIds.add(shot.id);
 
+    if (shot.world && !look.film.worlds?.some((world) => world.id === shot.world)) {
+      findings.push({ rule: "shot", severity: "error", where: `shots[${i}] (${shot.id})`, message: `shot takes place in unknown world "${shot.world}"; declare it in film.worlds.` });
+    }
+
     // Carries checks: every carried object must exist in cast
     for (const carriedId of shot.carries) {
       if (!castIds.has(carriedId)) {
