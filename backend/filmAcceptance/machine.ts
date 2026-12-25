@@ -116,23 +116,12 @@ export function drawsDisagree(draws: readonly JudgeDraw[]): boolean {
   return new Set(decidingDraws(draws).map((draw) => draw.verdict)).size > 1;
 }
 
-/**
- * The judged verdict rule over recorded draws: kept for historical records and a future
- * cross-family advisory scoring sheet. Advisory draws never block measured acceptance.
- */
-export function judgedPasses(draws: JudgeDraw[]): boolean | null {
-  return draws.length === 0 ? null : draws[draws.length - 1].passed;
-}
-
-// The state the evidence of the current bytes puts a record in; measured gates decide acceptance, and absent draws record "measured-passed" (not judged) until approved.
 function settle(record: AcceptanceRecord): AcceptanceState {
   if (record.mp4Hash === null) return "unreviewed";
   if (record.measured === null) return "rendered";
   if (!record.measured.passed) return "measured-failed";
-  const judged = judgedPasses(currentDraws(record));
-  if (judged === null) return record.approved ? "accepted" : "measured-passed";
-  if (!judged) return "revise";
-  return record.approved ? "accepted" : "judged";
+  if (record.approved) return "accepted";
+  return currentDraws(record).length ? "judged" : "measured-passed";
 }
 
 // Rejects an event that names different bytes than the record holds.
@@ -161,13 +150,13 @@ export function transition(record: AcceptanceRecord, event: AcceptanceEvent): Ac
       requireBytes(record, event, event.draw.mp4Hash);
       if (record.judged.some((draw) => draw.key === event.draw.key && draw.mp4Hash === event.draw.mp4Hash)) return record;
       const judged = [...record.judged, event.draw];
-      next = { ...record, judged, drawsDisagree: drawsDisagree(judged.filter((draw) => draw.mp4Hash === record.mp4Hash)), approved: false };
+      next = { ...record, judged, drawsDisagree: drawsDisagree(judged.filter((draw) => draw.mp4Hash === record.mp4Hash)) };
       break;
     }
     case "approved": {
       requireBytes(record, event, event.mp4Hash);
       if (record.approved) return record;
-      if (record.state !== "measured-passed" && record.state !== "judged") {
+      if (record.measured?.passed !== true || record.measured.mp4Hash !== event.mp4Hash) {
         throw new ImpossibleTransitionError(record.state, event.type, "approval needs passed measured gates for these exact bytes");
       }
       next = { ...record, approved: true };

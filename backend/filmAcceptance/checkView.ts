@@ -6,7 +6,7 @@
 
 import { currentDraws, effectiveState, type AcceptanceRecord } from "./machine";
 
-/** The one word that names where a film stands. It maps unreviewed and rendered to draft, measured-failed and revise to fail, measured-passed and judged to pass, stale to old, accepted to ok. */
+/** The one word that names where a film stands. It maps unreviewed and rendered to draft, measured-failed to fail, measured-passed and both judge outcomes to pass, stale to old, accepted to ok. */
 export type CheckState = "draft" | "fail" | "pass" | "old" | "ok";
 
 /** What one gate reads: none means no valid result for the film on screen. */
@@ -69,9 +69,7 @@ export function checkView(record: AcceptanceRecord | null, currentFilmHash: stri
     case "measured-failed":
       return { state: "fail", gates: gatesWith((key) => (failed.includes(key) ? "fail" : "pass"), failed), judge: unjudged };
     case "measured-passed":
-      return { state: "pass", gates: gatesWith(() => "pass"), judge };
-    case "revise":
-      return { state: "fail", gates: gatesWith(() => "pass"), judge };
+    case "revise": // Older records kept a separate state for negative advice.
     case "judged":
       return { state: "pass", gates: gatesWith(() => "pass"), judge };
     case "accepted":

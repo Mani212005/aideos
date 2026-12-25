@@ -70,10 +70,11 @@ test("machine: measured gates decide first, so a passing review cannot rescue fa
   assert.throws(() => transition(record, { type: "approved", mp4Hash: MP4, at: AT }), ImpossibleTransitionError);
 });
 
-test("machine: a REVISE verdict is its own state and cannot be approved", () => {
+test("machine: a REVISE verdict stays visible without blocking approval after measured checks pass", () => {
   const record = run([RENDERED, MEASURED_OK, { type: "judged", draw: draw("round-1", false) }]);
-  assert.equal(record.state, "revise");
-  assert.throws(() => transition(record, { type: "approved", mp4Hash: MP4, at: AT }), /impossible acceptance transition: approved while revise/);
+  assert.equal(record.state, "judged");
+  assert.equal(currentDraws(record)[0].verdict, "REVISE");
+  assert.equal(transition(record, { type: "approved", mp4Hash: MP4, at: AT }).state, "accepted");
 });
 
 test("machine: impossible transitions throw and name the state and the event", () => {
@@ -95,9 +96,9 @@ test("machine: a re-review of unchanged bytes is a recorded second draw, and rep
   assert.equal(record.state, "accepted", "rendering identical bytes again does not erase what was learned");
   record = transition(record, { type: "judged", draw: draw("round-2", false) });
   assert.equal(currentDraws(record).length, 2, "both draws are kept");
-  assert.equal(record.state, "revise", "the newest draw of these bytes decides (today's rule, kept in one place)");
+  assert.equal(record.state, "accepted", "advice cannot revoke approval of these bytes");
   assert.equal(record.drawsDisagree, true);
-  assert.equal(record.approved, false, "new evidence withdraws an earlier approval");
+  assert.equal(record.approved, true);
   const replayed = transition(record, { type: "judged", draw: draw("round-2", false) });
   assert.equal(currentDraws(replayed).length, 2);
 });
@@ -111,7 +112,7 @@ test("machine: review history is append-only beyond fifty draws", () => {
   assert.equal(record.judged[0].key, "round-0", "the first draw remains in the append-only history");
   assert.equal(record.judged[59].key, "round-59", "the newest draw remains in the history");
   assert.equal(record.drawsDisagree, true);
-  assert.equal(record.state, "revise", "the newest REVISE draw controls the existing verdict rule");
+  assert.equal(record.state, "judged", "a negative draw is advisory");
 });
 
 test("machine: new bytes start without evidence, and draws of the old bytes stay as history but do not decide", () => {
