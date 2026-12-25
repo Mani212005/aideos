@@ -18,7 +18,8 @@ import { detectVisualEvent, effectFamily, getVisualEventFrames } from "./designS
 import { generateWordsFromFilm } from "../src/dl/captionsParser";
 import { filmEvents, visualMoments, type VisualEventKind } from "./exportGate/events";
 import { GATE_RULES } from "./exportGate/rules";
-import { applyBeatTiming, wantsBeatCuts, withoutBeatTiming } from "./beatTiming/apply";
+import { applyBeatTiming } from "./beatTiming/apply";
+import { wantsBeatCuts, withoutBeatTiming } from "./beatTiming/record";
 import { withoutGenerated } from "./filmEdits";
 import { pickMusic, rankMusic, type MusicAct, type MusicCandidate } from "./musicSelector";
 

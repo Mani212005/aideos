@@ -1,5 +1,5 @@
 /**
- * File Description: Covers cutting on the beat (first mate, 2026-12-25): with the option off nothing differs from a film without the feature; with it on, a cut moves only inside its own silence, at most 0.25 s and never into a word, the captions stay with the voice, and the ending of the music never moves.
+ * File Description: Covers cutting on the beat (first mate, 2026-12-25): with the option off nothing differs from a film without the feature; with it on, a cut moves only inside its own silence, at most 0.25 s and never into a word, the captions stay with the voice, and the ending of the music never moves. Also covers who may write what: a cut moved to the beat is AIDeos's own work and never blocks a rebuild, and `aideos beat` and the Short that follows it never write over somebody else's change.
  * Inputs and outputs: generated cut, word and beat positions, and a narrated fixture film with synthetic tracks whose beat is written beside them -> the planned moves and the prepared film.
  * Used by: npm test (backend/**\/*.test.ts glob).
  */
@@ -7,7 +7,8 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
-import test from "node:test";
+import test, { after } from "node:test";
+import { Command } from "commander";
 import { mixSections } from "../../src/dl/audio/sectionMixer";
 import { buildTimeline } from "../../src/dl/camera";
 import { generateWordsFromFilm } from "../../src/dl/captionsParser";
@@ -16,13 +17,20 @@ import type { Film } from "../../src/dl/schema";
 import { beatFilePath } from "../audioLibrary/beats";
 import { loadAudioLibrary } from "../audioLibrary/library";
 import { prepareDefaultSoundtrack, scoreDefaultSoundtrack } from "../defaultSoundtrack";
+import { changeFilm, FILMS_DIR, readFilm, readStoredFilm, remakeFilm, writeFilm } from "../pipeline/filmStore";
+import { recordReelStatus } from "../reelCut/build";
+import { readReelFilm, reelSourceFingerprint, writeReelFilm } from "../reelCut/store";
 import { loadFixtureFilm } from "../testSupport/fixtureFilms";
 import { forAll, pick, randFloat, randInt, type Rand } from "../testSupport/propertyTest";
 import { getVideosDir } from "../videoPackageLoader";
-import { setBeatCuts, withoutBeatTiming } from "./apply";
+import { setBeatCuts, withoutBeatTiming } from "./record";
+import { shortAfterSave } from "./reel";
+import { registerBeatCommand } from "./cli";
 import { mapFrames, planBeats, type BeatPlanInput, type Span } from "./plan";
 
 const FPS = 30;
+/** The package the test film lives in. */
+const SLUG = "beat-cuts-test";
 const SAMPLE_RATE = 16000;
 /** Seconds of silence each scene of the test film opens and closes with, so every cut sits in a pause of 0.7 s. */
 const OPENING_SEC = 0.3;
@@ -47,7 +55,7 @@ function writeNarration(file: string, words: TimedWord[], seconds: number): void
 // Builds a narrated film of two chapters with its measured words beside the voice, and gives every synthetic track a steady beat.
 function narratedFilm(): { film: Film; words: TimedWord[] } {
   const base = loadFixtureFilm("fixture-canvas-a");
-  const { captions: _captions, chapters: _chapters, ...rest } = base;
+  const { captions: _captions, ...rest } = base;
   const shots = base.shots.map((shot, i) => ({ ...shot, scriptText: "the picture changes when the music does", ch: i < 2 ? "One" : "Two" }));
   const words: TimedWord[] = [];
   let clock = 0;
@@ -56,7 +64,7 @@ function narratedFilm(): { film: Film; words: TimedWord[] } {
     said.forEach((word, i) => words.push({ word, start: from + i * each, end: from + (i + 1) * each }));
     clock += shot.dur;
   }
-  const folder = path.join(getVideosDir(), "beat-cuts-test");
+  const folder = path.join(getVideosDir(), SLUG);
   fs.mkdirSync(folder, { recursive: true });
   writeNarration(path.join(folder, "voiceover.wav"), words, clock);
   fs.writeFileSync(path.join(folder, "voiceover_words.json"), JSON.stringify({ words }));
@@ -64,7 +72,7 @@ function narratedFilm(): { film: Film; words: TimedWord[] } {
     const beat = { bpm: 96, firstBeatSec: 0.21, strength: 5, agreement: 1, heard: [[0, item.durationSec]] };
     fs.writeFileSync(beatFilePath(item), JSON.stringify({ schema: "aideos.track-beat/1", item: item.id, sha256: item.sha256, beat }));
   }
-  return { film: { ...rest, shots, voiceover: { src: "videos/beat-cuts-test/voiceover.wav", volume: 1, durationSec: clock } } as Film, words };
+  return { film: { ...rest, id: SLUG, chapters: ["One", "Two"], shots, voiceover: { src: `videos/${SLUG}/voiceover.wav`, volume: 1, durationSec: clock } } as Film, words };
 }
 
 // Draws words with pauses between them, cuts in those pauses (now and then well inside a word), and music with any tempo.
@@ -155,4 +163,93 @@ test("on: the last track keeps its place, so the film still closes on its last n
   assert.equal(on.soundtrack!.sections.slice(-1)[0].beatShiftFrames, undefined);
   const forced: Film = { ...on, soundtrack: { ...on.soundtrack!, sections: on.soundtrack!.sections.map((section, i, all) => (i === all.length - 1 ? { ...section, beatShiftFrames: -12 } : section)) } };
   assert.equal(lastNote(forced), lastNote(off), "a shift saved on the last track by an earlier version is not played");
+});
+
+after(() => { for (const ending of ["ts", "reel.ts"]) fs.rmSync(path.join(FILMS_DIR, `${SLUG}.${ending}`), { force: true }); });
+
+// Puts the narrated film into an empty package, made by AIDeos and scored, with its cuts where the script puts them.
+async function storedFilm(): Promise<Film> {
+  fs.rmSync(path.join(getVideosDir(), SLUG), { recursive: true, force: true });
+  const { film } = narratedFilm();
+  remakeFilm(SLUG, film);
+  await changeFilm(SLUG, (one) => prepareDefaultSoundtrack(one, "long", () => {}), { owner: false, generated: true });
+  return film;
+}
+
+// Saves a change the way the Studio does.
+function ownerSaves(change: (film: Film) => Film): void {
+  const { film, rev } = readStoredFilm(SLUG)!;
+  writeFilm(SLUG, change(film), { owner: true, baseRev: rev });
+}
+
+// Runs `aideos beat` as the command line does.
+async function beatCommand(state: "on" | "off"): Promise<void> {
+  const program = new Command(), say = console.log;
+  registerBeatCommand(program);
+  console.log = () => {};
+  try { await program.parseAsync(["beat", SLUG, state], { from: "user" }); } finally { console.log = say; }
+}
+
+// Lets somebody else save while the beat is being worked out: at the first look at a track's beat.
+async function whileWorking(save: () => void, work: () => Promise<void>): Promise<void> {
+  const read = fs.readFileSync;
+  let saved = false;
+  fs.readFileSync = ((...input: Parameters<typeof fs.readFileSync>) => {
+    if (!saved && String(input[0]).endsWith(".beat.json")) { saved = true; save(); }
+    return read(...input);
+  }) as typeof fs.readFileSync;
+  try { await work(); } finally { fs.readFileSync = read; }
+  assert.ok(saved, "the other save must land while the command works");
+}
+
+test("a cut moved to the beat is not an edit: the script can time the film anew, and what the owner changed stays", async () => {
+  // The switch can be set by a production run (AIDeos's own write) and by the owner on the command line.
+  const ways = [
+    () => changeFilm(SLUG, (one) => prepareDefaultSoundtrack(setBeatCuts(one, true), "long", () => {}), { owner: false, generated: true }),
+    () => beatCommand("on"),
+  ];
+  for (const switchOn of ways) {
+    const film = await storedFilm();
+    await switchOn();
+    assert.ok(readFilm(SLUG)!.beatTiming, "the cuts must really have moved");
+    ownerSaves((one) => ({ ...one, title: "The owner's title" }));
+
+    const retimed = { ...film, shots: film.shots.map((shot, i) => ({ ...shot, dur: shot.dur + (i === 0 ? 0.5 : i === 1 ? -0.5 : 0) })) };
+    const { kept } = remakeFilm(SLUG, retimed);
+    const remade = readFilm(SLUG)!;
+    assert.equal(remade.title, "The owner's title");
+    assert.deepEqual(remade.shots.map((shot) => shot.dur), retimed.shots.map((shot) => shot.dur), "the new script times the scenes");
+    assert.ok(!kept.some((part) => /timing/.test(part)), `a moved cut is called an edit: ${kept.join(", ")}`);
+    assert.equal(remade.beatTiming, undefined);
+  }
+});
+
+test("aideos beat: a save by somebody else while it works is kept, and one to the same scene is refused in plain words", async () => {
+  await storedFilm();
+  await whileWorking(() => ownerSaves((film) => ({ ...film, title: "Saved meanwhile" })), () => beatCommand("on"));
+  assert.equal(readFilm(SLUG)!.title, "Saved meanwhile");
+  assert.ok(readFilm(SLUG)!.beatTiming, "the cuts are on the beat as well");
+
+  await storedFilm();
+  const id = readFilm(SLUG)!.shots[1].id;
+  const save = () => ownerSaves((film) => ({ ...film, shots: film.shots.map((shot) => (shot.id === id ? { ...shot, scriptText: "Saved meanwhile" } : shot)) }));
+  await assert.rejects(whileWorking(save, () => beatCommand("on")), new RegExp(`changed by someone else.*shot ${id}`));
+  assert.equal(readFilm(SLUG)!.shots[1].scriptText, "Saved meanwhile");
+  assert.equal(readFilm(SLUG)!.beatTiming, undefined);
+});
+
+test("the Short that follows the beat is left alone when somebody changed it meanwhile", async () => {
+  await storedFilm();
+  await beatCommand("on");
+  const long = readFilm(SLUG)!;
+  const short = writeReelFilm(SLUG, { ...long, title: "The Short" });
+  recordReelStatus(SLUG, { state: "passed", mode: "cut", fingerprint: reelSourceFingerprint(SLUG), at: new Date().toISOString(), errors: [], findings: [] });
+  const next = setBeatCuts(withoutBeatTiming(long), false);
+
+  const follow = shortAfterSave(SLUG, next);
+  assert.ok(follow, "a current Short follows the switch");
+  ownerSaves(() => next);
+  writeReelFilm(SLUG, { ...short, title: "Changed meanwhile" });
+  await assert.rejects(follow(), /the Short was changed meanwhile/);
+  assert.equal(readReelFilm(SLUG)!.title, "Changed meanwhile");
 });

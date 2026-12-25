@@ -60,6 +60,8 @@ function choose(unedited: unknown, current: unknown, remade: unknown, into: { ke
     into.kept = true;
     return current;
   }
+  // Both sides added the same group of settings: each one in it is compared on its own.
+  if (unedited === undefined && isBag(current) && isBag(remade)) return choose({}, current, remade, into);
   if (isBag(unedited) && isBag(current) && isBag(remade)) {
     const merged: Bag = {};
     for (const key of new Set([...Object.keys(remade), ...Object.keys(current)])) {

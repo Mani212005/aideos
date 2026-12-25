@@ -52,8 +52,7 @@ export function writeReelFilm(slug: string, film: Film, baseRev?: string): Film 
 
 // Reads the derived reel film of a package, or null when it has none.
 export function readReelFilm(slug: string): Film | null {
-  const file = path.join(resolvePackageDir(slug), "reel/film.json");
-  return fs.existsSync(file) ? parseFilm(JSON.parse(fs.readFileSync(file, "utf8"))) : null;
+  return readStoredReel(slug)?.film ?? null;
 }
 
 // Names each format's authoritative inputs and resolved look-plan provenance, using the long words and long plan for an identity reel.

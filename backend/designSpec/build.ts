@@ -35,7 +35,7 @@ import { formatIssues } from "../../src/dl/characters/validate";
 import type { CharacterSpec } from "../../src/dl/characters/schema";
 import { loadCharacter } from "../characters/library";
 import { resolveSoundtrack } from "./soundtrack";
-import { setBeatCuts, wantsBeatCuts, withoutBeatTiming } from "../beatTiming/apply";
+import { setBeatCuts, wantsBeatCuts, withoutBeatTiming } from "../beatTiming/record";
 import { filmDifferences } from "../filmAcceptance/machine";
 import { filmEditState } from "../filmAcceptance/store";
 import { readReelFilm, writeReelFilm } from "../reelCut/store";

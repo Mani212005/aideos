@@ -27,6 +27,16 @@ The rows were run on this Mac with the new tests, on the code before the change 
 
 One existing test found a fault during the work: a scene split in the Studio made the next rebuild refuse (`captionPlacement.test.ts`, "design rebuild keeps locked and unlocked owner placements"). The build copied split scenes into its own film, so a split looked like a change made by both sides. The build no longer does that.
 
+## Together with cutting on the beat (#482)
+
+A cut that AIDeos moved to the beat is not an edit. Without that rule a rerun with new scene times was refused for a film with the option on. The rule holds for a cut moved by a production run and for one moved by `aideos beat`.
+
+| `backend/beatTiming/beatTiming.test.ts`, new cases | Fails without |
+| --- | --- |
+| A film with cuts on the beat and a title from the owner gets new scene times from the script; the title stays | taking the moved cuts out before the comparison, and out of the record of the film without edits (each tried alone) |
+| `aideos beat on` while somebody saves a title: both stay; a line in a moved scene: refused, the line stays | working the change out again on the newest film |
+| The Short that follows the beat was changed meanwhile: it stays | the comparison before the write |
+
 ## Reliability checklist
 
 | Check | Status | Notes |
