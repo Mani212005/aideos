@@ -4,7 +4,7 @@
  * replaced, and a stage left `running` by a dead process is closed as interrupted while a stage owned
  * by a live run is refused as already in flight.
  * Inputs and outputs: slug, title and run id -> RunState plus notices; RunState -> run-state.json.
- * Used by: backend/pipeline/run.ts.
+ * Used by: backend/pipeline/run.ts, backend/pipeline/director.ts.
  */
 
 import fs from "fs";

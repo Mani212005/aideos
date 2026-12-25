@@ -158,7 +158,6 @@ test("buildTaskContext resolves existing video package files and design invarian
   assert.ok(context.film);
   assert.ok(context.durationSec && context.durationSec > 0);
   assert.ok(context.shotCount && context.shotCount > 0);
-  assert.equal(context.directorGuideRef, "docs/DIRECTOR_GUIDE.md");
   assert.ok(Array.isArray(context.designInvariants));
   assert.ok(context.designInvariants.length >= 7);
 });
@@ -192,7 +191,7 @@ test("buildDirectingPrompt formats structured markdown with package refs and rul
   assert.ok(prompt.includes("videos/why-dit-replaced-unet/script.md"));
   assert.ok(prompt.includes("videos/why-dit-replaced-unet/film.json"));
   assert.ok(prompt.includes("videos/why-dit-replaced-unet/voiceover.wav"));
-  assert.ok(prompt.includes("docs/DIRECTOR_GUIDE.md"));
+  assert.doesNotMatch(prompt, /DIRECTOR_GUIDE/, "the Studio agent cannot open the guide, so its look brief carries the text")
   assert.ok(prompt.includes("npm run validate:film videos/why-dit-replaced-unet/film.json"));
   assert.ok(prompt.indexOf("Look task first") < prompt.indexOf("Design task second"));
   assert.ok(prompt.includes("aideos look check why-dit-replaced-unet"));

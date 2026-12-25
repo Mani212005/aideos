@@ -1,6 +1,6 @@
 # Prompt pack: prompts for the agent's own image and video tools
 
-AIDeos never calls an image or video service (`docs/GOOD_VIDEO.md`, "Where pictures come from"). A connected agent
+AIDeos never calls an image or video service. A connected agent
 (Codex, Antigravity, Claude) already has native image and video tools, so AIDeos gives it the text to run on them:
 the MCP tool `aideos_prompt_pack`. It is read-only (nothing is written, nothing leaves the machine) and is in both the
 full toolset and the studio's confined toolset.

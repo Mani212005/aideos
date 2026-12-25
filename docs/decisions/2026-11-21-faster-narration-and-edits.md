@@ -3,7 +3,7 @@
 # Narration about 1.2x and edits 20 to 30 percent faster
 
 - **Date**: 2026-11-21
-- **Status**: Decided, not yet on main (the work is in pull request 267, open)
+- **Status**: Amended 2026-12-25 ([channels ask for it](2026-12-25-channels-ask-for-their-own-rules.md))
 - **Decided by**: owner, in his own words after watching the Signal video and reel: "I feel that 1.2x of the speed would really fit this nicely. Honestly, I think that the reels that we produce are a bit slow to watch. I want a bit more faster editing. By faster editing, I mean the story needs to pace up a bit by like 20-30% more speed."
 - **Pull requests**: https://github.com/Mani212005/aideos/pull/267
 

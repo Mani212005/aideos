@@ -40,7 +40,7 @@ test("hook: a 13 word statement of fact voiced at 0.0 s passes with its measurem
   assert.equal(r.metrics.firstSentenceWords, 13);
   assert.equal(r.metrics.firstWordStartSec, 0);
   assert.equal(r.metrics.greetingOpener, false);
-  assert.deepEqual(r.threshold, { firstWordMaxSec: 0.25, sentenceWordsMin: 10, sentenceWordsMax: 16 });
+  assert.deepEqual(r.threshold, { firstWordMaxSec: 0.25 });
 });
 
 // The 0.25 s bound is the 2026-11-21 house pace decision (captain: "I want a bit more faster editing"), 0.3 s before it.
@@ -52,11 +52,11 @@ test("hook: the first word must start under 0.25 s", () => {
   assert.equal(hook(narrate([OPENER], 1.2)).status, "fail");
 });
 
-test("hook: the first sentence is 10 to 16 words inclusive", () => {
+test("hook: the length of the first sentence is measured and never fails a reel", () => {
   const sentence = (n: number) => `${Array.from({ length: n }, (_, i) => `word${i}`).join(" ")}.`;
-  for (const [n, status] of [[9, "fail"], [10, "pass"], [16, "pass"], [17, "fail"]] as const) {
+  for (const n of [3, 10, 16, 25]) {
     const r = hook(narrate([sentence(n), "More."]));
-    assert.equal(r.status, status, `${n} words`);
+    assert.equal(r.status, "pass", `${n} words`);
     assert.equal(r.metrics.firstSentenceWords, n);
   }
 });

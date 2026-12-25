@@ -20,7 +20,6 @@ import { buildFootagePrompt, deliveredOutputWarnings } from "./run";
 import { approveFixtureFilm, runFixtureProduction as runProduction } from "../testSupport/fixtureProduction";
 import {
   slugify,
-  writeFilm,
   readFilm,
   readStoredFilm,
   CorruptFilmError,
@@ -30,6 +29,7 @@ import {
   VIDEOS_DIR,
   FILMS_DIR,
 } from "./filmStore";
+import { writeFixtureFilm as writeFilm } from "../testSupport/writeFixtureFilm";
 import { buildTimeline, totalFrames } from "../../src/dl/camera";
 import { parseFilm } from "../../src/dl/schema";
 import { buildCaptionsVtt, splitScriptIntoSegments, type ProduceAudioResult, type SegmentAudioInfo, type WordInfo } from "../audio";

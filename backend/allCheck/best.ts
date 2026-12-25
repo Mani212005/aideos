@@ -10,7 +10,9 @@
 import fs from "node:fs";
 import path from "node:path";
 import { resolvePackageDir } from "../videoPackageLoader";
+import { changedParts, readFilm, readStoredFilm, restoreFilmFile } from "../pipeline/filmStore";
 import { ensureGenerated } from "../pipeline/generatedFiles";
+import type { Film } from "../../src/dl/schema";
 import { allCheckDir, AllCheckError, type CheckFormat, type FormatRoundRecord } from "./types";
 import { spawnSyncBounded } from "../proc";
 
@@ -77,7 +79,7 @@ export function backupPath(slug: string, round: number): string {
 export function rollbackFilm(slug: string, round: number): string {
   const backup = backupPath(slug, round);
   if (!fs.existsSync(backup)) throw new AllCheckError(`no backup for round ${round} (${backup})`);
-  fs.copyFileSync(backup, path.join(resolvePackageDir(slug), "film.json"));
+  restoreFilmFile(slug, fs.readFileSync(backup, "utf8"), readStoredFilm(slug)?.rev ?? null);
   const reelBackup = path.join(path.dirname(backup), `reel.round-${round}`);
   const reelDir = path.join(resolvePackageDir(slug), "reel");
   fs.rmSync(reelDir, { recursive: true, force: true });
@@ -93,11 +95,29 @@ export interface RollbackNote {
   message: string;
 }
 
-// After a round is measured: when it scored lower than an earlier round, restore that round's films and say so.
+// Names what somebody changed in the film since the copy taken when the round began. The end card's spoken line is left out: rendering the round attaches it.
+function editedSinceRound(slug: string, startCopy: string): string[] {
+  const now = readFilm(slug);
+  if (!now || !fs.existsSync(startCopy)) return [];
+  return changedParts(JSON.parse(fs.readFileSync(startCopy, "utf8")) as Film, now).filter((part) => part !== "endCardVoice");
+}
+
+// After a round is measured: when it scored lower than an earlier round, restore that round's films and say so. An edit made while the round ran stops the rollback.
 export function settleRound(slug: string, round: number, records: FormatRoundRecord[], restore: (slug: string, round: number) => string = rollbackFilm): RollbackNote | null {
   const better = betterEarlierRound(records, round);
   if (!better) return null;
   const failedCopy = backupPath(slug, round);
+  const edited = editedSinceRound(slug, failedCopy);
+  if (edited.length > 0) {
+    return {
+      restoredRound: round,
+      fromRound: round,
+      message:
+        `NOT ROLLED BACK: round ${round} scored lower (${better.thisRank.toFixed(1)}) than round ${better.round} (${better.rank.toFixed(1)}), ` +
+        `but the film was edited while the round ran (${edited.join(", ")}), and a rollback would erase that edit. ` +
+        `To go back to round ${better.round} anyway, run: aideos all-check rollback ${slug} --round ${better.round}`,
+    };
+  }
   restore(slug, better.round);
   return {
     restoredRound: better.round,

@@ -1097,7 +1097,8 @@ test("scene SVG preserves the intentional legacy y > 1260 default cutoff in Wide
 
 // Persists through the real writer and reports orphaned exceptions instead of dropping them.
 test("disk writer preserves placement and reports orphaned shot exceptions", async () => {
-  const { writeFilm, readFilm } = await import("./pipeline/filmStore");
+  const { readFilm } = await import("./pipeline/filmStore");
+  const { writeFixtureFilm: writeFilm } = await import("./testSupport/writeFixtureFilm");
   const id = "caption-writer-test";
   const saved = {
     ...base,
@@ -1154,7 +1155,8 @@ test("shot exceptions survive split move and retime", async () => {
 // Persists an AI split through the normal interpreter and non-owner writer path.
 test("AI split descendants retain shot placement through film persistence", async () => {
   const { applyEditProgram } = await import("./editPlanner/interpreter");
-  const { readFilm, writeFilm } = await import("./pipeline/filmStore");
+  const { readFilm } = await import("./pipeline/filmStore");
+  const { writeFixtureFilm: writeFilm } = await import("./testSupport/writeFixtureFilm");
   const id = "caption-ai-split-placement";
   const original = {
     ...base,
@@ -1185,7 +1187,8 @@ test("AI split descendants retain shot placement through film persistence", asyn
 
 // Rebuilds from the saved base design and keeps owner placements before the design gate runs.
 test("design rebuild keeps locked and unlocked owner placements", async () => {
-  const { writeFilm, readFilm } = await import("./pipeline/filmStore");
+  const { readFilm } = await import("./pipeline/filmStore");
+  const { writeFixtureFilm: writeFilm } = await import("./testSupport/writeFixtureFilm");
   const { buildDesign } = await import("./designSpec/build");
   const { applyEditProgram } = await import("./editPlanner/interpreter");
   const { editProgramSchema } = await import("./editPlanner/schema");

@@ -48,6 +48,11 @@ export function startedBefore(slug: string): boolean {
   return Boolean(film ?? saved) && !hasOwnSettings(film?.production) && !hasOwnSettings(saved);
 }
 
+// The answers that settle a film: none for one started before, unless it starts over from nothing.
+export function settlingAnswers(slug: string, vision: { answers: VisionAnswers } | undefined, startOver = false): VisionAnswers | undefined {
+  return !startOver && startedBefore(slug) ? undefined : vision?.answers;
+}
+
 // Completes the settings of a film. A channel rule wins over what was asked, and says so.
 export function settleFilm(answers: VisionAnswers | undefined, asked: ProductionControls | undefined): { controls: ProductionControls | undefined; notes: string[] } {
   if (!answers) return { controls: asked, notes: [] };

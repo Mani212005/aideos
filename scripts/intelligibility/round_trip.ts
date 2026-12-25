@@ -11,7 +11,7 @@
  * Inputs and outputs: CLI flags (--backend, --voice, --speed, --rate, --python, --json, --keep) ->
  * prints a table and writes an optional JSON report.
  * Used by: npm run intelligibility (by hand, when the voice or the stretch changes); docs/verify/FEATURE_MAP.md
- * row "Voiceover & Narration"; docs/GOOD_VIDEO.md "House pace".
+ * row "Voiceover & Narration".
  */
 
 import { environment } from "../../backend/env";

@@ -3,7 +3,7 @@
 # The end card is compulsory on every video
 
 - **Date**: 2026-11-02 (day the pull request merged)
-- **Status**: Amended 2026-12-13 (explicit production controls; see the scope note below)
+- **Status**: Amended 2026-12-13 (explicit production controls; see the scope note below) and 2026-12-25 ([channels ask for it](2026-12-25-channels-ask-for-their-own-rules.md))
 - **Decided by**: owner
 - **Pull requests**: https://github.com/Mani212005/aideos/pull/166 (made it compulsory), https://github.com/Mani212005/aideos/pull/161 (the per-film off switch it replaced), https://github.com/Mani212005/aideos/pull/133 (first end card, per the PR 161 description)
 

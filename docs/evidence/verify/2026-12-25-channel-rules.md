@@ -40,7 +40,7 @@ The same two-sentence story, up to the finished draft, on scratch channels with 
 | Command | Result | Notes |
 | --- | --- | --- |
 | rules, channels, vision, toolbox, voiceOfChoice, exportGate, themeBinding, cli.expect | 46 pass, 0 fail | on the final code |
-| the same plus pipeline, cinema, reelCut, designCheck, audio, endCard | 210 pass, 0 fail | before the review fixes; CI runs them on the final code |
+| the same plus pipeline, cinema, reelCut, designCheck, audio, endCard | 210 pass, 0 fail | before the review fixes; PR 503 ran them on CI after them, all green |
 | `tsc`, editor `tsc -b`, eslint | PASS | |
 
 Not run here: a rendered video, a Cinema render, a cut reel and a Studio session.
@@ -51,13 +51,12 @@ Fixed: an old film changed when its owner answered the questions later; `aideos 
 owner's own recording passed with an unchosen computer voice; `--speed` won over a rule without a word; Cinema passed with
 music off while music played (now refused at the start for a film with these settings); an old Cinema film was judged by new rules; the gate read a second copy
 of the settings; "another voice" accepted a missing name and the test tone; a new sentence dropped the settings of its rule;
-the design and Cinema briefs stated the quick rules to every film.
+the screenplay, design and Cinema briefs stated the quick rules to every film.
 
 Left open, on purpose:
 - The owner's own recording plays as recorded, also on a 1.2x channel. The Voice Booth timing work decides that.
 - A Cinema film cannot leave out music or effects yet: its mixer always plays them.
 - The tools a rule allows reach the agent as text. The plan step will hold a film to them.
-- `aideos direct` still asks its draft for the quick rules. PR 496 rewrites that text, and the settings are wired in after it.
 
 ## Fix attempts
 

@@ -54,7 +54,7 @@ export function groundGaps(film: Film, format: DeliveryFormat): DeliveryGap[] {
     const themeId = film.theme?.background ?? "paper-white";
     const theme = BACKGROUND_THEMES[themeId];
     if (theme && TEXTURED_THEME_GRIDS.has(theme.gridType)) return [];
-    return [gap(`stands on the "${themeId}" theme, which draws no texture, so the video is a plain slate. Make it a scene film with its own textured ground (a plate picture or a textured SVG ground as design/design.json \`background\`, then \`aideos design build\`), or choose a theme that draws a texture (blueprint or dot-grid); this is the delivery gate's ground check (backend/deliveryGround.ts, docs/GOOD_VIDEO.md "A textured ground").`)];
+    return [gap(`stands on the "${themeId}" theme, which draws no texture, so the video is a plain slate. Make it a scene film with its own textured ground (a plate picture or a textured SVG ground as design/design.json \`background\`, then \`aideos design build\`), or choose a theme that draws a texture (blueprint or dot-grid); this is the delivery gate's ground check (backend/deliveryGround.ts).`)];
   }
   let compiled;
   try {
