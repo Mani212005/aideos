@@ -106,22 +106,13 @@ export default [
     rules: { "no-restricted-imports": ["error", { paths: nodeBuiltins, patterns: browserFilmPatterns }] },
   },
   {
-    files: ["src/dl/fullScreenHeroLayout.ts"],
-    rules: {
-      "no-restricted-imports": ["error", {
-        paths: [...nodeBuiltins, { name: "remotion", message: "Keep shared frame geometry independent of Remotion." }],
-        patterns: [...browserFilmPatterns, { group: ["@remotion/*"], message: "Keep shared frame geometry independent of Remotion." }],
-      }],
-    },
-  },
-  {
     // Production backend modules cannot depend on scripts or fixture data.
     files: ["backend/**/*.{ts,tsx}"],
     ignores: ["**/*.test.ts", "**/*.journey.ts", "**/*.live.ts", "backend/testSupport/**", "backend/journeys/**"],
     rules: { "no-restricted-imports": ["error", { patterns: [{ group: ["**/scripts/**", "**/test_fixtures/**"], message: "Keep production backend code independent of scripts and fixtures." }] }] },
   },
   {
-    // The editor and Remotion load these same data-only modules.
+    // The editor browser bundle loads these same data-only modules.
     files: [
       "backend/scriptIntake.ts",
       "backend/editContext/**/*.ts",
@@ -145,7 +136,7 @@ export default [
       "no-restricted-imports": ["error", {
         patterns: [{
           regex: "(?:^|/)src/dl/(?:films(?:/|$)|activeFilm(?:\\.ts)?$)",
-          message: "Load the film through the Studio project instead of importing a generated Remotion shadow.",
+          message: "Load the film through the Studio project instead of importing a generated film shadow.",
         }],
       }],
     },

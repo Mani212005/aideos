@@ -28,9 +28,7 @@ test("browser film and shared editor modules reject Node imports but permit brow
   assert.equal(await importViolations("src/dl/scene/compile.ts", 'export { createElement } from "react";'), 0);
 });
 
-test("frame geometry stays renderer independent, and Studio cannot take a generated film shadow", async () => {
-  assert.equal(await importViolations("src/dl/fullScreenHeroLayout.ts", 'export { interpolate } from "remotion";'), 1);
-  assert.equal(await importViolations("src/dl/Film.tsx", 'export { interpolate } from "remotion";'), 0);
+test("Studio cannot take a generated film shadow", async () => {
   assert.equal(await importViolations("editor/src/App.tsx", 'export { film } from "../../src/dl/films/hello-scene";'), 1);
   assert.equal(await importViolations("editor/src/App.tsx", 'export { film } from "../../src/dl/activeFilm.ts";'), 1);
   assert.equal(await importViolations("editor/src/App.tsx", 'export { filmSchema } from "../../src/dl/schema";'), 0);
