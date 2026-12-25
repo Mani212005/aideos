@@ -18,16 +18,16 @@ import { parseFilm, type Film } from "../../src/dl/schema";
 import { boundTheme } from "../../src/projectTheme";
 import { collectSvgElementIds, parseSvgDocument } from "../../src/dl/scene/svgDocument";
 import { BEFORE_REBUILD, copyFilmFile, readStoredFilm, StaleFilmError, withEdits, writeFilm, type RemadeFilm } from "../pipeline/filmStore";
-import { describeClashes } from "../filmEdits";
+import { clashAdvice, describeClashes } from "../filmEdits";
 import { buildTimeline } from "../../src/dl/camera";
 import { buildSvgSources } from "../scene/buildSvgSources";
 import { checkFilmDesign, narratorContext, type DesignFinding, type DesignCheckContext } from "../designCheck/designCheck";
-import { compileDesign, DEFAULT_BACKGROUND_FILE, narrationTimingForFilm, type DesignSource } from "./compile";
+import { compileDesign, type DesignSource } from "./compile";
 import type { TimedWord } from "../pcm";
-import { designSpecSchema, type DesignSpec } from "./spec";
+import { DEFAULT_BACKGROUND_FILE, designSpecSchema, type DesignSpec } from "./spec";
 import { checkLookPlan, packageCharacterResolver, parseLookPlan, type LookPlan } from "../lookPlan";
 import { fieldIssues } from "../../src/dl/schemaIssues";
-import { createCues } from "../sceneKit";
+import { createCues, narrationTimingForFilm } from "../sceneKit";
 import { readVisualChoices } from "../pipeline/visualChoices";
 import { resolveCue } from "./cues";
 import { resolvePackageDir } from "../videoPackageLoader";
@@ -365,7 +365,7 @@ export function buildDesign(filmId: string, source: DesignSource = "agent", opti
     const clashes = describeClashes(remade.clashes);
     const status = fail([
       `the film was edited since the last design build, and this build changes the same thing: ${clashes.join("; ")}. ` +
-        "Nothing was written, so the edit is safe. Put the film's version into design/design.json, or put that part of the design back as it was, and build again.",
+        `Nothing was written, so the edit is safe. ${clashAdvice(remade.clashes, "Put the film's version into design/design.json, or put that part of the design back as it was, and build again.")}`,
     ], report.findings);
     return record(filmId, { ...status, clashes });
   }
