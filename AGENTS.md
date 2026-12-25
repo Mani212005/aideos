@@ -6,8 +6,7 @@ File Description: This file defines the core guidelines, coding principles, and 
 
 ## Before you make a video
 
-- Read `docs/GOOD_VIDEO.md` before you make or change any video.
-- Run `aideos review <slug>` after that.
+- Run `aideos review <slug>` after you make or change a video.
 - Attach the generated per-format review reports to your handoff.
 - Run `aideos review <slug|mp4>` on any video you make. Attach the report.
 - Run `aideos gate <slug>` before you call a film finished. Only the export gate decides that. Read `docs/EXPORT_GATE.md`.
@@ -28,7 +27,6 @@ File Description: This file defines the core guidelines, coding principles, and 
 ## Look first
 
 - Decide the look before you make any picture.
-- Read `docs/GOOD_VIDEO.md`.
 - `aideos look brief` writes `design/LOOK_BRIEF.md` for each package.
 - Until that brief exists, follow the six questions and criteria in the plan docs.
 - Write or inspect `videos/<slug>/design/look.json` before you author `design.json` or SVGs.
@@ -56,7 +54,6 @@ File Description: This file defines the core guidelines, coding principles, and 
 
 ## Video design standard
 
-- Follow `src/dl/README.md` strictly for all videos.
 - Palette: each film declares its palette with a measured contrast floor.
 - Type: use Geist for voice and narrative. Use JetBrains Mono for all system text, code and numbers.
 - Motion: use ease-out-expo `cubic-bezier(0.16, 1, 0.3, 1)` for all transitions.
@@ -107,7 +104,6 @@ File Description: This file defines the core guidelines, coding principles, and 
 - `compileFilmFromScreenplayAsync` is the compile path. The design stage of `run.ts` uses it.
 - The Jev endpoint is text-only. It cannot judge rendered stills.
 - SVG asset routing is not part of the compile path.
-- Detail: `docs/PRODUCTION_PIPELINE.md`, section "Agent rules detail (moved from AGENTS.md)".
 
 ## Transcription and edit context
 
@@ -117,7 +113,6 @@ File Description: This file defines the core guidelines, coding principles, and 
 - `detectFillers` flags context words ("like", "you know") only when the ASR confidence is below the threshold.
 - In `editor/vite.config.ts`, resolve a repo-relative asset path with `resolveAudioSourcePath` from `backend/audio.ts`.
 - Never build your own `process.cwd()` lookup for that.
-- Detail: `docs/PRODUCTION_PIPELINE.md`, section "Agent rules detail (moved from AGENTS.md)".
 
 ## Video packages and generated files
 
@@ -135,7 +130,6 @@ File Description: This file defines the core guidelines, coding principles, and 
 - `public/videos` is a tracked symlink to `../videos`.
 - Vite serves `/videos/*` through its own range-aware middleware. Use `staticFile('videos/<slug>/...')`.
 - Write voiceover audio and captions into the video package. `produceAudioPipeline` does this. Never copy them into `public/`.
-- Detail, and the list of gitignored files: `videos/README.md`.
 
 ## Production pipeline
 
@@ -150,13 +144,9 @@ File Description: This file defines the core guidelines, coding principles, and 
 - `/api/generate-voiceover` synthesizes through `backend/voiceSynthesis.ts`.
 - Skip Kokoro on hosts under 1.5 GB. `AIDEOS_KOKORO=1` or `AIDEOS_KOKORO=0` overrides the skip.
 - Return 503 with per-provider reasons when all synthesis fails.
-- Read `docs/CI.md` for the render disk check and its 3 GiB reserve.
-- Read `docs/AUDIO_LIBRARY.md#2-soundtrack-mixing` for soundtrack mixing and audio commands.
-- Read `docs/PRODUCTION_PIPELINE.md` for the full pipeline.
 
 ## Scene engine and scene films
 
-- Read `src/dl/scene/README.md` before you touch `src/dl/scene/**`.
 - Keep `src/dl/scene/**` free of Node imports.
 - `SceneView` takes asset source text as a prop. It never reads disk.
 - The Node-only modules are `backend/scene/validateSceneNode.ts` and `backend/scene/loadSceneAssets.ts`.
@@ -182,12 +172,9 @@ File Description: This file defines the core guidelines, coding principles, and 
 - Compute the local bounding box. Do not use only the anchor point.
 - Characters are data (`aideos.character/1`).
 - Author, check and draw characters with `characters/README.md` and `aideos character check|sheet`.
-- Read `docs/CHARACTER_ENGINE.md` for the architecture.
 - After a spec edit, re-stamp its hash with `--stamp`.
 - After you edit an engine file listed in `src/dl/scene/rigs/registry.ts`, run `bunx tsx scripts/freeze_stage_resources.ts`.
-- Read `docs/THREE_STAGE_P0.md` for Three stage contracts, resource freezes, cue binding and stage review evidence.
 - Run rendering tests and fixture tests one after another. Both rewrite the generated active-film module.
-- Detail: `src/dl/scene/README.md`, section "Scene engine and scene film rules (moved from AGENTS.md)".
 
 ## Design check and design build
 
@@ -210,7 +197,6 @@ File Description: This file defines the core guidelines, coding principles, and 
 - `deviceData.ts` refuses a block that shows a word or number the beat never says.
 - `buildBlocksForPrimitive` never invents stand-ins.
 - StatCounter needs narrated numbers. CodeBlock needs inline code. ProgressBar needs explicit percentages. If not, fall back to TextReveal.
-- Detail: `docs/REVIEW.md`, section "Agent rules detail (moved from AGENTS.md)".
 
 ## Frame safe areas and the palette guard
 
@@ -222,12 +208,9 @@ File Description: This file defines the core guidelines, coding principles, and 
 - Never add a colour literal outside the locked palette in `src/dl/**`.
 - Never add a typeface other than Geist and JetBrains Mono in `src/dl/**`.
 - `backend/design_language_palette.test.ts` checks both. The `KNOWN_DRIFT` list only shrinks.
-- Detail: `src/dl/README.md`, section "Frame safe areas and the palette guard (moved from AGENTS.md)".
 
 ## Owner caption placement
 
-- Before you change captions, film writers, timeline conversion or review bands, read the owner caption sections.
-- They are in `src/dl/README.md`, `docs/PRODUCTION_PIPELINE.md` and `docs/REVIEW.md`.
 - `src/dl/captionPlacement.ts` owns resolution, gesture bounds and carry-forward.
 - Use the checked `set_caption_placement` edit operation.
 - Journey J13 exercises both formats.
@@ -243,11 +226,10 @@ File Description: This file defines the core guidelines, coding principles, and 
 - Never fall back to `layer-audio-spine`.
 - `/api/media/upload` probes width, height and fps with a second `ffprobe` call.
 - Pass those values through `AssetBin` and `EditStage`.
-- Detail: `docs/DESIGN.md`, section "Editor rules detail (moved from AGENTS.md)".
 
 ## Editor
 
-- The editor design system is separate from `src/dl/README.md`.
+- The editor design system is separate from the video design language in `src/dl/`.
 - Tokens are in `editor/src/styles/tokens.css`. Primitives are in `editor/src/components/ui/`.
 - Never hard-code a hex value in an editor component. Add or use a token.
 - The editor supports light and dark chrome independent of film colours.
@@ -270,7 +252,6 @@ File Description: This file defines the core guidelines, coding principles, and 
 - `scripts/check_tests_wired.ts` fails for a test file that no script runs.
 - CI runs `bun run smoke:studio`. It fails on a blank page, an uncaught exception, a `console.error` or a Vite client error.
 - `AIDEOS_SMOKE_REQUIRED=1` makes a missing Chrome a failure.
-- Detail: `docs/DESIGN.md`, section "Editor rules detail (moved from AGENTS.md)", and `docs/CI.md`.
 
 ## Edit planner, agent bridge and studio-run agent
 
@@ -286,7 +267,6 @@ File Description: This file defines the core guidelines, coding principles, and 
 - That build forbids constructor parameter properties, enums, namespaces and extensionless dynamic `import()` in backend code.
 - `tsc --noEmit -p editor` alone does not catch these. The lint gate includes the build.
 - Write asset `svgSource` paths repo-relative. The Node resolvers fall back to the repo root.
-- Detail: `docs/WORKFLOW.md`, section "Agent integration detail (moved from AGENTS.md)".
 
 ## Review
 
@@ -301,7 +281,6 @@ File Description: This file defines the core guidelines, coding principles, and 
 - Fix code through a treehouse worktree and a PR. Never fix it on main.
 - Inject every outside effect of all-check (Herdr, agy, render, notifications, studio). Keep it that way for new steps.
 - Extend `cleanModelJsonResponse`. Never parse reviewer JSON anywhere else.
-- Detail: `docs/REVIEW.md`, section "Agent rules detail (moved from AGENTS.md)".
 
 ## Vision judge
 
@@ -311,7 +290,6 @@ File Description: This file defines the core guidelines, coding principles, and 
 - Do not fork a second client. Do not add a Gemini step to this loop.
 - The judge never writes a film. Only a passing `buildDesign` writes a film.
 - When image reviews and embeddings are absent, skip the vision judge cleanly. Do not evaluate text alone.
-- Detail: `docs/REVIEW.md`, section "Agent rules detail (moved from AGENTS.md)".
 
 ## Video model policy
 
@@ -321,7 +299,6 @@ File Description: This file defines the core guidelines, coding principles, and 
 - Do not use Gemini 3.1 Pro for generation unless the captain explicitly asks.
 - `aideos all-check` run from an agent session starts no agent. Per-run `--agent` and `--model` start a replacement on purpose.
 - A forbidden generation model needs `--allow-forbidden-model`.
-- See `docs/REVIEW.md`, section 5.
 
 ## Gemini review loop (9.0+ bar)
 
@@ -332,7 +309,6 @@ File Description: This file defines the core guidelines, coding principles, and 
 - Claim done only when Gemini rates the video 9.0 or higher and all 6 hard gates pass (verdict ACCEPT).
 - On REVISE, read the feedback and the timestamp citations. Iterate on the film or design. Re-render.
 - Review rounds persist under `videos/<slug>/gemini-review/` (`round-N.json`, `latest.json`). Git ignores them.
-- Detail: `docs/REVIEW.md`, section "Agent rules detail (moved from AGENTS.md)".
 
 ## Tests
 

@@ -24,13 +24,11 @@ public/gpu_robot_arm/
 # anywhere else AIDEOS_VIDEOS_DIR points. Only examples/ ships, as the read-only fallback.
 /videos/*
 !/videos/.gitkeep
-!/videos/README.md
 
 # Generated from the packages on disk by scripts/ensure_generated.ts (npm postinstall and the
 # pre-hooks of test, lint, studio, render): per-film TS shadows of each film.json, the
 # bundled SVG source map and the pointer at the film that renders.
 /src/dl/films/*
-!/src/dl/films/README.md
 /src/dl/activeFilm.ts
 /src/dl/scene/assets/svgSources.generated.ts
 
@@ -46,7 +44,7 @@ public/gpu_robot_arm/
 # Media is kept out of the repository on purpose: it is large, it is not the
 # source of truth for anything, and licensed tracks should not be redistributed
 # with the code. Drop your own files into public/ and name them in the Studio
-# props panel: see CLAUDE.md.
+# props panel.
 public/*.mp3
 public/*.wav
 public/*.ogg

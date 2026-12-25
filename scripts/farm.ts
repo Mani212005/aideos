@@ -219,7 +219,7 @@ async function main(): Promise<void> {
     case "load-test":
       return loadTestCommand(flags);
     default:
-      throw new Error("usage: farm <worker|submit|status|sweep|gc|load-test> [flags] (see docs/FARM.md)");
+      throw new Error("usage: farm <worker|submit|status|sweep|gc|load-test> [flags]");
   }
 }
 

@@ -1,7 +1,7 @@
 /**
  * File Description: The reference meaning of a `stage3d` node's graph and channels: which sample a frame reads, each node's local transform at that sample, and its world matrix and world vertices, with three.js r180's exact f64 arithmetic (Matrix4.compose, Matrix4.multiplyMatrices, Vector3.applyMatrix4) written out so the Rust rasterizer can mirror it operation for operation. World vertices round to f32 at the end, as the GPU sees them. Browser-safe (no Node imports, no three import).
  * Inputs and outputs: a validated Stage3dNode and a film frame -> world matrices per graph node; a world matrix and f32 local positions -> f32 world positions.
- * Used by: backend/renderIr/stage3d.test.ts (the bit-exact check against prepareStageFacts), docs/RENDER_IR.md, and the P4.2 rasterizer as its specification.
+ * Used by: backend/renderIr/stage3d.test.ts (the bit-exact check against prepareStageFacts) and the P4.2 rasterizer as its specification.
  */
 
 import type { Stage3dNode } from "./schema";

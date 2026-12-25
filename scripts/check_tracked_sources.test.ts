@@ -40,8 +40,10 @@ test("package sources are allowed in examples, but tracked personal films and ge
 
   assert.deepEqual(checkTrackedSources(root).map((finding) => finding.split(":")[0]), [
     '"src/dl/activeFilm.ts"',
+    '"src/dl/films/README.md"',
     '"src/dl/films/personal.ts"',
     '"src/dl/scene/assets/svgSources.generated.ts"',
+    '"videos/README.md"',
     '"videos/personal/film.json"',
   ]);
 });

@@ -160,7 +160,7 @@ export interface ProduceAudioOptions {
    */
   narrationRate?: number;
   /**
-   * Natural-narration take selection (backend/narrationTakes.ts, docs/NATURAL_NARRATION.md): speak each line as up
+   * Natural-narration take selection (backend/narrationTakes.ts): speak each line as up
    * to `maxTakes` takes and keep the one the selector chooses. Only a backend with `synthesizeTake` makes more than one
    * take; any other is deterministic and is held to a single take (still judged by the gates and the scorer). Off by default; the chosen take is cached under a
    * voice key that carries the selector, so changing it re-records the lines and an unchanged one reuses them.

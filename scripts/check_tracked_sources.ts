@@ -14,8 +14,6 @@ const packageFiles = [
   "src/dl/activeFilm.ts",
   "src/dl/scene/assets/svgSources.generated.ts",
   ":(exclude)videos/.gitkeep",
-  ":(exclude)videos/README.md",
-  ":(exclude)src/dl/films/README.md",
 ];
 
 /** Returns every staged path reserved for local packages or generated output. */
