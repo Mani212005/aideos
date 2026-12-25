@@ -109,6 +109,15 @@ test("cuts are found exactly at the shot changes of generated clips, never in a 
   assert.deepEqual((await findCuts(steady)).cuts, [3], "only the hard cut between the pattern and the pan; no cut inside either");
 });
 
+// Live validation of slice 3 (2026-12-25) found a false cut at 0.2 s inside one solid red shot: its grey level sits on a histogram bin edge, so encoder noise moved the whole frame into the next bin.
+test("a single flat shot whose grey level sits on a histogram bin edge gives one segment and no cut", async () => {
+  const pkg = freshPackage();
+  const record = await added(pkg, makeShotsClip(media, "flat-red", [{ kind: "color", color: "red", seconds: 6 }], { size: [640, 360], rate: 25 }));
+  const run = await tagAsset(pkg, record.id, { previews: false, videosDir });
+  assert.deepEqual(run.record.cuts, []);
+  assert.equal(run.record.segments.length, 1);
+});
+
 // Owner's order 2026-12-25: small contact sheets only, never the full clip or its sound; results saved locally so no clip is sent twice.
 test("tagging sends one small JPEG sheet and nothing of the clip or its sound, saves the result, and a second run or a second film sends nothing", async () => {
   const pkg = freshPackage();

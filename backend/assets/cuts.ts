@@ -12,7 +12,7 @@ import { passthroughFrames, runFfmpeg } from "./ffmpeg";
 import { AssetRefusal } from "./limits";
 
 /** The name and version of this method, recorded with the cuts so a later run with the same method skips the work. */
-export const CUT_METHOD = "grey-diff/1";
+export const CUT_METHOD = "grey-diff/2";
 
 /** The side of the square grey frames the detector compares. */
 export const SCAN_SIDE = 64;
@@ -33,10 +33,23 @@ export interface CutOptions {
 
 export const CUT_DEFAULTS: CutOptions = { threshold: 0.3, ratio: 3, window: 6, minShotSec: 0.4 };
 
-// Builds the normalised grey histogram of one frame.
+const BIN_WIDTH = 256 / HISTOGRAM_BINS;
+
+/**
+ * Builds the normalised grey histogram of one frame. Each pixel is shared between the two nearest bin centres in proportion to its
+ * distance (soft bins), so encoder noise of a level or two in a flat frame that sits on a bin edge moves only a little weight, not
+ * the whole frame into the next bin.
+ */
 function histogram(frame: Uint8Array): Float64Array {
   const bins = new Float64Array(HISTOGRAM_BINS);
-  for (let i = 0; i < frame.length; i += 1) bins[frame[i] >> 3] += 1;
+  for (let i = 0; i < frame.length; i += 1) {
+    const position = Math.min(HISTOGRAM_BINS - 1, Math.max(0, frame[i] / BIN_WIDTH - 0.5));
+    const lower = Math.floor(position);
+    const upper = Math.min(HISTOGRAM_BINS - 1, lower + 1);
+    const share = position - lower;
+    bins[lower] += 1 - share;
+    bins[upper] += share;
+  }
   for (let b = 0; b < HISTOGRAM_BINS; b += 1) bins[b] /= frame.length;
   return bins;
 }
