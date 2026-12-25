@@ -37,6 +37,35 @@ bun run backend -- film \
 `runProduction` is the only entry point that needs to be called. Everything below it is an
 implementation detail, and every type it takes or returns lives in `backend/pipeline/types.ts`.
 
+## Film approval: channel, style and music
+
+No film is authored until the owner approved its channel, its style recipe and its music. `runProduction` checks
+`videos/<slug>/approval.json` (`backend/filmApproval/record.ts`) at intake, before anything is written, so `aideos
+film`, `aideos direct`, `aideos produce` and the MCP `aideos_produce_film` tool all stop with a message that names what
+is missing. `aideos direct` checks before its first screenplay draft, so the slug comes from `--slug` (or the title or
+prompt) and is fixed before drafting.
+
+```bash
+aideos approval recipes --channel mani-jos          # the tested recipes this channel allows, with sample stills
+aideos approval propose my-film --channel mani-jos --recipe canvas-smooth-dark --music engine-score
+aideos approval approve my-film                     # owner only: interactive terminal, type "approve my-film"
+aideos approval show my-film
+```
+
+- A style recipe sets the five dials (medium and craft, color and tonal treatment, lighting and atmosphere, film and
+  optical texture, camera and composition). Only three tested recipes exist (`src/styleRecipes.ts`), and each dial
+  value names the engine field that reads it; a dial the engine cannot vary yet carries its one fixed behaviour.
+  Sample stills: [style-recipes](style-recipes/README.md), re-rendered with `aideos approval samples`.
+- Anyone, including an agent (`aideos_propose_film_approval` over MCP), can propose. Only `aideos approval approve` in
+  an interactive terminal stamps the owner's name and time; no flag or MCP tool can. A new proposal replaces the
+  approval, so the owner confirms again.
+- The approved record owns the film: its channel, the recipe's direction, the music (`engine-score` or `off`), the
+  canvas theme (bound like a studio theme choice) or the Cinema look preset. A Cinema manifest must use the preset's
+  exact palette and ground sequence (`cinema/BRIEF.md` lists them). A request that contradicts the record is refused.
+- Repo-owned fixture films (tests, journeys, the release acceptance film and the studio smoke) set
+  `ProductionRequest.exemptFromOwnerApproval`; tests use `backend/testSupport/fixtureProduction.ts`. The CLI and MCP
+  never set it.
+
 ## Cinema drafts and independent reels
 
 Canvas stays the default. For shot direction, pass `--direction cinema` to
@@ -137,7 +166,7 @@ without executing the scene.
 
 | Stage      | What it does                                                                        | What it writes                                     |
 | ---------- | ----------------------------------------------------------------------------------- | -------------------------------------------------- |
-| `intake`   | Converts plain-text stories or parses screenplays; rejects an empty script           | `videos/<slug>/script.md`                           |
+| `intake`   | Refuses a film without the owner's approved channel, style and music; converts plain-text stories or parses screenplays; rejects an empty script | `videos/<slug>/script.md`                           |
 | `narrate`  | Synthesizes narration and derives the timing spine every later stage is locked to     | `voiceover.wav`, `captions.vtt`, `voiceover_words.json`, `narration.json`, `voiceover_lines/` |
 | `look`     | Writes the measured look brief and validates the plan through the selected delivery mode | `design/LOOK_BRIEF.md`, `look.json`, `LOOK.md` |
 | `design`   | Compiles treatments from the accepted look and builds a checked scene design | `design/BRIEF.md`, `base-film.json`, `status.json`, `film.json` and its shadow |

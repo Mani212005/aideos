@@ -6,7 +6,7 @@
 
 import fs from "node:fs";
 import path from "node:path";
-import { runProduction } from "../pipeline/run";
+import { runFixtureProduction as runProduction } from "../testSupport/fixtureProduction";
 import { buildDesign } from "../designSpec/build";
 import { readFilm, writeFilm } from "../pipeline/filmStore";
 import { buildNewProjectFilm } from "../newProjectFilm";

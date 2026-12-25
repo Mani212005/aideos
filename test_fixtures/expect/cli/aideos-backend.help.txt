@@ -53,4 +53,5 @@ Commands:
   cinema                                              Render, inspect, and verify cue-bound code-first Cinema shot films (aideos.cinema/1)
   gate [options] <target>                             Is this film finished? Checks the spoken call to action, the first 3 seconds, pace, sound effects and delivery rules; exit 1 when it is not finished
   channel                                             Manage local private multi-channel brand profiles (~/.aideos/channels/)
+  approval                                            Choose and confirm a film's channel, style and music before it is authored
   help [command]                                      display help for command

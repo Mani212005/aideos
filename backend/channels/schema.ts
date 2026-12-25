@@ -1,10 +1,11 @@
 /**
  * File Description: Versioned Zod schema (aideos.channel/1) and TypeScript types for multi-channel brand profiles.
  * Inputs and outputs: Raw channel.json objects -> validated ChannelProfile instances with strict cross-field invariants.
- * Used by: backend/channels/store.ts, backend/channels/templates/index.ts, backend/channels/cli.ts, backend/pipeline/run.ts, backend/review/review.ts.
+ * Used by: backend/channels/store.ts, backend/channels/templates/index.ts, backend/channels/cli.ts, backend/pipeline/run.ts, backend/review/review.ts, backend/filmApproval/record.ts.
  */
 
 import { z } from "zod";
+import { STYLE_RECIPE_IDS, findStyleRecipe } from "../../src/styleRecipes";
 
 /** Version tag stamped on every channel.json profile. */
 export const CHANNEL_SCHEMA_VERSION = "aideos.channel/1" as const;
@@ -17,6 +18,15 @@ export const CHANNEL_IDENTITY_MODES = ["multi-style-lab", "signature-world", "se
 
 /** Supported visual lenses selectable per channel. */
 export const CHANNEL_LENSES = ["live-stage", "expressive-2d", "miniature-set", "painters-desk", "darkroom"] as const;
+
+/**
+ * Lenses whose adapter is a stub that always throws (backend/cinema/lenses/miniature-set/runner.ts). A channel may list
+ * one as allowed, but it can never be the default: a new profile refuses it and a saved one falls back to live-stage.
+ */
+export const CHANNEL_STUB_LENSES: readonly ChannelLens[] = ["miniature-set"];
+
+/** The lens a channel uses when its saved default is a stub: the built-in code-first stage, always available. */
+export const CHANNEL_FALLBACK_LENS: ChannelLens = "live-stage";
 
 /** Supported animation/film frame cadences. */
 export const CHANNEL_CADENCES = ["smooth-60", "cinema-30", "on-2s", "on-3s"] as const;
@@ -76,6 +86,8 @@ export const channelProfileSchema = z
       cadence: z.enum(CHANNEL_CADENCES),
       darkroomPreset: z.enum(CHANNEL_DARKROOM_PRESETS),
       visualBibleDir: z.string().trim().min(1).optional(),
+      /** The tested style recipe (src/styleRecipes.ts) a film on this channel is proposed with when none is named. */
+      defaultRecipe: z.enum(STYLE_RECIPE_IDS).optional(),
     }),
     audio: z.object({
       voiceProvider: z.enum(CHANNEL_VOICE_PROVIDERS).default("vcd"),
@@ -110,6 +122,14 @@ export const channelProfileSchema = z
         code: "custom",
         path: ["visual", "allowedLenses"],
         message: `allowedLenses must include defaultLens "${profile.visual.defaultLens}"`,
+      });
+    }
+    const recipe = profile.visual.defaultRecipe ? findStyleRecipe(profile.visual.defaultRecipe) : undefined;
+    if (recipe && !profile.visual.allowedLenses.includes(recipe.channelLens)) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["visual", "defaultRecipe"],
+        message: `defaultRecipe "${recipe.id}" needs the "${recipe.channelLens}" lens in allowedLenses`,
       });
     }
     if (profile.artSourcing.mode === "agent-plus-api" && !profile.artSourcing.optionalApiProvider) {

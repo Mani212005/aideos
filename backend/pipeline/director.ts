@@ -6,7 +6,9 @@
  * with the specific reason fed back to the model. Once a screenplay passes, it is handed to
  * runProduction (./run.ts) unchanged, so a prompted film goes through the identical audio-first,
  * design-compiled, invariant-checked pipeline a hand-written screenplay does. The plan is always
- * model-driven: nothing here falls back to a canned or templated screenplay.
+ * model-driven: nothing here falls back to a canned or templated screenplay. The owner's approval of the film's
+ * channel, style recipe and music is checked before the first draft, so no model call is spent on a film that
+ * cannot be authored yet.
  * Inputs and outputs: creative prompt -> drafted, validated screenplay and produced film.
  * Used by: backend/cli.ts, backend/pipeline/director.test.ts.
  */
@@ -20,6 +22,7 @@ import { ROOT, packageDir, slugify } from "./filmStore";
 import { runProduction, type ProgressHandler } from "./run";
 import type { ProductionRequest, ProductionResult } from "./types";
 import { buildChannelDirectorNote, resolveChannelDefaults } from "../channels/store";
+import { requireFilmApproval } from "../filmApproval/record";
 
 /** Drafts (or redrafts, given the reason the prior attempt was rejected) a screenplay for a prompt. */
 export type GenerateScreenplayFn = (prompt: string, rejectionReason?: string) => Promise<string>;
@@ -168,11 +171,15 @@ export async function runDirector(
 ): Promise<DirectorResult> {
   const { prompt, generateScreenplay, maxAttempts, title: titleOverride, ...productionOptions } = request;
 
-  const channelDefaults = request.channel ? resolveChannelDefaults(request.channel) : undefined;
+  // The approval names the film, so a gated run fixes its slug before drafting: the prompt cannot rename it later.
+  const gatedSlug = request.exemptFromOwnerApproval === true ? undefined : request.slug?.trim() || slugify(titleOverride || prompt);
+  const approved = gatedSlug ? requireFilmApproval(gatedSlug, request) : undefined;
+  const channelDefaults = approved?.channelDefaults ?? (request.channel ? resolveChannelDefaults(request.channel) : undefined);
   const channelNote = channelDefaults ? buildChannelDirectorNote(channelDefaults.profile) : undefined;
   const timing = request.production?.timeSource;
-  const cinema = (request.direction ?? request.production?.direction ?? channelDefaults?.direction) === "cinema";
-  const slug = cinema ? request.slug?.trim() || slugify(titleOverride || prompt) : request.slug;
+  const cinema = approved ? approved.recipe.direction === "cinema" :
+    (request.direction ?? request.production?.direction ?? channelDefaults?.direction) === "cinema";
+  const slug = gatedSlug ?? (cinema ? request.slug?.trim() || slugify(titleOverride || prompt) : request.slug);
   const dir = cinema && slug ? packageDir(slug) : undefined;
   const promptPath = dir && path.join(dir, "cinema/director-prompt.txt");
   const screenplayPath = dir && path.join(dir, "script.md");
