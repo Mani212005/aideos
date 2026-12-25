@@ -19,12 +19,12 @@ import { collectSvgElementIds, parseSvgDocument } from "../../src/dl/scene/svgDo
 import { filmFileRevision, StaleFilmError, writeFilm } from "../pipeline/filmStore";
 import { buildSvgSources } from "../scene/buildSvgSources";
 import { checkFilmDesign, narratorContext, type DesignFinding, type DesignCheckContext } from "../designCheck/designCheck";
-import { compileDesign, DEFAULT_BACKGROUND_FILE, narrationTimingForFilm, type DesignSource } from "./compile";
+import { compileDesign, type DesignSource } from "./compile";
 import type { TimedWord } from "../pcm";
-import { designSpecSchema, type DesignSpec } from "./spec";
+import { DEFAULT_BACKGROUND_FILE, designSpecSchema, type DesignSpec } from "./spec";
 import { checkLookPlan, packageCharacterResolver, parseLookPlan, type LookPlan } from "../lookPlan";
 import { fieldIssues } from "../../src/dl/schemaIssues";
-import { createCues } from "../sceneKit";
+import { createCues, narrationTimingForFilm } from "../sceneKit";
 import { readVisualChoices } from "../pipeline/visualChoices";
 import { resolveCue } from "./cues";
 import { resolvePackageDir } from "../videoPackageLoader";

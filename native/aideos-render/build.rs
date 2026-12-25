@@ -1,6 +1,6 @@
 //! File Description: Build script of the native renderer. Skia (through skia-bindings) links the system fontconfig with `-lfontconfig`, which needs the `libfontconfig.so` development symlink; a host that has only the runtime library (`libfontconfig.so.1`, no `libfontconfig1-dev` package) fails to link. This script finds the runtime library and points the linker at a symlink to it in OUT_DIR, so the crate builds on such a host without root.
 //! Inputs and outputs: the target triple and the host's library directories -> `cargo:rustc-link-search` for a shim directory when one is needed, and a `cargo:warning` naming it.
-//! Used by: cargo when building native/aideos-render (see docs/NATIVE_RENDERER.md, "Building").
+//! Used by: cargo when building native/aideos-render.
 
 use std::env;
 use std::path::{Path, PathBuf};

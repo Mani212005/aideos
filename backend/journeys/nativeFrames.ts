@@ -11,7 +11,7 @@ import type { NativeFormat } from "../renderIr/emit";
 import type { Film } from "../../src/dl/schema";
 import type { Rgb } from "./harness";
 
-/** The SSIM bar of the native parity reports in docs/NATIVE_RENDERER.md (the bar the journey goldens were frozen at). */
+/** The SSIM bar of the native parity reports (the bar the journey goldens were frozen at). */
 export const STAGE_SSIM_MIN = 0.995;
 
 /** The golden scale of the native frame set: every frame is box-averaged 4 x 4 (`native/aideos-render/tests/golden.rs`). */

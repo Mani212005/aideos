@@ -1,6 +1,5 @@
 /**
- * File Description: Covers the owner's 2026-11-28 decision that a video never ships on a plain slate
- * (docs/decisions/2026-11-28-every-film-has-a-textured-ground.md): the delivery gate refuses a film with no ground, the
+ * File Description: Covers the owner's 2026-11-28 decision that a video never ships on a plain slate: the delivery gate refuses a film with no ground, the
  * default flat canvas ground, a flat plate, or a shot where the bare canvas shows instead of the film's one ground, each
  * with a plain reason; a film on a textured plate or a code-drawn textured SVG ground is delivered (the SVG drawn into
  * pixels and held to the plate's texture floor); a plain ground is delivered only when the design declares it with a
