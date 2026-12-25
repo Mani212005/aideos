@@ -1,5 +1,5 @@
 /**
- * File Description: The tagging pass of a user asset. It finds the scene cuts of the master (deterministic, local, always) and the segments they make, each with a small poster; then, only when the owner's previews switch is on, it describes the asset by sending one small preview sheet (never the clip, never its sound) through an injected vision client. Results are saved in the asset's own record and keyed by the file's sha256, so the same clip is never sent twice: a run first claims the file's sha256 with a lock under the videos folder that every process (Studio and CLI) shares, so a second run waits and then finds the first one's result (a claim left by a dead process goes stale and is taken over); an asset already described is kept, the same file already described in another film is copied from there, and a send that failed is not retried unless the owner asks. When the description reports faces, the rights gate refuses the asset until the owner writes a consent note (backend/assets/rights.ts recordFacesConsent).
+ * File Description: The tagging pass of a user asset. It finds the scene cuts of the master (deterministic, local, always) and the segments they make, each with a small poster; then, only when the owner's previews switch is on, it describes the asset by sending one small preview sheet (never the clip, never its sound) through an injected vision client. Results are saved in the asset's own record and keyed by the file's sha256, so the same clip is never sent twice: a run first claims the file's sha256 with a lock under the videos folder that every process (Studio and CLI) shares, so a second run waits and then finds the first one's result (a claim left by a dead process goes stale and is taken over); an asset already described is kept, the same file already described in another film is copied from there, and a send of the file that failed (in this film or another) is not retried unless the owner asks. When the description reports faces, the rights gate refuses the asset until the owner writes a consent note (backend/assets/rights.ts recordFacesConsent).
  * Inputs and outputs: a package, an asset id and options (client, switch, retry, clock) -> the updated record and what happened (cuts found or kept; description sent, kept, reused, off, failed or held after a failure; the facts of what was sent).
  * Used by: backend/assets/cli.ts (`aideos assets tag`), the studio asset routes in editor/vite.config.ts, the tagging tests.
  */
@@ -42,6 +42,8 @@ export interface TagOptions {
   now?: () => Date;
   /** The folder of film packages searched for the same file already described, which also holds the claims every process shares (default: getVideosDir()). */
   videosDir?: string;
+  /** Called once when the run has to wait because another run (in this process or another) is tagging the same file. */
+  onWait?: () => void;
 }
 
 /** How long a claim may go without its holder keeping it fresh before another process takes it over (the holder died). */
@@ -73,8 +75,13 @@ export function needsFacesConsent(record: AssetRecord): boolean {
   return hasCurrentVision(record) && (record.vision as AssetVision).faces > 0 && !(record.facesConsent && record.facesConsent.sha256 === record.sha256);
 }
 
-/** Looks through the other film packages for the same file (same id and sha256) already described with the current prompt. */
-export function findDescribedTwin(record: AssetRecord, pkg: string, videosDir: string = getVideosDir()): { film: string; twin: AssetRecord } | null {
+/** True when a record holds a failed send of exactly its own file. */
+function hasFailedSend(record: AssetRecord): boolean {
+  return record.visionAttempt !== undefined && record.visionAttempt.assetSha256 === record.sha256;
+}
+
+/** Looks through the other film packages for the same file (same id and sha256) whose record passes `accept`. */
+function findTwin(record: AssetRecord, pkg: string, videosDir: string, accept: (twin: AssetRecord) => boolean): { film: string; twin: AssetRecord } | null {
   let entries: fs.Dirent[];
   try {
     entries = fs.readdirSync(videosDir, { withFileTypes: true });
@@ -90,7 +97,7 @@ export function findDescribedTwin(record: AssetRecord, pkg: string, videosDir: s
     if (!fs.existsSync(file)) continue;
     try {
       const twin = parseAssetRecord(fs.readFileSync(file, "utf8"), file);
-      if (twin.sha256 === record.sha256 && hasCurrentVision(twin)) return { film: entry.name, twin };
+      if (twin.sha256 === record.sha256 && accept(twin)) return { film: entry.name, twin };
     } catch {
       // A twin whose record cannot be read is simply not used.
     }
@@ -158,7 +165,8 @@ async function tagOnce(pkg: string, id: string, options: TagOptions): Promise<Ta
   if (hasCurrentVision(record)) return { record, cuts, vision: "kept", sent: null };
   if (!previewsAllowed(options.previews)) return { record, cuts, vision: "off", sent: null };
 
-  const twin = findDescribedTwin(record, pkg, options.videosDir);
+  const videosDir = options.videosDir ?? getVideosDir();
+  const twin = findTwin(record, pkg, videosDir, hasCurrentVision);
   if (twin) {
     const vision = twin.twin.vision as AssetVision;
     const sameSegments = twin.twin.segments.length === record.segments.length && twin.twin.segments.every((s, i) => s.in === record.segments[i].in && s.out === record.segments[i].out);
@@ -176,8 +184,13 @@ async function tagOnce(pkg: string, id: string, options: TagOptions): Promise<Ta
     return { record, cuts, vision: "reused", sent: null };
   }
 
-  if (record.visionAttempt && record.visionAttempt.assetSha256 === record.sha256 && !options.retry) {
-    return { record, cuts, vision: "held", sent: null, error: `an earlier send failed (${record.visionAttempt.error}); it is sent again only when you ask` };
+  if (!options.retry) {
+    const failedTwin = hasFailedSend(record) ? null : findTwin(record, pkg, videosDir, hasFailedSend);
+    if (failedTwin) record = updateAssetRecord(pkg, id, (current) => ({ ...current, visionAttempt: failedTwin.twin.visionAttempt }));
+    if (record.visionAttempt && hasFailedSend(record)) {
+      const where = failedTwin ? ` for film ${failedTwin.film}` : "";
+      return { record, cuts, vision: "held", sent: null, error: `an earlier send of this file${where} failed (${record.visionAttempt.error}); it is sent again only when you ask` };
+    }
   }
 
   const sheet = await prepareSheet(pkg, record);
@@ -233,8 +246,8 @@ export function tagClaimPath(sha256: string, videosDir: string = getVideosDir())
   return path.join(videosDir, ".asset-tagging", `${sha256}.lock`);
 }
 
-/** Claims the tagging of one file across processes, waiting while another run holds it, and returns the release. */
-export async function claimTagging(sha256: string, videosDir: string = getVideosDir()): Promise<() => Promise<void>> {
+/** Claims the tagging of one file across processes, waiting while another run holds it (calling `onWait` once when it must), and returns the release. */
+export async function claimTagging(sha256: string, videosDir: string = getVideosDir(), onWait?: () => void): Promise<() => Promise<void>> {
   const lockfilePath = tagClaimPath(sha256, videosDir);
   const target = lockfilePath.slice(0, -".lock".length);
   fs.mkdirSync(path.dirname(lockfilePath), { recursive: true });
@@ -245,6 +258,10 @@ export async function claimTagging(sha256: string, videosDir: string = getVideos
       return () => release().catch(() => {});
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "ELOCKED") throw error;
+      if (onWait) {
+        onWait();
+        onWait = undefined;
+      }
       if (Date.now() > deadline) throw new AssetRefusal("busy", `another run is still tagging this file after ${CLAIM_WAIT_MS / 60_000} minutes; try again later`);
       await new Promise((resolve) => setTimeout(resolve, 100));
     }
@@ -258,7 +275,7 @@ export async function claimTagging(sha256: string, videosDir: string = getVideos
 export async function tagAsset(pkg: string, id: string, options: TagOptions = {}): Promise<TagOutcome> {
   const record = readAsset(pkg, id);
   if (!record) throw new AssetRefusal("unknown-asset", `this film has no asset ${id}`);
-  const release = await claimTagging(record.sha256, options.videosDir);
+  const release = await claimTagging(record.sha256, options.videosDir, options.onWait);
   try {
     return await tagOnce(pkg, id, options);
   } finally {

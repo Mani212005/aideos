@@ -12,8 +12,6 @@ export interface SwitchProps {
   onChange: (next: boolean) => void;
   /** The visible label; also the accessible name. */
   label: React.ReactNode;
-  /** The word shown after the label for the current state (defaults to On or Off). */
-  stateText?: string;
   disabled?: boolean;
   title?: string;
   className?: string;
@@ -21,7 +19,7 @@ export interface SwitchProps {
 }
 
 /** A labelled on/off switch. */
-export function Switch({ on, onChange, label, stateText, disabled = false, title, className, ...rest }: SwitchProps) {
+export function Switch({ on, onChange, label, disabled = false, title, className, ...rest }: SwitchProps) {
   return (
     <button
       type="button"
@@ -48,7 +46,7 @@ export function Switch({ on, onChange, label, stateText, disabled = false, title
         />
       </span>
       <span className="min-w-0 font-sans text-xs font-semibold text-ink">{label}</span>
-      <span className={cn("font-mono text-xs", on ? "text-ink" : "text-ink-mute")}>{stateText ?? (on ? "On" : "Off")}</span>
+      <span className={cn("font-mono text-xs", on ? "text-ink" : "text-ink-mute")}>{on ? "On" : "Off"}</span>
     </button>
   );
 }

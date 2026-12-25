@@ -221,7 +221,7 @@ export function registerAssetCommands(program: Command): void {
         if (options.previews !== false && setting.allowed && !options.json) console.log("Previews go to Google: a small contact sheet of each clip not yet described is sent to Google Gemini (never the video or its sound). Turn this off with: aideos assets previews off");
         for (const id of ids) {
           try {
-            const outcome = await tagAsset(pkg, id, { previews: options.previews === false ? false : undefined, retry: options.retry });
+            const outcome = await tagAsset(pkg, id, { previews: options.previews === false ? false : undefined, retry: options.retry, onWait: options.json ? undefined : () => console.log(`${id}  waiting: another run (the Studio or another command) is tagging this file`) });
             if (options.json) console.log(JSON.stringify({ asset: id, ok: true, cuts: outcome.cuts, vision: outcome.vision, sent: outcome.sent, error: outcome.error, record: outcome.record }));
             else {
               const sheet = outcome.sent ? `one ${outcome.sent.width}x${outcome.sent.height} sheet of ${outcome.sent.tiles} stills (${Math.round(outcome.sent.bytes / 1024)} KB)` : "";

@@ -1609,12 +1609,8 @@ function setupApiMiddlewares(server: { middlewares: any; httpServer?: { address(
           return;
         }
 
-        // Handle GET|POST /api/assets/previews (the switch for sending clip preview sheets to Google; POST {allowed: boolean})
-        if (url === '/api/assets/previews' && (req.method === 'GET' || req.method === 'POST')) {
-          if (req.method === 'GET') {
-            sendJson(res, 200, { ok: true, previews: { ...readPreviewSetting(), notice: PREVIEWS_NOTICE } });
-            return;
-          }
+        // Handle POST /api/assets/previews (the switch for sending clip preview sheets to Google; body {allowed: boolean})
+        if (url === '/api/assets/previews' && req.method === 'POST') {
           void readBody(req).then((body: unknown) => {
             const allowed = (body as { allowed?: unknown } | null)?.allowed;
             if (typeof allowed !== 'boolean') {

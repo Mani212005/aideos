@@ -236,9 +236,9 @@ function AssetCard({ filmId, asset, job, previewsOn, onTag, onSaveConsent }: Ass
   const [note, setNote] = useState("");
   const [saving, setSaving] = useState(false);
   const running = job?.state === "running";
-  const jobError = job?.state === "failed" ? job.error || "tagging stopped with no reason given" : undefined;
-  const attemptError = asset.visionAttempt && asset.visionAttempt.assetSha256 === asset.sha256 ? asset.visionAttempt.error : undefined;
   const vision = asset.vision && asset.vision.assetSha256 === asset.sha256 ? asset.vision : undefined;
+  const jobError = job?.state === "failed" && !vision ? job.error || "tagging stopped with no reason given" : undefined;
+  const attemptError = asset.visionAttempt && asset.visionAttempt.assetSha256 === asset.sha256 ? asset.visionAttempt.error : undefined;
   const consent = asset.facesConsent && asset.facesConsent.sha256 === asset.sha256 ? asset.facesConsent : undefined;
   const faces = vision?.faces ?? 0;
   const poster = `/videos/${encodeURIComponent(filmId)}/assets/${asset.id}/poster.jpg`;

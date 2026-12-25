@@ -182,12 +182,12 @@ test("while another process holds a file's claim a run waits and then keeps that
 
   // Another process (the Studio, say) has claimed this file and is still waiting on Gemini.
   const releaseOther = await claimTagging(record.sha256, videosDir);
-  let settled = false;
-  const waiting = tagAsset(pkg, record.id, { client, previews: true, videosDir }).finally(() => {
-    settled = true;
+  let waited!: () => void;
+  const refused = new Promise<"waiting">((resolve) => {
+    waited = () => resolve("waiting");
   });
-  await new Promise((resolve) => setTimeout(resolve, 1000));
-  assert.equal(settled, false, "the run waits while the other process holds the claim");
+  const waiting = tagAsset(pkg, record.id, { client, previews: true, videosDir, onWait: waited });
+  assert.equal(await Promise.race([refused, waiting.then(() => "finished")]), "waiting", "the run is refused the claim and waits instead of tagging");
   assert.equal(calls.length, 0);
   assert.equal(readAsset(pkg, record.id)?.cutScan, undefined, "the waiting run has not started on the file");
 
@@ -276,6 +276,34 @@ test("a failed send is recorded and held, so the clip is not sent again until th
   const retried = await tagAsset(pkg, record.id, { client: working.client, previews: true, retry: true, videosDir });
   assert.equal(retried.vision, "sent");
   assert.equal(readAsset(pkg, record.id)?.visionAttempt, undefined);
+});
+
+// Firstmate decision on the review of 2026-12-25: a failed send is held by the file's sha256, so the same clip in another film is not sent again either; only the owner's retry sends it.
+test("a send that failed in one film is held for the same clip in another film until the owner asks", async () => {
+  const file = threeShotClip("fails-twice", "maroon");
+  const firstFilm = freshPackage();
+  const first = await added(firstFilm, file);
+  const failing = fakeClient(() => {
+    throw new Error("agy review failed: quota");
+  });
+  assert.equal((await tagAsset(firstFilm, first.id, { client: failing.client, previews: true, videosDir })).vision, "failed");
+  assert.equal(failing.calls.length, 1);
+
+  const secondFilm = freshPackage();
+  const second = await added(secondFilm, file);
+  const held = await tagAsset(secondFilm, second.id, { client: failing.client, previews: true, videosDir });
+  assert.equal(held.vision, "held");
+  assert.match(held.error ?? "", new RegExp(`film ${path.basename(firstFilm)} failed.*quota`));
+  assert.equal(failing.calls.length, 1, "the clip is not sent again from the second film");
+  assert.equal(readAsset(secondFilm, second.id)?.visionAttempt?.assetSha256, second.sha256, "the second film shows the failure and offers Try again");
+
+  const working = fakeClient();
+  const retried = await tagAsset(secondFilm, second.id, { client: working.client, previews: true, retry: true, videosDir });
+  assert.equal(retried.vision, "sent");
+  assert.equal(working.calls.length, 1);
+  assert.equal(readAsset(secondFilm, second.id)?.visionAttempt, undefined);
+  assert.equal((await tagAsset(firstFilm, first.id, { client: working.client, previews: true, videosDir })).vision, "reused", "the first film then takes the description from the second");
+  assert.equal(working.calls.length, 1);
 });
 
 // Owner's order 2026-12-25: a note is required when faces of other people are seen; the rights gate refuses use until it exists, never a silent pass.
