@@ -1,10 +1,10 @@
 <!--
-File Description: Step-by-step deployment guide for hosting Aideos on Vercel (Frontend Studio) and Render (Backend & Video Compiler).
+File Description: Step-by-step deployment guide for hosting Aideos on Cloudflare (Frontend Studio) and Render (Backend & Video Compiler).
 -->
 
 # Aideos Hosting and Deployment Runbook
 
-This runbook details how to deploy Aideos live across **Vercel** (Frontend Studio SPA) and **Render** (Backend API, Agent Compiler, and native Video Pipeline).
+This runbook details how to deploy Aideos live across **Cloudflare Workers** (Frontend Studio SPA) and **Render** (Backend API, Agent Compiler, and native Video Pipeline).
 
 ---
 
@@ -14,11 +14,11 @@ Aideos runs as a decoupled two-service architecture:
 
 ```
 +-------------------------------------------------------------+
-|                  Vercel (Frontend Studio)                   |
+|            Cloudflare Worker (Frontend Studio)              |
 |  - Static React / Vite SPA built from editor/               |
 |  - High-performance global CDN distribution                 |
-|  - Rewrites /api/*, /videos/* and example artwork           |
-|    (/examples/<slug>/visuals/*) to Render backend URL       |
+|  - Passes /api/*, /videos/*, /.tmp_audio/* and example art  |
+|    (/examples/<slug>/visuals/*) to the Render backend       |
 +------------------------------+------------------------------+
                                |
                                | (Proxied HTTP & SSE Streams)
@@ -40,7 +40,7 @@ Aideos runs as a decoupled two-service architecture:
 Before deploying, ensure you have:
 
 1. **Render Account**: Access to [render.com](https://render.com).
-2. **Vercel Account**: Access to [vercel.com](https://vercel.com).
+2. **Cloudflare Account**: The free plan of [cloudflare.com](https://dash.cloudflare.com).
 3. **Required API Keys**:
    - `GEMINI_API_KEY` (or `GOOGLE_API_KEY`): Required for AI agent compiler, script intake and director prose transform.
 4. **Optional API Keys, Secrets & GPU Settings**:
@@ -84,21 +84,81 @@ Before deploying, ensure you have:
 
 ---
 
-## 4. Step 2: Deploy Frontend Studio to Vercel
+## 4. Step 2: Deploy the Studio to Cloudflare
 
-1. Log into your Vercel dashboard.
-2. Click **Add New...** -> **Project**.
-3. Import the `aideos` GitHub repository.
-4. Update the destination URL in `vercel.json` with your live Render backend URL:
-   - Replace `https://aideos-backend.onrender.com` in `vercel.json` with your actual Render service URL.
-5. Configure the Project Settings on Vercel:
-   - **Framework Preset**: `Vite`
-   - **Root Directory**: `./` (leave default)
-   - **Build Command**: `cd editor && npm run build` (automatic from `vercel.json`)
-   - **Output Directory**: `editor/dist` (automatic from `vercel.json`)
-   - **Install Command**: `npm ci` (automatic from `vercel.json`)
-6. Click **Deploy**.
-7. Once deployment finishes, open your Vercel deployment URL (e.g. `https://aideos.vercel.app`).
+Live address: <https://aideos.joshi-mani212005.workers.dev>
+
+`wrangler.jsonc` describes one Worker named `aideos`. Cloudflare serves the files of `editor/dist` itself. Any other
+path runs `cloudflare/worker.ts`, which passes backend paths to Render and answers page addresses with the Studio page.
+The Worker decides nothing about access: the backend does (see [Studio API access](#studio-api-access)). If the Render
+address changes, change `BACKEND_ORIGIN` in `cloudflare/worker.ts`.
+
+### By hand
+
+Needs dependencies installed and Node 22. `whoami` shows the account that will be used.
+
+```sh
+npx wrangler@4.172.1 whoami
+npm --prefix editor run build
+npx wrangler@4.172.1 deploy
+```
+
+### From GitHub
+
+`.github/workflows/hosting.yml` deploys `main` to the live address and gives each pull request of this repository its own
+address, `https://pr-<number>-aideos.<account>.workers.dev`, shown in the job summary. Until both repository secrets exist
+it only prints a notice and passes. It starts only when a file that can alter the Studio changed (`paths` in the workflow).
+It is not part of `all-green`, so it never blocks a merge.
+
+| Repository secret | Value |
+|---|---|
+| `CLOUDFLARE_API_TOKEN` | A token from the Cloudflare dashboard with one permission: Account, Workers Scripts, Edit, on this account only |
+| `CLOUDFLARE_ACCOUNT_ID` | The account ID shown by `wrangler whoami` |
+
+### Free plan limits
+
+From Cloudflare's own pages, read on 2026-12-25:
+[Workers](https://developers.cloudflare.com/workers/platform/limits/),
+[static files](https://developers.cloudflare.com/workers/static-assets/billing-and-limitations/),
+[previews](https://developers.cloudflare.com/workers/previews/).
+
+| Limit | Free plan | The Studio |
+|---|---|---|
+| Requests for built files | free, not counted | 9 files, 0.9 MB in all |
+| Requests that run the Worker | 100,000 per day for the whole account, reset at midnight UTC | API calls, preview pictures, unknown addresses |
+| CPU per Worker request | 10 ms | waiting for Render does not count |
+| One file | 25 MiB | largest is 0.75 MB |
+| Upload size | 100 MB | the hosted Studio refuses uploads |
+| Previews per Worker | 100, then the oldest is removed | one per pull request |
+| Deploys per day | no limit listed | |
+
+Past 100,000 requests in a day the Studio page still opens, but its API calls fail until midnight UTC. All Workers in the
+account share that number. Builds run on GitHub Actions, not on Cloudflare's build minutes.
+
+### Roll back a release
+
+`npx wrangler@4.172.1 rollback` puts the previous version back within seconds.
+
+### The move from Vercel
+
+`"git": { "deploymentEnabled": false }` in `vercel.json` stops Vercel from building pull requests and `main`, so its check
+no longer appears. The Vercel project stays. <https://aideos.vercel.app> keeps serving its last build and keeps passing API
+calls to Render, but no longer follows `main`.
+
+To go back to Vercel:
+
+1. Remove the `git` block from `vercel.json` on `main`. Vercel builds that commit, subject to its daily deploy limit.
+2. Set the GitHub homepage back: `gh repo edit Mani212005/aideos --homepage https://aideos.vercel.app`.
+3. Delete `.github/workflows/hosting.yml` if Cloudflare should stop following `main`.
+
+The backend needs no change in either direction: it accepts both addresses.
+
+### Why the backend stays on Render
+
+It does not fit Cloudflare's free plan. The backend is a Docker container with FFmpeg, Chromium and the native renderer.
+Cloudflare Containers need the paid Workers plan, and a free Worker gets 10 ms of CPU per request, 128 MB of memory, and
+cannot start other programs. Moving it would mean paying, or dropping the preview pictures and rewriting every read route
+over files bundled at build time.
 
 ---
 
@@ -108,10 +168,10 @@ Before deploying, ensure you have:
    - Open `https://<your-render-service>.onrender.com/api/health` in your browser.
    - Expected response: `{"status":"ok","service":"aideos-backend","uptime":...,"timestamp":"..."}`.
 2. **Verify Film Registry**:
-   - Open `https://<your-vercel-app>.vercel.app/api/films`.
+   - Open `https://aideos.joshi-mani212005.workers.dev/api/films`.
    - Expected response: JSON list of available film package slugs (e.g. `["hello-scene", ...]`).
 3. **Verify Interactive Studio**:
-   - Open `https://<your-vercel-app>.vercel.app`.
+   - Open `https://aideos.joshi-mani212005.workers.dev`.
    - The Studio Editor should load cleanly with the 2D infinite spatial canvas and playback controls.
    - Switch stages (Words, Look, Cut, Check) to confirm live UI functionality.
    - Test screenplay generation to verify Gemini API integration.
@@ -132,7 +192,7 @@ Before deploying, ensure you have:
 | `PORT` | No | `8080` (Docker) / `3001` (Dev) | Port for the backend server; a malformed value (not a whole number from 0 to 65535) fails Studio start with an error naming `PORT`, and unset, empty or `0` use the default |
 | `HOST` | No | `127.0.0.1` (Dev) / `0.0.0.0` (Docker `--host 0.0.0.0`) | Bind address for the Studio server; defaults to loopback-only for safety (set `HOST=0.0.0.0` or pass `--host 0.0.0.0` to opt in to network interfaces) |
 | `AIDEOS_ALLOWED_HOSTS` | No | `.onrender.com` | Comma-separated extra hostnames allowed by Vite in hosted deployments |
-| `AIDEOS_ALLOWED_ORIGINS` | No | - | Comma-separated explicit origins (for example `https://aideos.vercel.app`) granted CORS by the Studio API; see [Studio API access](#studio-api-access) |
+| `AIDEOS_ALLOWED_ORIGINS` | No | - | Comma-separated explicit origins (for example `https://aideos.joshi-mani212005.workers.dev`; not needed for a site that passes `/api` through, as the Worker does) granted CORS by the Studio API; see [Studio API access](#studio-api-access) |
 | `NODE_ENV` | No | `production` | Node environment |
 | `WAN_GPU_HOST` | No | - | Remote GPU host for Wan2.1 video diffusion B-roll |
 | `WAN_GPU_USER` | No | - | Remote GPU SSH user |

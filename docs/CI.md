@@ -34,6 +34,7 @@ runs the npm form. See [Toolchain switch (bun or npm)](#toolchain-switch-bun-or-
 | `lavapipe` | install the pinned Mesa driver, LLVM and Vulkan loader, compare wgpu stage frames to fresh full-resolution CPU renders, and compare the frame hashes from two test processes | every PR and push to main |
 | `journeys` (3 shards) | each shard: install ffmpeg, tesseract and the browser libraries (the pictures journey needs tesseract for the OCR design rule), restore the Rust cache and build the release `aideos-render` (the render jobs of the Three-stage journeys, cel or dots-v1, one performer or several, draw natively), warm the system Chrome (`scripts/warmChrome.ts`), `bun run test:journeys` (real pipeline, character and Three-stage checks, and real renders, including browser journeys for AI edit apply, new-project script save, and screenplay input gating; any todo case fails the job) and `bun run smoke:studio` (real studio: scrub, split, undo and redo, autosave, reload); the three shards split these between them (see [Journeys shards](#journeys-shards)) | every push to main, and every PR except one that only changes docs, skills or license |
 | `nightly` | `scripts/nightly_budget.ts`: the whole Iona film, wide and reel, drawn by the native renderer, with budgets on wall time, peak memory, peak temp disk and output size | 03:17 UTC and on demand, never on a PR |
+| `hosted studio` | `.github/workflows/hosting.yml`, outside `all-green`: builds the Studio and deploys it to Cloudflare; only a notice until its secrets exist ([DEPLOY_HOSTING.md](DEPLOY_HOSTING.md#from-github)) | a PR of this repository (preview) or push to main (live) that changes a file the Studio is built from |
 | `all-green` | requires `changes`, `static`, `unit` and `lavapipe` to succeed. Every journey shard must succeed when `changes` classifies journeys as needed. Otherwise a skipped journeys job is accepted. | every PR and push, the one check to require |
 
 Reviewers that need a login (agy, Gemini, the all-check loop) are not part of CI. Their gate is
@@ -186,7 +187,7 @@ What the bun path changes, step by step:
 * **The root postinstall** (`scripts/postinstall.mjs`, plain JavaScript) installs editor/ with the package
   manager that is installing the root: `bun install --cwd editor --no-save` and `bun scripts/ensure_generated.ts`
   under `bun install`, `npm --prefix editor ci` and `tsx scripts/ensure_generated.ts` under `npm ci` (the
-  Dockerfile, Vercel and `scripts/release.ts` install with npm). `--no-save` because the root `bunfig.toml` does
+  Dockerfile and `scripts/release.ts` install with npm). `--no-save` because the root `bunfig.toml` does
   not reach `editor/`, and a plain `bun install --cwd editor` would write `editor/bun.lock`.
 * **Scripts.** Every `npx tsx <file>` step runs `bun <file>` on the Bun runtime; eslint, `tsc -b` and
   `vite build` run through `bun x --bun --no-install`. The editor build is two steps on this path (`tsc -b`,
@@ -231,8 +232,8 @@ Where Node or npm stays, and why:
 | Where | What runs | Why |
 | --- | --- | --- |
 | `package-lock.json`, `editor/package-lock.json`, `.npmrc` | the one lockfile per package; `.npmrc` for npm only | bun reads `package-lock.json` but cannot write it, and the npm path needs it for a reproducible `npm ci`. A `bun.lock` would be a second lockfile that can drift. Change a dependency with `npm install <pkg>` (it updates the lockfile), then `bun install` |
-| `scripts/postinstall.mjs` npm branch | `npm --prefix editor ci` | `npm ci` runs the root postinstall on the npm path, the Dockerfile, Vercel and the release install |
-| `Dockerfile`, `render.yaml`, `vercel.json` | `npm ci`, the editor build and the vite server on Node | the hosted studio and its deploys; the `node:22` image has no bun, and a deploy cannot be verified from a pull request |
+| `scripts/postinstall.mjs` npm branch | `npm --prefix editor ci` | `npm ci` runs the root postinstall on the npm path, the Dockerfile and the release install |
+| `Dockerfile`, `render.yaml` | `npm ci`, the editor build and the vite server on Node | the hosted backend and its deploys; the `node:22` image has no bun, and a deploy cannot be verified from a pull request |
 | `scripts/release.ts`, `scripts/releaseGateInputs.ts` | `npm ci` in the stable clone, `npm run ci` as the release gate (which, through `scripts/run.mjs` and `activeToolchain`, runs the npm path on Node with no bun) | the publish step; the gate command is part of the recorded gate configuration (`ciInputs`), so changing it stops `--resume-gates` from reusing a CI gate an earlier attempt passed |
 | `bin/aideos` (product launcher), `editor/package.json` `dev` and `build` pre-hooks | the CLI with `tsx` on Node, `npm run validate`, `render`, `backend` and the studio server through `npm run dev` | the product runtime, not the toolchain: the shipped CLI and the studio server run on Node; `aideos test` and `aideos lint` run `npm test` and `npm run lint` (the scripts pick the toolchain from the runner) because the stable-channel and Docker installs use `npm ci` and may have no bun on PATH |
 | `backend/testSupport/studioDriver.ts` | `npx vite` (and `npm --prefix editor ci` when editor/ has no node_modules) | the studio smoke and journeys start the studio the way a user does, on Node |

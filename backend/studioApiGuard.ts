@@ -227,7 +227,7 @@ export function resolveAllowedCorsOrigin(
   return null;
 }
 
-// Checks whether a hosted Studio browser request (direct Render or Vercel same-origin rewrite) is permitted for hosted-safe routes.
+// Checks whether a hosted Studio browser request (direct Render or the same-origin pass-through of cloudflare/worker.ts) is permitted for hosted-safe routes.
 function isAllowedHostedStudioBrowserRequest(
   req: StudioGuardRequest,
   env: NodeJS.ProcessEnv = environment,
@@ -243,7 +243,7 @@ function isAllowedHostedStudioBrowserRequest(
 
   if (resolveAllowedCorsOrigin(req, env) !== null) return true;
 
-  // Vercel rewrites forward the browser's same-origin HTTPS host in X-Forwarded-Host.
+  // The hosted Studio's Worker forwards the browser's same-origin HTTPS host in X-Forwarded-Host.
   const forwardedHttpsOrigin = parseHostHeader(singleHeader(req.headers, "x-forwarded-host"), "https:");
   return (
     origin.protocol === "https:" &&
@@ -342,7 +342,7 @@ export function guardStudioApiRequest(
   }
 
   // Hosted-safe browser routes (the read-only acceptance hash check and the native preview, which
-  // the hosted Studio needs to show any picture) stay functional on hosted Studio (Render/Vercel) while refusing foreign
+  // the hosted Studio needs to show any picture) stay functional on hosted Studio while refusing foreign
   // origins on both local and hosted deployments. The preview POST routes spend CPU and temp disk, so they also refuse a
   // request with no Origin header (a browser always sends one on a POST).
   const isHostedSafeBrowserRoute =

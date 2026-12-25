@@ -2438,7 +2438,7 @@ function audioLibraryOverridePlugin(): Plugin {
 // The public entries a build leaves out: `videos` is the tracked symlink to the video packages (personal films, gitignored),
 // which Vite's own public copy follows, so every build used to copy every package into dist. Nothing reads them there: the
 // dev and preview servers serve /videos/* from disk through setupApiMiddlewares, and the hosted frontend rewrites /videos/*
-// to the backend (vercel.json).
+// to the backend (cloudflare/worker.ts).
 const PUBLIC_BUILD_EXCLUDES = new Set(['videos'])
 
 // Copies public/ into the build output as Vite's own copy does (following symlinks), minus PUBLIC_BUILD_EXCLUDES.
@@ -2478,7 +2478,7 @@ export default defineConfig({
     // CORS is enforced exclusively by setupApiMiddlewares (studioApiGuard) with an allowlist, never '*'.
     cors: false,
     // The hosted backend is this dev server (the API lives in its middleware), reached as
-    // aideos-backend.onrender.com directly and through Vercel's /api rewrite. Vite rejects any
+    // aideos-backend.onrender.com directly and through the hosted Studio (cloudflare/worker.ts). Vite rejects any
     // Host it does not know with a 403, so name the hosting domains; AIDEOS_ALLOWED_HOSTS adds more.
     allowedHosts: resolveAllowedHosts(),
     fs: {
