@@ -495,8 +495,9 @@ timed on.
 
 ### Voice of choice
 
-The owner's cloned voice is the voice of choice: every film is narrated with it, by every worker, in every
-run and test. Backends live in `backend/tts.ts` and the default is `vcd` (My voice, Studio keys `vcd-my-voice`
+The owner names the voice of each new film ([the owner's vision](#the-owners-vision-comes-first)), and the design
+check holds the film to it (`production.narrator`). A film from before that question is held to the owner's cloned
+voice, which is also the voice tests use. Backends live in `backend/tts.ts` and the default is `vcd` (My voice, Studio keys `vcd-my-voice`
 and `vcd-my-voice-hi`), served by the local `vcd` service on loopback (`backend/vcdClient.ts`, `voiceClone`
 in `aideos.config.json`; `AIDEOS_VCD_URL`, `AIDEOS_VCD_VOICE_ID` and `AIDEOS_VCD_LANGUAGE` override it,
 `--language auto|en|hi` per run). When the service is not reachable the run fails with a plain reason and
@@ -506,8 +507,7 @@ fails listing the enrolled choices. One `timeoutMs` deadline bounds a whole vcd 
 polling, audio download). It is 5 minutes per narration line by default; set `AIDEOS_VCD_LINE_TIMEOUT_SECONDS` (a number
 of seconds above 0, up to 86400) to raise it on a busy machine. A bad value fails the line with a plain
 `invalid_config` message instead of being ignored. `backend/httpDeadline.ts` holds the shared, injectable deadline policy that also bounds
-speech-provider and audio library download requests. No worker may switch to another voice (Kokoro, Google, Deepgram, macOS `say` or
-the `tone` placeholder) without the captain's word.
+speech-provider and audio library download requests. No worker may switch to another voice than the one the owner named.
 
 Starting the voice service:
 
@@ -664,8 +664,11 @@ Time motion for shot-timed films with frame or shot cues such as `beat-02+15`.
 Supply a score with `--music` or author the soundtrack in the design. The default scorer fills
 missing enabled music and effects. An explicit off choice is checked against the manifest at delivery.
 Select a plain ground with `{ "plain": "Your reason for a solid ground." }`. A textured ground uses
-the existing texture and coverage check. An omitted CTA uses the shared settings. Selecting
-`cta: "off"` delivers the story without extra CTA frames. `formats` accepts `long`, `reel`, or both.
+the existing texture and coverage check. `cta` is the spoken request and the end card, `tempo`
+(`quick` or `free`) the strong first 3 seconds and the steady changes, `narrationRate` how fast the voice plays (1 is as
+spoken). A new film has none of them unless its [channel rules](CHANNELS.md#rules-every-film-follows) or its plan ask;
+a film started before keeps the shared settings. `--speed` sets `narrationRate` too. `narrator` is the owner's answer about
+the voice and cannot be set here. A Cinema film always plays music and sound effects. `formats` accepts `long`, `reel`, or both.
 
 Run `aideos all-check <slug>` to review the selected outputs (round order: [REVIEW.md](REVIEW.md#3-the-whole-check-in-your-own-agent-session-aideos-all-check), step 4). Reviews of an explicitly disabled
 caption track verify the native render sidecar against the film and the complete MP4. Gemini also

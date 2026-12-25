@@ -1,5 +1,5 @@
 /**
- * File Description: Commander CLI subcommands for managing private local multi-channel brand profiles (`aideos channel list|show|init`), including the default lens and default style recipe.
+ * File Description: Commander CLI subcommands for managing private local multi-channel brand profiles (`aideos channel list|show|rule|init`), including the default lens and default style recipe.
  * Inputs and outputs: CLI arguments and flags -> formatted channel summaries, JSON output, or newly initialized ~/.aideos/channels/<slug>/ folders.
  * Used by: backend/cli.ts.
  */
@@ -29,14 +29,42 @@ import {
   listChannelProfiles,
   loadChannelProfile,
   resolveChannelProfilePath,
+  updateChannelProfile,
 } from "./store";
 import { assertValidTemplateId } from "./templates/index";
+import { CREATIVE_AREAS, type CreativeArea } from "../../src/toolbox/card";
+import { EXPLAINER_RULES, channelRules, rulesText, type ChannelRule } from "./rules";
 
 // Validates an optional enum-like CLI flag against an allowed list.
 function parseOptionalChoice<T extends string>(raw: string | undefined, allowed: readonly T[], flag: string): T | undefined {
   if (raw === undefined) return undefined;
   if ((allowed as readonly string[]).includes(raw)) return raw as T;
   throw new Error(`Invalid ${flag} "${raw}". Expected one of: ${allowed.join(", ")}.`);
+}
+
+interface RuleOptions {
+  allow?: string;
+  set?: string;
+  remove?: boolean;
+  explainer?: boolean;
+}
+
+// Reads a rule from the command line; the tools it names must exist. What it leaves out stays as it was.
+async function readRule(area: CreativeArea, sentence: string | undefined, opts: RuleOptions): Promise<ChannelRule> {
+  if (!sentence?.trim()) throw new Error(`Say the rule in one sentence: aideos channel rule <slug> ${area} "<sentence>".`);
+  const parts = (list: string) => list.split(",").map((part) => part.trim()).filter(Boolean);
+  const allowed = opts.allow === undefined ? undefined : parts(opts.allow);
+  if (allowed) {
+    const { toolCards } = await import("../toolbox/catalog");
+    const known = new Set(toolCards().map((card) => card.id as string));
+    const wrong = allowed.filter((id) => !known.has(id) || !id.startsWith(`${area}/`));
+    if (wrong.length) throw new Error(`Not a tool of "${area}": ${wrong.join(", ")}. See: aideos toolbox ${area}.`);
+  }
+  const sets = opts.set === undefined ? undefined : Object.fromEntries(parts(opts.set).map((pair) => {
+    const [key, value = ""] = pair.split("=").map((part) => part.trim());
+    return [key, value !== "" && Number.isFinite(Number(value)) ? Number(value) : value];
+  }));
+  return { rule: sentence, ...(allowed ? { allowed } : {}), ...(sets ? { sets } : {}) };
 }
 
 // Registers the `channel` subcommand group on the root Aideos CLI program.
@@ -71,6 +99,32 @@ export function registerChannelCommands(program: Command): void {
         return;
       }
       console.log(formatChannelDetail(profile, profilePath));
+    });
+
+  channel
+    .command("rule")
+    .description("Fix something for every film on a channel, or show what is fixed")
+    .argument("<slug>", "channel slug under ~/.aideos/channels/")
+    .argument("[area]", `creative area (${Object.keys(CREATIVE_AREAS).join("|")})`)
+    .argument("[sentence]", "the rule in one plain sentence")
+    .option("--allow <ids>", "comma-separated toolbox ids; films pick only from these")
+    .option("--set <settings>", "comma-separated film settings, such as cta=on,tempo=quick,narrationRate=1.2")
+    .option("--remove", "remove the rule of this area")
+    .option("--explainer", "take the three rules of quick explainers: 1.2x speech, a change every few seconds, a closing request with the end card")
+    .action(async (slug: string, area: CreativeArea | undefined, sentence: string | undefined, opts: RuleOptions) => {
+      if (opts.remove && !area) throw new Error(`Name the area whose rule goes away: aideos channel rule ${slug} <area> --remove.`);
+      if (opts.explainer) updateChannelProfile(slug, (profile) => ({ ...profile, rules: { ...channelRules(profile), ...EXPLAINER_RULES } }));
+      else if (area) {
+        if (!Object.keys(CREATIVE_AREAS).includes(area)) throw new Error(`"${area}" is not a creative area. Choose one of: ${Object.keys(CREATIVE_AREAS).join(", ")}.`);
+        const rule = opts.remove ? undefined : await readRule(area, sentence, opts);
+        updateChannelProfile(slug, (profile) => {
+          const rules = { ...channelRules(profile) };
+          if (rule) rules[area] = { ...rules[area], ...rule };
+          else delete rules[area];
+          return { ...profile, rules };
+        });
+      }
+      console.log(rulesText(channelRules(loadChannelProfile(slug))) || `Channel "${slug}" fixes nothing: every film chooses for itself.`);
     });
 
   channel

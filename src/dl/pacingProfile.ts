@@ -1,8 +1,8 @@
 /**
- * File Description: The house pacing profile: one place that says how fast aideos narrates and edits a new
- * film, in both formats (the long 16:9 cut and the 9:16 reel share one narration-locked timeline). The
- * narration rate, the silences between lines and the pace numbers the review and the briefs hold a film to
- * all derive from here, so a later pace decision changes one constant instead of a dozen copies.
+ * File Description: The house pacing profile: one place that says how fast aideos narrates and edits a
+ * film on a channel that asks for that pace, and any film from before 2026-12-25, in both formats (the long
+ * 16:9 cut and the 9:16 reel share one narration-locked timeline). The narration rate, the silences between
+ * lines and the pace numbers the review and the briefs hold a film to all derive from here, so a later pace decision changes one constant instead of a dozen copies.
  * Pure data and arithmetic with no Node imports: the editor bundle, the review and the audio pipeline import it.
  * Inputs and outputs: none -> pacing constants and derived gaps.
  * Used by: backend/audio.ts, backend/pcm.ts, backend/pipeline/run.ts, backend/sceneKit/voiceover.ts,
@@ -16,7 +16,7 @@
  * target scaled by the same factor, so the whole story plays about 20% faster rather than only the words.
  */
 
-/** Narration speed relative to the house pace before the 2026-11-21 decision (1 = that pace). */
+/** Narration speed relative to the voice as spoken (1). Since 2026-12-25 only a channel that asks for it gets it: a new film carries its own `production.narrationRate`. */
 export const NARRATION_RATE = 1.2;
 
 /** The silences and holds of the house pace before the 2026-11-21 decision, kept so each derived value shows its origin. */
@@ -53,9 +53,9 @@ const PRE_2026_11_21 = {
   hookFirstWordMaxSec: 0.3,
 };
 
-// Scales a duration of the old pace onto the faster timeline, rounded to `step`.
-function faster(value: number, step: number): number {
-  return Number((Math.round(value / NARRATION_RATE / step) * step).toFixed(3));
+// Scales a duration of the old pace onto a timeline `rate` times as fast, rounded to `step`.
+function faster(value: number, step: number, rate: number = NARRATION_RATE): number {
+  return Number((Math.round(value / rate / step) * step).toFixed(3));
 }
 
 // Scales a rate of the old pace (words per minute) onto the faster timeline, rounded to 5.
@@ -76,7 +76,21 @@ export function minFilmSecAt(rate: number): number {
   return Number((Math.round(BASE_MIN_FILM_SEC / safeRate / 0.1) * 0.1).toFixed(1));
 }
 
-/** The house pace every new film is made and reviewed at. */
+/** What makes narration play at a film's own rate: the stretch for a voice without a speed of its own, the speed of one that has it, and the silences. */
+export function narrationAt(rate: number): { narrationRate: number; speed: number } & ReturnType<typeof narrationGapsAt> {
+  return { narrationRate: rate, speed: rate, ...narrationGapsAt(rate) };
+}
+
+/** The silences between narration lines, in ms, at one narration rate. */
+export function narrationGapsAt(rate: number): { gapMs: number; chapterGapMs: number; chunkGapMs: number } {
+  return {
+    gapMs: faster(PRE_2026_11_21.segmentGapMs, 10, rate),
+    chapterGapMs: faster(PRE_2026_11_21.chapterGapMs, 10, rate),
+    chunkGapMs: faster(PRE_2026_11_21.chunkGapMs, 10, rate),
+  };
+}
+
+/** The pace of the owner's explainers and Shorts, and of every film made before a film had its own rate. */
 export const HOUSE_PACE = {
   narrationRate: NARRATION_RATE,
   minFilmSec: minFilmSecAt(NARRATION_RATE),

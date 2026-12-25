@@ -8,7 +8,7 @@
 import type { ToolCard } from "../src/toolbox/card";
 import type { TtsBackendName } from "./tts";
 
-const OTHER_VOICE = "The design check refuses any voice but the owner's unless the owner allows it (AIDEOS_ALLOW_OTHER_VOICE=1).";
+const OTHER_VOICE = "Only when the owner picked another voice for this film (aideos vision <film> --voice other-voice).";
 
 /** One card per synthesizer. `tone` is a test signal, never a voice. */
 export const VOICE_CARDS = {
@@ -56,7 +56,7 @@ export const SPEECH_CARDS: readonly ToolCard[] = [
     id: "voice/pace", name: "Speaking pace",
     does: "Slower or faster speech.",
     goodFor: "slow for dread and wonder, fast for lists and jokes", notFor: "fixing a script that is too long",
-    use: "speed on aideos_produce_film, or --speed (0.5 to 2)", reach: "by-hand", limits: "Changes the neutral local voices only. The owner's cloned voice always plays 1.2 times faster than it was spoken.",
+    use: "narrationRate in the production controls (0.7 to 1.5; 1 is as spoken), or a channel rule", reach: "film",
   },
   {
     id: "voice/said-differently", name: "Say it differently",

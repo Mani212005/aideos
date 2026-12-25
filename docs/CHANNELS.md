@@ -83,6 +83,26 @@ Optional overrides on `aideos channel init`:
 - `--handle <youtubeHandle>`, `--channel-id <youtubeChannelId>`, `--account <label>` (stored privately in `~/.aideos/channels/<slug>/channel.json`)
 - `--force` (overwrite an existing `channel.json`)
 
+## Rules every film follows
+
+A channel fixes only what its rules say. Everything else in the profile is a suggestion. A rule belongs to one creative
+area of the toolbox, is one plain sentence, and can name the tools allowed there and the film settings it stands for.
+
+```bash
+aideos channel rule <slug>                                   # show the rules
+aideos channel rule <slug> --explainer                       # 1.2x speech, a change every few seconds, a closing request with the end card
+aideos channel rule <slug> music "Only calm piano." --allow music/library
+aideos channel rule <slug> ending "Every film asks for one thing." --set cta=on
+aideos channel rule <slug> ending --remove
+```
+
+Changing the sentence of a rule keeps its settings and tools. Two rules cannot fix the same setting differently.
+
+Settings a rule can fix: `cta` (on, off), `tempo` (quick, free), `narrationRate` (0.7 to 1.5), `music` and `sfx` (on, off).
+A rule wins over what a run asks for (`--speed`, `--production`), and the run says so. A film on a channel without a rule, or on no channel, has no
+closing request, no end card, speech at the speed it was spoken and a pace of its own. Films started before this keep theirs, also when
+their owner answers the [vision questions](PRODUCTION_PIPELINE.md) later.
+
 ## Using `--channel <slug>` in Production, Render, and Review
 
 A film's channel is part of its owner approval record (`aideos approval propose <film> --channel <slug>`); a run

@@ -181,7 +181,11 @@ program
         silent: false,
       });
       if (voice.notice) console.log(voice.notice);
+      const { settleFilm, startedBefore } = await import("./filmSettings");
+      const { controls: production, notes } = settleFilm(startedBefore(slug) ? undefined : vision?.answers, undefined);
+      for (const note of notes) console.log(note);
       const { produceAudioPipeline, buildFilmFromAudioResult } = await import("./audio");
+      const { narrationAt } = await import("../src/dl/pacingProfile");
       const { runPreRenderSyncGate } = await import("./ideation/segmentSync");
       const outDir = path.resolve(ROOT, options.out);
       console.log(`[Audio-First Pipeline] Synthesizing script into audio timing spine...`);
@@ -190,6 +194,7 @@ program
         backend: voice.backend,
         voice: voice.voice,
         language: options.language,
+        ...(production?.narrationRate === undefined ? {} : narrationAt(production.narrationRate)),
       });
       console.log(
         `[Audio-First Pipeline] Concatenated ${audioResult.segments.length} segment(s) into voiceover.wav (${audioResult.totalAudioDuration.toFixed(2)}s total duration)`,
@@ -207,7 +212,7 @@ program
       const title = options.script.slice(0, 30).trim() || "Produced Film";
       // The approved recipe's theme and the approved music (default soundtrack, custom track or none) bind the film.
       const film = await applyApprovedCanvasChoices(
-        buildFilmFromAudioResult(title, audioResult, { sfx: sfxTrack }),
+        { ...buildFilmFromAudioResult(title, audioResult, { sfx: sfxTrack }), ...(production ? { production } : {}) },
         approved,
         options.format === "reel" ? "reel" : "long",
         (message) => console.warn(message),

@@ -23,7 +23,7 @@ import { runProduction, type ProgressHandler } from "./run";
 import type { ProductionRequest, ProductionResult } from "./types";
 import { buildChannelDirectorNote, resolveChannelDefaults } from "../channels/store";
 import { requireFilmApproval } from "../filmApproval/record";
-import { filmContext } from "../filmContext";
+import { filmContextText } from "../filmContext";
 import { requireVision } from "../vision/store";
 
 /** Drafts (or redrafts, given the reason the prior attempt was rejected) a screenplay for a prompt. */
@@ -178,7 +178,7 @@ export async function runDirector(
   if (gatedSlug) requireVision(gatedSlug);
   const approved = gatedSlug ? requireFilmApproval(gatedSlug, request) : undefined;
   const channelDefaults = approved?.channelDefaults ?? (request.channel ? resolveChannelDefaults(request.channel) : undefined);
-  const ownerNote = [gatedSlug && filmContext(gatedSlug), channelDefaults && buildChannelDirectorNote(channelDefaults.profile)].filter(Boolean).join("\n\n");
+  const ownerNote = [gatedSlug && filmContextText(gatedSlug), channelDefaults && buildChannelDirectorNote(channelDefaults.profile)].filter(Boolean).join("\n\n");
   const timing = request.production?.timeSource;
   const cinema = approved ? approved.direction === "cinema" :
     (request.direction ?? request.production?.direction ?? channelDefaults?.direction) === "cinema";

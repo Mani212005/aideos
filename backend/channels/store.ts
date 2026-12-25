@@ -8,6 +8,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import type { FilmDirection } from "../../src/dl/productionControls";
+import { writeJsonAtomic } from "../designSpec/buildRecord";
 import { environment } from "../env";
 import type { ProductionFormat } from "../pipeline/types";
 import type { TtsBackendName } from "../tts";
@@ -21,6 +22,7 @@ import {
   type ChannelProfile,
   type ChannelTemplateId,
 } from "./schema";
+import { channelRules, rulesText } from "./rules";
 import { createProfileFromTemplate, type ChannelInitOverrides } from "./templates/index";
 
 /** Pipeline, render, and review defaults derived from a ChannelProfile. */
@@ -99,6 +101,13 @@ export function listChannelProfiles(): ChannelProfile[] {
   }
   profiles.sort((a, b) => a.slug.localeCompare(b.slug));
   return profiles;
+}
+
+// Changes one saved channel and returns it, checked.
+export function updateChannelProfile(slug: string, change: (profile: ChannelProfile) => ChannelProfile): ChannelProfile {
+  const next = parseChannelProfile(change(loadChannelProfile(slug)));
+  writeJsonAtomic(resolveChannelProfilePath(slug), next);
+  return next;
 }
 
 // Creates a new local channel profile and its visual-bible directory outside Git.
@@ -231,6 +240,8 @@ export function formatChannelDetail(profile: ChannelProfile, profilePath: string
     `  visual: lens=${profile.visual.defaultLens} (allowed: ${profile.visual.allowedLenses.join(", ")}), cadence=${profile.visual.cadence}, darkroom=${profile.visual.darkroomPreset}`,
     ...(effectiveChannelLens(profile).notice ? [`  warning: ${effectiveChannelLens(profile).notice}`] : []),
     `  style recipes: default=${channelDefaultRecipe(profile)?.id ?? "legacy channel default"} (allowed: ${channelAllowedRecipes(profile).map((r) => r.id).join(", ") || "none of the tested recipes"})`,
+    "  rules every film follows:",
+    rulesText(channelRules(profile)).replace(/^(?=.)/gm, "    ") || "    none",
     `  audio: ${profile.audio.voiceProvider}:${profile.audio.voiceId}, pacing=${profile.audio.pacingMode}, allowSilencePauses=${profile.audio.allowSilencePauses}, mood=${profile.audio.musicMood}`,
     `  art sourcing: ${profile.artSourcing.mode}${profile.artSourcing.optionalApiProvider ? ` (${profile.artSourcing.optionalApiProvider})` : ""}`,
     `  format: ${profile.format.defaultAspect}, target=${profile.format.targetDurationSec}s`,
