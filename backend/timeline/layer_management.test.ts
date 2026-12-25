@@ -294,7 +294,8 @@ test("Regression: the composite keeps stored order for clips sharing a layer", (
     ],
   };
 
-  const first = getRenderableClipsAtFrame(stacked, 30).map((c) => c.id);
-  const second = getRenderableClipsAtFrame(stacked, 30).map((c) => c.id);
-  assert.deepEqual(first, second, "composite order must be stable across calls");
+  const titleIds = getRenderableClipsAtFrame(stacked, 30)
+    .filter((c) => c.layerId === "layer-titles")
+    .map((c) => c.id);
+  assert.deepEqual(titleIds, ["clip-title-top", "clip-overlay-a"]);
 });

@@ -237,20 +237,9 @@ test("L2-9: Undo restores exact prior state; 50 operations then 50 undos returns
   assert.deepEqual(current, film);
 });
 
-test("L2-10: During drag, committed film data is unchanged; changes only on commit", () => {
+test("L2-10: Moving a clip past a later clip on the same layer places it at the target position", () => {
   const film = createMockLayeredFilm();
-  const pendingOverrides: Record<string, { position?: number }> = {
-    "clip-anim-1": { position: 11.5 },
-  };
-
-  // Preview layer reads pendingOverrides (position = 11.5)
-  const previewPos = pendingOverrides["clip-anim-1"]?.position ?? film.clips[2].position;
-  assert.equal(previewPos, 11.5);
-
-  // Committed film document remains pristine
-  assert.equal(film.clips[2].position, 0);
-
-  // On release: commit moves clip (to 11.5s after clip-anim-2's 10.0s)
+  // Move clip-anim-1 past clip-anim-2's 10.0s end to 11.5s
   const { film: committed } = moveLayerClip(film, "clip-anim-1", 11.5);
   assert.equal(committed.clips.find((c) => c.id === "clip-anim-1")!.position, 11.5);
 });
