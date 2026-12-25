@@ -29,7 +29,7 @@
 | `backend/vision/vision.test.ts`, `filmApproval`, `mcp`, `toolbox`, `voiceBoothRoutes`, `cli.expect`, `aideosLauncher` | PASS | |
 | `backend/pipeline/pipeline.test.ts` | PASS | 52 |
 | designer, reelCut, agentBridge, agentRun, lookPlan, director, studioApiGuard | 174 pass, 1 fail | The failure is older than this change and Mac only: `agentRun.test.ts` compares `/var/...` with `/private/var/...` |
-| `backend/journeys/j3_studio_edit.journey.ts` | 3 pass, 1 fail | The changed journey passes: Start stays closed until a channel and a voice are picked, and the answers are on disk. "Apply Edits on an AI edit plan" timed out waiting for the native preview's first frame on this Mac; it does not use the Start box, and CI decides it |
+| `backend/journeys/j3_studio_edit.journey.ts` | 3 pass, 2 fail | The changed journey passes: Start stays closed until a channel and a voice are picked, and the answers are on disk. "Apply Edits on an AI edit plan" and "an edit made while the connection is down" timed out waiting for the native preview to draw on this Mac, where the native renderer is not built; neither uses the Start box, and CI decides them |
 | `tsc`, editor `tsc -b`, eslint, headers, tests wired | PASS | |
 
 ## Review findings
