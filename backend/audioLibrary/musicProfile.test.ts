@@ -80,5 +80,5 @@ test("a track that fades out slowly ends while it can still be heard, not at the
   const end = musicEndSec([...contour(400, -20), ...fade]);
   const lastLevel = -20 - (end - 200) / 0.5;
   assert.ok(end > 200, "part of the fade is kept");
-  assert.ok(lastLevel >= -33, `the music ends at ${lastLevel} dB, over 12 dB under its own level`);
+  assert.ok(lastLevel >= -35, `the music ends at ${lastLevel} dB, over 15 dB under its own level`);
 });

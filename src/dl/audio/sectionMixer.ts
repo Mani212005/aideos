@@ -37,6 +37,8 @@ export type MixedSection = {
 // Seconds the final bed stops short of a lossy source's ending: an MP3 decodes a little shorter than its manifest duration, which would leave the delivery tail without music.
 export const LAST_SECTION_TAIL_HEADROOM_SEC = 0.75;
 
+/** Closing fade of the last section when its track's ending is measured: the music ends like an ending, not like a switch. */
+const LAST_SECTION_CLOSING_FADE_SEC = 1;
 // Containers whose decoded length can fall short of the manifest duration (encoder delay and padding); PCM sources are exact.
 const LOSSY_SOURCE = /\.(mp3|ogg|m4a|aac)$/i;
 
@@ -173,7 +175,7 @@ export function mixSections(soundtrack: Soundtrack, delivery: DeliveryTimeline):
       fadeInFrames: fadeIn || Math.min(Math.round(0.25 * fps), durationInFrames),
       fadeOutFrames: last && available < to - from
         ? Math.min(Math.round(1.5 * fps), durationInFrames)
-        : fadeOut || (last ? 0 : Math.min(Math.round(0.25 * fps), durationInFrames)),
+        : fadeOut || (last && (section.src || item.profile?.endSec === undefined) ? 0 : Math.min(Math.round((last ? LAST_SECTION_CLOSING_FADE_SEC : 0.25) * fps), durationInFrames)),
       // A 45-frame reel fade straddles half frames; keep its mathematical center on the chapter.
       fadeInStartFrame: fadeIn ? Math.round(section.from * fps) - fadeIn / 2 - from : 0,
       fadeOutEndFrame: fadeOut ? Math.round(section.to * fps) + fadeOut / 2 - from : durationInFrames,
