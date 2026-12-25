@@ -47,6 +47,7 @@ Five pairs, old and new code in turn, same take, Apple M4, load 6 to 21. Middle 
 - `voice_booth_keep_narration.journey.ts`, `voiceBooth.test.ts` and `autoTrim.test.ts`: 16 pass, 0 fail.
 - `npm run typecheck`, the editor type check and ESLint on the changed files: PASS.
 - On the old code the first three new tests fail.
+- After review: a recognition that hears no words is not kept, and a kept empty result is not trusted. New test; all 15 tests of the file pass, and so do ESLint and `npm run typecheck`.
 
 Not run: an 8 minute recording, and the full suite (left to CI). The Mac was short of disk space.
 

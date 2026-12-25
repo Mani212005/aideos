@@ -17,6 +17,7 @@ import test from "node:test";
 import { REPO_ROOT } from "./paths";
 import { encodeWav } from "./pcm";
 import { type BoothChild } from "./audio/voiceBooth/childRun";
+import { sha256File } from "./audio/voiceBooth/takeWords";
 import { resolvePackageDir } from "./videoPackageLoader";
 import { attachVoiceBoothTake, handleVoiceBoothRoute, processVoiceBoothTake, type VoiceBoothAttachResult, type VoiceBoothProcessResult } from "./preview/voiceBoothRoutes";
 import { advanceWordCursor, normalizeSpokenWord, tokenizeDeck, wordsMatchFuzzy } from "../editor/src/utils/teleprompterTracker";
@@ -531,6 +532,23 @@ test("A failed recognition leaves the captions out of date with the reason, and 
   recogniser.fail(null);
   const again = (await callRoute("POST", "/api/voice-booth/attach", { filmId, takeId }, recogniser.child)).body as VoiceBoothAttachResult;
   assert.equal(again.captions.status, "saved");
+});
+
+// Firstmate decision (2026-12-25, review of the attach speed change): hearing no words means "not done", so nothing is kept and the next attach tries again.
+test("A recognition that hears no words is not kept, and a later attach tries again", async () => {
+  const recogniser = fakeRecogniser("empty");
+  recogniser.release();
+  const deaf: BoothChild = { program: process.execPath, prefixArgs: ["-e", "console.log(JSON.stringify({ words: [] }))", "--"], timeoutMs: 60_000 };
+  const filmId = "voice-booth-words-empty-test";
+  const { takeId, takeDir } = await recordTake(filmId, deaf);
+  const empty = (await callRoute("POST", "/api/voice-booth/attach", { filmId, takeId }, deaf)).body as VoiceBoothAttachResult;
+  assert.equal(empty.captions.status, "out-of-date");
+  assert.match(empty.captions.message, /heard no words/);
+  assert.equal(fs.existsSync(path.join(takeDir, "words.json")), false);
+  fs.writeFileSync(path.join(takeDir, "words.json"), JSON.stringify({ masterSha256: sha256File(path.join(takeDir, "master.wav")), words: [] }));
+  const again = (await callRoute("POST", "/api/voice-booth/attach", { filmId, takeId }, recogniser.child)).body as VoiceBoothAttachResult;
+  assert.equal(again.captions.status, "saved");
+  assert.equal(recogniser.starts(), 1);
 });
 
 // Firstmate decision (2026-12-25, attach speed): the recognition ends with the server, even when the server is killed.

@@ -45,7 +45,7 @@ export function sha256File(file: string): string {
 function storedWords(takeDir: string): TakeWords | undefined {
   try {
     const stored = JSON.parse(fs.readFileSync(path.join(takeDir, "words.json"), "utf8")) as TakeWords;
-    if (Array.isArray(stored.words) && stored.masterSha256 === sha256File(path.join(takeDir, "master.wav"))) return stored;
+    if (stored.words.length > 0 && stored.masterSha256 === sha256File(path.join(takeDir, "master.wav"))) return stored;
   } catch {
     // No words yet, or unreadable ones: they are made again.
   }
@@ -63,7 +63,7 @@ async function recognise(job: Recognition): Promise<TakeWords> {
     const stdout = await runAsync(job.child.program, [...job.child.prefixArgs, copy, "--duration", String(duration)],
       { timeoutMs: job.child.timeoutMs, signal: job.stop.signal, endWithServer: scratch }, "Word recognition");
     const answer = JSON.parse(stdout.slice(stdout.indexOf("{"))) as { words?: TranscribedWord[]; error?: string };
-    if (!answer.words) throw new Error(answer.error ?? "Word recognition ended without words.");
+    if (!answer.words?.length) throw new Error(answer.error ?? "The recognizer heard no words in this take..");
     const result = { masterSha256, words: answer.words };
     const staging = path.join(job.takeDir, `words.json.${process.pid}.tmp`);
     try {
