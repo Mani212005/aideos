@@ -38,11 +38,10 @@ function trackedLongDashFiles(root: string): string[] {
 
 /** Inspects the index without opening local package files or following working-tree symlinks. */
 export function checkTrackedSources(root: string): string[] {
-  const packageViolations = trackedPackageFiles(root);
-  if (packageViolations.length > 0) {
-    return packageViolations.map((file) => `${JSON.stringify(file)}: personal and generated film files must stay untracked`);
-  }
-  return trackedLongDashFiles(root).map((file) => `${JSON.stringify(file)}: use a hyphen or a Unicode escape for a long dash`);
+  return [
+    ...trackedPackageFiles(root).map((file) => `${JSON.stringify(file)}: personal and generated film files must stay untracked`),
+    ...trackedLongDashFiles(root).map((file) => `${JSON.stringify(file)}: use a hyphen or a Unicode escape for a long dash`),
+  ];
 }
 
 /** Reports repository policy violations and sets the static check's exit code. */

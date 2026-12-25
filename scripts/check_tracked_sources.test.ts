@@ -65,3 +65,14 @@ test("the dash check refuses raw dashes in staged text and accepts escapes and u
   execFileSyncBounded("git", ["add", "--", "notes.md", "src/format.ts"], { cwd: root });
   assert.deepEqual(checkTrackedSources(root), []);
 });
+
+test("a tracked personal package does not hide a raw dash elsewhere in the index", (t) => {
+  const root = fixture(t, {
+    "videos/personal/film.json": "{}",
+    "notes.md": "raw —",
+  });
+  assert.deepEqual(checkTrackedSources(root).map((finding) => finding.split(":")[0]), [
+    '"videos/personal/film.json"',
+    '"notes.md"',
+  ]);
+});

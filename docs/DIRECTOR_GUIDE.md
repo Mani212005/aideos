@@ -128,10 +128,6 @@ of 9.0 or higher with every hard gate passing, verdict ACCEPT, and the captain's
 80%) and the bottom info block (y 62% to 100%). Captions stay in y 40% to 60% and x 6% to 84%, and the stage sits higher
 so diagrams and text never collide with the caption band or the top header.
 
-**Cinema portrait frames use the whole frame** (owner decision 2026-12-25). In a 9:16 `cinema` film the caption card
-sets its text at 52 px and sits at the bottom of the reel caption zone (its bottom edge at 60%, the entrance rise
-included). The subject fills the band from under the top header (8%) down to the caption card. Scene art without any
-text fills y 62% to 100%, under the platform chrome, and nothing the viewer must see goes below 62%.
 
 ### Textured ground in the design
 
