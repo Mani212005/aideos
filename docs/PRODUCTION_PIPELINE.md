@@ -639,6 +639,7 @@ replaces the previous choices, and `--no-resume` with no object starts from the 
   "background": "textured",
   "cta": "off",
   "chapterRail": "off",
+  "cutOnBeat": "on",
   "formats": ["long"]
 }
 ```
@@ -656,6 +657,8 @@ missing enabled music and effects. An explicit off choice is checked against the
 Select a plain ground with `{ "plain": "Your reason for a solid ground." }`. A textured ground uses
 the existing texture and coverage check. An omitted CTA uses the shared settings. Selecting
 `cta: "off"` delivers the story without extra CTA frames. `formats` accepts `long`, `reel`, or both.
+`cutOnBeat: "on"` moves scene cuts to the beat of the music where the voice leaves room; it is off by
+default ([Cutting on the beat](AUDIO_LIBRARY.md#cutting-on-the-beat)).
 
 Run `aideos all-check <slug>` to review the selected outputs (round order: [REVIEW.md](REVIEW.md#3-the-whole-check-in-your-own-agent-session-aideos-all-check), step 4). Reviews of an explicitly disabled
 caption track verify the native render sidecar against the film and the complete MP4. Gemini also

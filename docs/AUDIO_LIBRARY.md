@@ -136,6 +136,27 @@ In Studio's Edit stage, the Music lane shows each section's role and track title
 
 Studio edits target the Long film. The server rebuilds and checks the soundtrack before committing a swap or level change. Owner saves also check soundtrack validity. Moving a section off a chapter cut or an effect away from its event is rejected. Soundtrack sections and effect clips cannot be split in the timeline. When `design.json` has an authored soundtrack, a reel build resolves those cues against Reel timing. Without an authored design soundtrack, an existing `film.soundtrack` carries forward; a generated default score is recomputed for Reel timing.
 
+### Cutting on the beat
+
+An option that is off by default. With it off, a film is exactly what it was. With it on, scene cuts and picture changes move to the nearest beat of the film's library music. The voice never moves.
+
+**Switch it** in any of these places. It works for the Long film and its Short.
+
+- **Studio**: "Cut on the beat" above the tracks in the Mix panel. The line under it says how many cuts are on a beat and why the others are not.
+- **Command line**: `aideos beat <film> on|off` for a finished film; without `on` or `off` it lists every cut with its distance from the beat. `--cut-on-beat` on `aideos film` and `aideos direct`.
+- **Script file**: a line of its own, `Cut on the beat: on`. It is a setting and is never narrated.
+- **Production controls**: `"cutOnBeat": "on"`.
+
+**What moves.** First each track starts up to one beat earlier or later (`beatShiftFrames`), so that as many pauses as possible hold a beat. Then each cut moves to its beat, at most 0.25 s, and only inside the pause it already sits in. Scene animation, camera poses and effects in that pause move with it; a short animation keeps its own speed. A cut stays put when the beat falls in a spoken word, when no beat is near enough, when the music plays no beat there, or when the move would break the design check. A cut within 45 ms of a beat counts as on it.
+
+**Captions.** A film without caption times of its own spreads each scene's words evenly over the scene, so its captions would follow a moved cut. With the option on, they get the measured time of every spoken word instead.
+
+**Undo.** `film.beatTiming` records every changed value. Switching off, a design rebuild, a track swap and a level change all start again from the film's own timing.
+
+**The beat of a track** is found on this machine by `backend/audioLibrary/beats.ts`, once per track, and kept beside it as `<id>.beat.json` in the cache: tempo, first beat, and the parts of the track where the beat can be heard. `mk-615` and `mk-148` have no steady beat. The last track of a film plays its own ending, and some endings fade out without a beat (`mk-634`), so the last scenes of such a film stay where they are.
+
+**Limits.** Pauses between scenes of one chapter are short, about 0.2 s, so not every cut can reach a beat. A Short with its own narration cut is not narrated again when the option is switched. Cinema films are left as they are; they have `score.quantizePauses`.
+
 ## 3. Storage and Cache Layout
 
 - **Manifest**: `audio/library.json` (schema `aideos.audio-library/1`) holds IDs, metadata, source URLs, licenses (an item may quote the licence wording in `licence.text`), SHA256 hashes, duration, and measured loudness (integrated LUFS, true peak dB, and LRA). Music items also carry the measured `profile` (speech-band share and swells) and may carry `instrumental`. Recorded effects carry the measured `onsetSec`: many files open with 0.1 to 0.4 s of near silence, so the mixer plays a library recording from its onset and it is heard on the change it belongs to. An item may set `"required": false` so that a failed fetch of it does not fail `aideos audio fetch`.
