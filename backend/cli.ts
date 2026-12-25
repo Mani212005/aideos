@@ -40,6 +40,7 @@ import { registerFilmApprovalCommands } from "./filmApproval/cli";
 import { registerToolboxCommand } from "./toolbox/cli";
 import { environment } from "./env";
 import { channelBanner, releaseChannel } from "./releaseChannel";
+import { AIDEOS_VERSION } from "./version";
 
 // bin/aideos leaves the channel banner of a backend command to this process, so a call starts one Node process instead
 // of two. It names the checkout in AIDEOS_CHANNEL_BANNER, which is cleared here so no child process prints it again.
@@ -65,7 +66,7 @@ registerClipCommands(program);
 program
   .name("aideos-backend")
   .description("Generate and render Aideos films from natural language")
-  .version("1.0.0");
+  .version(AIDEOS_VERSION);
 
 
 

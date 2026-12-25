@@ -8,6 +8,7 @@ import { DEFAULT_STUDIO_PORT } from "../src/dl/defaults";
 
 import { environment as runtimeEnvironment } from "../backend/env";
 import { REPO_ROOT as repositoryRoot } from "../backend/paths";
+import { generateChangelog, releaseMetadataProblems, setPackageVersion } from "./releaseChangelog";
 
 import fs from "node:fs";
 import os from "node:os";
@@ -222,6 +223,8 @@ async function release(version: string, options: { acceptance: string; dryRun?: 
   requireThat(!resumeDir || (fs.existsSync(resumeDir) && fs.statSync(resumeDir).isDirectory()), `--resume-gates needs an earlier release evidence directory: ${resumeDir}`);
   const head = preflightMain();
   const tag = validateVersion(version);
+  const metadataProblems = releaseMetadataProblems(version, ROOT);
+  requireThat(metadataProblems.length === 0, metadataProblems.join("\n"));
   const stableDir = path.resolve(options.stablePath || setting(ROOT, "stablePath") || path.join(os.homedir(), "aideos-stable"));
   const hasStable = fs.existsSync(stableDir);
   if (hasStable) checkStableClone(stableDir, head);
@@ -306,7 +309,26 @@ async function copyFilm(slug: string, options: { overwrite?: boolean; dryRun?: b
   if (!options.dryRun) fs.cpSync(source, target, { recursive: true, force: Boolean(options.overwrite), errorOnExist: !options.overwrite });
 }
 
+/** Regenerates CHANGELOG.md from v0.5.0 onward using the pinned git-cliff tool. */
+function changelog(options: { tag?: string }): void {
+  const tag = options.tag ? (options.tag.startsWith("v") ? options.tag : `v${options.tag}`) : undefined;
+  const output = generateChangelog({ root: ROOT, tag });
+  console.log(`Generated ${output}${tag ? ` for ${tag}` : ""}.`);
+}
+
+/** Updates package.json, package-lock.json and CHANGELOG.md for the next release commit. */
+function prepare(version: string): void {
+  const tag = validateVersion(version);
+  setPackageVersion(version, ROOT);
+  const output = generateChangelog({ root: ROOT, tag });
+  console.log(`Prepared release ${tag}: updated package.json, package-lock.json and ${output}.`);
+  console.log("Review the diff, commit on a branch and merge through the normal PR process before running `bun run release`.");
+}
+
 const program = new Command().description("Local stable release tools; see docs/RELEASES.md");
+program.command("prepare <version>").description("update package.json version and generate CHANGELOG.md for a release PR").action(prepare);
+program.command("changelog").description("regenerate CHANGELOG.md from v0.5.0 onward using git-cliff")
+  .option("--tag <tag>", "label unreleased commits under this tag (for example v0.6.0)").action(changelog);
 program.command("release <version>").requiredOption("--acceptance <package-dir>", "prepared full narrated and scored film package")
   .option("--stable-path <path>", "existing stable clone override").option("--dry-run", "run all acceptance gates without promotion")
   .option("--resume-gates <evidence-dir>", "reuse gates that PASSED in an earlier attempt of this version (same commit, film bytes and gate configuration); later gates and the approval always run")

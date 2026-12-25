@@ -1,0 +1,8 @@
+# File Description: GitHub issue chooser configuration pointing security reports to private vulnerability reporting.
+# Inputs and outputs: GitHub issue chooser settings -> links and blank issue policy.
+# Used by: GitHub Issues new-issue chooser.
+blank_issues_enabled: true
+contact_links:
+  - name: Security vulnerability report
+    url: https://github.com/Mani212005/aideos/security/advisories/new
+    about: Report security issues privately through GitHub Security Advisories instead of opening a public issue.

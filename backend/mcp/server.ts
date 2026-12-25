@@ -17,6 +17,7 @@ import fs from "fs";
 import path from "path";
 import { z } from "zod";
 import { productionControlsSchema } from "../../src/dl/productionControls";
+import { AIDEOS_VERSION } from "../version";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { runProduction } from "../pipeline/run";
@@ -189,7 +190,7 @@ const REMOTE_INSTRUCTIONS =
 export function createMcpServer(options: McpServerOptions = {}): McpServer {
   const remote = options.remote === true;
   const server = new McpServer(
-    { name: "aideos", version: "1.0.0" },
+    { name: "aideos", version: AIDEOS_VERSION },
     {
       instructions: remote ? REMOTE_INSTRUCTIONS :
         "Aideos turns a narration script into a finished film. " +
