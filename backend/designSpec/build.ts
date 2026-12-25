@@ -11,7 +11,7 @@
  * Used by: backend/designSpec/designer.ts.
  */
 
-import { carryCaptionPlacement, splitCaptionDescendants } from "../../src/dl/captionPlacement";
+import { carryCaptionPlacement } from "../../src/dl/captionPlacement";
 import fs from "node:fs";
 import path from "node:path";
 import { parseFilm, type Film } from "../../src/dl/schema";
@@ -168,7 +168,7 @@ function record(filmId: string, status: DesignBuildStatus): DesignBuildStatus {
 
 // Moves the film a design starts from onto a narration that was recorded again in the Studio, so the design is timed to the voice the film has now.
 function onCurrentNarration(base: Film, current: Film): Film {
-  const recordedAgain = current.voiceover && current.voiceover.src !== base.voiceover?.src || current.voiceover?.version !== base.voiceover?.version;
+  const recordedAgain = current.voiceover !== undefined && (current.voiceover.src !== base.voiceover?.src || current.voiceover.version !== base.voiceover?.version);
   const sameScenes = base.shots.length === current.shots.length && base.shots.every((shot, i) => shot.id === current.shots[i].id);
   const whole = !current.audioClips?.some((clip) => (clip.channel ?? "voiceover") === "voiceover");
   if (!recordedAgain || !sameScenes || !whole) return base;
@@ -308,15 +308,8 @@ export function buildDesign(filmId: string, source: DesignSource = "agent", opti
       return fail([`look/design check: ${err instanceof Error ? err.message : String(err)}`]);
     }
   }
-  const builtFilm: Film = {
-    ...compiled.film,
-    shots: compiled.film.shots.flatMap((shot) => {
-      const descendants = splitCaptionDescendants(film.shots, shot.id);
-      return descendants.some((descendant) => descendant.captionPlacement)
-        ? descendants.map((descendant) => ({ ...descendant, stage: shot.stage, blocks: shot.blocks }))
-        : [shot];
-    }),
-  };
+  // Scenes that were split in the Studio come back with the other edits (withEdits below).
+  const builtFilm = compiled.film;
 
   let cameraTargets: DesignCheckContext["cameraTargets"] = [];
   try {

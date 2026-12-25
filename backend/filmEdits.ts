@@ -212,7 +212,7 @@ export function guessUnedited(current: Film, base: Film | null, remadeAgain?: Fi
   // Artwork built again can differ because AIDeos itself changed since; it is only the better witness when a cut in the Studio moved the artwork too.
   if (!cutsMoved(base, current)) film.scene = current.scene;
   film.shots = base.shots.map((shot) => {
-    const from = designed.shots.find((one) => one.id === shot.id);
+    const from = designed.shots.find((one) => one.id === shot.id) ?? splitCaptionDescendants(designed.shots, shot.id)[0];
     return from ? { ...shot, blocks: from.blocks, stage: from.stage } : shot;
   });
   return film as unknown as Film;

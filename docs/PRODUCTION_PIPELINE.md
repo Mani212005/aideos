@@ -675,6 +675,9 @@ The Studio, the command line, the pipeline and agents all write `videos/<slug>/f
 - **A planned edit counts the timeline as one part** (`planned: true`). Its times were chosen on the old timeline, so any other change to shots, clips, captions or sound is a clash. The MCP tool `aideos_edit_film` works this way: it answers `applied: false` with `code: "stale_revision"`, or applies the edit and says in `warnings` what someone else changed.
 - **The Studio routes that take a film take its `baseRev` too** and answer 409 `stale_revision` with the film on disk.
 - **The file is swapped in whole**, by a temporary file and a rename, so a reader or a crash never meets half a film.
+- **A rebuild and a rerun keep every edit.** `aideos design build`, the MCP build tool and a rerun of the pipeline make the film anew from its script and design. `design/unedited-film.json` holds the film as AIDeos would have it if nobody had edited it. `backend/filmEdits.ts` compares that with the film on disk and puts every difference back into the new film, also one saved while the run was working. Writes that are AIDeos's own work say so with `generated: true`; every other write counts as an edit.
+- **A clash stops the build or the run.** When the script or the design now changes the same thing as an edit, nothing is written, and the message names the scene and shows both versions. A cut in the Studio clashes with artwork that is timed to the film before the cut.
+- A film made before this record existed is compared with `design/base-film.json`. What a scene shows cannot be told from the old design there: the new design replaces it, the message lists those scenes, and the film as it was is kept in `design/before-rebuild.json`.
 - An all-check round that scored lower does not roll the film back when someone edited it while the round ran.
 
 ESLint refuses a `film.json` path outside the store. `LEGACY_FILM_PATHS` in `eslint.config.mjs` lists the files that still

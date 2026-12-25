@@ -105,8 +105,8 @@ A film may add generated pictures to its one stage. The format is fixed:
   `clips/<shot>/take-<n>.json` (prompt, tool, model, seed, take, sha256); a take number never holds two different files and the
   same bytes are never two takes. A hand-over never declares rights: the clip stays `unknown` and the film does not render it
   until the owner runs `aideos assets rights <film> <assetId> --rights own` (or declares it in the studio). `aideos clips list <film> [shot]` shows the takes and `aideos clips pin <film> <shot> <take>`
-  wires the chosen take into the shot as full-screen footage (the same footage rule as any clip). A design build starts from
-  `design/base-film.json`, so run `aideos clips pin` again after a rebuild. aideos generates nothing.
+  wires the chosen take into the shot as full-screen footage (the same footage rule as any clip). A pinned clip
+  stays through a design rebuild; a design that changes the same scene is refused and says so. aideos generates nothing.
 
 ### Supplied pictures (exhibits)
 
