@@ -3,7 +3,7 @@
 # Verification Evidence: The owner's own recording is never replaced without a clear choice
 
 - **Date**: 2026-12-26
-- **Branch / PR**: fix/own-voice-kept, on top of #500 (`0c9feba1`); #501 is merged
+- **Branch / PR**: fix/own-voice-kept, on top of #500 (`1557c707`); #501 is merged
 - **Scope**: `produceAudioPipeline`, the Voice Booth's "Use for <film>", `/api/generate-voiceover`, the Short's narration, the end card line (Feature Map row: Voiceover & Narration)
 - **Risk tier**: High. Every narration of a film goes through the changed code.
 
