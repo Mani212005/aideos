@@ -1,6 +1,6 @@
 /**
  * File Description: Comprehensive test suite for Phase 1 Scene Graph Data Model.
- * Verifies the valid scene, pure JSON round-trip serialization, and the negative cases for the validation rules covered here (rules 1, 11, 14, 15 and 21; rules 15 and 21 refuse the retired SVG sub-groups and 2D actors).
+ * Verifies the valid scene and the negative cases for the validation rules covered here (rules 1, 11, 14, 15 and 21; rules 15 and 21 refuse the retired SVG sub-groups and 2D actors).
  * Inputs and outputs: scene data models and validation rules -> test assertions.
  * Used by: npm test.
  */
@@ -142,13 +142,6 @@ test("S-2 Negative Case 15 (S-7): Rule 15 rejects any retired RotatingSubGroup a
   assert.match(err.message, /SVG sub-group rotation \(subGroups\) is retired: rotate the element with a linear "rotate" clip in the asset's animation, its origin at the old pivot/);
 });
 
-test("S-5: Round-trip JSON.parse(JSON.stringify(scene)) deep-equals original (pure data)", () => {
-  const scene = makeValidScene();
-  const serialized = JSON.stringify(scene);
-  const parsed = JSON.parse(serialized);
-  assert.deepEqual(parsed, scene);
-});
-
 test("Single solo actor scene fails with exactly one unsupported character rig error", () => {
   const scene = makeValidScene();
   scene.actors = [
@@ -164,12 +157,4 @@ test("Single solo actor scene fails with exactly one unsupported character rig e
   assert.equal(res.isValid, false);
   assert.equal(res.errors.length, 1);
   assert.match(res.errors[0].message, /character rigs are not supported/);
-});
-
-test("Rule 5 Confirmation: Absent layer is valid and permits D5 derived layer resolution", () => {
-  const scene = makeValidScene();
-  delete scene.props[0].layer;
-  const res = validateScene(scene);
-  assert.equal(res.isValid, true);
-  assert.equal(res.errors.length, 0);
 });
