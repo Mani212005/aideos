@@ -298,7 +298,6 @@ export function CinemaShotInspector({
     });
   };
 
-  // Updates the selected shot's ground color key.
   const updateShotGround = (ground: string) => {
     if (!selectedManifestShot || selectedManifestShot.ground === ground) return;
     mutateManifest(`Set shot "${selectedManifestShot.id}" ground to ${ground}`, (draft) => {
@@ -529,7 +528,6 @@ export function CinemaShotInspector({
                   </Button>
                 </div>
 
-                {/* Cue Offset Control */}
                 {selectedResolvedShot.index > 0 ? (
                   <div className="flex flex-col gap-1.5">
                     <div className="flex items-center justify-between">
@@ -566,7 +564,6 @@ export function CinemaShotInspector({
                   </div>
                 ) : null}
 
-                {/* Ground Palette Picker */}
                 <div className="flex flex-col gap-1.5">
                   <span className="font-mono text-[11px] font-semibold text-ink-soft">Ground Color</span>
                   <div className="flex flex-wrap gap-1.5">
@@ -597,7 +594,6 @@ export function CinemaShotInspector({
                   </div>
                 </div>
 
-                {/* Cut Flash toggle */}
                 <div className="flex items-center justify-between border-t border-line pt-2">
                   <span className="flex items-center gap-1.5 font-mono text-[11px] font-semibold text-ink-soft">
                     <Zap className="h-3.5 w-3.5" />

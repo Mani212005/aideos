@@ -31,9 +31,6 @@ export function freeLayerNumber(layers: ReadonlyArray<Pick<Layer, "number">>, pr
   throw new Error("Cannot add another layer: all 101 z-order slots are in use");
 }
 
-/**
- * Add a new user-created layer to the film (U-2).
- */
 export function addLayer(
   film: LayeredFilm,
   label: string,
@@ -134,9 +131,6 @@ export function deleteLayer(
   };
 }
 
-/**
- * Rename a layer.
- */
 export function renameLayer(
   film: LayeredFilm,
   layerId: string,
@@ -228,9 +222,6 @@ export function reorderLayer(
   };
 }
 
-/**
- * Update layer flags: locked, hidden, muted, height.
- */
 export function setLayerProperty(
   film: LayeredFilm,
   layerId: string,

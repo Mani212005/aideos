@@ -28,7 +28,6 @@ import {
 } from "./index";
 import { createMcpServer } from "../mcp/server";
 
-// Test 1: TaskQueue creation and retrieval
 test("TaskQueue creates, stores, and retrieves tasks with rich context", () => {
   const queue = new TaskQueue();
   const context = {
@@ -88,7 +87,6 @@ test("TaskQueue lists pending tasks with optional slug filtering", () => {
   assert.equal(filmAPending[0].id, t1.id);
 });
 
-// Test 3: TaskQueue claim, complete, fail, and timeout transitions
 test("TaskQueue transitions status cleanly across the full lifecycle", () => {
   const queue = new TaskQueue();
   const task = queue.createTask({
@@ -119,7 +117,6 @@ test("TaskQueue transitions status cleanly across the full lifecycle", () => {
   assert.deepEqual(completed.result, { shotsAdded: 3 });
 });
 
-// Test 4: TaskQueue lifecycle listeners
 test("TaskQueue emits lifecycle events to registered listeners", () => {
   const queue = new TaskQueue();
   const events: string[] = [];
@@ -149,7 +146,6 @@ test("TaskQueue emits lifecycle events to registered listeners", () => {
   unsubscribe();
 });
 
-// Test 5: Context builder resolves film package artifacts and invariants
 test("buildTaskContext resolves existing video package files and design invariants", () => {
   const context = buildTaskContext({
     eventType: "auto_build_scenes",
@@ -182,7 +178,6 @@ test("buildTaskContext reports a voiceover word file it cannot parse instead of 
   assert.match(String(warn.mock.calls[0].arguments[0]), /voiceover word timings for "words-film"/);
 });
 
-// Test 6: Prompt synthesizer generates actionable instructions
 test("buildDirectingPrompt formats structured markdown with package refs and rules", () => {
   const prompt = buildDirectingPrompt({
     eventType: "auto_build_scenes",
@@ -205,7 +200,6 @@ test("buildDirectingPrompt formats structured markdown with package refs and rul
   assert.doesNotMatch(prompt, /rotate visual devices/);
 });
 
-// Test 7: Firstmate steering inbox sequential message writer
 test("writeFirstmateInboxMessage writes sequential message files to configured target directory", () => {
   const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "aideos-inbox-test-"));
 
@@ -254,7 +248,6 @@ test("writeFirstmateInboxMessage writes sequential message files to configured t
   }
 });
 
-// Test 8: Unconfigured inbox degrades cleanly
 test("writeFirstmateInboxMessage degrades cleanly when no inbox directory is configured", () => {
   const oldEnv = process.env.FIRSTMATE_STEERING_INBOX;
   const oldAideosEnv = process.env.AIDEOS_AGENT_INBOX;
@@ -284,7 +277,6 @@ test("writeFirstmateInboxMessage degrades cleanly when no inbox directory is con
   }
 });
 
-// Test 9: Hybrid Fallback executes when no agent claims before timeout
 test("dispatchTask triggers hybrid fallback handler when task is unclaimed at timeout", async (t) => {
   clearAllFallbackTimers();
   taskQueue.clear();
@@ -319,7 +311,6 @@ test("dispatchTask triggers hybrid fallback handler when task is unclaimed at ti
   assert.equal(finalTask?.status, "timed_out");
 });
 
-// Test 10: Hybrid Fallback is defused when agent claims task in time
 test("dispatchTask cancels hybrid fallback when agent claims the task before timeout", async (t) => {
   clearAllFallbackTimers();
   taskQueue.clear();
@@ -415,7 +406,6 @@ test("dispatchTask writes authentic generated task ID to Firstmate inbox message
   }
 });
 
-// Test 13: buildTaskContext gracefully handles invalid or non-conforming film identifiers
 test("buildTaskContext handles non-conforming film identifiers without throwing exceptions", () => {
   assert.doesNotThrow(() => {
     const context = buildTaskContext({
@@ -456,7 +446,6 @@ test("dispatchTask without a recorded pane never calls tmux", async (t) => {
   assert.equal(entry.promptSnippet, result.prompt.slice(0, 100));
 });
 
-// Verify persisted pane addressing still delivers through the injected command runner.
 test("dispatchTask targets only the recorded pane", async (t) => {
   const sessionFile = path.join(ROOT, ".aideos_session.json");
   const previous = fs.existsSync(sessionFile) ? fs.readFileSync(sessionFile) : undefined;
@@ -479,7 +468,6 @@ test("dispatchTask targets only the recorded pane", async (t) => {
   assert.ok(calls.slice(1).every((args) => args[0] === "set-buffer" || args.includes("%42")));
 });
 
-// Verify existing dispatchTask callers cannot execute real tmux even with a pane configured.
 test("dispatchTask disables the default tmux effect under tests", async (t) => {
   const spawn = t.mock.method(childProcess, "spawnSync", () => { throw new Error("Unexpected real process"); });
   const result = await dispatchTask({

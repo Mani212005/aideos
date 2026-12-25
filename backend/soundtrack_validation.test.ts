@@ -11,7 +11,6 @@ import { parseFilm } from "../src/dl/schema";
 import { convertFilmToLayeredFilm } from "../src/dl/convertFilm";
 import { validateLayeredFilm } from "../src/dl/validateLayeredFilm";
 
-// Accepts a valid soundtrack volume through the layered model.
 test("soundtrack volume 1.5 passes layered validation", () => {
   const base = loadFixtureFilm("fixture-canvas-a");
   const film = parseFilm({
@@ -22,7 +21,6 @@ test("soundtrack volume 1.5 passes layered validation", () => {
   assert.doesNotThrow(() => validateLayeredFilm(convertFilmToLayeredFilm(film)));
 });
 
-// Rejects soundtrack sections whose end does not follow their start.
 test("soundtrack schema rejects reversed section ranges", () => {
   const base = loadFixtureFilm("fixture-canvas-a");
 
@@ -32,7 +30,6 @@ test("soundtrack schema rejects reversed section ranges", () => {
   }), /to must be greater than from/);
 });
 
-// Rejects speech intervals whose end does not follow their start.
 test("soundtrack schema rejects reversed speech intervals", () => {
   const base = loadFixtureFilm("fixture-canvas-a");
 
