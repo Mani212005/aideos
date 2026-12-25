@@ -10,7 +10,7 @@
  * Used by: test_fixtures/stillTalking/produceVoiceover.ts.
  */
 
-import { environment } from "../env";
+import { whisperEnvironment } from "../env";
 
 import * as fs from "fs";
 import * as path from "path";
@@ -147,7 +147,7 @@ function whisperWords(wavPath: string, ranges: Array<[number, number]>): HeardWo
   const script = path.resolve(__dirname, "whisperWords.py");
   const run = spawnSyncBounded("python3", [script, wavPath, rangesFile, out], {
     encoding: "utf8",
-    env: { ...environment, KMP_DUPLICATE_LIB_OK: "TRUE" },
+    env: whisperEnvironment(),
     maxBuffer: 32 * 1024 * 1024,
     timeout: WHISPER_TIMEOUT_MS,
   });

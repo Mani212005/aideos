@@ -14,6 +14,7 @@ import os from "node:os";
 import path from "node:path";
 
 import {
+  transcribeWavOffline,
   checkNarrationPronunciation,
   countLexiconTermsInScript,
   DEFAULT_PRONUNCIATION_LEXICON,
@@ -459,6 +460,21 @@ test("narrationTranscribe.py refuses unusable arguments with a one-line message 
       assert.doesNotMatch(r.stderr, /Traceback/);
     }
   } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// Captain's round-2 fault list of 2026-12-25: "narration check crash". On a Mac, Whisper's two OpenMP copies end the process with SIGSEGV unless each runs one thread.
+test("on a Mac the narration check starts Whisper with one OpenMP thread, so it does not crash", { skip: process.platform !== "darwin" }, () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "aideos-transcribe-omp-"));
+  const chosen = process.env.OMP_NUM_THREADS;
+  delete process.env.OMP_NUM_THREADS;
+  try {
+    const python = path.join(dir, "python");
+    fs.writeFileSync(python, '#!/bin/sh\n[ "$OMP_NUM_THREADS" = 1 ] || kill -SEGV $$\nprintf \'{"transcript":"distribute"}\' > "$3"\n', { mode: 0o755 });
+    assert.equal(transcribeWavOffline(path.join(dir, "vo.wav"), python).transcript, "distribute");
+  } finally {
+    if (chosen !== undefined) process.env.OMP_NUM_THREADS = chosen;
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });

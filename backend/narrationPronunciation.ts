@@ -13,7 +13,7 @@ import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { environment } from "./env";
+import { environment, whisperEnvironment } from "./env";
 import { isProcTimeout, spawnSyncBounded } from "./proc";
 
 /** One entry in the narration pronunciation lexicon. */
@@ -663,7 +663,7 @@ export function transcribeWavOffline(
   try {
     const run = spawnSyncBounded(pythonBin, [script, wavPath, outPath], {
       encoding: "utf8",
-      env: { ...environment, KMP_DUPLICATE_LIB_OK: "TRUE" },
+      env: whisperEnvironment(),
       maxBuffer: 32 * 1024 * 1024,
       timeout: TRANSCRIBE_TIMEOUT_MS,
     });

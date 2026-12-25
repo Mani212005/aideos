@@ -34,6 +34,12 @@ export const environment: NodeJS.ProcessEnv = new Proxy(runtimeEnvironment, {
   },
 });
 
+/** The environment for a Python process that runs Whisper. On a Mac its NumPy and PyTorch each load their own OpenMP: the process may hold both, and it crashes (SIGSEGV) unless each runs one thread. A thread count the user set is kept. */
+export function whisperEnvironment(): NodeJS.ProcessEnv {
+  const oneThread = process.platform === "darwin" ? { OMP_NUM_THREADS: "1" } : {};
+  return { ...oneThread, ...environment, KMP_DUPLICATE_LIB_OK: "TRUE" };
+}
+
 /** Resolves the Studio port from PORT, using the fallback when unset, empty or 0 and failing on malformed values. */
 export function resolveStudioPort(fallback: number): number {
   const raw = environment.PORT;
