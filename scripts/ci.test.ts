@@ -11,7 +11,7 @@ import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import YAML from "yaml";
-import { JOBS, PR_JOBS, TOOLCHAIN, jobsFor, knownGapNotices, notCoveredNotices, resolveRuff, runJobs, runStep, summaryTable } from "./ci";
+import { JOBS, PR_JOBS, TOOLCHAIN, forbiddenSkips, jobsFor, knownGapNotices, notCoveredNotices, resolveRuff, runJobs, runStep, summaryTable } from "./ci";
 import { testCommand, withTapReporter } from "./toolchain";
 
 const ROOT = path.resolve(__dirname, "..");
@@ -447,6 +447,14 @@ test("decision D0: skipped tests report as NOT COVERED in notCoveredNotices and 
   assert.match(table, /NOT COVERED \(skipped\): 2: ocr: monospace counter, review: burned-in captions/);
   const notices = notCoveredNotices([stepResult]);
   assert.ok(notices.some((n) => n.includes("has 2 test(s) NOT COVERED: ocr: monospace counter, review: burned-in captions")));
+});
+
+test("a skipped test fails in CI unless it is listed with a reason, and never fails on a laptop", () => {
+  const names = ["ocr: monospace counter", "live voice"];
+  assert.deepEqual(forbiddenSkips(names, false), []);
+  assert.deepEqual(forbiddenSkips(names, true), names);
+  assert.deepEqual(forbiddenSkips(names, true, { "live voice": "needs a real voice" }), ["ocr: monospace counter"]);
+  assert.deepEqual(forbiddenSkips(names, true, { "live voice": " " }), names, "an empty reason does not count");
 });
 
 // Owner decision: `npm run test:journeys` keeps printing TAP, as it did before the runner moved into scripts/runTests.ts.
