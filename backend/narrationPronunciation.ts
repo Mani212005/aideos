@@ -78,7 +78,7 @@ export interface NarrationLineReport {
   heardAgain: number[];
   /** Single words heard differently. They do not block. */
   differences: Array<{ line: number; written: string; heard: string }>;
-  /** Listed names that both listens heard as something else, and about when they are said. They do not block. */
+  /** Listed names for the owner to listen to, and about when they are said: heard as another word both times, or in a form listed as wrong the first time only. They do not block. */
   namesToCheck: Array<{ line: number; written: string; heard: string; atSec: number }>;
 }
 
@@ -757,7 +757,7 @@ function isSilent(samples: Float32Array, sampleRate: number): boolean {
   return true;
 }
 
-// Compares the transcript with every written line. A line or listed name that looks wrong is heard again on its own, and only what is wrong both times fails.
+// Compares the transcript with every written line. A line or listed name that looks wrong is heard again on its own, by the same recogniser. A line fails only when it is wrong both times.
 async function checkLines(
   names: PronunciationCheckReport,
   wavPath: string,
@@ -778,8 +778,14 @@ async function checkLines(
   // The lines behind each wrong name: where it was not heard as written, and every line that has it when that does not explain them all.
   const failsNames = (index: number, heard: string) => verifyPronunciationTranscript(lines[index].text, heard, lexicon).terms.filter((term) => !term.passed).map((term) => term.written);
   const localNames = hearings.map((hearing, index) => failsNames(index, hearing.heard));
-  const wrongSounds = (heard: string) => lexicon.filter((entry) => wrongNames.has(entry.written)
-    && findRejectedHits(normalizeForPronunciation(heard), normalizedScript, entry.rejectedHeard).length > 0).map((entry) => entry.written);
+  const wrongForms = (heard: string) => new Map(lexicon.filter((entry) => wrongNames.has(entry.written))
+    .map((entry) => [entry.written, findRejectedHits(normalizeForPronunciation(heard), normalizedScript, entry.rejectedHeard)] as const)
+    .filter(([, forms]) => forms.length > 0));
+  const wrongSounds = (heard: string) => [...wrongForms(heard).keys()];
+  const placedForms = new Set(hearings.flatMap((hearing) => wrongSounds(hearing.heard)));
+  // The form listed as wrong that the first listen heard in a line; one that fell between two lines counts for every line suspected of that name.
+  const firstWrongForm = (index: number, name: string) => wrongForms(hearings[index].heard).get(name)?.[0]
+    ?? (placedForms.has(name) ? undefined : names.terms.find((term) => term.written === name)?.rejectedHits[0]);
   const nameSuspects = new Map<number, Set<string>>();
   const suspect = (index: number, name: string) => nameSuspects.set(index, (nameSuspects.get(index) ?? new Set()).add(name));
   hearings.forEach((hearing, index) => [...localNames[index], ...wrongSounds(hearing.heard)].forEach((name) => suspect(index, name)));
@@ -827,18 +833,25 @@ async function checkLines(
       if (namesHere) {
         const verdict = verifyPronunciationTranscript(line.text, again, lexicon);
         const stillWrong = [...verdict.terms.filter((term) => !term.passed).map((term) => term.written), ...wrongSounds(again)].filter((name) => namesHere.has(name));
+        const listenTo = (name: string, heard: string) => {
+          const at = findLexiconMatches(line.text, lexicon).find(({ entry }) => entry.written === name)?.start ?? 0;
+          report.namesToCheck.push({ line: index + 1, written: name, heard, atSec: line.startSec + line.durationSec * (at / line.text.length) });
+        };
+        // Said in a way known to be wrong according to the first listen only: the listens disagree, so the owner decides.
+        for (const name of namesHere) {
+          const form = stillWrong.includes(name) ? undefined : firstWrongForm(index, name);
+          if (form) listenTo(name, form);
+        }
         for (const name of new Set(stillWrong)) {
           wrongAgain.add(name);
-          // Left out, or said in a way known to be wrong, is a fault. Heard as any other word may be the recogniser's mistake, so the owner listens.
-          const leftOut = first.unheard.includes(name) && second.unheard.includes(name);
-          if (!leftOut && !wrongSounds(again).includes(name) && !(lineIsSuspect && second.fault)) {
-            const at = findLexiconMatches(line.text, lexicon).find(({ entry }) => entry.written === name)?.start ?? 0;
-            report.namesToCheck.push({
-              line: index + 1,
-              written: name,
-              heard: second.differences.find((difference) => difference.written === name)?.heard ?? "",
-              atSec: line.startSec + line.durationSec * (at / line.text.length),
-            });
+          // Left out, or said in a way known to be wrong, in either listen is a fault. Heard as another word both times may be the recogniser's mistake, so the owner listens.
+          const [least] = second.names.filter((heard) => heard.written === name).sort((a, b) => a.likeness - b.likeness);
+          // "Anthropic says" may come back as "Anthropics says": that listen did hear the name.
+          const heardWithS = lexicon.find((entry) => entry.written === name)!.acceptedHeard.some((form) => least?.heard === `${normalizeForPronunciation(form)}s`);
+          const leftOut = second.unheard.includes(name) || (first.unheard.includes(name) && !heardWithS);
+          const knownWrong = firstWrongForm(index, name) !== undefined || wrongSounds(again).includes(name);
+          if (!leftOut && !knownWrong && !(lineIsSuspect && second.fault)) {
+            listenTo(name, least?.heard ?? "");
             continue;
           }
           wrongLines.add(index);
@@ -869,7 +882,7 @@ function pronunciationCheckIsOff(env: NodeJS.ProcessEnv): boolean {
 /** Names each listed name to listen to and about when it is said, in one plain sentence; empty when there is none. */
 export function namesToCheckText(names: NarrationLineReport["namesToCheck"]): string {
   return names.map(({ line, written, heard, atSec }) =>
-    `"${written}" near ${Math.floor(atSec / 60)}:${String(Math.floor(atSec % 60)).padStart(2, "0")} (line ${line})${heard ? `, heard as "${heard}"` : ""}`).join("; ");
+    `"${written}" near ${Math.floor(atSec / 60)}:${String(Math.floor(atSec % 60)).padStart(2, "0")} (line ${line}), heard as ${heard ? `"${heard}"` : "nothing"}`).join("; ");
 }
 
 /** What the owner should know about the line comparison beside pass or fail, in plain sentences. */

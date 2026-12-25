@@ -56,9 +56,10 @@ only the samples one synthesizer returns for one line.
 - **Every line said once (2026-12-25 decision):** the same transcript is compared with the script line by line
   (`backend/narrationLines.ts`). A line that is missing, cut off, partly missing or said twice fails the narration and is named.
   Before anything is rejected, listed names included, the suspect line is cut out of the final audio and heard once more on
-  its own; only what is wrong both times fails. One ordinary word heard differently is reported and never blocks.
-  A listed name that both listens hear as another word is shown as "check this word" with its moment and does not block; one
-  that is left out, or heard in a form its entry lists as wrong, still fails. A script
+  its own, by the same recogniser; a line fails only when it is wrong both times. One ordinary word heard differently is reported and never blocks.
+  A listed name that both listens hear as another word is shown as "check this word" with its moment and does not block, and so is one
+  heard in a form its entry lists as wrong in the whole listen only. A name that either listen left out, or that was heard in
+  such a form in either listen and is wrong in the cut-out one, fails. A script
   without listed names is now heard too; with no Whisper engine it reports `not_checked`. Lines that are not English
   (another script, Hindi words, or a narration made in Hindi) are named as not checked, because the recogniser runs in
   English; only their complete silence fails. `backend/narrationCheckStatus.ts` says what was not checked, and the Studio's

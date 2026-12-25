@@ -39,6 +39,12 @@ Three rounds each, same verdict in every round. Machine load 2 to 6 (18 to 52 fo
 - Rule changed on review (2026-12-25): a listed name that both listens hear as another word is shown with its moment and
   no longer rejects. A name that is left out, or heard in a form its entry lists as wrong, still rejects. The verdicts above
   are the recorded listens of the three rounds judged by the final code; no new recognition was run for that change.
+- Rule changed on review (2026-12-26). Both listens are the same recogniser, once on the whole file and once on the cut-out
+  line, so they are not two independent opinions. A listed name now rejects when either listen left it out, or when either
+  heard a form listed as wrong and the cut-out listen is wrong too. A form listed as wrong in the whole listen only is shown.
+  The recorded listens that still have their audio (12 good and 9 cut English narrations) were judged again: the
+  good ones all pass, the cut ones are all rejected, and one good one shows 2 words to check. In it the whole listen had dropped a name that the cut-out listen heard
+  with the next word's s ("Anthropics says"), so that form is shown and does not reject.
 - A self-recorded narration is rejected by both checks because a listed name is really not said in it.
 - Added time on a clean narration: 0.1 to 1.2 s when it has listed names. Without listed names nothing was heard before,
   so the whole listen is new: about 3 s for 10 s of voice, 7 s for 60 s, 32 s for 340 s.
@@ -48,11 +54,11 @@ Three rounds each, same verdict in every round. Machine load 2 to 6 (18 to 52 fo
 
 | Command | Result | Notes / artifacts |
 | --- | --- | --- |
-| narrationLines, narrationPronunciation and narrationCleanup tests, bun | 27 pass, 0 fail | On the rebased commit |
+| narrationLines, narrationPronunciation and narrationCleanup tests, bun | 30 pass, 0 fail | 2026-12-26; the 3 new tests failed before the change |
 | eslint on the changed files | PASS | On the rebased commit |
 | typecheck | PASS | 861 files, before the last small edits and the rebase; the repeat run was stopped |
 | Audio, design check, review, acceptance and pipeline tests | 288 of 295 pass | Before the last small edits. 2 needed the fixture preload and pass with it; 5 review tests also fail on main on this Mac, because its FFmpeg has no `drawtext` |
-| Studio Check screen in a real browser: check off, a Hindi line, all checked | PASS | The row shows in the first two and is absent in the third; the later "Check this word" row was not looked at in a browser |
+| Studio Check screen in a real browser: check off, a Hindi line, all checked | PASS | The row shows in the first two and is absent in the third; the "Check this word" row was looked at on 2026-12-26 at 1440 and 480 px: complete, no overflow |
 
 The editor type check and the full suite were left to CI: this Mac was kept quiet.
 

@@ -9,7 +9,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { narrationCheckStatus } from "./narrationCheckStatus";
-import { checkNarrationPronunciation, narrationLineNotes, PronunciationAsrUnavailableError, type NarrationLine } from "./narrationPronunciation";
+import { checkNarrationPronunciation, namesToCheckText, narrationLineNotes, PronunciationAsrUnavailableError, type NarrationLine } from "./narrationPronunciation";
 import { encodeWav } from "./pcm";
 
 const LINES = [
@@ -89,6 +89,43 @@ test("a listed name wrong both times fails when it is left out or known to be sa
   assert.match(narrationLineNotes(report).join("\n"), /CHECK THIS WORD: "seat" near 0:01 \(line 2\), heard as "place"/);
   const leftOut = "Every in the room was taken long before the first talk.";
   assert.match((await check(said({ 2: leftOut }), { 2: leftOut })).report.failures.join("; "), /"seat"/);
+});
+
+test("a form listed as wrong in the whole listen rejects when the second listen also hears a wrong word, and is shown when the second hears the name", async () => {
+  const lines = ["Every model from OpenAI learned to read.", "The room was full."];
+  const wrong = "Every model from open eye learned to read. The room was full.";
+  const other = await check(wrong, { 1: "Every model from open sky learned to read." }, lines);
+  assert.equal(other.report.status, "failed");
+  assert.match(other.report.failures.join("; "), /Line 1 .*"OpenAI"/);
+  const right = await check(wrong, {}, lines);
+  assert.equal(right.report.status, "passed", right.report.failures.join("; "));
+  assert.match(narrationLineNotes(right.report).join("\n"), /CHECK THIS WORD: "OpenAI" near 0:00 \(line 1\), heard as "open eye"/);
+});
+
+test("a listed name left out in one listen and heard as another word in the other rejects, whichever comes first", async () => {
+  const leftOut = "Every in the room was taken long before the first talk.";
+  const place = "Every place in the room was taken long before the first talk.";
+  for (const [first, second] of [[leftOut, place], [place, leftOut]]) {
+    const { report } = await check(said({ 2: first }), { 2: second });
+    assert.equal(report.status, "failed", `${first} then ${second}`);
+    assert.match(report.failures.join("; "), /Line 2 .*"seat"/);
+  }
+  // The recogniser joins the s of the next word to a name that was said: shown, as the second listen heard the name.
+  const { report } = await check("As the team grew.", { 1: "Anthropics says the team grew." }, ["Anthropic says the team grew."]);
+  assert.equal(report.status, "passed", report.failures.join("; "));
+  assert.deepEqual(report.lines?.namesToCheck.map((name) => name.heard), ["anthropics"]);
+});
+
+test("the word shown for a listed name is all that was heard in its place, and never empty", async () => {
+  const lines = ["Every model from OpenAI learned to read.", "Then Gemini learned to draw."];
+  const heard = { 1: "Every model from open sky learned to read.", 2: "Then Geminy learned to draw." };
+  const { report } = await check(`${heard[1]} ${heard[2]}`, heard, lines);
+  const last = ["This model was built by OpenAI.", "The room was full."];
+  const atTheEnd = await check("This model was built by open sky. The room was full.", { 1: "This model was built by open sky." }, last);
+  assert.deepEqual(atTheEnd.report.lines?.namesToCheck.map((name) => name.heard), ["open sky"]);
+  assert.equal(report.status, "passed", report.failures.join("; "));
+  assert.match(narrationLineNotes(report).join("\n"), /"OpenAI" near 0:00 \(line 1\), heard as "open sky"; "Gemini" near 0:01 \(line 2\), heard as "geminy"/);
+  assert.match(namesToCheckText([{ line: 1, written: "OpenAI", heard: "", atSec: 0 }]), /heard as nothing/);
 });
 
 test("letters spelled out and a possessive without its apostrophe are heard as written", async () => {

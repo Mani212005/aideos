@@ -15,6 +15,8 @@ export interface LineHearing {
   differences: Array<{ written: string; heard: string }>;
   /** Written words with nothing said in their place. */
   unheard: string[];
+  /** Every listed name in the line with all that was heard in its place, however alike it is. */
+  names: Array<{ written: string; heard: string; likeness: number }>;
   /** The part of the transcript that belongs to this line. */
   heard: string;
 }
@@ -24,6 +26,8 @@ interface Unit {
   text: string;
   forms: string[];
   line: number;
+  /** True for a name of the pronunciation lexicon. */
+  listed?: boolean;
 }
 
 /** One step of the best match between script and transcript: script units [a0, a1) were heard as transcript words [b0, b1). */
@@ -110,7 +114,7 @@ function lineUnits(text: string, line: number, lexicon: readonly PronunciationEn
     flush(i);
     const { entry, key } = name;
     const spellings = [entry.written, entry.spoken, ...entry.acceptedHeard, ...(entry.possessiveAcceptedHeard ?? [])];
-    out.push({ text: entry.written, forms: [...new Set(spellings.map((form) => units(words(form), line).map((u) => u.forms[0]).join("")))], line });
+    out.push({ text: entry.written, forms: [...new Set(spellings.map((form) => units(words(form), line).map((u) => u.forms[0]).join("")))], line, listed: true });
     i += key.length;
     from = i;
   }
@@ -201,19 +205,32 @@ export function hearLines(lines: readonly string[], transcript: string, lexicon:
   const say = (from: number, to: number) => heard.slice(from, to).map((unit) => unit.text).join(" ");
   return lines.map((_, line) => {
     const found = steps.findIndex((step) => step.a1 > step.a0 && script[step.a0].line === line);
-    if (found < 0) return { fault: null, differences: [], unheard: [], heard: "" };
+    if (found < 0) return { fault: null, differences: [], unheard: [], names: [], heard: "" };
     // Words said before the first written one belong to the first line.
     const first = steps.slice(0, found).every((step) => step.a1 === step.a0) ? 0 : found;
     let last = found;
     for (let i = found; i < steps.length; i += 1) if (steps[i].a1 > steps[i].a0 && script[steps[i].a0].line === line) last = i;
+    const extra = (step: Step | undefined) => step !== undefined && step.a1 === step.a0;
     const own = steps.slice(first, last + 1);
-    const hearing: LineHearing = { fault: null, differences: [], unheard: [], heard: say(own[0].b0, own[own.length - 1].b1) };
+    // Unwritten words right after the line belong to it: its last word may have been heard as several.
+    let end = last;
+    while (extra(steps[end + 1])) end += 1;
+    const hearing: LineHearing = { fault: null, differences: [], unheard: [], names: [], heard: say(steps[first].b0, steps[end].b1) };
     const written = own.filter((step) => step.a1 > step.a0);
     const text = (part: Step[]) => part.flatMap((step) => script.slice(step.a0, step.a1)).map((unit) => unit.text).join(" ");
     const silent = (step: Step) => step.b1 === step.b0;
+    // A word may be heard as several ("OpenAI" as "open sky"), so the unwritten words beside it are part of what was heard for it.
+    const inPlaceOf = (step: Step) => {
+      let from = steps.indexOf(step), to = from;
+      while (extra(steps[from - 1])) from -= 1;
+      while (extra(steps[to + 1])) to += 1;
+      return say(steps[from].b0, steps[to].b1);
+    };
     for (const step of written) {
       if (silent(step)) hearing.unheard.push(text([step]));
-      else if (step.likeness < DIFFERENT_WORD) hearing.differences.push({ written: text([step]), heard: say(step.b0, step.b1) });
+      else if (step.likeness < DIFFERENT_WORD) hearing.differences.push({ written: text([step]), heard: inPlaceOf(step) });
+      script.slice(step.a0, step.a1).filter((unit) => unit.listed)
+        .forEach((unit) => hearing.names.push({ written: unit.text, heard: silent(step) ? "" : inPlaceOf(step), likeness: step.likeness }));
     }
     const share = written.filter((step) => step.likeness >= SAME_WORD).length / written.length;
     if (share < MISSING_SHARE) {
