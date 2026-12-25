@@ -169,4 +169,13 @@ Every Voice Booth take, and "Clean current narration" on a film, runs one chain 
 Install the denoiser once with `aideos voice-setup`. It needs `uv` and 3 GB of free disk, and puts pinned packages and
 checksummed weights in `~/.aideos/voice-enhancer`. Without it the Booth uses FFmpeg for step 4 and says so in the take report.
 
+### Word timings for "Use for <film>"
+
+When a recording's clean-up ends, the Studio starts hearing the cleaned `master.wav` in a background process
+(`backend/audio/voiceBooth/takeWords.ts`), one take at a time. The words are kept beside it in `words.json`, with the SHA-256 of
+that master. "Use for <film>" uses them when they belong to that master. If they are not ready it waits for the running
+recognition, or starts one. The film is changed only when the words are ready. A new recording sets background recognition
+aside, and the recognition stops when the Studio stops. When recognition fails, the captions are reported as out of date with
+the reason, and the next "Use for <film>" tries again.
+
 Narration made by a speech engine keeps its own cleanup setting; see [Natural narration](NATURAL_NARRATION.md).
