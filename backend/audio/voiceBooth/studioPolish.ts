@@ -70,15 +70,18 @@ function samplesAt48k(input: string): number | undefined {
 // Use constant gain for natural dynamics and catch intersample peaks at four times output rate.
 export function masterFilters(gainDb: number, ceilingDb: number, softenPeaks = false): string {
   const limit = 10 ** (ceilingDb / 20);
-  // FFmpeg before 5.1 has no latency option: the limiter then delays by its 3 ms attack (576 samples at
-  // 192 kHz), so pad and trim exactly that much to keep the voice on its original sample clock.
+  // FFmpeg before 5.1 has no latency option: the limiter then delays the voice by one sample less than its
+  // 3 ms attack (575 samples at 192 kHz). Padding and trimming exactly that much keeps the voice on its
+  // original sample clock and gives the same samples as latency=true (measured on FFmpeg 4.4 against 9.0).
   const latency = filterHasOption("alimiter", "latency");
   const limiter = `alimiter=limit=${limit}:attack=3:release=30:level=false`;
+  const delay = 575;
   return [
     `volume=${gainDb}dB`, "aresample=192000",
     // Round exceptional peaks before they can pull down an entire syllable in the limiter.
     ...(softenPeaks ? [`asoftclip=type=quintic:threshold=${limit}`] : []),
-    ...(latency ? [`${limiter}:latency=true`] : ["apad=pad_len=576", limiter, "atrim=start_sample=576", "asetpts=PTS-STARTPTS"]),
+    ...(latency ? [`${limiter}:latency=true`]
+      : [`apad=pad_len=${delay}`, limiter, `atrim=start_sample=${delay}`, "asetpts=PTS-STARTPTS"]),
     "aresample=48000",
   ].join(",");
 }
