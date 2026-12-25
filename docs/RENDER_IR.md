@@ -325,7 +325,7 @@ one byte layout.
 ## Pictures (`aideos.render/3`)
 
 The illustrated stage (one generated plate and a few generated objects on the one stage, see
-[GOOD_VIDEO.md](GOOD_VIDEO.md#pictures-the-illustrated-stage)) is carried by one node kind:
+`backend/pictures/`) is carried by one node kind:
 
 ```
 image   { id, visible?, opacity?, asset, x, y, scale, rotation, layer, width, height, element, tracks[], elementTracks[] }

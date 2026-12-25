@@ -781,7 +781,7 @@ export const filmBaseSchema = z.object({
   /**
    * A plain ground declared on purpose, with its one-line written reason (design.json `background: { "plain": "<reason>" }`).
    * Every delivered video stands on its own textured ground; the delivery gate accepts the plain default canvas only when
-   * this is present with a non-empty reason, and records the reason beside the render (docs/GOOD_VIDEO.md "A textured ground").
+   * this is present with a non-empty reason, and records the reason beside the render.
    */
   plainGround: z.object({ reason: z.string().trim().min(1).max(200) }).optional(),
   /**

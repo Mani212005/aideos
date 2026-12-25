@@ -20,7 +20,8 @@ import type { ReviewReport } from "../review/types";
 import { recordFrameCheck, runRound, type RoundDeps } from "../allCheck/round";
 import { allCheckDir, type AllCheckConfig } from "../allCheck/types";
 import { buildDesign } from "../designSpec/build";
-import { readFilm, writeFilm } from "../pipeline/filmStore";
+import { readFilm } from "../pipeline/filmStore";
+import { writeFixtureFilm as writeFilm } from "../testSupport/writeFixtureFilm";
 import {
   classifyFilmEdit,
   currentDraws,

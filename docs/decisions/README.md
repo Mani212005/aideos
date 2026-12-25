@@ -2,7 +2,7 @@
 
 # Decision Log
 
-This folder records durable decisions about how aideos is built and run, one file per decision, so the reason survives after the chat or the pull request is gone. It is a record, not a rule book: the rules agents follow live in `AGENTS.md`, `docs/GOOD_VIDEO.md` and the other docs this log points at. Each entry says where the rule lives now.
+This folder records durable decisions about how aideos is built and run, one file per decision, so the reason survives after the chat or the pull request is gone. It is a record, not a rule book: the rules agents follow live in `AGENTS.md`, `docs/DIRECTOR_GUIDE.md` and the other docs this log points at. Each entry says where the rule lives now.
 
 ## Naming convention
 
@@ -27,9 +27,9 @@ Every entry has this shape:
 | Date | Decision | Decided by | Status |
 | --- | --- | --- | --- |
 | 2026-10-25 | [Never loosen a test to get green](2026-10-25-never-loosen-tests.md) | owner | In force |
-| 2026-11-02 | [The end card is compulsory on every video](2026-11-02-end-card-compulsory.md) | owner | Amended 2026-12-13 (explicit production controls) |
-| 2026-11-20 | [The owner's cloned voice is the default narrator](2026-11-20-cloned-voice-default-narrator.md) | owner | In force |
-| 2026-11-21 | [Narration about 1.2x and edits 20 to 30 percent faster](2026-11-21-faster-narration-and-edits.md) | owner | Decided, not yet on main |
+| 2026-11-02 | [The end card is compulsory on every video](2026-11-02-end-card-compulsory.md) | owner | Amended 2026-12-13 (explicit production controls) and 2026-12-25 (channels ask for it) |
+| 2026-11-20 | [The owner's cloned voice is the default narrator](2026-11-20-cloned-voice-default-narrator.md) | owner | Amended 2026-12-25 (the owner names the voice of each film) |
+| 2026-11-21 | [Narration about 1.2x and edits 20 to 30 percent faster](2026-11-21-faster-narration-and-edits.md) | owner | Amended 2026-12-25 (channels ask for it) |
 | 2026-11-21 | [Illustrated stage: one plate and about 8 pictures, SVG keeps all text and motion](2026-11-21-illustrated-stage-picture-format.md) | owner | In force (phase 1) |
 | 2026-11-21 | [Hosted Studio stays look-only for strangers](2026-11-21-hosted-studio-look-only.md) | owner | In force |
 | 2026-11-21 | [Stay on npm, do not switch to bun](2026-11-21-stay-on-npm-not-bun.md) | owner | Superseded by [2026-11-26-bun-default-toolchain.md](2026-11-26-bun-default-toolchain.md) |
@@ -41,6 +41,7 @@ Every entry has this shape:
 | 2026-11-26 | [Bun is the default toolchain, npm stays selectable](2026-11-26-bun-default-toolchain.md) | owner | Decided, not yet on main |
 | 2026-11-28 | [Narration sentence flow, brand-name pronunciation and local voice cleanup](2026-11-28-narration-flow-and-pronunciation.md) | owner | In force |
 | 2026-11-28 | [Every film stands on its own textured ground, never the plain default slate](2026-11-28-every-film-has-a-textured-ground.md) | owner | In force |
+| 2026-12-25 | [The closing request, the speed and the quick pace belong to channels that ask for them](2026-12-25-channels-ask-for-their-own-rules.md) | owner | In force |
 
 ## Adding an entry
 

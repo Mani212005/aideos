@@ -51,9 +51,11 @@ import { defaultDeviceCaller } from "./deviceData";
 import { writeVisualChoices } from "./visualChoices";
 import {
   ROOT,
+  changeFilm,
   packageDir,
   readActiveFilmSource,
   readFilm,
+  readStoredFilm,
   restoreActiveFilmSource,
   slugify,
   writeFilm,
@@ -67,7 +69,7 @@ import { assertVideoDeliverable } from "../deliveryGround";
 import { resolveChannelDefaults } from "../channels/store";
 import { approvalStyleName, requireFilmApproval } from "../filmApproval/record";
 import { requireVision, voiceForVision } from "../vision/store";
-import { settleFilm, startedBefore } from "../filmSettings";
+import { settleFilm, settlingAnswers } from "../filmSettings";
 import { recipeCanvasTheme, recipeCinemaPreset } from "../../src/styleRecipes";
 import { filmEditState } from "../filmAcceptance/store";
 import { boundTheme } from "../../src/projectTheme";
@@ -300,7 +302,7 @@ export async function runProduction(
       ...(approved ? { music: approved.music } : {}),
       formats: request.production?.formats ?? request.formats ?? savedControls?.formats ?? channelDefaults?.formats,
     });
-  const answers = resume && startedBefore(slug) ? undefined : vision?.answers;
+  const answers = settlingAnswers(slug, vision, !resume);
   // A film with settings of its own keeps a named speed there too, where a channel rule can win over it.
   const { controls, notes: ruleNotes } = settleFilm(answers, answers && request.speed !== undefined
     ? productionControlsSchema.parse({ ...askedControls, narrationRate: request.speed }) : askedControls);
@@ -721,12 +723,12 @@ export async function runProduction(
       },
       async () => {
         if (mode === "templates") return false;
-        const existing = readFilm(slug);
+        const existing = readStoredFilm(slug);
         const skeleton = await compileFilmFromScreenplayAsync(script, narrationSegments, shotDurations, {
           ...compileOptions, textOnly: true, maxFootageShots: 0,
         });
-        carryExistingSound(existing, skeleton.film);
-        writeFilm(slug, skeleton.film, { owner: false, protectHandEdits: true });
+        carryExistingSound(existing?.film ?? null, skeleton.film);
+        writeFilm(slug, skeleton.film, { owner: false, protectHandEdits: true, baseRev: existing?.rev ?? null });
         filmResult = skeleton.film;
         const outcome = await planFilmLook(slug, { ...delivery, onProgress: (message) => emit("look", "running", message) });
         if (!outcome.plan) {
@@ -776,14 +778,14 @@ export async function runProduction(
           ? { film, footage: [] as FootageRequest[] } : null;
       },
       async () => {
+        const existing = readStoredFilm(slug);
         const compiled = await compileFilmFromScreenplayAsync(script, narrationSegments, shotDurations, {
           ...compileOptions,
           ...(look ? { lookPlan: look } : {}),
           deviceCaller: request.deviceCaller !== undefined ? request.deviceCaller : environment.NODE_TEST_CONTEXT ? null : await defaultDeviceCaller(),
         });
-        const existing = readFilm(slug);
-        carryExistingSound(existing, compiled.film);
-        writeFilm(slug, compiled.film, { owner: false, protectHandEdits: true });
+        carryExistingSound(existing?.film ?? null, compiled.film);
+        writeFilm(slug, compiled.film, { owner: false, protectHandEdits: true, baseRev: existing?.rev ?? null });
         // Every new compile becomes the build's base. A stale first-build snapshot must never
         // resurrect narration, timing or treatments from an earlier run.
         fs.mkdirSync(designDir(slug), { recursive: true });
@@ -818,18 +820,17 @@ export async function runProduction(
     );
     if (isInputNeeded(designRun)) return haltForInput(designRun);
     const design = designRun;
-    const scoredDesign = await prepareDefaultSoundtrack(design.film, production && !formats.includes("long") ? "reel" : "long", (message) => {
+    design.film = await changeFilm(slug, (film) => prepareDefaultSoundtrack(film, production && !formats.includes("long") ? "reel" : "long", (message) => {
       warnings.push(message);
       emit("design", "done", message);
-    });
-    if (scoredDesign !== design.film) design.film = writeFilm(slug, scoredDesign);
+    }), { owner: false });
     filmResult = design.film;
     if (shouldStop("design")) return buildResult("design");
 
     // The reel fingerprint includes film.json, so finish its end-card input before recording the
     // reel stage. Assembly reuses this same value when it writes the long and reel films.
     try {
-      const endCardLine = await ensureEndCardVoice(slug, { film: design.film });
+      const endCardLine = await ensureEndCardVoice(slug);
       design.film = endCardLine.film;
       if (endCardLine.notice) warnings.push(`end card: ${endCardLine.notice}`);
     } catch (err) {
@@ -956,7 +957,7 @@ export async function runProduction(
           }
         }
 
-        const film = writeFilm(slug, expectedAssembled);
+        const film = await changeFilm(slug, footageForAssembly, { owner: false });
         if (expectedReel) {
           reelFilm = writeReelFilm(slug, { ...expectedReel, endCardVoice: film.endCardVoice });
           const status = JSON.parse(fs.readFileSync(path.join(pkgDir, "reel/status.json"), "utf8")) as ReelBuildStatus;

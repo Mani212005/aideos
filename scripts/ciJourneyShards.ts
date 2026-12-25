@@ -63,6 +63,7 @@ export const JOURNEY_WEIGHTS_SECONDS: Readonly<Record<string, number>> = {
   "character_pixels.journey.ts": 15,
   "stage_contracts.journey.ts": 15,
   "j2_retime.journey.ts": 15,
+  "film_clash.journey.ts": 15, // 9 s to 25 s on a laptop; no GitHub run yet.
   "character_retarget.journey.ts": 14,
   "layer_stacks.journey.ts": 13,
   "scale_bars.journey.ts": 13,
@@ -98,7 +99,6 @@ export const UNIT_WEIGHTS_SECONDS: Readonly<Record<string, number>> = {
   "design:check fixtures": 4,
   "validate hello-scene": 1,
   "eval:look (every committed look plan parses)": 1,
-  "eval:visuals": 1,
   "performance:check": 1,
   "backend/cinema/production.test.ts": 147,
   "backend/pipeline/pipeline.test.ts": 47,

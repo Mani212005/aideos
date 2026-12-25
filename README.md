@@ -227,7 +227,7 @@ Promotion requires passing full CI, dual-format production, measured rubric revi
 - [Production Pipeline Reference](docs/PRODUCTION_PIPELINE.md): Stages from intake to render, resume behavior, and MCP tools.
 - [Video Production Workflow](docs/WORKFLOW.md): Design axioms, 7-rule pacing gate, and complete CLI command table.
 - [Local Release Channels](docs/RELEASES.md): Setting up stable clones, release promotion, and rollback.
-- [Director Screenplay Guide](docs/DIRECTOR_GUIDE.md): Screenplay authoring rules, tags, and LLM director prompts.
+- [Film Guide](docs/DIRECTOR_GUIDE.md): What makes a film good. Every film-making agent is given this text.
 - [Video Review & Rubric](docs/REVIEW.md): 12-criterion Good Video rubric, measured facts, and Gemini evaluation.
 - [Reference Study](docs/STUDY.md): `aideos study`, numbers-only reference measurement with two-method agreement and a look seed proposal.
 - [Reference Compare](docs/COMPARE.md): `aideos compare`, a labelled REF vs OURS contact sheet and a metric diff of agreed deltas, numbers only.

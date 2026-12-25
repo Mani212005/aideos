@@ -3,7 +3,7 @@
 # The owner's cloned voice is the default narrator
 
 - **Date**: 2026-11-20 (day the pull request merged, local time)
-- **Status**: In force (the follow-up that makes it the voice of choice in every test and doc is still in flight, see below)
+- **Status**: Amended 2026-12-25 ([the owner names the voice of each film](2026-12-25-channels-ask-for-their-own-rules.md)). Before that: in force (the follow-up that makes it the voice of choice in every test and doc is still in flight, see below)
 - **Decided by**: owner
 - **Pull requests**: https://github.com/Mani212005/aideos/pull/247
 
