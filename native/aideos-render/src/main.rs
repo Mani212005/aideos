@@ -335,9 +335,12 @@ fn parse_check_args(raw: Vec<String>) -> Result<(PathBuf, Option<PathBuf>), Stri
     Ok((ir.ok_or("missing the Render IR file")?, package))
 }
 
-/// Loads an IR and every asset it draws exactly as a render does, and draws nothing: the authority on whether this renderer accepts a film.
+/// Loads an IR and every asset it draws exactly as a render does, and draws nothing: the authority on whether this renderer accepts a film (with the Three-stage backend AIDEOS_STAGE_BACKEND selects, CPU by default).
 fn run_check((ir, package): (PathBuf, Option<PathBuf>)) -> Result<String, String> {
     let renderer = Renderer::open(&ir, package.as_deref()).map_err(|e| e.to_string())?;
+    renderer
+        .check_stage_backend(resolve_stage_backend(None)?)
+        .map_err(|e| e.to_string())?;
     Ok(format!("ok {} ({})", renderer.ir().film.id, renderer.ir().schema))
 }
 

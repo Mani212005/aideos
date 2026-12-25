@@ -1,5 +1,5 @@
 <!--
-File Description: Reference for the native renderer `native/aideos-render` (R2 and R4 of Phase 1 of the native renderer plan): what it draws, how a frame is evaluated, the semantics it gives the parts of the Render IR that the IR leaves open, the SVG subset it supports, whole-film rendering and text measurement, the TypeScript emitter and the renderer every render job uses (native only, a film it cannot draw fails with every reason), the Three stage's Phase 4 steps (P4.1 carries it in `aideos.render/2`, P4.2 draws it for one performer in the cel treatment with the CPU rasterizer in `raster/stage3d/`, P4.3 draws several performers, Pip and Marlo, P4.4 draws the dots-v1 treatment; the optional Vulkan stage behind the `wgpu-stage` feature), pictures (the illustrated stage, phase 1, `aideos.render/3`: drawing, the pin, the load check and fallback, parity and speed), opt-in 2D effects (`aideos.render/4`: glyph tracks and the shutter), Phase 2 (its steps; P2.1 draws the SVG filter subset of glows and drop shadows, with its parity; P2.2a carries colour and dash offset tracks in `aideos.render/5`, P2.2b emits the node-graph canvas, P2.2c draws flat node-graph films natively; P2.3 draws their camera angles, `aideos.render/10`; P2.7 draws footage, `aideos.render/9`, P2.7b the editor's clip lanes and footage sound, `aideos.render/11`, and P2.7c the anchored footage hero, `aideos.render/12`, and imported clips under a Three stage), determinism, the exact Skia dependency (pinned feature set, prebuilt binary, CI cache, source-build fallback) and the commands that build, test and run it.
+File Description: Reference for the native renderer `native/aideos-render` (R2 and R4 of Phase 1 of the native renderer plan): what it draws, how a frame is evaluated, the semantics it gives the parts of the Render IR that the IR leaves open, the SVG subset it supports, whole-film rendering and text measurement, the TypeScript emitter and the renderer every render job uses (native only, a film it cannot draw fails with every reason), the Three stage's Phase 4 steps (P4.1 carries it in `aideos.render/2`, P4.2 draws it for one performer in the cel treatment with the CPU rasterizer in `raster/stage3d/`, P4.3 draws several performers, Pip and Marlo, P4.4 draws the dots-v1 treatment; the optional Vulkan stage behind the `wgpu-stage` feature, and the opt-in lit look it alone draws, `aideos.render/13`), pictures (the illustrated stage, phase 1, `aideos.render/3`: drawing, the pin, the load check and fallback, parity and speed), opt-in 2D effects (`aideos.render/4`: glyph tracks and the shutter), Phase 2 (its steps; P2.1 draws the SVG filter subset of glows and drop shadows, with its parity; P2.2a carries colour and dash offset tracks in `aideos.render/5`, P2.2b emits the node-graph canvas, P2.2c draws flat node-graph films natively; P2.3 draws their camera angles, `aideos.render/10`; P2.7 draws footage, `aideos.render/9`, P2.7b the editor's clip lanes and footage sound, `aideos.render/11`, and P2.7c the anchored footage hero, `aideos.render/12`, and imported clips under a Three stage), determinism, the exact Skia dependency (pinned feature set, prebuilt binary, CI cache, source-build fallback) and the commands that build, test and run it.
 -->
 
 # Native renderer (`native/aideos-render`)
@@ -516,6 +516,7 @@ synthetic scenes (a repeat render, frames backwards, four threads sharing one st
 stage between its workers. The native goldens of the character films (see [Native golden frames](#native-golden-frames)) are Linux only, like the others.
 
 **Limits.** One `stage3d` node, `cel-v1` and `dots-v1`, `dpr` 1, exposure 1, no tone mapping (the loader refuses the rest by name).
+The opt-in lit look (`/13` `lit`) is drawn only by the Vulkan stage below; this CPU rasterizer refuses a lit stage by name.
 A path in a face program is built in the user space current when it is filled, which is what the painter relies on.
 
 ### Vulkan stage
@@ -543,6 +544,34 @@ Rust callers select the stage with `Renderer::with_stage_backend` for stills or 
 cargo test --locked --release --manifest-path native/Cargo.toml -p aideos-render \
   --features wgpu-stage --test golden wgpu_stage_matches_the_cpu_reference -- --nocapture
 ```
+
+#### The lit look (`aideos.render/13`)
+
+A stage3d node with `lit` (opt-in per film through `scene.lit`, see `docs/RENDER_IR.md`, "The lit look") is drawn by the
+lit passes (`raster/stage3d/lit.rs` and `lit.wgsl`, made on the first lit frame) over the whole frame; a stage without it
+never reaches them, so every other film's pixels are unchanged (the golden frames are byte-identical on the CPU, Vulkan
+hardware and lavapipe stages). The light is reusable engine code (`raster/stage3d/light.rs`): `ShadowLight::new(toward,
+softness, strength)` is one directional light, and `ShadowLight::fit(points)` turns the casters' world points of a frame
+into a `LightFrame` (the orthographic light frustum as three affine rows to light clip space, the shadow map size, stage
+units per texel, the filter's tap step and the normal and depth biases). Bounds are padded by the penumbra and snapped to
+32 stage units, so a moving cast keeps one frustum for many frames; the texel is the finest the 2048 texel map allows and
+never finer than a third of the penumbra radius.
+
+| Step | Rule |
+| --- | --- |
+| Casters | every cel drawable's whole mesh (not culled by the camera or the frame), ink hulls excluded; depth only, both faces, slope-scaled depth bias |
+| Lit triangles | the cel look's toon band (`cos * 0.5 + 0.5` into the ramp), its direct light times `1 - strength * (1 - visibility)`, plus the ambient light, Lambert `diffuse / pi`; flat and ink colours and painted faces are unlit as before |
+| Visibility | a 7 x 7 square of bilinear depth comparisons (`textureSampleCompareLevel`) spanning the penumbra radius (one tap for a hard shadow), the receiver pushed 1.5 texels along its normal |
+| Backdrop | a quad over the frame at the window depth of `catcherZ`, drawn after the cast with depth test and no depth write: premultiplied black at `strength * (1 - visibility)` |
+| Tone map | three's `ACESFilmicToneMapping` at the look's exposure on every lit-stage colour, then the sRGB encode |
+
+The same frame is byte-identical on a repeat render and across two lavapipe devices; lavapipe and the Intel hardware
+adapter measured within 0.0005% of pixels of each other. Shadows fall on the backdrop plane, so they read on a light or
+mid ground and barely show on a near-black one (there the look shows only as self-shadowing and contrast). The lit look does
+not draw dots-v1 (refused), and the editor preview, which draws the CPU stage, refuses a lit film until it renders on Vulkan.
+`wgpu_lit_look_only_darkens_the_ground_behind_the_cast` (`tests/golden.rs`, in the `wgpu_` CI job) draws the three-character
+film lit on a recoloured light ground and requires every ground pixel to only darken, a real shadow behind the cast, and
+identical bytes from a second lavapipe device.
 
 ### How dots-v1 is drawn (P4.4)
 

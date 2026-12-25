@@ -30,7 +30,7 @@ import { getRetimedAudioRelPath } from "../../src/dl/audio/retime";
 import { buildVoiceTimeline } from "../../src/dl/audio/voiceActivity";
 import { compositionMusicVolume, dbGain, effectDuckGain, effectGain, isLibrarySource, LEGACY_EFFECT_SEC, mixSections, sectionEnvelope, soundtrackItem, soundtrackItemSrc, speechGain, usesSectionMixer } from "../../src/dl/audio/sectionMixer";
 import { calculateDuckingVolume, voiceLevel } from "../../src/dl/audio/ducking";
-import { RENDER_IR_VERSION, RENDER_IR_VERSION_2, RENDER_IR_VERSION_3, RENDER_IR_VERSION_5, RENDER_IR_VERSION_7, RENDER_IR_VERSION_8, RENDER_IR_VERSION_9, RENDER_IR_VERSION_10, RENDER_IR_VERSION_11, RENDER_IR_VERSION_12, ELEMENT_PROPERTIES, IMAGE_ELEMENT_PROPERTIES, ID_PATTERN, type Keyframe, type Node, type RenderIr, type Asset } from "./schema";
+import { RENDER_IR_VERSION, RENDER_IR_VERSION_2, RENDER_IR_VERSION_3, RENDER_IR_VERSION_5, RENDER_IR_VERSION_7, RENDER_IR_VERSION_8, RENDER_IR_VERSION_9, RENDER_IR_VERSION_10, RENDER_IR_VERSION_11, RENDER_IR_VERSION_12, RENDER_IR_VERSION_13, ELEMENT_PROPERTIES, IMAGE_ELEMENT_PROPERTIES, ID_PATTERN, type Keyframe, type Node, type RenderIr, type Asset } from "./schema";
 import { rasterElementIds } from "../../src/dl/scene/raster";
 import { validateRenderIr } from "./validate";
 import { cssColor, hexAlpha, linearKeyframes, rgbHex } from "./irValues";
@@ -1763,8 +1763,10 @@ function build(input: EmitInput, width_: LayoutCtx["width_"], metrics: LayoutCtx
   const overlayImage = overlayClips !== null;
   // A footage hero in an inset or anchored panel is clipped to it by a group clip, which `/12` adds (a strict superset of `/11`).
   const clipped = hasGroupClip(overlay);
+  // A lit Three stage carries the stage3d node's `lit` look, which `/13` adds (a strict superset of `/12`).
+  const lit = stagePart.stage.some((n) => n.kind === "stage3d" && n.lit !== undefined);
   const ir: RenderIr = {
-    schema: clipped ? RENDER_IR_VERSION_12 : overlayImage ? RENDER_IR_VERSION_11 : stagePart.schema === RENDER_IR_VERSION_10 ? RENDER_IR_VERSION_10 : footage ? RENDER_IR_VERSION_9 : overlaySvg ? RENDER_IR_VERSION_8 : texture ? RENDER_IR_VERSION_7 : stagePart.schema,
+    schema: lit ? RENDER_IR_VERSION_13 : clipped ? RENDER_IR_VERSION_12 : overlayImage ? RENDER_IR_VERSION_11 : stagePart.schema === RENDER_IR_VERSION_10 ? RENDER_IR_VERSION_10 : footage ? RENDER_IR_VERSION_9 : overlaySvg ? RENDER_IR_VERSION_8 : texture ? RENDER_IR_VERSION_7 : stagePart.schema,
     film: { id: film.id, fps, durationFrames: total },
     scene: stagePart.sceneSize,
     formats: { [format]: { width, height } },
@@ -1772,7 +1774,7 @@ function build(input: EmitInput, width_: LayoutCtx["width_"], metrics: LayoutCtx
     assets: [...stagePart.assets, ...(texture ? [texture.asset] : []), ...ctx.extras.assets, ...audio.assets],
     camera: stagePart.camera,
     // `/7` to `/10` documents always carry the underlay list (empty when there is no texture).
-    ...(texture ? { underlay: [texture.node] } : overlaySvg || stagePart.schema === RENDER_IR_VERSION_10 ? { underlay: [] } : {}),
+    ...(texture ? { underlay: [texture.node] } : overlaySvg || lit || stagePart.schema === RENDER_IR_VERSION_10 ? { underlay: [] } : {}),
     stage: stagePart.stage,
     overlay,
     audio: audio.clips,

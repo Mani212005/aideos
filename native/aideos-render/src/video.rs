@@ -347,6 +347,7 @@ pub fn render_video_with_stage_backend(
     };
     // Load once on this thread first, so a bad document or asset fails before any worker or ffmpeg starts.
     let probe = Renderer::open(ir_path, Some(&package)).map_err(|e| e.to_string())?;
+    probe.check_stage_backend(stage_backend).map_err(|e| e.to_string())?;
     let size = probe.frame_size(opts.format).map_err(|e| e.to_string())?;
     let ir = probe.ir().clone();
     let assets = probe.shared_assets();

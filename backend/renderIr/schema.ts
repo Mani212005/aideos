@@ -1,5 +1,5 @@
 /**
- * File Description: The structural contract of the Render IR, the versioned, data-only document between the TypeScript pipeline and the native renderer: `aideos.render/1` (SVG scene films), its strict superset `aideos.render/2` (adds the Three stage's `stage3d` node and the `mesh` asset) the strict superset `aideos.render/3` (adds a pinned picture), `aideos.render/4` (adds opt-in glyph tracks and a 2D shutter) its strict superset `aideos.render/5` (adds colour tracks and a stroke dash offset track on SVG elements, for the node-graph canvas of native Phase 2) its strict superset `aideos.render/6` (adds a native-only transition and seeded particle emitters) its strict superset `aideos.render/7` (adds the `underlay`, frame-space nodes drawn between the background and the stage, for the theme textures of native Phase 2) its strict superset `aideos.render/8` (svg nodes are allowed in the overlay, for the devices drawn in cards) its strict superset `aideos.render/9` (adds the pinned video asset and the video node drawn in frame space, and the text shadow, for footage), its strict superset `aideos.render/10` (adds the 3D projection of a stage svg node, for the node-graph camera angles), its strict superset `aideos.render/11` (image nodes are allowed in the overlay, drawn in frame space, for the editor's image overlay clips) and its strict superset `aideos.render/12` (adds the optional clip box of a group, for footage heroes in an inset or anchored panel). These zod schemas are the single source: `npm run render-ir:schema` turns them into the committed JSON Schemas the Rust loader embeds, so the two sides cannot describe different documents. Browser-safe (no Node imports).
+ * File Description: The structural contract of the Render IR, the versioned, data-only document between the TypeScript pipeline and the native renderer: `aideos.render/1` (SVG scene films), its strict superset `aideos.render/2` (adds the Three stage's `stage3d` node and the `mesh` asset) the strict superset `aideos.render/3` (adds a pinned picture), `aideos.render/4` (adds opt-in glyph tracks and a 2D shutter) its strict superset `aideos.render/5` (adds colour tracks and a stroke dash offset track on SVG elements, for the node-graph canvas of native Phase 2) its strict superset `aideos.render/6` (adds a native-only transition and seeded particle emitters) its strict superset `aideos.render/7` (adds the `underlay`, frame-space nodes drawn between the background and the stage, for the theme textures of native Phase 2) its strict superset `aideos.render/8` (svg nodes are allowed in the overlay, for the devices drawn in cards) its strict superset `aideos.render/9` (adds the pinned video asset and the video node drawn in frame space, and the text shadow, for footage), its strict superset `aideos.render/10` (adds the 3D projection of a stage svg node, for the node-graph camera angles), its strict superset `aideos.render/11` (image nodes are allowed in the overlay, drawn in frame space, for the editor's image overlay clips), its strict superset `aideos.render/12` (adds the optional clip box of a group, for footage heroes in an inset or anchored panel) and its strict superset `aideos.render/13` (adds the opt-in lit look of the Three stage: soft cast shadows of its directional light and a tone map). These zod schemas are the single source: `npm run render-ir:schema` turns them into the committed JSON Schemas the Rust loader embeds, so the two sides cannot describe different documents. Browser-safe (no Node imports).
  * Inputs and outputs: nothing at import time -> zod schemas and the TypeScript types inferred from them.
  * Used by: backend/renderIr/validate.ts, backend/renderIr/jsonSchema.ts, backend/renderIr/renderIr.test.ts.
  */
@@ -30,8 +30,10 @@ export const RENDER_IR_VERSION_10 = "aideos.render/10";
 export const RENDER_IR_VERSION_11 = "aideos.render/11";
 /** The twelfth version, a strict superset of `/11`: adds the optional `clip` box of a group (a footage hero clipped to its inset or anchored panel, native Phase 2 P2.7c). */
 export const RENDER_IR_VERSION_12 = "aideos.render/12";
+/** The thirteenth version, a strict superset of `/12`: adds the optional `lit` look of the Three stage (soft cast shadows of its directional light on the cast and on a backdrop plane, and a tone map), drawn only by the native Vulkan stage. */
+export const RENDER_IR_VERSION_13 = "aideos.render/13";
 /** Every version the loaders read; any other value is rejected before the rest of the document is read. */
-export const RENDER_IR_VERSIONS = [RENDER_IR_VERSION, RENDER_IR_VERSION_2, RENDER_IR_VERSION_3, RENDER_IR_VERSION_4, RENDER_IR_VERSION_5, RENDER_IR_VERSION_EFFECTS, RENDER_IR_VERSION_7, RENDER_IR_VERSION_8, RENDER_IR_VERSION_9, RENDER_IR_VERSION_10, RENDER_IR_VERSION_11, RENDER_IR_VERSION_12] as const;
+export const RENDER_IR_VERSIONS = [RENDER_IR_VERSION, RENDER_IR_VERSION_2, RENDER_IR_VERSION_3, RENDER_IR_VERSION_4, RENDER_IR_VERSION_5, RENDER_IR_VERSION_EFFECTS, RENDER_IR_VERSION_7, RENDER_IR_VERSION_8, RENDER_IR_VERSION_9, RENDER_IR_VERSION_10, RENDER_IR_VERSION_11, RENDER_IR_VERSION_12, RENDER_IR_VERSION_13] as const;
 export type RenderIrVersion = (typeof RENDER_IR_VERSIONS)[number];
 
 /** Largest frame index or count a document may carry (about 10 days at 30 fps), so integers stay exact. */
@@ -534,7 +536,8 @@ export const stage3dNodeSchema = z.strictObject({
   facePrograms: z.array(z.strictObject({ ops: z.array(faceOpSchema).min(1) })),
 });
 
-export type Stage3dNode = z.infer<typeof stage3dNodeSchema>;
+/** The Three stage of any version: `/13` adds only the optional `lit` look, so one type reads every version. */
+export type Stage3dNode = z.infer<typeof stage3dNodeSchemaV13>;
 export type StageMaterial = z.infer<typeof stageMaterialSchema>;
 export type FaceOp = z.infer<typeof faceOpSchema>;
 export type MeshAsset = z.infer<typeof meshAssetSchema>;
@@ -1037,4 +1040,68 @@ export const renderIrSchemaV12 = renderIrSchemaV11.extend({
   underlay: z.array(nodeSchemaV12),
   stage: z.array(nodeSchemaV12),
   overlay: z.array(nodeSchemaV12),
+});
+
+// ---------------------------------------------------------------------------------------------
+// aideos.render/13: the lit look of the Three stage. Everything above is unchanged `/12`; `/13` adds the optional `lit` of a
+// stage3d node: the stage's own directional light casts soft shadows on the cast and on a backdrop plane, and the stage's colour
+// is tone mapped. It is opt-in per film and drawn only by the native Vulkan stage (the CPU stage refuses it by name).
+// ---------------------------------------------------------------------------------------------
+
+/** The lit look: soft cast shadows of the stage's directional light, and a tone map. */
+export const stageLitSchema = z.strictObject({
+  shadow: z.strictObject({
+    /** World z of the backdrop plane the shadows fall on, behind the cast (the camera looks down -z from `projection.cameraZ`). */
+    catcherZ: finite,
+    /** Penumbra radius in stage units: 0 is a hard edge. */
+    softness: z.number().min(0).max(200),
+    /** How much of the directional light a fully shadowed point loses, and how dark a full shadow is on the backdrop (0 to 1). */
+    strength: unit,
+  }),
+  /** three's `ACESFilmicToneMapping`, applied to the stage's lit colour before the sRGB encode. */
+  toneMapping: z.literal("aces-filmic"),
+  /** three's `toneMappingExposure`. */
+  exposure: z.number().gt(0).max(8),
+});
+
+export type StageLit = z.infer<typeof stageLitSchema>;
+
+/** The `/13` Three stage: `/2`'s node plus the optional lit look. */
+export const stage3dNodeSchemaV13 = stage3dNodeSchema.extend({
+  /** The opt-in lit look; absent means the stage draws exactly as before. */
+  lit: stageLitSchema.optional(),
+});
+
+const groupNodeSchemaV13 = z.strictObject({
+  kind: z.literal("group"),
+  ...nodeBase,
+  x: z.number(),
+  y: z.number(),
+  scale: z.number().gt(0),
+  rotation: z.number(),
+  tracks: z.array(nodeTrackSchema),
+  clip: perFormat(box).optional(),
+  get children(): z.ZodArray<z.ZodType<Node>> { return z.array(nodeSchemaV13); },
+});
+
+/** Any `/13` node: `/12`'s with the Three stage that may be lit. */
+export const nodeSchemaV13: z.ZodType<Node> = z.discriminatedUnion("kind", [
+  svgNodeSchemaV10,
+  rectNodeSchema,
+  textNodeSchemaV9,
+  railNodeSchema,
+  captionsNodeSchema,
+  endCardNodeSchema,
+  stage3dNodeSchemaV13,
+  imageNodeSchema,
+  videoNodeSchema,
+  groupNodeSchemaV13,
+]);
+
+/** The whole `/13` document: `/12` plus the stage's lit look. */
+export const renderIrSchemaV13 = renderIrSchemaV12.extend({
+  schema: z.literal(RENDER_IR_VERSION_13),
+  underlay: z.array(nodeSchemaV13),
+  stage: z.array(nodeSchemaV13),
+  overlay: z.array(nodeSchemaV13),
 });

@@ -1,4 +1,4 @@
-//! File Description: The serde types of the Render IR (`aideos.render/1` through `/10`: `/4` adds glyph tracks and the 2D shutter, `/5` colour tracks and the dash offset element track on svg nodes, `/6` the native transition and particles, `/7` the underlay, `/9` footage and the text shadow, `/10` the projection of a stage svg node), mirroring backend/renderIr/schema.ts field for field (camelCase on the wire, unknown fields refused).
+//! File Description: The serde types of the Render IR (`aideos.render/1` through `/13`: `/4` adds glyph tracks and the 2D shutter, `/5` colour tracks and the dash offset element track on svg nodes, `/6` the native transition and particles, `/7` the underlay, `/9` footage and the text shadow, `/10` the projection of a stage svg node, `/13` the lit look of the Three stage), mirroring backend/renderIr/schema.ts field for field (camelCase on the wire, unknown fields refused).
 //! Inputs and outputs: a JSON document that already passed the JSON Schema check -> a typed `RenderIr`; a `RenderIr` -> the same JSON again.
 //! Used by: crate::load, crate::semantic, and the native renderer crates that evaluate the IR.
 
@@ -1233,6 +1233,35 @@ pub enum ToneMapping {
     None,
 }
 
+/// The tone map of the lit look (`aideos.render/13`): three's `ACESFilmicToneMapping`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum LitToneMapping {
+    #[serde(rename = "aces-filmic")]
+    AcesFilmic,
+}
+
+/// The soft cast shadows of the stage's directional light (`aideos.render/13`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct StageShadow {
+    /// World z of the backdrop plane the shadows fall on, behind the cast.
+    pub catcher_z: f64,
+    /// Penumbra radius in stage units: 0 is a hard edge.
+    pub softness: f64,
+    /// How much of the directional light a fully shadowed point loses, and how dark a full shadow is on the backdrop (0 to 1).
+    pub strength: f64,
+}
+
+/// The opt-in lit look of the Three stage (`aideos.render/13`): soft cast shadows and a tone map.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct StageLit {
+    pub shadow: StageShadow,
+    pub tone_mapping: LitToneMapping,
+    /// three's `toneMappingExposure`.
+    pub exposure: f64,
+}
+
 /// The stage treatments the IR carries.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Treatment {
@@ -1330,4 +1359,7 @@ pub struct Stage3dNode {
     pub drawables: Vec<StageDrawable>,
     pub face_textures: Vec<FaceTexture>,
     pub face_programs: Vec<FaceProgram>,
+    /// `aideos.render/13`: the opt-in lit look; absent means the stage draws exactly as before.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lit: Option<StageLit>,
 }

@@ -2,6 +2,7 @@
  * File Description: Emits the Three stage of a character film as an `aideos.render/2` `stage3d` node plus its binary mesh file. It builds each performer exactly as ThreeStage does (placement, frozen character and prop builders), evaluates the frozen performance evaluator for every sample frame, and reads back three's own local transforms, materials, lights and texture settings, so the IR carries data and never a second copy of the builders, the evaluator or the face painter. Face paint is recorded as Canvas 2D programs through a recording context and deduplicated. Nothing here draws.
  * The dots-v1 treatment (P4.4) is carried the same way: for every performer whose scene uses dots anywhere the emitter runs the real `buildDots` (as ThreeStage does), reads back from three's own objects the paper materials, the ink colours, the sort keys (three's material creation ids), the frozen Poisson sample fields (points parts) and the prop edge lines (lines parts), and writes the scene's treatment spans and each cast member's resolved treatment, so the native rasterizer never decides what a look means. A film without dots-v1 emits exactly the document it did before.
  * Inputs and outputs: a validated Three-stage scene and the number of sample frames -> the stage3d node, the mesh asset declaration and the mesh file bytes; or a list of reasons the IR cannot carry the stage.
+ * The opt-in lit look (`scene.lit`) is carried as the node's `/13` `lit` block: the backdrop depth, softness and strength of the directional light's shadows and the tone map exposure. A scene without it emits exactly the node it did before.
  * Used by: backend/renderIr/emit.ts (build).
  */
 
@@ -46,6 +47,7 @@ export function stageTreatments(scene: Scene): string[] {
 export function stage3dCarryReasons(scene: Scene): string[] {
   const reasons: string[] = [];
   if (!scene.performances?.length) reasons.push("a Three stage with no performances has nothing to draw");
+  if (scene.lit && stageTreatments(scene).includes("dots-v1")) reasons.push("the lit look draws only cel-v1 stages; this stage uses dots-v1");
   return reasons;
 }
 
@@ -379,6 +381,14 @@ export function emitStage3d(scene: Scene, sampleFrames: number, id = "stage3d"):
       drawables,
       faceTextures,
       facePrograms: programs.map((ops) => ({ ops })),
+      // The opt-in lit look (`/13`): the backdrop sits behind the stage plane, and a stage without it is the `/2` node it always was.
+      ...(scene.lit ? {
+        lit: {
+          shadow: { catcherZ: -scene.lit.backdropDepth, softness: scene.lit.softness, strength: scene.lit.shadowStrength },
+          toneMapping: "aces-filmic" as const,
+          exposure: scene.lit.exposure ?? 1,
+        },
+      } : {}),
     };
     return { node, mesh, meshBytes };
   } finally {
