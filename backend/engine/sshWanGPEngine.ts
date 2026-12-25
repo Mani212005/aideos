@@ -22,9 +22,16 @@ const REMOTE_PYTHON = environment.WAN_GPU_PYTHON || "~/wangp-env/bin/python";
 const REMOTE_JOBS_DIR = environment.WAN_GPU_JOBS_DIR || "~/wangp-jobs";
 const REMOTE_OUT_ROOT = environment.WAN_GPU_OUT_ROOT || "~/wangp-out";
 
+/** Reads one connection fact of the GPU box; there is no default, because every box is someone's own. */
+function connectionFact(name: "WAN_GPU_HOST" | "WAN_GPU_USER"): string {
+  const value = environment[name]?.trim();
+  if (!value) throw new Error(`${name} is not set: add WAN_GPU_HOST=<address of your GPU box> and WAN_GPU_USER=<its SSH user> to the .env file in the aideos folder.`);
+  return value;
+}
+
 /** Connection facts for the GPU box; the password only ever travels via env. */
-const host = () => environment.WAN_GPU_HOST || "100.98.174.122";
-const user = () => environment.WAN_GPU_USER || "s03714802824";
+const host = () => connectionFact("WAN_GPU_HOST");
+const user = () => connectionFact("WAN_GPU_USER");
 
 /** Dedicated keyfile path; installed once by the runbook recipe. */
 const keyFile = () => path.join(os.homedir(), ".ssh", "wan_gpu_key");

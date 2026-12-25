@@ -8,7 +8,7 @@ rsync return path, and disk hygiene. Everything heavy stays on the box.
 
 ## Box facts
 
-- Host: `100.98.174.122`, user `s03714802824` (SSH password auth).
+- Host and user: `WAN_GPU_HOST` and `WAN_GPU_USER` in the `.env` file of the aideos folder (SSH password auth).
 - GPU: NVIDIA L4 (23 GB). Aideos budget: stay under ~8 GB peak VRAM.
 - Disk: NFS-backed /home, ~1.2 TB free at setup time.
 - No sudo, no Docker. Everything is user-space conda + pip.
@@ -34,7 +34,7 @@ rsync return path, and disk hygiene. Everything heavy stays on the box.
 ## Environment activation
 
 ```bash
-ssh s03714802824@100.98.174.122
+ssh "$WAN_GPU_USER@$WAN_GPU_HOST"
 # system python is Intel oneAPI 3.9; never use it directly
 ~/wangp-env/bin/python -V   # or: conda run -p ~/wangp-env python
 ```
@@ -105,7 +105,7 @@ while true; do nvidia-smi --query-gpu=memory.used --format=csv,noheader,nounits 
 ## Getting clips back
 
 ```bash
-rsync -av --partial s03714802824@100.98.174.122:~/wangp-out/<jobId>/ out/gpu-test/
+rsync -av --partial "$WAN_GPU_USER@$WAN_GPU_HOST:"~/wangp-out/<jobId>/ out/gpu-test/
 ```
 
 Verify by probing duration/size rather than trusting exit codes:

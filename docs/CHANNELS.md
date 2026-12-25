@@ -83,6 +83,14 @@ Optional overrides on `aideos channel init`:
 - `--handle <youtubeHandle>`, `--channel-id <youtubeChannelId>`, `--account <label>` (stored privately in `~/.aideos/channels/<slug>/channel.json`)
 - `--force` (overwrite an existing `channel.json`)
 
+## The handle on the end card
+
+The end card shows the handle of the film's channel: the `--handle` of the channel the film was approved on. A film that
+names no channel shows the handle of the only channel on this machine that has one. Without a handle, or with several and
+no way to tell, the card leaves the line out. `AIDEOS_CHANNELS_DIR` or a different computer can therefore change the card
+of a film, so keep the profile with the films. `endCard.handle` in `aideos.config.json` stays empty in this public
+repository; a private copy may set it for films no channel answers for.
+
 ## Using `--channel <slug>` in Production, Render, and Review
 
 A film's channel is part of its owner approval record (`aideos approval propose <film> --channel <slug>`); a run
