@@ -74,8 +74,6 @@ const LEGACY_FILM_PATHS = [
   "backend/designSpec/buildRecord.ts",
   "backend/designSpec/designer.ts",
   "backend/filmAcceptance/store.ts",
-  "backend/geminiReview/facts.ts",
-  "backend/geminiReview/geminiReview.ts",
   "backend/lessons/cli.ts",
   "backend/lessons/verdict.ts",
   "backend/lookPlan/brief.ts",
