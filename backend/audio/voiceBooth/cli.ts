@@ -1,10 +1,11 @@
 /**
- * File Description: Register local voice cleanup and polish commands with preview reports, including the hidden Booth mode the Studio runs in a child process.
- * Inputs and outputs: CLI file arguments and cleanup mode -> mastered audio and optional metrics (with --booth-room: a 16-bit master plus one JSON report of what ran and the measured before/after levels on stdout).
- * Used by: backend/cli.ts and backend/preview/voiceBoothRoutes.ts (spawns `voice-clean --booth-room`).
+ * File Description: Register local voice cleanup and polish commands with preview reports, including the hidden Booth clean-up and word recognition the Studio runs in child processes.
+ * Inputs and outputs: CLI file arguments and cleanup mode -> mastered audio and optional metrics (with --booth-room: a 16-bit master plus one JSON report of what ran and the measured before/after levels on stdout; voice-words: the timed words, or the reason there are none, as JSON on stdout).
+ * Used by: backend/cli.ts and backend/preview/voiceBoothRoutes.ts (spawns `voice-clean --booth-room`) and takeWords.ts (spawns `voice-words`).
  */
 import fs from "node:fs";
 import type { VoiceEngine } from "./neuralEnhance";
+import { localWhisper } from "./localWhisper";
 import { autoTrim, cleanBoothTake } from "./autoTrim";
 import { setupEnhancer } from "./setupEnhancer";
 import { scriptSplit } from "./scriptSplit";
@@ -63,6 +64,17 @@ export function registerVoicePolish(program: Command): void {
         console.error(`Room tone filled ${c.roomToneFilledSec.toFixed(2)}s in ${c.digitalGapsFilled} gap(s); lowered ${c.breathsLowered} breath(s).`);
       }
       if (report.neuralSkipped) console.error(`Polished with FFmpeg: ${report.neuralSkipped}.`);
+    });
+  // The Studio Voice Booth runs this in a child process so its server never waits for whisper-cli; not a user command.
+  program.command("voice-words <input>", { hidden: true })
+    .description("Print the timed words of a WAV as JSON; recognition files are written beside the input")
+    .requiredOption("--duration <seconds>", "length of the input", Number)
+    .action((input: string, options: { duration: number }) => {
+      try {
+        console.log(JSON.stringify({ words: localWhisper(input, options.duration, []) }));
+      } catch (error) {
+        console.log(JSON.stringify({ error: error instanceof Error ? error.message : String(error) }));
+      }
     });
   program.command("voice-setup")
     .description("Install the local neural voice enhancer the Voice Booth uses (about 1.7 GB, stays on this machine)")

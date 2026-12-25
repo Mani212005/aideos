@@ -6,15 +6,19 @@
 
 import "./testSupport/fixtureVideosDir";
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
+import os from "node:os";
 import path from "node:path";
 import { Readable } from "node:stream";
 import test from "node:test";
+import { REPO_ROOT } from "./paths";
 import { encodeWav } from "./pcm";
+import { type BoothChild } from "./audio/voiceBooth/childRun";
 import { resolvePackageDir } from "./videoPackageLoader";
-import { attachVoiceBoothTake, handleVoiceBoothRoute, processVoiceBoothTake, type VoiceBoothProcessResult } from "./preview/voiceBoothRoutes";
+import { attachVoiceBoothTake, handleVoiceBoothRoute, processVoiceBoothTake, type VoiceBoothAttachResult, type VoiceBoothProcessResult } from "./preview/voiceBoothRoutes";
 import { advanceWordCursor, normalizeSpokenWord, tokenizeDeck, wordsMatchFuzzy } from "../editor/src/utils/teleprompterTracker";
 import { splitScriptIntoDecks } from "../editor/src/utils/voiceBoothSplitter";
 
@@ -61,6 +65,7 @@ async function callRoute(
   method: "GET" | "POST",
   url: string,
   jsonBody?: unknown,
+  recogniser?: BoothChild,
 ): Promise<{ status: number; body: unknown; servedFile: string | null }> {
   const payload = jsonBody === undefined ? "" : JSON.stringify(jsonBody);
   const req = Readable.from(payload ? [Buffer.from(payload, "utf8")] : []) as unknown as IncomingMessage;
@@ -79,6 +84,7 @@ async function callRoute(
     const handled = handleVoiceBoothRoute(req, res, url, {
       sendJson: (_res, status, body) => finish({ status, body, servedFile: null }),
       serveFile: (_req, _res, filePath) => finish({ status: 200, body: null, servedFile: filePath }),
+      recogniser,
     });
     if (!handled) finish({ status: 404, body: { error: "not handled" }, servedFile: null });
   });
@@ -209,7 +215,7 @@ test("Voice Booth attach keeps earlier narration and captions, writes word timin
     { word: "hello", start: 0.5, end: 0.9 },
     { word: "world.", start: 1.8, end: 2.3 },
   ];
-  const attached = attachVoiceBoothTake({ filmId, takeId, align: () => words });
+  const attached = await attachVoiceBoothTake({ filmId, takeId, align: () => words });
   assert.equal(attached.captions.status, "saved");
   assert.equal(attached.captions.wordCount, 2);
   assert.ok(attached.keptPreviousPath);
@@ -222,7 +228,7 @@ test("Voice Booth attach keeps earlier narration and captions, writes word timin
   // Attaching the same take again replaces nothing, keeps nothing as earlier narration, and keeps the timings it already saved.
   const replacedRoot = path.join(pkg, "voice-booth", "replaced");
   const replacedBefore = fs.readdirSync(replacedRoot).sort();
-  const again = attachVoiceBoothTake({ filmId, takeId, align: () => undefined });
+  const again = await attachVoiceBoothTake({ filmId, takeId, align: () => undefined });
   assert.equal(again.alreadyAttached, true);
   assert.equal(again.keptPreviousPath, null);
   assert.deepEqual(fs.readdirSync(replacedRoot).sort(), replacedBefore, "a repeat attach archived same-audio timings as earlier narration");
@@ -256,8 +262,8 @@ test("Voice Booth attach does not claim the film's captions match when film.json
     return (processed.body as { takeId: string }).takeId;
   };
 
-  const aligned = attachVoiceBoothTake({ filmId, takeId: await takeIdFor(), align: () => [{ word: "hi", start: 0.5, end: 0.9 }] });
-  const notAligned = attachVoiceBoothTake({ filmId, takeId: await takeIdFor(), align: () => undefined });
+  const aligned = await attachVoiceBoothTake({ filmId, takeId: await takeIdFor(), align: () => [{ word: "hi", start: 0.5, end: 0.9 }] });
+  const notAligned = await attachVoiceBoothTake({ filmId, takeId: await takeIdFor(), align: () => undefined });
   assert.equal(fs.readFileSync(path.join(pkg, "film.json"), "utf8"), film, "attach re-timed film.json");
   for (const result of [aligned, notAligned]) {
     assert.notEqual(result.captions.status as string, "updated");
@@ -342,7 +348,7 @@ test("Cleaning a film's narration leaves the film's file alone, keeps the exact 
   assert.equal(take.metrics.measured.master.digitalSilenceSec, 0);
   assert.equal(take.metrics.measured.master.hardCuts, 0);
 
-  const attached = attachVoiceBoothTake({ filmId, takeId: take.takeId, align: () => { throw new Error("must not re-align a narration whose timing did not change"); } });
+  const attached = await attachVoiceBoothTake({ filmId, takeId: take.takeId, align: () => { throw new Error("must not re-align a narration whose timing did not change"); } });
   assert.equal(attached.captions.status, "kept");
   assert.equal(attached.captions.wordCount, 2);
   assert.equal(fs.readFileSync(path.join(pkg, "captions.vtt"), "utf8"), captions);
@@ -352,7 +358,7 @@ test("Cleaning a film's narration leaves the film's file alone, keeps the exact 
 
   // A later attach of the same cleaned copy over a different narration must not claim its timings still fit.
   fs.writeFileSync(narration, makeTestVoiceWav());
-  const stale = attachVoiceBoothTake({ filmId, takeId: take.takeId, align: () => undefined });
+  const stale = await attachVoiceBoothTake({ filmId, takeId: take.takeId, align: () => undefined });
   assert.equal(stale.captions.status, "out-of-date");
 });
 
@@ -369,12 +375,12 @@ test("Attaching a cleaned narration after an out-of-date attach does not claim t
     filmId, takeKind: "long", audioBase64: makeRoomNoiseTakeWav().toString("base64"), mimeType: "audio/wav",
   });
   assert.equal(recorded.status, 200);
-  const first = attachVoiceBoothTake({ filmId, takeId: (recorded.body as VoiceBoothProcessResult).takeId, align: () => undefined });
+  const first = await attachVoiceBoothTake({ filmId, takeId: (recorded.body as VoiceBoothProcessResult).takeId, align: () => undefined });
   assert.equal(first.captions.status, "out-of-date");
 
   const cleaned = await callRoute("POST", "/api/voice-booth/clean-narration", { filmId, takeKind: "long" });
   assert.equal(cleaned.status, 200);
-  const second = attachVoiceBoothTake({ filmId, takeId: (cleaned.body as VoiceBoothProcessResult).takeId, align: () => undefined });
+  const second = await attachVoiceBoothTake({ filmId, takeId: (cleaned.body as VoiceBoothProcessResult).takeId, align: () => undefined });
   assert.notEqual(second.captions.status, "kept", "the timing files beside the narration were made for an earlier narration");
   assert.equal(second.captions.status, "out-of-date");
 });
@@ -427,6 +433,120 @@ test("A failed or timed-out cleanup child is reported truthfully and leaves the 
   const routeFailure = await callRoute("POST", "/api/voice-booth/process", { filmId, takeKind: "long", audioBase64: Buffer.from("not audio at all, long enough to pass the size check").toString("base64"), mimeType: "audio/wav" });
   assert.equal(routeFailure.status, 400);
   assert.match((routeFailure.body as { error: string }).error, /Could not decode recorded audio/);
+});
+
+/** A stand-in recogniser: notes each start in a log, works until the release file exists, then prints words or an error like `voice-words` does. */
+function fakeRecogniser(name: string): { child: BoothChild; starts: () => number; pid: () => number; release: () => void; fail: (reason: string | null) => void } {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), `booth-recogniser-${name}-`));
+  const [log, go, failure] = ["log", "go", "failure"].map((file) => path.join(dir, file));
+  fs.writeFileSync(log, "");
+  const script = `const fs = require("node:fs");
+    fs.appendFileSync(${JSON.stringify(log)}, process.pid + "\\n");
+    setInterval(() => {
+      if (!fs.existsSync(${JSON.stringify(go)})) return;
+      const error = fs.existsSync(${JSON.stringify(failure)}) ? fs.readFileSync(${JSON.stringify(failure)}, "utf8") : undefined;
+      console.log(JSON.stringify(error ? { error } : { words: [{ word: "hello", start: 0.5, end: 0.9 }, { word: "world.", start: 1.8, end: 2.3 }] }));
+      process.exit(0);
+    }, 20);`;
+  return {
+    child: { program: process.execPath, prefixArgs: ["-e", script, "--"], timeoutMs: 60_000 },
+    starts: () => fs.readFileSync(log, "utf8").split("\n").filter(Boolean).length,
+    pid: () => Number(fs.readFileSync(log, "utf8").split("\n")[0]),
+    release: () => fs.writeFileSync(go, ""),
+    fail: (reason) => (reason === null ? fs.rmSync(failure, { force: true }) : fs.writeFileSync(failure, reason)),
+  };
+}
+
+// Records one synthetic take through the route with a stand-in recogniser and returns its id and folder.
+async function recordTake(filmId: string, recogniser: BoothChild): Promise<{ takeId: string; takeDir: string }> {
+  const res = await callRoute("POST", "/api/voice-booth/process", {
+    filmId, takeKind: "long", audioBase64: makeTestVoiceWav().toString("base64"), mimeType: "audio/wav",
+  }, recogniser);
+  assert.equal(res.status, 200);
+  const { takeId } = res.body as VoiceBoothProcessResult;
+  return { takeId, takeDir: path.join(resolvePackageDir(filmId), "voice-booth", "takes", takeId) };
+}
+
+// Whether a process still exists.
+function isRunning(pid: number): boolean {
+  try {
+    return process.kill(pid, 0);
+  } catch {
+    return false;
+  }
+}
+
+// Waits for a condition another process brings about.
+async function until(what: string, condition: () => boolean): Promise<void> {
+  const deadline = Date.now() + 30_000;
+  while (!condition()) {
+    assert.ok(Date.now() < deadline, `timed out waiting for ${what}`);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+}
+
+// Firstmate decision (2026-12-25, attach speed): a take is recognised once, right after its clean-up, and attach uses those words.
+test("Attach uses the words recognised after the clean-up and does not recognise the take again", async () => {
+  const recogniser = fakeRecogniser("reuse");
+  recogniser.release();
+  const filmId = "voice-booth-words-reuse-test";
+  const { takeId, takeDir } = await recordTake(filmId, recogniser.child);
+  await until("the words of the take", () => fs.existsSync(path.join(takeDir, "words.json")));
+  const res = await callRoute("POST", "/api/voice-booth/attach", { filmId, takeId }, recogniser.child);
+  assert.equal(res.status, 200);
+  const { captions } = res.body as VoiceBoothAttachResult;
+  assert.equal(captions.status, "saved");
+  assert.equal(captions.wordCount, 2);
+  assert.equal(recogniser.starts(), 1);
+});
+
+// Firstmate decision (2026-12-25, attach speed): attach waits for the recognition already running, the server answers meanwhile, and the film changes only when everything is ready.
+test("Attach during a running recognition waits for that one while the server answers and the film stays untouched", async () => {
+  const recogniser = fakeRecogniser("running");
+  const filmId = "voice-booth-words-running-test";
+  const { takeId } = await recordTake(filmId, recogniser.child);
+  const narration = path.join(resolvePackageDir(filmId), "voiceover.wav");
+  let answered = false;
+  const attaching = callRoute("POST", "/api/voice-booth/attach", { filmId, takeId }, recogniser.child).finally(() => { answered = true; });
+  await until("the recognition to start", () => recogniser.starts() > 0);
+  assert.equal((await callRoute("GET", "/api/voice-booth/follow")).status, 200);
+  assert.equal(answered, false, "attach answered before the words were ready");
+  assert.equal(fs.existsSync(narration), false, "the narration changed before its words were ready");
+  recogniser.release();
+  assert.equal(((await attaching).body as VoiceBoothAttachResult).captions.status, "saved");
+  assert.ok(fs.existsSync(narration));
+  assert.equal(recogniser.starts(), 1);
+});
+
+// Firstmate decision (2026-12-25, attach speed): a failed recognition says so as before, and the next attach tries again.
+test("A failed recognition leaves the captions out of date with the reason, and a later attach tries again", async () => {
+  const recogniser = fakeRecogniser("failure");
+  recogniser.release();
+  recogniser.fail("the model file is broken.");
+  const filmId = "voice-booth-words-failure-test";
+  const { takeId } = await recordTake(filmId, recogniser.child);
+  const failed = (await callRoute("POST", "/api/voice-booth/attach", { filmId, takeId }, recogniser.child)).body as VoiceBoothAttachResult;
+  assert.equal(failed.captions.status, "out-of-date");
+  assert.equal(failed.captions.message, "Captions are out of date. the model file is broken. The film still has to be re-timed or rebuilt before its captions match the new narration.");
+  recogniser.fail(null);
+  const again = (await callRoute("POST", "/api/voice-booth/attach", { filmId, takeId }, recogniser.child)).body as VoiceBoothAttachResult;
+  assert.equal(again.captions.status, "saved");
+});
+
+// Firstmate decision (2026-12-25, attach speed): the recognition ends with the server, even when the server is killed.
+test("Killing the server stops its running recognition and leaves no words behind", async () => {
+  const recogniser = fakeRecogniser("server-killed");
+  const takeDir = fs.mkdtempSync(path.join(os.tmpdir(), "booth-server-killed-"));
+  fs.writeFileSync(path.join(takeDir, "master.wav"), makeTestVoiceWav());
+  const server = spawn(process.execPath, ["--import", "tsx", "-e",
+    `const { recogniseInBackground } = require(${JSON.stringify(path.join(REPO_ROOT, "backend/audio/voiceBooth/takeWords.ts"))});
+     recogniseInBackground(${JSON.stringify(takeDir)}, ${JSON.stringify(recogniser.child)});`],
+  { cwd: REPO_ROOT, stdio: "ignore" });
+  await until("the recognition to start", () => recogniser.starts() > 0);
+  const pid = recogniser.pid();
+  server.kill("SIGKILL");
+  await until("the recognition to stop", () => !isRunning(pid));
+  assert.deepEqual(fs.readdirSync(takeDir), ["master.wav"]);
 });
 
 test("teleprompterTracker advances forward-only with fuzzy matching and never stalls or jumps backward", () => {
