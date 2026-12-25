@@ -13,7 +13,7 @@ import test from "node:test";
 
 const ROOT = path.resolve("src/dl");
 
-/** The six locked values from src/dl/README.md. */
+/** The six locked palette values. */
 const PALETTE = ["#0A0A0B", "#F5F5F5", "#8A8A8E", "#635BFF", "#101013"];
 
 /**
