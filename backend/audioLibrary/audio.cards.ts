@@ -56,7 +56,7 @@ export const SOUND_CARDS: readonly ToolCard[] = [
   {
     id: "music/own-track", name: "The owner's own track",
     does: "A music file the owner supplies.",
-    goodFor: "a channel theme, a licensed or composed piece", notFor: "music without rights",
+    goodFor: "a channel theme, a licensed or composed piece", notFor: "a track the owner blocked",
     use: "aideos approval propose ... --music custom-track --music-file <file in public/>", reach: "film", direction: "canvas",
   },
   {

@@ -1,5 +1,5 @@
 /**
- * File Description: The rights record of user assets. Every asset has one of four rights states: `own` (the owner made it), `green` (licensed material on the owner's green list, with its licence, credit and source page), `unknown` (nothing declared, the default) or `blocked` (declared not usable). Each change is one line in the append-only `assets/rights-log.jsonl`: who set it, when, why and the source record, chained to the line before by a hash so an edit or a cut in the middle is found. The log is the authority; the `rights` field of `asset.json` is only a copy of its head, used for cards. Only `own` and `green` ever render (the gate is backend/assets/rightsGate.ts).
+ * File Description: The rights record of user assets. Every asset has one of four rights states: `own` (the owner made it), `green` (licensed material on the owner's green list, with its licence, credit and source page), `unknown` (nothing declared, the default) or `blocked` (a person does not want it used). Each change is one line in the append-only `assets/rights-log.jsonl`: who set it, when, why and the source record, chained to the line before by a hash so an edit or a cut in the middle is found. The log is the authority; the `rights` field of `asset.json` is only a copy of its head, used for cards. Only `blocked` keeps an asset out of a film (the gate is backend/assets/rightsGate.ts); the others are notes, used for the credit and the manifest.
  * Inputs and outputs: a package, an asset id and a rights declaration -> a new log line and the updated asset.json copy; a package -> the verified log entries (or the line where the log is damaged).
  * Used by: backend/assets/cli.ts (`aideos assets add --rights` and `aideos assets rights`), backend/assets/rightsGate.ts, backend/assets/rightsOutputs.ts, the rights tests.
  */
@@ -85,7 +85,7 @@ const CLASS_LIST = RIGHTS_CLASSES.join(", ");
 const DEFAULT_REASON: Record<Exclude<RightsClass, "green">, string> = {
   own: "declared as the owner's own material",
   unknown: "no rights declared",
-  blocked: "declared not usable",
+  blocked: "marked as blocked",
 };
 
 /** The log file of a package. */
