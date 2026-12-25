@@ -993,7 +993,7 @@ function hookImage(film: FilmFacts | null): HookImageVerdict {
   };
 }
 
-// Criterion 15: the reel opens on a hook (gating): first word and first sentence on the narration, plus a real green-list picture when the opening has one.
+// Criterion 15: the reel opens on a hook (gating): first word and no greeting on the narration, plus a real green-list picture when the opening has one.
 export function reelHook(narration: Narration | null, film: FilmFacts | null = null): CriterionResult {
   const name = "Reel hook";
   if (!narration?.timed || narration.words.length === 0) return skipped(15, "hook", name, true, "needs timed narration words");
@@ -1008,19 +1008,18 @@ export function reelHook(narration: Narration | null, film: FilmFacts | null = n
   const firstStart = words[0].start;
   const voiceFailures: string[] = [];
   if (firstStart >= T.hook.firstWordMaxSec) voiceFailures.push(`the voice starts at ${round(firstStart, 2)} s (must start before ${T.hook.firstWordMaxSec} s)`);
-  if (count < T.hook.sentenceWordsMin || count > T.hook.sentenceWordsMax) voiceFailures.push(`the first sentence is ${count} words (must be ${T.hook.sentenceWordsMin} to ${T.hook.sentenceWordsMax})`);
   if (greeting) voiceFailures.push("the first sentence is a greeting or an intro instead of a statement of fact");
   const image = hookImage(film);
   const failures = [...voiceFailures, ...image.failures];
   const fixes: string[] = [];
-  if (voiceFailures.length) fixes.push("Open the reel on a 10 to 16 word statement of fact or paradox with no greeting or intro, and start the voice at the very start of the film.");
+  if (voiceFailures.length) fixes.push("Open the reel inside the story with no greeting or intro, and start the voice at the very start of the film.");
   if (image.failures.length) fixes.push("Get the owner's yes for the named picture through the main firstmate, or replace it with a green-list picture (own screen recording, public chart or release post with credit, openly licensed) recorded in evidence/hook-rights.json, or take it out of the opening seconds so the plain fact hook stands. Never use it silently.");
   return {
     id: 15, key: "hook", name, gate: true,
     status: failures.length ? "fail" : "pass", score: Math.round(clamp(4 - failures.length * 1.5, 0, 4) * 10) / 10,
     summary: failures.length ? failures.join("; ") : `the voice starts at ${round(firstStart, 2)} s on a ${count} word opening sentence; ${image.note}`,
     metrics: { firstWordStartSec: round(firstStart, 2), firstSentenceWords: count, greetingOpener: greeting, ...image.metrics },
-    threshold: { firstWordMaxSec: T.hook.firstWordMaxSec, sentenceWordsMin: T.hook.sentenceWordsMin, sentenceWordsMax: T.hook.sentenceWordsMax },
+    threshold: { firstWordMaxSec: T.hook.firstWordMaxSec },
     evidence: [{ t: firstStart, note: `first word "${words[0].word}" starts here` }, ...image.evidence],
     fix: fixes.length ? fixes.join(" ") : undefined,
   };

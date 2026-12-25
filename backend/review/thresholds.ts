@@ -132,17 +132,13 @@ export const THRESHOLDS = {
   /**
    * Reel hook (reel reviews only, gating since the owner's 2026-12-01 answer). Set from the reference-video study
    * (data/aideos-reference-video-viral-shorts/report.md, section 5.1 idea 4): the reference shorts voice
-   * their first word at 0.0 s and open on a 10 to 16 word statement of fact or paradox. The three
+   * their first word at 0.0 s. The three
    * calibration references (A, B, RAG) are long cuts and this check never runs on them, so their recorded
    * ordering is untouched; re-measure on real reels before tightening any value.
    */
   hook: {
     /** The first spoken word must start before this many seconds (house pace: 0.3 s before 2026-11-21). */
     firstWordMaxSec: HOUSE_PACE.hookFirstWordMaxSec,
-    /** The first sentence has at least this many words. */
-    sentenceWordsMin: 10,
-    /** The first sentence has at most this many words. */
-    sentenceWordsMax: 16,
     /** A real picture counts as the hook image when it is on screen at any moment before this many seconds. */
     imageWindowSec: 3,
   },
