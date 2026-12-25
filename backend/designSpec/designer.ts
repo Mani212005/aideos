@@ -18,7 +18,7 @@ import { buildDesign, designDir, formatBuildStatus, readDesignStatus, readChecke
 import { closeBuildRequest, fileDigest, openBuildRequest } from "./buildRecord";
 import { renderDesignBrief, writeDesignBrief } from "./brief";
 import { judgeAndRepair } from "../visionJudge/judge";
-import type { JudgeOptions, JudgeRunner } from "../visionJudge/types";
+import type { JudgeOptions, JudgeResult, JudgeRunner } from "../visionJudge/types";
 import type { DesignLlmCaller } from "../pipeline/deliveryTypes";
 import { resolvePackageDir } from "../videoPackageLoader";
 import { availableCharacters, renderLookBrief, writeLookBrief, writeLookMd, type LookPlan } from "../lookPlan";
@@ -40,6 +40,7 @@ export interface DesignOutcome {
   status?: DesignBuildStatus;
   /** The vision judge's ruling on the finished design, when it ran. */
   judge?: JudgeState;
+  judgeDetails?: JudgeResult;
 }
 
 /** Options for designing one film. */
@@ -60,8 +61,8 @@ export interface DesignFilmOptions {
   onProgress?: (message: string) => void;
   /** Sends the agent task; injectable so tests never reach a live agent session. */
   dispatch?: typeof dispatchTask;
-  /** Pass false to skip the vision judge. It is off under the Node test runner unless a judgeRunner is given. */
-  judge?: false;
+  /** Vision-judge settings, or false to skip it. It is off under the Node test runner unless given here. */
+  judge?: JudgeOptions | false;
   /** Supplies visual evidence from an alternative renderer or a deterministic test. */
   judgeRunner?: JudgeRunner;
 }
@@ -284,7 +285,7 @@ async function judgeDesign(filmId: string, outcome: DesignOutcome, opts: DesignF
     note: `${outcome.note}; visual judgment unavailable: ${reason}` });
   if (!opts.judgeRunner && readFilm(filmId)?.scene?.renderer === "three") return skipped("Three craft unmeasured by SVG-only vision judge. Review the native renders.");
   if (!opts.judgeRunner && (opts.judge === false || (opts.judge === undefined && environment.NODE_TEST_CONTEXT))) return skipped("vision judge disabled");
-  const judgeOptions: JudgeOptions = { skipAgent: opts.skipAgent, onProgress: opts.onProgress };
+  const judgeOptions: JudgeOptions = { skipAgent: opts.skipAgent, onProgress: opts.onProgress, ...(opts.judge ?? {}) };
   const repair = async (errors: string): Promise<boolean> => {
     if (outcome.source === "agent") return (await tryAgent(filmId, opts, "design", () => {
       const status = readDesignStatus(filmId);
@@ -298,13 +299,13 @@ async function judgeDesign(filmId: string, outcome: DesignOutcome, opts: DesignF
   if (judgment.judge === "skipped") {
     const note = `${outcome.note}; visual judgment unavailable: ${judgment.reason}`;
     opts.onProgress?.(note);
-    return { ...outcome, note, judge: judgment.judge };
+    return { ...outcome, note, judge: judgment.judge, judgeDetails: judge };
   }
   const note = judge.passed
     ? `${outcome.note}; vision judge: ${judge.samples.length} frames match`
     : `${outcome.note}; vision judge: ${judge.failures.length} of ${judge.samples.length} frames still fail`;
   opts.onProgress?.(note);
-  return { ...outcome, source: designAcceptance(judgment.judge) === "needs_design" ? "needs_design" : outcome.source, note, judge: judgment.judge };
+  return { ...outcome, source: designAcceptance(judgment.judge) === "needs_design" ? "needs_design" : outcome.source, note, judge: judgment.judge, judgeDetails: judge };
 }
 
 // Builds existing authoring data, or requests it through the explicit mode without silent templates.

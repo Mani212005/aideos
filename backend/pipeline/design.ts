@@ -580,7 +580,7 @@ export async function compileFilmFromScreenplayAsync(
       const slot = prefetched ? candidateOrder.indexOf(i) : -1;
       const namedVisual = planned?.device;
       const selected = prefetched && slot >= 0
-        ? resolveShotVisual(prefetched[slot], state)
+        ? resolveShotVisual(prefetched[slot], state, jevOptions)
         : await selectShotVisual(state, jevOptions);
       // Keep Jev's gated runner-ups for inspection, while the accepted plan owns the device shown.
       const decision: ShotVisualResult = options.lookPlan
