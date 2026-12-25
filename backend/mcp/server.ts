@@ -38,6 +38,7 @@ import { registerBlockingTools } from "./blockingTools";
 import { registerTakeTools } from "./takeTools";
 import { registerPromptPackTools } from "./promptPackTools";
 import { registerToolboxTools } from "./toolboxTools";
+import { registerVisionTools } from "./visionTools";
 
 /** Everything known about one background production run. */
 interface RunRecord {
@@ -192,6 +193,7 @@ export function createMcpServer(options: McpServerOptions = {}): McpServer {
     {
       instructions: remote ? REMOTE_INSTRUCTIONS :
         "Aideos turns a narration script into a finished film. " +
+        "For a new film, first ask the owner what they want and save it with aideos_save_vision. " +
         "Call aideos_toolbox before you plan one: it lists every creative tool you have, when each fits and how to use it. " +
         "Call aideos_produce_film with a script to start a run; it returns a runId immediately " +
         "because a full render takes tens of minutes. Poll aideos_run_status with that runId " +
@@ -213,6 +215,7 @@ export function createMcpServer(options: McpServerOptions = {}): McpServer {
 
   // Production runs are left out of the remote toolset (see McpServerOptions.remote).
   if (!remote) {
+  registerVisionTools(server);
   server.registerTool(
     "aideos_produce_film",
     {

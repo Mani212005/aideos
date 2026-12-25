@@ -46,6 +46,8 @@ import { handlePreviewRoute } from '../backend/preview/previewRoutes.ts';
 import { handleCinemaRoute } from '../backend/preview/cinemaRoutes.ts';
 import { handleVoiceBoothRoute } from '../backend/preview/voiceBoothRoutes.ts';
 import { handleYoutubeRoute } from '../backend/youtube/routes.ts';
+import { checkVision, saveVision } from '../backend/vision/store.ts';
+import { listChannelProfiles } from '../backend/channels/store.ts';
 import { sharedCinemaPreviewEngine } from '../backend/preview/cinemaPreview.ts';
 import { agentRunner } from '../backend/agentRun/runner.ts';
 import { ensureEndCardVoice } from '../backend/endCard/voice.ts'
@@ -2110,6 +2112,12 @@ function setupApiMiddlewares(server: { middlewares: any; httpServer?: { address(
           return;
         }
 
+        // The channels the Start box offers when it asks what the owner wants.
+        if (url === '/api/vision/channels' && req.method === 'GET') {
+          sendJson(res, 200, { channels: listChannelProfiles().map(({ slug, displayName }) => ({ slug, displayName })) });
+          return;
+        }
+
         // Handle /api/projects/new (Create fresh video project and auto-compile film)
         if (url === '/api/projects/new' && req.method === 'POST') {
           void readBody(req).then((body: any) => {
@@ -2121,7 +2129,8 @@ function setupApiMiddlewares(server: { middlewares: any; httpServer?: { address(
               accent: chosenAccent,
               voice: _voice = 'kokoro-am_adam',
               voiceSpeed,
-              autoCompile = false
+              autoCompile = false,
+              vision
             } = body || {};
             // The theme and accent chosen in the dialog bind the project: every film below carries them.
             const filmTheme = newProjectFilmTheme(chosenTheme, chosenAccent);
@@ -2141,6 +2150,15 @@ function setupApiMiddlewares(server: { middlewares: any; httpServer?: { address(
               return;
             }
 
+            // No film starts before its owner said what it should be.
+            let answers: ReturnType<typeof checkVision>;
+            try {
+              answers = checkVision(vision ?? {});
+            } catch (error) {
+              sendJson(res, 400, { error: error instanceof Error ? error.message : String(error) });
+              return;
+            }
+
             // 1. Create videos/<id>/script.md. A plain-text story (paragraphs, optional #Start / #Conclusion
             // markers) is converted here by Aideos itself, deterministically and with no agent, so nobody
             // downstream reformats what the user wrote. A tagged script and an empty project stay as they are.
@@ -2155,6 +2173,7 @@ function setupApiMiddlewares(server: { middlewares: any; httpServer?: { address(
             const newFilm: Film = buildNewProjectFilm({ id: cleanId, title: title.trim(), accent, theme: filmTheme, storyScript, autoCompile: Boolean(autoCompile) });
 
             fs.mkdirSync(newPkgDir, { recursive: true });
+            saveVision(cleanId, answers, 'the owner in the Studio');
             fs.writeFileSync(path.join(newPkgDir, 'script.md'), storyScript, 'utf8');
             syncNarrationLog(newPkgDir, 'user');
 

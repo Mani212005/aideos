@@ -11,6 +11,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { buildCaptionsVtt } from "../audio";
+import { sameBytes } from "../audio/voiceBooth/attachedTake";
 import { followVoiceStatus, getReadyToFollow, hearVoice, stopFollowing } from "../audio/voiceBooth/followVoice";
 import { localWhisper } from "../audio/voiceBooth/localWhisper";
 import type { TrimReport } from "../audio/voiceBooth/trimPlan";
@@ -499,11 +500,6 @@ function alignWithLocalWhisper(wavPath: string, durationSec: number): Transcribe
   } finally {
     fs.rmSync(scratch, { recursive: true, force: true });
   }
-}
-
-// True when two files hold exactly the same bytes.
-function sameBytes(a: string, b: string): boolean {
-  return fs.statSync(a).size === fs.statSync(b).size && fs.readFileSync(a).equals(fs.readFileSync(b));
 }
 
 // True when the take was cleaned without cuts from exactly the narration now at dest and is just as long, so timings made for dest still fit it.

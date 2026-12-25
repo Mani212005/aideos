@@ -23,6 +23,8 @@ import { runProduction, type ProgressHandler } from "./run";
 import type { ProductionRequest, ProductionResult } from "./types";
 import { buildChannelDirectorNote, resolveChannelDefaults } from "../channels/store";
 import { requireFilmApproval } from "../filmApproval/record";
+import { filmContext } from "../filmContext";
+import { requireVision } from "../vision/store";
 
 /** Drafts (or redrafts, given the reason the prior attempt was rejected) a screenplay for a prompt. */
 export type GenerateScreenplayFn = (prompt: string, rejectionReason?: string) => Promise<string>;
@@ -66,7 +68,7 @@ async function defaultGenerateScreenplay(
   rejectionReason?: string,
   shotCount?: number,
   cinema = false,
-  channelNote?: string,
+  ownerNote?: string,
 ): Promise<string> {
   const userPrompt = rejectionReason
     ? `${prompt}\n\nYour previous draft was rejected: ${rejectionReason}\nWrite a corrected screenplay from scratch, not a patch.`
@@ -74,8 +76,8 @@ async function defaultGenerateScreenplay(
   const systemInstruction = shotCount === undefined ? buildDirectorSystemInstruction() :
     `${readDirectorGuide()}\n\nWrite a Markdown title and exactly ${shotCount} sections with headers "## SHOT <number> - <title>". Each section uses [VISUAL] to describe a change on the same stage and may use [ON SCREEN] for its visible words. Voice is disabled. Use no [NARRATION] beats. The shot lengths are supplied externally. Return only the screenplay.`;
   const direction = cinema ? "\nFor Cinema, use shot-specific grounds and concrete visual metaphors linked by editorial bridges. Open with a 10 to 16 word factual hook. Put a cut or a physical contact, each with its own sound, at least every 3 seconds in a reel and every 5 seconds in a long film." : "";
-  const channelBrief = channelNote ? `\n\n${channelNote}` : "";
-  return generateText(userPrompt, { systemInstruction: systemInstruction + direction + channelBrief, temperature: 0.6 });
+  const ownerBrief = ownerNote ? `\n\n${ownerNote}` : "";
+  return generateText(userPrompt, { systemInstruction: systemInstruction + direction + ownerBrief, temperature: 0.6 });
 }
 
 /** Names why a drafted screenplay is unusable, or null when it is fine to produce. */
@@ -102,8 +104,8 @@ function titleFromScreenplay(screenplay: string, prompt: string): string {
 export interface DraftScreenplayOptions {
   cinema?: boolean;
   shotCount?: number;
-  /** Optional channel profile creative brief appended to the LLM system instruction. */
-  channelNote?: string;
+  /** What the owner wants from this film and its channel, appended to the LLM system instruction. */
+  ownerNote?: string;
   /** Overrides the real LLM call; tests inject a fake here instead of reaching the network. */
   generateScreenplay?: GenerateScreenplayFn;
   /** How many drafts to attempt before giving up. Defaults to 3. */
@@ -128,7 +130,7 @@ export async function draftScreenplay(
   if (!prompt.trim()) throw new Error("a director prompt cannot be empty");
 
   const generate = options?.generateScreenplay ??
-    ((text: string, reason?: string) => defaultGenerateScreenplay(text, reason, options?.shotCount, options?.cinema, options?.channelNote));
+    ((text: string, reason?: string) => defaultGenerateScreenplay(text, reason, options?.shotCount, options?.cinema, options?.ownerNote));
   const maxAttempts = Math.max(1, options?.maxAttempts ?? 3);
 
   let rejectionReason: string | undefined;
@@ -173,9 +175,10 @@ export async function runDirector(
 
   // The approval names the film, so a gated run fixes its slug before drafting: the prompt cannot rename it later.
   const gatedSlug = request.exemptFromOwnerApproval === true ? undefined : request.slug?.trim() || slugify(titleOverride || prompt);
+  if (gatedSlug) requireVision(gatedSlug);
   const approved = gatedSlug ? requireFilmApproval(gatedSlug, request) : undefined;
   const channelDefaults = approved?.channelDefaults ?? (request.channel ? resolveChannelDefaults(request.channel) : undefined);
-  const channelNote = channelDefaults ? buildChannelDirectorNote(channelDefaults.profile) : undefined;
+  const ownerNote = [gatedSlug && filmContext(gatedSlug), channelDefaults && buildChannelDirectorNote(channelDefaults.profile)].filter(Boolean).join("\n\n");
   const timing = request.production?.timeSource;
   const cinema = approved ? approved.direction === "cinema" :
     (request.direction ?? request.production?.direction ?? channelDefaults?.direction) === "cinema";
@@ -189,7 +192,7 @@ export async function runDirector(
     screenplayPath && fs.existsSync(screenplayPath) ? fs.readFileSync(screenplayPath, "utf8") : undefined;
   const drafted = saved && !screenplayIssue(saved) ?
     { screenplay: saved, title: titleFromScreenplay(saved, prompt), attempts: 0 } :
-    await draftScreenplay(prompt, { generateScreenplay, maxAttempts, cinema, channelNote,
+    await draftScreenplay(prompt, { generateScreenplay, maxAttempts, cinema, ownerNote,
     shotCount: timing?.kind === "shots" ? timing.seconds.length : undefined });
   const title = titleOverride?.trim() || drafted.title;
 

@@ -5,6 +5,7 @@
  * timeline identity, hashed with the cache-verified sound plan (the manifest gains the default scorer's library track when it named none).
  * Used by: backend/pipeline/run.ts and backend/pipeline/render.ts.
  */
+import { withFilmContext } from "../filmContext";
 import fs from "node:fs";
 import path from "node:path";
 import { createHash } from "node:crypto";
@@ -64,7 +65,7 @@ export function cinemaPresetIssues(
 export function cinemaBrief(pkg: string, formats: ProductionFormat[], preset?: CinemaLookPreset) {
   const file = path.join(pkg, "cinema/BRIEF.md");
   fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(file, `# Cinema authoring brief
+  fs.writeFileSync(file, withFilmContext(path.basename(pkg), `# Cinema authoring brief
 
 Read ../script.md and ../voiceover_words.json. Listen to ../voiceover.wav.
 Author manifest.json using aideos.cinema/1 and a scene ID.
@@ -105,7 +106,7 @@ The export gate refuses a film that breaks any of these (docs/EXPORT_GATE.md):
   automatic recorded foley covers them, and the hook gets the impact.
 Rerun the same command to validate
 the draft. Only --final-export produces masters, stems, sheets and review reports.
-${preset ? presetBriefSection(preset) : ""}`);
+${preset ? presetBriefSection(preset) : ""}`));
   return file;
 }
 
