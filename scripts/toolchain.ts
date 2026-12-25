@@ -6,7 +6,7 @@
  * starts with "npm/") gets npm, everything else (`bun run`, CI, a plain shell) gets bun. Any other value is an error.
  * Inputs and outputs: the AIDEOS_TOOLCHAIN and npm_config_user_agent environment values -> the active toolchain and the exact test command
  * (plus its TODO and skip report arguments) for that toolchain.
- * Used by: scripts/ci.ts (every CI step command), scripts/ci.test.ts, docs/CI.md.
+ * Used by: scripts/ci.ts (every CI step command), scripts/ci.test.ts.
  */
 
 import { environment } from "../backend/env";
