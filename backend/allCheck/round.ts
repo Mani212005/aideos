@@ -19,7 +19,7 @@ import type { GeminiReviewReport, PairwiseRunReport } from "../geminiReview";
 import { gateProblems, runExportGate, type GateReport } from "../exportGate";
 import { extractStill } from "../review/media";
 import { probeVideo } from "../media/probe";
-import { findSlugVideo, reportStageProfile, reviewVideo as measuredReview } from "../review/review";
+import { findSlugVideo, reviewVideo as measuredReview } from "../review/review";
 import { formatInputs, reelForRender } from "../reelCut/store";
 import { applyEvents, hashBytes, hashFileOrNull, readRecord } from "../filmAcceptance/store";
 import type { AcceptanceEvent } from "../filmAcceptance/machine";
@@ -204,7 +204,7 @@ export function recordMarkdown(rec: FormatRoundRecord): string {
     `# Round ${rec.round} - ${rec.format} - ${rec.passed ? "PASSED" : "NOT PASSED"}`,
     ``,
     `- Reviewer: ${rec.review.error ? `error: ${rec.review.error}` : `${rec.review.score === null ? "n/a" : formatScore(rec.review.score)} / 10, ${rec.review.verdict}${rec.review.drawNote ? ` (${rec.review.drawNote})` : ""}`}`,
-    `- Measured checks: ${rec.measured.error ? `error: ${rec.measured.error}` : rec.measured.passed ? "pass" : `FAIL (${rec.measured.gateFailures.join(", ")})`}${rec.measured.softFailures.length ? `; soft failures: ${rec.measured.softFailures.join(", ")}` : ""}${!rec.measured.error && rec.measured.stageProfile ? `; stage profile: ${rec.measured.stageProfile}` : ""}`,
+    `- Measured checks: ${rec.measured.error ? `error: ${rec.measured.error}` : rec.measured.passed ? "pass" : `FAIL (${rec.measured.gateFailures.join(", ")})`}${rec.measured.softFailures.length ? `; soft failures: ${rec.measured.softFailures.join(", ")}` : ""}`,
   ];
   if (rec.exportGate) lines.push(`- Export gate: ${rec.exportGate.error ? `error: ${rec.exportGate.error}` : rec.exportGate.finished ? "finished" : "NOT FINISHED"}`);
   if (rec.pairwise) lines.push(`- Cross-review against ${path.basename(rec.pairwise.reference)}: ${rec.pairwise.error ? `error: ${rec.pairwise.error}` : `${rec.pairwise.winner} (${rec.pairwise.candidateScore?.toFixed(2)} vs ${rec.pairwise.referenceScore?.toFixed(2)})`}`);
@@ -297,7 +297,6 @@ export async function runFormatRound(req: RoundRequest, round: number, config: A
     measured.gateFailures = report.gateFailures;
     measured.softFailures = report.softFailures;
     measured.recommendations = report.recommendations;
-    measured.stageProfile = reportStageProfile(report) ?? undefined;
     measured.reportPath = path.join(measuredDir, report.format === "reel" ? "review.reel.json" : "review.json");
   } catch (err) {
     measured.error = err instanceof Error ? err.message : String(err);

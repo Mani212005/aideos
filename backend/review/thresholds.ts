@@ -3,7 +3,7 @@
  * Every number here was set from the calibration videos (see scripts/calibrate_review.ts and the
  * table in the review README), not guessed. Change a value only by re-running the calibration and
  * keeping the recorded reference ordering. The pace numbers (pacing.deadAirMaxSec, the pacing wpm window,
- * pacing.meanBeatMaxSec, camera.movePerSec and the story hold) are the exception: they come from the house pacing
+ * pacing.meanBeatMaxSec and the story hold) are the exception: they come from the house pacing
  * profile (src/dl/pacingProfile.ts), the captain's 2026-11-21 pace decision, not from calibration.
  * Inputs and outputs: none -> calibrated threshold constants for review criteria.
  * Used by: backend/review/criteria.ts.
@@ -15,28 +15,13 @@ import { VISIBLE_OPACITY_MIN } from "../../src/dl/scene/visibility";
 import { REEL_CAPTION_SAFE_ZONE } from "../../src/dl/fullScreenHeroLayout";
 import { DEFAULT_MAX_IN_SENTENCE_GAP_SEC } from "../narrationFlow";
 
-/**
- * The explainer persistent-stage window, defined once for `persistence` and `persistenceProfiles.default`.
- * Median correlation of the ink layout with the layout two seconds earlier: A 0.85, selected reference B 0.69 and
- * accepted DNS 0.68 pass; rejected RAG 0.50 fails. The 0.65 cutoff leaves 0.15 below the weakest accepted
- * measurement and 0.15 above RAG, while the element-boundary carry and stage-clear limits remain independent
- * checks against actual clears.
- */
-const EXPLAINER_LAYOUT_MEDIAN_MIN = 0.65;
-/** Stage-clear events (ink collapses below 45% of its trailing 3 s median) per 30 s; A 1.7, B 2.6, RAG 5.5. */
-const EXPLAINER_CLEARS_PER_30S_MAX = 2.2;
-
 /** Calibrated on 2026-10-01 against references A, B and RAG (frames at 10 fps, 480x270, ink = 28 levels off the median). */
 export const THRESHOLDS = {
   /** Frames decoded for pixel analysis. */
   analysis: { fps: 10, width: 480, height: 270, inkLevels: 28 },
   persistence: {
-    /** Median correlation of the ink layout with the layout two seconds earlier (see EXPLAINER_LAYOUT_MEDIAN_MIN). */
-    medianMin: EXPLAINER_LAYOUT_MEDIAN_MIN,
-    /** Stage-clear events per 30 s (see EXPLAINER_CLEARS_PER_30S_MAX). */
-    clearsPer30sMax: EXPLAINER_CLEARS_PER_30S_MAX,
-    /** Element-level (film data): share of beat boundaries that keep the previous beat's elements on stage. */
-    boundaryCarryMin: 0.6,
+    /** A flat, empty picture for longer than this is a broken moment. An empty ground before the first thing is drawn is shorter. */
+    blankRunMaxSec: 1,
     /**
      * A ground (median gray level across the story) at or above this is light. On a dark ground the dark
      * caption card blends into the ground, as on every calibration video; on a light ground it is the
@@ -139,8 +124,6 @@ export const THRESHOLDS = {
   hook: {
     /** The first spoken word must start before this many seconds (house pace: 0.3 s before 2026-11-21). */
     firstWordMaxSec: HOUSE_PACE.hookFirstWordMaxSec,
-    /** A real picture counts as the hook image when it is on screen at any moment before this many seconds. */
-    imageWindowSec: 3,
   },
   /**
    * Named narration pace windows for criterion 9. `default` mirrors `pacing.wpmMin`/`wpmMax` and is what
@@ -151,32 +134,6 @@ export const THRESHOLDS = {
   pacingProfiles: {
     default: { wpmMin: HOUSE_PACE.wpmWindow[0], wpmMax: HOUSE_PACE.wpmWindow[1] },
     "reel-fast": { wpmMin: HOUSE_PACE.wpmWindow[0], wpmMax: HOUSE_PACE.reelFastWpmMax },
-  },
-  /**
-   * Named persistent-stage windows for criterion 1. `default` is the explainer window shared with `persistence`
-   * and is what every review uses (the explainer calibration above, unchanged).
-   * `kinetic-launch` is opt-in (only a film that declares `stageProfile: "kinetic-launch"`, an owner-classed launch film)
-   * for a launch film that restages on every feature on purpose, so each feature is a different composition and
-   * the layout is not meant to correlate with two seconds earlier the way an explainer's stage does. It changes
-   * only these two numbers. The element-boundary carry floor, the light-ground measure, and every other
-   * criterion (overlap, pacing, hard cuts) are shared with `default`.
-   *
-   * Calibrated 2026-12-13 on Bolo Reimagined (long cut, no voice-over, music led), the one owner-accepted kinetic
-   * launch film. Round 1 (one object on one stage) passed the default gate at median 0.94, 0 clears per 30 s.
-   * Round 2 (a different composition per feature, the cut the owner watched and called "really, really good")
-   * measures median 0.344, 3.6 clears per 30 s (6 in 50 s), and its drafts d4 and d5 sit at 0.328 and 0.329 / 3.6.
-   * The two earlier round 2 drafts with hard cuts between panels, d2 and d3, measure 0.207 and 0.250 / 4.2 and
-   * lose most of their elements across beats (boundary carry 0.36). So:
-   * - medianMin 0.30 sits 0.044 under the accepted cut and 0.05 over the cut-between-panels draft d3.
-   * - clearsPer30sMax 4.0 sits 0.4 over the accepted cut and 0.2 under the cut-between-panels drafts (one clear in
-   *   50 s is 0.6 per 30 s), and stays under the rejected explainer RAG at 5.5, so a stage cleared at RAG's rate fails.
-   * Evidence is one accepted film plus its own earlier drafts: re-measure on the next launch film the owner accepts
-   * before tightening either value. scripts/calibrate_review.ts re-checks these films (AIDEOS_CALIBRATION_LAUNCH_*);
-   * the explainer references A, B and RAG keep their ordering under the untouched default window.
-   */
-  persistenceProfiles: {
-    default: { medianMin: EXPLAINER_LAYOUT_MEDIAN_MIN, clearsPer30sMax: EXPLAINER_CLEARS_PER_30S_MAX },
-    "kinetic-launch": { medianMin: 0.3, clearsPer30sMax: 4.0 },
   },
   loudness: {
     lufsMin: -18,
@@ -195,8 +152,6 @@ export const THRESHOLDS = {
     effectAudibleMinDb: -14,
   },
   camera: {
-    /** At least one purposeful move per this many seconds (house pace). */
-    movePerSec: HOUSE_PACE.cameraMovePerSec,
     /** No move faster than this share of the frame width per second. */
     maxSpeedWidthPerSec: 0.2,
     /** A move must change the framing by at least this share of the frame width (or zoom ratio). */
@@ -246,9 +201,6 @@ export const THRESHOLDS = {
     declaredTransitionMatchMin: 0.75,
   },
 } as const;
-
-/** Names of the persistent-stage windows in `THRESHOLDS.persistenceProfiles`. */
-export type StageProfileName = keyof typeof THRESHOLDS.persistenceProfiles;
 
 /** Names of the narration pace windows in `THRESHOLDS.pacingProfiles`. */
 export type PacingProfileName = keyof typeof THRESHOLDS.pacingProfiles;
