@@ -39,8 +39,6 @@ export interface CameraMotionStats {
 const HOLD_EPSILON = 1e-6;
 /** Minimum fraction of a film that should let the viewer read a settled composition. */
 export const MIN_CAMERA_HOLD_SHARE = 0.3;
-/** Maximum uninterrupted camera motion before the composition needs another hold. */
-export const MAX_CAMERA_CONTINUOUS_MOVE_SECONDS = 6;
 /** Largest zoom change allowed in a single frame, as a fraction of the zoom (0.8% a frame is about 24% a second at 30 fps). */
 export const CAMERA_ZOOM_STEP_CEILING = 0.008;
 /** Maximum gap between a camera arrival and its planned narration cue. */
