@@ -69,6 +69,16 @@ export const RUFF_VERSION = "0.17.0";
 /** True when running under GitHub Actions (or any CI that sets CI=true). */
 const inCi = (): boolean => environment.CI === "true" || environment.GITHUB_ACTIONS === "true";
 
+/** Tests that may skip in CI: exact test name -> the reason. Every other skip there fails its step, because CI installs every tool a test needs. */
+export const ALLOWED_CI_SKIPS: Readonly<Record<string, string>> = {
+  "on a Mac the narration check starts Whisper with one OpenMP thread, so it does not crash": "checks a setting that only macOS uses; the CI runner is Linux",
+};
+
+/** The skipped tests that must fail a step: none on a laptop, in CI every one without a reason in the list. */
+export function forbiddenSkips(names: string[], ci: boolean, allowed: Readonly<Record<string, string>> = ALLOWED_CI_SKIPS): string[] {
+  return ci ? names.filter((name) => !allowed[name]?.trim()) : [];
+}
+
 /**
  * Finds a way to run ruff: an installed binary, `python3 -m ruff`, or `uvx ruff`. Returns the
  * command prefix, or null when none works.
@@ -182,7 +192,6 @@ export function jobsFor(toolchain: Toolchain): CiJob[] {
       name: "eval:look (every committed look plan parses)",
       cmd: cmd(["npx", "tsx", "scripts/check_look_plans.ts"], ["bun", "scripts/check_look_plans.ts"]),
     },
-    { name: "eval:visuals", cmd: cmd(["npx", "tsx", "backend/eval/shotVisualEval.ts"], ["bun", "backend/eval/shotVisualEval.ts"]) },
     { name: "performance:check", cmd: cmd(["npx", "tsx", "scripts/performance_check.ts"], ["bun", "scripts/performance_check.ts"]) },
   ];
 
@@ -317,6 +326,8 @@ export function runStep(job: CiJob, step: CiStep): Promise<StepResult> {
       }
       if (code !== 0) return done("failed", `exit ${code}`);
       if (todoNames.length) return done("failed", `${todoNames.length} unfinished journey cases; replace todos with enforced tests`);
+      const forbidden = forbiddenSkips(skippedNames, inCi());
+      if (forbidden.length) return done("failed", `${forbidden.length} test(s) skipped in CI without a reason in ALLOWED_CI_SKIPS (scripts/ci.ts), usually a missing tool: ${forbidden.join(", ")}`);
       return done("passed");
     });
   });

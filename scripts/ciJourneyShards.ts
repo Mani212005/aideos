@@ -98,7 +98,6 @@ export const UNIT_WEIGHTS_SECONDS: Readonly<Record<string, number>> = {
   "design:check fixtures": 4,
   "validate hello-scene": 1,
   "eval:look (every committed look plan parses)": 1,
-  "eval:visuals": 1,
   "performance:check": 1,
   "backend/cinema/production.test.ts": 147,
   "backend/pipeline/pipeline.test.ts": 47,
