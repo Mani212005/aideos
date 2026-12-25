@@ -325,8 +325,8 @@ function Studio({ stage, setStage }: { stage: View | null; setStage: (view: View
               <Button tone="ghost" aria-label="Back to start" title="Back to start" className="h-10 px-0 text-ink hover:bg-transparent" onClick={() => setStage(null)}>
                 <Brand />
               </Button>
-              <span className="ml-4 hidden min-w-0 truncate border-l border-line pl-4 text-base font-semibold sm:inline" title={film.id}>
-                {film.title || film.id}
+              <span className="ml-4 hidden min-w-0 truncate border-l border-line pl-4 text-base font-semibold sm:inline" title={film.title}>
+                {film.id}
               </span>
             </div>
 
