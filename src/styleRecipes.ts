@@ -5,7 +5,7 @@
  * it; a dial the engine cannot vary yet carries the one fixed behaviour the renderer really draws, so no recipe names a
  * look the renderer ignores. Browser-safe (no Node imports), so a Studio view can read the same list as the CLI.
  * Inputs and outputs: recipe ids, music choice ids and film directions -> recipe definitions, dial bindings, allowed music.
- * Used by: backend/filmApproval/record.ts, backend/filmApproval/cli.ts, backend/filmApproval/samples.ts,
+ * Used by: backend/filmApproval/record.ts, backend/filmApproval/cli.ts,
  * backend/channels/schema.ts, backend/channels/store.ts, backend/channels/templates/index.ts, backend/channels/cli.ts,
  * backend/pipeline/run.ts, backend/mcp/server.ts.
  */
@@ -163,7 +163,7 @@ export const STYLE_RECIPES: readonly StyleRecipe[] = [
 ];
 
 /** The music choices a film can be approved with. */
-export const MUSIC_CHOICES = ["engine-score", "off"] as const;
+export const MUSIC_CHOICES = ["engine-score", "custom-track", "off"] as const;
 export type MusicChoice = (typeof MUSIC_CHOICES)[number];
 
 /** What each music choice means, and which engine field reads it per direction. */
@@ -174,6 +174,10 @@ export const MUSIC_CHOICE_INFO: Readonly<Record<MusicChoice, { label: string; re
       canvas: "the default soundtrack: library tracks picked per act (backend/defaultSoundtrack.ts)",
       cinema: "the default scorer's cached library track recorded in the manifest's music block, else the synthesized score (backend/cinema/soundDesign.ts)",
     },
+  },
+  "custom-track": {
+    label: "Custom track",
+    reads: { canvas: "ProductionRequest.music: the approved background-music file in public/, ducked under the voiceover" },
   },
   off: {
     label: "No music",
@@ -186,9 +190,9 @@ export function findStyleRecipe(id: string): StyleRecipe | undefined {
   return STYLE_RECIPES.find((recipe) => recipe.id === id);
 }
 
-// Lists the music choices the engine really honours for a recipe's direction.
-export function musicChoicesFor(recipe: StyleRecipe): MusicChoice[] {
-  return MUSIC_CHOICES.filter((choice) => MUSIC_CHOICE_INFO[choice].reads[recipe.direction] !== undefined);
+// Lists the music choices the engine really honours for a film direction.
+export function musicChoicesFor(direction: FilmDirection): MusicChoice[] {
+  return MUSIC_CHOICES.filter((choice) => MUSIC_CHOICE_INFO[choice].reads[direction] !== undefined);
 }
 
 // Returns the Style Scout preset a cinema recipe locks the manifest to, or undefined for a canvas recipe.

@@ -46,8 +46,9 @@ is missing. `aideos direct` checks before its first screenplay draft, so the slu
 prompt) and is fixed before drafting.
 
 ```bash
-aideos approval recipes --channel mani-jos          # the tested recipes this channel allows, with sample stills
+aideos approval recipes --channel mani-jos          # the tested recipes this channel allows
 aideos approval propose my-film --channel mani-jos --recipe canvas-smooth-dark --music engine-score
+aideos approval propose my-film --channel mani-jos --recipe canvas-smooth-dark --music custom-track --music-file bed.wav
 aideos approval approve my-film                     # owner only: interactive terminal, type "approve my-film"
 aideos approval show my-film
 ```
@@ -55,12 +56,18 @@ aideos approval show my-film
 - A style recipe sets the five dials (medium and craft, color and tonal treatment, lighting and atmosphere, film and
   optical texture, camera and composition). Only three tested recipes exist (`src/styleRecipes.ts`), and each dial
   value names the engine field that reads it; a dial the engine cannot vary yet carries its one fixed behaviour.
-  Sample stills: [style-recipes](style-recipes/README.md), re-rendered with `aideos approval samples`.
+- A channel that allows none of the tested recipes (no `live-stage` in its `allowedLenses`) is proposed the
+  **legacy channel default**: no recipe, the channel's own lens and defaults. The owner approves it with the same
+  `aideos approval approve`. A channel that allows a tested recipe must use one.
 - Anyone, including an agent (`aideos_propose_film_approval` over MCP), can propose. Only `aideos approval approve` in
   an interactive terminal stamps the owner's name and time; no flag or MCP tool can. A new proposal replaces the
-  approval, so the owner confirms again.
-- The approved record owns the film: its channel, the recipe's direction, the music (`engine-score` or `off`), the
-  canvas theme (bound like a studio theme choice) or the Cinema look preset. A Cinema manifest must use the preset's
+  approval, so the owner confirms again. A new proposal also replaces a record that fails to read (a copied film id or
+  outdated dials) and prints its problem; intake still refuses such a record.
+- The approved record owns the film: its channel, the recipe's direction, the music, the canvas theme (bound like a
+  studio theme choice) or the Cinema look preset. Music is `engine-score` (the default soundtrack), `off`, or
+  `custom-track` with one background-music file in `public/` (canvas styles only, since Cinema never plays a `public/`
+  file). A run's `--music <file>` passes only when it matches the approved custom track, which a run without `--music`
+  uses; `engine-score` and `off` refuse any `--music` file. `aideos produce` binds the approved theme and music too. A Cinema manifest must use the preset's
   exact palette and ground sequence (`cinema/BRIEF.md` lists them). A request that contradicts the record is refused.
 - Repo-owned fixture films (tests, journeys, the release acceptance film and the studio smoke) set
   `ProductionRequest.exemptFromOwnerApproval`; tests use `backend/testSupport/fixtureProduction.ts`. The CLI and MCP

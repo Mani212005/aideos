@@ -177,7 +177,7 @@ export async function runDirector(
   const channelDefaults = approved?.channelDefaults ?? (request.channel ? resolveChannelDefaults(request.channel) : undefined);
   const channelNote = channelDefaults ? buildChannelDirectorNote(channelDefaults.profile) : undefined;
   const timing = request.production?.timeSource;
-  const cinema = approved ? approved.recipe.direction === "cinema" :
+  const cinema = approved ? approved.direction === "cinema" :
     (request.direction ?? request.production?.direction ?? channelDefaults?.direction) === "cinema";
   const slug = gatedSlug ?? (cinema ? request.slug?.trim() || slugify(titleOverride || prompt) : request.slug);
   const dir = cinema && slug ? packageDir(slug) : undefined;

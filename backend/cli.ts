@@ -119,7 +119,7 @@ program
   .option("--tts <backend>", "speech synthesizer (vcd for My voice, the voice of choice [default]; kokoro, google, say, tone only with the captain's word)")
   .option("--voice <voice>", "voice id for the chosen synthesizer")
   .option("--language <lang>", "narration language for My voice (auto, en, or hi)")
-  .option("--music <src>", "Optional background music audio file in public/")
+  .option("--music <src>", "background music file in public/; must match the film's approved custom track (used when omitted)")
   .option("--sfx", "Automatically place transition sound effects at segment boundaries")
   .addOption(
     new Option("--format <format>", "which composition to render")
@@ -148,11 +148,12 @@ program
       // The owner approves a film's channel, style and music before it is authored; the record then owns them.
       const { slugify } = await import("./pipeline/filmStore");
       const slug = options.slug?.trim() || slugify(options.script.slice(0, 30).trim());
-      const approved = (await import("./filmApproval/record")).requireFilmApproval(slug, {
+      const { requireFilmApproval, applyApprovedCanvasChoices } = await import("./filmApproval/record");
+      const approved = requireFilmApproval(slug, {
         channel: options.channel, direction: options.direction, music: options.music,
       });
       const channelDefaults = approved.channelDefaults;
-      const effectiveDirection = approved.recipe.direction;
+      const effectiveDirection = approved.direction;
 
       if (effectiveDirection === "cinema") {
         const { runProduction } = await import("./pipeline/run");
@@ -193,15 +194,14 @@ program
           }))
         : undefined;
 
-      const musicTrack = options.music
-        ? { src: options.music, volume: 0.8, duckUnderVoiceover: true }
-        : undefined;
-
       const title = options.script.slice(0, 30).trim() || "Produced Film";
-      const film = buildFilmFromAudioResult(title, audioResult, {
-        music: musicTrack,
-        sfx: sfxTrack,
-      });
+      // The approved recipe's theme and the approved music (default soundtrack, custom track or none) bind the film.
+      const film = await applyApprovedCanvasChoices(
+        buildFilmFromAudioResult(title, audioResult, { sfx: sfxTrack }),
+        approved,
+        options.format === "reel" ? "reel" : "long",
+        (message) => console.warn(message),
+      );
 
       console.log(`[Phase 3 - Semantic Sync] Running pre-render sync gate...`);
       const syncResult = await runPreRenderSyncGate(film, audioResult.segments);

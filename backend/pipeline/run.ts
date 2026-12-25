@@ -64,7 +64,7 @@ import { renderCinemaOutput, verifyCinemaOutput, analyseAudio, contactSheet, des
 import { writeDescriptionCredits } from "../masterAudio";
 import { assertVideoDeliverable } from "../deliveryGround";
 import { resolveChannelDefaults } from "../channels/store";
-import { requireFilmApproval } from "../filmApproval/record";
+import { approvalStyleName, requireFilmApproval } from "../filmApproval/record";
 import { recipeCanvasTheme, recipeCinemaPreset } from "../../src/styleRecipes";
 import { filmEditState } from "../filmAcceptance/store";
 import { boundTheme } from "../../src/projectTheme";
@@ -276,7 +276,9 @@ export async function runProduction(
   const channelSlug = approved?.record.channel ?? request.channel;
   const channelDefaults = approved?.channelDefaults ?? (request.channel ? resolveChannelDefaults(request.channel) : undefined);
   warnings.push(...(channelDefaults?.notices ?? []));
-  const cinemaPreset = approved ? recipeCinemaPreset(approved.recipe) : undefined;
+  const cinemaPreset = approved?.recipe ? recipeCinemaPreset(approved.recipe) : undefined;
+  // An approved custom track is the film's music file; otherwise only an unapproved (fixture) run names one.
+  const musicFile = approved ? approved.musicFile : request.music;
   const effectiveTtsBackend = request.ttsBackend ?? channelDefaults?.ttsBackend;
   const effectiveVoice = request.voice ?? channelDefaults?.voice;
   const savedControls = request.production !== undefined
@@ -285,10 +287,10 @@ export async function runProduction(
   if (request.direction && request.production?.direction && request.direction !== request.production.direction) {
     throw new ProductionError("intake", "direction differs from the production controls");
   }
-  if (approved && savedControls?.direction !== undefined && savedControls.direction !== approved.recipe.direction) {
-    throw new ProductionError("intake", `Film "${slug}" was saved with "${savedControls.direction}" direction, but its approved style "${approved.recipe.id}" uses "${approved.recipe.direction}". Propose and approve a style with that direction, or pass --no-resume to start the film again.`);
+  if (approved && savedControls?.direction !== undefined && savedControls.direction !== approved.direction) {
+    throw new ProductionError("intake", `Film "${slug}" was saved with "${savedControls.direction}" direction, but its approved style "${approvalStyleName(approved.record)}" uses "${approved.direction}". Propose and approve a style with that direction, or pass --no-resume to start the film again.`);
   }
-  const resolvedDirection = approved ? approved.recipe.direction :
+  const resolvedDirection = approved ? approved.direction :
     request.direction ?? (savedControls?.direction === undefined ? channelDefaults?.direction : undefined);
   const controls = resolvedDirection === undefined ? savedControls :
     productionControlsSchema.parse({
@@ -309,7 +311,7 @@ export async function runProduction(
   if (cinema && controls?.voice === "off") throw new ProductionError("intake", "Cinema requires narrated word timings");
   const production = controls && { ...controls, formats };
   const authoredTiming = production?.timeSource?.kind === "shots" ? production.timeSource.seconds : undefined;
-  if (production?.music === "off" && request.music) {
+  if (production?.music === "off" && musicFile) {
     throw new ProductionError("intake", "a music source conflicts with music: off");
   }
   state.production = production;
@@ -670,14 +672,14 @@ export async function runProduction(
 
     // ---- look: measured beats are available before the first picture is authored -------------
     // The approved canvas recipe binds the theme; otherwise a studio project keeps the theme the user chose.
-    const recipeTheme = approved ? recipeCanvasTheme(approved.recipe) : undefined;
+    const recipeTheme = approved?.recipe ? recipeCanvasTheme(approved.recipe) : undefined;
     const chosenTheme = recipeTheme ? { background: recipeTheme.id, accent: recipeTheme.accent } : boundTheme(readFilm(slug));
     const compileOptions = {
       title, slug,
       production,
       maxFootageShots: wantsBroll ? (request.brollMaxClips ?? 4) : 0,
       maxFootageSec: request.brollSeconds ?? 8,
-      ...(request.music ? { music: { src: request.music, volume: 0.5, duckUnderVoiceover: true } } : {}),
+      ...(musicFile ? { music: { src: musicFile, volume: 0.5, duckUnderVoiceover: true } } : {}),
       // A project created in the studio carries the theme the user chose; every recompile keeps it.
       ...(chosenTheme ? { theme: chosenTheme } : {}),
     };
@@ -720,7 +722,7 @@ export async function runProduction(
 
     // ---- design: the accepted plan controls treatments and invalidates changed designs -------
     const lookHash = look ? lookPlanFingerprint(slug) : null;
-    const designFingerprint = () => fingerprint(script, shotDurations, request.music ?? null,
+    const designFingerprint = () => fingerprint(script, shotDurations, musicFile ?? null,
       wantsBroll, mode, lookHash, "look-contract-v1", "default-soundtrack-v1", mode === "templates" ? null : designFilesFingerprint(slug),
       ...(production ? [production] : []));
 

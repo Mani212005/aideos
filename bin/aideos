@@ -221,7 +221,7 @@ if [ "$#" -gt 0 ]; then
       run_backend youtube "$@"
       ;;
     approval)
-      # aideos approval recipes|propose|show|approve|samples ...
+      # aideos approval recipes|propose|show|approve ...
       run_backend approval "$@"
       ;;
     design)

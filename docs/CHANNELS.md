@@ -24,7 +24,7 @@ AIDeos ships three repo-safe starter templates under `backend/channels/templates
 | Template | Identity mode | Default lens | Default style recipe | Cadence | Pacing mode | Silence pauses | Default aspect |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | `multi-style-lab` | `multi-style-lab` | `live-stage` | `swiss-poster` | `cinema-30` | `kinetic-narration` | `false` | `9:16` |
-| `watercolor-horror` | `signature-world` | `painters-desk` | none | `on-2s` | `atmospheric-silence` | `true` (up to `4.5s`) | `9:16` |
+| `watercolor-horror` | `signature-world` | `painters-desk` | legacy channel default | `on-2s` | `atmospheric-silence` | `true` (up to `4.5s`) | `9:16` |
 | `tech-explainer` | `series` | `live-stage` | `canvas-smooth-dark` | `cinema-30` | `kinetic-narration` | `false` | `16:9` |
 
 `miniature-set` is a stub lens that always throws, so it can never be a channel's default lens: `aideos channel init`
@@ -32,9 +32,17 @@ refuses it, and a profile saved before this rule (an older `multi-style-lab` cha
 warning in `aideos channel show` and in the run. It can stay in `allowedLenses`.
 
 A channel allows the tested style recipes whose lens is in its `allowedLenses` (all three need `live-stage`), and
-`visual.defaultRecipe` names the one a film is proposed with when none is given. See
-[Film approval](PRODUCTION_PIPELINE.md#film-approval-channel-style-and-music) and the sample stills in
-[style-recipes](style-recipes/README.md).
+`visual.defaultRecipe` names the one a film is proposed with when none is given. Without a saved default, a film is
+proposed the first allowed recipe in the direction of the channel's lens (`live-stage` is canvas, so an older
+`multi-style-lab` profile gets `canvas-smooth-dark`). See
+[Film approval](PRODUCTION_PIPELINE.md#film-approval-channel-style-and-music).
+
+A channel that allows none of the tested recipes (for example `watercolor-horror`, whose lenses are `painters-desk` and
+`darkroom`) stays usable: `aideos approval propose <film> --channel <slug>` proposes the **legacy channel default**, a
+record with no recipe that keeps the channel's own lens and defaults (shot-directed `cinema` direction for a
+non-`live-stage` lens, with `engine-score` music). The owner approves it with the same interactive
+`aideos approval approve <film>`; an agent can propose it but never approve it. It is proposed only for such a channel:
+a channel that allows a tested recipe must pick one, and a legacy record stops fitting once the channel allows one.
 
 Every template defaults `artSourcing.mode` to `agent-handover` so agents supply artwork and clips with zero mandatory paid API keys. Channels can optionally switch to `agent-plus-api` with an explicit `optionalApiProvider`.
 

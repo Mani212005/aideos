@@ -20,7 +20,7 @@ import { productionControlsSchema } from "../../src/dl/productionControls";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { runProduction } from "../pipeline/run";
-import { proposeFilmApproval } from "../filmApproval/record";
+import { LEGACY_CHANNEL_DEFAULT, proposeFilmApproval } from "../filmApproval/record";
 import { MUSIC_CHOICES, STYLE_RECIPE_IDS } from "../../src/styleRecipes";
 import { FILM_ID, readFilm, writeFilm, ROOT, VIDEOS_DIR } from "../pipeline/filmStore";
 import { DESIGN_MODES, PRODUCTION_STAGES, draftStopAfter, type ProductionProgress, type ProductionRequest, type ProductionResult } from "../pipeline/types";
@@ -262,7 +262,7 @@ export function createMcpServer(options: McpServerOptions = {}): McpServer {
           .optional()
           .describe("Narration language for My voice (auto detects Devanagari Hindi and defaults to en; pass hi for Romanized Hinglish)."),
         speed: z.number().min(0.5).max(2).optional().describe("Narration pace multiplier. Below 1 slows delivery, which reads better for explainer copy. Defaults to 1."),
-        music: z.string().optional().describe("Background music filename inside public/. Ducked under narration automatically."),
+        music: z.string().optional().describe("Background music filename inside public/. Must match the film's approved custom track (used when omitted). Ducked under narration automatically."),
         outDir: z.string().optional().describe("Directory the finished mp4s land in as <slug>-<format>.mp4 instead of the title library. An existing file is never replaced. Omit it to deliver final exports to the title library."),
         resume: z.boolean().optional().describe("Reuse completed stages from a previous run of the same slug. Defaults to true."),
         force: z.array(z.enum(PRODUCTION_STAGES)).optional().describe("Stages to re-run even when resuming."),
@@ -336,22 +336,28 @@ export function createMcpServer(options: McpServerOptions = {}): McpServer {
       description:
         "Save a proposal of the channel, tested style recipe and music a film will be authored with. " +
         "aideos_produce_film refuses to start until the owner approves it. You cannot approve it: tell the owner to run " +
-        "`aideos approval recipes --channel <channel>` to see the sample stills and `aideos approval approve <slug>` in their own terminal. " +
-        "Proposing different choices replaces an earlier proposal or approval, which the owner then confirms again.",
+        "`aideos approval recipes --channel <channel>` to see the tested styles and `aideos approval approve <slug>` in their own terminal. " +
+        "Proposing different choices replaces an earlier proposal or approval, which the owner then confirms again. " +
+        `A channel that allows none of the tested recipes is proposed the ${LEGACY_CHANNEL_DEFAULT} (its own lens and defaults).`,
       inputSchema: {
         slug: z.string().regex(/^[a-z0-9-]+$/).describe("Package slug under videos/ of the film to propose for."),
         channel: z.string().min(1).describe("Local channel profile slug (~/.aideos/channels/<slug>)."),
         recipe: z.enum(STYLE_RECIPE_IDS).optional().describe("Tested style recipe. Defaults to the channel's default recipe."),
-        music: z.enum(MUSIC_CHOICES).optional().describe("Music choice. Defaults to engine-score."),
+        music: z.enum(MUSIC_CHOICES).optional().describe("Music choice. Defaults to engine-score. custom-track (canvas styles only) needs musicFile."),
+        musicFile: z.string().min(1).optional().describe("The background-music file in public/ of a custom-track music choice."),
       },
     },
-    async ({ slug, channel, recipe, music }) => {
-      const record = proposeFilmApproval(slug, channel, recipe, music ?? "engine-score");
+    async ({ slug, channel, recipe, music, musicFile }) => {
+      let replaced: string | undefined;
+      const record = proposeFilmApproval(slug, channel, recipe, music ?? "engine-score", {
+        musicFile, onReplacedInvalid: (problem) => { replaced = problem; },
+      });
       return jsonResult({
         record,
+        ...(replaced ? { replacedInvalidRecord: replaced } : {}),
         message: record.approval
           ? `Already approved by ${record.approval.by} at ${record.approval.at}.`
-          : `Proposed. The owner must run \`aideos approval approve ${slug}\` in their own terminal before the film can be produced.`,
+          : `Proposed${record.recipe === null ? ` the ${LEGACY_CHANNEL_DEFAULT}` : ""}. The owner must run \`aideos approval approve ${slug}\` in their own terminal before the film can be produced.`,
       });
     },
   );
