@@ -1,6 +1,6 @@
 # File Description: Cargo workspace for the native renderer crates (Render IR loader, evaluator and raster, and encode/audio mux).
 # Inputs and outputs: member crate manifests -> one lockfile, one target directory (native/target, gitignored).
-# Used by: cargo build/test run from native/, the CI native job, docs/RENDER_IR.md.
+# Used by: cargo build/test run from native/, the CI native job.
 [workspace]
 members = ["aideos-render-ir", "aideos-render", "aideos-encode"]
 resolver = "2"

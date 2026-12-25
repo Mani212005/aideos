@@ -20,7 +20,7 @@ export function formatOf(composition: PreviewComposition): NativeFormat {
   return composition === "Long" ? "long" : "reel";
 }
 
-/** The preview/export parity bar of the native reports (docs/NATIVE_RENDERER.md), over the whole frame. */
+/** The preview/export parity bar of the native reports, over the whole frame. */
 export const PREVIEW_SSIM_MIN = 0.995;
 
 /** The SSIM of a preview frame and its export frame over the whole picture. */

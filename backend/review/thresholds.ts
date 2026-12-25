@@ -130,9 +130,8 @@ export const THRESHOLDS = {
     hardCutsPerMinMax: HOUSE_PACE.hardCutsPerMinMax,
   },
   /**
-   * Reel hook (reel reviews only, gating since the owner's 2026-12-01 answer). Set from the reference-video study
-   * (data/aideos-reference-video-viral-shorts/report.md, section 5.1 idea 4): the reference shorts voice
-   * their first word at 0.0 s. The three
+   * Reel hook (reel reviews only, gating since the owner's 2026-12-01 answer). Set from a study of reference shorts, which
+   * voice their first word at 0.0 s. The three
    * calibration references (A, B, RAG) are long cuts and this check never runs on them, so their recorded
    * ordering is untouched; re-measure on real reels before tightening any value.
    */
