@@ -158,7 +158,7 @@ export function mixSections(soundtrack: Soundtrack, delivery: DeliveryTimeline):
       : Math.min(delivery.totalFrames, Math.round(section.to * fps) + Math.ceil(fadeOut / 2));
     const trackFrames = last ? lastSectionTrackFrames(item, to - from, fps, section.src) : Math.floor(item.durationSec * fps);
     const src = section.src || soundtrackItemSrc(item);
-    const trimBefore = last ? lastSectionTrimFrames(trackFrames, to - from, fps, src) : Math.round(section.offsetSec * fps);
+    const trimBefore = last ? lastSectionTrimFrames(trackFrames, to - from, fps, src) : Math.max(0, Math.round(section.offsetSec * fps) + (section.beatShiftFrames ?? 0));
     const available = trackFrames - trimBefore;
     if (available <= 0 || (!last && available < to - from)) {
       throw new Error(`Soundtrack section ${item.id} exceeds its track; choose a longer track or an earlier offset`);

@@ -67,24 +67,21 @@ interface Leaf {
 const LEAF_CACHE = new Map<string, Leaf[]>();
 
 // Resolves only package visual assets and rejects absolute or escaping sources.
-export function resolveCaptionSvgSource(svgSource: string, packageSlug?: string): string {
+export function resolveCaptionSvgSource(svgSource: string, packageSlug: string): string {
   const parts = svgSource.split("/");
   if (
     path.isAbsolute(svgSource) ||
     parts.some((part) => !part || part === "." || part === "..") ||
     !/^(videos|examples)\/[^/]+\/visuals\/[^/]+\.svg$/.test(svgSource)
   ) throw new Error(`Caption geometry only accepts package visuals SVG paths: ${svgSource}`);
-  const targetSlug = packageSlug ?? parts[1];
-  if (packageSlug && (parts[1] !== packageSlug || !/^[a-z0-9-]+$/.test(packageSlug)))
+  if (parts[1] !== packageSlug || !/^[a-z0-9-]+$/.test(packageSlug))
     throw new Error(`Caption geometry SVG source must belong to package ${packageSlug}: ${svgSource}`);
-  if (!/^[a-z0-9-]+$/.test(targetSlug))
-    throw new Error(`Caption geometry package slug is invalid: ${targetSlug}`);
   const personalDir = getVideosDir();
-  const packageDir = resolvePackageDir(targetSlug);
-  const personalPackage = path.resolve(packageDir) === path.resolve(personalDir, targetSlug);
-  const expectedPrefix = `${personalPackage ? "videos" : "examples"}/${targetSlug}/visuals/`;
+  const packageDir = resolvePackageDir(packageSlug);
+  const personalPackage = path.resolve(packageDir) === path.resolve(personalDir, packageSlug);
+  const expectedPrefix = `${personalPackage ? "videos" : "examples"}/${packageSlug}/visuals/`;
   if (!svgSource.startsWith(expectedPrefix))
-    throw new Error(`Caption geometry SVG source must belong to package ${targetSlug}: ${svgSource}`);
+    throw new Error(`Caption geometry SVG source must belong to package ${packageSlug}: ${svgSource}`);
   const packageVisuals = path.join(packageDir, "visuals");
   const svgPath = path.join(packageVisuals, parts[3]);
   try {
@@ -92,7 +89,7 @@ export function resolveCaptionSvgSource(svgSource: string, packageSlug?: string)
       throw new Error("Package SVG paths may not be symlinks");
     const videosRoot = fs.realpathSync(personalPackage ? personalDir : getExamplesDir());
     const physicalPackage = fs.realpathSync(packageDir);
-    if (physicalPackage !== path.join(videosRoot, targetSlug)) throw new Error("Package directory is not physically owned by its root");
+    if (physicalPackage !== path.join(videosRoot, packageSlug)) throw new Error("Package directory is not physically owned by its root");
     const visualRoot = fs.realpathSync(packageVisuals);
     const resolved = fs.realpathSync(svgPath);
     const visualRelative = path.relative(visualRoot, resolved);

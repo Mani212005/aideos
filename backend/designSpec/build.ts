@@ -19,12 +19,12 @@ import { collectSvgElementIds, parseSvgDocument } from "../../src/dl/scene/svgDo
 import { filmFileRevision, StaleFilmError, writeFilm } from "../pipeline/filmStore";
 import { buildSvgSources } from "../scene/buildSvgSources";
 import { checkFilmDesign, narratorContext, type DesignFinding, type DesignCheckContext } from "../designCheck/designCheck";
-import { compileDesign, DEFAULT_BACKGROUND_FILE, narrationTimingForFilm, type DesignSource } from "./compile";
+import { compileDesign, type DesignSource } from "./compile";
 import type { TimedWord } from "../pcm";
-import { designSpecSchema, type DesignSpec } from "./spec";
+import { DEFAULT_BACKGROUND_FILE, designSpecSchema, type DesignSpec } from "./spec";
 import { checkLookPlan, packageCharacterResolver, parseLookPlan, type LookPlan } from "../lookPlan";
 import { fieldIssues } from "../../src/dl/schemaIssues";
-import { createCues } from "../sceneKit";
+import { createCues, narrationTimingForFilm } from "../sceneKit";
 import { readVisualChoices } from "../pipeline/visualChoices";
 import { resolveCue } from "./cues";
 import { resolvePackageDir } from "../videoPackageLoader";
@@ -32,6 +32,7 @@ import { formatIssues } from "../../src/dl/characters/validate";
 import type { CharacterSpec } from "../../src/dl/characters/schema";
 import { loadCharacter } from "../characters/library";
 import { resolveSoundtrack } from "./soundtrack";
+import { setBeatCuts, wantsBeatCuts, withoutBeatTiming } from "../beatTiming/apply";
 import { filmDifferences } from "../filmAcceptance/machine";
 import { filmEditState } from "../filmAcceptance/store";
 import { writeReelFilm } from "../reelCut/store";
@@ -206,12 +207,13 @@ export function buildDesign(filmId: string, source: DesignSource = "agent", opti
   let film: Film;
   let buildFilm: Film;
   try {
-    const activeFilm = parseFilm(JSON.parse(fs.readFileSync(filmFile, "utf8")));
+    const activeFilm = withoutBeatTiming(parseFilm(JSON.parse(fs.readFileSync(filmFile, "utf8"))));
     const baseFilm = parseFilm(JSON.parse(fs.readFileSync(baseFile, "utf8")));
     film = carryCaptionPlacement(activeFilm, baseFilm, { owner: false });
     const chosen = boundTheme(activeFilm);
     buildFilm = {
-      ...baseFilm,
+      // The switch in the Studio lives on the open film, which the saved base may predate.
+      ...setBeatCuts(baseFilm, wantsBeatCuts(activeFilm)),
       theme: activeFilm.theme,
       ...(chosen ? { accent: chosen.accent } : {}),
       soundtrack: baseFilm.soundtrack?.defaultScore ? undefined : baseFilm.soundtrack,
@@ -360,7 +362,8 @@ export function buildDesign(filmId: string, source: DesignSource = "agent", opti
       const reelWords: TimedWord[] = fs.existsSync(reelWordsFile) ? (JSON.parse(fs.readFileSync(reelWordsFile, "utf8")).words ?? []) : [];
       const reelCues = createCues(narrationTimingForFilm(reelFilm, reelWords), reelFilm.fps);
       const reelSoundtrack = resolveSoundtrack(spec.soundtrack, reelCues, reelFilm, "reel");
-      writeReelFilm(filmId, { ...reelFilm, soundtrack: reelSoundtrack });
+      // Cuts on the beat fit the music they were moved to, so such a reel is left alone; a changed design makes it stale and the reel stage builds it again.
+      if (!reelFilm.beatTiming) writeReelFilm(filmId, { ...reelFilm, soundtrack: reelSoundtrack });
     } catch {
       // Don't fail the long design build if reel is mid-edit
     }
