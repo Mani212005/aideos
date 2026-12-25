@@ -47,7 +47,6 @@ export interface AgentTaskContext {
   voiceoverWords?: any[];
   durationSec?: number;
   shotCount?: number;
-  directorGuideRef?: string;
   designInvariants?: string[];
   customInstruction?: string;
   metadata?: Record<string, any>;
