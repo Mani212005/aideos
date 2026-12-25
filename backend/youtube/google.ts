@@ -50,7 +50,7 @@ export class YoutubeProblem extends Error {
 }
 
 /** The stand-in server of a test, or null for the real Google. */
-function testServer(): string | null {
+export function testServer(): string | null {
   const address = environment.AIDEOS_YOUTUBE_TEST_SERVER;
   if (!address) return null;
   const url = new URL(address);

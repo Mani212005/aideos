@@ -52,8 +52,8 @@ You can delete the downloaded file afterwards.
 
 - It is Google's official sign-in for desktop apps: your own browser, an answer address on `127.0.0.1`, PKCE and a state check.
 - aideos asks for exactly two permissions, `youtube.readonly` and `yt-analytics.readonly`. More or fewer is refused.
-- The sign-in is kept in the macOS Keychain, or on Linux in `~/.config/aideos/youtube-sign-in.json`, which only you can read. It is never in the repository, a film or a log. Programs that run under your own user account can still ask the Keychain for it, as with other command line tools.
-- `AIDEOS_SECRETS_DIR` keeps it in a file in another folder. `AIDEOS_YOUTUBE_TEST_SERVER` points everything at a stand-in Google on this machine (`backend/testSupport/fakeGoogle.ts`) and only works together with it.
+- The sign-in is kept in the macOS Keychain and nowhere else, so connecting works on a Mac only. Linux and Windows are refused. It is never in a file, the repository, a film or a log. Programs that run under your own user account can still ask the Keychain for it, as with other command line tools.
+- For tests only: `AIDEOS_YOUTUBE_TEST_SERVER` points everything at a stand-in Google on this machine (`backend/testSupport/fakeGoogle.ts`), and `AIDEOS_SECRETS_DIR` names the folder for its sample sign-in. Neither keeps a sign-in without the other, so a real one can never land in a file.
 
 ## Good to know
 

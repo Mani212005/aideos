@@ -19,15 +19,15 @@
 | No mocks of thing under test | PASS | The sign-in, vault file, readers and store run for real; only Google is stood in for |
 | Protected suites unloosened | PASS | none touched |
 | Weak-test audit | N/A | none removed |
-| Independent review | PENDING | The author was told to work alone; the PR waits for review |
+| Independent review | PENDING | A security reading found one fault: a real sign-in could be kept in a plain file on Linux or through `AIDEOS_SECRETS_DIR`. Fixed and tested; the re-read is still to come |
 | Evidence log written | PASS | this file |
 
 ## Commands run and results
 
 | Command | Result | Notes |
 | --- | --- | --- |
-| `node --import tsx --import ./backend/testSupport/fixtureVideosDir.ts --test backend/youtube/*.test.ts` | PASS | 21 tests, 12 of them new |
-| `bun scripts/bunTest.ts backend/youtube/*.test.ts` | PASS | same 21 on Bun 1.2.20 (CI pins a newer one) |
+| `node --import tsx --import ./backend/testSupport/fixtureVideosDir.ts --test backend/youtube/*.test.ts` | PASS | 23 tests, 14 of them new |
+| `bun scripts/bunTest.ts backend/youtube/*.test.ts` | PASS | same 23 on Bun 1.2.20 (CI pins a newer one) |
 | Studio in headless Chrome (scratch script, not committed) | PASS | no file, wrong file, ready, denied, connected, click rate, daily limit, revoked, popup blocked, cancel, disconnected; both themes; no browser errors; nothing secret in the server log; a POST from another origin gets 403 |
 | `bin/aideos youtube` with a stand-in browser opener | PASS | connect, link, refresh, numbers, status, limit, revoked, denied, disconnect; a refused refresh exits 1 |
 | macOS Keychain round trip with dummy text | PASS | kept, replaced, refused when too long, deleted |

@@ -9,7 +9,7 @@ import http from "node:http";
 import type { AddressInfo } from "node:net";
 import { z } from "zod";
 import { askGoogle, askWithToken, googleAddresses, YOUTUBE_SCOPES, YoutubeProblem } from "./google";
-import { deleteSecret, readSecret, writeSecret } from "./vault";
+import { deleteSecret, readSecret, requireVault, writeSecret } from "./vault";
 
 const SIGN_IN_MS = 10 * 60_000;
 /** How long Google lets a sign-in of a test-mode app live. */
@@ -140,6 +140,7 @@ export interface SignInAttempt {
 
 /** Starts a sign-in: listens on this machine for Google's answer and gives the page to open. */
 export async function startSignIn(): Promise<SignInAttempt> {
+  requireVault();
   const client = kept()?.client;
   if (!client) throw new YoutubeProblem("no-client");
   const verifier = crypto.randomBytes(48).toString("base64url");

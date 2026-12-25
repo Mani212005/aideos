@@ -146,6 +146,37 @@ test("a sign-in file others can read is refused", () => {
   assert.throws(() => accountStatus(), /Other people could read/);
 });
 
+// Expects that nothing can be kept, in a file or otherwise, and that the reason is told.
+async function keepsNothing(why: RegExp): Promise<void> {
+  await assert.rejects(startSignIn(), why);
+  assert.throws(() => saveClientFile(FAKE_CLIENT_FILE), why);
+  assert.equal(accountStatus().hasClient, false);
+  assert.ok(!fs.existsSync(vaultFile));
+}
+
+test("a secrets folder without the test server never holds a sign-in", async () => {
+  fs.rmSync(vaultFile);
+  delete process.env.AIDEOS_YOUTUBE_TEST_SERVER;
+  await keepsNothing(/only for tests/);
+});
+
+test("Linux and Windows are refused in one plain sentence", async () => {
+  fs.rmSync(vaultFile);
+  const real = Object.getOwnPropertyDescriptor(process, "platform");
+  assert.ok(real);
+  delete process.env.AIDEOS_YOUTUBE_TEST_SERVER;
+  delete process.env.AIDEOS_SECRETS_DIR;
+  try {
+    for (const value of ["linux", "win32"]) {
+      Object.defineProperty(process, "platform", { ...real, value });
+      await keepsNothing(/works on a Mac only/);
+    }
+  } finally {
+    Object.defineProperty(process, "platform", real);
+    process.env.AIDEOS_SECRETS_DIR = secrets;
+  }
+});
+
 test("a test server outside this machine, or one that could meet a real sign-in, is refused", () => {
   process.env.AIDEOS_YOUTUBE_TEST_SERVER = "http://example.com";
   assert.throws(() => googleAddresses(), /127\.0\.0\.1/);

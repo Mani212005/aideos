@@ -65,7 +65,7 @@ export function registerYoutubeCommands(program: Command): void {
       if (options.client) saveClientFile(fs.readFileSync(path.resolve(environment.AIDEOS_CALLER_CWD || callerWorkingDirectory(), options.client), "utf8"));
       const attempt = await startSignIn();
       console.log(`Sign in on the Google page in your browser. If it did not open, use this address:\n${attempt.url}`);
-      if (process.platform === "darwin" || process.platform === "linux") spawnSyncBounded(process.platform === "darwin" ? "open" : "xdg-open", [attempt.url], { stdio: "ignore" });
+      if (process.platform === "darwin") spawnSyncBounded("open", [attempt.url], { stdio: "ignore" });
       console.log(`Connected to ${await attempt.done}. Read the numbers with: aideos youtube refresh`);
     }));
   youtube.command("status").description("Say whether YouTube is connected")
