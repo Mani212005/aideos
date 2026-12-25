@@ -10,17 +10,12 @@ import { expandParts, triangleCount, type CharacterIssue, type ResolvedPart } fr
 import { restPositions, rigFromCharacter } from "./rig";
 import type { CharacterRig } from "../performance/types";
 
-export type { CharacterIssue } from "./expand";
-
 /** Largest rest-pose gap between a sole socket and the ground before the spec is rejected. */
 export const GROUND_TOLERANCE = 1e-6;
 /** Most triangles one character may draw, keeping several performers inside a 16 GB render worker. */
 export const TRIANGLE_BUDGET = 120_000;
 /** Most meshes one character may create (each outlined mesh is a second draw call). */
 export const PART_BUDGET = 160;
-
-// Retains the public character helper while sharing the authored-file path formatter.
-export { formatFieldPath as formatPath } from "../schemaIssues";
 
 // Renders issues as the one-line-per-field strings the CLI, compiler and stage print.
 export function formatIssues(issues: CharacterIssue[], prefix = ""): string[] {

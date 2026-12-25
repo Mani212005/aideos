@@ -17,9 +17,6 @@ import type { Film } from "../src/dl/schema";
 export interface VideoPackage {
   slug: string;
   film: Film;
-  shotlist?: unknown;
-  treatment?: unknown;
-  hasVisuals: boolean;
 }
 
 /**
@@ -144,37 +141,7 @@ export function loadVideoPackage(slug: string): VideoPackage | null {
   try {
     const raw = fs.readFileSync(filmJsonPath, "utf8");
     const film = JSON.parse(raw) as Film;
-
-    let shotlist: unknown = null;
-    const shotlistPath = path.join(pkgDir, "shotlist.json");
-    if (fs.existsSync(shotlistPath)) {
-      try {
-        shotlist = JSON.parse(fs.readFileSync(shotlistPath, "utf8"));
-      } catch {
-        // Ignore invalid JSON
-      }
-    }
-
-    let treatment: unknown = null;
-    const treatmentPath = path.join(pkgDir, "treatment.json");
-    if (fs.existsSync(treatmentPath)) {
-      try {
-        treatment = JSON.parse(fs.readFileSync(treatmentPath, "utf8"));
-      } catch {
-        // Ignore invalid JSON
-      }
-    }
-
-    const visualsDir = path.join(pkgDir, "visuals");
-    const hasVisuals = fs.existsSync(visualsDir) && fs.readdirSync(visualsDir).length > 0;
-
-    return {
-      slug,
-      film,
-      shotlist,
-      treatment,
-      hasVisuals,
-    };
+    return { slug, film };
   } catch (err) {
     console.error(`Failed to load video package "${slug}":`, err);
     return null;
