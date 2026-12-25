@@ -2,7 +2,7 @@
 
 # Decision Log
 
-This folder records durable decisions about how aideos is built and run, one file per decision, so the reason survives after the chat or the pull request is gone. It is a record, not a rule book: the rules agents follow live in `AGENTS.md`, `docs/GOOD_VIDEO.md` and the other docs this log points at. Each entry says where the rule lives now.
+This folder records durable decisions about how aideos is built and run, one file per decision, so the reason survives after the chat or the pull request is gone. It is a record, not a rule book: the rules agents follow live in `AGENTS.md`, `docs/DIRECTOR_GUIDE.md` and the other docs this log points at. Each entry says where the rule lives now.
 
 ## Naming convention
 

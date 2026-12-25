@@ -14,6 +14,7 @@ import { FORMAT_WINDOWS, SAFE_SQUARE, SCENE_SIZE } from "../sceneKit";
 import { boundTheme, boundThemeName, filmAccent } from "../../src/projectTheme";
 import { LOCKED_PALETTE, MAX_CAMERA_PAN_ACCEL_WIDTHS, MAX_CAMERA_ZOOM_STEP } from "../designCheck/designCheck";
 import { designDir, readCheckedLookPlan } from "./build";
+import { filmGuide } from "../filmGuide";
 import { RUBRIC_SUMMARY } from "../goodVideoRubric";
 import { resolvePackageDir } from "../videoPackageLoader";
 import { HOUSE_PACE } from "../../src/dl/pacingProfile";
@@ -102,6 +103,10 @@ export function renderDesignBrief(film: Film, lookPlan?: LookPlan): string {
   const performanceSection = lookPlan?.schema === "aideos.look/2" ? renderPerformanceSection(lookPlan) : "";
 
   return `# Design brief: ${film.title} (\`${film.id}\`)
+
+${filmGuide()}
+
+## This film
 
 Design this film's picture from \`videos/${film.id}/design/look.json\`, as one continuous vector
 scene unique to this film. Keep the planned stage and carried objects visible as the story builds.
