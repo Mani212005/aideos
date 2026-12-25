@@ -25,6 +25,7 @@ import { DEFAULT_PROJECT_ACCENT } from "../../src/projectTheme";
 import { parseClaudeScript, buildBlocksForPrimitive, type ScriptSegment } from "../scriptIntake";
 import { generateRelationshipAwareCanvas, type ConceptEntity } from "../ideation/graphLayout";
 import type { SegmentAudioInfo } from "../audio";
+import { stripSpokenMarkup } from "../narrationPronunciation";
 import { shotDurationsOnMillisecondGrid } from "../pcm";
 import { productionCaptionsOff, type ProductionControls } from "../../src/dl/productionControls";
 import { slugify } from "./filmStore";
@@ -108,7 +109,8 @@ export function flattenScreenplay(segments: ScriptSegment[], voiceOff = false): 
           sectionIndex,
           sectionId: segment.id,
           sectionTitle: segment.title,
-          narration: beat.text,
+          // The film shows the written spelling; a {written|spoken} respelling is for the synthesizer only.
+          narration: stripSpokenMarkup(beat.text),
           visual: pendingVisual,
           onscreen: pendingOnscreen,
           wantsFootage: visualIsFresh && Boolean(pendingVisual && FOOTAGE_MARKER.test(pendingVisual)),
