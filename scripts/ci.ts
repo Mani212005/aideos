@@ -202,6 +202,7 @@ export function jobsFor(toolchain: Toolchain): CiJob[] {
       steps: [
         { name: "ensure generated files", cmd: ensureGeneratedCmd },
         { name: "file headers", cmd: cmd(["npx", "tsx", "scripts/check_headers.ts"], ["bun", "scripts/check_headers.ts"]) },
+        { name: "no import circles", cmd: cmd(["npx", "tsx", "scripts/check_import_circles.ts"], ["bun", "scripts/check_import_circles.ts"]) },
         { name: "every test file is wired", cmd: cmd(["npx", "tsx", "scripts/check_tests_wired.ts"], ["bun", "scripts/check_tests_wired.ts"]) },
         {
           name: "eslint (src, backend, scripts, editor, test_fixtures/stillTalking)",

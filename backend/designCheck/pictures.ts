@@ -23,7 +23,7 @@ import { parseTsv, toPgm } from "../review/ocr";
 import { apply, IDENTITY, leafBounds, multiply, NON_DRAWING_TAGS, parseTransform, rotation, scaling, styleValue, translation, type Affine, type Box } from "./svgBounds";
 import type { DesignFinding } from "./types";
 import { sceneToFrame, stateMatrix } from "./insetRegion";
-import { DEFAULT_BACKGROUND_FILE } from "../designSpec/compile";
+import { DEFAULT_BACKGROUND_FILE } from "../designSpec/spec";
 import { rasterizeSvgGround } from "./groundRaster";
 import { spawnSyncBounded } from "../proc";
 import { checkExhibitCredits, checkExhibitSource } from "./exhibits";
