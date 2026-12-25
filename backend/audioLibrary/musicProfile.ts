@@ -22,8 +22,12 @@ const SWELL_HORIZON_WINDOWS = 16;
 const EDGE_WINDOWS = 6;
 /** Narration band: where the voice carries its consonants and vowels, so where a bed competes with it. */
 export const SPEECH_BAND_HZ = { low: 300, high: 3400 } as const;
-/** A track has ended once it stays this far under its own average level: what is left is a ring-out nobody hears under a mix. */
-export const ENDING_UNDER_AVERAGE_DB = 25;
+/** The last note is the last window no further than this under the track's own average level; lower in a fade, a mix already sounds silent. */
+export const LAST_NOTE_UNDER_AVERAGE_DB = 12;
+/** After the last note a film keeps up to this much of the track's own ring-out, so it does not end in the middle of the note... */
+export const RING_OUT_MAX_SEC = 1;
+/** ...but only while the ring-out itself is no further than this under the average level. */
+export const RING_OUT_UNDER_AVERAGE_DB = 25;
 /** An effect is audible from the first sample that reaches this share of its peak, the share Cinema aligns its effects with. */
 export const EFFECT_ONSET_SHARE = 0.05;
 /** Floor that stands in for digital silence in a level window. */
@@ -81,12 +85,13 @@ export function findSwells(levelsDb: number[]): MusicSwell[] {
   return swells;
 }
 
-// Returns where the music audibly ends: the end of the last window that is not far under the track's average level.
+// Returns where a film may end the music: the track's last note plus a short stretch of its own ring-out.
 export function musicEndSec(levelsDb: number[]): number {
   if (levelsDb.length === 0) throw new Error("musicEndSec needs at least one level window");
   const averageDb = 10 * Math.log10(levelsDb.reduce((sum, db) => sum + power(db), 0) / levelsDb.length);
-  const silentWindows = [...levelsDb].reverse().findIndex((db) => db >= averageDb - ENDING_UNDER_AVERAGE_DB);
-  return (levelsDb.length - silentWindows) * PROFILE_WINDOW_SEC;
+  // The end of the last window that is at most this far under the average level.
+  const lastWithin = (underDb: number) => (levelsDb.length - [...levelsDb].reverse().findIndex((db) => db >= averageDb - underDb)) * PROFILE_WINDOW_SEC;
+  return Math.min(lastWithin(LAST_NOTE_UNDER_AVERAGE_DB) + RING_OUT_MAX_SEC, lastWithin(RING_OUT_UNDER_AVERAGE_DB));
 }
 
 // Builds the profile from the broadband and speech-band level windows of one track.
