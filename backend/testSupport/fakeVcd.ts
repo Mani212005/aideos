@@ -137,12 +137,15 @@ export function installVoiceOfChoiceForTests(env: NodeJS.ProcessEnv = process.en
 export function voiceOfChoiceChildEnv(base: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
   const preload = path.join(__dirname, "fakeVcdPreload.ts");
   const options = [base.NODE_OPTIONS?.trim(), "--import tsx", `--import ${JSON.stringify(preload)}`].filter(Boolean).join(" ");
+  // esbuild transforms in a worker thread that inherits NODE_OPTIONS: it would load tsx and the .ts preload while the main thread
+  // blocks on it, so a Node child hung for ever. Off, esbuild runs a process instead.
+  const env = { ...base, NODE_OPTIONS: options, ESBUILD_WORKER_THREADS: "0" };
   if (/\s/.test(preload)) {
     if (process.versions.bun) throw new Error(`BUN_OPTIONS cannot carry a preload path with whitespace (${preload}); move the checkout to a path without spaces`);
-    return { ...base, NODE_OPTIONS: options };
+    return env;
   }
   const bunOptions = [base.BUN_OPTIONS?.trim(), `--preload ${preload}`].filter(Boolean).join(" ");
-  return { ...base, NODE_OPTIONS: options, BUN_OPTIONS: bunOptions };
+  return { ...env, BUN_OPTIONS: bunOptions };
 }
 
 // Replaces globalThis.fetch so requests for the default vcd address reach the fake and everything else passes through; safe to call repeatedly.
