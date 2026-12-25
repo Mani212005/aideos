@@ -19,7 +19,7 @@ import { resolveAudioSourcePath } from "../audio";
 import { checkFilmDesign, narratorContext } from "../designCheck/designCheck";
 import { speechWindows } from "../soundtrack";
 import { resolvePackageDir } from "../videoPackageLoader";
-import { beatHeard, mapFrames, ON_BEAT_SEC, planBeats, type BeatPlanInput, type MusicSpan, type Span } from "./plan";
+import { beatHeard, maxMoveFrames, mapFrames, ON_BEAT_SEC, planBeats, type BeatPlanInput, type MusicSpan, type Span } from "./plan";
 
 /** Whether a film asks for its cuts on the beat. */
 export function wantsBeatCuts(film: Film): boolean {
@@ -145,7 +145,7 @@ function musicSpans(film: Film, format: DeliveryFormat, beats: Beat[]): MusicSpa
     const last = index === mixed.length - 1;
     const spare = Math.floor(item.durationSec * fps) - section.trimBefore - section.durationInFrames;
     // Moving a chapter cut moves the start of its music as well, so both ends keep room for the longest move.
-    const slack = Math.round(0.25 * fps);
+    const slack = maxMoveFrames(fps);
     return {
       from: index === 0 ? 0 : Math.round(ordered[index].from * fps),
       to: Math.round(ordered[index].to * fps),

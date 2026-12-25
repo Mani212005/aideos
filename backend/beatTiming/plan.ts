@@ -5,7 +5,7 @@
  */
 
 /** Farthest a cut may move to reach a beat, in seconds. */
-export const MAX_MOVE_SEC = 0.25;
+const MAX_MOVE_SEC = 0.25;
 /** Farthest from a beat a cut may sit and still be on it: below this nobody notices that picture and sound differ (ITU-R BT.1359). */
 export const ON_BEAT_SEC = 0.045;
 /** Frames a cut keeps clear of the end of the last spoken word. */
@@ -62,6 +62,11 @@ export interface BeatPlan {
   moves: PlannedMove[];
 }
 
+/** Farthest a cut may move, in whole frames, never more than MAX_MOVE_SEC. */
+export function maxMoveFrames(fps: number): number {
+  return Math.floor(MAX_MOVE_SEC * fps);
+}
+
 // Returns the silence a frame sits in, or null when somebody is speaking across it. A cut on the first frame of a word belongs to the silence before it.
 function silenceAround(frame: number, speech: Span[]): Span | null {
   let from = -Infinity, to = Infinity;
@@ -83,14 +88,14 @@ function room(frame: number, speech: Span[], maxMove: number): Span | null {
   };
 }
 
-// Returns the best frame of a stretch that is on a beat, and what choosing it costs (0 for a cut that is on its beat already); null when no beat is near enough.
+// Returns the best frame of a stretch that is on a beat, and what choosing it costs; null when no beat is near enough. What is on a beat already stays where it is.
 function beatWithin(span: Span, near: number, music: Pick<MusicSpan, "beatFrame" | "framesPerBeat">, fps: number): { at: number; cost: number } | null {
   let best: { at: number; cost: number } | null = null;
   const tolerance = ON_BEAT_SEC * fps, from = Math.ceil(span.from), to = Math.floor(span.to);
   const first = Math.floor((from - music.beatFrame) / music.framesPerBeat), last = Math.ceil((to - music.beatFrame) / music.framesPerBeat);
   for (let n = first; n <= last; n++) {
     const beat = music.beatFrame + n * music.framesPerBeat;
-    const at = Math.min(to, Math.max(from, Math.round(beat))), miss = Math.abs(at - beat);
+    const at = Math.abs(near - beat) <= tolerance && near >= from && near <= to ? near : Math.min(to, Math.max(from, Math.round(beat))), miss = Math.abs(at - beat);
     if (miss > tolerance) continue;
     const cost = (MOVE_COST * Math.abs(at - near)) / (MAX_MOVE_SEC * fps) + (MISS_COST * miss) / tolerance;
     if (best === null || cost < best.cost) best = { at, cost };
@@ -105,7 +110,7 @@ export function beatHeard(music: Pick<MusicSpan, "heard">, frame: number): boole
 
 /** Plans the music shifts and picture moves of a film. */
 export function planBeats(input: BeatPlanInput): BeatPlan {
-  const maxMove = Math.round(MAX_MOVE_SEC * input.fps), minShot = Math.round(MIN_SHOT_SEC * input.fps);
+  const maxMove = maxMoveFrames(input.fps), minShot = Math.round(MIN_SHOT_SEC * input.fps);
   const isCut = new Set(input.cuts);
   // Only the first of a run of changes is aimed; the ones right behind it, and anything beside a cut, ride along.
   const leaders = [...new Set(input.changes)].sort((a, b) => a - b).filter((frame, i, all) =>
@@ -119,15 +124,24 @@ export function planBeats(input: BeatPlanInput): BeatPlan {
   const shifts = input.music.map((music, index) => {
     const lastSpan = index === input.music.length - 1;
     const heard = marks.filter((mark) => mark.span && mark.frame >= music.from && (mark.frame < music.to || lastSpan) && beatHeard(music, mark.frame));
-    let best = { shift: 0, score: -Infinity };
-    const reach = Math.ceil(music.framesPerBeat);
-    for (let shift = Math.max(-reach, music.shift.min); shift <= Math.min(reach, music.shift.max); shift++) {
-      let score = -Math.abs(shift) * 1e-4;
+    // Says how well the beats fall when the track starts this much later, and how many cuts reach one.
+    const judge = (shift: number) => {
+      let score = -Math.abs(shift) * 1e-4, cuts = 0;
       for (const mark of heard) {
         const beat = beatWithin(mark.span!, mark.frame, { ...music, beatFrame: music.beatFrame - shift }, input.fps);
-        if (beat !== null) score += mark.weight * (1 - beat.cost);
+        if (beat === null) continue;
+        score += mark.weight * (1 - beat.cost);
+        if (isCut.has(mark.frame)) cuts++;
       }
-      if (score > best.score) best = { shift, score };
+      return { shift, score, cuts };
+    };
+    // The music only moves when that puts another cut on a beat.
+    const still = judge(0);
+    let best = still;
+    const reach = Math.ceil(music.framesPerBeat);
+    for (let shift = Math.max(-reach, music.shift.min); shift <= Math.min(reach, music.shift.max); shift++) {
+      const moved = judge(shift);
+      if (moved.cuts > still.cuts && (best === still || moved.score > best.score)) best = moved;
     }
     return best.shift;
   });
@@ -170,7 +184,7 @@ export function planBeats(input: BeatPlanInput): BeatPlan {
  * time stretches or shrinks evenly; outside those silences nothing changes. Returns null when two moments would swap places.
  */
 export function mapFrames(frames: number[], moves: PlannedMove[], input: Pick<BeatPlanInput, "speech" | "end" | "fps">): Map<number, number> | null {
-  const reach = 2 * Math.round(MAX_MOVE_SEC * input.fps);
+  const reach = 2 * maxMoveFrames(input.fps);
   // The points that hold the map: each move, and the still edges of the silence around it.
   const pins = new Map<number, number>([[0, 0], [input.end, input.end]]);
   for (const { from, to } of moves) {

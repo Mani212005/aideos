@@ -99,23 +99,26 @@ test("off: nothing differs from a film without the feature", async () => {
   assert.doesNotMatch(JSON.stringify(prepared), /beatTiming|beatShiftFrames|cutOnBeat/, "no trace of the option");
 });
 
-test("on: a cut moves only inside its own silence, at most 0.25 s, never into a word, and nothing timed to a word moves", () => {
+test("on: a cut moves only inside its own silence, at most 0.25 s, never into a word and only to gain a beat, and nothing timed to a word moves", () => {
   let moved = 0;
   forAll("beat plan", drawPlan, (input) => {
     const plan = planBeats(input);
     let last = 0;
     for (const { frame, moved: to, reason } of plan.cuts) {
-      assert.ok(Math.abs(to - frame) <= Math.round(0.25 * input.fps), `cut ${frame} moved to ${to}`);
+      assert.ok(Math.abs(to - frame) <= 0.25 * input.fps, `cut ${frame} moved to ${to}`);
       const [lo, hi] = [Math.min(frame, to), Math.max(frame, to)];
       if (to !== frame) {
         moved++;
         assert.ok(!input.speech.some((word) => word.from < hi && word.to > lo), `cut ${frame} crossed speech on its way to ${to}`);
       }
-      if (!reason) {
-        const index = frame < input.music[0].to ? 0 : 1, music = input.music[index];
-        const beats = (to - (music.beatFrame - plan.shifts[index])) / music.framesPerBeat;
-        assert.ok(Math.abs(beats - Math.round(beats)) * music.framesPerBeat <= 0.045 * input.fps + 1e-6, `cut ${to} is called on the beat and is not`);
-      }
+      const index = frame < input.music[0].to ? 0 : 1, music = input.music[index];
+      // Says how many frames a cut at this place is from the nearest beat, with the music where the plan puts it.
+      const offBeat = (at: number) => {
+        const beats = (at - (music.beatFrame - plan.shifts[index])) / music.framesPerBeat;
+        return Math.abs(beats - Math.round(beats)) * music.framesPerBeat;
+      };
+      if (!reason) assert.ok(offBeat(to) <= 0.045 * input.fps + 1e-6, `cut ${to} is called on the beat and is not`);
+      if (to !== frame) assert.ok(offBeat(frame) > 0.045 * input.fps - 1e-6 && !reason, `cut ${frame} moved to ${to} and gained no beat`);
       assert.ok(to > last, "cuts keep their order");
       last = to;
     }
@@ -134,7 +137,7 @@ test("on: the cuts of a film land on the beat, the captions stay on the voice, a
   const starts = (one: Film) => buildTimeline(one, one.voiceover?.durationSec).slice(1).map((shot) => shot.from);
   assert.notDeepEqual(starts(on), starts(off), "the film must really move for this to mean anything");
   starts(on).forEach((frame, i) => {
-    assert.ok(Math.abs(frame - starts(off)[i]) <= Math.round(0.25 * FPS));
+    assert.ok(Math.abs(frame - starts(off)[i]) <= 0.25 * FPS);
     assert.ok(!words.some((word) => word.start * FPS < frame - 0.5 && word.end * FPS > frame + 0.5), `cut ${frame} is inside a word`);
   });
   assert.ok(on.beatTiming!.cuts.some((cut) => cut.why === undefined), "at least one cut is on a beat");
