@@ -1,6 +1,6 @@
 /**
- * File Description: Measures how much a music bed competes with narration (speech-band energy share and loudness swells), so the default scorer can choose beds by clarity, and where the music audibly ends, so the mixer can end a film on it.
- * Inputs and outputs: a cached music file (or 0.5 s RMS levels) -> a MusicProfile that is stored on the audio library manifest item.
+ * File Description: Measures where a recorded effect starts to sound, how much a music bed competes with narration (speech-band energy share and loudness swells), so the default scorer can choose beds by clarity, and where the music audibly ends, so the mixer can end a film on it.
+ * Inputs and outputs: a cached music file (or 0.5 s RMS levels) -> a MusicProfile, and a cached effect file -> its onset in seconds, each stored on the audio library manifest item.
  * Used by: backend/audioLibrary/cli.ts (`aideos audio profile`) and backend/audioLibrary/musicProfile.test.ts.
  */
 
@@ -24,6 +24,8 @@ const EDGE_WINDOWS = 6;
 export const SPEECH_BAND_HZ = { low: 300, high: 3400 } as const;
 /** A track has ended once it stays this far under its own average level: what is left is a ring-out nobody hears under a mix. */
 export const ENDING_UNDER_AVERAGE_DB = 25;
+/** An effect is audible from the first sample that reaches this share of its peak, the share Cinema aligns its effects with. */
+export const EFFECT_ONSET_SHARE = 0.05;
 /** Floor that stands in for digital silence in a level window. */
 const SILENCE_DB = -90;
 
@@ -111,4 +113,18 @@ export async function measureMusicProfile(file: string): Promise<MusicProfile> {
   const edges = `highpass=f=${SPEECH_BAND_HZ.low},highpass=f=${SPEECH_BAND_HZ.low},lowpass=f=${SPEECH_BAND_HZ.high},lowpass=f=${SPEECH_BAND_HZ.high},`;
   const band = await levels(file, edges);
   return profileFromLevels(broadband, band);
+}
+
+// Returns where an effect becomes audible: just before the first sample that reaches EFFECT_ONSET_SHARE of its peak, in whole 10 ms steps so its attack is kept.
+export function onsetSec(samples: Float32Array, sampleRate: number): number {
+  const peak = samples.reduce((max, sample) => Math.max(max, Math.abs(sample)), 0);
+  if (peak === 0) throw new Error("onsetSec needs an effect that is not silent");
+  const first = samples.findIndex((sample) => Math.abs(sample) >= peak * EFFECT_ONSET_SHARE);
+  return Math.floor((first / sampleRate) * 100) / 100;
+}
+
+// Measures where one cached effect file becomes audible.
+export async function measureEffectOnset(file: string): Promise<number> {
+  const { stdout } = await execute("ffmpeg", ["-v", "error", "-i", file, "-vn", "-ac", "1", "-ar", "48000", "-f", "f32le", "-"], { encoding: "buffer", maxBuffer: 64 * 1024 * 1024 });
+  return onsetSec(new Float32Array(new Uint8Array(stdout).buffer), 48000);
 }

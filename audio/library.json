@@ -808,7 +808,8 @@
       ],
       "energy": 2,
       "contentIdRisk": "low",
-      "foley": true
+      "foley": true,
+      "onsetSec": 0.3
     },
     {
       "id": "whoosh-fast",
@@ -1459,7 +1460,8 @@
       ],
       "energy": 2,
       "contentIdRisk": "none",
-      "foley": true
+      "foley": true,
+      "onsetSec": 0.14
     },
     {
       "id": "page-turn",
@@ -1494,7 +1496,8 @@
       ],
       "energy": 2,
       "contentIdRisk": "none",
-      "foley": true
+      "foley": true,
+      "onsetSec": 0.12
     },
     {
       "id": "paper-move",
@@ -1529,7 +1532,8 @@
       ],
       "energy": 2,
       "contentIdRisk": "none",
-      "foley": true
+      "foley": true,
+      "onsetSec": 0.11
     },
     {
       "id": "paper-pages",
@@ -1563,7 +1567,8 @@
       ],
       "energy": 2,
       "contentIdRisk": "none",
-      "foley": true
+      "foley": true,
+      "onsetSec": 0.04
     },
     {
       "id": "safe-lock",
@@ -1598,7 +1603,8 @@
       ],
       "energy": 2,
       "contentIdRisk": "none",
-      "foley": true
+      "foley": true,
+      "onsetSec": 0
     },
     {
       "id": "shut-lock",
@@ -1634,7 +1640,8 @@
       ],
       "energy": 2,
       "contentIdRisk": "none",
-      "foley": true
+      "foley": true,
+      "onsetSec": 0.13
     },
     {
       "id": "switch-click",
@@ -1668,7 +1675,8 @@
       ],
       "energy": 2,
       "contentIdRisk": "none",
-      "foley": true
+      "foley": true,
+      "onsetSec": 0
     },
     {
       "id": "typewriter-click",
@@ -1701,7 +1709,8 @@
       ],
       "energy": 2,
       "contentIdRisk": "none",
-      "foley": true
+      "foley": true,
+      "onsetSec": 0.1
     },
     {
       "id": "stapler",
@@ -1735,7 +1744,8 @@
       ],
       "energy": 2,
       "contentIdRisk": "none",
-      "foley": true
+      "foley": true,
+      "onsetSec": 0
     },
     {
       "id": "arrow-whoosh",
@@ -1769,7 +1779,8 @@
       ],
       "energy": 2,
       "contentIdRisk": "none",
-      "foley": true
+      "foley": true,
+      "onsetSec": 0.19
     }
   ]
 }

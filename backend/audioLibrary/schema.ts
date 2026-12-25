@@ -65,6 +65,9 @@ export const audioItemSchema = z.object({
   // Effects only. true marks the sound of a real object or air movement (paper, latch, click, whoosh), set only from the
   // source's own title or an owner listen. Automatic effect choices (Cinema and the canvas default scorer) use only these.
   foley: z.boolean().optional(),
+  // Recorded effects only. Where the sound becomes audible (source time, seconds); the mixer plays the file from here, so
+  // the effect lands on the change it belongs to. Measured by `aideos audio profile`; absent plays the file from its start.
+  onsetSec: z.number().nonnegative().optional(),
   // An item is required unless the manifest says false; only a missing required item fails `aideos audio fetch`.
   required: z.boolean().optional(),
 });
