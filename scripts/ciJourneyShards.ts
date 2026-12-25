@@ -1,7 +1,7 @@
 /**
  * File Description: Splits the journeys CI job into parallel shards. Holds the committed per-journey duration table, lists the journey files on disk, and plans a deterministic, balanced, disjoint partition of every journey file plus the studio smoke step (longest first, greedy). No clock, no randomness, no network.
  * Inputs and outputs: a shard spec such as "2/3", the repo root and the journey weight table -> the journey files and the smoke step that one shard runs.
- * Used by: scripts/ci.ts (the journeys job), scripts/ciJourneyShards.test.ts, docs/CI.md.
+ * Used by: scripts/ci.ts (the journeys job), scripts/ciJourneyShards.test.ts.
  */
 
 import fs from "node:fs";

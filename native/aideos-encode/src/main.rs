@@ -1,6 +1,6 @@
 // File Description: The aideos-encode command line: encodes a directory of PNG frames or a raw frame stream on stdin, plus audio, into an mp4; or, with --mix-wav, mixes an audio plan alone into a stereo float WAV (no picture), which is how the review measures the narration and music stems.
 // Inputs and outputs: command line flags (see USAGE) and optional raw frames on stdin -> an mp4 (or a WAV with --mix-wav), a one-line or JSON report on stdout, errors on stderr; exit code 0 success, 1 failure, 2 usage error.
-// Used by: people and scripts running `cargo run --release -p aideos-encode -- ...`, backend/review/music.ts (--mix-wav), docs/NATIVE_ENCODE.md, tests/encode.rs.
+// Used by: people and scripts running `cargo run --release -p aideos-encode -- ...`, backend/review/music.ts (--mix-wav), tests/encode.rs.
 
 use aideos_encode::audio::{mix_plan, write_wav_f32, AudioClip, AudioPlan, Role};
 use aideos_encode::frames::{Fps, FrameSource, FrameSpec, PixelFormat, PngSequenceSource, RawStreamSource};

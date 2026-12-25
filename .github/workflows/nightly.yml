@@ -1,6 +1,6 @@
 # File Description: Nightly heavier render of the Iona fixture film, wide and reel, drawn by the native renderer, with budgets on wall time, peak memory, temp disk and output size; runs on a schedule and on demand, never on pull requests.
 # Inputs and outputs: a cron schedule or a manual run (optional toolchain input), the AIDEOS_TOOLCHAIN repository variable -> a budget table in the job summary and the report as an artifact.
-# Used by: GitHub Actions. Documented in docs/CI.md.
+# Used by: GitHub Actions.
 name: Nightly render budget
 
 on:

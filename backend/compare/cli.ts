@@ -25,7 +25,7 @@ export function registerCompareCommands(program: Command): void {
     .option("--no-sheet", "skip the contact sheet and write only the diff, the summary and the JSON")
     .option("--send-to <film>", "also type the summary into the agent session that started this film (the route all-check uses for its feedback; no agent is started). When that route is not available the summary file path is printed instead")
     .option("--json", "print the report as JSON on stdout (progress goes to stderr)")
-    .addHelpText("after", `\nBoundary: ${COMPARE_BOUNDARY}\nA delta is stated only when both videos have the metric agreed by two independent methods; a disagreement is listed as unresolved with both numbers and is not used.\nDocs: docs/COMPARE.md`)
+    .addHelpText("after", `\nBoundary: ${COMPARE_BOUNDARY}\nA delta is stated only when both videos have the metric agreed by two independent methods; a disagreement is listed as unresolved with both numbers and is not used.`)
     .action(async (ours: string, reference: string, options: { out?: string; oursWords?: string; refWords?: string; sheet?: boolean; sendTo?: string; json?: boolean }) => {
       try {
         // Loaded here so other commands start without the measurement pipeline.

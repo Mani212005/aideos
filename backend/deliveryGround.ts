@@ -1,7 +1,7 @@
 /**
  * File Description: The ground half of the delivery gate (Node only: it reads the ground's artwork and pixels). Every
- * delivered video stands on its own textured ground, kept behind every shot (the owner's 2026-11-28 decision,
- * docs/decisions/2026-11-28-every-film-has-a-textured-ground.md). A scene film is held to the design check's ground rule
+ * delivered video stands on its own textured ground, kept behind every shot (the owner's 2026-11-28 decision).
+ * A scene film is held to the design check's ground rule
  * (`checkGround`: no ground, the flat default canvas, a flat plate, or a shot where the bare canvas shows); a node-graph
  * film's ground is its theme's texture, so a theme that draws none fails; a film built on imported footage has the footage
  * as its ground. `assertVideoDeliverable` is the whole gate: music, sound effects and the end card (backend/deliveryGate.ts,
@@ -19,7 +19,7 @@ import { BACKGROUND_THEMES } from "../src/dl/tokens";
 import { checkGround } from "./designCheck/pictures";
 import { deliveryGaps, DeliveryRefusedError, type DeliveryGap } from "./deliveryGate";
 
-/** The theme textures that draw a visible texture under a node-graph film (`paper-fibers` renders as one flat darkening, docs/NATIVE_RENDERER.md P2.4b). */
+/** The theme textures that draw a visible texture under a node-graph film (`paper-fibers` renders as one flat darkening). */
 const TEXTURED_THEME_GRIDS = new Set(["blueprint-grid", "subtle-dots"]);
 
 // The written reason of a plain ground declared on purpose, or null when the film declares none (or an empty one).
@@ -53,7 +53,7 @@ export function groundGaps(film: Film, format: DeliveryFormat): DeliveryGap[] {
     const themeId = film.theme?.background ?? "paper-white";
     const theme = BACKGROUND_THEMES[themeId];
     if (theme && TEXTURED_THEME_GRIDS.has(theme.gridType)) return [];
-    return [gap(`stands on the "${themeId}" theme, which draws no texture, so the video is a plain slate. Make it a scene film with its own textured ground (a plate picture or a textured SVG ground as design/design.json \`background\`, then \`aideos design build\`), or choose a theme that draws a texture (blueprint or dot-grid); this is the delivery gate's ground check (backend/deliveryGround.ts, docs/GOOD_VIDEO.md "A textured ground").`)];
+    return [gap(`stands on the "${themeId}" theme, which draws no texture, so the video is a plain slate. Make it a scene film with its own textured ground (a plate picture or a textured SVG ground as design/design.json \`background\`, then \`aideos design build\`), or choose a theme that draws a texture (blueprint or dot-grid); this is the delivery gate's ground check (backend/deliveryGround.ts).`)];
   }
   let compiled;
   try {

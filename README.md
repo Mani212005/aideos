@@ -5,7 +5,7 @@
 Aideos turns markdown scripts into narrated explainer videos as data, rendering 16:9 landscape films and 9:16 vertical reels with a native Rust renderer and TypeScript.
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
-[![Status: v0.5 Pre-Release](https://img.shields.io/badge/Status-v0.5%20Pre--Release-orange.svg)](docs/RELEASES.md)
+![Status: v0.5 Pre-Release](https://img.shields.io/badge/Status-v0.5%20Pre--Release-orange.svg)
 [![TypeScript](https://img.shields.io/badge/TypeScript-5.9-blue.svg)](https://www.typescriptlang.org/)
 
 ![Aideos explainer video generator showing 16:9 landscape film and 9:16 vertical companion reel rendered from a script](docs/media/aideos-hero-poster.png)
@@ -20,7 +20,7 @@ From a single script, Aideos produces two synchronized deliverables:
 1. **16:9 Landscape Film** (1920x1080 @ 30 FPS): High-resolution explainer for YouTube, desktop monitors, documentation, and technical courses.
 2. **9:16 Vertical Companion Reel** (1080x1920 @ 30 FPS): Concise companion cut for mobile feeds, YouTube Shorts, TikTok, and Instagram Reels.
 
-Both formats share the same visual canvas, scene motion, and typography, reframed cleanly with format-safe zones. Every render appends the configured like-and-subscribe end card (6 seconds for Long and 3 seconds for Reel); its copy, handle, and timing are set in `aideos.config.json`. By default the end card is compulsory, and every video also needs music and sound effects: delivery is refused with a plain message until it has all three. A film can opt out only through explicit production controls (see [Compulsory finishing steps](docs/WORKFLOW.md#compulsory-finishing-steps-every-video)).
+Both formats share the same visual canvas, scene motion, and typography, reframed cleanly with format-safe zones. Every render appends the configured like-and-subscribe end card (6 seconds for Long and 3 seconds for Reel); its copy, handle, and timing are set in `aideos.config.json`. By default the end card is compulsory, and every video also needs music and sound effects: delivery is refused with a plain message until it has all three. A film can opt out only through explicit production controls.
 
 ---
 
@@ -54,11 +54,11 @@ Aideos solves this with **Video as Pure Data**:
 - **Word-Level Kinetic Subtitles**: Phrase-locked captions reveal words in sync with voiceover audio, using active semantic theme tokens. Caption placement can be repositioned and locked per format in the Studio preview.
 - **Aideos Studio Web Editor**: Interactive web app (React 19 + Tailwind CSS + the native renderer's preview) running locally. Features 4 dedicated stages: Words (script) authoring, Look styling with Ask, Non-linear multi-track Cut (edit) with caption words, and Check (gates, fix list and Export). When it detects a concurrent film change, it offers the choice to keep the open version or use the newer version.
 - **Non-Linear Timeline Geometry**: OpenShot-grade timeline with transaction-grouped edits, magnetic ripple editing (toggle via `R` key), sticky boundary snapping, audio waveforms, and atomic undo/redo (`Cmd + Z`).
-- **Soundtrack Mixing & Voice Activity Ducking**: Multi-track audio mixer uses a shared voice activity timeline for music ducking and review measurements. Audio assets and sound effects are cached and hash-locked (`aideos audio fetch`, `aideos audio verify`). See [soundtrack mixing](docs/AUDIO_LIBRARY.md#2-soundtrack-mixing).
+- **Soundtrack Mixing & Voice Activity Ducking**: Multi-track audio mixer uses a shared voice activity timeline for music ducking and review measurements. Audio assets and sound effects are cached and hash-locked (`aideos audio fetch`, `aideos audio verify`).
 - **Configurable End Cards**: Automatically appends a branded like-and-subscribe card (6 seconds on Long, 3 seconds on Reel; handles and copy set in `aideos.config.json`). The end card is compulsory unless the film's production controls select `cta: "off"`.
 - **Condensed Reel Cut Delivery**: When long-form narration exceeds the 179-second vertical delivery limit, Aideos builds a condensed narration cut with kept shots, locked phrases, and motion floors (`aideos reel brief`, `aideos reel check`, `aideos reel build`).
 - **Automated Quality Review**: Deterministic video review measuring cuts, stillness, caption coverage, contrast, and layout persistence (`bun run review`), paired with optional Gemini 3.8 Flash multimodal review (`aideos gemini-review`) and automated repair loops (`aideos all-check`).
-- **Local Stable & Updating Channels**: Independent local checkouts keep stable production separate from active development, as documented in [docs/RELEASES.md](docs/RELEASES.md).
+- **Local Stable & Updating Channels**: Independent local checkouts keep stable production separate from active development.
 
 ---
 
@@ -101,7 +101,7 @@ Aideos solves this with **Video as Pure Data**:
 ## Quick Start
 
 ### 1. Prerequisites
-- **Bun**: the version in `.bun-version` (the default toolchain: installs, scripts and tests, see [docs/CI.md](docs/CI.md#toolchain-switch-bun-or-npm))
+- **Bun**: the version in `.bun-version` (the default toolchain: installs, scripts and tests)
 - **Node.js**: v22.5 or higher (required for `node:sqlite`; the studio server and the `aideos` launcher run on Node)
 - **FFmpeg**: Required for audio normalization, waveform extraction, and video mastering
 - **Operating System**: Linux or macOS
@@ -125,7 +125,7 @@ bun run editor
 Open [http://localhost:3001](http://localhost:3001) in your browser. The editor lets you inspect scenes, scrub the timeline, reposition captions, and review films.
 
 ### 3b. Start the voice of choice
-Films are narrated with your cloned voice (the voice of choice). Start the local `vcd` voice service with `vcd serve` (it listens on `127.0.0.1:8740` only), or, from another machine, open an SSH tunnel to the Linux service: `ssh -N -L 8740:127.0.0.1:8740 <the Linux machine>`. If the service is not reachable a run fails with a plain reason and never switches voice; no one may switch to another voice without the captain's word. Tests need no service: they use a deterministic fake that reports the same voice. See [Voice of choice](docs/PRODUCTION_PIPELINE.md#voice-of-choice).
+Films are narrated with your cloned voice (the voice of choice). Start the local `vcd` voice service with `vcd serve` (it listens on `127.0.0.1:8740` only), or, from another machine, open an SSH tunnel to the Linux service: `ssh -N -L 8740:127.0.0.1:8740 <the Linux machine>`. If the service is not reachable a run fails with a plain reason and never switches voice; no one may switch to another voice without the captain's word. Tests need no service: they use a deterministic fake that reports the same voice.
 
 ### 4. Render Video Deliverables
 Render the active video package to MP4:
@@ -147,7 +147,7 @@ To use the `aideos` command globally from any directory:
 This symlinks `bin/aideos` to `~/.local/bin/aideos`. Ensure `~/.local/bin` is in your `PATH`.
 
 ### 6. Auto-Prompt a Film from a Topic
-No film is authored until you approve its channel, style and music (see [Film approval](docs/PRODUCTION_PIPELINE.md#film-approval-channel-style-and-music) and [docs/CHANNELS.md](docs/CHANNELS.md) for channel profiles). Propose, then approve in your own terminal:
+No film is authored until you approve its channel, style and music (see [docs/CHANNELS.md](docs/CHANNELS.md) for channel profiles). Propose, then approve in your own terminal:
 ```bash
 aideos approval propose attention --channel my-channel
 aideos approval approve attention
@@ -216,26 +216,14 @@ To promote a release from dev into stable, run:
 ```bash
 bun run release -- 0.5.0 --acceptance /path/to/prepared-film
 ```
-Promotion requires passing full CI, dual-format production, measured rubric reviews, Gemini evaluation, and an interactive human watch confirmation. See [docs/RELEASES.md](docs/RELEASES.md) for detailed setup and rollback workflows.
+Promotion requires passing full CI, dual-format production, measured rubric reviews, Gemini evaluation, and an interactive human watch confirmation.
 
 ---
 
 ## Documentation
 
 - [Film Schema & Data Types](src/dl/schema.ts): Authoritative Zod schemas and TypeScript types (`Film`, `Shot`, `Block`, `Soundtrack`).
-- [Web Editor Architecture](docs/DESIGN.md): Studio frontend design system, timeline drag machine, and stage specifications.
-- [Production Pipeline Reference](docs/PRODUCTION_PIPELINE.md): Stages from intake to render, resume behavior, and MCP tools.
-- [Video Production Workflow](docs/WORKFLOW.md): Design axioms, 7-rule pacing gate, and complete CLI command table.
-- [Local Release Channels](docs/RELEASES.md): Setting up stable clones, release promotion, and rollback.
 - [Director Screenplay Guide](docs/DIRECTOR_GUIDE.md): Screenplay authoring rules, tags, and LLM director prompts.
-- [Video Review & Rubric](docs/REVIEW.md): 12-criterion Good Video rubric, measured facts, and Gemini evaluation.
-- [Reference Study](docs/STUDY.md): `aideos study`, numbers-only reference measurement with two-method agreement and a look seed proposal.
-- [Reference Compare](docs/COMPARE.md): `aideos compare`, a labelled REF vs OURS contact sheet and a metric diff of agreed deltas, numbers only.
-- [Audio Library & Soundtrack](docs/AUDIO_LIBRARY.md): Soundtrack mixing, dynamic music ducking, and cache verification.
-- [Video Design System](src/dl/README.md): Token palettes, contrast requirements, and motion easing specs.
-- [Vector Scene Engine](src/dl/scene/README.md): Declarative SVG animation clips, scene stages, and continuous camera tracks.
-- [Verification Skill](.agents/skills/verify/SKILL.md): Reusable verification workflow (E2E, property, differential, protected suites, independent review, and evidence logs) backed by the [Feature Map](docs/verify/FEATURE_MAP.md).
-- [Decision Log](docs/decisions/README.md): One file per owner or agent decision with its context, reasons, rejected alternatives and pull requests.
 
 ---
 

@@ -62,9 +62,9 @@ export const trackSchema = z.object({
 
 /**
  * Why a scene asset may not carry `subGroups` any more (retired with the legacy 2D actors, owner decision 2 of the Remotion
- * removal, option A): spin an element with a `rotate` clip in the asset's `animation` instead (src/dl/scene/README.md).
+ * removal, option A): spin an element with a `rotate` clip in the asset's `animation` instead.
  */
-export const RETIRED_SUB_GROUPS_MESSAGE = "SVG sub-group rotation (subGroups) is retired: rotate the element with a linear \"rotate\" clip in the asset's animation, its origin at the old pivot (src/dl/scene/README.md, Retired scene fields)";
+export const RETIRED_SUB_GROUPS_MESSAGE = "SVG sub-group rotation (subGroups) is retired: rotate the element with a linear \"rotate\" clip in the asset's animation, its origin at the old pivot";
 
 /** A stable directory name for a supplied picture's original and source record. */
 export const exhibitIdSchema = z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/).max(64);
@@ -152,5 +152,5 @@ export const sceneSchema = z.object({
   background: environmentAssetSchema,
   props: z.array(environmentAssetSchema),
   /** Retired legacy 2D actors: no rig renders them, so a scene carries none. Characters are `cast` plus `performances`. */
-  actors: z.array(z.unknown()).max(0, "2D actors are retired and not rendered; put characters in cast and performances on a Three stage (src/dl/scene/README.md, Retired scene fields)").default([]),
+  actors: z.array(z.unknown()).max(0, "2D actors are retired and not rendered; put characters in cast and performances on a Three stage").default([]),
 }).strict();

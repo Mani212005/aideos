@@ -7,7 +7,7 @@
  * Node-only tools are imported directly by the film that needs them rather than re-exported here,
  * because this index is imported by code the editor dev server loads: ./voiceover (narration
  * step), ./measureWords, ./reviewStills and ./reviewFrames (native stills, which run the renderer binary).
- * Clip format: src/dl/scene/README.md.
+ * Clip format: src/dl/scene/schema.ts.
  * Inputs and outputs: scene kit modules -> public library export for authoring bespoke scene films.
  * Used by: test_fixtures/stillTalking/buildFilm.ts, examples/diagram-parts/build.ts.
  */

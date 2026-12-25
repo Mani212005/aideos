@@ -10,8 +10,7 @@
  * is not, 2 when the round trip cannot run (no synthesizer, no python, no speech-to-text engine).
  * Inputs and outputs: CLI flags (--backend, --voice, --speed, --rate, --python, --json, --keep) ->
  * prints a table and writes an optional JSON report.
- * Used by: npm run intelligibility (by hand, when the voice or the stretch changes); docs/verify/FEATURE_MAP.md
- * row "Voiceover & Narration"; docs/GOOD_VIDEO.md "House pace".
+ * Used by: npm run intelligibility (by hand, when the voice or the stretch changes).
  */
 
 import { environment } from "../../backend/env";

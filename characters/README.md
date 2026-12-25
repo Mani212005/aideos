@@ -8,7 +8,7 @@ A character is one JSON file, `<id>.character.json`, in the `aideos.character/1`
 is data, not code: skeleton proportions, sockets, joint limits, palette, outline, face,
 expressions, views and a list of procedural parts. The engine builds the cel-shaded geometry,
 the rig and the fitted receive action from it. Architecture, journeys and risks are in
-[docs/CHARACTER_ENGINE.md](../docs/CHARACTER_ENGINE.md).
+the code under `src/dl/performance/` and `backend/characters/`.
 
 | Where | What |
 |---|---|
