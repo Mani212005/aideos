@@ -127,7 +127,6 @@ export function checkLookPlan(plan: unknown, filmId: string = "unnamed", context
 
   const look = parsed.data;
   const findings: LookCheckFinding[] = [];
-  const isCinema = look.film.direction === "cinema" || (context.film ? filmDirection(context.film) === "cinema" : false);
 
   if (look.schema === "aideos.look/2") {
     const performanceIds = new Set<string>();
@@ -260,36 +259,6 @@ export function checkLookPlan(plan: unknown, filmId: string = "unnamed", context
       });
     }
     castIds.add(item.id);
-
-    // Check carry-over change descriptions (canvas persistent-stage rule; cinema allows deliberate shot-level restaging).
-    if (!isCinema) {
-      for (let cIdx = 0; cIdx < item.changes.length; cIdx++) {
-        const change = item.changes[cIdx];
-        if (!change.state?.trim()) {
-          findings.push({
-            rule: "carry-over",
-            severity: "error",
-            where: `film.cast.${item.id}.changes[${cIdx}]`,
-            message: `carry-over change for "${item.id}" at "${change.at}" needs a distinct resulting state so the change can be staged and checked.`,
-          });
-        }
-        if (change.magnitude === "minor") {
-          findings.push({
-            rule: "carry-over",
-            severity: "error",
-            where: `film.cast.${item.id}.changes[${cIdx}]`,
-            message: `carry-over change for "${item.id}" at "${change.at}" is marked minor; carry-over must be visibly substantial (moderate or major) to be clearly recognized.`,
-          });
-        } else if (!change.magnitude && change.how.trim().length < 15) {
-          findings.push({
-            rule: "carry-over",
-            severity: "error",
-            where: `film.cast.${item.id}.changes[${cIdx}]`,
-            message: `carry-over change description for "${item.id}" ("${change.how}") is too brief to verify visible transformation; describe how the object visibly changes, moves, or transforms.`,
-          });
-        }
-      }
-    }
   }
 
   for (let i = 0; i < look.film.camera.length; i++) {
@@ -301,58 +270,16 @@ export function checkLookPlan(plan: unknown, filmId: string = "unnamed", context
         where: `film.camera[${i}].focus`,
         message: `camera focus names unknown cast object "${focus}".`,
       });
-    } else if (!isCinema && i > 0 && i < look.film.camera.length - 1 && !focus) {
-      findings.push({
-        rule: "camera",
-        severity: "warning",
-        where: `film.camera[${i}].focus`,
-        message: `name the cast object this move lands on, so the design check can verify that the camera arrives near its subject.`,
-      });
     }
   }
 
-  // 2. Check camera poses: canvas explainers start wide and end wide; cinema direction may open or close on any deliberate shot size.
-  if (!isCinema && look.film.camera.length > 0) {
-    const firstPose = look.film.camera[0].pose.toLowerCase();
-    const lastPose = look.film.camera[look.film.camera.length - 1].pose.toLowerCase();
-
-    if (!firstPose.includes("wide")) {
-      findings.push({
-        rule: "camera",
-        severity: "error",
-        where: `film.camera[0]`,
-        message: `initial camera pose must establish with a wide view (found "${look.film.camera[0].pose}").`,
-      });
-    }
-
-    if (!lastPose.includes("wide")) {
-      findings.push({
-        rule: "camera",
-        severity: "error",
-        where: `film.camera[${look.film.camera.length - 1}]`,
-        message: `final camera pose must conclude with a wide payoff view (found "${look.film.camera[look.film.camera.length - 1].pose}").`,
-      });
-    }
-  }
-
-  // 3. Check captions: kineticColumn must be false
-  if (look.film.captions.kineticColumn) {
-    findings.push({
-      rule: "captions",
-      severity: "error",
-      where: "film.captions.kineticColumn",
-      message: `kineticColumn captions are forbidden; narration text appears only in the bottom caption band.`,
-    });
-  }
   if (context.film && (look.film.captions.position === "off") !== productionCaptionsOff(context.film.production)) {
     findings.push({ rule: "captions", severity: "error", where: "film.captions.position",
       message: "caption position must match the film's explicit production controls" });
   }
 
-  // 4. Check shots: treatments, carries validity, device rules, spacing rules
+  // 2. Check shots: ids, carries and devices
   const shotIds = new Set<string>();
-  let consecutiveDeviceCount = 0;
-  let totalDeviceCount = 0;
   const shotCount = look.shots.length;
 
   for (let i = 0; i < shotCount; i++) {
@@ -368,16 +295,6 @@ export function checkLookPlan(plan: unknown, filmId: string = "unnamed", context
     }
     shotIds.add(shot.id);
 
-    // Treatment checks
-    if (shot.treatment === "footage") {
-      findings.push({
-        rule: "treatment",
-        severity: "error",
-        where: `shots[${i}] (${shot.id})`,
-        message: `treatment "footage" is reserved and out of scope until b-roll is planned.`,
-      });
-    }
-
     // Carries checks: every carried object must exist in cast
     for (const carriedId of shot.carries) {
       if (!castIds.has(carriedId)) {
@@ -390,42 +307,14 @@ export function checkLookPlan(plan: unknown, filmId: string = "unnamed", context
       }
     }
 
-    // Device checks
-    if (shot.treatment === "device") {
-      totalDeviceCount++;
-      consecutiveDeviceCount++;
-
-      if (!shot.device || shot.device.trim() === "") {
-        findings.push({
-          rule: "device",
-          severity: "error",
-          where: `shots[${i}] (${shot.id})`,
-          message: `device shot must name a template device (e.g. StatCounter, Plot, CodeBlock).`,
-        });
-      }
-
-      if (consecutiveDeviceCount > 1) {
-        findings.push({
-          rule: "device",
-          severity: "error",
-          where: `shots[${i}] (${shot.id})`,
-          message: `no two device shots in a row; previous shot was also a device shot.`,
-        });
-      }
-    } else {
-      consecutiveDeviceCount = 0;
+    if (shot.treatment === "device" && !shot.device?.trim()) {
+      findings.push({
+        rule: "device",
+        severity: "error",
+        where: `shots[${i}] (${shot.id})`,
+        message: `device shot must name its device (e.g. StatCounter, Plot, CodeBlock).`,
+      });
     }
-  }
-
-  // Frequency limit: at most 1 device shot per 4 shots (rounded up for tiny films: max 1 if <=4, max 2 if 5..8, etc.)
-  const maxAllowedDevices = Math.max(1, Math.ceil(shotCount / 4));
-  if (totalDeviceCount > maxAllowedDevices) {
-    findings.push({
-      rule: "device",
-      severity: "error",
-      where: "shots",
-      message: `too many device shots (${totalDeviceCount} of ${shotCount}); limit is at most one in four shots (${maxAllowedDevices} allowed).`,
-    });
   }
 
   return {
