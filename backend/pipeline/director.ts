@@ -16,6 +16,7 @@
 import fs from "fs";
 import path from "path";
 import { generateText } from "../modelClient";
+import { savedProductionControls } from "./runState";
 import { parseClaudeScript } from "../scriptIntake";
 import { stripCodeFence } from "../modelReply";
 import { packageDir, slugify } from "./filmStore";
@@ -59,8 +60,9 @@ The export check refuses a film without:
 }
 
 /** Assembles the system instruction the screenplay-drafting model is given: the guide plus the output grammar it must produce. */
-export function buildDirectorSystemInstruction(spokenAsk = true): string {
-  return `${filmGuide()}\n${screenplayBrief(spokenAsk)}`;
+export function buildDirectorSystemInstruction(spokenAsk = true, shotCount?: number): string {
+  if (shotCount === undefined) return `${filmGuide()}\n${screenplayBrief(spokenAsk)}`;
+  return `${filmGuide()}\n\nWrite a Markdown title and exactly ${shotCount} sections with headers "## SHOT <number> - <title>". Each section uses [VISUAL] to describe what we see happen and may use [ON SCREEN] for its visible words. Voice is disabled. Use no [NARRATION] beats. The shot lengths are supplied externally. Return only the screenplay.`;
 }
 
 /** The real screenplay generator: asks the configured LLM to write the film from the prompt. */
@@ -75,8 +77,7 @@ async function defaultGenerateScreenplay(
   const userPrompt = rejectionReason
     ? `${prompt}\n\nYour previous draft was rejected: ${rejectionReason}\nWrite a corrected screenplay from scratch, not a patch.`
     : prompt;
-  const systemInstruction = shotCount === undefined ? buildDirectorSystemInstruction(spokenAsk) :
-    `${filmGuide()}\n\nWrite a Markdown title and exactly ${shotCount} sections with headers "## SHOT <number> - <title>". Each section uses [VISUAL] to describe what we see happen and may use [ON SCREEN] for its visible words. Voice is disabled. Use no [NARRATION] beats. The shot lengths are supplied externally. Return only the screenplay.`;
+  const systemInstruction = buildDirectorSystemInstruction(spokenAsk, shotCount);
   const direction = cinema ? "\nThis film is cut from shots. A visible change here is a cut, a physical contact or a camera move." : "";
   const channelBrief = channelNote ? `\n\n${channelNote}` : "";
   return generateText(userPrompt, { systemInstruction: systemInstruction + direction + channelBrief, temperature: 0.6 });
@@ -182,10 +183,13 @@ export async function runDirector(
   const approved = gatedSlug ? requireFilmApproval(gatedSlug, request) : undefined;
   const channelDefaults = approved?.channelDefaults ?? (request.channel ? resolveChannelDefaults(request.channel) : undefined);
   const channelNote = channelDefaults ? buildChannelDirectorNote(channelDefaults.profile) : undefined;
-  const timing = request.production?.timeSource;
+  const knownSlug = gatedSlug ?? (request.slug?.trim() || slugify(titleOverride || prompt));
+  // A resumed run goes on with the controls it was saved with, so the draft must follow them too.
+  const production = request.production ?? (request.resume === false ? undefined : savedProductionControls(knownSlug));
+  const timing = production?.timeSource;
   const cinema = approved ? approved.direction === "cinema" :
-    (request.direction ?? request.production?.direction ?? channelDefaults?.direction) === "cinema";
-  const slug = gatedSlug ?? (cinema ? request.slug?.trim() || slugify(titleOverride || prompt) : request.slug);
+    (request.direction ?? production?.direction ?? channelDefaults?.direction) === "cinema";
+  const slug = gatedSlug ?? (cinema ? knownSlug : request.slug);
   const dir = cinema && slug ? packageDir(slug) : undefined;
   const promptPath = dir && path.join(dir, "cinema/director-prompt.txt");
   const screenplayPath = dir && path.join(dir, "script.md");
@@ -195,7 +199,7 @@ export async function runDirector(
     screenplayPath && fs.existsSync(screenplayPath) ? fs.readFileSync(screenplayPath, "utf8") : undefined;
   const drafted = saved && !screenplayIssue(saved) ?
     { screenplay: saved, title: titleFromScreenplay(saved, prompt), attempts: 0 } :
-    await draftScreenplay(prompt, { generateScreenplay, maxAttempts, cinema, channelNote, spokenAsk: request.production?.cta !== "off",
+    await draftScreenplay(prompt, { generateScreenplay, maxAttempts, cinema, channelNote, spokenAsk: production?.cta !== "off",
     shotCount: timing?.kind === "shots" ? timing.seconds.length : undefined });
   const title = titleOverride?.trim() || drafted.title;
 

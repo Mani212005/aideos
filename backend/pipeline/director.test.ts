@@ -11,10 +11,14 @@
 import test, { after, before } from "node:test";
 import assert from "node:assert/strict";
 import fs from "fs";
+import os from "os";
 import path from "path";
 import { buildDirectorSystemInstruction, draftScreenplay, type GenerateScreenplayFn } from "./director";
 import { runFixtureDirector as runDirector } from "../testSupport/fixtureProduction";
 import { readFilm, ROOT, slugify, VIDEOS_DIR, FILMS_DIR } from "./filmStore";
+import { cinemaBrief } from "./cinema";
+import { saveRunState } from "./runState";
+import { renderDesignBrief } from "../designSpec/brief";
 import { filmGuide } from "../filmGuide";
 import { renderLookBrief } from "../lookPlan/brief";
 import { parseFilm } from "../../src/dl/schema";
@@ -213,13 +217,62 @@ test("runDirector: an explicit title overrides the one the screenplay drafts for
   }
 });
 
-test("the film guide reaches the director and both film briefs as text, once", () => {
+test("every brief a film is written, planned, designed or shot from holds the film guide exactly once", () => {
   const film = parseFilm(JSON.parse(fs.readFileSync(path.join(ROOT, "examples/hello-scene/film.json"), "utf8")));
-  for (const prompt of [
-    buildDirectorSystemInstruction(),
-    renderLookBrief(film, []),
-    renderLookBrief({ ...film, direction: "cinema" }, []),
-  ]) assert.equal(prompt.split(filmGuide()).length - 1, 1);
-  assert.match(buildDirectorSystemInstruction(), /last spoken sentence that asks the viewer/);
-  assert.doesNotMatch(buildDirectorSystemInstruction(false), /asks the viewer to do/);
+  const pkg = fs.mkdtempSync(path.join(os.tmpdir(), "aideos-guide-"));
+  try {
+    const briefs: Record<string, string> = {
+      script: buildDirectorSystemInstruction(),
+      "script without a spoken ask": buildDirectorSystemInstruction(false),
+      "script for fixed shot times": buildDirectorSystemInstruction(true, 4),
+      "canvas look": renderLookBrief(film, []),
+      "cinema look": renderLookBrief({ ...film, direction: "cinema" }, []),
+      design: renderDesignBrief(film),
+      cinema: fs.readFileSync(cinemaBrief(pkg, ["long"]), "utf8"),
+    };
+    for (const [name, brief] of Object.entries(briefs)) assert.equal(brief.split(filmGuide()).length - 1, 1, name);
+  } finally {
+    fs.rmSync(pkg, { recursive: true, force: true });
+  }
+});
+
+test("the guide is never silently left out: a missing or empty file stops the run", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "aideos-guide-"));
+  try {
+    const file = path.join(dir, "guide.md");
+    assert.throws(() => filmGuide(file), /film guide/);
+    fs.writeFileSync(file, "<!-- File Description: only a header -->\n");
+    assert.throws(() => filmGuide(file), /film guide/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a resumed film whose ask is switched off is not told to ask for anything", async () => {
+  const slug = `director-resume-${Date.now().toString(36)}`;
+  const state = { slug, title: "Resumed", updatedAt: new Date().toISOString(), stages: [], brollClips: [], outputs: [], production: { cta: "off" as const } };
+  const realFetch = globalThis.fetch;
+  const realKey = process.env.GEMINI_API_KEY;
+  // The writer's instructions, as they leave for the model.
+  const instructionsFor = async (request: { resume?: boolean; production?: { cta: "on" } }): Promise<string> => {
+    let sent = "";
+    globalThis.fetch = async (input, init) => {
+      sent = input instanceof Request ? await input.text() : String(init?.body);
+      return new Response(JSON.stringify({ error: { code: 400, message: "stop here" } }), { status: 400 });
+    };
+    await assert.rejects(() => runDirector({ prompt: "Resumed", slug, ...request }, () => undefined));
+    return sent;
+  };
+  process.env.GEMINI_API_KEY = "test-key";
+  try {
+    saveRunState(state);
+    const ask = /asks the viewer to do/;
+    assert.doesNotMatch(await instructionsFor({}), ask);
+    assert.match(await instructionsFor({ resume: false }), ask);
+    assert.match(await instructionsFor({ production: { cta: "on" } }), ask);
+  } finally {
+    globalThis.fetch = realFetch;
+    if (realKey === undefined) delete process.env.GEMINI_API_KEY; else process.env.GEMINI_API_KEY = realKey;
+    fs.rmSync(path.join(VIDEOS_DIR, slug), { recursive: true, force: true });
+  }
 });
