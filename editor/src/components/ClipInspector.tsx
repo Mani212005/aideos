@@ -13,6 +13,7 @@ import { useState, type KeyboardEvent } from "react";
 import { Link2, Scissors, Trash2, Unlink } from "lucide-react";
 import type { Clip } from "../../../src/dl/layeredSchema";
 import { isSoundtrackClipId } from "../../../src/dl/convertFilm";
+import { stripSpokenMarkup } from "../../../src/dl/spokenMarkup";
 import type {
   AnimationPayload,
   AudioPayload,
@@ -65,7 +66,7 @@ function describeClip(clip: Clip): string {
   switch (clip.kind) {
     case "animation":
       return (
-        (clip.payload as AnimationPayload).scriptText ||
+        stripSpokenMarkup((clip.payload as AnimationPayload).scriptText ?? "") ||
         (clip.payload as AnimationPayload).shotId
       );
     case "audio":

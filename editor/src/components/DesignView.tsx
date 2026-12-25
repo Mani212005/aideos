@@ -11,6 +11,8 @@ import type { Film } from "../../../src/dl/schema";
 import { Badge, Button, EmptyState, Note, Panel, PanelBody, PanelHeader, Skeleton, SkeletonRows, cn } from "./ui";
 import { postDesignAction, useDesignOverview } from "../state/useDesignOverview";
 import { formatTimecode } from "../utils/time";
+import { sceneNumber } from "../utils/sceneName";
+import { stripSpokenMarkup } from "../../../src/dl/spokenMarkup";
 
 // A small picture of one piece of the film's artwork.
 function Thumb({ src, label, className }: { src: string; label: string; className?: string }) {
@@ -93,7 +95,7 @@ export function DesignView({ film, onSelectShot, selectedShotId, topPanel, choic
       id: shot.id,
       startSec,
       endSec: cursor,
-      says: shot.scriptText ?? "",
+      says: stripSpokenMarkup(shot.scriptText ?? ""),
       pictures,
       treatment: planned?.treatment,
       needsFootage: Boolean(shot.needsFootage),
@@ -206,12 +208,12 @@ export function DesignView({ film, onSelectShot, selectedShotId, topPanel, choic
       </div>
 
       <Panel className="min-h-[320px] lg:min-h-0">
-        <PanelHeader title="Shots">
+        <PanelHeader title="Scenes">
           <Badge tone="quiet">{shots.length}</Badge>
         </PanelHeader>
         <PanelBody bare>
           {shots.length === 0 ? (
-            <EmptyState title="No shots." />
+            <EmptyState title="No scenes." />
           ) : (
             <ol className="divide-y divide-line">
               {shots.map((shot) => (
@@ -226,7 +228,7 @@ export function DesignView({ film, onSelectShot, selectedShotId, topPanel, choic
                     )}
                   >
                     <div className="min-w-24 font-mono text-xs leading-tight text-ink-soft">
-                      <div className="max-w-24 break-words font-semibold text-ink">{shot.id}</div>
+                      <div className="max-w-24 break-words font-semibold text-ink">{sceneNumber(film, shot.id)}</div>
                       <div className="whitespace-nowrap tabular-nums">
                         {formatTimecode(shot.startSec)}-{formatTimecode(shot.endSec)}
                       </div>

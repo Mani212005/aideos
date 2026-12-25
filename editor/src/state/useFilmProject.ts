@@ -96,7 +96,8 @@ export interface FilmProject {
   redo: () => void;
   jumpTo: (index: number) => void;
   save: () => Promise<void>;
-  selectFilm: (id: string) => Promise<boolean>;
+  /** Opens another film and answers with it, or null when the open film could not be left or the other not read. */
+  selectFilm: (id: string) => Promise<Film | null>;
   registerFilm: (film: Film) => Promise<boolean>;
   /** Conflict resolution: keep the studio's film and let the next save replace the disk version. */
   keepMine: () => void;
@@ -149,8 +150,21 @@ async function persistFilm(film: Film, baseRev: string | null, closing: boolean)
   }
 }
 
+/** The film a link names (`?film=<id>`), or null. */
+function linkedFilm(): string | null {
+  return new URLSearchParams(window.location.search).get("film");
+}
+
+/** Puts the open film in the address, so the address can be kept, reloaded or sent. The lens after the # stays. */
+function linkFilm(id: string): void {
+  const url = new URL(window.location.href);
+  url.searchParams.set("film", id);
+  window.history.replaceState(null, "", url);
+}
+
 // The pointer is a convenience. A failed update must not discard a successfully opened project.
 async function rememberActiveFilm(id: string, readOnly: boolean): Promise<void> {
+  linkFilm(id);
   try {
     localStorage.setItem("aideos_active_film_id", id);
   } catch (error) {
@@ -543,12 +557,13 @@ export function useFilmProject(initialFilm: Film, knownFilmIds: string[], readOn
 
   /** Load another project, replacing the open film and its history; unsaved edits are saved first, never dropped. */
   const selectFilm = useCallback(
-    async (id: string): Promise<boolean> => {
-      if (!(await settleBeforeLeaving())) return false;
-      if (!(await loadFilm(id, null))) return false;
+    async (id: string): Promise<Film | null> => {
+      if (!(await settleBeforeLeaving())) return null;
+      if (!(await loadFilm(id, null))) return null;
       await rememberActiveFilm(id, readOnly);
-      notify("info", `Opened ${id}`);
-      return true;
+      const opened = filmRef.current;
+      notify("info", `Opened ${opened.title || id}`);
+      return opened;
     },
     [loadFilm, notify, readOnly, settleBeforeLeaving],
   );
@@ -579,11 +594,18 @@ export function useFilmProject(initialFilm: Film, knownFilmIds: string[], readOn
         if (!live || !Array.isArray(ids) || ids.length === 0) return;
         setFilmIds(ids);
 
-        let activeId: string | null = null;
-        try {
-          activeId = localStorage.getItem("aideos_active_film_id");
-        } catch (error) {
-          console.warn("[Studio] Could not read the last film from this browser", error);
+        // A link to one film wins over the film that was open last.
+        let activeId = linkedFilm();
+        if (activeId && !ids.includes(activeId)) {
+          notify("danger", `There is no film "${activeId}" here. The film you had open last is shown.`);
+          activeId = null;
+        }
+        if (!activeId) {
+          try {
+            activeId = localStorage.getItem("aideos_active_film_id");
+          } catch (error) {
+            console.warn("[Studio] Could not read the last film from this browser", error);
+          }
         }
         if (!activeId || !ids.includes(activeId)) {
           try {

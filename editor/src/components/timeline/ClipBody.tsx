@@ -36,7 +36,7 @@ export type ClipPointerMode = "move" | "trim-start" | "trim-end";
 
 export interface ClipBodyProps {
   clip: Clip;
-  /** Clip label shown inside the body, usually the shot id or file name. */
+  /** Clip label shown inside the body, usually the scene or file name. */
   label: string;
   pxPerSec: number;
   laneHeight: number;

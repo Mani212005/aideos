@@ -36,7 +36,7 @@ journey("Non-local Studio keeps Look browsable and explains how to edit locally"
     for (const label of ["Design with agent", "Ask", "Export", "Saved"]) {
       assert.ok(await page.eval(`[...document.querySelectorAll("button")].some(b => b.innerText.trim() === "${label}" && b.matches(":disabled"))`), label);
     }
-    await page.clickButton("beat-02");
+    await page.clickButton("Scene 2");
     assert.equal(await page.eval(`document.querySelector('select[aria-label="Shot"]').value`), "beat-02");
     await page.clickButton("Agent", { exact: true });
     await page.waitFor(`document.querySelector('[role="dialog"]')`, "the Agent sheet");
