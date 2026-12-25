@@ -8,7 +8,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { type LookPerformance, type LookPlan, parseLookPlan } from "./schema";
 import { resolvePackageDir } from "../videoPackageLoader";
-import { availableCharacters } from "./brief";
+import { availableCharacters } from "../characters/library";
 import { formatDurationSec } from "../formatDurationSec";
 
 // Says one performance in plain words: who, which character, what, on which spoken word, and what stays true after.
