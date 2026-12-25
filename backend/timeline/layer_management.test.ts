@@ -273,3 +273,29 @@ test("Regression: setting a property to its current value records no action", ()
   const { actions } = setLayerProperty(film, "layer-video", { hidden: false });
   assert.equal(actions.length, 0, "a no-op toggle must not create an undo step");
 });
+
+test("Regression: the composite keeps stored order for clips sharing a layer", () => {
+  const film = createMockMultiLayerFilm();
+  const stacked: LayeredFilm = {
+    ...film,
+    clips: [
+      ...film.clips,
+      {
+        id: "clip-overlay-a",
+        layerId: "layer-titles",
+        position: 0,
+        start: 0,
+        end: 5,
+        kind: "text",
+        payload: { text: "First", size: "headline" },
+        opacity: 1,
+        volume: 1,
+      },
+    ],
+  };
+
+  const titleIds = getRenderableClipsAtFrame(stacked, 30)
+    .filter((c) => c.layerId === "layer-titles")
+    .map((c) => c.id);
+  assert.deepEqual(titleIds, ["clip-title-top", "clip-overlay-a"]);
+});
