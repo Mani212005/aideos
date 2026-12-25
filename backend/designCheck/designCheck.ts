@@ -62,7 +62,7 @@ import { assessFilmRights } from "../assets/rightsGate";
 import type { DesignFinding, DesignReport, DesignCheckContext } from "./types";
 export type { DesignRule, DesignFinding, DesignReport, DesignCheckContext } from "./types";
 
-/** The locked design-system palette (src/dl/README.md); a film may add its own accent. */
+/** The locked design-system palette; a film may add its own accent. */
 export const LOCKED_PALETTE = ["#0A0A0B", "#F5F5F5", "#8A8A8E", "#635BFF", "#101013"] as const;
 
 /** The design system's default accent, which is only allowed in a scene when it is the film's own accent. */

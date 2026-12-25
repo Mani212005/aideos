@@ -28,7 +28,7 @@ export function registerStudyCommands(program: Command): void {
     .option("--words <file>", "word timings (voiceover_words.json shape) for words per minute of a single reference; otherwise <name>.words.json next to the video is used when it exists")
     .option("--into <film>", "also write design/look.seed.json and design/STUDY_SEED.md into this film package (one reference); never writes look.json and never overwrites a seed")
     .option("--json", "print the bibles as JSON on stdout (progress goes to stderr)")
-    .addHelpText("after", `\nBoundary: ${IP_BOUNDARY}\nA metric is agreed only when two independent methods read it within a stated tolerance; a disagreement is recorded as unresolved and excluded from the seed.\nDocs: docs/STUDY.md`)
+    .addHelpText("after", `\nBoundary: ${IP_BOUNDARY}\nA metric is agreed only when two independent methods read it within a stated tolerance; a disagreement is recorded as unresolved and excluded from the seed.`)
     .action(async (references: string[], options: { name?: string; out?: string; words?: string; into?: string; json?: boolean }) => {
       try {
         // Loaded here so other commands start without the measurement pipeline.
