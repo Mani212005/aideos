@@ -248,7 +248,7 @@ The explainer references, measured on 2026-10-01:
 | stage clears per 30 s | 1.7 | 2.6 | 5.5 |
 | caption coverage | 81% | 0% | 0% |
 | words under 18 px | 51% | 66% | 62% |
-| hard cuts | 0 | 0 | 8 |
+| hard cuts | 0 | 0 | 1 (two panel wipes; read as 8 before 2026-12-25) |
 | gates | all pass | persistence (stage clears), camera, captions, readability fail | persistence, captions, readability fail |
 
 The persistence pixel cutoff is 0.65: A (0.85), selected reference B (0.69), and the captain-
