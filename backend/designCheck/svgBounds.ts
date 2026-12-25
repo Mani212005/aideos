@@ -161,7 +161,7 @@ export function pathPoints(d: string): Array<[number, number]> {
 }
 
 // Reads one numeric attribute, or a fallback when it is missing or not a plain number.
-function num(node: SvgNode, name: string, fallback = 0): number {
+export function num(node: SvgNode, name: string, fallback = 0): number {
   const v = Number.parseFloat(node.attrs[name] ?? "");
   return Number.isFinite(v) ? v : fallback;
 }
