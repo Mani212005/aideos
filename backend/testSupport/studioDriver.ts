@@ -73,7 +73,8 @@ export async function startEditor(videosDir?: string, cwd = EDITOR_DIR): Promise
     cwd,
     stdio: ["ignore", "pipe", "pipe"],
     detached: true,
-    env: { ...environment, ...(videosDir ? { AIDEOS_VIDEOS_DIR: videosDir } : {}) },
+    // See voiceOfChoiceChildEnv: a test that preloads .ts files into this server would deadlock esbuild's worker thread.
+    env: { ...environment, ESBUILD_WORKER_THREADS: "0", ...(videosDir ? { AIDEOS_VIDEOS_DIR: videosDir } : {}) },
   });
   let log = "";
   child.stdout?.on("data", (d) => (log += d));
