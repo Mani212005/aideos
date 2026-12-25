@@ -46,9 +46,18 @@ Not run here: a whole rendered video, a Cinema film and a Studio session.
 
 Whole suites run on CI.
 
-After this table the rule changed once more: a flat ground an agent chose without a reason gets advice, and the owner's own
-word (`aideos vision <film> --ground plain`, or a channel rule with `background=plain`) needs no reason. That part was written
-while the Mac was kept quiet, so only CI ran its checks, and no film was built with it here.
+After this table the rule about reasons was added. Its run, on the final code: the same areas plus vision and MCP, 86 pass, 0 fail;
+`tsc`, editor `tsc -b` and eslint PASS. The same scratch film, built with the real command:
+
+| Who chose the flat ground | Result |
+| --- | --- |
+| an agent, no reason | passes with the advice to write one line as `why` |
+| an agent, with `why` | passes, nothing said |
+| the owner (`background: plain`), flat sheet or no artwork at all | passes, nothing said; the brief says "The owner asked for a plain ground" |
+| the owner, but the artwork paints nothing | the build warns that delivery refuses it |
+
+`aideos vision <film> --ground plain` saves the wish and shows it with the answers. `aideos channel rule <slug> ground "..." --set
+background=plain` saves the rule, and `background=blue` is refused with the two words it accepts.
 
 ## Review findings
 
