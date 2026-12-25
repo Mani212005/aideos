@@ -1,7 +1,7 @@
 /**
  * File Description: The playhead of a native preview. A PreviewController owns the current frame, play and pause, seeking, the loop range and the clock: while playing, the soundtrack (an audio element played through a Web Audio graph) is the master clock, or the page clock when the film has no audio; every animation frame maps the clock to a frame number and tells subscribers. FilmPreviewCanvas draws whatever frame the controller is on, and the shell, the timeline and the caption object read and drive the same controller, so picture, sound and playhead never disagree.
  * Inputs and outputs: play, pause, seek and configuration calls -> frameupdate, play, pause and ended events and the current frame.
- * Used by: editor/src/preview/FilmPreviewCanvas.tsx, editor/src/App.tsx, editor/src/screens/EditStage.tsx, editor/src/components/LookAsk.tsx, editor/src/components/ReelPanel.tsx, editor/src/components/captions/CaptionObject.tsx, editor/journeys/player.tsx.
+ * Used by: editor/src/preview/FilmPreviewCanvas.tsx, editor/src/App.tsx, editor/src/screens/EditStage.tsx, editor/src/components/LookScene.tsx, editor/src/components/ReelPanel.tsx, editor/src/components/captions/CaptionObject.tsx, editor/journeys/player.tsx.
  */
 
 import { useEffect, useRef } from "react";

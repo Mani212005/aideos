@@ -1,5 +1,5 @@
 /**
- * File Description: Look lens for Aideos Studio. One lens, no sub-views. It shows the chosen shot as a picture with the Ask box under it (components/LookAsk.tsx), the footage action for a shot that needs footage, the look plan, the two film-wide choices (accent and background) and the shots with their pictures. The old theme gallery, Styleboard and shot modal are gone: texture, fonts, camera angle and per-shot fields are not director choices here, and an agent changes them through Ask.
+ * File Description: Look lens for Aideos Studio. One lens, no sub-views. It shows the chosen scene playing (components/LookScene.tsx; the chat beside it takes the wishes), the footage action for a shot that needs footage, the look plan, the two film-wide choices (accent and background) and the shots with their pictures. The old theme gallery, Styleboard and shot modal are gone: texture, fonts, camera angle and per-shot fields are not director choices here, and Claude changes them from the chat.
  * Inputs and outputs: film project, accent, chosen shot -> the Look lens; accent and background changes as film commits.
  * Used by: editor/src/App.tsx.
  */
@@ -11,23 +11,26 @@ import { filmDirection } from "../../../src/dl/productionControls";
 import type { BackgroundPreset, Film } from "../../../src/dl/schema";
 import { CinemaLookScout } from "../components/cinema/CinemaLookScout";
 import { DesignView } from "../components/DesignView";
-import { LookAsk } from "../components/LookAsk";
+import { LookScene } from "../components/LookScene";
 import { LookChoices } from "../components/LookChoices";
 import { LookFootage } from "../components/LookFootage";
-import { Button, Panel, PanelBody, type NoteTone } from "../components/ui";
+import { Button, Panel, PanelBody } from "../components/ui";
 
 export interface LookStageProps {
   film: Film;
   commit: (next: Film, label: string) => void;
   accent: string;
   onAccentChange: (color: string) => void;
-  notify: (tone: NoteTone, text: string) => number;
+  /** Moves the playhead of the film to a scene, so the chat speaks about the scene chosen here. */
+  onShowScene: (shotId: string) => void;
+  /** Changes when the saved film or its artwork does, so the small pictures are drawn again. */
+  pictureVersion: string;
 }
 
-/** The Look lens: picture, Ask, look plan, accent, background and the shots. */
-export function LookStage({ film, commit, accent, onAccentChange, notify }: LookStageProps) {
+/** The Look lens: the chosen scene, look plan, accent, background and the shots. */
+export function LookStage({ film, commit, accent, onAccentChange, onShowScene, pictureVersion }: LookStageProps) {
   const readOnly = useStudioReadOnly();
-  // The shot that Ask applies to. It follows the shot list and the Shot select.
+  // The scene that plays. It follows the scene list and the select.
   const [shotId, setShotId] = useState(film.shots[0]?.id ?? "");
   const [scoutOpen, setScoutOpen] = useState(false);
   const [cinemaAvailable, setCinemaAvailable] = useState(false);
@@ -50,6 +53,10 @@ export function LookStage({ film, commit, accent, onAccentChange, notify }: Look
   useEffect(() => {
     if (!film.shots.some((s) => s.id === shotId)) setShotId(film.shots[0]?.id ?? "");
   }, [film.shots, shotId]);
+  const chooseScene = (id: string) => {
+    setShotId(id);
+    onShowScene(id);
+  };
   // Sets the film background as one undo step.
   const setBackground = (background: BackgroundPreset) => {
     commit({ ...film, theme: { ...(film.theme ?? {}), background } }, "Change background");
@@ -59,11 +66,12 @@ export function LookStage({ film, commit, accent, onAccentChange, notify }: Look
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
       <DesignView
         film={film}
-        onSelectShot={setShotId}
+        onSelectShot={chooseScene}
+        pictureVersion={pictureVersion}
         selectedShotId={shotId}
         topPanel={
           <>
-            <LookAsk film={film} shotId={shotId} onShotChange={setShotId} notify={notify} />
+            <LookScene film={film} shotId={shotId} onShotChange={chooseScene} />
             {!readOnly ? <LookFootage film={film} shotId={shotId} commit={commit} /> : null}
           </>
         }

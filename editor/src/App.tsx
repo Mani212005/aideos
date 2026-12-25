@@ -31,7 +31,7 @@ import { LensBar } from "./components/shell/LensBar";
 import { FilmsHome } from "./components/shell/FilmsHome";
 import { AgentSheet } from "./components/shell/AgentSheet";
 import { clock, FilmChat } from "./components/chat/FilmChat";
-import { describeSelection, sceneAt } from "./components/chat/filmWords";
+import { describeSelection, sceneAt, sceneStart } from "./components/chat/filmWords";
 import { VoiceBoothModal } from "./components/VoiceBoothModal";
 import { Signal } from "./screens/Signal";
 import { ScriptStage } from "./screens/ScriptStage";
@@ -173,6 +173,15 @@ function Studio({ stage, setStage }: { stage: View | null; setStage: (view: View
       preview.seekToFrame(clamped);
     },
     [deliveredFrames, preview],
+  );
+
+  /** Moves the playhead to the start of a scene. */
+  const showScene = useCallback(
+    (shotId: string) => {
+      const start = sceneStart(film, shotId);
+      if (start !== null) seekFrame(start);
+    },
+    [film, seekFrame],
   );
 
   /** Toggle preview playback from anywhere in the shell. */
@@ -455,7 +464,8 @@ function Studio({ stage, setStage }: { stage: View | null; setStage: (view: View
                         commit={commit}
                         accent={accent}
                         onAccentChange={setAccent}
-                        notify={notify}
+                        onShowScene={showScene}
+                        pictureVersion={`${project.lastSavedAt ?? 0} ${pictureVersion}`}
                       />
                     )}
                     {stage === "cut" && (

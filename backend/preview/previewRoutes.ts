@@ -1,5 +1,5 @@
 /**
- * File Description: The Studio's native preview routes. `POST /api/preview/session` opens a preview session of the film as the editor shows it (or answers why the native renderer cannot draw it yet), `GET /api/preview/frame` returns one frame as PNG (lossless, the export's pixels) or a scaled JPEG with the drawn caption cards in the `X-Aideos-Frame` header, `GET /api/preview/frames` draws a run of frames in parallel for playback (a 4-byte length, a JSON index, then the images back to back), `GET /api/preview/audio` streams a session's mixed soundtrack (keyed by its audio content, so visual edits never reload it) with range support, `GET /api/preview/picture` returns the small still of a saved film for the films list (204 when it cannot be drawn here), and `POST /api/preview/caption-widths` measures caption words in the font that draws them. One preview engine (and one native worker) serves the whole server process and is removed when it exits.
+ * File Description: The Studio's native preview routes. `POST /api/preview/session` opens a preview session of the film as the editor shows it (or answers why the native renderer cannot draw it yet), `GET /api/preview/frame` returns one frame as PNG (lossless, the export's pixels) or a scaled JPEG with the drawn caption cards in the `X-Aideos-Frame` header, `GET /api/preview/frames` draws a run of frames in parallel for playback (a 4-byte length, a JSON index, then the images back to back), `GET /api/preview/audio` streams a session's mixed soundtrack (keyed by its audio content, so visual edits never reload it) with range support, `GET /api/preview/picture` returns a small still of a saved film, or with `scene` of one scene (204 when it cannot be drawn here), and `POST /api/preview/caption-widths` measures caption words in the font that draws them. One preview engine (and one native worker) serves the whole server process and is removed when it exits.
  * Inputs and outputs: an HTTP request on /api/preview/* -> JSON, image bytes or audio bytes; any other URL -> false (not handled).
  * Used by: editor/vite.config.ts (the Studio server's API middleware, local and hosted).
  */
@@ -142,11 +142,11 @@ export function handlePreviewRoute(req: IncomingMessage, res: ServerResponse, ur
       deps.sendJson(res, 400, { error: "Expected the id of a film" });
       return true;
     }
-    // The list shows its plain icon for a film without a picture, so that is an empty answer and not an error.
+    // The page has something else to show for a film without a picture, so that is an empty answer and not an error.
     void Promise.resolve()
       .then(() => {
         const stored = readStoredFilm(id);
-        return stored && filmPicture(stored.film, stored.rev, { engine, cinema, abandoned: () => res.destroyed });
+        return stored && filmPicture(stored.film, stored.rev, params.get("scene") ?? undefined, { engine, cinema, abandoned: () => res.destroyed });
       })
       .catch((error) => {
         console.warn(`[Preview] No picture of ${id}`, error);

@@ -32,8 +32,8 @@ journey("Non-local Studio keeps Look browsable and explains how to edit locally"
     await page.waitFor(`document.querySelector('[data-preview-state="error"], [data-preview-state="unsupported"]')`, "the refused preview");
     assert.match(await page.eval<string>("document.body.innerText"), /Read-only/);
     assert.doesNotMatch(await page.eval<string>("document.body.innerText"), /Retry|Origin is not allowed/);
-    assert.ok(await page.eval(`document.querySelector('input[aria-label="Ask"]:disabled') !== null`));
-    for (const label of ["Design with agent", "Ask", "Export", "Saved"]) {
+    assert.equal(await page.eval(`document.querySelector('input[aria-label="Ask"]')`), null, "Look has a second box to ask in");
+    for (const label of ["Design with agent", "Export", "Saved"]) {
       assert.ok(await page.eval(`[...document.querySelectorAll("button")].some(b => b.innerText.trim() === "${label}" && b.matches(":disabled"))`), label);
     }
     await page.clickButton("Scene 2");

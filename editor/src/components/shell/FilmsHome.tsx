@@ -4,12 +4,12 @@
  * Used by: editor/src/App.tsx.
  */
 
-import { useState } from "react";
 import { ChevronRight, Film as FilmIcon } from "lucide-react";
 import { useStudioReadOnly } from "../../state/studioAccess";
 import type { Film } from "../../../../src/dl/schema";
 import { useFilmStates } from "../../state/useFilmStates";
 import { Card, Panel, Skeleton, cn } from "../ui";
+import { FilmPicture } from "../FilmPicture";
 import { StateChip } from "../StateChip";
 import { StartBox } from "./StartBox";
 
@@ -20,28 +20,7 @@ export interface FilmsHomeProps {
   onStarted: (film: Film) => Promise<boolean>;
 }
 
-/** A small still of the film; its plain icon where no picture can be made. The revision asks again when the film changed. */
-function FilmPicture({ id, rev, open }: { id: string; rev?: string; open: boolean }) {
-  const [missing, setMissing] = useState<string | null>(null);
-  const readOnly = useStudioReadOnly();
-  const box = "aspect-video w-24 shrink-0 overflow-hidden rounded-md min-[1161px]:w-32";
-  if (readOnly || !rev || missing === rev) {
-    return (
-      <span aria-hidden className={cn(box, "grid place-items-center", open ? "bg-select text-select-ink" : "bg-sunken text-ink-soft group-hover:text-select")}>
-        <FilmIcon className="h-5 w-5" />
-      </span>
-    );
-  }
-  return (
-    <img
-      src={`/api/preview/picture?film=${encodeURIComponent(id)}&rev=${encodeURIComponent(rev)}`}
-      alt=""
-      loading="lazy"
-      onError={() => setMissing(rev)}
-      className={cn(box, "bg-sunken object-cover")}
-    />
-  );
-}
+const PICTURE_BOX = "aspect-video w-24 shrink-0 overflow-hidden rounded-md min-[1161px]:w-32";
 
 /** Pair the story composer with a responsive library of the real film packages. */
 export function FilmsHome({ filmIds, openId, onOpen, onStarted }: FilmsHomeProps) {
@@ -89,7 +68,17 @@ export function FilmsHome({ filmIds, openId, onOpen, onStarted }: FilmsHomeProps
                   }}
                   className="group flex items-center gap-2 p-3 hover:border-select hover:bg-select-tint min-[1161px]:gap-3 min-[1161px]:p-4"
                 >
-                  <FilmPicture id={id} rev={load?.rev} open={id === openId} />
+                  <FilmPicture
+                    filmId={id}
+                    version={load?.rev}
+                    alt=""
+                    className={PICTURE_BOX}
+                    fallback={
+                      <span aria-hidden className={cn(PICTURE_BOX, "grid place-items-center", id === openId ? "bg-select text-select-ink" : "bg-sunken text-ink-soft group-hover:text-select")}>
+                        <FilmIcon className="h-5 w-5" />
+                      </span>
+                    }
+                  />
                   <span className="line-clamp-2 min-w-0 flex-1 text-base font-semibold" title={id}>{title}</span>
                   {!load || load.status === "loading" ? <Skeleton className="h-5 w-14" /> : null}
                   {load?.status === "ready" ? <StateChip state={load.state} /> : null}
