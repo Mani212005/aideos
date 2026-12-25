@@ -10,7 +10,7 @@
 
 import { parseSvgDocument, type SvgNode } from "../../src/dl/scene/svgDocument";
 import type { RgbaImage } from "../pictures/png";
-import { apply, IDENTITY, multiply, NON_DRAWING_TAGS, numbers, parseTransform, styleValue, type Affine, type Box } from "./svgBounds";
+import { apply, multiply, NON_DRAWING_TAGS, num, numbers, parseTransform, styleValue, type Affine, type Box } from "./svgBounds";
 
 /** The largest image side drawn, so a huge ground cannot exhaust memory (larger grounds are drawn at a lower resolution). */
 const MAX_SIDE = 4096;
@@ -20,12 +20,6 @@ interface Shape {
   rings: Array<Array<[number, number]>>;
   rgb: [number, number, number];
   alpha: number;
-}
-
-// Reads a numeric attribute, or a fallback.
-function num(node: SvgNode, name: string, fallback = 0): number {
-  const v = Number.parseFloat(node.attrs[name] ?? "");
-  return Number.isFinite(v) ? v : fallback;
 }
 
 // Reads a solid colour as 0 to 255 channels; gradients, patterns and unknown paints give null (not drawn).
@@ -172,7 +166,7 @@ export function rasterizeSvgGround(svgText: string, box: Box, pxPerUnit: number,
   const width = Math.max(1, Math.round((box.x1 - box.x0) * scale)), height = Math.max(1, Math.round((box.y1 - box.y0) * scale));
   const image: RgbaImage = { width, height, rgba: new Uint8Array(width * height * 4) };
   for (let p = 0; p < width * height; p++) image.rgba.set([...canvas, 255], p * 4);
-  const toPx: Affine = multiply({ a: scale, b: 0, c: 0, d: scale, e: -box.x0 * scale, f: -box.y0 * scale }, IDENTITY);
+  const toPx: Affine = { a: scale, b: 0, c: 0, d: scale, e: -box.x0 * scale, f: -box.y0 * scale };
   const doc = parseSvgDocument(svgText);
   const visit = (node: SvgNode, m: Affine, paint: { fill: string; stroke: string; strokeWidth: number; opacity: number; fillOpacity: number }) => {
     if (NON_DRAWING_TAGS.has(node.tag) || node.attrs.display === "none" || node.attrs.visibility === "hidden") return;
