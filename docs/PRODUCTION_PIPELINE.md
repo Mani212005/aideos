@@ -459,7 +459,7 @@ any silence strictly inside a sentence exceeds `0.35 s`, and (2) `checkNarration
 (`backend/narrationPronunciation.ts`, `backend/narrationTranscribe.py`) transcribes the final WAV offline with local
 Whisper (`$AIDEOS_STT_PYTHON` or `python3`; headless build hosts have no audio output, so offline speech recognition is
 how every lexicon word is verified before delivery) and fails with `PronunciationCheckError` if any lexicon word is
-misheard or missing (a missing local Whisper engine fails plainly naming `AIDEOS_STT_PYTHON`; `AIDEOS_PRONUNCIATION_CHECK=off`
+misheard or missing, or any script line is missing, cut off or said twice, when a second listen to just that line agrees (see [NATURAL_NARRATION.md](NATURAL_NARRATION.md); a missing local Whisper engine fails plainly naming `AIDEOS_STT_PYTHON`; `AIDEOS_PRONUNCIATION_CHECK=off`
 turns the check off and is recorded as `disabled`; the speechless tone backend is recorded as `not_applicable`). Cleanup that
 changes the narration length by more than 0.05 s fails, and the narration is published to `voiceover.wav` only after cleanup
 and both checks pass; the Studio `/api/generate-voiceover` route runs the same `verifyAndPublishNarration` step and returns its
