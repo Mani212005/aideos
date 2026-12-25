@@ -13,7 +13,7 @@ import { NO_CHANNEL, VISION_QUESTIONS, VOICE_ANSWERS, YOU_DECIDE, parseVisionAns
 import { listChannelProfiles } from "../channels/store";
 import { writeJsonAtomic } from "../designSpec/buildRecord";
 import { errorMessage, isFileNotFound } from "../fsErrors";
-import { FILM_ID, packageDir } from "../pipeline/filmStore";
+import { FILM_ID, hasFilm, packageDir } from "../pipeline/filmStore";
 import { ProductionError } from "../pipeline/types";
 import type { TtsBackendName } from "../tts";
 
@@ -71,7 +71,7 @@ export function saveVision(slug: string, answers: Partial<Record<keyof VisionAns
 // Stops a new film until the owner was asked. A film made before the vision step existed goes on without one.
 export function requireVision(slug: string): FilmVision | undefined {
   const vision = readVision(slug);
-  const startedBefore = ["film.json", "run-state.json"].some((file) => fs.existsSync(path.join(packageDir(slug), file)));
+  const startedBefore = hasFilm(slug) || fs.existsSync(path.join(packageDir(slug), "run-state.json"));
   if (vision || startedBefore) return vision;
   throw new ProductionError("intake", `needs_vision: nobody asked the owner what "${slug}" should be, so it cannot start. ` +
     `Ask the owner these questions in one message:\n${questionList()}\n` +
