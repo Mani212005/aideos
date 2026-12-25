@@ -25,7 +25,7 @@ import { buildReel, compileReel } from "./build";
 import { deliverReel } from "./writer";
 import { assertReelCap, reelForRender, reelSourceFingerprint } from "./store";
 import { ProductionError } from "../pipeline/types";
-import { runProduction } from "../pipeline/run";
+import { runFixtureProduction as runProduction } from "../testSupport/fixtureProduction";
 import { setMockShotVisualHandler, clearMockShotVisualHandler } from "../jev";
 import { buildDesign } from "../designSpec/build";
 import { emitRenderIr, type Measurer } from "../renderIr/emit";

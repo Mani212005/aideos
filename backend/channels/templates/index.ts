@@ -1,12 +1,14 @@
 /**
- * File Description: Repo-safe built-in channel profile templates (multi-style-lab, watercolor-horror, tech-explainer) with zero personal accounts or credentials.
+ * File Description: Repo-safe built-in channel profile templates (multi-style-lab, watercolor-horror, tech-explainer) with zero personal accounts or credentials. A template's default lens is always one that renders, and its default recipe is one of the tested style recipes.
  * Inputs and outputs: Channel slug, template ID, and optional user overrides -> validated ChannelProfile ready to save locally.
  * Used by: backend/channels/store.ts, backend/channels/cli.ts, backend/channels/channels.test.ts.
  */
 
+import { findStyleRecipe } from "../../../src/styleRecipes";
 import {
   CHANNEL_LENSES,
   CHANNEL_SCHEMA_VERSION,
+  CHANNEL_STUB_LENSES,
   CHANNEL_TEMPLATE_IDS,
   assertValidChannelSlug,
   parseChannelProfile,
@@ -19,6 +21,7 @@ export interface ChannelInitOverrides {
   displayName?: string;
   description?: string;
   defaultLens?: ChannelProfile["visual"]["defaultLens"];
+  defaultRecipe?: ChannelProfile["visual"]["defaultRecipe"];
   cadence?: ChannelProfile["visual"]["cadence"];
   darkroomPreset?: ChannelProfile["visual"]["darkroomPreset"];
   voiceProvider?: ChannelProfile["audio"]["voiceProvider"];
@@ -45,11 +48,13 @@ const CHANNEL_TEMPLATES: Record<ChannelTemplateId, TemplateBody> = {
     identityMode: "multi-style-lab",
     description: "Experimental lab channel where each film picks its own visual world, lens, and craft style.",
     visual: {
-      defaultLens: "miniature-set",
+      // live-stage, not the miniature-set stub: the default must be a lens that renders.
+      defaultLens: "live-stage",
       allowedLenses: [...CHANNEL_LENSES],
       cadence: "cinema-30",
       darkroomPreset: "35mm-warm",
       visualBibleDir: "visual-bible",
+      defaultRecipe: "swiss-poster",
     },
     audio: {
       voiceProvider: "vcd",
@@ -108,6 +113,7 @@ const CHANNEL_TEMPLATES: Record<ChannelTemplateId, TemplateBody> = {
       cadence: "cinema-30",
       darkroomPreset: "clean",
       visualBibleDir: "visual-bible",
+      defaultRecipe: "canvas-smooth-dark",
     },
     audio: {
       voiceProvider: "vcd",
@@ -158,9 +164,21 @@ export function createProfileFromTemplate(
   const validSlug = assertValidChannelSlug(slug);
   const base = CHANNEL_TEMPLATES[templateId];
   const defaultLens = overrides.defaultLens ?? base.visual.defaultLens;
+  if (CHANNEL_STUB_LENSES.includes(defaultLens)) {
+    throw new Error(
+      `Lens "${defaultLens}" is a stub that always throws, so it cannot be a channel's default lens. ` +
+        `Choose live-stage, expressive-2d or painters-desk; it can stay in the allowed lenses.`,
+    );
+  }
   const allowedLenses = base.visual.allowedLenses.includes(defaultLens)
     ? [...base.visual.allowedLenses]
     : [defaultLens, ...base.visual.allowedLenses];
+  const requestedRecipe = overrides.defaultRecipe ?? base.visual.defaultRecipe;
+  const recipe = requestedRecipe ? findStyleRecipe(requestedRecipe) : undefined;
+  if (overrides.defaultRecipe && recipe && !allowedLenses.includes(recipe.channelLens)) {
+    throw new Error(`Recipe "${recipe.id}" needs the "${recipe.channelLens}" lens, which this channel does not allow.`);
+  }
+  const defaultRecipe = recipe && allowedLenses.includes(recipe.channelLens) ? recipe.id : undefined;
 
   return parseChannelProfile({
     schema: CHANNEL_SCHEMA_VERSION,
@@ -174,6 +192,7 @@ export function createProfileFromTemplate(
       cadence: overrides.cadence ?? base.visual.cadence,
       darkroomPreset: overrides.darkroomPreset ?? base.visual.darkroomPreset,
       visualBibleDir: base.visual.visualBibleDir,
+      ...(defaultRecipe ? { defaultRecipe } : {}),
     },
     audio: {
       voiceProvider: overrides.voiceProvider ?? base.audio.voiceProvider,

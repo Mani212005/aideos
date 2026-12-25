@@ -48,6 +48,12 @@ export interface ProductionRequest {
   channel?: string;
   /** Cinema exports require explicit consent even for direct programmatic callers. */
   finalExport?: boolean;
+  /**
+   * Skips the owner approval gate (backend/filmApproval/record.ts). Only repo-owned fixture films set it: tests,
+   * journeys, the release sample and the studio smoke. The CLI and the MCP server never set or expose it, so every
+   * film they author needs the owner's approved channel, style recipe and music first.
+   */
+  exemptFromOwnerApproval?: boolean;
   /** Narration script or Claude screenplay. The primary input. */
   script: string;
   /** Human-readable title; also the source of the package slug when none is given. */

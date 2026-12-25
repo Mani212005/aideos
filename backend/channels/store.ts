@@ -1,7 +1,7 @@
 /**
- * File Description: Local private channel profile store rooted at ~/.aideos/channels/ (with AIDEOS_CHANNELS_DIR override) plus pipeline/review default resolvers.
+ * File Description: Local private channel profile store rooted at ~/.aideos/channels/ (with AIDEOS_CHANNELS_DIR override) plus pipeline/review default resolvers, the lens a channel really uses (never a stub), and the tested style recipes a channel allows and proposes by default.
  * Inputs and outputs: Channel slugs and template options -> stored channel.json files, ChannelProfile listings, and resolved pipeline/review defaults.
- * Used by: backend/channels/cli.ts, backend/pipeline/run.ts, backend/pipeline/director.ts, backend/review/review.ts, scripts/render_active.ts.
+ * Used by: backend/channels/cli.ts, backend/pipeline/run.ts, backend/pipeline/director.ts, backend/review/review.ts, scripts/render_active.ts, backend/filmApproval/record.ts.
  */
 
 import fs from "node:fs";
@@ -11,9 +11,13 @@ import type { FilmDirection } from "../../src/dl/productionControls";
 import { environment } from "../env";
 import type { ProductionFormat } from "../pipeline/types";
 import type { TtsBackendName } from "../tts";
+import { STYLE_RECIPES, findStyleRecipe, type StyleRecipe } from "../../src/styleRecipes";
 import {
+  CHANNEL_FALLBACK_LENS,
+  CHANNEL_STUB_LENSES,
   assertValidChannelSlug,
   parseChannelProfile,
+  type ChannelLens,
   type ChannelProfile,
   type ChannelTemplateId,
 } from "./schema";
@@ -30,6 +34,12 @@ export interface ResolvedChannelDefaults {
   direction?: FilmDirection;
   allowSilencePauses: boolean;
   silenceToleranceSec: number;
+  /** The lens the channel really uses: its saved default, or live-stage when the saved default is a stub. */
+  lens: ChannelLens;
+  /** The tested recipe a film on this channel is proposed with by default, or null when the channel allows none (the legacy channel default). */
+  defaultRecipe: StyleRecipe | null;
+  /** Plain-language notices about the profile (for example a saved stub default lens that was replaced). */
+  notices: string[];
 }
 
 /** Result returned when initializing a channel folder on disk. */
@@ -128,16 +138,52 @@ export function initChannelProfile(
   return { profile, channelDir, profilePath, visualBibleDir };
 }
 
+// Returns the lens a channel really uses: a saved stub default (an older multi-style-lab profile) falls back to live-stage.
+export function effectiveChannelLens(profile: ChannelProfile): { lens: ChannelLens; notice?: string } {
+  const saved = profile.visual.defaultLens;
+  if (!CHANNEL_STUB_LENSES.includes(saved)) return { lens: saved };
+  return {
+    lens: CHANNEL_FALLBACK_LENS,
+    notice:
+      `channel "${profile.slug}" names "${saved}" as its default lens, a stub that always throws; using "${CHANNEL_FALLBACK_LENS}" instead. ` +
+      `Fix the profile with: aideos channel init ${profile.slug} --template <template> --lens ${CHANNEL_FALLBACK_LENS} --force`,
+  };
+}
+
+// Lists the tested recipes a channel allows: those whose lens is in the channel's allowed lenses.
+export function channelAllowedRecipes(profile: ChannelProfile): StyleRecipe[] {
+  return STYLE_RECIPES.filter((recipe) => profile.visual.allowedLenses.includes(recipe.channelLens));
+}
+
+// Returns the direction a lens renders through: the live stage is canvas, every other visual world is shot-directed Cinema.
+function lensDirection(lens: ChannelLens): FilmDirection {
+  return lens === "live-stage" ? "canvas" : "cinema";
+}
+
+// Returns the channel's default recipe: its saved default when allowed, else the first allowed recipe in the direction
+// of the channel's effective lens, else the first allowed recipe, else null (the channel allows none).
+export function channelDefaultRecipe(profile: ChannelProfile): StyleRecipe | null {
+  const allowed = channelAllowedRecipes(profile);
+  const saved = profile.visual.defaultRecipe ? findStyleRecipe(profile.visual.defaultRecipe) : undefined;
+  if (saved && allowed.includes(saved)) return saved;
+  const direction = lensDirection(effectiveChannelLens(profile).lens);
+  return allowed.find((recipe) => recipe.direction === direction) ?? allowed[0] ?? null;
+}
+
 // Resolves a channel slug into concrete defaults for production, rendering, and review silence gates.
 export function resolveChannelDefaults(slug: string): ResolvedChannelDefaults {
   const profile = loadChannelProfile(slug);
   const channelDir = resolveChannelDir(profile.slug);
   const visualBiblePath = path.join(channelDir, profile.visual.visualBibleDir ?? "visual-bible");
   const defaultFormat: ProductionFormat = profile.format.defaultAspect === "9:16" ? "reel" : "long";
+  const { lens, notice } = effectiveChannelLens(profile);
+  const savedRecipe = profile.visual.defaultRecipe ? findStyleRecipe(profile.visual.defaultRecipe) : undefined;
 
-  // Non-live-stage visual worlds opt into shot-directed Cinema direction by default unless caller overrides.
-  const direction: FilmDirection | undefined =
-    profile.visual.defaultLens === "live-stage" ? undefined : "cinema";
+  // A saved default recipe names its own direction; otherwise non-live-stage visual worlds opt into shot-directed
+  // Cinema direction by default unless the caller overrides.
+  const direction: FilmDirection | undefined = savedRecipe
+    ? savedRecipe.direction === "cinema" ? "cinema" : undefined
+    : lensDirection(lens) === "cinema" ? "cinema" : undefined;
 
   return {
     profile,
@@ -149,6 +195,9 @@ export function resolveChannelDefaults(slug: string): ResolvedChannelDefaults {
     direction,
     allowSilencePauses: profile.audio.allowSilencePauses,
     silenceToleranceSec: profile.qualityRubric.minSilenceToleranceSec,
+    lens,
+    defaultRecipe: channelDefaultRecipe(profile),
+    notices: notice ? [notice] : [],
   };
 }
 
@@ -159,7 +208,7 @@ export function buildChannelDirectorNote(profile: ChannelProfile): string {
     : "Keep narration pacing tight with no long dead-air gaps.";
   return [
     `Channel profile: ${profile.displayName} (${profile.slug}, mode: ${profile.identityMode}).`,
-    `Visual defaults: lens=${profile.visual.defaultLens}, cadence=${profile.visual.cadence}, darkroom=${profile.visual.darkroomPreset}.`,
+    `Visual defaults: lens=${effectiveChannelLens(profile).lens}, cadence=${profile.visual.cadence}, darkroom=${profile.visual.darkroomPreset}.`,
     `Audio defaults: pacing=${profile.audio.pacingMode}, mood=${profile.audio.musicMood}. ${pauseNote}`,
     `Target format: ${profile.format.defaultAspect}, ~${profile.format.targetDurationSec}s. Art sourcing: ${profile.artSourcing.mode}.`,
   ].join("\n");
@@ -180,6 +229,8 @@ export function formatChannelDetail(profile: ChannelProfile, profilePath: string
     `  path: ${profilePath}`,
     `  identity: ${profile.identityMode}${profile.description ? ` - ${profile.description}` : ""}`,
     `  visual: lens=${profile.visual.defaultLens} (allowed: ${profile.visual.allowedLenses.join(", ")}), cadence=${profile.visual.cadence}, darkroom=${profile.visual.darkroomPreset}`,
+    ...(effectiveChannelLens(profile).notice ? [`  warning: ${effectiveChannelLens(profile).notice}`] : []),
+    `  style recipes: default=${channelDefaultRecipe(profile)?.id ?? "legacy channel default"} (allowed: ${channelAllowedRecipes(profile).map((r) => r.id).join(", ") || "none of the tested recipes"})`,
     `  audio: ${profile.audio.voiceProvider}:${profile.audio.voiceId}, pacing=${profile.audio.pacingMode}, allowSilencePauses=${profile.audio.allowSilencePauses}, mood=${profile.audio.musicMood}`,
     `  art sourcing: ${profile.artSourcing.mode}${profile.artSourcing.optionalApiProvider ? ` (${profile.artSourcing.optionalApiProvider})` : ""}`,
     `  format: ${profile.format.defaultAspect}, target=${profile.format.targetDurationSec}s`,

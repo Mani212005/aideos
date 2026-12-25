@@ -21,11 +21,28 @@ Channel profiles live in one private local folder:
 
 AIDeos ships three repo-safe starter templates under `backend/channels/templates/`:
 
-| Template | Identity mode | Default lens | Cadence | Pacing mode | Silence pauses | Default aspect |
-| --- | --- | --- | --- | --- | --- | --- |
-| `multi-style-lab` | `multi-style-lab` | `miniature-set` | `cinema-30` | `kinetic-narration` | `false` | `9:16` |
-| `watercolor-horror` | `signature-world` | `painters-desk` | `on-2s` | `atmospheric-silence` | `true` (up to `4.5s`) | `9:16` |
-| `tech-explainer` | `series` | `live-stage` | `cinema-30` | `kinetic-narration` | `false` | `16:9` |
+| Template | Identity mode | Default lens | Default style recipe | Cadence | Pacing mode | Silence pauses | Default aspect |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `multi-style-lab` | `multi-style-lab` | `live-stage` | `swiss-poster` | `cinema-30` | `kinetic-narration` | `false` | `9:16` |
+| `watercolor-horror` | `signature-world` | `painters-desk` | legacy channel default | `on-2s` | `atmospheric-silence` | `true` (up to `4.5s`) | `9:16` |
+| `tech-explainer` | `series` | `live-stage` | `canvas-smooth-dark` | `cinema-30` | `kinetic-narration` | `false` | `16:9` |
+
+`miniature-set` is a stub lens that always throws, so it can never be a channel's default lens: `aideos channel init`
+refuses it, and a profile saved before this rule (an older `multi-style-lab` channel) resolves to `live-stage` with a
+warning in `aideos channel show` and in the run. It can stay in `allowedLenses`.
+
+A channel allows the tested style recipes whose lens is in its `allowedLenses` (all three need `live-stage`), and
+`visual.defaultRecipe` names the one a film is proposed with when none is given. Without a saved default, a film is
+proposed the first allowed recipe in the direction of the channel's lens (`live-stage` is canvas, so an older
+`multi-style-lab` profile gets `canvas-smooth-dark`). See
+[Film approval](PRODUCTION_PIPELINE.md#film-approval-channel-style-and-music).
+
+A channel that allows none of the tested recipes (for example `watercolor-horror`, whose lenses are `painters-desk` and
+`darkroom`) stays usable: `aideos approval propose <film> --channel <slug>` proposes the **legacy channel default**, a
+record with no recipe that keeps the channel's own lens and defaults (shot-directed `cinema` direction for a
+non-`live-stage` lens, with `engine-score` music). The owner approves it with the same interactive
+`aideos approval approve <film>`; an agent can propose it but never approve it. It is proposed only for such a channel:
+a channel that allows a tested recipe must pick one, and a legacy record stops fitting once the channel allows one.
 
 Every template defaults `artSourcing.mode` to `agent-handover` so agents supply artwork and clips with zero mandatory paid API keys. Channels can optionally switch to `agent-plus-api` with an explicit `optionalApiProvider`.
 
@@ -55,7 +72,8 @@ aideos channel init nocturnal-tales --template watercolor-horror --allow-silence
 Optional overrides on `aideos channel init`:
 
 - `--name <displayName>`, `--description <text>`
-- `--lens <live-stage|expressive-2d|miniature-set|painters-desk|darkroom>`
+- `--lens <live-stage|expressive-2d|miniature-set|painters-desk|darkroom>` (`miniature-set` is refused as the default)
+- `--recipe <swiss-poster|obsidian-blueprint|canvas-smooth-dark>` (the default tested style recipe; it needs its lens in `allowedLenses`)
 - `--cadence <smooth-60|cinema-30|on-2s|on-3s>`
 - `--darkroom <clean|35mm-warm|watercolor-paper|noir-grain|chalk-board>`
 - `--voice-provider <vcd|kokoro|google|say|tone>`, `--voice <voiceId>`
@@ -67,6 +85,8 @@ Optional overrides on `aideos channel init`:
 
 ## Using `--channel <slug>` in Production, Render, and Review
 
+A film's channel is part of its owner approval record (`aideos approval propose <film> --channel <slug>`); a run
+refuses to author a film until the owner approved it, and `--channel` on a run must match the approved channel.
 Pass `--channel <slug>` to flow channel defaults into a run:
 
 ```bash
@@ -81,6 +101,7 @@ What `--channel` sets when the caller does not override it explicitly:
 
 - **Voice**: `audio.voiceProvider` and `audio.voiceId`
 - **Format**: `format.defaultAspect` (`9:16` -> `reel`, `16:9` -> `long`)
-- **Direction**: non-`live-stage` lenses default to shot-directed `cinema` direction
+- **Direction**: the approved style recipe fixes the direction; for a run exempt from approval (repo fixtures), a saved
+  `defaultRecipe` names it, else non-`live-stage` lenses default to shot-directed `cinema` direction
 - **Director brief**: `aideos direct` appends the channel's lens, cadence, darkroom, pacing, and art-sourcing brief to the LLM director system instruction
 - **Atmospheric silence tolerance**: when `audio.allowSilencePauses` is `true`, review gates (`narration-flow` and `pacing` dead-air checks) and delivered-output silence warnings widen their allowed silence window up to `qualityRubric.minSilenceToleranceSec` instead of rejecting deliberate horror or dramatic pauses. Longer stalls beyond `minSilenceToleranceSec` still fail the gate.

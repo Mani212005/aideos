@@ -184,6 +184,8 @@ async function acceptance(source: string, evidence: string, context: AcceptanceC
           resume: true, keepRecordedNarration: true, force: ["render", "verify"], broll: false, skipAgent: true,
           design: "inline", deviceCaller: null,
           ttsBackend: "vcd",
+          // The acceptance film is a prepared release package re-rendered by this gate, not a film the owner authors.
+          exemptFromOwnerApproval: true,
         }, (event) => console.log(`[acceptance] ${event.stage}: ${event.message}`));
         fs.writeFileSync(path.join(evidence, "production.json"), JSON.stringify(result, null, 2));
         requireThat(result.status === "completed", `Acceptance stopped at ${result.status}: ${result.nextSteps?.join("\n") || "see production.json"}. Prepare the film before retrying.`);

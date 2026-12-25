@@ -37,6 +37,43 @@ bun run backend -- film \
 `runProduction` is the only entry point that needs to be called. Everything below it is an
 implementation detail, and every type it takes or returns lives in `backend/pipeline/types.ts`.
 
+## Film approval: channel, style and music
+
+No film is authored until the owner approved its channel, its style recipe and its music. `runProduction` checks
+`videos/<slug>/approval.json` (`backend/filmApproval/record.ts`) at intake, before anything is written, so `aideos
+film`, `aideos direct`, `aideos produce` and the MCP `aideos_produce_film` tool all stop with a message that names what
+is missing. `aideos direct` checks before its first screenplay draft, so the slug comes from `--slug` (or the title or
+prompt) and is fixed before drafting. `aideos produce` checks before synthesis; its slug is `--slug`, else derived from
+the first 30 characters of the script.
+
+```bash
+aideos approval recipes --channel mani-jos          # the tested recipes this channel allows
+aideos approval propose my-film --channel mani-jos --recipe canvas-smooth-dark --music engine-score
+aideos approval propose my-film --channel mani-jos --recipe canvas-smooth-dark --music custom-track --music-file bed.wav
+aideos approval approve my-film                     # owner only: interactive terminal, type "approve my-film"
+aideos approval show my-film
+```
+
+- A style recipe sets the five dials (medium and craft, color and tonal treatment, lighting and atmosphere, film and
+  optical texture, camera and composition). Only three tested recipes exist (`src/styleRecipes.ts`), and each dial
+  value names the engine field that reads it; a dial the engine cannot vary yet carries its one fixed behaviour.
+- A channel that allows none of the tested recipes (no `live-stage` in its `allowedLenses`) is proposed the
+  **legacy channel default**: no recipe, the channel's own lens and defaults. The owner approves it with the same
+  `aideos approval approve`. A channel that allows a tested recipe must use one.
+- Anyone, including an agent (`aideos_propose_film_approval` over MCP), can propose. Only `aideos approval approve` in
+  an interactive terminal stamps the owner's name and time; no flag or MCP tool can. A new proposal replaces the
+  approval, so the owner confirms again. A new proposal also replaces a record that fails to read (a copied film id or
+  outdated dials) and prints its problem; intake still refuses such a record.
+- The approved record owns the film: its channel, the recipe's direction, the music, the canvas theme (bound like a
+  studio theme choice) or the Cinema look preset. Music is `engine-score` (the default soundtrack), `off`, or
+  `custom-track` with one background-music file in `public/` (canvas styles only, since Cinema never plays a `public/`
+  file). A run's `--music <file>` passes only when it matches the approved custom track, which a run without `--music`
+  uses; `engine-score` and `off` refuse any `--music` file. `aideos produce` binds the approved theme and music too. A Cinema manifest must use the preset's
+  exact palette and ground sequence (`cinema/BRIEF.md` lists them). A request that contradicts the record is refused.
+- Repo-owned fixture films (tests, journeys, the release acceptance film and the studio smoke) set
+  `ProductionRequest.exemptFromOwnerApproval`; tests use `backend/testSupport/fixtureProduction.ts`. The CLI and MCP
+  never set it.
+
 ## Cinema drafts and independent reels
 
 Canvas stays the default. For shot direction, pass `--direction cinema` to
@@ -137,7 +174,7 @@ without executing the scene.
 
 | Stage      | What it does                                                                        | What it writes                                     |
 | ---------- | ----------------------------------------------------------------------------------- | -------------------------------------------------- |
-| `intake`   | Converts plain-text stories or parses screenplays; rejects an empty script           | `videos/<slug>/script.md`                           |
+| `intake`   | Refuses a film without the owner's approved channel, style and music; converts plain-text stories or parses screenplays; rejects an empty script | `videos/<slug>/script.md`                           |
 | `narrate`  | Synthesizes narration and derives the timing spine every later stage is locked to     | `voiceover.wav`, `captions.vtt`, `voiceover_words.json`, `narration.json`, `voiceover_lines/` |
 | `look`     | Writes the measured look brief and validates the plan through the selected delivery mode | `design/LOOK_BRIEF.md`, `look.json`, `LOOK.md` |
 | `design`   | Compiles treatments from the accepted look and builds a checked scene design | `design/BRIEF.md`, `base-film.json`, `status.json`, `film.json` and its shadow |
@@ -520,6 +557,7 @@ Tools:
 | Tool                     | Purpose                                                                    |
 | ------------------------ | -------------------------------------------------------------------------- |
 | `aideos_produce_film`    | Start a run. Returns a `runId` immediately.                                 |
+| `aideos_propose_film_approval` | Propose a film's channel, style recipe and music; only the owner approves it ([Film approval](#film-approval-channel-style-and-music)). |
 | `aideos_run_status`      | Poll a run: current stage, progress, recent messages, and the final result.  |
 | `aideos_list_runs`       | Every run this server process has started.                                  |
 | `aideos_list_films`      | Video packages on disk, with shot count, duration and B-roll status.        |

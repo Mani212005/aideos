@@ -4,8 +4,11 @@
  * B-roll, assembly, render and verification. Each stage records a fingerprint of its inputs in the
  * package's run state. Render inputs include the selected native stage backend. A failure resumes from
  * the last good stage and is reported with the stage that produced it.
+ * Intake refuses to start until the owner approved the film's channel, style recipe and music
+ * (backend/filmApproval/record.ts); the approved recipe then fixes the direction, the music and the canvas theme or
+ * the Cinema look preset.
  * Inputs and outputs: ProductionRequest -> executed pipeline stages and ProductionResult.
- * Used by: backend/cli.ts, backend/mcp/server.ts.
+ * Used by: backend/cli.ts, backend/mcp/server.ts, backend/pipeline/director.ts.
  */
 
 import { environment } from "../env";
@@ -61,6 +64,8 @@ import { renderCinemaOutput, verifyCinemaOutput, analyseAudio, contactSheet, des
 import { writeDescriptionCredits } from "../masterAudio";
 import { assertVideoDeliverable } from "../deliveryGround";
 import { resolveChannelDefaults } from "../channels/store";
+import { approvalStyleName, requireFilmApproval } from "../filmApproval/record";
+import { recipeCanvasTheme, recipeCinemaPreset } from "../../src/styleRecipes";
 import { filmEditState } from "../filmAcceptance/store";
 import { boundTheme } from "../../src/projectTheme";
 import { createRenderJob } from "../renderJob";
@@ -259,12 +264,21 @@ export async function runProduction(
   // and then blocked polling them.
   const wantsBroll = request.broll === true;
 
+  // No film is authored before the owner approved its channel, style recipe and music; the record then owns them.
+  // Checked before the run state is touched, so a refused run leaves the package exactly as it was.
+  const approved = request.exemptFromOwnerApproval === true ? undefined : requireFilmApproval(slug, request);
+
   const runId = crypto.randomUUID();
   const owner = { pid: process.pid, runId };
   const loaded = loadRunState(slug, title, runId);
   const state = loaded.state;
   const previousOutputs = resume && !forced.has("render") ? state.outputs : [];
-  const channelDefaults = request.channel ? resolveChannelDefaults(request.channel) : undefined;
+  const channelSlug = approved?.record.channel ?? request.channel;
+  const channelDefaults = approved?.channelDefaults ?? (request.channel ? resolveChannelDefaults(request.channel) : undefined);
+  warnings.push(...(channelDefaults?.notices ?? []));
+  const cinemaPreset = approved?.recipe ? recipeCinemaPreset(approved.recipe) : undefined;
+  // An approved custom track is the film's music file; otherwise only an unapproved (fixture) run names one.
+  const musicFile = approved ? approved.musicFile : request.music;
   const effectiveTtsBackend = request.ttsBackend ?? channelDefaults?.ttsBackend;
   const effectiveVoice = request.voice ?? channelDefaults?.voice;
   const savedControls = request.production !== undefined
@@ -273,9 +287,17 @@ export async function runProduction(
   if (request.direction && request.production?.direction && request.direction !== request.production.direction) {
     throw new ProductionError("intake", "direction differs from the production controls");
   }
-  const resolvedDirection = request.direction ?? (savedControls?.direction === undefined ? channelDefaults?.direction : undefined);
+  if (approved && savedControls?.direction !== undefined && savedControls.direction !== approved.direction) {
+    throw new ProductionError("intake", `Film "${slug}" was saved with "${savedControls.direction}" direction, but its approved style "${approvalStyleName(approved.record)}" uses "${approved.direction}". Propose and approve a style with that direction, or pass --no-resume to start the film again.`);
+  }
+  const resolvedDirection = approved ? approved.direction :
+    request.direction ?? (savedControls?.direction === undefined ? channelDefaults?.direction : undefined);
   const controls = resolvedDirection === undefined ? savedControls :
-    productionControlsSchema.parse({ ...savedControls, direction: resolvedDirection, formats: request.production?.formats ?? request.formats ?? savedControls?.formats ?? channelDefaults?.formats });
+    productionControlsSchema.parse({
+      ...savedControls, direction: resolvedDirection,
+      ...(approved ? { music: approved.music } : {}),
+      formats: request.production?.formats ?? request.formats ?? savedControls?.formats ?? channelDefaults?.formats,
+    });
   const cinema = controls?.direction === "cinema";
   const requestedFormats = request.formats?.length ? productionFormatsSchema.parse(request.formats) : undefined;
   if (controls?.formats && requestedFormats &&
@@ -289,7 +311,7 @@ export async function runProduction(
   if (cinema && controls?.voice === "off") throw new ProductionError("intake", "Cinema requires narrated word timings");
   const production = controls && { ...controls, formats };
   const authoredTiming = production?.timeSource?.kind === "shots" ? production.timeSource.seconds : undefined;
-  if (production?.music === "off" && request.music) {
+  if (production?.music === "off" && musicFile) {
     throw new ProductionError("intake", "a music source conflicts with music: off");
   }
   state.production = production;
@@ -443,7 +465,7 @@ export async function runProduction(
     await runPlainStage("verify", identity, () => null, async () => {
       for (const { output, film, gated } of outputs) {
         if (!film) {
-          const unchecked = await verifyCinemaOutput(output, { channel: request.channel });
+          const unchecked = await verifyCinemaOutput(output, { channel: channelSlug });
           if (unchecked.length) warnings.push(`${output.format}: the reviewer did not check ${unchecked.join(", ")}`);
         } else if (request.renderFrames) emit("verify", "running", `${output.format}: not checked by the export gate, because only frames ${request.renderFrames.join(" to ")} were rendered`);
         else if (!gated) await assertFilmFinished(film, output.format, (message) => emit("verify", "running", message));
@@ -607,14 +629,14 @@ export async function runProduction(
     );
     if (shouldStop("narrate")) return buildResult("narrate");
     if (cinema || (independent && formats.length === 1)) {
-      const brief = await runPlainStage("look", fingerprint(formats, script), () => null,
-        async () => cinemaBrief(pkgDir, formats));
+      const brief = await runPlainStage("look", fingerprint(formats, script, cinemaPreset?.id ?? null), () => null,
+        async () => cinemaBrief(pkgDir, formats, cinemaPreset));
       if (shouldStop("look")) return buildResult("look");
       const plans: CinemaPlan[] = [];
       for (const format of formats) {
         const stage = format === "long" ? "design" : "reel";
         const plan = await runStage<CinemaPlan>(stage, fingerprint(format, brief), () => null,
-          async () => planCinema(slug, format, format === "reel" && formats.includes("long")));
+          async () => planCinema(slug, format, format === "reel" && formats.includes("long"), cinemaPreset));
         if (isInputNeeded(plan)) return { ...buildResult(), status: plan.status, nextSteps: plan.nextSteps };
         plans.push(plan);
         primaryPlan ??= plan;
@@ -649,13 +671,15 @@ export async function runProduction(
     const narrationSegments = narrationResult?.segments ?? [];
 
     // ---- look: measured beats are available before the first picture is authored -------------
-    const chosenTheme = boundTheme(readFilm(slug));
+    // The approved canvas recipe binds the theme; otherwise a studio project keeps the theme the user chose.
+    const recipeTheme = approved?.recipe ? recipeCanvasTheme(approved.recipe) : undefined;
+    const chosenTheme = recipeTheme ? { background: recipeTheme.id, accent: recipeTheme.accent } : boundTheme(readFilm(slug));
     const compileOptions = {
       title, slug,
       production,
       maxFootageShots: wantsBroll ? (request.brollMaxClips ?? 4) : 0,
       maxFootageSec: request.brollSeconds ?? 8,
-      ...(request.music ? { music: { src: request.music, volume: 0.5, duckUnderVoiceover: true } } : {}),
+      ...(musicFile ? { music: { src: musicFile, volume: 0.5, duckUnderVoiceover: true } } : {}),
       // A project created in the studio carries the theme the user chose; every recompile keeps it.
       ...(chosenTheme ? { theme: chosenTheme } : {}),
     };
@@ -698,7 +722,7 @@ export async function runProduction(
 
     // ---- design: the accepted plan controls treatments and invalidates changed designs -------
     const lookHash = look ? lookPlanFingerprint(slug) : null;
-    const designFingerprint = () => fingerprint(script, shotDurations, request.music ?? null,
+    const designFingerprint = () => fingerprint(script, shotDurations, musicFile ?? null,
       wantsBroll, mode, lookHash, "look-contract-v1", "default-soundtrack-v1", mode === "templates" ? null : designFilesFingerprint(slug),
       ...(production ? [production] : []));
 
@@ -787,7 +811,7 @@ export async function runProduction(
     }
 
     // ---- reel: same picture and voice, separate condensed narration when the long does not fit.
-    const reelPlan = independent ? await planCinema(slug, "reel", true) : undefined;
+    const reelPlan = independent ? await planCinema(slug, "reel", true, cinemaPreset) : undefined;
     if (isInputNeeded(reelPlan)) return haltForInput(reelPlan);
     // Cinema edits affect the render, never the Canvas long assembly or its audio.
     const reelFingerprint = () => fingerprint(reelSourceFingerprint(slug), request.reel ?? mode, formats.includes("reel"), ...(reelPlan ? ["cinema"] : []));
