@@ -35,7 +35,7 @@ export const IMAGERY_CARDS: readonly ToolCard[] = [
     does: "A real page, post or screenshot, with a push into one part and boxes on it.",
     goodFor: "proof: papers, charts, headlines, screens", notFor: "invented or edited evidence",
     use: "aideos pictures exhibit, then exhibits { focus, highlights } in design.json", reach: "film", direction: "canvas",
-    limits: "Needs its source, owner and rights. Not on the 3D character stage.",
+    limits: "Needs its web address, publisher and date for the credit line. Not on the 3D character stage.",
   },
   {
     id: "imagery/callout", name: "Callout on a picture",
@@ -48,7 +48,7 @@ export const IMAGERY_CARDS: readonly ToolCard[] = [
     does: "A moving shot from your own video tool or camera.",
     goodFor: "living faces, water, crowds, weather", notFor: "exact diagrams",
     use: `aideos_add_clip, then in design.json give the shot "stage": "frame" and one block { "c": "AnalogyInset", "caption": "...", "src": "<the take's file>", "fullScreenHero": true }`, reach: "by-hand", direction: "canvas",
-    limits: "Aideos makes no video itself. Do not rely on aideos_pin_take: the next design build drops the pin. The owner must confirm the rights first. No film has gone through this route end to end yet.",
+    limits: "Aideos makes no video itself. Do not rely on aideos_pin_take: the next design build drops the pin. No film has gone through this route end to end yet.",
   },
   {
     id: "imagery/gpu-clip", name: "GPU clip",
@@ -60,7 +60,7 @@ export const IMAGERY_CARDS: readonly ToolCard[] = [
   {
     id: "imagery/owner-footage", name: "The owner's own footage",
     does: "Cuts and layers video the owner filmed or recorded on screen.",
-    goodFor: "talking to camera, demos, travel", notFor: "footage without rights",
+    goodFor: "talking to camera, demos, travel", notFor: "a shot nobody filmed",
     use: "the owner uploads it in the Studio; then aideos_edit_film", reach: "by-hand", direction: "canvas",
   },
   {

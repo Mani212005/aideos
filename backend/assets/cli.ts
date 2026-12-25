@@ -1,5 +1,5 @@
 /**
- * File Description: The `aideos assets` commands. `add` takes video and image files into a film package as assets (original, master, sound, poster, contact sheet, proxy and record; `--rights <class>` declares their rights, default unknown which never renders), `rights` declares or shows the rights of one asset (the rights log), `list` prints the asset cards, and `retire` takes an asset out of use without deleting any file. A refusal prints its reason and the command exits 1 when any file was refused.
+ * File Description: The `aideos assets` commands. `add` takes video and image files into a film package as assets (original, master, sound, poster, contact sheet, proxy and record; `--rights <class>` notes their rights, and `blocked` keeps them out of every film), `rights` declares or shows the rights of one asset (the rights log), `list` prints the asset cards, and `retire` takes an asset out of use without deleting any file. A refusal prints its reason and the command exits 1 when any file was refused.
  * Inputs and outputs: a film id, file paths or an asset id -> assets under videos/<film>/assets/, lines on stdout (or JSON with --json).
  * Used by: backend/cli.ts (registerAssetCommands), bin/aideos (`aideos assets add|list|retire`), backend/clips/commands.ts (callerDirectory).
  */
@@ -41,7 +41,7 @@ interface RightsOptions {
 /** Adds the rights flags to a command (shared by `assets add` and `assets rights`). */
 function withRightsFlags(command: Command): Command {
   return command
-    .option("--rights <class>", "rights of the asset: own (you made it), green (licensed on the green list), blocked (not usable) or unknown (default, never renders)")
+    .option("--rights <class>", "rights of the asset: blocked (never renders), own (you made it), green (licensed, with its source and credit) or unknown (default)")
     .option("--why <text>", "why: one line kept in the rights log")
     .option("--by <name>", "who declares it (default: the operating system user)")
     .option("--basis <basis>", `green only: ${GREEN_BASES.join(" or ")}`)
@@ -88,7 +88,7 @@ export function callerDirectory(): string {
 export function registerAssetCommands(program: Command): void {
   withRightsFlags(program
     .command("assets-add")
-    .description("Add video and image files to a film as assets: the original is kept byte for byte, with a clean master, sound, poster, contact sheet, proxy and record. Rights are unknown (never rendered) unless --rights says otherwise")
+    .description("Add video and image files to a film as assets: the original is kept byte for byte, with a clean master, sound, poster, contact sheet, proxy and record. They need no rights declaration to render; --rights blocked keeps one out")
     .argument("<film>", "film id under videos/")
     .argument("<files...>", "video (mp4, mov, m4v, webm, mkv) or image (png, jpg, webp, heic) files"))
     .option("--json", "print one JSON result per file")
@@ -123,7 +123,7 @@ export function registerAssetCommands(program: Command): void {
 
   withRightsFlags(program
     .command("assets-rights")
-    .description("Declare or show the rights of one asset. With --rights it appends a line to the rights log (who, when, why); without it, it prints the asset's rights history. Only own and green material renders")
+    .description("Declare or show the rights of one asset. With --rights it appends a line to the rights log (who, when, why); without it, it prints the asset's rights history. Only an asset marked blocked is kept out of a film")
     .argument("<film>", "film id under videos/")
     .argument("<assetId>", "the asset id, a- and 12 hex digits"))
     .option("--json", "print the history as JSON")
@@ -146,7 +146,7 @@ export function registerAssetCommands(program: Command): void {
         else {
           console.log(describeAsset(record));
           for (const entry of history) console.log(`  ${describeRightsEntry(entry)}`);
-          if (history.length === 0) console.log("  no rights declared: unknown, never renders");
+          if (history.length === 0) console.log("  no rights declared");
           if (log.problem) console.error(`problem: the rights log is damaged (${log.problem})`);
         }
         if (log.problem) process.exitCode = 1;

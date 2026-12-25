@@ -20,14 +20,9 @@ export const RIGHTS_ENTRY_SCHEMA = "aideos.rights-entry/1";
 /** The log file, relative to a film package. */
 export const RIGHTS_LOG_FILE = "assets/rights-log.jsonl";
 
-/** The rights states of an asset. Only `own` and `green` may render. */
+/** The rights states of an asset. Only `blocked`, which a person marks, keeps an asset out of a film; `unknown` is an asset nobody said anything about. */
 export const RIGHTS_CLASSES = ["own", "green", "unknown", "blocked"] as const;
 export type RightsClass = (typeof RIGHTS_CLASSES)[number];
-
-/** True for the two states that may render. */
-export function rendersRights(state: RightsClass): boolean {
-  return state === "own" || state === "green";
-}
 
 /** The hash a log's first line chains to. */
 const GENESIS = "0".repeat(64);
@@ -107,14 +102,11 @@ function defaultDeclarer(): string {
   }
 }
 
-/** Checks a typed rights class and refuses anything else with a reason (amber and unknown words get a plain explanation). */
+/** Checks a typed rights class and refuses anything else with a reason that lists them. */
 export function parseRightsClass(value: unknown): RightsClass {
   if ((RIGHTS_CLASSES as readonly unknown[]).includes(value)) return value as RightsClass;
   const word = typeof value === "string" ? value : String(value);
-  if (/^amber$/i.test(word)) {
-    throw new AssetRefusal("bad-rights", `"amber" is not a rights class for user assets: amber material needs the owner's yes each time and is never allowed in version 1. Use one of: ${CLASS_LIST}`);
-  }
-  throw new AssetRefusal("bad-rights", `"${word}" is not a rights class. Use one of: ${CLASS_LIST} (own: the owner made it; green: licensed on the green list; unknown: not declared, never renders; blocked: not usable)`);
+  throw new AssetRefusal("bad-rights", `"${word}" is not a rights class. Use one of: ${CLASS_LIST} (own: the owner made it; green: licensed on the green list; unknown: nothing declared; blocked: never renders)`);
 }
 
 /** Validates a declaration and turns it into the fields a log line carries (class, reason, source, by, via). Throws a `bad-rights` refusal that names what is missing. */
@@ -204,8 +196,8 @@ function sameDeclaration(a: Pick<RightsEntry, "class" | "reason" | "source">, b:
 /**
  * Rewrites asset.json with the rights copy, by a temporary file and one rename so a reader never sees half a record. It reads the
  * record again right before writing (the caller holds the log lock), so a retire that landed earlier is never overwritten with
- * `retired: false`. The opposite race, a retire overwriting a just-declared right with the stale record, fails safe: the right then
- * falls back to unknown (the log decides, the copy does not), and unknown never renders.
+ * `retired: false`. The opposite race, a retire overwriting a just-declared right with the stale record, changes no
+ * decision: the log decides, the copy does not.
  */
 function writeRecordCopy(pkg: string, assetId: string, entry: RightsEntry): AssetRecord {
   const record = readAsset(pkg, assetId);
