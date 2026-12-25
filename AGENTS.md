@@ -28,7 +28,7 @@ File Description: This file defines the core guidelines, coding principles, and 
 
 - Decide the look before you make any picture.
 - `aideos look brief` writes `design/LOOK_BRIEF.md` for each package.
-- Until that brief exists, follow the six questions and criteria in the plan docs.
+- Until that brief exists, follow the six questions and criteria in backend/lookPlan/brief.ts (shown by `aideos look brief`).
 - Write or inspect `videos/<slug>/design/look.json` before you author `design.json` or SVGs.
 - Make each new explainer a scene film (`direction: "canvas"`, the default) or opt into `direction: "cinema"` for shot-directed multi-ground films.
 - In `canvas` direction, keep one visible stage, name the objects that carry between shots, prefer scene motion, put a precise device in an inset or SVG parts, and never paint a full panel or card over the stage.
