@@ -10,6 +10,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "fs";
+import os from "os";
 import path from "path";
 import { REPO_ROOT } from "../paths";
 
@@ -59,7 +60,7 @@ test("director guide: every relative link resolves to an existing file and headi
 });
 
 test("director guide link check: reports a missing file and a missing heading, and accepts good links", (t) => {
-  const dir = fs.mkdtempSync(path.join(REPO_ROOT, ".tmp-guide-links-"));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "aideos-guide-links-"));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const guide = path.join(dir, "GUIDE.md");
   fs.writeFileSync(path.join(dir, "OTHER.md"), "# Other\n\n## House pace\n");
