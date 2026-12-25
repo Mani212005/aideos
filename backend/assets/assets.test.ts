@@ -251,8 +251,13 @@ test("every refusal names its reason and leaves the package and the source untou
   const goodBytes = fs.readFileSync(good);
   const pkg = freshPackage();
   const limits = (patch: Partial<AssetLimits>): AssetLimits => ({ ...ASSET_LIMITS, ...patch });
+  // Fixed bytes for each way a file can be broken. Random bytes now and then looked like a lyrics file to ffprobe, which is another refusal text.
   const garbage = path.join(media, "garbage.mp4");
-  fs.writeFileSync(garbage, crypto.randomBytes(2048));
+  fs.writeFileSync(garbage, Buffer.alloc(2048, Buffer.from([0, 1, 2, 3])));
+  const cutShort = path.join(media, "cut-short.mp4");
+  fs.writeFileSync(cutShort, goodBytes.subarray(0, 1024));
+  const lyrics = path.join(media, "lyrics.mp4");
+  fs.writeFileSync(lyrics, "[00:01.00]first line\n[00:02.00]second line\n");
   const empty = path.join(media, "empty.mp4");
   fs.writeFileSync(empty, "");
   const note = path.join(media, "notes.txt");
@@ -276,7 +281,9 @@ test("every refusal names its reason and leaves the package and the source untou
     ["unsupported-type", () => addAsset(pkg, gif), /not a video or image intake accepts/],
     ["unsupported-type", () => addAsset(pkg, pngAsMp4), /reads it as a still image/],
     ["unsupported-type", () => addAsset(pkg, mp4AsPng), /reads it as a video container/],
-    ["undecodable", () => addAsset(pkg, garbage), /ffmpeg cannot read/],
+    ["undecodable", () => addAsset(pkg, garbage), /garbage\.mp4/],
+    ["undecodable", () => addAsset(pkg, cutShort), /cut-short\.mp4/],
+    ["undecodable", () => addAsset(pkg, lyrics), /lyrics\.mp4/],
     ["audio-only", () => addAsset(pkg, makeAudioOnlyMp4(media, "song")), /audio-only files are not supported/],
     ["no-zscale", () => addAsset(pkg, hdr, { host: { zscale: false } }), /no zscale filter/],
     ["bad-package", () => addAsset(path.join(work, "no-such-package"), good), /does not exist/],
@@ -285,6 +292,7 @@ test("every refusal names its reason and leaves the package and the source untou
     const refused = await refusal(run());
     assert.equal(refused.code, code, refused.message);
     assert.match(refused.message, message);
+    if (code === "undecodable") assert.ok(!refused.message.includes(media) && !refused.message.includes("@ 0x"), `a user can read it: ${refused.message}`);
   }
   assert.deepEqual(tree(path.join(pkg, "assets")), [], "no asset folder and no staging folder is left");
   assert.deepEqual(fs.readFileSync(good), goodBytes, "the source file is untouched");

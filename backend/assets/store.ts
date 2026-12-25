@@ -117,6 +117,14 @@ function classify(facts: MediaFacts, kind: "video" | "image", extension: string,
   }
 }
 
+// Says why a file cannot be read. ffprobe's own text names a memory address and the full path, so only its reason is kept.
+function unreadableMessage(name: string, source: string, message: string): string {
+  const prefix = `ffprobe could not read ${source}: `;
+  if (!message.startsWith(prefix)) return `ffmpeg cannot read ${name}: ${message}`;
+  const reason = message.slice(prefix.length).split("\n")[0].replace(/^\[[^\]]* @ [^\]]*\]\s*/, "").trim();
+  return `ffmpeg cannot read ${name}: the file is damaged, incomplete or not a video or image (${reason}). Copy or export it again.`;
+}
+
 // Refuses an intake the package or the disk cannot hold, before any work is done.
 function checkRoom(pkg: string, originalBytes: number, copyBytes: number, seconds: number, limits: AssetLimits, freeBytes: (dir: string) => number): void {
   const current = packageAssetBytes(pkg);
@@ -183,7 +191,7 @@ export async function addAsset(pkg: string, source: string, options: AddAssetOpt
   try {
     facts = probeMedia(source);
   } catch (error) {
-    throw new AssetRefusal("undecodable", `ffmpeg cannot read ${name}: ${error instanceof Error ? error.message.replace(/^ffprobe could not read [^:]*: /, "") : String(error)}`);
+    throw new AssetRefusal("undecodable", unreadableMessage(name, source, error instanceof Error ? error.message : String(error)));
   }
   classify(facts, kind, extension, name, limits);
   const video = facts.video as NonNullable<MediaFacts["video"]>;
