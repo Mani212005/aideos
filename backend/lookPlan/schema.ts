@@ -11,7 +11,7 @@ import { filmDirectionSchema } from "../../src/dl/productionControls";
 
 const hexColor = z.string().regex(/^#[0-9a-fA-F]{6}$/, "colours must be #rrggbb hex");
 
-/** The permitted treatments for a shot in the look plan. Note: "footage" is reserved and refused by check. */
+/** The permitted treatments for a shot in the look plan. */
 export const lookTreatmentEnum = z.enum(["scene", "scene+card", "device", "footage"]);
 export type LookTreatment = z.infer<typeof lookTreatmentEnum>;
 
@@ -27,8 +27,7 @@ export const lookDecidedBySchema = z.object({
 export const lookChangeSchema = z.object({
   at: z.string().min(1),
   how: z.string().min(1),
-  /** Names the distinct visible state the object reaches after the change. */
-  state: z.string().min(1).optional(),
+  state: z.string().min(1).optional().describe("what is different once the change is done"),
   magnitude: z.enum(["major", "moderate", "minor"]).optional(),
 });
 export type LookChange = z.infer<typeof lookChangeSchema>;
@@ -47,8 +46,7 @@ export const lookCameraPoseSchema = z.object({
   at: z.string().min(1),
   pose: z.string().min(1),
   why: z.string().min(1),
-  /** Cast object this pose should frame after its move. */
-  focus: z.string().regex(/^[a-z0-9-]+$/).optional(),
+  focus: z.string().regex(/^[a-z0-9-]+$/).optional().describe("cast id this pose frames"),
 });
 export type LookCameraPose = z.infer<typeof lookCameraPoseSchema>;
 
@@ -58,42 +56,51 @@ export const lookCaptionsSchema = z.object({
   kineticColumn: z.boolean().default(false),
 });
 
+/** One of the worlds a film takes place in. */
+export const lookWorldSchema = z.object({
+  id: z.string().regex(/^[a-z0-9-]+$/, "world id must be lowercase alphanumeric with hyphens"),
+  what: z.string().min(1),
+  colours: z.array(hexColor).min(1),
+});
+
 /** Film-level look configuration. */
 export const lookFilmSchema = z.object({
   mode: z.literal("scene"),
   /** Creative direction mode ("canvas" default continuous stage, or opt-in "cinema" shot-directed). */
   direction: filmDirectionSchema.optional(),
-  stage: z.string().min(1),
-  /** Optional chromatic rhythm plan across shots/acts (used in cinema direction). */
-  chromaticRhythm: z.string().min(1).optional(),
-  /** Optional tactile materiality notes (surface feel, light direction, physical craft). */
-  materiality: z.string().min(1).optional(),
-  /** Optional optical polish plan (lens feel, focus hierarchy, captions outside blur). */
-  opticalPolish: z.string().min(1).optional(),
-  cast: z.array(lookCastItemSchema).min(1),
-  camera: z.array(lookCameraPoseSchema).min(1),
+  feeling: z.string().min(1).optional().describe("what the viewer should feel, in one sentence"),
+  idea: z.string().min(1).optional().describe("the one idea, in one sentence"),
+  energy: z.string().min(1).optional().describe("where the film rises, turns, rests and ends"),
+  stage: z.string().min(1).describe("where the film takes place, in one sentence"),
+  worlds: z.array(lookWorldSchema).optional().describe("each place or look the film visits, with its colours"),
+  chromaticRhythm: z.string().min(1).optional().describe("how colour moves through the film"),
+  materiality: z.string().min(1).optional().describe("surfaces and light"),
+  opticalPolish: z.string().min(1).optional().describe("lens and focus"),
+  cast: z.array(lookCastItemSchema).default([]).describe("people and things that matter; enters and changes[].at are shot ids; each id must be an asset id or SVG element id in the design"),
+  camera: z.array(lookCameraPoseSchema).default([]).describe("camera moves worth planning; at is a shot id"),
   palette: z.object({
     bg: hexColor,
     accent: hexColor,
-  }),
+  }).describe("the main ground and accent; other colours belong to worlds"),
   captions: lookCaptionsSchema,
-  headlines: z.enum(["none", "few", "all"]).default("none"),
+  headlines: z.enum(["none", "few", "all"]).optional(),
 });
 
 /** Per-shot plan in the look plan. */
 export const lookShotSchema = z.object({
   id: z.string().min(1),
-  treatment: lookTreatmentEnum,
-  carries: z.array(z.string()).default([]),
-  cue: z.string().min(1),
-  criterion: z.string().min(1),
-  why: z.string().min(1),
-  device: z.string().optional(),
-  /** Optional per-shot ground colour or surface for cinema multi-ground color-blocking. */
+  sees: z.string().min(1).optional().describe("what we see happen"),
+  why: z.string().min(1).describe("why this picture, for this moment"),
+  world: z.string().min(1).optional().describe("id of its world"),
+  arrives: z.string().min(1).optional().describe("how we arrive from the beat before"),
+  cue: z.string().min(1).describe("the spoken word it lands on, or the time in a film without a voice"),
+  sound: z.string().min(1).optional().describe("what we hear, and where it is quiet"),
+  carries: z.array(z.string()).default([]).describe("cast ids on screen"),
+  treatment: lookTreatmentEnum.default("scene"),
+  device: z.string().optional().describe("the engine device, when treatment is device"),
+  criterion: z.string().min(1).optional(),
   ground: z.string().min(1).optional(),
-  /** Optional per-shot visual metaphor summary for cinema direction. */
   metaphor: z.string().min(1).optional(),
-  /** Optional shot-to-shot editorial bridge (repeated shape, motion match, causal payoff, sound bridge). */
   editorialBridge: z.string().min(1).optional(),
 });
 export type LookShot = z.infer<typeof lookShotSchema>;
@@ -108,7 +115,7 @@ const legacyLookSchema = z.object({
   schema: z.literal("aideos.look/1"),
   decidedBy: lookDecidedBySchema,
   film: lookFilmSchema,
-  shots: z.array(lookShotSchema).min(1),
+  shots: z.array(lookShotSchema).min(1).describe("every beat of the film, by its id"),
   approval: lookApprovalSchema.optional(),
 });
 

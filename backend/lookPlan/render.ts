@@ -67,13 +67,16 @@ export function renderLookMd(plan: LookPlan, filmTitle?: string, shotTimings?: {
     const deviceStr = s.device ? ` (${s.device})` : "";
     const performances = plan.schema === "aideos.look/2" ? plan.film.performances.filter((p) => "performances" in s && s.performances.includes(p.id)) : [];
     const performsStr = performances.length ? ` [performs: ${performances.map((p) => p.decisive.shotId === s.id ? `${p.id}, contact on "${p.decisive.phrase}"` : p.id).join("; ")}]` : "";
-    const cinemaNotes = [
+    const notes = [
+      s.world ? `world: ${s.world}` : "",
+      s.arrives ? `arrives: ${s.arrives}` : "",
+      s.sound ? `sound: ${s.sound}` : "",
       s.ground ? `ground: ${s.ground}` : "",
       s.metaphor ? `metaphor: ${s.metaphor}` : "",
       s.editorialBridge ? `bridge: ${s.editorialBridge}` : "",
     ].filter(Boolean);
-    const cinemaSuffix = cinemaNotes.length ? ` [${cinemaNotes.join("; ")}]` : "";
-    return `- ${timeStr}\`${s.id}\` **${s.treatment}**${"stageTreatment" in s && s.stageTreatment ? ` [shading: ${s.stageTreatment}]` : ""}${deviceStr}${carriesStr}${performsStr}${cinemaSuffix}: on "${s.cue}" (${s.why})`;
+    const notesSuffix = notes.length ? ` [${notes.join("; ")}]` : "";
+    return `- ${timeStr}\`${s.id}\` **${s.treatment}**${"stageTreatment" in s && s.stageTreatment ? ` [shading: ${s.stageTreatment}]` : ""}${deviceStr}${carriesStr}${performsStr}${notesSuffix}: ${s.sees ? `${s.sees}, ` : ""}on "${s.cue}" (${s.why})`;
   }).join("\n");
 
   const cinemaHeaderLines = plan.film.direction === "cinema"
@@ -85,14 +88,20 @@ export function renderLookMd(plan: LookPlan, filmTitle?: string, shotTimings?: {
       ]
     : [];
 
+  const intent = [
+    ...(plan.film.feeling ? [`- **Feeling**: ${plan.film.feeling}`] : []),
+    ...(plan.film.idea ? [`- **Idea**: ${plan.film.idea}`] : []),
+    ...(plan.film.energy ? [`- **Energy**: ${plan.film.energy}`] : []),
+  ];
+
   return `# Look Plan: ${title}
 
 **Decided by**: ${plan.decidedBy.agent} (${plan.decidedBy.model}) at ${plan.decidedBy.at}${plan.decidedBy.how ? ` - ${plan.decidedBy.how}` : ""}
 
-## Stage
+${intent.length ? `## What it is for\n\n${intent.join("\n")}\n\n` : ""}## Stage
 
 ${plan.film.stage}
-${cinemaHeaderLines.length ? `\n${cinemaHeaderLines.join("\n")}\n` : ""}
+${plan.film.worlds?.length ? `\n${plan.film.worlds.map((world) => `- **${world.id}**: ${world.what} (${world.colours.map((colour) => `\`${colour}\``).join(", ")})`).join("\n")}\n` : ""}${cinemaHeaderLines.length ? `\n${cinemaHeaderLines.join("\n")}\n` : ""}
 ${plan.schema === "aideos.look/2" ? stageSection(plan, characterNames) : ""}
 
 ## Cast (Persistent Elements)
@@ -110,8 +119,7 @@ ${cameraRows}
 - **Background**: \`${plan.film.palette.bg}\`
 - **Accent**: \`${plan.film.palette.accent}\`
 - **Captions**: Position ${plan.film.captions.position} (kinetic column: ${plan.film.captions.kineticColumn ? "yes" : "no"})
-- **Headlines**: ${plan.film.headlines}
-
+${plan.film.headlines ? `- **Headlines**: ${plan.film.headlines}\n` : ""}
 ## Shots & Beat Treatments
 
 ${shotLines}
