@@ -190,13 +190,15 @@ export function sectionEnvelope(section: MixedSection, frame: number): number {
   return entrance * exit;
 }
 
-// Normalizes effects before the authored gain and caps their peaks below the normalized narration.
+// Normalizes an effect, holds its peak under the narration's, then applies the author's gain: a cut counts from the level the effect really plays at, and a boost can never lift it over the ceiling.
 export function effectGain(effect: SoundtrackSfx, mix: SoundtrackMix, narrationPeakDb: number): number {
   const item = soundtrackItem(effect.item, effect.sha256);
   if (item.kind !== "sfx") throw new Error(`${item.id} is not a sound effect`);
   const peakGap = item.roles.includes("ui") ? 14 : 8;
   const volume = effect.volume ?? 1;
   if (volume === 0) return 0;
-  const requested = mix.targetLufs - item.loudness.integratedLufs + effect.gainDb + 20 * Math.log10(volume);
-  return dbGain(Math.min(requested, narrationPeakDb - peakGap - item.loudness.truePeakDb));
+  const authoredDb = effect.gainDb + 20 * Math.log10(volume);
+  const normalizedDb = mix.targetLufs - item.loudness.integratedLufs;
+  const ceilingDb = narrationPeakDb - peakGap - item.loudness.truePeakDb;
+  return dbGain(Math.min(normalizedDb + Math.max(0, authoredDb), ceilingDb) + Math.min(0, authoredDb));
 }
