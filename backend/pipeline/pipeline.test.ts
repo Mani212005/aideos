@@ -16,7 +16,8 @@ import os from "os";
 import path from "path";
 import { parseClaudeScript } from "../scriptIntake";
 import { compileFilmFromScreenplayAsync, flattenScreenplay } from "./design";
-import { buildFootagePrompt, deliveredOutputWarnings, runProduction } from "./run";
+import { buildFootagePrompt, deliveredOutputWarnings } from "./run";
+import { approveFixtureFilm, runFixtureProduction as runProduction } from "../testSupport/fixtureProduction";
 import {
   slugify,
   writeFilm,
@@ -960,6 +961,8 @@ test("CLI: the direct executable and launcher preserve exit 3 and continuation i
   for (const executable of ["tsx", "launcher"]) {
     const slug = `probe-cli-${executable}-${Date.now().toString(36)}`;
     try {
+      // The CLI authors only a film the owner approved (backend/filmApproval/record.ts).
+      approveFixtureFilm(slug);
       const args = ["film", "--script", SCRIPT, "--title", "Probe Film", "--slug", slug, "--tts", "vcd", "--stop-after", "assemble"];
       const env = voiceOfChoiceChildEnv({ ...process.env, NODE_TEST_CONTEXT: "child-v8" });
       const child = executable === "tsx"
@@ -987,6 +990,8 @@ test("CLI: aideos film stops at a draft by default and writes no final mp4", () 
   const slug = `probe-cli-draft-${Date.now().toString(36)}`;
   const out = fs.mkdtempSync(path.join(os.tmpdir(), "aideos-draft-out-"));
   try {
+    // The CLI authors only a film the owner approved (backend/filmApproval/record.ts).
+    approveFixtureFilm(slug);
     const args = ["film", "--script", SCRIPT, "--title", "Probe Film", "--slug", slug, "--tts", "vcd", "--design", "templates", "--out", out];
     const env = voiceOfChoiceChildEnv({ ...process.env, NODE_TEST_CONTEXT: "child-v8" });
     const child = spawnSync(process.execPath, ["--import", "tsx", "backend/cli.ts", ...args], { cwd: root, env, encoding: "utf8" });

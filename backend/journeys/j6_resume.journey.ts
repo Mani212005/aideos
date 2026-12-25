@@ -10,7 +10,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { decodeFrame, frameDiff, journey } from "./harness";
 import { journeyRequest, produceIona } from "./ionaFilm";
-import { runProduction } from "../pipeline/run";
+import { runFixtureProduction as runProduction } from "../testSupport/fixtureProduction";
 import { readFilm } from "../pipeline/filmStore";
 import { getVideosDir } from "../videoPackageLoader";
 import { characterHash } from "../../src/dl/characters/hash";

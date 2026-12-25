@@ -1,12 +1,14 @@
 /**
- * File Description: Preflights narration-bound Cinema drafts and independent reel programs.
- * Inputs and outputs: package inputs and requested format -> authoring instructions or validated timeline identity.
+ * File Description: Preflights narration-bound Cinema drafts and independent reel programs, and holds a manifest to
+ * the Style Scout look preset of the film's approved style recipe.
+ * Inputs and outputs: package inputs, requested format and approved look preset -> authoring instructions or validated timeline identity.
  * Used by: backend/pipeline/run.ts and backend/pipeline/render.ts.
  */
 import fs from "node:fs";
 import path from "node:path";
 import { createHash } from "node:crypto";
 import { DELIVERY_CONFIG } from "../../src/dl/delivery";
+import type { CinemaLookPreset } from "../../src/dl/cinemaPresets";
 import { resolveCinemaTimeline } from "../cinema/cues";
 import { loadCinemaScene } from "../cinema/sceneProgram";
 import { loadCinemaManifest, loadTimedWords, prepareNarration } from "../cinema/runner";
@@ -18,8 +20,41 @@ import type { ProductionFormat } from "./types";
 /** Changes when the soundtrack mixer changes what an unchanged manifest sounds like: 2 places effects against the voice, not the music. */
 const CINEMA_MIX_VERSION = "cinema-mix/2";
 
+// Describes the approved look preset for the brief: the exact palette and the ground each shot takes in turn.
+function presetBriefSection(preset: CinemaLookPreset): string {
+  return `
+## Approved style: ${preset.name}
+
+The owner approved this look. Use exactly this palette (no other keys) and give
+shot N the ground groundSequence[N mod ${preset.groundSequence.length}]. The draft check refuses anything else.
+palette: ${JSON.stringify(preset.palette)}
+groundSequence: ${JSON.stringify(preset.groundSequence)}
+`;
+}
+
+// Checks that a manifest uses the approved preset's palette exactly and cycles its ground sequence shot by shot.
+export function cinemaPresetIssues(
+  manifest: { palette: Record<string, unknown>; shots: Array<{ id: string; ground: string }> },
+  preset: CinemaLookPreset,
+): string[] {
+  const issues: string[] = [];
+  const same = (a: unknown, b: readonly number[]) =>
+    Array.isArray(a) && a.length === b.length && a.every((value, index) => typeof value === "number" && Math.abs(value - b[index]) < 1e-6);
+  for (const [key, rgb] of Object.entries(preset.palette)) {
+    if (!same(manifest.palette[key], rgb)) issues.push(`palette.${key} must be ${JSON.stringify(rgb)}`);
+  }
+  for (const key of Object.keys(manifest.palette)) {
+    if (!(key in preset.palette)) issues.push(`palette.${key} is not in the approved palette`);
+  }
+  manifest.shots.forEach((shot, index) => {
+    const ground = preset.groundSequence[index % preset.groundSequence.length];
+    if (shot.ground !== ground) issues.push(`shot ${shot.id} must use ground "${ground}", not "${shot.ground}"`);
+  });
+  return issues;
+}
+
 // Writes a package-local brief that stays useful across edits to the narration.
-export function cinemaBrief(pkg: string, formats: ProductionFormat[]) {
+export function cinemaBrief(pkg: string, formats: ProductionFormat[], preset?: CinemaLookPreset) {
   const file = path.join(pkg, "cinema/BRIEF.md");
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, `# Cinema authoring brief
@@ -51,12 +86,12 @@ The export gate refuses a film that breaks any of these (docs/EXPORT_GATE.md):
   covers the cuts.
  Rerun the same command to validate
 the draft. Only --final-export produces masters, stems, sheets and review reports.
-`);
+${preset ? presetBriefSection(preset) : ""}`);
   return file;
 }
 
 // Validates the scene program and resolves the exact post-quantization timeline before export.
-export async function planCinema(slug: string, format: ProductionFormat, requireIndependent = false) {
+export async function planCinema(slug: string, format: ProductionFormat, requireIndependent = false, preset?: CinemaLookPreset) {
   const inputs = cinemaInputs(slug, format);
   const { manifestPath, wordsPath, narrationWavPath } = inputs;
   if (!fs.existsSync(manifestPath) || (requireIndependent && !inputs.independent)) {
@@ -66,6 +101,10 @@ export async function planCinema(slug: string, format: ProductionFormat, require
   const manifest = loadCinemaManifest(manifestPath);
   if (format === "long" ? manifest.width <= manifest.height : manifest.height <= manifest.width) {
     throw new Error(`${format} requires a ${format === "long" ? "landscape" : "portrait"} Cinema manifest. Check --formats.`);
+  }
+  const presetIssues = preset ? cinemaPresetIssues(manifest, preset) : [];
+  if (presetIssues.length) {
+    throw new Error(`${manifestPath} leaves the approved "${preset!.name}" look: ${presetIssues.join("; ")}. See the approved style in cinema/BRIEF.md.`);
   }
   if (inputs.independent) {
     const source = cinemaInputs(slug, "long").manifestPath;

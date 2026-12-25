@@ -227,7 +227,7 @@ async function main(): Promise<void> {
   let page: StudioPage | undefined;
   try {
     const { runProduction } = await import("../backend/pipeline/run");
-    const produced = await runProduction({ script: SCRIPT, title: "Smoke studio", slug: SLUG, ttsBackend: "vcd", design: "templates", broll: false, skipAgent: true, stopAfter: "design", syncToPreview: false, deviceCaller: null });
+    const produced = await runProduction({ script: SCRIPT, title: "Smoke studio", slug: SLUG, ttsBackend: "vcd", design: "templates", broll: false, skipAgent: true, stopAfter: "design", syncToPreview: false, deviceCaller: null, exemptFromOwnerApproval: true });
     if (produced.status !== "stopped") throw new Error(`could not prepare the smoke film: ${produced.status} ${produced.warnings.join("; ")}`);
 
     server = await startEditor(videosDir);

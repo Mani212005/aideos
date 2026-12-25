@@ -10,6 +10,7 @@ Each video is a self-contained package, `videos/<slug>/`:
 
 - `film.json`: the authoritative manifest (see `backend/videoPackageLoader.ts`)
 - `script.md`, `voiceover.wav`, `voiceover_words.json`, `captions.vtt`
+- `approval.json`: the owner's approval of the film's channel, style recipe and music (`aideos approval`); authoring refuses to start without it
 - `voiceover_lines/`: per-line recordings keyed by content fingerprint so only changed lines are re-recorded
 - `narration_log.json`: visible narration change list tracking added, edited, or removed lines across edits
 - `footage/<shotId>.mp4`: generated B-roll
