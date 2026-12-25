@@ -467,7 +467,7 @@ any silence strictly inside a sentence exceeds `0.35 s`, and (2) `checkNarration
 (`backend/narrationPronunciation.ts`, `backend/narrationTranscribe.py`) transcribes the final WAV offline with local
 Whisper (`$AIDEOS_STT_PYTHON` or `python3`; headless build hosts have no audio output, so offline speech recognition is
 how every lexicon word is verified before delivery) and fails with `PronunciationCheckError` if any lexicon word is
-misheard or missing (a missing local Whisper engine fails plainly naming `AIDEOS_STT_PYTHON`; `AIDEOS_PRONUNCIATION_CHECK=off`
+misheard or missing, or any script line is missing, cut off or said twice, when a second listen to just that line agrees (see [NATURAL_NARRATION.md](NATURAL_NARRATION.md); a missing local Whisper engine fails plainly naming `AIDEOS_STT_PYTHON`; `AIDEOS_PRONUNCIATION_CHECK=off`
 turns the check off and is recorded as `disabled`; the speechless tone backend is recorded as `not_applicable`). Cleanup that
 changes the narration length by more than 0.05 s fails, and the narration is published to `voiceover.wav` only after cleanup
 and both checks pass; the Studio `/api/generate-voiceover` route runs the same `verifyAndPublishNarration` step and returns its
@@ -648,6 +648,7 @@ replaces the previous choices, and `--no-resume` with no object starts from the 
   "background": "textured",
   "cta": "off",
   "chapterRail": "off",
+  "cutOnBeat": "on",
   "formats": ["long"]
 }
 ```
@@ -665,6 +666,8 @@ missing enabled music and effects. An explicit off choice is checked against the
 Select a plain ground with `{ "plain": "Your reason for a solid ground." }`. A textured ground uses
 the existing texture and coverage check. An omitted CTA uses the shared settings. Selecting
 `cta: "off"` delivers the story without extra CTA frames. `formats` accepts `long`, `reel`, or both.
+`cutOnBeat: "on"` moves scene cuts to the beat of the music where the voice leaves room; it is off by
+default ([Cutting on the beat](AUDIO_LIBRARY.md#cutting-on-the-beat)).
 
 Run `aideos all-check <slug>` to review the selected outputs (round order: [REVIEW.md](REVIEW.md#3-the-whole-check-in-your-own-agent-session-aideos-all-check), step 4). Reviews of an explicitly disabled
 caption track verify the native render sidecar against the film and the complete MP4. Gemini also

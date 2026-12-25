@@ -64,6 +64,8 @@ export interface ProductionRequest {
   formats?: ProductionFormat[];
   /** Explicit per-film controls. Omit on resume to reuse the saved controls. */
   production?: ProductionControls;
+  /** Whether cuts move to the beat of the music. It changes this one control and keeps the film's other saved choices. */
+  cutOnBeat?: "on" | "off";
   /** Render only this inclusive frame range of each format (a short clip for CI and previews). Omit for the whole film. */
   renderFrames?: [number, number];
   /** Where the finished mp4s land as <slug>-<format>.mp4 instead of the title library; an existing file is never replaced. */

@@ -84,6 +84,7 @@ export {
   DEFAULT_PRONUNCIATION_LEXICON,
   PronunciationCheckError,
   PronunciationAsrUnavailableError,
+  narrationLineNotes,
 } from "./narrationPronunciation";
 export {
   applyNarrationCleanup,
@@ -492,6 +493,8 @@ export interface VerifyAndPublishNarrationInput {
   pronunciationTranscriber?: PronunciationTranscriber;
   /** True when the synthesizer carries no speech (the tone placeholder). */
   speechless?: boolean;
+  /** The narration language, when it was chosen. */
+  language?: string;
 }
 
 /**
@@ -515,6 +518,8 @@ export async function verifyAndPublishNarration(
       lexicon: input.lexicon,
       transcriber: input.pronunciationTranscriber,
       speechless: input.speechless,
+      lines: input.segments,
+      language: input.language,
     });
     if (pronunciationCheck.status === "failed") throw new PronunciationCheckError(pronunciationCheck);
 
@@ -650,6 +655,7 @@ export async function produceAudioPipeline(
     maxInSentenceGapSec,
     pronunciationTranscriber: options?.pronunciationTranscriber,
     speechless: backend.name === "tone",
+    language: options?.language,
   });
 
   // Shot durations run boundary to boundary so every shot starts exactly where its narration

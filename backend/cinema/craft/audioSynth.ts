@@ -241,7 +241,7 @@ function addEvent(track: StereoTrack, atSec: number, mono: Float32Array, gain: n
   }
 }
 
-// Synthesizes a resonant FM bell pluck with 3 stereo bouncing dotted-eighth echoes.
+// Synthesizes a resonant FM bell pluck, with 3 stereo bouncing dotted-eighth echoes when echoBeatSec is set.
 function synthBell(
   track: StereoTrack,
   atSec: number,
@@ -250,9 +250,8 @@ function synthBell(
   pan: number,
   lengthSec: number,
   bright: number,
-  beatSec: number,
   sampleRate: number,
-  withEchoes = true,
+  echoBeatSec?: number,
 ): void {
   const len = Math.max(1, Math.round(lengthSec * sampleRate));
   const x = new Float32Array(len);
@@ -267,9 +266,9 @@ function synthBell(
     x[i] = body * env;
   }
   addEvent(track, atSec, x, gain, pan, sampleRate);
-  if (withEchoes) {
+  if (echoBeatSec !== undefined) {
     for (const j of [1, 2, 3]) {
-      addEvent(track, atSec + j * beatSec * 0.75, x, gain * Math.pow(0.31, j), (j % 2 === 0 ? 1 : -1) * 0.71, sampleRate);
+      addEvent(track, atSec + j * echoBeatSec * 0.75, x, gain * Math.pow(0.31, j), (j % 2 === 0 ? 1 : -1) * 0.71, sampleRate);
     }
   }
 }
@@ -419,12 +418,12 @@ function synthPaperFeed(fx: StereoTrack, atSec: number, gain: number, sampleRate
 }
 
 // Synthesizes a tactile socket lock confirmation (low thump + warm 3-note chime).
-function synthLatchChime(fx: StereoTrack, atSec: number, gain: number, beatSec: number, sampleRate: number, rng: SeededRng): void {
+function synthLatchChime(fx: StereoTrack, atSec: number, gain: number, sampleRate: number, rng: SeededRng): void {
   synthClack(fx, atSec, gain * 0.95, 0, sampleRate, rng);
   synthNoiseBurst(fx, atSec, gain * 0.07, 180, 560, 0.085, 0, sampleRate, rng);
   const notes = [50, 57, 62];
   for (let i = 0; i < notes.length; i++) {
-    synthBell(fx, atSec + i * 0.065, notes[i], gain * 0.042, 0.1, 0.39, 0.44, beatSec, sampleRate, false);
+    synthBell(fx, atSec + i * 0.065, notes[i], gain * 0.042, 0.1, 0.39, 0.44, sampleRate);
   }
 }
 
@@ -677,7 +676,6 @@ export function synthesizeCadenceNarration(
 function renderAudioCue(
   fx: StereoTrack,
   cue: ResolvedAudioCue,
-  beatSec: number,
   sampleRate: number,
   rng: SeededRng,
 ): void {
@@ -695,17 +693,17 @@ function renderAudioCue(
       synthPaperFeed(fx, cue.timeSec, cue.gain, sampleRate, rng);
       break;
     case "latchChime":
-      synthLatchChime(fx, cue.timeSec, cue.gain, beatSec, sampleRate, rng);
+      synthLatchChime(fx, cue.timeSec, cue.gain, sampleRate, rng);
       break;
     case "foley":
       throw new Error(`Foley cue "${cue.id}" plays a recorded library item and is never synthesized.`);
     case "bell":
-      synthBell(fx, cue.timeSec, cue.midi ?? 81, cue.gain * 0.05, cue.pan, cue.durationSec ?? 0.48, 0.9, beatSec, sampleRate, false);
+      synthBell(fx, cue.timeSec, cue.midi ?? 81, cue.gain * 0.05, cue.pan, cue.durationSec ?? 0.48, 0.9, sampleRate);
       break;
     case "arpeggio": {
       const notes = [62, 65, 69, 72, 74, 77, 81, 84];
       for (let j = 0; j < notes.length; j++) {
-        synthBell(fx, cue.timeSec + j * 0.055, notes[j], cue.gain * 0.02, j * 0.16 - 0.56, 0.14, 0.44, beatSec, sampleRate, false);
+        synthBell(fx, cue.timeSec + j * 0.055, notes[j], cue.gain * 0.02, j * 0.16 - 0.56, 0.14, 0.44, sampleRate);
       }
       break;
     }
@@ -808,9 +806,8 @@ function synthesizeScore(music: StereoTrack, timeline: ResolvedCinemaTimeline, r
         (j % 2 === 0 ? 1 : -1) * 0.46,
         j % 3 === 0 ? 0.72 : 0.46,
         0.92,
-        beatSec,
         sampleRate,
-        true,
+        beatSec,
       );
     }
   }
@@ -916,11 +913,10 @@ function renderEffectEvent(
     timeline: ResolvedCinemaTimeline;
     clips: ReadonlyMap<string, StereoTrack>;
     referenceRms: number;
-    beatSec: number;
     rng: SeededRng;
   },
 ): CinemaEffectSound[] {
-  const { timeline, clips, referenceRms, beatSec, rng } = context;
+  const { timeline, clips, referenceRms, rng } = context;
   const sampleRate = timeline.sampleRate;
   const windowStartSec = event.timeSec - EFFECT_WINDOW_PRE_SEC;
   // An authored cue keeps its whole declared duration (a long bell or swish is not cut short).
@@ -950,7 +946,7 @@ function renderEffectEvent(
     } else {
       const cue = timeline.audioCues.find((candidate) => candidate.id === layer.cueId);
       if (!cue) throw new Error(`Effect event "${event.id}" names unknown authored cue "${layer.cueId}".`);
-      renderAudioCue(local, { ...cue, gain: 1, timeSec: eventLocalSec + (cue.timeSec - event.timeSec) }, beatSec, sampleRate, rng);
+      renderAudioCue(local, { ...cue, gain: 1, timeSec: eventLocalSec + (cue.timeSec - event.timeSec) }, sampleRate, rng);
       sounds.push({ layer: `${cue.id} (${cue.kind})`, source: "authored", origin: "synthesized", startSec: Number(Math.max(0, cue.timeSec).toFixed(4)) });
     }
     normalizePeak(local);
@@ -1003,7 +999,6 @@ export function renderCinemaSoundtrack(
   const totalSamples = timeline.totalSamples;
   const durationSec = timeline.durationSec;
   const score = timeline.manifest.score;
-  const beatSec = 60 / score.bpm;
   const rng = createRng(score.seed);
   const musicDecision = assets.music;
   const effectPlan = assets.effects;
@@ -1038,7 +1033,7 @@ export function renderCinemaSoundtrack(
   // 2. Every layered effect event, each set to its target level under the narration's speech RMS.
   const soundsByEvent = new Map<string, CinemaEffectSound[]>();
   for (const event of effectPlan) {
-    soundsByEvent.set(event.id, renderEffectEvent(fx, event, { timeline, clips, referenceRms, beatSec, rng }));
+    soundsByEvent.set(event.id, renderEffectEvent(fx, event, { timeline, clips, referenceRms, rng }));
   }
 
   // 3. Music ducks under speech phrases and rises in gaps; its speech level sits musicUnderVoiceTargetDb under the voice.

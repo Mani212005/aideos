@@ -78,7 +78,8 @@ export type CriterionKey =
   | "loudness"
   | "reel-length"
   | "hook"
-  | "narration-flow";
+  | "narration-flow"
+  | "narration-script";
 
 /** One rubric criterion's result. */
 export interface CriterionResult {
