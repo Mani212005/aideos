@@ -15,7 +15,8 @@ bun run ci                      # runs static, unit and journeys locally
 bun run ci static unit          # named jobs only
 bun run ci --list               # every job and the exact command of every step
 bun run ci journeys --bail      # stop at the first failing step instead of running them all
-bun run ci journeys --shard 2/3 # one third of the journeys, exactly what CI shard 2 runs
+bun run ci journeys --shard 2/4 # one quarter of the journeys, exactly what CI shard 2 runs
+bun run ci unit --shard 1/3     # one third of the unit job
 ```
 
 A job runs all of its steps even after one fails, then prints a timing table (and writes it to the
@@ -30,9 +31,9 @@ runs the npm form. See [Toolchain switch (bun or npm)](#toolchain-switch-bun-or-
 | --- | --- | --- |
 | `changes` | `scripts/ciChanges.mjs`: lists changed files grouped by area, decides whether `journeys` is needed on a pull request and why, and reports a shadow PR risk rating | every PR and push to main |
 | `static` | file headers, every test file is wired, eslint (src, backend, scripts, `editor/src`, `editor/vite.config.ts`, `test_fixtures/stillTalking`), `tsc` root (`scripts/typecheck_tracked.ts`: the root tsconfig's own files and options, narrowed to git-tracked files, so untracked or gitignored scratch such as film packages under `videos/` never fails lint, CI or a release), oxlint editor, editor build (`tsc -b` plus vite), `ruff check`, `ruff format --check` | every PR and push to main |
-| `unit` | warm the system Chrome (`scripts/warmChrome.ts`), `bun run test` (every `*.test.ts` under `backend/` and `scripts/`, found by glob), native Render IR and renderer tests (`cargo test --locked --manifest-path native/Cargo.toml`), `validate` on the example film, `design:check` on the fixture packages, `eval:look` (every committed look plan parses), `eval:visuals`, `performance:check` | every PR and push to main |
+| `unit` (2 shards) | the two shards split these between them (see [Shards](#shards)): warm the system Chrome (`scripts/warmChrome.ts`), `bun run test` (every `*.test.ts` under `backend/` and `scripts/`, found by glob), native Render IR and renderer tests (`cargo test --locked --manifest-path native/Cargo.toml`), `validate` on the example film, `design:check` on the fixture packages, `eval:look` (every committed look plan parses), `eval:visuals`, `performance:check` | every PR and push to main |
 | `lavapipe` | install the pinned Mesa driver, LLVM and Vulkan loader, compare wgpu stage frames to fresh full-resolution CPU renders, and compare the frame hashes from two test processes | every PR and push to main |
-| `journeys` (3 shards) | each shard: install ffmpeg, tesseract and the browser libraries (the pictures journey needs tesseract for the OCR design rule), restore the Rust cache and build the release `aideos-render` (the render jobs of the Three-stage journeys, cel or dots-v1, one performer or several, draw natively), warm the system Chrome (`scripts/warmChrome.ts`), `bun run test:journeys` (real pipeline, character and Three-stage checks, and real renders, including browser journeys for AI edit apply, new-project script save, and screenplay input gating; any todo case fails the job) and `bun run smoke:studio` (real studio: scrub, split, undo and redo, autosave, reload); the three shards split these between them (see [Journeys shards](#journeys-shards)) | every push to main, and every PR except one that only changes docs, skills or license |
+| `journeys` (4 shards) | each shard: install ffmpeg, tesseract and the browser libraries (the pictures journey needs tesseract for the OCR design rule), restore the Rust cache and build the release `aideos-render` (the render jobs of the Three-stage journeys, cel or dots-v1, one performer or several, draw natively), warm the system Chrome (`scripts/warmChrome.ts`), `bun run test:journeys` (real pipeline, character and Three-stage checks, and real renders, including browser journeys for AI edit apply, new-project script save, and screenplay input gating; any todo case fails the job) and `bun run smoke:studio` (real studio: scrub, split, undo and redo, autosave, reload); the four shards split these between them (see [Shards](#shards)) | every push to main, and every PR except one that only changes docs, skills or license |
 | `nightly` | `scripts/nightly_budget.ts`: the whole Iona film, wide and reel, drawn by the native renderer, with budgets on wall time, peak memory, peak temp disk and output size | 03:17 UTC and on demand, never on a PR |
 | `hosted studio` | `.github/workflows/hosting.yml`, outside `all-green`: builds the Studio and deploys it to Cloudflare; only a notice until its secrets exist ([DEPLOY_HOSTING.md](DEPLOY_HOSTING.md#from-github)) | a PR of this repository (preview) or push to main (live) that changes a file the Studio is built from |
 | `all-green` | requires `changes`, `static`, `unit` and `lavapipe` to succeed. Every journey shard must succeed when `changes` classifies journeys as needed. Otherwise a skipped journeys job is accepted. | every PR and push, the one check to require |
@@ -59,43 +60,42 @@ The seven character and Three-stage suites run unchanged under `backend/journeys
 | `backend/review/stageTruth.test.ts` | `backend/journeys/stage_review_truth.journey.ts` |
 | `backend/pipeline/characterResume.test.ts` | `backend/journeys/character_resume.journey.ts` |
 
-Both `test:journeys` and `scripts/ci.ts` select every `backend/journeys/**/*.journey.ts` serially, and the workflow journeys job invokes that same CI job on every main push and every PR that is not skipped by the `changes` job (see [Changed files and skipped jobs](#changed-files-and-skipped-jobs)), now as three parallel shards that together select the same files. Their assertions, thresholds and timeouts are preserved.
+Both `test:journeys` and `scripts/ci.ts` select every `backend/journeys/**/*.journey.ts`, and the workflow journeys job invokes that same CI job on every main push and every PR that is not skipped by the `changes` job (see [Changed files and skipped jobs](#changed-files-and-skipped-jobs)), as six parallel shards that together select the same files. Their assertions, thresholds and timeouts are preserved.
 
-### Journeys shards
+### Files that run side by side
 
-The journeys job is a matrix of three legs, `journeys (shard 1/3)` to `journeys (shard 3/3)`. Each leg runs
-`bun run ci journeys --shard <i>/<n>`; `<n>` is `strategy.job-total`, so the shard count is the matrix
-and nowhere else. `scripts/ciJourneyShards.ts` plans the split and is the single place to read it:
+`scripts/bunTest.ts` starts one bun process per test file. A file that is not listed in `scripts/testLanes.ts` has the
+checkout to itself: many tests rewrite `src/dl/films/`, `src/dl/activeFilm.ts`, `state/` or the studio's vite cache. The
+listed files then run together, one per core and at most four at once.
 
-* **What is split**: every `backend/journeys/**/*.journey.ts` file found on disk, plus the studio smoke step
-  (`bun run smoke:studio`) as one more item. Each item runs in exactly one shard. A file is never split.
-* **How**: longest first, greedy. Items are sorted by weight (then name), and each goes to the shard with
-  the least planned time so far (ties to the lowest shard). There is no clock, random or network input, so
-  every leg computes the same plan.
-* **Weights**: `JOURNEY_WEIGHTS_SECONDS` is the median seconds of each file over 8 CI journeys jobs. A
-  journey that has no entry still runs (it is costed at `DEFAULT_WEIGHT_SECONDS`), so a new journey is never
-  skipped; the table only improves balance. When a journey's cost changes a lot, update its entry from a CI log.
-  The planned split is 538, 537 and 541 s (spread under 1%).
-* **Guarantees** (`scripts/ciJourneyShards.test.ts`): over the real journey list every file runs in one
-  shard and no other, for 1 to 6 shards; the smoke step runs once; the shards plan within 10% of each other;
-  a bad `--shard` value fails loudly; an empty shard is skipped and never falls back to a bare `node --test`
-  that would run everything; the matrix is exactly `1..N`.
-* **Failures**: `fail-fast` is off, so a failing shard does not cancel the others and every shard keeps its
-  evidence. A failed or cancelled leg makes `needs.journeys.result` non-success and so fails `all-green`.
-  Evidence uploads on failure as `journeys-evidence-<shard>` (one artifact per shard). The per-job
-  `timeout-minutes` stays 30 and nothing is retried.
-* **Branch protection** requires only `all-green`, so the leg names (`journeys (shard 1/3)`) are not
-  required checks and can change without touching protection.
-* **Why three**: each shard pays a fixed setup of about 76 s (median of 8 runs before the `node_modules` cache: 63 s checkout, apt, `npm ci`
-  and caches, plus 13 s Chrome warm-up) on top of its share of about 26 minutes of serial work. Predicted
-  wall time: 1 shard about 28 min, 2 shards about 15 min, 3 shards about 10 min, 4 shards about 8 min. Going
-  from 2 to 3 shards saves about 4.5 min of wall time for about 1.3 extra runner minutes; a fourth would save
-  about 2 min more, but the unit job then sets the wall time. Runner minutes per run rise from
-  about 28 to about 31. Measured values for the real run are in the pull request that added the shards.
-* **Measured on main** (8 green runs of 21 November 2026, 44872244516 to 44902106289): each shard
-  takes 6.3 to 11.1 min (median 8.2 min), well under its 30 min timeout. About 2.9 min of that is setup,
-  now including the release `aideos-render` build (63 to 86 s), and the Journeys step is 3.8 to 7.9 min.
-  The unit job (10.4 to 13.5 min, median 10.7 min) sets the CI wall time, not the journeys.
+A file may be listed only when it writes nothing in the checkout or in a shared folder of the home directory, and uses no
+fixed port or shared process. The first list comes from run 51738278038, which looked for changed files in the checkout after
+every single test file, and runs 51749999018 and 51776409814, which watched the home and temp folders while each listed file ran. Listed files finish
+about 3 times sooner together on a 4-core runner. The npm path still runs every file alone.
+
+### Shards
+
+The `unit` job is a matrix of two legs and the `journeys` job of four. Each leg runs `bun run ci <job> --shard <i>/<n>`;
+`<n>` is `strategy.job-total`, so the shard count is the matrix and nowhere else. `scripts/ciJourneyShards.ts` plans the
+split and is the single place to read it:
+
+* **What is split**: every test file of the job found on disk, plus each of its other steps (the studio smoke, the cargo
+  tests, the fixture checks) as one more item. Each item runs in exactly one shard. A file is never split.
+* **How**: longest first, greedy. Each item goes to the shard that is then the shortest (ties to the lowest shard). Files that
+  run alone add up; files that run side by side count as 1.3 times their longest file or a third of their sum, whichever is more.
+  There is no clock, random or network input, so every leg computes the same plan.
+* **Weights**: seconds per file and step from one run. A file with no entry still runs at a default weight, so a new test is
+  never skipped; the tables only improve balance. When a cost changes a lot, update its entry from a CI log.
+* **Guarantees** (`scripts/ciJourneyShards.test.ts`): over the real file lists every file and step runs in one shard and no
+  other, for 1 to 8 shards; the shards plan within 10% of each other; a bad `--shard` value fails loudly; an empty shard is
+  skipped and never falls back to a bare test runner that would run everything; each matrix is exactly `1..N`.
+* **Failures**: `fail-fast` is off, so a failing shard does not cancel the others and every shard keeps its evidence. A failed
+  or cancelled leg makes the job's result non-success and so fails `all-green`. Evidence uploads on failure as
+  `journeys-evidence-<shard>`. The `timeout-minutes` of both jobs are unchanged and nothing is retried.
+* **Branch protection** requires only `all-green`, so the leg names are not required checks and can change without touching
+  protection.
+* **Why these counts**: each shard pays over a minute of setup and takes one of the 40 jobs GitHub runs at once for all pull requests
+  together. Two unit and four journey shards keep a pull request at 10 jobs; more shards shorten a single run but queue the others.
 
 ## Setup that every job shares
 
@@ -198,7 +198,8 @@ What the bun path changes, step by step:
   `scripts/bunTest.ts`. It expands the same globs (`backend/**/*.test.ts` and `scripts/**/*.test.ts`, the
   journey and golden globs), sorted, and runs **`bun test --timeout=0 --preload
   backend/testSupport/bunTestEnv.ts --preload backend/testSupport/fixtureVideosDir.ts --reporter=junit
-  <file>` once per file, one file at a time**, each in its own process, as `node --test
+  <file>` once per file**, each in its own process. The files listed in `scripts/testLanes.ts` were measured to
+  write nothing in the checkout and run up to four at once; every other file then runs alone, as `node --test
   --test-concurrency=1` does. It prints bun's own output, a per-file line and a summary (`# tests`, `# pass`,
   `# fail`, `# skipped`, `# todo`, failed files), and writes the TODO and skipped names CI reports (the
   `ciTodoReporter.cjs` JSON). A file fails when its process exits non-zero, writes no JUnit report or
@@ -294,8 +295,8 @@ script) to inspect pull request changes using `git diff --name-only --no-renames
   When CI completes with `success` on the current `main` HEAD commit, the `resolve` job automatically closes any open
   `CI: main branch failure` issue with the green run URL and commit SHA.
 
-Rendering tests rewrite the generated `src/dl/activeFilm.ts`, so they run sequentially
-(`--test-concurrency=1`) and every harness restores the file afterwards. Check disk first: the
+Rendering tests rewrite the generated `src/dl/activeFilm.ts`, so they run one at a time
+(see [Files that run side by side](#files-that-run-side-by-side)) and every harness restores the file afterwards. Check disk first: the
 journey harness refuses to start below 3 GiB free (`AIDEOS_JOURNEY_MIN_FREE_GIB`), and the pipeline
 refuses a render that would eat into that reserve (`RENDER_DISK_LOW`). The native renderer writes no
 frame images: a render job holds only its staged package (the Render IR, artwork, fonts and narration,

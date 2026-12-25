@@ -1,9 +1,9 @@
 /**
  * File Description: The test runner of the bun toolchain (AIDEOS_TOOLCHAIN=bun). `bun test` is not a drop-in for
  * `node --test`: it runs every file in one process, has a 5 s default per-test timeout, sets NODE_ENV=test and no
- * NODE_TEST_CONTEXT, and loads .env files. This runner keeps the `node --test --test-concurrency=1` semantics
- * aideos relies on: it expands the same globs, then runs `bun test` once per file, one file at a time, each in its
- * own process with no per-test timeout, the bun test environment preload (backend/testSupport/bunTestEnv.ts) and the
+ * NODE_TEST_CONTEXT, and loads .env files. This runner keeps the process isolation of `node --test`
+ * that aideos relies on: it expands the same globs, then runs `bun test` once per file, one file at a time (the files of
+ * scripts/testLanes.ts, which share nothing in the checkout, then run several at once), each in its own process with no per-test timeout, the bun test environment preload (backend/testSupport/bunTestEnv.ts) and the
  * fixture videos preload (backend/testSupport/fixtureVideosDir.ts), and .env loading off (bunfig.toml). bun's own
  * console output streams through; a JUnit report per file gives the totals, and the TODO and skipped names CI
  * reports (the same `{ todos, skipped }` JSON as scripts/ciTodoReporter.cjs).
@@ -17,6 +17,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { environment } from "../backend/env";
+import { PARALLEL_SAFE, parallelWorkers } from "./testLanes";
 
 const ROOT = path.resolve(__dirname, "..");
 
@@ -92,8 +93,8 @@ export function parseJunit(xml: string): FileReport {
   return report;
 }
 
-/** Runs one test file in its own bun process and reads its JUnit report. */
-function runFile(file: string, reportDir: string, index: number): Promise<FileResult> {
+/** Runs one test file in its own bun process and reads its JUnit report. With `hold` its output prints in one piece at the end, so files that run at once never mix. */
+function runFile(file: string, reportDir: string, index: number, hold = false): Promise<FileResult> {
   const junit = path.join(reportDir, `${String(index).padStart(3, "0")}-${path.relative(ROOT, file).replace(/[\\/]/g, "__")}.xml`);
   const args = [
     "test",
@@ -110,7 +111,9 @@ function runFile(file: string, reportDir: string, index: number): Promise<FileRe
   else env.AIDEOS_BUN_TEST_NODE_ENV = environment.NODE_ENV;
   const started = Date.now();
   return new Promise((resolve) => {
-    const child = spawn(process.execPath, args, { cwd: ROOT, stdio: "inherit", env });
+    const child = spawn(process.execPath, args, { cwd: ROOT, stdio: hold ? ["inherit", "pipe", "pipe"] : "inherit", env });
+    const held: Buffer[] = [];
+    for (const stream of [child.stdout, child.stderr]) stream?.on("data", (chunk: Buffer) => held.push(chunk));
     const forward = (signal: NodeJS.Signals) => child.kill(signal);
     process.on("SIGINT", forward);
     process.on("SIGTERM", forward);
@@ -118,6 +121,7 @@ function runFile(file: string, reportDir: string, index: number): Promise<FileRe
       process.off("SIGINT", forward);
       process.off("SIGTERM", forward);
       const seconds = (Date.now() - started) / 1000;
+      if (hold) process.stdout.write(Buffer.concat(held));
       const rel = path.relative(ROOT, file);
       if (!fs.existsSync(junit)) {
         resolve({ file: rel, exitCode, seconds, tests: 0, failures: 0, skipped: [], todos: [], note: note ?? "wrote no JUnit report" });
@@ -135,17 +139,30 @@ function filePassed(result: FileResult): boolean {
   return result.exitCode === 0 && !result.note && result.failures === 0;
 }
 
-/** Entry point: run every file serially, print a summary, write the report, set the exit code. */
+/** Runs the files that need the checkout to themselves one by one, then the parallel-safe ones (repo-relative) side by side. Results keep the order of `files`. */
+export async function runLanes<T>(files: string[], workers: number, run: (file: string, index: number, together: boolean) => Promise<T>): Promise<T[]> {
+  const results: T[] = [];
+  const queue = files.map((file, index) => ({ file, index, safe: PARALLEL_SAFE.has(path.relative(ROOT, file).split(path.sep).join("/")) }));
+  for (const { file, index } of queue.filter((entry) => !entry.safe)) results[index] = await run(file, index, false);
+  const together = queue.filter((entry) => entry.safe);
+  const count = Math.min(workers, together.length);
+  await Promise.all(Array.from({ length: count }, async () => {
+    for (let next = together.shift(); next; next = together.shift()) results[next.index] = await run(next.file, next.index, count > 1);
+  }));
+  return results;
+}
+
+/** Entry point: run every file, print a summary, write the report, set the exit code. */
 async function main(): Promise<void> {
   if (!process.versions.bun) throw new Error("run this with bun (bun scripts/bunTest.ts), not Node: every file process is started with the running bun");
   const { report, junitDir, patterns } = parseRunnerArgs(process.argv.slice(2));
   const files = expandPatterns(patterns);
   if (junitDir) fs.mkdirSync(junitDir, { recursive: true });
   const reportDir = junitDir ? path.resolve(junitDir) : fs.mkdtempSync(path.join(os.tmpdir(), "aideos-bun-test-"));
-  const results: FileResult[] = [];
+  let results: FileResult[];
   const started = Date.now();
   try {
-    for (const [index, file] of files.entries()) results.push(await runFile(file, reportDir, index));
+    results = await runLanes(files, parallelWorkers(), (file, index, together) => runFile(file, reportDir, index, together));
   } finally {
     if (!junitDir) fs.rmSync(reportDir, { recursive: true, force: true });
   }
@@ -155,7 +172,7 @@ async function main(): Promise<void> {
   const todos = results.flatMap((r) => r.todos);
   const failures = total((r) => r.failures);
   const tests = total((r) => r.tests);
-  console.log("\n[bun-test] per file (one bun process each, serial):");
+  console.log("\n[bun-test] per file (one bun process each):");
   for (const r of results) {
     console.log(`[bun-test] ${filePassed(r) ? "ok  " : "FAIL"} ${r.file}: ${r.tests} test(s) in ${r.seconds.toFixed(1)}s${r.exitCode !== 0 ? ` (exit ${r.exitCode})` : ""}${r.note ? ` (${r.note})` : ""}`);
   }
