@@ -14,7 +14,7 @@ import { loadAudioLibrary } from "../audioLibrary/library";
 import { CINEMA_CARDS, CINEMA_PRESET_CARDS, DARKROOM_CARDS } from "../cinema/cinema.cards";
 import { listLenses } from "../cinema/lenses/registry";
 import { IMAGERY_CARDS } from "../imagery.cards";
-import { availableCharacters } from "../lookPlan/brief";
+import { availableCharacters } from "../characters/library";
 import { NATIVE_EFFECT_CARDS, TRANSITION_CARDS } from "../renderIr/effects.cards";
 import { SPEECH_CARDS, VOICE_CARDS } from "../voice.cards";
 

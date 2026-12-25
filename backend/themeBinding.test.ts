@@ -18,7 +18,8 @@ import { buildDirectingPrompt, buildTaskContext, themeDirective } from "./agentB
 import { checkFilmDesign, foreignAccentColours } from "./designCheck/designCheck";
 import { renderDesignBrief } from "./designSpec/brief";
 import { parseLookPlan } from "./lookPlan/schema";
-import { availableCharacters, renderLookBrief } from "./lookPlan/brief";
+import { availableCharacters } from "./characters/library";
+import { renderLookBrief } from "./lookPlan/brief";
 import { compileFilmFromScreenplayAsync } from "./pipeline/design";
 import { readFilm } from "./pipeline/filmStore";
 import { buildDesign } from "./designSpec/build";
@@ -118,8 +119,6 @@ test("themeBinding: the agent briefs hand over the chosen accent and never prese
     assert.ok(brief.includes(ORANGE), "the brief names the chosen accent");
     assert.ok(!brief.includes("#635BFF"), "no purple example is left for the agent to copy");
   }
-  assert.match(design, /"accent": "#FF6B00"/);
-  assert.match(look, /"accent": "#FF6B00"/);
 });
 
 test("themeBinding: a recompile keeps the chosen theme instead of replacing it with the defaults", async () => {

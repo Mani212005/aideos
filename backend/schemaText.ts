@@ -27,20 +27,34 @@ function typeText(node: Json): string {
   return node.type === "integer" ? "whole number" : typeof node.type === "string" ? node.type : "any";
 }
 
-// Lists the fields of an object that an author can really fill in.
-function fields(node: Json): Array<{ name: string; type: string; note?: string }> {
+interface Field { name: string; type: string; note?: string; node: Json }
+
+// Lists the fields of an object that an author should fill in: neither impossible ones nor those kept only to read old files.
+function fields(node: Json): Field[] {
   const required = new Set((node.required ?? []) as string[]);
   return Object.entries((node.properties ?? {}) as Record<string, Json>)
-    .filter(([, child]) => !("not" in child))
+    .filter(([, child]) => !("not" in child) && !child.deprecated)
     .map(([key, child]) => ({
       name: `${key}${required.has(key) ? "" : "?"}`,
       type: typeText(child),
+      node: child,
       ...(typeof child.description === "string" ? { note: child.description } : {}),
     }));
 }
 
+// Writes fields one per line. A long object, or one whose own fields carry descriptions, opens into its own lines.
+function lines(node: Json, indent: string): string[] {
+  return fields(node).flatMap(({ name, type, note, node: child }) => {
+    const comment = note ? `  // ${note}` : "";
+    const list = child.type === "array";
+    const inner = (list ? child.items : child) as Json | undefined;
+    const opens = inner?.properties && (type.length > 160 || fields(inner).some((field) => field.note));
+    if (!opens) return [`${indent}${name}: ${type}${comment}`];
+    return [`${indent}${name}: {${comment}`, ...lines(inner, `${indent}  `), `${indent}}${list ? "[]" : ""}`];
+  });
+}
+
 /** The fields of an object schema, one per line. */
 export function schemaText(schema: z.ZodType): string {
-  const node = z.toJSONSchema(schema, { io: "input", unrepresentable: "any", reused: "inline" }) as Json;
-  return fields(node).map(({ name, type, note }) => `${name}: ${type}${note ? `  // ${note}` : ""}`).join("\n");
+  return lines(z.toJSONSchema(schema, { io: "input", unrepresentable: "any", reused: "inline" }) as Json, "").join("\n");
 }

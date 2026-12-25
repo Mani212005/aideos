@@ -9,6 +9,9 @@ import { stageTreatmentSchema } from "../../src/dl/scene/materials/treatment";
 import { decisiveSchema } from "../../src/dl/scene/stageContract";
 import { filmDirectionSchema } from "../../src/dl/productionControls";
 
+/** Marks a field that is still read from saved plans and no longer asked for. */
+const oldField = { deprecated: true };
+
 const hexColor = z.string().regex(/^#[0-9a-fA-F]{6}$/, "colours must be #rrggbb hex");
 
 /** The permitted treatments for a shot in the look plan. */
@@ -53,7 +56,7 @@ export type LookCameraPose = z.infer<typeof lookCameraPoseSchema>;
 /** Captions configuration in the look plan. */
 export const lookCaptionsSchema = z.object({
   position: z.enum(["bottom", "off"]),
-  kineticColumn: z.boolean().default(false),
+  kineticColumn: z.boolean().default(false).meta(oldField),
 });
 
 /** One of the worlds a film takes place in. */
@@ -81,9 +84,9 @@ export const lookFilmSchema = z.object({
   palette: z.object({
     bg: hexColor,
     accent: hexColor,
-  }).describe("the main ground and accent; other colours belong to worlds"),
+  }).describe("the main ground and accent as #rrggbb; other colours belong to worlds"),
   captions: lookCaptionsSchema,
-  headlines: z.enum(["none", "few", "all"]).optional(),
+  headlines: z.enum(["none", "few", "all"]).optional().meta(oldField),
 });
 
 /** Per-shot plan in the look plan. */
@@ -98,10 +101,10 @@ export const lookShotSchema = z.object({
   carries: z.array(z.string()).default([]).describe("cast ids on screen"),
   treatment: lookTreatmentEnum.default("scene"),
   device: z.string().optional().describe("the engine device, when treatment is device"),
-  criterion: z.string().min(1).optional(),
-  ground: z.string().min(1).optional(),
-  metaphor: z.string().min(1).optional(),
-  editorialBridge: z.string().min(1).optional(),
+  criterion: z.string().min(1).optional().meta(oldField),
+  ground: z.string().min(1).optional().meta(oldField),
+  metaphor: z.string().min(1).optional().meta(oldField),
+  editorialBridge: z.string().min(1).optional().meta(oldField),
 });
 export type LookShot = z.infer<typeof lookShotSchema>;
 
@@ -111,12 +114,12 @@ export const lookApprovalSchema = z.object({
 });
 
 /** The authoritative look plan schema (aideos.look/1). */
-const legacyLookSchema = z.object({
+export const lookSchema = z.object({
   schema: z.literal("aideos.look/1"),
   decidedBy: lookDecidedBySchema,
   film: lookFilmSchema,
   shots: z.array(lookShotSchema).min(1).describe("every beat of the film, by its id"),
-  approval: lookApprovalSchema.optional(),
+  approval: lookApprovalSchema.optional().meta(oldField),
 });
 
 /**
@@ -134,7 +137,7 @@ export type LookCharacterRef = z.infer<typeof lookCharacterRefSchema>;
 /** Cue-level acting intention, independent of sparse poses and mesh geometry. */
 export const lookPerformanceSchema = z.strictObject({ id: z.string().min(1), action: z.literal("receive-v1"), actor: z.string().min(1), character: lookCharacterRefSchema, prop: z.string().min(1), start: z.union([z.string().min(1).max(120), z.number().int().min(0)]), decisive: decisiveSchema, afterState: z.string().min(1), carries: z.array(z.string()).min(1) });
 export type LookPerformance = z.infer<typeof lookPerformanceSchema>;
-const stageLookSchema = legacyLookSchema.extend({
+const stageLookSchema = lookSchema.extend({
   schema: z.literal("aideos.look/2"),
   decidedBy: lookDecidedBySchema.strict(),
   film: lookFilmSchema.extend({
@@ -157,10 +160,10 @@ const stageLookSchema = legacyLookSchema.extend({
   approval: lookApprovalSchema.strict().optional(),
 }).strict();
 /** Discriminated on `schema`, so an error names the field of the version the plan declares rather than "Invalid input". */
-export const lookPlanSchema = z.discriminatedUnion("schema", [stageLookSchema, legacyLookSchema]);
+export const lookPlanSchema = z.discriminatedUnion("schema", [stageLookSchema, lookSchema]);
 
 export type LookPlan = z.infer<typeof lookPlanSchema>;
-export type LegacyLookPlan = z.infer<typeof legacyLookSchema>;
+export type LegacyLookPlan = z.infer<typeof lookSchema>;
 
 // Parses and validates a raw look plan object.
 export function parseLookPlan(data: unknown): LookPlan {
