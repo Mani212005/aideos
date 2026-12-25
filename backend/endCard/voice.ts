@@ -208,7 +208,7 @@ export async function ensureEndCardVoice(
   }
   if (outcome.changed && options.write !== false && readFilm(slug)) {
     const { endCardVoice } = outcome.film;
-    const written = await changeFilm(slug, ({ endCardVoice: _before, ...rest }) => ({ ...rest, ...(endCardVoice ? { endCardVoice } : {}) }), { owner: false });
+    const written = await changeFilm(slug, ({ endCardVoice: _before, ...rest }) => ({ ...rest, ...(endCardVoice ? { endCardVoice } : {}) }), { owner: false, generated: true });
     if (!options.film) outcome = { ...outcome, film: written };
   }
   return outcome;

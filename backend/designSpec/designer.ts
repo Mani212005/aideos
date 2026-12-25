@@ -188,7 +188,7 @@ async function tryServerModel(
   opts: DesignFilmOptions,
   instruction?: string,
 ): Promise<DesignBuildStatus> {
-  const film = parseFilm(JSON.parse(fs.readFileSync(path.join(resolvePackageDir(filmId), "film.json"), "utf8")));
+  const film = parseFilm(readFilm(filmId));
   const system =
     renderDesignBrief(film, readCheckedLookPlan(film).plan) +
     `\n## Accepted look plan\n${fs.existsSync(path.join(designDir(filmId), "look.json")) ? fs.readFileSync(path.join(designDir(filmId), "look.json"), "utf8") : "Legacy film without a look plan."}\n` +
@@ -256,7 +256,7 @@ export async function serverDesignCaller(filmId?: string): Promise<DesignLlmCall
 // Marks a film as keeping its template design so the studio can flag it.
 async function markTemplates(filmId: string, note: string): Promise<void> {
   if (!readFilm(filmId)) return;
-  await changeFilm(filmId, (film) => templateFilm(filmId, film, note), { owner: false });
+  await changeFilm(filmId, (film) => templateFilm(filmId, film, note), { owner: false, generated: true });
 }
 
 // Returns the film scored and marked as a template film.
