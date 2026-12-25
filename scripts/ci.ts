@@ -180,10 +180,7 @@ export function jobsFor(toolchain: Toolchain): CiJob[] {
     },
     {
       name: "eval:look (every committed look plan parses)",
-      cmd: cmd(
-        ["npx", "tsx", "backend/eval/lookEval.ts", "--plans", "test_fixtures/packages", "--min", "0"],
-        ["bun", "backend/eval/lookEval.ts", "--plans", "test_fixtures/packages", "--min", "0"],
-      ),
+      cmd: cmd(["npx", "tsx", "scripts/check_look_plans.ts"], ["bun", "scripts/check_look_plans.ts"]),
     },
     { name: "eval:visuals", cmd: cmd(["npx", "tsx", "backend/eval/shotVisualEval.ts"], ["bun", "backend/eval/shotVisualEval.ts"]) },
     { name: "performance:check", cmd: cmd(["npx", "tsx", "scripts/performance_check.ts"], ["bun", "scripts/performance_check.ts"]) },
