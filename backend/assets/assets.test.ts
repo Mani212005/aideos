@@ -295,14 +295,12 @@ test("every refusal names its reason and leaves the package and the source untou
   assert.equal(fs.readFileSync(path.join(odd, "mystery.txt"), "utf8"), "owner's file");
 });
 
-test("a master that breaks a loader rule is refused with the rule named and nothing is published", async () => {
-  const pkg = freshPackage();
+test("a master that breaks a loader rule is refused with the rule named", async () => {
   const source = makeClip(media, "plain-for-verify", { size: [160, 90] });
   const { verifyVideoMaster } = await import("./master");
   const sound = makeClip(media, "has-sound-for-verify", { size: [160, 90], sound: true });
   assert.throws(() => verifyVideoMaster(sound, { width: 160, height: 90 }, 1920), (error: unknown) => error instanceof AssetRefusal && error.code === "master-invalid" && /sound track/.test(error.message));
   assert.throws(() => verifyVideoMaster(source, { width: 160, height: 90 }, 1920), (error: unknown) => error instanceof AssetRefusal && /bt709|colour/.test(error.message), "an untagged clip is not a master");
-  assert.deepEqual(tree(path.join(pkg, "assets")), []);
 });
 
 test("the pure plan: sizes are even, never enlarged, within the long edge and keep the picture's shape", () => {
