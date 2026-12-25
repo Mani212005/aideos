@@ -159,7 +159,7 @@ aideos direct "Why attention scales quadratically in transformers" --slug attent
 ```
 
 ### 7. Run Production from an Existing Screenplay
-If you have written a script in `videos/<slug>/script.md`:
+If you have written a script in `videos/<slug>/script.md` (approve `my-video` first, as in step 6):
 ```bash
 bun run backend -- film \
   --script-file videos/my-video/script.md \

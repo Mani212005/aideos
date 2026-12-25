@@ -43,7 +43,8 @@ No film is authored until the owner approved its channel, its style recipe and i
 `videos/<slug>/approval.json` (`backend/filmApproval/record.ts`) at intake, before anything is written, so `aideos
 film`, `aideos direct`, `aideos produce` and the MCP `aideos_produce_film` tool all stop with a message that names what
 is missing. `aideos direct` checks before its first screenplay draft, so the slug comes from `--slug` (or the title or
-prompt) and is fixed before drafting.
+prompt) and is fixed before drafting. `aideos produce` checks before synthesis; its slug is `--slug`, else derived from
+the first 30 characters of the script.
 
 ```bash
 aideos approval recipes --channel mani-jos          # the tested recipes this channel allows
