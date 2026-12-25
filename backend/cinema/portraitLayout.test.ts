@@ -47,16 +47,17 @@ test("owner decision 2026-12-25 (vertical layout A): the portrait caption is 52 
   for (const [w, h] of [[1080, 1920], [540, 960], [720, 1280]] as const) {
     const p = portraitCaptionPlacement(w, h);
     const unit = w / 1080;
+    const rise = CAPTION_ENTRANCE_RISE_PX * (Math.min(w, h) / 1080);
     assert.equal(p.maxHeight, Math.round(52 * unit), `${w}x${h}: caption text height`);
     const boxH = p.maxHeight + p.padY;
     const boxW = p.maxWidth + p.padX;
     const restingBottom = p.y + boxH / 2;
-    assert.ok(restingBottom + CAPTION_ENTRANCE_RISE_PX * unit <= REEL_CAPTION_SAFE_ZONE.bottom * h, `${w}x${h}: card bottom with rise below 60%`);
+    assert.ok(restingBottom + rise <= REEL_CAPTION_SAFE_ZONE.bottom * h, `${w}x${h}: card bottom with rise below 60%`);
     assert.ok(p.y - boxH / 2 >= REEL_CAPTION_SAFE_ZONE.top * h, `${w}x${h}: card top above 40%`);
     assert.ok(p.x - boxW / 2 >= REEL_CAPTION_SAFE_ZONE.left * w, `${w}x${h}: card left of the 6% margin`);
     assert.ok(p.x + boxW / 2 <= REEL_CAPTION_SAFE_ZONE.right * w, `${w}x${h}: card past the 84% action-rail edge`);
     // As low as the zone allows: within 8 px (at 1080) of the safe-zone bottom once the rise is counted.
-    assert.ok(REEL_CAPTION_SAFE_ZONE.bottom * h - (restingBottom + CAPTION_ENTRANCE_RISE_PX * unit) <= 8 * unit, `${w}x${h}: card not at the band bottom`);
+    assert.ok(REEL_CAPTION_SAFE_ZONE.bottom * h - (restingBottom + rise) <= 8 * unit, `${w}x${h}: card not at the band bottom`);
     const bands = portraitLayoutBands(w, h);
     assert.ok(bands.subjectBottom < bands.captionTop && bands.captionTop > bands.topHudBottom, `${w}x${h}: bands out of order`);
   }
@@ -77,12 +78,13 @@ test("owner decision 2026-12-25 (vertical layout A): every cartridge-swap portra
     const H = manifest.height;
     const zones = PORTRAIT_HUD_ZONES.map((z) => ({ id: z.id, rect: { x: z.x0 * W, y: z.y0 * H, width: (z.x1 - z.x0) * W, height: (z.y1 - z.y0) * H } }));
     const placement = portraitCaptionPlacement(W, H);
+    const rise = CAPTION_ENTRANCE_RISE_PX * (Math.min(W, H) / 1080);
     let captioned = 0;
     for (const f of frames) {
       if (f.captionRect) {
         captioned += 1;
         const r = f.captionRect;
-        assert.ok(r.y >= REEL_CAPTION_SAFE_ZONE.top * H && r.y + r.height + CAPTION_ENTRANCE_RISE_PX <= REEL_CAPTION_SAFE_ZONE.bottom * H, `frame ${f.frameIndex}: caption ${JSON.stringify(r)} outside y 40-60%`);
+        assert.ok(r.y >= REEL_CAPTION_SAFE_ZONE.top * H && r.y + r.height + rise <= REEL_CAPTION_SAFE_ZONE.bottom * H, `frame ${f.frameIndex}: caption ${JSON.stringify(r)} outside y 40-60%`);
         assert.ok(r.x >= REEL_CAPTION_SAFE_ZONE.left * W && r.x + r.width <= REEL_CAPTION_SAFE_ZONE.right * W, `frame ${f.frameIndex}: caption outside x 6-84%`);
         // Width-limited phrases shrink, but the card is never shorter than the 45 px house caption plus padding.
         assert.ok(r.height >= 45 + placement.padY, `frame ${f.frameIndex}: caption card ${r.height}px too small`);

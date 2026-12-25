@@ -1,7 +1,7 @@
 /**
  * File Description: Portrait (9:16) Cinema frame layout derived from the shared platform rules: the caption card at the bottom of the
- * reel caption safe zone (entrance rise included), the focal subject band between the top HUD and the caption, and the set-extension
- * band under the platform bottom chrome that scene art fills so the whole frame is used while nothing key sits under the platform UI.
+ * reel caption safe zone (entrance rise included) and the focal subject band between the top HUD and the caption, so nothing key sits
+ * under the platform UI.
  * Inputs and outputs: reference frame size -> caption placement options and layout bands in reference pixels.
  * Used by: backend/cinema/scenes/cartridgeSwap.ts, backend/cinema/portraitLayout.test.ts (rule documented in docs/PRODUCTION_PIPELINE.md).
  */
@@ -31,10 +31,6 @@ export interface PortraitCaptionPlacement {
 export interface PortraitLayoutBands {
   /** Bottom edge of the platform top header (nothing key above it). */
   topHudBottom: number;
-  /** Top edge of the platform bottom chrome (nothing key below it; scene art may continue under it). */
-  bottomChromeTop: number;
-  /** Lowest y any caption card may reach, entrance rise included (bottom of the reel caption safe zone). */
-  captionBottomLimit: number;
   /** Top edge of the caption card when it is fully risen into place. */
   captionTop: number;
   /** Lowest y the focal subject may reach so it stays clear of the caption card. */
@@ -61,7 +57,7 @@ export function portraitCaptionPlacement(refWidth: number, refHeight: number): P
   const maxWidth = Math.floor(zoneWidth - padX - 2 * margin);
   const boxH = maxHeight + padY;
   const bottomLimit = Math.floor(safe.bottom * refHeight);
-  const y = Math.floor(bottomLimit - margin - CAPTION_ENTRANCE_RISE_PX * unit - boxH / 2);
+  const y = Math.floor(bottomLimit - margin - CAPTION_ENTRANCE_RISE_PX * (Math.min(refWidth, refHeight) / 1080) - boxH / 2);
   return { x: Math.round(safe.centerX * refWidth), y, maxHeight, maxWidth, padX, padY };
 }
 
@@ -76,8 +72,6 @@ export function portraitLayoutBands(refWidth: number, refHeight: number): Portra
   const captionTop = Math.round(caption.y - (caption.maxHeight + caption.padY) / 2);
   return {
     topHudBottom: Math.round(zone("top").y1 * refHeight),
-    bottomChromeTop: Math.round(zone("bottomChrome").y0 * refHeight),
-    captionBottomLimit: Math.floor(REEL_CAPTION_SAFE_ZONE.bottom * refHeight),
     captionTop,
     subjectBottom: captionTop - Math.round(SUBJECT_CAPTION_GAP_PX * (refWidth / 1080)),
   };

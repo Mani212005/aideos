@@ -97,7 +97,7 @@ export interface HeadlineOptions {
   age: number;
 }
 
-/** Pixels (at 1080 wide) a caption card starts below its resting place and rises through during its entrance. */
+/** Pixels (at a 1080 px short side) a caption card starts below its resting place and rises through during its entrance. */
 export const CAPTION_ENTRANCE_RISE_PX = 11;
 
 /** Options for placing a burned-in phrase caption with matte backdrop. */
@@ -504,7 +504,7 @@ export class CinemaStageBuilder {
       padX: opts.padX,
       padY: opts.padY,
     });
-    const rise = CAPTION_ENTRANCE_RISE_PX * (this.refWidth / 1080) * (1 - snap(opts.age / 0.22));
+    const rise = CAPTION_ENTRANCE_RISE_PX * (Math.min(this.refWidth, this.refHeight) / 1080) * (1 - snap(opts.age / 0.22));
     const cx = rect.x + rect.width * 0.5;
     const cy = rect.y + rect.height * 0.5 + rise;
     const bgColor = opts.bgColor ?? [0.052, 0.055, 0.068];
