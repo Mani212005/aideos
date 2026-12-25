@@ -52,7 +52,7 @@ test("MCP look tools expose an executable look-first contract and produce defaul
 
     const filmId = "speculative-decoding-designed";
     const briefResult = await client.callTool({ name: "aideos_look_brief", arguments: { filmId } });
-    assert.match(toolText(briefResult), /The 6 Look Questions to Answer/);
+    assert.match(toolText(briefResult), /Every tool there is/);
     assert.match(toolText(briefResult), /\| `iona` \| 1 \| `[0-9a-f]{64}` \| library \|/, "the brief lists the characters a film can name");
     const checkResult = await client.callTool({ name: "aideos_look_check", arguments: { filmId } });
     assert.match(toolText(checkResult), /^PASS speculative-decoding-designed/m);
