@@ -6,10 +6,10 @@
 import fs from "node:fs";
 import { prepareSoundtrack } from "../soundtrack";
 import path from "node:path";
-import { parseFilm, type Film } from "../../src/dl/schema";
+import { keepEffectRule, parseFilm, type Film } from "../../src/dl/schema";
 import { resolvePackageDir } from "../videoPackageLoader";
 import { DELIVERY_CONFIG, deliveryTimeline, type DeliveryConfig, type DeliveryFormat } from "../../src/dl/delivery";
-import { filmFileRevision, replaceFilmFile } from "../pipeline/filmStore";
+import { filmFileRevision, readStoredFilm, replaceFilmFile } from "../pipeline/filmStore";
 import { FILMS_DIR, filmModule } from "../pipeline/generatedFiles";
 import { ProductionError } from "../pipeline/types";
 import { parseReelBudget, type ReelBudget } from "./schema";
@@ -40,7 +40,8 @@ export function readStoredReel(slug: string): { film: Film; rev: string } | null
 
 // Writes only the derived reel manifest and shadow, without mutating the long owner record. With `baseRev`, a Short that has changed since is not overwritten.
 export function writeReelFilm(slug: string, film: Film, baseRev?: string): Film {
-  const validated = parseFilm(prepareSoundtrack(parseFilm(film)));
+  // The Short is scored from the long film, so its effects play the same way.
+  const validated = keepEffectRule(parseFilm(prepareSoundtrack(parseFilm(film))), readStoredFilm(slug)?.film);
   if (validated.id !== slug) throw new Error(`reel film id must be ${slug}`);
   const dir = path.join(resolvePackageDir(slug), "reel");
   const file = path.join(dir, "film.json");

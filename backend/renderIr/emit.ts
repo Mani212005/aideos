@@ -2088,8 +2088,8 @@ export function resolveAudio(film: Film, delivery: ReturnType<typeof deliveryTim
       return;
     }
     const item = soundtrackItem(sfx.item, sfx.sha256);
-    // A library recording plays from where it becomes audible, so it is heard on its change; a film's own file plays from its start.
-    const onsetSec = sfx.src ? 0 : item.onsetSec ?? 0;
+    // A library recording plays from where it becomes audible, so it is heard on its change; a film's own file, and every effect of a film finished before that rule, plays from its start.
+    const onsetSec = sfx.src || soundtrack.mix.effectRule === "file" ? 0 : item.onsetSec ?? 0;
     const frames = Math.min(Math.max(1, Math.ceil((item.durationSec - onsetSec) * fps)), total - startFrame);
     const g = effectGain(sfx, soundtrack.mix, narrationPeakDb);
     const gain = (f: number) => g * effectDuckGain(sfx, f / fps, measuredVoice, soundtrack.mix);

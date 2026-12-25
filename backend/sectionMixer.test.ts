@@ -1,5 +1,5 @@
 /**
- * File Description: Checks the final music bed ends on its last audible sound and keeps tail headroom on lossy sources (the reel music-stem coverage bug).
+ * File Description: Checks that a finished film keeps the level and start of its effects, that the final music bed ends on its last audible sound, and that it keeps tail headroom on lossy sources (the reel music-stem coverage bug).
  * Inputs and outputs: a fixture film with a library MP3 outro section -> the mixed span's distance from the source ending.
  * Used by: npm test (backend/**\/*.test.ts glob).
  */
@@ -8,7 +8,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { deliveryTimeline } from "../src/dl/delivery";
 import { effectGain, LAST_SECTION_TAIL_HEADROOM_SEC, lastSectionTrimFrames, mixSections, sectionEnvelope, soundtrackItem } from "../src/dl/audio/sectionMixer";
-import { normalizeFilmSoundtrack, parseFilm } from "../src/dl/schema";
+import { keepEffectRule, normalizeFilmSoundtrack, parseFilm, type Film } from "../src/dl/schema";
+import { resolveAudio } from "./renderIr/emit";
 import { loadFixtureFilm } from "./testSupport/fixtureFilms";
 
 // Owner rule of 2026-12-25: no silent ending, the music carries through the subscribe card.
@@ -49,4 +50,30 @@ test("an effect asked to play quieter is quieter by exactly that much, however s
     const ceilingDb = -4.6 - 8 - soundtrackItem(id).loudness.truePeakDb;
     assert.ok(levelDb(12) <= ceilingDb + 0.01, `${id} at +12 dB breaks the peak ceiling under the narration`);
   }
+});
+
+// Lead decision of 2026-12-26: an app change must not change the sound of a finished film. A version 1 scored with cuts of 15 to 63 dB played 15 dB and more too quiet, and its effects up to 0.19 s early.
+test("a film scored before the effect rule changed keeps the level and the start of its effects, also when it is saved or cut into a Short, and a new film gets the new rule", () => {
+  const scored = (gainDb: number, rest: object = {}) => parseFilm({ ...loadFixtureFilm("fixture-canvas-a"), soundtrack: { sections: [], sfx: [{ item: "typewriter-click", timeSec: 1, gainDb }], ...rest } });
+  const { loudness, onsetSec } = soundtrackItem("typewriter-click");
+  const ceilingDb = -4.6 - 8 - loudness.truePeakDb;
+  const plays = (film: Film, db: number, startSec: number, what: string) => {
+    const { sfx, mix } = normalizeFilmSoundtrack(film);
+    const heardDb = 20 * Math.log10(effectGain(sfx[0], mix, -4.6));
+    assert.ok(Math.abs(heardDb - db) < 0.01, `${what} plays at ${heardDb.toFixed(1)} dB, not ${db.toFixed(1)}`);
+    const { sourceStartMs } = resolveAudio(film, deliveryTimeline(film, "long")).clips.find(({ id }) => id === "sfx-0")!;
+    assert.ok(Math.abs(sourceStartMs - startSec * 1000) < 1, `${what} plays from ${sourceStartMs} ms of its recording, not ${startSec * 1000}`);
+  };
+
+  const finished = scored(-20);
+  plays(finished, ceilingDb, 0, "a finished film");
+  const quiet = [{ timeSec: 2, why: "a held breath" }];
+  // A film with the later `quiet` list was scored for the new rule already.
+  plays(scored(-6, { quiet }), ceilingDb - 6, onsetSec!, "a film with a quiet list");
+
+  // A rebuild or a Short makes the soundtrack anew: it follows the film it comes from, whatever the new one also holds.
+  plays(keepEffectRule(scored(-20, { quiet }), finished), ceilingDb, 0, "a rebuilt finished film");
+  plays(keepEffectRule(scored(0), finished), ceilingDb, 0, "a finished film with its last cut taken away");
+  plays(keepEffectRule(scored(-6), scored(0)), ceilingDb - 6, onsetSec!, "an effect turned down now");
+  plays(keepEffectRule(scored(-6), loadFixtureFilm("fixture-canvas-a")), ceilingDb - 6, onsetSec!, "a film scored now");
 });
