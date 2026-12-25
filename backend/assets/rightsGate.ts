@@ -141,7 +141,7 @@ function placesOf(uses: readonly AssetUse[]): string {
 }
 
 /** Decides whether one asset may render, from its record and the verified log. */
-function assessAsset(slug: string, assetId: string, uses: AssetUse[], logs: Map<string, { pkg: string; log: RightsLog }>): AssessedAsset {
+function assessAsset(slug: string, assetId: string, uses: AssetUse[], logs: Map<string, RightsLog>): AssessedAsset {
   const places = placesOf(uses);
   const refuse = (kind: RightsRefusalKind, message: string, base: Partial<AssessedAsset> = {}): AssessedAsset => ({
     assetId, slug, record: null, state: "unknown", entry: null, uses, ...base, refusal: { kind, message },
@@ -160,8 +160,8 @@ function assessAsset(slug: string, assetId: string, uses: AssetUse[], logs: Map<
   }
   if (!record) return refuse("missing", `Asset ${assetId} is used in ${places} but film "${slug}" holds no such asset, so it has no rights record. Add the file with aideos assets add ${slug} <file> or take it out of the film.`);
   const name = `${assetId} ("${record.originalName}")`;
-  if (!logs.has(slug)) logs.set(slug, { pkg, log: readRightsLog(pkg) });
-  const { log } = logs.get(slug) as { pkg: string; log: RightsLog };
+  if (!logs.has(slug)) logs.set(slug, readRightsLog(pkg));
+  const log = logs.get(slug) as RightsLog;
   const base = { record };
   if (log.problem) return refuse("log-damaged", `Asset ${name} is used in ${places} but the rights log of film "${slug}" is damaged (${log.problem}), so no asset of this film can be cleared. Restore assets/rights-log.jsonl from a copy.`, base);
   const entry = headEntry(log.entries, assetId);
@@ -209,7 +209,7 @@ export function assessFilmRights(film: unknown): RightsAssessment {
   if (uses.length === 0) return { assets: [], refusals: [] };
   const grouped = new Map<string, AssetUse[]>();
   for (const use of uses) grouped.set(`${use.slug}\0${use.assetId}`, [...(grouped.get(`${use.slug}\0${use.assetId}`) ?? []), use]);
-  const logs = new Map<string, { pkg: string; log: RightsLog }>();
+  const logs = new Map<string, RightsLog>();
   const assets = [...grouped.values()].map((group) => assessAsset(group[0].slug, group[0].assetId, group, logs));
   return { assets, refusals: assets.flatMap((asset) => (asset.refusal ? [asset.refusal.message] : [])) };
 }

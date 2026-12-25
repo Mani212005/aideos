@@ -159,10 +159,6 @@ export interface MediaContainerFacts {
   formatName: string;
   /** Container duration in seconds (0 when the container states none, as an image does). */
   durationSec: number;
-  /** File size in bytes as the container reports it. */
-  sizeBytes: number;
-  /** Overall bit rate in bits per second, or null. */
-  bitRate: number | null;
 }
 
 /** The facts of the file's primary video stream (the first stream that is not an attached cover picture). */
@@ -196,8 +192,6 @@ export interface MediaVideoStream {
   startSec: number;
   /** Stream duration in seconds, or null when the stream does not state one. */
   durationSec: number | null;
-  /** Number of frames the container states (null when it does not). */
-  frameCountStated: number | null;
 }
 
 /** The facts of one audio stream. */
@@ -303,17 +297,13 @@ export function probeMedia(file: string): MediaFacts {
             fps: rate(first.avg_frame_rate as string | undefined) ?? rate(first.r_frame_rate as string | undefined) ?? 0,
             startSec: seconds(first.start_time) ?? 0,
             durationSec: seconds(first.duration),
-            frameCountStated: Number(first.nb_frames) > 0 ? Number(first.nb_frames) : null,
           };
         })()
       : null;
-  const bitRate = Number(format.bit_rate);
   return {
     container: {
       formatName: String(format.format_name ?? ""),
       durationSec: seconds(format.duration) ?? 0,
-      sizeBytes: Number(format.size) || 0,
-      bitRate: Number.isFinite(bitRate) && bitRate > 0 ? bitRate : null,
     },
     video,
     videoStreamCount: videos.length,

@@ -61,8 +61,6 @@ export interface JevDecisionOptions {
   endpoint?: string;
   apiKey?: string;
   timeoutMs?: number;
-  complexThreshold?: number;
-  minThreshold?: number;
   fetchFn?: typeof fetch;
 }
 
@@ -436,22 +434,19 @@ export function heuristicShotVisualSelection(state: ShotVisualState): ShotVisual
 export function applyShotVisualGating(
   answer: ShotVisualAnswer,
   state: ShotVisualState,
-  options?: { complexThreshold?: number; minThreshold?: number },
 ): ShotVisualResult {
-  const complexThreshold = options?.complexThreshold ?? DEFAULT_SHOT_COMPLEX_CONFIDENCE_THRESHOLD;
-  const minThreshold = options?.minThreshold ?? DEFAULT_MIN_CONFIDENCE_THRESHOLD;
   const isComplex = (SHOT_COMPLEX_VISUALS as readonly string[]).includes(answer.choice);
-  if (isComplex && answer.confidence < complexThreshold) {
+  if (isComplex && answer.confidence < DEFAULT_SHOT_COMPLEX_CONFIDENCE_THRESHOLD) {
     return {
       visual: "Text",
       source: "confidence-fallback",
       confidence: answer.confidence,
       probabilities: answer.probabilities,
       rawChoice: answer.choice,
-      fallbackReason: `Low confidence (${answer.confidence.toFixed(2)} < ${complexThreshold}) for device visual ${answer.choice}; safely fell back to Text`,
+      fallbackReason: `Low confidence (${answer.confidence.toFixed(2)} < ${DEFAULT_SHOT_COMPLEX_CONFIDENCE_THRESHOLD}) for device visual ${answer.choice}; safely fell back to Text`,
     };
   }
-  if (answer.confidence < minThreshold) {
+  if (answer.confidence < DEFAULT_MIN_CONFIDENCE_THRESHOLD) {
     const heuristicChoice = heuristicShotVisualSelection(state);
     return {
       visual: heuristicChoice,
@@ -459,7 +454,7 @@ export function applyShotVisualGating(
       confidence: answer.confidence,
       probabilities: answer.probabilities,
       rawChoice: answer.choice,
-      fallbackReason: `Confidence (${answer.confidence.toFixed(2)} < ${minThreshold}) below minimum threshold; fell back to heuristic`,
+      fallbackReason: `Confidence (${answer.confidence.toFixed(2)} < ${DEFAULT_MIN_CONFIDENCE_THRESHOLD}) below minimum threshold; fell back to heuristic`,
     };
   }
   return {
@@ -491,7 +486,7 @@ export async function selectShotVisual(
     try {
       const mockAnswer = await activeShotVisualMockHandler(state);
       if (mockAnswer) {
-        return applyShotVisualGating(mockAnswer, state, options);
+        return applyShotVisualGating(mockAnswer, state);
       }
     } catch (mockErr: unknown) {
       const fallback = heuristicShotVisualSelection(state);
@@ -513,7 +508,7 @@ export async function selectShotVisual(
   }
   try {
     const answer = await decideShotVisualWithModel(state, options);
-    return applyShotVisualGating(answer, state, options);
+    return applyShotVisualGating(answer, state);
   } catch (err: unknown) {
     warnJevCallFailure("selectShotVisual", err);
     const fallback = heuristicShotVisualSelection(state);
@@ -608,9 +603,8 @@ export async function prefetchShotVisualAnswers(
 export function resolveShotVisual(
   prefetched: PrefetchedAnswer<ShotVisualAnswer>,
   state: ShotVisualState,
-  options?: JevDecisionOptions,
 ): ShotVisualResult {
-  if ("answer" in prefetched) return applyShotVisualGating(prefetched.answer, state, options);
+  if ("answer" in prefetched) return applyShotVisualGating(prefetched.answer, state);
   return { visual: heuristicShotVisualSelection(state), source: "heuristic-fallback", fallbackReason: prefetched.error };
 }
 
@@ -784,16 +778,13 @@ export function heuristicFrameVerdict(state: FrameVerdictState): FrameVerdict {
 export function applyFrameVerdictGating(
   answer: FrameVerdictAnswer,
   state: FrameVerdictState,
-  options?: { complexThreshold?: number; minThreshold?: number },
 ): FrameVerdictResult {
-  const minThreshold = options?.minThreshold ?? DEFAULT_MIN_CONFIDENCE_THRESHOLD;
-  const defectThreshold = options?.complexThreshold ?? DEFAULT_SHOT_COMPLEX_CONFIDENCE_THRESHOLD;
   const suggestions = state.suggestions ?? [];
-  const unsure = answer.confidence < minThreshold || (answer.choice !== "Match" && answer.confidence < defectThreshold);
+  const unsure = answer.confidence < DEFAULT_MIN_CONFIDENCE_THRESHOLD || (answer.choice !== "Match" && answer.confidence < DEFAULT_SHOT_COMPLEX_CONFIDENCE_THRESHOLD);
   const verdict = unsure ? heuristicFrameVerdict(state) : answer.choice;
   const suggestionVerdicts = suggestions.map((text, j) => {
     const rated = answer.suggestions[j];
-    return rated && rated.confidence >= minThreshold ? rated.choice : heuristicSuggestionVerdict(text, verdict);
+    return rated && rated.confidence >= DEFAULT_MIN_CONFIDENCE_THRESHOLD ? rated.choice : heuristicSuggestionVerdict(text, verdict);
   });
   return {
     verdict,
@@ -828,7 +819,7 @@ export async function judgeFrameVerdicts(
       states.map(async (state) => {
         try {
           const answer = await activeFrameVerdictMockHandler!(state);
-          return answer ? applyFrameVerdictGating(answer, state, options) : heuristicFrameResult(state, "Mock handler returned nothing");
+          return answer ? applyFrameVerdictGating(answer, state) : heuristicFrameResult(state, "Mock handler returned nothing");
         } catch (err: unknown) {
           return heuristicFrameResult(state, `Mock handler error: ${err instanceof Error ? err.message : String(err)}`);
         }
@@ -878,7 +869,7 @@ export async function judgeFrameVerdicts(
           const state = states[frameIndex];
           try {
             const answer = parseFrameVerdictAnswer(json, `f${k}`, (j) => `f${k}s${j}`, state.suggestions?.length ?? 0);
-            results[frameIndex] = applyFrameVerdictGating(answer, state, options);
+            results[frameIndex] = applyFrameVerdictGating(answer, state);
           } catch (err: unknown) {
             results[frameIndex] = heuristicFrameResult(state, err instanceof Error ? err.message : String(err));
           }

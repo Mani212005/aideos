@@ -27,7 +27,6 @@ import {
   type TaskRecord,
   type TaskResult,
   type TaskState,
-  type WorkerInfo,
 } from "./queue";
 import { summarize } from "./stats";
 import { inputDigests, parseTaskPayload, parseTaskSpec, priorityRank, PRIORITY_CLASSES, taskIdOf, type Digest, type PriorityClass } from "./taskSpec";
@@ -103,10 +102,8 @@ export function createSqliteQueue(file: string, options: QueueOptions = {}): Tas
   const config = {
     maxAttempts: options.maxAttempts ?? QUEUE_DEFAULTS.maxAttempts,
     backoffBaseMs: options.backoffBaseMs ?? QUEUE_DEFAULTS.backoffBaseMs,
-    backoffCapMs: options.backoffCapMs ?? QUEUE_DEFAULTS.backoffCapMs,
     maxBacklogAgeMs: options.maxBacklogAgeMs ?? QUEUE_DEFAULTS.maxBacklogAgeMs,
     resumeBelowDepth: options.resumeBelowDepth ?? QUEUE_DEFAULTS.resumeBelowDepth,
-    defaultOwnerCap: options.defaultOwnerCap ?? QUEUE_DEFAULTS.defaultOwnerCap,
   };
   fs.mkdirSync(path.dirname(file), { recursive: true });
   const db = new DatabaseSync(file);
@@ -165,11 +162,6 @@ export function createSqliteQueue(file: string, options: QueueOptions = {}): Tas
     state: String(row.state) as TaskState,
     attempts: num(row.attempts),
     maxAttempts: num(row.max_attempts),
-    availableAt: num(row.available_at),
-    lease: row.lease_owner === null ? null : { worker: String(row.lease_owner), attempt: num(row.lease_attempt), expiresAt: num(row.lease_expires_at) },
-    submittedAt: num(row.submitted_at),
-    queuedAt: num(row.queued_at),
-    firstStartedAt: row.first_started_at === null ? null : num(row.first_started_at),
     finishedAt: row.finished_at === null ? null : num(row.finished_at),
     submissions: num(row.submissions),
     result: row.result_json === null ? null : (JSON.parse(String(row.result_json)) as TaskResult),
@@ -214,7 +206,7 @@ export function createSqliteQueue(file: string, options: QueueOptions = {}): Tas
         kill(id, `lease expired on attempt ${attempts} of ${num(r.max_attempts)} (worker ${String(r.lease_owner)} stopped answering)`, attempts, at);
       } else {
         db.prepare("UPDATE tasks SET state = 'queued', available_at = ?, lease_owner = NULL, lease_attempt = NULL, lease_expires_at = NULL WHERE id = ?").run(
-          at + backoffMs(attempts, config.backoffBaseMs, config.backoffCapMs),
+          at + backoffMs(attempts, config.backoffBaseMs, QUEUE_DEFAULTS.backoffCapMs),
           id,
         );
         bump("retries");
@@ -294,7 +286,7 @@ export function createSqliteQueue(file: string, options: QueueOptions = {}): Tas
         db.prepare(
           `INSERT INTO tasks(id, spec_json, payload_json, film_id, owner, class, rank, state, attempts, max_attempts, available_at, submitted_at, queued_at)
            VALUES(?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?)`,
-        ).run(id, JSON.stringify(spec), JSON.stringify(payload), payload.filmId, input.owner, input.priorityClass, rank, park ? "parked" : "queued", input.maxAttempts ?? config.maxAttempts, at, at, at);
+        ).run(id, JSON.stringify(spec), JSON.stringify(payload), payload.filmId, input.owner, input.priorityClass, rank, park ? "parked" : "queued", config.maxAttempts, at, at, at);
         writeLog(id, { event: "submitted", data: { owner: input.owner, class: input.priorityClass, format: spec.format, filmId: payload.filmId } }, at);
         if (park) {
           bump("parked_total");
@@ -324,11 +316,11 @@ export function createSqliteQueue(file: string, options: QueueOptions = {}): Tas
              SELECT t.id FROM tasks t
              LEFT JOIN running r ON r.owner = t.owner
              LEFT JOIN owner_limits o ON o.owner = t.owner
-             WHERE t.state = 'queued' AND t.available_at <= :now AND COALESCE(r.n, 0) < COALESCE(o.cap, :cap)
+             WHERE t.state = 'queued' AND t.available_at <= :now AND (o.cap IS NULL OR COALESCE(r.n, 0) < o.cap)
              ORDER BY t.rank ASC, COALESCE(r.n, 0) ASC, t.queued_at ASC, t.rowid ASC
              LIMIT 1`,
           )
-          .get({ now: at, cap: config.defaultOwnerCap }) as Row | undefined;
+          .get({ now: at }) as Row | undefined;
         if (!pick) return null;
         const id = String(pick.id);
         const current = row(id) as Row;
@@ -388,7 +380,7 @@ export function createSqliteQueue(file: string, options: QueueOptions = {}): Tas
           kill(token.taskId, error, attempts, at);
           return { state: "dead", reason: error };
         }
-        const retryAt = at + backoffMs(attempts, config.backoffBaseMs, config.backoffCapMs);
+        const retryAt = at + backoffMs(attempts, config.backoffBaseMs, QUEUE_DEFAULTS.backoffCapMs);
         db.prepare("UPDATE tasks SET state = 'queued', available_at = ?, error = ?, lease_owner = NULL, lease_attempt = NULL, lease_expires_at = NULL WHERE id = ?").run(retryAt, error, token.taskId);
         bump("retries");
         return { state: "queued", retryAt };
@@ -544,28 +536,20 @@ export function createSqliteQueue(file: string, options: QueueOptions = {}): Tas
       tx(() => void db.prepare("UPDATE workers SET stopped_at = ? WHERE id = ?").run(now(), id));
     },
 
-    async liveWorkers(staleMs: number): Promise<WorkerInfo[]> {
-      return (db.prepare("SELECT * FROM workers WHERE stopped_at IS NULL AND heartbeat_at >= ? ORDER BY id").all(now() - staleMs) as Row[]).map((r) => ({
-        id: String(r.id),
-        pid: num(r.pid),
-        host: String(r.host),
-        startedAt: num(r.started_at),
-        heartbeatAt: num(r.heartbeat_at),
-        stoppedAt: null,
-      }));
+    async liveWorkers(staleMs: number): Promise<string[]> {
+      return (db.prepare("SELECT id FROM workers WHERE stopped_at IS NULL AND heartbeat_at >= ? ORDER BY id").all(now() - staleMs) as Row[]).map((r) => String(r.id));
     },
 
     async liveLeases(): Promise<LiveLease[]> {
-      return (db.prepare("SELECT id, lease_owner, lease_attempt, lease_expires_at FROM tasks WHERE state = 'leased' AND lease_expires_at > ?").all(now()) as Row[]).map((r) => ({
+      return (db.prepare("SELECT id, lease_owner, lease_attempt FROM tasks WHERE state = 'leased' AND lease_expires_at > ?").all(now()) as Row[]).map((r) => ({
         taskId: String(r.id),
         worker: String(r.lease_owner),
         attempt: num(r.lease_attempt),
-        expiresAt: num(r.lease_expires_at),
       }));
     },
 
-    async listTasks(filter: { state?: TaskState } = {}): Promise<TaskRecord[]> {
-      const rows = (filter.state ? db.prepare("SELECT * FROM tasks WHERE state = ? ORDER BY submitted_at, rowid").all(filter.state) : db.prepare("SELECT * FROM tasks ORDER BY submitted_at, rowid").all()) as Row[];
+    async listTasks(): Promise<TaskRecord[]> {
+      const rows = db.prepare("SELECT * FROM tasks ORDER BY submitted_at, rowid").all() as Row[];
       return rows.map(toRecord);
     },
 
