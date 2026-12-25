@@ -5,12 +5,14 @@
  */
 import fs from "node:fs";
 import path from "node:path";
-import type { PronunciationCheckReport } from "./narrationPronunciation";
+import { namesToCheckText, type PronunciationCheckReport } from "./narrationPronunciation";
 
 export interface NarrationCheckStatus {
   checked: boolean;
   /** What was compared, or what was not and why, in plain sentences. */
   detail: string;
+  /** Listed names that were heard as something else, with the moment to listen to; absent when there are none. */
+  listenTo?: string;
 }
 
 // Reads a JSON file of the package, or null when it is missing or unreadable.
@@ -36,9 +38,10 @@ export function narrationCheckStatus(pkgDir: string): NarrationCheckStatus | nul
   const check = recorded.pronunciationCheck as PronunciationCheckReport | undefined;
   if (check?.status === "disabled") return not("The speech check was turned off when this voice was made.");
   if (!check?.lines) return not(check?.reason ? `Not compared with the script: ${check.reason}.` : "This voice was made before lines were compared with the script.");
+  const listenTo = check.lines.namesToCheck.length > 0 ? { listenTo: `${namesToCheckText(check.lines.namesToCheck)}.` } : {};
   if (check.lines.notJudged.length > 0) {
     const lines = check.lines.notJudged.map(({ line, reason }) => `line ${line} (${reason})`).join(", ");
-    return not(`Speech recognition here only judges English. Not checked: ${lines}.`);
+    return { ...not(`Speech recognition here only judges English. Not checked: ${lines}.`), ...listenTo };
   }
-  return { checked: true, detail: `All ${check.lines.checked} lines were compared with the script.` };
+  return { checked: true, detail: `All ${check.lines.checked} lines were compared with the script.`, ...listenTo };
 }

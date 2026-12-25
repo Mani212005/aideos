@@ -78,6 +78,8 @@ export interface NarrationLineReport {
   heardAgain: number[];
   /** Single words heard differently. They do not block. */
   differences: Array<{ line: number; written: string; heard: string }>;
+  /** Listed names that both listens heard as something else, and about when they are said. They do not block. */
+  namesToCheck: Array<{ line: number; written: string; heard: string; atSec: number }>;
 }
 
 /** Result returned by an offline ASR transcriber (or a test double). */
@@ -767,7 +769,7 @@ async function checkLines(
   const hearings = hearLines(lines.map((line) => line.text), names.transcript ?? "", lexicon);
   const script = lines.map((line) => line.text).join(" ");
   const normalizedScript = normalizeForPronunciation(stripSpokenMarkup(script));
-  const report: NarrationLineReport = { checked: 0, notJudged: [], heardAgain: [], differences: [] };
+  const report: NarrationLineReport = { checked: 0, notJudged: [], heardAgain: [], differences: [], namesToCheck: [] };
   const wrongNames = new Set(names.terms.filter((term) => !term.passed).map((term) => term.written));
   const failures: string[] = [];
   let wav: ReturnType<typeof decodeWav> | undefined;
@@ -817,7 +819,8 @@ async function checkLines(
       fs.writeFileSync(file, encodeWav(lineSamples(audio(), line, LINE_MARGIN_SEC), audio().sampleRate));
       const again = (await transcribe(file)).transcript;
       report.heardAgain.push(index + 1);
-      if (lineIsSuspect && first.fault && hearLines([line.text], again, lexicon)[0].fault) {
+      const second = hearLines([line.text], again, lexicon)[0];
+      if (lineIsSuspect && first.fault && second.fault) {
         wrongLines.add(index);
         failures.push(`${title(index)} is ${first.fault.kind}: "${first.fault.words}"${first.fault.kind === "repeated" ? " was heard twice" : " was not heard"}`);
       }
@@ -826,6 +829,18 @@ async function checkLines(
         const stillWrong = [...verdict.terms.filter((term) => !term.passed).map((term) => term.written), ...wrongSounds(again)].filter((name) => namesHere.has(name));
         for (const name of new Set(stillWrong)) {
           wrongAgain.add(name);
+          // Left out, or said in a way known to be wrong, is a fault. Heard as any other word may be the recogniser's mistake, so the owner listens.
+          const leftOut = first.unheard.includes(name) && second.unheard.includes(name);
+          if (!leftOut && !wrongSounds(again).includes(name) && !(lineIsSuspect && second.fault)) {
+            const at = findLexiconMatches(line.text, lexicon).find(({ entry }) => entry.written === name)?.start ?? 0;
+            report.namesToCheck.push({
+              line: index + 1,
+              written: name,
+              heard: second.differences.find((difference) => difference.written === name)?.heard ?? "",
+              atSec: line.startSec + line.durationSec * (at / line.text.length),
+            });
+            continue;
+          }
           wrongLines.add(index);
           const failure = [...verdict.failures, ...names.failures].find((text) => text.startsWith(`"${name}"`)) ?? `"${name}" was heard wrong`;
           failures.push(`${title(index)}: ${failure}`);
@@ -851,14 +866,21 @@ function pronunciationCheckIsOff(env: NodeJS.ProcessEnv): boolean {
   throw new Error(`${PRONUNCIATION_CHECK_ENV}="${raw}" is not valid. Use "on" or "off" (default "on").`);
 }
 
+/** Names each listed name to listen to and about when it is said, in one plain sentence; empty when there is none. */
+export function namesToCheckText(names: NarrationLineReport["namesToCheck"]): string {
+  return names.map(({ line, written, heard, atSec }) =>
+    `"${written}" near ${Math.floor(atSec / 60)}:${String(Math.floor(atSec % 60)).padStart(2, "0")} (line ${line})${heard ? `, heard as "${heard}"` : ""}`).join("; ");
+}
+
 /** What the owner should know about the line comparison beside pass or fail, in plain sentences. */
 export function narrationLineNotes(check: PronunciationCheckReport): string[] {
   if (!check.lines) return [];
-  const { checked, notJudged, heardAgain, differences } = check.lines;
+  const { checked, notJudged, heardAgain, differences, namesToCheck } = check.lines;
   const notes = [`${checked} line(s) compared with the script${heardAgain.length ? `, line(s) ${heardAgain.join(", ")} heard a second time` : ""}`];
   for (const reason of new Set(notJudged.map((entry) => entry.reason))) {
     notes.push(`NOT CHECKED: line(s) ${notJudged.filter((entry) => entry.reason === reason).map((entry) => entry.line).join(", ")}, because ${reason}; listen to them yourself`);
   }
+  if (namesToCheck.length) notes.push(`CHECK THIS WORD: ${namesToCheckText(namesToCheck)}`);
   if (differences.length) notes.push(`heard differently, please listen: ${differences.map((d) => `line ${d.line} "${d.written}" as "${d.heard}"`).join("; ")}`);
   return notes;
 }

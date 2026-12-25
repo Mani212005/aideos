@@ -13,6 +13,8 @@ export interface LineHearing {
   fault: { kind: LineFaultKind; words: string } | null;
   /** Written words that were heard as something else. They are reported and never block. */
   differences: Array<{ written: string; heard: string }>;
+  /** Written words with nothing said in their place. */
+  unheard: string[];
   /** The part of the transcript that belongs to this line. */
   heard: string;
 }
@@ -199,18 +201,19 @@ export function hearLines(lines: readonly string[], transcript: string, lexicon:
   const say = (from: number, to: number) => heard.slice(from, to).map((unit) => unit.text).join(" ");
   return lines.map((_, line) => {
     const found = steps.findIndex((step) => step.a1 > step.a0 && script[step.a0].line === line);
-    if (found < 0) return { fault: null, differences: [], heard: "" };
+    if (found < 0) return { fault: null, differences: [], unheard: [], heard: "" };
     // Words said before the first written one belong to the first line.
     const first = steps.slice(0, found).every((step) => step.a1 === step.a0) ? 0 : found;
     let last = found;
     for (let i = found; i < steps.length; i += 1) if (steps[i].a1 > steps[i].a0 && script[steps[i].a0].line === line) last = i;
     const own = steps.slice(first, last + 1);
-    const hearing: LineHearing = { fault: null, differences: [], heard: say(own[0].b0, own[own.length - 1].b1) };
+    const hearing: LineHearing = { fault: null, differences: [], unheard: [], heard: say(own[0].b0, own[own.length - 1].b1) };
     const written = own.filter((step) => step.a1 > step.a0);
     const text = (part: Step[]) => part.flatMap((step) => script.slice(step.a0, step.a1)).map((unit) => unit.text).join(" ");
     const silent = (step: Step) => step.b1 === step.b0;
     for (const step of written) {
-      if (!silent(step) && step.likeness < DIFFERENT_WORD) hearing.differences.push({ written: text([step]), heard: say(step.b0, step.b1) });
+      if (silent(step)) hearing.unheard.push(text([step]));
+      else if (step.likeness < DIFFERENT_WORD) hearing.differences.push({ written: text([step]), heard: say(step.b0, step.b1) });
     }
     const share = written.filter((step) => step.likeness >= SAME_WORD).length / written.length;
     if (share < MISSING_SHARE) {

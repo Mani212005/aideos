@@ -162,6 +162,8 @@ export function CheckStage({ film, renderFilm, format, durationInFrames, validat
     }
     if (film.voiceover?.src && view?.voice?.checked === false)
       list.push({ id: "voice-check", text: "Voice not checked against the script.", blocks: false, detail: view.voice.detail });
+    if (film.voiceover?.src && view?.voice?.listenTo)
+      list.push({ id: "voice-names", text: "Check this word in the voice.", blocks: false, detail: view.voice.listenTo });
     return list;
   }, [film, renderFilm, format, hasVisibleVisuals, validation, view]);
 

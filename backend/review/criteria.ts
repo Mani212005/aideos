@@ -881,10 +881,10 @@ export function evaluateCriteria(i: ReviewInputs): CriterionResult[] {
 }
 
 // Criterion 17: whether the voice says every line of the script once. The check itself runs when the narration is made, and a narration that fails it is never kept.
-function narrationScript({ checked, detail }: NarrationCheckStatus): CriterionResult {
+function narrationScript({ checked, detail, listenTo }: NarrationCheckStatus): CriterionResult {
   const name = "Narration says every line";
   if (!checked) return skipped(17, "narration-script", name, false, detail);
-  return { id: 17, key: "narration-script", name, gate: false, status: "pass", score: null, summary: detail, metrics: {}, threshold: {}, evidence: [] };
+  return { id: 17, key: "narration-script", name, gate: false, status: "pass", score: null, summary: listenTo ? `${detail} Check this word: ${listenTo}` : detail, metrics: {}, threshold: {}, evidence: [] };
 }
 
 // Criterion 16: standing narration flow gate - no unwanted mid-sentence silence gaps (owner feedback 2026-11-28).

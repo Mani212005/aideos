@@ -630,6 +630,9 @@ export function checkFilmDesign(raw: unknown, context: DesignCheckContext = {}):
   if (context.narrationCheck?.checked === false) {
     findings.push({ rule: "narration-check", severity: "warning", where: "narration.json", message: `NOT CHECKED: ${context.narrationCheck.detail}` });
   }
+  if (context.narrationCheck?.listenTo) {
+    findings.push({ rule: "narration-check", severity: "warning", where: "narration.json", message: `Check this word in the voice: ${context.narrationCheck.listenTo}` });
+  }
 
   return {
     filmId: film.id,

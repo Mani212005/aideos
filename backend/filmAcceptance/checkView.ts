@@ -36,7 +36,7 @@ export interface CheckView {
   /** True when the reviewer itself failed a hard gate: the six rows then show no result, because the reviewer does not name the gate. */
   reviewerGatesFail?: true;
   /** Whether the voice was compared with the script; absent when the film has no voice. */
-  voice?: { checked: boolean; detail: string };
+  voice?: { checked: boolean; detail: string; listenTo?: string };
 }
 
 /** The six hard gates of the measured review, in the order the lens lists them. Keys are the criterion keys in acceptance.json. */

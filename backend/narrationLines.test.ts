@@ -77,13 +77,18 @@ test("one ordinary word heard differently is reported and does not block", async
   assert.match(narrationLineNotes(report).join("\n"), /line 1 "word" as "bird"/);
 });
 
-test("a listed name fails only when it is wrong both times, and is found although another line says it once too often", async () => {
+test("a listed name wrong both times fails when it is left out or known to be said wrong, and is shown with its moment when it was heard as another word", async () => {
   const seed = "Every seed in the room was taken long before the first talk.";
   assert.equal((await check(said({ 2: seed }))).report.status, "passed");
   assert.match((await check(said({ 2: seed }), { 2: seed })).report.failures.join("; "), /"seat".*heard mispronunciation "seed"/);
   const place = "Every place in the room was taken long before the first talk.";
   const swapped = said({ 1: "The first model learned to read a sentence one seat at a time.", 2: place });
-  assert.match((await check(swapped, { 2: place })).report.failures.join("; "), /"seat"/);
+  const { report } = await check(swapped, { 2: place });
+  assert.equal(report.status, "passed", report.failures.join("; "));
+  assert.deepEqual(report.lines?.namesToCheck.map(({ line, written, heard, atSec }) => [line, written, heard, Math.floor(atSec)]), [[2, "seat", "place", 1]]);
+  assert.match(narrationLineNotes(report).join("\n"), /CHECK THIS WORD: "seat" near 0:01 \(line 2\), heard as "place"/);
+  const leftOut = "Every in the room was taken long before the first talk.";
+  assert.match((await check(said({ 2: leftOut }), { 2: leftOut })).report.failures.join("; "), /"seat"/);
 });
 
 test("letters spelled out and a possessive without its apostrophe are heard as written", async () => {
@@ -125,7 +130,7 @@ test("a package says whether its voice was checked: compared, changed since, par
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "narration-status-test-"));
   const words = [{ word: "Hello", start: 0, end: 1 }];
   const write = (file: string, data: unknown) => fs.writeFileSync(path.join(dir, file), JSON.stringify(data));
-  const lines = { checked: 1, notJudged: [] as unknown[], heardAgain: [], differences: [] };
+  const lines = { checked: 1, notJudged: [] as unknown[], heardAgain: [], differences: [], namesToCheck: [] as unknown[] };
   try {
     assert.equal(narrationCheckStatus(dir), null);
     fs.writeFileSync(path.join(dir, "voiceover.wav"), "");
@@ -135,6 +140,8 @@ test("a package says whether its voice was checked: compared, changed since, par
     assert.equal(narrationCheckStatus(dir)?.checked, true);
     write("narration.json", { words, pronunciationCheck: { lines: { ...lines, notJudged: [{ line: 2, reason: "it mixes in Hindi" }] } } });
     assert.match(narrationCheckStatus(dir)?.detail ?? "", /line 2 \(it mixes in Hindi\)/);
+    write("narration.json", { words, pronunciationCheck: { lines: { ...lines, namesToCheck: [{ line: 1, written: "Gemini", heard: "gemina", atSec: 62 }] } } });
+    assert.match(narrationCheckStatus(dir)?.listenTo ?? "", /"Gemini" near 1:02/);
     write("voiceover_words.json", { words: [{ word: "Other", start: 0, end: 1 }] });
     assert.match(narrationCheckStatus(dir)?.detail ?? "", /changed after it was checked/);
   } finally {

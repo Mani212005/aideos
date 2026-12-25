@@ -616,7 +616,7 @@ export async function runProduction(
           );
           for (const note of narrationLineNotes(check)) {
             emit("narrate", "running", note);
-            if (note.startsWith("NOT CHECKED")) warnings.push(note);
+            if (/^(NOT CHECKED|CHECK THIS WORD)/.test(note)) warnings.push(note);
           }
         }
         // The end card's spoken line, once, in the voice the story was just narrated in.
