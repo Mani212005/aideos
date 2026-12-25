@@ -17,6 +17,7 @@ import { formatTimecode } from "../utils/time";
 import { CONTROLS_PX, FilmPreviewCanvas } from "../preview/FilmPreviewCanvas";
 import { usePreviewController } from "../preview/previewController";
 import { useStudioReadOnly } from "../state/studioAccess";
+import { stripSpokenMarkup } from "../../../src/dl/spokenMarkup";
 
 interface ReelPanelData {
   filmId: string;
@@ -152,12 +153,12 @@ export function ReelPanel({ filmId, onClose, onPreviewStart }: { filmId: string;
                 <p className="mt-1 text-ink-mute">{entry.reason}</p>
               </li> : <li key={entry.id} className="border border-line bg-paper-2 p-2 text-xs">
                 <div className="flex items-center justify-between gap-2"><span className="font-mono font-semibold">{index + 1}. {entry.id}</span><Badge tone="success">Kept</Badge></div>
-                <p className="mt-1 leading-relaxed">{entry.narration}</p>
+                <p className="mt-1 leading-relaxed">{stripSpokenMarkup(entry.narration)}</p>
               </li>)}
             </ol>}
             {data.identity ? data.sourceShots.map((shot, index) => <div key={shot.id} className="border border-line bg-paper-2 p-2 text-xs">
               <div className="flex items-center justify-between gap-2"><span className="font-mono font-semibold">{index + 1}. {shot.id}</span><Badge tone="success">Kept</Badge></div>
-              <p className="mt-1 leading-relaxed">{shotNarration.get(shot.id) || "No narration text"}</p>
+              <p className="mt-1 leading-relaxed">{stripSpokenMarkup(shotNarration.get(shot.id) ?? "") || "No narration text"}</p>
             </div>) : null}
           </section>
 

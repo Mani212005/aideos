@@ -41,6 +41,7 @@ import { CorruptFilmError, StaleFilmError, readFilm, readStoredFilm, writeFilm a
 import { getVideosDir, getExamplesDir, listVideoPackages, resolvePackageDir } from '../backend/videoPackageLoader.ts'
 import { DEFAULT_PRONUNCIATION_LEXICON, isNarrationDeliveryError, lexiconVoiceKey, verifyAndPublishNarration, splitSentencesForTTS, stripSpokenMarkup, toSpokenForm, trimSilence, resolveAudioSourcePath, buildCaptionsVtt } from '../backend/audio.ts'
 import { setActiveFilm } from '../backend/pipeline/generatedFiles.ts';
+import { heardLines } from '../backend/pipeline/recordedNarration.ts';
 import { handlePreviewRoute } from '../backend/preview/previewRoutes.ts';
 import { handleCinemaRoute } from '../backend/preview/cinemaRoutes.ts';
 import { handleVoiceBoothRoute } from '../backend/preview/voiceBoothRoutes.ts';
@@ -817,7 +818,7 @@ function setupApiMiddlewares(server: { middlewares: any; httpServer?: { address(
         // from videos/<slug>/ on disk. staticFile('videos/<slug>/...') resolves to this
         // same URL path under Vite's publicDir, but Vite's own static middleware won't
         // follow the public/videos symlink, so it's served explicitly here instead.
-        if (url.startsWith('/videos/') && req.method === 'GET') {
+        if (url.startsWith('/videos/') && (req.method === 'GET' || req.method === 'HEAD')) {
           const rel = safeDecodeURIComponent(url.slice('/videos/'.length));
           const filePath = rel === null ? null : resolveInside(videosDir, rel);
           if (filePath && fs.existsSync(filePath) && fs.statSync(filePath).isFile()) {
@@ -1211,12 +1212,13 @@ function setupApiMiddlewares(server: { middlewares: any; httpServer?: { address(
                 );
               }
             }
+            const heard = heardLines(pkgDir, lines);
             const recorded = recordedStatus(pkgDir, lines, studioLineCacheKey([cacheVoiceKey], isVcdStudioVoice(requestedVoice)));
             sendJson(res, 200, {
               ok: true,
               revision: createHash('sha1').update(text).digest('hex').slice(0, 12),
               entries: (readNarrationLog(pkgDir)?.entries ?? []).slice(-100).reverse(),
-              lines: lines.map((line, index) => ({ text: line, recorded: recorded[index] })),
+              lines: lines.map((line, index) => ({ text: line, recorded: recorded[index], heard: heard[index] })),
               projectVoice,
               voiceService,
             });
