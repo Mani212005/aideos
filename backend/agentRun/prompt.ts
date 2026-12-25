@@ -7,7 +7,6 @@
  * Used by: backend/agentBridge/dispatcher.ts, backend/agentRun/agentRun.test.ts.
  */
 
-import { RUBRIC_SUMMARY } from "../goodVideoRubric";
 import { STORY_SCRIPT_RULES } from "../scriptIntake";
 
 // Wraps a studio prompt for an agent that works only through the aideos MCP tools.
@@ -20,8 +19,6 @@ You have no shell and no checkout: use only the aideos MCP tools.
 - Report meaningful progress with aideos_report_step. When you are done, end with a one-line summary of what you changed; the task ends when you stop.
 
 ${STORY_SCRIPT_RULES}
-
-${RUBRIC_SUMMARY}
 
 ${prompt}`;
 }

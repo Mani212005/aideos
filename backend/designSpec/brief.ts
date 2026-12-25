@@ -15,7 +15,6 @@ import { boundTheme, boundThemeName, filmAccent } from "../../src/projectTheme";
 import { LOCKED_PALETTE, MAX_CAMERA_PAN_ACCEL_WIDTHS, MAX_CAMERA_ZOOM_STEP } from "../designCheck/designCheck";
 import { designDir, readCheckedLookPlan } from "./build";
 import { filmGuide } from "../filmGuide";
-import { RUBRIC_SUMMARY } from "../goodVideoRubric";
 import { resolvePackageDir } from "../videoPackageLoader";
 import { HOUSE_PACE } from "../../src/dl/pacingProfile";
 import { formatDurationSec } from "../formatDurationSec";
@@ -115,9 +114,6 @@ then run \`aideos design build ${film.id}\` and fix whatever it reports until it
 build never touches the film, so iterate freely. The smallest worked example of a scene film is
 \`examples/hello-scene/\`; a full-length one is \`test_fixtures/packages/still-talking/\` (built by
 \`test_fixtures/stillTalking/scene.ts\` on the same kit).
-
-## Video Quality Expectations
-${RUBRIC_SUMMARY}
 
 ## The standard layer (enforced by the build)
 
