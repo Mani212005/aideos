@@ -23,7 +23,7 @@ import { resolveVcdVoiceId, synthesizeWithVcd, VcdUnavailableError } from "./vcd
 import { isVoiceOfChoiceNarrator, narratorKind, OTHER_VOICE_OVERRIDE_ENV, voiceOfChoiceFinding } from "./voiceOfChoice";
 import type { ProduceAudioResult } from "./audio";
 import { ensureEndCardVoice, readNarrationVoice, type LineSynthesizer } from "./endCard/voice";
-import { writeFilm } from "./pipeline/filmStore";
+import { writeFixtureFilm as writeFilm } from "./testSupport/writeFixtureFilm";
 import { FILMS_DIR } from "./pipeline/generatedFiles";
 import { loadFixtureFilm } from "./testSupport/fixtureFilms";
 import { getVideosDir } from "./videoPackageLoader";

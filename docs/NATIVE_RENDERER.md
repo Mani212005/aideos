@@ -292,7 +292,7 @@ are ACCEPT. Machine load differed between the native and Remotion runs, so the t
 ## Pictures (the illustrated stage, phase 1)
 
 Phase 1 of the illustrated stage (one generated plate and a few generated objects on the one stage, every word,
-line and motion still SVG; [GOOD_VIDEO.md](GOOD_VIDEO.md#pictures-the-illustrated-stage)) is drawn natively. A scene
+line and motion still SVG) is drawn natively. A scene
 asset with a `raster` source becomes an `image` node of an `aideos.render/3` document (a film with no picture stays
 `/1` or `/2`, byte for byte), and its pinned PNG is staged at `pictures/<sha256>.png`.
 

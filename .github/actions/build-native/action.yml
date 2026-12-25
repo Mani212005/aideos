@@ -1,0 +1,31 @@
+# File Description: Composite action that puts the release binaries aideos-render and aideos-encode in native/target/release. When this exact native source was built before by this exact compiler it restores the two finished files; otherwise it restores the Rust build cache and builds them.
+# Inputs and outputs: the native/ folder and the installed rustc -> native/target/release/aideos-render and aideos-encode, saved after the job when they had to be built.
+# Used by: .github/workflows/ci.yml (journeys job). Documented in docs/CI.md.
+name: Build the native renderer and encoder
+description: Restore or build the release binaries aideos-render and aideos-encode.
+
+runs:
+  using: composite
+  steps:
+    - name: Read the Rust compiler version
+      id: rustc
+      shell: bash
+      run: echo "fingerprint=$(rustc --version --verbose | sha256sum | cut -c1-16)" >> "$GITHUB_OUTPUT"
+    # No restore-keys: any change under native/ or of the compiler must build.
+    - name: Restore the finished binaries
+      id: binaries
+      uses: actions/cache@v4
+      with:
+        path: |
+          native/target/release/aideos-render
+          native/target/release/aideos-encode
+        key: native-binaries-${{ runner.os }}-${{ runner.arch }}-${{ steps.rustc.outputs.fingerprint }}-${{ hashFiles('native/**', '.github/actions/build-native/action.yml') }}
+    - name: Restore the Rust build cache
+      if: steps.binaries.outputs.cache-hit != 'true'
+      uses: ./.github/actions/restore-rust-cache
+      with:
+        kind: release
+    - name: Build
+      if: steps.binaries.outputs.cache-hit != 'true'
+      shell: bash
+      run: cargo build --locked --release --manifest-path native/Cargo.toml -p aideos-render -p aideos-encode

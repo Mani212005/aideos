@@ -64,9 +64,8 @@ ${role}
    there on a branch, and open a PR with gh-axi. Then carry on with what can be fixed inside the package.
 3. You never score your own work. Scores, verdicts and pass/fail come only from the commands below.
    Do not write or edit any record file under all-check/ by hand. Do not claim a pass the tools did not report.
-4. Use plain hyphens, never long dashes, in anything you write (see AGENTS.md).
-5. Read docs/GOOD_VIDEO.md and docs/REVIEW.md once at the start: they say what a good video is and what is measured.
-   For scene films read src/dl/scene/README.md before editing the scene.
+4. Use plain hyphens, never long dashes, in anything you write.
+5. For scene films read src/dl/scene/README.md before editing the scene.
 
 ## This run
 

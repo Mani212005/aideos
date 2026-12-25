@@ -66,7 +66,6 @@ function reportInvalid(err: unknown): void {
   } else {
     console.error(`  • ${err instanceof Error ? err.message : String(err)}`);
   }
-  console.error(`\nRefer to docs/DIRECTOR_GUIDE.md for the cinematic invariant rules.\n`);
 }
 
 // Formats seconds as MM:SS, rounding to whole seconds before splitting so the tail of a minute never prints "01:60".

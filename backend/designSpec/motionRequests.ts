@@ -16,7 +16,7 @@ import type { Film } from "../../src/dl/schema";
 import { dispatchTask, reachedAgent } from "../agentBridge/dispatcher";
 import { taskQueue } from "../agentBridge/taskQueue";
 import { shotLookContext } from "../agentBridge/contextBuilder";
-import { readFilm, writeFilm } from "../pipeline/filmStore";
+import { readFilm, readStoredFilm, writeFilm } from "../pipeline/filmStore";
 import { buildDesign, designDir, readDesignStatus } from "./build";
 import { closeBuildRequest, openBuildRequest } from "./buildRecord";
 import { writeDesignBrief } from "./brief";
@@ -222,8 +222,8 @@ export function revertMotion(filmId: string, requestId: string): MotionRequest {
     // The film had no design of its own: go back to the film as it was before its first build.
     const base = path.join(designDir(filmId), "base-film.json");
     if (fs.existsSync(base)) {
-      const film = readFilm(filmId);
-      if (film) writeFilm(filmId, JSON.parse(fs.readFileSync(base, "utf8")));
+      const stored = readStoredFilm(filmId);
+      if (stored) writeFilm(filmId, JSON.parse(fs.readFileSync(base, "utf8")), { owner: false, baseRev: stored.rev });
     }
     if (fs.existsSync(spec)) fs.rmSync(spec);
   }

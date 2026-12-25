@@ -38,7 +38,7 @@ import { withFootage } from '../src/dl/footageWiring.ts'
 import { newProjectFilmTheme } from '../src/projectTheme.ts';
 import type { Film } from '../src/dl/schema.ts'
 import { decideSave, filmRevision, revisionOfFilm } from '../backend/filmRevision.ts';
-import { CorruptFilmError, readFilm, readStoredFilm, writeFilm as writeStoredFilm, type WriteFilmOptions } from '../backend/pipeline/filmStore.ts';
+import { CorruptFilmError, StaleFilmError, readFilm, readStoredFilm, writeFilm as writeStoredFilm, type WriteFilmOptions } from '../backend/pipeline/filmStore.ts';
 import { getVideosDir, getExamplesDir, listVideoPackages, resolvePackageDir } from '../backend/videoPackageLoader.ts'
 import { DEFAULT_PRONUNCIATION_LEXICON, isNarrationDeliveryError, lexiconVoiceKey, verifyAndPublishNarration, splitSentencesForTTS, stripSpokenMarkup, toSpokenForm, trimSilence, resolveAudioSourcePath, buildCaptionsVtt } from '../backend/audio.ts'
 import { setActiveFilm } from '../backend/pipeline/generatedFiles.ts';
@@ -230,7 +230,7 @@ const studioFilmWrites = new Map<string, string>();
 
 // Writes a film through the one film store (backend/pipeline/filmStore.ts) and returns the film as written with its revision.
 // The owner's save also persists the studio soundtrack authoring data before either file lands.
-function writeFilm(filmId: string, incoming: Film, options: Omit<WriteFilmOptions, 'beforeWrite'> = { owner: false }): { film: Film; rev: string } {
+function writeFilm(filmId: string, incoming: Film, options: Omit<WriteFilmOptions, 'beforeWrite'>): { film: Film; rev: string } {
   const film = writeStoredFilm(filmId, incoming, { ...options, beforeWrite: options.owner ? persistStudioSoundtrack : undefined });
   const rev = revisionOfFilm(film);
   studioFilmWrites.set(filmId, rev);
@@ -239,11 +239,18 @@ function writeFilm(filmId: string, incoming: Film, options: Omit<WriteFilmOption
 
 // Wires a finished B-roll clip into its shot by the shared footage rule (src/dl/footageWiring.ts), captioned the way the Look lens captions it, and persists the film.
 function wireStudioFootage(filmId: string, shotId: string, relPath: string, promptText: string): void {
-  const film = readFilm(filmId);
-  if (!film) throw new Error(`no film found for "${filmId}"`);
+  const stored = readStoredFilm(filmId);
+  if (!stored) throw new Error(`no film found for "${filmId}"`);
+  const { film, rev: baseRev } = stored;
   const shot = film.shots.find((s) => s.id === shotId);
-  writeFilm(filmId, withFootage(film, shotId, relPath, shot?.visualDirection || promptText || 'GPU B-Roll'));
+  writeFilm(filmId, withFootage(film, shotId, relPath, shot?.visualDirection || promptText || 'GPU B-Roll'), { owner: false, baseRev });
   console.log(`[broll] Successfully wired ${relPath} into shot ${shotId} of ${filmId}`);
+}
+
+// Refuses a write that was based on an older film, with the film now on disk, so the caller can keep both versions.
+function sendStaleFilm(res: ServerResponse, id: string, message = 'conflict'): void {
+  const stored = readStoredFilm(id);
+  sendJson(res, 409, { error: message, code: 'stale_revision', rev: stored?.rev ?? null, order: traceBus.getFilmUpdateOrder(id), film: stored?.film ?? null });
 }
 
 // Sends a film-store read failure: a corrupt film.json gets its own code so the studio can say what to repair.
@@ -1048,7 +1055,7 @@ function setupApiMiddlewares(server: { middlewares: any; httpServer?: { address(
         if (url === '/api/broll/generate' && req.method === 'POST') {
           void readBody(req)
             .then(async (body: any) => {
-              const { filmId, shotId, prompt: customPrompt, allPending, film: clientFilm } = body || {};
+              const { filmId, shotId, prompt: customPrompt, allPending, film: clientFilm, baseRev } = body || {};
               if (!filmId) {
                 sendJson(res, 400, { error: 'filmId is required' });
                 return;
@@ -1073,7 +1080,13 @@ function setupApiMiddlewares(server: { middlewares: any; httpServer?: { address(
 
               // If client passed updated film, persist it first so shot flags are synchronized
               if (clientFilm) {
-                writeFilm(filmId, clientFilm);
+                try {
+                  writeFilm(filmId, clientFilm, { owner: false, baseRev: baseRev ?? null });
+                } catch (error) {
+                  if (!(error instanceof StaleFilmError)) throw error;
+                  sendStaleFilm(res, filmId, error.message);
+                  return;
+                }
               }
 
               const spawnedJobs: BrollJobRecord[] = [];
@@ -1616,7 +1629,7 @@ function setupApiMiddlewares(server: { middlewares: any; httpServer?: { address(
         // Handle /api/ai-edit (Model-driven AI editing core, planning and executing EditOp programs)
         if (url === '/api/ai-edit' && req.method === 'POST') {
           void readBody(req).then(async (body: any) => {
-            const { film, request, agentHints, transcript: providedTranscript, dryRun = true } = body || {};
+            const { film, request, agentHints, transcript: providedTranscript, dryRun = true, baseRev } = body || {};
             if (!film || !request) {
               sendJson(res, 400, { error: 'film and request are required' });
               return;
@@ -1742,6 +1755,7 @@ function setupApiMiddlewares(server: { middlewares: any; httpServer?: { address(
               }
               writeFilm(updatedFilm.id, updatedFilm, {
                 owner: false,
+                baseRev: baseRev ?? null,
                 agentEdit: planResult.ops.some((op: { op: string }) => op.op === 'set_caption_placement'),
               });
 
@@ -1775,6 +1789,10 @@ function setupApiMiddlewares(server: { middlewares: any; httpServer?: { address(
                 dispatch,
               });
             } catch (err: any) {
+              if (err instanceof StaleFilmError) {
+                sendStaleFilm(res, film.id, err.message);
+                return;
+              }
               console.error('[ai-edit] Error planning/applying edit:', err);
               sendJson(res, 500, { error: err?.message || 'Failed to process AI edit request' });
             }
@@ -2002,8 +2020,9 @@ function setupApiMiddlewares(server: { middlewares: any; httpServer?: { address(
 
               try {
                 // The authoritative film.json, never the generated shadow (which can lag behind it).
-                const parsedFilm = readFilm(projectId);
-                if (parsedFilm) {
+                const stored = readStoredFilm(projectId);
+                if (stored) {
+                  const parsedFilm = stored.film;
                   const computedShots =
                     assembledShotDurations && parsedFilm.shots.length === assembledShotDurations.length
                       ? parsedFilm.shots.map((s: any, idx: number) => ({
@@ -2041,7 +2060,7 @@ function setupApiMiddlewares(server: { middlewares: any; httpServer?: { address(
                     audioClips: undefined,
                   } as Film;
                   // The studio adopts exactly the film written here at its revision, instead of saving it again on a stale one.
-                  const written = writeFilm(projectId, updatedFilm);
+                  const written = writeFilm(projectId, updatedFilm, { owner: false, baseRev: stored.rev });
                   updatedFilm = written.film;
                   updatedRev = written.rev;
                 }
@@ -2179,7 +2198,7 @@ function setupApiMiddlewares(server: { middlewares: any; httpServer?: { address(
 
             // 2. Create videos/<id>/film.json (authoritative, read by the editor Player) and
             // its generated src/dl/films/<id>.ts shadow in one store write.
-            const { film: createdFilm } = writeFilm(cleanId, newFilm);
+            const { film: createdFilm } = writeFilm(cleanId, newFilm, { owner: false, baseRev: null });
 
             // 3. Point activeFilm.ts to new film
             setActiveFilm(cleanId);
@@ -2402,7 +2421,7 @@ function setupApiMiddlewares(server: { middlewares: any; httpServer?: { address(
               return;
             }
             if (decideSave(raw?.baseRev, currentRev) === 'stale') {
-              sendJson(res, 409, { error: 'conflict', code: 'stale_revision', rev: currentRev, order: traceBus.getFilmUpdateOrder(id), film: readFilm(id) });
+              sendStaleFilm(res, id);
               return;
             }
             // A save may not introduce a media source that is missing on disk (Rule 6); sources the film on disk already has are left alone.
@@ -2413,7 +2432,7 @@ function setupApiMiddlewares(server: { middlewares: any; httpServer?: { address(
               return;
             }
             // This studio save endpoint is the trusted owner path; placement locks bind agents and rebuilds.
-            const { film: written, rev } = writeFilm(id, parsed.data, { owner: true });
+            const { film: written, rev } = writeFilm(id, parsed.data, { owner: true, baseRev: raw?.baseRev || null });
 
             // Keep Cinema manifests on disk synchronized with Studio undoable minute tweaks and look picks.
             if (parsed.data.cinema?.manifest) {
@@ -2437,7 +2456,8 @@ function setupApiMiddlewares(server: { middlewares: any; httpServer?: { address(
             sendJson(res, 200, { ok: true, file: path.relative(path.resolve(__dirname, '..'), file), film: written, rev, order: traceBus.getFilmUpdateOrder(id) });
           })
           .catch((e: unknown) => {
-            sendJson(res, 400, { error: e instanceof Error ? e.message : String(e) });
+            if (e instanceof StaleFilmError) sendStaleFilm(res, id);
+            else sendJson(res, 400, { error: e instanceof Error ? e.message : String(e) });
           });
       });
 }

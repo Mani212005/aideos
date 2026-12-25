@@ -1,5 +1,5 @@
 /**
- * File Description: Records and reads the owner's own verdict for a video package (videos/<slug>/owner-verdict.json). Final acceptance requires the owner's watch (docs/GOOD_VIDEO.md); automated tools like all-check never write this file or mark a film owner-approved.
+ * File Description: Records and reads the owner's own verdict for a video package (videos/<slug>/owner-verdict.json). Final acceptance requires the owner's watch; automated tools like all-check never write this file or mark a film owner-approved.
  * Inputs and outputs: a film slug, owner decision (publish, publish-after-fixes, reject) and optional notes -> persisted OwnerVerdictRecord JSON and approval checks for the current film hash.
  * Used by: backend/lessons/cli.ts (aideos verdict), future self-improvement journal/loop, backend/lessons/verdict.test.ts.
  */
