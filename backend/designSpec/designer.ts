@@ -32,6 +32,7 @@ import { createCues } from "../sceneKit/timing";
 import { checkSoundtrack } from "../designCheck/soundtrack";
 import { designAcceptance, judgeBuiltDesign, type JudgeState } from "../lookPlan/contract";
 import { parseModelJson } from "../modelReply";
+import { withFilmContext } from "../filmContext";
 
 
 /** How a film's design was finally made. */
@@ -139,7 +140,7 @@ export async function planFilmLook(filmId: string, opts: DesignFilmOptions = {})
     try {
       const caller = opts.llmCaller === undefined ? await defaultCaller(filmId) : opts.llmCaller;
       if (!caller) return { note: "server look caller is disabled", errors: checked.errors };
-      const system = renderLookBrief(film, availableCharacters(resolvePackageDir(filmId))) + "\nReply with the complete look.json object and nothing else.";
+      const system = withFilmContext(filmId, renderLookBrief(film, availableCharacters(resolvePackageDir(filmId)))) + "\nReply with the complete look.json object and nothing else.";
       let prompt = `Plan the look of "${film.title}".`;
       for (let attempt = 1; attempt <= (opts.maxServerAttempts ?? 3); attempt++) {
         opts.onProgress?.(`server model look attempt ${attempt}`);
@@ -190,7 +191,7 @@ async function tryServerModel(
 ): Promise<DesignBuildStatus> {
   const film = parseFilm(JSON.parse(fs.readFileSync(path.join(resolvePackageDir(filmId), "film.json"), "utf8")));
   const system =
-    renderDesignBrief(film, readCheckedLookPlan(film).plan) +
+    withFilmContext(filmId, renderDesignBrief(film, readCheckedLookPlan(film).plan)) +
     `\n## Accepted look plan\n${fs.existsSync(path.join(designDir(filmId), "look.json")) ? fs.readFileSync(path.join(designDir(filmId), "look.json"), "utf8") : "Legacy film without a look plan."}\n` +
     `\n## Reply format\n\nReply with one JSON object and nothing else: {"design": <the design.json object>, "svgs": {"visuals/<name>.svg": "<complete svg document>", ...}}. Every file named in design.json must be in svgs.\n`;
   // A change to an existing design edits it rather than starting over.

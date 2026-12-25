@@ -37,6 +37,15 @@ bun run backend -- film \
 `runProduction` is the only entry point that needs to be called. Everything below it is an
 implementation detail, and every type it takes or returns lives in `backend/pipeline/types.ts`.
 
+## The owner's vision comes first
+
+A new film does not start until its owner was asked what it should be. The questions live in `src/vision.ts` and fit in one
+message; the answers are saved as `videos/<slug>/vision.json`. The Studio Start box asks them under the story, `aideos vision
+<film>` asks them in a terminal (or saves them from flags), and agents use `aideos_save_vision`. "You decide" is a fine answer,
+except for the channel and the voice. A run without answers stops with `needs_vision` and the questions, and a run cannot use
+another voice than the one the owner chose. The look, design and Cinema briefs, the screenplay prompt and the Studio task prompt
+all open with the answers (`backend/filmContext.ts`). A film that was started before this step runs without one.
+
 ## Film approval: channel, style and music
 
 No film is authored until the owner approved its channel, its style recipe and its music. `runProduction` checks
@@ -565,6 +574,7 @@ Tools:
 | Tool                     | Purpose                                                                    |
 | ------------------------ | -------------------------------------------------------------------------- |
 | `aideos_produce_film`    | Start a run. Returns a `runId` immediately.                                 |
+| `aideos_save_vision` | Save what the owner wants from a film, before anything is planned ([The owner's vision](#the-owners-vision-comes-first)). |
 | `aideos_propose_film_approval` | Propose a film's channel, style recipe and music; only the owner approves it ([Film approval](#film-approval-channel-style-and-music)). |
 | `aideos_run_status`      | Poll a run: current stage, progress, recent messages, and the final result.  |
 | `aideos_list_runs`       | Every run this server process has started.                                  |

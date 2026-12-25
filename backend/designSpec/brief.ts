@@ -25,6 +25,7 @@ import {
 } from "../../src/dl/fullScreenHeroLayout";
 import type { LookPlan } from "../lookPlan/schema";
 import { loadAudioLibrary } from "../audioLibrary/library";
+import { withFilmContext } from "../filmContext";
 
 
 // Writes the inset region of each format in scene units, the coordinates artwork is placed in.
@@ -261,6 +262,6 @@ export function writeDesignBrief(filmId: string): string {
   const dir = designDir(filmId);
   fs.mkdirSync(dir, { recursive: true });
   const file = path.join(dir, "BRIEF.md");
-  fs.writeFileSync(file, renderDesignBrief(film, readCheckedLookPlan(film).plan));
+  fs.writeFileSync(file, withFilmContext(filmId, renderDesignBrief(film, readCheckedLookPlan(film).plan)));
   return file;
 }

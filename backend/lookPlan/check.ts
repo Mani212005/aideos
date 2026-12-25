@@ -16,7 +16,7 @@ import { createCues, type Cues } from "../sceneKit";
 import { narrationTimingForFilm } from "../designSpec/compile";
 import type { TimedWord } from "../pcm";
 import { performanceStartIssue, resolveCue } from "../designSpec/cues";
-import { filmDirection, productionCaptionsOff } from "../../src/dl/productionControls";
+import { productionCaptionsOff } from "../../src/dl/productionControls";
 
 export type LookCheckRule =
   | "schema"
