@@ -776,6 +776,52 @@ test("runProduction: default needs_look has exact next steps and resumes an exte
   } finally { cleanProbe(slug); }
 });
 
+test("runProduction: a rerun keeps an edit the owner saved before it started and one saved while it works", async () => {
+  const slug = `probe-rerun-edit-${Date.now().toString(36)}`;
+  try {
+    const request = inlineRequest(slug);
+    await runProduction(request);
+    writeProbeDesign(slug);
+    await runProduction(request);
+    const lastShot = readFilm(slug)!.shots.length - 1;
+    writeFilm(slug, { ...readFilm(slug)!, title: "Saved before the rerun" }, { owner: true });
+
+    let saved = false;
+    // The save lands after the stage has begun and before the new film is written.
+    const rerun = await runProduction({ ...request, force: ["design"] }, (event) => {
+      if (saved || event.stage !== "design" || event.message !== "design started") return;
+      saved = true;
+      queueMicrotask(() => {
+        const film = readFilm(slug)!;
+        writeFilm(slug, { ...film, shots: film.shots.map((shot, i) => (i === lastShot ? { ...shot, scriptText: "Saved during the rerun." } : shot)) }, { owner: true });
+      });
+    });
+    assert.ok(saved, "the design stage must really run again");
+    assert.equal(rerun.stoppedAfter, "assemble", JSON.stringify(rerun.warnings));
+    const film = readFilm(slug)!;
+    assert.equal(film.title, "Saved before the rerun");
+    assert.equal(film.shots[lastShot].scriptText, "Saved during the rerun.");
+    assert.ok(film.scene, "the design is in the film as well");
+  } finally { cleanProbe(slug); }
+});
+
+test("runProduction: a new script that changes the line the owner edited stops the run and leaves the film alone", async () => {
+  const slug = `probe-rerun-clash-${Date.now().toString(36)}`;
+  try {
+    const request = inlineRequest(slug);
+    await runProduction(request);
+    writeProbeDesign(slug);
+    await runProduction(request);
+    const film = readFilm(slug)!, line = film.shots[0].scriptText!;
+    writeFilm(slug, { ...film, shots: film.shots.map((shot, i) => (i === 0 ? { ...shot, scriptText: "The owner's line." } : shot)) }, { owner: true });
+    const file = path.join(VIDEOS_DIR, slug, "film.json"), before = fs.readFileSync(file, "utf8");
+    const script = request.script!.replace(line, `${line} And one more sentence.`);
+    assert.notEqual(script, request.script);
+    await assert.rejects(runProduction({ ...request, script }), /edited since.*\n.*The owner's line/);
+    assert.equal(fs.readFileSync(file, "utf8"), before);
+  } finally { cleanProbe(slug); }
+});
+
 test("verify: a render is the narration plus its end card, and a quiet card is not dead air", () => {
   const film = parseFilm({ ...JSON.parse(fs.readFileSync(path.join(__dirname, "../../test_fixtures/films/fixture-canvas-a.json"), "utf8")), voiceover: { src: "v.wav", volume: 1, durationSec: 20 } });
   const verify = (format: "long" | "reel", durationSec: number, silences: Array<{ startSec: number; durationSec: number }> = []) =>

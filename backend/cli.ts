@@ -695,7 +695,7 @@ program
       const { prepareDefaultSoundtrack } = await import("./defaultSoundtrack");
       const { changeFilm, readFilm } = await import("./pipeline/filmStore");
       if (readFilm(film)) {
-        const scored = await changeFilm(film, (current) => prepareDefaultSoundtrack(current, "long"), { owner: false });
+        const scored = await changeFilm(film, (current) => prepareDefaultSoundtrack(current, "long"), { owner: false, generated: true });
         // Music, sound effects and the end card are compulsory: say now, not at render time, when the film is not deliverable.
         const { deliveryGaps } = await import("./deliveryGate");
         const gaps = deliveryGaps(scored, "long");

@@ -43,6 +43,12 @@ export function writeReelFilm(slug: string, film: Film): Film {
   return validated;
 }
 
+// Reads the derived reel film of a package, or null when it has none.
+export function readReelFilm(slug: string): Film | null {
+  const file = path.join(resolvePackageDir(slug), "reel/film.json");
+  return fs.existsSync(file) ? parseFilm(JSON.parse(fs.readFileSync(file, "utf8"))) : null;
+}
+
 // Names each format's authoritative inputs and resolved look-plan provenance, using the long words and long plan for an identity reel.
 export function formatInputs(slug: string, format: DeliveryFormat): { film: string; words: string; plan: FormatPlanSelection } {
   const pkg = resolvePackageDir(slug);
