@@ -1,0 +1,158 @@
+/**
+ * File Description: Covers cutting on the beat (first mate, 2026-12-25): with the option off nothing differs from a film without the feature; with it on, a cut moves only inside its own silence, at most 0.25 s and never into a word, the captions stay with the voice, and the ending of the music never moves.
+ * Inputs and outputs: generated cut, word and beat positions, and a narrated fixture film with synthetic tracks whose beat is written beside them -> the planned moves and the prepared film.
+ * Used by: npm test (backend/**\/*.test.ts glob).
+ */
+
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import test from "node:test";
+import { mixSections } from "../../src/dl/audio/sectionMixer";
+import { buildTimeline } from "../../src/dl/camera";
+import { generateWordsFromFilm } from "../../src/dl/captionsParser";
+import { deliveryTimeline } from "../../src/dl/delivery";
+import type { Film } from "../../src/dl/schema";
+import { beatFilePath } from "../audioLibrary/beats";
+import { loadAudioLibrary } from "../audioLibrary/library";
+import { prepareDefaultSoundtrack, scoreDefaultSoundtrack } from "../defaultSoundtrack";
+import { loadFixtureFilm } from "../testSupport/fixtureFilms";
+import { forAll, pick, randFloat, randInt, type Rand } from "../testSupport/propertyTest";
+import { getVideosDir } from "../videoPackageLoader";
+import { setBeatCuts, withoutBeatTiming } from "./apply";
+import { mapFrames, planBeats, type BeatPlanInput, type Span } from "./plan";
+
+const FPS = 30;
+const SAMPLE_RATE = 16000;
+/** Seconds of silence each scene of the test film opens and closes with, so every cut sits in a pause of 0.7 s. */
+const OPENING_SEC = 0.3;
+const CLOSING_SEC = 0.4;
+
+interface TimedWord { word: string; start: number; end: number }
+
+// Writes narration as a tone under every word and true silence between them.
+function writeNarration(file: string, words: TimedWord[], seconds: number): void {
+  const samples = Math.round(seconds * SAMPLE_RATE), body = Buffer.alloc(44 + samples * 2);
+  body.write("RIFF", 0); body.writeUInt32LE(36 + samples * 2, 4); body.write("WAVEfmt ", 8); body.writeUInt32LE(16, 16);
+  body.writeUInt16LE(1, 20); body.writeUInt16LE(1, 22); body.writeUInt32LE(SAMPLE_RATE, 24); body.writeUInt32LE(SAMPLE_RATE * 2, 28);
+  body.writeUInt16LE(2, 32); body.writeUInt16LE(16, 34); body.write("data", 36); body.writeUInt32LE(samples * 2, 40);
+  for (const { start, end } of words) {
+    for (let i = Math.round(start * SAMPLE_RATE); i < Math.min(samples, Math.round(end * SAMPLE_RATE)); i++) {
+      body.writeInt16LE(Math.round(9000 * Math.sin((2 * Math.PI * 220 * i) / SAMPLE_RATE)), 44 + i * 2);
+    }
+  }
+  fs.writeFileSync(file, body);
+}
+
+// Builds a narrated film of two chapters with its measured words beside the voice, and gives every synthetic track a steady beat.
+function narratedFilm(): { film: Film; words: TimedWord[] } {
+  const base = loadFixtureFilm("fixture-canvas-a");
+  const { captions: _captions, chapters: _chapters, ...rest } = base;
+  const shots = base.shots.map((shot, i) => ({ ...shot, scriptText: "the picture changes when the music does", ch: i < 2 ? "One" : "Two" }));
+  const words: TimedWord[] = [];
+  let clock = 0;
+  for (const shot of shots) {
+    const said = shot.scriptText.split(" "), from = clock + OPENING_SEC, each = (shot.dur - OPENING_SEC - CLOSING_SEC) / said.length;
+    said.forEach((word, i) => words.push({ word, start: from + i * each, end: from + (i + 1) * each }));
+    clock += shot.dur;
+  }
+  const folder = path.join(getVideosDir(), "beat-cuts-test");
+  fs.mkdirSync(folder, { recursive: true });
+  writeNarration(path.join(folder, "voiceover.wav"), words, clock);
+  fs.writeFileSync(path.join(folder, "voiceover_words.json"), JSON.stringify({ words }));
+  for (const item of loadAudioLibrary().items.filter((one) => one.id.startsWith("test-music-"))) {
+    const beat = { bpm: 96, firstBeatSec: 0.21, strength: 5, agreement: 1, heard: [[0, item.durationSec]] };
+    fs.writeFileSync(beatFilePath(item), JSON.stringify({ schema: "aideos.track-beat/1", item: item.id, sha256: item.sha256, beat }));
+  }
+  return { film: { ...rest, shots, voiceover: { src: "videos/beat-cuts-test/voiceover.wav", volume: 1, durationSec: clock } } as Film, words };
+}
+
+// Draws words with pauses between them, cuts in those pauses (now and then well inside a word), and music with any tempo.
+function drawPlan(rand: Rand): BeatPlanInput {
+  const fps = pick(rand, [24, 30, 60]);
+  const speech: Span[] = [], cuts: number[] = [];
+  let clock = randInt(rand, 0, fps), lastCut = 0;
+  for (let i = randInt(rand, 5, 40); i > 0; i--) {
+    const word = { from: clock, to: clock + randInt(rand, 3, fps) };
+    const pause = randInt(rand, 0, fps);
+    speech.push(word);
+    clock = word.to + pause;
+    const cut = word.to - word.from >= 6 && rand() < 0.15 ? Math.round((word.from + word.to) / 2) : randInt(rand, word.to, clock);
+    if (rand() < 0.5 && cut - lastCut >= fps) { cuts.push(cut); lastCut = cut; }
+  }
+  const end = clock + fps, middle = randInt(rand, 1, end - 1);
+  const music = [{ from: 0, to: middle }, { from: middle, to: end }].map((span, i) => ({
+    ...span, beatFrame: span.from + randFloat(rand, 0, fps), framesPerBeat: (60 / randFloat(rand, 70, 160)) * fps,
+    heard: [{ from: 0, to: end }], shift: i === 1 ? { min: 0, max: 0 } : { min: -randInt(rand, 0, fps), max: randInt(rand, 0, fps) },
+  }));
+  return { fps, cuts, end, changes: Array.from({ length: randInt(rand, 0, 12) }, () => randInt(rand, 1, end - 1)), speech, music };
+}
+
+test("off: nothing differs from a film without the feature", async () => {
+  const { film } = narratedFilm();
+  assert.equal(setBeatCuts(film, false), film);
+  assert.equal(withoutBeatTiming(film), film);
+  const complete: Film = { ...film, production: { music: "off", sfx: "off" } };
+  assert.equal(await prepareDefaultSoundtrack(complete, "long"), complete, "a film that lacks nothing comes back as the same object");
+  const prepared = await prepareDefaultSoundtrack(film, "long");
+  assert.deepEqual(prepared, scoreDefaultSoundtrack(film, "long"), "the default score alone, with nothing added");
+  assert.doesNotMatch(JSON.stringify(prepared), /beatTiming|beatShiftFrames|cutOnBeat/, "no trace of the option");
+});
+
+test("on: a cut moves only inside its own silence, at most 0.25 s, never into a word, and nothing timed to a word moves", () => {
+  let moved = 0;
+  forAll("beat plan", drawPlan, (input) => {
+    const plan = planBeats(input);
+    let last = 0;
+    for (const { frame, moved: to, reason } of plan.cuts) {
+      assert.ok(Math.abs(to - frame) <= Math.round(0.25 * input.fps), `cut ${frame} moved to ${to}`);
+      const [lo, hi] = [Math.min(frame, to), Math.max(frame, to)];
+      if (to !== frame) {
+        moved++;
+        assert.ok(!input.speech.some((word) => word.from < hi && word.to > lo), `cut ${frame} crossed speech on its way to ${to}`);
+      }
+      if (!reason) {
+        const index = frame < input.music[0].to ? 0 : 1, music = input.music[index];
+        const beats = (to - (music.beatFrame - plan.shifts[index])) / music.framesPerBeat;
+        assert.ok(Math.abs(beats - Math.round(beats)) * music.framesPerBeat <= 0.045 * input.fps + 1e-6, `cut ${to} is called on the beat and is not`);
+      }
+      assert.ok(to > last, "cuts keep their order");
+      last = to;
+    }
+    // A cut or change within one frame of the start or end of a word sits on that edge, and that edge moves with it.
+    const spoken = input.speech.flatMap((word) => [word.from, Math.round((word.from + word.to) / 2), word.to]).filter((frame) => !plan.moves.some((move) => Math.abs(move.from - frame) <= 1));
+    const map = mapFrames(spoken, plan.moves, input);
+    if (map) for (const frame of spoken) assert.equal(map.get(frame), frame, `picture timed to the word at ${frame} moved`);
+  }, { cases: 500 });
+  assert.ok(moved > 500, `the cases must really move cuts (${moved})`);
+});
+
+test("on: the cuts of a film land on the beat, the captions stay on the voice, and switching off gives the film back", async () => {
+  const { film, words } = narratedFilm();
+  const off = await prepareDefaultSoundtrack(film, "long");
+  const on = await prepareDefaultSoundtrack(setBeatCuts(film, true), "long", () => {});
+  const starts = (one: Film) => buildTimeline(one, one.voiceover?.durationSec).slice(1).map((shot) => shot.from);
+  assert.notDeepEqual(starts(on), starts(off), "the film must really move for this to mean anything");
+  starts(on).forEach((frame, i) => {
+    assert.ok(Math.abs(frame - starts(off)[i]) <= Math.round(0.25 * FPS));
+    assert.ok(!words.some((word) => word.start * FPS < frame - 0.5 && word.end * FPS > frame + 0.5), `cut ${frame} is inside a word`);
+  });
+  assert.ok(on.beatTiming!.cuts.some((cut) => cut.why === undefined), "at least one cut is on a beat");
+  const shown = generateWordsFromFilm(on);
+  assert.equal(shown.length, words.length);
+  shown.forEach((word, i) => assert.ok(Math.abs(word.startFrame - words[i].start * FPS) <= 1, `caption "${word.text}" at ${word.startFrame} left the voice`));
+  assert.deepEqual(withoutBeatTiming(on), setBeatCuts(off, true));
+});
+
+test("on: the last track keeps its place, so the film still closes on its last note", async () => {
+  const { film } = narratedFilm();
+  const prepared = [await prepareDefaultSoundtrack(film, "long"), await prepareDefaultSoundtrack(setBeatCuts(film, true), "long", () => {})];
+  // Returns the source frame of the last track that plays as the film ends.
+  const lastNote = (one: Film) => { const [mixed] = mixSections(one.soundtrack!, deliveryTimeline(one, "long")).slice(-1); return mixed.trimBefore + mixed.durationInFrames; };
+  const [off, on] = prepared;
+  assert.ok(on.soundtrack!.sections.length > 1 && on.beatTiming, "the film must have a last track of its own and moved cuts");
+  assert.equal(lastNote(on), lastNote(off));
+  assert.equal(on.soundtrack!.sections.slice(-1)[0].beatShiftFrames, undefined);
+  const forced: Film = { ...on, soundtrack: { ...on.soundtrack!, sections: on.soundtrack!.sections.map((section, i, all) => (i === all.length - 1 ? { ...section, beatShiftFrames: -12 } : section)) } };
+  assert.equal(lastNote(forced), lastNote(off), "a shift saved on the last track by an earlier version is not played");
+});
