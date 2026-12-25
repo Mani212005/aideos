@@ -124,6 +124,8 @@ function installFixtureVideosDir(): string {
   cacheSyntheticAudio(dir);
   process.env.AIDEOS_VIDEOS_DIR = dir;
   process.env.AIDEOS_DELIVERY_DIR = path.join(dir, ".delivery-library");
+  // The owner's kept YouTube sign-in (the macOS Keychain) is never read by a test.
+  process.env.AIDEOS_SECRETS_DIR = path.join(dir, ".secrets");
   process.env.AIDEOS_TEST_VIDEOS_DIR = dir;
   process.env.AIDEOS_TEST_VIDEOS_PID = String(process.pid);
   process.on("exit", () => fs.rmSync(dir, { recursive: true, force: true }));

@@ -7,6 +7,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { getExamplesDir, listVideoPackages, resolvePackageDir } from "../videoPackageLoader";
+import { accountStatus } from "./account";
 import { videoIdFrom, youtubeRecordSchema, type YoutubeRecord } from "./numbers";
 import { NOT_CONNECTED, readNumbers, youtubeConnection, type YoutubeConnection } from "./reader";
 
@@ -60,7 +61,7 @@ export function linkedFilms(): Map<string, YoutubeRecord> {
 
 /** Reads new numbers for one film or every linked film and saves them; returns a note when click rate is not ready. */
 export async function refreshNumbers(filmId?: string, connection: YoutubeConnection | null = youtubeConnection()): Promise<{ films: string[]; note?: string }> {
-  if (!connection) throw new Error(NOT_CONNECTED);
+  if (!connection) throw new Error(accountStatus().ended ?? NOT_CONNECTED);
   let wanted = linkedFilms();
   if (filmId !== undefined) {
     const record = readRecord(filmId);

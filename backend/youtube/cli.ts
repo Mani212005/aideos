@@ -1,10 +1,17 @@
 /**
- * File Description: The `aideos youtube` commands: `link` ties a film to its published video, `numbers` shows the stored views, watch time, retention and click rate of one film or all of them, and `refresh` reads new numbers once YouTube is connected.
- * Inputs and outputs: film ids and YouTube addresses -> readable tables or JSON on stdout; exit code 1 with the reason when something cannot be done.
+ * File Description: The `aideos youtube` commands: `link` ties a film to its published video, `numbers` shows the stored views, watch time, retention and click rate of one film or all of them, `connect`, `status` and `disconnect` manage the owner's read-only sign-in, and `refresh` reads new numbers.
+ * Inputs and outputs: film ids, YouTube addresses and Google's app file -> readable tables or JSON on stdout; exit code 1 with the reason when something cannot be done.
  * Used by: backend/cli.ts, bin/aideos.
  */
 
+import fs from "node:fs";
+import path from "node:path";
 import type { Command } from "commander";
+import { environment } from "../env";
+import { callerWorkingDirectory } from "../paths";
+import { spawnSyncBounded } from "../proc";
+import { accountStatus, disconnect, saveClientFile, startSignIn } from "./account";
+import { NOT_CONNECTED } from "./reader";
 import { biggestDrop, summarize, type YoutubeSummary } from "./numbers";
 import { linkedFilms, linkFilm, readRecord, refreshNumbers } from "./store";
 
@@ -53,7 +60,22 @@ export function registerYoutubeCommands(program: Command): void {
       if (options.json) console.log(JSON.stringify(summaries, null, 2));
       else console.log(summaries.length ? summaries.map(({ film: id, ...one }) => formatSummary(id, one)).join("\n\n") : "No film is linked to a YouTube video yet.");
     }));
-  youtube.command("refresh [film]").description("Read new numbers from YouTube (needs a connection, which is not built yet)")
+  youtube.command("connect").description("Connect your YouTube channel, read-only, by signing in on Google's page in your own browser").option("--client <file>", "the JSON file Google gives for a Desktop app (needed the first time)")
+    .action((options: { client?: string }) => run(async () => {
+      if (options.client) saveClientFile(fs.readFileSync(path.resolve(environment.AIDEOS_CALLER_CWD || callerWorkingDirectory(), options.client), "utf8"));
+      const attempt = await startSignIn();
+      console.log(`Sign in on the Google page in your browser. If it did not open, use this address:\n${attempt.url}`);
+      if (process.platform === "darwin" || process.platform === "linux") spawnSyncBounded(process.platform === "darwin" ? "open" : "xdg-open", [attempt.url], { stdio: "ignore" });
+      console.log(`Connected to ${await attempt.done}. Read the numbers with: aideos youtube refresh`);
+    }));
+  youtube.command("status").description("Say whether YouTube is connected")
+    .action(() => run(() => {
+      const { channel, ended, endsAt } = accountStatus();
+      console.log(channel === null ? ended ?? NOT_CONNECTED : `Connected to ${channel}${endsAt ? `, until ${endsAt.slice(0, 10)}` : ""}`);
+    }));
+  youtube.command("disconnect").description("Cancel the sign-in at Google and delete it from this machine").option("--forget-app", "delete Google's app file too")
+    .action((options: { forgetApp?: boolean }) => run(async () => console.log(await disconnect(options.forgetApp))));
+  youtube.command("refresh [film]").description("Read new numbers from YouTube (connect first)")
     .action((film: string | undefined) => run(async () => {
       const { films, note } = await refreshNumbers(film);
       console.log(`Read new numbers for ${films.join(", ")}`);

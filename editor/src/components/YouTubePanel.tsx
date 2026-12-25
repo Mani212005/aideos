@@ -1,5 +1,5 @@
 /**
- * File Description: The YouTube numbers of the open film in the Check lens: link the film to its published video, then see views, how much of it people watch, click rate, and the retention curve with the place that loses the most viewers. Missing numbers read as not ready, never as zero, and the panel says plainly when YouTube is not connected.
+ * File Description: The YouTube numbers of the open film in the Check lens: link the film to its published video, then see views, how much of it people watch, click rate, and the retention curve with the place that loses the most viewers. Missing numbers read as not ready, never as zero. The sign-in itself is YouTubeAccount.
  * Inputs and outputs: a film id and its length -> the stored numbers from /api/youtube/<film>; a video address and publish day -> a new link.
  * Used by: editor/src/screens/CheckStage.tsx.
  */
@@ -7,6 +7,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { biggestDrop, type RetentionPoint } from "../../../backend/youtube/numbers";
 import type { YoutubeView } from "../../../backend/youtube/routes";
+import { YouTubeAccount } from "./YouTubeAccount";
 import { Button, Field, Input, Note, Panel, PanelBody, PanelHeader, Spinner } from "./ui";
 
 /** Chart box in its own units; the drawing scales to the panel. */
@@ -83,6 +84,8 @@ export function YouTubePanel({ filmId, filmSeconds, readOnly }: { filmId: string
   const [view, setView] = useState<YoutubeView | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [connected, setConnected] = useState(false);
+  const [reads, setReads] = useState(0);
   const [address, setAddress] = useState("");
   const [publishedOn, setPublishedOn] = useState("");
 
@@ -100,6 +103,8 @@ export function YouTubePanel({ filmId, filmSeconds, readOnly }: { filmId: string
       setError(cause instanceof Error ? cause.message : String(cause));
     } finally {
       if (!signal?.aborted) setBusy(false);
+      // A read can find out that Google has ended the sign-in.
+      if (path === "/refresh") setReads((count) => count + 1);
     }
   }, [filmId]);
 
@@ -117,7 +122,7 @@ export function YouTubePanel({ filmId, filmSeconds, readOnly }: { filmId: string
     <Panel>
       <PanelHeader
         title="YouTube"
-        actions={summary && view?.connected && !readOnly ? (
+        actions={summary && connected && !readOnly ? (
           <Button size="xs" disabled={busy} onClick={() => void ask("/refresh", {})}>{busy ? <Spinner /> : null}<span>Refresh</span></Button>
         ) : undefined}
       />
@@ -125,7 +130,14 @@ export function YouTubePanel({ filmId, filmSeconds, readOnly }: { filmId: string
         <div data-testid="youtube-panel" className="flex flex-col gap-3">
           {error ? <Note tone="warn">{error}</Note> : null}
           {view?.note ? <Note tone="info">{view.note}</Note> : null}
-          {view && !view.connected ? <p className="font-sans text-xs text-ink-soft">YouTube is not connected yet, so new numbers cannot be read.</p> : null}
+          <YouTubeAccount
+            shown={error}
+            checkAgain={reads}
+            onChange={setConnected}
+            onSignedIn={() => {
+              if (summary && !readOnly) void ask("/refresh", {});
+            }}
+          />
           {view && !summary && !readOnly ? (
             <form
               className="flex flex-wrap items-end gap-3"

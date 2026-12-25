@@ -1,52 +1,42 @@
 /**
- * File Description: Reads the numbers of linked films from YouTube's official read-only APIs, given a connection. Views, watch time and retention come from the YouTube Analytics API. Click rate comes from the YouTube Reporting API, which makes one file a day once a reporting job exists; the first read asks YouTube to start that job (it changes nothing viewers can see). There is no sign-in here: `youtubeConnection` is the one place it will plug in, and it answers null until then.
+ * File Description: Reads the numbers of linked films from YouTube's official read-only APIs, given a connection. Views, watch time and retention come from the YouTube Analytics API. Click rate comes from the YouTube Reporting API, which makes one file a day once a reporting job exists; the first read asks YouTube to start that job (it changes nothing viewers can see). `youtubeConnection` gives the owner's own connection.
  * Inputs and outputs: a connection (access token and fetch) and linked records -> the same records with a new reading and click days, plus a plain note when click rate is not ready.
- * Used by: backend/youtube/cli.ts, backend/youtube/routes.ts.
+ * Used by: backend/youtube/store.ts.
  */
 
 import { z } from "zod";
+import { freshAccessToken, isSignedIn } from "./account";
+import { askWithToken, googleAddresses, YoutubeProblem } from "./google";
 import { readReachCsv, toReading, type YoutubeRecord } from "./numbers";
 
-const ANALYTICS = "https://youtubeanalytics.googleapis.com/v2/reports";
-const REPORTING = "https://youtubereporting.googleapis.com/v1";
 const REACH_REPORT = "channel_reach_basic_a1";
-/** The longest one request may take. */
-const REQUEST_MS = 30_000;
 
-/** The read-only permission the sign-in must ask for. */
-export const YOUTUBE_SCOPE = "https://www.googleapis.com/auth/yt-analytics.readonly";
-
-/** What a sign-in will provide. */
+/** A way to ask YouTube as the signed-in owner. */
 export interface YoutubeConnection {
   accessToken: () => Promise<string>;
   fetch: typeof fetch;
 }
 
-/** Shown wherever numbers would be refreshed before a sign-in exists. */
-export const NOT_CONNECTED = "YouTube is not connected. The sign-in step has not been built yet, so numbers cannot be refreshed.";
+/** Shown wherever numbers would be refreshed without a sign-in. */
+export const NOT_CONNECTED = new YoutubeProblem("not-connected").message;
 
-/** The signed-in connection, or null. The sign-in is not built, so this is always null today. */
+/** The owner's connection, or null when YouTube is not connected. One connection uses one access token for all its requests. */
 export function youtubeConnection(): YoutubeConnection | null {
-  return null;
+  if (!isSignedIn()) return null;
+  let token: Promise<string> | undefined;
+  return { accessToken: () => (token ??= freshAccessToken()), fetch };
 }
 
-// Sends one authorized request and returns the answer, with YouTube's own words when it refuses.
+// Sends one authorized request and returns the answer.
 async function request(connection: YoutubeConnection, url: string, init: RequestInit = {}): Promise<Response> {
-  const response = await connection.fetch(url, {
-    ...init,
-    headers: { ...init.headers, Authorization: `Bearer ${await connection.accessToken()}` },
-    signal: AbortSignal.timeout(REQUEST_MS),
-  });
-  if (response.ok) return response;
-  const reason = z.object({ error: z.object({ message: z.string() }) }).safeParse(await response.json().catch(() => null));
-  throw new Error(`YouTube refused the request (${response.status})${reason.success ? `: ${reason.data.error.message}` : ""}`);
+  return askWithToken(url, await connection.accessToken(), init, connection.fetch);
 }
 
 // Asks the Analytics API for metrics of one film between two days.
 async function analytics(connection: YoutubeConnection, record: YoutubeRecord, through: string, metrics: string, dimensions?: string): Promise<unknown> {
   const query = new URLSearchParams({ ids: "channel==MINE", startDate: record.publishedOn, endDate: through, metrics, filters: `video==${record.videoId}` });
   if (dimensions) query.set("dimensions", dimensions);
-  return (await request(connection, `${ANALYTICS}?${query}`)).json();
+  return (await request(connection, `${googleAddresses().analytics}?${query}`)).json();
 }
 
 const jobsSchema = z.object({ jobs: z.array(z.object({ id: z.string(), reportTypeId: z.string() })).optional(), nextPageToken: z.string().optional() });
@@ -60,7 +50,7 @@ async function pages<T extends { nextPageToken?: string }>(connection: YoutubeCo
   const all: T[] = [];
   let token: string | undefined;
   do {
-    const page = schema.parse(await (await request(connection, `${REPORTING}/${path}${token ? `?pageToken=${encodeURIComponent(token)}` : ""}`)).json());
+    const page = schema.parse(await (await request(connection, `${googleAddresses().reporting}/${path}${token ? `?pageToken=${encodeURIComponent(token)}` : ""}`)).json());
     all.push(page);
     token = page.nextPageToken;
   } while (token);
@@ -72,7 +62,7 @@ async function readReach(connection: YoutubeConnection): Promise<{ films: Map<st
   const films = new Map<string, YoutubeRecord["reach"]>();
   const job = (await pages(connection, "jobs", jobsSchema)).flatMap((page) => page.jobs ?? []).find((one) => one.reportTypeId === REACH_REPORT);
   if (!job) {
-    await request(connection, `${REPORTING}/jobs`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ reportTypeId: REACH_REPORT, name: "AIDeos click rate" }) });
+    await request(connection, `${googleAddresses().reporting}/jobs`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ reportTypeId: REACH_REPORT, name: "AIDeos click rate" }) });
     return { films, note: "Click rate is not ready: YouTube was just asked to start the daily reach file, which takes up to 48 hours." };
   }
   const newest = new Map<string, { createTime: string; downloadUrl: string }>();
@@ -83,7 +73,7 @@ async function readReach(connection: YoutubeConnection): Promise<{ films: Map<st
   if (newest.size === 0) return { films, note: "Click rate is not ready: YouTube has not made its first daily reach file yet." };
   for (const { downloadUrl } of newest.values()) {
     // The token goes only to Google's own API host, whatever address the answer names.
-    if (!/^https:\/\/youtubereporting\.googleapis\.com\//.test(downloadUrl)) throw new Error("YouTube named a download address outside its reporting service");
+    if (new URL(downloadUrl).origin !== new URL(googleAddresses().reporting).origin) throw new Error("YouTube named a download address outside its reporting service");
     for (const [videoId, days] of readReachCsv(await (await request(connection, downloadUrl)).text())) films.set(videoId, { ...films.get(videoId), ...days });
   }
   return { films };
