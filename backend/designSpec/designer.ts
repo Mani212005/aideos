@@ -11,8 +11,8 @@ import { environment } from "../env";
 import { generationCallerOrNull } from "../aideosConfig";
 import fs from "node:fs";
 import path from "node:path";
-import { parseFilm } from "../../src/dl/schema";
-import { readFilm, writeFilm } from "../pipeline/filmStore";
+import { parseFilm, type Film } from "../../src/dl/schema";
+import { changeFilm, readFilm } from "../pipeline/filmStore";
 import { dispatchTask, reachedAgent } from "../agentBridge/dispatcher";
 import { buildDesign, designDir, formatBuildStatus, readDesignStatus, readCheckedLookPlan, type DesignBuildStatus } from "./build";
 import { closeBuildRequest, fileDigest, openBuildRequest } from "./buildRecord";
@@ -255,8 +255,12 @@ export async function serverDesignCaller(filmId?: string): Promise<DesignLlmCall
 
 // Marks a film as keeping its template design so the studio can flag it.
 async function markTemplates(filmId: string, note: string): Promise<void> {
-  const film = readFilm(filmId);
-  if (!film) return;
+  if (!readFilm(filmId)) return;
+  await changeFilm(filmId, (film) => templateFilm(filmId, film, note), { owner: false });
+}
+
+// Returns the film scored and marked as a template film.
+async function templateFilm(filmId: string, film: Film, note: string): Promise<Film> {
   let scored = film;
   const specFile = path.join(designDir(filmId), "design.json");
   if (fs.existsSync(specFile)) {
@@ -272,7 +276,7 @@ async function markTemplates(filmId: string, note: string): Promise<void> {
     }
   }
   scored = await prepareDefaultSoundtrack(scored, "long");
-  writeFilm(filmId, { ...scored, design: { source: "templates", note } });
+  return { ...scored, design: { source: "templates", note } };
 }
 
 // Runs the vision judge on a finished design and sends failed frames back through the path that made it.

@@ -444,7 +444,7 @@ if [ "$#" -gt 0 ]; then
       echo "  aideos look brief|check <film>      Write or check a film's look plan (aideos look --help)"
       echo "  aideos reel brief|check|build <film> Write, check or build a condensed reel narration cut"
       echo "  aideos design check|brief|build <film>  Check, brief or build a film's bespoke design (aideos design --help)"
-      echo "  aideos pictures status|add <film>  List a film's generated pictures, or store one made on the Mac (docs/GOOD_VIDEO.md)"
+      echo "  aideos pictures status|add <film>  List a film's generated pictures, or store one made on the Mac"
       echo "  aideos pictures exhibit <film>     Store a local original PNG and its source record"
       echo "  aideos blocking check|render <scene.json>  Check or render a grey-box blocking scene to reference frames for your own image tool (docs/BLOCKING.md)"
       echo "  aideos clips add|list|pin <film>   Hand over a clip your agent made with its own video tool as a take of a shot, list the takes, pin the one the film plays"

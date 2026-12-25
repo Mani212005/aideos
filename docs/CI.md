@@ -31,7 +31,7 @@ runs the npm form. See [Toolchain switch (bun or npm)](#toolchain-switch-bun-or-
 | --- | --- | --- |
 | `changes` | `scripts/ciChanges.mjs`: lists changed files grouped by area, decides whether `journeys` is needed on a pull request and why, and reports a shadow PR risk rating | every PR and push to main |
 | `static` | file headers, every test file is wired, eslint (src, backend, scripts, `editor/src`, `editor/vite.config.ts`, `test_fixtures/stillTalking`), `tsc` root (`scripts/typecheck_tracked.ts`: the root tsconfig's own files and options, narrowed to git-tracked files, so untracked or gitignored scratch such as film packages under `videos/` never fails lint, CI or a release), oxlint editor, editor build (`tsc -b` plus vite), `ruff check`, `ruff format --check` | every PR and push to main |
-| `unit` (2 shards) | the two shards split these between them (see [Shards](#shards)): warm the system Chrome (`scripts/warmChrome.ts`), `bun run test` (every `*.test.ts` under `backend/` and `scripts/`, found by glob), native Render IR and renderer tests (`cargo test --locked --manifest-path native/Cargo.toml`), `validate` on the example film, `design:check` on the fixture packages, `eval:look` (every committed look plan parses), `eval:visuals`, `performance:check` | every PR and push to main |
+| `unit` (2 shards) | the two shards split these between them (see [Shards](#shards)): warm the system Chrome (`scripts/warmChrome.ts`), `bun run test` (every `*.test.ts` under `backend/` and `scripts/`, found by glob), native Render IR and renderer tests (`cargo test --locked --manifest-path native/Cargo.toml`), `validate` on the example film, `design:check` on the fixture packages, `eval:look` (every committed look plan parses), `performance:check` | every PR and push to main |
 | `lavapipe` | install the pinned Mesa driver, LLVM and Vulkan loader, compare wgpu stage frames to fresh full-resolution CPU renders, and compare the frame hashes from two test processes | every PR and push to main |
 | `journeys` (4 shards) | each shard: install ffmpeg, tesseract and the browser libraries (the pictures journey needs tesseract for the OCR design rule), restore the Rust cache and build the release `aideos-render` (the render jobs of the Three-stage journeys, cel or dots-v1, one performer or several, draw natively), warm the system Chrome (`scripts/warmChrome.ts`), `bun run test:journeys` (real pipeline, character and Three-stage checks, and real renders, including browser journeys for AI edit apply, new-project script save, and screenplay input gating; any todo case fails the job) and `bun run smoke:studio` (real studio: scrub, split, undo and redo, autosave, reload); the four shards split these between them (see [Shards](#shards)) | every push to main, and every PR except one that only changes docs, skills or license |
 | `nightly` | `scripts/nightly_budget.ts`: the whole Iona film, wide and reel, drawn by the native renderer, with budgets on wall time, peak memory, peak temp disk and output size | 03:17 UTC and on demand, never on a PR |
@@ -116,9 +116,12 @@ split and is the single place to read it:
   install `ffmpeg` (the journeys shards also install the headless Chrome libraries). APT packages
   are cached across runs under `/home/runner/.apt-cache` with retry-hardened installs through one composite action, `.github/actions/setup-apt` (detailed under
   [Runner hardening and red-main alert](#runner-hardening-and-red-main-alert)).
-* The `unit` job restores the Cargo registry and `native/target` cache through the `.github/actions/restore-rust-cache` composite action (key: OS, the exact `rustc` version and `native/Cargo.lock`; the `journeys` shards share one `release` cache, `unit` has its own `test` cache because it also holds the debug test build, and `lavapipe` has a `wgpu-stage` cache for its release Vulkan tests), builds the release
+* The `unit` job restores the Cargo registry and `native/target` cache through the `.github/actions/restore-rust-cache` composite action (key: OS, the exact `rustc` version and `native/Cargo.lock`; the `release` cache serves the `journeys` shards and the nightly, `unit` has its own `test` cache because it also holds the debug test build, and `lavapipe` has a `wgpu-stage` cache for its release Vulkan tests), builds the release
   `aideos-render` and `aideos-encode` (the review and design-check helpers measure caption words, draw design-check stills and mix D6 stems with them), runs the Rust
   Render IR and renderer tests, and installs `tesseract-ocr` so OCR features run without skipping.
+* The `journeys` shards get the release binaries from `.github/actions/build-native`. It keeps the two finished files under a key of
+  the OS, the exact `rustc` version and every file under `native/`, with no fallback key: the same source restores them, any change
+  there builds them again from the `release` cache above.
 * The `unit` job and every `journeys` shard start by warming the system Chrome (`scripts/warmChrome.ts`): it reads
   Chrome's install folder once and makes one headless launch, and prints both timings. On a fresh
   GitHub runner the first launch of `/usr/bin/google-chrome` took a median 8 s and up to 34 s, while
@@ -135,7 +138,8 @@ split and is the single place to read it:
   before and passed 4 of 4 after. The header now says Saving until the save lands, and Apply Edits
   confirms only after its save and edit-log record land. No journey assertion, timeout or wait changed.
 * Skipped tests in any test runner are captured and reported honestly as `NOT COVERED (skipped)` in
-  the timing summary and job summary, not as passes.
+  the timing summary and job summary, not as passes. In CI a skipped test also fails its step, because CI installs every tool
+  a test needs. A test that must skip there needs its exact name and a reason in `ALLOWED_CI_SKIPS` (`scripts/ci.ts`).
 * Renders draw on the native renderer's CPU reference raster, so their pixels do not depend on a GPU or the runner.
   The nightly job builds the release binaries first, as the `journeys` shards do (the same `release` cache).
 * J9 requires four independent cold native renders of Still Talking Long frame 2773 (each from its own staged

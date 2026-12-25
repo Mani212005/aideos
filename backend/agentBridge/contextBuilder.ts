@@ -144,7 +144,6 @@ export function buildTaskContext(opts: DispatchOptions, rootDir: string = ROOT):
     voiceoverWords,
     durationSec,
     shotCount,
-    directorGuideRef: "docs/DIRECTOR_GUIDE.md",
     designInvariants: DESIGN_INVARIANTS,
     customInstruction: opts.customInstruction,
     metadata: opts.metadata,
@@ -173,7 +172,7 @@ export function buildDirectingPrompt(opts: DispatchOptions, context?: AgentTaskC
 
 The human asked for a new design for this one shot${opts.customInstruction ? `: "${opts.customInstruction}"` : "."}
 ${opts.metadata?.says ? `It says: ${opts.metadata.says}\n` : ""}
-${themeLine}${lookText}1. Read videos/${ctx.filmId}/design/LOOK_BRIEF.md and design/LOOK.md for the treatment and cast contract, then read videos/${ctx.filmId}/design/BRIEF.md for the standard layer and commands.
+${themeLine}${lookText}1. ${look ? `Read videos/${ctx.filmId}/design/LOOK.md for the treatment and cast contract` : `Plan the look first, from videos/${ctx.filmId}/design/LOOK_BRIEF.md`}, then read videos/${ctx.filmId}/design/BRIEF.md for the standard layer and commands.
 2. Keep this shot's treatment and carried cast as planned. A treatment may change only by editing videos/${ctx.filmId}/design/look.json and passing \`aideos_look_check\` (or \`aideos look check ${ctx.filmId}\`) first.
 3. If videos/${ctx.filmId}/design/design.json exists, change only what ${shotId} shows: its clips (cued to its words) and, if needed, its \`shots.${shotId}\` cards. Keep every other shot as it is.
    If there is no design.json yet, design the whole film as the brief describes, giving ${shotId} particular care.
@@ -233,7 +232,6 @@ A text-only judge (Jev) then rules on every frame and rates every suggestion, so
 - Film Spec: ${ctx.filmPath}
 - Audio Spine: ${audioRef} (${durationText}, ${shotsText})
 ${wordTimingInfo}
-- Director Guide: ${ctx.directorGuideRef || "docs/DIRECTOR_GUIDE.md"}
 
 ${themeLine}${RUBRIC_SUMMARY}
 

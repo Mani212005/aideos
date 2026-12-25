@@ -1,7 +1,7 @@
 /**
  * File Description: The auto-prompt entry point. Turns a raw user prompt into a finished, produced
  * film with no screenplay in hand to start from. An LLM plays creative director: it drafts a Claude
- * screenplay (docs/DIRECTOR_GUIDE.md is its brief) from the prompt, the draft is validated against
+ * screenplay (backend/filmGuide.ts and the screenplay brief below are its instructions) from the prompt, the draft is validated against
  * the same screenplay grammar backend/scriptIntake.ts already parses, and a rejected draft is retried
  * with the specific reason fed back to the model. Once a screenplay passes, it is handed to
  * runProduction (./run.ts) unchanged, so a prompted film goes through the identical audio-first,
@@ -16,9 +16,13 @@
 import fs from "fs";
 import path from "path";
 import { generateText } from "../modelClient";
+import { savedProductionControls } from "./runState";
 import { parseClaudeScript } from "../scriptIntake";
 import { stripCodeFence } from "../modelReply";
-import { ROOT, packageDir, slugify } from "./filmStore";
+import { packageDir, slugify } from "./filmStore";
+import { filmGuide } from "../filmGuide";
+import { GATE_RULES } from "../exportGate/rules";
+import { HOUSE_PACE } from "../../src/dl/pacingProfile";
 import { runProduction, type ProgressHandler } from "./run";
 import type { ProductionRequest, ProductionResult } from "./types";
 import { buildChannelDirectorNote, resolveChannelDefaults } from "../channels/store";
@@ -27,37 +31,38 @@ import { requireFilmApproval } from "../filmApproval/record";
 /** Drafts (or redrafts, given the reason the prior attempt was rejected) a screenplay for a prompt. */
 export type GenerateScreenplayFn = (prompt: string, rejectionReason?: string) => Promise<string>;
 
-/** Format instructions appended to the director's guide so the model's output parses cleanly. */
-const SCREENPLAY_FORMAT_SPEC = `
-Write the screenplay as a Claude-style screenplay in markdown:
-- Start with a single "# <Film Title>" line naming the film.
-- Follow it with several "## <Section Title>" headers, each opening one chapter of the argument.
-- Under each section, write one or more beats as bracket tags, each on its own line followed by its
-  text: [VISUAL] a one-line direction for what changes on the one persistent scene stage, including
-  an inset or SVG parts when a device is needed; [ON SCREEN] a short on-screen phrase (optional);
-  [NARRATION] the sentence(s) the narrator speaks for the beat.
-- Every section must carry at least one [NARRATION] beat: that is the only text a viewer ever hears.
-- The last [NARRATION] sentence of the film asks the viewer to act on this video: begin it with the action
-  ("Try", "Send", "Tell me", "Follow for") and name the subject in the same sentence. It is spoken, so an
-  [ON SCREEN] line or the end card does not replace it, and a line that would fit any video ("like and
-  subscribe") is refused. The export gate checks this in the recorded audio.
-- Open fast: the first 3 seconds need two visible changes and one hit, so give the first section two or
-  more short beats and make the first [VISUAL] an action that lands with a sound.
-- Never let the picture rest: something clearly changes at least every 3 seconds in a short and every 5
-  seconds in a long film, so write a [VISUAL] for each change and split a beat that holds longer.
-- Do not include timestamps, camera moves, shot durations, or JSON. The production pipeline measures
-  the narration audio and derives all of that automatically; the screenplay only supplies the story.
-- Output ONLY the screenplay markdown. No preamble, no commentary, no surrounding code fence.
-`;
+/** Words a second of the narration, to turn a wished length into words. */
+const WORDS_PER_SEC = Math.round((HOUSE_PACE.wpmTarget[0] + HOUSE_PACE.wpmTarget[1]) / 2 / 60);
 
-/** Reads docs/DIRECTOR_GUIDE.md so the director's creative brief has exactly one source of truth. */
-function readDirectorGuide(): string {
-  return fs.readFileSync(path.join(ROOT, "docs", "DIRECTOR_GUIDE.md"), "utf8");
+/** What the screenplay parser and the export gate need, so a draft never fails after its narration is recorded. */
+function screenplayBrief(spokenAsk: boolean): string {
+  const { opening, pace } = GATE_RULES;
+  return `
+## This screenplay
+
+Write to the length the owner asks for. The narrator speaks about ${WORDS_PER_SEC} words a second.
+
+Write only the screenplay, in Markdown, with no code fence around it:
+- "# <title>", once.
+- "## <chapter>" for each turn of the story.
+- Under it beats, each a tag and its text on one line:
+  - [VISUAL] what we see happen, what it is made of, and the spoken word it lands on. Write important sounds here too.
+  - [NARRATION] the words spoken. Every chapter has at least one.
+  - [ON SCREEN] words we read, only where reading adds something. Optional.
+
+Leave out times, camera data and JSON. They come later, from the recorded voice.
+
+The export check refuses a film without:
+- ${opening.minEvents} visible changes and one strong sound in the first ${opening.windowSec} seconds.
+- a visible change at least every ${pace.maxGapSec.reel} seconds in a tall film, or every ${pace.maxGapSec.long} seconds in a wide one. A slow drift does not count.${spokenAsk ? `
+- a last spoken sentence that asks the viewer to do something and names this film's subject. It starts with the request itself, such as "Try", "Send" or "Tell me".` : ""}
+`;
 }
 
-/** Assembles the system instruction the screenplay-drafting model is given: the director's guide plus the output grammar it must produce. */
-export function buildDirectorSystemInstruction(): string {
-  return `${readDirectorGuide()}\n\n${SCREENPLAY_FORMAT_SPEC}`;
+/** Assembles the system instruction the screenplay-drafting model is given: the guide plus the output grammar it must produce. */
+export function buildDirectorSystemInstruction(spokenAsk = true, shotCount?: number): string {
+  if (shotCount === undefined) return `${filmGuide()}\n${screenplayBrief(spokenAsk)}`;
+  return `${filmGuide()}\n\nWrite a Markdown title and exactly ${shotCount} sections with headers "## SHOT <number> - <title>". Each section uses [VISUAL] to describe what we see happen and may use [ON SCREEN] for its visible words. Voice is disabled. Use no [NARRATION] beats. The shot lengths are supplied externally. Return only the screenplay.`;
 }
 
 /** The real screenplay generator: asks the configured LLM to write the film from the prompt. */
@@ -67,13 +72,13 @@ async function defaultGenerateScreenplay(
   shotCount?: number,
   cinema = false,
   channelNote?: string,
+  spokenAsk = true,
 ): Promise<string> {
   const userPrompt = rejectionReason
     ? `${prompt}\n\nYour previous draft was rejected: ${rejectionReason}\nWrite a corrected screenplay from scratch, not a patch.`
     : prompt;
-  const systemInstruction = shotCount === undefined ? buildDirectorSystemInstruction() :
-    `${readDirectorGuide()}\n\nWrite a Markdown title and exactly ${shotCount} sections with headers "## SHOT <number> - <title>". Each section uses [VISUAL] to describe a change on the same stage and may use [ON SCREEN] for its visible words. Voice is disabled. Use no [NARRATION] beats. The shot lengths are supplied externally. Return only the screenplay.`;
-  const direction = cinema ? "\nFor Cinema, use shot-specific grounds and concrete visual metaphors linked by editorial bridges. Open with a 10 to 16 word factual hook. Put a cut or a physical contact, each with its own sound, at least every 3 seconds in a reel and every 5 seconds in a long film." : "";
+  const systemInstruction = buildDirectorSystemInstruction(spokenAsk, shotCount);
+  const direction = cinema ? "\nThis film is cut from shots. A visible change here is a cut, a physical contact or a camera move." : "";
   const channelBrief = channelNote ? `\n\n${channelNote}` : "";
   return generateText(userPrompt, { systemInstruction: systemInstruction + direction + channelBrief, temperature: 0.6 });
 }
@@ -104,6 +109,8 @@ export interface DraftScreenplayOptions {
   shotCount?: number;
   /** Optional channel profile creative brief appended to the LLM system instruction. */
   channelNote?: string;
+  /** False when the owner switched the call to action off for this film. */
+  spokenAsk?: boolean;
   /** Overrides the real LLM call; tests inject a fake here instead of reaching the network. */
   generateScreenplay?: GenerateScreenplayFn;
   /** How many drafts to attempt before giving up. Defaults to 3. */
@@ -128,7 +135,7 @@ export async function draftScreenplay(
   if (!prompt.trim()) throw new Error("a director prompt cannot be empty");
 
   const generate = options?.generateScreenplay ??
-    ((text: string, reason?: string) => defaultGenerateScreenplay(text, reason, options?.shotCount, options?.cinema, options?.channelNote));
+    ((text: string, reason?: string) => defaultGenerateScreenplay(text, reason, options?.shotCount, options?.cinema, options?.channelNote, options?.spokenAsk));
   const maxAttempts = Math.max(1, options?.maxAttempts ?? 3);
 
   let rejectionReason: string | undefined;
@@ -176,10 +183,13 @@ export async function runDirector(
   const approved = gatedSlug ? requireFilmApproval(gatedSlug, request) : undefined;
   const channelDefaults = approved?.channelDefaults ?? (request.channel ? resolveChannelDefaults(request.channel) : undefined);
   const channelNote = channelDefaults ? buildChannelDirectorNote(channelDefaults.profile) : undefined;
-  const timing = request.production?.timeSource;
+  const knownSlug = gatedSlug ?? (request.slug?.trim() || slugify(titleOverride || prompt));
+  // A resumed run goes on with the controls it was saved with, so the draft must follow them too.
+  const production = request.production ?? (request.resume === false ? undefined : savedProductionControls(knownSlug));
+  const timing = production?.timeSource;
   const cinema = approved ? approved.direction === "cinema" :
-    (request.direction ?? request.production?.direction ?? channelDefaults?.direction) === "cinema";
-  const slug = gatedSlug ?? (cinema ? request.slug?.trim() || slugify(titleOverride || prompt) : request.slug);
+    (request.direction ?? production?.direction ?? channelDefaults?.direction) === "cinema";
+  const slug = gatedSlug ?? (cinema ? knownSlug : request.slug);
   const dir = cinema && slug ? packageDir(slug) : undefined;
   const promptPath = dir && path.join(dir, "cinema/director-prompt.txt");
   const screenplayPath = dir && path.join(dir, "script.md");
@@ -189,7 +199,7 @@ export async function runDirector(
     screenplayPath && fs.existsSync(screenplayPath) ? fs.readFileSync(screenplayPath, "utf8") : undefined;
   const drafted = saved && !screenplayIssue(saved) ?
     { screenplay: saved, title: titleFromScreenplay(saved, prompt), attempts: 0 } :
-    await draftScreenplay(prompt, { generateScreenplay, maxAttempts, cinema, channelNote,
+    await draftScreenplay(prompt, { generateScreenplay, maxAttempts, cinema, channelNote, spokenAsk: production?.cta !== "off",
     shotCount: timing?.kind === "shots" ? timing.seconds.length : undefined });
   const title = titleOverride?.trim() || drafted.title;
 

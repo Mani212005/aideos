@@ -12,7 +12,8 @@ import test from "node:test";
 import { getVideosDir } from "../videoPackageLoader";
 import { expectFile } from "../testSupport/expectFile";
 import { loadFixtureFilm } from "../testSupport/fixtureFilms";
-import { readFilm, writeFilm } from "./filmStore";
+import { readFilm } from "./filmStore";
+import { writeFixtureFilm as writeFilm } from "../testSupport/writeFixtureFilm";
 import { FILMS_DIR } from "./generatedFiles";
 
 const SLUG = "expect-film-json-probe";

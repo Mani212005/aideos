@@ -147,7 +147,7 @@ program
       }
 
       // The owner approves a film's channel, style and music before it is authored; the record then owns them.
-      const { slugify } = await import("./pipeline/filmStore");
+      const { slugify, filmFileRevision, replaceFilmFile } = await import("./pipeline/filmStore");
       const slug = options.slug?.trim() || slugify(options.script.slice(0, 30).trim());
       const { requireFilmApproval, applyApprovedCanvasChoices } = await import("./filmApproval/record");
       const approved = requireFilmApproval(slug, {
@@ -175,6 +175,8 @@ program
       const { produceAudioPipeline, buildFilmFromAudioResult } = await import("./audio");
       const { runPreRenderSyncGate } = await import("./ideation/segmentSync");
       const outDir = path.resolve(ROOT, options.out);
+      const filmJsonPath = path.join(outDir, "film.json");
+      const filmBefore = filmFileRevision(filmJsonPath);
       console.log(`[Audio-First Pipeline] Synthesizing script into audio timing spine...`);
 
       const audioResult = await produceAudioPipeline(options.script, outDir, {
@@ -223,8 +225,7 @@ program
       );
       console.log(`Saved segment->shot mapping artifact to ${mappingArtifactPath}`);
 
-      const filmJsonPath = path.join(outDir, "film.json");
-      await fs.writeFile(filmJsonPath, JSON.stringify(film, null, 2), "utf-8");
+      replaceFilmFile(filmJsonPath, JSON.stringify(film, null, 2), filmBefore);
       console.log(`Saved film JSON to ${filmJsonPath}`);
 
       await fs.writeFile(GENERATED_PATH, generatedModule(film), "utf-8");
@@ -444,10 +445,10 @@ program
       );
     }
     if (state !== "on") throw new Error('end-card state must be "on"; the end card cannot be turned off');
-    const { readFilm, writeFilm } = await import("./pipeline/filmStore");
-    const film = readFilm(slug);
-    if (!film) throw new Error(`film "${slug}" was not found`);
-    writeFilm(slug, { ...film, endCard: { ...film.endCard, enabled: true } }, { owner: true });
+    const { readStoredFilm, writeFilm } = await import("./pipeline/filmStore");
+    const stored = readStoredFilm(slug);
+    if (!stored) throw new Error(`film "${slug}" was not found`);
+    writeFilm(slug, { ...stored.film, endCard: { ...stored.film.endCard, enabled: true } }, { owner: true, baseRev: stored.rev });
     console.log(`End card on for ${slug}`);
   });
 
@@ -693,11 +694,9 @@ program
     const status = buildDesign(film, source, options.request ? { requestId: options.request } : {});
     if (status.state === "passed") {
       const { prepareDefaultSoundtrack } = await import("./defaultSoundtrack");
-      const { readFilm, writeFilm } = await import("./pipeline/filmStore");
-      const current = readFilm(film);
-      if (current) {
-        const scored = await prepareDefaultSoundtrack(current, "long");
-        if (scored !== current) writeFilm(film, scored);
+      const { changeFilm, readFilm } = await import("./pipeline/filmStore");
+      if (readFilm(film)) {
+        const scored = await changeFilm(film, (current) => prepareDefaultSoundtrack(current, "long"), { owner: false });
         // Music, sound effects and the end card are compulsory: say now, not at render time, when the film is not deliverable.
         const { deliveryGaps } = await import("./deliveryGate");
         const gaps = deliveryGaps(scored, "long");

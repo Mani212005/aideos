@@ -9,7 +9,7 @@
  */
 
 import { parseFilm, type Film, type Shot } from "../../src/dl/schema";
-import { writeFilm, setActiveFilm } from "../../backend/pipeline/filmStore";
+import { readStoredFilm, setActiveFilm, writeFilm } from "../../backend/pipeline/filmStore";
 import type { Scene } from "../../src/dl/scene/types";
 import { validateSceneWithNodeAssets } from "../../backend/scene/validateSceneNode";
 import { compileScene } from "../../src/dl/scene/compile";
@@ -144,7 +144,7 @@ export function buildPackage(): void {
 
   // film.json and its generated shadow are only ever written together, by the project's own
   // store, which validates before either lands.
-  writeFilm(FILM_ID, film);
+  writeFilm(FILM_ID, film, { owner: false, baseRev: readStoredFilm(FILM_ID)?.rev ?? null });
   setActiveFilm(FILM_ID);
   buildSvgSources();
 

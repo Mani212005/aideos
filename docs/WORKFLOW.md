@@ -6,24 +6,9 @@ This document details the complete end-to-end workflow of the Aideos Explainer V
 
 ---
 
-## 1. The 4 Fundamental Design Language Axioms
-
-Aideos is engineered around 4 strict architectural invariants:
-
-1. **Films are Pure Data (`videos/<slug>/film.json`, with generated `src/dl/films/*.ts` shadows)**:
-   - No React runtime logic, side-effects, or random math inside film definitions. Every film is a pure, serializable JSON data structure conforming strictly to `filmSchema` (`src/dl/schema.ts`).
-2. **Master Clock Audio Spine**:
-   - Story duration is never guessed. The synthesized voiceover audio is the master clock for the story, and total shot durations must sum to the voiceover length within $\pm 50\text{ms}$. Each delivered format always appends its configured end card after the story; no film can disable it.
-3. **Derived Camera Framing**:
-   - The virtual camera never uses hardcoded pixel offsets. Viewport centers, zoom factors, and bounding boxes are mathematically derived from continuous 2D node coordinates $(x, y, w, h)$ on the spatial canvas graph.
-4. **Declared Palette with Semantic Theme Tokens**:
-   - Colors map to semantic tokens (`canvas`, `surface`, `ink`, `muted`, `hairline`, `accent`) with a measured contrast floor. Switching themes (e.g. Archival Paper, Blueprint, Charcoal, Warm Editorial) recolors scenes and cards with measured contrast and harmony.
-
----
-
 ## Compulsory finishing steps (every video)
 
-Three things are part of making every video, not options. Delivery is refused with a plain-language message naming the missing piece when a Long or a Reel lacks any of them (`backend/deliveryGate.ts`, `aideos design build` (which warns), `runProduction` before any frame renders, `bun run render`, the all-check render and the Studio export). A fourth check, the film's own textured ground, sits beside them in the same delivery gate; [GOOD_VIDEO.md "A textured ground"](GOOD_VIDEO.md#a-textured-ground) owns it.
+Three things are part of making every video, not options. Delivery is refused with a plain-language message naming the missing piece when a Long or a Reel lacks any of them (`backend/deliveryGate.ts`, `aideos design build` (which warns), `runProduction` before any frame renders, `bun run render`, the all-check render and the Studio export). A fourth check, the film's own textured ground, sits beside them in the same delivery gate; `backend/deliveryGround.ts` owns it.
 
 The only exception is a film whose explicit [production controls](PRODUCTION_PIPELINE.md#opt-in-production-controls) select `music: "off"`, `sfx: "off"` or `cta: "off"`. The gate then refuses that film if it still carries the switched-off source. Films without production controls keep all three steps.
 
@@ -127,7 +112,7 @@ Every narrated video uses the owner's cloned voice (the local `vcd` service, Stu
    - Kinetic Subtitles: Synchronized word-level karaoke text reveal across Long and Reel, using the active theme accent. Captions default to the bottom; owner placements can vary by format and shot. See [caption placement](../src/dl/README.md#owner-caption-cards). Captions can also be disabled with "off".
 
 3. **Autonomous Production Pipeline (`backend/pipeline/run.ts`, `backend/pipeline/director.ts`)**:
-   - See [docs/PRODUCTION_PIPELINE.md](PRODUCTION_PIPELINE.md) and [docs/DIRECTOR_GUIDE.md](DIRECTOR_GUIDE.md) for the unified entry points coordinating intake, narrate, look, design, b-roll, assemble, render, and verify, or auto-prompting a film directly from a natural language topic.
+   - See [docs/PRODUCTION_PIPELINE.md](PRODUCTION_PIPELINE.md) for the unified entry points coordinating intake, narrate, look, design, b-roll, assemble, render, and verify, or auto-prompting a film directly from a natural language topic.
 
 ---
 

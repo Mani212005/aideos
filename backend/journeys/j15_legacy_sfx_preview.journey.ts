@@ -10,7 +10,8 @@ import { execFileSync } from "node:child_process";
 import { journey, REPO_ROOT } from "./harness";
 import { findChromeBinary } from "../scene/renderStill";
 import { startEditor, StudioPage } from "../testSupport/studioDriver";
-import { writeFilm, packageDir } from "../pipeline/filmStore";
+import { packageDir } from "../pipeline/filmStore";
+import { writeFixtureFilm as writeFilm } from "../testSupport/writeFixtureFilm";
 import { getVideosDir } from "../videoPackageLoader";
 import type { Film } from "../../src/dl/schema";
 
