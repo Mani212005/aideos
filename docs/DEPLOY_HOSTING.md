@@ -42,7 +42,7 @@ Before deploying, ensure you have:
 1. **Render Account**: Access to [render.com](https://render.com).
 2. **Vercel Account**: Access to [vercel.com](https://vercel.com).
 3. **Required API Keys**:
-   - `GEMINI_API_KEY` (or `GOOGLE_API_KEY`): Required for AI agent compiler, script intake, director prose transform, and Jev semantic primitive compilation.
+   - `GEMINI_API_KEY` (or `GOOGLE_API_KEY`): Required for AI agent compiler, script intake and director prose transform.
 4. **Optional API Keys, Secrets & GPU Settings**:
    - `AIDEOS_PUBLIC_API_URL`: Public address of the backend; its origin joins the CORS allowlist (e.g. `https://aideos-backend.onrender.com`).
    - `DEEPGRAM_API_KEY`: For fast cloud-based word-level audio transcription and TTS.
