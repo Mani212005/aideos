@@ -528,6 +528,8 @@ export const soundtrackSchema = z.object({
   mix: soundtrackMixSchema.default(soundtrackMixDefault),
   /** Sound effects tied to visual events on the timeline. */
   sfx: z.array(soundtrackSfxSchema).default([]),
+  /** Visual moments left without a sound effect on purpose, each with a written reason; the export gate shows them and limits their share. */
+  quiet: z.array(z.strictObject({ timeSec: z.number().min(0), why: z.string().trim().min(3).max(200) })).optional(),
   /** Description credit text lines for YouTube or public display. */
   credits: z.union([z.array(z.string()), z.string()]).default([]),
 });

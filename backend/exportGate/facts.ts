@@ -83,6 +83,7 @@ export async function filmFacts(film: Film, format: DeliveryFormat, options: { w
     captionSec: { value: filmCaptionTimes(film, format) },
     sound: "unavailable" in measured ? { missing: `the sound mix could not be measured (${measured.unavailable})` } : { value: measured },
     declaredEffects: effects,
+    ...(film.soundtrack?.quiet ? { quiet: film.soundtrack.quiet } : {}),
     delivery: { value: [...deliveryGaps(film, format), ...groundGaps(film, format)].map((gap) => gap.message) },
     switchedOff: switchedOff(film),
   };
