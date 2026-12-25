@@ -16,7 +16,7 @@ import os from "os";
 import { spawn } from "child_process";
 import type { CompiledFrame } from "../../src/dl/scene/compile";
 import { SceneView } from "../../src/dl/scene/SceneView";
-import { findChromeBinary } from "./chromeBinary";
+import { findChromeBinary, headlessChromeArgs } from "./chromeBinary";
 
 // Every headless-Chrome caller imports the binary lookup from here.
 export { findChromeBinary };
@@ -121,8 +121,7 @@ function rasterizeWithChrome(
   const tmpProfile = fs.mkdtempSync(path.join(os.tmpdir(), "aideos-chrome-"));
   const child = spawn(
     chromePath,
-    [
-      "--headless=new",
+    headlessChromeArgs([
       "--disable-gpu",
       "--disable-background-networking",
       "--disable-default-apps",
@@ -135,7 +134,7 @@ function rasterizeWithChrome(
       `--screenshot=${outputPath}`,
       `--window-size=${width},${height}`,
       svgPath,
-    ],
+    ]),
     { stdio: "ignore" },
   );
 
