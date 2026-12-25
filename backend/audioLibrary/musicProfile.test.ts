@@ -10,7 +10,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { findSwells, measureMusicProfile, midrangeShareDb, profileFromLevels } from "./musicProfile";
+import { findSwells, measureMusicProfile, midrangeShareDb, musicEndSec, profileFromLevels } from "./musicProfile";
 
 // Builds a contour of 0.5 s windows: a flat level that steps by stepDb at the given window.
 function contour(count: number, levelDb: number, steps: { at: number; db: number }[] = []): number[] {
@@ -72,4 +72,13 @@ test("measured from real tones: a 1 kHz tone sits in the speech band, a 100 Hz t
     fs.rmSync(dir, { recursive: true, force: true });
     throw error;
   }
+});
+
+// Owner's round-2 request of 2026-12-25: "No silent ending: music carries through the subscribe card." A film scored with mk-634 still ended on 3 s of its fade at -46 dB.
+test("a track that fades out slowly ends while it can still be heard, not at the bottom of its fade", () => {
+  const fade = Array.from({ length: 30 }, (_, i) => -21 - i);
+  const end = musicEndSec([...contour(400, -20), ...fade]);
+  const lastLevel = -20 - (end - 200) / 0.5;
+  assert.ok(end > 200, "part of the fade is kept");
+  assert.ok(lastLevel >= -35, `the music ends at ${lastLevel} dB, over 15 dB under its own level`);
 });

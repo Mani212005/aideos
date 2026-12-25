@@ -182,7 +182,7 @@ function main(): void {
   if (!result.passed) process.exitCode = 1;
 }
 
-if (typeof require !== "undefined" && typeof module !== "undefined" && require.main === module) {
+if (typeof require !== "undefined" && require.main === module) {
   try {
     main();
   } catch (error) {

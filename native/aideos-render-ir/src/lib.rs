@@ -7,7 +7,7 @@ pub mod mesh;
 mod semantic;
 pub mod types;
 
-pub use load::{load_from_path, load_from_str, Issue, LoadError, SCHEMA_JSON, SCHEMA_V2_JSON, SCHEMA_V3_JSON, SCHEMA_V4_JSON, SCHEMA_V5_JSON, SCHEMA_EFFECTS_JSON, SCHEMA_V7_JSON, SCHEMA_V8_JSON, SCHEMA_V9_JSON, SCHEMA_V10_JSON, SCHEMA_V11_JSON, SCHEMA_V12_JSON, SCHEMA_V13_JSON};
+pub use load::{load_from_path, load_from_str, Issue, LoadError};
 pub use semantic::is_safe_relative_path;
 pub use types::RenderIr;
 
@@ -37,7 +37,5 @@ pub const VERSION_11: &str = "aideos.render/11";
 pub const VERSION_12: &str = "aideos.render/12";
 /// The thirteenth version, a strict superset of the twelfth: the optional lit look of the Three stage (soft cast shadows of its directional light and a tone map).
 pub const VERSION_13: &str = "aideos.render/13";
-/// Every version this crate reads.
-pub const VERSIONS: [&str; 13] = [VERSION, VERSION_2, VERSION_3, VERSION_4, VERSION_5, VERSION_EFFECTS, VERSION_7, VERSION_8, VERSION_9, VERSION_10, VERSION_11, VERSION_12, VERSION_13];
 /// The versions this crate reads, as the `supported` text of an unsupported-version refusal.
 pub const SUPPORTED: &str = "aideos.render/1, aideos.render/2, aideos.render/3, aideos.render/4, aideos.render/5, aideos.render/6, aideos.render/7, aideos.render/8, aideos.render/9, aideos.render/10, aideos.render/11, aideos.render/12, aideos.render/13";

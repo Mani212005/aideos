@@ -1,5 +1,5 @@
 /**
- * File Description: HTTP routes for Studio's Cinema UX (/api/cinema/project, /api/cinema/manifest, /api/cinema/shot-render, /api/cinema/shot-clip, /api/cinema/look-tests).
+ * File Description: HTTP routes for Studio's Cinema UX (/api/cinema/project, /api/cinema/shot-render, /api/cinema/shot-clip, /api/cinema/look-tests).
  * Inputs and outputs: Incoming HTTP requests under /api/cinema/* -> JSON inspection snapshots, look-test frames, shot MP4 clips, or false when unhandled.
  * Used by: editor/vite.config.ts, backend/preview/cinemaPreview.test.ts.
  */
@@ -25,12 +25,6 @@ const inspectBodySchema = z.object({
   format: z.enum(["long", "reel"]),
   film: z.unknown().optional(),
   manifest: z.unknown().optional(),
-});
-
-const saveManifestBodySchema = z.object({
-  slug: z.string().regex(SLUG_RE),
-  format: z.enum(["long", "reel"]),
-  manifest: z.unknown(),
 });
 
 const shotRenderBodySchema = z.object({
@@ -85,24 +79,6 @@ export function handleCinemaRoute(
         const film = parsed.data.film ? parseFilm(parsed.data.film) : undefined;
         const snapshot = await engine().inspectProject(parsed.data.slug, parsed.data.format, film, parsed.data.manifest);
         deps.sendJson(res, 200, snapshot);
-      })
-      .catch((error: unknown) => {
-        deps.sendJson(res, 400, { error: error instanceof Error ? error.message : String(error) });
-      });
-    return true;
-  }
-
-  if (url === "/api/cinema/manifest" && req.method === "POST") {
-    void deps
-      .readBody(req)
-      .then((body) => {
-        const parsed = saveManifestBodySchema.safeParse(body);
-        if (!parsed.success) {
-          deps.sendJson(res, 400, { error: "Expected slug, format, and aideos.cinema/1 manifest." });
-          return;
-        }
-        const saved = engine().saveManifest(parsed.data.slug, parsed.data.format, parsed.data.manifest);
-        deps.sendJson(res, 200, { ok: true, manifestPath: saved.manifestPath, manifest: saved.manifest });
       })
       .catch((error: unknown) => {
         deps.sendJson(res, 400, { error: error instanceof Error ? error.message : String(error) });

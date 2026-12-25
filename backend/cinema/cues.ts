@@ -303,15 +303,6 @@ export function resolveCinemaTimeline(
     shotEnds.set(lastShot.id, totalSecRaw);
   }
 
-  // Final pass in case any shot had an explicit endCue depending on later resolved boundaries.
-  for (let i = 0; i < manifest.shots.length; i++) {
-    const shot = manifest.shots[i];
-    if (!shotEnds.has(shot.id)) {
-      const fallbackEnd = i + 1 < manifest.shots.length ? shotStarts.get(manifest.shots[i + 1].id)! : totalSecRaw;
-      shotEnds.set(shot.id, fallbackEnd);
-    }
-  }
-
   const finalSec = Math.max(totalSecRaw, shotEnds.get(lastShot.id)!);
   const frameCount = Math.max(1, Math.ceil(finalSec * fps));
   const durationSec = frameCount / fps;

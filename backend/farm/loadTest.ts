@@ -88,7 +88,6 @@ export interface LoadTestReport {
   pass: boolean;
 }
 
-/** Waits `ms` milliseconds. */
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }

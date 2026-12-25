@@ -42,7 +42,6 @@ impl TempDir {
 }
 
 impl Drop for TempDir {
-    /// Removes the directory and everything in it.
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.0);
     }
@@ -157,7 +156,6 @@ struct FailingSource {
 }
 
 impl FrameSource for FailingSource {
-    /// The stream description.
     fn spec(&self) -> FrameSpec {
         self.spec
     }
@@ -181,7 +179,6 @@ struct CancellingSource {
 }
 
 impl FrameSource for CancellingSource {
-    /// The stream description.
     fn spec(&self) -> FrameSpec {
         self.spec
     }
@@ -196,10 +193,6 @@ impl FrameSource for CancellingSource {
         Ok(true)
     }
 }
-
-// ---------------------------------------------------------------------------------------------
-// Delivery format: both aspect ratios, every pixel layout, exact colour handling
-// ---------------------------------------------------------------------------------------------
 
 /// A 16:9 final export is H.264 yuv420p, limited range, BT.709, with the frame count and size it was fed and x264's CRF 16.
 #[test]
@@ -276,10 +269,6 @@ fn pinned_threads_give_byte_identical_output() {
     assert!(hashes[0] == hashes[1], "two encodes of the same input differ");
 }
 
-// ---------------------------------------------------------------------------------------------
-// Profiles and backends
-// ---------------------------------------------------------------------------------------------
-
 /// A draft with automatic backend choice uses the hardware encoder exactly when the machine passes the conformance probe, and conforms either way.
 #[test]
 fn draft_uses_hardware_exactly_when_the_machine_passes_the_probe() {
@@ -347,10 +336,6 @@ fn missing_ffmpeg_is_a_clear_error() {
     let err = encode_synthetic(&dir.join("x.mp4"), spec(128, 72, 3, PixelFormat::Rgba8), Pattern::Moving, &mut opts, None).unwrap_err();
     assert!(matches!(&err, EncodeError::Tool(m) if m.contains("no-such-ffmpeg")), "{err}");
 }
-
-// ---------------------------------------------------------------------------------------------
-// Audio mux
-// ---------------------------------------------------------------------------------------------
 
 /// The muxed track is AAC LC, stereo, 48 kHz, at the 320 kbps the profile table asks for, and as long as the picture.
 #[test]
@@ -627,10 +612,6 @@ fn invalid_audio_plans_are_refused_with_the_reason() {
     assert!(matches!(&err, AudioError::Source { path, .. } if path.ends_with("not-audio.txt")), "{err}");
 }
 
-// ---------------------------------------------------------------------------------------------
-// Frame sources
-// ---------------------------------------------------------------------------------------------
-
 /// Writes an RGBA or RGB PNG with one flat colour.
 fn write_png(path: &Path, width: u32, height: u32, rgba: [u8; 4], with_alpha: bool) {
     let file = fs::File::create(path).unwrap();
@@ -735,10 +716,6 @@ fn cli_value_parsers_reject_extra_aliases() {
     assert_eq!(BackendChoice::parse("software"), Some(BackendChoice::Exactly(Backend::Software)));
     assert_eq!(BackendChoice::parse("x264"), None);
 }
-
-// ---------------------------------------------------------------------------------------------
-// Failure, cancellation, progress
-// ---------------------------------------------------------------------------------------------
 
 /// A source failure cleans up owned scratch files without changing pre-existing user files.
 #[test]
@@ -905,10 +882,6 @@ fn progress_reports_every_frame_in_order() {
     encode_synthetic(&dir.join("p.mp4"), spec(128, 72, 9, PixelFormat::Rgba8), Pattern::Moving, &mut opts, None).unwrap();
     assert_eq!(*seen.borrow(), (1..=9).map(|n| (n, 9)).collect::<Vec<_>>());
 }
-
-// ---------------------------------------------------------------------------------------------
-// The command line
-// ---------------------------------------------------------------------------------------------
 
 /// Runs the aideos-encode binary.
 fn cli(args: &[&str]) -> std::process::Output {

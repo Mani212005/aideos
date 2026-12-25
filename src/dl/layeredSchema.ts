@@ -77,17 +77,6 @@ export const audioPayloadSchema = z.object({
   gainDb: z.number().optional(),
 });
 
-export const clipKindSchema = z.enum([
-  "animation",
-  "video",
-  "audio",
-  "text",
-  "subtitle",
-  "image",
-]);
-
-export type ClipKind = z.infer<typeof clipKindSchema>;
-
 /** The timeline fields every clip shares, whatever its kind. */
 const clipBaseSchema = z.object({
   id: z.string().regex(/^[a-z0-9-]+$/),

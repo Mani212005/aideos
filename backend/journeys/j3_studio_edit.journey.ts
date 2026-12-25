@@ -1,5 +1,5 @@
 /**
- * File Description: J3 Studio journeys in headless Chrome cover Look styling from another directory, AI edit Apply, project creation, script save and reload, input gating while the stored script loads, and an edit made while the connection is down.
+ * File Description: J3 Studio journeys in headless Chrome cover Look styling from another directory, AI edit Apply, project creation, script save and reload, input gating while the stored script loads, an edit made while the connection is down, and one made just before the page closes.
  * The journey makes the model-backed `/api/ai-edit` endpoint deterministic by answering it from the test (a valid `set_accent` plan) and leaves every other request real: the click on Apply Edits runs the real interpreter in the page, and the save, the edit log and the reload hit the real dev server and disk.
  * Inputs and outputs: a throwaway videos folder with a film made by the real pipeline (owner voice through the fake voice service, template design, no model or key) -> asserts the edit is applied, written to film.json, logged, and still there after a reload, where the native preview's frame matches the native export of the edited film; a new project's script is on disk and in the editor after a reload.
  * Used by: npm run test:journeys and npm run ci journeys (needs Chrome; AIDEOS_SMOKE_REQUIRED=1 turns a missing Chrome into a failure).
@@ -261,5 +261,25 @@ journey("J3 studio: an edit made while the connection is down saves itself when 
     await waitForSaved(page);
     assert.equal(await asksBeforeLeaving(), false, "the page still asks before closing after the edit was saved");
     await page.waitFor(`document.querySelector('[data-film-preview]')?.getAttribute('data-preview-state') === 'ready'`, "the preview to draw again", 20000);
+  });
+});
+
+journey("J3 studio: an edit made just before the page closes is saved", async () => {
+  await withStudio([AI_SLUG], async ({ page, url, videosDir }) => {
+    const filmFile = path.join(videosDir, AI_SLUG, "film.json");
+    await openProject(page, url, AI_SLUG, "cut");
+    await page.waitFor(`document.querySelector('[data-film-preview]')?.getAttribute('data-preview-state') === 'ready'`, "the preview to show the film");
+    await waitForSaved(page);
+    const before = fs.readFileSync(filmFile, "utf8");
+    await page.key("End");
+    for (let i = 0; i < 3; i++) await page.key("ArrowLeft", { shift: true });
+    await page.key("s");
+    assert.equal(fs.readFileSync(filmFile, "utf8"), before, "the autosave ran before the page closed, so this proves nothing");
+
+    // Leaving for another page ends this one the way closing the tab does.
+    await page.goto("about:blank", 0);
+    const deadline = Date.now() + 5000;
+    while (fs.readFileSync(filmFile, "utf8") === before && Date.now() < deadline) await new Promise((r) => setTimeout(r, 100));
+    assert.notEqual(fs.readFileSync(filmFile, "utf8"), before, "the edit was lost when the page closed");
   });
 });

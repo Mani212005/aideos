@@ -13,11 +13,10 @@
 import { rng } from "../../backend/sceneKit";
 
 /** Colour tokens of the rendered-video design language, written literally into SVG attributes. */
-export const COLOR = {
+const COLOR = {
   canvas: "#0A0A0B",
   surface: "#141416",
   ink: "#F5F5F5",
-  muted: "#8A8A8E",
   accent: "#635BFF",
 } as const;
 

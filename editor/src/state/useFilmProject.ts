@@ -110,13 +110,22 @@ type PersistResult =
   | { kind: "conflict"; remote: RemoteFilm<Film> }
   | { kind: "failed"; error: string };
 
-/** Persist a film to the dev server, naming the revision it started from; a stale base comes back as a conflict. */
-async function persistFilm(film: Film, baseRev: string | null): Promise<PersistResult> {
+/** The most a browser sends for a page that is already closing (64 KiB for all such requests together). */
+const CLOSING_SAVE_MAX_BYTES = 60_000;
+
+/** The request body that saves a film, naming the revision it started from. */
+function saveBody(film: Film, baseRev: string | null): string {
+  return JSON.stringify(baseRev ? { film, baseRev } : { film });
+}
+
+/** Persist a film to the dev server; a stale base revision comes back as a conflict. A `closing` save is finished by the browser after the page is gone. */
+async function persistFilm(film: Film, baseRev: string | null, closing: boolean): Promise<PersistResult> {
   try {
     const res = await fetch(`/api/films/${film.id}`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(baseRev ? { film, baseRev } : { film }),
+      body: saveBody(film, baseRev),
+      keepalive: closing,
     });
     const payload = (await readResponseJson(res)) as
       | { ok?: boolean; error?: string; issues?: string[]; rev?: string; order?: number; film?: Film; code?: string }
@@ -388,14 +397,14 @@ export function useFilmProject(initialFilm: Film, knownFilmIds: string[], readOn
 
   /** Send one film through the sync machine: one request in flight at a time, based on the revision it started from. */
   const runSave = useCallback(
-    (announce: boolean): Promise<SaveOutcome> => {
+    (announce: boolean, closing = false): Promise<SaveOutcome> => {
       const target = filmRef.current;
       const base = baseRevision(syncRef.current);
       const seq = ++saveSeq.current;
       const started = dispatchSync({ type: "save_started", seq });
       if (started.rejected) return Promise.resolve({ ok: false, reason: started.rejected });
       const run = (async (): Promise<SaveOutcome> => {
-        const res = await persistFilm(target, base);
+        const res = await persistFilm(target, base, closing);
         if (res.kind === "saved") {
           dispatchSync({ type: "save_succeeded", seq, rev: res.rev, order: res.order });
           setLastSavedAt(Date.now());
@@ -596,19 +605,25 @@ export function useFilmProject(initialFilm: Film, knownFilmIds: string[], readOn
     return () => window.clearTimeout(timer);
   }, [sync, film, saveWhenReady]);
 
-  // Edits whose save failed exist only on this page: save them when the network returns, and ask before the page closes or
-  // reloads (Vite reloads it by itself when the Studio server comes back).
-  const saveFailed = sync.phase === "dirty" && sync.failed;
+  // Edits not on disk yet exist only on this page. When it closes or reloads (Vite reloads it by itself when the Studio server
+  // comes back) a fresh edit is saved on the way out, and the browser asks first when that is not certain to work: the last
+  // save failed, one is still running, the film is in conflict or too large.
   useEffect(() => {
-    if (!saveFailed) return;
-    const askBeforeLeaving = (event: BeforeUnloadEvent) => event.preventDefault();
+    if (readOnly) return;
+    const saveBeforeLeaving = (event: BeforeUnloadEvent) => {
+      const state = syncRef.current;
+      if (state.phase === "clean" || state.phase === "loading") return;
+      const fresh = state.phase === "dirty" && !state.failed;
+      if (fresh && new Blob([saveBody(filmRef.current, baseRevision(state))]).size <= CLOSING_SAVE_MAX_BYTES) void runSave(false, true);
+      else event.preventDefault();
+    };
     window.addEventListener("online", retryFailedSave);
-    window.addEventListener("beforeunload", askBeforeLeaving);
+    window.addEventListener("beforeunload", saveBeforeLeaving);
     return () => {
       window.removeEventListener("online", retryFailedSave);
-      window.removeEventListener("beforeunload", askBeforeLeaving);
+      window.removeEventListener("beforeunload", saveBeforeLeaving);
     };
-  }, [saveFailed, retryFailedSave]);
+  }, [readOnly, retryFailedSave, runSave]);
 
   // Live studio hot-reload: subscribe to film_updated events over the SSE trace transport. Every
   // (re)connection also reads the film from disk, because events missed while disconnected are not replayed.

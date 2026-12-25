@@ -70,7 +70,6 @@ fn parse_size(text: &str) -> Result<(u32, u32), Usage> {
     Ok((w.parse().map_err(|_| bad())?, h.parse().map_err(|_| bad())?))
 }
 
-/// Reads the command line into `Args`.
 fn parse_args(raw: &[String]) -> Result<Args, Usage> {
     let mut args = Args {
         out: None,
@@ -255,7 +254,6 @@ fn run_encode(args: Args) -> Result<ExitCode, Usage> {
     }
 }
 
-/// Entry point for the encode command.
 fn main() -> ExitCode {
     let raw: Vec<String> = std::env::args().skip(1).collect();
     if raw.is_empty() || raw.iter().any(|a| a == "--help" || a == "-h") {

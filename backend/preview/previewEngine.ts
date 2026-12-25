@@ -352,9 +352,6 @@ export function createPreviewEngine(options: PreviewEngineOptions = {}) {
   };
 
   return {
-    /** The engine's temp directory (staged packages and mixed audio). */
-    root,
-
     /** Opens (or reuses) the session of a film in one format; `refresh` stages it again even when nothing changed, and a file of the film changed on disk opens a new session. */
     openSession(film: Film, format: NativeFormat, opts: { visibility?: PreviewVisibility; refresh?: string } = {}): Promise<PreviewSessionInfo> {
       if (closed) return Promise.reject(new Error("the preview engine was closed"));

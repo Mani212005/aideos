@@ -1,7 +1,7 @@
 /**
  * File Description: Discover an offline whisper.cpp installation and align its word output to local speech.
  * Inputs and outputs: Decoded WAV and measured pauses -> word timings, or undefined when unavailable (with the reason from localWhisperStatus).
- * Used by: Voice Booth autoTrim and followVoice, backend/preview/voiceBoothRoutes.ts.
+ * Used by: Voice Booth autoTrim, followVoice, takeWords and cli.
  */
 import fs from "node:fs";
 import os from "node:os";

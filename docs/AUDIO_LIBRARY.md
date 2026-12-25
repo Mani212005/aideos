@@ -114,7 +114,7 @@ Labelled `true` from the source tag: `mk-615` (Tapis). Not yet labelled, waiting
 
 The section mixer uses each manifest item's integrated loudness to set the gain toward `targetLufs`, which defaults to -16 LUFS. It then applies the section volume and a mono-to-stereo correction where needed. It does not analyze the music file during playback.
 
-At chapter cuts, sections overlap with equal-power fades centered on the cut. Long uses a 3-second crossfade and Reel uses 1.5 seconds. The last section extends through the end card and is back-timed so its last audible sound (`profile.endSec`, measured by `aideos audio profile`) lands on the end of the film: many files carry seconds of silence after the music, and a film must not end in it. The bed never runs closer than 0.75 s to the end of its file (`LAST_SECTION_TAIL_HEADROOM_SEC`), so an MP3 that decodes slightly shorter than its manifest duration still covers the whole delivery. A track whose audible music is shorter than its section plays its whole file. Sources are never looped. The design check rejects sections whose full frame-rounded source span does not fit the track.
+At chapter cuts, sections overlap with equal-power fades centered on the cut. Long uses a 3-second crossfade and Reel uses 1.5 seconds. The last section extends through the end card and is back-timed so its last audible sound (`profile.endSec`, measured by `aideos audio profile`) lands on the end of the film, with a 1 s closing fade: many files carry seconds of silence after the music, and a film must not end in it. The bed never runs closer than 0.75 s to the end of its file (`LAST_SECTION_TAIL_HEADROOM_SEC`), so an MP3 that decodes slightly shorter than its manifest duration still covers the whole delivery. A track whose audible music is shorter than its section plays its whole file. Sources are never looped. The design check rejects sections whose full frame-rounded source span does not fit the track.
 
 Narration assembly inserts a default 750 ms gap (the house pace chapter breath, `HOUSE_PACE.chapterGapMs`) before a segment that starts a new chapter. This chapter breath gives a soundtrack crossfade room to land between spoken lines. `src/dl/audio/voiceActivity.ts` owns the shared speech / pause / gap state machine used by both music ducking and the music review measurement. It treats each 10 ms narration RMS frame above -40 dB as active speech and joins speech runs separated by less than 0.6 seconds into a phrase. Shorter silences are pauses where music stays ducked; silence reaching 0.6 seconds is a gap where music may rise. The checker includes a 400 ms measurement window when any positive portion overlaps speech according to this same timeline, regardless of the window's average level. Narration measurements map through clip timing and speed, and their saved fingerprint covers narration bytes and clip edits so a change triggers new measurements. The timeline is based on audio levels, not text timing or inferred breaths.
 
@@ -168,5 +168,14 @@ Every Voice Booth take, and "Clean current narration" on a film, runs one chain 
 
 Install the denoiser once with `aideos voice-setup`. It needs `uv` and 3 GB of free disk, and puts pinned packages and
 checksummed weights in `~/.aideos/voice-enhancer`. Without it the Booth uses FFmpeg for step 4 and says so in the take report.
+
+### Word timings for "Use for <film>"
+
+When a recording's clean-up ends, the Studio starts hearing the cleaned `master.wav` in a background process
+(`backend/audio/voiceBooth/takeWords.ts`), one take at a time. The words are kept beside it in `words.json`, with the SHA-256 of
+that master. "Use for <film>" uses them when they belong to that master. If they are not ready it waits for the running
+recognition, or starts one. The film is changed only when the words are ready. A new recording sets background recognition
+aside, and the recognition stops when the Studio stops. When recognition fails, the captions are reported as out of date with
+the reason, and the next "Use for <film>" tries again.
 
 Narration made by a speech engine keeps its own cleanup setting; see [Natural narration](NATURAL_NARRATION.md).

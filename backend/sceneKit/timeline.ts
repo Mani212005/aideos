@@ -46,13 +46,6 @@ function slotsFor(property: SvgAnimatableProperty): string[] {
   return property === "scale" ? ["scaleX", "scaleY"] : [property];
 }
 
-/** The value an element holds before anything touches it, per property. */
-function restValue(property: SvgAnimatableProperty): number {
-  if (property === "scale" || property === "scaleX" || property === "scaleY") return 1;
-  if (property === "opacity" || property === "drawOn") return 1;
-  return 0;
-}
-
 /**
  * Collects clips for one asset while holding the rules that keep motion continuous.
  * Every clip is checked against the last clip on the same element and property, so a value can
@@ -105,11 +98,10 @@ export class Timeline {
       for (const slot of slotsFor(spec.property)) {
         const key = `${target}::${slot}`;
         const previous = this.lastValue.get(key);
-        const expected = previous ? previous.value : restValue(spec.property);
-        if (!spec.allowJump && previous && Math.abs(expected - spec.from) > 1e-6) {
+        if (!spec.allowJump && previous && Math.abs(previous.value - spec.from) > 1e-6) {
           throw new Error(
             `[${this.timelineId}/${spec.id}] starts "${target}" ${slot} at ${spec.from} but ` +
-              `"${previous.clipId}" left it at ${expected}. A gap here is a visible snap on screen.`,
+              `"${previous.clipId}" left it at ${previous.value}. A gap here is a visible snap on screen.`,
           );
         }
         this.lastValue.set(key, { clipId: spec.id, value: spec.to });

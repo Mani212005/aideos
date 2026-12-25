@@ -366,7 +366,6 @@ function Studio({ stage, setStage }: { stage: View | null; setStage: (view: View
                 </div>
               ) : null}
 
-              {/* Surface */}
               <main key={stage} className="nb-enter flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-paper">
                 {project.isLoading ? (
                   <Panel className="m-workspace flex-1 p-panel">

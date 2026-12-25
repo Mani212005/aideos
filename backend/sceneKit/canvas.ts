@@ -205,11 +205,7 @@ export class Canvas {
       const e = end + (opts.stagger ?? 0) * i;
       const key = `${id}::${prop}`;
       const from = this.cur.get(key) ?? REST[prop];
-      if (from === value && !this.busy.has(key)) {
-        // Nothing to do, but remember the slot is now explicitly held.
-        this.cur.set(key, value);
-        return;
-      }
+      if (from === value && !this.busy.has(key)) return;
       const freeAt = this.busy.get(key) ?? 0;
       if (s < freeAt) {
         throw new Error(`[${this.name}] ${id} ${prop}: a clip starting at ${s} overlaps the previous one ending at ${freeAt}.`);

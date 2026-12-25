@@ -143,10 +143,8 @@ export function createSqliteQueue(file: string, options: QueueOptions = {}): Tas
     db.prepare("INSERT INTO counters(name, value) VALUES(?, ?) ON CONFLICT(name) DO UPDATE SET value = value + excluded.value").run(name, by);
   };
 
-  /** Reads a named counter. */
   const counter = (name: string): number => num((db.prepare("SELECT value FROM counters WHERE name = ?").get(name) as Row | undefined)?.value);
 
-  /** Appends a log line to a task. */
   const writeLog = (taskId: Digest, entry: LogInput, at = now()): void => {
     db.prepare("INSERT INTO task_logs(task_id, at, worker, attempt, event, data_json) VALUES(?, ?, ?, ?, ?, ?)").run(
       taskId,
@@ -158,7 +156,6 @@ export function createSqliteQueue(file: string, options: QueueOptions = {}): Tas
     );
   };
 
-  /** Turns a database row into a task record. */
   const toRecord = (row: Row): TaskRecord => ({
     id: String(row.id),
     spec: parseTaskSpec(JSON.parse(String(row.spec_json))),
@@ -179,10 +176,8 @@ export function createSqliteQueue(file: string, options: QueueOptions = {}): Tas
     error: row.error === null ? null : String(row.error),
   });
 
-  /** Reads one task row. */
   const row = (id: Digest): Row | undefined => db.prepare("SELECT * FROM tasks WHERE id = ?").get(id) as Row | undefined;
 
-  /** Reads the log of a task. */
   const readLog = (taskId: Digest): LogEntry[] =>
     (db.prepare("SELECT * FROM task_logs WHERE task_id = ? ORDER BY seq").all(taskId) as Row[]).map((r) => ({
       seq: num(r.seq),

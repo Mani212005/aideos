@@ -58,7 +58,6 @@ fn floats_per_vertex(flags: u32) -> u64 {
 pub struct MeshError(pub String);
 
 impl fmt::Display for MeshError {
-    /// Writes the defect.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(&self.0)
     }
@@ -84,7 +83,6 @@ impl Reader<'_> {
         Ok([slice[0], slice[1], slice[2], slice[3]])
     }
 
-    /// Reads a u32.
     fn u32(&mut self) -> Result<u32, MeshError> {
         Ok(u32::from_le_bytes(self.word()?))
     }

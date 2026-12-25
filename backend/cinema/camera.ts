@@ -24,9 +24,6 @@ export interface CameraMoveState {
   panY: number;
 }
 
-/** Identity camera state: the scene's framing exactly as authored. */
-export const IDENTITY_CAMERA_STATE: Readonly<CameraMoveState> = Object.freeze({ zoom: 1, panX: 0, panY: 0 });
-
 /** One camera move resolved onto the cumulative frame clock. */
 export interface ResolvedCameraMove {
   id: string;

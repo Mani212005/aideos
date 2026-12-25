@@ -11,11 +11,6 @@ export {
   type PlateImage,
 } from "./plateLoader";
 export {
-  boxBlurRgba,
   compositeParallaxFrame,
   type LoadedParallaxPlate,
-  type ParallaxCameraTrack,
-  type PlateBlendMode,
-  type PlateRevealConfig,
-  type PlateShadowConfig,
 } from "./parallaxCompositor";

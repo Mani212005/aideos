@@ -7,7 +7,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { deliveryTimeline } from "../src/dl/delivery";
-import { effectGain, LAST_SECTION_TAIL_HEADROOM_SEC, lastSectionTrimFrames, mixSections, soundtrackItem } from "../src/dl/audio/sectionMixer";
+import { effectGain, LAST_SECTION_TAIL_HEADROOM_SEC, lastSectionTrimFrames, mixSections, sectionEnvelope, soundtrackItem } from "../src/dl/audio/sectionMixer";
 import { normalizeFilmSoundtrack, parseFilm } from "../src/dl/schema";
 import { loadFixtureFilm } from "./testSupport/fixtureFilms";
 
@@ -24,6 +24,9 @@ test("the last track's audible ending, not its silent tail, lands on the end of 
 
     assert.equal(section.from + section.durationInFrames, delivery.totalFrames, `${id} stops before the film does`);
     assert.ok(Math.abs(endsAtSec - audibleEndSec) <= 1 / delivery.fps, `${id} ends at ${endsAtSec.toFixed(2)} s of its file, but its music ends at ${audibleEndSec} s`);
+    // Owner, 2026-12-25: "No silent ending". The music must also not be switched off: it closes with a short fade.
+    assert.ok(section.fadeOutFrames >= 0.5 * delivery.fps && section.fadeOutFrames <= 1.5 * delivery.fps, `${id} stops with a ${(section.fadeOutFrames / delivery.fps).toFixed(2)} s fade`);
+    assert.ok(sectionEnvelope(section, section.durationInFrames - 1) < 0.1, `${id} is cut off while it still plays`);
     // An MP3 can decode a little shorter than its manifest duration, so the bed still stops short of the file's end.
     assert.ok(item.durationSec - endsAtSec >= 0.5, `${id} leaves ${(item.durationSec - endsAtSec).toFixed(2)} s for a short decode`);
   }

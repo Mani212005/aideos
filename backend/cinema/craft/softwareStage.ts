@@ -18,16 +18,12 @@ function clamp01(v: number): number {
   return v < 0 ? 0 : v > 1 ? 1 : v;
 }
 
-// Deterministic grain hash matching the Metal shader noise function.
-function filmNoise(x: number, y: number): number {
-  const dot = x * 0.06711056 + y * 0.00583715;
-  const f1 = dot - Math.floor(dot);
-  const v = 52.982 * f1;
-  return v - Math.floor(v);
-}
+/** The last atlas sample (r, g, b, a): one reused buffer, because this runs once per textured pixel. */
+const sampled = new Float64Array(4);
 
-// Samples the RGBA atlas with clamped bilinear filtering at pixel coordinates (u, v).
-function sampleAtlas(atlas: SoftwareAtlas, uPx: number, vPx: number): [number, number, number, number] {
+// Samples the RGBA atlas into `sampled` with clamped bilinear filtering at pixel coordinates (u, v).
+function sampleAtlas(atlas: SoftwareAtlas, uPx: number, vPx: number): void {
+  const rgba = atlas.rgba;
   const x0 = Math.max(0, Math.min(atlas.width - 1, Math.floor(uPx)));
   const y0 = Math.max(0, Math.min(atlas.height - 1, Math.floor(vPx)));
   const x1 = Math.min(atlas.width - 1, x0 + 1);
@@ -45,11 +41,9 @@ function sampleAtlas(atlas: SoftwareAtlas, uPx: number, vPx: number): [number, n
   const w01 = (1 - fx) * fy;
   const w11 = fx * fy;
 
-  const r = (atlas.rgba[i00] * w00 + atlas.rgba[i10] * w10 + atlas.rgba[i01] * w01 + atlas.rgba[i11] * w11) / 255;
-  const g = (atlas.rgba[i00 + 1] * w00 + atlas.rgba[i10 + 1] * w10 + atlas.rgba[i01 + 1] * w01 + atlas.rgba[i11 + 1] * w11) / 255;
-  const b = (atlas.rgba[i00 + 2] * w00 + atlas.rgba[i10 + 2] * w10 + atlas.rgba[i01 + 2] * w01 + atlas.rgba[i11 + 2] * w11) / 255;
-  const a = (atlas.rgba[i00 + 3] * w00 + atlas.rgba[i10 + 3] * w10 + atlas.rgba[i01 + 3] * w01 + atlas.rgba[i11 + 3] * w11) / 255;
-  return [r, g, b, a];
+  for (let c = 0; c < 4; c++) {
+    sampled[c] = (rgba[i00 + c] * w00 + rgba[i10 + c] * w10 + rgba[i01 + c] * w01 + rgba[i11 + c] * w11) / 255;
+  }
 }
 
 // Projects a world-space point into output pixel coordinates and camera depth d.
@@ -108,16 +102,43 @@ function rasterTriangle(
   if (Math.abs(area) < 1e-4) return;
   const invArea = 1 / area;
 
+  const [x0, y0, d0, s0, t0] = v0;
+  const [x1, y1, d1, s1, t1] = v1;
+  const [x2, y2, d2, s2, t2] = v2;
+
   for (let py = minY; py <= maxY; py++) {
     const cy = py + 0.5;
-    for (let px = minX; px <= maxX; px++) {
+    const h0 = y0 - cy;
+    const h1 = y1 - cy;
+    const h2 = y2 - cy;
+    // The triangle's own span on this row, one pixel wider on each side; the exact test below still decides every pixel.
+    let left = Infinity;
+    let right = -Infinity;
+    if (h0 * h1 <= 0 && y0 !== y1) {
+      const x = x0 + ((x1 - x0) * h0) / (y0 - y1);
+      left = Math.min(left, x);
+      right = Math.max(right, x);
+    }
+    if (h1 * h2 <= 0 && y1 !== y2) {
+      const x = x1 + ((x2 - x1) * h1) / (y1 - y2);
+      left = Math.min(left, x);
+      right = Math.max(right, x);
+    }
+    if (h2 * h0 <= 0 && y2 !== y0) {
+      const x = x2 + ((x0 - x2) * h2) / (y2 - y0);
+      left = Math.min(left, x);
+      right = Math.max(right, x);
+    }
+    const from = Math.max(minX, Math.floor(left) - 1);
+    const to = Math.min(maxX, Math.ceil(right) + 1);
+    for (let px = from; px <= to; px++) {
       const cx = px + 0.5;
-      const w0 = ((v1[0] - cx) * (v2[1] - cy) - (v2[0] - cx) * (v1[1] - cy)) * invArea;
-      const w1 = ((v2[0] - cx) * (v0[1] - cy) - (v0[0] - cx) * (v2[1] - cy)) * invArea;
+      const w0 = ((x1 - cx) * h2 - (x2 - cx) * h1) * invArea;
+      const w1 = ((x2 - cx) * h0 - (x0 - cx) * h2) * invArea;
       const w2 = 1 - w0 - w1;
       if (w0 < 0 || w1 < 0 || w2 < 0) continue;
 
-      const depth = w0 * v0[2] + w1 * v1[2] + w2 * v2[2];
+      const depth = w0 * d0 + w1 * d1 + w2 * d2;
       const idx = py * outW + px;
       if (depth >= zBuf[idx]) continue;
       zBuf[idx] = depth;
@@ -126,12 +147,13 @@ function rasterTriangle(
       let g = baseG;
       let b = baseB;
       if (hasTex) {
-        const lu = w0 * v0[3] + w1 * v1[3] + w2 * v2[3];
-        const lv = w0 * v0[4] + w1 * v1[4] + w2 * v2[4];
-        const [tr, tg, tb, ta] = sampleAtlas(atlas, uvx + lu * uvw, uvy + lv * uvh);
-        r = r + (tr - r) * ta;
-        g = g + (tg - g) * ta;
-        b = b + (tb - b) * ta;
+        const lu = w0 * s0 + w1 * s1 + w2 * s2;
+        const lv = w0 * t0 + w1 * t1 + w2 * t2;
+        sampleAtlas(atlas, uvx + lu * uvw, uvy + lv * uvh);
+        const ta = sampled[3];
+        r = r + (sampled[0] - r) * ta;
+        g = g + (sampled[1] - g) * ta;
+        b = b + (sampled[2] - b) * ta;
       }
 
       const o = idx * 3;
@@ -140,6 +162,43 @@ function rasterTriangle(
       outRgb[o + 2] = clamp01(b * shadeFactor + specAdd);
     }
   }
+}
+
+/** The last backdrop drawn: most frames of a shot share one, and its two million exponentials cost more than a copy. */
+let lastBackdrop: { key: string; rgb: Float32Array } | null = null;
+
+// Draws the studio backdrop, or returns the last one when its size and colours are the same. Callers must not write to it.
+function backdrop(params: Float32Array, outW: number, outH: number, invAspect: number): Float32Array {
+  const key = [outW, outH, invAspect, ...params.subarray(4, 11)].join(" ");
+  if (lastBackdrop?.key === key) return lastBackdrop.rgb;
+  const rgb = new Float32Array(outW * outH * 3);
+  const bgTopR = params[4];
+  const bgTopG = params[5];
+  const bgTopB = params[6];
+  const glow = params[7];
+  const bgBotR = params[8];
+  const bgBotG = params[9];
+  const bgBotB = params[10];
+
+  for (let y = 0; y < outH; y++) {
+    const vNorm = (y + 0.5) / outH;
+    const vy = (vNorm - 0.5) * invAspect;
+    for (let x = 0; x < outW; x++) {
+      const uNorm = (x + 0.5) / outW;
+      const vx = uNorm - 0.5;
+      const grad = clamp01(0.49 + vy * 0.62 + vx * 0.34);
+      const gx = vx + 0.26;
+      const gy = vy + 0.24;
+      const gAdd = glow * Math.exp(-3 * (gx * gx + gy * gy));
+      const vig = 1 - 0.19 * (vx * vx + vy * vy);
+      const o = (y * outW + x) * 3;
+      rgb[o] = clamp01((bgTopR + (bgBotR - bgTopR) * grad + gAdd) * vig);
+      rgb[o + 1] = clamp01((bgTopG + (bgBotG - bgTopG) * grad + gAdd) * vig);
+      rgb[o + 2] = clamp01((bgTopB + (bgBotB - bgTopB) * grad + gAdd) * vig);
+    }
+  }
+  lastBackdrop = { key, rgb };
+  return rgb;
 }
 
 // Renders one packed Cinema frame deterministically in pure TypeScript (headless/Linux CI fallback).
@@ -168,31 +227,7 @@ export function renderFrameSoftware(
   zBuf.fill(1e9);
 
   // 1. Studio gradient backdrop with soft top-left glow and subtle vignette.
-  const bgTopR = params[4];
-  const bgTopG = params[5];
-  const bgTopB = params[6];
-  const glow = params[7];
-  const bgBotR = params[8];
-  const bgBotG = params[9];
-  const bgBotB = params[10];
-
-  for (let y = 0; y < outH; y++) {
-    const vNorm = (y + 0.5) / outH;
-    const vy = (vNorm - 0.5) * invAspect;
-    for (let x = 0; x < outW; x++) {
-      const uNorm = (x + 0.5) / outW;
-      const vx = uNorm - 0.5;
-      const grad = clamp01(0.49 + vy * 0.62 + vx * 0.34);
-      const gx = vx + 0.26;
-      const gy = vy + 0.24;
-      const gAdd = glow * Math.exp(-3 * (gx * gx + gy * gy));
-      const vig = 1 - 0.19 * (vx * vx + vy * vy);
-      const o = (y * outW + x) * 3;
-      rgb[o] = clamp01((bgTopR + (bgBotR - bgTopR) * grad + gAdd) * vig);
-      rgb[o + 1] = clamp01((bgTopG + (bgBotG - bgTopG) * grad + gAdd) * vig);
-      rgb[o + 2] = clamp01((bgTopB + (bgBotB - bgTopB) * grad + gAdd) * vig);
-    }
-  }
+  rgb.set(backdrop(params, outW, outH, invAspect));
 
   // 2. Rasterize all 6 faces of each 3D box instance with Z-buffering and directional softbox shading.
   const lightX = -0.55;
@@ -317,7 +352,11 @@ export function renderFrameSoftware(
         let sb = 1;
         let sa = 1;
         if (uvw > 0) {
-          [sr, sg, sb, sa] = sampleAtlas(atlas, uvx + s * uvw, uvy + t * uvh);
+          sampleAtlas(atlas, uvx + s * uvw, uvy + t * uvh);
+          sr = sampled[0];
+          sg = sampled[1];
+          sb = sampled[2];
+          sa = sampled[3];
         }
         const mixA = sa * alpha;
         if (mixA <= 0) continue;
@@ -333,7 +372,12 @@ export function renderFrameSoftware(
   const cutFlash = params[15];
   const timeSec = params[12];
   const out = Buffer.allocUnsafe(pixelCount * 4);
+  const grainShift = timeSec * 253;
+  // The horizontal part of the grain hash (the Metal shader's noise function) is the same on every row.
+  const grainX = new Float64Array(outW);
+  for (let x = 0; x < outW; x++) grainX[x] = (x + grainShift) * 0.06711056;
   for (let y = 0; y < outH; y++) {
+    const grainY = (y + grainShift) * 0.00583715;
     for (let x = 0; x < outW; x++) {
       const idx = y * outW + x;
       const o3 = idx * 3;
@@ -346,10 +390,12 @@ export function renderFrameSoftware(
         g = g + (0.88 - g) * cutFlash;
         b = b + (0.68 - b) * cutFlash;
       }
-      const n = (filmNoise(x + timeSec * 253, y + timeSec * 253) - 0.5) * 0.025;
-      out[o4] = Math.round(clamp01(r + n) * 255);
-      out[o4 + 1] = Math.round(clamp01(g + n) * 255);
-      out[o4 + 2] = Math.round(clamp01(b + n) * 255);
+      const dot = grainX[x] + grainY;
+      const v = 52.982 * (dot - Math.floor(dot));
+      const n = (v - Math.floor(v) - 0.5) * 0.025;
+      out[o4] = (clamp01(r + n) * 255 + 0.5) | 0;
+      out[o4 + 1] = (clamp01(g + n) * 255 + 0.5) | 0;
+      out[o4 + 2] = (clamp01(b + n) * 255 + 0.5) | 0;
       out[o4 + 3] = 255;
     }
   }

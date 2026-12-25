@@ -186,7 +186,6 @@ export function AgentSheet({ onLocalChange }: { onLocalChange: (local: boolean |
   useEffect(() => {
     if (!open) return;
     sheetRef.current?.focus();
-    // Closes the sheet on Escape.
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") setOpen(false);
     };

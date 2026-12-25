@@ -235,7 +235,6 @@ test("Surface 2: On-Canvas AI-Edit request dispatches to bridge, records trace s
   }
 });
 
-// Test 4: Live Studio Hot-Reload Fan-Out via TraceBus & SSE
 test("Instant studio hot-reload: traceBus.notifyFilmUpdated broadcasts to all subscribers in real time", () => {
   const film = createTestFilm("hot-reload-fanout-film");
   const receivedUpdates: FilmUpdateEvent[] = [];
@@ -374,7 +373,6 @@ test("Hybrid Fallback executes in-process fallback handler when timeout expires"
   assert.equal(finalTask.status, "timed_out");
 });
 
-// Test 7: Invariant check - Dispatched tasks and prompt templates contain zero long dashes
 test("Design Invariant: Generated task prompts and directing context contain zero em dashes or en dashes", () => {
   const film = createTestFilm("no-dash-film");
 
