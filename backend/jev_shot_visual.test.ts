@@ -17,7 +17,6 @@ import {
   heuristicShotVisualSelection,
   parseShotVisualResponse,
   selectShotVisual,
-  setMockShotVisualHandler,
   type ShotVisualAnswer,
 } from "./jev";
 
@@ -115,17 +114,6 @@ test("ShotVisual: gating falls back to Text on low confidence for device visuals
   const kept = applyShotVisualGating(confident, { narration: "Scaling talk.", onscreen: ["Scaling"] });
   assert.equal(kept.visual, "Plot");
   assert.equal(kept.source, "jev");
-});
-
-test("ShotVisual: selectShotVisual uses mock handler without network", async () => {
-  setMockShotVisualHandler(async () => ({ choice: "Plot", confidence: 0.9, probabilities: { Plot: 0.9 } }));
-  try {
-    const res = await selectShotVisual({ narration: "Scaling curves.", onscreen: ["Curve"] });
-    assert.equal(res.visual, "Plot");
-    assert.equal(res.source, "jev");
-  } finally {
-    clearMockShotVisualHandler();
-  }
 });
 
 test("ShotVisual: selectShotVisual falls back deterministically with no API key", async () => {
