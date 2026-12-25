@@ -1,6 +1,7 @@
 //! File Description: The vertex and triangle-setup stage of the stage3d rasterizer. For one frame it poses every drawable's vertices (world matrix, three's `applyMatrix4` rounding to f32, the ink outline's push along the normals), projects them through the document camera and the cover fit exactly as `stagePointProjector` does (so the 3D layer lines up with the SVG planes), snaps them to the 1/16-pixel grid GL rasterizes on, culls faces by the material's side, and turns each surviving triangle into integer edge equations (exact in i64, so coverage and the top-left fill rule are exact), a depth interpolation and a polygon-offset bias. Output triangles keep the IR's drawable order.
 //! The dots-v1 treatment (P4.4) is set up here too: each drawable's treatment is resolved for the frame (spans, group, default), the opaque draws (paper or cel triangles and the prop edge lines, which become two triangles each) are put in three's opaque order (ascending material creation id of the look in use), and the dot sample fields become point sprites (dots.rs) sorted far first as three sorts its transparent objects.
-//! Inputs and outputs: the loaded `Stage3dScene`, the frame's world matrices and a `View` -> `Prepared`: triangles in draw order, point sprites in draw order, per-drawable world normals for the toon shader and the painted face textures the frame needs.
+//! For a lit stage (`/13`) drawn by the Vulkan stage it also keeps every cel drawable's world vertex positions (the shadow casters and the lit shader's receivers) and where the frame's corners meet the backdrop plane.
+//! Inputs and outputs: the loaded `Stage3dScene`, the frame's world matrices and a `View` -> `Prepared`: triangles in draw order, point sprites in draw order, per-drawable world normals for the toon shader, the painted face textures the frame needs and, for a lit stage, its lit inputs.
 //! Used by: crate::raster::stage3d (`render_layer`) and the tile rasterizer in tiles.rs.
 
 use std::sync::Arc;
@@ -79,6 +80,14 @@ impl View {
         )
     }
 
+    /// The world (x, y) a frame pixel position shows: the inverse of `project`.
+    #[cfg(feature = "wgpu-stage")]
+    pub(super) fn unproject(&self, px: f64, py: f64) -> (f64, f64) {
+        let (u, v) = ((px - self.half_width) / self.zoom_fit, (py - self.half_height) / self.zoom_fit);
+        let (dx, dy) = (u * self.cos + v * self.sin, -u * self.sin + v * self.cos);
+        (dx - self.scene_half.0 + self.center.0, self.scene_half.1 - self.center.1 - dy)
+    }
+
     /// Projects a world point to frame pixels (y down).
     pub(super) fn project(&self, x: f64, y: f64) -> (f64, f64) {
         let (dx, dy) = (
@@ -138,6 +147,18 @@ pub(crate) struct Prepared {
     pub normals: Vec<Vec<f32>>,
     /// The painted face texture of each texture slot a drawable uses.
     pub textures: Vec<Option<Arc<Texture>>>,
+    /// The lit look's inputs, for a lit stage.
+    #[cfg(feature = "wgpu-stage")]
+    pub lit: Option<LitInputs>,
+}
+
+/// What the lit look reads from a frame beyond the triangles.
+#[cfg(feature = "wgpu-stage")]
+pub(crate) struct LitInputs {
+    /// World positions (x, y, z per vertex) of every vertex of each drawable drawn in the cel look; empty for the others.
+    pub world: Vec<Vec<f32>>,
+    /// World (x, y) at the frame's top left, top right, bottom left and bottom right corners, where they meet the backdrop.
+    pub corners: [[f64; 2]; 4],
 }
 
 /// Normalizes a vector, returning zeros for one with no length.
@@ -178,6 +199,8 @@ pub(crate) fn prepare(
     // The opaque draws in three's order: ascending creation id of the material in use (the dots paper, the edge line material or the cel material).
     let mut draws: Vec<Draw> = Vec::with_capacity(scene.drawables.len());
     let mut dotted: Vec<bool> = Vec::with_capacity(scene.drawables.len());
+    #[cfg(feature = "wgpu-stage")]
+    let mut lit_world: Option<Vec<Vec<f32>>> = scene.lit.as_ref().map(|_| vec![Vec::new(); scene.drawables.len()]);
     for (di, d) in scene.drawables.iter().enumerate() {
         let on = d.dots.is_some() && scene.treatment_of(d.group, frame) == Treatment::DotsV1;
         dotted.push(on);
@@ -230,6 +253,11 @@ pub(crate) fn prepare(
         let count = part.positions.len() / 3;
         // Vertex stage: local position (pushed along the normal for ink), world position, screen position.
         projected.clear();
+        #[cfg(feature = "wgpu-stage")]
+        let mut world_positions = match (&lit_world, draw.look) {
+            (Some(_), Look::Cel) => Some(Vec::with_capacity(count * 3)),
+            _ => None,
+        };
         for i in 0..count {
             let mut p = [
                 part.positions[i * 3],
@@ -242,9 +270,17 @@ pub(crate) fn prepare(
                 }
             }
             let wp = world_vertex(m, p);
+            #[cfg(feature = "wgpu-stage")]
+            if let Some(w) = world_positions.as_mut() {
+                w.extend_from_slice(&wp);
+            }
             let (sx, sy) = view.project(f64::from(wp[0]), f64::from(wp[1]));
             let depth = window_depth(&camera, f64::from(wp[2]));
             projected.push(project_fixed(sx, sy, depth));
+        }
+        #[cfg(feature = "wgpu-stage")]
+        if let (Some(all), Some(w)) = (lit_world.as_mut(), world_positions) {
+            all[draw.drawable] = w;
         }
         // World normals for the toon shader: the inverse transpose of the world matrix, normalized.
         if draw.look == Look::Cel && matches!(d.shading, Shading::Toon { .. }) {
@@ -293,11 +329,25 @@ pub(crate) fn prepare(
         }
     }
     let sprites = prepare_sprites(scene, world, view, &camera, &dotted);
+    #[cfg(feature = "wgpu-stage")]
+    let lit = lit_world.map(|world| {
+        let (w, h) = (f64::from(view.width), f64::from(view.height));
+        let corner = |x: f64, y: f64| {
+            let (wx, wy) = view.unproject(x, y);
+            [wx, wy]
+        };
+        LitInputs {
+            world,
+            corners: [corner(0.0, 0.0), corner(w, 0.0), corner(0.0, h), corner(w, h)],
+        }
+    });
     Ok(Prepared {
         tris,
         sprites,
         normals,
         textures,
+        #[cfg(feature = "wgpu-stage")]
+        lit,
     })
 }
 

@@ -1,4 +1,4 @@
-//! File Description: Behavioural tests of the Three stage rasterizer (`aideos.render/2`, the stage3d node) through the public `Renderer`, on short synthetic scenes (a few triangles, written as an IR document and a mesh file by the test): a toon triangle takes the ramp band's colour at the pixel the camera puts it, back faces are culled by the material's side, the nearer triangle wins whatever the draw order, a shared edge leaves no gap (top-left rule on a sample that sits exactly on it), a face texture painted from recorded ops reaches the picture, several performers each keep their own face texture and per-frame face program (P4.3), the stage composes between the SVG planes and under the node's opacity, and the picture, for one performer and for several, is byte-identical on a repeat render, in any frame order and across threads. Hand-computed expectations are noted where they appear.
+//! File Description: Behavioural tests of the Three stage rasterizer (`aideos.render/2`, the stage3d node) through the public `Renderer`, on short synthetic scenes (a few triangles, written as an IR document and a mesh file by the test): a toon triangle takes the ramp band's colour at the pixel the camera puts it, back faces are culled by the material's side, the nearer triangle wins whatever the draw order, a shared edge leaves no gap (top-left rule on a sample that sits exactly on it), a face texture painted from recorded ops reaches the picture, several performers each keep their own face texture and per-frame face program (P4.3), the stage composes between the SVG planes and under the node's opacity, the picture, for one performer and for several, is byte-identical on a repeat render, in any frame order and across threads, and the opt-in lit look (`/13`) is refused by name on this CPU stage and at load when its backdrop lies outside the camera's depth range. Hand-computed expectations are noted where they appear.
 //! Inputs and outputs: synthetic stage3d IR documents and mesh files in scratch packages -> asserted pixels and byte equality.
 //! Used by: `cargo test --manifest-path native/Cargo.toml`.
 
@@ -6,7 +6,7 @@ mod common;
 
 use std::sync::Arc;
 
-use aideos_render::{Format, RenderError, Renderer};
+use aideos_render::{Format, RenderError, Renderer, StageBackend};
 use serde_json::{json, Value};
 
 use common::pixel;
@@ -62,6 +62,8 @@ struct Scene {
     camera: (f64, f64, f64),
     frames: u32,
     assets: Vec<Value>,
+    /// The `/13` lit look of the stage node, when set.
+    lit: Option<Value>,
 }
 
 impl Scene {
@@ -78,6 +80,7 @@ impl Scene {
             camera: (960.0, 960.0, 1.0),
             frames: 3,
             assets: Vec::new(),
+            lit: None,
         }
     }
 
@@ -112,10 +115,13 @@ impl Scene {
         if let Some(o) = self.opacity {
             stage3d["opacity"] = json!(o);
         }
+        if let Some(lit) = &self.lit {
+            stage3d["lit"] = lit.clone();
+        }
         let mut stage = self.before.clone();
         stage.push(stage3d);
         stage.extend(self.after.clone());
-        json!({
+        let mut doc = json!({
             "schema": "aideos.render/2",
             "film": {"id": "stage3d-test", "fps": 30, "durationFrames": 6},
             "scene": {"width": 1920, "height": 1920},
@@ -127,7 +133,13 @@ impl Scene {
             "stage": stage,
             "overlay": [],
             "audio": [],
-        })
+        });
+        // A lit stage is a `/13` document, which carries the underlay list.
+        if self.lit.is_some() {
+            doc["schema"] = json!("aideos.render/13");
+            doc["underlay"] = json!([]);
+        }
+        doc
     }
 
     /// Writes the package (IR, mesh file) into a scratch directory and returns the IR path and package directory.
@@ -556,5 +568,37 @@ fn a_stage_with_a_bad_mesh_file_names_the_asset() {
             assert!(reason.contains("AIDMESH"), "{reason}");
         }
         other => panic!("expected an asset error, got {:?}", other.map(|_| ())),
+    }
+}
+
+/// The lit look draws only on the Vulkan stage: the CPU stage refuses it by name at the backend check and at the frame, rather than drawing the cel look in its place.
+#[test]
+fn a_lit_stage_is_refused_by_name_on_the_cpu_stage() {
+    let mut scene = Scene::new();
+    scene.parts.push(triangle("t", BIG, 0.0, [0.0, 0.0, 1.0]));
+    scene.drawables.push(toon("t", "t", "front"));
+    scene.lit = Some(json!({"shadow": {"catcherZ": -40, "softness": 6, "strength": 0.5}, "toneMapping": "aces-filmic", "exposure": 1}));
+    let renderer = scene.renderer("lit-cpu");
+    let names_vulkan = |err: RenderError| match err {
+        RenderError::Stage3d(m) => assert!(m.contains("the lit look draws only on the Vulkan stage"), "{m}"),
+        other => panic!("expected a stage3d refusal, got {other}"),
+    };
+    names_vulkan(renderer.check_stage_backend(StageBackend::Cpu).expect_err("the CPU stage is refused"));
+    names_vulkan(renderer.render_frame(Format::Long, 0).expect_err("the CPU frame is refused"));
+    assert!(renderer.check_stage_backend(StageBackend::Lavapipe).is_ok(), "a Vulkan backend may draw it");
+}
+
+/// A lit stage whose backdrop lies behind the camera's far plane would cast no visible shadow: it is refused when the stage loads.
+#[test]
+fn a_lit_backdrop_outside_the_depth_range_is_refused_at_load() {
+    let mut scene = Scene::new();
+    scene.parts.push(triangle("t", BIG, 0.0, [0.0, 0.0, 1.0]));
+    scene.drawables.push(toon("t", "t", "front"));
+    // The camera sits at z 2000 with its far plane 10000 away, so z -9000 is past it.
+    scene.lit = Some(json!({"shadow": {"catcherZ": -9000, "softness": 6, "strength": 0.5}, "toneMapping": "aces-filmic", "exposure": 1}));
+    let (ir, dir) = scene.write("lit-far");
+    match Renderer::open(&ir, Some(&dir)) {
+        Err(RenderError::Stage3d(m)) => assert!(m.contains("outside the camera's depth range"), "{m}"),
+        other => panic!("expected a stage3d refusal, got {:?}", other.map(|_| ())),
     }
 }

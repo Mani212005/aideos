@@ -1,4 +1,4 @@
-//! File Description: Native golden frames: the CPU raster's own reference frames of the films in `fixtures/golden/cases.json` (hello-scene, still-talking, the Three-stage films and pictures-stage, the illustrated stage's picture fixture; long and reel), rendered from the committed Render IR documents in `fixtures/golden/`, downscaled 4x4 to quarter scale and compared with the committed PNGs under the same strict tolerance as backend/journeys/nativeGoldens.ts (mean difference at most 0.05, at most 0.1% of pixels changed by more than 8). `AIDEOS_NATIVE_GOLDEN_UPDATE=1` renders every frame twice, requires identical pixels, and rewrites the PNGs and MANIFEST.json. With `--features wgpu-stage` the five Three-stage cases (iona-receive, Pip, Marlo, the three characters and the J3/J4 dots film) are also drawn through the Vulkan stage at full resolution and compared with a fresh CPU render of each frame under the tests/gpu.rs tolerance (mean below 1/255, under 1% of pixels more than 8 apart); on lavapipe two independent devices must also give identical RGBA.
+//! File Description: Native golden frames: the CPU raster's own reference frames of the films in `fixtures/golden/cases.json` (hello-scene, still-talking, the Three-stage films and pictures-stage, the illustrated stage's picture fixture; long and reel), rendered from the committed Render IR documents in `fixtures/golden/`, downscaled 4x4 to quarter scale and compared with the committed PNGs under the same strict tolerance as backend/journeys/nativeGoldens.ts (mean difference at most 0.05, at most 0.1% of pixels changed by more than 8). `AIDEOS_NATIVE_GOLDEN_UPDATE=1` renders every frame twice, requires identical pixels, and rewrites the PNGs and MANIFEST.json. With `--features wgpu-stage` the five Three-stage cases (iona-receive, Pip, Marlo, the three characters and the J3/J4 dots film) are also drawn through the Vulkan stage at full resolution and compared with a fresh CPU render of each frame under the tests/gpu.rs tolerance (mean below 1/255, under 1% of pixels more than 8 apart); on lavapipe two independent devices must also give identical RGBA. The same build also draws the three-character film with the opt-in lit look (`/13`) on a recoloured light ground: on every ground pixel the lit frame may only darken (the backdrop shadow), a real shadow must appear behind the cast, and on lavapipe a second device repeats it byte for byte.
 //! Inputs and outputs: fixtures/golden/cases.json, <film>/render.<format>.json, <film>/visuals/*.svg, native/fonts and frames/<film>/<format>-<frame>.png -> a passing or failing comparison per frame, or (update mode) new frames and a manifest.
 //! Used by: `cargo test --manifest-path native/Cargo.toml` for CPU and `--features wgpu-stage --test golden` for the Vulkan stage.
 
@@ -92,6 +92,12 @@ fn copy_files(from: &Path, to: &Path) {
 
 /// A renderer over one case's IR with its package (artwork and vendored fonts) staged in a scratch directory.
 fn renderer_for(case: &Case) -> Renderer {
+    let (ir, package) = stage_package(case);
+    Renderer::new(ir, &package).expect("the golden package loads")
+}
+
+/// Stages one case's package (artwork, mesh, pictures and vendored fonts) in a scratch directory and loads its IR.
+fn stage_package(case: &Case) -> (aideos_render_ir::types::RenderIr, PathBuf) {
     let package = common::scratch_dir(&format!("golden-{}-{}", case.film, case.format));
     copy_files(
         &golden_dir().join(&case.film).join("visuals"),
@@ -118,7 +124,18 @@ fn renderer_for(case: &Case) -> Renderer {
             std::fs::copy(fonts_dir().join(name), target).expect("copy a vendored font");
         }
     }
-    Renderer::new(ir, &package).expect("the golden package loads")
+    (ir, package)
+}
+
+/// The Vulkan adapter the wgpu tests draw on: lavapipe unless AIDEOS_STAGE_TEST_ADAPTER asks for hardware.
+#[cfg(all(feature = "wgpu-stage", target_os = "linux"))]
+fn test_adapter() -> aideos_render::StageAdapter {
+    use aideos_render::StageAdapter;
+    match std::env::var("AIDEOS_STAGE_TEST_ADAPTER").as_deref() {
+        Ok("hardware") => StageAdapter::Hardware,
+        Ok("lavapipe") | Err(std::env::VarError::NotPresent) => StageAdapter::Lavapipe,
+        other => panic!("AIDEOS_STAGE_TEST_ADAPTER must be hardware or lavapipe, got {other:?}"),
+    }
 }
 
 /// The render format a case names.
@@ -237,11 +254,7 @@ fn wgpu_stage_matches_the_cpu_reference() {
 
     use aideos_render::{StageAdapter, StageGpu};
 
-    let selection = match std::env::var("AIDEOS_STAGE_TEST_ADAPTER").as_deref() {
-        Ok("hardware") => StageAdapter::Hardware,
-        Ok("lavapipe") | Err(std::env::VarError::NotPresent) => StageAdapter::Lavapipe,
-        other => panic!("AIDEOS_STAGE_TEST_ADAPTER must be hardware or lavapipe, got {other:?}"),
-    };
+    let selection = test_adapter();
     let gpu =
         Arc::new(StageGpu::new(selection).expect("the requested Vulkan adapter is available"));
     let repeat = matches!(selection, StageAdapter::Lavapipe)
@@ -294,6 +307,85 @@ fn wgpu_stage_matches_the_cpu_reference() {
                 far * 100.0
             );
         }
+    }
+}
+
+/// The lit look (`/13`) on the real three-character scene, its ground recoloured light so the backdrop shadow can be measured: wherever
+/// the cast does not cover the ground (the cel frame equals the frame with the stage hidden), the lit frame is never brighter than the
+/// ground and is clearly darker behind the cast; on lavapipe a second device draws the lit frame byte for byte.
+#[cfg(all(feature = "wgpu-stage", target_os = "linux"))]
+#[test]
+fn wgpu_lit_look_only_darkens_the_ground_behind_the_cast() {
+    use std::sync::Arc;
+
+    use aideos_render::{StageAdapter, StageGpu};
+    use serde_json::{json, Value};
+
+    let selection = test_adapter();
+    let gpu = Arc::new(StageGpu::new(selection).expect("the requested Vulkan adapter is available"));
+    let case = cases()
+        .into_iter()
+        .find(|c| c.film == "journey-three-characters" && c.format == "long")
+        .expect("the three-character long case is committed");
+    let (_, package) = stage_package(&case);
+    let ground = package.join("visuals/background.svg");
+    let svg = std::fs::read_to_string(&ground).expect("the ground artwork is staged");
+    let light = svg.replace(r##"fill="#0A0A0B""##, r##"fill="#F8F6F0""##);
+    assert_ne!(light, svg, "the ground rect's colour was found");
+    std::fs::write(&ground, light).expect("recolour the ground");
+    let doc: Value = serde_json::from_str(
+        &std::fs::read_to_string(golden_dir().join(&case.ir)).expect("the golden IR is committed"),
+    )
+    .expect("the golden IR parses");
+    // One document per variant: the stage hidden, the cel look, or the lit look.
+    let variant = |lit: bool, hidden: bool, gpu: &Arc<StageGpu>| -> Renderer {
+        let mut doc = doc.clone();
+        let stage = doc["stage"]
+            .as_array_mut()
+            .and_then(|nodes| nodes.iter_mut().find(|n| n["kind"] == "stage3d"))
+            .expect("the film has a Three stage");
+        if hidden {
+            stage["opacity"] = json!(0);
+        }
+        if lit {
+            stage["lit"] = json!({"shadow": {"catcherZ": -30, "softness": 10, "strength": 0.5}, "toneMapping": "aces-filmic", "exposure": 1});
+            doc["schema"] = json!("aideos.render/13");
+            if doc.get("underlay").is_none() {
+                doc["underlay"] = json!([]);
+            }
+        }
+        let ir = aideos_render_ir::load_from_str(&doc.to_string()).expect("the variant IR loads");
+        Renderer::new(ir, &package)
+            .expect("the variant package loads")
+            .with_stage_gpu(gpu.clone())
+    };
+    let frame = case.frames[1];
+    let render = |r: &Renderer| r.render_frame(Format::Long, frame).expect("the frame renders").rgba;
+    let bare = render(&variant(false, true, &gpu));
+    let cel = render(&variant(false, false, &gpu));
+    let lit = render(&variant(true, false, &gpu));
+    let (mut ground, mut shadowed) = (0usize, 0usize);
+    for ((b, c), l) in bare.chunks_exact(4).zip(cel.chunks_exact(4)).zip(lit.chunks_exact(4)) {
+        if b != c {
+            continue;
+        }
+        ground += 1;
+        assert!(
+            (0..3).all(|k| l[k] <= b[k]),
+            "the lit look brightened a ground pixel: {b:?} -> {l:?}"
+        );
+        if (0..3).any(|k| b[k] - l[k] >= 16) {
+            shadowed += 1;
+        }
+    }
+    eprintln!("lit look: {shadowed} of {ground} ground pixels darkened by 16 levels or more");
+    assert!(shadowed > 2_000, "the backdrop shadow is missing: {shadowed} ground pixels darkened");
+    if matches!(selection, StageAdapter::Lavapipe) {
+        let second = Arc::new(StageGpu::new(selection).expect("a second lavapipe device opens"));
+        assert!(
+            render(&variant(true, false, &second)) == lit,
+            "independent lavapipe devices drew the lit look differently"
+        );
     }
 }
 

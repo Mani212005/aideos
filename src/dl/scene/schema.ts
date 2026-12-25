@@ -5,7 +5,7 @@
  * renderers read cannot drift apart. Structure lives here; the semantic rules (frame order, track ids,
  * resources) stay in validateScene.ts and validateStage.ts. The retired legacy fields (2D `actors` and SVG
  * `subGroups`) stay in the schema only to refuse a film that still carries them, with the migration in the message.
- * Inputs and outputs: raw scene JSON -> parsed scene data (sceneSchema) and the schemas its parts are built from.
+ * Inputs and outputs: raw scene JSON -> parsed scene data (sceneSchema, with the opt-in lit look of its Three stage) and the schemas its parts are built from.
  * Used by: src/dl/schema.ts (film.scene), src/dl/scene/types.ts (derived types).
  */
 
@@ -131,6 +131,22 @@ export const cameraTrackSchema = z.object({
   holdPush: z.number().min(MIN_HOLD_PUSH).max(MAX_HOLD_PUSH).optional(),
 });
 
+/**
+ * The opt-in lit look of a Three stage: the stage's one directional light casts soft shadows on the cast and on a backdrop
+ * behind it, and the stage's colour is tone mapped (ACES filmic). Only the native Vulkan stage draws it; absent means the
+ * stage draws exactly as before.
+ */
+export const stageLitLookSchema = z.strictObject({
+  /** How far behind the stage plane (z = 0) the backdrop the shadows fall on sits, in stage units. */
+  backdropDepth: z.number().positive().max(2000),
+  /** Penumbra radius in stage units: 0 is a hard edge. */
+  softness: z.number().min(0).max(200),
+  /** How dark a full shadow is (0 to 1): the share of the light a shadowed surface loses. */
+  shadowStrength: z.number().min(0).max(1),
+  /** three's `toneMappingExposure` for the tone map (default 1). */
+  exposure: z.number().positive().max(8).optional(),
+});
+
 export const sceneSchema = z.object({
   treatmentResourceHash: z.string().regex(/^[0-9a-f]{64}$/).optional(),
   treatment: stageTreatmentSchema.optional(),
@@ -138,6 +154,8 @@ export const sceneSchema = z.object({
   renderer: z.enum(["svg", "three"]).optional(),
   cast: z.array(castSchema).optional(),
   performances: z.array(performanceSchema).optional(),
+  /** Opt-in lit look of the Three stage (native Vulkan stage only). */
+  lit: stageLitLookSchema.optional(),
   /** e.g. "1.0.0". */
   schemaVersion: z.string().min(1),
   sceneId: z.string().min(1),

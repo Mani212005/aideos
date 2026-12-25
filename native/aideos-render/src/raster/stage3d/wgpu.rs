@@ -1,9 +1,9 @@
-//! File Description: The optional Vulkan stage backend. It rasterizes the prepared cel and dots geometry into a cropped multisampled layer for the Skia compositor.
+//! File Description: The optional Vulkan stage backend. It rasterizes the prepared cel and dots geometry into a cropped multisampled layer for the Skia compositor. A stage with the opt-in lit look (`/13`) is drawn over the whole frame by the lit passes in `lit.rs` (a shadow map, the lit shader and the backdrop), created on the first lit frame; every other stage takes the unchanged cel and dots path.
 //! Inputs and outputs: a wgpu adapter choice, prepared stage geometry and materials -> a premultiplied RGBA8 stage layer.
 //! Used by: the native frame renderer through Renderer::with_stage_gpu.
 
 use std::borrow::Cow;
-use std::sync::mpsc;
+use std::sync::{mpsc, OnceLock};
 use std::time::Duration;
 
 use aideos_render_ir::types::Side;
@@ -15,6 +15,9 @@ use super::setup::{Look, Prepared};
 use super::tiles::srgb_to_linear_table;
 use super::{Layer, Shading, Stage3dScene, SUBPIXEL};
 use crate::eval::CameraPose;
+
+#[path = "lit.rs"]
+mod lit;
 
 const COLOR: TextureFormat = TextureFormat::Rgba8Unorm;
 const DEPTH: TextureFormat = TextureFormat::Depth32Float;
@@ -38,6 +41,8 @@ pub struct StageGpu {
     queue: Queue,
     single_sample: StagePipelines,
     multisample: StagePipelines,
+    /// The lit look's pipelines, made on the first lit frame.
+    lit: OnceLock<Result<lit::LitPipelines, String>>,
 }
 
 /// The opaque and transparent passes at one sample count.
@@ -186,7 +191,16 @@ impl StageGpu {
             queue,
             single_sample,
             multisample,
+            lit: OnceLock::new(),
         })
+    }
+
+    /// The lit look's pipelines, created on first use.
+    fn lit_pipelines(&self) -> Result<&lit::LitPipelines, String> {
+        self.lit
+            .get_or_init(|| lit::LitPipelines::new(&self.device))
+            .as_ref()
+            .map_err(|err| format!("{err} on {}", self.info.name))
     }
 
     /// Identifies the adapter and driver used for this stage.
@@ -205,8 +219,19 @@ impl StageGpu {
     ) -> Result<Option<Layer>, String> {
         let prepared =
             scene.prepare_frame(frame, camera, scene_size, frame_size.0, frame_size.1)?;
-        let Some(crop) = Crop::for_frame(&prepared) else {
-            return Ok(None);
+        // The lit look's backdrop shadows can fall anywhere in the frame, even when no cast is on screen.
+        let crop = if scene.is_lit() {
+            Crop {
+                x: 0,
+                y: 0,
+                width: frame_size.0,
+                height: frame_size.1,
+            }
+        } else {
+            let Some(crop) = Crop::for_frame(&prepared) else {
+                return Ok(None);
+            };
+            crop
         };
         let scope = self.device.push_error_scope(ErrorFilter::Validation);
         let memory = self.device.push_error_scope(ErrorFilter::OutOfMemory);
@@ -256,7 +281,20 @@ impl StageGpu {
             usage: BufferUsages::COPY_DST | BufferUsages::MAP_READ,
             mapped_at_creation: false,
         });
+        let lit = match scene.lit {
+            Some(_) => {
+                let pipelines = self.lit_pipelines()?;
+                Some((
+                    pipelines,
+                    lit::LitFrame::new(device, pipelines, scene, prepared, crop)?,
+                ))
+            }
+            None => None,
+        };
         let mut encoder = device.create_command_encoder(&Default::default());
+        if let Some((pipelines, frame)) = &lit {
+            frame.encode_shadow(&mut encoder, pipelines);
+        }
         {
             let mut pass = encoder.begin_render_pass(&RenderPassDescriptor {
                 color_attachments: &[Some(RenderPassColorAttachment {
@@ -282,7 +320,9 @@ impl StageGpu {
                 }),
                 ..Default::default()
             });
-            if !prepared.tris.is_empty() {
+            if let Some((pipelines, frame)) = &lit {
+                frame.draw(&mut pass, pipelines, samples);
+            } else if !prepared.tris.is_empty() {
                 draw_triangles(
                     device,
                     &mut pass,

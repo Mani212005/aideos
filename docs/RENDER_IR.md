@@ -1,8 +1,8 @@
 <!--
-File Description: Reference for the Render IR `aideos.render/1`, its supersets through `aideos.render/12` (Three stage, pictures, 2D effects, colour and dash offset tracks, native transitions and particles, the underlay, svg nodes in the overlay, footage and the text shadow, the 3D projection of a stage svg node, image nodes in the overlay, the group clip): the versioned, data-only boundary for the native renderer - its model, versioning and rejection rules, the stage3d node, the mesh file and the reference pose, the image node, colour tracks and the dash offset track, the `/6` transition and particles, the `/9` video asset, video node and text shadow, the `/10` projection, the `/11` overlay picture, the `/12` group clip, issue codes, shared fixtures, and commands for the TypeScript and Rust sides.
+File Description: Reference for the Render IR `aideos.render/1`, its supersets through `aideos.render/13` (Three stage, pictures, 2D effects, colour and dash offset tracks, native transitions and particles, the underlay, svg nodes in the overlay, footage and the text shadow, the 3D projection of a stage svg node, image nodes in the overlay, the group clip, the lit look of the Three stage): the versioned, data-only boundary for the native renderer - its model, versioning and rejection rules, the stage3d node, the mesh file and the reference pose, the image node, colour tracks and the dash offset track, the `/6` transition and particles, the `/9` video asset, video node and text shadow, the `/10` projection, the `/11` overlay picture, the `/12` group clip, the `/13` lit look, issue codes, shared fixtures, and commands for the TypeScript and Rust sides.
 -->
 
-# Render IR (`aideos.render/1` through `aideos.render/12`)
+# Render IR (`aideos.render/1` through `aideos.render/13`)
 
 The Render IR is the document boundary between the authoring layer (`film.json`, `design.json`,
 the scene compiler, the layout modules) and the native renderer. It carries everything a frame depends
@@ -69,6 +69,10 @@ the whole frame at some frame (its open or close off a cut), or with any anchore
 clipped to its padding box); every other film is written as before. See
 [The group clip](#the-group-clip-aideosrender12).
 
+`aideos.render/13` adds the opt-in lit look of the Three stage: a strict superset of `/12` whose stage3d node may carry `lit`
+(soft cast shadows of the stage's directional light and a tone map). The emitter writes `/13` only for a film whose scene sets
+`lit`; every other film is written as before, byte for byte. See [The lit look](#the-lit-look-aideosrender13).
+
 ## Where things live
 
 | Piece | Path |
@@ -93,19 +97,19 @@ clipped to its padding box); every other film is written as before. See
 
 ## Versioning and rejection
 
-A document starts with a supported `schema` from `aideos.render/1` through `aideos.render/12`.
+A document starts with a supported `schema` from `aideos.render/1` through `aideos.render/13`.
 The loader reads that field first:
 
 1. Not JSON: refused as `not_json`.
 2. Not an object, or no string `schema` field: refused as `invalid_document` with a `schema` issue.
-3. A string other than exactly `aideos.render/1`, `aideos.render/2`, `aideos.render/3`, `aideos.render/4`, `aideos.render/5`, `aideos.render/6`, `aideos.render/7`, `aideos.render/8`, `aideos.render/9`, `aideos.render/10`, `aideos.render/11` or `aideos.render/12`
-   (including `aideos.render/12`, `aideos.render/1.1` or a different case): refused as `unsupported_version` carrying the
-   string found and the versions this build reads (`supported`: `aideos.render/1, aideos.render/2, aideos.render/3, aideos.render/4, aideos.render/5, aideos.render/6, aideos.render/7, aideos.render/8, aideos.render/9, aideos.render/10, aideos.render/11, aideos.render/12`),
+3. A string other than exactly `aideos.render/1`, `aideos.render/2`, `aideos.render/3`, `aideos.render/4`, `aideos.render/5`, `aideos.render/6`, `aideos.render/7`, `aideos.render/8`, `aideos.render/9`, `aideos.render/10`, `aideos.render/11`, `aideos.render/12` or `aideos.render/13`
+   (including `aideos.render/14`, `aideos.render/1.1` or a different case): refused as `unsupported_version` carrying the
+   string found and the versions this build reads (`supported`: `aideos.render/1, aideos.render/2, aideos.render/3, aideos.render/4, aideos.render/5, aideos.render/6, aideos.render/7, aideos.render/8, aideos.render/9, aideos.render/10, aideos.render/11, aideos.render/12, aideos.render/13`),
    **before** the rest of the document is read, because a later version may have a different shape.
 4. Right version, wrong shape (a missing or unknown field, a wrong type, a bad colour, a frame that is
    not a whole number): refused as `invalid_document`, every issue listed. Each version is checked against
    its own schema, so a `/1` document that uses a `stage3d` node or a `mesh` asset, a `/2` document that uses
-   an `image` node, a `/3` or `/4` document that uses `colorTracks` or a `dashOffset` track, a document before `/7` with an `underlay`, a document before `/9` with a `video` asset or node or a text `shadow`, a document before `/10` with a `projection`, or a document before `/12` with a group `clip`, is refused here (an svg node in the overlay of a document before `/8`, or an image node in the overlay of one before `/11`, is refused at step 5).
+   an `image` node, a `/3` or `/4` document that uses `colorTracks` or a `dashOffset` track, a document before `/7` with an `underlay`, a document before `/9` with a `video` asset or node or a text `shadow`, a document before `/10` with a `projection`, a document before `/12` with a group `clip`, or a document before `/13` with a stage3d `lit`, is refused here (an svg node in the overlay of a document before `/8`, or an image node in the overlay of one before `/11`, is refused at step 5).
 5. Right shape, broken references or ranges: refused as `invalid_document`, every issue listed.
 
 The shape is closed: an unknown field is an error, never ignored. There are no defaults in the wire
@@ -462,6 +466,8 @@ pushed group in the overlay holding a faded group with an image node); `v10-over
 (refused at the image node's `kind`). `valid/group-clip.json` is the `/12` example (a fading group in the overlay clipped to a
 panel in each format, holding a rect that fills the panel and one that fills the frame); `v11-group-clip.json` is the same
 document as `/11` (refused by the schema), and `group-clip-misplaced.json` puts a clipped group in the underlay.
+`valid/stage3d-lit.json` is the `/13` example (the minimal stage with a `lit` look); `v12-stage3d-lit.json` is the same
+document as `/12` (refused by the schema).
 
 `fixtures/expectations.json` states the verdict for every file. Both test suites assert the same
 thing: a structural failure has the code `schema` (a JSON Schema validator and zod word and locate those
@@ -615,4 +621,25 @@ of frames over which the panel's box holds is one group, clipped to the panel's 
 the whole frame) with the panel's opacity as a track. Since P2.4d it also clips an anchored text panel's scrim and blocks to
 the panel's snapped padding box (`anchorPanel` in `emit.ts`): a column taller than a shrinking panel overflows both ways and
 the clip cuts it, as Chrome's `overflow: hidden` does. Fixtures: `valid/group-clip.json`, `invalid/v11-group-clip.json`,
-`invalid/group-clip-misplaced.json`, and `invalid/unsupported-version.json`, whose example moved from `/12` to `/13`.
+and `invalid/group-clip-misplaced.json`.
+
+## The lit look (`aideos.render/13`)
+
+`/13` adds one optional field to the stage3d node: `lit`, the opt-in lit look. A film asks for it per film with `scene.lit`
+(`backdropDepth`, `softness`, `shadowStrength`, optional `exposure`; `stageLitLookSchema` in `src/dl/scene/schema.ts`), and
+`emitStage3d` writes it as:
+
+| Field | Meaning |
+| --- | --- |
+| `shadow.catcherZ` | World z of the backdrop plane the shadows fall on, behind the cast (`-backdropDepth`). |
+| `shadow.softness` | Penumbra radius in stage units; 0 is a hard edge (at most 200). |
+| `shadow.strength` | 0 to 1: how much of the directional light a fully shadowed surface loses, and how dark a full shadow is on the backdrop. |
+| `toneMapping` | `aces-filmic`: three's `ACESFilmicToneMapping`, applied to the stage's colour before the sRGB encode. |
+| `exposure` | three's `toneMappingExposure` (greater than 0, at most 8). |
+
+The light is the stage's own directional light (`lighting.directional`); nothing else about the stage changes. In a document
+before `/13` a stage3d node carrying `lit` is refused by the schema. Only the native Vulkan stage draws it (see the lit look in
+[NATIVE_RENDERER.md](NATIVE_RENDERER.md#vulkan-stage)); the CPU stage and the `check` command with the CPU stage refuse a lit
+stage by name, the renderer refuses a lit stage that carries dots-v1 or whose backdrop lies outside the camera's depth range, and
+the emitter refuses `scene.lit` on a stage that uses dots-v1. Fixtures: `valid/stage3d-lit.json`,
+`invalid/v12-stage3d-lit.json`, and `invalid/unsupported-version.json`, whose example moved from `/13` to `/14`.

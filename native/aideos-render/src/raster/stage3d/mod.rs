@@ -1,9 +1,10 @@
-//! File Description: The native rasterizer of the Render IR's `stage3d` node (the Three stage, cel-v1 and dots-v1): a deterministic CPU z-buffer renderer for the orthographic, lit cel scene three.js draws in Remotion, and for its dots-v1 stipple (point sprites with the shader's density and alpha, depth bias and no depth write, prop edge lines, treatment spans, three's opaque then far-first transparent order: see `dots`). It loads the node's graph, channels, drawables, materials and lights plus the binary mesh once, poses the graph for a frame with three's f64 arithmetic (`pose`), projects every drawable through the camera, sets triangles up in 1/16-pixel fixed point (`setup`) and draws them tile by tile with a z-buffer and the SwiftShader sample rules (`tiles`): 4x MSAA with the GL sample pattern, top-left fill, shading once per pixel at its centre, LEQUAL depth, polygon offset, sRGB encode per shaded pixel and an 8-bit box resolve. Face textures are painted by Skia from the recorded Canvas 2D programs (`face`) on first use and cached per program. Draw order is the IR's drawable order, work is split into tiles that never read each other, and nothing depends on a clock, a thread or the machine, so the same frame is byte-identical on every run and at every thread count.
+//! File Description: The native rasterizer of the Render IR's `stage3d` node (the Three stage, cel-v1 and dots-v1): a deterministic CPU z-buffer renderer for the orthographic, lit cel scene three.js draws in Remotion, and for its dots-v1 stipple (point sprites with the shader's density and alpha, depth bias and no depth write, prop edge lines, treatment spans, three's opaque then far-first transparent order: see `dots`). It loads the node's graph, channels, drawables, materials and lights plus the binary mesh once, poses the graph for a frame with three's f64 arithmetic (`pose`), projects every drawable through the camera, sets triangles up in 1/16-pixel fixed point (`setup`) and draws them tile by tile with a z-buffer and the SwiftShader sample rules (`tiles`): 4x MSAA with the GL sample pattern, top-left fill, shading once per pixel at its centre, LEQUAL depth, polygon offset, sRGB encode per shaded pixel and an 8-bit box resolve. Face textures are painted by Skia from the recorded Canvas 2D programs (`face`) on first use and cached per program. Draw order is the IR's drawable order, work is split into tiles that never read each other, and nothing depends on a clock, a thread or the machine, so the same frame is byte-identical on every run and at every thread count. The opt-in lit look (`/13`, `light`) is loaded here and drawn only by the Vulkan stage (`lit`); this CPU rasterizer refuses a lit stage by name.
 //! Inputs and outputs: a `Stage3dNode`, its decoded mesh parts, a frame number, the camera pose and the frame size -> a premultiplied RGBA8 `Layer` covering the pixels the stage touches (or None when it draws nothing).
 //! Used by: crate::raster (draws and composites the CPU or wgpu stage), crate::renderer (loads the scene).
 
 mod dots;
 mod face;
+pub mod light;
 pub mod pose;
 mod setup;
 mod tiles;
@@ -21,6 +22,7 @@ use aideos_render_ir::types::{
 };
 
 use self::face::{paint_face, Texture};
+use self::light::Lit;
 use self::pose::{compose, multiply, sample_index, Local, Matrix};
 use crate::eval::CameraPose;
 
@@ -151,7 +153,12 @@ pub struct Stage3dScene {
     pub(crate) drawables: Vec<Drawable>,
     textures: Vec<FaceSlot>,
     programs: Vec<FaceProgram>,
+    /// The opt-in lit look (`/13`), drawn only by the Vulkan stage.
+    pub(crate) lit: Option<Lit>,
 }
+
+/// Why the CPU stage refuses a lit stage.
+pub const LIT_NEEDS_VULKAN: &str = "the lit look draws only on the Vulkan stage: render with --stage-backend vulkan or lavapipe (AIDEOS_STAGE_BACKEND) from a build with --features wgpu-stage";
 
 /// Three's sRGB transfer, encoding one linear channel (`LinearTosRGB`), as the fragment shader's output stage does.
 pub(crate) fn linear_to_srgb(c: f32) -> f32 {
@@ -548,6 +555,42 @@ impl Stage3dScene {
                 dots,
             });
         }
+        let lit = match &node.lit {
+            None => None,
+            Some(look) => {
+                if node.drawables.iter().any(|d| d.dots.is_some()) {
+                    return Err(format!(
+                        "stage3d {id}: the lit look draws only cel-v1 stages, and this one carries dots-v1"
+                    ));
+                }
+                let catcher = dots::window_depth(
+                    &dots::DotsCamera {
+                        camera_z: node.projection.camera_z,
+                        near: node.projection.near,
+                        far: node.projection.far,
+                    },
+                    look.shadow.catcher_z,
+                );
+                if !(catcher > 0.0 && catcher < 1.0) {
+                    return Err(format!(
+                        "stage3d {id}: the lit look's backdrop at z {} lies outside the camera's depth range",
+                        look.shadow.catcher_z
+                    ));
+                }
+                let diffuse = node
+                    .drawables
+                    .iter()
+                    .map(|d| match &d.material {
+                        StageMaterial::Toon(m) => rgb32(m.color),
+                        _ => [0.0; 3],
+                    })
+                    .collect();
+                Some(
+                    Lit::load(look, toward, (dir_rgb, amb_rgb), &ramp, diffuse)
+                        .map_err(|e| format!("stage3d {id}: {e}"))?,
+                )
+            }
+        };
         Ok(Stage3dScene {
             camera_z: node.projection.camera_z,
             near: node.projection.near,
@@ -569,6 +612,7 @@ impl Stage3dScene {
             drawables,
             textures,
             programs: node.face_programs.clone(),
+            lit,
         })
     }
 
@@ -628,6 +672,11 @@ impl Stage3dScene {
         self.textures[slot].flip_y
     }
 
+    /// Whether the stage carries the lit look, which only the Vulkan stage draws.
+    pub fn is_lit(&self) -> bool {
+        self.lit.is_some()
+    }
+
     /// Draws the stage at one frame into a premultiplied layer, or None when no triangle lands in the frame.
     pub fn render_layer(
         &self,
@@ -637,6 +686,9 @@ impl Stage3dScene {
         width: u32,
         height: u32,
     ) -> Result<Option<Layer>, String> {
+        if self.is_lit() {
+            return Err(LIT_NEEDS_VULKAN.into());
+        }
         let prepared = self.prepare_frame(frame, camera, scene_size, width, height)?;
         Ok(tiles::draw(self, &prepared, width, height))
     }

@@ -1,5 +1,5 @@
 /**
- * File Description: Rejects unsupported or inconsistent v2 cast/performance contracts, unverified character specs and legacy actors.
+ * File Description: Rejects unsupported or inconsistent v2 cast/performance contracts, unverified character specs, legacy actors and an opt-in lit look on a stage that cannot carry it (no Three stage, or dots-v1).
  * Inputs and outputs: Scene -> stage diagnostics naming cast, character field, action and cue.
  * Used by: validateScene, design compiler and ThreeStage (which refuses to allocate geometry for an invalid stage).
  */
@@ -42,11 +42,13 @@ export function validateStage(scene: Scene): string[] {
   const errors: string[] = [];
   if (scene.renderer !== "three") {
     if (scene.cast?.length || scene.performances?.length || scene.treatment || scene.treatments?.length || scene.treatmentResourceHash) errors.push("Three cast, performances and treatment require renderer three.");
+    if (scene.lit) errors.push("scene.lit: the lit look lights a Three stage; it requires renderer three.");
     return errors;
   }
   if (scene.treatment !== undefined && !stageTreatmentSchema.safeParse(scene.treatment).success) errors.push("scene.treatment: expected cel-v1 or dots-v1.");
   const usesDots = scene.treatment === "dots-v1" || scene.treatments?.some((span) => span.treatment === "dots-v1") || scene.cast?.some((c) => c.treatment === "dots-v1");
   if (usesDots && scene.treatmentResourceHash !== DOT_RESOURCE_HASH) errors.push("scene.treatmentResourceHash: incompatible dots resources; rebuild the design.");
+  if (scene.lit && usesDots) errors.push("scene.lit: the lit look draws only cel-v1 stages; this stage uses dots-v1.");
   let previousEnd = 0;
   for (const [i, span] of (scene.treatments ?? []).entries()) {
     const parsed = treatmentSpanSchema.safeParse(span);
