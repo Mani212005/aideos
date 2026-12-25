@@ -9,6 +9,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  SHOT_VISUALS,
   DEFAULT_JEV_MODEL,
   applyShotVisualGating,
   buildShotVisualRequest,
@@ -18,7 +19,6 @@ import {
   selectShotVisual,
   type ShotVisualAnswer,
 } from "./jev";
-import { SHOT_VISUALS } from "./shotVisualTypes";
 
 test("ShotVisual: buildShotVisualRequest constructs conforming payload with criteria", () => {
   const payload = buildShotVisualRequest(

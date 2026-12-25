@@ -15,6 +15,7 @@ import {
   subtitleCardHeight as captionCardHeight,
   type CaptionRect,
 } from "./fullScreenHeroLayout";
+export type { CaptionRect };
 export type CaptionFormat = "long" | "reel";
 export type CaptionScope = { kind: "film" } | { kind: "shot"; shotId: string };
 export type ResolvedCaptionPlacement = CaptionPlacement & {

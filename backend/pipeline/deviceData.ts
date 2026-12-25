@@ -12,8 +12,7 @@
 
 import { generateText, isGoogleAiConfigured } from "../modelClient";
 import { blockSchema, type Block } from "../../src/dl/schema";
-import { SHOT_COMPLEX_VISUALS } from "../jev";
-import type { ShotVisual } from "../shotVisualTypes";
+import { SHOT_COMPLEX_VISUALS, type ShotVisual } from "../jev";
 import { numbersIn } from "../shotVisualCues";
 
 /** Chart devices whose contents are authored (StatCounter is read straight from the narration). */

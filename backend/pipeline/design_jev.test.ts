@@ -18,8 +18,9 @@ import { parseClaudeScript } from "../scriptIntake";
 import {
   clearMockShotVisualHandler,
   setMockShotVisualHandler,
+  SHOT_VISUALS,
+  type ShotVisual,
 } from "../jev";
-import { SHOT_VISUALS, type ShotVisual } from "../shotVisualTypes";
 import type { SegmentAudioInfo } from "../audio";
 
 const SCRIPT = `## 0:00 - 0:20 - The Opening (opening)

@@ -4,7 +4,6 @@
  * Used by: Jev and narration grounding.
  */
 
-/** Closed set of shot-level visual strategies the compile path can render as schema-valid blocks. */
 export const SHOT_VISUALS = [
   "Text",
   "StatCounter",
