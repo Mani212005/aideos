@@ -47,3 +47,11 @@ The short list is 10 KB.
 - Whether each entry stays true as the code changes: only review can tell.
 - `imagery/own-clip` was not taken through a real export, so its entry says so and is marked "by hand".
 - The full unit suite and the journeys were left to CI.
+
+## Follow-up, 2026-12-26 (branch feat/toolbox-ties)
+
+Two gaps the reader of PR 492 found, and the size of the short list.
+
+- Broke each new link on purpose, then restored it. A new music choice and a new renderer effect (a document field and a text track) stop `tsc` with the missing card. A style moved to another ground or palette changes "by hand" on the right cards without an edit.
+- The short list went from 10,104 to 8,748 bytes. Every tool that lost its line is still named in it, except the songs and the 18 designed sounds, which were only counted before too.
+- `toolbox`, `cli.expect`, `mcp`: 11 pass, 0 fail. `tsc`, editor `tsc -b`, eslint, headers: pass.
