@@ -26,7 +26,10 @@ import { channelAllowedRecipes, resolveChannelDefaults } from "../channels/store
 import { prepareDefaultSoundtrack } from "../defaultSoundtrack";
 import { writeJsonAtomic } from "../designSpec/buildRecord";
 import { packageDir } from "../pipeline/filmStore";
+import { LEGACY_CHANNEL_DEFAULT } from "./constants";
 import { ProductionError, type ProductionRequest } from "../pipeline/types";
+
+export { LEGACY_CHANNEL_DEFAULT };
 
 /** The aideos.film-approval/1 record: the proposed choices, and the owner's receipt once approved. */
 const recordSchema = z.strictObject({
@@ -45,9 +48,6 @@ const recordSchema = z.strictObject({
 });
 
 export type FilmApproval = z.infer<typeof recordSchema>;
-
-/** How a style is named when a channel allows none of the tested recipes. */
-export const LEGACY_CHANNEL_DEFAULT = "legacy channel default";
 
 // Names the style of a record: its recipe id, or the legacy channel default.
 export function approvalStyleName(record: Pick<FilmApproval, "recipe">): string {
