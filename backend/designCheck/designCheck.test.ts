@@ -92,6 +92,12 @@ test("DesignCheck: artwork must be static, self-contained, on palette and in the
     prop.animation = undefined;
     const rules = errorRules(film);
     for (const rule of ["palette", "typography", "static-art"] as DesignRule[]) assert.ok(rules.includes(rule), `${rule} missing from ${rules.join(",")}`);
+    const wording = (text: string): string => {
+      fs.writeFileSync(file, `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 400" font-style="italic">${text}</svg>`);
+      return checkFilmDesign(film).findings.filter((f) => f.rule === "typography" && f.where?.endsWith("bad.svg")).map((f) => f.message).join();
+    };
+    assert.equal(wording(`<text font-family="Source Serif 4">hi</text>`), "", "a typeface that ships, and nothing about the root, which the renderer does not read");
+    assert.match(wording(`<text style="font-style: italic">hi</text>`), /sets font-style/);
   } finally {
     fs.rmSync(TMP, { recursive: true, force: true });
   }

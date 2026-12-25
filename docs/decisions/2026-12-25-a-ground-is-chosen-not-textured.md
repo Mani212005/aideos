@@ -13,7 +13,7 @@ In November the owner objected to a plain slate "that is there by default". The 
 
 ## Decision
 
-A film with settings of its own fails the ground check only when nobody chose its ground: no ground, or the default canvas. A flat colour, a smooth plate and a plain theme pass. A ground that fades out, ends inside the picture or cannot be read is still refused. A film started before keeps the November rule.
+A film with settings of its own fails the ground check when nobody chose its ground: no ground, the default canvas, or the theme every new film is given. A flat colour, a smooth plate and a chosen theme pass. A ground that paints nothing, fades out, ends inside the picture or cannot be read is still refused. A film that asks for `background: "textured"`, and a film started before, keep the November rule.
 
 ## Why
 
@@ -25,4 +25,4 @@ The point behind the November decision is to choose on purpose, and that part st
 
 ## Where it lives now
 
-- `checkGround` in `backend/designCheck/pictures.ts` and `groundGaps` in `backend/deliveryGround.ts`, tested in `backend/deliveryGround.test.ts`.
+- `flatGroundAllowed` in `src/dl/productionControls.ts`, `themeWasChosen` in `src/projectTheme.ts`, `checkGround` in `backend/designCheck/pictures.ts` and `groundGaps` in `backend/deliveryGround.ts`, tested in `backend/deliveryGround.test.ts`.

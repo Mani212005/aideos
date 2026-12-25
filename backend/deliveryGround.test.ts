@@ -197,24 +197,33 @@ test("owner decision 2026-11-28 (D2): an SVG ground of a few flat blocks is refu
 test("2026-12-25: a film with its own settings may stand on any ground its design chose, never on the one nobody chose", () => {
   const film = builtFilm();
   film.production = { ...film.production, tempo: "free" };
-  const flat = (file: string): void => {
+  const sheet = '<rect x="-300" y="-200" width="600" height="400" fill="#F2F1EE"/>';
+  const standOn = (file: string, art = sheet): void => {
     sceneOf(film).background = { ...sceneOf(film).background, raster: undefined, svgSource: `videos/${SLUG}/visuals/${file}`, scale: 4.8 };
-    fs.writeFileSync(path.join(resolvePackageDir(SLUG), "visuals", file), `<svg xmlns="http://www.w3.org/2000/svg" viewBox="-300 -200 600 400"><rect x="-300" y="-200" width="600" height="400" fill="#F2F1EE"/></svg>\n`);
+    fs.writeFileSync(path.join(resolvePackageDir(SLUG), "visuals", file), `<svg xmlns="http://www.w3.org/2000/svg" viewBox="-300 -200 600 400">${art}</svg>\n`);
   };
   const refusals = (): string => BOTH.flatMap((format) => groundGaps(film, format)).map((gap) => gap.message).join("\n");
-  flat("sheet.svg");
+  standOn("sheet.svg");
   assert.equal(refusals(), "");
   sceneOf(film).background.opacity = 0;
   assert.match(refusals(), /the bare canvas colour shows through it/);
   sceneOf(film).background.opacity = 1;
-  flat("canvas.svg");
+  standOn("canvas.svg");
   assert.match(refusals(), /stands on visuals\/canvas.svg[\s\S]*choose the ground of this film/);
-  flat("sheet.svg");
+  standOn("sheet.svg");
   film.production = { ...film.production, background: "textured" };
   assert.match(refusals(), /a plain slate with no texture/, "the owner asked for texture");
   film.production = { ...film.production, background: undefined };
-  fs.writeFileSync(path.join(resolvePackageDir(SLUG), "visuals", "sheet.svg"), `<svg xmlns="http://www.w3.org/2000/svg" viewBox="-300 -200 600 400"><rect x="-300" y="-200" width="600" height="400" fill="#F2F1EE" fill-opacity="0"/></svg>\n`);
-  assert.match(refusals(), /lets the bare canvas show through/);
+  const gradient = '<defs><linearGradient id="g"><stop offset="0" stop-color="#F2F1EE"/><stop offset="1" stop-color="#8A8A8E"/></linearGradient></defs>';
+  for (const seen of [gradient + sheet.replace("#F2F1EE", "url(#g)"), sheet.replace("/>", "><title>Sky</title></rect>"), sheet.replace("/>", ' opacity="0.6"/>').repeat(2)]) {
+    standOn("sheet.svg", seen);
+    assert.equal(refusals(), "", seen);
+  }
+  const clear = sheet.replace("/>", ' opacity="0"/>');
+  for (const empty of [clear, `<g fill-opacity="0">${sheet}</g>`, `${clear}<circle r="1" fill="#F2F1EE"/>`]) {
+    standOn("sheet.svg", empty);
+    assert.match(refusals(), /paints nothing you can see/, empty);
+  }
   film.scene = undefined;
   film.theme = { ...film.theme, background: "smooth-dark" };
   assert.match(refusals(), /default theme, and nobody chose it/);

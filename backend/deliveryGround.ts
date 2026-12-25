@@ -1,14 +1,7 @@
 /**
- * File Description: The ground half of the delivery gate (Node only: it reads the ground's artwork and pixels). Every
- * delivered video stands on its own textured ground, kept behind every shot (the owner's 2026-11-28 decision,
- * docs/decisions/2026-11-28-every-film-has-a-textured-ground.md). A scene film is held to the design check's ground rule
- * (`checkGround`: no ground, the flat default canvas, a flat plate, or a shot where the bare canvas shows); a node-graph
- * film's ground is its theme's texture, so a theme that draws none fails; a film built on imported footage has the footage
- * as its ground. `assertVideoDeliverable` is the whole gate: music, sound effects and the end card (backend/deliveryGate.ts,
- * which stays browser-safe for the studio) plus the ground. The only exit is a plain ground the design declares with a
- * written one-line reason (`film.plainGround`, recorded in the render sidecar). Every render goes through it.
- * Inputs and outputs: films and their delivery formats -> ground gaps, or a thrown DeliveryRefusedError naming each gap and how to fix it.
- * Used by: backend/renderJob.ts (every render: aideos render and reel, studio export, the farm, runProduction and the gemini review render), backend/pipeline/run.ts, backend/geminiReview/render.ts, scripts/farm.ts, backend/deliveryGround.test.ts.
+ * File Description: The ground half of the delivery gate, and the whole list of what a delivery refuses. A film with settings of its own stands on any ground somebody chose (docs/decisions/2026-12-25-a-ground-is-chosen-not-textured.md); a film started before, or one that asks for texture, stands on a textured one. Node only, because it reads artwork and pixels.
+ * Inputs and outputs: a film and its delivery format -> the gaps, or a thrown DeliveryRefusedError that names each gap and its fix.
+ * Used by: backend/renderJob.ts, backend/exportGate/facts.ts, backend/cli.ts, backend/pipeline/run.ts, backend/geminiReview/render.ts, scripts/farm.ts
  */
 
 import type { Film } from "../src/dl/schema";
@@ -68,8 +61,13 @@ export function groundGaps(film: Film, format: DeliveryFormat): DeliveryGap[] {
   return checkGround(film, scene, compiled, [format]).filter((f) => f.severity === "error").map((f) => gap(`has no ${flatGroundAllowed(film.production) ? "" : "textured "}ground (${f.where}): ${f.message}`));
 }
 
-// Throws a DeliveryRefusedError when any cut is missing music, sound effects, the end card or its own textured ground.
+/** Everything one format of a film would be refused for at delivery. */
+export function undeliverable(film: Film, format: DeliveryFormat): DeliveryGap[] {
+  return [...deliveryGaps(film, format), ...groundGaps(film, format)];
+}
+
+// Throws a DeliveryRefusedError when any cut is missing music, sound effects, the end card or its own ground.
 export function assertVideoDeliverable(cuts: Array<{ film: Film; format: DeliveryFormat }>): void {
-  const gaps = cuts.flatMap(({ film, format }) => [...deliveryGaps(film, format), ...groundGaps(film, format)]);
+  const gaps = cuts.flatMap(({ film, format }) => undeliverable(film, format));
   if (gaps.length > 0) throw new DeliveryRefusedError(cuts[0].film.id, gaps, cuts.some(({ film }) => Boolean(film.production)));
 }

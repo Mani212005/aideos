@@ -25,7 +25,7 @@ import {
 import type { LookPlan } from "../lookPlan/schema";
 import { tempoSection } from "../lookPlan/brief";
 import { schemaText } from "../schemaText";
-import { productionCaptionsOff } from "../../src/dl/productionControls";
+import { flatGroundAllowed, productionCaptionsOff } from "../../src/dl/productionControls";
 import { stageDesignSchema, svgDesignSchema } from "./spec";
 import { withFilmContext } from "../filmContext";
 
@@ -48,6 +48,14 @@ function colourLine(film: Film): string {
   const greys = LOCKED_PALETTE.filter((hex) => hex !== "#635BFF").join(", ");
   if (!chosen) return `- Colours in SVG and cards: ${greys}, any other grey, and one accent (\`${filmAccent(film)}\` unless you set \`accent\`). Pictures may have any colour.`;
   return `- Colours in SVG and cards: ${greys}, any other grey, and the accent \`${chosen.accent}\` the owner chose with the theme "${boundThemeName(chosen.background)}": the build fails any other chromatic colour. Only the owner changes it, in the Look lens of the editor. Pictures may have any colour.`;
+}
+
+// What the export asks of the ground of this film.
+function groundLine(film: Film): string {
+  const rule = film.production?.background === "textured" ? "This film asks for texture you can see, so the export refuses a flat ground and the bare canvas."
+    : flatGroundAllowed(film.production) ? "Texture is a choice. An export without a chosen ground is refused."
+    : "The export refuses a ground without texture you can see, unless it is the bare canvas with its reason.";
+  return `- The ground is \`background\`: your own SVG, a picture, or \`{ "plain": "<why>" }\` for the bare near-black canvas. ${rule} The strip under the picture keeps the colour of \`film.theme.background\`, now \`${film.theme?.background ?? "paper-white"}\`.`;
 }
 
 // Where the owner put the captions, or the default band, so artwork stays clear of them.
@@ -99,7 +107,7 @@ ${captionLine(film)}
 - An SVG asset has \`viewBox="-300 -200 600 400"\` and \`preserveAspectRatio="xMidYMid meet"\`, and is drawn around 0,0. Give an \`id\` to every part that will move. Each cast id of the look is an asset id or the id of a part.
 - An SVG is still. Movement lives in clips, so there are no scripts, CSS animation, \`foreignObject\`, web links or images inside it.
 - A picture is its own asset, at one unit per pixel, centred on its position. Its clips can move, scale, turn and fade it.
-- The ground is \`background\`: your own SVG, a picture, or \`{ "plain": "<why>" }\` for the bare near-black canvas. Texture is a choice; leaving the ground out is refused.
+${groundLine(film)}
 - Fonts that ship: ${TYPEFACES.join(", ")} (italic by itself, one weight). Leave \`font-style\` out. Other lettering is drawn as shapes.
 ${colourLine(film)}
 - Every number on screen is said in the narration.

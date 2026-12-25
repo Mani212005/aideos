@@ -1,5 +1,5 @@
 /**
- * File Description: The design check's rules for pictures (the illustrated stage's plate and generated objects, raster assets of a scene). A picture must keep its provenance record (prompt, date, seconds, tool and sha256, beside the original file) with a prompt that follows the picture rules; it must show no words but those it was asked for, read by OCR; every SVG label drawn over a picture must keep its contrast against the busiest part of the picture behind it; and a picture should not be enlarged past its own pixels at the strongest camera zoom. The ground rule (`checkGround`, run by the delivery gate backend/deliveryGround.ts before every render, not by the design build) holds every scene film to its own textured ground (a plate, or a code-drawn SVG ground drawn into pixels, whose measured fine texture reaches the floor), never the plain default canvas, and that one ground stays drawn behind every shot of both formats. A supplied exhibit (`raster.exhibit`) skips the provenance, text, colour, logo and contrast rules above (its pixels are the point) and is checked against its stored original and source record instead (`checkExhibitSource`); its enlargement past the limit is an error, not a warning. Pixels are read with the dependency-free PNG decoder, OCR with tesseract (injectable), geometry through the compiled scene and each format's window, as the inset rule does.
+ * File Description: The design check's rules for pictures (the illustrated stage's plate and generated objects, raster assets of a scene). A picture must keep its provenance record (prompt, date, seconds, tool and sha256, beside the original file) with a prompt that follows the picture rules; it must show no words but those it was asked for, read by OCR; every SVG label drawn over a picture must keep its contrast against the busiest part of the picture behind it; and a picture should not be enlarged past its own pixels at the strongest camera zoom. The ground rule (`checkGround`, run by the delivery gate backend/deliveryGround.ts before every render, not by the design build) holds a scene film to a ground somebody chose, and a film started before 2026-12-25 or one that asks for texture to a textured one (a plate, or a code-drawn SVG ground drawn into pixels, whose measured fine texture reaches the floor), never the plain default canvas, and that one ground stays drawn behind every shot of both formats. A supplied exhibit (`raster.exhibit`) skips the provenance, text, colour, logo and contrast rules above (its pixels are the point) and is checked against its stored original and source record instead (`checkExhibitSource`); its enlargement past the limit is an error, not a warning. Pixels are read with the dependency-free PNG decoder, OCR with tesseract (injectable), geometry through the compiled scene and each format's window, as the inset rule does.
  * Inputs and outputs: a parsed film, its scene and the formats to check (plus an optional OCR reader) -> design findings naming the picture, shot, format, label and the measured value.
  * Used by: backend/designCheck/designCheck.ts, backend/designCheck/pictureComposition.ts (shared pixel sampling), backend/deliveryGround.ts (the ground rule), backend/designCheck/pictures.test.ts.
  */
@@ -65,6 +65,8 @@ export const PICTURE_THRESHOLDS = {
   compositionSampleSec: 0.5,
   /** The ground must be drawn at least this opaque on every sampled frame, or the bare canvas colour shows through it. */
   groundOpacityMin: 0.9,
+  /** A ground that paints less than this share of its own box is empty by mistake. */
+  groundPaintedMin: 0.01,
   /** How far, in frame pixels, a frame corner may sit past the ground's edge before the bare canvas counts as showing (anti-alias fringe). */
   groundEdgeTolerancePx: 1,
   /** The ground's coverage is tested on this many intervals each way over the frame (edges included). */
@@ -451,8 +453,8 @@ export function checkPictureResolution(scene: Scene, compiled: CompiledScene, fo
   return findings;
 }
 
-/** The paints an SVG ground draws with (each drawn element's fill and stroke, inherited, "url(...)" for a gradient) at `minOpacity` or more, or null when the file cannot be read. */
-function svgGroundPaints(svgSource: string, minOpacity = 0): Set<string> | null {
+/** The paints an SVG ground draws with (each drawn element's fill and stroke, inherited, "url(...)" for a gradient), or null when the file cannot be read. */
+function svgGroundPaints(svgSource: string): Set<string> | null {
   const file = resolveRepoAssetPath(svgSource);
   let doc;
   try {
@@ -461,20 +463,18 @@ function svgGroundPaints(svgSource: string, minOpacity = 0): Set<string> | null 
     return null;
   }
   const paints = new Set<string>();
-  const opacityOf = (node: SvgNode, name: string) => Number.parseFloat(styleValue(node, name) ?? "1");
-  const visit = (node: SvgNode, fill: string, stroke: string, above: number) => {
+  const visit = (node: SvgNode, fill: string, stroke: string) => {
     if (NON_DRAWING_TAGS.has(node.tag) || node.attrs.display === "none" || node.attrs.visibility === "hidden") return;
     const ownFill = (styleValue(node, "fill") ?? fill).trim().toLowerCase();
     const ownStroke = (styleValue(node, "stroke") ?? stroke).trim().toLowerCase();
-    const opacity = above * opacityOf(node, "opacity");
     if (node.children.length === 0 && node.tag !== "g" && node.tag !== "svg") {
-      if (ownFill !== "none" && ownFill !== "transparent" && opacity * opacityOf(node, "fill-opacity") >= minOpacity) paints.add(ownFill);
-      if (ownStroke !== "none" && ownStroke !== "transparent" && opacity * opacityOf(node, "stroke-opacity") >= minOpacity) paints.add(ownStroke);
+      if (ownFill !== "none" && ownFill !== "transparent") paints.add(ownFill);
+      if (ownStroke !== "none" && ownStroke !== "transparent") paints.add(ownStroke);
       return;
     }
-    for (const child of node.children) visit(child, ownFill, ownStroke, opacity);
+    for (const child of node.children) visit(child, ownFill, ownStroke);
   };
-  for (const child of doc.children) visit(child, "#000000", "none", 1);
+  for (const child of doc.children) visit(child, "#000000", "none");
   return paints;
 }
 
@@ -512,7 +512,7 @@ function groundLocalBox(ground: EnvironmentAsset): Box | null {
   const visit = (node: SvgNode, m: Affine) => {
     if (NON_DRAWING_TAGS.has(node.tag) || node.attrs.display === "none" || node.attrs.visibility === "hidden") return;
     const here = multiply(m, parseTransform(node.attrs.transform));
-    const leaf = node.children.length === 0 ? leafBounds(node) : null;
+    const leaf = leafBounds(node);
     if (leaf) {
       for (const [x, y] of [apply(here, leaf.x0, leaf.y0), apply(here, leaf.x1, leaf.y0), apply(here, leaf.x0, leaf.y1), apply(here, leaf.x1, leaf.y1)]) {
         box = box ? { x0: Math.min(box.x0, x), y0: Math.min(box.y0, y), x1: Math.max(box.x1, x), y1: Math.max(box.y1, y) } : { x0: x, y0: y, x1: x, y1: y };
@@ -524,32 +524,42 @@ function groundLocalBox(ground: EnvironmentAsset): Box | null {
   return box;
 }
 
-/** The error for a ground the gate cannot see: it must fail, since a ground that cannot be measured cannot be shown to be textured. */
+/** The error for a ground the gate cannot see: it must fail, since "not checked" is never a pass. */
 function unmeasurable(ground: EnvironmentAsset, why: string): DesignFinding {
-  return { rule: "ground", severity: "error", where: ground.assetId, message: `ground cannot be measured: ${why}, so it cannot be shown to be a textured ground; fix or replace the ground file and rebuild.` };
+  return { rule: "ground", severity: "error", where: ground.assetId, message: `ground cannot be measured: ${why}, so it cannot be checked; fix or replace the ground file and rebuild.` };
 }
 
 /** What a film that may stand on any ground is told when it has none. */
 const CHOOSE_GROUND = 'choose the ground of this film in design/design.json: `background: { "file": "visuals/<ground>.svg" }`, `{ "picture": "<id>" }`, or `{ "plain": "<why>" }` for the bare near-black canvas; then `aideos design build`';
 
-// Finds what is wrong with a ground that may be flat: nobody chose it, it cannot be read, or it paints nothing solid.
-function unchosenGround(ground: EnvironmentAsset): DesignFinding[] {
-  const error = (message: string): DesignFinding[] => [{ rule: "ground", severity: "error", where: ground.assetId, message }];
-  const seeThrough = `ground lets the bare canvas show through everywhere; ${CHOOSE_GROUND}.`;
+/** How much of its own box a ground paints, 0 to 1, or null when it cannot be read. A gradient or pattern counts as painted. */
+function paintedShare(ground: EnvironmentAsset): number | null {
   if (ground.raster) {
     const image = loadPicture(ground.raster);
-    if (!image) return error("the ground picture is missing or does not match its recorded sha256; store it again with `aideos pictures add` and rebuild.");
+    if (!image) return null;
     let alpha = 0;
     for (let i = 3; i < image.rgba.length; i += 4) alpha += image.rgba[i];
-    return alpha / (image.width * image.height * 255) < PICTURE_THRESHOLDS.groundOpacityMin ? error(seeThrough) : [];
+    return alpha / (image.width * image.height * 255);
   }
-  const source = ground.svgSource ?? "";
-  if (source.endsWith(`/${DEFAULT_BACKGROUND_FILE}`)) {
+  const box = groundLocalBox(ground);
+  if (!box) return null;
+  // White paint over black: how light a pixel became is how much of it was painted.
+  const svg = fs.readFileSync(resolveRepoAssetPath(ground.svgSource!), "utf8");
+  const drawn = rasterizeSvgGround(svg, box, 1, [0, 0, 0], () => [255, 255, 255], true);
+  let light = 0;
+  for (let i = 0; i < drawn.rgba.length; i += 4) light += drawn.rgba[i];
+  return light / (drawn.width * drawn.height * 255);
+}
+
+// Finds what is wrong with a ground that may be flat: nobody chose it, it cannot be read, or it paints nothing.
+function unchosenGround(ground: EnvironmentAsset): DesignFinding[] {
+  const error = (message: string): DesignFinding[] => [{ rule: "ground", severity: "error", where: ground.assetId, message }];
+  if (ground.svgSource?.endsWith(`/${DEFAULT_BACKGROUND_FILE}`) && (svgGroundPaints(ground.svgSource)?.size ?? 0) <= 1) {
     return error(`the film stands on ${DEFAULT_BACKGROUND_FILE}, the file the design build writes when nobody chose a ground; ${CHOOSE_GROUND}.`);
   }
-  const paints = svgGroundPaints(source, PICTURE_THRESHOLDS.groundOpacityMin);
-  if (!paints) return error(`the ground file ${source} cannot be read; fix it and rebuild.`);
-  return paints.size ? [] : error(seeThrough);
+  const painted = paintedShare(ground);
+  if (painted === null) return [unmeasurable(ground, "its file is missing, changed or cannot be read")];
+  return painted < PICTURE_THRESHOLDS.groundPaintedMin ? error(`ground paints nothing you can see, so the film stands on the bare canvas; ${CHOOSE_GROUND}.`) : [];
 }
 
 /**

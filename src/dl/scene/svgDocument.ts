@@ -212,13 +212,12 @@ export function collectSvgElementIds(doc: SvgDocument): string[] {
 /** The typefaces a document names in `font-family`, first name of each list, as they are written. */
 export function svgTypefaces(doc: SvgDocument): Set<string> {
   const names = new Set<string>();
-  const read = ({ style, "font-family": attribute }: Record<string, string>) => {
+  // The root's own attributes are left out: the renderer does not read text styling there.
+  walkSvgNodes(doc, ({ attrs: { style, "font-family": attribute } }) => {
     const list = style?.match(/(?:^|;)\s*font-family\s*:\s*([^;]+)/i)?.[1] ?? attribute;
     const name = list?.split(",")[0].replace(/["']/g, "").trim();
     if (name) names.add(name);
-  };
-  read(doc.rootAttrs);
-  walkSvgNodes(doc, (node) => read(node.attrs));
+  });
   return names;
 }
 

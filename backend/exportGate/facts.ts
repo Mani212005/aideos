@@ -12,8 +12,7 @@ import { filmDirection, hasOwnSettings, type ProductionControls } from "../../sr
 import { deliveryTimeline, type DeliveryFormat } from "../../src/dl/delivery";
 import { resolveAudioSourcePath } from "../audio";
 import type { ResolvedCinemaTimeline } from "../cinema/cues";
-import { deliveryGaps } from "../deliveryGate";
-import { groundGaps } from "../deliveryGround";
+import { undeliverable } from "../deliveryGround";
 import { probeVideo } from "../media/probe";
 import type { TimedWord } from "../pcm";
 import { loadCinemaEvidence } from "../review/cinemaEvidence";
@@ -84,7 +83,7 @@ export async function filmFacts(film: Film, format: DeliveryFormat, options: { w
     sound: "unavailable" in measured ? { missing: `the sound mix could not be measured (${measured.unavailable})` } : { value: measured },
     declaredEffects: effects,
     ...(film.soundtrack?.quiet ? { quiet: film.soundtrack.quiet } : {}),
-    delivery: { value: [...deliveryGaps(film, format), ...groundGaps(film, format)].map((gap) => gap.message) },
+    delivery: { value: undeliverable(film, format).map((gap) => gap.message) },
     switchedOff: switchedOff(film.production),
   };
 }

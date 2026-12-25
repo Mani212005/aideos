@@ -28,9 +28,9 @@ function num(node: SvgNode, name: string, fallback = 0): number {
   return Number.isFinite(v) ? v : fallback;
 }
 
-// Reads a solid colour as 0 to 255 channels; gradients, patterns and unknown paints give null (not drawn).
-function solid(paint: string, toRgb: (css: string) => [number, number, number] | null): [number, number, number] | null {
-  if (!paint || paint === "none" || paint === "transparent" || paint.startsWith("url(")) return null;
+// Reads a solid colour as 0 to 255 channels; unknown paints, and gradients and patterns unless asked for, give null (not drawn).
+function solid(paint: string, toRgb: (css: string) => [number, number, number] | null, gradients: boolean): [number, number, number] | null {
+  if (!paint || paint === "none" || paint === "transparent" || (paint.startsWith("url(") && !gradients)) return null;
   return toRgb(paint);
 }
 
@@ -165,9 +165,9 @@ function fill(image: RgbaImage, shape: Shape): void {
 
 /**
  * Draws an SVG ground's `box` (its local units) at `pxPerUnit` pixels per unit over the canvas colour. `toRgb` reads a CSS
- * colour; it is passed in so this module needs no colour library of its own.
+ * colour; it is passed in so this module needs no colour library of its own. With `gradients` it is asked for gradients and patterns too, by their `url(...)`.
  */
-export function rasterizeSvgGround(svgText: string, box: Box, pxPerUnit: number, canvas: [number, number, number], toRgb: (css: string) => [number, number, number] | null): RgbaImage {
+export function rasterizeSvgGround(svgText: string, box: Box, pxPerUnit: number, canvas: [number, number, number], toRgb: (css: string) => [number, number, number] | null, gradients = false): RgbaImage {
   const scale = Math.min(pxPerUnit, MAX_SIDE / Math.max(box.x1 - box.x0, box.y1 - box.y0));
   const width = Math.max(1, Math.round((box.x1 - box.x0) * scale)), height = Math.max(1, Math.round((box.y1 - box.y0) * scale));
   const image: RgbaImage = { width, height, rgba: new Uint8Array(width * height * 4) };
@@ -189,9 +189,9 @@ export function rasterizeSvgGround(svgText: string, box: Box, pxPerUnit: number,
       return;
     }
     const map = (ring: Array<[number, number]>) => ring.map(([x, y]) => apply(here, x, y));
-    const fillRgb = solid(own.fill, toRgb);
+    const fillRgb = solid(own.fill, toRgb, gradients);
     if (fillRgb && node.tag !== "line") fill(image, { rings: fillRings(node).map(map), rgb: fillRgb, alpha: Math.min(1, own.opacity * own.fillOpacity) });
-    const strokeRgb = solid(own.stroke, toRgb);
+    const strokeRgb = solid(own.stroke, toRgb, gradients);
     if (strokeRgb && own.strokeWidth > 0) {
       const half = own.strokeWidth / 2;
       for (const line of strokeLines(node)) {

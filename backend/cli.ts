@@ -711,9 +711,9 @@ program
       const { changeFilm, readFilm } = await import("./pipeline/filmStore");
       if (readFilm(film)) {
         const scored = await changeFilm(film, (current) => prepareDefaultSoundtrack(current, "long"), { owner: false });
-        // Music, sound effects and the end card are compulsory: say now, not at render time, when the film is not deliverable.
-        const { deliveryGaps } = await import("./deliveryGate");
-        const gaps = deliveryGaps(scored, "long");
+        // Say now, not at render time, what delivery would refuse the film for.
+        const { undeliverable } = await import("./deliveryGround");
+        const gaps = (scored.production?.formats ?? (["long", "reel"] as const)).flatMap((format) => undeliverable(scored, format));
         if (gaps.length > 0) {
           console.error(`Warning: the film was written but is not deliverable yet, and delivery will refuse it:\n${gaps.map((gap) => `  - ${gap.message}`).join("\n")}`);
         }

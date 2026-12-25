@@ -8,7 +8,7 @@ This document details the complete end-to-end workflow of the Aideos Explainer V
 
 ## Compulsory finishing steps (every video)
 
-Three things are part of making every video, not options. Delivery is refused with a plain-language message naming the missing piece when a Long or a Reel lacks any of them (`backend/deliveryGate.ts`, `aideos design build` (which warns), `runProduction` before any frame renders, `bun run render`, the all-check render and the Studio export). A fourth check, the film's own textured ground, sits beside them in the same delivery gate; `backend/deliveryGround.ts` owns it.
+Three things are part of making every video, not options. Delivery is refused with a plain-language message naming the missing piece when a Long or a Reel lacks any of them (`backend/deliveryGate.ts`, `aideos design build` (which warns), `runProduction` before any frame renders, `bun run render`, the all-check render and the Studio export). A fourth check, the film's own ground (one somebody chose; with texture for a film started before 2026-12-25), sits beside them in the same delivery gate; `backend/deliveryGround.ts` owns it.
 
 The only exception is a film whose explicit [production controls](PRODUCTION_PIPELINE.md#opt-in-production-controls) select `music: "off"`, `sfx: "off"` or `cta: "off"`. The gate then refuses that film if it still carries the switched-off source. Films without production controls keep all three steps.
 

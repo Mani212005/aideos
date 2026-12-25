@@ -149,7 +149,7 @@ function checkAsset(asset: EnvironmentAsset, accent: string | undefined, chosenA
   }
   const forbidden = new Set<string>();
   let embeddedRaster = false;
-  let fontStyle = styleValue({ attrs: doc.rootAttrs }, "font-style") !== undefined;
+  let fontStyle = false;
   walkSvgNodes(doc, (node) => {
     if (styleValue(node, "font-style") !== undefined) fontStyle = true;
     if (FORBIDDEN_TAGS.has(node.tag)) forbidden.add(node.tag);
