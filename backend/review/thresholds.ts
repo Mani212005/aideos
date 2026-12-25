@@ -143,7 +143,7 @@ export const THRESHOLDS = {
     sentenceWordsMin: 10,
     /** The first sentence has at most this many words. */
     sentenceWordsMax: 16,
-    /** A real picture counts as the hook image when it is on screen at any moment before this many seconds (docs/DIRECTOR_GUIDE.md "Reel hook"). */
+    /** A real picture counts as the hook image when it is on screen at any moment before this many seconds. */
     imageWindowSec: 3,
   },
   /**

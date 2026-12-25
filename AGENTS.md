@@ -4,7 +4,7 @@ File Description: What a strong developer would get wrong when changing the aide
 
 # Changing aideos
 
-**Making a film, not changing the code?** Stop reading. Start with `aideos film <script file>` or `aideos direct "<wish>"`. The run tells you every next step. Export only when the owner says so.
+**Making a film, not changing the code?** Stop reading. Start with `aideos film --script-file <file>` or `aideos direct "<wish>"`. The run tells you every next step. Export only when the owner says so.
 
 Checks and types enforce most rules, and their messages explain them. This file holds only what they cannot tell you.
 

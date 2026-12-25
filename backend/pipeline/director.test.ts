@@ -14,7 +14,10 @@ import fs from "fs";
 import path from "path";
 import { buildDirectorSystemInstruction, draftScreenplay, type GenerateScreenplayFn } from "./director";
 import { runFixtureDirector as runDirector } from "../testSupport/fixtureProduction";
-import { readFilm, slugify, VIDEOS_DIR, FILMS_DIR } from "./filmStore";
+import { readFilm, ROOT, slugify, VIDEOS_DIR, FILMS_DIR } from "./filmStore";
+import { filmGuide } from "../filmGuide";
+import { renderLookBrief } from "../lookPlan/brief";
+import { parseFilm } from "../../src/dl/schema";
 import { clearMockShotVisualHandler, heuristicShotVisualSelection, setMockShotVisualHandler } from "../jev";
 import { installVoiceOfChoiceForTests } from "../testSupport/fakeVcd";
 
@@ -210,10 +213,13 @@ test("runDirector: an explicit title overrides the one the screenplay drafts for
   }
 });
 
-test("director prompts: assembled system instruction carries the guide's reel hook section", () => {
-  const prompt = buildDirectorSystemInstruction();
-  assert.match(prompt, /^## Reel hook$/m);
-  assert.match(prompt, /10 to 16 words/);
-  assert.match(prompt, /first word begins under 0\.25 s/);
-  assert.equal(prompt.split("## Reel hook").length - 1, 1, "the rule appears once, from the guide only");
+test("the film guide reaches the director and both film briefs as text, once", () => {
+  const film = parseFilm(JSON.parse(fs.readFileSync(path.join(ROOT, "examples/hello-scene/film.json"), "utf8")));
+  for (const prompt of [
+    buildDirectorSystemInstruction(),
+    renderLookBrief(film, []),
+    renderLookBrief({ ...film, direction: "cinema" }, []),
+  ]) assert.equal(prompt.split(filmGuide()).length - 1, 1);
+  assert.match(buildDirectorSystemInstruction(), /last spoken sentence that asks the viewer/);
+  assert.doesNotMatch(buildDirectorSystemInstruction(false), /asks the viewer to do/);
 });

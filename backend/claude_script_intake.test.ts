@@ -399,7 +399,7 @@ test("generateAgentPrompt formats concise, actionable agent prompt for terminal 
   });
 
   assert.ok(prompt.includes('Direct the explainer video for "KV Cache Explainer" (kv-cache):'));
-  assert.ok(prompt.includes("docs/DIRECTOR_GUIDE.md"));
+  assert.doesNotMatch(prompt, /DIRECTOR_GUIDE/, "the look brief carries the guide");
   assert.ok(prompt.indexOf("Look task first") < prompt.indexOf("Design task second"));
   assert.ok(prompt.includes("aideos look check kv-cache"));
   assert.ok(prompt.includes("videos/kv-cache/film.json"));
@@ -417,7 +417,7 @@ test("generateDirectorTaskDocument generates markdown task doc referencing guide
 
   assert.ok(doc.includes("# 🎬 Aideos Creative Director Directive: KV Cache Explainer"));
   assert.ok(doc.includes("6 shots, 48.2s runtime, 120 spoken words"));
-  assert.ok(doc.includes("docs/DIRECTOR_GUIDE.md"));
+  assert.doesNotMatch(doc, /DIRECTOR_GUIDE/, "the look brief carries the guide");
   assert.ok(doc.includes("videos/kv-cache/film.json"));
   assert.ok(doc.includes("videos/kv-cache/script.md"));
   assert.ok(doc.includes("npm run validate:film videos/kv-cache/film.json"));

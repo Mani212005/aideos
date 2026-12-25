@@ -1,6 +1,6 @@
 # File Description: Speech-to-text half of the narration intelligibility round trip: transcribes narration wavs with a locally cached Whisper model and scores word error rate against the script.
 # Inputs and outputs: a script text file, one or more wavs (decoded in memory, never written) -> JSON report per wav of plain WER, the spelling-blind misheard rate, the misheard word runs and the transcript.
-# Used by: scripts/intelligibility/round_trip.ts (spawned with the chosen python); see docs/GOOD_VIDEO.md "House pace".
+# Used by: scripts/intelligibility/round_trip.ts (spawned with the chosen python).
 # Run: python3 scripts/intelligibility/transcribe_wer.py <script.txt> <out.json> <wav> [<wav> ...]
 #
 # Engine: openai-whisper, the speech-to-text the scene kit already uses (backend/sceneKit/whisperWords.py), model "small",
