@@ -1,0 +1,6 @@
+{
+  "schema": "aideos.knip-baseline/1",
+  "note": "Recorded existing knip findings so CI fails only on NEW unused files, exports or dependencies. Shrink with: bun scripts/check_knip.ts --update-baseline",
+  "counts": {},
+  "findings": []
+}

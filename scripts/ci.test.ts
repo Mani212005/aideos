@@ -11,7 +11,7 @@ import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import YAML from "yaml";
-import { JOBS, PR_JOBS, TOOLCHAIN, forbiddenSkips, jobsFor, knownGapNotices, notCoveredNotices, resolveRuff, runJobs, runStep, summaryTable } from "./ci";
+import { ACTIONLINT_VERSION, JOBS, PR_JOBS, RUFF_VERSION, SHELLCHECK_VERSION, TOOLCHAIN, forbiddenSkips, jobsFor, knownGapNotices, notCoveredNotices, resolveActionlint, resolveRuff, resolveShellcheck, runJobs, runParallelBatch, runStep, summaryTable } from "./ci";
 import { testCommand, withTapReporter } from "./toolchain";
 
 const ROOT = path.resolve(__dirname, "..");
@@ -411,6 +411,41 @@ test("unfinished journey TODO events fail CI and reach the summary", async () =>
 test("resolveRuff picks the first launcher that answers and returns null when none does", () => {
   assert.deepEqual(resolveRuff((cmd) => cmd[0] === "python3"), ["python3", "-m", "ruff"]);
   assert.equal(resolveRuff(() => false), null);
+});
+
+test("resolveShellcheck and resolveActionlint detect available binaries and return null when absent", () => {
+  assert.deepEqual(resolveShellcheck((cmd) => cmd[0] === "shellcheck"), ["shellcheck"]);
+  assert.equal(resolveShellcheck(() => false), null);
+  assert.deepEqual(resolveActionlint((cmd) => cmd[0] === "actionlint"), ["actionlint"]);
+  assert.equal(resolveActionlint(() => false), null);
+});
+
+test("ci.yml pins the exact ruff, shellcheck and actionlint versions declared in scripts/ci.ts", () => {
+  const ci = YAML.parse(fs.readFileSync(path.join(workflowDir, "ci.yml"), "utf8")) as WorkflowDocument;
+  assert.equal(ci.env?.RUFF_VERSION, RUFF_VERSION);
+  assert.equal(ci.env?.SHELLCHECK_VERSION, SHELLCHECK_VERSION);
+  assert.equal(ci.env?.ACTIONLINT_VERSION, ACTIONLINT_VERSION);
+});
+
+test("runParallelBatch preserves step order and reports both passing and failing steps", async () => {
+  const job = { id: "t", title: "t", steps: [] };
+  const results = await runParallelBatch(
+    job,
+    [
+      { name: "first", cmd: ["node", "-e", "setTimeout(() => process.exit(0), 50)"] },
+      { name: "second", cmd: ["node", "-e", "process.exit(2)"] },
+      { name: "third", cmd: ["node", "-e", "process.exit(0)"] },
+    ],
+    3,
+  );
+  assert.deepEqual(
+    results.map((r) => [r.step, r.status]),
+    [
+      ["first", "passed"],
+      ["second", "failed"],
+      ["third", "passed"],
+    ],
+  );
 });
 
 test("decision D0: ci.yml evidence uploads specify include-hidden-files: true", () => {

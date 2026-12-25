@@ -149,7 +149,8 @@ if [ "$#" -gt 0 ]; then
       PIDS=$(lsof -tiTCP:"$AIDEOS_PORT" -sTCP:LISTEN 2>/dev/null || true)
       for PID in $PIDS; do
         # Stop only a server whose working directory is this checkout's editor.
-        if lsof -a -p "$PID" -d cwd -Fn 2>/dev/null | grep -Fxq "n$AIDEOS_DIR/editor"; then
+        PID_CWD="$(lsof -a -p "$PID" -d cwd -Fn 2>/dev/null || true)"
+        if grep -Fxq "n$AIDEOS_DIR/editor" <<< "$PID_CWD"; then
           kill "$PID"
         else
           echo "Refusing to stop a different server on port $AIDEOS_PORT." >&2
@@ -477,8 +478,8 @@ studio_server_root() {
 start_studio() {
   echo "Starting Aideos Studio on http://localhost:$PORT..."
   ( cd "$AIDEOS_DIR/editor" && nohup npm run dev -- --port "$PORT" --strictPort > "/tmp/aideos-editor-$PORT.log" 2>&1 & )
-  local ready=0 i
-  for i in {1..40}; do
+  local ready=0
+  for _ in {1..40}; do
     if curl -fsS "http://localhost:$PORT/api/release-channel" >/dev/null 2>&1; then
       ready=1
       break

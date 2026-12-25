@@ -17,6 +17,7 @@ import { REPO_ROOT as repositoryRoot } from "../backend/paths";
 import { spawn } from "node:child_process";
 import { spawnSyncBounded } from "../backend/proc";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { findChromeBinary } from "../backend/scene/chromeBinary";
 import { SMOKE_ITEM, UNIT_TESTS, UNIT_TEST_GLOBS, parseShardSpec, planJourneyShard, planUnitShard, type ShardPlan, type ShardSpec } from "./ciJourneyShards";
@@ -41,6 +42,8 @@ export interface CiStep {
   skip?: () => string | null;
   /** Makes this step the part of itself that one shard runs (only the unit and journeys jobs have sharded steps). */
   forShard?: (plan: ShardPlan) => CiStep;
+  /** Consecutive steps sharing a parallelGroup run concurrently (buffered so output never interleaves), unless --bail is set. */
+  parallelGroup?: string;
 }
 
 /** A named group of steps that runs as one GitHub job. */
@@ -65,6 +68,12 @@ export interface StepResult {
 
 /** The ruff release CI installs; the uvx fallback pins the same one so laptop and CI agree on formatting. */
 export const RUFF_VERSION = "0.17.0";
+
+/** The ShellCheck release CI installs, pinned so laptop and CI enforce the same shell rules. */
+export const SHELLCHECK_VERSION = "0.12.0";
+
+/** The actionlint release CI installs, pinned so laptop and CI enforce the same workflow rules. */
+export const ACTIONLINT_VERSION = "1.7.12";
 
 /** True when running under GitHub Actions (or any CI that sets CI=true). */
 const inCi = (): boolean => environment.CI === "true" || environment.GITHUB_ACTIONS === "true";
@@ -104,6 +113,37 @@ function ruffStep(name: string, args: string[]): CiStep {
       return prefix ? [...prefix, ...cmd.slice(1)] : cmd;
     },
     skip: () => (resolveRuff() || inCi() ? null : "ruff is not installed (brew install ruff, or uv tool install ruff); CI always runs it"),
+    parallelGroup: "static-checks",
+  };
+}
+
+/** Finds shellcheck on PATH, or returns null when absent. */
+export function resolveShellcheck(probe: (cmd: string[]) => boolean = defaultProbe): string[] | null {
+  return probe(["shellcheck", "--version"]) ? ["shellcheck"] : null;
+}
+
+/** Finds actionlint on PATH, or returns null when absent. */
+export function resolveActionlint(probe: (cmd: string[]) => boolean = defaultProbe): string[] | null {
+  return probe(["actionlint", "-version"]) ? ["actionlint"] : null;
+}
+
+/** ShellCheck on the tracked shell entry points; skipped on a laptop when absent, never in CI. */
+function shellcheckStep(): CiStep {
+  return {
+    name: "shellcheck (bin/aideos, scripts/install_aideos.sh)",
+    cmd: ["shellcheck", "bin/aideos", "scripts/install_aideos.sh"],
+    skip: () => (resolveShellcheck() || inCi() ? null : `shellcheck ${SHELLCHECK_VERSION} is not installed (brew install shellcheck); CI always runs it`),
+    parallelGroup: "static-checks",
+  };
+}
+
+/** actionlint on .github/workflows; skipped on a laptop when absent, never in CI. */
+function actionlintStep(): CiStep {
+  return {
+    name: "actionlint (.github/workflows)",
+    cmd: ["actionlint"],
+    skip: () => (resolveActionlint() || inCi() ? null : `actionlint ${ACTIONLINT_VERSION} is not installed (brew install actionlint); CI always runs it`),
+    parallelGroup: "static-checks",
   };
 }
 
@@ -198,26 +238,30 @@ export function jobsFor(toolchain: Toolchain): CiJob[] {
   return [
     {
       id: "static",
-      title: "Static checks: headers, wiring, eslint, type-checks, editor build, ruff",
+      title: "Static checks: headers, wiring, eslint, type-checks, editor build, ruff, shellcheck, actionlint, knip",
       steps: [
         { name: "ensure generated files", cmd: ensureGeneratedCmd },
-        { name: "file headers", cmd: cmd(["npx", "tsx", "scripts/check_headers.ts"], ["bun", "scripts/check_headers.ts"]) },
-        { name: "no import circles", cmd: cmd(["npx", "tsx", "scripts/check_import_circles.ts"], ["bun", "scripts/check_import_circles.ts"]) },
-        { name: "every test file is wired", cmd: cmd(["npx", "tsx", "scripts/check_tests_wired.ts"], ["bun", "scripts/check_tests_wired.ts"]) },
+        { name: "file headers", cmd: cmd(["npx", "tsx", "scripts/check_headers.ts"], ["bun", "scripts/check_headers.ts"]), parallelGroup: "static-checks" },
+        { name: "no import circles", cmd: cmd(["npx", "tsx", "scripts/check_import_circles.ts"], ["bun", "scripts/check_import_circles.ts"]), parallelGroup: "static-checks" },
+        { name: "every test file is wired", cmd: cmd(["npx", "tsx", "scripts/check_tests_wired.ts"], ["bun", "scripts/check_tests_wired.ts"]), parallelGroup: "static-checks" },
         {
           name: "eslint (src, backend, scripts, editor, test_fixtures/stillTalking)",
           cmd: [
             ...cmd(["npx", "eslint"], ["bun", "x", "--bun", "--no-install", "eslint"]),
             "src", "backend", "scripts", "editor/src", "editor/vite.config.ts", "test_fixtures/stillTalking",
           ],
+          parallelGroup: "static-checks",
         },
-        { name: "tsc root (tracked source only)", cmd: cmd(["npx", "tsx", "scripts/typecheck_tracked.ts"], ["bun", "scripts/typecheck_tracked.ts"]) },
+        { name: "tsc root (tracked source only)", cmd: cmd(["npx", "tsx", "scripts/typecheck_tracked.ts"], ["bun", "scripts/typecheck_tracked.ts"]), parallelGroup: "static-checks" },
         toolchain === "bun"
-          ? { name: "oxlint editor", cmd: ["bun", "x", "--no-install", "oxlint"], cwd: "editor" }
-          : { name: "oxlint editor", cmd: ["npm", "--prefix", "editor", "run", "lint"] },
-        ...editorBuildSteps,
+          ? { name: "oxlint editor", cmd: ["bun", "x", "--no-install", "oxlint"], cwd: "editor", parallelGroup: "static-checks" }
+          : { name: "oxlint editor", cmd: ["npm", "--prefix", "editor", "run", "lint"], parallelGroup: "static-checks" },
         ruffStep("ruff check", ["check", "."]),
         ruffStep("ruff format --check", ["format", "--check", "."]),
+        shellcheckStep(),
+        actionlintStep(),
+        { name: "knip (unused files, exports, dependencies)", cmd: cmd(["npx", "tsx", "scripts/check_knip.ts"], ["bun", "scripts/check_knip.ts"]), parallelGroup: "static-checks" },
+        ...editorBuildSteps,
       ],
     },
     {
@@ -266,8 +310,12 @@ function resolveProgram(program: string): string {
   return launcher && path.basename(launcher).replace(/\.exe$/i, "") === "bun" ? launcher : program;
 }
 
-/** Runs one step to completion, streaming its output, and returns its result. */
-export function runStep(job: CiJob, step: CiStep): Promise<StepResult> {
+/** Runs one step to completion, streaming (or buffering when running in parallel) its output, and returns its result. */
+export function runStep(
+  job: CiJob,
+  step: CiStep,
+  options: { bufferOutput?: boolean } = {},
+): Promise<StepResult & { bufferedOutput?: string }> {
   const reason = step.skip?.() ?? null;
   if (reason) return Promise.resolve({ job: job.id, step: step.name, status: "skipped", seconds: 0, note: reason });
   const started = Date.now();
@@ -275,17 +323,24 @@ export function runStep(job: CiJob, step: CiStep): Promise<StepResult> {
     const cmd = step.resolve ? step.resolve(step.cmd) : step.cmd;
     let todoNames: string[] = [];
     let skippedNames: string[] = [];
+    const chunks: string[] = [];
+    const bufferOutput = Boolean(options.bufferOutput);
     const reportDir = step.todoCases ? fs.mkdtempSync(path.join(ROOT, ".ci-todo-report-")) : null;
     const reportPath = reportDir ? path.join(reportDir, "todos.json") : null;
     const runCmd = reportPath ? withTestReport(cmd, reportPath) : cmd;
     const child = spawn(resolveProgram(runCmd[0]), runCmd.slice(1), {
       cwd: step.cwd ? path.join(ROOT, step.cwd) : ROOT,
-      stdio: step.todoCases ? ["inherit", "pipe", "inherit"] : "inherit",
+      stdio: bufferOutput ? ["ignore", "pipe", "pipe"] : step.todoCases ? ["inherit", "pipe", "inherit"] : "inherit",
       env: { ...environment, ...step.env },
     });
-    if (step.todoCases) child.stdout?.on("data", (chunk: Buffer) => {
-      process.stdout.write(chunk);
-    });
+    if (bufferOutput) {
+      child.stdout?.on("data", (chunk: Buffer) => chunks.push(chunk.toString("utf8")));
+      child.stderr?.on("data", (chunk: Buffer) => chunks.push(chunk.toString("utf8")));
+    } else if (step.todoCases) {
+      child.stdout?.on("data", (chunk: Buffer) => {
+        process.stdout.write(chunk);
+      });
+    }
     // Removes the temporary journey TODO report directory if it exists.
     const cleanup = () => {
       if (reportDir) {
@@ -308,6 +363,7 @@ export function runStep(job: CiJob, step: CiStep): Promise<StepResult> {
         note,
         ...(todoNames.length ? { todoNames } : {}),
         ...(skippedNames.length ? { skippedNames } : {}),
+        ...(bufferOutput ? { bufferedOutput: chunks.join("") } : {}),
       });
     };
     child.on("error", (err) => done("failed", err.message));
@@ -374,6 +430,39 @@ export function describeShardPlan(job: string, plan: ShardPlan): string {
   ].join("\n");
 }
 
+/** Runs a batch of independent steps concurrently with bounded worker count, preserving original step order. */
+export async function runParallelBatch(job: CiJob, steps: CiStep[], maxConcurrency: number = Math.max(1, Math.min(4, os.cpus().length))): Promise<StepResult[]> {
+  const results: Array<StepResult & { bufferedOutput?: string }> = new Array(steps.length);
+  let nextIndex = 0;
+  const workerCount = Math.max(1, Math.min(maxConcurrency, steps.length));
+  await Promise.all(
+    Array.from({ length: workerCount }, async () => {
+      while (nextIndex < steps.length) {
+        const index = nextIndex++;
+        const step = steps[index];
+        const result = await runStep(job, step, { bufferOutput: true });
+        results[index] = result;
+        banner(`${job.id}: ${step.name}`, true);
+        if (result.bufferedOutput) process.stdout.write(result.bufferedOutput);
+        banner("", false);
+        console.log(`[ci] ${job.id} / ${step.name}: ${result.status}${result.note ? ` (${result.note})` : ""} in ${result.seconds.toFixed(1)}s`);
+      }
+    }),
+  );
+  return results.map((entry) => {
+    const rest: StepResult = {
+      job: entry.job,
+      step: entry.step,
+      status: entry.status,
+      seconds: entry.seconds,
+      ...(entry.note !== undefined ? { note: entry.note } : {}),
+      ...(entry.todoNames ? { todoNames: entry.todoNames } : {}),
+      ...(entry.skippedNames ? { skippedNames: entry.skippedNames } : {}),
+    };
+    return rest;
+  });
+}
+
 /** Runs the named jobs in order and returns every step result. `bail` stops at the first failure; `shard` runs one shard of a job that can be split. */
 export async function runJobs(ids: string[], options: { bail?: boolean; shard?: ShardSpec } = {}): Promise<StepResult[]> {
   const results: StepResult[] = [];
@@ -386,8 +475,24 @@ export async function runJobs(ids: string[], options: { bail?: boolean; shard?: 
       plan = job.planShard(options.shard);
       console.log(`[ci] ${describeShardPlan(id, plan)}`);
     }
-    for (const step of job.steps) {
+    for (let i = 0; i < job.steps.length; i++) {
+      const step = job.steps[i];
       const runnable = plan && step.forShard ? step.forShard(plan) : step;
+      if (!options.bail && runnable.parallelGroup) {
+        const group = runnable.parallelGroup;
+        const batch: CiStep[] = [runnable];
+        while (i + 1 < job.steps.length) {
+          const nextStep = job.steps[i + 1];
+          const nextRunnable = plan && nextStep.forShard ? nextStep.forShard(plan) : nextStep;
+          if (nextRunnable.parallelGroup !== group) break;
+          batch.push(nextRunnable);
+          i++;
+        }
+        if (batch.length > 1) {
+          results.push(...(await runParallelBatch(job, batch)));
+          continue;
+        }
+      }
       banner(`${job.id}: ${step.name}`, true);
       const result = await runStep(job, runnable);
       banner("", false);
