@@ -90,7 +90,7 @@ case "${1:-}" in
   clips) case "${2:-}" in add|list|pin) ;; *) load_channel ;; esac ;;
   character) case "${2:-}" in check|sheet) ;; *) load_channel ;; esac ;;
   look) case "${2:-}" in brief|check) ;; *) load_channel ;; esac ;;
-  audio) case "${2:-}" in fetch|verify|import) ;; *) load_channel ;; esac ;;
+  audio) case "${2:-}" in fetch|verify|import|profile) ;; *) load_channel ;; esac ;;
   *) load_channel ;;
 esac
 
@@ -349,7 +349,7 @@ if [ "$#" -gt 0 ]; then
       SUB="${1:-}"
       shift || true
       case "$SUB" in
-        fetch|verify|import)
+        fetch|verify|import|profile)
           run_backend audio "$SUB" "$@"
           ;;
         --help|-h|help|"")

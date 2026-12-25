@@ -1,5 +1,5 @@
 /**
- * File Description: Measures how much a music bed competes with narration (speech-band energy share and loudness swells) so the default scorer can choose beds by clarity, not by hash.
+ * File Description: Measures how much a music bed competes with narration (speech-band energy share and loudness swells), so the default scorer can choose beds by clarity, and where the music audibly ends, so the mixer can end a film on it.
  * Inputs and outputs: a cached music file (or 0.5 s RMS levels) -> a MusicProfile that is stored on the audio library manifest item.
  * Used by: backend/audioLibrary/cli.ts (`aideos audio profile`) and backend/audioLibrary/musicProfile.test.ts.
  */
@@ -22,6 +22,8 @@ const SWELL_HORIZON_WINDOWS = 16;
 const EDGE_WINDOWS = 6;
 /** Narration band: where the voice carries its consonants and vowels, so where a bed competes with it. */
 export const SPEECH_BAND_HZ = { low: 300, high: 3400 } as const;
+/** A track has ended once it stays this far under its own average level: what is left is a ring-out nobody hears under a mix. */
+export const ENDING_UNDER_AVERAGE_DB = 25;
 /** Floor that stands in for digital silence in a level window. */
 const SILENCE_DB = -90;
 
@@ -77,9 +79,17 @@ export function findSwells(levelsDb: number[]): MusicSwell[] {
   return swells;
 }
 
+// Returns where the music audibly ends: the end of the last window that is not far under the track's average level.
+export function musicEndSec(levelsDb: number[]): number {
+  if (levelsDb.length === 0) throw new Error("musicEndSec needs at least one level window");
+  const averageDb = 10 * Math.log10(levelsDb.reduce((sum, db) => sum + power(db), 0) / levelsDb.length);
+  const silentWindows = [...levelsDb].reverse().findIndex((db) => db >= averageDb - ENDING_UNDER_AVERAGE_DB);
+  return (levelsDb.length - silentWindows) * PROFILE_WINDOW_SEC;
+}
+
 // Builds the profile from the broadband and speech-band level windows of one track.
 export function profileFromLevels(broadbandDb: number[], speechBandDb: number[]): MusicProfile {
-  return { midrangeDb: midrangeShareDb(broadbandDb, speechBandDb), swells: findSwells(broadbandDb) };
+  return { midrangeDb: midrangeShareDb(broadbandDb, speechBandDb), swells: findSwells(broadbandDb), endSec: musicEndSec(broadbandDb) };
 }
 
 // Decodes a file into 0.5 s RMS level windows after an optional ffmpeg filter (a band limit).

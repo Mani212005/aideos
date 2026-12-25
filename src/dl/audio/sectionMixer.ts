@@ -45,6 +45,14 @@ export function lastSectionHeadroomFrames(fps: number, src: string): number {
   return LOSSY_SOURCE.test(src.split(/[?#]/)[0]) ? Math.round(LAST_SECTION_TAIL_HEADROOM_SEC * fps) : 0;
 }
 
+// Returns the source frames the final section may play: up to where the music audibly ends (`profile.endSec`) plus the headroom, so a silent tail in the file never becomes a silent ending. A track too short for that, and a section that plays a file of its own (`src`), keep the whole file.
+export function lastSectionTrackFrames(item: { durationSec: number; url: string | null; profile?: { endSec?: number } }, spanFrames: number, fps: number, src?: string): number {
+  const fileFrames = Math.floor(item.durationSec * fps);
+  if (src || item.profile?.endSec === undefined) return fileFrames;
+  const headroom = lastSectionHeadroomFrames(fps, item.url ?? "");
+  return Math.min(fileFrames, Math.max(Math.round(item.profile.endSec * fps), spanFrames) + headroom);
+}
+
 // Returns how many source frames the final section skips so a lossy track ends LAST_SECTION_TAIL_HEADROOM_SEC before the source does.
 export function lastSectionTrimFrames(trackFrames: number, spanFrames: number, fps: number, src: string): number {
   return Math.max(0, trackFrames - spanFrames - lastSectionHeadroomFrames(fps, src));
@@ -146,7 +154,7 @@ export function mixSections(soundtrack: Soundtrack, delivery: DeliveryTimeline):
     const to = last && section.to >= delivery.storyFrames / fps - 1 / fps
       ? delivery.totalFrames
       : Math.min(delivery.totalFrames, Math.round(section.to * fps) + Math.ceil(fadeOut / 2));
-    const trackFrames = Math.floor(item.durationSec * fps);
+    const trackFrames = last ? lastSectionTrackFrames(item, to - from, fps, section.src) : Math.floor(item.durationSec * fps);
     const src = section.src || soundtrackItemSrc(item);
     const trimBefore = last ? lastSectionTrimFrames(trackFrames, to - from, fps, src) : Math.round(section.offsetSec * fps);
     const available = trackFrames - trimBefore;

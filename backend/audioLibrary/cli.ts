@@ -148,7 +148,7 @@ export function registerAudioCommands(program: Command): void {
 
   audio
     .command("profile")
-    .description("Measure how much each cached music bed competes with narration (speech-band share and swells)")
+    .description("Measure how much each cached music bed competes with narration (speech-band share and swells) and where its music ends")
     .option("--item <id>", "profile a single music item by id")
     .option("--write", "store the measured profiles on the manifest (audio/library.json)")
     .action(async (options: { item?: string; write?: boolean }) => {
@@ -167,7 +167,7 @@ export function registerAudioCommands(program: Command): void {
         const profile = await measureMusicProfile(getAudioItemCachePath(item));
         measured.set(item.id, profile);
         const biggest = profile.swells.reduce((max, swell) => Math.max(max, swell.riseDb), 0);
-        console.log(`  [profiled] ${item.id.padEnd(16)} speech band ${profile.midrangeDb.toFixed(1)} dB, ${profile.swells.length} swells, largest +${biggest.toFixed(1)} dB`);
+        console.log(`  [profiled] ${item.id.padEnd(16)} speech band ${profile.midrangeDb.toFixed(1)} dB, ${profile.swells.length} swells, largest +${biggest.toFixed(1)} dB, music ends at ${profile.endSec} s of ${item.durationSec} s`);
       }
       if (!options.write) return;
       const file = getDefaultLibraryPath();

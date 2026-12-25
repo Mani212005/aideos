@@ -45,7 +45,8 @@
             "endSec": 181,
             "riseDb": 6.6
           }
-        ]
+        ],
+        "endSec": 230
       }
     },
     {
@@ -90,7 +91,8 @@
             "endSec": 140.5,
             "riseDb": 15.4
           }
-        ]
+        ],
+        "endSec": 133.5
       }
     },
     {
@@ -134,7 +136,8 @@
             "endSec": 186,
             "riseDb": 19.7
           }
-        ]
+        ],
+        "endSec": 220
       }
     },
     {
@@ -172,7 +175,8 @@
       "contentIdRisk": "low",
       "profile": {
         "midrangeDb": -13.5,
-        "swells": []
+        "swells": [],
+        "endSec": 228.5
       }
     },
     {
@@ -230,7 +234,8 @@
             "endSec": 244.5,
             "riseDb": 6.3
           }
-        ]
+        ],
+        "endSec": 251.5
       }
     },
     {
@@ -275,7 +280,8 @@
             "endSec": 30.5,
             "riseDb": 11.3
           }
-        ]
+        ],
+        "endSec": 221.5
       }
     },
     {
@@ -325,7 +331,8 @@
             "endSec": 89,
             "riseDb": 6.1
           }
-        ]
+        ],
+        "endSec": 223.5
       }
     },
     {
@@ -364,7 +371,8 @@
       "contentIdRisk": "low",
       "profile": {
         "midrangeDb": -7.3,
-        "swells": []
+        "swells": [],
+        "endSec": 133.5
       }
     },
     {
@@ -444,7 +452,8 @@
             "endSec": 62.5,
             "riseDb": 8.2
           }
-        ]
+        ],
+        "endSec": 87
       }
     },
     {
@@ -483,7 +492,8 @@
       "contentIdRisk": "low",
       "profile": {
         "midrangeDb": -9.7,
-        "swells": []
+        "swells": [],
+        "endSec": 92.5
       }
     },
     {
@@ -527,7 +537,8 @@
             "endSec": 95,
             "riseDb": 6.7
           }
-        ]
+        ],
+        "endSec": 97.5
       }
     },
     {
@@ -617,7 +628,8 @@
             "endSec": 133.5,
             "riseDb": 8.1
           }
-        ]
+        ],
+        "endSec": 143.5
       }
     },
     {
@@ -662,7 +674,8 @@
             "endSec": 11,
             "riseDb": 6.7
           }
-        ]
+        ],
+        "endSec": 113.5
       }
     },
     {
@@ -707,7 +720,8 @@
             "endSec": 82.5,
             "riseDb": 7.3
           }
-        ]
+        ],
+        "endSec": 105
       }
     },
     {
@@ -757,7 +771,8 @@
             "endSec": 31,
             "riseDb": 8.2
           }
-        ]
+        ],
+        "endSec": 93
       }
     },
     {
@@ -1430,7 +1445,7 @@
       "loudness": {
         "integratedLufs": -24.4,
         "truePeakDb": -0.6,
-        "lra": 0.0
+        "lra": 0
       },
       "roles": [
         "camera-push",
@@ -1465,7 +1480,7 @@
       "loudness": {
         "integratedLufs": -29.2,
         "truePeakDb": -2.9,
-        "lra": 0.0
+        "lra": 0
       },
       "roles": [
         "transition",
@@ -1500,7 +1515,7 @@
       "loudness": {
         "integratedLufs": -21.1,
         "truePeakDb": -1.4,
-        "lra": 0.0
+        "lra": 0
       },
       "roles": [
         "camera-pan",
@@ -1535,7 +1550,7 @@
       "loudness": {
         "integratedLufs": -30.8,
         "truePeakDb": -7.2,
-        "lra": 0.0
+        "lra": 0
       },
       "roles": [
         "camera-pull",
@@ -1568,8 +1583,8 @@
       "durationSec": 1.15,
       "loudness": {
         "integratedLufs": -19.8,
-        "truePeakDb": -1.0,
-        "lra": 0.0
+        "truePeakDb": -1,
+        "lra": 0
       },
       "roles": [
         "latch",
@@ -1604,7 +1619,7 @@
       "loudness": {
         "integratedLufs": -26.7,
         "truePeakDb": -1.2,
-        "lra": 0.0
+        "lra": 0
       },
       "roles": [
         "latch",
@@ -1639,8 +1654,8 @@
       "durationSec": 1.11,
       "loudness": {
         "integratedLufs": -21.9,
-        "truePeakDb": -0.0,
-        "lra": 0.0
+        "truePeakDb": 0,
+        "lra": 0
       },
       "roles": [
         "click",
@@ -1672,9 +1687,9 @@
       "bytes": 58022,
       "durationSec": 0.22,
       "loudness": {
-        "integratedLufs": -70.0,
+        "integratedLufs": -70,
         "truePeakDb": -5.8,
-        "lra": 0.0
+        "lra": 0
       },
       "roles": [
         "click"
@@ -1706,8 +1721,8 @@
       "durationSec": 1.15,
       "loudness": {
         "integratedLufs": -21.8,
-        "truePeakDb": 0.0,
-        "lra": 0.0
+        "truePeakDb": 0,
+        "lra": 0
       },
       "roles": [
         "impact"
@@ -1740,8 +1755,8 @@
       "durationSec": 1.1,
       "loudness": {
         "integratedLufs": -22.3,
-        "truePeakDb": -1.0,
-        "lra": 0.0
+        "truePeakDb": -1,
+        "lra": 0
       },
       "roles": [
         "transition",
