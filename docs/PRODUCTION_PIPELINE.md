@@ -107,6 +107,15 @@ Every final export, canvas or Cinema, ends in one step (`finishOutputs` in `back
 `completed` only when the gate calls every output finished. A draft prints what the gate would refuse.
 `skipVerify` drops the probe of a canvas video, never the gate.
 
+### Cinema portrait frames use the whole frame
+
+Owner decision 2026-12-25: a 9:16 Cinema reel keeps the platform HUD zones and the reel caption safe zone unchanged and
+still fills the frame. The caption card is 52 px text (at 1080 wide) at the bottom of the reel caption safe zone, entrance rise included.
+The subject fills the band from the top header down to the caption. Scene art with no text (the cartridge-swap workbench,
+or extra keybed rows) fills `y = 62%..100%` under the platform chrome instead of bare ground. Nothing key goes below 62%.
+`backend/cinema/portraitLayout.ts` places the caption and computes the bands; `backend/cinema/portraitLayout.test.ts`
+holds the rule.
+
 ### Cinema camera moves, music and effects
 
 - **Camera moves.** A shot's `camera` list declares `push`, `pull` or `pan` moves

@@ -19,6 +19,7 @@ import {
   type Rgb,
   type ScreenRect,
 } from "../craft/math3d";
+import { portraitCaptionPlacement, portraitLayoutBands } from "../portraitLayout";
 import { resolvePaletteColor } from "../schema";
 
 import type { CinemaSceneProgram } from "../sceneProgram";
@@ -225,16 +226,40 @@ function drawCartridge(
   stage.box([0, 0.68, 0.27], [2.38, 0.17, 0.135], colors.ink, { shine: 0.55 });
 }
 
-// Draws a tactile mechanical keyboard bed whose central output keycap depresses on cue.
+/** Workbench size in scene units: wide and deep enough to cover the portrait frame under every shot camera and pan, yet small enough
+ *  that no corner rotates behind the camera plane (dist 9.9-10.4), where the projection would fold the slab into a false diagonal. */
+const WORKBENCH = { width: 24, back: -6, front: 4.6, height: 3 } as const;
+
+// Draws the workbench every portrait shot stands on: a dark ground-tinted slab whose top carries the subject and runs under the
+// platform chrome to a lit front lip near the frame bottom, so the whole 9:16 frame is set while nothing key sits under the platform UI.
+function drawWorkbench(stage: CinemaStageBuilder, topY: number, ground: Rgb, ink: Rgb, opts: { shadowW?: number } = {}): void {
+  const { width, back, front, height } = WORKBENCH;
+  const depth = front - back;
+  stage.box([0, topY + height / 2, back + depth / 2], [width, height, depth], mixRgb(ground, ink, 0.58), { shine: 0 });
+  // Front lip catches a thin highlight so the bench edge reads as a physical surface, not a colour band.
+  stage.box([0, topY + 0.05, front], [width, 0.1, 0.1], mixRgb(ground, [1, 1, 1], 0.25), { shine: 0.9 });
+  stage.box([0, topY + height / 2, front + 0.02], [width, height - 0.1, 0.04], mixRgb(ground, ink, 0.78), { shine: 0.2 });
+  // Contact shadow under the subject so it sits on the bench instead of floating above it.
+  const shadowW = opts.shadowW ?? 5.0;
+  stage.box([0, topY - 0.012, 0.15], [shadowW, 0.012, 1.3], mixRgb(ground, ink, 0.86), { shine: 0.02 });
+}
+
+// Linearly mixes two RGB colours (t = 0 gives a, t = 1 gives b).
+function mixRgb(a: Rgb, b: Rgb, t: number): Rgb {
+  return [mix(a[0], b[0], t), mix(a[1], b[1], t), mix(a[2], b[2], t)];
+}
+
+// Draws a tactile mechanical keyboard bed whose central output keycap depresses on cue; extra rows below extend the bed to the frame bottom.
 function drawOutputKeybed(
   stage: CinemaStageBuilder,
   pressAmount: number,
   colors: { ink: Rgb; orange: Rgb; cream: Rgb },
+  extraRowsBelow = 0,
 ): void {
   const cols = 7;
   const rows = 9;
   const spacing = 1.24;
-  for (let iy = 0; iy < rows; iy++) {
+  for (let iy = 0; iy < rows + extraRowsBelow; iy++) {
     for (let ix = 0; ix < cols; ix++) {
       const xx = (ix - (cols - 1) / 2) * spacing;
       const yy = (iy - (rows - 1) / 2) * spacing;
@@ -268,11 +293,14 @@ function renderCartridgeSwapFrame(ctx: FrameContext, stage: CinemaStageBuilder, 
   const bg = paletteMap[palette] ?? resolvePaletteColor(paletteMap, palette);
   const colors = { cream, orange, cobalt, ink, slate, gold, silver };
 
-  // Keep focal 3D framing comfortably between the top eyebrow (y=205) and caption pill (y=1120), clear of the x=87% right rail.
+  // Portrait: the subject fills the band from under the eyebrow (y=240) down to the caption card at the bottom of the reel caption
+  // safe zone with a 12% longer lens than before 2026-12-25 (except the printer and keycap shots, which already span their band),
+  // clear of the x=87% right rail; the workbench or extra keybed rows fill the frame below it.
   const wide = stage.refWidth > stage.refHeight;
   const center = wide ? stage.refWidth / 2 : 505;
-  const lens = wide ? 0.45 : 1;
-  const defaultFocal: ScreenRect = wide ? { x: center - 370, y: 130, width: 740, height: 710 } : { x: 140, y: 270, width: 740, height: 755 };
+  const lens = wide ? 0.45 : 1.12;
+  const subjectBottom = wide ? 840 : portraitLayoutBands(stage.refWidth, stage.refHeight).subjectBottom;
+  const defaultFocal: ScreenRect = wide ? { x: center - 370, y: 130, width: 740, height: 710 } : { x: 140, y: 240, width: 760, height: subjectBottom - 240 };
   stage.setFocalRect(defaultFocal);
 
   switch (ctx.shot.id) {
@@ -280,7 +308,8 @@ function renderCartridgeSwapFrame(ctx: FrameContext, stage: CinemaStageBuilder, 
       const feed = snap((u + 0.05) / 1.15);
       stage.cam({
         bg,
-        zoom: lens * (0.68 - 0.03 * smoothstep(u / 1.8)),
+        // The printer and its receipt already span the eyebrow-to-caption band in portrait, so this shot keeps the unscaled lens.
+        zoom: (wide ? lens : 1) * (0.68 - 0.03 * smoothstep(u / 1.8)),
         rx: 0.12,
         ry: 0.1 - 0.03 * u,
         rz: -0.09 + 0.03 * u,
@@ -292,6 +321,7 @@ function renderCartridgeSwapFrame(ctx: FrameContext, stage: CinemaStageBuilder, 
         cutFlash: ctx.cutFlash,
         timeSec: t,
       });
+      if (!wide) drawWorkbench(stage, 2.4, bg, ink, { shadowW: 3.2 });
       drawThermalPrinter(stage, feed, colors);
       stage.text("@SUPPORT TICKET", { x: center, y: wide ? 105 : 198, h: 32, maxWidth: 720, color: cream, alpha: snap(u / 0.32) });
       break;
@@ -313,14 +343,16 @@ function renderCartridgeSwapFrame(ctx: FrameContext, stage: CinemaStageBuilder, 
         ry: 0.14 - 0.05 * u,
         rz: -0.14 + 0.04 * u,
         cx: center,
-        cy: wide ? 435 : 590,
+        cy: wide ? 435 : 600,
         dist: 10.4,
         dof: 1.9,
         focus: 0.15,
         cutFlash: ctx.cutFlash,
         timeSec: t,
       });
+      // The dock rises into frame; in portrait its workbench rises with it so the dock never passes through the bench top.
       stage.withTransform([0, 2.8 * (1 - dockEnter), 0], IDENTITY_MAT3, () => {
+        if (!wide) drawWorkbench(stage, 3.74, bg, ink);
         drawBaseDock(stage, seated ? orange : null, colors);
       });
       stage.withTransform([0, cartY, 0], rotXYZ(0, cartTilt, 0), () => {
@@ -337,7 +369,8 @@ function renderCartridgeSwapFrame(ctx: FrameContext, stage: CinemaStageBuilder, 
 
       stage.cam({
         bg,
-        zoom: lens * (0.98 - 0.08 * u),
+        // The output keycap already spans the frame width in portrait, so this shot keeps the unscaled lens; extra rows fill below.
+        zoom: (wide ? lens : 1) * (0.98 - 0.08 * u),
         rx: -0.52,
         ry: 0.22,
         rz: -0.13 + 0.03 * u,
@@ -349,7 +382,7 @@ function renderCartridgeSwapFrame(ctx: FrameContext, stage: CinemaStageBuilder, 
         cutFlash: ctx.cutFlash,
         timeSec: t,
       });
-      drawOutputKeybed(stage, press, colors);
+      drawOutputKeybed(stage, press, colors, wide ? 0 : 6);
       stage.text("@OUTPUT 01 / TAG", { x: center, y: wide ? 105 : 205, h: 32, maxWidth: 720, color: orange, alpha: snap(u / 0.3) });
       break;
     }
@@ -381,6 +414,7 @@ function renderCartridgeSwapFrame(ctx: FrameContext, stage: CinemaStageBuilder, 
         cutFlash: ctx.cutFlash,
         timeSec: t,
       });
+      if (!wide) drawWorkbench(stage, 3.74, bg, ink);
       drawBaseDock(stage, isSeated ? cobalt : null, colors);
 
       // Outgoing orange BILLING cartridge lifts out of the socket and clears cleanly to the left below the eyebrow.
@@ -415,6 +449,8 @@ function renderCartridgeSwapFrame(ctx: FrameContext, stage: CinemaStageBuilder, 
         timeSec: t,
       });
 
+      if (!wide) drawWorkbench(stage, 2.02, bg, ink, { shadowW: 3.8 });
+
       // Show the identical support ticket cleanly above-left with generous clearance below the eyebrow.
       stage.withTransform([-0.92, -0.96, -0.08], rotXYZ(0, 0.12, -0.05), () => {
         stage.box(ZERO_VEC3, [1.44, 1.84, 0.034], cream, { tex: "paper", shine: 0.12 });
@@ -430,17 +466,17 @@ function renderCartridgeSwapFrame(ctx: FrameContext, stage: CinemaStageBuilder, 
     }
   }
 
-  // Burn in the timed phrase caption strictly above y=62% (1190px) and clear of the x=87% right action rail (940px).
+  // Burn in the timed phrase caption: portrait frames use the shared reel caption safe zone (bottom edge at most 60%, entrance rise
+  // included, clear of the x=84% action rail); widescreen keeps its centred lower band.
   if (ctx.activeCaption) {
     const capAge = ctx.timeSec - ctx.activeCaption.startSec;
     const customCaptionY = typeof ctx.shot.manifest.params?.captionY === "number" ? ctx.shot.manifest.params.captionY : undefined;
+    const placement = wide
+      ? { x: center, y: 929, maxHeight: 42, maxWidth: 660, padX: 52, padY: 32 }
+      : portraitCaptionPlacement(stage.refWidth, stage.refHeight);
     stage.caption(`cap:${ctx.activeCaption.id}`, {
-      x: wide ? center : 500,
-      y: customCaptionY ?? (wide ? 929 : 1122),
-      maxHeight: 42,
-      maxWidth: 660,
-      padX: 52,
-      padY: 32,
+      ...placement,
+      y: customCaptionY ?? placement.y,
       bgColor: ink,
       textColor: cream,
       age: capAge,
