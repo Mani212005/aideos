@@ -1,4 +1,4 @@
-# File Description: Pull request and main CI. A first changes job classifies changed files, static, unit and journeys run `bun scripts/ci.ts <job>` (journeys as three parallel shards), lavapipe checks the Vulkan stage against the CPU, and all-green provides one required status. AIDEOS_TOOLCHAIN selects bun or npm for the JavaScript jobs.
+# File Description: Pull request and main CI. A first changes job classifies changed files, static, unit and journeys run `bun scripts/ci.ts <job>` (unit as two and journeys as four parallel shards), lavapipe checks the Vulkan stage against the CPU, and all-green provides one required status. AIDEOS_TOOLCHAIN selects bun or npm for the JavaScript jobs.
 # Inputs and outputs: pull requests, pushes to main, manual runs (optional toolchain input), the AIDEOS_TOOLCHAIN repository variable -> changed files analysis, job results, a timing table in each job summary, failing frames and reports as artifacts.
 # Used by: GitHub Actions. Documented in docs/CI.md.
 name: CI
@@ -79,10 +79,15 @@ jobs:
             bun scripts/ci.ts static
           fi
 
+  # Like the journeys below, each leg runs a disjoint, deterministic share of the test files and checks (scripts/ciJourneyShards.ts).
   unit:
-    name: unit
+    name: unit (shard ${{ matrix.shard }}/${{ strategy.job-total }})
     runs-on: ubuntu-24.04
     timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -119,9 +124,9 @@ jobs:
       - name: Unit and feature tests
         run: |
           if [ "$AIDEOS_TOOLCHAIN" = npm ]; then
-            npx tsx scripts/ci.ts unit
+            npx tsx scripts/ci.ts unit --shard ${{ matrix.shard }}/${{ strategy.job-total }}
           else
-            bun scripts/ci.ts unit
+            bun scripts/ci.ts unit --shard ${{ matrix.shard }}/${{ strategy.job-total }}
           fi
 
   lavapipe:
@@ -177,7 +182,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3]
+        shard: [1, 2, 3, 4]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
