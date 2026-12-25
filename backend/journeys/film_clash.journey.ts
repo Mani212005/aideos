@@ -244,6 +244,26 @@ journey("Rebuild: a design that changes the scene the owner changed is refused i
   }, DESIGNED);
 });
 
+journey("Rebuild: a film from before edits were recorded names everything the design replaces and keeps a copy", async () => {
+  await withTwoWriters("rebuild-old", async (desk) => {
+    assert.ok((await desk.agentRebuilds((design) => design)).passed);
+    const design = path.join(path.dirname(desk.filmFile), "design");
+    for (const file of ["unedited-film.json", "status.json"]) fs.rmSync(path.join(design, file));
+    const designed = onDisk(desk.filmFile).scene!.camera!;
+    const camera = { ...designed, keyframes: designed.keyframes.map((pose, i) => (i === 2 ? { ...pose, zoom: 1.05 } : pose)) };
+    await desk.ownerSaves((film) => ({ ...inScene(film, "beat-02", { blocks: heading("The owner's heading") }), title: "The owner's title", scene: { ...film.scene!, camera } }));
+    const owners = onDisk(desk.filmFile);
+
+    const again = await desk.agentRebuilds((spec) => designHeading(spec, DESIGNED_SCENE, "Check all five together"));
+    assert.ok(again.passed, again.said);
+    const film = onDisk(desk.filmFile);
+    assert.equal(film.title, "The owner's title", "a design never writes the title, so this is surely an edit");
+    assert.deepEqual(film.scene!.camera, designed);
+    assert.match(again.said, /cannot tell.*the camera moves.*scene beat-02 \(what it shows\)/, "what may have been an edit is named");
+    assert.deepEqual(onDisk(path.join(design, "before-rebuild.json")), owners, "and the film as it was is kept");
+  }, DESIGNED);
+});
+
 journey("Rebuild: a scene the owner cut in the Studio stays cut, and artwork timed to the uncut film is refused", async () => {
   await withTwoWriters("rebuild-cut", async (desk) => {
     assert.ok((await desk.agentRebuilds((design) => design)).passed);

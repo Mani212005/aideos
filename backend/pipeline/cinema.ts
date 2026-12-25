@@ -18,6 +18,7 @@ import { loadCinemaScene } from "../cinema/sceneProgram";
 import { loadCinemaManifest, loadTimedWords, prepareNarration } from "../cinema/runner";
 import { cinemaInputs } from "../reelCut/store";
 import { gateCinemaDraft } from "../exportGate";
+import { filmGuide } from "../filmGuide";
 import { inputNeeded } from "./runMachine";
 import type { ProductionFormat } from "./types";
 
@@ -65,6 +66,10 @@ export function cinemaBrief(pkg: string, formats: ProductionFormat[], preset?: C
   const file = path.join(pkg, "cinema/BRIEF.md");
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, `# Cinema authoring brief
+
+${filmGuide()}
+
+## This film
 
 Read ../script.md and ../voiceover_words.json. Listen to ../voiceover.wav.
 Author manifest.json using aideos.cinema/1 and a scene ID.

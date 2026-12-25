@@ -3,8 +3,7 @@
 A shot made with a picture or video model needs a composition: where each figure stands, where the light falls and how
 the camera moves. The blocking kit gives the connected agent that composition as a grey-box 3D render. The agent writes a
 small JSON scene, aideos draws it with three.js in headless Chrome, and the agent gives the reference frames to its own
-image tool. aideos draws only the grey boxes; it calls no image service, no video service and no network
-(see `docs/GOOD_VIDEO.md`, "Where pictures come from").
+image tool. aideos draws only the grey boxes; it calls no image service, no video service and no network.
 
 ```
 agent writes scene.json  ->  aideos blocking render  ->  videos/<film>/blocking/<name>-<hash>/

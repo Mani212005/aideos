@@ -426,8 +426,7 @@ bun run backend -- direct "Why attention scales quadratically" --broll --formats
 ```
 
 `aideos direct "<prompt>"` does the same from the CLI launcher. Both stop at a draft after `assemble`;
-add `--final-export` only when the user explicitly asked for the final mp4s. See docs/DIRECTOR_GUIDE.md section 4
-for the details; the plan is always model-driven, so there is no canned screenplay in the path.
+add `--final-export` only when the user explicitly asked for the final mp4s. The plan is always model-driven, so there is no canned screenplay in the path.
 
 ## Narration
 
@@ -459,13 +458,13 @@ any silence strictly inside a sentence exceeds `0.35 s`, and (2) `checkNarration
 (`backend/narrationPronunciation.ts`, `backend/narrationTranscribe.py`) transcribes the final WAV offline with local
 Whisper (`$AIDEOS_STT_PYTHON` or `python3`; headless build hosts have no audio output, so offline speech recognition is
 how every lexicon word is verified before delivery) and fails with `PronunciationCheckError` if any lexicon word is
-misheard or missing (a missing local Whisper engine fails plainly naming `AIDEOS_STT_PYTHON`; `AIDEOS_PRONUNCIATION_CHECK=off`
+misheard or missing, or any script line is missing, cut off or said twice, when a second listen to just that line agrees (see [NATURAL_NARRATION.md](NATURAL_NARRATION.md); a missing local Whisper engine fails plainly naming `AIDEOS_STT_PYTHON`; `AIDEOS_PRONUNCIATION_CHECK=off`
 turns the check off and is recorded as `disabled`; the speechless tone backend is recorded as `not_applicable`). Cleanup that
 changes the narration length by more than 0.05 s fails, and the narration is published to `voiceover.wav` only after cleanup
 and both checks pass; the Studio `/api/generate-voiceover` route runs the same `verifyAndPublishNarration` step and returns its
 `cleanup`, `flowCheck` and `pronunciationCheck` reports in the 200 response (and in `narration.json` for the cloned voice). The
 default pause is 170 ms between narration segments and 750 ms before a segment that opens a new
-chapter (the [house pace](GOOD_VIDEO.md#house-pace) gaps, `HOUSE_PACE` in `src/dl/pacingProfile.ts`). For tagged screenplays, chapter boundaries are inferred from narration-bearing sections;
+chapter (the house pace gaps, `HOUSE_PACE` in `src/dl/pacingProfile.ts`). For tagged screenplays, chapter boundaries are inferred from narration-bearing sections;
 scene-film voiceover beats can provide chapter names explicitly. Both pause lengths and explicit
 chapter-start flags can be overridden through the audio options. The longer chapter breath gives
 later music changes room to land between spoken lines. The assembled audio is then normalized to
@@ -528,7 +527,7 @@ film narrated by another voice is not built or rendered. Only the captain may al
 
 Other backends exist only for the captain's explicit choice. Kokoro-82M runs locally through ONNX with no
 API key and is configured with a default pace multiplier of 1.05 (`DEFAULT_KOKORO_SPEED`:
-the smallest 0.05 step whose fixture take clears the [house pace](GOOD_VIDEO.md#house-pace) wpm floor, measured; `AIDEOS_TTS_SPEED` or `--speed` overrides);
+the smallest 0.05 step whose fixture take clears the house pace wpm floor, measured; `AIDEOS_TTS_SPEED` or `--speed` overrides);
 `AIDEOS_TTS` or the `ttsBackend` option pins `kokoro`, `google`, `say` or the offline `tone`
 placeholder instead. A backend without its own speaking-rate setting (`vcd`, `google`, `say`, `tone`) is
 re-paced to the house narration rate line by line with a pitch-preserving time-stretch (`timeStretch` in
@@ -639,6 +638,7 @@ replaces the previous choices, and `--no-resume` with no object starts from the 
   "background": "textured",
   "cta": "off",
   "chapterRail": "off",
+  "cutOnBeat": "on",
   "formats": ["long"]
 }
 ```
@@ -656,6 +656,8 @@ missing enabled music and effects. An explicit off choice is checked against the
 Select a plain ground with `{ "plain": "Your reason for a solid ground." }`. A textured ground uses
 the existing texture and coverage check. An omitted CTA uses the shared settings. Selecting
 `cta: "off"` delivers the story without extra CTA frames. `formats` accepts `long`, `reel`, or both.
+`cutOnBeat: "on"` moves scene cuts to the beat of the music where the voice leaves room; it is off by
+default ([Cutting on the beat](AUDIO_LIBRARY.md#cutting-on-the-beat)).
 
 Run `aideos all-check <slug>` to review the selected outputs (round order: [REVIEW.md](REVIEW.md#3-the-whole-check-in-your-own-agent-session-aideos-all-check), step 4). Reviews of an explicitly disabled
 caption track verify the native render sidecar against the film and the complete MP4. Gemini also
@@ -672,9 +674,10 @@ The Studio, the command line, the pipeline and agents all write `videos/<slug>/f
 - **A planned edit counts the timeline as one part** (`planned: true`). Its times were chosen on the old timeline, so any other change to shots, clips, captions or sound is a clash. The MCP tool `aideos_edit_film` works this way: it answers `applied: false` with `code: "stale_revision"`, or applies the edit and says in `warnings` what someone else changed.
 - **The Studio routes that take a film take its `baseRev` too** and answer 409 `stale_revision` with the film on disk.
 - **The file is swapped in whole**, by a temporary file and a rename, so a reader or a crash never meets half a film.
-- **A rebuild and a rerun keep every edit.** `aideos design build`, the MCP build tool and a rerun of the pipeline make the film anew from its script and design. `design/unedited-film.json` holds the film as AIDeos would have it if nobody had edited it. `backend/filmEdits.ts` compares that with the film on disk and puts every difference back into the new film, also one saved while the run was working. Writes that are AIDeos's own work say so with `generated: true`; every other write counts as an edit.
+- **A rebuild and a rerun keep every edit.** `aideos design build`, the MCP build tool and a rerun of the pipeline make the film anew from its script and design. `design/unedited-film.json` holds the film as AIDeos would have it if nobody had edited it. `backend/filmEdits.ts` compares that with the film on disk and puts every difference back into the new film, also one saved while the run was working. Writes that are AIDeos's own work say so with `generated: true`; every other write counts as an edit. Music AIDeos chose and cuts it moved to the beat are its own work whoever switched them on: they are taken out before the comparison and worked out again.
 - **A clash stops the build or the run.** When the script or the design now changes the same thing as an edit, nothing is written, and the message names the scene and shows both versions. A cut in the Studio clashes with artwork that is timed to the film before the cut.
-- A film made before this record existed is compared with `design/base-film.json`. What a scene shows cannot be told from the old design there: the new design replaces it, the message lists those scenes, and the film as it was is kept in `design/before-rebuild.json`.
+- A film made before this record existed is compared with `design/base-film.json`. What a design writes (what a scene shows and its layout, the artwork, the camera moves, which music and effects play) cannot be told from an edit there: the new design replaces it, the message names everything it replaced, and the film as it was is kept in `design/before-rebuild.json`. The loudness of the mix stays, because no design writes it. After the first rebuild or rerun the film has its record, and nothing has to be guessed again.
+- When the folder of a film was deleted, its generated copy in `src/dl/films/` does not count: a film made again under that name starts fresh.
 - An all-check round that scored lower does not roll the film back when someone edited it while the round ran.
 
 ESLint refuses a `film.json` path outside the store. `LEGACY_FILM_PATHS` in `eslint.config.mjs` lists the files that still

@@ -169,9 +169,7 @@ export const characterSpecSchema = z.strictObject({
 });
 
 export type CharacterSpec = z.infer<typeof characterSpecSchema>;
-export type CharacterSpecInput = z.input<typeof characterSpecSchema>;
 export type CharacterPart = z.infer<typeof partSchema>;
 export type MirrorGroup = z.infer<typeof mirrorGroupSchema>;
 export type FaceSpec = CharacterSpec["face"];
 export type ExpressionPreset = CharacterSpec["expressions"][string];
-export type FaceCommand = z.infer<typeof pathCommand>;

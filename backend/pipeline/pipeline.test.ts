@@ -35,6 +35,9 @@ import { parseFilm } from "../../src/dl/schema";
 import { buildCaptionsVtt, splitScriptIntoSegments, type ProduceAudioResult, type SegmentAudioInfo, type WordInfo } from "../audio";
 import { deriveShotDurations, distributeWordTimings, encodeWav, type AssembledSegment } from "../pcm";
 import { PCM_SAMPLE_RATE } from "../tts";
+import { applyEditProgram } from "../editPlanner/interpreter";
+import { editProgramSchema } from "../editPlanner/schema";
+import { convertFilmToLayeredFilm, convertLayeredFilmToFilm } from "../../src/dl/convertFilm";
 import { clearMockShotVisualHandler, heuristicShotVisualSelection, setMockShotVisualHandler } from "../jev";
 import type { LookPlan } from "../lookPlan/schema";
 import { buildDesign, readCheckedLookPlan } from "../designSpec/build";
@@ -802,6 +805,51 @@ test("runProduction: a rerun keeps an edit the owner saved before it started and
     assert.equal(film.title, "Saved before the rerun");
     assert.equal(film.shots[lastShot].scriptText, "Saved during the rerun.");
     assert.ok(film.scene, "the design is in the film as well");
+  } finally { cleanProbe(slug); }
+});
+
+test("runProduction: a rerun of a film with chosen music that was cut in the Studio keeps the cut and does not take its own measurements for an edit", async () => {
+  const slug = `probe-rerun-music-${Date.now().toString(36)}`;
+  try {
+    const request = inlineRequest(slug);
+    await runProduction(request);
+    writeProbeDesign(slug);
+    await runProduction(request);
+    // Chosen music, and no record of edits, as in a film made before AIDeos kept one.
+    const { defaultScore: _generated, ...chosen } = readFilm(slug)!.soundtrack!;
+    writeFilm(slug, { ...readFilm(slug)!, soundtrack: { ...chosen, mix: { ...chosen.mix, duckDb: -26 } } }, { owner: true });
+    fs.rmSync(path.join(VIDEOS_DIR, slug, "design/unedited-film.json"));
+    const film = readFilm(slug)!;
+    const cut = applyEditProgram(convertFilmToLayeredFilm(film), editProgramSchema.parse([{ op: "trim_range", fromSec: 0.5, toSec: 1 }]));
+    assert.deepEqual(cut.rejected, []);
+    const owners = writeFilm(slug, convertLayeredFilmToFilm(cut.film, film), { owner: true });
+    assert.notEqual(owners.soundtrack!.speechSource, film.soundtrack!.speechSource, "the cut must change what is measured");
+
+    await runProduction({ ...request, force: ["look"], stopAfter: "look" });
+    const after = readFilm(slug)!;
+    assert.deepEqual(after.shots.map(({ id, dur }) => ({ id, dur })), owners.shots.map(({ id, dur }) => ({ id, dur })));
+    assert.deepEqual(after.soundtrack!.sections, owners.soundtrack!.sections);
+    assert.equal(after.soundtrack!.mix.duckDb, -26);
+  } finally { cleanProbe(slug); }
+});
+
+test("runProduction: a film whose folder was deleted is made anew under the same name", async () => {
+  const slug = `probe-rerun-deleted-${Date.now().toString(36)}`;
+  try {
+    const request = inlineRequest(slug);
+    await runProduction(request);
+    writeProbeDesign(slug);
+    await runProduction(request);
+    writeFilm(slug, { ...readFilm(slug)!, title: "The title of the deleted film" }, { owner: true });
+    // The generated copy of a film lies outside its folder, so it outlives the film.
+    fs.rmSync(path.join(VIDEOS_DIR, slug), { recursive: true });
+    assert.ok(fs.existsSync(path.join(FILMS_DIR, `${slug}.ts`)));
+
+    const again = await runProduction(request);
+    assert.equal(again.status, "needs_look", JSON.stringify(again.warnings));
+    const film = JSON.parse(fs.readFileSync(path.join(VIDEOS_DIR, slug, "film.json"), "utf8")) as { title: string };
+    assert.notEqual(film.title, "The title of the deleted film", "a deleted film is gone, with what was edited in it");
+    assert.doesNotMatch(JSON.stringify(again.warnings), /before AIDeos kept a record/);
   } finally { cleanProbe(slug); }
 });
 

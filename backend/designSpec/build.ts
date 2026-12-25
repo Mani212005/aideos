@@ -35,6 +35,7 @@ import { formatIssues } from "../../src/dl/characters/validate";
 import type { CharacterSpec } from "../../src/dl/characters/schema";
 import { loadCharacter } from "../characters/library";
 import { resolveSoundtrack } from "./soundtrack";
+import { setBeatCuts, wantsBeatCuts, withoutBeatTiming } from "../beatTiming/record";
 import { filmDifferences } from "../filmAcceptance/machine";
 import { filmEditState } from "../filmAcceptance/store";
 import { readReelFilm, writeReelFilm } from "../reelCut/store";
@@ -179,15 +180,10 @@ function onCurrentNarration(base: Film, current: Film): Film {
   };
 }
 
-// Says which scenes a build without a record of the last one replaced, because their old content may have been an edit.
-function unsureNotes(filmId: string, remade: RemadeFilm, current: Film): string[] {
-  if (!remade.guessed) return [];
-  const replaced = remade.film.shots.filter((shot) => {
-    const before = current.shots.find((one) => one.id === shot.id);
-    return before && JSON.stringify(before.blocks) !== JSON.stringify(shot.blocks);
-  }).map((shot) => shot.id);
+// Says what a build without a record of the last one replaced, because the old version may have been an edit.
+function unsureNotes(filmId: string, { replaced }: RemadeFilm): string[] {
   if (replaced.length === 0) return [];
-  return [`This film was last built before AIDeos kept a record of edits, so it cannot tell whether what these scenes showed was the old design or an edit: ${replaced.join(", ")}. The new design replaced it. The film as it was is in videos/${filmId}/${BEFORE_REBUILD}.`];
+  return [`This film was last built before AIDeos kept a record of edits, so it cannot tell whether these were the old design or an edit: ${replaced.join(", ")}. The new design replaced them. The film as it was is in videos/${filmId}/${BEFORE_REBUILD}.`];
 }
 
 // Builds a film's design from its spec and writes the film only when the design check passes.
@@ -239,12 +235,13 @@ export function buildDesign(filmId: string, source: DesignSource = "agent", opti
   let film: Film;
   let buildFilm: Film;
   try {
-    const activeFilm = parseFilm(stored.film);
+    const activeFilm = withoutBeatTiming(parseFilm(stored.film));
     const baseFilm = onCurrentNarration(parseFilm(JSON.parse(fs.readFileSync(baseFile, "utf8"))), activeFilm);
     film = carryCaptionPlacement(activeFilm, baseFilm, { owner: false });
     const chosen = boundTheme(activeFilm);
     buildFilm = {
-      ...baseFilm,
+      // The switch in the Studio lives on the open film, which the saved base may predate.
+      ...setBeatCuts(baseFilm, wantsBeatCuts(activeFilm)),
       theme: activeFilm.theme,
       ...(chosen ? { accent: chosen.accent } : {}),
       soundtrack: baseFilm.soundtrack?.defaultScore ? undefined : baseFilm.soundtrack,
@@ -372,7 +369,7 @@ export function buildDesign(filmId: string, source: DesignSource = "agent", opti
     ], report.findings);
     return record(filmId, { ...status, clashes });
   }
-  const notes = unsureNotes(filmId, remade, stored.film);
+  const notes = unsureNotes(filmId, remade);
   if (remade.kept.length > 0) {
     // An edit may break a rule on its own, and that is its maker's choice. Only a fault that the edits and this design make together stops the build.
     const faults = (film: Film) => checkFilmDesign(film, checkContext).findings.filter((finding) => finding.severity === "error");
@@ -409,7 +406,8 @@ export function buildDesign(filmId: string, source: DesignSource = "agent", opti
         const reelWords: TimedWord[] = fs.existsSync(reelWordsFile) ? (JSON.parse(fs.readFileSync(reelWordsFile, "utf8")).words ?? []) : [];
         const reelCues = createCues(narrationTimingForFilm(reelFilm, reelWords), reelFilm.fps);
         const reelSoundtrack = resolveSoundtrack(spec.soundtrack, reelCues, reelFilm, "reel");
-        writeReelFilm(filmId, { ...reelFilm, soundtrack: reelSoundtrack });
+        // Cuts on the beat fit the music they were moved to, so such a reel is left alone; a changed design makes it stale and the reel stage builds it again.
+        if (!reelFilm.beatTiming) writeReelFilm(filmId, { ...reelFilm, soundtrack: reelSoundtrack });
       }
     } catch {
       // Don't fail the long design build if reel is mid-edit
