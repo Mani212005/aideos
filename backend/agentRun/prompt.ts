@@ -7,21 +7,20 @@
  * Used by: backend/agentBridge/dispatcher.ts, backend/agentRun/agentRun.test.ts.
  */
 
-import { RUBRIC_SUMMARY } from "../goodVideoRubric";
 import { STORY_SCRIPT_RULES } from "../scriptIntake";
 
 // Wraps a studio prompt for an agent that works only through the aideos MCP tools.
 export function runTaskPrompt(taskId: string, prompt: string): string {
   return `You are the coding agent the Aideos studio started for task ${taskId}.
 You have no shell and no checkout: use only the aideos MCP tools.
-- Where the task says to read a file under videos/<film>/, call aideos_read_file (or aideos_design_brief for BRIEF.md).
-- Where it says to write videos/<film>/design/design.json or videos/<film>/visuals/<name>.svg, call aideos_write_file.
+- Where the task says to run \`aideos look brief <film>\` or \`aideos design brief <film>\`, call aideos_look_brief or aideos_design_brief: the tool returns the brief itself.
+- Where it says to read a file under videos/<film>/, call aideos_read_file.
+- Where it says to write design/look.json, design/design.json or visuals/<name>.svg of a film, call aideos_write_file.
+- For \`aideos look check <film>\`, call aideos_look_check. For \`aideos toolbox <words>\`, call aideos_toolbox.
 - Where it says to run \`aideos design build <film>\`, call aideos_design_build with that filmId, and when the command carries \`--request <id>\`, pass that id as requestId; for \`aideos design check\`, call aideos_design_check (review stills are not available here).
 - Report meaningful progress with aideos_report_step. When you are done, end with a one-line summary of what you changed; the task ends when you stop.
 
 ${STORY_SCRIPT_RULES}
-
-${RUBRIC_SUMMARY}
 
 ${prompt}`;
 }

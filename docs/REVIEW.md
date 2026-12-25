@@ -39,20 +39,19 @@ moments behind each failed criterion. The schema is `ReviewReport` in `backend/r
 
 | # | Criterion (gate in bold) | Measured from | Pass when |
 |---|---|---|---|
-| 1 | **One persistent stage** | pixels (ink layout correlation with 2 s earlier, stage-clear events; on a light ground the caption card is left out of the stage ink, ink is read against the story ground and the end card is not measured) and film data (beats that keep the previous elements on stage) | median correlation >= 0.65, <= 2.2 stage clears per 30 s (explainer window; a declared launch film uses the [kinetic launch profile](#kinetic-launch-stage-profile-opt-in)), >= 60% of beat boundaries keep their elements |
-| 2 | Carry-over with transformation | film data only: an element stays across a beat boundary and is transformed | >= 1 per 17 s |
-| 13 | Look plan adherence | when `design/look.json` is available, scene motion, carried objects, camera poses, device spacing and stage treatment are checked against the plan as a non-gate score; on a character film each planned performance is checked by its evaluated contact frame against its decisive word (anticipation may start earlier, no clip at the cue is needed), its character id and version, and its actor and prop on stage in this output | all planned shots follow the plan; this rendered-output score remains non-gating until calibrated on the proof and two or three more films. Design build acceptance is a separate gate; see [Production pipeline](PRODUCTION_PIPELINE.md#look-and-design-delivery) |
+| 1 | **No blank or broken frames** (key `persistent-stage`) | pixels: stretches where the picture is one flat colour; layout correlation, stage clears and kept elements are measured and never judged | no blank stretch of 1 s or longer; a film whose plan sets a free tempo may go dark on purpose |
+| 13 | Look plan adherence | when `design/look.json` is available, scene motion, carried objects, camera poses and stage treatment are checked against the plan as a non-gate score; on a character film each planned performance is checked by its evaluated contact frame against its decisive word (anticipation may start earlier, no clip at the cue is needed), its character id and version, and its actor and prop on stage in this output | all planned shots follow the plan; this rendered-output score remains non-gating until calibrated on the proof and two or three more films. Design build acceptance is a separate gate; see [Production pipeline](PRODUCTION_PIPELINE.md#look-and-design-delivery) |
 | 3 | Cues aimed at spoken words | film clips against word timings, compared with chance; declared Three performances contribute their evaluated contact events | clip starts and performance contacts land on word starts clearly more often than chance |
-| 4 | **Camera that does something** | film data only (the solved framing of each shot, or a scene camera track) | >= 1 move per 17 s, none faster than 20% of the frame width per second (a scene camera also fails the design check on a zoom jump over 0.8% a frame or a pan acceleration over 0.3 widths per second squared) |
+| 4 | **Camera the eye can follow** | film data only (the solved framing of each shot, or a scene camera track) | no move faster than 20% of the frame width per second (a scene camera also fails the design check on a zoom jump over 0.8% a frame or a pan acceleration over 0.3 widths per second squared); a camera that stays still passes |
 | 5 | **Captions at placed position (default bottom)** | OCR of full-resolution frames every 2 s; captions are read by a second pass over the caption region alone (declared card, else the format default band), redrawn as text against its local background so a card reads on a light or dark ground, and caption words must also meet the 3:1 contrast floor | caption band in its declared rectangle (widescreen: bottom quarter `y > 75%`; 9:16 reel: platform safe zone `REEL_CAPTION_SAFE_ZONE`, `y 40-60%`, `x 6-84%`) in >= 60% of narrated moments, <= 2 lines, words match the narration |
 | 6 | **Readability** | OCR box height (normalised to a 1080 short side) and pixel contrast | <= 58% of words under 18 px, <= 10% under 3:1 contrast |
 | 7 | **No overlap or clipping** | OCR boxes overlapping, text inside the edge margin, canvas node overlap | <= 10% of sampled frames affected |
 | 8 | **Audio sync** | audio vs video length, film length, shot boundaries vs word timings | lengths within 0.1 s, no shot boundary through a spoken word |
-| 9 | Pacing | compiled stage motion plus frame difference (static holds, and hard cuts: a jump at least twice as large as the frames beside it, so camera moves and pops do not count), word timings or silence (dead air, pace), film shot lengths (mean beat) | house pace: no story hold over 2.5 s, <= 2.4 hard cuts per minute, no pause over 0.6 s, 145 to 215 wpm, mean beat at most 10 s (shorter is fine) |
+| 9 | Pacing | compiled stage motion plus frame difference (static holds, and hard cuts: a jump at least twice as large as the frames beside it, so camera moves and pops do not count), word timings or silence (dead air, pace), film shot lengths (mean beat) | house pace: no story hold over 2.5 s, <= 2.4 hard cuts per minute away from the start of a beat or a declared cut, no pause over 0.6 s, 145 to 215 wpm, mean beat at most 10 s (shorter is fine); a film whose plan sets a free tempo (`production.tempo: "free"`) is judged on its stray cuts only |
 | 11 | Numbers grounded in narration | OCR numbers vs spoken numbers (digits and number words) | every on-screen number is said |
 | 12 | Loudness and mix | `ebur128` on the delivered MP4; when film soundtrack data is available, isolated music and narration stems over 400 ms windows overlapping speech on the shared voice activity timeline | -18 to -14 LUFS, true peak <= -1 dBFS, and music at least 12 dB below narration (design target 18 dB) |
 | 14 | **Reel delivered length** | video container, audio stream and picture durations | <= 179 s including the end card (measured duration within DELIVERY_CONFIG.reel.maxSec); fails when ffprobe cannot measure the duration; evaluated on reel reviews |
-| 15 | **Reel hook** | timed narration words (`punctuated_word` for sentence ends); film data for a real picture in the first 3 s and its rights record | first word starts under 0.25 s, no greeting or intro opener, and any real picture in the first 3 s is on the owner's green list; evaluated on reel reviews, gating (owner answer 2026-12-01) |
+| 15 | **Reel hook** | timed narration words (`punctuated_word` for sentence ends) | first word starts under 0.25 s (not judged when the plan sets a free tempo), no greeting or intro opener; what the picture shows is never judged; evaluated on reel reviews, gating (owner answer 2026-12-01) |
 | 16 | **Narration flow (no mid-sentence gaps)** | timed punctuated narration words plus acoustic silences (`silencedetect`) | zero silence gaps over 0.35 s strictly inside any sentence (inter-sentence and chapter pauses are allowed); evaluated when timed narration words are supplied, skipped when words carry no sentence punctuation |
 
 ### Stage timeline and stillness
@@ -86,17 +85,6 @@ ignoring abbreviations such as "U.S."), and whether the first sentence opens wit
 words carry no sentence punctuation (a bare Whisper word list), because the first sentence then cannot be
 measured.
 
-The check also enforces the real-image hook (owner answer 2026-12-01, Q3: every reel). It reads the film's
-image overlays, footage clips and scene-film pictures (the `raster` assets of `film.scene`; `readPictureSpans` in `backend/review/source.ts`) and the rights records in
-`evidence/hook-rights.json` beside the package (`{ "pictures": { "<src>": { "rights": "green" | "amber" | "red" } } }`). Entries for user assets are derived from the asset rights log (`docs/USER_ASSETS.md`, section Rights); the others are written by hand.
-Pictures on screen before `THRESHOLDS.hook.imageWindowSec` (3 s) are judged:
-
-- No real picture: the hook passes and the summary carries a fallback line that names what is missing (no green-list image in the opening) and what to do (add one and record it, or keep the plain fact hook). The review never blocks a reel silently on a missing image.
-- A green picture: passes and is named in the summary.
-- Any other picture (rights unclear because there is no record, amber, or red): fails loudly with "it needs the owner's yes before this reel ships". Tell the main firstmate about an amber picture. Never use one silently.
-
-A scene picture counts from the first frame its opacity can be above zero (the asset opacity, the start of the opacity ramp on its opacity track, or an opacity clip on it), and its `src` is the key in the rights file. Calibration is unaffected: the three reference videos are long cuts that criterion 15 never runs on.
-
 The thresholds come from the reference-video study (first word at 0.0 s), not from the three calibration videos, which are long cuts the check never runs on. Re-measure
 on real reels before changing a value.
 
@@ -112,40 +100,7 @@ over 0.6 s and no story hold over 2.5 s. The window is 1.2x the 120 to 180 wpm i
 - **Retained-plan provenance (`backend/reelCut/keptLook.ts`, `backend/reelCut/store.ts`)**: `formatInputs` and `loadFilmFacts` resolve look-plan provenance alongside film and word inputs. Long films and identity reels use the long look plan (`planSource: "long"`). Derived reels narrow the long plan through validated `reel/cut.json` drop decisions (`planSource: "kept-from-cut"`) rather than inferring expected shots from whatever rendered, so a missing retained shot still fails `plan-adherence`. Missing `reel/cut.json` reports `missing-cut` (`skipped`), and hash/fingerprint mismatches report `stale-cut` (`fail`).
 - **Declared edits and `cinema-evidence.json` (`backend/review/cinemaEvidence.ts`, `backend/review/pixels.ts`)**: Declared transitions from `film.declaredEdits` or a sidecar `cinema-evidence.json` (strictly validated against the reviewed MP4's SHA-256; stale or mismatched sidecars are rejected and cannot certify the video) separate authored editorial cuts from raw pixel-diff spikes, reporting unexplained pixel disruptions separately with timestamp evidence.
 - **Short captions and HUD-collision diagnostics (`backend/review/ocr.ts`, `backend/review/captionRegion.ts`)**: Valid 1-2 word captions (such as "Matrix A", "65,536", "0.39%", "Billing.") qualify inside their resolved caption rectangle when their recognized text matches the scheduled phrase or spoken narration (including spoken-to-digit number equivalence), while genuinely missing captions fail and unrelated scene labels cannot impersonate captions. On 9:16 reels, overlap with Shorts/Reels HUD zones (top header y 0-8%, right action column x 87-100% y 40-80%, bottom info band y 62-100%) is reported separately via explicit HUD-collision diagnostics (`hudCollisionFrames`, `hudCollisionShare`, `hudCollisionZones`) rather than misreporting a visible caption as absent.
-- **Opt-in `direction: "cinema"`**: In `cinema` direction (`--direction cinema`, verified sidecar `direction: "cinema"`, or `film.direction === "cinema"`), criterion 1 (`persistent-stage`) verifies intra-shot layout stability, zero blank/corrupt frame runs and declared transition alignment instead of penalizing deliberate cross-cut color-world shifts; criterion 9 (`pacing`) does not enforce the 2.4 cuts/min ceiling on declared transitions while still failing static holds, dead air and out-of-range speech pace. All objective truth and technical gates (sync, loudness, speech masking, readability, overlap/clipping, grounding, narration flow, reel length and hook) stay strictly enforced.
-
-### Kinetic launch stage profile (opt-in)
-
-Criterion 1 is calibrated on explainers: one stage that transforms, a layout that correlates 0.65 with two seconds
-earlier, at most 2.2 stage clears per 30 s. A kinetic launch film restages on every feature on purpose, so each
-feature is a different composition. `kinetic-launch` is for owner-classed launch films only. The film declaration is
-the only way to opt in: `stageProfile: "kinetic-launch"` in `design/design.json` (which `aideos design build` copies into
-the film) or in the film itself. Absent, every review uses the explainer window above. Every printed review and every
-all-check round record names the profile that scored criterion 1 (`stage profile: default` or `stage profile: kinetic-launch`).
-When criterion 1 was not scored, the printed review says `stage profile: not scored` and the round record names no profile.
-A `kinetic-launch` report records it as `metrics.stageProfile` on criterion 1.
-
-The profile changes only two numbers of criterion 1, in `THRESHOLDS.persistenceProfiles`: the layout-correlation floor
-(0.65 to 0.30) and the stage-clear ceiling (2.2 to 4.0 per 30 s). The element-boundary carry floor (60%), the light-ground
-measure and every other criterion (overlap, pacing, hard cuts, captions) are shared with the default. A report that used it
-also records the window in the criterion thresholds.
-
-Calibrated 2026-12-13 on Bolo Reimagined (long cut, music led), through the same method as the explainer cutoff: keep
-the accepted film on the passing side with room, keep the rejected side failing.
-
-| film | median | clears per 30 s | boundary carry | owner | default | kinetic-launch |
-|---|---|---|---|---|---|---|
-| Bolo Reimagined round 1 (one object, one stage) | 0.94 | 0 | 100% | passes | pass | pass |
-| round 2 d6 (a composition per feature) | 0.344 | 3.6 | 100% | "really, really good" | fail | pass |
-| round 2 d4, d5 (same cut, earlier exports) | 0.33 | 3.6 | 100% | not shown | fail | pass |
-| round 2 d3 (cuts between panels) | 0.25 | 4.2 | 36% | not shown | fail | fail |
-| round 2 d2 (cuts between panels) | 0.21 | 4.2 | 36% | not shown | fail | fail |
-| explainer RAG (recorded) | 0.50 | 5.5 | n/a | rejected | fail | fail |
-
-The evidence is one owner-accepted launch film and its own earlier drafts, so the floor sits 0.044 under the accepted
-cut. Re-measure on the next launch film the owner accepts before tightening either value. `bun run calibrate:review`
-re-checks these films through its launch references (see Calibration). The explainer references A, B and RAG keep
-their recorded ordering under the untouched default window.
+- **Opt-in `direction: "cinema"`**: In `cinema` direction (`--direction cinema`, verified sidecar `direction: "cinema"`, or `film.direction === "cinema"`), criterion 1 (`persistent-stage`) also verifies intra-shot layout stability and declared transition alignment; criterion 9 (`pacing`) does not enforce the 2.4 cuts/min ceiling on declared transitions while still failing static holds, dead air and out-of-range speech pace. All objective truth and technical gates (sync, loudness, speech masking, readability, overlap/clipping, grounding, narration flow, reel length and hook) stay strictly enforced.
 
 ### Reel pacing profile (opt-in)
 
@@ -167,8 +122,7 @@ unmeasured: pixel visibility and final occlusion, face appeal, finger contact, s
 Presence is projected geometry, not pixels.
 
 Criterion 10 (storyline) is not deterministic and is left to the model judge. A criterion whose
-inputs are missing is `skipped`, never `pass`: the camera is never guessed from pixels, carry-over is
-never measured by pixel overlap in place, and captions are skipped for a silent video with no
+inputs are missing is `skipped`, never `pass`: the camera is never guessed from pixels, and captions are skipped for a silent video with no
 narration. Every threshold lives in `backend/review/thresholds.ts`.
 
 The first line of the `aideos review` text summary is `PASS` or `FAIL` for the gates. When every gate
@@ -189,10 +143,8 @@ of the criterion. MP4 loudness and true peak are measured from the delivered fil
 post-render mastering. The delivery master targets -16 LUFS integrated within 0.5 LU and -1 dBTP;
 the review rubric keeps its wider -18 to -14 LUFS acceptance window.
 
-### Two design constraints from the audit
+### A design constraint from the audit
 
-- **Carry-over is not pixel overlap.** Overlap in place rewards a diagram that simply sits still
-  (it scored the rejected video higher), so carry-over comes from element identity in film data.
 - **Camera is not phase correlation.** A static dot grid and HUD dominate global correlation and hide
   every real camera move, so the camera comes from film data. A foreign mp4 reviewed without
   `--film` reports the camera as `skipped`.
@@ -203,7 +155,7 @@ A metric measured from pixels (camera motion, ink coverage, stillness, contrast,
 hypothesis until a second, different measurement method agrees with it. The reference study's first camera
 tool called a video 80% still; a second method on the same frames found 65% of it moving, and a style target
 built from the first answer would have encoded a wrong rule. This is the same lesson as the two design
-constraints above (global phase correlation hid every real camera move).
+constraint above (global phase correlation hid every real camera move).
 
 - **Gate.** The metric may enter a look target (`design/look.json`, the look brief), a style bible or a
   threshold in `backend/review/thresholds.ts` only after a second method agrees with the first within a
@@ -228,17 +180,6 @@ the repo: point `AIDEOS_CALIBRATION_A` (the preferred explainer), `AIDEOS_CALIBR
 selected comparison explainer) and `AIDEOS_CALIBRATION_RAG` at them, optionally with `AIDEOS_CALIBRATION_A_WORDS`,
 `AIDEOS_CALIBRATION_B_FILM` and `AIDEOS_CALIBRATION_B_WORDS`.
 
-The kinetic launch references are optional and independent of the explainer ones. Each check runs when its variable
-is set, also when A, B and RAG are unset (the explainer section then reports that it did not run). With no launch
-variable set, missing explainer references still exit 2. Each launch video is measured once and criterion 1 is scored
-under both windows:
-
-- `AIDEOS_CALIBRATION_LAUNCH_ACCEPTED`: the accepted Bolo Reimagined round 2 cut (d6). It must fail the default window
-  and pass `kinetic-launch`. `AIDEOS_CALIBRATION_LAUNCH_ACCEPTED_FILM` optionally adds its film data (boundary carry).
-- `AIDEOS_CALIBRATION_LAUNCH_ROUND1`: round 1, one object on one stage. It must pass both windows.
-- `AIDEOS_CALIBRATION_LAUNCH_REJECTED`: comma-separated cut-between-panels drafts (round 2 d2 and d3). Each must fail
-  `kinetic-launch`.
-
 The explainer references, measured on 2026-10-01:
 
 | | A (preferred) | B (selected comparison) | RAG |
@@ -248,15 +189,10 @@ The explainer references, measured on 2026-10-01:
 | caption coverage | 81% | 0% | 0% |
 | words under 18 px | 51% | 66% | 62% |
 | hard cuts | 0 | 0 | 1 (two panel wipes; read as 8 before 2026-12-25) |
-| gates | all pass | persistence (stage clears), camera, captions, readability fail | persistence, captions, readability fail |
+| gates | all pass | captions, readability fail | captions, readability fail |
 
-The persistence pixel cutoff is 0.65: A (0.85), selected reference B (0.69), and the captain-
-accepted DNS film (0.68 on the final render; 0.69 in the independent recomputation) pass the layout
-correlation cutoff, while RAG (0.50) fails. This leaves a measured 0.15 gap on either side of the
-cutoff. While reference B passes the layout correlation cutoff (0.69 >= 0.65), it still fails the
-persistent-stage gate on stage clears per 30 s (2.6 > 2.2). Stage-clear and element-boundary carry
-thresholds still independently catch clears and lost film objects. The DNS reading comes from the
-2026-10-12 production report, sections 4 and 5.
+Layout correlation and stage clears are recorded, not judged: how much of the stage stays from beat to beat is the
+author's choice (owner decision of 2026-12-25). A film may change its whole picture at every beat.
 
 The calibration videos are all dark grounds. On a dark ground the dark caption card blends into the ground,
 so it was never part of the measured ink. On a light ground (story median gray >= 128,
@@ -545,9 +481,9 @@ text does not need a desktop bus. The browser still has its existing 25 second d
 
 ### Review (deterministic checks on the rendered video)
 
-- `aideos review <slug|mp4>` (`backend/review/`, [docs/REVIEW.md](REVIEW.md)) measures a rendered mp4 against the measurable rubric criteria (persistent stage, captions, readability, overlap, audio sync, pacing, number grounding, loudness, plus camera and carry-over from film data) and writes `review.json` (or `review.reel.json` for a reel) with evidence frames. Exit 1 on a failed gate, 2 when it cannot run. Run it on any video you make and attach the report.
+- `aideos review <slug|mp4>` (`backend/review/`, [docs/REVIEW.md](REVIEW.md)) measures a rendered mp4 against the measurable rubric criteria (blank frames, captions, readability, overlap, audio sync, pacing, number grounding, loudness, plus camera from film data) and writes `review.json` (or `review.reel.json` for a reel) with evidence frames. Exit 1 on a failed gate, 2 when it cannot run. Run it on any video you make and attach the report.
 - A character film (Three stage) is reviewed in each output's own crop: presence, camera and each performance's evaluated contact against its decisive word come from `backend/review/source.ts`, and `backend/review/stageTruth.ts` is the one per-output summary both `review.json` and the Gemini facts read. A look performance pins `character: {id, version, hash}` (see `docs/THREE_STAGE_P3.md`).
-- Camera comes from film data and carry-over from element identity, never from pixels (global phase correlation and overlap in place both mislead, see the audit lessons in docs/REVIEW.md). A criterion with missing inputs is `skipped`, never a pass. Every threshold is in `backend/review/thresholds.ts` and was set from the three reference videos: re-run `bun run calibrate:review` (paths in env vars, the mp4s are never committed) after changing one.
+- Camera comes from film data, never from pixels (global phase correlation misleads, see the audit lesson in docs/REVIEW.md). A criterion with missing inputs is `skipped`, never a pass. Every threshold is in `backend/review/thresholds.ts` and was set from the three reference videos: re-run `bun run calibrate:review` (paths in env vars, the mp4s are never committed) after changing one.
 
 ### All-check (the whole review in the user's own agent session)
 

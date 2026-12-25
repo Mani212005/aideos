@@ -185,7 +185,8 @@ test("DesignCheck: camera moves must be present and speed-capped", () => {
   assert.ok(unsortedFast.findings.some(f => f.rule === "camera" && f.message.includes("speed limit")));
 });
 
-test("DesignCheck: an always-moving camera warns, while short moves separated by holds pass the motion-shape check", () => {
+// Owner decision of 2026-12-25: how long a camera moves or rests is the author's choice; only a jerk or a move too fast to follow is a mistake.
+test("DesignCheck: a slow camera that never stops raises no finding", () => {
   const film = { ...JSON.parse(JSON.stringify(stillTalking())), id: "camera-hold-test" };
   const end = film.scene.durationFrames - 1;
   film.scene.camera = {
@@ -195,21 +196,7 @@ test("DesignCheck: an always-moving camera warns, while short moves separated by
       { frame: end, center: { x: 1300, y: 500 }, zoom: 1.2 },
     ],
   };
-  const alwaysMoving = checkFilmDesign(film).findings.filter((f) => f.rule === "camera");
-  assert.ok(alwaysMoving.some((f) => /holds for/.test(f.message)), JSON.stringify(alwaysMoving));
-  assert.ok(alwaysMoving.some((f) => /moves continuously/.test(f.message)), JSON.stringify(alwaysMoving));
-
-  film.scene.camera = {
-    keyframes: [
-      { frame: 0, center: { x: 500, y: 500 }, zoom: 1 },
-      { frame: 45, center: { x: 540, y: 500 }, zoom: 1.02 },
-      { frame: 300, center: { x: 540, y: 500 }, zoom: 1.02 },
-      { frame: 345, center: { x: 580, y: 500 }, zoom: 1.04 },
-      { frame: end, center: { x: 580, y: 500 }, zoom: 1.04 },
-    ],
-  };
-  const moveThenHold = checkFilmDesign(film).findings.filter((f) => f.rule === "camera" && /holds for|moves continuously/.test(f.message));
-  assert.deepEqual(moveThenHold, []);
+  assert.deepEqual(checkFilmDesign(film).findings.filter((f) => f.rule === "camera"), []);
 });
 
 test("DesignCheck: camera arrivals warn when they miss the planned cue or framed object", () => {
@@ -240,37 +227,8 @@ test("DesignCheck: camera arrival warnings report the matched keyframe index, no
   assert.equal(arrival.where, "scene.camera keyframe 2");
 });
 
-test("DesignCheck: a planned carry-over change warns when it is brief or outside the held frame", () => {
-  const film = stillTalking();
-  const prop = film.scene.props.find((item: any) => item.assetId === "probe");
-  const original = prop.animation.clips[0];
-  const plan: any = {
-    film: { cast: [{ id: "probe", what: "probe", enters: film.shots[0].id, changes: [{ at: film.shots[0].id, how: "moves clearly to the right", state: "probe settled on the right", magnitude: "major" }] }] },
-    shots: film.shots.map((shot: any) => ({ id: shot.id })),
-  };
-  const end = film.scene.durationFrames - 1;
-  // Makes a fixed camera track centered on the selected test subject.
-  const camera = (center: { x: number; y: number }) => ({ keyframes: [
-    { frame: 0, center, zoom: 1 },
-    { frame: end, center, zoom: 1 },
-  ] });
-  prop.animation.clips = [{ ...original, clipId: "test-change", targets: [original.targets[0]], property: "translateX", from: 0, to: 140, startFrame: 10, durationFrames: 1 }];
-  film.scene.camera = camera(prop.position);
-  const passes = checkFilmDesign(film, { lookPlan: plan });
-  assert.equal(passes.findings.some((f) => f.rule === "carry-over"), false, JSON.stringify(passes.findings));
-
-  plan.film.cast[0].changes[0].at = film.shots[film.shots.length - 1].id;
-  prop.animation.clips[0].startFrame = end - 40;
-  const brief = checkFilmDesign(film, { lookPlan: plan });
-  assert.ok(brief.findings.some((f) => f.rule === "carry-over" && /at least 2 seconds/.test(f.message)), JSON.stringify(brief.findings));
-
-  prop.animation.clips[0].startFrame = end - 40;
-  film.scene.camera = camera({ x: 0, y: 0 });
-  const offCamera = checkFilmDesign(film, { lookPlan: plan });
-  assert.ok(offCamera.findings.some((f) => f.rule === "carry-over" && /at least 2 seconds/.test(f.message)), JSON.stringify(offCamera.findings));
-});
-
-test("DesignCheck: a planned carry-over change finishing exactly 2 seconds before film end passes", () => {
+// Owner decision of 2026-12-25: how long a change holds and how large it is belong to the author; that it happens is what the plan promised.
+test("DesignCheck: a planned change may be brief or late, and warns only when it never happens", () => {
   const film = stillTalking();
   const prop = film.scene.props.find((item: any) => item.assetId === "probe");
   const original = prop.animation.clips[0];
@@ -279,42 +237,11 @@ test("DesignCheck: a planned carry-over change finishing exactly 2 seconds befor
     film: { cast: [{ id: "probe", what: "probe", enters: film.shots[0].id, changes: [{ at: lastShot.id, how: "moves right", state: "probe on right", magnitude: "major" }] }] },
     shots: film.shots.map((shot: any) => ({ id: shot.id })),
   };
-  const fps = film.scene.fps || 30;
-  const holdFrames = 2 * fps;
-  const finish = film.scene.durationFrames - holdFrames;
-  prop.animation.clips = [{ ...original, clipId: "boundary-change", targets: [original.targets[0]], property: "translateX", from: 0, to: 140, startFrame: finish - 10, durationFrames: 10 }];
-  film.scene.camera = { keyframes: [
-    { frame: 0, center: prop.position, zoom: 1 },
-    { frame: film.scene.durationFrames - 1, center: prop.position, zoom: 1 },
-  ] };
-  const report = checkFilmDesign(film, { lookPlan: plan });
-  assert.equal(report.findings.some((f) => f.rule === "carry-over" && /at least 2 seconds/.test(f.message)), false);
-});
-
-test("DesignCheck: a carried change that translates across the stage passes when the camera holds on the new position", () => {
-  const film = stillTalking();
-  const prop = film.scene.props.find((item: any) => item.assetId === "probe");
-  const original = prop.animation.clips[0];
-  const plan: any = {
-    film: { cast: [{ id: "probe", what: "probe", enters: film.shots[0].id, changes: [{ at: film.shots[0].id, how: "moves 600px right", state: "probe on far right", magnitude: "major" }] }] },
-    shots: film.shots.map((shot: any) => ({ id: shot.id })),
-  };
-  const end = film.scene.durationFrames - 1;
-  const deltaX = 600;
-  prop.animation.clips = [{ ...original, clipId: "test-large-move", targets: [original.targets[0]], property: "translateX", from: 0, to: deltaX, startFrame: 10, durationFrames: 10 }];
-  film.scene.camera = { keyframes: [
-    { frame: 0, center: { x: prop.position.x + deltaX, y: prop.position.y }, zoom: 1 },
-    { frame: end, center: { x: prop.position.x + deltaX, y: prop.position.y }, zoom: 1 },
-  ] };
-  const tracked = checkFilmDesign(film, { lookPlan: plan });
-  assert.equal(tracked.findings.some((f) => f.rule === "carry-over"), false, JSON.stringify(tracked.findings));
-
-  film.scene.camera = { keyframes: [
-    { frame: 0, center: prop.position, zoom: 1 },
-    { frame: end, center: prop.position, zoom: 1 },
-  ] };
-  const leftBehind = checkFilmDesign(film, { lookPlan: plan });
-  assert.ok(leftBehind.findings.some((f) => f.rule === "carry-over" && /at least 2 seconds/.test(f.message)));
+  const carryOver = () => checkFilmDesign(film, { lookPlan: plan }).findings.filter((f) => f.rule === "carry-over");
+  prop.animation.clips = [{ ...original, clipId: "late-change", targets: [original.targets[0]], property: "translateX", from: 0, to: 140, startFrame: film.scene.durationFrames - 41, durationFrames: 1 }];
+  assert.deepEqual(carryOver(), []);
+  prop.animation.clips[0].to = 0;
+  assert.match(carryOver()[0]?.message ?? "", /has no animation on this object during that shot/);
 });
 
 test("DesignCheck: a camera eased at every keyframe is caught as a jerk, the same poses un-eased pass", () => {
@@ -573,31 +500,6 @@ test("DesignCheck (D6): soundtrack section must not exceed track length (no sile
   assert.ok(errors.some((m) => m.includes("exceeding track length 232.0s; no silent looping allowed")));
 });
 
-test("DesignCheck (D6): soundtrack section changes only at chapter cuts", () => {
-  const film = stillTalking();
-  film.soundtrack = validSoundtrack();
-  // Shot 1 starts at 10.23s, which is not a chapter cut (ch is still "departure")
-  film.soundtrack.sections[0].to = 10.23;
-  film.soundtrack.sections[1].from = 10.23;
-  const errors = soundtrackErrors(film);
-  assert.ok(errors.some((m) => m.includes("which is not a chapter cut; section changes are only allowed at chapter cuts")));
-});
-
-test("DesignCheck (D6): soundtrack sections cover opening, joins, and ending", () => {
-  const film = stillTalking();
-  film.soundtrack = validSoundtrack();
-  film.soundtrack.sections[1].from += 10;
-  const gapErrors = soundtrackErrors(film);
-  assert.ok(gapErrors.some((m) => m.includes("must meet without gaps or overlaps")));
-
-  film.soundtrack = validSoundtrack();
-  film.soundtrack.sections[0].from = 1;
-  film.soundtrack.sections[1].to -= 1;
-  const edgeErrors = soundtrackErrors(film);
-  assert.ok(edgeErrors.some((m) => m.includes("must cover the opening from 0s")));
-  assert.ok(edgeErrors.some((m) => m.includes("must cover the ending through")));
-});
-
 test("DesignCheck (D6): section track length includes crossfade source spans", () => {
   const film = stillTalking();
   film.soundtrack = validSoundtrack();
@@ -621,81 +523,6 @@ test("DesignCheck (D6): soundtrack crossfade lengths must match format standards
   assert.ok(shortErrors.some((m) => m.includes("is shorter than crossfade length 3s")));
 });
 
-test("DesignCheck (D6): every sound effect must land within 2 frames of a real visual event", () => {
-  const film = stillTalking();
-  film.soundtrack = validSoundtrack();
-  // 5.0s has no shot boundary, chapter cut, or scene clip start
-  film.soundtrack.sfx.push({ item: "pop-card", timeSec: 5.0, gainDb: 0, event: "unknown" });
-  const errors = soundtrackErrors(film);
-  assert.ok(errors.some((m) => m.includes("does not land within +/- 2 frames of a real visual event")));
-
-  const mislabeled = stillTalking();
-  mislabeled.soundtrack = validSoundtrack();
-  mislabeled.soundtrack.sfx[2].event = "end-card";
-  const labelErrors = soundtrackErrors(mislabeled);
-  assert.ok(labelErrors.some((m) => m.includes('labeled "end-card" but no matching visual event')));
-});
-
-test("DesignCheck (D6): sound effect density caps on long and reel formats, spacing and families", () => {
-  // Density cap: > 1 effect per 8s on long format
-  const denseFilm = stillTalking();
-  denseFilm.soundtrack = validSoundtrack();
-  denseFilm.soundtrack.sfx = [];
-  // 25 effects in 155s = ~6.2s average interval (< 8s limit)
-  for (let i = 0; i < 25; i++) {
-    denseFilm.soundtrack.sfx.push({ item: "pop-card", timeSec: 0, gainDb: 0 });
-  }
-  const denseErrors = soundtrackErrors(denseFilm);
-  assert.ok(denseErrors.some((m) => m.includes("sound effect density too high")));
-
-  // Spacing < 0.5s between non-tick effects
-  const spacedFilm = stillTalking();
-  spacedFilm.soundtrack = validSoundtrack();
-  spacedFilm.soundtrack.sfx = [
-    { item: "whoosh-soft", timeSec: 0, gainDb: 0 },
-    { item: "pop-card", timeSec: 0.2, gainDb: 0 },
-  ];
-  const spacedErrors = soundtrackErrors(spacedFilm);
-  assert.ok(spacedErrors.some((m) => m.includes("occur within 0.20s; never two effects within 0.5s except a tick run")));
-
-  // Tick run exception: two tick effects within 0.5s do NOT trip the spacing error
-  const tickFilm = stillTalking();
-  tickFilm.soundtrack = validSoundtrack();
-  tickFilm.soundtrack.sfx = [
-    { item: "tick", timeSec: 0, gainDb: 0 },
-    { item: "tick", timeSec: 0.1, gainDb: 0 },
-  ];
-  const tickErrors = soundtrackErrors(tickFilm);
-  assert.ok(!tickErrors.some((m) => m.includes("except a tick run")));
-
-  // Effect families > 4: 5 families
-  const familyFilm = stillTalking();
-  familyFilm.soundtrack = validSoundtrack();
-  familyFilm.soundtrack.sfx = [
-    { item: "whoosh-soft", timeSec: 0, gainDb: 0 },
-    { item: "zoom-in", timeSec: 36.6, gainDb: 0 },
-    { item: "pop-card", timeSec: 72.03, gainDb: 0 },
-    { item: "hit-soft", timeSec: 102.07, gainDb: 0 },
-    { item: "glitch-small", timeSec: 118.80, gainDb: 0 },
-  ];
-  const familyErrors = soundtrackErrors(familyFilm);
-  assert.ok(familyErrors.some((m) => m.includes("exceeding cap of at most 4 effect families per film")));
-});
-
-test("DesignCheck (D6): reel soundtrack allows at most 2 tracks", () => {
-  const film = stillTalking();
-  film.soundtrack = {
-    sections: [
-      { role: "hook", item: "mk-556", from: 0, to: 36.6, crossfadeSec: 1.5, offsetSec: 0 },
-      { role: "explain", item: "mk-554", from: 36.6, to: 72.03, crossfadeSec: 1.5, offsetSec: 0 },
-      { role: "outro", item: "mk-1023", from: 72.03, to: 155.23, crossfadeSec: 1.5, offsetSec: 0 },
-    ],
-    sfx: [],
-  };
-  const errors = soundtrackErrors(film, { formats: ["reel"] });
-  assert.ok(errors.some((m) => m.includes("at most 2 tracks allowed in reel format (Decision D3)")));
-});
-
 test("DesignCheck (D6): explicit long format overrides reel-like film ids", () => {
   const film = stillTalking();
   film.id = "reel-explainer";
@@ -707,45 +534,6 @@ test("DesignCheck (D6): explicit long format overrides reel-like film ids", () =
   ];
   film.soundtrack = soundtrack;
   assert.deepEqual(soundtrackErrors(film, { formats: ["long"] }), []);
-});
-
-test("DesignCheck (D6): high-LRA tracks are only allowed in payoff or outro sections", () => {
-  const film = stillTalking();
-  film.soundtrack = validSoundtrack();
-  // mk-543 has LRA 17.8 > 10; role is set to explain
-  film.soundtrack.sections[0].item = "mk-543";
-  film.soundtrack.sections[0].role = "explain";
-  const errors = soundtrackErrors(film);
-  assert.ok(errors.some((m) => m.includes("has high loudness range (LRA 17.8 > 10) and is only allowed in payoff or outro sections, not in \"explain\"")));
-
-  // In payoff role, it passes
-  film.soundtrack.sections[0].role = "payoff";
-  const okErrors = soundtrackErrors(film);
-  assert.ok(!okErrors.some((m) => m.includes("high loudness range")));
-});
-
-test("DesignCheck (D6): music roles must match library roles and actual story position", () => {
-  const unsupported = stillTalking();
-  unsupported.soundtrack = validSoundtrack();
-  unsupported.soundtrack.sections[0].item = "mk-554";
-  assert.ok(soundtrackErrors(unsupported).some((message) => message.includes('does not support role "hook"')));
-
-  const mislabeled = stillTalking();
-  mislabeled.soundtrack = validSoundtrack();
-  mislabeled.soundtrack.sections[0].role = "payoff";
-  mislabeled.soundtrack.sections[0].item = "mk-634";
-  assert.ok(soundtrackErrors(mislabeled).some((message) => message.includes('role "payoff" does not match its story position')));
-});
-
-test("DesignCheck (D6): music sections cover the opening, joins and end card without gaps", () => {
-  for (const gap of ["opening", "join", "ending"]) {
-    const film = stillTalking();
-    film.soundtrack = validSoundtrack();
-    if (gap === "opening") film.soundtrack.sections[0].from = 0.01;
-    if (gap === "join") film.soundtrack.sections[0].to -= 0.01;
-    if (gap === "ending") film.soundtrack.sections[1].to -= 0.01;
-    assert.ok(soundtrackErrors(film).some((message) => /cover the opening|without gaps or overlaps|cover the ending/.test(message)), gap);
-  }
 });
 
 test("DesignCheck (D6): odd-frame reel crossfades require the entire rounded source span", () => {

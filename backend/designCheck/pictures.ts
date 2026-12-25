@@ -1,5 +1,5 @@
 /**
- * File Description: The design check's rules for pictures (the illustrated stage's plate and generated objects, raster assets of a scene). A picture must keep its provenance record (prompt, date, seconds, tool and sha256, beside the original file) with a prompt that follows the picture rules; its strong colours must sit near the film's accent and the plate's tone near the canvas (the palette rule, which raster pixels used to slip past); it must show no text, read by OCR (SVG keeps every word); every SVG label drawn over a picture must keep its contrast against the busiest part of the picture behind it; and a picture should not be enlarged past its own pixels at the strongest camera zoom. The ground rule (`checkGround`, run by the delivery gate backend/deliveryGround.ts before every render, not by the design build) holds every scene film to its own textured ground (a plate, or a code-drawn SVG ground drawn into pixels, whose measured fine texture reaches the floor), never the plain default canvas, and that one ground stays drawn behind every shot of both formats. A supplied exhibit (`raster.exhibit`) skips the provenance, text, colour, logo and contrast rules above (its pixels are the point) and is checked against its stored original and source record instead (`checkExhibitSource`); its enlargement past the limit is an error, not a warning. Pixels are read with the dependency-free PNG decoder, OCR with tesseract (injectable), geometry through the compiled scene and each format's window, as the inset rule does.
+ * File Description: The design check's rules for pictures (the illustrated stage's plate and generated objects, raster assets of a scene). A picture must keep its provenance record (prompt, date, seconds, tool and sha256, beside the original file) with a prompt that follows the picture rules; it must show no words but those it was asked for, read by OCR; every SVG label drawn over a picture must keep its contrast against the busiest part of the picture behind it; and a picture should not be enlarged past its own pixels at the strongest camera zoom. The ground rule (`checkGround`, run by the delivery gate backend/deliveryGround.ts before every render, not by the design build) holds every scene film to its own textured ground (a plate, or a code-drawn SVG ground drawn into pixels, whose measured fine texture reaches the floor), never the plain default canvas, and that one ground stays drawn behind every shot of both formats. A supplied exhibit (`raster.exhibit`) skips the provenance, text, colour, logo and contrast rules above (its pixels are the point) and is checked against its stored original and source record instead (`checkExhibitSource`); its enlargement past the limit is an error, not a warning. Pixels are read with the dependency-free PNG decoder, OCR with tesseract (injectable), geometry through the compiled scene and each format's window, as the inset rule does.
  * Inputs and outputs: a parsed film, its scene and the formats to check (plus an optional OCR reader) -> design findings naming the picture, shot, format, label and the measured value.
  * Used by: backend/designCheck/designCheck.ts, backend/designCheck/pictureComposition.ts (shared pixel sampling), backend/deliveryGround.ts (the ground rule), backend/designCheck/pictures.test.ts.
  */
@@ -14,7 +14,7 @@ import { buildTimeline } from "../../src/dl/camera";
 import { parseSvgDocument, type SvgNode } from "../../src/dl/scene/svgDocument";
 import { elementOpacity, VISIBLE_OPACITY_MIN } from "../../src/dl/scene/visibility";
 import { flatGroundAllowed } from "../../src/dl/productionControls";
-import { BACKGROUND_THEMES, PALETTE } from "../../src/dl/tokens";
+import { BACKGROUND_THEMES } from "../../src/dl/tokens";
 import { resolveRepoAssetPath } from "../videoPackageLoader";
 import type { RgbaImage } from "../pictures/png";
 import { ALPHA_FLOOR, loadPicture, pictureLocalBox } from "../pictures/bounds";
@@ -33,15 +33,6 @@ import { checkExhibitCredits, checkExhibitSource } from "./exhibits";
 export const PICTURE_THRESHOLDS = {
   /** A pixel at or below this alpha (0 to 255) is cut-out background, outside the picture's visible bounds. */
   alphaFloor: ALPHA_FLOOR,
-  /** A strong colour has at least this HSV saturation and value. */
-  strongSaturation: 0.35,
-  strongValue: 0.3,
-  /** A strong colour within this many degrees of the accent's hue counts as the accent. */
-  accentHueToleranceDeg: 30,
-  /** The largest share of a picture's visible pixels that may be strong colour off the accent hue. */
-  offAccentShareMax: 0.08,
-  /** The largest distance between the plate's median relative luminance and the canvas colour's. */
-  plateToneDistanceMax: 0.15,
   /**
    * The ground rule: the plate's fine texture, the median over a `plateTextureTiles` square grid of each tile's standard
    * deviation of grey minus its local mean (a box of `plateTextureRadiusPx` pixels each side), in grey levels, must reach
@@ -103,7 +94,7 @@ export function checkProvenance(asset: EnvironmentAsset & { raster: RasterSource
   if (missing.length) findings.push({ rule: "provenance", severity: "error", where, message: `picture record lacks ${missing.join(", ")}.` });
   if (record.sha256 && record.sha256 !== asset.raster.sha256) findings.push({ rule: "provenance", severity: "error", where, message: `picture record names sha256 ${record.sha256} but the scene pins ${asset.raster.sha256}; the original file must be the one recorded.` });
   for (const [label, text] of [["style paragraph", record.style ?? ""], ["prompt", record.objectPrompt ?? ""]] as const) {
-    for (const problem of promptProblems(text)) findings.push({ rule: "provenance", severity: "error", where, message: `picture ${label} ${problem}; pictures are abstract objects only.` });
+    for (const problem of promptProblems(text, record.words)) findings.push({ rule: "provenance", severity: "error", where, message: `picture ${label} ${problem}.` });
   }
   return findings;
 }
@@ -114,9 +105,6 @@ function linearChannel(c: number): number {
   return s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
 }
 
-/** The linearised value of every whole 8-bit channel level, so an opaque pixel (whole levels) skips the power function. */
-const LINEAR_LEVELS = Float64Array.from({ length: 256 }, (_, level) => linearChannel(level));
-
 /** Relative luminance (WCAG) of an sRGB colour with 0 to 255 channels. */
 export function relativeLuminance(r: number, g: number, b: number): number {
   return 0.2126 * linearChannel(r) + 0.7152 * linearChannel(g) + 0.0722 * linearChannel(b);
@@ -126,21 +114,6 @@ export function relativeLuminance(r: number, g: number, b: number): number {
 export function contrastRatio(l1: number, l2: number): number {
   const [hi, lo] = l1 > l2 ? [l1, l2] : [l2, l1];
   return (hi + 0.05) / (lo + 0.05);
-}
-
-/** Hue in degrees (0 to 360) of an sRGB colour with 0 to 255 channels; 0 for a grey. */
-function hueOf(r: number, g: number, b: number): number {
-  const max = Math.max(r, g, b);
-  const d = max - Math.min(r, g, b);
-  let h = 0;
-  if (d > 0) {
-    if (max === r) h = ((g - b) / d) % 6;
-    else if (max === g) h = (b - r) / d + 2;
-    else h = (r - g) / d + 4;
-    h *= 60;
-    if (h < 0) h += 360;
-  }
-  return h;
 }
 
 /** Reads a CSS colour as 0 to 255 channels, or null. */
@@ -156,60 +129,10 @@ export function canvasChannels(film: Film): [number, number, number] {
   return channels(theme.canvas) ?? [10, 10, 11];
 }
 
-/**
- * The palette rule on pixels: of a picture's visible pixels, strong colour off the film accent's hue may cover only a
- * small share, and the plate's median tone must stay near the canvas so the film keeps its ground.
- */
-export function checkPicturePalette(asset: EnvironmentAsset, image: RgbaImage, accent: string, canvas: [number, number, number], isPlate: boolean): DesignFinding[] {
-  const t = PICTURE_THRESHOLDS;
-  const accentRgb = channels(accent);
-  const accentHue = accentRgb ? hueOf(...accentRgb) : 0;
-  let visible = 0;
-  let offAccent = 0;
-  const step = Math.max(1, Math.floor(Math.sqrt((image.width * image.height) / 250_000)));
-  // One luminance per visible sample, in a typed array (sorted numerically in place for the median).
-  const lums = new Float64Array(Math.ceil(image.height / step) * Math.ceil(image.width / step));
-  for (let y = 0; y < image.height; y += step) {
-    for (let x = 0; x < image.width; x += step) {
-      const i = (y * image.width + x) * 4;
-      const a = image.rgba[i + 3];
-      if (a <= t.alphaFloor) continue;
-      const r = image.rgba[i];
-      const g = image.rgba[i + 1];
-      const b = image.rgba[i + 2];
-      // Saturation and value of the pixel; the hue is only needed for a strong colour.
-      const max = Math.max(r, g, b);
-      const d = max - Math.min(r, g, b);
-      if ((max === 0 ? 0 : d / max) >= t.strongSaturation && max / 255 >= t.strongValue) {
-        const h = hueOf(r, g, b);
-        const dh = Math.min(Math.abs(h - accentHue), 360 - Math.abs(h - accentHue));
-        if (dh > t.accentHueToleranceDeg) offAccent++;
-      }
-      // The tone is read as the picture shows over the canvas.
-      if (a === 255) {
-        // Fully opaque: the canvas contributes nothing, so the channels are whole levels and read from the table (the same values the formula gives).
-        lums[visible++] = 0.2126 * LINEAR_LEVELS[r] + 0.7152 * LINEAR_LEVELS[g] + 0.0722 * LINEAR_LEVELS[b];
-        continue;
-      }
-      const k = a / 255;
-      lums[visible++] = relativeLuminance(r * k + canvas[0] * (1 - k), g * k + canvas[1] * (1 - k), b * k + canvas[2] * (1 - k));
-    }
-  }
-  const findings: DesignFinding[] = [];
-  if (visible === 0) return [{ rule: "palette", severity: "error", where: asset.assetId, message: "picture has no visible pixels (every pixel is transparent)." }];
-  const share = offAccent / visible;
-  if (share > t.offAccentShareMax) {
-    findings.push({ rule: "palette", severity: "error", where: asset.assetId, message: `picture is ${(share * 100).toFixed(1)}% strong colour off the film accent ${accent} (at most ${(t.offAccentShareMax * 100).toFixed(0)}%): regenerate it with the accent in the style paragraph, or keep it neutral.` });
-  }
-  if (isPlate) {
-    const seen = lums.subarray(0, visible).sort();
-    const median = seen[Math.floor(seen.length / 2)];
-    const ground = relativeLuminance(...canvas);
-    if (Math.abs(median - ground) > t.plateToneDistanceMax) {
-      findings.push({ rule: "palette", severity: "error", where: asset.assetId, message: `plate's median tone (luminance ${median.toFixed(2)}) is too far from the canvas (${ground.toFixed(2)}; at most ${t.plateToneDistanceMax} apart): the plate must keep the film's ground.` });
-    }
-  }
-  return findings;
+/** A picture with no visible pixel is a mistake. Its colours are the author's choice; labels over it are measured by contrast. */
+function checkPictureVisible(asset: EnvironmentAsset, image: RgbaImage): DesignFinding[] {
+  for (let i = 3; i < image.rgba.length; i += 4) if (image.rgba[i] > PICTURE_THRESHOLDS.alphaFloor) return [];
+  return [{ rule: "palette", severity: "error", where: asset.assetId, message: "picture has no visible pixels (every pixel is transparent)." }];
 }
 
 /**
@@ -287,19 +210,37 @@ export const tesseractOcr: PictureOcr = (gray, width, height) => {
 /** OCR results by picture sha256 for this process, so a design rebuild does not read the same picture again. */
 const OCR_CACHE = new Map<string, PictureWord[]>();
 
-/** The no-text rule: OCR must find no word in a picture (SVG carries every word, number and label). */
+/** The words a picture was asked to show, from its record. */
+function plannedWords(asset: EnvironmentAsset & { raster: RasterSource }): Set<string> {
+  try {
+    const record = JSON.parse(fs.readFileSync(recordPath(asset.raster), "utf8")) as PictureRecord;
+    // OCR may read "GPU-4" as one word or as two.
+    return new Set((record.words ?? []).flatMap((text) => [...text.split(/\s+/), ...text.split(/[^\p{L}\p{N}]+/u)]).map(plainWord));
+  } catch {
+    return new Set(); // The provenance rule reports a missing record.
+  }
+}
+
+// A word without case or punctuation, so a comma or a capital does not make it a different word.
+function plainWord(text: string): string {
+  return text.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
+}
+
+/** The text rule: a picture shows only the words it was asked for, so garbled or misspelt ones fail. */
 export function checkPictureText(asset: EnvironmentAsset & { raster: RasterSource }, image: RgbaImage, canvas: [number, number, number], ocr: PictureOcr): DesignFinding[] {
   const t = PICTURE_THRESHOLDS;
   let words = ocr === tesseractOcr ? OCR_CACHE.get(asset.raster.sha256) : undefined;
   if (!words) {
     const read = ocr(pictureGray(image, canvas), image.width, image.height);
-    if (!Array.isArray(read)) return [{ rule: "picture-text", severity: "error", where: asset.assetId, message: `picture could not be read for text, so the no-text rule is not met: ${read.unavailable}.` }];
+    if (!Array.isArray(read)) return [{ rule: "picture-text", severity: "error", where: asset.assetId, message: `picture could not be read for text, so its words are not checked: ${read.unavailable}.` }];
     words = read;
     if (ocr === tesseractOcr) OCR_CACHE.set(asset.raster.sha256, words);
   }
   const found = words.filter((w) => w.conf >= t.ocrConfidenceMin && (w.text.match(/[\p{L}\p{N}]/gu)?.length ?? 0) >= t.ocrCharsMin);
-  if (!found.length) return [];
-  return [{ rule: "picture-text", severity: "error", where: asset.assetId, message: `picture shows text (${found.slice(0, 6).map((w) => `"${w.text}"`).join(", ")}); generated pictures carry no words, so regenerate it, and draw any label in SVG.` }];
+  const planned = plannedWords(asset);
+  const strange = found.filter((w) => !planned.has(plainWord(w.text)));
+  if (!strange.length) return [];
+  return [{ rule: "picture-text", severity: "error", where: asset.assetId, message: `picture shows text nobody asked for (${strange.slice(0, 6).map((w) => `"${w.text}"`).join(", ")}); make it again, draw the label in SVG, or list the words it should show under words in the design.` }];
 }
 
 /** One SVG text label of an asset: its box in local units, its colour, its size and the chain that places it. */
@@ -694,17 +635,15 @@ export function checkGround(film: Film, scene: Scene, compiled: CompiledScene | 
   return findings;
 }
 
-/** Runs every picture rule over a scene: provenance and prompt, palette on pixels, no text, label contrast and resolution. */
+/** Runs every picture rule over a scene: provenance and prompt, planned words only, label contrast and resolution. */
 export function checkPictures(film: Film, scene: Scene, options: {
   formats: ReadonlyArray<"long" | "reel">;
-  accent?: string;
   ocr?: PictureOcr;
 }): DesignFinding[] {
   const pictures = [scene.background, ...scene.props].filter((a): a is EnvironmentAsset & { raster: RasterSource } => Boolean(a?.raster));
   if (!pictures.length) return [];
   const findings: DesignFinding[] = [];
   const canvas = canvasChannels(film);
-  const accent = options.accent ?? film.accent ?? PALETTE.accent;
   for (const asset of pictures) {
     if (asset.raster.exhibit) {
       findings.push(...checkExhibitSource(film.id, asset, scene));
@@ -713,7 +652,7 @@ export function checkPictures(film: Film, scene: Scene, options: {
     findings.push(...checkProvenance(asset));
     const image = loadPicture(asset.raster);
     if (!image) continue; // The scene rule reports a missing or changed file.
-    findings.push(...checkPicturePalette(asset, image, accent, canvas, asset.assetId === scene.background?.assetId));
+    findings.push(...checkPictureVisible(asset, image));
     findings.push(...checkPictureText(asset, image, canvas, options.ocr ?? tesseractOcr));
   }
   let compiled: CompiledScene;

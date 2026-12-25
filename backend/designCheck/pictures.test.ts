@@ -30,10 +30,10 @@ function builtFilm(): Film {
 }
 
 /** Stores `image` as a picture of the fixture package under `prompt` and points scene asset `assetId` at it. */
-function swapPicture(film: Film, assetId: string, image: RgbaImage | Buffer, prompt: string): Film {
+function swapPicture(film: Film, assetId: string, image: RgbaImage | Buffer, prompt: string, words?: string[]): Film {
   const pkg = resolvePackageDir(SLUG);
   const png = Buffer.isBuffer(image) ? image : encodePng(image);
-  const record = storePicture(pkg, { style: PICTURES_STAGE.style, prompt, aspect: "1:1", tool: PICTURES_STAGE.tool, cutout: "none" }, png, { seconds: 1 });
+  const record = storePicture(pkg, { style: PICTURES_STAGE.style, prompt, aspect: "1:1", tool: PICTURES_STAGE.tool, cutout: "none", ...(words ? { words } : {}) }, png, { seconds: 1 });
   const scene = film.scene as unknown as Scene;
   const asset = [scene.background, ...scene.props].find((a) => a.assetId === assetId)!;
   asset.raster = rasterSourceOf(`videos/${SLUG}`, { file: pictureFiles(record.fingerprint).png, record });
@@ -49,7 +49,7 @@ test("the clean synthetic picture film passes every picture rule", () => {
   for (const rule of ["palette", "picture-text", "contrast", "provenance", "static-art"] as const) assert.deepEqual(errors(report.findings, rule), [], rule);
 });
 
-test("a raster hidden inside SVG artwork is refused, so it cannot slip past the palette rule", (t) => {
+test("a raster hidden inside SVG artwork is refused, so it cannot slip past the picture rules", (t) => {
   const film = builtFilm();
   const file = path.join(resolvePackageDir(SLUG), "visuals", "label.svg");
   const original = fs.readFileSync(file, "utf8");
@@ -60,12 +60,9 @@ test("a raster hidden inside SVG artwork is refused, so it cannot slip past the 
   assert.match(errors(report.findings, "static-art").map((f) => f.message).join("\n"), /embeds a raster image; a picture is allowed only as a declared picture asset/);
 });
 
-test("the palette rule reads a picture's pixels: strong colour off the film accent fails", () => {
+test("owner rule 2026-12-25: a picture may have any colour", () => {
   const film = swapPicture(builtFilm(), "orb", offPalettePicture(), "One smooth matte sphere in warm tones.");
-  const found = errors(checkFilmDesign(film).findings, "palette");
-  assert.equal(found.length, 1, JSON.stringify(found));
-  assert.equal(found[0].where, "orb");
-  assert.match(found[0].message, /strong colour off the film accent #635BFF/);
+  assert.deepEqual(errors(checkFilmDesign(film).findings, "palette"), []);
 });
 
 test("the OCR rule flags generated text in a picture", () => {
@@ -73,7 +70,16 @@ test("the OCR rule flags generated text in a picture", () => {
   const found = errors(checkFilmDesign(film).findings, "picture-text");
   assert.equal(found.length, 1, JSON.stringify(found));
   assert.equal(found[0].where, "chip");
-  assert.match(found[0].message, /picture shows text \("SIGNAL"\)/);
+  assert.match(found[0].message, /picture shows text nobody asked for \("SIGNAL"\)/);
+});
+
+test("words a picture was asked to show pass, others still fail", () => {
+  const shows = (words: string[]) => {
+    const film = swapPicture(builtFilm(), "chip", fs.readFileSync(TEXT_PICTURE_FIXTURE), "One square panel with a painted sign.", words);
+    return errors(checkFilmDesign(film).findings, "picture-text");
+  };
+  assert.deepEqual(shows(["Signal"]), []);
+  assert.equal(shows(["Silence"]).length, 1);
 });
 
 test("the contrast rule fails a label drawn over a busy plate", () => {
@@ -84,11 +90,11 @@ test("the contrast rule fails a label drawn over a busy plate", () => {
   assert.match(found[0].message, /contrast [0-9.]+:1 against the busiest tenth behind it/);
 });
 
-test("a picture keeps its provenance record, and a prompt that asks for a logo or a person fails", () => {
-  const film = swapPicture(builtFilm(), "orb", orbPicture(), "A logo of a glowing sphere held by a person.");
+test("a picture keeps its provenance record, and a prompt that asks for a logo fails while people are fine", () => {
+  const film = swapPicture(builtFilm(), "orb", orbPicture(), "A logo of a glowing sphere held by a celebrity, near a crowd of people.");
   const found = errors(checkFilmDesign(film).findings, "provenance");
   assert.match(found.map((f) => f.message).join("\n"), /asks for "logo" \(no logos or brand marks\)/);
-  assert.match(found.map((f) => f.message).join("\n"), /asks for "person" \(no people, faces, hands or characters\)/);
+  assert.doesNotMatch(found.map((f) => f.message).join("\n"), /celebrity|people/);
   const raster = ((film.scene as unknown as Scene).props.find((a) => a.assetId === "orb")!).raster!;
   fs.rmSync(path.join(resolvePackageDir(SLUG), raster.src.replace(`videos/${SLUG}/`, "").replace(/\.png$/, ".json")));
   assert.match(errors(checkFilmDesign(film).findings, "provenance").map((f) => f.message).join("\n"), /has no readable record beside it/);
