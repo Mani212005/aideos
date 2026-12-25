@@ -13,6 +13,8 @@ export interface CinemaLookPreset {
   name: string;
   tagline: string;
   description: string;
+  goodFor: string;
+  notFor: string;
   palette: Record<string, CinemaRgb>;
   /** Ordered ground keys cycled across shots when locking this look. */
   groundSequence: string[];
@@ -27,6 +29,8 @@ export const CINEMA_LOOK_PRESETS: readonly CinemaLookPreset[] = [
     name: "Swiss Industrial 3D",
     tagline: "Signal orange, cobalt blue, and warm cream",
     description: "Bold multi-ground poster blocking with tactile anodized aluminum hardware and warm ivory receipts.",
+    goodFor: "products, hardware, architecture, confident design stories",
+    notFor: "horror, soft or nostalgic stories",
     palette: {
       cream: [0.99, 0.939, 0.813],
       orange: [1.0, 0.286, 0.048],
@@ -44,6 +48,8 @@ export const CINEMA_LOOK_PRESETS: readonly CinemaLookPreset[] = [
     name: "Obsidian Blueprint",
     tagline: "Deep graphite, cyan schematic, and luminous ice",
     description: "Technical darkroom studio lighting with precision blueprint blue grounds and cool metallic speculars.",
+    goodFor: "deep technical stories, security, space, night",
+    notFor: "warm, human or children's stories",
     palette: {
       cream: [0.91, 0.95, 0.99],
       orange: [0.05, 0.72, 0.95],
@@ -61,6 +67,8 @@ export const CINEMA_LOOK_PRESETS: readonly CinemaLookPreset[] = [
     name: "Editorial Ivory",
     tagline: "Archival parchment, vermilion stamp, and charcoal",
     description: "Quiet print-magazine daylight studio with warm paper grounds, charcoal ink, and disciplined vermilion highlights.",
+    goodFor: "essays, history, culture, money told calmly, magazine-like films",
+    notFor: "neon, action or terminal looks",
     palette: {
       cream: [0.975, 0.955, 0.905],
       orange: [0.85, 0.22, 0.14],

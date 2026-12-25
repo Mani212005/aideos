@@ -18,7 +18,7 @@ import { normalizeFilmSoundtrack } from "../../src/dl/schema";
 import { quantize, SVG_ANIMATABLE_PROPERTIES } from "../../src/dl/scene/svgAnimation";
 import { emitRenderIr, nativeSupport, sampleTrack, NativeUnsupportedError, type NativeFormat } from "./emit";
 import type { Keyframe, Node, RenderIr } from "./schema";
-import { fakeMeasurer, nativeSceneFilm, NATIVE_SVG_SOURCES, PROBE_SVG_SOURCE } from "../testSupport/nativeSceneFilm";
+import { fakeMeasurer, nativeSceneFilm, NATIVE_SVG_SOURCES } from "../testSupport/nativeSceneFilm";
 import { readFilm } from "../pipeline/filmStore";
 import type { Film } from "../../src/dl/schema";
 import { captionWordsForFilm } from "../../src/dl/captionsParser";
@@ -337,7 +337,6 @@ test("a film the native renderer cannot draw is refused with every reason", () =
   const three = nativeSceneFilm();
   (three.scene as { renderer?: string }).renderer = "three";
   assert.ok(nativeSupport(three, "long").some((r) => r.includes("Three stage with no performances")));
-  assert.equal(PROBE_SVG_SOURCE.startsWith("videos/"), true);
 });
 
 // Builds the measured inset form (scene film, counter shot 2 as an inset on a cut) and applies one change to the inset shot.

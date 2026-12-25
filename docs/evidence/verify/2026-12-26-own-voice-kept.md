@@ -3,7 +3,7 @@
 # Verification Evidence: The owner's own recording is never replaced without a clear choice
 
 - **Date**: 2026-12-26
-- **Branch / PR**: fix/own-voice-kept, on top of #500 (`c63bbdd2`) and #501 (`d1c44cdc`)
+- **Branch / PR**: fix/own-voice-kept, on top of #500 (`0c9feba1`); #501 is merged
 - **Scope**: `produceAudioPipeline`, the Voice Booth's "Use for <film>", `/api/generate-voiceover`, the Short's narration, the end card line (Feature Map row: Voiceover & Narration)
 - **Risk tier**: High. Every narration of a film goes through the changed code.
 
@@ -58,10 +58,15 @@ Two more faults were found while looking at the screens and fixed: the Voice Boo
 | A Short from the recording | The function does not exist there. The old Short builder always calls the voice service, which was read in the code and not run |
 | The voice button | The server goes on to make a new voice (and finds no engine in the test) instead of asking |
 
+The runs above were made before main (with the cuts on the beat) was merged in. After the merge only CI has run.
+
 ## Known limits
 
 - A line that is not English cannot be compared. It is placed between its neighbours by length and shown as not checked.
 - A film whose scenes do not match the script's lines is stretched evenly, and the Booth says so.
+
+- A film that cuts on the beat of its music gets its cuts back in the old places when its voice changes, because they were
+  placed between the words of the old voice. They move to the beat again when the soundtrack is next prepared (a new run, or `aideos beat`).
 
 ## Fix attempts
 

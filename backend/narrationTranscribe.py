@@ -54,21 +54,12 @@ def transcribe_offline(audio) -> tuple:
         result = model.transcribe(audio, language="en", temperature=0.0, condition_on_previous_text=False)
         return "openai-whisper", "small", str(result.get("text", "")).strip()
 
-    if importlib.util.find_spec("faster_whisper") is not None:
-        from faster_whisper import WhisperModel
+    from faster_whisper import WhisperModel
 
-        model = WhisperModel("small.en", device="cpu", compute_type="int8", local_files_only=True)
-        segments, _ = model.transcribe(
-            audio, language="en", beam_size=1, temperature=0.0, condition_on_previous_text=False
-        )
-        text = " ".join(seg.text.strip() for seg in segments if seg.text).strip()
-        return "faster-whisper", "small.en", text
-
-    fail(
-        f"no local speech-to-text engine installed for {sys.executable}; install openai-whisper or faster-whisper (or set AIDEOS_STT_PYTHON)",
-        2,
-    )
-    return "", "", ""
+    model = WhisperModel("small.en", device="cpu", compute_type="int8", local_files_only=True)
+    segments, _ = model.transcribe(audio, language="en", beam_size=1, temperature=0.0, condition_on_previous_text=False)
+    text = " ".join(seg.text.strip() for seg in segments if seg.text).strip()
+    return "faster-whisper", "small.en", text
 
 
 # Entry point: validates args, transcribes offline, and writes JSON result.

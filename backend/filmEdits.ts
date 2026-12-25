@@ -33,6 +33,8 @@ const DESIGN_FIELDS = new Set(["scene", "accent", "stageProfile", "direction", "
 const DESIGN_SHOT_FIELDS = new Set(["blocks", "stage"]);
 /** Fields AIDeos works out itself every time; nobody edits them. */
 const DERIVED_FIELDS = new Set(["id", "design", "endCardVoice"]);
+/** What AIDeos writes beside the music itself: what it measures in the narration on every save, and the version of its audio library. Nobody edits it. */
+const DERIVED_SOUND_FIELDS = ["speech", "speechSource", "narrationPeakDb", "library"] as const;
 /** Fields that say when a scene plays. The Studio restates them on every scene, so scenes are compared by when they play. */
 const TIMING_FIELDS = new Set(["dur", "start", "end", "position", "startSec"]);
 
@@ -54,24 +56,26 @@ function isBag(value: unknown): value is Bag {
 }
 
 // Chooses between three versions of one value, going into objects and lists of equal length so that edits side by side both stay. Undefined means the value is absent.
-function choose(unedited: unknown, current: unknown, remade: unknown, into: { kept: boolean; clashes: Array<{ film: unknown; remade: unknown }> }): unknown {
+function choose(unedited: unknown, current: unknown, remade: unknown, into: { kept: boolean; clashes: Array<{ at: string; film: unknown; remade: unknown }> }, at = ""): unknown {
   if (isDeepStrictEqual(current, remade) || isDeepStrictEqual(unedited, current)) return remade;
   if (isDeepStrictEqual(unedited, remade)) {
     into.kept = true;
     return current;
   }
+  // Both sides added the same group of settings: each one in it is compared on its own.
+  if (unedited === undefined && isBag(current) && isBag(remade)) return choose({}, current, remade, into, at);
   if (isBag(unedited) && isBag(current) && isBag(remade)) {
     const merged: Bag = {};
     for (const key of new Set([...Object.keys(remade), ...Object.keys(current)])) {
-      const value = choose(unedited[key], current[key], remade[key], into);
+      const value = choose(unedited[key], current[key], remade[key], into, `${at} ${key}`);
       if (value !== undefined) merged[key] = value;
     }
     return merged;
   }
   if (Array.isArray(unedited) && Array.isArray(current) && Array.isArray(remade) && unedited.length === current.length && current.length === remade.length) {
-    return remade.map((value: unknown, i) => choose(unedited[i], current[i], value, into));
+    return remade.map((value: unknown, i) => choose(unedited[i], current[i], value, into, `${at} ${i + 1}`));
   }
-  into.clashes.push({ film: current, remade });
+  into.clashes.push({ at: at.trim(), film: current, remade });
   return current;
 }
 
@@ -105,6 +109,9 @@ export function withoutGenerated(film: Film): Film {
 export function keepEdits(uneditedFilm: Film, currentFilm: Film, remadeFilm: Film, { undesigned = false }: { undesigned?: boolean } = {}): KeptEdits {
   // Compares what the files hold: an absent key and an undefined one are the same.
   const [unedited, current, remade] = [uneditedFilm, currentFilm, remadeFilm].map((film) => JSON.parse(JSON.stringify(film)) as Film);
+  for (const film of [unedited, current]) {
+    if (film.soundtrack && remade.soundtrack) for (const key of DERIVED_SOUND_FIELDS) Object.assign(film.soundtrack, { [key]: remade.soundtrack[key] });
+  }
   const kept: string[] = [], clashes: EditClash[] = [];
   // Settles one named part and notes what happened to it.
   const settle = (part: string, before: unknown, now: unknown, next: unknown, designs: boolean): unknown => {
@@ -113,9 +120,9 @@ export function keepEdits(uneditedFilm: Film, currentFilm: Film, remadeFilm: Fil
       if (!isDeepStrictEqual(now, next)) kept.push(part);
       return now;
     }
-    const into = { kept: false, clashes: [] as Array<{ film: unknown; remade: unknown }> };
+    const into = { kept: false, clashes: [] as Array<{ at: string; film: unknown; remade: unknown }> };
     const value = choose(before, now, next, into);
-    if (into.clashes.length > 0) clashes.push(...into.clashes.map((clash) => ({ part, ...clash })));
+    if (into.clashes.length > 0) clashes.push(...into.clashes.map(({ at, ...clash }) => ({ part: at && !designs ? `${part}: ${at}` : part, ...clash })));
     else if (into.kept) kept.push(part);
     return value;
   };
@@ -200,22 +207,60 @@ export function uneditedAfterScript(unedited: Film, current: Film, compiled: Fil
 
 /**
  * Works out the film without edits for a film that was made before AIDeos kept that record, from the film its design started
- * from. What a design wrote cannot be told from an edit there: `remadeAgain` is the same design built again, which settles
- * it; without that, the value on disk counts as the design's.
+ * from. What a design wrote cannot be told from an edit there: with `sameInputs` the new film is the same design built again,
+ * which settles it; without that, the value on disk counts as the design's.
  */
-export function guessUnedited(current: Film, base: Film | null, remadeAgain?: Film): Film {
+export function guessUnedited(current: Film, base: Film | null, remade: Film, sameInputs: boolean): Film {
   if (!base) return current;
   if (!current.design) return base;
-  const designed = remadeAgain ?? current;
+  const designed = sameInputs ? remade : current, cut = cutsMoved(base, current);
   const film = { ...base, design: current.design } as unknown as Bag;
   for (const key of DESIGN_FIELDS) film[key] = (designed as unknown as Bag)[key];
   // Artwork built again can differ because AIDeos itself changed since; it is only the better witness when a cut in the Studio moved the artwork too.
-  if (!cutsMoved(base, current)) film.scene = current.scene;
+  if (!cut) film.scene = current.scene;
+  // A design chooses the music and effects and where they play, but never how loud the mix is: that is always somebody's choice. After a cut in the Studio they play at other times, which no design wrote.
+  if (current.soundtrack && remade.soundtrack && (sameInputs || !cut)) film.soundtrack = { ...designed.soundtrack, mix: remade.soundtrack.mix };
   film.shots = base.shots.map((shot) => {
     const from = designed.shots.find((one) => one.id === shot.id) ?? splitCaptionDescendants(designed.shots, shot.id)[0];
     return from ? { ...shot, blocks: from.blocks, stage: from.stage } : shot;
   });
   return film as unknown as Film;
+}
+
+/** Names everything a design writes that is different in a newly made film, for a film whose edits to those things cannot be told from its old design. */
+export function replacedByDesign(current: Film, remade: Film): string[] {
+  // Compares what the files hold.
+  const differs = (a: unknown, b: unknown) => JSON.stringify(a) !== JSON.stringify(b);
+  const [before, after] = [current, remade] as unknown as Bag[];
+  const { camera: oldCamera, ...oldStage } = current.scene ?? {} as Partial<NonNullable<Film["scene"]>>;
+  const { camera: newCamera, ...newStage } = remade.scene ?? {} as Partial<NonNullable<Film["scene"]>>;
+  return [
+    ...(differs(oldStage, newStage) ? [fieldName("scene")] : []),
+    ...(differs(oldCamera, newCamera) ? ["the camera moves"] : []),
+    ...(["sections", "sfx", "quiet"] as const).filter((key) => differs(current.soundtrack?.[key], remade.soundtrack?.[key])).map((key) => ({ sections: "the music", sfx: "the sound effects", quiet: "the quiet moments" })[key]),
+    ...[...DESIGN_FIELDS].filter((key) => key !== "scene" && differs(before[key], after[key])).map(fieldName),
+    ...current.shots.flatMap((shot) => {
+      const next = remade.shots.find((one) => one.id === shot.id);
+      return next ? (["blocks", "stage"] as const).filter((key) => differs(shot[key], next[key])).map((key) => shotName(shot.id, key)) : [];
+    }),
+  ];
+}
+
+/** The parts of a design file that say what a scene shows. */
+export interface WrittenDesign { accent?: string; shots?: Record<string, { blocks?: unknown; stage?: unknown }>; camera?: unknown }
+
+/** Returns the film with the scene contents its design file asks for, so an old film can be held against it without building it. */
+export function asDesigned(current: Film, base: Film, design: WrittenDesign): Film {
+  const { camera, ...stage } = current.scene ?? {} as Partial<NonNullable<Film["scene"]>>;
+  return {
+    ...current,
+    accent: current.theme?.accentChosen ? current.accent : design.accent ?? base.accent,
+    ...(current.scene ? { scene: design.camera && camera ? current.scene : stage } : {}),
+    shots: current.shots.map((shot) => {
+      const from = base.shots.find((one) => one.id === shot.id), wrote = design.shots?.[shot.id];
+      return from ? { ...shot, blocks: wrote?.blocks ?? from.blocks, stage: wrote?.stage ?? from.stage } : shot;
+    }),
+  } as Film;
 }
 
 // Shows a value in a message, cut to a readable length.

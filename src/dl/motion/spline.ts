@@ -11,15 +11,8 @@ export interface KnotPoint {
   val: number; // Scalar value (e.g. angle in degrees or position coordinate)
 }
 
-/**
- * Evaluates a Catmull-Rom spline across a sequence of multi-knot control points using cubic Hermite basis.
- * @param knots Ordered array of knots sorted by timestamp t in [0, 1].
- * @param t Target normalized query timestamp in [0, 1].
- */
-export function evaluateCatmullRomSpline(
-  knots: KnotPoint[],
-  t: number
-): number {
+// Returns the held value when there is nothing to interpolate, or the sorted knots and the index where the segment holding t starts.
+function findSegment(knots: KnotPoint[], t: number): number | { sorted: KnotPoint[]; idx: number } {
   if (knots.length === 0) return 0;
   if (knots.length === 1) return knots[0].val;
 
@@ -37,6 +30,21 @@ export function evaluateCatmullRomSpline(
       break;
     }
   }
+  return { sorted, idx };
+}
+
+/**
+ * Evaluates a Catmull-Rom spline across a sequence of multi-knot control points using cubic Hermite basis.
+ * @param knots Ordered array of knots sorted by timestamp t in [0, 1].
+ * @param t Target normalized query timestamp in [0, 1].
+ */
+export function evaluateCatmullRomSpline(
+  knots: KnotPoint[],
+  t: number
+): number {
+  const segment = findSegment(knots, t);
+  if (typeof segment === "number") return segment;
+  const { sorted, idx } = segment;
 
   const k1 = sorted[idx];
   const k2 = sorted[idx + 1];
@@ -75,20 +83,9 @@ export function evaluateCatmullRomSpline(
  * @param t Target normalized query timestamp in [0, 1].
  */
 export function evaluateMonotoneSpline(knots: KnotPoint[], t: number): number {
-  if (knots.length === 0) return 0;
-  if (knots.length === 1) return knots[0].val;
-
-  const sorted = [...knots].sort((a, b) => a.t - b.t);
-  if (t <= sorted[0].t) return sorted[0].val;
-  if (t >= sorted[sorted.length - 1].t) return sorted[sorted.length - 1].val;
-
-  let idx = 0;
-  for (let i = 0; i < sorted.length - 1; i++) {
-    if (t >= sorted[i].t && t <= sorted[i + 1].t) {
-      idx = i;
-      break;
-    }
-  }
+  const segment = findSegment(knots, t);
+  if (typeof segment === "number") return segment;
+  const { sorted, idx } = segment;
 
   const width = (i: number) => Math.max(1e-9, sorted[i + 1].t - sorted[i].t);
   const slope = (i: number) => (sorted[i + 1].val - sorted[i].val) / width(i);

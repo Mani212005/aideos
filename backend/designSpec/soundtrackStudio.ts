@@ -13,6 +13,8 @@ import { fetchAudioItem, loadAudioLibrary, verifyAudioItem } from "../audioLibra
 import { checkSoundtrack } from "../designCheck/soundtrack";
 import type { DesignFinding } from "../designCheck/designCheck";
 import { prepareSoundtrack } from "../soundtrack";
+import { applyBeatTiming } from "../beatTiming/apply";
+import { setBeatCuts, wantsBeatCuts, withoutBeatTiming } from "../beatTiming/record";
 import { createCues } from "../sceneKit";
 import { narrationTimingForFilm } from "./compile";
 import { resolveCue } from "./cues";
@@ -21,6 +23,7 @@ import { resolveSoundtrack } from "./soundtrack";
 
 const soundtrackEditSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("swap"), section: z.number().int().min(0), item: z.string().min(1) }).strict(),
+  z.object({ kind: z.literal("beat"), on: z.boolean() }).strict(),
   z.object({ kind: z.literal("level"), channel: z.enum(["music", "sfx"]), volume: z.number().min(0).max(1) }).strict(),
 ]);
 export type SoundtrackEdit = z.infer<typeof soundtrackEditSchema>;
@@ -88,6 +91,8 @@ function studioSoundtrackSpec(film: Film, previous?: SpecSoundtrack): SpecSoundt
 export function persistStudioSoundtrack(film: Film): void {
   assertLongStudioFilm(film);
   if (film.soundtrack) assertSoundtrackValid(film, "long");
+  // The design keeps the film's own timing; the cuts meet the beat again after every build.
+  film = withoutBeatTiming(film);
   if (!film.soundtrack?.library && !film.soundtrack?.sections.some((s) => s.sha256) && !film.soundtrack?.sfx.some((s) => s.sha256)) return;
   const file = path.join(resolvePackageDir(film.id), "design", "design.json");
   if (!fs.existsSync(file)) return;
@@ -103,6 +108,18 @@ export async function rebuildStudioSoundtrack(film: Film, edit: SoundtrackEdit, 
     throw new Error("The reel soundtrack follows the Long film's design and is rebuilt from it.");
   }
   assertLongStudioFilm(film);
+  // Every edit starts from the film's own timing, and the cuts meet the beat of whatever music it leaves.
+  if (edit.kind === "beat") {
+    let reason = "";
+    const switched = setBeatCuts(withoutBeatTiming(film), edit.on);
+    const timed = edit.on ? await applyBeatTiming(switched, format, (message) => { reason = message; }) : switched;
+    if (edit.on && !timed.beatTiming) throw new Error(reason);
+    return prepareSoundtrack(timed);
+  }
+  if (wantsBeatCuts(film)) {
+    const edited = await rebuildStudioSoundtrack(setBeatCuts(withoutBeatTiming(film), false), edit, format);
+    return prepareSoundtrack(await applyBeatTiming(setBeatCuts(edited, true), format));
+  }
   const spec = readStudioDesign(film);
   const authored = studioSoundtrackSpec(film, spec.soundtrack);
   const library = loadAudioLibrary();

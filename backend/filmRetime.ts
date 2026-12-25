@@ -4,6 +4,7 @@
  * Used by: editor/vite.config.ts (api/generate-voiceover), backend/preview/voiceBoothRoutes.ts.
  */
 import type { Film } from "../src/dl/schema";
+import { withoutBeatTiming } from "./beatTiming/record";
 import { shotDurationsOnMillisecondGrid } from "./pcm";
 
 /** A narration's timing: where every segment starts, how long its scene lasts, and the length of the whole. */
@@ -13,8 +14,9 @@ export interface NarrationSpine {
   totalSec: number;
 }
 
-/** Times a film to a narration. A film with other scenes than the narration has segments keeps their proportions. */
-export function retimeFilm(film: Film, spine: NarrationSpine, voiceover: Omit<NonNullable<Film["voiceover"]>, "durationSec" | "version">): Film {
+/** Times a film to a narration. Cuts that were moved onto the music's beat are put back first: they were placed between the words of the old narration. A film with other scenes than the narration has segments keeps their proportions. */
+export function retimeFilm(current: Film, spine: NarrationSpine, voiceover: Omit<NonNullable<Film["voiceover"]>, "durationSec" | "version">): Film {
+  const film = withoutBeatTiming(current);
   const totalSec = Number(spine.totalSec.toFixed(3));
   let durations: number[];
   if (film.shots.length === spine.shotDurations.length) durations = shotDurationsOnMillisecondGrid(spine.startOffsets, spine.shotDurations);

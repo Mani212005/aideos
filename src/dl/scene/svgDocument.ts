@@ -20,10 +20,7 @@ export interface SvgNode {
 /** A parsed SVG document: the root <svg> attributes plus its child element tree. */
 export interface SvgDocument {
   viewBox: string | null;
-  width: string | null;
-  height: string | null;
   preserveAspectRatio: string | null;
-  rootAttrs: Record<string, string>;
   children: SvgNode[];
 }
 
@@ -180,23 +177,20 @@ export function parseSvgDocument(source: string): SvgDocument {
 
   return {
     viewBox: root.attrs.viewBox ?? null,
-    width: root.attrs.width ?? null,
-    height: root.attrs.height ?? null,
     preserveAspectRatio: root.attrs.preserveAspectRatio ?? null,
-    rootAttrs: root.attrs,
     children: root.children,
   };
 }
 
 /** Walks every node in a document tree in document order, calling visit on each. */
-export function walkSvgNodes(doc: SvgDocument, visit: (node: SvgNode, depth: number) => void): void {
-  const recurse = (nodes: SvgNode[], depth: number) => {
+export function walkSvgNodes(doc: SvgDocument, visit: (node: SvgNode) => void): void {
+  const recurse = (nodes: SvgNode[]) => {
     for (const node of nodes) {
-      visit(node, depth);
-      recurse(node.children, depth + 1);
+      visit(node);
+      recurse(node.children);
     }
   };
-  recurse(doc.children, 0);
+  recurse(doc.children);
 }
 
 /** Collects every id attribute declared anywhere in the document, in document order. */
@@ -207,15 +201,6 @@ export function collectSvgElementIds(doc: SvgDocument): string[] {
     if (id) ids.push(id);
   });
   return ids;
-}
-
-/** Finds the first node carrying the given id attribute, or null when nothing matches. */
-export function findSvgNodeById(doc: SvgDocument, id: string): SvgNode | null {
-  let found: SvgNode | null = null;
-  walkSvgNodes(doc, (node) => {
-    if (!found && node.attrs.id === id) found = node;
-  });
-  return found;
 }
 
 /** Reads the four numbers of a viewBox attribute, or null when it is absent or malformed. */

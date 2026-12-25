@@ -38,6 +38,7 @@ import { registerDesignTools } from "./designTools";
 import { registerBlockingTools } from "./blockingTools";
 import { registerTakeTools } from "./takeTools";
 import { registerPromptPackTools } from "./promptPackTools";
+import { registerToolboxTools } from "./toolboxTools";
 
 /** Everything known about one background production run. */
 interface RunRecord {
@@ -177,7 +178,7 @@ export interface McpServerOptions {
 /** Instructions a remote agent reads: it has no shell, only these tools. */
 const REMOTE_INSTRUCTIONS =
   "The Aideos studio started you for one task. You have no shell and no checkout of the studio: " +
-  "work only through these tools. To design a film: aideos_look_brief, write design/look.json, call aideos_look_check, " +
+  "work only through these tools. Call aideos_toolbox first: it lists every creative tool you have. To design a film: aideos_look_brief, write design/look.json, call aideos_look_check, " +
   "then aideos_design_brief and aideos_write_file for design/design.json " +
   "and visuals/<name>.svg, then aideos_design_build until it prints PASS, and aideos_design_check to review. " +
   "Report progress with aideos_report_step. For a shot film, aideos_prompt_pack gives the image and video prompts to run on your own tools. If a design needs pictures or a shot needs a clip, make them with your own image and video tools " +
@@ -191,7 +192,8 @@ export function createMcpServer(options: McpServerOptions = {}): McpServer {
     { name: "aideos", version: "1.0.0" },
     {
       instructions: remote ? REMOTE_INSTRUCTIONS :
-        "Aideos turns a narration script into a finished explainer film in two aspect ratios. " +
+        "Aideos turns a narration script into a finished film. " +
+        "Call aideos_toolbox before you plan one: it lists every creative tool you have, when each fits and how to use it. " +
         "Call aideos_produce_film with a script to start a run; it returns a runId immediately " +
         "because a full render takes tens of minutes. Poll aideos_run_status with that runId " +
         "until its state is 'done' or 'failed', then read the output paths from the result. " +
@@ -687,6 +689,7 @@ export function createMcpServer(options: McpServerOptions = {}): McpServer {
     },
   );
 
+  registerToolboxTools(server);
   registerDesignTools(server);
   registerBlockingTools(server);
   registerTakeTools(server);

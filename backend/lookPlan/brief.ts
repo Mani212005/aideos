@@ -9,6 +9,7 @@ import path from "node:path";
 import { parseFilm, type Film } from "../../src/dl/schema";
 import { filmDirection } from "../../src/dl/productionControls";
 import { boundTheme, boundThemeName, DEFAULT_PROJECT_ACCENT, filmAccent } from "../../src/projectTheme";
+import { filmGuide } from "../filmGuide";
 import { resolvePackageDir, resolveRepoAssetPath } from "../videoPackageLoader";
 import { CHARACTER_LIBRARY, loadCharacterFile } from "../characters/library";
 import { HOUSE_PACE } from "../../src/dl/pacingProfile";
@@ -266,6 +267,10 @@ function renderCinemaLookBrief(
   };
   return `# Cinema Look Brief: ${film.title} (\`${film.id}\`)
 
+${filmGuide()}
+
+## This film
+
 This film opts into **\`direction: "cinema"\`** (shot-directed filmmaking).
 Write \`videos/${film.id}/design/look.json\` with \`"direction": "cinema"\` inside \`film\` and run \`aideos look check ${film.id}\` until it reports PASS.
 
@@ -335,7 +340,10 @@ export function renderLookBrief(film: Film, characters: AvailableCharacter[] = a
   }
   return `# Look Brief: ${film.title} (\`${film.id}\`)
 
-Every explainer video gets a written look plan before any visual assets or animation clips are created.
+${filmGuide()}
+
+## This film
+
 Write \`videos/${film.id}/design/look.json\` and run \`aideos look check ${film.id}\` until it reports PASS.
 
 ## The 6 Look Questions to Answer

@@ -17,6 +17,8 @@ export interface DarkroomPresetSpec {
   id: DarkroomPresetId;
   name: string;
   description: string;
+  goodFor: string;
+  notFor: string;
   grainStrength: number;
   vignetteAngle: number;
 }
@@ -35,6 +37,8 @@ export const DARKROOM_PRESETS: Readonly<Record<DarkroomPresetId, DarkroomPresetS
     id: "clean",
     name: "Clean Broadcast",
     description: "Subtle micro-contrast and crisp broadcast polish without heavy grain or color tint.",
+    goodFor: "screens, products, anything that must stay crisp",
+    notFor: "stories that want age or mood",
     grainStrength: 0,
     vignetteAngle: 0,
   },
@@ -42,6 +46,8 @@ export const DARKROOM_PRESETS: Readonly<Record<DarkroomPresetId, DarkroomPresetS
     id: "35mm-warm",
     name: "35mm Warm",
     description: "Warm Kodak-inspired highlight rolloff, organic film grain, and gentle optical vignette.",
+    goodFor: "memory, travel, human stories, nostalgia",
+    notFor: "clean product or interface films",
     grainStrength: 7,
     vignetteAngle: 0.38,
   },
@@ -49,6 +55,8 @@ export const DARKROOM_PRESETS: Readonly<Record<DarkroomPresetId, DarkroomPresetS
     id: "watercolor-paper",
     name: "Watercolor Paper",
     description: "Warm lifted cream paper tone, painterly saturation, fine paper-tooth grain, and soft edge falloff.",
+    goodFor: "painted worlds, children's stories, folk tales",
+    notFor: "screenshots and small text",
     grainStrength: 5,
     vignetteAngle: 0.28,
   },
@@ -56,6 +64,8 @@ export const DARKROOM_PRESETS: Readonly<Record<DarkroomPresetId, DarkroomPresetS
     id: "noir-grain",
     name: "Noir Grain",
     description: "High-contrast desaturated silver-halide look with crisp 35mm grain and dramatic vignette.",
+    goodFor: "crime, horror, tension, old photographs",
+    notFor: "cheerful or colourful films",
     grainStrength: 10,
     vignetteAngle: 0.52,
   },
@@ -63,6 +73,8 @@ export const DARKROOM_PRESETS: Readonly<Record<DarkroomPresetId, DarkroomPresetS
     id: "chalk-board",
     name: "Chalk Board",
     description: "Deep matte slate shadows, bright chalk contrast pop, fine dust grain, and gentle vignette.",
+    goodFor: "lessons drawn in chalk, school scenes",
+    notFor: "photographs and faces",
     grainStrength: 6,
     vignetteAngle: 0.34,
   },

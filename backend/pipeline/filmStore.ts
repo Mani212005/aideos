@@ -30,7 +30,8 @@ import { decideSave, filmRevision, revisionOfFilm } from "../filmRevision";
 import { traceBus } from "../agentBridge/traceBus";
 import { filmEditState, noteFilmWrite } from "../filmAcceptance/store";
 import { filmDifferences } from "../filmAcceptance/machine";
-import { EditClashError, guessUnedited, keepEdits, uneditedAfterScript, withoutGenerated, type KeptEdits } from "../filmEdits";
+import { withoutBeatTiming } from "../beatTiming/record";
+import { asDesigned, EditClashError, guessUnedited, keepEdits, replacedByDesign, uneditedAfterScript, withoutGenerated, type KeptEdits, type WrittenDesign } from "../filmEdits";
 import { getVideosDir, resolvePackageDir } from "../videoPackageLoader";
 import { ROOT, FILMS_DIR, FILM_ID, filmFromModule, filmModule, ensureGenerated, setActiveFilm } from "./generatedFiles";
 
@@ -114,6 +115,12 @@ export function readStoredFilm(slug: string): StoredFilm | null {
 /** Loads a film (see readStoredFilm): null when the package has none, CorruptFilmError when its film.json is broken. */
 export function readFilm(slug: string): Film | null {
   return readStoredFilm(slug)?.film ?? null;
+}
+
+/** Loads the film that is in its folder. The generated copy outlives a deleted folder, and what was edited in a deleted film is gone with it. */
+export function readPackageFilm(slug: string): Film | null {
+  const stored = readStoredFilm(slug);
+  return stored?.source === "package" ? stored.film : null;
 }
 
 /** A write was based on a film that is no longer the one on disk. Nothing was written: the film on disk stays as it is. */
@@ -235,7 +242,7 @@ export function readUneditedFilm(slug: string): Film | null {
 // Brings the record of the film without edits up to date after a write: a remade film replaces it, a part AIDeos made goes into it, and an edit leaves it alone.
 function recordUnedited(slug: string, before: Film | null, written: Film, { generated, uneditedFilm }: WriteFilmOptions): void {
   const known = uneditedFilm || !generated ? null : readUneditedFilm(slug);
-  const next = uneditedFilm ? asStored(uneditedFilm) : known && before ? keepEdits(before, known, written).film : null;
+  const next = uneditedFilm ? asStored(uneditedFilm) : known && before ? keepEdits(withoutBeatTiming(before), known, withoutBeatTiming(written)).film : null;
   if (!next) return;
   const file = uneditedFilmPath(slug), temp = `${file}.${process.pid}.tmp`;
   fs.mkdirSync(path.dirname(file), { recursive: true });
@@ -367,10 +374,26 @@ export const BEFORE_REBUILD = "design/before-rebuild.json";
 
 /** A newly made film with the edits of the film on disk in it, and what the comparison was based on. */
 export interface RemadeFilm extends KeptEdits {
+  /** The film on disk without what AIDeos works out again (its music, cuts on the beat). */
+  current: Film;
   /** The film the edits were found against. */
   unedited: Film;
   /** True when the film was made before AIDeos recorded it without edits, so a design's own work and an edit to it look the same. */
   guessed: boolean;
+  /** For such a film: what the design replaces. When a design still follows, what differs from the design file as it is now. */
+  replaced: string[];
+}
+
+// Names what the design replaces in a film that has no record of its edits.
+function replacedIn(slug: string, now: Film, made: Film, undesigned: boolean): string[] {
+  if (!undesigned) return replacedByDesign(now, made);
+  const base = readBaseFilm(slug);
+  try {
+    return base ? replacedByDesign(now, asDesigned(now, base, JSON.parse(fs.readFileSync(path.join(resolvePackageDir(slug), "design/design.json"), "utf8")) as WrittenDesign)) : [];
+  } catch {
+    // Without a readable design file there is nothing to compare with; the copy of the film is kept all the same.
+    return [];
+  }
 }
 
 /**
@@ -378,13 +401,14 @@ export interface RemadeFilm extends KeptEdits {
  * alone and a design follows. `sameInputs`: it was made from exactly what the last one was made from, so any difference is an edit.
  */
 export function withEdits(slug: string, current: Film, remade: Film, { undesigned = false, sameInputs = false }: { undesigned?: boolean; sameInputs?: boolean } = {}): RemadeFilm {
-  // Music and effects AIDeos chose itself are chosen again for the new film.
-  const now = withoutGenerated(current);
-  const recorded = readUneditedFilm(slug), base = recorded ? null : readBaseFilm(slug);
+  // Music and effects AIDeos chose itself, and cuts it moved to the beat, are worked out again for the new film.
+  const now = withoutGenerated(withoutBeatTiming(current));
+  const next = asStored(remade), recorded = readUneditedFilm(slug), base = recorded ? null : readBaseFilm(slug);
   // Putting the first film back by hand is how somebody starts over on purpose.
   const startOver = isDeepStrictEqual(now, readBaseFilm(slug));
-  const unedited = startOver ? now : withoutGenerated(recorded ?? guessUnedited(now, base, sameInputs ? remade : undefined));
-  return { ...keepEdits(unedited, now, asStored(remade), { undesigned }), unedited, guessed: !recorded && !sameInputs && !startOver && Boolean(now.design) };
+  const unedited = startOver ? now : withoutGenerated(recorded ?? guessUnedited(now, base, next, sameInputs));
+  const guessed = !recorded && !startOver && Boolean(now.design), made = keepEdits(unedited, now, next, { undesigned });
+  return { ...made, current: now, unedited, guessed, replaced: guessed ? replacedIn(slug, now, made.film, undesigned) : [] };
 }
 
 /**
@@ -394,11 +418,12 @@ export function withEdits(slug: string, current: Film, remade: Film, { undesigne
 export function remakeFilm(slug: string, compiled: Film): RemadeFilm {
   for (let attempt = 1; ; attempt++) {
     const stored = readStoredFilm(slug);
-    const made = stored ? withEdits(slug, stored.film, compiled, { undesigned: true }) : { film: compiled, unedited: compiled, kept: [], clashes: [], guessed: false };
+    const edited = stored?.source === "package" ? stored.film : null;
+    const made = edited ? withEdits(slug, edited, compiled, { undesigned: true }) : { film: compiled, current: compiled, unedited: compiled, kept: [], clashes: [], guessed: false, replaced: [] };
     if (made.clashes.length > 0) {
       throw new EditClashError(slug, made.clashes, "Put the version you want into the script or the settings of this run, or undo the edit in the Studio, and run it again.");
     }
-    const uneditedFilm = stored ? uneditedAfterScript(made.unedited, stored.film, compiled) : compiled;
+    const uneditedFilm = edited ? uneditedAfterScript(made.unedited, made.current, compiled) : compiled;
     if (made.guessed) copyFilmFile(slug, path.join(resolvePackageDir(slug), BEFORE_REBUILD));
     try {
       return { ...made, film: writeFilm(slug, made.film, { owner: false, protectHandEdits: true, baseRev: stored?.rev ?? null, uneditedFilm }) };

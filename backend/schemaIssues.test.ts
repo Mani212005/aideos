@@ -22,8 +22,7 @@ function fixture(file: string): Record<string, any> {
 // Formats the actual schema failure without allowing a successful parse to masquerade as a diagnostic test.
 function errors(schema: z.ZodType, raw: unknown) {
   const parsed = schema.safeParse(raw);
-  assert.equal(parsed.success, false);
-  if (parsed.success) throw new Error("expected invalid fixture");
+  assert.ok(!parsed.success, "expected invalid fixture");
   return fieldIssues(parsed.error, raw);
 }
 
