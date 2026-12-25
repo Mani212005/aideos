@@ -55,6 +55,10 @@ export interface CameraOptions {
   glow?: number;
   cutFlash?: number;
   timeSec?: number;
+  /** Soft cast shadows from the key lamp: 0 (default) is off, 1 removes all direct light inside a full shadow. Software stage only for now. */
+  shadow?: number;
+  /** Apparent size of the key lamp as penumbra width per unit of occluder distance (0 gives hard shadows). */
+  lampSize?: number;
 }
 
 /** Options for adding a 3D box instance. */
@@ -62,6 +66,8 @@ export interface BoxOptions {
   tex?: string;
   rot?: Mat3;
   shine?: number;
+  /** Lightens the four side walls toward white, like the paler core of cut card (0 to 1, default 0). Software stage only for now. */
+  edgeLift?: number;
 }
 
 /** Options for adding a 2D screen-space overlay quad. */
@@ -293,6 +299,8 @@ export class CinemaStageBuilder {
     const glow = opts.glow ?? 0.065;
     const cutFlash = opts.cutFlash ?? 0;
     const timeSec = opts.timeSec ?? 0;
+    const shadow = Math.max(0, Math.min(1, opts.shadow ?? 0));
+    const lampSize = Math.max(0, opts.lampSize ?? 0.05);
 
     this.currentRot = rotXYZ(rx, ry, rz);
     this.currentTrans = [0, 0, 0];
@@ -325,9 +333,9 @@ export class CinemaStageBuilder {
     this.params[17] = this.atlas.height;
     this.params[18] = this.refWidth;
     this.params[19] = this.refHeight;
-    // c[5]: reserved
-    this.params[20] = 0;
-    this.params[21] = 0;
+    // c[5]: key-lamp shadow strength, lamp size, reserved, reserved
+    this.params[20] = shadow;
+    this.params[21] = shadow > 0 ? lampSize : 0;
     this.params[22] = 0;
     this.params[23] = 0;
   }
@@ -351,6 +359,7 @@ export class CinemaStageBuilder {
   box(pos: Vec3, dims: Vec3, color: Rgb, opts: BoxOptions = {}): void {
     const r = opts.rot ?? IDENTITY_MAT3;
     const shine = opts.shine ?? 0.65;
+    const edgeLift = Math.max(0, Math.min(1, opts.edgeLift ?? 0));
     const worldPos = mat3Vec(this.currentRot, pos);
     const px = worldPos[0] + this.currentTrans[0];
     const py = worldPos[1] + this.currentTrans[1];
@@ -388,7 +397,7 @@ export class CinemaStageBuilder {
     }
 
     this.boxes.push(
-      px, py, pz, 0,
+      px, py, pz, edgeLift,
       xAxis0, xAxis1, xAxis2, 0,
       yAxis0, yAxis1, yAxis2, 0,
       zAxis0, zAxis1, zAxis2, 0,

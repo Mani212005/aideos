@@ -202,6 +202,8 @@ export const cinemaManifestSchema = z.object({
   fps: z.number().int().min(12).max(120).default(30),
   width: z.number().int().min(240).max(3840).default(1080),
   height: z.number().int().min(240).max(3840).default(1920),
+  /** Render at this many times width and height and box-filter down for clean edges (1 = off). */
+  supersample: z.number().int().min(1).max(4).default(1),
   sampleRate: z.number().int().min(16000).max(96000).default(48000),
   tailPadSec: z.number().min(0).max(5).default(0.5),
   palette: z.record(z.string(), colorSpecSchema).default({

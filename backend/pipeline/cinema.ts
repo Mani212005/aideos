@@ -92,6 +92,8 @@ it plays a recorded library item. Do not use the synthesized cue kinds (clack,
 swish, sub, bell, arpeggio, paperFeed, latchChime). Run "aideos audio fetch"
 when a render warns that a sound is missing from the audio cache.
 Set score.quantizePauses and score.bpm to snap pauses without stretching speech.
+For soft cast shadows pass shadow and lampSize to stage.cam; for paler cut walls pass edgeLift to stage.box;
+set supersample: 2 in the manifest for clean edges.
 Check HUD clearance and the opening hook.
 
 The export gate refuses a film that breaks any of these (docs/EXPORT_GATE.md):

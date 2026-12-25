@@ -219,6 +219,7 @@ export async function renderCinemaFilm(options: CinemaRenderOptions): Promise<Ci
     atlasMeta: atlas.meta,
     atlasRawPath: atlas.rawPath,
     backend: options.backend,
+    supersample: manifest.supersample,
   });
 
   let contactSheetPath: string | null = null;
@@ -232,6 +233,7 @@ export async function renderCinemaFilm(options: CinemaRenderOptions): Promise<Ci
       atlasMeta: atlas.meta,
       atlasRawPath: atlas.rawPath,
       backend: options.backend,
+      supersample: manifest.supersample,
     });
 
     const cleanPanels: SheetPanel[] = rgbaFrames.map((rgba) => ({ rgba, width, height }));
@@ -342,6 +344,7 @@ export async function renderCinemaShot(options: {
     atlasMeta: atlas.meta,
     atlasRawPath: atlas.rawPath,
     backend: options.backend,
+    supersample: manifest.supersample,
   });
 
   return {
@@ -476,6 +479,7 @@ export async function generateCinemaHudSheet(options: {
     atlasMeta: atlas.meta,
     atlasRawPath: atlas.rawPath,
     backend: options.backend,
+    supersample: manifest.supersample,
   });
 
   const sx = width / manifest.width;

@@ -1,5 +1,5 @@
 /**
- * File Description: macOS Metal instanced renderer wrapper with binary caching, timing telemetry, random-access frame rendering, streaming MP4 encoding, and Linux software fallback.
+ * File Description: macOS Metal instanced renderer wrapper with binary caching, timing telemetry, random-access frame rendering, streaming MP4 encoding, optional supersampling, and Linux software fallback.
  * Inputs and outputs: PackedFrame[] stream, texture atlas paths, and render options -> RGBA frame Buffers or H.264/AAC MP4 plus cold/warm performance metrics.
  * Used by: backend/cinema/runner.ts, backend/cinema/cli.ts, backend/cinema/cinema.test.ts.
  */
@@ -12,7 +12,7 @@ import path from "node:path";
 import { REPO_ROOT } from "../../paths";
 import { spawnSyncBounded } from "../../proc";
 import type { AtlasMeta, PackedFrame } from "./math3d";
-import { renderFrameSoftware, type SoftwareAtlas } from "./softwareStage";
+import { downsampleRgba, renderFrameSoftware, type SoftwareAtlas } from "./softwareStage";
 
 /** Renderer backend mode. */
 export type CinemaRenderBackend = "auto" | "metal" | "software";
@@ -41,6 +41,15 @@ export interface RenderStageOptions {
   atlasRawPath: string;
   backend?: CinemaRenderBackend;
   cacheDir?: string;
+  /** Renders at this many times the width and height and box-filters back down for clean edges (integer 1 to 4, default 1). */
+  supersample?: number;
+}
+
+// Validates the supersample factor and returns it with the internal render size.
+function supersampleSize(options: RenderStageOptions): { ss: number; width: number; height: number } {
+  const ss = options.supersample ?? 1;
+  if (!Number.isInteger(ss) || ss < 1 || ss > 4) throw new Error(`Cinema supersample must be an integer from 1 to 4, got ${ss}.`);
+  return { ss, width: options.width * ss, height: options.height * ss };
 }
 
 /** Result of compiling or reusing the cached macOS Metal renderer binary. */
@@ -164,11 +173,12 @@ function softwareFrames(frames: readonly PackedFrame[], options: RenderStageOpti
   };
   const atlasUploadMs = performance.now() - t0;
   const frameMs: number[] = [];
+  const size = supersampleSize(options);
   // Yield each buffer directly to the encoder or the still-image collector.
   function* render() {
     for (const frame of frames) {
       const start = performance.now();
-      const rgba = renderFrameSoftware(frame, atlas, options.width, options.height);
+      const rgba = downsampleRgba(renderFrameSoftware(frame, atlas, size.width, size.height), size.width, size.height, size.ss);
       frameMs.push(performance.now() - start);
       yield rgba;
     }
@@ -200,7 +210,8 @@ export async function renderFrames(
   options: RenderStageOptions,
 ): Promise<{ rgbaFrames: Buffer[]; metrics: RenderStageMetrics }> {
   const backend = resolveStageBackend(options.backend ?? "auto");
-  const frameBytes = options.width * options.height * 4;
+  const size = supersampleSize(options);
+  const frameBytes = size.width * size.height * 4;
 
   if (backend === "software") {
     const stream = softwareFrames(frames, options);
@@ -215,9 +226,9 @@ export async function renderFrames(
       bin.binaryPath,
       [
         "--width",
-        String(options.width),
+        String(size.width),
         "--height",
-        String(options.height),
+        String(size.height),
         "--shader",
         bin.shaderPath,
         "--atlas",
@@ -251,7 +262,8 @@ export async function renderFrames(
       }
       const rgbaFrames: Buffer[] = [];
       for (let i = 0; i < frames.length; i++) {
-        rgbaFrames.push(Buffer.from(combined.subarray(i * frameBytes, (i + 1) * frameBytes)));
+        const full = Buffer.from(combined.subarray(i * frameBytes, (i + 1) * frameBytes));
+        rgbaFrames.push(downsampleRgba(full, size.width, size.height, size.ss));
       }
       const totalRenderMs = performance.now() - tStart;
       const parsed = parseStageStderr(stderrText);
@@ -291,6 +303,7 @@ export async function renderFramesToMp4(
   fs.mkdirSync(path.dirname(outMp4Path), { recursive: true });
   const backend = resolveStageBackend(options.backend ?? "auto");
   const crf = options.crf ?? 18;
+  const size = supersampleSize(options);
 
   if (backend === "software") {
     const stream = softwareFrames(frames, options);
@@ -306,9 +319,9 @@ export async function renderFramesToMp4(
       bin.binaryPath,
       [
         "--width",
-        String(options.width),
+        String(size.width),
         "--height",
-        String(options.height),
+        String(size.height),
         "--shader",
         bin.shaderPath,
         "--atlas",
@@ -330,7 +343,7 @@ export async function renderFramesToMp4(
         "-pix_fmt",
         "rgba",
         "-s",
-        `${options.width}x${options.height}`,
+        `${size.width}x${size.height}`,
         "-r",
         String(options.fps),
         "-i",
@@ -341,6 +354,8 @@ export async function renderFramesToMp4(
         "0:v:0",
         "-map",
         "1:a:0",
+        "-vf",
+        `scale=${options.width}:${options.height}:flags=area`,
         "-c:v",
         "libx264",
         "-preset",

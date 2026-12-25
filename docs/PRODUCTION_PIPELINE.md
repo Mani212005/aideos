@@ -89,6 +89,12 @@ The audio-first `produce` command uses `--format reel` or `--format both`.
    scene module or a registered scene ID such as `cartridge-swap`. The cartridge
    fixture shows the cue syntax. Set `score.quantizePauses` and `score.bpm`
    to move clause pauses onto the beat. The source WAV and word file stay intact.
+   For a lit, tactile look, a scene can pass `shadow` (0 to 1) and `lampSize`
+   to `stage.cam` for soft cast shadows from the one key lamp, and `edgeLift`
+   to `stage.box` for paler cut walls, like the core of cut card. Set the
+   manifest's `supersample` (2 to 4) to render larger and box-filter down for
+   clean edges. The software stage draws all three; the Metal stage does not
+   draw shadows or `edgeLift` yet.
 3. For two Cinema outputs, author a separate `reel/cinema/manifest.json`.
    This also overrides the usual Canvas reel cut, even on a short film.
    Use the same claim IDs, text, values and units as the long Cinema program.
