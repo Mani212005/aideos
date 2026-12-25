@@ -58,6 +58,9 @@ export const audioItemSchema = z.object({
   instrumental: z.boolean().optional(),
   // Music only. Absent means not measured, which the default scorer treats as neutral.
   profile: musicProfileSchema.optional(),
+  // Effects only. true marks the sound of a real object or air movement (paper, latch, click, whoosh), set only from the
+  // source's own title or an owner listen. Automatic effect choices (Cinema and the canvas default scorer) use only these.
+  foley: z.boolean().optional(),
   // An item is required unless the manifest says false; only a missing required item fails `aideos audio fetch`.
   required: z.boolean().optional(),
 });

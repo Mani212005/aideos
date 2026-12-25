@@ -20,18 +20,27 @@ const FIXTURES = path.resolve(__dirname, "../../test_fixtures/packages");
 const REAL_LIBRARY = path.resolve(__dirname, "../../audio/library.json");
 
 /** Bump when the synthetic tracks or items below change, so a stale shared copy is rebuilt. */
-const SYNTHETIC_LIBRARY_VERSION = "1";
+const SYNTHETIC_LIBRARY_VERSION = "4";
 const SAMPLE_RATE = 8000;
 /** Long enough for any fixture film's story plus its end card; never looped. */
 const MUSIC_SEC = 360;
 
-/** The synthetic items: every music role on three tracks, and one effect per role the default scorer lays on a visual event. */
+/** The synthetic items: every music role on three tracks, and one effect per role the canvas default scorer or Cinema lays on a visual event or an authored foley cue. */
 const SYNTHETIC_ITEMS = [
   ...["a", "b", "c"].map((letter, index) => ({ id: `test-music-${letter}`, kind: "music", roles: ["hook", "explain", "payoff", "outro", "reel"], durationSec: MUSIC_SEC, hz: 110 * (index + 1) })),
   { id: "test-sfx-endcard", kind: "sfx", roles: ["arrival", "endcard"], durationSec: 0.6, hz: 880 },
   { id: "test-sfx-transition", kind: "sfx", roles: ["transition"], durationSec: 0.8, hz: 660 },
   { id: "test-sfx-counter", kind: "sfx", roles: ["counter-finish"], durationSec: 0.4, hz: 990 },
   { id: "test-sfx-card", kind: "sfx", roles: ["card-enter"], durationSec: 0.3, hz: 770 },
+  // Cinema lays an effect on every camera move and the hook, so each of those roles has one too.
+  { id: "test-sfx-camera-push", kind: "sfx", roles: ["camera-push"], durationSec: 0.5, hz: 550 },
+  { id: "test-sfx-camera-pull", kind: "sfx", roles: ["camera-pull"], durationSec: 0.5, hz: 495 },
+  { id: "test-sfx-camera-pan", kind: "sfx", roles: ["camera-pan"], durationSec: 0.7, hz: 440 },
+  { id: "test-sfx-impact", kind: "sfx", roles: ["impact"], durationSec: 0.6, hz: 165 },
+  // Cinema foley cues name a library role (the cartridge-swap fixture uses latch, click, paper and impact).
+  { id: "test-sfx-latch", kind: "sfx", roles: ["latch"], durationSec: 0.4, hz: 1100 },
+  { id: "test-sfx-click", kind: "sfx", roles: ["click"], durationSec: 0.2, hz: 1320 },
+  { id: "test-sfx-paper", kind: "sfx", roles: ["paper"], durationSec: 0.5, hz: 605 },
 ] as const;
 
 // Encodes a quiet 8-bit mono sine as a WAV file body.
@@ -74,6 +83,8 @@ function ensureSyntheticLibrary(): { manifest: string; filesDir: string } {
       licence: { id: "test-synthetic", url: "https://example.com/", attribution: null, checkedAt: "2026-11-01" },
       sha256: crypto.createHash("sha256").update(wav).digest("hex"), bytes: wav.length, durationSec: item.durationSec,
       loudness: { integratedLufs: -16, truePeakDb: -3, lra: 0 }, roles: [...item.roles], moods: ["test"], energy: 1, contentIdRisk: "none",
+      // Automatic effect choices take only foley; these tones stand in for recorded effects so tests need no real audio.
+      ...(item.kind === "sfx" ? { foley: true } : {}),
     };
   });
   fs.writeFileSync(path.join(staging, "library.json"), JSON.stringify({ ...real, items: [...real.items, ...items] }, null, 2));

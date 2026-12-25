@@ -89,52 +89,58 @@
     {
       "id": "sfx-paper-feed",
       "cue": { "kind": "time", "sec": 0.06 },
-      "kind": "paperFeed",
+      "kind": "foley",
+      "role": "paper",
       "gain": 0.85,
       "pan": 0
     },
     {
       "id": "sfx-billing-seat",
       "cue": { "kind": "word", "word": "base", "occurrence": 1, "anchor": "start", "offsetSec": 0.05 },
-      "kind": "latchChime",
+      "kind": "foley",
+      "role": "latch",
       "gain": 0.9,
       "pan": 0
     },
     {
       "id": "sfx-billing-stamp",
       "cue": { "kind": "word", "word": "billing", "occurrence": 2, "anchor": "start", "offsetSec": 0 },
-      "kind": "clack",
+      "kind": "foley",
+      "role": "click",
       "gain": 0.88,
       "pan": 0
     },
     {
       "id": "sfx-swap-eject",
       "cue": { "kind": "word", "word": "swap", "occurrence": 1, "anchor": "start", "offsetSec": 0.04 },
-      "kind": "clack",
+      "kind": "foley",
+      "role": "click",
       "gain": 0.72,
       "pan": -0.25
     },
     {
       "id": "sfx-swap-latch",
       "cue": { "kind": "word", "word": "swap", "occurrence": 1, "anchor": "start", "offsetSec": 0.68 },
-      "kind": "latchChime",
+      "kind": "foley",
+      "role": "latch",
       "gain": 1.35,
       "pan": 0.1
     },
     {
       "id": "sfx-summary-reveal",
       "cue": { "kind": "word", "word": "same", "occurrence": 1, "anchor": "start", "offsetSec": 0 },
-      "kind": "sub",
+      "kind": "foley",
+      "role": "impact",
       "gain": 0.9,
       "pan": 0
     },
     {
       "id": "sfx-summary-bell",
       "cue": { "kind": "word", "word": "different", "occurrence": 1, "anchor": "start", "offsetSec": 0 },
-      "kind": "bell",
+      "kind": "foley",
+      "role": "click",
       "gain": 0.95,
-      "pan": 0.18,
-      "midi": 81
+      "pan": 0.18
     }
   ],
   "captions": [

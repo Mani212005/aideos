@@ -1,5 +1,5 @@
 /**
- * File Description: Completes a film's compulsory music and sound effects deterministically from chapter acts, visual events and the curated free audio library, leaving whatever the owner authored untouched.
+ * File Description: Completes a film's compulsory music and sound effects deterministically from chapter acts, visual events and the curated free audio library (effects only from recorded foley items), leaving whatever the owner authored untouched.
  * Inputs and outputs: Film and delivery format -> the film with owner audio preserved and any missing music or effects filled by a hash-locked default soundtrack.
  * Used by: design delivery, design-build CLI and reel builds.
  */
@@ -174,7 +174,8 @@ export function defaultEffects(film: Film, format: DeliveryFormat, library: Audi
     cues.push({ frame, kind });
   }
   const usable = library.items
-    .filter((item) => item.kind === "sfx" && item.licence.attribution === null && item.durationSec <= DEFAULT_EFFECT_MAX_SEC)
+    // Only recorded foley (paper, latch, click, soft whoosh) is chosen automatically, never synthesized or tech sounds (owner, 2026-12-24).
+    .filter((item) => item.kind === "sfx" && item.foley === true && item.licence.attribution === null && item.durationSec <= DEFAULT_EFFECT_MAX_SEC)
     .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
   // The end card's own family is spoken for from the start, because the last effect may not be the one that breaks the limit.
   const endCard = EFFECT_ROLES["end-card"].flatMap((role) => usable.filter((item) => item.roles.includes(role)))[0];

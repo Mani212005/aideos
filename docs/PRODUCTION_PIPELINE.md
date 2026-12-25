@@ -70,6 +70,52 @@ Every final export, canvas or Cinema, ends in one step (`finishOutputs` in `back
 `completed` only when the gate calls every output finished. A draft prints what the gate would refuse.
 `skipVerify` drops the probe of a canvas video, never the gate.
 
+### Cinema camera moves, music and effects
+
+- **Camera moves.** A shot's `camera` list declares `push`, `pull` or `pan` moves
+  (`backend/cinema/camera.ts`). `amount` sets the push or pull zoom change (default 0.12).
+  `direction` and `distance` (a share of the frame width, default 0.08) set a pan.
+  `startCue` and `endCue` bind the move to the words it serves; they default to the shot's bounds.
+  `ease` is `smooth` (default) or `expo`.
+  The renderer applies the move on top of the scene's own camera, so every scene gets it without code.
+  A finished move holds its framing until the cut. Moves compose inside a shot.
+  The focal rect follows the move, so the HUD check sees where the subject lands.
+  A move must be purposeful and not too fast: the zoom ratio, pan distance and peak zoom or pan speed are checked against `THRESHOLDS.camera`.
+  `cameraIntent` stays a free-text label that no renderer reads.
+- **Music.** `music: {"source": "library", "track": "<id>", "offsetSec", "gainDb"}` plays one
+  hash-locked track from `audio/library.json`. The track is never looped, so it must cover the film from its offset
+  plus 0.75 s of decode headroom; planning refuses a shorter track.
+  When `music` is omitted, the default scorer (`backend/musicSelector.ts`, role `reel` or `explain`)
+  picks a cached, credit-free track. Planning writes that choice into the package manifest with `chosenBy: "default-scorer"`.
+  The procedural score plays only as a fallback when no eligible cached track exists; the render warns and the evidence records why.
+- **Effects.** Every visual event gets an effect event of recorded foley (`backend/cinema/soundDesign.ts`); there is no switch to turn it off.
+  Only library items marked `foley` are used, and never a synthesized sound (the owner's 2026-12-24 call):
+  - every cut gets a paper or whoosh transition, plus a second, different one 6 dB under it when the library has one;
+  - a flash cut also gets a recorded impact;
+  - every camera move gets a paper or whoosh effect;
+  - every contact gets a latch or click;
+  - the first event inside 3 s also carries the hook impact.
+  `score.autoCutSwish` no longer adds a synth swish.
+  Authored `audioCues` ride on the event they land on, and their `gain` becomes a relative layer weight.
+  Author them as `"kind": "foley"` with a library `role` (`latch`, `click`, `impact`, `paper`): the cue plays a
+  cache-verified foley item with that role, picked deterministically per film and cue, aligned on its onset.
+  The older cue kinds (`clack`, `swish`, `sub`, `bell`, `arpeggio`, `paperFeed`, `latchChime`) are synthesized;
+  the agent brief steers authors away from them and the planner never picks them.
+- **Missing sounds.** When the audio cache lacks an item a film needs (library music, a foley item for an event's
+  roles, a foley cue's role or the hook impact), the render prints a console warning that names it and
+  `aideos audio fetch`, and `cinema-evidence.json` lists the warnings under `audio.warnings`. The render does not stop.
+  An event the cache cannot voice stays in the plan with no sound, is never counted audible, and makes
+  `mix.allEffectsAudible` false.
+  Each event is leveled as a whole to a target of -6 to -10 dB relative to the narration's speech RMS. Effects are not ducked.
+  Music sits `THRESHOLDS.loudness.musicUnderVoiceTargetDb` under speech and rises 8 dB in speech gaps.
+- **Evidence.** `cinema-evidence.json` records:
+  - the applied camera moves;
+  - visual pacing from the timeline (event gaps, and the longest stretch with no event and no camera motion);
+  - the music identity;
+  - the delivered stem levels;
+  - each effect event's measured level against `THRESHOLDS.cinemaSound.effectAudibleMinDb`;
+  - every missing-sound warning.
+
 ### Package-local Cinema scenes
 
 Place one regular file, `scene.ts` or `scene.mjs`, beside each manifest that

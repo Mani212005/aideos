@@ -1,5 +1,5 @@
 /**
- * File Description: High-level Cinema orchestration runner connecting cue resolution, atlas building, procedural audio synthesis, Metal/software rendering, HUD checking, and evidence export.
+ * File Description: High-level Cinema orchestration runner connecting cue resolution, camera moves, atlas building, library music and layered effects, Metal/software rendering, HUD checking, and evidence export.
  * Inputs and outputs: Cinema manifest path, word timings, optional narration WAV, and render options -> MP4, WAV stems, contact sheets, and cinema-evidence.json.
  * Used by: backend/cinema/cli.ts, backend/cinema/cinema.test.ts.
  */
@@ -10,6 +10,7 @@ import { decodeWav, type TimedWord } from "../pcm";
 import { resolveCinemaTimeline, resolveFrameContext, type ResolvedCinemaTimeline } from "./cues";
 import { buildCinemaAtlas, type BuiltAtlas } from "./craft/atlas";
 import { renderCinemaSoundtrack, synthesizeCadenceNarration, type AudioMasterMetrics } from "./craft/audioSynth";
+import { loadCinemaSoundAssets } from "./craft/libraryAudio";
 import {
   evaluateHudSafety,
   overlayHudZonesOnFrame,
@@ -72,6 +73,19 @@ export interface CinemaRenderResult {
   hudCheck: HudCheckSummary;
 }
 
+// Returns the smallest rectangle covering both inputs (or the second when the first is absent).
+function unionRect(a: ScreenRect | undefined, b: ScreenRect): ScreenRect {
+  if (!a) return b;
+  const x = Math.min(a.x, b.x);
+  const y = Math.min(a.y, b.y);
+  return {
+    x,
+    y,
+    width: Math.max(a.x + a.width, b.x + b.width) - x,
+    height: Math.max(a.y + a.height, b.y + b.height) - y,
+  };
+}
+
 // Evaluates a list of frame indices through the scene program and captures caption/focal screen rects.
 export function buildPackedFrames(
   timeline: ResolvedCinemaTimeline,
@@ -90,6 +104,7 @@ export function buildPackedFrames(
   for (const frameIndex of frameIndices) {
     const ctx = resolveFrameContext(timeline, frameIndex);
     const stage = new CinemaStageBuilder(atlas.meta, frameIndex, timeline.manifest.width, timeline.manifest.height);
+    stage.setCameraMove(ctx.camera);
     scene.renderFrame(ctx, stage, atlas.meta);
     const packed = stage.pack();
     frames.push(packed);
@@ -97,8 +112,9 @@ export function buildPackedFrames(
     if (ctx.activeCaption && packed.captionRect && !captionRects[ctx.activeCaption.id]) {
       captionRects[ctx.activeCaption.id] = packed.captionRect;
     }
-    if (packed.focalRect && !focalRects[ctx.shot.id]) {
-      focalRects[ctx.shot.id] = packed.focalRect;
+    if (packed.focalRect) {
+      // A camera move changes where the subject lands, so the HUD check sees the union over every frame of the shot.
+      focalRects[ctx.shot.id] = unionRect(focalRects[ctx.shot.id], packed.focalRect);
     }
   }
 
@@ -192,7 +208,7 @@ export async function renderCinemaFilm(options: CinemaRenderOptions): Promise<Ci
   );
 
   const stemsDir = path.join(outDir, "stems");
-  const audioMetrics = renderCinemaSoundtrack(timeline, mono, sampleRate, stemsDir);
+  const audioMetrics = renderCinemaSoundtrack(timeline, mono, sampleRate, stemsDir, loadCinemaSoundAssets(timeline));
 
   const mp4Name = options.mp4Name ?? `${manifest.id}.mp4`;
   const mp4Path = path.join(outDir, mp4Name);
@@ -314,7 +330,7 @@ export async function renderCinemaShot(options: {
   const { frames } = buildPackedFrames(timeline, scene, atlas, indices);
 
   const stemsDir = path.join(outDir, "stems");
-  const audioMetrics = renderCinemaSoundtrack(timeline, mono, sampleRate, stemsDir);
+  const audioMetrics = renderCinemaSoundtrack(timeline, mono, sampleRate, stemsDir, loadCinemaSoundAssets(timeline));
   const width = options.width ?? manifest.width;
   const height = options.height ?? manifest.height;
   const mp4Path = path.join(outDir, `${manifest.id}-${shot.id}.mp4`);

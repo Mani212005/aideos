@@ -1,7 +1,7 @@
 /**
  * File Description: Versioned schema (aideos.cinema/1) for cue-bound, code-first Cinema shot manifests.
  * Inputs and outputs: Raw JSON or object manifests -> validated CinemaManifest data structures.
- * Used by: backend/cinema/cues.ts, backend/cinema/runner.ts, backend/cinema/evidence.ts, backend/cinema/cli.ts.
+ * Used by: backend/cinema/cues.ts, backend/cinema/camera.ts, backend/cinema/soundDesign.ts, backend/cinema/runner.ts, backend/cinema/evidence.ts, backend/cinema/cli.ts.
  */
 
 import { z } from "zod";
@@ -64,13 +64,43 @@ export const cueRefSchema = z.discriminatedUnion("kind", [
   }),
 ]);
 
+/**
+ * One camera move a shot declares; the renderer applies it on top of the scene's own framing.
+ * push and pull change the zoom by `amount` (0.12 = 12% closer or wider); pan travels `distance` of the frame
+ * width in `direction` (the way the camera moves). Start and end default to the shot's start and end, so a move
+ * can be bound to the spoken word it serves. A finished move holds its end framing until the shot cuts.
+ */
+export const cinemaCameraMoveSchema = z
+  .object({
+    move: z.enum(["push", "pull", "pan"]),
+    startCue: cueRefSchema.optional(),
+    endCue: cueRefSchema.optional(),
+    amount: z.number().positive().max(1).optional(),
+    direction: z.enum(["left", "right", "up", "down"]).optional(),
+    distance: z.number().positive().max(0.5).optional(),
+    ease: z.enum(["smooth", "expo"]).default("smooth"),
+  })
+  .superRefine((move, ctx) => {
+    if (move.move === "pan" && !move.direction) {
+      ctx.addIssue({ code: "custom", message: "a pan needs a direction (left, right, up or down)", path: ["direction"] });
+    }
+    if (move.move === "pan" && move.amount !== undefined) {
+      ctx.addIssue({ code: "custom", message: "amount applies to push and pull; a pan uses distance", path: ["amount"] });
+    }
+    if (move.move !== "pan" && (move.direction !== undefined || move.distance !== undefined)) {
+      ctx.addIssue({ code: "custom", message: "direction and distance apply to a pan only", path: ["move"] });
+    }
+  });
+
 /** One directed editorial shot inside a Cinema timeline. */
 export const cinemaShotSchema = z.object({
   id: z.string().min(1),
   startCue: cueRefSchema,
   endCue: cueRefSchema.optional(),
   ground: z.string().min(1),
+  /** Free-text description of the shot's camera idea; renderers read `camera`, not this label. */
   cameraIntent: z.string().min(1).default("standard"),
+  camera: z.array(cinemaCameraMoveSchema).default([]),
   subject: z.string().min(1).default(""),
   flashOnCut: z.boolean().default(false),
   params: z.record(z.string(), z.unknown()).default({}),
@@ -84,17 +114,30 @@ export const cinemaContactCueSchema = z.object({
   description: z.string().default(""),
 });
 
-/** Cue-bound tactile sound effect or musical accent. */
-export const cinemaAudioCueSchema = z.object({
-  id: z.string().min(1),
-  cue: cueRefSchema,
-  kind: z.enum(["clack", "swish", "sub", "bell", "arpeggio", "paperFeed", "latchChime"]),
-  gain: z.number().min(0).max(4).default(1),
-  pan: z.number().min(-1).max(1).default(0),
-  durationSec: z.number().positive().optional(),
-  midi: z.number().int().min(12).max(120).optional(),
-  direction: z.union([z.literal(1), z.literal(-1)]).optional(),
-});
+/**
+ * Cue-bound tactile sound effect or musical accent. `foley` plays a recorded library effect marked foley that has
+ * `role` (for example latch, click, impact or paper); the other kinds are synthesized accents.
+ */
+export const cinemaAudioCueSchema = z
+  .object({
+    id: z.string().min(1),
+    cue: cueRefSchema,
+    kind: z.enum(["foley", "clack", "swish", "sub", "bell", "arpeggio", "paperFeed", "latchChime"]),
+    role: z.string().regex(/^[a-z0-9][a-z0-9-]*$/, "role must be an audio library role").optional(),
+    gain: z.number().min(0).max(4).default(1),
+    pan: z.number().min(-1).max(1).default(0),
+    durationSec: z.number().positive().optional(),
+    midi: z.number().int().min(12).max(120).optional(),
+    direction: z.union([z.literal(1), z.literal(-1)]).optional(),
+  })
+  .superRefine((cue, ctx) => {
+    if (cue.kind === "foley" && !cue.role) {
+      ctx.addIssue({ code: "custom", message: "a foley cue needs a library role (for example latch, click, impact or paper)", path: ["role"] });
+    }
+    if (cue.kind !== "foley" && cue.role !== undefined) {
+      ctx.addIssue({ code: "custom", message: "role applies to a foley cue only", path: ["role"] });
+    }
+  });
 
 /** Timed caption phrase bound to narration cues. */
 export const cinemaCaptionSchema = z.object({
@@ -131,9 +174,23 @@ export const cinemaScoreSchema = z.object({
   thinBars: z.array(z.number().int().min(0)).optional(),
   targetLufs: z.number().min(-24).max(-10).default(-16),
   maxTruePeakDbtp: z.number().min(-6).max(-0.5).default(-1.0),
+  /** Kept for manifest compatibility; Cinema no longer lays synthesized swishes (every cut gets recorded foley automatically). */
   autoCutSwish: z.boolean().default(true),
   quantizePauses: z.boolean().default(false),
   pauseGridSubdivision: z.number().int().min(1).max(8).default(2),
+});
+
+/**
+ * The film's music choice: one hash-locked track from audio/library.json (never looped) and who chose it. When a
+ * manifest omits it, the default scorer picks a cached library track and the production pipeline writes that choice
+ * back into the manifest; the procedural score from `score` plays only when no cached library track fits.
+ */
+export const cinemaMusicSchema = z.object({
+  source: z.literal("library"),
+  track: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]*$/, "track must be an audio library item id"),
+  offsetSec: z.number().min(0).default(0),
+  gainDb: z.number().min(-12).max(12).default(0),
+  chosenBy: z.enum(["author", "default-scorer"]).default("author"),
 });
 
 /** Complete versioned Cinema manifest (aideos.cinema/1). */
@@ -161,6 +218,7 @@ export const cinemaManifestSchema = z.object({
   audioCues: z.array(cinemaAudioCueSchema).default([]),
   captions: z.array(cinemaCaptionSchema).default([]),
   claims: z.array(cinemaClaimSchema).default([]),
+  music: cinemaMusicSchema.optional(),
   score: cinemaScoreSchema.default({
     bpm: 128,
     seed: 576,
@@ -181,7 +239,9 @@ export const cinemaManifestSchema = z.object({
 export type RgbTuple = z.infer<typeof rgbTupleSchema>;
 export type ColorSpec = z.infer<typeof colorSpecSchema>;
 export type CueRef = z.infer<typeof cueRefSchema>;
+export type CinemaCameraMove = z.infer<typeof cinemaCameraMoveSchema>;
 export type CinemaShotManifest = z.infer<typeof cinemaShotSchema>;
+export type CinemaMusic = z.infer<typeof cinemaMusicSchema>;
 export type CinemaContactCue = z.infer<typeof cinemaContactCueSchema>;
 export type CinemaAudioCue = z.infer<typeof cinemaAudioCueSchema>;
 export type CinemaCaptionPhrase = z.infer<typeof cinemaCaptionSchema>;

@@ -57,4 +57,4 @@ A passing canvas export records the report in `<video>.render.json` under `gate`
 
 - The director prompt and both briefs ask for these rules.
 - Canvas: the default effects put one on every visual event (`backend/defaultSoundtrack.ts`), and an impact on the first event of the opening.
-- Cinema: effects are mixed against the voice, not the music. Before, they were held 18 dB under the voice together with the music, and most could not be heard. `score.autoCutSwish` covers the cuts.
+- Cinema: effects are mixed against the voice, not the music. Before, they were held 18 dB under the voice together with the music, and most could not be heard. Every cut, camera move and contact gets recorded foley automatically, leveled under the speech; `score.autoCutSwish` no longer adds a synth swish (owner, 2026-12-24).
