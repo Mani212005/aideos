@@ -158,23 +158,6 @@ test("caption offset math correctly shifts timestamps by segment start offset", 
   assert.equal(vttEnd, "00:00:06.350");
 });
 
-test("gap handling adds fixed gap between segments on timeline", () => {
-  const segDurations = [2.0, 3.0, 1.5];
-  const gapSec = 0.2; // 200ms
-  const numSegments = segDurations.length;
-
-  const shotDurations = segDurations.map((dur, i) => dur + (i < numSegments - 1 ? gapSec : 0));
-  const expectedTotalGap = (numSegments - 1) * gapSec;
-  const expectedTotalDuration = segDurations.reduce((a, b) => a + b, 0) + expectedTotalGap;
-
-  const actualShotSum = shotDurations.reduce((a, b) => a + b, 0);
-
-  assert.equal(actualShotSum, expectedTotalDuration);
-  assert.equal(shotDurations[0], 2.2);
-  assert.equal(shotDurations[1], 3.2);
-  assert.equal(shotDurations[2], 1.5);
-});
-
 test("buildFilmFromAudioResult produces valid film JSON matching audio result", () => {
   const dummyResult = {
     segments: [

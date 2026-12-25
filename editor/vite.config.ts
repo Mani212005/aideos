@@ -82,7 +82,7 @@ import {
   vcdVoiceCacheKey,
   type VcdLanguagePreference,
 } from '../backend/vcdClient.ts'
-import { extractAudioPeaks } from '../backend/timeline/waveform.ts'
+import { extractAudioPeaksAsync } from '../backend/timeline/waveform.ts'
 import { detectFillers } from '../backend/editContext/detectFillers.ts'
 import { detectSilences } from '../backend/editContext/detectSilences.ts'
 import { buildEditContext } from '../backend/editContext/buildEditContext.ts'
@@ -860,7 +860,7 @@ function setupApiMiddlewares(server: { middlewares: any; httpServer?: { address(
           }
         }
 
-        // Handle /api/audio/peaks (Compute or fetch amplitude envelope peaks for timeline waveforms)
+        // Handle /api/audio/peaks (Compute or fetch amplitude envelope peaks for timeline waveforms without blocking the server)
         if (url.startsWith('/api/audio/peaks') && req.method === 'GET') {
           const parsedUrl = new URL(req.url ?? '', 'http://localhost');
           const src = parsedUrl.searchParams.get('src');
@@ -869,15 +869,21 @@ function setupApiMiddlewares(server: { middlewares: any; httpServer?: { address(
             sendJson(res, 400, { error: 'src parameter is required' });
             return;
           }
+          let resolvedPath: string;
           try {
-            const resolvedPath = resolveAudioSourcePath(src);
-            const peakCount = Math.max(10, Math.min(5000, points));
-            const peaksData = extractAudioPeaks(resolvedPath, peakCount);
-            sendJson(res, 200, peaksData);
+            resolvedPath = resolveAudioSourcePath(src);
           } catch (err: any) {
             console.error('[audio/peaks] Error extracting audio peaks:', err);
             sendJson(res, 500, { error: err?.message || 'Failed to extract audio peaks' });
+            return;
           }
+          const peakCount = Math.max(10, Math.min(5000, Number.isFinite(points) ? points : 100));
+          void extractAudioPeaksAsync(resolvedPath, peakCount)
+            .then((peaksData) => sendJson(res, 200, peaksData))
+            .catch((err: unknown) => {
+              console.error('[audio/peaks] Error extracting audio peaks:', err);
+              sendJson(res, 500, { error: err instanceof Error ? err.message : 'Failed to extract audio peaks' });
+            });
           return;
         }
 
