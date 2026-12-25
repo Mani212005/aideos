@@ -1,5 +1,5 @@
 /**
- * File Description: J3 Studio journeys in headless Chrome cover Look styling from another directory, a message to Claude with its Undo, project creation, script save and reload, input gating while the stored script loads, an edit made while the connection is down, and one made just before the page closes.
+ * File Description: J3 Studio journeys in headless Chrome cover Look styling from another directory, a message to Claude with its Undo, the film window (whole, large, uncovered, fold, split, just watch), project creation, script save and reload, input gating while the stored script loads, an edit made while the connection is down, and one made just before the page closes.
  * A stand-in `claude` on the PATH does the agent's part of a chat message through the studio's real tools; everything else (the panel, the dev server, the guarded write, the edit log, the disk) is real.
  * Inputs and outputs: a throwaway videos folder with a film made by the real pipeline (owner voice through the fake voice service, template design, no model or key) -> asserts the edit is applied, written to film.json, logged, and still there after a reload, where the native preview's frame matches the native export of the edited film; a new project's script is on disk and in the editor after a reload.
  * Used by: npm run test:journeys and npm run ci journeys (needs Chrome; AIDEOS_SMOKE_REQUIRED=1 turns a missing Chrome into a failure).
@@ -164,6 +164,95 @@ journey("J3 studio: a message to Claude changes the film, survives a reload, and
   } finally {
     process.env.PATH = pathBefore;
   }
+});
+
+journey("J3 studio: the film is always whole, as large as the space allows, with its controls under it and nothing over it", async () => {
+  await withStudio([AI_SLUG], async ({ page, url, serverLog }) => {
+    type Box = { left: number; top: number; right: number; bottom: number };
+    const boxOf = (selector: string) => page.eval<Box>(`(({ left, top, right, bottom }) => ({ left, top, right, bottom }))(document.querySelector('${selector}').getBoundingClientRect())`);
+    const PICTURE = "[data-film-picture]";
+    /** Lets the page lay itself out: the film follows the size of its place, one drawn frame later. */
+    const laidOut = () => page.eval(`new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => done(true))))`);
+    const resize = async (width: number, height: number) => {
+      await page.send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: false });
+      await page.waitFor(`innerWidth === ${width} && innerHeight === ${height}`, "the window to have its size");
+    };
+    const ready = () => page.waitFor(`document.querySelector('[data-film-preview]')?.getAttribute('data-preview-state') === 'ready'`, "the film to be drawn");
+
+    /** The owner's rules for the film window, at the window size and format on screen. */
+    const holds = async (when: string, ratio: number) => {
+      await ready();
+      await laidOut();
+      const [stage, film, controls] = [await boxOf("[data-film-host]"), await boxOf(PICTURE), await boxOf("[data-film-controls]")];
+      const [width, height] = [film.right - film.left, film.bottom - film.top];
+      assert.ok(Math.abs(width / height - ratio) < 0.01, `${when}: the film is not in its own shape (${width} x ${height})`);
+      assert.ok(film.left >= stage.left && film.top >= stage.top && film.right <= stage.right && controls.bottom <= stage.bottom, `${when}: the film or its controls are cut off`);
+      assert.ok(Math.abs(film.left - stage.left - (stage.right - film.right)) <= 2, `${when}: the film is not in the middle`);
+      assert.ok(controls.top >= film.bottom, `${when}: the controls cover the film`);
+      assert.ok(Math.abs(controls.left - film.left) <= 1 && Math.abs(controls.right - film.right) <= 1, `${when}: the controls are not as wide as the film`);
+      // As large as the space allows: one direction is used up but for the margin and the controls.
+      const [spareWidth, spareHeight] = [stage.right - stage.left - width, stage.bottom - stage.top - height];
+      assert.ok(spareWidth <= 40 || spareHeight <= 80, `${when}: the film could be larger (${spareWidth} px beside it and ${spareHeight} px above and below it are empty)`);
+      const covered = await page.eval<string[]>(`(() => {
+        const film = document.querySelector('${PICTURE}');
+        const { left, top, width, height } = film.getBoundingClientRect();
+        const host = film.closest('[data-film-host]');
+        const over = [];
+        for (let x = 0.02; x < 1; x += 0.12) for (let y = 0.02; y < 1; y += 0.12) {
+          const hit = document.elementFromPoint(left + width * x, top + height * y);
+          if (!hit || !host.contains(hit) || hit.closest('[data-film-controls]')) over.push(hit?.outerHTML.slice(0, 80) ?? 'nothing');
+        }
+        return over;
+      })()`);
+      assert.deepEqual(covered, [], `${when}: something covers the film`);
+    };
+
+    await resize(1440, 900);
+    await openProject(page, url, AI_SLUG, "cut");
+    await page.waitFor(`document.querySelector('${PICTURE}')`, "the film");
+    for (const [width, height] of [[1280, 720], [1440, 900], [1920, 1080], [1100, 1300]]) {
+      await resize(width, height);
+      await holds(`wide film, window ${width} x ${height}`, 16 / 9);
+    }
+    await page.clickButton("1080 by 1920");
+    for (const [width, height] of [[1280, 720], [1440, 900]]) {
+      await resize(width, height);
+      await holds(`tall film, window ${width} x ${height}`, 9 / 16);
+    }
+    await page.clickButton("1920 by 1080");
+    await holds("wide film again", 16 / 9);
+
+    // Folding the timeline gives its room to the film.
+    const areaOf = async () => { const film = await boxOf(PICTURE); return (film.right - film.left) * (film.bottom - film.top); };
+    const before = await areaOf();
+    await page.clickButton("Fold the timeline");
+    await holds("timeline folded", 16 / 9);
+    assert.ok((await areaOf()) > before, "the film did not grow when the timeline was folded");
+    await page.clickButton("Open the timeline");
+    await holds("timeline open again", 16 / 9);
+
+    // The split follows the pointer and is remembered.
+    const splitTop = async () => (await boxOf('[role="separator"][aria-label="Resize the timeline"]')).top;
+    const [from, stage] = [await splitTop(), await boxOf("[data-film-host]")];
+    const x = (stage.left + stage.right) / 2;
+    await page.send("Input.dispatchMouseEvent", { type: "mousePressed", x, y: from + 6, button: "left", clickCount: 1 });
+    await page.send("Input.dispatchMouseEvent", { type: "mouseMoved", x, y: from - 54, button: "left" });
+    await page.send("Input.dispatchMouseEvent", { type: "mouseReleased", x, y: from - 54, button: "left", clickCount: 1 });
+    await page.waitFor(`Math.abs(document.querySelector('[role="separator"][aria-label="Resize the timeline"]').getBoundingClientRect().top - ${from - 60}) <= 2`, "the split to follow the pointer");
+    await holds("after the split was dragged", 16 / 9);
+    await page.reload();
+    await page.waitFor(`document.querySelector('${PICTURE}')`, "the film after reload");
+    await holds("after a reload", 16 / 9);
+    assert.ok(Math.abs((await splitTop()) - (from - 60)) <= 2, "the split was not remembered");
+
+    // Just watch: the film alone, and Escape goes back.
+    await page.clickButton("Just watch");
+    await page.waitFor(`document.querySelector('[data-film-host]').getBoundingClientRect().width === innerWidth`, "the film to fill the window");
+    await holds("just watch", 16 / 9);
+    await page.key("Escape");
+    await page.waitFor(`document.querySelector('[data-film-host]').getBoundingClientRect().width < innerWidth`, "the editor to come back");
+    assertNoErrors(page, serverLog());
+  });
 });
 
 journey("J3 studio: a new project's script saves to disk and is still there after a reload", async () => {

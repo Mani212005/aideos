@@ -89,7 +89,12 @@ Every lens reads and writes the film through one state layer, described in `edit
   Tailwind through `editor/tailwind.config.js`, and are consumed through the primitives in
   `editor/src/components/ui/`. Never hard-code a hex value in an editor component: add or use a token.
 - Chrome themes leave the film palette, preview pixels and project accent unchanged. Reserve
-  `--nb-matte` for the area behind the frame and for previews of rendered video.
+  `--nb-matte` for the picture itself while it is drawn and for previews of rendered video. The space around the film
+  has the colour of the app, never a black band.
+- The film window (`FilmPreviewCanvas`): the whole picture in its own shape, as large as the space allows and centred. Its
+  controls have their own place under it and are as wide as it. Nothing covers it. "Just watch" and full screen
+  (`editor/src/preview/useWatching.ts`) enlarge the same element, so playback goes on. The split to the timeline and the fold
+  are remembered per browser (`editor/src/state/useTimelinePane.ts`). `j3_studio_edit.journey.ts` holds these rules.
 - Use 4, 8, 12, 16, 24, 32, 40 and 48 px spacing. Use 4 or 8 inside controls and 12 or 16 between
   groups. Panel and workspace insets are 24 and 32 px, reducing to 16 and 24 at widths up to 1160 px.
 - Keyboard focus has a 3 px outline with 2 px clearance. Hover takes 160 ms, entrance 280 ms and

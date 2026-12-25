@@ -10,7 +10,7 @@ import { Bot, RotateCcw } from "lucide-react";
 import type { Film } from "../../../src/dl/schema";
 import { buildTimeline } from "../../../src/dl/camera";
 import { Badge, Button, Input, Panel, PanelBody, Select, Spinner, type NoteTone } from "./ui";
-import { FilmPreviewCanvas } from "../preview/FilmPreviewCanvas";
+import { CONTROLS_PX, FilmPreviewCanvas } from "../preview/FilmPreviewCanvas";
 import { usePreviewController } from "../preview/previewController";
 
 interface AskRequest {
@@ -169,9 +169,10 @@ export function LookAsk({ film, shotId, onShotChange, notify }: LookAskProps) {
           )}
         </div>
 
-        <div className="flex items-center justify-center bg-matte">
+        <div className="flex items-center justify-center">
           {timeline && timed ? (
-            <div className="aspect-video w-full">
+            <div className="relative box-content aspect-video w-full" style={{ paddingBottom: CONTROLS_PX }}>
+              <div className="absolute inset-0">
               <FilmPreviewCanvas
                 key={`${film.id}-${shotId}`}
                 controller={preview}
@@ -184,9 +185,10 @@ export function LookAsk({ film, shotId, onShotChange, notify }: LookAskProps) {
                 controls
                 clickToPlay
               />
+              </div>
             </div>
           ) : (
-            <p className="p-6 font-mono text-xs text-matte-text">No picture.</p>
+            <p className="p-6 font-mono text-xs text-ink-soft">No picture.</p>
           )}
         </div>
 

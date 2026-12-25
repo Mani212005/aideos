@@ -1,5 +1,5 @@
 /**
- * File Description: The captions as a direct-manipulation object in the Edit preview: hover ring, click to select, drag to move for the whole video, edge handles, snap guides while dragging, keyboard and touch support, plus the strip under the preview.
+ * File Description: The captions as a direct-manipulation object in the Edit preview: hover ring, click to select, drag to move for the whole video, edge handles, snap guides while dragging, keyboard and touch support, plus the strip over the timeline's bar while the captions are selected.
  * Inputs and outputs: film, playhead and the native preview (its letterboxed picture, the caption cards it drew and its caption word widths) -> a selection ring that hugs the rendered caption card, live drafts while dragging and one labelled undo step per gesture.
  * Used by: EditStage.
  */
@@ -207,7 +207,7 @@ export function CaptionObject({
   // Track the real letterboxed composition, including media-bin and timeline resize changes.
   useEffect(() => {
     if (!host) return;
-    // Maps composition coordinates into the editor matte's local coordinate system.
+    // Maps composition coordinates into the preview host's local coordinate system.
     const measure = () => {
       const container = preview.getContainerNode();
       if (!container) return;
@@ -657,22 +657,26 @@ export function CaptionObject({
       <span role="status" aria-live="polite" className="sr-only">
         {announcement}
       </span>
-      <CaptionStrip
-        selected={selected}
-        formatName={formatName}
-        otherFormatName={otherFormatName}
-        shotCount={film.shots.length}
-        locked={wholeVideo.locked}
-        shotException={shotException}
-        limitHint={limitMessage}
-        artWarnings={artNotes}
-        unfittableWords={activePhrase?.unfittableWords.map((word) => word.text) ?? []}
-        onCenter={center}
-        onDefault={useDefault}
-        onCopy={copyToOther}
-        onToggleLock={toggleLock}
-        onFollowWholeVideo={followWholeVideo}
-      />
+      {/* Over the timeline's bar, so the picture keeps its size while a caption is dragged. */}
+      {selected ? (
+        <div className="absolute inset-x-0 top-0 z-[60]">
+          <CaptionStrip
+            formatName={formatName}
+            otherFormatName={otherFormatName}
+            shotCount={film.shots.length}
+            locked={wholeVideo.locked}
+            shotException={shotException}
+            limitHint={limitMessage}
+            artWarnings={artNotes}
+            unfittableWords={activePhrase?.unfittableWords.map((word) => word.text) ?? []}
+            onCenter={center}
+            onDefault={useDefault}
+            onCopy={copyToOther}
+            onToggleLock={toggleLock}
+            onFollowWholeVideo={followWholeVideo}
+          />
+        </div>
+      ) : null}
     </>
   );
 }
