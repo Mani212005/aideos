@@ -5,8 +5,6 @@
  * Used by: backend/geminiReview/geminiReview.ts, backend/geminiReview/facts.ts.
  */
 
-import type { StageTruth } from "../review/stageTruth";
-
 export interface CriterionEvaluation {
   name: string;
   title: string;
@@ -27,8 +25,6 @@ export interface ReviewFeedbackItem {
 export interface DeterministicVideoFacts {
   reelLength?: { capSec: number; passed: boolean; summary: string };
   endCard?: { startSec: number; endSec: number } | null;
-  /** A Three stage film measured in this video's own output (see backend/review/stageTruth.ts). */
-  stage?: StageTruth;
   durationSec: number;
   /** False when ffprobe could not read the video and durationSec is only a placeholder used for sampling. */
   durationMeasured?: boolean;

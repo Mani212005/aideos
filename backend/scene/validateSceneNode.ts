@@ -8,13 +8,31 @@
  * Used by: backend/designCheck/designCheck.ts, test_fixtures/stillTalking/buildFilm.ts, backend/scene/scene.test.ts.
  */
 
+import crypto from "node:crypto";
 import fs from "fs";
 import { validateScene as pureValidateScene, type ValidationResult } from "../../src/dl/scene/validateScene";
 import type { EnvironmentAsset, Scene } from "../../src/dl/scene/types";
 import { collectSvgElementIds, parseSvgDocument } from "../../src/dl/scene/svgDocument";
+import { DOT_RESOURCES, DOT_RESOURCE_HASH } from "../../src/dl/scene/rigs/registry";
 import { resolveRepoAssetPath } from "../videoPackageLoader";
-import { validateStageResources } from "../performance/resources";
 import { rasterFileProblems } from "../pictures/png";
+
+/** Verifies frozen dots-v1 resource hashes on disk when a Three stage uses dots-v1. */
+function validateDotResources(): string[] {
+  const errors = Object.entries(DOT_RESOURCES).flatMap(([file, expected]) => {
+    try {
+      return crypto.createHash("sha256").update(fs.readFileSync(resolveRepoAssetPath(file))).digest("hex") === expected
+        ? []
+        : [`stage resource ${file}: hash differs from frozen version`];
+    } catch {
+      return [`stage resource ${file}: missing or unreadable`];
+    }
+  });
+  if (crypto.createHash("sha256").update(JSON.stringify(DOT_RESOURCES)).digest("hex") !== DOT_RESOURCE_HASH) {
+    errors.push("dots identity: resource manifest hash differs from frozen version");
+  }
+  return errors;
+}
 
 /**
  * Resolves an asset svgSource: absolute, relative to the working directory, or relative to the
@@ -29,8 +47,11 @@ function resolveAssetPath(svgSource: string): string {
 export function validateSceneWithNodeAssets(sceneInput: Scene): ValidationResult {
   const result = pureValidateScene(sceneInput);
   if (sceneInput.renderer === "three") {
-    result.errors.push(...validateStageResources(undefined, sceneInput.treatment === "dots-v1" || Boolean(sceneInput.treatments?.some((span) => span.treatment === "dots-v1")) || Boolean(sceneInput.cast?.some((cast) => cast.treatment === "dots-v1"))).map((message) => ({ rule: 22, message })));
-    result.isValid = result.errors.length === 0;
+    const usesDots = sceneInput.treatment === "dots-v1" || Boolean(sceneInput.treatments?.some((span) => span.treatment === "dots-v1"));
+    if (usesDots) {
+      result.errors.push(...validateDotResources().map((message) => ({ rule: 22, message })));
+      result.isValid = result.errors.length === 0;
+    }
   }
 
   const assets: EnvironmentAsset[] = [];

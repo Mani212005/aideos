@@ -49,7 +49,6 @@ import { matchCameraPose } from "../lookPlan/contract";
 import { createCues, narrationTimingForFilm, FPS, CAPTION_SAFE_SQUARE } from "../sceneKit";
 import type { TimedWord } from "../pcm";
 import { resolveCue } from "../designSpec/cues";
-import { checkThreeStage } from "./threeStage";
 import { checkSoundtrack } from "./soundtrack";
 import { checkPictures } from "./pictures";
 import { checkPictureComposition } from "./pictureComposition";
@@ -489,7 +488,6 @@ function checkCarryChangeHolds(film: Film, scene: Scene, plan: LookPlan | undefi
     shotFrames.set(shot.id, { start, end });
   }
   for (const cast of plan.film.cast) {
-    if (scene.renderer === "three" && scene.cast?.some((item) => item.id === cast.id)) continue; // Three carry holds are measured over evaluated geometry by checkThreeStage.
     const prop = scene.props.find((item) => item.assetId === cast.id || item.animation?.clips.some((clip) => clip.targets.includes(cast.id)));
     for (const change of cast.changes) {
       const window = shotFrames.get(change.at);
@@ -569,12 +567,6 @@ export function checkFilmDesign(raw: unknown, context: DesignCheckContext = {}):
     const hasCaptions = film.captions !== "off" && film.subtitles !== false;
     const defaultCaptionFormats = formats.filter((format) =>
       hasCaptions && film.shots.some((shot) => resolveCaptionPlacement(film, format, shot.id).source === "default"));
-    if (scene.renderer === "three" && result.errors.length === 0) {
-      findings.push(...checkThreeStage(film, scene, context));
-      findings.push({ rule: "scene", severity: "warning", where: "three stage", message: "posed vertices, outlines and sampled mesh depth measured in both crops; facial appeal, finger contact, raster presence and unsampled occlusion remain unmeasured" });
-      // A receive clamped to fit its character's limits builds, but the change is reported, never silent.
-      for (const p of scene.performances ?? []) for (const warning of p.retarget?.warnings ?? []) findings.push({ rule: "scene", severity: "warning", where: `performance ${p.id}`, message: `retargeted onto ${p.retarget!.to} with clamp policy: ${warning}` });
-    }
     const projections = context.collapsedClips?.length && result.errors.length === 0 ? formats.map((format) => {
       const width = format === "long" ? 1920 : 1080;
       const height = format === "long" ? 1080 : 1920;

@@ -161,7 +161,7 @@ impl Scene {
             "output": {"dpr": 1, "antialias": true, "colorSpace": "srgb", "toneMapping": "none", "exposure": 1},
             "sampleFrames": 6,
             "nodes": [{"id": "paper", "position": [0, 0, 0], "quaternion": [0, 0, 0, 1], "scale": 1}],
-            "channels": [], "drawables": [drawable], "faceTextures": [], "facePrograms": [],
+            "channels": [], "drawables": [drawable],
         });
         if self.dotted {
             stage3d["groups"] = json!([{"id": "g", "treatment": self.group}]);

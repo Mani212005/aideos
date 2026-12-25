@@ -1,4 +1,4 @@
-//! File Description: Native golden frames: the CPU raster's own reference frames of the films in `fixtures/golden/cases.json` (hello-scene, still-talking, the Three-stage films and pictures-stage, the illustrated stage's picture fixture; long and reel), rendered from the committed Render IR documents in `fixtures/golden/`, downscaled 4x4 to quarter scale and compared with the committed PNGs under the same strict tolerance as backend/journeys/nativeGoldens.ts (mean difference at most 0.05, at most 0.1% of pixels changed by more than 8). `AIDEOS_NATIVE_GOLDEN_UPDATE=1` renders every frame twice, requires identical pixels, and rewrites the PNGs and MANIFEST.json. With `--features wgpu-stage` the five Three-stage cases (iona-receive, Pip, Marlo, the three characters and the J3/J4 dots film) are also drawn through the Vulkan stage at full resolution and compared with a fresh CPU render of each frame under the tests/gpu.rs tolerance (mean below 1/255, under 1% of pixels more than 8 apart); on lavapipe two independent devices must also give identical RGBA. The same build also draws the three-character film with the opt-in lit look (`/13`) on a recoloured light ground: on every ground pixel the lit frame may only darken (the backdrop shadow), a real shadow must appear behind the cast, and on lavapipe a second device repeats it byte for byte.
+//! File Description: Native golden frames: the CPU raster's own reference frames of the films in `fixtures/golden/cases.json` (hello-scene, still-talking, and pictures-stage, long and reel), rendered from the committed Render IR documents in `fixtures/golden/`, downscaled 4x4 to quarter scale and compared with the committed PNGs under the same strict tolerance as backend/journeys/nativeGoldens.ts (mean difference at most 0.05, at most 0.1% of pixels changed by more than 8). `AIDEOS_NATIVE_GOLDEN_UPDATE=1` renders every frame twice, requires identical pixels, and rewrites the PNGs and MANIFEST.json. With `--features wgpu-stage`, non-character 3D prop stage scenes (cel-v1 with toon + ink outline + polygonOffset + animated hierarchy + SVG planes, and dots-v1 with paper + inverted ink + dot sprites + edge lines + treatment spans, in both long and reel) are drawn through the Vulkan stage at full resolution and compared with a fresh CPU render of each frame under the tests/gpu.rs tolerance (mean below 1/255, under 1% of pixels more than 8 apart); on lavapipe two independent devices must also give identical RGBA. The same build also draws a 3D prop stage with the opt-in lit look (`/13`) on a light ground: on every ground pixel the lit frame may only darken (the backdrop shadow), a real shadow must appear behind the prop, and on lavapipe a second device repeats it byte for byte.
 //! Inputs and outputs: fixtures/golden/cases.json, <film>/render.<format>.json, <film>/visuals/*.svg, native/fonts and frames/<film>/<format>-<frame>.png -> a passing or failing comparison per frame, or (update mode) new frames and a manifest.
 //! Used by: `cargo test --manifest-path native/Cargo.toml` for CPU and `--features wgpu-stage --test golden` for the Vulkan stage.
 
@@ -246,7 +246,207 @@ fn diff(a: &[u8], b: &[u8]) -> (f64, f64) {
     (total as f64 / (n * 3) as f64, changed as f64 / n as f64)
 }
 
-/// Compares each full-resolution wgpu stage frame, composited with all its Skia planes, to a fresh CPU render of the same frame.
+/// Builds a self-contained non-character 3D prop stage package (ground SVG, foreground SVG, animated cube + fin with toon, basic, ink outline, polygonOffset, optional dots-v1 samples/edges/spans and optional lit look `/13`) for Vulkan parity and lit shadow tests.
+#[cfg(all(feature = "wgpu-stage", target_os = "linux"))]
+fn stage3d_prop_package(
+    name: &str,
+    with_dots: bool,
+    ground_hex: &str,
+) -> (serde_json::Value, PathBuf) {
+    use serde_json::json;
+
+    let package = common::scratch_dir(name);
+    std::fs::create_dir_all(package.join("visuals")).expect("create visuals");
+    std::fs::create_dir_all(package.join("meshes")).expect("create meshes");
+    std::fs::write(
+        package.join("visuals/background.svg"),
+        format!(
+            r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="-960 -960 1920 1920"><rect x="-960" y="-960" width="1920" height="1920" fill="{ground_hex}"/></svg>"##
+        ),
+    )
+    .expect("write ground");
+    std::fs::write(
+        package.join("visuals/foreground.svg"),
+        r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="-960 -960 1920 1920"><rect x="-420" y="340" width="220" height="40" rx="8" fill="#635BFF"/></svg>"##,
+    )
+    .expect("write foreground");
+
+    // Closed cube of half-size 180 (for cel/lit casting and ink extrusion) plus an angled fin triangle.
+    let s = 1.0_f32 / 3.0_f32.sqrt();
+    let h = 180.0_f32;
+    let cube_pos: [[f32; 3]; 8] = [
+        [-h, -h,  h], [ h, -h,  h], [ h,  h,  h], [-h,  h,  h],
+        [-h, -h, -h], [ h, -h, -h], [ h,  h, -h], [-h,  h, -h],
+    ];
+    let cube_nrm: [[f32; 3]; 8] = [
+        [-s, -s,  s], [ s, -s,  s], [ s,  s,  s], [-s,  s,  s],
+        [-s, -s, -s], [ s, -s, -s], [ s,  s, -s], [-s,  s, -s],
+    ];
+    let cube_idx: [u32; 36] = [
+        0, 1, 2, 0, 2, 3, 5, 4, 7, 5, 7, 6, 4, 0, 3, 4, 3, 7,
+        1, 5, 6, 1, 6, 2, 3, 2, 6, 3, 6, 7, 4, 5, 1, 4, 1, 0,
+    ];
+    let fin_pos: [[f32; 3]; 3] = [[-220.0, -40.0, 200.0], [220.0, -40.0, 200.0], [0.0, 220.0, 200.0]];
+    let fin_nrm: [[f32; 3]; 3] = [[0.0, 0.0, 1.0]; 3];
+    let fin_idx: [u32; 3] = [0, 1, 2];
+
+    // Optional dots-v1 sample points over the cube front face and edge line segments along its rim.
+    let mut dot_pos: Vec<[f32; 3]> = Vec::new();
+    let mut dot_nrm: Vec<[f32; 3]> = Vec::new();
+    let mut dot_rank: Vec<f32> = Vec::new();
+    for iy in 0..12 {
+        for ix in 0..12 {
+            dot_pos.push([-165.0 + ix as f32 * 30.0, -165.0 + iy as f32 * 30.0, h + 1.0]);
+            dot_nrm.push([0.0, 0.0, 1.0]);
+            dot_rank.push(((ix * 7 + iy * 13) % 20) as f32 / 20.0);
+        }
+    }
+    let edge_ends: [[f32; 3]; 8] = [
+        [-h, -h, h + 2.0], [ h, -h, h + 2.0],
+        [ h, -h, h + 2.0], [ h,  h, h + 2.0],
+        [ h,  h, h + 2.0], [-h,  h, h + 2.0],
+        [-h,  h, h + 2.0], [-h, -h, h + 2.0],
+    ];
+
+    let mut mesh = b"AIDMESH\x01".to_vec();
+    let part_count: u32 = if with_dots { 4 } else { 2 };
+    mesh.extend(part_count.to_le_bytes());
+    // Header table: (vertices, indices, flags)
+    for (v, i, flags) in [
+        (cube_pos.len() as u32, cube_idx.len() as u32, 0u32),
+        (fin_pos.len() as u32, fin_idx.len() as u32, 0u32),
+    ] {
+        mesh.extend(v.to_le_bytes());
+        mesh.extend(i.to_le_bytes());
+        mesh.extend(flags.to_le_bytes());
+    }
+    if with_dots {
+        mesh.extend((dot_pos.len() as u32).to_le_bytes());
+        mesh.extend(0u32.to_le_bytes());
+        mesh.extend(16u32.to_le_bytes()); // points flag
+        mesh.extend((edge_ends.len() as u32).to_le_bytes());
+        mesh.extend(0u32.to_le_bytes());
+        mesh.extend(32u32.to_le_bytes()); // lines flag
+    }
+    let push_f32 = |buf: &mut Vec<u8>, slice: &[f32]| slice.iter().for_each(|f| buf.extend(f.to_le_bytes()));
+    cube_pos.iter().for_each(|v| push_f32(&mut mesh, v));
+    cube_nrm.iter().for_each(|v| push_f32(&mut mesh, v));
+    cube_idx.iter().for_each(|i| mesh.extend(i.to_le_bytes()));
+    fin_pos.iter().for_each(|v| push_f32(&mut mesh, v));
+    fin_nrm.iter().for_each(|v| push_f32(&mut mesh, v));
+    fin_idx.iter().for_each(|i| mesh.extend(i.to_le_bytes()));
+    if with_dots {
+        dot_pos.iter().for_each(|v| push_f32(&mut mesh, v));
+        dot_nrm.iter().for_each(|v| push_f32(&mut mesh, v));
+        dot_rank.iter().for_each(|r| push_f32(&mut mesh, &[*r]));
+        edge_ends.iter().for_each(|v| push_f32(&mut mesh, v));
+    }
+    std::fs::write(package.join("meshes/stage.mesh"), &mesh).expect("write mesh");
+
+    let mut mesh_parts = vec![
+        json!({"id": "cube", "vertices": cube_pos.len(), "indices": cube_idx.len(), "uv": false}),
+        json!({"id": "fin", "vertices": fin_pos.len(), "indices": fin_idx.len(), "uv": false}),
+    ];
+    if with_dots {
+        mesh_parts.push(json!({"id": "cube.dots", "kind": "points", "vertices": dot_pos.len(), "indices": 0, "uv": false}));
+        mesh_parts.push(json!({"id": "cube.edges", "kind": "lines", "vertices": edge_ends.len(), "indices": 0, "uv": false}));
+    }
+
+    let mut cube_drawable = json!({
+        "id": "prop.cube", "node": "prop.cube", "part": "cube",
+        "material": {"kind": "toon", "color": [0.22, 0.45, 0.78], "side": "front"}
+    });
+    let mut ink_drawable = json!({
+        "id": "prop.cubeInk", "node": "prop.cubeInk", "part": "cube",
+        "material": {"kind": "ink", "color": [0.02, 0.02, 0.04], "width": 16.0, "side": "back"}
+    });
+    let mut fin_drawable = json!({
+        "id": "prop.fin", "node": "prop.fin", "part": "fin",
+        "material": {"kind": "basic", "color": [0.95, 0.93, 0.88], "side": "double", "polygonOffset": {"factor": -2.0, "units": -2.0}}
+    });
+    if with_dots {
+        cube_drawable["group"] = json!("prop");
+        cube_drawable["order"] = json!(0);
+        cube_drawable["dots"] = json!({
+            "material": {"kind": "basic", "color": [0.003, 0.003, 0.0033], "side": "front"},
+            "order": 3,
+            "samples": {"part": "cube.dots", "tone": 0.7},
+            "edges": {"part": "cube.edges", "color": [1.0, 1.0, 1.0], "order": 4}
+        });
+        ink_drawable["group"] = json!("prop");
+        ink_drawable["order"] = json!(1);
+        ink_drawable["dots"] = json!({
+            "material": {"kind": "ink", "color": [1.0, 1.0, 1.0], "width": 16.0, "side": "back"},
+            "order": 1
+        });
+        fin_drawable["group"] = json!("prop");
+        fin_drawable["order"] = json!(2);
+        fin_drawable["dots"] = json!({
+            "material": {"kind": "basic", "color": [1.0, 1.0, 1.0], "side": "double"},
+            "order": 5
+        });
+    }
+
+    let mut stage3d = json!({
+        "kind": "stage3d", "id": "stage", "mesh": "stage-mesh",
+        "treatment": if with_dots { "dots-v1" } else { "cel-v1" },
+        "projection": {"cameraZ": 2000, "near": 0.1, "far": 10000},
+        "lighting": {
+            "directional": {"position": [3, 6, 5], "target": [0, 0, 0], "color": [1, 1, 1], "intensity": 2},
+            "ambient": {"color": [1, 1, 1], "intensity": 0.9424777960769379}
+        },
+        "ramp": [90, 175, 255],
+        "output": {"dpr": 1, "antialias": true, "colorSpace": "srgb", "toneMapping": "none", "exposure": 1},
+        "sampleFrames": 3,
+        "nodes": [
+            {"id": "prop.root", "position": [0, 0, 200], "quaternion": [0, 0, 0, 1], "scale": 1},
+            {"id": "prop.cube", "parent": "prop.root", "position": [0, 0, 0], "quaternion": [0, 0, 0, 1], "scale": 1},
+            {"id": "prop.cubeInk", "parent": "prop.cube", "position": [0, 0, 0], "quaternion": [0, 0, 0, 1], "scale": 1},
+            {"id": "prop.fin", "parent": "prop.root", "position": [0, 40, 0], "quaternion": [0, 0, 0, 1], "scale": 1}
+        ],
+        "channels": [
+            {"node": "prop.root", "quaternion": [
+                0.0, 0.0, 0.0, 1.0,
+                0.0, 0.17364817766693033, 0.0, 0.984807753012208,
+                0.0, 0.3420201433256687, 0.0, 0.9396926207859084
+            ]}
+        ],
+        "drawables": [cube_drawable, ink_drawable, fin_drawable]
+    });
+    if with_dots {
+        stage3d["groups"] = json!([{"id": "prop", "treatment": "dots-v1"}]);
+        stage3d["spans"] = json!([{"startFrame": 2, "endFrame": 3, "treatment": "cel-v1"}]);
+    }
+
+    let doc = json!({
+        "schema": "aideos.render/2",
+        "film": {"id": name, "fps": 30, "durationFrames": 6},
+        "scene": {"width": 1920, "height": 1920},
+        "formats": {"long": {"width": 1920, "height": 1080}, "reel": {"width": 1080, "height": 1920}},
+        "background": ground_hex,
+        "assets": [
+            {"kind": "svg", "id": "bg", "path": "visuals/background.svg", "elementIds": []},
+            {"kind": "svg", "id": "fg", "path": "visuals/foreground.svg", "elementIds": []},
+            {"kind": "mesh", "id": "stage-mesh", "path": "meshes/stage.mesh", "parts": mesh_parts}
+        ],
+        "camera": {
+            "centerX": [{"frame": 0, "value": 960, "ease": "linear"}, {"frame": 2, "value": 1000}],
+            "centerY": [{"frame": 0, "value": 960}],
+            "zoom": [{"frame": 0, "value": 1.0}],
+            "rotation": [{"frame": 0, "value": 0}]
+        },
+        "stage": [
+            {"kind": "svg", "id": "ground-plane", "asset": "bg", "x": 960, "y": 960, "scale": 1, "rotation": 0, "layer": 0, "tracks": [], "elementTracks": []},
+            stage3d,
+            {"kind": "svg", "id": "front-plane", "asset": "fg", "x": 960, "y": 960, "scale": 1, "rotation": 0, "layer": 1, "tracks": [], "elementTracks": []}
+        ],
+        "overlay": [],
+        "audio": []
+    });
+    (doc, package)
+}
+
+/// Compares each full-resolution wgpu stage frame (cel-v1 with ink outlines and dots-v1 with sprites/edges/spans, in long and reel), composited with its Skia planes, to a fresh CPU render of the same frame.
 #[cfg(all(feature = "wgpu-stage", target_os = "linux"))]
 #[test]
 fn wgpu_stage_matches_the_cpu_reference() {
@@ -264,79 +464,72 @@ fn wgpu_stage_matches_the_cpu_reference() {
         "wgpu stage: {} ({}, {})",
         info.name, info.driver, info.driver_info
     );
-    for case in cases().into_iter().filter(|case| {
-        matches!(
-            case.film.as_str(),
-            "iona-receive"
-                | "pixels-stage-pip"
-                | "pixels-stage-marlo"
-                | "journey-three-characters"
-                | "journey-j3-j4-dots"
-        )
-    }) {
-        let format = format_of(&case);
-        let cpu = renderer_for(&case);
-        let renderer = renderer_for(&case).with_stage_gpu(gpu.clone());
-        let repeat = repeat
-            .as_ref()
-            .map(|gpu| renderer_for(&case).with_stage_gpu(gpu.clone()));
-        for &frame in &case.frames {
-            let name = golden_name(&case, frame);
-            let full = renderer
-                .render_frame(format, frame)
-                .unwrap_or_else(|err| panic!("{name}: {err}"));
-            if let Some(repeat) = &repeat {
-                let second = repeat
+    for (name, with_dots) in [("prop-stage-cel", false), ("prop-stage-dots", true)] {
+        let (doc, package) = stage3d_prop_package(name, with_dots, "#0A0A0B");
+        let text = doc.to_string();
+        for format in [Format::Long, Format::Reel] {
+            let cpu = Renderer::new(
+                aideos_render_ir::load_from_str(&text).expect("prop stage IR loads"),
+                &package,
+            )
+            .expect("cpu renderer opens");
+            let renderer = Renderer::new(
+                aideos_render_ir::load_from_str(&text).expect("prop stage IR loads"),
+                &package,
+            )
+            .expect("gpu renderer opens")
+            .with_stage_gpu(gpu.clone());
+            let repeat_r = repeat.as_ref().map(|g| {
+                Renderer::new(
+                    aideos_render_ir::load_from_str(&text).expect("prop stage IR loads"),
+                    &package,
+                )
+                .expect("repeat renderer opens")
+                .with_stage_gpu(g.clone())
+            });
+            for frame in [0u32, 1, 2] {
+                let label = format!("{name}-{format:?}-{frame}");
+                let full = renderer
                     .render_frame(format, frame)
-                    .expect("lavapipe repeat renders");
-                assert!(
-                    full == second,
-                    "{name}: independent lavapipe renders differ"
-                );
+                    .unwrap_or_else(|err| panic!("{label}: {err}"));
+                if let Some(repeat_r) = &repeat_r {
+                    let second = repeat_r
+                        .render_frame(format, frame)
+                        .expect("lavapipe repeat renders");
+                    assert!(
+                        full == second,
+                        "{label}: independent lavapipe renders differ"
+                    );
+                    eprintln!(
+                        "lavapipe RGBA SHA-256 {label} {}",
+                        aideos_render::sha256::sha256_hex(&full.rgba)
+                    );
+                }
+                let reference = cpu
+                    .render_frame(format, frame)
+                    .unwrap_or_else(|err| panic!("{label} (cpu): {err}"));
+                let (mean, far) = common::assert_gpu_matches_cpu(&label, &full, &reference);
                 eprintln!(
-                    "lavapipe RGBA SHA-256 {name} {}",
-                    aideos_render::sha256::sha256_hex(&full.rgba)
+                    "{label}: mean {mean:.5}, {:.5}% of pixels differ by more than 8",
+                    far * 100.0
                 );
             }
-            let reference = cpu
-                .render_frame(format, frame)
-                .unwrap_or_else(|err| panic!("{name} (cpu): {err}"));
-            let (mean, far) = common::assert_gpu_matches_cpu(&name, &full, &reference);
-            eprintln!(
-                "{name}: mean {mean:.5}, {:.5}% of pixels differ by more than 8",
-                far * 100.0
-            );
         }
     }
 }
 
-/// The lit look (`/13`) on the real three-character scene, its ground recoloured light so the backdrop shadow can be measured: wherever
-/// the cast does not cover the ground (the cel frame equals the frame with the stage hidden), the lit frame is never brighter than the
-/// ground and is clearly darker behind the cast; on lavapipe a second device draws the lit frame byte for byte.
+/// The lit look (`/13`) on a non-character 3D prop stage over a light ground: wherever the prop does not cover the ground (the cel frame equals the frame with the stage hidden), the lit frame is never brighter than the ground and is clearly darker behind the prop; on lavapipe a second device draws the lit frame byte for byte.
 #[cfg(all(feature = "wgpu-stage", target_os = "linux"))]
 #[test]
 fn wgpu_lit_look_only_darkens_the_ground_behind_the_cast() {
     use std::sync::Arc;
 
     use aideos_render::{StageAdapter, StageGpu};
-    use serde_json::{json, Value};
+    use serde_json::json;
 
     let selection = test_adapter();
     let gpu = Arc::new(StageGpu::new(selection).expect("the requested Vulkan adapter is available"));
-    let case = cases()
-        .into_iter()
-        .find(|c| c.film == "journey-three-characters" && c.format == "long")
-        .expect("the three-character long case is committed");
-    let (_, package) = stage_package(&case);
-    let ground = package.join("visuals/background.svg");
-    let svg = std::fs::read_to_string(&ground).expect("the ground artwork is staged");
-    let light = svg.replace(r##"fill="#0A0A0B""##, r##"fill="#F8F6F0""##);
-    assert_ne!(light, svg, "the ground rect's colour was found");
-    std::fs::write(&ground, light).expect("recolour the ground");
-    let doc: Value = serde_json::from_str(
-        &std::fs::read_to_string(golden_dir().join(&case.ir)).expect("the golden IR is committed"),
-    )
-    .expect("the golden IR parses");
+    let (doc, package) = stage3d_prop_package("prop-stage-lit", false, "#F8F6F0");
     // One document per variant: the stage hidden, the cel look, or the lit look.
     let variant = |lit: bool, hidden: bool, gpu: &Arc<StageGpu>| -> Renderer {
         let mut doc = doc.clone();
@@ -350,17 +543,14 @@ fn wgpu_lit_look_only_darkens_the_ground_behind_the_cast() {
         if lit {
             stage["lit"] = json!({"shadow": {"catcherZ": -30, "softness": 10, "strength": 0.5}, "toneMapping": "aces-filmic", "exposure": 1});
             doc["schema"] = json!("aideos.render/13");
-            if doc.get("underlay").is_none() {
-                doc["underlay"] = json!([]);
-            }
+            doc["underlay"] = json!([]);
         }
         let ir = aideos_render_ir::load_from_str(&doc.to_string()).expect("the variant IR loads");
         Renderer::new(ir, &package)
             .expect("the variant package loads")
             .with_stage_gpu(gpu.clone())
     };
-    let frame = case.frames[1];
-    let render = |r: &Renderer| r.render_frame(Format::Long, frame).expect("the frame renders").rgba;
+    let render = |r: &Renderer| r.render_frame(Format::Long, 1).expect("the frame renders").rgba;
     let bare = render(&variant(false, true, &gpu));
     let cel = render(&variant(false, false, &gpu));
     let lit = render(&variant(true, false, &gpu));

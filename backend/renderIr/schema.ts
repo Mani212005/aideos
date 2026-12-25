@@ -360,14 +360,12 @@ export const meshAssetSchema = z.strictObject({
 /** Polygon offset as three's material fields: depth pushed by `factor` times the slope plus `units` steps. */
 const polygonOffsetSchema = z.strictObject({ factor: finite, units: finite });
 
-/** How one drawable is shaded; every kind but `face` has a flat linear colour, `ink` is the inverted-hull outline. */
+/** How one drawable is shaded; every kind has a flat linear colour, `ink` is the inverted-hull outline. */
 export const stageMaterialSchema = z.discriminatedUnion("kind", [
   /** MeshToonMaterial: the stage's lights banded through the `ramp` gradient. */
   z.strictObject({ kind: z.literal("toon"), color: linearRgb, side, polygonOffset: polygonOffsetSchema.optional() }),
   /** MeshBasicMaterial without a map: an unlit flat colour. */
   z.strictObject({ kind: z.literal("basic"), color: linearRgb, side, polygonOffset: polygonOffsetSchema.optional() }),
-  /** MeshBasicMaterial with a face texture: the texture times `color`, unlit. */
-  z.strictObject({ kind: z.literal("face"), texture: id, color: linearRgb, side, polygonOffset: polygonOffsetSchema.optional() }),
   /** The ink ShaderMaterial: the part's mesh pushed out along its normals by `width` (object units), one colour. */
   z.strictObject({ kind: z.literal("ink"), color: linearRgb, width: z.number().min(0), side, polygonOffset: polygonOffsetSchema.optional() }),
 ]);
@@ -397,8 +395,6 @@ const treatmentName = z.enum(STAGE_TREATMENTS);
 export const dotsMaterialSchema = z.discriminatedUnion("kind", [
   /** The flat paper (MeshBasicMaterial, no map, no polygon offset): black paper, or white for a light fill. */
   z.strictObject({ kind: z.literal("basic"), color: linearRgb, side }),
-  /** The face paper: the face texture times `color`, then the luma ramp `vec3(smoothstep(0.06, 0.4, luma))` (grey, no chroma). */
-  z.strictObject({ kind: z.literal("faceLuma"), texture: id, color: linearRgb, side }),
   /** The ink hull with the dots ink colour (white, or black behind a light fill). */
   z.strictObject({ kind: z.literal("ink"), color: linearRgb, width: z.number().min(0), side }),
 ]);
@@ -408,7 +404,7 @@ export const dotsLookSchema = z.strictObject({
   material: dotsMaterialSchema,
   /** three's creation id of the paper material: the opaque draw order is ascending by this key (the cel key is the drawable's own `order`). */
   order: z.number().int().min(0),
-  /** The point sprite field of this drawable's mesh; absent when the drawable carries no dots (head and light fills). */
+  /** The point sprite field of this drawable's mesh; absent when the drawable carries no dots (light fills). */
   samples: z.strictObject({
     /** A part id of kind `points`. */
     part: id,
@@ -432,7 +428,7 @@ export const stageDrawableSchema = z.strictObject({
   /** A part id of the stage's mesh asset. */
   part: id,
   material: stageMaterialSchema,
-  /** The treatment group (a cast member) this drawable belongs to; required with `dots`. */
+  /** The treatment group (a stage object) this drawable belongs to; required with `dots`. */
   group: id.optional(),
   /** three's creation id of `material`: the opaque draw order key of the cel look. Present on every drawable of a document that uses dots-v1. */
   order: z.number().int().min(0).optional(),
@@ -440,7 +436,7 @@ export const stageDrawableSchema = z.strictObject({
   dots: dotsLookSchema.optional(),
 });
 
-/** The treatment of one cast member (character or prop) before the scene's spans: its own treatment, else the scene's. */
+/** The treatment of one stage object group before the scene's spans: its own treatment, else the scene's. */
 export const treatmentGroupSchema = z.strictObject({ id, treatment: treatmentName });
 
 /** A scene treatment span: frames `startFrame` up to (not including) `endFrame` draw every group in `treatment` (`stageTreatmentAt`). */
@@ -448,57 +444,6 @@ export const treatmentSpanSchema = z.strictObject({
   startFrame: z.number().int().min(0).max(MAX_FRAME),
   endFrame: count,
   treatment: treatmentName,
-});
-
-/** A paint as the face painter sets it: a colour with its exact alpha, or a linear gradient in canvas units. */
-const facePaintSchema = z.discriminatedUnion("kind", [
-  z.strictObject({ kind: z.literal("color"), color, alpha: unit }),
-  z.strictObject({
-    kind: z.literal("linearGradient"),
-    x0: finite, y0: finite, x1: finite, y1: finite,
-    stops: z.array(z.strictObject({ offset: unit, color, alpha: unit })).min(1),
-  }),
-]);
-
-const xy = z.tuple([finite, finite]);
-/** One recorded Canvas 2D call of the face painter, in the order it was made. */
-export const faceOpSchema = z.discriminatedUnion("op", [
-  z.strictObject({ op: z.literal("setTransform"), args: z.tuple([finite, finite, finite, finite, finite, finite]) }),
-  z.strictObject({ op: z.literal("save") }),
-  z.strictObject({ op: z.literal("restore") }),
-  z.strictObject({ op: z.literal("scale"), args: xy }),
-  z.strictObject({ op: z.literal("translate"), args: xy }),
-  z.strictObject({ op: z.literal("fillStyle"), paint: facePaintSchema }),
-  z.strictObject({ op: z.literal("strokeStyle"), paint: facePaintSchema }),
-  z.strictObject({ op: z.literal("lineWidth"), value: z.number().gt(0) }),
-  z.strictObject({ op: z.literal("lineCap"), value: z.enum(["butt", "round", "square"]) }),
-  z.strictObject({ op: z.literal("lineJoin"), value: z.enum(["miter", "round", "bevel"]) }),
-  z.strictObject({ op: z.literal("globalAlpha"), value: unit }),
-  z.strictObject({ op: z.literal("fillRect"), args: z.tuple([finite, finite, finite, finite]) }),
-  z.strictObject({ op: z.literal("beginPath") }),
-  z.strictObject({ op: z.literal("moveTo"), args: xy }),
-  z.strictObject({ op: z.literal("lineTo"), args: xy }),
-  z.strictObject({ op: z.literal("quadraticCurveTo"), args: z.tuple([finite, finite, finite, finite]) }),
-  z.strictObject({ op: z.literal("bezierCurveTo"), args: z.tuple([finite, finite, finite, finite, finite, finite]) }),
-  /** x, y, radiusX, radiusY, rotation, startAngle, endAngle (clockwise). */
-  z.strictObject({ op: z.literal("ellipse"), args: z.tuple([finite, finite, finite, finite, finite, finite, finite]) }),
-  /** x, y, radius, startAngle, endAngle (clockwise). */
-  z.strictObject({ op: z.literal("arc"), args: z.tuple([finite, finite, finite, finite, finite]) }),
-  z.strictObject({ op: z.literal("fill") }),
-  z.strictObject({ op: z.literal("stroke") }),
-  z.strictObject({ op: z.literal("clip") }),
-]);
-
-/** A painted face texture: its canvas size, sampling, and which program paints it at each sample frame. */
-export const faceTextureSchema = z.strictObject({
-  id,
-  size: dimension,
-  flipY: z.boolean(),
-  filter: z.literal("linear"),
-  mipmaps: z.boolean(),
-  colorSpace: z.literal("srgb"),
-  /** One program index per sample frame. */
-  programs: z.array(z.number().int().min(0)).min(1),
 });
 
 /** The Three stage: an orthographic, lit cel scene drawn in the stage between the ground and foreground SVG planes. */
@@ -509,7 +454,7 @@ export const stage3dNodeSchema = z.strictObject({
   mesh: id,
   /** The scene's default treatment. A document without dots-v1 always says `cel-v1` and carries no groups or spans. */
   treatment: treatmentName,
-  /** One entry per cast member whose drawables carry `dots`; the treatment at frame f is the first span containing f, else the group's, else `treatment`. */
+  /** One entry per object group whose drawables carry `dots`; the treatment at frame f is the first span containing f, else the group's, else `treatment`. */
   groups: z.array(treatmentGroupSchema).optional(),
   spans: z.array(treatmentSpanSchema).optional(),
   /** The orthographic camera: at z = cameraZ looking down -z; its frustum comes from the document camera and the format. */
@@ -527,19 +472,16 @@ export const stage3dNodeSchema = z.strictObject({
     toneMapping: z.literal("none"),
     exposure: z.number().gt(0),
   }),
-  /** Samples every track and face texture holds; frame f reads sample min(f, sampleFrames - 1). */
+  /** Samples every track holds; frame f reads sample min(f, sampleFrames - 1). */
   sampleFrames: count,
   nodes: z.array(stageGraphNodeSchema).min(1),
   channels: z.array(stageTrackSchema),
   drawables: z.array(stageDrawableSchema).min(1),
-  faceTextures: z.array(faceTextureSchema),
-  facePrograms: z.array(z.strictObject({ ops: z.array(faceOpSchema).min(1) })),
 });
 
 /** The Three stage of any version: `/13` adds only the optional `lit` look, so one type reads every version. */
 export type Stage3dNode = z.infer<typeof stage3dNodeSchemaV13>;
 export type StageMaterial = z.infer<typeof stageMaterialSchema>;
-export type FaceOp = z.infer<typeof faceOpSchema>;
 export type MeshAsset = z.infer<typeof meshAssetSchema>;
 
 const groupNodeSchemaV2 = z.strictObject({

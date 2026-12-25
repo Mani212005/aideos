@@ -9,7 +9,7 @@ import os from "node:os";
 import path from "node:path";
 import { REPO_ROOT } from "../paths";
 import { packageDir } from "../pipeline/filmStore";
-import { evaluatePage, SOFTWARE_GL_FLAGS } from "../characters/browser";
+import { evaluatePage, SOFTWARE_GL_FLAGS } from "./browser";
 import { findChromeBinary } from "../scene/chromeBinary";
 import { planFrames, type FramePlanEntry } from "./camera";
 import { outputHash, sceneHash, sha256Hex } from "./hash";

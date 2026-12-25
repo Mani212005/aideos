@@ -11,9 +11,11 @@
 
 import { z } from "zod";
 import { stageTreatmentSchema, treatmentSpanSchema } from "./materials/treatment";
-import { castSchema, performanceSchema } from "./stageContract";
 import { MAX_HOLD_PUSH, MIN_HOLD_PUSH } from "../holdPush";
 import { SVG_ANIMATABLE_PROPERTIES, SVG_EASINGS } from "./animationProperties";
+
+/** Why a scene may not carry `cast` or `performances`: characters were removed from aideos. */
+export const REMOVED_CHARACTERS_MESSAGE = "characters were removed from aideos; character cast and receive-v1 performances are no longer supported";
 
 export const vec2Schema = z.object({ x: z.number(), y: z.number() });
 
@@ -152,8 +154,10 @@ export const sceneSchema = z.object({
   treatment: stageTreatmentSchema.optional(),
   treatments: z.array(treatmentSpanSchema).optional(),
   renderer: z.enum(["svg", "three"]).optional(),
-  cast: z.array(castSchema).optional(),
-  performances: z.array(performanceSchema).optional(),
+  /** Removed character cast: kept only so old character films fail with a clear message instead of silently dropping data. */
+  cast: z.array(z.unknown()).max(0, REMOVED_CHARACTERS_MESSAGE).optional(),
+  /** Removed character performances: kept only so old character films fail with a clear message. */
+  performances: z.array(z.unknown()).max(0, REMOVED_CHARACTERS_MESSAGE).optional(),
   /** Opt-in lit look of the Three stage (native Vulkan stage only). */
   lit: stageLitLookSchema.optional(),
   /** e.g. "1.0.0". */
@@ -169,6 +173,6 @@ export const sceneSchema = z.object({
   camera: cameraTrackSchema.optional(),
   background: environmentAssetSchema,
   props: z.array(environmentAssetSchema),
-  /** Retired legacy 2D actors: no rig renders them, so a scene carries none. Characters are `cast` plus `performances`. */
-  actors: z.array(z.unknown()).max(0, "2D actors are retired and not rendered; put characters in cast and performances on a Three stage (src/dl/scene/README.md, Retired scene fields)").default([]),
+  /** Retired legacy 2D actors: no rig renders them, so a scene carries none. */
+  actors: z.array(z.unknown()).max(0, "2D actors are retired and not rendered (src/dl/scene/README.md, Retired scene fields)").default([]),
 }).strict();

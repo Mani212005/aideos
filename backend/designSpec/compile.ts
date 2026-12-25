@@ -5,8 +5,7 @@
  * the element named), and the result is the film with its `scene`, `accent`, `design` provenance
  * and any per-shot block overrides applied.
  * Declared pictures (the illustrated stage) become raster assets from the pinned files build.ts resolves.
- * Pure: it reads nothing from disk, so the build step and the tests share it. Characters arrive already
- * resolved and verified (see resolveDesignCharacters in build.ts); the compiled film embeds each spec.
+ * Pure: it reads nothing from disk, so the build step and the tests share it.
  * Inputs and outputs: shot specifications, visual cues, and layout geometry -> compiled scene and shot timelines.
  * Used by: backend/designSpec/designer.ts, backend/designSpec/designSpec.test.ts.
  */
@@ -19,13 +18,6 @@ import { adjustStageCameraForFormat, INSET_FORMAT_FRAMES } from "../../src/dl/fu
 import { FPS, SCENE_SIZE, Timeline, createCues, narrationTimingForFilm, type Cues } from "../sceneKit";
 import { resolveCue, collapsedCueShot } from "./cues";
 import { DEFAULT_BACKGROUND_FILE, type DesignSpec, type SpecCamera, type SpecClip } from "./spec";
-import { fitReceiveSpan } from "../performance/bindReceive";
-import { rigFromCharacter } from "../../src/dl/characters/rig";
-import type { CharacterSpec } from "../../src/dl/characters/schema";
-import { DOT_RESOURCE_HASH, STAGE_RESOURCE_HASH } from "../../src/dl/scene/rigs/registry";
-import { validateStage } from "../../src/dl/scene/validateStage";
-import { receiveSchema } from "../../src/dl/scene/stageContract";
-import { captionWordsToVtt } from "../../src/dl/captionsParser";
 import { resolveSoundtrack } from "./soundtrack";
 import { planSpliceWindow, spacePosesAtCuts, SPLICE_EASING, type SpliceOptions } from "../reelCut/splice";
 import { planStretchedGlides, type GlideShot } from "../reelCut/glide";
@@ -130,7 +122,7 @@ export function compileDesign(
   spec: DesignSpec,
   words: TimedWord[],
   source: DesignSource,
-  options: { characters?: Readonly<Record<string, CharacterSpec>>; collapsed?: ReadonlyMap<string, number>; format?: "long" | "reel"; splice?: SpliceOptions; pictures?: Readonly<Record<string, RasterSource>> } = {},
+  options: { collapsed?: ReadonlyMap<string, number>; format?: "long" | "reel"; splice?: SpliceOptions; pictures?: Readonly<Record<string, RasterSource>> } = {},
 ): { film?: Film; errors: string[]; collapsedClips?: Array<{ asset: string; clipId: string; shotId: string; frame: number }> } {
   const errors: string[] = [];
   const collapsedClips: Array<{ asset: string; clipId: string; shotId: string; frame: number }> = [];
@@ -273,7 +265,6 @@ export function compileDesign(
     const raster = "picture" in a && a.picture !== undefined ? pictureSource(`asset "${a.id}"`, a.picture) : undefined;
     return {
       assetId: a.id,
-      ...("plane" in a ? { plane: a.plane } : {}),
       ...("file" in a && a.file !== undefined ? { svgSource: `${pkg}/${a.file}` } : {}),
       ...(raster ? { raster } : {}),
       ...(a.layer !== undefined ? { layer: a.layer } : {}),
@@ -321,40 +312,6 @@ export function compileDesign(
     props,
     actors: [],
   };
-  if ("performances" in spec) {
-    scene.renderer = "three";
-    if (spec.treatment) scene.treatment = spec.treatment;
-    let shotFrame = 0;
-    for (const shot of film.shots) {
-      const startFrame = Math.round(shotFrame * fps);
-      shotFrame += shot.dur;
-      const treatment = spec.shots?.[shot.id]?.stageTreatment;
-      if (treatment) (scene.treatments ??= []).push({ startFrame, endFrame: Math.round(shotFrame * fps), treatment });
-    }
-    scene.cast = [];
-    for (const a of spec.assets) {
-      if (a.renderer !== "three") continue;
-      if (a.kind === "prop") { scene.cast.push({ ...a, treatment: a.treatment ?? spec.treatment ?? "cel-v1", resourceHash: STAGE_RESOURCE_HASH }); continue; }
-      const { character: characterId, ...placement } = a;
-      const character = options.characters && Object.prototype.hasOwnProperty.call(options.characters, characterId) ? options.characters[characterId] : undefined;
-      if (!character) { errors.push(`asset "${a.id}": character "${characterId}" was not resolved; build designs through buildDesign, which loads verified specs`); continue; }
-      scene.cast.push({ ...placement, treatment: a.treatment ?? spec.treatment ?? "cel-v1", character, resourceHash: STAGE_RESOURCE_HASH });
-    }
-    if (scene.treatment === "dots-v1" || scene.treatments?.some((span) => span.treatment === "dots-v1") || scene.cast.some((c) => c.treatment === "dots-v1")) scene.treatmentResourceHash = DOT_RESOURCE_HASH;
-    scene.performances = [];
-    for (const p of spec.performances) {
-      try {
-        const actor = scene.cast.find((c) => c.id === p.actor);
-        const character = actor && "character" in actor ? actor.character : undefined;
-        if (!character) throw new Error(`actor "${p.actor}" is not a resolved character asset`);
-        const frame = cues.wordOnce(p.decisive.shotId, p.decisive.phrase, p.decisive.edge);
-        const fitted = fitReceiveSpan(frame, resolveCue(p.start, cues), cues.durationFrames, fps, p.targetOffset, { rig: rigFromCharacter(character), policy: p.limits });
-        scene.performances.push({ id: p.id, action: p.action, actor: p.actor, prop: p.prop, decisive: { ...p.decisive, frame }, afterState: p.afterState, data: receiveSchema.parse(fitted.action), retarget: { from: fitted.from, to: fitted.action.rigId, characterHash: character.hash, policy: p.limits, warnings: fitted.warnings.map((w) => `${w.field}: ${w.message}`) } });
-      } catch (err) { errors.push(`performance ${p.id} cue ${p.decisive.shotId}:"${p.decisive.phrase}": ${err instanceof Error ? err.message : String(err)}`); }
-    }
-    errors.push(...validateStage(scene));
-    if (errors.length) return { errors };
-  }
 
   let soundtrack = film.soundtrack;
   if (spec.soundtrack) {
@@ -380,7 +337,6 @@ export function compileDesign(
   return {
     film: {
       ...film,
-      ...("performances" in spec && film.captions !== "off" ? { captions: captionWordsToVtt(words.map((w) => ({ text: w.punctuated_word ?? w.word, startFrame: Math.round(w.start * fps), endFrame: Math.round(w.end * fps) })), fps, 1) } : {}),
       ...(spec.accent ? { accent: spec.accent } : {}),
       ...(spec.stageProfile ? { stageProfile: spec.stageProfile } : {}),
       ...(spec.direction ? { direction: spec.direction } : {}),

@@ -10,11 +10,11 @@ import type { DesignSpec } from "../designSpec/spec";
 import type { LookPlan } from "./schema";
 import type { Cues } from "../sceneKit/timing";
 import type { VisualChoices } from "../pipeline/visualChoices";
-import { performanceStartIssue, resolveCue } from "../designSpec/cues";
+import { resolveCue } from "../designSpec/cues";
 import { CAMERA_CUE_LANDING_TOLERANCE_SECONDS } from "../../src/dl/scene/cameraTrack";
 
 export type PlanItemState = "planned" | "bound" | "realized" | "dropped";
-export type PlanItemKind = "cast" | "change" | "camera" | "performance" | "device" | "motion";
+export type PlanItemKind = "cast" | "change" | "camera" | "device" | "motion";
 
 export interface PlanItem {
   id: string;
@@ -103,49 +103,16 @@ export function bindLookContract(film: Film, spec: DesignSpec, plan: LookPlan, e
   for (const item of plan.film.cast) {
     assess(`cast:${item.id}`, "cast", item.id, () => {
       if (!idsByAsset.has(item.id) && ![...idsByAsset.values()].some((ids) => ids.includes(item.id))) return `look cast "${item.id}" has no asset or SVG element in design.json`;
-      if (plan.schema === "aideos.look/2") {
-        const intended = plan.film.cast.find((cast) => cast.id === item.id)!;
-        const authored = spec.assets.find((asset) => asset.id === item.id);
-        const character = intended.character ?? (intended.asset === "iona-art-v1" ? "iona" : undefined);
-        if (intended.renderer === "three" && (!authored || !("renderer" in authored) || authored.renderer !== "three" ||
-          (authored.treatment ?? ("treatment" in spec ? spec.treatment : undefined) ?? "cel-v1") !== (intended.treatment ?? plan.film.treatment ?? "cel-v1") ||
-          (authored.kind === "character" ? authored.character !== character : authored.asset !== intended.asset))) return `look cast ${item.id}: design identity or treatment mismatch`;
-      }
       return undefined;
     });
     item.changes.forEach((change, index) => assess(`change:${item.id}:${index}`, "change", `${item.id} at ${change.at}`, () => {
       const hasClip = spec.clips.some((clip) => carries(item.id, clip) && resolveCue(clip.start, cues) < cues.to(change.at) && resolveCue(clip.end, cues) >= cues.from(change.at));
-      const hasPerformance = plan.schema === "aideos.look/2" && "performances" in spec && spec.performances.some((performance) =>
-        (performance.actor === item.id || performance.prop === item.id) && performance.decisive.shotId === change.at && (!change.state || performance.afterState === change.state));
-      return hasClip || hasPerformance ? undefined : `look change ${item.id} at ${change.at}: planned state "${change.state ?? change.how}" has no changing clip or performance`;
+      return hasClip ? undefined : `look change ${item.id} at ${change.at}: planned state "${change.state ?? change.how}" has no changing clip`;
     }));
-  }
-  if (plan.schema === "aideos.look/2") {
-    if (!("performances" in spec)) errors.push("Three look requires aideos.design/2 performances.");
-    if (("treatment" in spec ? spec.treatment ?? "cel-v1" : "cel-v1") !== (plan.film.treatment ?? "cel-v1")) errors.push("design.treatment: differs from look film.treatment");
-    for (const shot of plan.shots) {
-      const override = spec.shots?.[shot.id];
-      const treatment = override && "stageTreatment" in override ? override.stageTreatment : undefined;
-      if ((treatment ?? ("treatment" in spec ? spec.treatment : undefined) ?? "cel-v1") !== (shot.stageTreatment ?? plan.film.treatment ?? "cel-v1")) errors.push(`design.shots.${shot.id}.stageTreatment: differs from look shot stageTreatment`);
-    }
-    for (const intended of plan.film.performances) assess(`performance:${intended.id}`, "performance", intended.id, () => {
-      const delivered = "performances" in spec ? spec.performances.filter((performance) => performance.id === intended.id) : [];
-      if (delivered.length > 1) return `design performance "${intended.id}" is duplicated`;
-      const actual = delivered[0];
-      if (!actual || ["action", "actor", "prop", "start", "afterState"].some((key) => actual[key as keyof typeof actual] !== intended[key as keyof typeof intended]) ||
-        actual.decisive.shotId !== intended.decisive.shotId || actual.decisive.phrase !== intended.decisive.phrase || actual.decisive.edge !== intended.decisive.edge || actual.decisive.event !== intended.decisive.event) return `look performance ${intended.id}: design differs from action, actor, prop, start, decisive cue or after-state intention`;
-      return performanceStartIssue(intended, cues) ?? undefined;
-    });
-    const seen = new Set<string>();
-    for (const delivered of "performances" in spec ? spec.performances : []) {
-      if (seen.has(delivered.id)) errors.push(`design performance "${delivered.id}" is duplicated`);
-      seen.add(delivered.id);
-      if (!plan.film.performances.some((intended) => intended.id === delivered.id)) errors.push(`design performance "${delivered.id}" has no matching look performance`);
-    }
   }
   for (const shot of plan.shots) {
     if (evidence.collapsed?.has(shot.id)) continue;
-    if (shot.treatment === "scene" && !(plan.schema === "aideos.look/2" && "performances" in shot && shot.performances.length)) {
+    if (shot.treatment === "scene") {
       assess(`motion:${shot.id}`, "motion", shot.id, () => {
         let cue: number;
         try {
@@ -169,9 +136,7 @@ export function bindLookContract(film: Film, spec: DesignSpec, plan: LookPlan, e
     });
   }
   plan.film.camera.forEach((pose, index) => assess(`camera:${index}`, "camera", pose.at, () => {
-    // Three's fixed stage camera has a real establishing pose even without an authored move.
-    const authored = spec.camera?.map((candidate) => ({ frame: Math.min(resolveCue(candidate.at, cues), cues.durationFrames - 1), focus: candidate.focus })) ??
-      (plan.schema === "aideos.look/2" ? [{ frame: 0 }] : []);
+    const authored = spec.camera?.map((candidate) => ({ frame: Math.min(resolveCue(candidate.at, cues), cues.durationFrames - 1), focus: candidate.focus })) ?? [];
     if (!authored.length) return "look camera poses require camera keyframes in design.json";
     const target = { frame: Math.min(resolveCue(pose.at, cues), cues.durationFrames - 1), focus: pose.focus };
     const match = matchCameraPose(target, authored, CAMERA_CUE_LANDING_TOLERANCE_SECONDS * film.fps);

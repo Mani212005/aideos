@@ -1,66 +1,81 @@
 /**
- * File Description: Behavioural tests of the dots-v1 treatment in the Render IR (`aideos.render/2`, P4.4): the mesh file carries point sample fields and line segments and refuses their defects; the J3 and J4 dots film (Iona in dots-v1 beside a cel Iona) is accepted natively and its stage3d node carries, read back from three's own objects, the paper and ink looks, the sort keys, the frozen sample field and the prop edge lines; a cel film emits none of it; the scene's treatment spans and each cast member's resolved treatment are emitted; and the validator refuses a dots look that names a missing group or a part of the wrong kind, a document with a drawable that has no draw order, and a span that does not fit the film.
- * Inputs and outputs: the iona-receive fixture package and the journey-j3-j4-dots package built through buildDesign in the test videos directory, short synthetic mesh parts -> asserted IR values and refusals.
- * Used by: npm test (Node test runner); the captain asked for the P4.4 dots step and its tests (see the PR's Test changes).
+ * File Description: Behavioural tests of the dots-v1 treatment on a 3D prop stage (`aideos.render/2`, without characters): the binary mesh file carries point sample fields and line segments and refuses their defects; `buildDots` and `emitStage3dObjects` carry paper materials, ink colour inversion, light-fill preservation, frozen Poisson sample fields, prop edge lines, treatment groups and spans; a cel-only stage emits none of the dots fields; and the Render IR validator refuses incomplete dots fields, wrong part kinds, invalid spans and removed character face materials.
+ * Inputs and outputs: synthetic Three.js prop geometry and short mesh parts -> asserted IR values, mesh round-trip bytes and refusals.
+ * Used by: npm test (Node test runner).
  */
 
-import "../testSupport/fixtureVideosDir";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
-import { Color } from "three";
-import { buildDesign } from "../designSpec/build";
-import { readFilm } from "../pipeline/filmStore";
-import { loadSceneAssets } from "../scene/loadSceneAssets";
-import { buildProp } from "../../src/dl/scene/props/paperGlider";
+import { BoxGeometry, Color, DoubleSide, Group, Mesh, MeshBasicMaterial, MeshToonMaterial } from "three";
+import { celRamp, inkMaterial } from "../../src/dl/scene/stageMaterials";
+import { buildDots, DOT_TREATMENT } from "../../src/dl/scene/materials/dots";
 import { sampleDotSurface } from "../../src/dl/scene/materials/dotSamples";
-import type { Scene } from "../../src/dl/scene/types";
-import type { Film } from "../../src/dl/schema";
-import { fakeMeasurer } from "../testSupport/nativeSceneFilm";
-import { buildCharacterFilm } from "../testSupport/characterFilms";
-import { emitRenderIr, nativeSupport, type EmitResult, type NativeFormat } from "./emit";
+import { stageTreatmentAt } from "../../src/dl/scene/materials/treatment";
+import { emitStage3dObjects, type StageObjectEntry } from "./emitStage3d";
 import { decodeMesh, encodeMesh, MeshFileError, type MeshPartData } from "./mesh";
-import type { MeshAsset, Stage3dNode } from "./schema";
+import { RENDER_IR_VERSION_2, type MeshAsset, type Stage3dNode } from "./schema";
 import { parseRenderIr } from "./validate";
 
-// Emits one format of a film exactly as the render path does (nativeSupport must accept it).
-function emit(film: Film, format: NativeFormat): EmitResult {
-  const svgSources = loadSceneAssets(film.scene as unknown as Scene).svgSources;
-  return emitRenderIr({ film, format, svgSources, measure: fakeMeasurer(), resolvePath: (p) => `/repo/${p}` });
+/** Builds a 3D prop with a dark toon body, an ink outline and a light-fill badge (which stays white paper without dots). */
+function buildDottedProp(id = "crate", propEdges = true): { entry: StageObjectEntry; body: Mesh; badge: Mesh; dispose: () => void } {
+  const ramp = celRamp();
+  const root = new Group();
+  root.name = "placement";
+
+  const bodyGeo = new BoxGeometry(1.5, 1.5, 1.5);
+  const bodyMat = new MeshToonMaterial({ color: 0x2e4a7d, gradientMap: ramp });
+  const body = new Mesh(bodyGeo, bodyMat);
+  body.name = "body";
+  root.add(body);
+
+  const inkMat = inkMaterial(0.04, 0x101018);
+  const bodyInk = new Mesh(bodyGeo, inkMat);
+  bodyInk.name = "bodyInk";
+  body.add(bodyInk);
+
+  const badgeGeo = new BoxGeometry(0.4, 0.4, 0.1);
+  const badgeMat = new MeshBasicMaterial({ color: 0xf4f1ea, side: DoubleSide });
+  const badge = new Mesh(badgeGeo, badgeMat);
+  badge.name = "badge";
+  badge.position.set(0, 0, 0.8);
+  root.add(badge);
+
+  return {
+    entry: { id, root, treatment: "dots-v1", propEdges },
+    body,
+    badge,
+    dispose: () => {
+      bodyGeo.dispose();
+      badgeGeo.dispose();
+      bodyMat.dispose();
+      inkMat.dispose();
+      badgeMat.dispose();
+      ramp.dispose();
+    },
+  };
 }
 
-// The stage3d node of an emitted document.
-function stageOf(result: EmitResult): Stage3dNode {
-  const node = result.ir.stage.find((n) => n.kind === "stage3d");
-  assert.ok(node && node.kind === "stage3d", "no stage3d node");
-  return node;
-}
-
-// The mesh asset and the decoded parts of an emitted document.
-function meshOf(result: EmitResult): { asset: MeshAsset; parts: MeshPartData[] } {
-  const asset = result.ir.assets.find((a): a is MeshAsset => a.kind === "mesh")!;
-  const file = result.files.find((f) => "bytes" in f);
-  assert.ok(file && "bytes" in file, "no mesh file");
-  return { asset, parts: decodeMesh(file.bytes, asset) };
-}
-
-let cel: Film | undefined;
-// The built iona-receive fixture film (cel), as a fresh copy.
-function celFilm(): Film {
-  if (!cel) {
-    const built = buildDesign("iona-receive", "hand-built");
-    assert.equal(built.state, "passed", JSON.stringify(built).slice(0, 1000));
-    cel = readFilm("iona-receive")!;
-  }
-  return structuredClone(cel);
-}
-
-let dots: Film | undefined;
-// The J3 and J4 dots film, as a fresh copy.
-function dotsFilm(): Film {
-  if (!dots) dots = buildCharacterFilm("journey-j3-j4-dots");
-  return structuredClone(dots);
+/** Wraps a stage3d node and mesh asset into a complete Render IR document. */
+function wrapIr(node: Stage3dNode, mesh: MeshAsset, durationFrames = 120) {
+  return {
+    schema: RENDER_IR_VERSION_2,
+    film: { id: "dots-prop-test", fps: 30, durationFrames },
+    scene: { width: 1920, height: 1920 },
+    formats: { long: { width: 1920, height: 1080 } },
+    background: "#0B0D10",
+    assets: [mesh],
+    camera: {
+      centerX: [{ frame: 0, value: 960 }],
+      centerY: [{ frame: 0, value: 960 }],
+      zoom: [{ frame: 0, value: 1 }],
+      rotation: [{ frame: 0, value: 0 }],
+    },
+    stage: [node],
+    overlay: [],
+    audio: [],
+  };
 }
 
 test("the mesh file carries a point sample field and line segments, and refuses their defects", () => {
@@ -77,10 +92,8 @@ test("the mesh file carries a point sample field and line segments, and refuses 
   };
   const bytes = encodeMesh([triangle, points, lines]);
   assert.deepEqual(decodeMesh(bytes, asset), [triangle, points, lines]);
-  // Two floats per point more than a triangle part without uvs would hold: 3 + 3 + 1 per point, 3 per line end point.
   assert.equal(bytes.length, 8 + 4 + 3 * 12 + 4 * (3 * 6 + 3) + 4 * (2 * 7) + 4 * (4 * 3));
 
-  // The file and the IR must agree on the kind, and a points or lines part has no indices and no uvs.
   assert.throws(() => decodeMesh(bytes, { ...asset, parts: [asset.parts[0], { ...asset.parts[1], kind: undefined, indices: 0 }, asset.parts[2]] }), (e: unknown) => e instanceof MeshFileError && /the file's part is points, the IR's is triangles/.test(e.message));
   assert.throws(() => encodeMesh([{ ...points, indices: Uint32Array.from([0]) }]), /a points part has no indices/);
   assert.throws(() => encodeMesh([{ ...points, ranks: Float32Array.from([0.5]) }]), /one rank per point/);
@@ -99,139 +112,135 @@ test("the point and line parts match the fixture the Rust reader decodes", () =>
   assert.deepEqual(decodeMesh(bytes, spec.asset), parts);
 });
 
-test("the J3 and J4 dots film is accepted natively and its stage carries three's own dots look", () => {
-  const film = dotsFilm();
-  for (const format of ["long", "reel"] as const) assert.deepEqual(nativeSupport(film, format), [], `${format} is refused`);
-  const result = emit(film, "long");
-  const stage = stageOf(result);
-  const { asset, parts } = meshOf(result);
-  assert.ok(parseRenderIr(JSON.stringify(result.ir)).ok, "the emitted document does not validate");
-
-  // Only the first performer's casts have dots art (the second Iona and her glider are cel and never switch), each with its own resolved treatment.
-  assert.deepEqual(stage.groups, [{ id: "iona", treatment: "dots-v1" }, { id: "glider", treatment: "cel-v1" }]);
-  assert.equal(stage.spans, undefined);
-  assert.equal(stage.treatment, "cel-v1");
-  const orders = stage.drawables.map((d) => d.order);
-  assert.ok(orders.every((o) => Number.isInteger(o)), "every drawable carries its cel draw order");
-  assert.equal(new Set(orders).size, orders.length, "draw order keys are unique");
-  assert.deepEqual(orders.slice().sort((a, b) => a! - b!), orders, "drawables are listed in their cel draw order");
-  for (const d of stage.drawables) {
-    const own = d.id.startsWith("iona.") || d.id.startsWith("glider.");
-    assert.equal(d.dots !== undefined, own, `${d.id}: dots look present only for the dots performer's casts`);
-    assert.equal(d.group, own ? d.id.split(".")[0] : undefined);
-  }
-
-  const paper = new Color(0x0a0a0b);
-  const kinds = new Map<string, number>();
-  for (const d of stage.drawables.filter((x) => x.id.startsWith("iona."))) {
-    const look = d.dots!;
-    kinds.set(look.material.kind, (kinds.get(look.material.kind) ?? 0) + 1);
-    if (d.material.kind === "ink") {
-      assert.equal(look.material.kind, "ink");
-      assert.ok(look.material.kind === "ink" && look.material.width === (d.material as { width: number }).width, "the hull keeps its width");
-      assert.ok(look.material.kind === "ink" && (look.material.color.join() === "1,1,1" || look.material.color.join() === "0,0,0"), "the hull is white, or black behind a light fill");
-      assert.equal(look.order, d.order, "the hull's material is not swapped");
-      assert.equal(look.samples, undefined);
-      continue;
-    }
-    assert.ok(look.order > d.order!, `${d.id}: the paper is created after the cel material`);
-    if (look.material.kind === "faceLuma") {
-      assert.equal(look.samples, undefined, "the head carries no dots");
-      assert.equal(d.material.kind, "face");
-    } else if (look.material.kind === "basic" && look.material.color.join() === "1,1,1") {
-      assert.equal(look.samples, undefined, "a light fill carries no dots");
-    } else if (look.material.kind === "basic") {
-      assert.deepEqual(look.material.color, paper.toArray(), "the paper is 0x0a0a0b in linear light");
-      assert.ok(look.samples && look.samples.tone >= 0 && look.samples.tone <= 1);
-      assert.equal(look.edges, undefined, "only the prop has edge lines");
-    }
-  }
-  assert.ok((kinds.get("faceLuma") ?? 0) === 1 && (kinds.get("ink") ?? 0) > 10 && (kinds.get("basic") ?? 0) > 10, JSON.stringify([...kinds]));
-
-  // The sample fields are the frozen sampler's own output and carry unit normals and ranks in [0, 1].
-  let samples = 0;
-  for (const d of stage.drawables) {
-    const field = d.dots?.samples;
-    if (!field) continue;
-    const part = parts.find((p) => p.id === field.part)!;
-    assert.equal(part.kind, "points");
-    assert.equal(asset.parts.find((p) => p.id === field.part)!.kind, "points");
-    assert.ok(part.positions.length / 3 <= 24000);
-    for (const r of part.ranks!) assert.ok(r >= 0 && r <= 1);
-    for (let i = 0; i < part.normals.length; i += 3) assert.ok(Math.abs(Math.hypot(part.normals[i], part.normals[i + 1], part.normals[i + 2]) - 1) < 1e-5);
-    samples += part.positions.length / 3;
-  }
-  assert.ok(samples > 20000 && samples < 60000, `${samples} dots on one performer`);
-  const glider = stage.drawables.filter((d) => d.id.startsWith("glider."));
-  const edges = glider.map((d) => d.dots?.edges).filter(Boolean);
-  assert.ok(edges.length > 0 && edges.every((e) => e!.color.join() === "1,1,1"), "the glider's mesh has white edge lines");
-  const first = glider.find((d) => d.dots?.samples)!;
-  const own = buildProp("paper-glider-v1");
+test("buildDots swaps paper and ink materials cleanly, preserves light fills, and restores on dispose", () => {
+  const prop = buildDottedProp("toggle", true);
+  const origBodyMat = prop.body.material;
+  const origBadgeMat = prop.badge.material;
+  const dots = buildDots(prop.entry.root, true);
   try {
-    const meshes: Array<{ name: string; geometry: Parameters<typeof sampleDotSurface>[0] }> = [];
-    own.root.traverse((o) => { if ("isMesh" in o && o.isMesh) meshes.push({ name: o.name, geometry: (o as unknown as { geometry: Parameters<typeof sampleDotSurface>[0] }).geometry }); });
-    const expected = sampleDotSurface(meshes.find((m) => first.id.endsWith(`.${m.name}`))!.geometry);
-    const got = parts.find((p) => p.id === first.dots!.samples!.part)!;
-    assert.deepEqual(got.positions, expected.getAttribute("position").array);
-    assert.deepEqual(got.ranks, expected.getAttribute("rank").array);
-  } finally { own.dispose(); }
-
-  // Two emits are the same bytes, and the reel shares the long format's stage.
-  assert.equal(JSON.stringify(emit(film, "long").ir), JSON.stringify(result.ir));
-  assert.deepEqual(stageOf(emit(film, "reel")), stage);
+    dots.setEnabled(true, 1080);
+    assert.notEqual(prop.body.material, origBodyMat);
+    assert.equal((prop.body.material as MeshBasicMaterial).color.getHex(), DOT_TREATMENT.paper);
+    assert.equal((prop.badge.material as MeshBasicMaterial).color.getHex(), 0xffffff);
+    dots.setEnabled(false, 1080);
+    assert.equal(prop.body.material, origBodyMat);
+    assert.equal(prop.badge.material, origBadgeMat);
+  } finally {
+    dots.dispose();
+    assert.equal(prop.body.material, origBodyMat);
+    assert.equal(prop.body.children.filter((c) => c.name.endsWith("-dots")).length, 0);
+    prop.dispose();
+  }
 });
 
-test("a cel film emits none of the dots fields", () => {
-  const result = emit(celFilm(), "long");
-  const stage = stageOf(result);
-  const text = JSON.stringify(stage);
-  for (const field of ['"dots"', '"groups"', '"spans"', '"group"', '"order"']) assert.ok(!text.includes(field), `a cel document says ${field}`);
-  assert.equal(stage.treatment, "cel-v1");
-  assert.ok(meshOf(result).parts.every((p) => p.kind === undefined), "a cel mesh holds triangle parts only");
+test("stageTreatmentAt resolves span override, then group override, then scene default", () => {
+  const scene = { treatment: "cel-v1" as const, treatments: [{ startFrame: 30, endFrame: 60, treatment: "dots-v1" as const }] };
+  assert.equal(stageTreatmentAt(scene, 10), "cel-v1");
+  assert.equal(stageTreatmentAt(scene, 30), "dots-v1");
+  assert.equal(stageTreatmentAt(scene, 59), "dots-v1");
+  assert.equal(stageTreatmentAt(scene, 60), "cel-v1");
+  assert.equal(stageTreatmentAt(scene, 10, "dots-v1"), "dots-v1");
 });
 
-test("the scene's treatment spans and each cast member's resolved treatment are emitted", () => {
-  const film = celFilm();
-  const scene = film.scene as unknown as Scene;
-  scene.treatment = "dots-v1";
-  for (const cast of scene.cast ?? []) delete (cast as { treatment?: unknown }).treatment;
-  scene.treatments = [{ startFrame: 60, endFrame: 150, treatment: "cel-v1" }];
-  assert.deepEqual(nativeSupport(film, "long"), []);
-  const stage = stageOf(emit(film, "long"));
-  assert.equal(stage.treatment, "dots-v1");
-  assert.deepEqual(stage.spans, [{ startFrame: 60, endFrame: 150, treatment: "cel-v1" }]);
-  assert.deepEqual(stage.groups, [{ id: "iona", treatment: "dots-v1" }, { id: "glider", treatment: "dots-v1" }]);
-  assert.ok(stage.drawables.every((d) => d.dots && d.group), "every drawable of an all-dots film has its look");
-
-  // A cast member's own treatment wins over the scene's.
-  const own = celFilm();
-  const ownScene = own.scene as unknown as Scene;
-  ownScene.treatment = "dots-v1";
-  ownScene.cast!.find((c) => c.id === "glider")!.treatment = "cel-v1";
-  delete (ownScene.cast!.find((c) => c.id === "iona")! as { treatment?: unknown }).treatment;
-  assert.deepEqual(stageOf(emit(own, "long")).groups, [{ id: "iona", treatment: "dots-v1" }, { id: "glider", treatment: "cel-v1" }]);
-});
-
-test("the validator refuses a dots look that points at nothing, at a part of the wrong kind, a missing draw order and a span past the film", () => {
-  const film = dotsFilm();
-  const good = emit(film, "long").ir;
-  const clone = () => structuredClone(good) as unknown as { stage: Array<{ kind: string } & Record<string, unknown>>; film: { durationFrames: number } };
-  const stageIndex = good.stage.findIndex((n) => n.kind === "stage3d");
-  // Returns the issue codes with their paths of a document edited by `edit`.
-  const issues = (edit: (stage: Stage3dNode) => void): Array<[string, string]> => {
-    const doc = clone();
-    edit(doc.stage[stageIndex] as unknown as Stage3dNode);
+test("a dotted prop emits paper, inverted ink, frozen Poisson sample field, edge lines and treatment spans", () => {
+  const dotted = buildDottedProp("crate", true);
+  const celOnly = buildDottedProp("stand", false);
+  celOnly.entry.treatment = "cel-v1";
+  try {
+    const emitted = emitStage3dObjects([dotted.entry, celOnly.entry], 10, {
+      treatment: "cel-v1",
+      spans: [{ startFrame: 4, endFrame: 8, treatment: "cel-v1" }],
+    });
+    const doc = wrapIr(emitted.node, emitted.mesh, 10);
     const parsed = parseRenderIr(JSON.stringify(doc));
-    assert.equal(parsed.ok, false);
-    return parsed.ok ? [] : parsed.error.kind === "invalid_document" ? parsed.error.issues.map((i) => [i.code, i.path] as [string, string]) : [];
-  };
-  const ionaAt = (stage: Stage3dNode) => stage.drawables.findIndex((d) => d.dots?.samples);
-  const sampled = ionaAt(good.stage[stageIndex] as unknown as Stage3dNode);
-  assert.deepEqual(issues((s) => { s.drawables[ionaAt(s)].group = "nobody"; }), [["unknown_group", `/stage/${stageIndex}/drawables/${sampled}/group`]]);
-  assert.deepEqual(issues((s) => { s.drawables[ionaAt(s)].dots!.samples!.part = s.drawables[0].part; }).map((i) => i[0]), ["part_kind_mismatch"]);
-  assert.deepEqual(issues((s) => { delete s.drawables[1].order; }).map((i) => i[0]), ["dots_incomplete"]);
-  assert.deepEqual(issues((s) => { delete s.drawables[ionaAt(s)].group; }).map((i) => i[0]), ["dots_incomplete"]);
-  assert.deepEqual(issues((s) => { s.spans = [{ startFrame: 10, endFrame: 10, treatment: "cel-v1" }]; }).map((i) => i[0]), ["invalid_span"]);
-  assert.deepEqual(issues((s) => { s.spans = [{ startFrame: 0, endFrame: 26_000_000, treatment: "cel-v1" }]; }).map((i) => i[0]), ["invalid_span"]);
-  assert.deepEqual(issues((s) => { s.groups = [...s.groups!, s.groups![0]]; }).map((i) => i[0]), ["duplicate_stage3d_id"]);
+    assert.ok(parsed.ok, JSON.stringify(parsed.ok ? "" : parsed.error));
+
+    const stage = emitted.node;
+    const parts = decodeMesh(emitted.meshBytes, emitted.mesh);
+    assert.deepEqual(stage.groups, [{ id: "crate", treatment: "dots-v1" }]);
+    assert.deepEqual(stage.spans, [{ startFrame: 4, endFrame: 8, treatment: "cel-v1" }]);
+    assert.equal(stage.treatment, "cel-v1");
+
+    const paper = new Color(DOT_TREATMENT.paper);
+    const bodyDrawable = stage.drawables.find((d) => d.id === "crate.mesh.body")!;
+    assert.equal(bodyDrawable.group, "crate");
+    assert.ok(bodyDrawable.dots);
+    assert.equal(bodyDrawable.dots.material.kind, "basic");
+    assert.deepEqual(bodyDrawable.dots.material.color, paper.toArray());
+    assert.ok(bodyDrawable.dots.samples && bodyDrawable.dots.samples.tone >= 0 && bodyDrawable.dots.samples.tone <= 1);
+    assert.ok(bodyDrawable.dots.edges && bodyDrawable.dots.edges.color.join() === "1,1,1");
+
+    // Sample positions and ranks match the deterministic surface sampler bit for bit.
+    const expected = sampleDotSurface(dotted.body.geometry);
+    const sampleData = parts.find((p) => p.id === bodyDrawable.dots!.samples!.part)!;
+    assert.deepEqual(sampleData.positions, expected.getAttribute("position").array);
+    assert.deepEqual(sampleData.ranks, expected.getAttribute("rank").array);
+
+    const badgeDrawable = stage.drawables.find((d) => d.id === "crate.mesh.badge")!;
+    assert.equal(badgeDrawable.dots?.material.kind, "basic");
+    assert.deepEqual(badgeDrawable.dots?.material.color, [1, 1, 1]);
+    assert.equal(badgeDrawable.dots?.samples, undefined, "light fills carry no dots");
+
+    const inkDrawable = stage.drawables.find((d) => d.id === "crate.mesh.bodyInk")!;
+    assert.equal(inkDrawable.dots?.material.kind, "ink");
+    assert.deepEqual(inkDrawable.dots?.material.color, [1, 1, 1]);
+
+    // Stand was cel-only and never switched, so it carries no dots look.
+    for (const d of stage.drawables.filter((x) => x.id.startsWith("stand."))) {
+      assert.equal(d.dots, undefined);
+      assert.equal(d.group, undefined);
+      assert.ok(Number.isInteger(d.order));
+    }
+
+    // Two emits produce identical IR and mesh bytes.
+    const again = emitStage3dObjects([dotted.entry, celOnly.entry], 10, {
+      treatment: "cel-v1",
+      spans: [{ startFrame: 4, endFrame: 8, treatment: "cel-v1" }],
+    });
+    assert.equal(JSON.stringify(again.node), JSON.stringify(stage));
+    assert.deepEqual(again.meshBytes, emitted.meshBytes);
+  } finally {
+    dotted.dispose();
+    celOnly.dispose();
+  }
+});
+
+test("a cel-only prop stage emits none of the dots fields", () => {
+  const prop = buildDottedProp("plain", false);
+  prop.entry.treatment = "cel-v1";
+  try {
+    const emitted = emitStage3dObjects([prop.entry], 4, { treatment: "cel-v1" });
+    const text = JSON.stringify(emitted.node);
+    for (const field of ['"dots"', '"groups"', '"spans"', '"group"', '"order"']) {
+      assert.ok(!text.includes(field), `a cel document says ${field}`);
+    }
+    assert.ok(decodeMesh(emitted.meshBytes, emitted.mesh).every((p) => p.kind === undefined));
+  } finally {
+    prop.dispose();
+  }
+});
+
+test("the validator refuses bad dots references, incomplete orders and invalid spans", () => {
+  const prop = buildDottedProp("crate", true);
+  try {
+    const emitted = emitStage3dObjects([prop.entry], 10, { treatment: "dots-v1" });
+    const good = wrapIr(emitted.node, emitted.mesh, 10);
+    const issues = (edit: (stage: Stage3dNode) => void): Array<[string, string]> => {
+      const doc = structuredClone(good);
+      edit(doc.stage[0]);
+      const parsed = parseRenderIr(JSON.stringify(doc));
+      assert.equal(parsed.ok, false);
+      return parsed.ok ? [] : parsed.error.kind === "invalid_document" ? parsed.error.issues.map((i) => [i.code, i.path] as [string, string]) : [];
+    };
+    const sampled = emitted.node.drawables.findIndex((d) => d.dots?.samples);
+    assert.deepEqual(issues((s) => { s.drawables[sampled].group = "nobody"; }), [["unknown_group", `/stage/0/drawables/${sampled}/group`]]);
+    assert.deepEqual(issues((s) => { s.drawables[sampled].dots!.samples!.part = s.drawables[0].part; }).map((i) => i[0]), ["part_kind_mismatch"]);
+    assert.deepEqual(issues((s) => { delete s.drawables[1].order; }).map((i) => i[0]), ["dots_incomplete"]);
+    assert.deepEqual(issues((s) => { delete s.drawables[sampled].group; }).map((i) => i[0]), ["dots_incomplete"]);
+    assert.deepEqual(issues((s) => { s.spans = [{ startFrame: 4, endFrame: 4, treatment: "cel-v1" }]; }).map((i) => i[0]), ["invalid_span"]);
+    assert.deepEqual(issues((s) => { s.spans = [{ startFrame: 0, endFrame: 26_000_000, treatment: "cel-v1" }]; }).map((i) => i[0]), ["invalid_span"]);
+    assert.deepEqual(issues((s) => { s.groups = [...s.groups!, s.groups![0]]; }).map((i) => i[0]), ["duplicate_stage3d_id"]);
+  } finally {
+    prop.dispose();
+  }
 });

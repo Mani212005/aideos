@@ -1,5 +1,5 @@
 /**
- * File Description: Nightly heavier render of the Iona fixture film (the whole narrated film, wide and reel, through the native renderer) with a budget on render wall time, peak memory of the render process tree, peak temp disk and the size of each rendered mp4. A regression in any of them (a leak, a texture that doubles memory, an encode that bloats the file) fails the run with the number that broke.
+ * File Description: Nightly heavier render of the scene fixture film (the whole narrated film, wide and reel, through the native renderer) with a budget on render wall time, peak memory of the render process tree, peak temp disk and the size of each rendered mp4. A regression in any of them (a leak, a texture that doubles memory, an encode that bloats the file) fails the run with the number that broke.
  * Inputs and outputs: none -> a JSON report in .ci-artifacts/nightly/budget.json, a markdown table in the GitHub step summary, exit code 1 when any budget is exceeded.
  * Used by: npm run ci -- nightly, .github/workflows/nightly.yml.
  */
@@ -11,7 +11,7 @@ import { execFileSyncBounded } from "../backend/proc";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { produceIona } from "../backend/journeys/ionaFilm";
+import { produceSceneFilm } from "../backend/journeys/sceneFilm";
 import { ARTIFACT_DIR, assertDiskHeadroom, holdActiveFilm, sizeOf, tempEntries } from "../backend/journeys/harness";
 
 const MB = 1024 * 1024;
@@ -77,7 +77,7 @@ async function main(): Promise<void> {
   }, 500);
   const started = Date.now();
   try {
-    const run = await produceIona("nightly-iona", { request: { formats: ["long", "reel"] } });
+    const run = await produceSceneFilm("nightly-scene", { request: { formats: ["long", "reel"] } });
     const totalSeconds = (Date.now() - started) / 1000;
     const outputs = run.result.outputs.map((o) => ({ format: o.format, mb: o.sizeBytes / MB, seconds: o.durationSec }));
     const measured = { totalSeconds, peakRssMB: peakRss, peakTempMB: peakTemp / MB, outputMB: Math.max(...outputs.map((o) => o.mb)) };

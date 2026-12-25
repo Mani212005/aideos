@@ -1,9 +1,9 @@
 /**
  * File Description: Writes the design brief a designer (the connected agent or the server model)
  * works from: what the film says shot by shot, the standard layer every design must meet, the
- * design.json format with a worked example, Three-stage performance mapping when present, and the
- * commands that build and check it. The brief is the whole contract, so a designer needs nothing else.
- * Inputs and outputs: film, checked look plan and script -> structured DesignBrief with visual constraints.
+ * design.json format with a worked example, and the commands that build and check it.
+ * The brief is the whole contract, so a designer needs nothing else.
+ * Inputs and outputs: film and script -> structured DesignBrief with visual constraints.
  * Used by: backend/designSpec/designer.ts.
  */
 
@@ -13,7 +13,7 @@ import { parseFilm, type Film } from "../../src/dl/schema";
 import { FORMAT_WINDOWS, SAFE_SQUARE, SCENE_SIZE } from "../sceneKit";
 import { boundTheme, boundThemeName, filmAccent } from "../../src/projectTheme";
 import { LOCKED_PALETTE, MAX_CAMERA_PAN_ACCEL_WIDTHS, MAX_CAMERA_ZOOM_STEP } from "../designCheck/designCheck";
-import { designDir, readCheckedLookPlan } from "./build";
+import { designDir } from "./build";
 import { filmGuide } from "../filmGuide";
 import { RUBRIC_SUMMARY } from "../goodVideoRubric";
 import { resolvePackageDir } from "../videoPackageLoader";
@@ -24,7 +24,6 @@ import {
   INSET_FORMAT_FRAMES,
   REEL_STAGE_CENTER_Y_RATIO,
 } from "../../src/dl/fullScreenHeroLayout";
-import type { LookPlan } from "../lookPlan/schema";
 import { loadAudioLibrary } from "../audioLibrary/library";
 
 
@@ -85,7 +84,7 @@ function exampleSpecFor(accent: string): typeof EXAMPLE_SPEC {
 }
 
 // Renders the brief markdown for a film.
-export function renderDesignBrief(film: Film, lookPlan?: LookPlan): string {
+export function renderDesignBrief(film: Film): string {
   let t = 0;
   const shots = film.shots
     .map((s) => {
@@ -99,7 +98,6 @@ export function renderDesignBrief(film: Film, lookPlan?: LookPlan): string {
   const accentNote = chosen ? `, which is \`${chosen.accent}\`, fixed by the user with the theme they chose ("${boundThemeName(chosen.background)}"). Do not change it: if the user wants a different accent, tell them to change it in the Look lens of the editor` : ` (\`${accent}\`)`;
   const purpleClaim = chosen ? " Never reach for purple unless it is that accent: the build fails any other chromatic colour." : "";
   const accentField = chosen ? "omit it to keep the user's chosen accent; any other value fails the build" : "it replaces the film's accent";
-  const performanceSection = lookPlan?.schema === "aideos.look/2" ? renderPerformanceSection(lookPlan) : "";
 
   return `# Design brief: ${film.title} (\`${film.id}\`)
 
@@ -127,7 +125,6 @@ ${RUBRIC_SUMMARY}
 - **Pictures (only when the look plan asks for the illustrated stage):** one textured plate of a physical material with fine, low-contrast texture and a few generated objects (assets with \`"picture": "<id>"\` instead of \`file\`), declared in \`pictures\` with one style paragraph for the whole film. Use \`background: { "picture": "<id>", "fit": "cover" }\` to fill Long and Reel throughout the camera track. For manual framing, use \`"scale": <n>\` in place of \`fit\`. The delivery gate refuses a plain slate. A picture carries no text, numbers, people, logos, brands or named artists: SVG keeps every word, label, line, arrow and motion. A picture is centred on its position at one scene unit per pixel; its clips target its asset id and may move, scale, rotate and fade it (no drawOn). Images are made outside aideos and stored with \`aideos pictures add\`; pin each approved one by its \`sha256\`. The build fails text found in a picture, strong colour off the accent, a plate far from the canvas tone and any label that loses contrast over a picture (measured on picture pixels only, at the middle of each shot, ignoring SVG scrims or cards: move or recolour the label, or quiet the plate).
 - **Pictures with SVG (compose them, do not just place them):** make the picture the hero and let SVG explain it. Put labels beside the picture on calm plate and run a thin leader from each label to a dot on the part the narration names (a callout, shown on its spoken word), rather than a caption under the object; or draw an SVG plan of the object on exactly where the picture will sit, with the callouts already pointing at its parts, then fade the picture in above the plan as the plan fades out. Give the callout asset (and the plan) the picture's \`position\` and draw around 0,0 in scene units (the picture spans its pixels times its \`scale\`). Wrap each callout in \`<g data-callout="<picture asset id>">\` and mark its one dot or arrow tip \`data-anchor="true"\`; the leader is a stroked \`<line>\`, \`<polyline>\` or straight \`<path>\`. Layer the plan below the picture and the callouts above it, keep words out of the plan, and give the callouts the same scale or move clip as the picture (a picture's translate is in its own pixels). The build fails an anchor off the picture's alpha-trimmed box while it shows (\`callout-anchor\`), a picture drawn over a label or callout (\`picture-cover\`), and a leader under 3:1 contrast over the picture. Worked example: \`test_fixtures/packages/picture-callouts/\`.
 - **Stage:** the scene is ${SCENE_SIZE.w} x ${SCENE_SIZE.h}; \`position\` is where an asset's centre sits. The wide cut sees y ${FORMAT_WINDOWS.wide.y0}-${FORMAT_WINDOWS.wide.y1}; the reel sees x ${FORMAT_WINDOWS.reel.x0}-${FORMAT_WINDOWS.reel.x1}. Everything essential lives in the safe square (${SAFE_SQUARE.x0}-${SAFE_SQUARE.x1} on both axes). Headlines (TextReveal cards) are drawn centred across the middle of the frame, roughly scene y 860-1060 in the wide cut, so keep that band free of artwork and labels. Keep the default bottom band clear of detail that fights the captions. Owner caption placements (normalized x centre, y top, w width, lock): ${JSON.stringify({ film: film.captionPlacement, shots: film.shots.filter((s) => s.captionPlacement).map((s) => ({ id: s.id, captionPlacement: s.captionPlacement })) })}. Preserve these entries and keep art clear of their rectangles in each format.
-- **Stage shading:** in aideos.design/2, optional \`treatment: "dots-v1"\` selects surface dots; default \`cel-v1\` preserves cel. Match the look film treatment and shot \`stageTreatment\` in \`shots.<id>\` (leave \`blocks\` absent to preserve shot content). Captions and SVG planes stay outside the treatment.
 - **Shots:** follow the treatment in \`design/look.json\`. A precise device such as StatCounter or
   TokenStrip must be an inset with the stage still visible, or be redrawn as SVG parts on the stage.
   Never use a full panel or card that covers the stage, and use \`shots\` to replace any chart whose
@@ -160,8 +157,6 @@ ${JSON.stringify(exampleSpecFor(accent), null, 2)}
 - \`shots\` (optional): \`{ "<shot id>": { "blocks": [...], "stage": "frame" } }\` replaces the cards drawn over the scene for that shot (film schema blocks, at most 4). Text-only blocks default to stage "frame" (scene stays visible), no blocks to "none". Use it to remove a chart the narration does not support or to write your own card.
 - \`soundtrack\` (compulsory outcome): sections and sound effects chosen from the curated library and timed with cues. Every video needs music and sound effects: author them here, or \`aideos design build\` completes whichever you leave out with the default score and effects. Delivery is refused for a video without music, sound effects or the end card, which is always appended.
 
-${performanceSection}
-
 ${renderSoundSection()}
 
 ## What the film says
@@ -174,37 +169,6 @@ ${shots}
 - \`aideos design check ${film.id} --stills\`: re-check and render review stills into \`.frames/${film.id}/\`. Look at them: fix anything that reads badly, collides with captions, or is off the safe square.
 - \`aideos gemini-review videos/${film.id}/renders/long.mp4\`: run a single Gemini 3.8 Flash video review with timestamp evidence and prioritized feedback.
 `;
-}
-
-// Explains and demonstrates how each checked look performance maps into the Three design spec.
-function renderPerformanceSection(plan: Extract<LookPlan, { schema: "aideos.look/2" }>): string {
-  const intended = plan.film.performances[0];
-  const mark = String.fromCharCode(96);
-  const fence = mark.repeat(3);
-  const example = {
-    schema: "aideos.design/2",
-    renderer: "three",
-    performances: [{
-      id: intended.id,
-      action: intended.action,
-      actor: intended.actor,
-      prop: intended.prop,
-      start: intended.start,
-      decisive: intended.decisive,
-      targetOffset: [0, 0, 0],
-      limits: "fail",
-      afterState: intended.afterState,
-    }],
-  };
-  return `## Three-stage performances (${mark}aideos.design/2${mark})
-
-This look has ${plan.film.performances.length} checked performance(s). Copy every ${mark}film.performances[]${mark} intention from ${mark}design/look.json${mark} into the design's top-level ${mark}performances[]${mark} array. Keep ${mark}id${mark}, ${mark}action${mark}, ${mark}actor${mark}, ${mark}prop${mark}, ${mark}start${mark}, ${mark}decisive${mark} and ${mark}afterState${mark} identical to the look. ${mark}actor${mark} and ${mark}prop${mark} are cast ids and must name the corresponding Three assets in ${mark}assets[]${mark}; the actor asset's ${mark}character${mark} names the character spec. Do not invent another cue or move the decisive event. Add ${mark}targetOffset${mark} to fit the hand to the prop and choose ${mark}limits${mark} (${mark}fail${mark} or ${mark}clamp${mark}) for retargeting. The compiler resolves the decisive phrase against the narration and authors the receive action from this record.
-
-Worked example from this look:
-
-${fence}json
-${JSON.stringify(example, null, 2)}
-${fence}`;
 }
 
 // Renders the Sound section of the design brief detailing curated audio library items and mixing rules.
@@ -266,6 +230,6 @@ export function writeDesignBrief(filmId: string): string {
   const dir = designDir(filmId);
   fs.mkdirSync(dir, { recursive: true });
   const file = path.join(dir, "BRIEF.md");
-  fs.writeFileSync(file, renderDesignBrief(film, readCheckedLookPlan(film).plan));
+  fs.writeFileSync(file, renderDesignBrief(film));
   return file;
 }
