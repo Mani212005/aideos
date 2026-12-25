@@ -81,5 +81,5 @@ What the copies needed first: neither film passes today's design check, edited o
 
 - The Short is made again from its cut. An edit made to the Short alone is not compared with anything.
 - A film built before this change has no record of the film without edits. Titles, lines, timing and the loudness of the mix are still kept there. What a design writes cannot be told from an edit: the new design replaces it, the message names it, and the film as it was is kept in `design/before-rebuild.json`.
-- After a cut in the Studio, a rebuild with new artwork is refused as long as the cut is there, because the artwork is timed to the film before the cut. Texts of the design still go in.
+- After a cut in the Studio, a rebuild with new artwork is refused as long as the cut is there, because the artwork is timed to the film before the cut. The message says what to do: undo the cut in the Studio, build again, and then make the cut once more. Texts of the design still go in. Moving new artwork along with the cut is a follow-up.
 - A clash found after a rerun has already compiled the script leaves the film without its artwork until the design is built again. The edits are in it.

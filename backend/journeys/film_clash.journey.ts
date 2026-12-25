@@ -285,6 +285,7 @@ journey("Rebuild: a scene the owner cut in the Studio stays cut, and artwork tim
     const retimed = await desk.agentRebuilds((design) => ({ ...design, clips: design.clips.slice(0, -1) }));
     assert.equal(retimed.passed, false, retimed.said);
     assert.match(retimed.said, /cut|timing/i);
+    assert.match(retimed.said, /To get the new artwork, undo the cut in the Studio, build again, and then make the cut once more\./, "the message says what to do");
     assert.equal(fs.readFileSync(desk.filmFile, "utf8"), before);
   }, DESIGNED);
 });

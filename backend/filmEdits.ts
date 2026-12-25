@@ -15,6 +15,8 @@ export interface EditClash {
   /** What the film on disk has, and what the new film would have put there; left out where showing it would not help. */
   film?: unknown;
   remade?: unknown;
+  /** What to do about it, when that differs from the usual advice. */
+  todo?: string;
 }
 
 /** A newly made film with the edits in it. */
@@ -130,11 +132,11 @@ export function keepEdits(uneditedFilm: Film, currentFilm: Film, remadeFilm: Fil
   const times = { before: playTimes(unedited), now: playTimes(current), next: playTimes(remade) };
   const retimed = !isDeepStrictEqual(times.before, times.now), remadeTimes = !isDeepStrictEqual(times.before, times.next), apart = !isDeepStrictEqual(times.now, times.next);
   if (retimed && apart) {
-    if (remadeTimes) clashes.push({ part: `${TIMING_WORDS}: they were cut or moved in the film, and the new film times them differently` });
+    if (remadeTimes) clashes.push({ part: `${TIMING_WORDS}: they were cut or moved in the film, and the new film times them differently`, todo: "To use the new script, undo the cut in the Studio, run it again, and then make the cut once more." });
     else {
       kept.push(TIMING_WORDS);
       if (!undesigned && cutsMoved(unedited, current) && !isDeepStrictEqual(unedited.scene, remade.scene)) {
-        clashes.push({ part: `${TIMING_WORDS}: they were cut or moved in the film, and the new artwork is timed to the film before that` });
+        clashes.push({ part: `${TIMING_WORDS}: they were cut or moved in the film, and the new artwork is timed to the film before that`, todo: "To get the new artwork, undo the cut in the Studio, build again, and then make the cut once more." });
       }
     }
   }
@@ -274,6 +276,11 @@ export function describeClashes(clashes: EditClash[]): string[] {
   return clashes.map(({ part, film, remade }) => (film === undefined && remade === undefined ? part : `${part}. The film has ${shown(film)}; the new one would have ${shown(remade)}`));
 }
 
+/** Says in one sentence what to do about the clashes. A cut comes first: what else clashes is often only its result. */
+export function clashAdvice(clashes: EditClash[], usual: string): string {
+  return clashes.find((clash) => clash.todo)?.todo ?? usual;
+}
+
 /** A film was edited, and the newly made film changes the same thing. Nothing was written: the edited film stays. */
 export class EditClashError extends Error {
   readonly code = "edit_clash";
@@ -281,7 +288,7 @@ export class EditClashError extends Error {
 
   // Says what clashed, that the edit is safe, and what to do.
   constructor(slug: string, clashes: EditClash[], remedy: string) {
-    super(`"${slug}" was edited since AIDeos last made it, and making it again would change the same thing:\n${describeClashes(clashes).map((line) => `  - ${line}`).join("\n")}\nNothing was written, so the edit is safe. ${remedy}`);
+    super(`"${slug}" was edited since AIDeos last made it, and making it again would change the same thing:\n${describeClashes(clashes).map((line) => `  - ${line}`).join("\n")}\nNothing was written, so the edit is safe. ${clashAdvice(clashes, remedy)}`);
     this.name = "EditClashError";
     this.clashes = clashes;
   }
