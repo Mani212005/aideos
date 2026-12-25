@@ -72,7 +72,8 @@ aideos channel init nocturnal-tales --template watercolor-horror --allow-silence
 Optional overrides on `aideos channel init`:
 
 - `--name <displayName>`, `--description <text>`
-- `--lens <live-stage|expressive-2d|miniature-set|painters-desk|darkroom>`
+- `--lens <live-stage|expressive-2d|miniature-set|painters-desk|darkroom>` (`miniature-set` is refused as the default)
+- `--recipe <swiss-poster|obsidian-blueprint|canvas-smooth-dark>` (the default tested style recipe; it needs its lens in `allowedLenses`)
 - `--cadence <smooth-60|cinema-30|on-2s|on-3s>`
 - `--darkroom <clean|35mm-warm|watercolor-paper|noir-grain|chalk-board>`
 - `--voice-provider <vcd|kokoro|google|say|tone>`, `--voice <voiceId>`

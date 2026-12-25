@@ -556,6 +556,7 @@ Tools:
 | Tool                     | Purpose                                                                    |
 | ------------------------ | -------------------------------------------------------------------------- |
 | `aideos_produce_film`    | Start a run. Returns a `runId` immediately.                                 |
+| `aideos_propose_film_approval` | Propose a film's channel, style recipe and music; only the owner approves it ([Film approval](#film-approval-channel-style-and-music)). |
 | `aideos_run_status`      | Poll a run: current stage, progress, recent messages, and the final result.  |
 | `aideos_list_runs`       | Every run this server process has started.                                  |
 | `aideos_list_films`      | Video packages on disk, with shot count, duration and B-roll status.        |

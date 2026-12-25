@@ -147,9 +147,15 @@ To use the `aideos` command globally from any directory:
 This symlinks `bin/aideos` to `~/.local/bin/aideos`. Ensure `~/.local/bin` is in your `PATH`.
 
 ### 6. Auto-Prompt a Film from a Topic
+No film is authored until you approve its channel, style and music (see [Film approval](docs/PRODUCTION_PIPELINE.md#film-approval-channel-style-and-music) and [docs/CHANNELS.md](docs/CHANNELS.md) for channel profiles). Propose, then approve in your own terminal:
+```bash
+aideos approval propose attention --channel my-channel
+aideos approval approve attention
+```
+
 Let the autonomous director draft a screenplay, synthesize audio, layout scenes, and render both formats end to end:
 ```bash
-aideos direct "Why attention scales quadratically in transformers" --broll --formats long,reel --final-export
+aideos direct "Why attention scales quadratically in transformers" --slug attention --broll --formats long,reel --final-export
 ```
 
 ### 7. Run Production from an Existing Screenplay
