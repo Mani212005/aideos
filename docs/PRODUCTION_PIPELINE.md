@@ -662,6 +662,21 @@ caption track verify the native render sidecar against the film and the complete
 checks the picture and sound, including visible cue timing against the music in a music-led cut.
 Keep the render sidecar with the export when passing the MP4 to a separate measured review.
 
+## Two writers on one film
+
+The Studio, the command line, the pipeline and agents all write `videos/<slug>/film.json`, sometimes at the same time.
+`backend/pipeline/filmStore.ts` is the only door:
+
+- **A write names the film it started from.** `writeFilm` takes `baseRev`, the revision `readStoredFilm` returned, or `null` for a new film. When the film on disk has changed since, it throws `StaleFilmError` and writes nothing. The film on disk always stays.
+- **A change that takes time goes through `changeFilm`.** It takes a function from film to film. When someone else saved meanwhile, it makes the change again on their film, unless both touched the same part. Then it throws `StaleFilmError` and names that part.
+- **A planned edit counts the timeline as one part** (`planned: true`). Its times were chosen on the old timeline, so any other change to shots, clips, captions or sound is a clash. The MCP tool `aideos_edit_film` works this way: it answers `applied: false` with `code: "stale_revision"`, or applies the edit and says in `warnings` what someone else changed.
+- **The Studio routes that take a film take its `baseRev` too** and answer 409 `stale_revision` with the film on disk.
+- **The file is swapped in whole**, by a temporary file and a rename, so a reader or a crash never meets half a film.
+- An all-check round that scored lower does not roll the film back when someone edited it while the round ran.
+
+ESLint refuses a `film.json` path outside the store. `LEGACY_FILM_PATHS` in `eslint.config.mjs` lists the files that still
+build one; the list only shrinks.
+
 ## Preserve owner caption placement
 
 `film.captionPlacement` and `shot.captionPlacement` hold independent `long` and `reel` cards.

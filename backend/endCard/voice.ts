@@ -19,7 +19,7 @@ import type { VcdLanguagePreference } from "../vcdClient";
 import { DELIVERY_CONFIG, endCardEnabledFor, type DeliveryConfig } from "../../src/dl/delivery";
 import type { Film } from "../../src/dl/schema";
 import { resolvePackageDir } from "../videoPackageLoader";
-import { readFilm, writeFilm } from "../pipeline/filmStore";
+import { changeFilm, readFilm } from "../pipeline/filmStore";
 
 /** Folder inside a package holding the spoken line. */
 export const END_CARD_DIR = "endcard";
@@ -154,7 +154,8 @@ function silent(film: Film, notice?: string): EnsureEndCardVoiceResult {
  * Makes sure a film carries its spoken end card line, the way ensureRetimedAudio makes sure retimed
  * audio exists before a render: the line is synthesized when missing or stale (only when the
  * narration voice is known), attached to the film, and the film is written when it changed and
- * `write` is not false. A design rebuild or an older package therefore heals on its next render.
+ * `write` is not false. Only the line is written, onto the film on disk: a film passed in may be older than that one.
+ * A design rebuild or an older package therefore heals on its next render.
  */
 export async function ensureEndCardVoice(
   slug: string,
@@ -205,6 +206,10 @@ export async function ensureEndCardVoice(
   if (spoken && shortest > 0 && spoken.durationSec > shortest) {
     outcome = { ...outcome, notice: `the end card line runs ${spoken.durationSec.toFixed(2)} s, longer than the ${shortest.toFixed(1)} s card, so its end is cut; shorten endCard.spokenLine in aideos.config.json` };
   }
-  if (outcome.changed && options.write !== false) outcome = { ...outcome, film: writeFilm(slug, outcome.film) };
+  if (outcome.changed && options.write !== false && readFilm(slug)) {
+    const { endCardVoice } = outcome.film;
+    const written = await changeFilm(slug, ({ endCardVoice: _before, ...rest }) => ({ ...rest, ...(endCardVoice ? { endCardVoice } : {}) }), { owner: false });
+    if (!options.film) outcome = { ...outcome, film: written };
+  }
   return outcome;
 }

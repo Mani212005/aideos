@@ -4,6 +4,7 @@
  * Used by: ESLint, which loads it by name for npm run lint and npm run ci (static job: src, backend, scripts, editor/src, the editor Vite config and test_fixtures/stillTalking).
  */
 
+import { existsSync, readFileSync } from "node:fs";
 import js from "@eslint/js";
 import reactHooks from "eslint-plugin-react-hooks";
 import globals from "globals";
@@ -49,6 +50,77 @@ const LEGACY_ANY = [
   "editor/vite.config.ts",
 ];
 
+/** The one module that may name a package's film.json. */
+const FILM_STORE = "backend/pipeline/filmStore.ts";
+
+/**
+ * Production files that still build a film.json path of their own, a shrink-only ledger like LEGACY_ANY. Read and write
+ * films through readFilm, readStoredFilm, writeFilm and changeFilm instead, and delete the entry when you touch one.
+ * A listed file that no longer names film.json stops the lint run until its entry is gone.
+ */
+const LEGACY_FILM_PATHS = [
+  "backend/agentBridge/contextBuilder.ts",
+  "backend/agentBridge/dispatcher.ts",
+  "backend/allCheck/finish.ts",
+  "backend/allCheck/preflight.ts",
+  "backend/allCheck/round.ts",
+  "backend/assets/cli.ts",
+  "backend/assets/package.ts",
+  "backend/blocking/render.ts",
+  "backend/cli.ts",
+  "backend/designCheck/designCheck.ts",
+  "backend/designCheck/stills.ts",
+  "backend/designSpec/brief.ts",
+  "backend/designSpec/build.ts",
+  "backend/designSpec/buildRecord.ts",
+  "backend/designSpec/designer.ts",
+  "backend/filmAcceptance/store.ts",
+  "backend/geminiReview/facts.ts",
+  "backend/geminiReview/geminiReview.ts",
+  "backend/lessons/cli.ts",
+  "backend/lessons/verdict.ts",
+  "backend/lookPlan/brief.ts",
+  "backend/lookPlan/check.ts",
+  "backend/lookPlan/render.ts",
+  "backend/mcp/designTools.ts",
+  "backend/pictures/commands.ts",
+  "backend/pipeline/generatedFiles.ts",
+  "backend/pipeline/run.ts",
+  "backend/reelCut/brief.ts",
+  "backend/reelCut/build.ts",
+  "backend/reelCut/keptLook.ts",
+  "backend/reelCut/store.ts",
+  "backend/reelCut/writer.ts",
+  "backend/review/review.ts",
+  "backend/study/run.ts",
+  "backend/videoPackageLoader.ts",
+  "backend/youtube/store.ts",
+  "editor/vite.config.ts",
+  "scripts/ci.ts",
+  "scripts/intelligibility/round_trip.ts",
+  "scripts/release.ts",
+  "scripts/smoke_studio.ts",
+];
+const settled = LEGACY_FILM_PATHS.filter((file) => !existsSync(new URL(file, import.meta.url)) || !readFileSync(new URL(file, import.meta.url), "utf8").includes("film.json"));
+if (settled.length > 0) throw new Error(`eslint.config.mjs: remove from LEGACY_FILM_PATHS, they no longer name film.json: ${settled.join(", ")}`);
+
+/** Test code: it controls process state and package files directly. */
+const TEST_CODE = ["**/*.test.ts", "**/*.journey.ts", "**/*.live.ts", "backend/testSupport/**", "backend/journeys/**"];
+
+/** Runtime environment and caller directory access belong to their shared Node modules. */
+const ENVIRONMENT_RULES = [
+  { selector: "MemberExpression[object.name='process'][property.name='env']", message: "Use environment from backend/env.ts." },
+  { selector: "MemberExpression[object.name='process'][property.value='env']", message: "Use environment from backend/env.ts." },
+  { selector: "CallExpression[callee.object.name='process'][callee.property.name='cwd']", message: "Use callerWorkingDirectory from backend/paths.ts." },
+  { selector: "CallExpression[callee.object.name='process'][callee.property.value='cwd']", message: "Use callerWorkingDirectory from backend/paths.ts." },
+];
+
+/** One door for a film: a path that ends in film.json (\u002f is a slash, which a selector pattern cannot hold). */
+const FILM_PATH_RULES = ["Literal[value=/(^|\\u002f)film\\.json$/]", "TemplateElement[value.raw=/(^|\\u002f)film\\.json$/]"].map((selector) => ({
+  selector,
+  message: "Only backend/pipeline/filmStore.ts names a package's film.json. Use readFilm, readStoredFilm, writeFilm or changeFilm.",
+}));
+
 export default [
   ...base,
   {
@@ -76,18 +148,14 @@ export default [
     languageOptions: { globals: { ...globals.browser } },
   },
   {
-    // Runtime environment and caller directory access belong to their shared Node modules.
-    // Standalone .mjs entry points run without a TypeScript loader; tests control process state directly.
+    // Standalone .mjs entry points run without a TypeScript loader, so they are left out.
     files: ["backend/**/*.{ts,tsx}", "scripts/**/*.{ts,tsx}", "src/**/*.{ts,tsx}", "editor/**/*.{ts,tsx}"],
-    ignores: ["backend/env.ts", "backend/paths.ts", "**/*.test.ts", "**/*.journey.ts", "**/*.live.ts", "backend/testSupport/**", "backend/journeys/**"],
-    rules: {
-      "no-restricted-syntax": ["error",
-        { selector: "MemberExpression[object.name='process'][property.name='env']", message: "Use environment from backend/env.ts." },
-        { selector: "MemberExpression[object.name='process'][property.value='env']", message: "Use environment from backend/env.ts." },
-        { selector: "CallExpression[callee.object.name='process'][callee.property.name='cwd']", message: "Use callerWorkingDirectory from backend/paths.ts." },
-        { selector: "CallExpression[callee.object.name='process'][callee.property.value='cwd']", message: "Use callerWorkingDirectory from backend/paths.ts." },
-      ],
-    },
+    ignores: ["backend/env.ts", "backend/paths.ts", ...TEST_CODE],
+    rules: { "no-restricted-syntax": ["error", ...ENVIRONMENT_RULES, ...FILM_PATH_RULES] },
+  },
+  {
+    files: [FILM_STORE, ...LEGACY_FILM_PATHS],
+    rules: { "no-restricted-syntax": ["error", ...ENVIRONMENT_RULES] },
   },
   {
     // Browser film code cannot depend on Node tools or test-only sources.
@@ -97,7 +165,7 @@ export default [
   {
     // Production backend modules cannot depend on scripts or fixture data.
     files: ["backend/**/*.{ts,tsx}"],
-    ignores: ["**/*.test.ts", "**/*.journey.ts", "**/*.live.ts", "backend/testSupport/**", "backend/journeys/**"],
+    ignores: TEST_CODE,
     rules: { "no-restricted-imports": ["error", { patterns: [{ group: ["**/scripts/**", "**/test_fixtures/**"], message: "Keep production backend code independent of scripts and fixtures." }] }] },
   },
   {

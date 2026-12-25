@@ -22,8 +22,9 @@ import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 import { runProduction } from "../pipeline/run";
 import { LEGACY_CHANNEL_DEFAULT, proposeFilmApproval } from "../filmApproval/record";
 import { MUSIC_CHOICES, STYLE_RECIPE_IDS } from "../../src/styleRecipes";
-import { FILM_ID, readFilm, writeFilm, ROOT, VIDEOS_DIR } from "../pipeline/filmStore";
+import { FILM_ID, StaleFilmError, changeFilm, readFilm, readStoredFilm, ROOT, VIDEOS_DIR } from "../pipeline/filmStore";
 import { DESIGN_MODES, PRODUCTION_STAGES, draftStopAfter, type ProductionProgress, type ProductionRequest, type ProductionResult } from "../pipeline/types";
+import type { Film } from "../../src/dl/schema";
 import { convertFilmToLayeredFilm, convertLayeredFilmToFilm } from "../../src/dl/convertFilm";
 import { assertLayeredAssetsExist, layeredMediaSources } from "../timeline/layerAssetCheck";
 import { buildEditContext } from "../editContext/buildEditContext";
@@ -425,10 +426,11 @@ export function createMcpServer(options: McpServerOptions = {}): McpServer {
       },
     },
     async ({ slug, request, hints, dryRun }) => {
-      const film = FILM_ID.test(slug) ? readFilm(slug) : null;
-      if (!film) {
+      const stored = FILM_ID.test(slug) ? readStoredFilm(slug) : null;
+      if (!stored) {
         return jsonResult({ error: `no film found for "${slug}"`, videosDir: path.relative(ROOT, VIDEOS_DIR) });
       }
+      const { film } = stored;
 
       const layered = convertFilmToLayeredFilm(film);
 
@@ -475,34 +477,38 @@ export function createMcpServer(options: McpServerOptions = {}): McpServer {
         });
       }
 
-      const appliedResult = applyEditProgram(layered, planResult.ops, context);
-      if (appliedResult.rejected.length > 0) {
-        return jsonResult({
-          slug,
-          applied: false,
-          error: "Failed to apply planned operations",
-          rejected: appliedResult.rejected,
-          plan: planResult.plan,
-          ops: planResult.ops,
-        });
-      }
-
-      const updatedFilm = convertLayeredFilmToFilm(appliedResult.film, film);
+      let rejected: ReturnType<typeof applyEditProgram>["rejected"] = [];
+      // Makes the planned edit on the film as it is now; the owner may have saved it since the plan was made.
+      const applyPlan = (current: Film): Film => {
+        const currentLayers = convertFilmToLayeredFilm(current);
+        const appliedResult = applyEditProgram(currentLayers, planResult.ops, context);
+        rejected = appliedResult.rejected;
+        if (rejected.length > 0) throw new Error("Failed to apply planned operations");
+        assertLayeredAssetsExist(appliedResult.film, { baseDir: path.join(ROOT, "public"), knownSources: layeredMediaSources(currentLayers) });
+        return convertLayeredFilmToFilm(appliedResult.film, current);
+      };
+      const warnings = [...withTranscriptWarning(planResult.warnings, transcriptWarning)];
+      let savedFilm: Film;
       try {
-        assertLayeredAssetsExist(appliedResult.film, { baseDir: path.join(ROOT, "public"), knownSources: layeredMediaSources(layered) });
+        savedFilm = await changeFilm(slug, applyPlan, {
+          from: stored,
+          owner: false,
+          agentEdit: planResult.ops.some((op) => op.op === "set_caption_placement"),
+          planned: true,
+          unedited: (current) => convertLayeredFilmToFilm(convertFilmToLayeredFilm(current), current),
+          onOthersKept: (parts) => warnings.push(`Someone else changed ${parts.join(", ")} while this edit was being planned. That change is kept, and this edit was made on top of it.`),
+        });
       } catch (error) {
         return jsonResult({
           slug,
           applied: false,
           error: error instanceof Error ? error.message : String(error),
+          ...(error instanceof StaleFilmError ? { code: error.code } : {}),
+          ...(rejected.length > 0 ? { rejected } : {}),
           plan: planResult.plan,
           ops: planResult.ops,
         });
       }
-      const savedFilm = writeFilm(slug, updatedFilm, {
-        owner: false,
-        agentEdit: planResult.ops.some((op) => op.op === "set_caption_placement"),
-      });
 
       appendEditProvenanceRecord(VIDEOS_DIR, slug, {
         request,
@@ -511,7 +517,7 @@ export function createMcpServer(options: McpServerOptions = {}): McpServer {
         attempts: planResult.attempts,
         dryRun: false,
         source: "mcp",
-        warnings: withTranscriptWarning(planResult.warnings, transcriptWarning),
+        warnings,
       });
 
       return jsonResult({
@@ -521,7 +527,7 @@ export function createMcpServer(options: McpServerOptions = {}): McpServer {
         plan: planResult.plan,
         ops: planResult.ops,
         attempts: planResult.attempts,
-        warnings: withTranscriptWarning(planResult.warnings, transcriptWarning),
+        warnings,
         filmSummary: {
           id: savedFilm.id,
           title: savedFilm.title,

@@ -63,6 +63,7 @@ export const JOURNEY_WEIGHTS_SECONDS: Readonly<Record<string, number>> = {
   "character_pixels.journey.ts": 15,
   "stage_contracts.journey.ts": 15,
   "j2_retime.journey.ts": 15,
+  "film_clash.journey.ts": 15, // 9 s to 25 s on a laptop; no GitHub run yet.
   "character_retarget.journey.ts": 14,
   "layer_stacks.journey.ts": 13,
   "scale_bars.journey.ts": 13,
