@@ -258,7 +258,9 @@ fn colour_and_dash_offset_tracks_repaint_and_move_the_artwork() {
             svg.element_ids = vec!["painted".into(), "dashed".into()];
         }
     }
-    let Node::Svg(node) = &mut ir.stage[0] else { panic!("the stage holds the svg node") };
+    let Node::Svg(node) = &mut ir.stage[0] else {
+        panic!("the stage holds the svg node")
+    };
     *node = serde_json::from_value(serde_json::json!({
         "id": "svg-test", "asset": "orbit", "x": 0, "y": 0, "scale": 1, "rotation": 0, "layer": 0, "tracks": [],
         "elementTracks": [{ "target": "dashed", "property": "dashOffset", "keyframes": [{ "frame": 0, "value": 100 }] }],
@@ -270,12 +272,27 @@ fn colour_and_dash_offset_tracks_repaint_and_move_the_artwork() {
     let r = Renderer::new(ir, &dir).expect("the /5 document loads");
     let first = r.render_frame(Format::Long, 0).expect("render frame 0");
     // At frame 0 the camera shows scene y 420 to 1500 at full size: the rect's rows are 0 to 480 on screen.
-    assert_eq!(pixel(&first, 960, 200), [0, 255, 0, 255], "the group's colour track paints the child");
+    assert_eq!(
+        pixel(&first, 960, 200),
+        [0, 255, 0, 255],
+        "the group's colour track paints the child"
+    );
     // Offset 100 shifts the 100 on, 100 off pattern by one dash: the first 100 px are a gap, the next 100 are drawn.
-    assert_eq!(pixel(&first, 50, 680), BACKGROUND, "the dash offset moved a gap to the line's start");
+    assert_eq!(
+        pixel(&first, 50, 680),
+        BACKGROUND,
+        "the dash offset moved a gap to the line's start"
+    );
     assert_eq!(pixel(&first, 150, 680), [255, 255, 255, 255]);
-    let halfway = pixel(&r.render_frame(Format::Long, 5).expect("render frame 5"), 960, 200);
-    assert!(halfway[0] == 0 && halfway[1].abs_diff(128) <= 1 && halfway[2].abs_diff(128) <= 1, "{halfway:?}");
+    let halfway = pixel(
+        &r.render_frame(Format::Long, 5).expect("render frame 5"),
+        960,
+        200,
+    );
+    assert!(
+        halfway[0] == 0 && halfway[1].abs_diff(128) <= 1 && halfway[2].abs_diff(128) <= 1,
+        "{halfway:?}"
+    );
 }
 
 /// Checks that hidden clip children are omitted and clip-rule cuts a hole from the clip mask.
@@ -403,7 +420,8 @@ fn an_svg_feature_the_renderer_does_not_draw_is_refused_not_dropped() {
         "{err}"
     );
     assert!(
-        err.to_string().contains("unsupported filter primitive <feTurbulence>"),
+        err.to_string()
+            .contains("unsupported filter primitive <feTurbulence>"),
         "the refusal names the filter primitive: {err}"
     );
 }
@@ -488,7 +506,13 @@ fn a_version_2_document_without_a_stage_renders_like_version_1() {
     let one = common::tiny_scene();
     let mut two = one.clone();
     two.schema = aideos_render_ir::VERSION_2.to_string();
-    let a = Renderer::new(one, &common::package_dir()).unwrap().render_frame(Format::Long, 30).unwrap();
-    let b = Renderer::new(two, &common::package_dir()).unwrap().render_frame(Format::Long, 30).unwrap();
+    let a = Renderer::new(one, &common::package_dir())
+        .unwrap()
+        .render_frame(Format::Long, 30)
+        .unwrap();
+    let b = Renderer::new(two, &common::package_dir())
+        .unwrap()
+        .render_frame(Format::Long, 30)
+        .unwrap();
     assert!(a.rgba == b.rgba, "the version string changed the picture");
 }

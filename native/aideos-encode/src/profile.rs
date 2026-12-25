@@ -30,7 +30,10 @@ impl Profile {
 
     /// The policy values, identical for every profile today.
     pub fn policy(self) -> Policy {
-        Policy { crf: 16, audio_bitrate: 320_000 }
+        Policy {
+            crf: 16,
+            audio_bitrate: 320_000,
+        }
     }
 
     /// True when the profile allows a hardware encoder (the plan's decision: x264 for final export, hardware for drafts and review renders).

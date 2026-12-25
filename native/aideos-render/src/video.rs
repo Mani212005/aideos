@@ -80,7 +80,12 @@ fn luma(r: i32, g: i32, b: i32) -> u8 {
 /// chroma sample averages a 2x2 block (kept at 4x for precision) and is scaled to 16..240. An odd last row or column has
 /// luma but no chroma of its own, as the plane sizes `w / 2` by `h / 2` say. Rows are walked in pairs so each source row is
 /// read once while it is in cache.
-fn pixels_to_i420<const R: usize, const B: usize>(px: &[u8], width: u32, height: u32, out: &mut [u8]) {
+fn pixels_to_i420<const R: usize, const B: usize>(
+    px: &[u8],
+    width: u32,
+    height: u32,
+    out: &mut [u8],
+) {
     let (w, h) = (width as usize, height as usize);
     let (cw, ch) = (w / 2, h / 2);
     let (y_plane, rest) = out.split_at_mut(w * h);
@@ -97,25 +102,43 @@ fn pixels_to_i420<const R: usize, const B: usize>(px: &[u8], width: u32, height:
         let bottom = &px[(cy * 2 + 1) * w * 4..(cy * 2 + 2) * w * 4];
         luma_row(top, &mut y_plane[cy * 2 * w..(cy * 2 + 1) * w]);
         luma_row(bottom, &mut y_plane[(cy * 2 + 1) * w..(cy * 2 + 2) * w]);
-        let (u_row, v_row) = (&mut u_plane[cy * cw..(cy + 1) * cw], &mut v_plane[cy * cw..(cy + 1) * cw]);
-        for (((t, b), u), v) in top.chunks_exact(8).zip(bottom.chunks_exact(8)).zip(u_row.iter_mut()).zip(v_row.iter_mut()) {
+        let (u_row, v_row) = (
+            &mut u_plane[cy * cw..(cy + 1) * cw],
+            &mut v_plane[cy * cw..(cy + 1) * cw],
+        );
+        for (((t, b), u), v) in top
+            .chunks_exact(8)
+            .zip(bottom.chunks_exact(8))
+            .zip(u_row.iter_mut())
+            .zip(v_row.iter_mut())
+        {
             let (r0, g0, b0) = rgb(&t[..4]);
             let (r1, g1, b1) = rgb(&t[4..]);
             let (r2, g2, b2) = rgb(&b[..4]);
             let (r3, g3, b3) = rgb(&b[4..]);
             let (r, g, bl) = (r0 + r1 + r2 + r3, g0 + g1 + g2 + g3, b0 + b1 + b2 + b3);
-            *u = ((-6_596 * r - 22_189 * g + 28_784 * bl + (128 << 18) + (1 << 17)) >> 18).clamp(0, 255) as u8;
-            *v = ((28_784 * r - 26_145 * g - 2_639 * bl + (128 << 18) + (1 << 17)) >> 18).clamp(0, 255) as u8;
+            *u = ((-6_596 * r - 22_189 * g + 28_784 * bl + (128 << 18) + (1 << 17)) >> 18)
+                .clamp(0, 255) as u8;
+            *v = ((28_784 * r - 26_145 * g - 2_639 * bl + (128 << 18) + (1 << 17)) >> 18)
+                .clamp(0, 255) as u8;
         }
     }
     // An odd height leaves one last row of luma with no chroma row of its own.
     if h % 2 == 1 {
-        luma_row(&px[(h - 1) * w * 4..h * w * 4], &mut y_plane[(h - 1) * w..h * w]);
+        luma_row(
+            &px[(h - 1) * w * 4..h * w * 4],
+            &mut y_plane[(h - 1) * w..h * w],
+        );
     }
 }
 
 /// Builds the encoder's audio plan from the IR's audio clips for frames `first..=last`, in seconds relative to `first`.
-pub fn audio_plan(ir: &RenderIr, package: &Path, first: u32, last: u32) -> Result<Option<AudioPlan>, String> {
+pub fn audio_plan(
+    ir: &RenderIr,
+    package: &Path,
+    first: u32,
+    last: u32,
+) -> Result<Option<AudioPlan>, String> {
     if ir.audio.is_empty() {
         return Ok(None);
     }
@@ -125,22 +148,39 @@ pub fn audio_plan(ir: &RenderIr, package: &Path, first: u32, last: u32) -> Resul
     let mut clips = Vec::new();
     for clip in &ir.audio {
         let Some(Asset::Audio(asset)) = ir.assets.iter().find(|a| a.id() == clip.asset) else {
-            return Err(format!("audio clip {:?} names no audio asset {:?}", clip.id, clip.asset));
+            return Err(format!(
+                "audio clip {:?} names no audio asset {:?}",
+                clip.id, clip.asset
+            ));
         };
         if !aideos_render_ir::is_safe_relative_path(&asset.path) {
-            return Err(format!("audio asset {:?}: {} is not a safe package-relative path", asset.id, asset.path));
+            return Err(format!(
+                "audio asset {:?}: {} is not a safe package-relative path",
+                asset.id, asset.path
+            ));
         }
         let path = package.join(&asset.path);
-        let real = path
-            .canonicalize()
-            .map_err(|e| format!("audio asset {:?}: cannot open {}: {e}", asset.id, path.display()))?;
+        let real = path.canonicalize().map_err(|e| {
+            format!(
+                "audio asset {:?}: cannot open {}: {e}",
+                asset.id,
+                path.display()
+            )
+        })?;
         let root = package
             .canonicalize()
             .map_err(|e| format!("cannot open the package directory: {e}"))?;
         if !real.starts_with(&root) {
-            return Err(format!("audio asset {:?} resolves outside the package directory", asset.id));
+            return Err(format!(
+                "audio asset {:?} resolves outside the package directory",
+                asset.id
+            ));
         }
-        if let Some(k) = clip.gain_envelope.iter().find(|k| !matches!(k.ease, None | Some(Ease::Linear))) {
+        if let Some(k) = clip
+            .gain_envelope
+            .iter()
+            .find(|k| !matches!(k.ease, None | Some(Ease::Linear)))
+        {
             return Err(format!(
                 "audio clip {:?}: gain envelope keyframe at frame {} is not linear; the mixer interpolates gain linearly",
                 clip.id, k.frame.0
@@ -216,8 +256,14 @@ impl ParallelSource {
         let (tx, rx) = sync_channel(threads * 3);
         let mut workers = Vec::new();
         for _ in 0..threads {
-            let (tx, counter, window, cancel) = (tx.clone(), counter.clone(), window.clone(), opts.cancel.clone());
-            let (ir_path, package, format) = (ir_path.to_path_buf(), package.to_path_buf(), opts.format);
+            let (tx, counter, window, cancel) = (
+                tx.clone(),
+                counter.clone(),
+                window.clone(),
+                opts.cancel.clone(),
+            );
+            let (ir_path, package, format) =
+                (ir_path.to_path_buf(), package.to_path_buf(), opts.format);
             let assets = assets.clone();
             let stage = stage.clone();
             workers.push(std::thread::spawn(move || {
@@ -246,8 +292,13 @@ impl ParallelSource {
                         std::thread::sleep(Duration::from_micros(200));
                     }
                     let mut yuv = vec![0u8; spec.frame_bytes()];
-                    let result = renderer.render_frame_i420(format, frame, &mut scratch, &mut yuv).map(|()| yuv);
-                    if tx.send((frame, result.map_err(|e: RenderError| e.to_string()))).is_err() {
+                    let result = renderer
+                        .render_frame_i420(format, frame, &mut scratch, &mut yuv)
+                        .map(|()| yuv);
+                    if tx
+                        .send((frame, result.map_err(|e: RenderError| e.to_string())))
+                        .is_err()
+                    {
                         return;
                     }
                 }
@@ -296,7 +347,8 @@ impl FrameSource for ParallelSource {
             if let Some(bytes) = self.pending.remove(&self.next) {
                 frame.copy_from_slice(&bytes);
                 self.next += 1;
-                self.window.store(self.next + self.window_size, Ordering::SeqCst);
+                self.window
+                    .store(self.next + self.window_size, Ordering::SeqCst);
                 return Ok(true);
             }
             match self.rx.recv() {
@@ -328,7 +380,12 @@ impl Drop for ParallelSource {
 }
 
 /// Renders frames of one format to an mp4 with the CPU reference stage.
-pub fn render_video(ir_path: &Path, package_dir: Option<&Path>, out: &Path, opts: VideoOptions) -> Result<VideoReport, String> {
+pub fn render_video(
+    ir_path: &Path,
+    package_dir: Option<&Path>,
+    out: &Path,
+    opts: VideoOptions,
+) -> Result<VideoReport, String> {
     render_video_with_stage_backend(ir_path, package_dir, out, opts, StageBackend::Cpu)
 }
 
@@ -343,33 +400,46 @@ pub fn render_video_with_stage_backend(
     let started = Instant::now();
     let package = match package_dir {
         Some(p) => p.to_path_buf(),
-        None => ir_path.parent().map_or_else(|| PathBuf::from("."), Path::to_path_buf),
+        None => ir_path
+            .parent()
+            .map_or_else(|| PathBuf::from("."), Path::to_path_buf),
     };
     // Load once on this thread first, so a bad document or asset fails before any worker or ffmpeg starts.
     let probe = Renderer::open(ir_path, Some(&package)).map_err(|e| e.to_string())?;
-    probe.check_stage_backend(stage_backend).map_err(|e| e.to_string())?;
+    probe
+        .check_stage_backend(stage_backend)
+        .map_err(|e| e.to_string())?;
     let size = probe.frame_size(opts.format).map_err(|e| e.to_string())?;
     let ir = probe.ir().clone();
     let assets = probe.shared_assets();
     drop(probe);
     let duration = ir.film.duration_frames.0;
     let Some(last_frame) = duration.checked_sub(1) else {
-        return Err("the film has no frames (durationFrames is 0), so there is nothing to render".to_string());
+        return Err(
+            "the film has no frames (durationFrames is 0), so there is nothing to render"
+                .to_string(),
+        );
     };
     let (first, last) = opts.frames.unwrap_or((0, last_frame));
     if first > last || last >= duration {
-        return Err(format!("frames {first}-{last} are not inside the film (frames 0 to {last_frame})"));
+        return Err(format!(
+            "frames {first}-{last} are not inside the film (frames 0 to {last_frame})"
+        ));
     }
     let plan = audio_plan(&ir, &package, first, last)?;
     let spec = FrameSpec {
         width: size.0,
         height: size.1,
-        fps: Fps { num: ir.film.fps.0, den: 1 },
+        fps: Fps {
+            num: ir.film.fps.0,
+            den: 1,
+        },
         pixel_format: PixelFormat::I420,
         frame_count: u64::from(last - first + 1),
     };
     let stage = StageRaster::open(stage_backend).map_err(|e| e.to_string())?;
-    let mut source = ParallelSource::start(ir_path, &package, &opts, (first, last), spec, assets, stage);
+    let mut source =
+        ParallelSource::start(ir_path, &package, &opts, (first, last), spec, assets, stage);
     let mut encode_opts = EncodeOptions::new(opts.profile);
     encode_opts.backend = opts.backend;
     encode_opts.threads = opts.encoder_threads;

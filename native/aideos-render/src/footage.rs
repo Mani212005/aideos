@@ -76,7 +76,14 @@ pub fn compositor_color(full_range: bool, color_space: &str, height: u32) -> Vid
             _ => VideoMatrix::Bt601,
         }
     };
-    VideoColor { matrix, range: if full_range { VideoRange::Full } else { VideoRange::Limited } }
+    VideoColor {
+        matrix,
+        range: if full_range {
+            VideoRange::Full
+        } else {
+            VideoRange::Limited
+        },
+    }
 }
 
 /// The 16-bit coefficients of swscale's x86 yuv2rgb path (`ff_yuv2rgb_c_init_tables` rounding the 16.16 table values to
@@ -113,14 +120,28 @@ fn coefficients(color: VideoColor) -> Coefficients {
         }
     };
     let r16 = |v: i64| ((v * (1 << 13) + (1 << 15)) >> 16) as i32;
-    Coefficients { y: r16(cy), vr: r16(crv), vg: r16(cgv), ug: r16(cgu), ub: r16(cbu), y_offset }
+    Coefficients {
+        y: r16(cy),
+        vr: r16(crv),
+        vg: r16(cgv),
+        ug: r16(cgu),
+        ub: r16(cbu),
+        y_offset,
+    }
 }
 
 /// Converts one 4:2:0 frame (Y plane, then U, then V, each 8-bit) to 8-bit RGB in the given byte order (`rgba` true for
 /// R, G, B, A; else B, G, R, A), opaque. The arithmetic is swscale's SIMD path: each term is a 16-bit multiply-high of the
 /// sample shifted left by 3 against the 3.13 coefficient, the terms are added and the sum saturated to 0..255; one chroma
 /// sample serves its 2 x 2 block. It reproduces Remotion's compositor on all 16.7 million (Y, U, V) triples in every mode.
-pub fn yuv420_to_rgba(planes: &[u8], width: usize, height: usize, color: VideoColor, rgba: bool, out: &mut [u8]) {
+pub fn yuv420_to_rgba(
+    planes: &[u8],
+    width: usize,
+    height: usize,
+    color: VideoColor,
+    rgba: bool,
+    out: &mut [u8],
+) {
     let c = coefficients(color);
     let (cw, ch) = (width.div_ceil(2), height.div_ceil(2));
     let (y_plane, rest) = planes.split_at(width * height);
@@ -147,7 +168,11 @@ pub fn yuv420_to_rgba(planes: &[u8], width: usize, height: usize, color: VideoCo
         for (col, px) in o_row.chunks_exact_mut(4).enumerate() {
             let y = luma[y_row[col] as usize];
             let (u, v) = (u_row[col / 2] as usize, v_row[col / 2] as usize);
-            let (r, g, b) = (clamp(y + r_v[v]), clamp(y + g_u[u] + g_v[v]), clamp(y + b_u[u]));
+            let (r, g, b) = (
+                clamp(y + r_v[v]),
+                clamp(y + g_u[u] + g_v[v]),
+                clamp(y + b_u[u]),
+            );
             if rgba {
                 px.copy_from_slice(&[r, g, b, 255]);
             } else {
@@ -162,7 +187,12 @@ pub fn yuv420_to_rgba(planes: &[u8], width: usize, height: usize, color: VideoCo
 fn passthrough_option(ffmpeg: &Path) -> &'static str {
     static OPTION: OnceLock<&'static str> = OnceLock::new();
     OPTION.get_or_init(|| {
-        let version = Command::new(ffmpeg).arg("-version").output().ok().map(|o| String::from_utf8_lossy(&o.stdout).to_string()).unwrap_or_default();
+        let version = Command::new(ffmpeg)
+            .arg("-version")
+            .output()
+            .ok()
+            .map(|o| String::from_utf8_lossy(&o.stdout).to_string())
+            .unwrap_or_default();
         // "ffmpeg version 4.4.2-..." or "ffmpeg version n7.1"; a build without a numeric version is taken as current.
         let numbers: Vec<u32> = version
             .split_whitespace()
@@ -188,9 +218,17 @@ fn ffprobe_json(tools: &Tools, path: &Path, args: &[&str]) -> Result<Value, Stri
         .args(args)
         .arg(path)
         .output()
-        .map_err(|e| format!("cannot run {}: {e} (install ffmpeg or set AIDEOS_FFPROBE)", tools.ffprobe.display()))?;
+        .map_err(|e| {
+            format!(
+                "cannot run {}: {e} (install ffmpeg or set AIDEOS_FFPROBE)",
+                tools.ffprobe.display()
+            )
+        })?;
     if !out.status.success() {
-        return Err(format!("ffprobe cannot read it: {}", String::from_utf8_lossy(&out.stderr).trim()));
+        return Err(format!(
+            "ffprobe cannot read it: {}",
+            String::from_utf8_lossy(&out.stderr).trim()
+        ));
     }
     serde_json::from_slice(&out.stdout).map_err(|e| format!("ffprobe gave no JSON report: {e}"))
 }
@@ -204,35 +242,63 @@ impl Footage {
     /// Opens a video asset whose file is at `path`: checks the pin, probes the one video stream, and refuses a file that differs
     /// from its declaration or has a form this renderer does not draw exactly as Remotion does (the reason names it).
     pub fn open(path: &Path, asset: &VideoAsset) -> Result<Footage, String> {
-        let actual = crate::sha256::sha256_file_hex(path).map_err(|e| format!("cannot read it: {e}"))?;
+        let actual =
+            crate::sha256::sha256_file_hex(path).map_err(|e| format!("cannot read it: {e}"))?;
         if actual != asset.sha256 {
-            return Err(format!("the file's sha256 is {actual}, not the pinned {}", asset.sha256));
+            return Err(format!(
+                "the file's sha256 is {actual}, not the pinned {}",
+                asset.sha256
+            ));
         }
         let tools = Tools::from_env();
         // The full stream report: it carries a rotation as side data (or, from older muxers, a `rotate` tag) in every ffprobe version.
         let report = ffprobe_json(&tools, path, &["-show_streams"])?;
-        let streams = report.get("streams").and_then(Value::as_array).cloned().unwrap_or_default();
-        let video: Vec<&Value> = streams.iter().filter(|s| field(s, "codec_type") == "video").collect();
+        let streams = report
+            .get("streams")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+        let video: Vec<&Value> = streams
+            .iter()
+            .filter(|s| field(s, "codec_type") == "video")
+            .collect();
         let [stream] = video.as_slice() else {
-            return Err(format!("it holds {} video streams; native footage reads exactly one", video.len()));
+            return Err(format!(
+                "it holds {} video streams; native footage reads exactly one",
+                video.len()
+            ));
         };
-        let (width, height) = (stream.get("width").and_then(Value::as_u64).unwrap_or(0) as u32, stream.get("height").and_then(Value::as_u64).unwrap_or(0) as u32);
+        let (width, height) = (
+            stream.get("width").and_then(Value::as_u64).unwrap_or(0) as u32,
+            stream.get("height").and_then(Value::as_u64).unwrap_or(0) as u32,
+        );
         if (width, height) != (asset.width.0, asset.height.0) {
-            return Err(format!("it is {width} x {height} pixels, the IR declares {} x {}", asset.width.0, asset.height.0));
+            return Err(format!(
+                "it is {width} x {height} pixels, the IR declares {} x {}",
+                asset.width.0, asset.height.0
+            ));
         }
         if width % 2 != 0 || height % 2 != 0 {
-            return Err(format!("its size {width} x {height} is odd; native footage reads even sizes only"));
+            return Err(format!(
+                "its size {width} x {height} is odd; native footage reads even sizes only"
+            ));
         }
         let pix_fmt = field(stream, "pix_fmt");
         let full = match pix_fmt {
             "yuv420p" => field(stream, "color_range") == "pc",
             "yuvj420p" => true,
-            other => return Err(format!("its pixel format {other} is not drawn natively (8-bit 4:2:0 only)")),
+            other => {
+                return Err(format!(
+                    "its pixel format {other} is not drawn natively (8-bit 4:2:0 only)"
+                ))
+            }
         };
         for key in ["color_space", "color_transfer", "color_primaries"] {
             let tag = field(stream, key);
             if !SDR_TAGS.contains(&tag) {
-                return Err(format!("its {key} {tag} is not drawn natively (Remotion tone-maps or converts it)"));
+                return Err(format!(
+                    "its {key} {tag} is not drawn natively (Remotion tone-maps or converts it)"
+                ));
             }
         }
         let sar = field(stream, "sample_aspect_ratio");
@@ -242,24 +308,54 @@ impl Footage {
         let rotated = stream
             .get("side_data_list")
             .and_then(Value::as_array)
-            .is_some_and(|list| list.iter().any(|d| d.get("rotation").and_then(Value::as_f64).is_some_and(|r| r != 0.0)))
-            || stream.get("tags").and_then(|t| t.get("rotate")).and_then(Value::as_str).is_some_and(|r| r.trim() != "0");
+            .is_some_and(|list| {
+                list.iter().any(|d| {
+                    d.get("rotation")
+                        .and_then(Value::as_f64)
+                        .is_some_and(|r| r != 0.0)
+                })
+            })
+            || stream
+                .get("tags")
+                .and_then(|t| t.get("rotate"))
+                .and_then(Value::as_str)
+                .is_some_and(|r| r.trim() != "0");
         if rotated {
             return Err("it carries a rotation, which is not drawn natively".into());
         }
         let color = compositor_color(full, field(stream, "color_space"), height);
         if color != asset.color {
-            return Err(format!("its colour conversion is {color:?}, the IR declares {:?}", asset.color));
+            return Err(format!(
+                "its colour conversion is {color:?}, the IR declares {:?}",
+                asset.color
+            ));
         }
         let time_base = parse_ratio(field(stream, "time_base")).ok_or("it has no time base")?;
-        let packets = ffprobe_json(&tools, path, &["-select_streams", "v:0", "-show_entries", "packet=pts"])?;
+        let packets = ffprobe_json(
+            &tools,
+            path,
+            &["-select_streams", "v:0", "-show_entries", "packet=pts"],
+        )?;
         let mut pts: Vec<i64> = Vec::new();
-        for p in packets.get("packets").and_then(Value::as_array).map(Vec::as_slice).unwrap_or(&[]) {
-            pts.push(p.get("pts").and_then(Value::as_i64).ok_or("a frame of it has no presentation time")?);
+        for p in packets
+            .get("packets")
+            .and_then(Value::as_array)
+            .map(Vec::as_slice)
+            .unwrap_or(&[])
+        {
+            pts.push(
+                p.get("pts")
+                    .and_then(Value::as_i64)
+                    .ok_or("a frame of it has no presentation time")?,
+            );
         }
         pts.sort_unstable();
         if pts.len() != asset.frame_count.0 as usize {
-            return Err(format!("it holds {} frames, the IR declares {}", pts.len(), asset.frame_count.0));
+            return Err(format!(
+                "it holds {} frames, the IR declares {}",
+                pts.len(),
+                asset.frame_count.0
+            ));
         }
         if pts.first() != Some(&0) {
             return Err("its first frame does not start at time 0".into());
@@ -274,7 +370,11 @@ impl Footage {
             color,
             pts,
             time_base,
-            state: Mutex::new(DecodeState { decoder: None, cache: VecDeque::new(), capacity: (CACHE_BYTES / frame_bytes).max(CACHE_MIN_FRAMES) }),
+            state: Mutex::new(DecodeState {
+                decoder: None,
+                cache: VecDeque::new(),
+                capacity: (CACHE_BYTES / frame_bytes).max(CACHE_MIN_FRAMES),
+            }),
         })
     }
 
@@ -291,13 +391,22 @@ impl Footage {
     /// The Skia image of source frame `index` (presentation order), decoding it if no recent frame is cached.
     pub fn frame(&self, index: u32) -> Result<Image, String> {
         if index >= self.frame_count {
-            return Err(format!("frame {index} is past the clip's {} frames", self.frame_count));
+            return Err(format!(
+                "frame {index} is past the clip's {} frames",
+                self.frame_count
+            ));
         }
-        let mut state = self.state.lock().map_err(|_| "the decoder of another thread failed".to_string())?;
+        let mut state = self
+            .state
+            .lock()
+            .map_err(|_| "the decoder of another thread failed".to_string())?;
         if let Some((_, image)) = state.cache.iter().find(|(i, _)| *i == index) {
             return Ok(image.clone());
         }
-        let reuse = state.decoder.as_ref().is_some_and(|d| d.next <= index && index - d.next <= SKIP_AHEAD_FRAMES);
+        let reuse = state
+            .decoder
+            .as_ref()
+            .is_some_and(|d| d.next <= index && index - d.next <= SKIP_AHEAD_FRAMES);
         if !reuse {
             state.decoder = None;
             state.decoder = Some(self.spawn(index)?);
@@ -343,26 +452,59 @@ impl Footage {
             command.args(["-ss", &format!("{seconds:.6}")]);
         }
         command.arg("-i").arg(&self.path);
-        command.args(["-map", "0:v:0", "-an", "-sn", "-dn", passthrough_option(&tools.ffmpeg), "passthrough", "-c:v", "rawvideo", "-f", "rawvideo", "pipe:1"]);
+        command.args([
+            "-map",
+            "0:v:0",
+            "-an",
+            "-sn",
+            "-dn",
+            passthrough_option(&tools.ffmpeg),
+            "passthrough",
+            "-c:v",
+            "rawvideo",
+            "-f",
+            "rawvideo",
+            "pipe:1",
+        ]);
         let mut child = command
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
             .spawn()
-            .map_err(|e| format!("cannot run {}: {e} (install ffmpeg or set AIDEOS_FFMPEG)", tools.ffmpeg.display()))?;
+            .map_err(|e| {
+                format!(
+                    "cannot run {}: {e} (install ffmpeg or set AIDEOS_FFMPEG)",
+                    tools.ffmpeg.display()
+                )
+            })?;
         let stdout = child.stdout.take().ok_or("ffmpeg has no output pipe")?;
-        Ok(Decoder { child, stdout, next: index })
+        Ok(Decoder {
+            child,
+            stdout,
+            next: index,
+        })
     }
 
     /// Reads the decoder's next frame and converts it to an opaque image in the frame surface's own layout.
     fn read_frame(&self, decoder: &mut Decoder) -> Result<Image, String> {
         let (w, h) = (self.width as usize, self.height as usize);
         let mut planes = vec![0u8; w * h + 2 * w.div_ceil(2) * h.div_ceil(2)];
-        decoder.stdout.read_exact(&mut planes).map_err(|e| format!("the clip ended early ({e})"))?;
+        decoder
+            .stdout
+            .read_exact(&mut planes)
+            .map_err(|e| format!("the clip ended early ({e})"))?;
         let mut pixels = vec![0u8; w * h * 4];
         let n32 = ColorType::N32;
-        yuv420_to_rgba(&planes, w, h, self.color, n32 == ColorType::RGBA8888, &mut pixels);
+        yuv420_to_rgba(
+            &planes,
+            w,
+            h,
+            self.color,
+            n32 == ColorType::RGBA8888,
+            &mut pixels,
+        );
         let info = ImageInfo::new((w as i32, h as i32), n32, AlphaType::Opaque, None);
-        images::raster_from_data(&info, Data::new_copy(&pixels), w * 4).ok_or_else(|| "the decoded frame could not be wrapped".into())
+        images::raster_from_data(&info, Data::new_copy(&pixels), w * 4)
+            .ok_or_else(|| "the decoded frame could not be wrapped".into())
     }
 }
 

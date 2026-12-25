@@ -260,19 +260,29 @@ fn the_paper_replaces_the_cel_look_only_while_the_treatment_is_dots() {
 /// Each look culls by its own material's side: the dots paper is not drawn or hidden by the cel look's side.
 #[test]
 fn the_dots_paper_culls_by_its_own_side_not_the_cel_looks() {
-    let centre = |cel_side: &'static str, dots_side: &'static str, treatment: &'static str, name: &str| {
-        let mut scene = Scene::new(treatment);
-        scene.cel_side = cel_side;
-        scene.dots_side = dots_side;
-        let frame = scene.renderer(name).render_frame(Format::Long, 0).expect("renders");
-        at(&frame, 0.0, -300.0)
-    };
+    let centre =
+        |cel_side: &'static str, dots_side: &'static str, treatment: &'static str, name: &str| {
+            let mut scene = Scene::new(treatment);
+            scene.cel_side = cel_side;
+            scene.dots_side = dots_side;
+            let frame = scene
+                .renderer(name)
+                .render_frame(Format::Long, 0)
+                .expect("renders");
+            at(&frame, 0.0, -300.0)
+        };
     // The triangle faces the camera. A back-side dots paper hides it even though the cel look is double sided.
-    assert_eq!(centre("double", "back", "dots-v1", "side-dots-back"), BACKGROUND);
+    assert_eq!(
+        centre("double", "back", "dots-v1", "side-dots-back"),
+        BACKGROUND
+    );
     // A front-side dots paper draws it even though the cel look is back sided.
     assert_eq!(centre("back", "front", "dots-v1", "side-dots-front"), PAPER);
     // The cel look still follows its own side while the treatment is cel.
-    assert_eq!(centre("back", "front", "cel-v1", "side-cel-back"), BACKGROUND);
+    assert_eq!(
+        centre("back", "front", "cel-v1", "side-cel-back"),
+        BACKGROUND
+    );
 }
 
 /// Scene spans switch the look over time, and win over the group's own treatment; frames past the last sample hold its treatment.

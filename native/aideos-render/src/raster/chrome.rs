@@ -7,8 +7,8 @@ use skia_safe::canvas::SaveLayerRec;
 use skia_safe::textlayout::TextAlign;
 use skia_safe::{
     gradient::{shaders, Colors, Gradient, Interpolation},
-    image_filters, paint, BlurStyle, Canvas, ClipOp, Color4f, MaskFilter, Paint, Path, Point, RRect, Rect,
-    TileMode,
+    image_filters, paint, BlurStyle, Canvas, ClipOp, Color4f, MaskFilter, Paint, Path, Point,
+    RRect, Rect, TileMode,
 };
 
 use crate::eval::{self, captions, Format};
@@ -89,7 +89,10 @@ fn gaussian_box_shadow(canvas: &Canvas, rr: &RRect, dy: f64, blur: f64, color: R
     let sigma = blur / 2.0;
     let reach = (3.0 * sigma).ceil() as i32;
     let rect = rr.rect().with_offset((0.0, dy as f32));
-    let (fx, fy) = (f64::from(rect.left()).fract(), f64::from(rect.top()).fract());
+    let (fx, fy) = (
+        f64::from(rect.left()).fract(),
+        f64::from(rect.top()).fract(),
+    );
     let (w, h) = (f64::from(rect.width()), f64::from(rect.height()));
     let radius = f64::from(rr.radii(skia_safe::rrect::Corner::UpperLeft).x);
     let lu = |v: f64| (v * 64.0).round() as i64;
@@ -113,7 +116,10 @@ fn gaussian_box_shadow(canvas: &Canvas, rr: &RRect, dy: f64, blur: f64, color: R
     };
     canvas.save();
     canvas.clip_rrect(*rr, ClipOp::Difference, true);
-    let origin = (rect.left().floor() - reach as f32, rect.top().floor() - reach as f32);
+    let origin = (
+        rect.left().floor() - reach as f32,
+        rect.top().floor() - reach as f32,
+    );
     canvas.draw_image(&image, origin, Some(&super::rounding_layer_paint(1.0)));
     canvas.restore();
 }
@@ -122,20 +128,41 @@ fn gaussian_box_shadow(canvas: &Canvas, rr: &RRect, dy: f64, blur: f64, color: R
 /// of a pixel past `reach`) rasterized with anti-aliasing, blurred by the separable normalized Gaussian of deviation `sigma`
 /// out to `reach` pixels, times the shadow colour, each pixel rounded to 8 bits.
 #[allow(clippy::too_many_arguments)]
-fn gaussian_shadow_image(w: f64, h: f64, radius: f64, fx: f64, fy: f64, sigma: f64, reach: i32, c: skia_safe::Color) -> Option<skia_safe::Image> {
-    let (iw, ih) = ((w + fx).ceil() as i32 + 2 * reach, (h + fy).ceil() as i32 + 2 * reach);
+fn gaussian_shadow_image(
+    w: f64,
+    h: f64,
+    radius: f64,
+    fx: f64,
+    fy: f64,
+    sigma: f64,
+    reach: i32,
+    c: skia_safe::Color,
+) -> Option<skia_safe::Image> {
+    let (iw, ih) = (
+        (w + fx).ceil() as i32 + 2 * reach,
+        (h + fy).ceil() as i32 + 2 * reach,
+    );
     let info = skia_safe::ImageInfo::new_a8((iw, ih));
     let mut surface = skia_safe::surfaces::raster(&info, None, None)?;
     let mut p = Paint::default();
     p.set_anti_alias(true);
-    let shape = Rect::from_xywh((f64::from(reach) + fx) as f32, (f64::from(reach) + fy) as f32, w as f32, h as f32);
-    surface.canvas().draw_rrect(RRect::new_rect_xy(shape, radius as f32, radius as f32), &p);
+    let shape = Rect::from_xywh(
+        (f64::from(reach) + fx) as f32,
+        (f64::from(reach) + fy) as f32,
+        w as f32,
+        h as f32,
+    );
+    surface
+        .canvas()
+        .draw_rrect(RRect::new_rect_xy(shape, radius as f32, radius as f32), &p);
     let (uw, uh) = (iw as usize, ih as usize);
     let mut cover = vec![0u8; uw * uh];
     if !surface.read_pixels(&info, &mut cover, uw, (0, 0)) {
         return None;
     }
-    let kernel: Vec<f64> = (-reach..=reach).map(|x| (-(f64::from(x) * f64::from(x)) / (2.0 * sigma * sigma)).exp()).collect();
+    let kernel: Vec<f64> = (-reach..=reach)
+        .map(|x| (-(f64::from(x) * f64::from(x)) / (2.0 * sigma * sigma)).exp())
+        .collect();
     let total: f64 = kernel.iter().sum();
     let kernel: Vec<f64> = kernel.iter().map(|k| k / total).collect();
     let r = reach as usize;
@@ -152,7 +179,12 @@ fn gaussian_shadow_image(w: f64, h: f64, radius: f64, fx: f64, fy: f64, sigma: f
             rows[y * uw + x] = acc / 255.0;
         }
     }
-    let (ca, cr, cg, cb) = (f64::from(c.a()) / 255.0, f64::from(c.r()), f64::from(c.g()), f64::from(c.b()));
+    let (ca, cr, cg, cb) = (
+        f64::from(c.a()) / 255.0,
+        f64::from(c.r()),
+        f64::from(c.g()),
+        f64::from(c.b()),
+    );
     let rgba = skia_safe::ColorType::N32 == skia_safe::ColorType::RGBA8888;
     let mut pixels = vec![0u8; uw * uh * 4];
     for y in 0..uh {
@@ -168,10 +200,19 @@ fn gaussian_shadow_image(w: f64, h: f64, radius: f64, fx: f64, fy: f64, sigma: f
             let q = |v: f64| (v * a).round().clamp(0.0, 255.0) as u8;
             let (pr, pg, pb, pa) = (q(cr), q(cg), q(cb), q(255.0));
             let o = (y * uw + x) * 4;
-            pixels[o..o + 4].copy_from_slice(&if rgba { [pr, pg, pb, pa] } else { [pb, pg, pr, pa] });
+            pixels[o..o + 4].copy_from_slice(&if rgba {
+                [pr, pg, pb, pa]
+            } else {
+                [pb, pg, pr, pa]
+            });
         }
     }
-    let out = skia_safe::ImageInfo::new((iw, ih), skia_safe::ColorType::N32, skia_safe::AlphaType::Premul, None);
+    let out = skia_safe::ImageInfo::new(
+        (iw, ih),
+        skia_safe::ColorType::N32,
+        skia_safe::AlphaType::Premul,
+        None,
+    );
     skia_safe::images::raster_from_data(&out, skia_safe::Data::new_copy(&pixels), uw * 4)
 }
 
@@ -205,7 +246,11 @@ pub fn draw_rail(canvas: &Canvas, ctx: &OverlayCtx, node: &RailNode) {
             shaders::linear_gradient(((0.0, top as f32), (0.0, h as f32)), &gradient, None)
         {
             let mut p = Paint::default();
-            p.set_shader(super::chrome_dither(shader, &canvas.local_to_device_as_3x3(), (0.0, 0.0)));
+            p.set_shader(super::chrome_dither(
+                shader,
+                &canvas.local_to_device_as_3x3(),
+                (0.0, 0.0),
+            ));
             canvas.draw_rect(
                 Rect::from_xywh(0.0, top as f32, w as f32, b.scrim_height as f32),
                 &p,
@@ -387,13 +432,23 @@ impl CaptionLayout {
         self.word_origins()
             .iter()
             .zip(&self.word_widths)
-            .map(|(&(x, y), &w)| (x as f32, y as f32, (x + w) as f32, (y + self.size * CAPTION_LINE_HEIGHT) as f32))
+            .map(|(&(x, y), &w)| {
+                (
+                    x as f32,
+                    y as f32,
+                    (x + w) as f32,
+                    (y + self.size * CAPTION_LINE_HEIGHT) as f32,
+                )
+            })
             .collect()
     }
 }
 
 /// Lays out the kinetic captions' visible phrase at the frame, or None when no card shows.
-pub(crate) fn caption_layout<'n>(ctx: &OverlayCtx, node: &'n CaptionsNode) -> Option<CaptionLayout> {
+pub(crate) fn caption_layout<'n>(
+    ctx: &OverlayCtx,
+    node: &'n CaptionsNode,
+) -> Option<CaptionLayout> {
     if !eval::is_visible(node.visible.as_ref(), ctx.frame) {
         return None;
     }
@@ -495,7 +550,11 @@ pub(crate) fn caption_layout<'n>(ctx: &OverlayCtx, node: &'n CaptionsNode) -> Op
     let card_w = if card.fixed {
         card.width
     } else {
-        let hug = if rows.len() > 1 { widest_row.ceil() } else { widest_row };
+        let hug = if rows.len() > 1 {
+            widest_row.ceil()
+        } else {
+            widest_row
+        };
         (hug + 2.0 * CAPTION_PAD_X + 2.0).min(card.width * 0.92)
     };
     let card_h = 2.0 * CAPTION_PAD_Y + 2.0 + row_heights.iter().sum::<f64>();
@@ -522,7 +581,11 @@ pub(crate) fn caption_layout<'n>(ctx: &OverlayCtx, node: &'n CaptionsNode) -> Op
         .map(|i| node.words[i].text.as_str())
         .collect::<Vec<_>>()
         .join(" ");
-    let word_texts = cf.words.iter().map(|wf| node.words[wf.index].text.clone()).collect();
+    let word_texts = cf
+        .words
+        .iter()
+        .map(|wf| node.words[wf.index].text.clone())
+        .collect();
     let opacity = cf.opacity * node.opacity.unwrap_or(1.0);
     Some(CaptionLayout {
         word_texts,
@@ -549,7 +612,12 @@ pub(crate) fn caption_layout<'n>(ctx: &OverlayCtx, node: &'n CaptionsNode) -> Op
 
 /// The natural single-line width of each text in a captions node's font at its size in one format, measured by the
 /// fonts that draw the captions: the widths the editor's caption object lays phrases out with. None when the node has no placement in the format.
-pub(crate) fn caption_word_widths(fonts: &super::text::Fonts, node: &CaptionsNode, format: Format, texts: &[String]) -> Option<Vec<f64>> {
+pub(crate) fn caption_word_widths(
+    fonts: &super::text::Fonts,
+    node: &CaptionsNode,
+    format: Format,
+    texts: &[String],
+) -> Option<Vec<f64>> {
     let placement = format.pick(&node.placement)?;
     Some(
         texts
@@ -576,7 +644,17 @@ pub fn draw_captions(canvas: &Canvas, ctx: &OverlayCtx, node: &CaptionsNode) {
         return;
     };
     let origins = layout.word_origins();
-    let CaptionLayout { cf, size, primary, highlight, word_widths, wrapped_words, rows, rr, .. } = layout;
+    let CaptionLayout {
+        cf,
+        size,
+        primary,
+        highlight,
+        word_widths,
+        wrapped_words,
+        rows,
+        rr,
+        ..
+    } = layout;
     let opacity = cf.opacity * node.opacity.unwrap_or(1.0);
     super::with_opacity(canvas, opacity, || {
         gaussian_box_shadow(
@@ -775,9 +853,18 @@ pub fn draw_end_card(canvas: &Canvas, ctx: &OverlayCtx, node: &EndCardNode) {
     let accent = ir_color(&node.fill);
     let canvas_rgb = Rgba { a: 1.0, ..dim };
     // The IR's explicit colours, else derived from the dim and ink: see docs/NATIVE_RENDERER.md.
-    let surface = node.surface.as_deref().map_or_else(|| mix(canvas_rgb, ink, 0.06), ir_color);
-    let hairline = node.hairline.as_deref().map_or(Rgba { a: 0.12, ..ink }, ir_color);
-    let muted = node.muted.as_deref().map_or(Rgba { a: 0.6, ..ink }, ir_color);
+    let surface = node
+        .surface
+        .as_deref()
+        .map_or_else(|| mix(canvas_rgb, ink, 0.06), ir_color);
+    let hairline = node
+        .hairline
+        .as_deref()
+        .map_or(Rgba { a: 0.12, ..ink }, ir_color);
+    let muted = node
+        .muted
+        .as_deref()
+        .map_or(Rgba { a: 0.6, ..ink }, ir_color);
     let chip_font = node.chip_font.as_deref().unwrap_or(&node.mono_font);
     let pill_ink = if contrast(accent, canvas_rgb) > contrast(accent, ink) {
         canvas_rgb
