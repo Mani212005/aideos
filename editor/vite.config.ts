@@ -39,6 +39,7 @@ import { withFootage } from '../src/dl/footageWiring.ts'
 import { newProjectFilmTheme } from '../src/projectTheme.ts';
 import type { Film } from '../src/dl/schema.ts'
 import { decideSave, filmRevision, revisionOfFilm } from '../backend/filmRevision.ts';
+import { shotsAwaitingFootage } from '../backend/footageReady.ts';
 import { CorruptFilmError, StaleFilmError, readFilm, readStoredFilm, writeFilm as writeStoredFilm, type WriteFilmOptions } from '../backend/pipeline/filmStore.ts';
 import { getVideosDir, getExamplesDir, listVideoPackages, resolvePackageDir } from '../backend/videoPackageLoader.ts'
 import { DEFAULT_PRONUNCIATION_LEXICON, isNarrationDeliveryError, lexiconVoiceKey, narrationLineNotes, verifyAndPublishNarration, splitSentencesForTTS, stripSpokenMarkup, toSpokenForm, trimSilence, resolveAudioSourcePath, buildCaptionsVtt } from '../backend/audio.ts'
@@ -1100,10 +1101,7 @@ function setupApiMiddlewares(server: { middlewares: any; httpServer?: { address(
               const spawnedJobs: BrollJobRecord[] = [];
 
               if (allPending) {
-                const pendingShots = filmObj.shots.filter((s) => {
-                  if (!s.needsFootage) return false;
-                  return !fs.existsSync(path.join(videosDir, filmId, 'footage', `${s.id}.mp4`));
-                });
+                const pendingShots = shotsAwaitingFootage({ ...filmObj, id: filmId });
 
                 if (pendingShots.length === 0) {
                   sendJson(res, 200, { ok: true, message: 'All B-roll footage already rendered and available', jobs: [] });
