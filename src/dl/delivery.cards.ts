@@ -11,7 +11,7 @@ export const ENDING_CARDS: readonly ToolCard[] = [
     id: "ending/end-card", name: "End card",
     does: "A closing card with like, subscribe and the channel handle, and one spoken line.",
     goodFor: "channels that are growing", notFor: "films that should end on a feeling",
-    use: 'cta "on" in the production controls; its words are in aideos.config.json (endCard), its handle is the channel's', reach: "film", direction: "canvas",
+    use: 'cta "on" in the production controls; its words are in aideos.config.json (endCard), its handle comes from the channel profile', reach: "film", direction: "canvas",
     limits: "One wording for every channel today.",
   },
   {
