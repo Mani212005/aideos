@@ -40,3 +40,11 @@ The full suite and the lint job were left to CI: this Mac allows one heavy job a
 ## Weak-test removals
 
 - None.
+
+## Round 2 (2026-12-25, on main after the merge)
+
+| Check | Result |
+| --- | --- |
+| `calibrate:review`, explainer section (A, B, RAG) | PASS, all six checks. RAG now reads 1 hard cut instead of 8: its spikes were two panel wipes. The launch section did not run (no references set). |
+| 3:11 film with no cuts | 191 before, 4 after |
+| Same picture spliced at 23 places | 57 before, 23 after. The first record read this as "all cuts found", which was wrong: 21 are real cuts, 2 are false, and 2 real cuts (32.0 s and 46.0 s) are missed because they sit beside a camera move as large as the cut. |
