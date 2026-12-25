@@ -3,10 +3,32 @@
 # Used by: GitHub Actions. Documented in docs/DEPLOY_HOSTING.md.
 name: Hosting
 
+# Only changes that can alter the hosted Studio start a run. backend/ is listed whole because the Studio bundles parts of it.
 on:
   push:
     branches: [main]
+    paths: &studio
+      - "editor/**"
+      - "src/**"
+      - "backend/**"
+      - "!backend/**/*.test.ts"
+      - "!backend/journeys/**"
+      - "audio/library.json"
+      - "aideos.config.json"
+      - "characters/**"
+      - "examples/**"
+      - "public/**"
+      - "cloudflare/**"
+      - "wrangler.jsonc"
+      - "scripts/ensure_generated.ts"
+      - "package.json"
+      - "package-lock.json"
+      - ".bun-version"
+      - "bunfig.toml"
+      - ".github/workflows/hosting.yml"
+      - ".github/actions/install-dependencies/**"
   pull_request:
+    paths: *studio
   workflow_dispatch:
 
 # A newer push to a pull request replaces its older preview run; deploys of main run one after another.

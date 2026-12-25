@@ -107,7 +107,8 @@ npx wrangler@4.172.1 deploy
 
 `.github/workflows/hosting.yml` deploys `main` to the live address and gives each pull request of this repository its own
 address, `https://pr-<number>-aideos.<account>.workers.dev`, shown in the job summary. Until both repository secrets exist
-it only prints a notice and passes. It is not part of `all-green`, so it never blocks a merge.
+it only prints a notice and passes. It starts only when a file that can alter the Studio changed (`paths` in the workflow).
+It is not part of `all-green`, so it never blocks a merge.
 
 | Repository secret | Value |
 |---|---|
