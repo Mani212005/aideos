@@ -90,7 +90,6 @@ function createValidLayeredFilm(): LayeredFilm {
   };
 }
 
-// L1-1: A valid layered film passes all seven rules
 test("L1-1: A valid layered film passes all seven rules without error", () => {
   const film = createValidLayeredFilm();
   assert.doesNotThrow(() => validateLayeredFilm(film));
@@ -150,14 +149,12 @@ test("L1-2 Negative 7: Rule 7 rejects opacity or volume outside [0, 1]", () => {
   assert.throws(() => validateLayeredFilm(film2), /volume|Rule 7 violation|Too small/);
 });
 
-// L1-3: Round-trip JSON serialization
 test("L1-3: Round-trip JSON.parse(JSON.stringify(film)) deep-equals original", () => {
   const film = createValidLayeredFilm();
   const serialized = JSON.parse(JSON.stringify(film));
   assert.deepEqual(serialized, film);
 });
 
-// L1-4: Migration Fidelity Gate
 test("L1-4: Migration fidelity: Converting the fixture films to LayeredFilm and back preserves shot structure", () => {
   const prodFilms = [fixtureFilmA, fixtureFilmB, fixtureFilmC];
 
@@ -169,7 +166,6 @@ test("L1-4: Migration fidelity: Converting the fixture films to LayeredFilm and 
     assert.equal(roundTripFilm.shots.length, origFilm.shots.length);
     assert.equal(roundTripFilm.id, origFilm.id);
 
-    // Assert shot IDs and durations match exact
     for (let i = 0; i < origFilm.shots.length; i++) {
       assert.equal(roundTripFilm.shots[i].id, origFilm.shots[i].id);
       assert.equal(roundTripFilm.shots[i].dur, origFilm.shots[i].dur);
@@ -198,11 +194,8 @@ test("L1-5: A clip at position: 4.0 with nothing before it produces null activeS
   assert.equal(activeAtStart.from, 120);
 });
 
-// ==============================================================================
-// REGRESSION: LOSSLESS FILM <-> LAYEREDFILM ROUND TRIPS
 // The layer model cannot represent every Film field, so the reverse conversion takes the
 // originating Film as a base and carries the rest through untouched.
-// ==============================================================================
 
 test("Regression: round tripping preserves voiceover metadata the layer model cannot hold", () => {
   const original = fixtureFilmA;

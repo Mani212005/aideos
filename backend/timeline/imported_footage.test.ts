@@ -93,7 +93,6 @@ function createBaseLayeredFilm(): LayeredFilm {
   };
 }
 
-// L3-1: Media asset metadata verification
 test("L3-1: Media asset specifies duration, dimensions, and type", () => {
   const asset: MediaAssetInput = {
     filename: "screen_recording.mov",
@@ -108,7 +107,6 @@ test("L3-1: Media asset specifies duration, dimensions, and type", () => {
   assert.equal(asset.width, 1920);
 });
 
-// L3-2: Importing a video splits into TWO linked clips (video + audio)
 test("L3-2: Importing a video splits into two linked clips [video + audio] cross-referenced symmetrically", () => {
   const film = createBaseLayeredFilm();
   const asset: MediaAssetInput = {
@@ -143,7 +141,6 @@ test("L3-2: Importing a video splits into two linked clips [video + audio] cross
   assert.doesNotThrow(() => validateLayeredFilm(imported));
 });
 
-// L3-3: Moving video moves linked audio; after Unlink, it moves independently
 test("L3-3: Moving video moves linked audio symmetrically; after Unlink, moves independently", () => {
   const film = createBaseLayeredFilm();
   const asset: MediaAssetInput = {
@@ -174,10 +171,9 @@ test("L3-3: Moving video moves linked audio symmetrically; after Unlink, moves i
   const vIndep = independentFilm.clips.find((c) => c.id === videoClipId)!;
   const aIndep = independentFilm.clips.find((c) => c.id === audioClipId)!;
   assert.equal(vIndep.position, 12.0);
-  assert.equal(aIndep.position, 7.0); // Untouched!
+  assert.equal(aIndep.position, 7.0);
 });
 
-// L3-4 & L3-5: Layer compositing z-order
 test("L3-4 & L3-5: Layer z-order determines composition priority (topmost layer paints last)", () => {
   const film = createBaseLayeredFilm();
   const asset: MediaAssetInput = {
@@ -189,7 +185,6 @@ test("L3-4 & L3-5: Layer z-order determines composition priority (topmost layer 
 
   const { film: imported } = importMediaAssetToLayeredFilm(film, asset, 0);
 
-  // Sort visible layers ascending by layer.number
   const layersByZ = [...imported.layers].sort((a, b) => a.number - b.number);
   assert.ok(layersByZ[0].number <= layersByZ[1].number);
 
@@ -199,7 +194,6 @@ test("L3-4 & L3-5: Layer z-order determines composition priority (topmost layer 
   assert.ok(videoLayer.number > animLayer.number);
 });
 
-// L3-6: Trimming video clip modifies source range (in/out points) without touching file
 test("L3-6: Trimming video clip changes start/end source range without re-encoding", () => {
   const film = createBaseLayeredFilm();
   const asset: MediaAssetInput = {
@@ -227,7 +221,6 @@ test("L3-6: Trimming video clip changes start/end source range without re-encodi
   assert.equal(vRight.end - vRight.start, 7.0); // Duration is now 7.0s
 });
 
-// L3-7: Video clip payload contains valid source path for Remotion player
 test("L3-7: Video clip payload stores valid source path for Remotion player", () => {
   const film = createBaseLayeredFilm();
   const asset: MediaAssetInput = {
@@ -263,7 +256,6 @@ test("L3-8: Missing source file fails validation by name", () => {
   );
 });
 
-// Negative Case: Verify imported video does NOT land on subtitle track or render as text (O-1 defect fix)
 test("Phase L-3 Negative Case: Imported video creates kind='video' and kind='audio', never 'subtitle' or raw text", () => {
   const film = createBaseLayeredFilm();
   const asset: MediaAssetInput = {
@@ -282,10 +274,6 @@ test("Phase L-3 Negative Case: Imported video creates kind='video' and kind='aud
   assert.equal(vClip.kind, "video");
   assert.equal(aClip.kind, "audio");
 });
-
-// ==============================================================================
-// REGRESSION: PHASE 0 DEFECT CLASS (the §2.1 spike, promoted to a test)
-// ==============================================================================
 
 test("Phase 0 regression: an imported video's picture no longer silently drops on the round trip to a Film", () => {
   const baseFilm = createBaseFilm();

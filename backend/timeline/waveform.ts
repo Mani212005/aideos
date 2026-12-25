@@ -33,7 +33,6 @@ function syntheticPeaks(numPeaks: number): WaveformData {
  */
 export function extractAudioPeaks(audioFilePath: string, numPeaks = 100): WaveformData {
   if (!fs.existsSync(audioFilePath)) {
-    // Return deterministic synthetic peaks if the file is not present on disk.
     return syntheticPeaks(numPeaks);
   }
 

@@ -159,7 +159,6 @@ test("TaskQueue lifecycle keeps one trace step per task that shows its current s
   assert.equal(steps[0].status, "done");
 });
 
-// Test 6: MCP Server registers aideos_report_step and records steps
 test("MCP server aideos_report_step tool records external coding agent telemetry", async () => {
   traceBus.clear();
   const server = createMcpServer();

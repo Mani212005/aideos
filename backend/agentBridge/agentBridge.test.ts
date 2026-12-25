@@ -59,7 +59,6 @@ test("TaskQueue creates, stores, and retrieves tasks with rich context", () => {
   assert.deepEqual(retrieved, task);
 });
 
-// Test 2: TaskQueue pending list filtering
 test("TaskQueue lists pending tasks with optional slug filtering", () => {
   const queue = new TaskQueue();
   const t1 = queue.createTask({
@@ -383,7 +382,6 @@ test("MCP server exposes aideos_get_pending_tasks, aideos_claim_task, and aideos
   assert.deepEqual(completed.result, { scenesCompiled: 4 });
 });
 
-// Test 12: dispatchTask writes authentic generated task ID to Firstmate inbox message
 test("dispatchTask writes authentic generated task ID to Firstmate inbox message and enables claiming", async () => {
   clearAllFallbackTimers();
   taskQueue.clear();
