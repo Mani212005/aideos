@@ -12,7 +12,12 @@ import type { Scene } from "../src/dl/scene/types";
 import { captionWordsForFilm } from "../src/dl/captionsParser";
 import { buildTimeline, shotAt } from "../src/dl/camera";
 import { checkCaptionPlacements } from "./designCheck/captionPlacement";
-import { REEL_CAPTION_SAFE_ZONE, subtitleBandTopRatio, subtitleCardBottom } from "../src/dl/fullScreenHeroLayout";
+import {
+  REEL_CAPTION_SAFE_ZONE,
+  subtitleBandTopRatio,
+  subtitleCardBottom,
+  subtitleCardHeight as captionCardHeight,
+} from "../src/dl/fullScreenHeroLayout";
 import {
   DEFAULT_CAPTION_PLACEMENT_BY_FORMAT,
   resolveCaptionPlacement,
@@ -21,7 +26,6 @@ import {
   carryCaptionPlacement,
   setCaptionPlacement,
   captionCardRect,
-  captionCardHeight,
   CAPTION_FRAMES,
   resolveCaptionCardWidth,
   MIN_CAPTION_WIDTH,

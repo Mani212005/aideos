@@ -15,9 +15,9 @@ import type { EditContext } from "../editContext/buildEditContext";
 import type { EditOp } from "./schema";
 import {
   DEFAULT_CAPTION_PLACEMENT_BY_FORMAT,
-  REEL_CAPTION_SAFE_ZONE,
   setCaptionPlacement,
 } from "../../src/dl/captionPlacement";
+import { REEL_CAPTION_SAFE_ZONE } from "../../src/dl/fullScreenHeroLayout";
 import { animationPayloadSchema } from "../../src/dl/layeredSchema";
 import { convertLayeredFilmToFilm, CONVERTED_LAYER_IDS } from "../../src/dl/convertFilm";
 import {

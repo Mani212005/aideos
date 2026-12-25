@@ -15,9 +15,9 @@ import {
   heuristicShotVisualSelection,
   prefetchShotVisualAnswers,
   resolveShotVisual,
-  type ShotVisual,
   type ShotVisualState,
 } from "../jev";
+import type { ShotVisual } from "../shotVisualTypes";
 import { narrationSupportsVisual } from "../shotVisualCues";
 
 /** One labelled beat: its narration, on-screen copy and the visual a designer would pick. */

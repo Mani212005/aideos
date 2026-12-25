@@ -10,8 +10,8 @@
  */
 
 import { hasCaptionPlacementForFormat, prepareCaptionReview } from "../review/captionRegion";
-import { migrateLegacyReelPlacement, type CaptionRect } from "../../src/dl/captionPlacement";
-import { REEL_CAPTION_SAFE_ZONE, SUBTITLE_BAND_TOP_RATIO } from "../../src/dl/fullScreenHeroLayout";
+import { migrateLegacyReelPlacement } from "../../src/dl/captionPlacement";
+import { REEL_CAPTION_SAFE_ZONE, SUBTITLE_BAND_TOP_RATIO, type CaptionRect } from "../../src/dl/fullScreenHeroLayout";
 import { spawn } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";

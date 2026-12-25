@@ -136,7 +136,7 @@ export async function planFilmLook(filmId: string, opts: DesignFilmOptions = {})
   }
   if (!checked.plan && opts.mode === "server") {
     try {
-      const caller = opts.llmCaller === undefined ? await defaultCaller(filmId) : opts.llmCaller;
+      const caller = opts.llmCaller === undefined ? await serverDesignCaller(filmId) : opts.llmCaller;
       if (!caller) return { note: "server look caller is disabled", errors: checked.errors };
       const system = renderLookBrief(film, availableCharacters(resolvePackageDir(filmId))) + "\nReply with the complete look.json object and nothing else.";
       let prompt = `Plan the look of "${film.title}".`;
@@ -334,7 +334,7 @@ export async function designFilm(filmId: string, opts: DesignFilmOptions = {}): 
     if (status) return judgeDesign(filmId, { source: "agent", note: "designed by the connected coding agent", status }, opts);
   } else {
     try {
-      const caller = opts.llmCaller === undefined ? await defaultCaller(filmId) : opts.llmCaller;
+      const caller = opts.llmCaller === undefined ? await serverDesignCaller(filmId) : opts.llmCaller;
       if (caller) {
         const status = await tryServerModel(filmId, caller, opts);
         if (status.state === "passed") return judgeDesign(filmId, { source: "server-model", note: "designed by the configured generation model", status }, { ...opts, llmCaller: caller });
@@ -347,9 +347,4 @@ export async function designFilm(filmId: string, opts: DesignFilmOptions = {}): 
   const note = "design needs work; read BRIEF.md, write design.json and SVGs, and run design build";
   opts.onProgress?.(note);
   return { source: "needs_design", note, status: readDesignStatus(filmId) ?? undefined };
-}
-
-// Uses the film's own agent session for server mode (else the explicit generation override), with no implicit reviewer fallback.
-async function defaultCaller(filmId: string): Promise<DesignLlmCaller | null> {
-  return serverDesignCaller(filmId);
 }
