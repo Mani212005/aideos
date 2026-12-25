@@ -57,9 +57,7 @@ def transcribe_offline(audio) -> tuple:
     from faster_whisper import WhisperModel
 
     model = WhisperModel("small.en", device="cpu", compute_type="int8", local_files_only=True)
-    segments, _ = model.transcribe(
-        audio, language="en", beam_size=1, temperature=0.0, condition_on_previous_text=False
-    )
+    segments, _ = model.transcribe(audio, language="en", beam_size=1, temperature=0.0, condition_on_previous_text=False)
     text = " ".join(seg.text.strip() for seg in segments if seg.text).strip()
     return "faster-whisper", "small.en", text
 
