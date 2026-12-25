@@ -769,7 +769,7 @@ function pacing(i: ReviewInputs, profile: PacingProfileName): CriterionResult {
         ? {
             declaredTransitions: declared.declaredCount,
             matchedTransitions: declared.matched.length,
-            pixelSpikes: render.hardCutTimes.length,
+            pixelSpikes: declared.totalPixelSpikes,
             unexplainedPixelDisruptions: unexplainedSpikes.length,
             declaredEditSource: declared.source,
           }
