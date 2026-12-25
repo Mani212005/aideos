@@ -55,7 +55,7 @@ export function rulesText(rules: ChannelRules): string {
   return (Object.entries(rules) as Array<[CreativeArea, ChannelRule]>).map(([area, { rule, allowed, sets }]) => [
     `- ${area}: ${rule}`,
     allowed ? ` Only: ${allowed.join(", ")}.` : "",
-    sets ? ` (${Object.entries(sets).map(([key, value]) => `${key} ${value}`).join(", ")})` : "",
+    sets && Object.keys(sets).length ? ` (${Object.entries(sets).map(([key, value]) => `${key} ${value}`).join(", ")})` : "",
   ].join("")).join("\n");
 }
 

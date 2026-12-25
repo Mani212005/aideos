@@ -14,7 +14,8 @@ import test, { after } from "node:test";
 import { YOU_DECIDE, type VisionAnswers } from "../../src/vision";
 import { environment } from "../env";
 import { evaluateExportGate, type GateFacts } from "../exportGate/gate";
-import { settleFilm } from "../filmSettings";
+import { settleFilm, startedBefore } from "../filmSettings";
+import { packageDir } from "../pipeline/filmStore";
 import { chosenVoiceFinding } from "../voiceOfChoice";
 import { EXPLAINER_RULES } from "./rules";
 import { initChannelProfile, updateChannelProfile } from "./store";
@@ -27,7 +28,7 @@ updateChannelProfile("explainers", (profile) => ({ ...profile, rules: EXPLAINER_
 initChannelProfile("horror", "watercolor-horror");
 
 after(() => {
-  fs.rmSync(channels, { recursive: true, force: true });
+  for (const dir of [channels, packageDir("rules-old-film"), packageDir("rules-new-film")]) fs.rmSync(dir, { recursive: true, force: true });
   if (previous === undefined) delete environment.AIDEOS_CHANNELS_DIR;
   else environment.AIDEOS_CHANNELS_DIR = previous;
 });
@@ -45,6 +46,17 @@ test("only a channel that asks for them gets the closing request, 1.2x speech an
     assert.deepEqual(settleFilm(answers(channel), undefined).controls, { cta: "off", tempo: "free", narrationRate: 1, narrator: "cloned" });
   }
   assert.deepEqual(settleFilm(undefined, { sfx: "off" }).controls, { sfx: "off" }, "a film from before the vision step got new settings");
+});
+
+test("a film started before keeps its settings, also when its owner answers the questions later", () => {
+  const started = (slug: string, production: object): boolean => {
+    fs.mkdirSync(packageDir(slug), { recursive: true });
+    fs.writeFileSync(path.join(packageDir(slug), "run-state.json"), JSON.stringify({ production }));
+    return startedBefore(slug);
+  };
+  assert.equal(started("rules-old-film", { cta: "on" }), true);
+  assert.equal(started("rules-new-film", { cta: "on", tempo: "free" }), false);
+  assert.equal(startedBefore("rules-no-film"), false);
 });
 
 test("the export gate lets a slow, silent film without a request finish, and still refuses it on a quick channel", () => {
