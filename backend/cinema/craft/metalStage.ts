@@ -45,6 +45,9 @@ export interface RenderStageOptions {
   supersample?: number;
 }
 
+/** Internal pixels the software stage renders in one band; a larger frame renders band by band with the same result. */
+const SOFTWARE_BAND_PIXELS = 2_100_000;
+
 // Validates the supersample factor and returns it with the internal render size.
 function supersampleSize(options: RenderStageOptions): { ss: number; width: number; height: number } {
   const ss = options.supersample ?? 1;
@@ -174,11 +177,26 @@ function softwareFrames(frames: readonly PackedFrame[], options: RenderStageOpti
   const atlasUploadMs = performance.now() - t0;
   const frameMs: number[] = [];
   const size = supersampleSize(options);
+  // Large internal frames render a band of rows at a time, so peak memory stays near one band's buffers.
+  const bandRows = Math.max(size.ss, Math.floor(SOFTWARE_BAND_PIXELS / size.width / size.ss) * size.ss);
+  // Renders one frame band by band and stitches the downsampled bands into the output frame.
+  function renderBanded(frame: PackedFrame): Buffer {
+    if (bandRows >= size.height) {
+      return downsampleRgba(renderFrameSoftware(frame, atlas, size.width, size.height), size.width, size.height, size.ss);
+    }
+    const out = Buffer.allocUnsafe(options.width * options.height * 4);
+    for (let y0 = 0; y0 < size.height; y0 += bandRows) {
+      const y1 = Math.min(size.height, y0 + bandRows);
+      const band = renderFrameSoftware(frame, atlas, size.width, size.height, y0, y1);
+      downsampleRgba(band, size.width, y1 - y0, size.ss).copy(out, (y0 / size.ss) * options.width * 4);
+    }
+    return out;
+  }
   // Yield each buffer directly to the encoder or the still-image collector.
   function* render() {
     for (const frame of frames) {
       const start = performance.now();
-      const rgba = downsampleRgba(renderFrameSoftware(frame, atlas, size.width, size.height), size.width, size.height, size.ss);
+      const rgba = renderBanded(frame);
       frameMs.push(performance.now() - start);
       yield rgba;
     }

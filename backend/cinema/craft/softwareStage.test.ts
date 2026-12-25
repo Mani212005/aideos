@@ -1,5 +1,5 @@
 /**
- * File Description: Behaviour tests for the Cinema software stage's opt-in key-lamp shadows, lighter cut edges, sheared-wall shading and supersampled edges.
+ * File Description: Behaviour tests for the Cinema software stage: opt-in key-lamp shadows, lighter cut edges, sheared-wall shading, supersampled edges and banded rendering.
  * Inputs and outputs: Small hand-built stage frames -> assertions on rendered RGBA pixels.
  * Used by: bun run test (backend/**\/*.test.ts).
  */
@@ -148,4 +148,17 @@ test("downsampleRgba averages each block and supersampled edges gain in-between 
   const twice = turned(2);
   assert.equal(twice.length, WIDTH * HEIGHT * 4);
   assert.ok(blends(twice) > blends(once) + 40, `2x edges ${blends(twice)} should hold more blended pixels than 1x ${blends(once)}`);
+});
+
+test("rendering a frame in row bands gives the same bytes as rendering it whole", () => {
+  const stage = new CinemaStageBuilder(ATLAS_META, 0, WIDTH, HEIGHT);
+  stage.cam({ dist: 10, zoom: 0.5, rx: 0.6, shadow: 1, lampSize: 0.1, timeSec: 1.3 });
+  stage.box([0, 0, 0], [12, 8, 0.1], GROUND, { shine: 0 });
+  stage.box([0.4, -0.3, 1.2], [1.2, 1.2, 0.05], CARD, { shine: 0.8, edgeLift: 0.3, rot: rotXYZ(0.2, 0, 0.5) });
+  stage.layer({ x: WIDTH * 0.3, y: HEIGHT * 0.5, w: 60, h: 30, color: [0.1, 0.2, 0.9], alpha: 0.7, angle: 0.3 });
+  const frame = stage.pack();
+  const whole = renderFrameSoftware(frame, ATLAS, WIDTH, HEIGHT);
+  const bands = [[0, 37], [37, 100], [100, 101], [101, HEIGHT]].map(([a, b]) => renderFrameSoftware(frame, ATLAS, WIDTH, HEIGHT, a, b));
+  assert.ok(Buffer.concat(bands).equals(whole));
+  assert.throws(() => renderFrameSoftware(frame, ATLAS, WIDTH, HEIGHT, 10, 10), /Invalid row range/);
 });

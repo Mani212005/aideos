@@ -113,7 +113,8 @@ function rasterTriangle(
   outRgb: Float32Array,
   zBuf: Float32Array,
   outW: number,
-  outH: number,
+  rowStart: number,
+  rowEnd: number,
   v0: [number, number, number, number, number],
   v1: [number, number, number, number, number],
   v2: [number, number, number, number, number],
@@ -133,8 +134,8 @@ function rasterTriangle(
 ): void {
   const minX = Math.max(0, Math.floor(Math.min(v0[0], v1[0], v2[0])));
   const maxX = Math.min(outW - 1, Math.ceil(Math.max(v0[0], v1[0], v2[0])));
-  const minY = Math.max(0, Math.floor(Math.min(v0[1], v1[1], v2[1])));
-  const maxY = Math.min(outH - 1, Math.ceil(Math.max(v0[1], v1[1], v2[1])));
+  const minY = Math.max(rowStart, Math.floor(Math.min(v0[1], v1[1], v2[1])));
+  const maxY = Math.min(rowEnd - 1, Math.ceil(Math.max(v0[1], v1[1], v2[1])));
   if (maxX < minX || maxY < minY) return;
 
   const area = (v1[0] - v0[0]) * (v2[1] - v0[1]) - (v2[0] - v0[0]) * (v1[1] - v0[1]);
@@ -153,7 +154,7 @@ function rasterTriangle(
       if (w0 < 0 || w1 < 0 || w2 < 0) continue;
 
       const depth = w0 * v0[2] + w1 * v1[2] + w2 * v2[2];
-      const idx = py * outW + px;
+      const idx = (py - rowStart) * outW + px;
       if (depth >= zBuf[idx]) continue;
       zBuf[idx] = depth;
 
@@ -447,13 +448,21 @@ export function downsampleRgba(src: Buffer, srcW: number, srcH: number, ss: numb
   return out;
 }
 
-// Renders one packed Cinema frame deterministically in pure TypeScript (headless/Linux CI fallback).
+/** Key-lamp depth maps already built for a frame, so each strip of one frame reuses its map. */
+const shadowMapCache = new WeakMap<Buffer, ShadowMap | null>();
+
+// Renders one packed Cinema frame deterministically in pure TypeScript; with a row range it renders only rows [rowStart, rowEnd) of the full frame, byte for byte.
 export function renderFrameSoftware(
   frame: PackedFrame,
   atlas: SoftwareAtlas,
   outW: number,
   outH: number,
+  rowStart = 0,
+  rowEnd = outH,
 ): Buffer {
+  if (!Number.isInteger(rowStart) || !Number.isInteger(rowEnd) || rowStart < 0 || rowEnd > outH || rowStart >= rowEnd) {
+    throw new Error(`Invalid row range ${rowStart}..${rowEnd} for a ${outH}-row frame.`);
+  }
   const buf = frame.buffer;
   const boxCount = buf.readInt32LE(0);
   const overlayCount = buf.readInt32LE(4);
@@ -467,7 +476,8 @@ export function renderFrameSoftware(
   const refH = Math.max(1, params[19]);
   const invAspect = refH / refW;
 
-  const pixelCount = outW * outH;
+  const stripH = rowEnd - rowStart;
+  const pixelCount = outW * stripH;
   const rgb = new Float32Array(pixelCount * 3);
   const zBuf = new Float32Array(pixelCount);
   zBuf.fill(1e9);
@@ -481,7 +491,7 @@ export function renderFrameSoftware(
   const bgBotG = params[9];
   const bgBotB = params[10];
 
-  for (let y = 0; y < outH; y++) {
+  for (let y = rowStart; y < rowEnd; y++) {
     const vNorm = (y + 0.5) / outH;
     const vy = (vNorm - 0.5) * invAspect;
     for (let x = 0; x < outW; x++) {
@@ -492,7 +502,7 @@ export function renderFrameSoftware(
       const gy = vy + 0.24;
       const gAdd = glow * Math.exp(-3 * (gx * gx + gy * gy));
       const vig = 1 - 0.19 * (vx * vx + vy * vy);
-      const o = (y * outW + x) * 3;
+      const o = ((y - rowStart) * outW + x) * 3;
       rgb[o] = clamp01((bgTopR + (bgBotR - bgTopR) * grad + gAdd) * vig);
       rgb[o + 1] = clamp01((bgTopG + (bgBotG - bgTopG) * grad + gAdd) * vig);
       rgb[o + 2] = clamp01((bgTopB + (bgBotB - bgTopB) * grad + gAdd) * vig);
@@ -501,7 +511,11 @@ export function renderFrameSoftware(
 
   // 2. Rasterize all 6 faces of each 3D box instance with Z-buffering, directional softbox shading and optional key-lamp shadows.
   const [lx, ly, lz] = KEY_LIGHT;
-  const shadowMap = buildShadowMap(floats, boxCount, params[20], params[21]);
+  let shadowMap = shadowMapCache.get(buf);
+  if (shadowMap === undefined) {
+    shadowMap = buildShadowMap(floats, boxCount, params[20], params[21]);
+    shadowMapCache.set(buf, shadowMap);
+  }
   const gbuf: ShadowGBuffer | null = shadowMap
     ? { depth: new Float32Array(pixelCount), face: new Int32Array(pixelCount).fill(-1), lamp: new Float32Array(pixelCount * 3), normals: [] }
     : null;
@@ -604,8 +618,8 @@ export function renderFrameSoftware(
         gbuf.normals.push(nx, ny, nz);
       }
       const deferredFace = gbuf ? gbuf.face : null;
-      rasterTriangle(rgb, zBuf, outW, outH, corners[0], corners[1], corners[2], faceR, faceG, faceB, shadeFactor, specAdd, atlas, uvx, uvy, uvw, uvh, hasTex, lighting, deferredFace);
-      rasterTriangle(rgb, zBuf, outW, outH, corners[0], corners[2], corners[3], faceR, faceG, faceB, shadeFactor, specAdd, atlas, uvx, uvy, uvw, uvh, hasTex, lighting, deferredFace);
+      rasterTriangle(rgb, zBuf, outW, rowStart, rowEnd, corners[0], corners[1], corners[2], faceR, faceG, faceB, shadeFactor, specAdd, atlas, uvx, uvy, uvw, uvh, hasTex, lighting, deferredFace);
+      rasterTriangle(rgb, zBuf, outW, rowStart, rowEnd, corners[0], corners[2], corners[3], faceR, faceG, faceB, shadeFactor, specAdd, atlas, uvx, uvy, uvw, uvh, hasTex, lighting, deferredFace);
     }
   }
 
@@ -616,10 +630,10 @@ export function renderFrameSoftware(
     const offX = params[2];
     const offY = params[3];
     const aspect = refW / refH;
-    for (let py = 0; py < outH; py++) {
+    for (let py = rowStart; py < rowEnd; py++) {
       const ndcY = 1 - ((py + 0.5) / outH) * 2;
       for (let px = 0; px < outW; px++) {
-        const idx = py * outW + px;
+        const idx = (py - rowStart) * outW + px;
         const face = gbuf.face[idx];
         if (face < 0) continue;
         // Invert the projection: screen position plus true camera depth gives the world point.
@@ -661,8 +675,8 @@ export function renderFrameSoftware(
     const halfDiag = Math.hypot(ow, oh) * 0.52;
     const minPx = Math.max(0, Math.floor(((ox - halfDiag) / refW) * outW));
     const maxPx = Math.min(outW - 1, Math.ceil(((ox + halfDiag) / refW) * outW));
-    const minPy = Math.max(0, Math.floor(((oy - halfDiag) / refH) * outH));
-    const maxPy = Math.min(outH - 1, Math.ceil(((oy + halfDiag) / refH) * outH));
+    const minPy = Math.max(rowStart, Math.floor(((oy - halfDiag) / refH) * outH));
+    const maxPy = Math.min(rowEnd - 1, Math.ceil(((oy + halfDiag) / refH) * outH));
 
     for (let py = minPy; py <= maxPy; py++) {
       const refY = ((py + 0.5) / outH) * refH;
@@ -683,7 +697,7 @@ export function renderFrameSoftware(
         }
         const mixA = sa * alpha;
         if (mixA <= 0) continue;
-        const o = (py * outW + px) * 3;
+        const o = ((py - rowStart) * outW + px) * 3;
         rgb[o] = rgb[o] + (sr * colR - rgb[o]) * mixA;
         rgb[o + 1] = rgb[o + 1] + (sg * colG - rgb[o + 1]) * mixA;
         rgb[o + 2] = rgb[o + 2] + (sb * colB - rgb[o + 2]) * mixA;
@@ -695,9 +709,9 @@ export function renderFrameSoftware(
   const cutFlash = params[15];
   const timeSec = params[12];
   const out = Buffer.allocUnsafe(pixelCount * 4);
-  for (let y = 0; y < outH; y++) {
+  for (let y = rowStart; y < rowEnd; y++) {
     for (let x = 0; x < outW; x++) {
-      const idx = y * outW + x;
+      const idx = (y - rowStart) * outW + x;
       const o3 = idx * 3;
       const o4 = idx * 4;
       let r = rgb[o3];
