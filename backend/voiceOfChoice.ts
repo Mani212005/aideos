@@ -5,13 +5,16 @@
  * such as "vcd:voice_abc:auto", "kokoro:af_heart" or "aura-asteria-en") to say whether it is the voice
  * of choice. It stays pure (no Node imports) so the design check and any test can use it.
  * Inputs and outputs: a recorded ttsBackend string and an environment -> a narrator kind, a yes or no, or a design finding message.
- * Used by: backend/designCheck/designCheck.ts, backend/voiceOfChoice.test.ts.
+ * Used by: backend/designCheck/designCheck.ts, backend/ownVoice.ts, backend/voiceOfChoice.test.ts.
  */
 
 import { environment } from "./env";
 
 /** The one speech backend that speaks with the owner's cloned voice. */
 export const VOICE_OF_CHOICE_BACKEND = "vcd";
+
+/** The narrator a narration.json records when the owner recorded the voice in the Voice Booth. */
+export const OWN_RECORDING = "own-recording";
 
 /** Environment switch that lets a run keep another narrator; only the captain may say to set it. */
 export const OTHER_VOICE_OVERRIDE_ENV = "AIDEOS_ALLOW_OTHER_VOICE";
@@ -28,9 +31,9 @@ export function narratorKind(ttsBackend: unknown): string {
   return ttsBackend.trim().toLowerCase().split(/[:|-]/)[0];
 }
 
-// True when a recorded narrator is the owner's cloned voice.
+// True when a recorded narrator is the owner: the cloned voice or an own recording.
 export function isVoiceOfChoiceNarrator(ttsBackend: unknown): boolean {
-  return narratorKind(ttsBackend) === VOICE_OF_CHOICE_BACKEND;
+  return narratorKind(ttsBackend) === VOICE_OF_CHOICE_BACKEND || ttsBackend === OWN_RECORDING;
 }
 
 // True when the environment explicitly lets this run keep a narrator other than the voice of choice.

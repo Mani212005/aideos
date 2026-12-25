@@ -393,6 +393,14 @@ recorded narration (`backend/pipeline/recordedNarration.ts`). Synthesizing again
 voice and move every cue a hand-built design was timed to. Edit the script or `force: ["narrate"]`
 to re-narrate deliberately.
 
+**The owner's own recording (2026-12-25 decision).** A narration recorded in the Voice Booth and attached with "Use for
+<film>" is never replaced by another voice on a rerun, whatever synthesizer setting, `--no-resume` or `force` is passed.
+`produceAudioPipeline` is the one place that decides it (`keptOwnNarration` in `backend/audio.ts`, `backend/ownVoice.ts`), so
+every caller keeps it. `voice-booth/own-voice.json` remembers which part of which take speaks each line. An unchanged script
+uses the take sample for sample. A changed line stops the run and is named; a take of only that line is joined into the old
+recording inside the pauses. Leaving out whole sentences needs no new recording. A Short cut from the film is spoken by the
+same recording. The Studio's voice button asks before it replaces the recording, and keeps a copy.
+
 By default a narrate record that carries a fingerprint is trusted: a changed `--tts`, `--voice`,
 `--speed` or `--language` re-synthesizes. The request option `keepRecordedNarration` (default false)
 widens the keep to a finished (`done`) narrate record stamped by another synthesizer, so the package's

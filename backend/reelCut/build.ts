@@ -9,7 +9,7 @@ import { parseFilm, type Film, type OverlayClip, type VideoClip } from "../../sr
 import { buildTimeline } from "../../src/dl/camera";
 import { carryCaptionPlacement } from "../../src/dl/captionPlacement";
 import { deliveryTimeline, DELIVERY_CONFIG } from "../../src/dl/delivery";
-import { produceAudioPipeline, type ProduceAudioResult } from "../audio";
+import { keptOwnNarration, produceAudioPipeline, type ProduceAudioResult } from "../audio";
 import { readNarrationVoice, type LineSynthesizer } from "../endCard/voice";
 import { checkFilmDesign, narratorContext, MAX_CAMERA_PAN_ACCEL_WIDTHS, MAX_CAMERA_PAN_WIDTHS, MAX_CAMERA_ZOOM_STEP, type DesignFinding } from "../designCheck/designCheck";
 import { checkDesignAgainstLook, resolveDesignCharacters } from "../designSpec/build";
@@ -269,14 +269,15 @@ export async function buildReel(slug: string, options: { synthesize?: LineSynthe
     const report = checkReelCut(raw, loadReelContext(slug), reelBudgetFor(long));
     if (!report.ok) throw new Error(formatReelReport(report));
     const cut = reelCutSchema.parse(raw);
+    const own = await keptOwnNarration(pkg, cut.shots.flatMap((entry) => ("drop" in entry ? [] : [entry.narration])), "short");
     const voice = readNarrationVoice(pkg);
-    if (!voice) throw new Error("the long narration's voice and speed are unknown; regenerate the long narration before building its reel");
+    if (!own && !voice) throw new Error("the long narration's voice and speed are unknown; regenerate the long narration before building its reel");
     const script = cut.shots.flatMap((entry) => "drop" in entry ? [] : [`## ${entry.id}\n[NARRATION]\n${entry.narration}\n`]).join("\n");
-    options.onProgress?.("narrating the reel in the long cut's voice and speed");
+    options.onProgress?.(own ? "cutting the reel's narration from the owner's recording" : "narrating the reel in the long cut's voice and speed");
     const dir = path.join(pkg, "reel");
     fs.mkdirSync(dir, { recursive: true });
-    const narration = await (options.synthesize ?? produceAudioPipeline)(script, dir, {
-      backend: voice.backend, ...(voice.voice ? { voice: voice.voice } : {}), ...(voice.speed ? { speed: voice.speed } : {}),
+    const narration = own ?? await (options.synthesize ?? produceAudioPipeline)(script, dir, {
+      backend: voice!.backend, ...(voice!.voice ? { voice: voice!.voice } : {}), ...(voice!.speed ? { speed: voice!.speed } : {}),
     });
     fs.writeFileSync(path.join(dir, "narration.json"), JSON.stringify(narration, null, 2) + "\n");
     const measuredShots = cut.shots.flatMap((entry) => "drop" in entry ? [] : [entry]);

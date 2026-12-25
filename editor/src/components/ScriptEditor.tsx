@@ -323,6 +323,8 @@ export function ScriptEditor({
     type: "success" | "error" | "info";
     text: string;
   } | null>(null);
+  /** Why the server asks first: the film is spoken by the owner's own recording. */
+  const [askToReplace, setAskToReplace] = useState<string | null>(null);
 
   // Agent Directing Directive & Prompt state
   const [agentDirective, setAgentDirective] = useState<{
@@ -751,7 +753,8 @@ export function ScriptEditor({
   /**
    * Synthesizes ONLY the spoken dialogue lines from the screenplay into a studio-grade .wav audio file.
    */
-  const handleGenerateVoiceover = async () => {
+  const handleGenerateVoiceover = async (replaceOwnRecording = false) => {
+    setAskToReplace(null);
     if (!script.trim()) {
       setStatusMsg({
         type: "error",
@@ -772,9 +775,15 @@ export function ScriptEditor({
           script,
           voice: selectedVoice,
           projectId: film.id,
+          ...(replaceOwnRecording ? { replaceOwnRecording } : {}),
         }),
       });
       const data = await res.json();
+      if (res.status === 409 && data.code === "own_recording") {
+        setStatusMsg(null);
+        setAskToReplace(data.error);
+        return;
+      }
       if (!res.ok) throw new Error([data.error || "Voice synthesis failed", data.detail].filter(Boolean).join(" "));
 
       setAudioUrl(data.audioSrc);
@@ -947,7 +956,7 @@ export function ScriptEditor({
           </Button>
 
           <Button
-            onClick={handleGenerateVoiceover}
+            onClick={() => void handleGenerateVoiceover()}
             disabled={readOnly || generating || loading || !script.trim()}
             tone="primary"
           >
@@ -1063,6 +1072,18 @@ export function ScriptEditor({
       )}
 
       {/* Status banner */}
+      {askToReplace && (
+        <div role="alert" data-testid="ask-replace-recording" className="mt-4 flex flex-wrap items-center gap-3 border border-line bg-info/25 p-3 text-xs font-medium text-ink">
+          <span className="min-w-0 flex-1 basis-64">{askToReplace}</span>
+          <Button size="sm" tone="primary" onClick={() => setAskToReplace(null)}>
+            Keep my recording
+          </Button>
+          <Button size="sm" tone="ghost" onClick={() => void handleGenerateVoiceover(true)}>
+            Replace it with {selectedVoiceLabel}
+          </Button>
+        </div>
+      )}
+
       {statusMsg && (
         <div
           className={`mt-4 p-3 border text-xs font-medium flex items-center justify-between transition-all ${

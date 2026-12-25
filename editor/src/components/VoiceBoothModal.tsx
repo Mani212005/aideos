@@ -66,6 +66,15 @@ interface ProcessedTake {
   };
 }
 
+/** A line of the script the owner's recording does not have yet. */
+interface LineToRecord {
+  line: number;
+  text: string;
+  why: string;
+  /** Set for a line of the Short's own cut. */
+  short?: true;
+}
+
 /** Result returned from POST /api/voice-booth/attach. */
 interface AttachResult {
   filmId: string;
@@ -74,7 +83,9 @@ interface AttachResult {
   attachedPath: string;
   alreadyAttached: boolean;
   keptPreviousPath: string | null;
-  captions: { status: "saved" | "kept" | "out-of-date"; wordCount?: number; message: string };
+  captions: { status: "retimed" | "saved" | "kept" | "out-of-date" | "waiting"; wordCount?: number; message: string };
+  /** The film keeps its voice until these lines are recorded too. */
+  linesToRecord?: LineToRecord[];
 }
 
 /** Minimal browser Web Speech API interface for hands-free live voice tracking. */
@@ -191,6 +202,7 @@ export function VoiceBoothModal({
   const [compareMode, setCompareMode] = useState<"master" | "raw">("master");
   const [attachedByTake, setAttachedByTake] = useState<Record<string, AttachResult>>({});
   const [inUse, setInUse] = useState<{ long: ProcessedTake | null; short: ProcessedTake | null }>({ long: null, short: null });
+  const [linesToRecord, setLinesToRecord] = useState<LineToRecord[]>([]);
   const [attachingTakeId, setAttachingTakeId] = useState<string | null>(null);
 
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
@@ -230,14 +242,21 @@ export function VoiceBoothModal({
     setMicError(null);
     setCompareMode("master");
     setCadencePaused(false);
+    setLinesToRecord([]);
+    void fetch(`/api/voice-booth/lines?filmId=${encodeURIComponent(filmId)}`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data: { linesToRecord?: LineToRecord[] } | null) => setLinesToRecord(data?.linesToRecord ?? []))
+      .catch(() => {
+        // The hosted preview has no Booth routes; the run itself still names the lines.
+      });
     if (initialScript.trim()) {
       setScriptText(initialScript);
       setDecks(splitScriptIntoDecks(initialScript));
     } else {
       void fetch(`/api/scripts/${encodeURIComponent(filmId)}`)
         .then((r) => (r.ok ? r.json() : null))
-        .then((data: { content?: string } | null) => {
-          const text = typeof data?.content === "string" ? data.content : "";
+        .then((data: { script?: string } | null) => {
+          const text = typeof data?.script === "string" ? data.script : "";
           setScriptText(text);
           if (text.trim()) setDecks(splitScriptIntoDecks(text));
         })
@@ -517,15 +536,23 @@ export function VoiceBoothModal({
         const res = await fetch("/api/voice-booth/attach", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ filmId, takeId: take.takeId }),
+          body: JSON.stringify({ filmId, takeId: take.takeId, ...(take.takeKind === "long" && take.source === "recording" ? { script: scriptText } : {}) }),
         });
         const data = (await res.json()) as AttachResult & { error?: string };
         if (!res.ok) throw new Error(data.error || "Could not attach the take.");
         setAttachedByTake((prev) => ({ ...prev, [take.takeId]: data }));
+        if (take.takeKind === "long") setLinesToRecord(data.linesToRecord ?? []);
+        if (data.linesToRecord?.length) {
+          onNotify("warn", `${filmName} keeps its voice for now: ${data.linesToRecord.length === 1 ? "one line still needs" : `${data.linesToRecord.length} lines still need`} your recording.`);
+          return;
+        }
         setInUse((prev) => ({ ...prev, [take.takeKind]: take }));
+        const timed = data.captions.status === "retimed" || data.captions.status === "kept";
         onNotify(
-          data.captions.status === "kept" ? "success" : "warn",
-          data.captions.status === "kept"
+          timed ? "success" : "warn",
+          data.captions.status === "retimed"
+            ? `${filmName} now speaks in your recording and is timed to it.`
+            : data.captions.status === "kept"
             ? `${filmName} now uses the cleaned narration. Its timing is unchanged, so captions still match.`
             : data.captions.status === "saved"
               ? `${filmName} now uses this take. Word timings saved; re-time or rebuild the film so its captions match.`
@@ -537,8 +564,19 @@ export function VoiceBoothModal({
         setAttachingTakeId(null);
       }
     },
-    [filmId, filmName, onNotify],
+    [filmId, filmName, onNotify, scriptText],
   );
+
+  // Puts only the lines that still need the owner's voice on the teleprompter.
+  const recordOnly = useCallback((lines: LineToRecord[]) => {
+    const script = lines.map(({ text }) => `[NARRATION] ${text}`).join("\n\n");
+    setScriptText(script);
+    setDecks(splitScriptIntoDecks(script));
+    setActiveWordIndex(0);
+    lastScrolledLineRef.current = -1;
+    setLongTake(null);
+    setStep("record-long");
+  }, []);
 
   // Starts full-bandwidth 48 kHz studio mic capture with VU meter, room-noise check, and live voice tracking.
   const startRecording = useCallback(async () => {
@@ -754,6 +792,26 @@ export function VoiceBoothModal({
 
         {/* Body */}
         <div className="min-h-0 flex-1 overflow-y-auto p-6">
+          {linesToRecord.length > 0 && step !== "record-long" && step !== "record-short" && (
+            <div data-testid="vb-lines-to-record" className="mb-5 flex flex-wrap items-start justify-between gap-3 rounded-xl border border-line bg-paper-2 p-4">
+              <div className="min-w-0 flex-1 basis-64">
+                <p className="text-sm font-semibold text-ink">
+                  {linesToRecord.length === 1 ? "One line still needs your voice." : `${linesToRecord.length} lines still need your voice.`} The rest of your recording stays as it is.
+                </p>
+                <ul className="mt-2 flex flex-col gap-1.5 text-xs text-ink">
+                  {linesToRecord.map(({ line, text, why, short }) => (
+                    <li key={`${short ? "short" : "film"}-${line}`}>
+                      <span className="font-semibold">{short ? "Short, line" : "Line"} {line}</span> {why}: {text}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+              <Button tone="primary" disabled={readOnly || processing} onClick={() => recordOnly(linesToRecord)}>
+                <Mic className="h-4 w-4" />
+                <span>{linesToRecord.length === 1 ? "Record this line" : "Record these lines"}</span>
+              </Button>
+            </div>
+          )}
           {step === "setup" && (
             <div className="flex flex-col gap-5">
               <div className="flex flex-col gap-2">
@@ -1111,8 +1169,10 @@ export function VoiceBoothModal({
                   }
                   return (
                     <div data-testid="vb-attached" className="flex flex-col gap-1.5 text-xs text-ink">
-                      <p className="font-semibold text-success">
-                        {attached.alreadyAttached
+                      <p className={attached.linesToRecord?.length ? "font-semibold text-ink" : "font-semibold text-success"}>
+                        {attached.linesToRecord?.length
+                          ? `Your lines are kept. ${filmName} still has its earlier voice.`
+                          : attached.alreadyAttached
                           ? `${filmName} already uses this take (${attached.attachedPath}).`
                           : `${filmName} now uses this take as ${attached.attachedPath}.`}
                       </p>
@@ -1121,9 +1181,11 @@ export function VoiceBoothModal({
                           Earlier narration kept in <span className="font-mono">{attached.keptPreviousPath}</span>.
                         </p>
                       )}
-                      <p role="alert" className="font-semibold text-warn">
-                        {attached.captions.message}
-                      </p>
+                      {!attached.linesToRecord?.length && (
+                        <p role="alert" className={attached.captions.status === "retimed" ? "text-ink" : "font-semibold text-warn"}>
+                          {attached.captions.message}
+                        </p>
+                      )}
                     </div>
                   );
                 })()}

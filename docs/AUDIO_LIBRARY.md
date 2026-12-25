@@ -178,4 +178,11 @@ recognition, or starts one. The film is changed only when the words are ready. A
 aside, and the recognition stops when the Studio stops. When recognition fails, the captions are reported as out of date with
 the reason, and the next "Use for <film>" tries again.
 
+When the take speaks the film's script, "Use for <film>" also times the film to it: `narration.json`, word times, captions,
+scene lengths, and the design built again so artwork and effects land on the spoken words. A line that is missing, cut off or
+said twice is heard once more on its own. If it is still wrong, or a line is not in the take, the film keeps its earlier voice,
+the good lines are kept, and the Booth names the lines and offers "Record this line". See "The owner's own recording" in
+[Production pipeline](PRODUCTION_PIPELINE.md). Lines that are not English cannot be compared: they are placed between their
+neighbours by length and shown as not checked.
+
 Narration made by a speech engine keeps its own cleanup setting; see [Natural narration](NATURAL_NARRATION.md).

@@ -13,6 +13,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { produceAudioPipeline, type ProduceAudioOptions, type ProduceAudioResult } from "../audio";
+import { ownVoiceState } from "../ownVoice";
 import type { TimedWord } from "../pcm";
 import type { TtsBackendName } from "../tts";
 import type { VcdLanguagePreference } from "../vcdClient";
@@ -174,7 +175,9 @@ export async function ensureEndCardVoice(
   } else {
     const pkgDir = resolvePackageDir(slug);
     const voice = readNarrationVoice(pkgDir);
-    if (!voice) {
+    if (ownVoiceState(pkgDir)) {
+      outcome = silent(film, "The film is spoken by your own recording, so its end card stays silent instead of speaking in another voice.");
+    } else if (!voice) {
       outcome = film.endCardVoice
         ? { film, state: "spoken", changed: false }
         : silent(film, `Generate end card line: videos/${slug} was narrated before its voice was recorded, so the end card stays silent rather than use a voice that does not match. Re-run the narrate stage to give it the spoken line.`);
