@@ -13,7 +13,7 @@ import { compileScene, type CompiledEntity, type CompiledScene } from "../../src
 import { buildTimeline } from "../../src/dl/camera";
 import { parseSvgDocument, type SvgNode } from "../../src/dl/scene/svgDocument";
 import { elementOpacity, VISIBLE_OPACITY_MIN } from "../../src/dl/scene/visibility";
-import { hasOwnSettings } from "../../src/dl/productionControls";
+import { flatGroundAllowed } from "../../src/dl/productionControls";
 import { BACKGROUND_THEMES, PALETTE } from "../../src/dl/tokens";
 import { resolveRepoAssetPath } from "../videoPackageLoader";
 import type { RgbaImage } from "../pictures/png";
@@ -510,8 +510,8 @@ export function checkPictureResolution(scene: Scene, compiled: CompiledScene, fo
   return findings;
 }
 
-/** The paints an SVG ground draws with (each drawn element's fill and stroke, inherited, "url(...)" for a gradient), or null when the file cannot be read. */
-function svgGroundPaints(svgSource: string): Set<string> | null {
+/** The paints an SVG ground draws with (each drawn element's fill and stroke, inherited, "url(...)" for a gradient) at `minOpacity` or more, or null when the file cannot be read. */
+function svgGroundPaints(svgSource: string, minOpacity = 0): Set<string> | null {
   const file = resolveRepoAssetPath(svgSource);
   let doc;
   try {
@@ -520,18 +520,20 @@ function svgGroundPaints(svgSource: string): Set<string> | null {
     return null;
   }
   const paints = new Set<string>();
-  const visit = (node: SvgNode, fill: string, stroke: string) => {
+  const opacityOf = (node: SvgNode, name: string) => Number.parseFloat(styleValue(node, name) ?? "1");
+  const visit = (node: SvgNode, fill: string, stroke: string, above: number) => {
     if (NON_DRAWING_TAGS.has(node.tag) || node.attrs.display === "none" || node.attrs.visibility === "hidden") return;
     const ownFill = (styleValue(node, "fill") ?? fill).trim().toLowerCase();
     const ownStroke = (styleValue(node, "stroke") ?? stroke).trim().toLowerCase();
+    const opacity = above * opacityOf(node, "opacity");
     if (node.children.length === 0 && node.tag !== "g" && node.tag !== "svg") {
-      if (ownFill !== "none" && ownFill !== "transparent") paints.add(ownFill);
-      if (ownStroke !== "none" && ownStroke !== "transparent") paints.add(ownStroke);
+      if (ownFill !== "none" && ownFill !== "transparent" && opacity * opacityOf(node, "fill-opacity") >= minOpacity) paints.add(ownFill);
+      if (ownStroke !== "none" && ownStroke !== "transparent" && opacity * opacityOf(node, "stroke-opacity") >= minOpacity) paints.add(ownStroke);
       return;
     }
-    for (const child of node.children) visit(child, ownFill, ownStroke);
+    for (const child of node.children) visit(child, ownFill, ownStroke, opacity);
   };
-  for (const child of doc.children) visit(child, "#000000", "none");
+  for (const child of doc.children) visit(child, "#000000", "none", 1);
   return paints;
 }
 
@@ -586,7 +588,28 @@ function unmeasurable(ground: EnvironmentAsset, why: string): DesignFinding {
   return { rule: "ground", severity: "error", where: ground.assetId, message: `ground cannot be measured: ${why}, so it cannot be shown to be a textured ground; fix or replace the ground file and rebuild.` };
 }
 
-const CHOOSE_GROUND = 'choose the ground of this film in design/design.json: `background: { "file": "visuals/<ground>.svg" }`, `{ "picture": "<id>" }`, or `{ "plain": "<why>" }` for one flat colour; then `aideos design build`';
+/** What a film that may stand on any ground is told when it has none. */
+const CHOOSE_GROUND = 'choose the ground of this film in design/design.json: `background: { "file": "visuals/<ground>.svg" }`, `{ "picture": "<id>" }`, or `{ "plain": "<why>" }` for the bare near-black canvas; then `aideos design build`';
+
+// Finds what is wrong with a ground that may be flat: nobody chose it, it cannot be read, or it paints nothing solid.
+function unchosenGround(ground: EnvironmentAsset): DesignFinding[] {
+  const error = (message: string): DesignFinding[] => [{ rule: "ground", severity: "error", where: ground.assetId, message }];
+  const seeThrough = `ground lets the bare canvas show through everywhere; ${CHOOSE_GROUND}.`;
+  if (ground.raster) {
+    const image = loadPicture(ground.raster);
+    if (!image) return error("the ground picture is missing or does not match its recorded sha256; store it again with `aideos pictures add` and rebuild.");
+    let alpha = 0;
+    for (let i = 3; i < image.rgba.length; i += 4) alpha += image.rgba[i];
+    return alpha / (image.width * image.height * 255) < PICTURE_THRESHOLDS.groundOpacityMin ? error(seeThrough) : [];
+  }
+  const source = ground.svgSource ?? "";
+  if (source.endsWith(`/${DEFAULT_BACKGROUND_FILE}`)) {
+    return error(`the film stands on ${DEFAULT_BACKGROUND_FILE}, the file the design build writes when nobody chose a ground; ${CHOOSE_GROUND}.`);
+  }
+  const paints = svgGroundPaints(source, PICTURE_THRESHOLDS.groundOpacityMin);
+  if (!paints) return error(`the ground file ${source} cannot be read; fix it and rebuild.`);
+  return paints.size ? [] : error(seeThrough);
+}
 
 /**
  * The ground rule: every scene film stands on its own textured ground, kept the same for the whole film. It fails a
@@ -602,14 +625,15 @@ export function checkGround(film: Film, scene: Scene, compiled: CompiledScene | 
   if (film.videoClips?.length) return [];
   const t = PICTURE_THRESHOLDS;
   const ground = scene.background as EnvironmentAsset | undefined;
-  const flatIsFine = hasOwnSettings(film.production);
+  const flatIsFine = flatGroundAllowed(film.production);
   const fix = flatIsFine ? CHOOSE_GROUND : "give the film its own textured ground: either declare a plate picture of a physical material (stone, paper, wood, cloth, brushed metal) with fine, low-contrast texture in design/design.json (`background: { \"picture\": \"<id>\" }`, store it with `aideos pictures add`, then `aideos design build`), or draw a textured SVG ground (`background: { \"file\": \"visuals/<ground>.svg\" }`) and rebuild; if this film really must stay plain, declare `background: { \"plain\": \"<one-line reason>\" }`; this is the delivery gate's ground check (backend/deliveryGround.ts)";
   if (!ground) return [{ rule: "ground", severity: "error", where: "scene.background", message: `scene has no ground, so the film renders on the bare canvas colour; ${fix}.` }];
   const findings: DesignFinding[] = [];
-  if (ground.raster) {
+  if (flatIsFine) findings.push(...unchosenGround(ground));
+  else if (ground.raster) {
     const image = loadPicture(ground.raster);
     if (!image) findings.push(unmeasurable(ground, "its plate file is missing or does not match its recorded sha256"));
-    else if (!flatIsFine) {
+    else {
       const texture = plateTexture(image, canvasChannels(film));
       if (texture < t.plateTextureMin) findings.push({ rule: "ground", severity: "error", where: ground.assetId, message: `plate is flat: its fine texture measures ${texture.toFixed(2)} grey levels (at least ${t.plateTextureMin}), so it reads as a plain slate; regenerate it with fine physical material texture (grain, fibre, weave or stone) at low contrast across the whole surface, with no marks that read as text.` });
     }
@@ -619,8 +643,8 @@ export function checkGround(film: Film, scene: Scene, compiled: CompiledScene | 
     else if (paints.size <= 1) {
       const isDefault = ground.svgSource.endsWith(`/${DEFAULT_BACKGROUND_FILE}`);
       const what = isDefault ? `the default canvas (${DEFAULT_BACKGROUND_FILE}, which the design build writes when a design names no background)` : `one flat ${paints.size ? [...paints][0] : "empty"} fill`;
-      if (isDefault || !flatIsFine) findings.push({ rule: "ground", severity: "error", where: ground.assetId, message: `ground is ${what}: a plain slate with no texture; ${fix}.` });
-    } else if (!flatIsFine) {
+      findings.push({ rule: "ground", severity: "error", where: ground.assetId, message: `ground is ${what}: a plain slate with no texture; ${fix}.` });
+    } else {
       // A code-drawn ground is drawn into pixels at its on-screen size (the long cut at camera zoom 1) and held to the plate's floor.
       const texture = svgGroundTexture(ground, canvasChannels(film));
       if (texture === null) findings.push(unmeasurable(ground, "its SVG cannot be drawn into pixels"));

@@ -95,6 +95,11 @@ export function boundTheme(film: { theme?: { background?: string; accent?: strin
   return { background: film?.theme?.background ?? DEFAULT_PROJECT_THEME_ID, accent };
 }
 
+/** True when somebody chose the film's theme. Every film is given the default one, so that one counts only when it is bound. */
+export function themeWasChosen(film: { theme?: { background?: string; accent?: string; accentChosen?: boolean } }): boolean {
+  return boundTheme(film) !== null || (film.theme?.background ?? DEFAULT_PROJECT_THEME_ID) !== DEFAULT_PROJECT_THEME_ID;
+}
+
 /** Compares two #rrggbb colours ignoring case. */
 export function sameColour(a: string, b: string): boolean {
   return a.toUpperCase() === b.toUpperCase();

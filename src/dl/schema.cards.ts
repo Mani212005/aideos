@@ -20,7 +20,7 @@ export const GROUND_CARDS = {
     goodFor: "glowing diagrams, code, night scenes, one bright object in the dark",
     notFor: "warm, daylight, historical or children's stories; most earlier films already look like this",
     use: "approve the Canvas style, or film.theme.background", reach: "film", direction: "canvas",
-    limits: "It draws no texture.",
+    limits: "It draws no texture. A film with drawings in visuals/ still names its own `background` in design.json.",
   },
   "paper-white": {
     id: "ground/paper-white", name: "Paper white",
@@ -127,7 +127,7 @@ export const SCHEMA_CARDS: readonly ToolCard[] = [
     does: "Source Serif 4 in italic: a printed, literary voice.",
     goodFor: "letters, history, literature, spooky or personal stories, one quoted line", notFor: "long passages, code, tables",
     use: 'font-family="Source Serif 4" on the text of a drawing in visuals/*.svg; formula cards use it by themselves', reach: "film", direction: "canvas",
-    limits: "Italic only, in one weight, and only Latin letters.",
+    limits: "Italic only, in one weight, and only Latin letters. Leave font-style out: the renderer refuses it.",
   },
   {
     id: "type/none", name: "No words on screen",

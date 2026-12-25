@@ -38,7 +38,7 @@ import {
   MAX_CAMERA_CONTINUOUS_MOVE_SECONDS,
   CAMERA_ZOOM_STEP_CEILING,
 } from "../../src/dl/scene/cameraTrack";
-import { parseSvgDocument, walkSvgNodes } from "../../src/dl/scene/svgDocument";
+import { parseSvgDocument, svgTypefaces, walkSvgNodes } from "../../src/dl/scene/svgDocument";
 import { validateSceneWithNodeAssets } from "../scene/validateSceneNode";
 import { narrationSupportsVisual, numbersIn } from "../shotVisualCues";
 import type { ShotVisual } from "../jev";
@@ -52,8 +52,9 @@ import type { TimedWord } from "../pcm";
 import { resolveCue } from "../designSpec/cues";
 import { checkThreeStage } from "./threeStage";
 import { checkSoundtrack } from "./soundtrack";
-import { TYPEFACES } from "../../src/dl/tokens";
+import { SERIF, TYPEFACES } from "../../src/dl/tokens";
 import { checkPictures } from "./pictures";
+import { styleValue } from "./svgBounds";
 import { checkPictureComposition } from "./pictureComposition";
 import { chosenVoiceFinding, otherVoiceOverrideActive, voiceOfChoiceFinding } from "../voiceOfChoice";
 import { attachedRecording } from "../audio/voiceBooth/attachedTake";
@@ -150,7 +151,9 @@ function checkAsset(asset: EnvironmentAsset, accent: string | undefined, chosenA
   }
   const forbidden = new Set<string>();
   let embeddedRaster = false;
+  let fontStyle = styleValue({ attrs: doc.rootAttrs }, "font-style") !== undefined;
   walkSvgNodes(doc, (node) => {
+    if (styleValue(node, "font-style") !== undefined) fontStyle = true;
     if (FORBIDDEN_TAGS.has(node.tag)) forbidden.add(node.tag);
     // A raster hidden inside SVG artwork slips past the palette rule and the native renderer refuses it.
     if (node.tag === "image" || Object.entries(node.attrs).some(([name, value]) => /^(href|xlink:href|src|style)$/.test(name) && /data:image\//i.test(value))) embeddedRaster = true;
@@ -161,14 +164,15 @@ function checkAsset(asset: EnvironmentAsset, accent: string | undefined, chosenA
       if (name === "style" && /(transition|animation)\s*:/i.test(value)) {
         findings.push({ rule: "static-art", severity: "error", where, message: `<${node.tag}> declares CSS motion; move it into an animation clip.` });
       }
-      if (name === "font-family" || (name === "style" && /font-family/i.test(value))) {
-        const family = (name === "style" ? value.replace(/.*font-family\s*:\s*([^;]+).*/i, "$1") : value).split(",")[0].replace(/["']/g, "").trim();
-        if (family && !TYPEFACES.some((face) => face.toLowerCase() === family.toLowerCase())) {
-          findings.push({ rule: "typography", severity: "error", where, message: `uses the typeface "${family}", which aideos does not ship, so it cannot be drawn. Use one of ${TYPEFACES.join(", ")}, or draw the words as shapes.` });
-        }
-      }
     }
   });
+  for (const family of svgTypefaces(doc)) {
+    if (TYPEFACES.some((face) => face.toLowerCase() === family.toLowerCase())) continue;
+    findings.push({ rule: "typography", severity: "error", where, message: `uses the typeface "${family}", which aideos does not ship, so it cannot be drawn. Use one of ${TYPEFACES.join(", ")}, or draw the words as shapes.` });
+  }
+  if (fontStyle) {
+    findings.push({ rule: "typography", severity: "error", where, message: `sets font-style, which the renderer refuses. Leave it out: ${SERIF} is italic by itself, and the other typefaces are upright.` });
+  }
   for (const tag of forbidden) {
     findings.push({ rule: "static-art", severity: "error", where, message: `contains <${tag}>; assets are static and motion is authored as clips.` });
   }

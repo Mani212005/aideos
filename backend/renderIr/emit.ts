@@ -10,7 +10,7 @@ import { validateSvgTimeline, applySvgEasing, type SvgAnimationClip, type SvgEas
 import { compileCameraTrack } from "../../src/dl/scene/cameraTrack";
 import { compileScene } from "../../src/dl/scene/compile";
 import { parseHeadline } from "../../src/dl/headline";
-import { parseSvgDocument, collectSvgElementIds } from "../../src/dl/scene/svgDocument";
+import { parseSvgDocument, collectSvgElementIds, svgTypefaces } from "../../src/dl/scene/svgDocument";
 import { buildTimeline, shotAt, type TimedShot } from "../../src/dl/camera";
 import { deliveryTimeline, DELIVERY_CONFIG, type CardWord } from "../../src/dl/delivery";
 import { getEndCardLayout, subscribePressFrame } from "../../src/dl/endCardLayout";
@@ -417,7 +417,7 @@ const SERIF_BLOCKS = new Set(["Math", "Distribution", "MatrixGrid", "VectorSpace
 /** Whether a card or the scene art of the film sets text in the italic serif, so its font asset is declared (and measured). */
 function usesSerif({ film, svgSources }: Pick<EmitInput, "film" | "svgSources">): boolean {
   return film.shots.some((shot) => shot.blocks.some((block) => SERIF_BLOCKS.has(block.c))) ||
-    Object.values(svgSources).some((source) => source.toLowerCase().includes(SERIF.toLowerCase()));
+    Object.values(svgSources).some((source) => /font-family/i.test(source) && [...svgTypefaces(parseSvgDocument(source))].some((name) => name.toLowerCase() === SERIF.toLowerCase()));
 }
 
 /** Ease-out-expo progress through `[from, from + duration]` at a frame (motionHooks.ts `useProgress`). */

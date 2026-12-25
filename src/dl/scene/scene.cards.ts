@@ -64,9 +64,10 @@ export const SCENE_CARDS: readonly ToolCard[] = [
   },
   {
     id: "ground/plain", name: "Plain ground on purpose",
-    does: "One flat colour, chosen and explained.",
+    does: "The bare near-black canvas, chosen and explained.",
     goodFor: "strict typography, product films, emptiness that means something", notFor: "a film that simply has no ground yet",
     use: 'background { "plain": "<why>" } in design.json', reach: "film", direction: "canvas",
+    limits: "For any other flat colour, use your own backdrop with one rectangle in it.",
   },
   {
     id: "motion/svg-clips", name: "Animated drawings",

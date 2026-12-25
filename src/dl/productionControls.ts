@@ -39,6 +39,11 @@ export function hasOwnSettings(controls: { tempo?: string } | undefined): boolea
   return controls?.tempo !== undefined;
 }
 
+// True for a film that may stand on a flat ground: it has settings of its own, and they do not ask for texture.
+export function flatGroundAllowed(controls: { tempo?: string; background?: unknown } | undefined): boolean {
+  return hasOwnSettings(controls) && controls?.background !== "textured";
+}
+
 export const productionControlsSchema = z.strictObject({
   ...ruleSettingsShape,
   direction: filmDirectionSchema.optional(),

@@ -12,7 +12,8 @@
  */
 
 import type { Film } from "../src/dl/schema";
-import { filmDirection, hasOwnSettings } from "../src/dl/productionControls";
+import { filmDirection, flatGroundAllowed } from "../src/dl/productionControls";
+import { themeWasChosen } from "../src/projectTheme";
 import type { DeliveryFormat } from "../src/dl/delivery";
 import { compileScene } from "../src/dl/scene/compile";
 import { BACKGROUND_THEMES } from "../src/dl/tokens";
@@ -50,7 +51,9 @@ export function groundGaps(film: Film, format: DeliveryFormat): DeliveryGap[] {
   if (declaredPlainGround(film)) return [];
   const scene = film.scene;
   if (!scene) {
-    if (film.theme?.background && hasOwnSettings(film.production)) return [];
+    if (flatGroundAllowed(film.production)) {
+      return themeWasChosen(film) ? [] : [gap("stands on the default theme, and nobody chose it. Let the owner approve a style (aideos approval), pick another theme in the Studio Look lens, or design a scene with a ground of its own.")];
+    }
     const themeId = film.theme?.background ?? "paper-white";
     const theme = BACKGROUND_THEMES[themeId];
     if (theme && TEXTURED_THEME_GRIDS.has(theme.gridType)) return [];
@@ -62,7 +65,7 @@ export function groundGaps(film: Film, format: DeliveryFormat): DeliveryGap[] {
   } catch (err) {
     return [gap(`has a scene that does not compile, so its ground cannot be checked (${err instanceof Error ? err.message.slice(0, 200) : String(err)}); run "aideos design check ${film.id}".`)];
   }
-  return checkGround(film, scene, compiled, [format]).filter((f) => f.severity === "error").map((f) => gap(`has no ${hasOwnSettings(film.production) ? "" : "textured "}ground (${f.where}): ${f.message}`));
+  return checkGround(film, scene, compiled, [format]).filter((f) => f.severity === "error").map((f) => gap(`has no ${flatGroundAllowed(film.production) ? "" : "textured "}ground (${f.where}): ${f.message}`));
 }
 
 // Throws a DeliveryRefusedError when any cut is missing music, sound effects, the end card or its own textured ground.

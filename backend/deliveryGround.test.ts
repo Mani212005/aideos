@@ -208,5 +208,16 @@ test("2026-12-25: a film with its own settings may stand on any ground its desig
   assert.match(refusals(), /the bare canvas colour shows through it/);
   sceneOf(film).background.opacity = 1;
   flat("canvas.svg");
-  assert.match(refusals(), /ground is the default canvas[\s\S]*choose the ground of this film/);
+  assert.match(refusals(), /stands on visuals\/canvas.svg[\s\S]*choose the ground of this film/);
+  flat("sheet.svg");
+  film.production = { ...film.production, background: "textured" };
+  assert.match(refusals(), /a plain slate with no texture/, "the owner asked for texture");
+  film.production = { ...film.production, background: undefined };
+  fs.writeFileSync(path.join(resolvePackageDir(SLUG), "visuals", "sheet.svg"), `<svg xmlns="http://www.w3.org/2000/svg" viewBox="-300 -200 600 400"><rect x="-300" y="-200" width="600" height="400" fill="#F2F1EE" fill-opacity="0"/></svg>\n`);
+  assert.match(refusals(), /lets the bare canvas show through/);
+  film.scene = undefined;
+  film.theme = { ...film.theme, background: "smooth-dark" };
+  assert.match(refusals(), /default theme, and nobody chose it/);
+  film.theme = { ...film.theme, background: "parchment" };
+  assert.equal(refusals(), "");
 });
