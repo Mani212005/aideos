@@ -13,6 +13,8 @@ export const audioLicenceSchema = z.object({
   url: z.string().url(),
   attribution: z.string().nullable(),
   checkedAt: z.string(),
+  // The licence wording quoted from the source on checkedAt, kept with the item so its terms can be read without the site.
+  text: z.string().optional(),
 });
 
 export const audioLoudnessSchema = z.object({

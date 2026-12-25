@@ -621,6 +621,146 @@
       }
     },
     {
+      "id": "mk-126",
+      "kind": "music",
+      "title": "Trap Electro Vibes",
+      "artist": "Alejandro Magaña (A. M.)",
+      "source": "mixkit",
+      "url": "https://assets.mixkit.co/music/126/126.mp3",
+      "licence": {
+        "id": "mixkit-stock-music-free",
+        "url": "https://mixkit.co/license/#musicFree",
+        "attribution": null,
+        "checkedAt": "2026-12-25",
+        "text": "Items under the Mixkit Stock Music Free License can be used in your commercial and non-commercial projects for free. You're permitted to download, copy, modify, distribute and publicly perform the Music Items on any web or social media platform, including internet-based video on demand services, podcasts and advertisements. You're not allowed to use them in CDs or DVDs, video games or tv or radio broadcast. You're also not allowed to remix them (or incorporate in a music-only track), claim them as your own or register them on any rights management service. There are some important limits to these rights, described in our User Terms. * If you receive a claim, please forward the details to team@mixkit.co for assistance."
+      },
+      "sha256": "7c82480484f0e689bf7a3ef98c4eeef7e7502ef8bc3684363f2433a9b1c2e916",
+      "bytes": 3704902,
+      "durationSec": 115.78,
+      "loudness": {
+        "integratedLufs": -9.8,
+        "truePeakDb": 1.3,
+        "lra": 4.2
+      },
+      "roles": [
+        "reel"
+      ],
+      "moods": [
+        "Electronic",
+        "Aggressive",
+        "Propulsive",
+        "Extreme Sports",
+        "Action"
+      ],
+      "energy": 5,
+      "contentIdRisk": "low",
+      "profile": {
+        "midrangeDb": -6.1,
+        "swells": [
+          {
+            "startSec": 3,
+            "endSec": 11,
+            "riseDb": 6.7
+          }
+        ]
+      }
+    },
+    {
+      "id": "mk-777",
+      "kind": "music",
+      "title": "A Game",
+      "artist": "Michael Ramir C.",
+      "source": "mixkit",
+      "url": "https://assets.mixkit.co/music/777/777.mp3",
+      "licence": {
+        "id": "mixkit-stock-music-free",
+        "url": "https://mixkit.co/license/#musicFree",
+        "attribution": null,
+        "checkedAt": "2026-12-25",
+        "text": "Items under the Mixkit Stock Music Free License can be used in your commercial and non-commercial projects for free. You're permitted to download, copy, modify, distribute and publicly perform the Music Items on any web or social media platform, including internet-based video on demand services, podcasts and advertisements. You're not allowed to use them in CDs or DVDs, video games or tv or radio broadcast. You're also not allowed to remix them (or incorporate in a music-only track), claim them as your own or register them on any rights management service. There are some important limits to these rights, described in our User Terms. * If you receive a claim, please forward the details to team@mixkit.co for assistance."
+      },
+      "sha256": "c8e74e34aeea4e30fbda56e56af3245012ce3ebc937cca5852a18b23d21e33e8",
+      "bytes": 3615391,
+      "durationSec": 112.95,
+      "loudness": {
+        "integratedLufs": -13.5,
+        "truePeakDb": -1.4,
+        "lra": 4.7
+      },
+      "roles": [
+        "reel"
+      ],
+      "moods": [
+        "Electro House",
+        "Propulsive",
+        "Driving",
+        "Aerobics",
+        "Sports"
+      ],
+      "energy": 5,
+      "contentIdRisk": "low",
+      "profile": {
+        "midrangeDb": -11.2,
+        "swells": [
+          {
+            "startSec": 79,
+            "endSec": 82.5,
+            "riseDb": 7.3
+          }
+        ]
+      }
+    },
+    {
+      "id": "mk-1012",
+      "kind": "music",
+      "title": "Take this Higher",
+      "artist": "Michael Ramir C.",
+      "source": "mixkit",
+      "url": "https://assets.mixkit.co/music/1012/1012.mp3",
+      "licence": {
+        "id": "mixkit-stock-music-free",
+        "url": "https://mixkit.co/license/#musicFree",
+        "attribution": null,
+        "checkedAt": "2026-12-25",
+        "text": "Items under the Mixkit Stock Music Free License can be used in your commercial and non-commercial projects for free. You're permitted to download, copy, modify, distribute and publicly perform the Music Items on any web or social media platform, including internet-based video on demand services, podcasts and advertisements. You're not allowed to use them in CDs or DVDs, video games or tv or radio broadcast. You're also not allowed to remix them (or incorporate in a music-only track), claim them as your own or register them on any rights management service. There are some important limits to these rights, described in our User Terms. * If you receive a claim, please forward the details to team@mixkit.co for assistance."
+      },
+      "sha256": "af69c3c7f5a41d7abe46121ee33eb2db6d8ad831c9277e8ec59bfcf867da772f",
+      "bytes": 3160651,
+      "durationSec": 98.74,
+      "loudness": {
+        "integratedLufs": -12.4,
+        "truePeakDb": 0.9,
+        "lra": 6.2
+      },
+      "roles": [
+        "reel"
+      ],
+      "moods": [
+        "Pop",
+        "Confident",
+        "Powerful",
+        "Fashion",
+        "Parties"
+      ],
+      "energy": 5,
+      "contentIdRisk": "low",
+      "profile": {
+        "midrangeDb": -6.3,
+        "swells": [
+          {
+            "startSec": 3,
+            "endSec": 11,
+            "riseDb": 8.4
+          },
+          {
+            "startSec": 27,
+            "endSec": 31,
+            "riseDb": 8.2
+          }
+        ]
+      }
+    },
+    {
       "id": "whoosh-soft",
       "kind": "sfx",
       "title": "Air woosh",
