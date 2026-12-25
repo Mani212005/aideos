@@ -193,3 +193,20 @@ test("owner decision 2026-11-28 (D2): an SVG ground of a few flat blocks is refu
   });
   assertRefusedForGround(builtFilm(), /SVG ground is flat: drawn at its on-screen size its fine texture measures 0\.00 grey levels \(at least 1\.6\)/);
 });
+
+test("2026-12-25: a film with its own settings may stand on any ground its design chose, never on the one nobody chose", () => {
+  const film = builtFilm();
+  film.production = { ...film.production, tempo: "free" };
+  const flat = (file: string): void => {
+    sceneOf(film).background = { ...sceneOf(film).background, raster: undefined, svgSource: `videos/${SLUG}/visuals/${file}`, scale: 4.8 };
+    fs.writeFileSync(path.join(resolvePackageDir(SLUG), "visuals", file), `<svg xmlns="http://www.w3.org/2000/svg" viewBox="-300 -200 600 400"><rect x="-300" y="-200" width="600" height="400" fill="#F2F1EE"/></svg>\n`);
+  };
+  const refusals = (): string => BOTH.flatMap((format) => groundGaps(film, format)).map((gap) => gap.message).join("\n");
+  flat("sheet.svg");
+  assert.equal(refusals(), "");
+  sceneOf(film).background.opacity = 0;
+  assert.match(refusals(), /the bare canvas colour shows through it/);
+  sceneOf(film).background.opacity = 1;
+  flat("canvas.svg");
+  assert.match(refusals(), /ground is the default canvas[\s\S]*choose the ground of this film/);
+});

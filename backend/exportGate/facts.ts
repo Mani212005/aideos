@@ -8,7 +8,7 @@ import fs from "node:fs";
 import path from "node:path";
 import type { Film } from "../../src/dl/schema";
 import { normalizeFilmSoundtrack } from "../../src/dl/schema";
-import { filmDirection, type ProductionControls } from "../../src/dl/productionControls";
+import { filmDirection, hasOwnSettings, type ProductionControls } from "../../src/dl/productionControls";
 import { deliveryTimeline, type DeliveryFormat } from "../../src/dl/delivery";
 import { resolveAudioSourcePath } from "../audio";
 import type { ResolvedCinemaTimeline } from "../cinema/cues";
@@ -91,7 +91,7 @@ export async function filmFacts(film: Film, format: DeliveryFormat, options: { w
 
 // Reads the same for Cinema, which held every rule until films had settings of their own: an older film is still held to all.
 export function cinemaSwitchedOff(controls: ProductionControls | undefined): GateFacts["switchedOff"] {
-  return controls?.tempo === undefined ? {} : switchedOff(controls);
+  return hasOwnSettings(controls) ? switchedOff(controls) : {};
 }
 
 /** The files of one rendered Cinema video. */

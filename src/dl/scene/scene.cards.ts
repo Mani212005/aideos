@@ -60,7 +60,7 @@ export const SCENE_CARDS: readonly ToolCard[] = [
     does: "Your own backdrop in SVG: stone, sky, floorboards, a map.",
     goodFor: "giving the film its own place", notFor: "photographic detail",
     use: 'background { "file": "visuals/<name>.svg" } in design.json', reach: "film", direction: "canvas",
-    limits: "Greys and the accent only, with fine grain over the whole surface, or the export refuses it as flat.",
+    limits: "Greys and the accent only today.",
   },
   {
     id: "ground/plain", name: "Plain ground on purpose",

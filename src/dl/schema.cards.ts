@@ -10,7 +10,7 @@ import { cameraAngleSchema, INSET_BLOCKS, type BackgroundPreset, type Block } fr
 import { ACCENT_CHOICES } from "../projectTheme";
 
 const GROUND_USE = "film.theme.background. The approval step still binds its own ground to a Canvas film, so this one is set in film.json or in the Studio Look lens";
-const PAPER_LIMIT = "Its paper texture draws as a flat tone today, so a film without its own scene art fails the textured-ground check.";
+const PAPER_LIMIT = "Its paper texture draws as a flat tone today.";
 
 /** One card per film.theme.background preset. */
 export const GROUND_CARDS = {
@@ -20,7 +20,7 @@ export const GROUND_CARDS = {
     goodFor: "glowing diagrams, code, night scenes, one bright object in the dark",
     notFor: "warm, daylight, historical or children's stories; most earlier films already look like this",
     use: "approve the Canvas style, or film.theme.background", reach: "film", direction: "canvas",
-    limits: "It draws no texture, so the film needs its own scene art or a written reason for a plain ground.",
+    limits: "It draws no texture.",
   },
   "paper-white": {
     id: "ground/paper-white", name: "Paper white",
@@ -120,7 +120,14 @@ export const SCHEMA_CARDS: readonly ToolCard[] = [
     does: "A clean modern sans for words and a code face for numbers.",
     goodFor: "technology, products, news, anything plain and current", notFor: "handmade, historical or spooky stories that want a voice in the letters",
     use: "automatic in every block, caption and SVG", reach: "film",
-    limits: "The design check refuses any other typeface in an SVG. To get other lettering today, draw the words as shapes or paint them into a picture.",
+    limits: "Other lettering: the italic serif, or words drawn as shapes.",
+  },
+  {
+    id: "type/serif", name: "Italic serif",
+    does: "Source Serif 4 in italic: a printed, literary voice.",
+    goodFor: "letters, history, literature, spooky or personal stories, one quoted line", notFor: "long passages, code, tables",
+    use: 'font-family="Source Serif 4" on the text of a drawing in visuals/*.svg; formula cards use it by themselves', reach: "film", direction: "canvas",
+    limits: "Italic only, in one weight, and only Latin letters.",
   },
   {
     id: "type/none", name: "No words on screen",

@@ -8,7 +8,7 @@
  */
 
 import { NO_CHANNEL, type VisionAnswers, type VoiceAnswer } from "../src/vision";
-import type { Narrator, ProductionControls } from "../src/dl/productionControls";
+import { hasOwnSettings, type Narrator, type ProductionControls } from "../src/dl/productionControls";
 import { channelRules, ruleSettings, RULE_SETTINGS, type ChannelRules, type RuleSettings } from "./channels/rules";
 import { loadChannelProfile } from "./channels/store";
 import { readFilm } from "./pipeline/filmStore";
@@ -45,7 +45,7 @@ export function filmRules(answers: Pick<VisionAnswers, "channel">): ChannelRules
 export function startedBefore(slug: string): boolean {
   const film = readFilm(slug);
   const saved = savedProductionControls(slug);
-  return Boolean(film ?? saved) && (film?.production?.tempo ?? saved?.tempo) === undefined;
+  return Boolean(film ?? saved) && !hasOwnSettings(film?.production) && !hasOwnSettings(saved);
 }
 
 // Completes the settings of a film. A channel rule wins over what was asked, and says so.

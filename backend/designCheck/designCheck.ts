@@ -52,6 +52,7 @@ import type { TimedWord } from "../pcm";
 import { resolveCue } from "../designSpec/cues";
 import { checkThreeStage } from "./threeStage";
 import { checkSoundtrack } from "./soundtrack";
+import { TYPEFACES } from "../../src/dl/tokens";
 import { checkPictures } from "./pictures";
 import { checkPictureComposition } from "./pictureComposition";
 import { chosenVoiceFinding, otherVoiceOverrideActive, voiceOfChoiceFinding } from "../voiceOfChoice";
@@ -67,9 +68,6 @@ export const LOCKED_PALETTE = ["#0A0A0B", "#F5F5F5", "#8A8A8E", "#635BFF", "#101
 
 /** The design system's default accent, which is only allowed in a scene when it is the film's own accent. */
 const DEFAULT_SYSTEM_ACCENT = "#635BFF";
-
-/** Typefaces the design system allows. */
-const ALLOWED_FONTS = /^(geist|jetbrains mono)$/i;
 
 /** Elements that would make an asset animate itself or reach outside the package. */
 const FORBIDDEN_TAGS = new Set(["script", "animate", "animateTransform", "animateMotion", "foreignObject", "set"]);
@@ -165,8 +163,8 @@ function checkAsset(asset: EnvironmentAsset, accent: string | undefined, chosenA
       }
       if (name === "font-family" || (name === "style" && /font-family/i.test(value))) {
         const family = (name === "style" ? value.replace(/.*font-family\s*:\s*([^;]+).*/i, "$1") : value).split(",")[0].replace(/["']/g, "").trim();
-        if (family && !ALLOWED_FONTS.test(family)) {
-          findings.push({ rule: "typography", severity: "error", where, message: `uses the typeface "${family}"; only Geist and JetBrains Mono are allowed.` });
+        if (family && !TYPEFACES.some((face) => face.toLowerCase() === family.toLowerCase())) {
+          findings.push({ rule: "typography", severity: "error", where, message: `uses the typeface "${family}", which aideos does not ship, so it cannot be drawn. Use one of ${TYPEFACES.join(", ")}, or draw the words as shapes.` });
         }
       }
     }

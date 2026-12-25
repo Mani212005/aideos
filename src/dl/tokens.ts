@@ -23,6 +23,12 @@ export const SANS = "Geist";
 /** Mono measures. Every number, axis label, dimension and timecode. */
 export const MONO = "JetBrains Mono";
 
+/** An italic serif: formulas, and any words a film sets in it. */
+export const SERIF = "Source Serif 4";
+
+/** The typefaces that ship with aideos, so every machine draws them the same. */
+export const TYPEFACES = [SANS, MONO, SERIF] as const;
+
 /**
  * Paper Background Library & Color Tokens
  */

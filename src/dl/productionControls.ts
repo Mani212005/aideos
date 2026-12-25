@@ -34,6 +34,11 @@ export const ruleSettingsShape = {
   sfx: component.optional(),
 };
 
+// True for a film that carries settings of its own. One without was started before 2026-12-25, and the rules of that time still hold it.
+export function hasOwnSettings(controls: { tempo?: string } | undefined): boolean {
+  return controls?.tempo !== undefined;
+}
+
 export const productionControlsSchema = z.strictObject({
   ...ruleSettingsShape,
   direction: filmDirectionSchema.optional(),

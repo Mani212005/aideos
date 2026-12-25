@@ -13,6 +13,7 @@ import { compileScene, type CompiledEntity, type CompiledScene } from "../../src
 import { buildTimeline } from "../../src/dl/camera";
 import { parseSvgDocument, type SvgNode } from "../../src/dl/scene/svgDocument";
 import { elementOpacity, VISIBLE_OPACITY_MIN } from "../../src/dl/scene/visibility";
+import { hasOwnSettings } from "../../src/dl/productionControls";
 import { BACKGROUND_THEMES, PALETTE } from "../../src/dl/tokens";
 import { resolveRepoAssetPath } from "../videoPackageLoader";
 import type { RgbaImage } from "../pictures/png";
@@ -585,25 +586,30 @@ function unmeasurable(ground: EnvironmentAsset, why: string): DesignFinding {
   return { rule: "ground", severity: "error", where: ground.assetId, message: `ground cannot be measured: ${why}, so it cannot be shown to be a textured ground; fix or replace the ground file and rebuild.` };
 }
 
+const CHOOSE_GROUND = 'choose the ground of this film in design/design.json: `background: { "file": "visuals/<ground>.svg" }`, `{ "picture": "<id>" }`, or `{ "plain": "<why>" }` for one flat colour; then `aideos design build`';
+
 /**
  * The ground rule: every scene film stands on its own textured ground, kept the same for the whole film. It fails a
  * scene with no ground, an SVG ground that paints one flat colour (the default canvas the design build writes when a
  * design names no background, or any copy of it), a plate whose fine texture is under the measured floor (a plain slate
  * or a smooth vignette), and any sampled frame of any shot, in either format, where the ground is faded out or the
  * camera sees past its edge inside the stage square, so the bare canvas colour shows instead of the film's one ground.
- * A film built on imported footage has the footage as its ground and is skipped.
+ * A film with settings of its own (since 2026-12-25) may stand on any ground, also a flat one, as long as its design
+ * chose it: only the default canvas fails there. A film built on imported footage has the footage as its ground and is
+ * skipped.
  */
 export function checkGround(film: Film, scene: Scene, compiled: CompiledScene | undefined, formats: ReadonlyArray<"long" | "reel">): DesignFinding[] {
   if (film.videoClips?.length) return [];
   const t = PICTURE_THRESHOLDS;
   const ground = scene.background as EnvironmentAsset | undefined;
-  const fix = "give the film its own textured ground: either declare a plate picture of a physical material (stone, paper, wood, cloth, brushed metal) with fine, low-contrast texture in design/design.json (`background: { \"picture\": \"<id>\" }`, store it with `aideos pictures add`, then `aideos design build`), or draw a textured SVG ground (`background: { \"file\": \"visuals/<ground>.svg\" }`) and rebuild; if this film really must stay plain, declare `background: { \"plain\": \"<one-line reason>\" }`; this is the delivery gate's ground check (backend/deliveryGround.ts, docs/GOOD_VIDEO.md \"A textured ground\")";
+  const flatIsFine = hasOwnSettings(film.production);
+  const fix = flatIsFine ? CHOOSE_GROUND : "give the film its own textured ground: either declare a plate picture of a physical material (stone, paper, wood, cloth, brushed metal) with fine, low-contrast texture in design/design.json (`background: { \"picture\": \"<id>\" }`, store it with `aideos pictures add`, then `aideos design build`), or draw a textured SVG ground (`background: { \"file\": \"visuals/<ground>.svg\" }`) and rebuild; if this film really must stay plain, declare `background: { \"plain\": \"<one-line reason>\" }`; this is the delivery gate's ground check (backend/deliveryGround.ts, docs/GOOD_VIDEO.md \"A textured ground\")";
   if (!ground) return [{ rule: "ground", severity: "error", where: "scene.background", message: `scene has no ground, so the film renders on the bare canvas colour; ${fix}.` }];
   const findings: DesignFinding[] = [];
   if (ground.raster) {
     const image = loadPicture(ground.raster);
     if (!image) findings.push(unmeasurable(ground, "its plate file is missing or does not match its recorded sha256"));
-    else {
+    else if (!flatIsFine) {
       const texture = plateTexture(image, canvasChannels(film));
       if (texture < t.plateTextureMin) findings.push({ rule: "ground", severity: "error", where: ground.assetId, message: `plate is flat: its fine texture measures ${texture.toFixed(2)} grey levels (at least ${t.plateTextureMin}), so it reads as a plain slate; regenerate it with fine physical material texture (grain, fibre, weave or stone) at low contrast across the whole surface, with no marks that read as text.` });
     }
@@ -613,8 +619,8 @@ export function checkGround(film: Film, scene: Scene, compiled: CompiledScene | 
     else if (paints.size <= 1) {
       const isDefault = ground.svgSource.endsWith(`/${DEFAULT_BACKGROUND_FILE}`);
       const what = isDefault ? `the default canvas (${DEFAULT_BACKGROUND_FILE}, which the design build writes when a design names no background)` : `one flat ${paints.size ? [...paints][0] : "empty"} fill`;
-      findings.push({ rule: "ground", severity: "error", where: ground.assetId, message: `ground is ${what}: a plain slate with no texture; ${fix}.` });
-    } else {
+      if (isDefault || !flatIsFine) findings.push({ rule: "ground", severity: "error", where: ground.assetId, message: `ground is ${what}: a plain slate with no texture; ${fix}.` });
+    } else if (!flatIsFine) {
       // A code-drawn ground is drawn into pixels at its on-screen size (the long cut at camera zoom 1) and held to the plate's floor.
       const texture = svgGroundTexture(ground, canvasChannels(film));
       if (texture === null) findings.push(unmeasurable(ground, "its SVG cannot be drawn into pixels"));

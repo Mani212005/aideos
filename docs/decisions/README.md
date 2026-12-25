@@ -41,6 +41,7 @@ Every entry has this shape:
 | 2026-11-26 | [Bun is the default toolchain, npm stays selectable](2026-11-26-bun-default-toolchain.md) | owner | Decided, not yet on main |
 | 2026-11-28 | [Narration sentence flow, brand-name pronunciation and local voice cleanup](2026-11-28-narration-flow-and-pronunciation.md) | owner | In force |
 | 2026-11-28 | [Every film stands on its own textured ground, never the plain default slate](2026-11-28-every-film-has-a-textured-ground.md) | owner | In force |
+| 2026-12-25 | [A new film may stand on any ground somebody chose](2026-12-25-a-ground-is-chosen-not-textured.md) | agent | Waits for the owner's word |
 
 ## Adding an entry
 
