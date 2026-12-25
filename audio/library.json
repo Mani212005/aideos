@@ -46,7 +46,7 @@
             "riseDb": 6.6
           }
         ],
-        "endSec": 230
+        "endSec": 228.5
       }
     },
     {
@@ -92,7 +92,7 @@
             "riseDb": 15.4
           }
         ],
-        "endSec": 133.5
+        "endSec": 133
       }
     },
     {
@@ -137,7 +137,7 @@
             "riseDb": 19.7
           }
         ],
-        "endSec": 220
+        "endSec": 215.5
       }
     },
     {
@@ -176,7 +176,7 @@
       "profile": {
         "midrangeDb": -13.5,
         "swells": [],
-        "endSec": 228.5
+        "endSec": 227
       }
     },
     {
@@ -235,7 +235,7 @@
             "riseDb": 6.3
           }
         ],
-        "endSec": 251.5
+        "endSec": 249.5
       }
     },
     {
@@ -281,7 +281,7 @@
             "riseDb": 11.3
           }
         ],
-        "endSec": 221.5
+        "endSec": 221
       }
     },
     {
@@ -332,7 +332,7 @@
             "riseDb": 6.1
           }
         ],
-        "endSec": 223.5
+        "endSec": 215.5
       }
     },
     {
@@ -372,7 +372,7 @@
       "profile": {
         "midrangeDb": -7.3,
         "swells": [],
-        "endSec": 133.5
+        "endSec": 132
       }
     },
     {
@@ -453,7 +453,7 @@
             "riseDb": 8.2
           }
         ],
-        "endSec": 87
+        "endSec": 82
       }
     },
     {
@@ -493,7 +493,7 @@
       "profile": {
         "midrangeDb": -9.7,
         "swells": [],
-        "endSec": 92.5
+        "endSec": 91.5
       }
     },
     {
@@ -538,7 +538,7 @@
             "riseDb": 6.7
           }
         ],
-        "endSec": 97.5
+        "endSec": 97
       }
     },
     {
@@ -629,7 +629,7 @@
             "riseDb": 8.1
           }
         ],
-        "endSec": 143.5
+        "endSec": 140.5
       }
     },
     {
@@ -675,7 +675,7 @@
             "riseDb": 6.7
           }
         ],
-        "endSec": 113.5
+        "endSec": 110
       }
     },
     {
@@ -772,7 +772,7 @@
             "riseDb": 8.2
           }
         ],
-        "endSec": 93
+        "endSec": 91.5
       }
     },
     {

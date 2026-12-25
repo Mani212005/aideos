@@ -22,8 +22,8 @@ const SWELL_HORIZON_WINDOWS = 16;
 const EDGE_WINDOWS = 6;
 /** Narration band: where the voice carries its consonants and vowels, so where a bed competes with it. */
 export const SPEECH_BAND_HZ = { low: 300, high: 3400 } as const;
-/** A track has ended once it stays this far under its own average level: what is left is a ring-out nobody hears under a mix. */
-export const ENDING_UNDER_AVERAGE_DB = 25;
+/** A track has ended once it stays this far under its own average level. A film must not end lower in a fade than that: under the mix it already sounds like silence. */
+export const ENDING_UNDER_AVERAGE_DB = 12;
 /** An effect is audible from the first sample that reaches this share of its peak, the share Cinema aligns its effects with. */
 export const EFFECT_ONSET_SHARE = 0.05;
 /** Floor that stands in for digital silence in a level window. */
