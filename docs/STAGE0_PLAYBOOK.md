@@ -18,7 +18,7 @@ So the no-code route works but is weak for numbers. Prefer the exhibit route bel
 
 ## Route A: exhibit (preferred)
 
-Available now: the chart is stored byte for byte with its source record and drawn as a scene picture, pinned by sha256. An exhibit has these fields today: id, sha256, shot, position, scale, layer, an optional `focus` (zoom to a region of the original, merged in PR 359) and optional `highlights` (boxes over the original, PR 360). See "Supplied pictures (exhibits)" in GOOD_VIDEO.md for the exact fields.
+Available now: the chart is stored byte for byte with its source record and drawn as a scene picture, pinned by sha256. An exhibit has these fields today: id, sha256, shot, position, scale, layer, an optional `focus` (zoom to a region of the original, merged in PR 359) and optional `highlights` (boxes over the original, PR 360). `specExhibitSchema` in `backend/designSpec/spec.ts` has the exact fields.
 
 Available once its open PR is merged: an automatic credit line with its `exhibit-credit` design check rule (PR 361). Check it on your checkout: it is available when the design check has the `exhibit-credit` rule. Until it passes that check, treat it as missing and add the credit as a text card, as in Route B.
 
