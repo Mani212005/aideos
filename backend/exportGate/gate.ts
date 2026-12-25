@@ -31,6 +31,8 @@ export interface GateFacts {
   sound: Known<StemLevels>;
   /** Number of sound effects the film names, when its data says; 0 means it has none. */
   declaredEffects: number | null;
+  /** Moments the film declares quiet on purpose, each with its reason (`soundtrack.quiet`). */
+  quiet?: ReadonlyArray<{ timeSec: number; why: string }>;
   /** What the delivery rules (music, end card, ground, signed evidence) say is missing. */
   delivery: Known<string[]>;
   /** Parts the owner switched off for this film in its production controls. */
@@ -172,7 +174,12 @@ function pace(facts: GateFacts, moments: VisualMoment[] | null): GateCheck {
   return settle(key, name, "", [`The picture goes ${long[0].sec.toFixed(1)} s without a cut, camera move or clear object change, from ${clock(long[0].from)} to ${clock(long[0].to)}, and the limit is about ${limit} s${rest}: add one inside ${others.length ? "each stretch" : "that stretch"}.`, ...usual.failures], usual.notChecked);
 }
 
-// Rule 4: every visual moment has a sound effect that can be heard next to the voice and music.
+// Whether a film may leave this moment without a sound: the opening hook, a scene cut and the closing card always need one.
+function mayBeQuiet(moment: VisualMoment): boolean {
+  return moment.timeSec > GATE_RULES.opening.windowSec && !moment.kinds.includes("scene") && !moment.kinds.includes("end-card");
+}
+
+// Rule 4: every visual moment has a sound effect that can be heard next to the voice and music, or is quiet on purpose.
 function soundEffects(facts: GateFacts, moments: VisualMoment[] | null): GateCheck {
   const [key, name] = ["sound-effects", "Sound effects"] as const;
   if (facts.switchedOff.sfx) return { key, name, status: "switched_off", failures: [], notChecked: [], detail: facts.switchedOff.sfx };
@@ -183,9 +190,17 @@ function soundEffects(facts: GateFacts, moments: VisualMoment[] | null): GateChe
   if (!moments) return settle(key, name, "", [], [missing(facts.events)]);
   if ("missing" in facts.sound) return settle(key, name, "", [], [facts.sound.missing]);
   const sound = facts.sound.value;
-  const silent = moments.filter((moment) => !effectHeardAt(sound, moment.timeSec)).map((moment) => moment.timeSec);
-  if (silent.length === 0) return settle(key, name, `all ${moments.length} visual events have an effect that can be heard`, [], []);
-  return settle(key, name, "", [`${silent.length} of ${moments.length} visual events have no sound effect a viewer can hear, at ${clocks(silent)}: add an effect there, or raise the one that is buried under the voice and music.`], []);
+  const unheard = moments.filter((moment) => !effectHeardAt(sound, moment.timeSec));
+  const chosen = unheard.filter((moment) => mayBeQuiet(moment) && facts.quiet?.some((quiet) => Math.abs(quiet.timeSec - moment.timeSec) < GATE_RULES.momentSec / 2));
+  const silent = unheard.filter((moment) => !chosen.includes(moment)).map((moment) => moment.timeSec);
+  if (chosen.length > moments.length * GATE_RULES.sound.maxQuietShare) {
+    return settle(key, name, "", [`${chosen.length} of ${moments.length} visual events are declared quiet, more than two in three: give the changes that matter a sound.`], []);
+  }
+  if (silent.length === 0) {
+    return settle(key, name, chosen.length === 0 ? `all ${moments.length} visual events have an effect that can be heard`
+      : `${moments.length - chosen.length} of ${moments.length} visual events have an effect that can be heard, and ${chosen.length} are quiet on purpose`, [], []);
+  }
+  return settle(key, name, "", [`${silent.length} of ${moments.length} visual events have no sound effect a viewer can hear, at ${clocks(silent)}: add an effect there, or raise the one that is buried under the voice and music. A small change may be quiet on purpose: list it with its reason in the soundtrack's quiet list.`], []);
 }
 
 // The delivery rules every export already had: music, end card and ground on canvas, music and signed evidence on cinema.

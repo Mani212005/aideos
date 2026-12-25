@@ -173,6 +173,8 @@ export const specSoundtrackSfxSchema = z.object({
 export const specSoundtrackSchema = z.object({
   sections: z.array(specSoundtrackSectionSchema).default([]),
   sfx: z.array(specSoundtrackSfxSchema).default([]),
+  /** Visual moments that stay without a sound effect on purpose, each with a written reason (docs/EXPORT_GATE.md). */
+  quiet: z.array(z.strictObject({ at: cue, why: z.string().trim().min(3).max(200) })).optional(),
 });
 
 /** The whole design of one film. */

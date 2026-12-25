@@ -33,6 +33,8 @@ export const GATE_RULES = Object.freeze({
     /** How far before and after a visual event its effect may sound. */
     leadSec: 0.3,
     lagSec: 0.5,
+    /** Largest share of a film's visual moments that may be quiet on purpose (owner decision of 2026-12-25): a calm film still sounds at least one change in three. */
+    maxQuietShare: 2 / 3,
     /** An effect is heard when it is at most this far under the voice and music playing at that instant. */
     maxUnderMixDb: 12,
     /** It must also be at most this far under the narration's usual level, so a tick in a silent gap does not count. */

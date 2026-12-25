@@ -113,6 +113,29 @@ test("owner rule 4 of 2026-12-22: every visual event has an effect that can be h
   assert.match(buried.failures.join(), /8 of 8 visual events have no sound effect a viewer can hear/);
 });
 
+test("owner decision 2026-12-25: a change may be quiet on purpose, with a reason, but never the opening, a scene cut or the closing card, and never most of the film", () => {
+  const object = (timeSec: number): VisualEvent => ({ timeSec, kind: "object" });
+  const heard = [1, 2.2, 5, 9.2];
+  const events: VisualEvent[] = [...cuts([1, 2.2, 5]), object(3.6), object(6.4), object(7.8), object(9.2), { timeSec: 10.6, kind: "end-card" as const }].sort((a, b) => a.timeSec - b.timeSec);
+  const gate = (over: Partial<GateFacts>) => check(evaluateExportGate(facts({ format: "long", events: { value: events }, ...over })), "sound-effects");
+  const quiet = [3.6, 6.4, 7.8].map((timeSec) => ({ timeSec, why: "shares the card sound before it" }));
+
+  const calm = gate({ sound: { value: stems([...heard, 10.6], -26) }, quiet });
+  assert.equal(calm.status, "pass", calm.failures.join());
+  assert.match(calm.detail, /5 of 8 visual events .* 3 are quiet on purpose/);
+  // Without the declaration the same silence is still a mistake.
+  assert.match(gate({ sound: { value: stems([...heard, 10.6], -26) } }).failures.join(), /3 of 8 visual events/);
+  // The closing card and a cut stay compulsory, declared or not.
+  const why = "wanted silence";
+  assert.match(gate({ sound: { value: stems([1, 2.2, 3.6, 6.4, 7.8, 9.2], -26) }, quiet: [{ timeSec: 5, why }, { timeSec: 10.6, why }] }).failures.join(), /2 of 8 .*0:05\.0.*0:10\.6/);
+  // The opening hook too.
+  assert.match(gate({ sound: { value: stems([5, 9.2, 10.6, 3.6, 6.4, 7.8], -26) }, quiet: [{ timeSec: 1, why }, { timeSec: 2.2, why }] }).failures.join(), /0:01\.0/);
+  // Declaring nearly everything quiet is not a calm film, it is a film without sound design.
+  const objects = CHANGES.map(object);
+  const mute = gate({ events: { value: objects }, sound: { value: stems([1, 2.2], -26) }, quiet: CHANGES.slice(2).map((timeSec) => ({ timeSec, why })) });
+  assert.match(mute.failures.join(), /6 of 8 visual events are declared quiet/);
+});
+
 test("owner rule 5 of 2026-12-22: what could not be checked is reported as not checked and never counts as a pass", () => {
   const missing = "the file is missing";
   const cases: Array<[Partial<GateFacts>, GateCheckKey[]]> = [

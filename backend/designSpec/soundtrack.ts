@@ -194,6 +194,7 @@ export function resolveSoundtrack(
     narrationPeakDb: film.soundtrack?.narrationPeakDb,
     mix: film.soundtrack?.mix ?? soundtrackMixDefault,
     sfx,
+    ...(specSoundtrack.quiet ? { quiet: specSoundtrack.quiet.map((moment) => ({ timeSec: Number((resolveCue(moment.at, cues) / fps).toFixed(3)), why: moment.why })) } : {}),
     credits,
   };
 }

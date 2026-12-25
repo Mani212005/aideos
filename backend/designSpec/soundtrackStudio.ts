@@ -80,6 +80,7 @@ function studioSoundtrackSpec(film: Film, previous?: SpecSoundtrack): SpecSoundt
       item: effect.item, at: cueAt(previous?.sfx[index]?.at, effect.timeSec),
       gainDb: effect.gainDb, event: effect.event, volume: effect.volume ?? 1,
     })),
+    ...(film.soundtrack.quiet ? { quiet: film.soundtrack.quiet.map((moment, index) => ({ at: cueAt(previous?.quiet?.[index]?.at, moment.timeSec), why: moment.why })) } : {}),
   });
 }
 
