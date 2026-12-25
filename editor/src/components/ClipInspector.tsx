@@ -256,7 +256,7 @@ export function ClipInspector({
         />
         <PanelBody scroll={false} className="flex flex-col gap-2 p-2">
           <p
-            className="nb-clamp-2 font-mono text-xs leading-snug text-ink-soft"
+            className="line-clamp-2 font-mono text-xs leading-snug text-ink-soft"
             title={describeClip(clip)}
           >
             {describeClip(clip)}

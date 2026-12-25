@@ -1200,8 +1200,7 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({
                     onPointerDown={handleSurfacePointerDown}
                     className={cn(
                       "relative border-b border-line",
-                      lane.hidden ? "nb-hatch bg-sunken-3" : "bg-sunken",
-                      lane.locked && "nb-hatch",
+                      lane.hidden ? "bg-sunken-3" : "bg-sunken",
                       isDropTarget && "bg-primary/25",
                       dropHintLaneId === lane.id && "bg-primary/25",
                     )}
@@ -1227,7 +1226,6 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({
                           durationSec={dur}
                           selected={selection.has(clip.id)}
                           locked={lane.locked || !isDraggable(clip)}
-                          muted={lane.muted}
                           dimmed={isBeingDragged}
                           waveformSrc={waveformSourceFor(clip)}
                           eventRow={clipIndex % 2}
@@ -1252,7 +1250,6 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({
                         durationSec={clipDuration(dragGhost.clip)}
                         selected
                         locked={false}
-                        muted={false}
                         ghost
                       />
                     ) : null}
@@ -1287,7 +1284,7 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({
             {endCard && endCard.endSec > endCard.startSec ? (
               <div
                 data-testid="timeline-end-card"
-                className="nb-hatch pointer-events-none absolute bottom-0 top-[26px] z-20 overflow-hidden border-l border-line bg-sunken-2"
+                className="pointer-events-none absolute bottom-0 top-[26px] z-20 overflow-hidden border-l border-line bg-sunken-2"
                 style={{ left: endCard.startSec * pxPerSec, width: (endCard.endSec - endCard.startSec) * pxPerSec }}
                 title={`End card ${(endCard.endSec - endCard.startSec).toFixed(1)}s: added to every video, not editable here`}
               >

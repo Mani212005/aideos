@@ -161,7 +161,7 @@ export function DesignView({ film, onSelectShot, selectedShotId, topPanel, choic
                           {src ? <Thumb src={src} label={member.id} className="w-12 shrink-0" /> : null}
                           <div className="min-w-0">
                             <p className="truncate font-sans text-xs font-semibold text-ink">{member.id}</p>
-                            <p className="nb-clamp-2 break-words font-sans text-xs leading-snug text-ink-soft" title={member.what}>
+                            <p className="line-clamp-2 break-words font-sans text-xs leading-snug text-ink-soft" title={member.what}>
                               {member.what}
                             </p>
                           </div>
