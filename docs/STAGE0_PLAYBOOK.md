@@ -49,7 +49,7 @@ On a draft film `<slug>`:
 
 ## 4. Final export and upload (the owner decides)
 
-Only when the owner says so in the terminal: Studio Check, Export, Start (a Download button shows when it ends). Then `aideos all-check <slug>` for the full review (9.0 or higher, all hard gates). The owner uploads by hand. Never fetch or download a rendered video unless told.
+Only when the owner says so in the terminal: Studio Check, Export, Start (a Download button shows when it ends). Then `aideos all-check <slug>` for the full review (measured checks, export gate and frame check). The owner uploads by hand. Never fetch or download a rendered video unless told.
 
 ## 5. Score it
 

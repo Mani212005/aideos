@@ -19,6 +19,7 @@ import { allCheckDir, type AllCheckConfig } from "../allCheck/types";
 import { buildDesign } from "../designSpec/build";
 import { readFilm } from "../pipeline/filmStore";
 import { writeFixtureFilm as writeFilm } from "../testSupport/writeFixtureFilm";
+import { checkView } from "./checkView";
 import {
   classifyFilmEdit,
   currentDraws,
@@ -131,6 +132,35 @@ test("machine: a changed film makes reviewed bytes stale, and restoring the revi
   assert.equal(effectiveState(accepted, null), "stale", "a missing film is not the reviewed film");
   assert.equal(effectiveState(accepted, FILM), "accepted");
   assert.equal(effectiveState(initialRecord("long"), "anything"), "unreviewed");
+});
+
+test("checkView: a film no judge has seen reports not-judged in every state, even when measured gates pass or the film is accepted", () => {
+  const unreviewed = initialRecord("long");
+  assert.equal(checkView(null, FILM).judge.status, "not-judged");
+  assert.equal(checkView(unreviewed, FILM).judge.status, "not-judged");
+
+  const measuredPass = run([RENDERED, MEASURED_OK]);
+  const passView = checkView(measuredPass, FILM);
+  assert.equal(passView.state, "pass");
+  assert.equal(passView.judge.status, "not-judged");
+
+  const accepted = transition(measuredPass, { type: "approved", mp4Hash: MP4, at: AT });
+  const okView = checkView(accepted, FILM);
+  assert.equal(okView.state, "ok");
+  assert.equal(okView.judge.status, "not-judged");
+
+  const judged = transition(measuredPass, { type: "judged", draw: draw("round-1", true) });
+  assert.equal(checkView(judged, FILM).judge.status, "judged");
+
+  // Re-rendering new bytes leaves prior judge draws as history only; the new bytes are not judged.
+  const rerendered = run(
+    [
+      { type: "rendered", filmHash: "film-hash-2", mp4Hash: "mp4-hash-2", at: AT },
+      { type: "measured", mp4Hash: "mp4-hash-2", passed: true, gateFailures: [], at: AT },
+    ],
+    judged,
+  );
+  assert.equal(checkView(rerendered, "film-hash-2").judge.status, "not-judged");
 });
 
 test("machine: hand edits are told apart from tool writes, and an unknown history is never called an edit", () => {
