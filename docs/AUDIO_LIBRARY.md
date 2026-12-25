@@ -147,7 +147,7 @@ An option that is off by default. With it off, a film is exactly what it was. Wi
 - **Script file**: a line of its own, `Cut on the beat: on`. It is a setting and is never narrated.
 - **Production controls**: `"cutOnBeat": "on"`.
 
-**What moves.** First each track starts up to one beat earlier or later (`beatShiftFrames`), so that as many pauses as possible hold a beat. Then each cut moves to its beat, at most 0.25 s, and only inside the pause it already sits in. Scene animation, camera poses and effects in that pause move with it; a short animation keeps its own speed. A cut stays put when the beat falls in a spoken word, when no beat is near enough, when the music plays no beat there, or when the move would break the design check. A cut within 45 ms of a beat counts as on it.
+**What moves.** First each track except the last starts up to one beat earlier or later (`beatShiftFrames`), so that as many pauses as possible hold a beat. The last track never moves, so the film still closes on its last note. Then each cut moves to its beat, at most 0.25 s, and only inside the pause it already sits in. Scene animation, camera poses and effects in that pause move with it; a short animation keeps its own speed. A cut stays put when the beat falls in a spoken word, when no beat is near enough, when the music plays no beat there, or when the move would break the design check. A cut within 45 ms of a beat counts as on it.
 
 **Captions.** A film without caption times of its own spreads each scene's words evenly over the scene, so its captions would follow a moved cut. With the option on, they get the measured time of every spoken word instead.
 
