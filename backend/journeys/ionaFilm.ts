@@ -92,7 +92,6 @@ export function journeyRequest(slug: string, overrides: Partial<ProductionReques
     designLlmCaller: async () => {
       throw new Error("a journey must never call a server model");
     },
-    syncToPreview: false,
     ...overrides,
   };
 }

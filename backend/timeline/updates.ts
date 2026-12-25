@@ -5,7 +5,7 @@
  * - Single user gestures produce multiple actions grouped under one atomic transaction ID.
  * - Universal undo/redo pops and reverses transactions atomically.
  * Inputs and outputs: granular UpdateAction mutations -> recorded transaction batch.
- * Used by: backend/timeline/timeline.ts.
+ * Used by: backend/timeline/layer_engine.ts, backend/timeline/layer_manager.ts, backend/timeline/voiceover_engine.ts.
  */
 
 export type ActionType = "insert" | "update" | "delete";

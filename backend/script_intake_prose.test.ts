@@ -11,9 +11,7 @@ import assert from "node:assert/strict";
 import {
   parseClaudeScript,
   hasScreenplayTags,
-  structureUntaggedProseToScript,
   buildFilmPartsFromScript,
-  buildFilmPartsFromScriptAsync,
   extractSpokenBlocks,
 } from "./scriptIntake";
 import { shotSchema, nodeSchema } from "../src/dl/schema";
@@ -76,40 +74,6 @@ test("parseClaudeScript: tagged screenplays parse into exact segments and beats"
   assert.equal(segments[1].title, "THE SOLUTION");
 });
 
-test("structureUntaggedProseToScript: multi-paragraph prose produces structured scenes with visual directions and headlines", () => {
-  const segments = structureUntaggedProseToScript(UNTAGGED_PROSE_MULTI);
-  assert.equal(segments.length, 3);
-
-  segments.forEach((seg, idx) => {
-    assert.ok(seg.id, `Segment ${idx + 1} must have a valid slug id`);
-    assert.ok(seg.title.startsWith(`Scene ${idx + 1}:`), `Segment ${idx + 1} title should have Scene prefix`);
-    assert.equal(seg.beats.length, 3, "Each structured scene should have visual, onscreen, and narration beats");
-    assert.equal(seg.beats[0].type, "visual");
-    assert.equal(seg.beats[1].type, "onscreen");
-    assert.equal(seg.beats[2].type, "narration");
-    assert.ok(seg.beats[0].text.length > 0, "Visual direction must not be empty");
-    assert.ok(seg.beats[1].text.length > 0, "On-screen text must not be empty");
-    assert.ok(seg.beats[2].text.length > 0, "Narration text must not be empty");
-  });
-
-  assert.ok(segments[0].beats[2].text.includes("Autoregressive large language models"));
-  assert.ok(segments[1].beats[2].text.includes("Speculative decoding solves this"));
-  assert.ok(segments[2].beats[2].text.includes("Then, the target model verifies"));
-});
-
-test("structureUntaggedProseToScript: single paragraph creates one clean structured scene", () => {
-  const segments = structureUntaggedProseToScript(UNTAGGED_PROSE_SINGLE);
-  assert.equal(segments.length, 1);
-  assert.equal(segments[0].beats.length, 3);
-  assert.equal(segments[0].beats[2].text, UNTAGGED_PROSE_SINGLE);
-  assert.ok(segments[0].beats[1].text.length <= 44, "On-screen headline should be punchy and bounded");
-});
-
-test("structureUntaggedProseToScript: empty or whitespace input returns empty array", () => {
-  assert.deepEqual(structureUntaggedProseToScript(""), []);
-  assert.deepEqual(structureUntaggedProseToScript("   \n\n\t  "), []);
-});
-
 test("extractSpokenBlocks: handles untagged prose and extracts spoken blocks correctly", () => {
   const blocks = extractSpokenBlocks(UNTAGGED_PROSE_MULTI);
   assert.equal(blocks.length, 3);
@@ -141,14 +105,6 @@ test("buildFilmPartsFromScript: compiles valid shots, nodes, and edges from unta
   assert.equal(result.edges[0].to, result.nodes[1].id);
   assert.equal(result.edges[1].from, result.nodes[1].id);
   assert.equal(result.edges[1].to, result.nodes[2].id);
-});
-
-test("buildFilmPartsFromScriptAsync: compiles valid film parts with primitive selection from untagged prose", async () => {
-  const result = await buildFilmPartsFromScriptAsync(UNTAGGED_PROSE_MULTI);
-  assert.equal(result.shots.length, 3);
-  assert.equal(result.nodes.length, 3);
-  assert.ok(result.decisions instanceof Map);
-  assert.equal(result.decisions.size, 3);
 });
 
 test("buildFilmPartsFromScript: returns zero shots for empty string without throwing", () => {

@@ -1,5 +1,5 @@
 /**
- * File Description: Test suite for the declarative custom SVG animation engine (A-1 through A-17; A-16, the Remotion entry point, went with Remotion).
+ * File Description: Test suite for the declarative custom SVG animation engine (A-1 through A-17; A-2, the serializer round trip, went with the unused serializer; A-16, the Remotion entry point, went with Remotion).
  * Covers the SVG document parser, timeline validation and compilation, hold-and-evolve continuity,
  * staggered staged entry, draw-on reveals, render-time element identity and id namespacing,
  * byte-for-byte render determinism and compiled
@@ -25,7 +25,6 @@ import {
   findSvgNodeById,
   parseSvgDocument,
   parseViewBox,
-  serializeSvgDocument,
 } from "../../src/dl/scene/svgDocument";
 import { compileScene } from "../../src/dl/scene/compile";
 import { validateSceneWithNodeAssets } from "./validateSceneNode";
@@ -67,15 +66,6 @@ test("A-1: parseSvgDocument builds an addressable tree and rejects malformed mar
   assert.throws(() => parseSvgDocument('<svg viewBox="0 0 10 10"><g><rect x="1" y="1" /></svg>'), /SVG_PARSE_ERROR/);
   assert.throws(() => parseSvgDocument('<svg viewBox="0 0 10 10"><g></rect></g></svg>'), /SVG_PARSE_ERROR/);
   assert.throws(() => parseSvgDocument("<div>not svg</div>"), /SVG_PARSE_ERROR/);
-});
-
-// A-2: Serializing a parsed document round-trips its structure.
-test("A-2: serializeSvgDocument round-trips a parsed document", () => {
-  const source = fs.readFileSync(DIAGRAM_SVG, "utf8");
-  const once = serializeSvgDocument(parseSvgDocument(source));
-  const twice = serializeSvgDocument(parseSvgDocument(once));
-  assert.equal(once, twice, "Serialization must be stable across a reparse");
-  assert.ok(once.includes('id="node-model"'));
 });
 
 // A-3: The project's ease-out-expo curve is the default, and eases behave at the boundaries.

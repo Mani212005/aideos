@@ -338,7 +338,6 @@ test("runProduction: never touches the b-roll engine unless b-roll was asked for
         brollEngine: "engine-that-does-not-exist",
         stopAfter: "assemble",
         resume: false,
-        syncToPreview: false,
       },
       (event) => events.push(event),
     );
@@ -372,7 +371,7 @@ test("runProduction: writes a package whose film matches the narration it synthe
 
   try {
     const result = await runProduction(
-      { script: SCRIPT, title: "Probe Film", slug, ttsBackend: "vcd", design: "templates", broll: false, stopAfter: "design", resume: false, syncToPreview: false },
+      { script: SCRIPT, title: "Probe Film", slug, ttsBackend: "vcd", design: "templates", broll: false, stopAfter: "design", resume: false },
       () => undefined,
     );
 
@@ -413,7 +412,7 @@ test("runProduction: writes a package whose film matches the narration it synthe
 test("runProduction: a package with narration for its script keeps its voiceover.wav, one without is narrated", async () => {
   const slug = `probe-recorded-${Date.now().toString(36)}`;
   const pkgDir = path.join(VIDEOS_DIR, slug);
-  const request = { script: SCRIPT, title: "Probe Film", slug, ttsBackend: "vcd" as const, design: "templates" as const, broll: false, stopAfter: "narrate" as const, resume: true, keepRecordedNarration: true, syncToPreview: false };
+  const request = { script: SCRIPT, title: "Probe Film", slug, ttsBackend: "vcd" as const, design: "templates" as const, broll: false, stopAfter: "narrate" as const, resume: true, keepRecordedNarration: true };
 
   try {
     const first: ProductionProgress[] = [];
@@ -453,7 +452,7 @@ test("runProduction: a package with narration for its script keeps its voiceover
 test("runProduction: without keepRecordedNarration a stale narrate fingerprint or an interrupted narrate stage is narrated again", async () => {
   const slug = `probe-default-narrate-${Date.now().toString(36)}`;
   const pkgDir = path.join(VIDEOS_DIR, slug);
-  const request = { script: SCRIPT, title: "Probe Film", slug, ttsBackend: "vcd" as const, design: "templates" as const, broll: false, stopAfter: "narrate" as const, resume: true, syncToPreview: false };
+  const request = { script: SCRIPT, title: "Probe Film", slug, ttsBackend: "vcd" as const, design: "templates" as const, broll: false, stopAfter: "narrate" as const, resume: true };
   const statePath = path.join(pkgDir, "run-state.json");
   const editNarrate = (edit: (stage: { status?: string; fingerprint?: string }) => void): void => {
     const state = JSON.parse(fs.readFileSync(statePath, "utf8")) as { stages: Array<{ stage: string; status?: string; fingerprint?: string }> };
@@ -550,13 +549,13 @@ test("runProduction: resuming reuses the stages whose inputs have not changed", 
 
   try {
     await runProduction(
-      { script: SCRIPT, title: "Probe Film", slug, ttsBackend: "vcd", design: "templates", broll: false, stopAfter: "design", resume: false, syncToPreview: false },
+      { script: SCRIPT, title: "Probe Film", slug, ttsBackend: "vcd", design: "templates", broll: false, stopAfter: "design", resume: false },
       () => undefined,
     );
 
     const events: ProductionProgress[] = [];
     await runProduction(
-      { script: SCRIPT, title: "Probe Film", slug, ttsBackend: "vcd", design: "templates", broll: false, stopAfter: "design", resume: true, syncToPreview: false },
+      { script: SCRIPT, title: "Probe Film", slug, ttsBackend: "vcd", design: "templates", broll: false, stopAfter: "design", resume: true },
       (event) => events.push(event),
     );
 
@@ -579,7 +578,7 @@ test("runProduction: a run that stops before rendering leaves the active film al
 
   try {
     await runProduction(
-      { script: SCRIPT, title: "Probe Film", slug, ttsBackend: "vcd", design: "templates", broll: false, stopAfter: "assemble", resume: false, syncToPreview: false },
+      { script: SCRIPT, title: "Probe Film", slug, ttsBackend: "vcd", design: "templates", broll: false, stopAfter: "assemble", resume: false },
       () => undefined,
     );
     assert.equal(readActiveFilmSource(), before, "src/dl/activeFilm.ts must be untouched by a partial run");
@@ -659,7 +658,7 @@ function cleanProbe(slug: string): void {
 function inlineRequest(slug: string): ProductionRequest {
   return { script: SCRIPT, title: "Probe Film", slug, ttsBackend: "vcd", brollEngine: "null", broll: false,
     skipAgent: true, deviceCaller: null, designLlmCaller: async () => { throw new Error("inline must never call the server"); },
-    syncToPreview: false, stopAfter: "assemble" };
+    stopAfter: "assemble" };
 }
 
 test("runProduction rechecks title leaks at synthesis when intake was cached and narration is forced", async () => {
@@ -670,7 +669,6 @@ test("runProduction rechecks title leaks at synthesis when intake was cached and
     slug,
     ttsBackend: "vcd",
     broll: false,
-    syncToPreview: false,
     resume: true,
     stopAfter: "intake",
   };

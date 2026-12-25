@@ -49,7 +49,7 @@ async function withStudio(
   let page: StudioPage | undefined;
   try {
     const { runProduction } = await import("../pipeline/run");
-    const produced = await runProduction({ script: SCRIPT, title: "Journey studio", slug: AI_SLUG, ttsBackend: "vcd", design: "templates", broll: false, skipAgent: true, stopAfter: "design", syncToPreview: false, deviceCaller: null });
+    const produced = await runProduction({ script: SCRIPT, title: "Journey studio", slug: AI_SLUG, ttsBackend: "vcd", design: "templates", broll: false, skipAgent: true, stopAfter: "design", deviceCaller: null });
     assert.equal(produced.status, "stopped", `could not prepare the journey film: ${produced.status} ${produced.warnings.join("; ")}`);
     server = await startEditor(videosDir, cwd);
     page = await StudioPage.open(chrome);

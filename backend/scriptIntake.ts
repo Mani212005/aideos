@@ -15,12 +15,7 @@ import { formatDurationSec } from "./formatDurationSec";
 import {
   type AnimatedPrimitive,
   type JevDecisionState,
-  type JevDecisionOptions,
-  type PrimitiveSelectionResult,
   heuristicPrimitiveSelection,
-  selectPrimitive,
-  prefetchPrimitiveAnswers,
-  resolvePrimitive,
 } from "./jev";
 import {
   type BeatType,
@@ -478,42 +473,6 @@ export function plainTextToTaggedScript(raw: string, options?: { speed?: number 
   return segments.length > 0 ? serializeSegmentsToScript(segments) : raw;
 }
 
-/** Deterministically structures untagged prose paragraphs into Claude screenplay segments. */
-export function structureUntaggedProseToScript(raw: string): ScriptSegment[] {
-  const paragraphs = legacyExtractSpokenBlocks(raw);
-  if (paragraphs.length === 0) return [];
-
-  const segments: ScriptSegment[] = [];
-  const usedIds = new Set<string>();
-
-  paragraphs.forEach((para, idx) => {
-    const headline = deriveHeadlineFromText(para, 36) || `Scene ${idx + 1}`;
-    const base = slugify(headline) || `scene-${idx + 1}`;
-    let id = base;
-    let n = 2;
-    while (usedIds.has(id)) {
-      id = `${base}-${n}`;
-      n++;
-    }
-    usedIds.add(id);
-
-    const onScreen = deriveHeadlineFromText(para, 44) || headline;
-    const visual = `Conceptual diagram and typographic presentation for ${headline.toLowerCase()}.`;
-
-    segments.push({
-      id,
-      title: `Scene ${idx + 1}: ${headline}`,
-      beats: [
-        { type: "visual", text: visual },
-        { type: "onscreen", text: onScreen },
-        { type: "narration", text: para },
-      ],
-    });
-  });
-
-  return segments;
-}
-
 /** True when the raw text contains at least one recognizable VISUAL/NARRATION/ON SCREEN beat. */
 export function hasScreenplayTags(raw: string): boolean {
   return parseClaudeScript(raw).some((seg) => seg.beats.length > 0);
@@ -738,65 +697,6 @@ export function buildBlocksForPrimitive(
   }
 }
 
-// Selects animated primitives for all beat groups across segments using Jev with state tracking.
-export async function selectScenePrimitives(
-  segments: ScriptSegment[],
-  options?: JevDecisionOptions,
-): Promise<Map<string, PrimitiveSelectionResult>> {
-  const results = new Map<string, PrimitiveSelectionResult>();
-  const activeComponents: string[] = [];
-
-  // Every group is asked about in one batched Jev request; each answer is then gated against
-  // the group's live state (including the components already on screen) in order.
-  const groupsBySegment = segments.map((seg) => groupSegmentBeats(seg.beats));
-  // The camera is the move the compile below gives that shot: a cut to open, then alternating pan and zoom-out.
-  const flatStates: JevDecisionState[] = segments.flatMap((seg, segIdx) =>
-    groupsBySegment[segIdx].map((group, gi) => ({
-      visual: group.visual,
-      narration: group.narration,
-      onscreen: group.onscreen,
-      sceneTitle: seg.title,
-      camera: segIdx === 0 && gi === 0 ? "cut" : gi % 2 === 0 ? "pan" : "zoom-out",
-    })),
-  );
-  const prefetched = await prefetchPrimitiveAnswers(flatStates, options);
-  let flatIndex = 0;
-
-  for (let segIdx = 0; segIdx < segments.length; segIdx++) {
-    const seg = segments[segIdx];
-    const groups = groupsBySegment[segIdx];
-    const split = groups.length > 1;
-
-    for (let gi = 0; gi < groups.length; gi++) {
-      const group = groups[gi];
-      const shotId = split ? `${seg.id}-${gi + 1}` : seg.id;
-
-      const state: JevDecisionState = {
-        visual: group.visual,
-        narration: group.narration,
-        onscreen: group.onscreen,
-        activeComponents: [...activeComponents],
-        sceneTitle: seg.title,
-        camera: flatStates[flatIndex].camera,
-        ...(activeComponents.length ? { previousPick: activeComponents[activeComponents.length - 1] } : {}),
-      };
-
-      const decision = prefetched
-        ? resolvePrimitive(prefetched[flatIndex], state, options)
-        : await selectPrimitive(state, options);
-      flatIndex += 1;
-      results.set(shotId, decision);
-
-      activeComponents.push(decision.primitive);
-      if (activeComponents.length > 8) {
-        activeComponents.shift();
-      }
-    }
-  }
-
-  return results;
-}
-
 /**
  * Compiles a raw Claude screenplay directly into film sub-shots, canvas nodes/edges,
  * and on-screen TextReveal overlays, splitting any multi-beat segment into alternating-move
@@ -904,96 +804,6 @@ export function buildFilmPartsFromScript(
   const durationSec = targetDurationSec && targetDurationSec > 0 ? targetDurationSec : Math.round((wordCount / 150) * 60);
 
   return { shots, nodes, edges, spokenText, wordCount, durationSec };
-}
-
-// Compiles a raw Claude screenplay directly into film parts asynchronously using Jev for intelligent primitive selection.
-export async function buildFilmPartsFromScriptAsync(
-  raw: string,
-  targetDurationSec?: number,
-  options?: JevDecisionOptions,
-): Promise<{
-  shots: GeneratedShot[];
-  nodes: GeneratedNode[];
-  edges: GeneratedEdge[];
-  spokenText: string;
-  wordCount: number;
-  durationSec: number;
-  decisions: Map<string, PrimitiveSelectionResult>;
-}> {
-  let segments = parseClaudeScript(raw);
-  if (segments.length === 0 && raw && raw.trim()) {
-    segments = withoutEmptyBeats(plainTextToSegments(raw));
-  }
-  const decisions = await selectScenePrimitives(segments, options);
-  const shots: GeneratedShot[] = [];
-  const nodes: GeneratedNode[] = [];
-
-  segments.forEach((seg, segIdx) => {
-    const groups = groupSegmentBeats(seg.beats);
-    if (groups.length === 0) return;
-
-    nodes.push({
-      id: seg.id,
-      label: seg.title.slice(0, 24) || seg.id,
-      sub: (groups[0].onscreen[0] || groups[0].visual || "Key concept").slice(0, 32),
-      x: -200 + (segIdx % 3) * 260,
-      y: -100 + Math.floor(segIdx / 3) * 180,
-      w: 230,
-      h: 68,
-    });
-
-    const split = groups.length > 1;
-    groups.forEach((group, gi) => {
-      const shotId = split ? `${seg.id}-${gi + 1}` : seg.id;
-      const isVeryFirstShot = shots.length === 0;
-      const move: GeneratedShot["move"] = isVeryFirstShot ? "cut" : gi % 2 === 0 ? "pan" : "zoom-out";
-
-      const decision = decisions.get(shotId);
-      const primitive = decision ? decision.primitive : "TextReveal";
-      const blocks = buildBlocksForPrimitive(primitive, group, seg.title || shotId);
-
-      shots.push({
-        id: shotId,
-        dur: estimateShotDuration(group.narration),
-        look: seg.id,
-        move,
-        stage: gi === 0 ? (segIdx % 2 === 1 ? "none" : "frame") : "anchor",
-        zoom: 1,
-        drift: true,
-        visualDirection: group.visual || undefined,
-        scriptText: group.narration || undefined,
-        blocks: blocks.slice(0, 12),
-      });
-    });
-  });
-
-  if (targetDurationSec && targetDurationSec > 0 && shots.length > 0) {
-    const rawTotal = shots.reduce((sum, s) => sum + s.dur, 0);
-    if (rawTotal > 0) {
-      const scale = targetDurationSec / rawTotal;
-      shots.forEach((s) => {
-        s.dur = Number((s.dur * scale).toFixed(2));
-      });
-      const newTotal = shots.reduce((sum, s) => sum + s.dur, 0);
-      const diff = Number((targetDurationSec - newTotal).toFixed(2));
-      if (Math.abs(diff) >= 0.01) {
-        shots[shots.length - 1].dur = Number((shots[shots.length - 1].dur + diff).toFixed(2));
-      }
-    }
-  }
-
-  const edges: GeneratedEdge[] = [];
-  for (let i = 0; i < nodes.length - 1; i++) {
-    edges.push({ from: nodes[i].id, to: nodes[i + 1].id, dashed: false });
-  }
-
-  const spokenBlocks = extractSpokenBlocks(raw);
-  const spokenText = spokenBlocks.join("\n\n");
-  const wordCount = spokenText.split(/\s+/).filter(Boolean).length;
-  const durationSec =
-    targetDurationSec && targetDurationSec > 0 ? targetDurationSec : Math.round((wordCount / 150) * 60);
-
-  return { shots, nodes, edges, spokenText, wordCount, durationSec, decisions };
 }
 
 /**

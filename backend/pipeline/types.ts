@@ -96,11 +96,6 @@ export interface ProductionRequest {
   stopAfter?: ProductionStage;
   /** Skip the final frame-and-audio inspection pass. */
   skipVerify?: boolean;
-  /**
-   * Preview sync flag (legacy option retained for caller compatibility; voiceover and captions
-   * are resolved directly from videos/<slug>/ via the public/videos symlink).
-   */
-  syncToPreview?: boolean;
   /** Look and design delivery policy; defaults to inline with resumable needs-input results. */
   design?: DesignMode;
   /** Reel cut delivery; defaults to the design policy, with templates mapped to inline. */

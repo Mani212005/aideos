@@ -166,7 +166,6 @@ test("the shared synthesis boundary rejects a leaked title before any voice is s
           design: "templates",
           broll: false,
           resume: false,
-          syncToPreview: false,
         },
         (event) => messages.push(`${event.stage}:${event.status}`),
       ),

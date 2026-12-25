@@ -1,10 +1,9 @@
 /**
  * File Description: Comprehensive Test Suite for Phase L-4 Voiceover Editing & Close-Gap Shifts.
- * Asserts L4-1..L4-7 and named negative cases:
+ * Asserts L4-1..L4-4, L4-6, L4-7 and named negative cases:
  * - Audio splitting preserving combined source range.
  * - Gap cutting (U-8).
  * - Close-gap with multi-track dependency shifting (U-9).
- * - Real-time sync drift monitoring.
  * - Real PCM waveform peak extraction.
  * Inputs and outputs: voiceover split and trim scenarios -> test assertions.
  * Used by: npm test.
@@ -16,7 +15,6 @@ import {
   splitAudioClip,
   deleteAudioSection,
   closeAudioGapWithDependencies,
-  calculateSyncDrift,
 } from "./voiceover_engine";
 import { extractAudioPeaks } from "./waveform";
 import { TimelineTransactionManager } from "./updates";
@@ -194,22 +192,6 @@ test("L4-3 & L4-4: Close-gap shifts following audio AND dependent animation/subt
   assert.doesNotThrow(() => validateLayeredFilm(closedFilm));
 });
 
-// L4-5: Sync indicator reports drift accurately
-test("L4-5: Sync indicator reports drift accurately after duration alteration", () => {
-  const film = createMockAudioFilm();
-  // Initial state: visual duration = 15.0s, audio duration = 15.0s -> drift = 0
-  const report1 = calculateSyncDrift(film);
-  assert.equal(report1.isSynchronized, true);
-  assert.equal(report1.driftSec, 0);
-
-  // Extend animation clip 2 by +3.0s (total visual = 18.0s, audio = 15.0s)
-  film.clips[2].end = 12.0; // was 9.0
-  const report2 = calculateSyncDrift(film);
-  assert.equal(report2.isSynchronized, false);
-  assert.equal(report2.driftSec, 3.0);
-  assert.ok(report2.statusLabel.includes("+3.0s"));
-});
-
 // L4-6: Real PCM waveform peak extraction
 test("L4-6: Waveform extraction produces normalized amplitude peaks", () => {
   const fixtureAudio = path.resolve(__dirname, "../../test_fixtures/test_audio.wav");
@@ -254,45 +236,4 @@ test("L4 Negative Case: Attempting to split non-audio clip with splitAudioClip t
     () => splitAudioClip(film, "clip-anim-1", 2.0),
     /is of kind "animation", not audio/
   );
-});
-
-// ==============================================================================
-// REGRESSION: DRIFT IS A NARRATION MEASUREMENT, NOT A TOTAL AUDIO MEASUREMENT
-// ==============================================================================
-
-test("Regression: narration drift ignores music and sound effects", () => {
-  const film = createMockAudioFilm();
-  const baseline = calculateSyncDrift(film);
-  assert.equal(baseline.isSynchronized, true);
-
-  const withBed: LayeredFilm = {
-    ...film,
-    layers: [
-      ...film.layers,
-      { id: "layer-music", number: 3, label: "Music", locked: false, hidden: false, muted: false, height: 40 },
-    ],
-    clips: [
-      ...film.clips,
-      {
-        id: "clip-music-bed",
-        layerId: "layer-music",
-        position: 0,
-        start: 0,
-        end: 40,
-        kind: "audio",
-        payload: { src: "bgm.mp3", channel: "music" },
-        opacity: 1,
-        volume: 0.4,
-      },
-    ],
-  };
-
-  const withBedReport = calculateSyncDrift(withBed);
-  assert.equal(
-    withBedReport.driftSec,
-    baseline.driftSec,
-    "adding a 40s music bed to a synchronised film must not report drift",
-  );
-  assert.equal(withBedReport.isSynchronized, true);
-  assert.ok(!withBedReport.statusLabel.includes("Drifted"));
 });

@@ -1,6 +1,6 @@
 /**
  * File Description: Comprehensive Unit and Regression Test Suite for Video Layer and Timeline Trimmer Bug Fixes.
- * Exercises and verifies all 15 audit findings across rendering, collision geometry, schema converters, and UI operations.
+ * Exercises and verifies the audit findings that cover live code: rendering, layer collision geometry, schema converters, and UI operations.
  * Inputs and outputs: regression fixtures and edge-case timeline configurations -> test assertions.
  * Used by: npm test.
  */
@@ -8,12 +8,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import {
-  trimShotEdge,
-  resolveTrackCollisions,
-  splitShotAtTime,
-  getShotDuration,
-} from "./timeline";
 import {
   trimLayerClipEdge,
   resolveLayerCollisions,
@@ -128,23 +122,6 @@ test("Finding 1 & 2: calculateDuckingVolume dynamically evaluates frame inputs f
   assert.ok(volInside <= musicVolume * 0.3, "Ducking volume must attenuate under speech");
 });
 
-// Finding 3: trimShotEdge resolves track collisions when expanding right edge into neighbor.
-test("Finding 3: trimShotEdge resolves collisions when expanding right edge", () => {
-  const film = createTestFilm([
-    { id: "s1", ch: "ch1", position: 0, startSec: 0, start: 0, end: 3, dur: 3, stage: "frame", look: "n1", move: "cut", blocks: [] },
-    { id: "s2", ch: "ch1", position: 3, startSec: 3, start: 0, end: 4, dur: 4, stage: "frame", look: "n2", move: "pan", blocks: [] },
-  ]);
-
-  // Trim s1 right edge outward by +2s (duration becomes 5s)
-  const result = trimShotEdge(film, 0, "right", 2.0);
-  const shot1 = result.film.shots[0];
-  const shot2 = result.film.shots[1];
-
-  assert.equal(shot1.dur, 5);
-  // Shot 2 should have been pushed downstream to 5s so they do not overlap
-  assert.ok((shot2.position ?? 0) >= 5, `Shot 2 position (${shot2.position}) must be pushed after Shot 1 end (5.0s)`);
-});
-
 // Finding 3: trimLayerClipEdge resolves layer collisions when expanding right edge.
 test("Finding 3: trimLayerClipEdge resolves layer collisions when expanding clip duration", () => {
   const layeredFilm: LayeredFilm = {
@@ -170,26 +147,6 @@ test("Finding 3: trimLayerClipEdge resolves layer collisions when expanding clip
   assert.doesNotThrow(() => validateLayeredFilm(result.film));
 });
 
-// Finding 4: Cascading ripple collision resolution across 3 or more shots.
-test("Finding 4: resolveTrackCollisions cascades through 3 or more sequential shots", () => {
-  const shots: Shot[] = [
-    createTestShot({ id: "s1", ch: "ch1", position: 5, startSec: 5, start: 0, end: 4, dur: 4, stage: "frame", look: "n1", move: "cut", blocks: [] }),
-    createTestShot({ id: "s2", ch: "ch1", position: 4, startSec: 4, start: 0, end: 5, dur: 5, stage: "frame", look: "n2", move: "pan", blocks: [] }),
-    createTestShot({ id: "s3", ch: "ch1", position: 12, startSec: 12, start: 0, end: 4, dur: 4, stage: "frame", look: "n3", move: "pan", blocks: [] }),
-  ];
-
-  // s2 already occupied 4s..9s, so it keeps its slot. s1 was dropped at 5s, collides, and ripples
-  // downstream to 9s..13s. s3 was at 12s (dur 4) and now collides with s1, so it cascades to 13s.
-  const resolved = resolveTrackCollisions(shots, 0);
-  const r1 = resolved[0];
-  const r2 = resolved[1];
-  const r3 = resolved[2];
-
-  assert.equal(r1.position, 9);
-  assert.equal(r2.position, 4);
-  assert.ok((r3.position ?? 0) >= (r1.position ?? 0) + getShotDuration(r1));
-});
-
 // Finding 4: Cascading ripple collision resolution across 3 or more layer clips.
 test("Finding 4: resolveLayerCollisions cascades downstream clips without overlaps", () => {
   const clips = [
@@ -208,36 +165,6 @@ test("Finding 4: resolveLayerCollisions cascades downstream clips without overla
   assert.equal(rc1.position, 0);
   assert.ok(rc2.position >= rc1.position + (rc1.end - rc1.start));
   assert.ok(rc3.position >= rc2.position + (rc2.end - rc2.start));
-});
-
-// Finding 5: Splitting a shot with a metaphor keeps the metaphor cue on the left half only and passes validation.
-test("Finding 5: splitShotAtTime keeps metaphor on left half and passes Rule M6", () => {
-  const film = createTestFilm([
-    {
-      id: "s1",
-      ch: "ch1",
-      position: 0,
-      startSec: 0,
-      dur: 6,
-      stage: "frame",
-      look: "n1",
-      move: "cut",
-      metaphor: "liquid-bucket",
-      blocks: [{ c: "TextReveal", text: "Dynamic capacity", size: "headline" }],
-    },
-    { id: "s2", ch: "ch1", position: 6, startSec: 6, dur: 4, stage: "frame", look: "n2", move: "pan", blocks: [] },
-  ]);
-
-  const result = splitShotAtTime(film, 3.0);
-  assert.equal(result.film.shots.length, 3);
-  const left = result.film.shots[0];
-  const right = result.film.shots[1];
-
-  // Left keeps the metaphor cue; right does not repeat it, but both halves keep the headline
-  assert.equal(left.metaphor, "liquid-bucket");
-  assert.equal(right.metaphor, undefined);
-  assert.deepEqual(right.blocks, left.blocks);
-  assert.doesNotThrow(() => validateFilmAudioAndAssets(result.film));
 });
 
 // Finding 6: Left-edge audio trim clamps delta to prevent negative start.

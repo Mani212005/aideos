@@ -172,11 +172,6 @@ export interface ProduceAudioOptions {
   onProgress?: (done: number, total: number, label: string) => void;
   /** A synthesizer to use instead of creating one from `backend` (tests inject a counting one). */
   ttsBackendInstance?: TtsBackend;
-  /**
-   * Preview sync flag (legacy option retained for caller compatibility; voiceover and captions
-   * are resolved directly from videos/<slug>/ via the public/videos symlink).
-   */
-  syncToPreview?: boolean;
   /** Optional custom pronunciation entries merged over DEFAULT_PRONUNCIATION_LEXICON for spoken-form synthesis and checks. */
   pronunciationLexicon?: readonly PronunciationEntry[];
   /** Compact unwanted engine-inserted mid-sentence silences during assembly (default true). */
@@ -226,69 +221,6 @@ export function normalizeNarrationLoudness(inputPath: string, outputPath: string
 
 /** Shots shorter than the schema's floor get merged into their neighbour. */
 const SCHEMA_MIN_DUR = 0.5;
-
-/**
- * Splits text blocks exceeding maxChars at sentence boundaries.
- *
- * Kokoro truncates past its phoneme-token limit, so over-long input silently loses its tail.
- * Splitting on sentences (and only falling back to word splitting for text with no sentence
- * punctuation at all) keeps each piece prosodically whole.
- */
-export function chunkTextForTTS(text: string, maxChars = 800): string[] {
-  const rawParagraphs = text.split(/\r?\n+/).map((p) => p.trim()).filter(Boolean);
-  const chunks: string[] = [];
-
-  for (const p of rawParagraphs) {
-    if (p.length <= maxChars) {
-      chunks.push(p);
-      continue;
-    }
-    // Match complete sentences preserving punctuation and sentence prosody (including Devanagari danda)
-    const sentences = p.match(/[^.!?।]+[.!?।]+(?:\s+|$)|[^.!?।]+$/g) || [p];
-    let currentChunk = "";
-
-    for (const sentence of sentences) {
-      const s = sentence.trim();
-      if (!s) continue;
-
-      if (s.length > maxChars) {
-        if (currentChunk) {
-          chunks.push(currentChunk);
-          currentChunk = "";
-        }
-        const words = s.split(/\s+/).filter(Boolean);
-        let wordChunk = "";
-        for (const w of words) {
-          if (!wordChunk) {
-            wordChunk = w;
-          } else if ((wordChunk + " " + w).length <= maxChars) {
-            wordChunk = wordChunk + " " + w;
-          } else {
-            chunks.push(wordChunk);
-            wordChunk = w;
-          }
-        }
-        if (wordChunk) {
-          currentChunk = wordChunk;
-        }
-      } else {
-        if (!currentChunk) {
-          currentChunk = s;
-        } else if ((currentChunk + " " + s).length <= maxChars) {
-          currentChunk = currentChunk + " " + s;
-        } else {
-          chunks.push(currentChunk);
-          currentChunk = s;
-        }
-      }
-    }
-    if (currentChunk) {
-      chunks.push(currentChunk);
-    }
-  }
-
-  return chunks.filter(Boolean);
-}
 
 /**
  * Split a narration script into distinct segments (one per shot/beat).

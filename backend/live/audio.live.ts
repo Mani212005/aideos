@@ -29,7 +29,7 @@ test("duration sum invariant holds within ±50ms for live synthesized audio", as
   let result;
   try {
     result = (await Promise.race([
-      produceAudioPipeline(script, tmpOut, { syncToPreview: false }),
+      produceAudioPipeline(script, tmpOut),
       timeoutPromise,
     ])) as any;
   } catch (err: any) {

@@ -565,7 +565,6 @@ export async function runProduction(
           voice: effectiveVoice,
           language: request.language,
           speed: request.speed,
-          syncToPreview: request.syncToPreview,
           onProgress: (done, total, label) =>
             emit("narrate", "running", `synthesizing ${done}/${total}: "${label}"`, done / total),
           onIntakeNotice: (issue) => emit("narrate", "running", issue.message),
