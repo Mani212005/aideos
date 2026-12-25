@@ -54,6 +54,7 @@ import { checkThreeStage } from "./threeStage";
 import { checkSoundtrack } from "./soundtrack";
 import { checkPictures } from "./pictures";
 import { checkPictureComposition } from "./pictureComposition";
+import { narrationCheckStatus } from "../narrationCheckStatus";
 import { otherVoiceOverrideActive, voiceOfChoiceFinding } from "../voiceOfChoice";
 import { assessFilmRights } from "../assets/rightsGate";
 
@@ -626,6 +627,9 @@ export function checkFilmDesign(raw: unknown, context: DesignCheckContext = {}):
     const voice = voiceOfChoiceFinding(context.narration.ttsBackend, context.allowOtherVoice === true);
     if (voice) findings.push({ rule: "voice-of-choice", where: "narration.json", ...voice });
   }
+  if (context.narrationCheck?.checked === false) {
+    findings.push({ rule: "narration-check", severity: "warning", where: "narration.json", message: `NOT CHECKED: ${context.narrationCheck.detail}` });
+  }
 
   return {
     filmId: film.id,
@@ -636,12 +640,12 @@ export function checkFilmDesign(raw: unknown, context: DesignCheckContext = {}):
 }
 
 // Reads the narrator a package recorded (narration.json) for the voice-of-choice rule; empty when there is none or it is unreadable.
-export function narratorContext(pkg: string): Pick<DesignCheckContext, "narration" | "allowOtherVoice"> {
+export function narratorContext(pkg: string): Pick<DesignCheckContext, "narration" | "allowOtherVoice" | "narrationCheck"> {
   const file = path.join(pkg, "narration.json");
   if (!fs.existsSync(file)) return {};
   try {
     const raw = JSON.parse(fs.readFileSync(file, "utf8")) as { ttsBackend?: unknown };
-    return { narration: { ttsBackend: raw?.ttsBackend }, allowOtherVoice: otherVoiceOverrideActive() };
+    return { narration: { ttsBackend: raw?.ttsBackend }, allowOtherVoice: otherVoiceOverrideActive(), narrationCheck: narrationCheckStatus(pkg) ?? undefined };
   } catch {
     return {};
   }

@@ -33,6 +33,7 @@ import {
   type Narration,
 } from "./speech";
 import type { MusicUnderVoice } from "./music";
+import type { NarrationCheckStatus } from "../narrationCheckStatus";
 import { THRESHOLDS as T, type PacingProfileName, type StageProfileName } from "./thresholds";
 import { DELIVERY_CONFIG } from "../../src/dl/delivery";
 import { productionCaptionsOff, type FilmDirection, type ProductionControls } from "../../src/dl/productionControls";
@@ -51,6 +52,8 @@ export interface ReviewInputs {
   render: RenderFacts;
   film: FilmFacts | null;
   narration: Narration | null;
+  /** Whether the package compared its narration with the script when it was made; absent for a video that is not a package. */
+  narrationCheck?: NarrationCheckStatus;
   loudness: Loudness | null;
   silences: Silence[];
   musicUnderVoice?: MusicUnderVoice;
@@ -872,8 +875,16 @@ export function evaluateCriteria(i: ReviewInputs): CriterionResult[] {
   const reel = (i.format ?? (i.video.width < i.video.height ? "reel" : "long")) === "reel";
   const criteria = [persistentStage(i), carryOver(i), planAdherence(i), cueTiming(i), camera(i), captions(i), readability(i), overlap(i), audioSync(i), pacing(i, reel ? i.pacingProfile ?? "default" : "default"), grounding(i), loudness(i)];
   if (i.narration?.timed) criteria.push(narrationFlow(i));
+  if (i.narrationCheck) criteria.push(narrationScript(i.narrationCheck));
   if (reel) criteria.push(reelLength(Math.max(i.video.durationSec, i.video.containerDurationSec ?? 0, i.video.audioDurationSec ?? 0)), reelHook(i.narration, i.film));
   return criteria;
+}
+
+// Criterion 17: whether the voice says every line of the script once. The check itself runs when the narration is made, and a narration that fails it is never kept.
+function narrationScript({ checked, detail }: NarrationCheckStatus): CriterionResult {
+  const name = "Narration says every line";
+  if (!checked) return skipped(17, "narration-script", name, false, detail);
+  return { id: 17, key: "narration-script", name, gate: false, status: "pass", score: null, summary: detail, metrics: {}, threshold: {}, evidence: [] };
 }
 
 // Criterion 16: standing narration flow gate - no unwanted mid-sentence silence gaps (owner feedback 2026-11-28).

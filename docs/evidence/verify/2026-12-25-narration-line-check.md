@@ -1,0 +1,64 @@
+<!-- File Description: Verification evidence log for the check that every script line is said once in the narration. -->
+
+# Verification Evidence: A missing, cut-off or repeated line never passes the narration check
+
+- **Date**: 2026-12-25
+- **Branch / PR**: fix/narration-line-check
+- **Scope**: `checkNarrationPronunciation` and where its result is shown (Feature Map row: Voiceover & Narration)
+- **Risk tier**: Medium
+
+## Reliability checklist
+
+| Check | Status | Notes |
+| --- | --- | --- |
+| Real E2E run | PASS | Real openai-whisper `small` on synthetic, cloned and self-recorded voice, 3 rounds each; the Studio Check screen in a real browser in three states |
+| Property test for new invariants | N/A | The new tests state the owner's rule directly |
+| Differential test on replacement | PASS | Old and new check judged the same hearing in every run below |
+| Expect / golden test for complex output | N/A | No new structured output |
+| No sleeps in tests | PASS | None added |
+| No mocks of thing under test | PASS | Only the speech recogniser is replaced; tests may not run a real one |
+| Protected suites unloosened | PASS | Existing assertions pass unchanged |
+| Weak-test audit | N/A | None removed |
+| Independent review | PENDING | Left to the PR review |
+| Evidence log written | PASS | This file |
+
+## Measurements
+
+Three rounds each, same verdict in every round. Machine load 2 to 6 (18 to 52 for the raw take, so its times are not used).
+
+| Set | Before | After |
+| --- | --- | --- |
+| 12 seeded faults (synthetic voice) | 3 rejected | 8 rejected |
+| 12 real narrations with a line removed, cut off or doubled (4 voices, English) | 2 rejected | 12 rejected, each names the line |
+| The same three faults in a Hindi line | 0 rejected | 1 rejected (silence); the line is shown as not checked |
+| A raw self-recorded take with 3 real restarts | 0 of the 3 named | all 3 named |
+| 12 narrations without a known fault | 1 rejected | the same 1 rejected |
+
+- The 4 seeded faults that still pass are single words: two ordinary words (reported or heard correctly) and two where
+  the recogniser wrote the right word for a wrong sound. The old check passes them too.
+- The rejected narration without a known fault has a listed name that is heard wrong on both listens. Listed names stay
+  as strict as they were.
+- A self-recorded narration is rejected by both checks because a listed name is really not said in it.
+- Added time on a clean narration: 0.1 to 1.2 s when it has listed names. Without listed names nothing was heard before,
+  so the whole listen is new: about 3 s for 10 s of voice, 7 s for 60 s, 32 s for 340 s.
+- Added time for each line that looks wrong: 2 to 6 s.
+
+## Commands run and results
+
+| Command | Result | Notes / artifacts |
+| --- | --- | --- |
+| narrationLines, narrationPronunciation and narrationCleanup tests, bun | 27 pass, 0 fail | On the rebased commit |
+| eslint on the changed files | PASS | On the rebased commit |
+| typecheck | PASS | 861 files, before the last small edits and the rebase; the repeat run was stopped |
+| Audio, design check, review, acceptance and pipeline tests | 288 of 295 pass | Before the last small edits. 2 needed the fixture preload and pass with it; 5 review tests also fail on main on this Mac, because its FFmpeg has no `drawtext` |
+| Studio Check screen in a real browser: check off, a Hindi line, all checked | PASS | The row shows in the first two and is absent in the third |
+
+The editor type check and the full suite were left to CI: this Mac was kept quiet.
+
+## Fix attempts
+
+- Attempts used: 1 / 3 (spelled-out letters and a possessive without its apostrophe were rejected at first).
+
+## Weak-test removals
+
+- None.

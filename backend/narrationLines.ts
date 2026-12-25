@@ -1,0 +1,254 @@
+/**
+ * File Description: Compares what speech recognition heard with the narration script, line by line. Finds lines that are missing, cut off or said twice, and single words that were heard differently. Names, numbers and abbreviations are matched by how they sound when written in several ways; a line that is not English is named as not judged instead of passing silently. Pure: no I/O.
+ * Inputs and outputs: written lines, a transcript and the pronunciation lexicon -> per line faults, differently heard words and the part of the transcript that belongs to the line.
+ * Used by: backend/narrationPronunciation.ts.
+ */
+import type { PronunciationEntry } from "./narrationPronunciation";
+
+export type LineFaultKind = "missing" | "cut off" | "partly missing" | "repeated";
+
+/** What the transcript says about one written line. */
+export interface LineHearing {
+  /** Why the line is wrong, or null when all of it was heard once. */
+  fault: { kind: LineFaultKind; words: string } | null;
+  /** Written words that were heard as something else. They are reported and never block. */
+  differences: Array<{ written: string; heard: string }>;
+  /** The part of the transcript that belongs to this line. */
+  heard: string;
+}
+
+/** A written or heard word, with every way it may be spelled when it sounds the same. */
+interface Unit {
+  text: string;
+  forms: string[];
+  line: number;
+}
+
+/** One step of the best match between script and transcript: script units [a0, a1) were heard as transcript words [b0, b1). */
+interface Step {
+  a0: number;
+  a1: number;
+  b0: number;
+  b1: number;
+  likeness: number;
+}
+
+/** Two spellings at least this alike count as the same word heard. */
+const SAME_WORD = 0.6;
+/** Below this likeness a word heard in place of a written one is reported ("ship" for "chip", but not "models" for "model"). */
+const DIFFERENT_WORD = 0.8;
+/** The share of a line's words that must be heard, below which the whole line counts as missing. */
+const MISSING_SHARE = 0.35;
+/** This many written words in a row without any sound mean a part is missing inside a line. */
+const MISSING_RUN = 3;
+/** The most transcript words one written word may be split into ("G.P.U.s" is heard as four). */
+const MAX_JOIN = 5;
+
+const NUMBER_WORDS = new Set(("zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen "
+  + "twenty thirty forty fifty sixty seventy eighty ninety hundred thousand million billion trillion").split(" "));
+/** Said for a sign that the script or the recogniser may write as a symbol, so neither side can be held to it. */
+const SIGN_WORDS = new Set("percent dollar dollars cent cents degree degrees point plus minus equals times slash dash dot".split(" "));
+const FILLERS = new Set(["um", "uh", "uhm", "erm", "hmm"]);
+/** Romanized Hindi words that are not English words. Two of them make a line Hindi or mixed. */
+const HINDI_WORDS = new Set(("hai hain nahi nahin kya kyun kyu aur mein hum aap yeh ye woh wo toh bhi kar karta karte karti karo karna raha rahe rahi tha thi "
+  + "hota hoti hote hua hui gaya gayi kaise kaisa kaun kab kahan jab tab lekin magar agar sirf bahut accha acha theek abhi phir matlab isko usko iska uska iske uske "
+  + "mera meri mere tumhara aapka apna apne namaste dekho dekhenge samajh saath liye wala wale wali ek teen chaar paanch").split(" "));
+
+// Lowercases, folds accents and possessives, and splits into words of letters and digits.
+function words(text: string): string[] {
+  return text.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase()
+    .replace(/[‘’]/g, "'").replace(/'s\b/g, "").replace(/(\d)[,.](?=\d)/g, "$1").replace(/'/g, "")
+    .replace(/([a-z])(?=\d)|(\d)(?=[a-z])/g, "$1$2 ").split(/[^a-z0-9]+/).filter(Boolean);
+}
+
+// Joins letters spelled out one by one ("H N S W") into the one word the recogniser writes.
+function joinSpelled(list: string[]): string[] {
+  const out: string[] = [];
+  let spelling = false;
+  for (const word of list) {
+    const letter = /^[a-z]$/.test(word);
+    if (letter && spelling) out[out.length - 1] += word;
+    else out.push(word);
+    spelling = letter;
+  }
+  return out;
+}
+
+// Turns words into comparable units: any run of digits and number words is one number, and signs and fillers are left out.
+function units(list: string[], line: number): Unit[] {
+  const out: Unit[] = [];
+  let inNumber = false;
+  for (const [index, word] of list.entries()) {
+    if (SIGN_WORDS.has(word) || FILLERS.has(word)) continue;
+    const isNumber = /^\d+$/.test(word) || NUMBER_WORDS.has(word) || /^\d+(st|nd|rd|th|s)$/.test(word);
+    if (inNumber && (isNumber || (word === "and" && NUMBER_WORDS.has(list[index + 1] ?? "")))) {
+      out[out.length - 1].text += ` ${word}`;
+      continue;
+    }
+    inNumber = isNumber;
+    out.push({ text: word, forms: [isNumber ? "#" : word], line });
+  }
+  return out;
+}
+
+// The units of one written line; a listed name is one unit that matches every spelling the recogniser may use for it.
+function lineUnits(text: string, line: number, lexicon: readonly PronunciationEntry[]): Unit[] {
+  const plain = words(text);
+  const names = lexicon.flatMap((entry) => [entry.written, ...(entry.aliases ?? [])].map((form) => ({ key: words(form), entry })))
+    .filter(({ key }) => key.length > 0).sort((a, b) => b.key.length - a.key.length);
+  const out: Unit[] = [];
+  let from = 0;
+  const flush = (to: number) => out.push(...units(joinSpelled(plain.slice(from, to)), line));
+  for (let i = 0; i < plain.length;) {
+    const name = names.find(({ key }) => key.every((word, k) => plain[i + k] === word));
+    if (!name) {
+      i += 1;
+      continue;
+    }
+    flush(i);
+    const { entry, key } = name;
+    const spellings = [entry.written, entry.spoken, ...entry.acceptedHeard, ...(entry.possessiveAcceptedHeard ?? [])];
+    out.push({ text: entry.written, forms: [...new Set(spellings.map((form) => units(words(form), line).map((u) => u.forms[0]).join("")))], line });
+    i += key.length;
+    from = i;
+  }
+  flush(plain.length);
+  return out;
+}
+
+// How alike two spellings are, from 0 to 1, by the letters that must change.
+function likeness(a: string, b: string): number {
+  if (a === b) return 1;
+  const longest = Math.max(a.length, b.length);
+  if (Math.min(a.length, b.length) / longest < 0.4) return 0;
+  let row = Array.from({ length: b.length + 1 }, (_, i) => i);
+  for (let i = 1; i <= a.length; i += 1) {
+    const next = [i];
+    for (let j = 1; j <= b.length; j += 1) next[j] = Math.min(next[j - 1] + 1, row[j] + 1, row[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+    row = next;
+  }
+  return 1 - row[b.length] / longest;
+}
+
+// The best match of the whole script with the whole transcript. A written word may be heard as several words, and two written words as one.
+function align(script: Unit[], heard: Unit[]): Step[] {
+  const n = script.length;
+  const m = heard.length;
+  const width = m + 1;
+  const score = new Float64Array((n + 1) * width).fill(-Infinity);
+  const from = new Uint8Array((n + 1) * width);
+  score[0] = 0;
+  const joined = heard.map((_, j) => Array.from({ length: MAX_JOIN }, (_unused, k) => heard.slice(j, j + k + 1).map((u) => u.forms[0]).join("")));
+  const cache = new Map<string, number>();
+  const alike = (forms: string[], word: string): number => {
+    const key = `${forms.join("|")}>${word}`;
+    let value = cache.get(key);
+    if (value === undefined) cache.set(key, value = Math.max(...forms.map((form) => likeness(form, word))));
+    return value;
+  };
+  const reach = (i: number, j: number, value: number, move: number) => {
+    const at = i * width + j;
+    if (value > score[at]) {
+      score[at] = value;
+      from[at] = move;
+    }
+  };
+  for (let i = 0; i <= n; i += 1) {
+    for (let j = 0; j <= m; j += 1) {
+      const here = score[i * width + j];
+      if (i < n) reach(i + 1, j, here - 0.5, 1);
+      if (j < m) reach(i, j + 1, here - 0.5, 2);
+      if (i === n || j === m) continue;
+      for (let k = 1; k <= MAX_JOIN && j + k <= m; k += 1) {
+        const value = alike(script[i].forms, joined[j][k - 1]);
+        if (k === 1 || value >= 0.75) reach(i + 1, j + k, here + (value >= SAME_WORD ? 2 * value - 0.1 * (k - 1) : -0.7), 2 + k);
+      }
+      if (i + 1 < n) {
+        const value = alike([script[i].forms[0] + script[i + 1].forms[0]], joined[j][0]);
+        if (value >= 0.75) reach(i + 2, j + 1, here + 4 * value - 0.1, 9);
+      }
+    }
+  }
+  const steps: Step[] = [];
+  for (let i = n, j = m; i > 0 || j > 0;) {
+    const move = from[i * width + j];
+    const a = move === 2 ? 0 : move === 9 ? 2 : 1;
+    const b = move === 1 ? 0 : move === 2 || move === 9 ? 1 : move - 2;
+    const value = a && b ? (a === 2 ? 1 : alike(script[i - 1].forms, joined[j - b][b - 1])) : 0;
+    steps.unshift({ a0: i - a, a1: i, b0: j - b, b1: j, likeness: value });
+    i -= a;
+    j -= b;
+  }
+  return steps;
+}
+
+/** Why a line cannot be judged by English speech recognition, or null when it can. */
+export function whyLineIsNotJudged(text: string, language?: string): string | null {
+  const letters = text.match(/\p{L}/gu) ?? [];
+  if (letters.some((letter) => !/\p{Script=Latin}/u.test(letter))) return "it is not written in Latin letters";
+  if (language && language !== "en" && language !== "auto") return `it is narrated in "${language}"`;
+  const hindi = words(text).filter((word) => HINDI_WORDS.has(word)).length;
+  return hindi >= 2 ? "it mixes in Hindi" : null;
+}
+
+/** Finds what the transcript says about every written line. */
+export function hearLines(lines: readonly string[], transcript: string, lexicon: readonly PronunciationEntry[]): LineHearing[] {
+  const script = lines.flatMap((text, line) => lineUnits(text, line, lexicon));
+  const heard = units(words(transcript), -1);
+  const steps = align(script, heard);
+  const say = (from: number, to: number) => heard.slice(from, to).map((unit) => unit.text).join(" ");
+  return lines.map((_, line) => {
+    const found = steps.findIndex((step) => step.a1 > step.a0 && script[step.a0].line === line);
+    if (found < 0) return { fault: null, differences: [], heard: "" };
+    // Words said before the first written one belong to the first line.
+    const first = steps.slice(0, found).every((step) => step.a1 === step.a0) ? 0 : found;
+    let last = found;
+    for (let i = found; i < steps.length; i += 1) if (steps[i].a1 > steps[i].a0 && script[steps[i].a0].line === line) last = i;
+    const own = steps.slice(first, last + 1);
+    const hearing: LineHearing = { fault: null, differences: [], heard: say(own[0].b0, own[own.length - 1].b1) };
+    const written = own.filter((step) => step.a1 > step.a0);
+    const text = (part: Step[]) => part.flatMap((step) => script.slice(step.a0, step.a1)).map((unit) => unit.text).join(" ");
+    const silent = (step: Step) => step.b1 === step.b0;
+    for (const step of written) {
+      if (!silent(step) && step.likeness < DIFFERENT_WORD) hearing.differences.push({ written: text([step]), heard: say(step.b0, step.b1) });
+    }
+    const share = written.filter((step) => step.likeness >= SAME_WORD).length / written.length;
+    if (share < MISSING_SHARE) {
+      hearing.fault = { kind: "missing", words: text(written) };
+      return hearing;
+    }
+    let tail = written.length;
+    while (tail > 0 && silent(written[tail - 1])) tail -= 1;
+    if (tail < written.length) {
+      hearing.fault = { kind: "cut off", words: text(written.slice(tail)) };
+      return hearing;
+    }
+    for (let i = 0; i < written.length; i += 1) {
+      let end = i;
+      while (end < written.length && silent(written[end])) end += 1;
+      if (end - i >= MISSING_RUN) {
+        hearing.fault = { kind: "partly missing", words: text(written.slice(i, end)) };
+        return hearing;
+      }
+      i = Math.max(i, end - 1);
+    }
+    hearing.fault = repeatNear(steps, first, last, heard, script.filter((unit) => unit.line === line), say);
+    return hearing;
+  });
+}
+
+// Something said twice: three or more unwritten words that are the line's own words again, or a word or two repeated at once.
+function repeatNear(steps: Step[], first: number, last: number, heard: Unit[], script: Unit[], say: (from: number, to: number) => string): LineHearing["fault"] {
+  const extra = (step: Step | undefined) => step !== undefined && step.a1 === step.a0;
+  let end = last;
+  while (extra(steps[end + 1])) end += 1;
+  const added = steps.slice(first, end + 1).filter(extra).map((step) => step.b0);
+  const own = added.filter((at) => script.some((unit) => unit.forms.some((form) => likeness(form, heard[at].forms[0]) >= DIFFERENT_WORD)));
+  if (added.length >= MISSING_RUN && own.length / added.length >= 0.7) return { kind: "repeated", words: own.map((at) => heard[at].text).join(" ") };
+  const same = (a: number, b: number) => b >= 0 && b < heard.length && heard[a].forms[0].length > 1 && likeness(heard[a].forms[0], heard[b].forms[0]) >= DIFFERENT_WORD;
+  for (const [index, at] of added.entries()) {
+    if (same(at, at - 1) || same(at, at + 1)) return { kind: "repeated", words: say(at, at + 1) };
+    if (added[index + 1] === at + 1 && [-2, 2].some((gap) => same(at, at + gap) && same(at + 1, at + 1 + gap))) return { kind: "repeated", words: say(at, at + 2) };
+  }
+  return null;
+}

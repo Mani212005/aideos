@@ -30,7 +30,7 @@ import fsp from "fs/promises";
 import path from "path";
 import type { Film } from "../../src/dl/schema";
 import { produceAudioPipeline, splitIntoSentences, type ProduceAudioResult } from "../audio";
-import { DEFAULT_PRONUNCIATION_LEXICON, lexiconFingerprint } from "../narrationPronunciation";
+import { DEFAULT_PRONUNCIATION_LEXICON, lexiconFingerprint, narrationLineNotes } from "../narrationPronunciation";
 import { narrationCleanupFingerprint } from "../narrationCleanup";
 import { DEFAULT_KOKORO_SPEED } from "../tts";
 import { HOUSE_PACE } from "../../src/dl/pacingProfile";
@@ -614,6 +614,10 @@ export async function runProduction(
               ? `pronunciation check (${check.status}): ${check.reason}`
               : `pronunciation check (${check.status}, ${check.method}): ${check.terms.length} lexicon term(s) checked`,
           );
+          for (const note of narrationLineNotes(check)) {
+            emit("narrate", "running", note);
+            if (note.startsWith("NOT CHECKED")) warnings.push(note);
+          }
         }
         // The end card's spoken line, once, in the voice the story was just narrated in.
         const line = DELIVERY_CONFIG.endCard.spokenLine.trim();
