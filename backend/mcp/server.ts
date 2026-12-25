@@ -146,8 +146,7 @@ function describeRun(record: RunRecord, eventLimit: number) {
 }
 
 /** The few task fields an agent needs back after claiming or completing (the full context is large). */
-function taskSummary(task: { id: string; status: string; eventType: string; filmId: string; claimedAt?: string; completedAt?: string } | null | undefined) {
-  if (!task) return task;
+function taskSummary(task: { id: string; status: string; eventType: string; filmId: string; claimedAt?: string; completedAt?: string }) {
   return { id: task.id, status: task.status, eventType: task.eventType, filmId: task.filmId, claimedAt: task.claimedAt, completedAt: task.completedAt };
 }
 
@@ -402,11 +401,11 @@ export function createMcpServer(options: McpServerOptions = {}): McpServer {
       title: "Read a film manifest",
       description: "Return the validated film manifest for a package: chapters, canvas nodes, and every shot with its narration.",
       inputSchema: {
-        slug: z.string().regex(/^[a-z0-9-]+$/).describe("The package slug under videos/."),
+        slug: z.string().regex(FILM_ID).describe("The package slug under videos/."),
       },
     },
     async ({ slug }) => {
-      const film = FILM_ID.test(slug) ? readFilm(slug) : null;
+      const film = readFilm(slug);
       if (!film) return jsonResult({ error: `no film found for "${slug}"`, videosDir: path.relative(ROOT, VIDEOS_DIR) });
       return jsonResult(film);
     },
@@ -421,14 +420,14 @@ export function createMcpServer(options: McpServerOptions = {}): McpServer {
         "(text overlays, filler removal, dead air trimming, range trimming, volume/mute/hide, accent/theme) " +
         "with atomic rollback guarantees and saves the updated film.",
       inputSchema: {
-        slug: z.string().regex(/^[a-z0-9-]+$/).describe("The package slug under videos/."),
+        slug: z.string().regex(FILM_ID).describe("The package slug under videos/."),
         request: z.string().min(1).describe("Natural language edit request (e.g. 'remove filler words and add a title card')."),
         hints: z.string().optional().describe("Optional context, project knowledge, or instruction hints from the coding agent."),
         dryRun: z.boolean().optional().describe("When true, only plans the edits without writing changes to disk. Defaults to false."),
       },
     },
     async ({ slug, request, hints, dryRun }) => {
-      const stored = FILM_ID.test(slug) ? readStoredFilm(slug) : null;
+      const stored = readStoredFilm(slug);
       if (!stored) {
         return jsonResult({ error: `no film found for "${slug}"`, videosDir: path.relative(ROOT, VIDEOS_DIR) });
       }

@@ -53,7 +53,7 @@ export type { CaptionRect } from "./fullScreenHeroLayout";
 export { captionCardHeight };
 // Keeps absent widths content-sized while reserving the default envelope for editor and collision geometry.
 export function resolveCaptionCardWidth(
-  placement: CaptionPlacement & { source?: ResolvedCaptionPlacement["source"] },
+  placement: CaptionPlacement,
   frameWidth: number,
   format: CaptionFormat = "long",
 ) {
