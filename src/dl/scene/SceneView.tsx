@@ -31,7 +31,6 @@ export interface SceneViewProps {
    * resolution by scaling rather than by cropping.
    */
   sceneSize?: { w: number; h: number };
-  accent?: string;
   /**
    * SVG source text for each asset, keyed by the asset's svgSource path. Supplying this is what
    * lets an environment asset render as its own artwork. Node callers can build it with
@@ -44,7 +43,6 @@ export interface SceneViewProps {
    * with no URL draws the neutral placeholder so the gap is visible.
    */
   rasterUrls?: Record<string, string>;
-  onMountEntityRef?: (entityId: string, el: SVGGElement | null) => void;
 }
 
 /** Builds the one-element document a picture renders through, so its clips drive it exactly like an SVG element. */
@@ -66,8 +64,6 @@ function rasterDocument(entity: CompiledEntity, href: string): SvgDocument["chil
   }];
 }
 
-// Maps semantic token to active hex color
-
 /** Parses each recently used SVG once, including invalid sources. */
 const getParsedDocument = createDocumentCache((source) => {
   try {
@@ -86,14 +82,12 @@ export const SceneView: React.FC<SceneViewProps> = ({
   width = 1920,
   height = 1080,
   sceneSize,
-  accent,
   svgSources,
   rasterUrls,
-  onMountEntityRef,
 }) => {
   const palette = useTokens();
   const ctxAccent = useAccent();
-  const accentColor = ctxAccent || accent || PALETTE.accent;
+  const accentColor = ctxAccent || PALETTE.accent;
 
   // Renders one environment asset from its own SVG document, or the placeholder when it has none.
   const renderEnvironmentAsset = (entity: CompiledEntity) => {
@@ -109,7 +103,6 @@ export const SceneView: React.FC<SceneViewProps> = ({
         <g
           key={entity.entityId}
           id={`entity-${entity.entityId}`}
-          ref={(el) => onMountEntityRef?.(entity.entityId, el)}
           transform={transform}
           opacity={tr.opacity}
         >
@@ -126,7 +119,6 @@ export const SceneView: React.FC<SceneViewProps> = ({
         <g
           key={entity.entityId}
           id={`entity-${entity.entityId}`}
-          ref={(el) => onMountEntityRef?.(entity.entityId, el)}
           transform={transform}
           opacity={tr.opacity}
         >
@@ -145,7 +137,6 @@ export const SceneView: React.FC<SceneViewProps> = ({
         <g
           key={entity.entityId}
           id={`entity-${entity.entityId}`}
-          ref={(el) => onMountEntityRef?.(entity.entityId, el)}
           opacity={tr.opacity}
         />
       );
@@ -157,7 +148,6 @@ export const SceneView: React.FC<SceneViewProps> = ({
       <g
         key={entity.entityId}
         id={`entity-${entity.entityId}`}
-        ref={(el) => onMountEntityRef?.(entity.entityId, el)}
         transform={transform}
         opacity={tr.opacity}
       >
