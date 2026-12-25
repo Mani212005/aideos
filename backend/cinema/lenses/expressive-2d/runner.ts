@@ -81,6 +81,8 @@ const expressiveElementSchema = z.discriminatedUnion("kind", [
   }),
 ]);
 
+const expressive2DStyles = z.enum(["whiteboard", "chalkboard", "sketchbook"]);
+
 /** Validated specification for one Lens 02 (expressive-2d) shot. */
 export const expressive2DSpecSchema = z.object({
   id: z.string().min(1).default("expressive-2d-shot"),
@@ -88,7 +90,7 @@ export const expressive2DSpecSchema = z.object({
   height: z.number().int().positive().default(1920),
   fps: z.number().int().positive().default(30),
   durationSec: z.number().positive().default(3.0),
-  style: z.enum(["whiteboard", "chalkboard", "sketchbook"]).default("whiteboard"),
+  style: expressive2DStyles.default("whiteboard"),
   background: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional(),
   cadence: z.enum(["smooth", "on-2s", "on-3s"]).default("on-2s"),
   boilAmp: z.number().min(0).max(8).default(2.0),
@@ -212,8 +214,15 @@ export const expressive2DLens: LensAdapter<Expressive2DSpec> = {
   descriptor: {
     id: "expressive-2d",
     lensNumber: 2,
-    name: "Expressive 2D",
-    summary: "Procedural stick figures, whiteboard/chalkboard doodles, progressive stroke draw-on, and on-2s/on-3s line boil.",
+    card: {
+      id: "look/hand-drawn", name: "Hand-drawn board",
+      does: "Stick figures and doodles that draw themselves, with a slightly shaky line.",
+      goodFor: "lessons, jokes, simple ideas, a teacher at a board, a child's notebook",
+      notFor: "realism, luxury or data that must be exact",
+      use: "getLens(\"expressive-2d\") in backend/cinema/lenses; not connected to films yet",
+      options: expressive2DStyles.options, reach: "none", direction: "cinema",
+      limits: "Draws one silent shot at a time, with no narration timing. Handwriting covers plain English letters only.",
+    },
     folderPath: LENS_DIR,
     playbookPath: path.join(LENS_DIR, "PLAYBOOK.md"),
     referencesDir: path.join(LENS_DIR, "references"),

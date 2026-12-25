@@ -229,8 +229,15 @@ export const paintersDeskLens: LensAdapter<PaintersDeskSpec> = {
   descriptor: {
     id: "painters-desk",
     lensNumber: 4,
-    name: "Painter's Desk",
-    summary: "Watercolor, anime, paper-cut, and illustrated plates with 2.5D parallax, rack focus, shadows, and brush reveals.",
+    card: {
+      id: "look/painted-planes", name: "Painted planes",
+      does: "Painted layers that slide past each other for depth, with brush and ink reveals.",
+      goodFor: "storybooks, watercolour horror, anime skies, paper-cut worlds",
+      notFor: "live data, interfaces, diagrams",
+      use: "getLens(\"painters-desk\") in backend/cinema/lenses; not connected to films yet",
+      reach: "none", direction: "cinema",
+      limits: "Needs painted layers you make with your own image tool. Draws one silent shot at a time, with no narration timing.",
+    },
     folderPath: LENS_DIR,
     playbookPath: path.join(LENS_DIR, "PLAYBOOK.md"),
     referencesDir: path.join(LENS_DIR, "references"),

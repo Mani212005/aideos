@@ -42,8 +42,13 @@ export const miniatureSetLens: LensAdapter<MiniatureSetSpec> = {
   descriptor: {
     id: "miniature-set",
     lensNumber: 3,
-    name: "Miniature Set",
-    summary: "Optional tactile 3D diorama lens backed by Baku (ba) or Blender with runtime availability checks.",
+    card: {
+      id: "look/miniature-set", name: "Miniature set",
+      does: "A tabletop model world filmed with a small camera.",
+      goodFor: "toy-like cities, dioramas",
+      notFor: "any film today",
+      use: "not built: its renderer always stops with an error", reach: "none", direction: "cinema",
+    },
     folderPath: LENS_DIR,
     playbookPath: path.join(LENS_DIR, "PLAYBOOK.md"),
     referencesDir: path.join(LENS_DIR, "references"),
