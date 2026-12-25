@@ -13,8 +13,8 @@ Each verified change appends a short dated record in this directory.
 
 Every record must capture:
 
-1. **Metadata**: date, branch or PR URL, scope (touched Feature Map rows), and risk tier (`Low`, `Medium`, `High`).
-2. **Reliability checklist**: pass, fail, or `N/A` (with reason) for each checklist item.
+1. **Metadata**: date, branch or PR URL, scope (touched files), and risk tier (`Low`, `Medium`, `High`).
+2. **Reliability checklist**: pass, fail, or `N/A` (with reason) for each check that applies to the change.
 3. **Commands run and results**: exact commands executed, exit codes, counts, and links to any artifacts or logs.
 4. **Fix attempts**: count out of 3 per failure; if 3 attempts fail, include the full escalation packet.
 5. **Weak-test removals**: list any removed weak test with its one-line reason, or `None`.
