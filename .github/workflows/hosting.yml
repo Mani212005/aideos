@@ -18,6 +18,8 @@ on:
       - "characters/**"
       - "examples/**"
       - "public/**"
+      - "native/fonts/Geist-latin.ttf"
+      - "docs/good-video.rubric.json"
       - "cloudflare/**"
       - "wrangler.jsonc"
       - "scripts/ensure_generated.ts"
