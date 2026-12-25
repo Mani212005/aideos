@@ -49,6 +49,6 @@ Do not copy `editor/vite.config.ts` or `backend/cli.ts`. They are too long, and 
 - `bun run lint` runs the static checks of CI. Run it before you push.
 
 ## Writing
-- Use plain words. Never use long dashes. In code that must handle one, write `—` or `–`.
+- Use plain words. Never use long dashes. In code that must handle one, write `\u2014` or `\u2013`.
 - Start each code file with the three-line header its neighbours have.
 - Add a line here only if a strong developer would get it wrong without it and no check can say it. Never add a rule about how films should look or sound, or an order to read another file.
