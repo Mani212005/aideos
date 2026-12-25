@@ -82,7 +82,7 @@ run_backend() {
 # The banner comes first on every call. A backend command (the calls below that reach run_backend) prints it from its
 # own process; every other call, usage errors included, prints it here.
 case "${1:-}" in
-  review|gate|study|compare|verdict|gemini-review|all-check|cinema|channel|youtube|voice-clean|voice-polish|voice-setup) ;;
+  review|gate|study|compare|verdict|gemini-review|all-check|cinema|channel|youtube|approval|voice-clean|voice-polish|voice-setup) ;;
   design) case "${2:-}" in check|build|brief) ;; *) load_channel ;; esac ;;
   pictures) case "${2:-}" in status|add|takes|pin-take|exhibit) ;; *) load_channel ;; esac ;;
   blocking) case "${2:-}" in check|render) ;; *) load_channel ;; esac ;;
@@ -97,11 +97,11 @@ esac
 # Reject unknown commands before resolving a checkout or touching Studio state.
 if [ "$#" -gt 0 ]; then
   case "$1" in
-    version|--version|which|exit|stop|down|kill|validate|review|gate|study|compare|verdict|all-check|cinema|channel|youtube|design|look|pictures|blocking|assets|clips|character|render|render:reel|reel|studio|test|lint|produce|engine-test|film|direct|mcp|gemini-review|audio|voice-clean|voice-polish|voice-setup|end-card|help|--help|-h)
+    version|--version|which|exit|stop|down|kill|validate|review|gate|study|compare|verdict|all-check|cinema|channel|youtube|approval|design|look|pictures|blocking|assets|clips|character|render|render:reel|reel|studio|test|lint|produce|engine-test|film|direct|mcp|gemini-review|audio|voice-clean|voice-polish|voice-setup|end-card|help|--help|-h)
       ;;
     *)
       echo "Error: unknown aideos command '$1'." >&2
-      echo "Commands: exit (stop/down/kill), validate, review, gate, study, compare, verdict, all-check, cinema, channel, youtube, design, look, pictures, blocking, assets, clips, character, render, reel, studio, test, lint, produce, engine-test, film, direct, mcp, gemini-review, audio, voice-clean, voice-polish, voice-setup, help" >&2
+      echo "Commands: exit (stop/down/kill), validate, review, gate, study, compare, verdict, all-check, cinema, channel, youtube, approval, design, look, pictures, blocking, assets, clips, character, render, reel, studio, test, lint, produce, engine-test, film, direct, mcp, gemini-review, audio, voice-clean, voice-polish, voice-setup, help" >&2
       echo "Run 'aideos help' for usage." >&2
       exit 2
       ;;
@@ -219,6 +219,10 @@ if [ "$#" -gt 0 ]; then
     youtube)
       # aideos youtube link <film> <address> --published <day> | numbers [film] [--json] | refresh [film]
       run_backend youtube "$@"
+      ;;
+    approval)
+      # aideos approval recipes|propose|show|approve|samples ...
+      run_backend approval "$@"
       ;;
     design)
       # aideos design check|brief|build <film>
@@ -419,6 +423,7 @@ if [ "$#" -gt 0 ]; then
       echo "  aideos cinema render|shot|verify-determinism|hud-sheet <manifest>  Render and verify code-first Cinema shot films"
       echo "  aideos channel list|show|init ...  Manage local private multi-channel brand profiles (~/.aideos/channels/)"
       echo "  aideos youtube link|numbers|refresh  Show views, retention and click rate of published films"
+      echo "  aideos approval recipes|propose|show|approve <film>  Choose a film's channel, style and music; the owner approves before authoring"
       echo "  aideos review <slug|mp4>    Measured (deterministic) review of a rendered video"
       echo "  aideos study <mp4...>       Measure local reference videos as numbers only (craft, never identity); writes a style bible and a look seed (docs/STUDY.md)"
       echo "  aideos compare <ours.mp4> <ref.mp4>  Compare our video with a local reference as numbers only: contact sheet plus metric diff (docs/COMPARE.md)"

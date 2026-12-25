@@ -14,7 +14,7 @@ import path from "node:path";
 import { journey, decodeFrame } from "./harness";
 import { findChromeBinary } from "../scene/renderStill";
 import { startEditor, StudioPage } from "../testSupport/studioDriver";
-import { runProduction } from "../pipeline/run";
+import { runFixtureProduction as runProduction } from "../testSupport/fixtureProduction";
 import { readFilm, writeFilm } from "../pipeline/filmStore";
 import { getVideosDir } from "../videoPackageLoader";
 import { execFileSync } from "node:child_process";

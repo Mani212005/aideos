@@ -30,7 +30,7 @@ import {
   plainTextToSegments,
   plainTextToTaggedScript,
 } from "./scriptIntake";
-import { runProduction } from "./pipeline/run";
+import { runFixtureProduction as runProduction } from "./testSupport/fixtureProduction";
 import { FILMS_DIR, VIDEOS_DIR } from "./pipeline/filmStore";
 import { checkVoiceoverIntake } from "./voiceoverIntake";
 import { startEditor } from "./testSupport/studioDriver";

@@ -1,5 +1,7 @@
 /**
  * File Description: Command-line interface for producing, directing, look planning, designing (including the illustrated stage's picture cache), reviewing, rendering Aideos films, adding user assets and checking characters.
+ * Every authoring command (produce, film, direct) needs the owner's approved channel, style recipe and music first;
+ * `aideos approval` proposes and confirms them.
  * Inputs and outputs: CLI arguments and subcommands -> runs production pipeline, review, or inspection commands.
  * Used by: bin/aideos (which leaves the channel banner of a backend command to this process), npm run backend (entry point), backend/pipeline/pipeline.test.ts.
  */
@@ -33,6 +35,7 @@ import { registerCinemaCommands } from "./cinema/cli";
 import { registerGateCommand } from "./exportGate/cli";
 import { registerChannelCommands } from "./channels/cli";
 import { registerYoutubeCommands } from "./youtube/cli";
+import { registerFilmApprovalCommands } from "./filmApproval/cli";
 import { environment } from "./env";
 import { channelBanner, releaseChannel } from "./releaseChannel";
 
@@ -109,7 +112,7 @@ program
   .description("Produce an audio-first Aideos film from a narration script")
   .addOption(new Option("--direction <mode>", "creative direction (default canvas)").choices(["canvas", "cinema"]))
   .option("--channel <slug>", "apply defaults from a local channel profile (~/.aideos/channels/<slug>)")
-  .option("--slug <slug>", "Cinema package to create or resume")
+  .option("--slug <slug>", "film package to create or resume; its approval record lives there (derived from the script when omitted)")
   .option("--final-export", "render and review the Cinema draft")
   .requiredOption("--script <script>", "Narration script text")
   .option("--out <dir>", "Output directory for generated files", "public")
@@ -142,16 +145,20 @@ program
         throw new Error("A shot with no narration is not allowed mid-script in v1");
       }
 
-      const channelDefaults = options.channel
-        ? (await import("./channels/store")).resolveChannelDefaults(options.channel)
-        : undefined;
-      const effectiveDirection = options.direction ?? channelDefaults?.direction;
+      // The owner approves a film's channel, style and music before it is authored; the record then owns them.
+      const { slugify } = await import("./pipeline/filmStore");
+      const slug = options.slug?.trim() || slugify(options.script.slice(0, 30).trim());
+      const approved = (await import("./filmApproval/record")).requireFilmApproval(slug, {
+        channel: options.channel, direction: options.direction, music: options.music,
+      });
+      const channelDefaults = approved.channelDefaults;
+      const effectiveDirection = approved.recipe.direction;
 
       if (effectiveDirection === "cinema") {
         const { runProduction } = await import("./pipeline/run");
         const result = await runProduction({
-          script: options.script, title: options.script.slice(0, 30).trim(), slug: options.slug,
-          channel: options.channel,
+          script: options.script, title: options.script.slice(0, 30).trim(), slug,
+          channel: approved.record.channel,
           direction: "cinema", finalExport: options.finalExport, ttsBackend: options.tts,
           voice: options.voice, language: options.language,
           formats: options.format === "both" ? ["long", "reel"] : options.format === "none" ? undefined : [options.format],
@@ -246,7 +253,7 @@ program
         for (const key of formats) {
           console.log(`Rendering ${FORMATS[key].label}...`);
           try {
-            const extraArgs = options.channel ? ["--", "--channel", options.channel] : [];
+            const extraArgs = ["--", "--channel", approved.record.channel];
             execFileSyncBounded(NPM, ["run", FORMATS[key].script, ...extraArgs], { stdio: "inherit", cwd: ROOT, timeout: RENDER_TIMEOUT_MS, shell: process.platform === "win32" });
           } catch {
             throw new Error(`Render failed for the ${key} format.`);
@@ -840,6 +847,7 @@ registerCinemaCommands(program);
 registerGateCommand(program);
 registerChannelCommands(program);
 registerYoutubeCommands(program);
+registerFilmApprovalCommands(program);
 
 export { program };
 

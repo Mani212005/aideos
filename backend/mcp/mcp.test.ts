@@ -16,7 +16,7 @@ import { TEST_VIDEOS_DIR } from "../testSupport/fixtureVideosDir";
 import fs from "node:fs";
 import path from "node:path";
 import { FILMS_DIR } from "../pipeline/filmStore";
-import { runProduction } from "../pipeline/run";
+import { runFixtureProduction as runProduction } from "../testSupport/fixtureProduction";
 import type { ProductionRequest } from "../pipeline/types";
 
 /** Reads the text payload from one MCP call result. */
