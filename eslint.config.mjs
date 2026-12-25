@@ -41,7 +41,6 @@ const LEGACY_ANY = [
   "backend/agentBridge/{contextBuilder,dispatcher,taskQueue,traceBus,types}.ts",
   "backend/cli.ts",
   "backend/editPlanner/interpreter.ts",
-  "backend/geminiReview/types.ts",
   "backend/ideation/{segmentSync,visualSelector}.ts",
   "backend/mcp/server.ts",
   "backend/timeline/{layer_manager,snap,updates}.ts",

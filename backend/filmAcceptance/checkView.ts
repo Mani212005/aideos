@@ -1,45 +1,39 @@
 /**
- * File Description: The Check lens view of one film acceptance record. It turns an acceptance record and the hash of the film on screen into one short state (Draft, Fail, Pass, Old, OK), the six hard gates with a result each, and the reviewer score against the 9.0 bar. The module is pure (no filesystem, no clock) and free of Node imports, so the editor bundle and the dev server share it.
+ * File Description: The Check lens view of one film acceptance record. It turns an acceptance record and the hash of the film on screen into one short state (Draft, Fail, Pass, Old, OK), the measured safety gates with a result each, and an advisory judge status ("not-judged" when no independent judge has run). The module is pure (no filesystem, no clock) and free of Node imports, so the editor bundle and the dev server share it.
  * Inputs and outputs: an AcceptanceRecord (or null) and the current film hash -> a CheckView.
  * Used by: backend/filmAcceptance/store.ts, editor/src/screens/CheckStage.tsx.
  */
 
-import { VERDICT_BAR, formatScore } from "../geminiReview/verdictPolicy";
 import { currentDraws, effectiveState, type AcceptanceRecord } from "./machine";
 
 /** The one word that names where a film stands. It maps unreviewed and rendered to draft, measured-failed and revise to fail, measured-passed and judged to pass, stale to old, accepted to ok. */
 export type CheckState = "draft" | "fail" | "pass" | "old" | "ok";
 
-/** What one gate or the bar reads: none means no valid result for the film on screen. */
+/** What one gate reads: none means no valid result for the film on screen. */
 export type CheckResult = "pass" | "fail" | "none";
 
-/** One hard gate and its result. */
+/** One measured safety gate and its result. */
 export interface CheckGate {
   key: string;
   label: string;
   result: CheckResult;
 }
 
-/** The reviewer score against the bar. */
-export interface CheckScore {
-  /** The score as shown to a person (for example "9.3"), or null when no reviewer score applies. */
-  text: string | null;
-  bar: string;
-  result: CheckResult;
+/** Advisory judge status for the film on screen. A judge advises and never blocks. */
+export interface CheckJudgeStatus {
+  status: "not-judged" | "judged";
 }
 
 /** All the Check lens needs to draw the verdict. */
 export interface CheckView {
   state: CheckState;
   gates: CheckGate[];
-  score: CheckScore;
-  /** True when the reviewer itself failed a hard gate: the six rows then show no result, because the reviewer does not name the gate. */
-  reviewerGatesFail?: true;
+  judge: CheckJudgeStatus;
   /** Whether the voice was compared with the script; absent when the film has no voice. */
   voice?: { checked: boolean; detail: string; listenTo?: string };
 }
 
-/** The six hard gates of the measured review, in the order the lens lists them. Keys are the criterion keys in acceptance.json. */
+/** The measured gates of `aideos review`, in the order the lens lists them. Keys are the criterion keys in acceptance.json. */
 export const HARD_GATES: ReadonlyArray<{ key: string; label: string }> = [
   { key: "persistent-stage", label: "Stage" },
   { key: "camera", label: "Camera" },
@@ -48,9 +42,6 @@ export const HARD_GATES: ReadonlyArray<{ key: string; label: string }> = [
   { key: "overlap", label: "Overlap" },
   { key: "audio-sync", label: "Sync" },
 ];
-
-/** The bar as a person reads it. */
-const BAR_TEXT = VERDICT_BAR.toFixed(1);
 
 // Gate rows with one result for every gate.
 function gatesWith(result: (key: string) => CheckResult, extra: readonly string[] = []): CheckGate[] {
@@ -64,29 +55,26 @@ function gatesWith(result: (key: string) => CheckResult, extra: readonly string[
 
 // Builds the Check view of a record against the hash of the film on screen: a stale or missing record answers "Old" or "Draft" and shows no gate result, because an earlier verdict does not apply to another film.
 export function checkView(record: AcceptanceRecord | null, currentFilmHash: string | null): CheckView {
-  const none: CheckScore = { text: null, bar: BAR_TEXT, result: "none" };
-  if (!record) return { state: "draft", gates: gatesWith(() => "none"), score: none };
+  const unjudged: CheckJudgeStatus = { status: "not-judged" };
+  if (!record) return { state: "draft", gates: gatesWith(() => "none"), judge: unjudged };
   const state = effectiveState(record, currentFilmHash);
-  const last = currentDraws(record).slice(-1)[0];
-  const score: CheckScore =
-    last === undefined ? none : { text: formatScore(last.combinedScore ?? last.score), bar: BAR_TEXT, result: last.passed ? "pass" : "fail" };
+  const judge: CheckJudgeStatus = currentDraws(record).length > 0 ? { status: "judged" } : unjudged;
   const failed = record.measured?.gateFailures ?? [];
   switch (state) {
     case "stale":
-      return { state: "old", gates: gatesWith(() => "none"), score: none };
+      return { state: "old", gates: gatesWith(() => "none"), judge: unjudged };
     case "unreviewed":
     case "rendered":
-      return { state: "draft", gates: gatesWith(() => "none"), score: none };
+      return { state: "draft", gates: gatesWith(() => "none"), judge: unjudged };
     case "measured-failed":
-      return { state: "fail", gates: gatesWith((key) => (failed.includes(key) ? "fail" : "pass"), failed), score: none };
+      return { state: "fail", gates: gatesWith((key) => (failed.includes(key) ? "fail" : "pass"), failed), judge: unjudged };
     case "measured-passed":
-      return { state: "pass", gates: gatesWith(() => "pass"), score: none };
+      return { state: "pass", gates: gatesWith(() => "pass"), judge };
     case "revise":
-      if (last?.gatesPassed === false) return { state: "fail", gates: gatesWith(() => "none"), score, reviewerGatesFail: true };
-      return { state: "fail", gates: gatesWith(() => "pass"), score };
+      return { state: "fail", gates: gatesWith(() => "pass"), judge };
     case "judged":
-      return { state: "pass", gates: gatesWith(() => "pass"), score };
+      return { state: "pass", gates: gatesWith(() => "pass"), judge };
     case "accepted":
-      return { state: "ok", gates: gatesWith(() => "pass"), score };
+      return { state: "ok", gates: gatesWith(() => "pass"), judge };
   }
 }

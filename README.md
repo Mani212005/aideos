@@ -57,7 +57,7 @@ Aideos solves this with **Video as Pure Data**:
 - **Soundtrack Mixing & Voice Activity Ducking**: Multi-track audio mixer uses a shared voice activity timeline for music ducking and review measurements. Audio assets and sound effects are cached and hash-locked (`aideos audio fetch`, `aideos audio verify`). See [soundtrack mixing](docs/AUDIO_LIBRARY.md#2-soundtrack-mixing).
 - **Configurable End Cards**: Automatically appends a branded like-and-subscribe card (6 seconds on Long, 3 seconds on Reel; handles and copy set in `aideos.config.json`). The end card is compulsory unless the film's production controls select `cta: "off"`.
 - **Condensed Reel Cut Delivery**: When long-form narration exceeds the 179-second vertical delivery limit, Aideos builds a condensed narration cut with kept shots, locked phrases, and motion floors (`aideos reel brief`, `aideos reel check`, `aideos reel build`).
-- **Automated Quality Review**: Deterministic video review measuring cuts, stillness, caption coverage, contrast, and layout persistence (`bun run review`), paired with optional Gemini 3.8 Flash multimodal review (`aideos gemini-review`) and automated repair loops (`aideos all-check`).
+- **Automated Quality Review**: Deterministic video review measuring cuts, stillness, caption coverage, contrast, and layout persistence (`bun run review`), paired with the export gate (`aideos gate`), owner verdicts (`aideos verdict`), and automated repair loops (`aideos all-check`).
 - **Local Stable & Updating Channels**: Independent local checkouts keep stable production separate from active development, as documented in [docs/RELEASES.md](docs/RELEASES.md).
 
 ---
@@ -178,13 +178,13 @@ aideos audio verify
 ```
 
 ### 9. Run Video Quality Review
-Run deterministic quality checks against the Good Video rubric:
+Run deterministic safety checks and the export gate:
 ```bash
-# Deterministic rubric review (checks persistence, contrast, pacing, captions)
+# Deterministic measured review (checks persistence, contrast, pacing, captions, sync, loudness)
 bun run review -- my-video
 
-# Multimodal video evaluation with Gemini 3.8 Flash (9.0+ quality bar)
-aideos gemini-review "$HOME/Movies/AIDeos/My Video/My Video.mp4"
+# Export gate (checks whether a film is finished)
+aideos gate my-video
 ```
 
 ---
@@ -198,7 +198,7 @@ The Aideos Studio (`editor/`) is a web application built with React 19 and Tailw
 | **1** | **Words** | Story-first paragraph authoring, collapsible visual notes, visible change list, per-line TTS voiceover, and terminal agent auto-prompting. |
 | **2** | **Look** | Look planning inspection (`design/look.json`), the shots with their artwork, the film accent and background, and Ask: one box under the shot picture that sends a change to the agent. |
 | **3** | **Cut** | Non-linear multi-track timeline, magnetic ripple editing, linked audio-video trimming, movable captions, and caption word editing in the clip panel. |
-| **4** | **Check** | The 6 hard gates and the 9.0 bar from `acceptance.json`, a fix list, and Export (Start, Cancel, Download). |
+| **4** | **Check** | The measured safety gates and advisory judge status from `acceptance.json`, a fix list, and Export (Start, Cancel, Download). |
 
 ---
 
@@ -216,7 +216,7 @@ To promote a release from dev into stable, run:
 ```bash
 bun run release -- 0.5.0 --acceptance /path/to/prepared-film
 ```
-Promotion requires passing full CI, dual-format production, measured rubric reviews, Gemini evaluation, and an interactive human watch confirmation. See [docs/RELEASES.md](docs/RELEASES.md) for detailed setup and rollback workflows.
+Promotion requires passing full CI, dual-format production, measured reviews, and an interactive human watch confirmation. See [docs/RELEASES.md](docs/RELEASES.md) for detailed setup and rollback workflows.
 
 ---
 
@@ -228,7 +228,7 @@ Promotion requires passing full CI, dual-format production, measured rubric revi
 - [Video Production Workflow](docs/WORKFLOW.md): Design axioms, 7-rule pacing gate, and complete CLI command table.
 - [Local Release Channels](docs/RELEASES.md): Setting up stable clones, release promotion, and rollback.
 - [Film Guide](docs/DIRECTOR_GUIDE.md): What makes a film good. Every film-making agent is given this text.
-- [Video Review & Rubric](docs/REVIEW.md): 12-criterion Good Video rubric, measured facts, and Gemini evaluation.
+- [Video Review & Checks](docs/REVIEW.md): Deterministic measured review, export gate, and `aideos all-check`.
 - [Reference Study](docs/STUDY.md): `aideos study`, numbers-only reference measurement with two-method agreement and a look seed proposal.
 - [Reference Compare](docs/COMPARE.md): `aideos compare`, a labelled REF vs OURS contact sheet and a metric diff of agreed deltas, numbers only.
 - [Audio Library & Soundtrack](docs/AUDIO_LIBRARY.md): Soundtrack mixing, dynamic music ducking, and cache verification.
@@ -254,7 +254,7 @@ Yes. Speech synthesis defaults to your local cloned voice (`vcd` on `127.0.0.1:8
 The synthesized narration audio track serves as the master clock for the film. Total shot durations must sum to the voiceover length within +-50ms. When dialogue changes, narration is stored per line by content fingerprint (`voiceover_lines/`) so only changed lines are re-recorded. The synthesizer updates the audio spine, measures exact word boundaries, and retimes all camera transitions and subtitle reveals accordingly.
 
 #### Can I edit the video visually instead of editing code?
-Yes. Launch `bun run editor` to open Aideos Studio. You can drag concept nodes on the 2D spatial canvas, reposition caption cards directly in the video preview, scrub and trim clips on the multi-track timeline, adjust themes, and check the 6 hard gates and export in the browser.
+Yes. Launch `bun run editor` to open Aideos Studio. You can drag concept nodes on the 2D spatial canvas, reposition caption cards directly in the video preview, scrub and trim clips on the multi-track timeline, adjust themes, and check the measured gates and export in the browser.
 
 ---
 

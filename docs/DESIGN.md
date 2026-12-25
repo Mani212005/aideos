@@ -63,9 +63,9 @@ Every lens reads and writes the film through one state layer, described in `edit
   - **Model-Driven AI Editor Panel (`OnCanvasAiEditor.tsx`)**: Interprets natural-language editing instructions into discrete, validated `EditOp` sequences with dry-run preview, atomic rollback, and automatic dispatch across Agent Bridge channels.
 
 ### 4. Check lens (`CheckStage.tsx` / `CheckExport.tsx`)
-- **Purpose**: One answer to whether the film can go out: its state, the 6 hard gates and the 9.0 bar, a fix list, and video export.
+- **Purpose**: One answer to whether the film can go out: its state, the measured safety gates and advisory judge status, a fix list, and video export.
 - **Features**:
-  - **Verdict and gates**: The state word (Draft, Fail, Pass, Old, OK), the 6 hard gates and the reviewer score against the 9.0 bar, read from `acceptance.json` for the exact film on screen (`backend/filmAcceptance/checkView.ts`). A film that changed since its check reads Old and shows no gate result. When the reviewer itself failed a hard gate, the state reads Fail and the six rows show no result, because the reviewer does not name the gate.
+  - **Verdict and gates**: The state word (Draft, Fail, Pass, Old, OK), the measured safety gates and advisory judge status (Not judged when no advisory judge has run), read from `acceptance.json` for the exact film on screen (`backend/filmAcceptance/checkView.ts`). A film that changed since its check reads Old and shows no gate result.
   - **Fix list**: What refuses an export (shots that need footage, a hidden visual lane, missing music, sound effects or end card from `backend/deliveryGate.ts`) and what a director can still fix (no voice, failed gates). The first blocking item disables Export and shows its reason beside the button.
   - **Export**: See the [Studio workflow](WORKFLOW.md#4-interactive-web-studio-workflow-editor) for the Export, Start, Cancel and Download behavior.
 

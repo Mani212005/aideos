@@ -1562,8 +1562,8 @@ stop being drawn.
 ## The renderer
 
 Every render job draws with the native renderer (`createNativeRenderer`, `backend/nativeRenderer.ts`): the
-pipeline's render stage (`backend/pipeline/run.ts`), the studio Export (`backend/exportJobs.ts`), the review and
-all-check render (`backend/geminiReview/render.ts`) and `aideos render` / `aideos reel` (`scripts/render_active.ts`,
+pipeline's render stage (`backend/pipeline/run.ts`), the studio Export (`backend/exportJobs.ts`), the
+all-check render (`backend/allCheck/render.ts`) and `aideos render` / `aideos reel` (`scripts/render_active.ts`,
 whose `--props='{"showRail":false}'` draws the film without the chapter rail). Remotion, which rendered every film the
 native renderer refused until slice 10 of the Remotion removal, is gone, and with it the `AIDEOS_RENDERER` switch.
 While the job prepares, on the film the job actually renders (after the studio's preparation), the binary must be built

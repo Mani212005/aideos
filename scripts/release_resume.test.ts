@@ -10,13 +10,13 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { fileEvidence, dirEvidence, GateLedger, hashTree, loadGateRecord, RECORD_FILE, runReleaseGates, sha256, type GateDecision, type GateId, type ReleaseSteps } from "./releaseGates";
-import { adoptProduction, ciInputs, geminiInputs, productionInputs, reviewInputs, SOURCE_EXCLUDED, type GateEnvironment, type ProducedOutput } from "./releaseGateInputs";
+import { adoptProduction, ciInputs, productionInputs, reviewInputs, SOURCE_EXCLUDED, type GateEnvironment, type ProducedOutput } from "./releaseGateInputs";
 
 const ENV: GateEnvironment = {
   platform: "linux", arch: "x64", node: "v20.0.0", browser: null, ttsBackend: "vcd", aideosConfig: sha256("config-1"),
-  thresholds: { persistence: 0.65 }, reviewer: { agent: "agy", model: "gemini-test" }, verdictPolicy: { bar: 9, band: 0.5, maxDraws: 2, failedGateCap: 8.5 },
+  thresholds: { persistence: 0.65 },
 };
-const ALL: GateId[] = ["ci", "production", "review", "gemini-long", "gemini-reel"];
+const ALL: GateId[] = ["ci", "production", "review"];
 
 /** A throwaway world: a short synthetic film package and a directory for release evidence. */
 interface World { root: string; source: string }
@@ -97,12 +97,6 @@ async function runAttempt(world: World, options: AttemptOptions = {}): Promise<A
       run: () => { stub("review"); for (const name of ["review.json", "review.reel.json"]) fs.writeFileSync(path.join(pkg, name), `{"passed":true,"at":"${out.calls.length}"}`); },
       evidence: () => ["review.json", "review.reel.json"].map((name) => fileEvidence(path.join(pkg, name))),
     },
-    outputs: () => outputs,
-    gemini: (output) => ({
-      inputs: () => geminiInputs(pkg, output, env),
-      run: () => stub(output.format === "long" ? "gemini-long" : "gemini-reel"),
-      evidence: () => [fileEvidence(output.path)],
-    }),
     approve: async () => { out.approvals += 1; },
   };
   try {
@@ -158,7 +152,7 @@ test("(b) one changed byte in one film file re-runs every gate that reads the fi
   flipByte(path.join(world.source, "design", "design.json"));
   const second = await runAttempt(world, { resumeFrom: first.evidence });
   assert.deepEqual(reused(second), ["ci"], "CI reads no film bytes, so it is the only gate whose key still holds");
-  assert.deepEqual(ran(second), ["production", "review", "gemini-long", "gemini-reel"]);
+  assert.deepEqual(ran(second), ["production", "review"]);
   assert.match(second.log.join("\n"), /RUN production: inputs changed: film bytes/);
   assert.match(second.log.join("\n"), /RUN review: earlier gate production ran/);
 });
@@ -182,13 +176,13 @@ test("(b) a rendered output changed on disk after production passed makes produc
 
 test("(c) a failed gate re-runs on resume while earlier passed gates with matching keys are reused", async () => {
   const world = makeWorld();
-  const first = await runAttempt(world, { failAt: "gemini-reel" });
-  assert.deepEqual(first.calls, ["ci", "production", "review", "gemini-long", "gemini-reel"]);
-  assert.equal(first.error?.message, "gemini-reel failed on purpose");
+  const first = await runAttempt(world, { failAt: "review" });
+  assert.deepEqual(first.calls, ["ci", "production", "review"]);
+  assert.equal(first.error?.message, "review failed on purpose");
   assert.equal(first.approvals, 0, "a failed gate stops the release before approval");
   const second = await runAttempt(world, { resumeFrom: first.evidence });
-  assert.deepEqual(reused(second), ["ci", "production", "review", "gemini-long"]);
-  assert.deepEqual(second.calls, ["gemini-reel"]);
+  assert.deepEqual(reused(second), ["ci", "production"]);
+  assert.deepEqual(second.calls, ["review"]);
   assert.equal(second.error, null);
   assert.equal(second.approvals, 1);
 });
@@ -198,7 +192,7 @@ test("(c) a gate that failed re-runs even when its key matches, and every later 
   const first = await runAttempt(world, { failAt: "production" });
   const second = await runAttempt(world, { resumeFrom: first.evidence });
   assert.deepEqual(reused(second), ["ci"]);
-  assert.deepEqual(ran(second), ["production", "review", "gemini-long", "gemini-reel"]);
+  assert.deepEqual(ran(second), ["production", "review"]);
   assert.match(second.log.join("\n"), /RUN production: it did not pass last time/);
   const third = await runAttempt(world, { failAt: "ci" });
   assert.deepEqual(ran(third), ["ci"], "the release stops at the failing gate");
@@ -243,7 +237,7 @@ test("(d) hand-editing a failed gate to read as passed is caught by the digest c
   writeRecord(first, record);
   const second = await runAttempt(world, { resumeFrom: first.evidence });
   assert.deepEqual(reused(second), ["ci", "production"]);
-  assert.deepEqual(ran(second), ["review", "gemini-long", "gemini-reel"]);
+  assert.deepEqual(ran(second), ["review"]);
   assert.match(second.log.join("\n"), /entry review fails its digest/);
 });
 
@@ -255,7 +249,7 @@ test("(d) hand-editing a recorded key drops that entry and everything after it",
   writeRecord(first, record);
   const second = await runAttempt(world, { resumeFrom: first.evidence });
   assert.deepEqual(reused(second), ["ci"]);
-  assert.deepEqual(ran(second), ["production", "review", "gemini-long", "gemini-reel"]);
+  assert.deepEqual(ran(second), ["production", "review"]);
 });
 
 test("(d) dropping or reordering entries breaks the chain", async () => {
@@ -285,23 +279,13 @@ test("(d) a missing record runs everything and says so", async () => {
   assert.match(second.log.join("\n"), /no gate record at/);
 });
 
-test("(e) a changed measured-review threshold re-runs the review and the Gemini reviews, not CI or production", async () => {
+test("(e) a changed measured-review threshold re-runs the review, not CI or production", async () => {
   const world = makeWorld();
   const first = await runAttempt(world);
   const second = await runAttempt(world, { resumeFrom: first.evidence, env: { thresholds: { persistence: 0.7 } } });
   assert.deepEqual(reused(second), ["ci", "production"]);
-  assert.deepEqual(ran(second), ["review", "gemini-long", "gemini-reel"]);
+  assert.deepEqual(ran(second), ["review"]);
   assert.match(second.log.join("\n"), /RUN review: inputs changed: gate configuration/);
-});
-
-test("(e) a changed reviewer model or verdict policy re-runs only the Gemini reviews", async () => {
-  const world = makeWorld();
-  const first = await runAttempt(world);
-  const model = await runAttempt(world, { resumeFrom: first.evidence, env: { reviewer: { agent: "agy", model: "another-model" } } });
-  assert.deepEqual(reused(model), ["ci", "production", "review"]);
-  assert.deepEqual(ran(model), ["gemini-long", "gemini-reel"]);
-  const policy = await runAttempt(world, { resumeFrom: first.evidence, env: { verdictPolicy: { bar: 9, band: 0.4, maxDraws: 2, failedGateCap: 8.5 } } });
-  assert.deepEqual(ran(policy), ["gemini-long", "gemini-reel"]);
 });
 
 test("(e) a changed platform or tool version re-runs CI and so everything", async () => {
@@ -423,27 +407,27 @@ test("hashTree changes with one byte, one rename or one added file, ignores excl
 
 test("dry-run style end to end: attempt 1 fails at the last gate, attempt 2 resumes and shows each reuse and re-run decision", async () => {
   const world = makeWorld();
-  const first = await runAttempt(world, { failAt: "gemini-reel" });
+  const first = await runAttempt(world, { failAt: "review" });
   assert.deepEqual(first.log, [], "an ordinary run prints no resume lines");
 
   flipByte(path.join(world.source, "script.md"));
   const edited = await runAttempt(world, { resumeFrom: first.evidence });
-  assert.deepEqual(edited.decisions.map((d) => `${d.id}:${d.action}`), ["ci:reused", "production:ran", "review:ran", "gemini-long:ran", "gemini-reel:ran"]);
+  assert.deepEqual(edited.decisions.map((d) => `${d.id}:${d.action}`), ["ci:reused", "production:ran", "review:ran"]);
   flipByte(path.join(world.source, "script.md"));
 
   const third = await runAttempt(world, { resumeFrom: first.evidence });
-  assert.deepEqual(third.decisions.map((d) => `${d.id}:${d.action}`), ["ci:reused", "production:reused", "review:reused", "gemini-long:reused", "gemini-reel:ran"]);
+  assert.deepEqual(third.decisions.map((d) => `${d.id}:${d.action}`), ["ci:reused", "production:reused", "review:ran"]);
   const lines = third.log.join("\n");
-  assert.match(lines, /Resume: reading gate record .* \(attempt 1, 5 usable entries\)/);
+  assert.match(lines, /Resume: reading gate record .* \(attempt 1, 3 usable entries\)/);
   assert.match(lines, /REUSE production: passed earlier \(attempt 1, [^)]*\); key [0-9a-f]{12}; evidence /);
-  assert.match(lines, /RUN gemini-reel: it did not pass last time/);
+  assert.match(lines, /RUN review: it did not pass last time/);
   assert.equal(third.decisions[third.decisions.length - 1].result, "passed");
   assert.equal(third.approvals, 1);
-  assert.deepEqual(third.calls, ["gemini-reel"]);
+  assert.deepEqual(third.calls, ["review"]);
   const record = readRecord(third);
   assert.equal(record.attempt, 2);
-  assert.deepEqual((record.entries as { attempt: number }[]).map((entry) => entry.attempt), [1, 1, 1, 1, 2]);
-  assert.equal(loadGateRecord(path.join(third.evidence, RECORD_FILE), "0.5.1").entries.length, 5, "the new record verifies on its own, carried entries included");
+  assert.deepEqual((record.entries as { attempt: number }[]).map((entry) => entry.attempt), [1, 1, 2]);
+  assert.equal(loadGateRecord(path.join(third.evidence, RECORD_FILE), "0.5.1").entries.length, 3, "the new record verifies on its own, carried entries included");
 
   const fourth = await runAttempt(world, { resumeFrom: third.evidence });
   assert.deepEqual(reused(fourth), ALL, "a later resume from the new record reuses everything that now passed");

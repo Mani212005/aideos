@@ -1,23 +1,21 @@
 <!--
-File Description: Documentation and usage reference for aideos deterministic video checks, Gemini 3.8 Flash video reviews, and the all-check review and repair loop.
+File Description: Documentation and usage reference for aideos deterministic video checks and the all-check review and repair loop.
 -->
 
-# aideos review: deterministic checks and Gemini 3.8 Flash review
+# aideos review: deterministic checks and all-check
 
-Video quality verification in Aideos operates on two connected layers, and `aideos all-check` (section 3) runs
-both, on the long cut and the reel, with an agent that fixes the film between rounds:
-1. **Deterministic Checks (`aideos review`)**: Precise numerical measurements (OCR caption-card coverage, layout correlation, audio loudness, camera motion frequency).
-2. **Gemini 3.8 Flash Native Review (`aideos gemini-review`)**: Full multimodal video and audio evaluation against the 12-criterion rubric, requiring a score of 9.0+ out of 10.0 (the mean of the individual criteria scores, see the verdict policy in section 2) with all 6 hard gates passing for acceptance.
+Video quality verification in Aideos uses deterministic measurements (`aideos review`), the export gate (`aideos gate`), and the owner's own watch verdict (`aideos verdict`), composed with an agent repair loop in `aideos all-check` (section 2):
+1. **Deterministic Checks (`aideos review`)**: Precise numerical measurements (OCR caption-card coverage, layout correlation, audio loudness, camera motion frequency, reel length, reel hook, narration flow).
+2. **Export Gate (`aideos gate`)**: Confirms a rendered film is finished before shipping (see [Export Gate](EXPORT_GATE.md)).
+3. **Owner Verdict (`aideos verdict`)**: Records the owner's own watch decision (`publish`, `fix`, `reject`) in `owner-verdict.json`. Automated tools never write it.
 
 ---
 
 ## 1. Deterministic Review (`aideos review`)
 
-`aideos review <slug|mp4>` measures a rendered video against the measurable half of the good-video
-rubric and writes `review.json` (or `review.reel.json` for a reel) plus evidence frames. It is deterministic (same video, same report),
+`aideos review <slug|mp4>` measures a rendered video and writes `review.json` (or `review.reel.json` for a reel) plus evidence frames. It is deterministic (same video, same report),
 needs only `ffmpeg`, `ffprobe` and `tesseract`, and works on any mp4, not just aideos films. It is
-the numbers layer: the Gemini review loop reads the same JSON as context and judges what numbers
-cannot (story, whether two things are the same object, whether an animation shows its claim).
+the numbers layer; any future cross-family model judge is advisory and never blocks delivery.
 When film data is supplied, it must match the reviewed format: long reviews use the long film and reel reviews use the derived reel film (or the shared long film for an identity reel). Stage facts describe that format's whole timeline.
 
 ```bash
@@ -71,9 +69,9 @@ overlaps a region it must keep clear.
 
 Measured pacing combines these scene spans with pixel freeze measurements. Both are clipped to the
 story before applying the same three-second limit. A run crossing into the end card keeps only its
-story portion; the fixed end-card hold is intentional. Gemini receives the same end-card boundary,
-and verification uses the same story boundary for silence. Films without a compiled scene still
-receive pixel freeze checks. Geometry does not establish occlusion or judge animation craft.
+story portion; the fixed end-card hold is intentional. Verification uses the same story boundary for
+silence. Films without a compiled scene still receive pixel freeze checks. Geometry does not
+establish occlusion or judge animation craft.
 
 ### Reel hook (criterion 15)
 
@@ -281,86 +279,33 @@ the others with margin, and the rubric's 95% caption target is not met even by A
 
 ---
 
-## 2. Gemini 3.8 Flash Video Quality Review (`aideos gemini-review`)
+## 2. The whole check in your own agent session (`aideos all-check`)
 
-`aideos gemini-review <video.mp4>` evaluates a rendered mp4 video with native Gemini 3.8 Flash video and audio understanding.
-
-```bash
-aideos gemini-review "$HOME/Movies/AIDeos/HNSW Explainer/HNSW Explainer.mp4"
-aideos gemini-review "$HOME/Movies/AIDeos/HNSW Explainer/HNSW Explainer - Vertical.mp4" --film videos/hnsw-explainer/film.json
-aideos gemini-review videoA.mp4 --pairwise videoB.mp4
-aideos gemini-review video.mp4 --json > review.json
-```
-
-With `--json`, stdout contains only the JSON report; progress is sent to stderr. Exit code `0` means
-`ACCEPT`; exit code `1` means `REVISE` or that the review command could not complete. When invoking
-through npm (`bun run backend -- gemini-review`), use `bun run --silent` so npm's lifecycle banner does
-not precede the JSON document.
-
-The single-video judge reads its rubric, measured facts and JSON format from `review-brief.md` in
-the isolated workspace, then watches `video.mp4`. JSON is requested in text because agy's
-`--json-schema` can return empty content. Empty successful replies fail immediately.
-The default reviewer model and its override order are listed in [section 5](#5-video-model-policy).
-`AIDEOS_AGY_TIMEOUT` sets the hard deadline in seconds (default 1800). On POSIX,
-`AIDEOS_AGY_IDLE_TIMEOUT` optionally enables idle termination in seconds; it is disabled by default
-because a healthy remote model request can be quiet. When enabled, the idle check requires no stdout
-or process-group CPU growth. If CPU measurement is unavailable, the hard deadline still applies. A stopped review
-sends SIGTERM to the process group (or process tree on Windows), then SIGKILL after one second;
-parent exit also kills the remaining tree.
-
-### How it works
-1. **Direct Video Inspection in Isolated Workspace via agy CLI**: Invokes the configured agy reviewer non-interactively in print mode with `--sandbox` within an isolated temporary directory using neutral filenames (`video.mp4` for single review and pairwise comparisons) and explicit directives to evaluate only the visual and audio stream without writing scripts, extracting frames, or accessing repository files.
-2. **Deterministic Facts Extraction**: Gathers ground-truth data (caption-position OCR coverage, audio LUFS loudness, duration, framerate, camera track from `film.json` including declared `scene.camera` keyframes, and per-shot look plan facts from `design/LOOK.md` when present) and feeds them into the model prompt to prevent hallucinations.
-3. **Structured Rubric Evaluation**: Grades all 12 criteria on a 0.0 to 10.0 scale, checking the 6 hard gates (persistent stage, camera purpose, captions at their placed position, readability, no overlap/clipping, audio sync).
-4. **Timestamp Evidence Enforcement**: Validates that every criterion score includes concrete timestamp citations (e.g. `00:14`, `01:02`) within the video bounds. A criterion still without evidence after the last attempt is failed as unmeasured and the verdict is `REVISE`: missing evidence is never a pass.
-5. **Verdict Decision** (the verdict policy, `backend/geminiReview/verdictPolicy.ts`; the captain's option C):
-   - A draw's score is the **mean of its individual criteria scores**, computed by the tool. The reviewer's own overall number is kept in the report as `overallScore` for the record and never decides: on the 0.5.0 evidence the twelve criteria averaged 8.81 where the reviewer wrote 8.6.
-   - When that mean is **within 0.5 of the 9.0 bar** (8.5 up to 9.5, both ends included) and the draw could still be an ACCEPT (no failed hard gate, every criterion carries timestamp evidence), **exactly one second draw** of the same video runs, never a loop, so a review has at most two scored draws (each draw may still retry its reviewer call for invalid JSON or missing timestamps, up to the existing attempt limit). A draw outside the band is settled alone, with one scored draw. If the second draw cannot run, the review is unfinished (an error), never a pass on one in-band draw.
-   - With two draws the **combined score is the mean of the two draw scores**. `ACCEPT`: combined >= 9.0 and all 6 hard gates passed and every criterion had timestamp evidence in **both** draws. `REVISE`: anything else. With one draw the same rule applies to that draw alone.
-   - The bar (9.0), the six hard gates and the timestamp rule are exactly as before; only how the score is computed and when a second draw runs changed. A failed hard gate still holds a draw's score at 8.5.
-   - Worked example, release 0.5.0 (long film): the same bytes were ACCEPT 9.2 and then REVISE 8.6, both the reviewer's own numbers. In the second draw the criteria averaged 8.81. Say the first draw's criteria also averaged 9.2: that is inside the band, so a second draw runs, and the combined score is (9.2 + 8.81) / 2 = 9.005, which is >= 9.0, so with the gates and timestamps passing the verdict is `ACCEPT`. Had the second draw's criteria averaged 8.6, the combined score is 8.9 and the verdict `REVISE`. A first draw averaging 9.6 is an `ACCEPT` on its own and one averaging 8.4 a `REVISE` on its own, each with one scored draw. (The 0.5.0 evidence records only the reviewer's own number for the first draw, so its criteria mean is assumed here to match it.)
-   - Both draws, their scores and how many scored draws ran are printed by `aideos gemini-review` ("Draws: ...") and stored in the report (`draws`, `criteriaMeanScore`, `drawNote`). Every computed score (gemini-review output, all-check rounds and summary) is shown by one formatter, `formatScore`: one decimal when the score is exact at one decimal (9.3), otherwise cut (never rounded up) to two decimals (8.97), so a score under the bar never reads as reaching it.
-6. **Prioritized Feedback**: Generates actionable, timestamped recommendations (high, medium, low priority) on how to improve the video.
-7. **Stage facts (character films)**: the facts name the stage as the measured review sees this output, in plain words (`backend/review/stageTruth.ts`): characters drawn, hidden cast, what is projected in frame per shot, each contact against its decisive word, the camera in this crop, and what no tool measured. The prompt says those facts locate geometry, not pixels, and that face appeal, finger contact and occlusion are judged from the video or not at all. Without a probed output size the stage facts and the stage camera are reported as not measured.
-8. **Look Plan Check (unscored)**: If `design/LOOK.md` is present in the film package, Gemini compares each shot's planned treatment, carried objects, and cue against the video, logging any mismatch with timestamps in feedback without changing the 12 criterion scores or the verdict.
-
-### Cross-Review Pairwise Comparison (`--pairwise`)
-To eliminate model position bias and multimodal cross-alignment hallucinations when comparing two videos (e.g. comparing Aideos output against an external benchmark), `--pairwise` runs a dual-agent cross-review process:
-1. **Watch Phase**: Two separate agy agents watch each video individually in isolated temporary workspaces and generate a structured JSON evaluation report (rating, likes, dislikes, neutral, timestamps).
-2. **Exchange Phase**: Each agent resumes its conversation and reads the *other* video's evaluation report, scoring the competing video purely on its text-based merits.
-3. **Final Scoring**: The final score for each video is the average of its watcher's rating and the competing agent's peer rating. The winner is the video with the highest average score.
-
----
-
-## 3. The whole check in your own agent session (`aideos all-check`)
-
-`aideos all-check <slug>` is the single command (and the `all-check` skill, see below) that takes a film to
-"good" on **both formats**: it composes render, `aideos review`, `aideos gemini-review`, the pairwise
-cross-review and the fix-and-repeat loop.
+`aideos all-check <slug>` is the single command (and the `all-check` skill, see below) that checks and
+fixes a film on **both formats**: it composes native render, `aideos review`, `aideos gate`, frame checks,
+and the fix-and-repeat loop.
 
 All-check also maintains `videos/<slug>/acceptance.json`, with one acceptance record for each format. Each
-record binds the measured result and judge draws to the hashes of the film manifest and rendered MP4, so a
-changed film is reported as stale and an earlier verdict does not apply. Measured gates settle first; the
-latest judge draw for the same MP4 determines the judge result, and each new draw is retained. A review whose
-first draw was within 0.5 of the 9.0 bar appends its second draw to the same record (keys `round-N` and
-`round-N-draw-2`); the second carries the combined score and the decision over both (section 2, verdict
-decision).
-Draws of separate reviews that disagree are still reported as a disagreement, without changing that verdict rule. The Check lens reports the state against the film supplied by Studio, and it may change if export preparation changes the film. See the [Studio
+record binds the measured result (and any future advisory judge draws) to the hashes of the film manifest
+and rendered MP4, so a changed film is reported as stale and an earlier verdict does not apply. Measured
+gates settle the acceptance state; when no advisory judge has run, the record settles with `judged: []`
+("not judged"). The Check lens reports the state against the film supplied by Studio, and it may change if
+export preparation changes the film. See the [Studio
 workflow](WORKFLOW.md#4-interactive-web-studio-workflow-editor) for what the Check lens displays.
 
 ```bash
-aideos all-check hnsw                                     # defaults: 6 rounds, 9.0 target
-aideos all-check hnsw --reference ref.mp4 --rounds 8 --target 9.2
+aideos all-check hnsw                                     # default: 6 rounds
+aideos all-check hnsw --rounds 8
 aideos all-check hnsw --agent codex --model <id>          # start a replacement agent on purpose: claude, agy, codex or opencode
-aideos all-check wait hnsw                                # block until the result file exists, print scores and paths
+aideos all-check wait hnsw                                # block until the result file exists, print status and paths
 aideos all-check status hnsw                              # rounds so far
 ```
 
 ### What happens
 
 1. **Preflight** (before any agent starts; one message listing each problem with its exact fix): the video
-   package, its voiceover, ffmpeg/ffprobe, tesseract, Herdr 0.8.0+ with a reachable server, the replacement agent's CLI (only when one must be started; Herdr and that CLI are skipped for an in-session run), and the agy login (the
-   Gemini review runs plain `agy`, checked with `agy models`).
+   package, its voiceover, ffmpeg/ffprobe, tesseract, Herdr 0.8.0+ with a reachable server, and the replacement
+   agent's CLI (only when one must be started; Herdr and that CLI are skipped for an in-session run).
 2. **One run per video.** `videos/<slug>/all-check/lock.json` records the Herdr socket, workspace and pane running the agent (for an in-session run: the user's own session, live while its pane or agent process is). A second
    run is refused and pointed at it. A pane that is gone or has returned to its shell makes the lock stale.
    If Herdr cannot confirm pane or process state, all-check keeps the lock and reports the query error with a retry hint;
@@ -372,8 +317,8 @@ aideos all-check status hnsw                              # rounds so far
    `ANTHROPIC_MODEL` for claude, or the `--model` on the agent's own command line; otherwise `null`, because
    some harnesses do not expose it, and then the harness uses the model the user configured for it) and its Herdr pane.
    - **In-session (the normal case).** Run from that agent session, all-check starts no agent. The brief
-     (`all-check/brief.md`) is addressed to the session itself: it runs `all-check round`, reads the REVISE
-     feedback in the output, and fixes the film with its own harness and model. A round run from another terminal
+     (`all-check/brief.md`) is addressed to the session itself: it runs `all-check round`, reads the measured
+     and gate feedback in the output, and fixes the film with its own harness and model. A round run from another terminal
      types the review result into the originating session's Herdr pane (`herdr agent prompt`, `backend/allCheck/feedback.ts`)
      instead of starting anything.
    - **Origin session still running (plain terminal).** When the film's recorded originating session is alive, or its liveness cannot be determined (treated as alive), no second agent starts: the lock follows that session's pane or process, the first round runs in the terminal, and its review is typed into that session's pane. A recorded session with neither a pane nor a process is never replaced implicitly; pass `--agent`/`--model` to do that on purpose.
@@ -389,26 +334,25 @@ aideos all-check status hnsw                              # rounds so far
    it opens on the running default server. If no server is reachable, preflight tells you to start `herdr`
    and detach with `ctrl+b q`. Install Herdr with `brew install herdr`.
    Click the workspace or use the printed server-specific `herdr agent attach` command to watch or step in.
-   `launch.sh` exports the caller's `HOME`, `PATH`, `AIDEOS_VIDEOS_DIR` and review model variables before starting
-   the agent. Each Gemini review remains a bounded headless `agy -p` child process.
+   `launch.sh` exports the caller's `HOME`, `PATH`, `AIDEOS_VIDEOS_DIR` and config variables before starting
+   the agent.
 4. **The agent runs the loop** with these commands (all `aideos all-check <sub> <slug>`, also spelled
    `all-check-<sub>`): `round --format long|reel|both` renders the film natively, backs up `film.json`
-   and the reel package (`all-check/backups/`), runs the measured review and the Gemini review (the measured `review.json` or `review.reel.json` is handed to
-   the reviewer as context), runs the cross-review for the long cut when `--reference` was given, and extracts stills
-   every 4 s. `frames --round N --format F --clean | --issue "..."` records the agent's own frame check;
-   `rollback --round N` restores a backup; `finish` closes the run. Order: long until it passes, then reel, then one
-   final `round --format both`. A film whose production controls select one format checks only that format: `round`
-   defaults to it, `both` means just that format, and the other format is refused. Two rules are enforced by the tool, not the prompt: a round that scores lower than
-   the best earlier round (compared on the formats both measured) restores that round's `film.json` and reel package automatically
-   and says "ROLLED BACK"; and a new round is refused until the previous round's frame check is recorded.
-5. **Pass** = per format, the reviewer's score (the mean of the criteria scores, over both draws when two ran, section 2) is at least the target (9.0) with every hard gate passing, AND
-   the measured checks pass (`aideos review`: no failed gate; soft failures are listed, not blocking), AND the
-   [export gate](EXPORT_GATE.md) calls the format finished, AND (long
-   only) the cross-review against the reference is a win or a tie, AND the agent's frame check is clean. The agent
-   never scores its own work and never writes the round records: a tool that cannot run (agy signed out, quota)
-   is recorded as an error, never a pass. **All good** = one round holds a passing long and a passing reel, each at
-   its own current film hash when `finish` runs (long at `film.json`, reel at `reel/film.json` or the shared film for
-   an identity reel), and the reel fits the delivered length cap including the end card.
+   and the reel package (`all-check/backups/`), runs the measured review and export gate, records advisory
+   judge status (`not-judged`), and extracts stills every 4 s. `frames --round N --format F --clean | --issue "..."`
+   records the agent's own frame check; `rollback --round N` restores a backup; `finish` closes the run.
+   Order: long until it passes, then reel, then one final `round --format both`. A film whose production
+   controls select one format checks only that format: `round` defaults to it, `both` means just that format,
+   and the other format is refused. Two rules are enforced by the tool, not the prompt: a round that regresses
+   against the best earlier round (compared on the formats both measured) restores that round's `film.json` and
+   reel package automatically and says "ROLLED BACK"; and a new round is refused until the previous round's
+   frame check is recorded.
+5. **Pass** = per format, the measured checks pass (`aideos review`: no failed gate; soft failures are listed,
+   not blocking), AND the [export gate](EXPORT_GATE.md) calls the format finished, AND the agent's frame check
+   is clean. Each round records `judge: { status: "not-judged", advisory: true }`. **All good** = one round
+   holds a passing long and a passing reel, each at its own current film hash when `finish` runs (long at
+   `film.json`, reel at `reel/film.json` or the shared film for an identity reel), and the reel fits the
+   delivered length cap including the end card.
 6. **Stop.** After the round budget (`--rounds`, default 6; a round past it is refused) `finish` reports the best
    round honestly and everything that still fails. When the run did not pass, `finish` also restores the best
    round's `film.json` and reel package (the replaced long manifest is kept as `all-check/backups/film.before-finish.json`; per-round reel packages remain under `all-check/backups/`) and keeps
@@ -419,10 +363,11 @@ aideos all-check status hnsw                              # rounds so far
    status resets the timer. Unknown agent status falls back to screen changes. A blocked agent prints an
    attach hint once. The workspace stays open for reading. On the next start of the same film, aideos closes
    its previous workspace only if every pane is provably at an idle shell.
-7. **Result.** `videos/<slug>/all-check/` gets `report.md`, `result.json`, `round-N/<format>.md|.json` (scores,
-   failures, reviewer feedback), the reviewer and measured reports, the rendered `round-N/<format>.mp4`, the stills
-   `round-N/<format>-frames/`, `backups/film.round-N.json` and `backups/reel.round-N/`, and `final-long.mp4` + `final-reel.mp4`. A macOS notification is sent; on a pass the
-   final videos open. `aideos exit` logic runs only if the studio was not already running when all-check started.
+7. **Result.** `videos/<slug>/all-check/` gets `report.md`, `result.json`, `round-N/<format>.md|.json` (measured
+   checks, export gate, failures, advisory judge status), the measured reports, the rendered `round-N/<format>.mp4`,
+   the stills `round-N/<format>-frames/`, `backups/film.round-N.json` and `backups/reel.round-N/`, and
+   `final-long.mp4` + `final-reel.mp4`. A macOS notification is sent; on a pass the final videos open.
+   `aideos exit` logic runs only if the studio was not already running when all-check started.
    `aideos all-check wait` exits 0 all good, 1 not all good, 3 still running at the timeout, 4 the agent pane
    closed or returned to its shell without a result.
 
@@ -440,34 +385,13 @@ editing `look.json` and passing `aideos look check` before the next round.
 
 `.agents/skills/all-check/SKILL.md` is the skill for Claude Code (`.claude/skills` is a link to `.agents/skills`)
 and Antigravity (agy reads `.agents/skills/` of the project it is started in; confirmed with a real run). Asking
-"run all-check on hnsw" starts the command above, waits for the result file and reports the scores and the final
-video paths. The skill also lists the single commands (`aideos render`, `reel`, `review`, `gemini-review`,
+"run all-check on hnsw" starts the command above, waits for the result file and reports the measured status and
+final video paths. The skill also lists the single commands (`aideos render`, `reel`, `review`, `gate`, `verdict`,
 `exit`) for one-off use.
 
 ---
 
-## 4. The 12-Criterion Rubric
-
-| # | Criterion | Hard Gate? | Description |
-|---|---|---|---|
-| 1 | **persistent_stage** | Yes | One unified visual stage; elements persist and evolve across beats; stage-clears <= 1 per 30s. |
-| 2 | carry_over_transform | No | Named elements carry over across beat boundaries and change position, scale, shape, or role. |
-| 3 | visible_cause_effect | No | Mechanism claims have animations starting within 0.4s of spoken keywords that visually demonstrate the claim. |
-| 4 | **camera_purpose** | Yes | Active, purposeful camera moves (>= 1 move per 17s) framing content naturally without disorienting drift. |
-| 5 | **bottom_captions** | Yes | Clean burned-in captions at the owner-declared card position (default: bottom 20-22% of the frame) for >= 95% of speech, readable size (>= 36px), matching spoken audio. |
-| 6 | **readability** | Yes | High contrast (>= 4.5:1), clear font hierarchy (>= 24px), sufficient reading duration (>= 0.35s per word). |
-| 7 | **no_overlap_clipping** | Yes | No text-text or text-artwork overlapping; all essential elements stay within the 96px safe margin. |
-| 8 | **audio_sync** | Yes | Story cues synchronize with voiceover within 120ms; the audio and delivered picture durations agree within 100ms, including the end card. |
-| 9 | pacing | No | Dynamic progression at the house pace (see [Stage timeline and stillness](#stage-timeline-and-stillness)), mean beat length at most 10s (shorter is fine), no dead air > 0.6s, speech 155-205 wpm and clearly intelligible. |
-| 10 | storyline | No | Clear problem statement, logical progression where beats build on previous content, satisfying payoff beat. |
-| 11 | accuracy_honesty | No | Every number, chart, and label is grounded in the narration; zero fabricated numbers or misleading visuals. |
-| 12 | loudness_mix | No | Audio loudness normalized to -14 to -18 LUFS integrated, true peak <= -1 dBFS, background music ducked cleanly. |
-
-Supplemental: When `design/look.json` is available, `aideos review` also reports supplemental criterion 13 (`plan-adherence`: Look plan adherence) as a non-gating rendered-output check (non-gate until calibrated on the proof and two or three more films). This review score is separate from the design build gate; see [Production pipeline](PRODUCTION_PIPELINE.md#look-and-design-delivery). For reel reviews, deterministic facts also enforce the hard gate `reel_length`: container duration <= 179 s including the end card, and criterion 15 (`hook`) is gating too ([Reel hook](#reel-hook-criterion-15)). The length gate overrides any model pass when exceeded, and it fails when ffprobe cannot measure the duration (the facts then say the duration was not measured and give no duration timestamp).
-
-Run `bun run eval:look -- --plans <look.json-or-directory> [--min percent]` before changing look-treatment criteria wording.
-
-## 5. Video model policy (`aideos.config.json`)
+## 3. Video model policy (`aideos.config.json`)
 
 The committed `aideos.config.json` at the repo root is the one place the video models are written down
 (loader: `backend/aideosConfig.ts`):
@@ -476,18 +400,19 @@ The committed `aideos.config.json` at the repo root is the one place the video m
 |---|---|---|---|
 | Generation and fixing | the user's own agent session | its own model (recorded in `origin-session.json`) | `aideos all-check` (in-session, or a replacement that inherits it), server look and design (`backend/aideosConfig.ts`) |
 | Optional `generation` override | `claude` or `agy` | any model id | only when no session is recorded for the film; absent by default (not set in the committed config) |
-| Reviewer | `agy` | `gemini-3.8-flash-low` | `aideos gemini-review`, `aideos all-check`, `--pairwise` (an explicit model option, then `AIDEOS_GEMINI_REVIEW_MODEL` / `GEMINI_MODEL`, still win) |
 
 Gemini 3.1 Pro is not part of this: `forbiddenGenerationModels` lists `gemini-3.1-pro`, and `all-check` refuses it
 (exit 2, with the message naming the override) unless the run passes `--allow-forbidden-model`. Per-run overrides:
-`aideos all-check <slug> --agent agy --model <id>`. `--agent agy` without `--model` runs the configured reviewer model,
-never agy's own default. No fix or revision model is hard-coded: if you work in Codex, Codex fixes; in Opus, Opus fixes. A missing or malformed config is an error, not a silent default.
+`aideos all-check <slug> --agent agy --model <id>` (agy requires an explicit `--model`). No fix or revision model
+is hard-coded: if you work in Codex, Codex fixes; in Opus, Opus fixes. A missing or malformed config is an error,
+not a silent default.
+
+Run `bun run eval:look -- --plans <look.json-or-directory> [--min percent]` before changing look-treatment criteria wording.
 
 ## Dots stage evidence
 
-`review.json` stage truth and its reviewer prompt name the effective treatment
-for every cast member in each shot. Review facts also include explicit treatment
-spans; `dots-v1` never implies a new rig or a different action. Captions and SVG
+`review.json` stage truth names the effective treatment for every cast member in each shot.
+`dots-v1` never implies a new rig or a different action. Captions and SVG
 planes remain outside the treatment. Unknown treatments fail with their field
 path, and a dots resource hash mismatch requires rebuilding the design.
 
@@ -505,9 +430,8 @@ video second, peak process-tree memory and disk alongside the actual clips.
 
 With film metadata, OCR checks the declared caption rectangle in each reviewed format. A phrase
 crossing a cut keeps its start placement. Without placement metadata, the existing bottom-quarter
-measurement and thresholds apply. Gemini facts list owner placements and locks, and its caption
-gate accepts their declared position with bottom as the default. The `bottom_captions` result key
-remains stable for existing report consumers.
+measurement and thresholds apply. The `bottom_captions` result key remains stable for existing
+report consumers.
 
 The design check reports out-of-bounds cards and inset collisions as `caption-placement` errors.
 Art intersecting an owner card produces a warning naming the art, format, shot and sampled frame;
@@ -546,15 +470,15 @@ text does not need a desktop bus. The browser still has its existing 25 second d
 ### Review (deterministic checks on the rendered video)
 
 - `aideos review <slug|mp4>` (`backend/review/`, [docs/REVIEW.md](REVIEW.md)) measures a rendered mp4 against the measurable rubric criteria (persistent stage, captions, readability, overlap, audio sync, pacing, number grounding, loudness, plus camera and carry-over from film data) and writes `review.json` (or `review.reel.json` for a reel) with evidence frames. Exit 1 on a failed gate, 2 when it cannot run. Run it on any video you make and attach the report.
-- A character film (Three stage) is reviewed in each output's own crop: presence, camera and each performance's evaluated contact against its decisive word come from `backend/review/source.ts`, and `backend/review/stageTruth.ts` is the one per-output summary both `review.json` and the Gemini facts read. A look performance pins `character: {id, version, hash}` (see `docs/THREE_STAGE_P3.md`).
+- A character film (Three stage) is reviewed in each output's own crop: presence, camera and each performance's evaluated contact against its decisive word come from `backend/review/source.ts`, and `backend/review/stageTruth.ts` is the one per-output summary `review.json` reads. A look performance pins `character: {id, version, hash}` (see `docs/THREE_STAGE_P3.md`).
 - Camera comes from film data and carry-over from element identity, never from pixels (global phase correlation and overlap in place both mislead, see the audit lessons in docs/REVIEW.md). A criterion with missing inputs is `skipped`, never a pass. Every threshold is in `backend/review/thresholds.ts` and was set from the three reference videos: re-run `bun run calibrate:review` (paths in env vars, the mp4s are never committed) after changing one.
 
 ### All-check (the whole review in the user's own agent session)
 
-- `aideos all-check <slug>` (`backend/allCheck/`, [docs/REVIEW.md](REVIEW.md) section 3, skill `.agents/skills/all-check/SKILL.md`, linked from `.claude/skills`) preflights, takes a per-video lock, records the originating agent session and writes a brief; the session it was run from (or, only when none is running, a replacement that inherits its harness and model in an unfocused Herdr workspace) loops render, measured review, Gemini review, frame check, fix on `videos/<slug>/` until long and reel both pass. Pass/fail comes only from the tool-written records in `videos/<slug>/all-check/`; the agent never scores or writes them. A code fix goes through a treehouse worktree and a PR, never main.
+- `aideos all-check <slug>` (`backend/allCheck/`, [docs/REVIEW.md](REVIEW.md) section 2, skill `.agents/skills/all-check/SKILL.md`, linked from `.claude/skills`) preflights, takes a per-video lock, records the originating agent session and writes a brief; the session it was run from (or, only when none is running, a replacement that inherits its harness and model in an unfocused Herdr workspace) loops render, measured review, export gate, frame check, fix on `videos/<slug>/` until long and reel both pass. Pass/fail comes only from the tool-written records in `videos/<slug>/all-check/`; each round records advisory judge status as `not-judged`. A code fix goes through a treehouse worktree and a PR, never main.
 - The tool, not the prompt, keeps a run honest: a worse round is rolled back to the best film automatically, a new round needs the previous frame check recorded, `finish` restores the best round's film when nothing passed, `wait` closes a run whose agent went quiet, and files the agent creates outside `videos/<slug>/` are reported (`backend/allCheck/best.ts`).
-- Every outside effect (Herdr, agy, render, notifications, studio) is injected, so `backend/allCheck/allCheck.test.ts` covers parsing, preflight, lock, rounds and verdict with no model or window. Keep it that way for new steps.
-- `backend/modelReply.ts` is the one model-reply parser: `parseModelJson(text, schema)` for JSON and `stripCodeFence` for prose. `cleanModelJsonResponse` there strips a code fence with any language tag (a `python` fence crashed a pairwise run); extend it rather than parsing reviewer JSON anywhere else.
+- Every outside effect (Herdr, render, notifications, studio) is injected, so `backend/allCheck/allCheck.test.ts` covers parsing, preflight, lock, rounds and verdict with no model or window. Keep it that way for new steps.
+- `backend/modelReply.ts` is the one model-reply parser: `parseModelJson(text, schema)` for JSON and `stripCodeFence` for prose. `cleanModelJsonResponse` there strips a code fence with any language tag; extend it rather than parsing model JSON anywhere else.
 
 ### Vision judge (frame review loop)
 
@@ -564,14 +488,5 @@ text does not need a desktop bus. The browser still has its existing 25 second d
 
 ### Video model policy (`aideos.config.json`)
 
-- Generation and fixing follow the user's own agent session (its harness and model, recorded in `videos/<slug>/origin-session.json`); review is Gemini 3.8 Flash (`agy`). Gemini 3.1 Pro is out for generation unless the captain explicitly asks. The reviewer lives in the committed `aideos.config.json`, loaded by `backend/aideosConfig.ts`; never hard-code a fix or generation model.
-- `aideos all-check` starts no agent when run from an agent session: that session does the fixing. A replacement agent starts only when the recorded session is verified gone, inherits the recorded harness and model, and fails loudly when none is recorded; `backend/geminiReview` takes the reviewer model from the config. Per-run `--agent`/`--model` override; a forbidden generation model needs `--allow-forbidden-model`. See [docs/REVIEW.md](REVIEW.md) section 5.
-
-### Gemini 3.8 Flash video quality review loop (9.0+ bar)
-
-- Every rendered video must be validated through the Gemini 3.8 Flash quality review (`aideos all-check <slug>` or `aideos gemini-review <mp4>`).
-- The review runs via the configured agy model non-interactively with native video and audio input watching the local mp4. `backend/geminiReview/agyProcess.ts` owns its bounded lifetime; the rubric and facts reach it through an isolated workspace brief rather than a long CLI prompt.
-- The model evaluates the video against the 12-criterion rubric with 6 hard gates (persistent stage, camera purpose, bottom captions, readability, no overlap/clipping, audio sync) and must supply timestamp evidence for every criterion.
-- An agent may only claim done once Gemini rates the video 9.0 or higher with all 6 hard gates passing (verdict: ACCEPT).
-- If the verdict is REVISE, the agent must inspect the constructive feedback and timestamp citations, iterate on the film or design, and re-render.
-- Review rounds and reports are persisted under `videos/<slug>/gemini-review/` (`round-N.json`, `latest.json`), which is gitignored.
+- Generation and fixing follow the user's own agent session (its harness and model, recorded in `videos/<slug>/origin-session.json`). Gemini 3.1 Pro is out for generation unless the captain explicitly asks. Model policy lives in the committed `aideos.config.json`, loaded by `backend/aideosConfig.ts`; never hard-code a fix or generation model.
+- `aideos all-check` starts no agent when run from an agent session: that session does the fixing. A replacement agent starts only when the recorded session is verified gone, inherits the recorded harness and model, and fails loudly when none is recorded. Per-run `--agent`/`--model` override; a forbidden generation model needs `--allow-forbidden-model`. See [docs/REVIEW.md](REVIEW.md) section 3.

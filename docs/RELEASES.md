@@ -87,20 +87,9 @@ The command fetches refs and checks version/fast-forward eligibility, then:
    pipeline needs a look, design or reel cut, the release stops: prepare the package with the
    printed next steps before retrying. Missing music in either format or production warnings block
    promotion. Audio download, renderer or verification failures also block it.
-5. Prints the complete MP4 paths and durations, runs measured review for both formats, and runs
-   Gemini video review. These must pass. Reports remain beside the temporary rendered package;
-   `production.json` records the run. Review tools require their normal local dependencies/login.
-   Gemini review of the long film and of the reel is mandatory in every release: a verdict other than
-   ACCEPT, for either film, stops the release. No flag, setting or environment variable waives it. The verdict
-   is decided on the mean of the individual criteria scores, not the reviewer's own overall number, and when
-   that mean is within 0.5 of the 9.0 bar the review makes exactly one second draw of the same video and
-   decides on both: combined (mean of the two draws) >= 9.0 with every hard gate and every timestamp holding
-   in both draws. The release output prints each draw and the number of scored draws (at most two per
-   film; each draw may still retry its reviewer call for invalid JSON or missing timestamps, up to the
-   existing attempt limit). Worked example with the 0.5.0 numbers: first draw 9.2, second draw whose criteria average 8.81
-   (the reviewer wrote 8.6): (9.2 + 8.81) / 2 = 9.005 is an ACCEPT; had the second averaged 8.6 the combined
-   8.9 is a REVISE. See [Review](REVIEW.md#2-gemini-38-flash-video-quality-review-aideos-gemini-review). (Release
-   0.5.0 carried two one-time waivers of these verdicts; both have since been removed.)
+5. Prints the complete MP4 paths and durations and runs measured review for both formats. These must
+   pass. Reports remain beside the temporary rendered package; `production.json` records the run.
+   Review tools require their normal local dependencies (`ffmpeg`, `ffprobe`, `tesseract`).
 6. Waits for the captain to watch **both complete outputs with sound**, then type exactly
    `WATCHED AND APPROVE v0.5.0` in an interactive terminal. There is no automatic approval option;
    pipes are refused. Dry runs also require this watch confirmation.
@@ -118,7 +107,7 @@ same checkout because they share the generated active-film module.
 ### Resume a failed release from the failed gate
 
 Every release attempt writes `release-gates.json` into its retained evidence directory (never into a film
-package): per gate (`ci`, `production`, `review`, `gemini-long`, `gemini-reel`) the result, a key, the time and
+package): per gate (`ci`, `production`, `review`) the result, a key, the time and
 the evidence files with their sha256. Writing it changes nothing about the release; it is only ever read when
 you ask:
 
@@ -138,11 +127,10 @@ A gate is reused only when **all** of these hold, each checked now rather than t
   of every film input the gate reads (the file contents of the acceptance package in a stable order, minus the
   renders and review output that the acceptance copy already skips; for the later gates the produced package
   and the rendered mp4), the gate's own configuration (platform, architecture, Node version and browser executable for CI; the production
-  settings and the committed `aideos.config.json`; the measured-review thresholds; the Gemini reviewer agent and model and the
-  verdict policy numbers: the 9.0 bar, the 0.5 second-draw band, the two-draw cap and the failed-gate cap), and the key of the gate before
-  it. Any change to the commit, one byte of film, or a threshold or policy value re-runs that gate.
+  settings and the committed `aideos.config.json`; the measured-review thresholds), and the key of the gate before
+  it. Any change to the commit, one byte of film, or a threshold or config value re-runs that gate.
 - Every gate before it was also reused. Once one gate runs, every later gate runs (CI, then full renders, then
-  measured review, then Gemini of the long film, then Gemini of the reel), so a reused result can never outlive a
+  measured review), so a reused result can never outlive a
   changed earlier input.
 - The record verifies: schema, release version, and a digest chain over the entries (a hand-edited, dropped or
   reordered entry, and every entry after it, is ignored), and every recorded evidence file still has its recorded

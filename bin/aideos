@@ -82,7 +82,7 @@ run_backend() {
 # The banner comes first on every call. A backend command (the calls below that reach run_backend) prints it from its
 # own process; every other call, usage errors included, prints it here.
 case "${1:-}" in
-  review|gate|study|compare|verdict|gemini-review|all-check|cinema|channel|youtube|approval|toolbox|voice-clean|voice-polish|voice-setup|beat) ;;
+  review|gate|study|compare|verdict|all-check|cinema|channel|youtube|approval|toolbox|voice-clean|voice-polish|voice-setup|beat) ;;
   design) case "${2:-}" in check|build|brief) ;; *) load_channel ;; esac ;;
   pictures) case "${2:-}" in status|add|takes|pin-take|exhibit) ;; *) load_channel ;; esac ;;
   blocking) case "${2:-}" in check|render) ;; *) load_channel ;; esac ;;
@@ -97,11 +97,11 @@ esac
 # Reject unknown commands before resolving a checkout or touching Studio state.
 if [ "$#" -gt 0 ]; then
   case "$1" in
-    version|--version|which|exit|stop|down|kill|validate|review|gate|study|compare|verdict|all-check|cinema|channel|youtube|approval|toolbox|design|look|pictures|blocking|assets|clips|character|render|render:reel|reel|studio|test|lint|produce|engine-test|film|direct|mcp|gemini-review|audio|voice-clean|voice-polish|voice-setup|beat|end-card|help|--help|-h)
+    version|--version|which|exit|stop|down|kill|validate|review|gate|study|compare|verdict|all-check|cinema|channel|youtube|approval|toolbox|design|look|pictures|blocking|assets|clips|character|render|render:reel|reel|studio|test|lint|produce|engine-test|film|direct|mcp|audio|voice-clean|voice-polish|voice-setup|beat|end-card|help|--help|-h)
       ;;
     *)
       echo "Error: unknown aideos command '$1'." >&2
-      echo "Commands: exit (stop/down/kill), validate, review, gate, study, compare, verdict, all-check, cinema, channel, youtube, approval, toolbox, design, look, pictures, blocking, assets, clips, character, render, reel, studio, test, lint, produce, engine-test, film, direct, mcp, gemini-review, audio, voice-clean, voice-polish, voice-setup, beat, help" >&2
+      echo "Commands: exit (stop/down/kill), validate, review, gate, study, compare, verdict, all-check, cinema, channel, youtube, approval, toolbox, design, look, pictures, blocking, assets, clips, character, render, reel, studio, test, lint, produce, engine-test, film, direct, mcp, audio, voice-clean, voice-polish, voice-setup, beat, help" >&2
       echo "Run 'aideos help' for usage." >&2
       exit 2
       ;;
@@ -189,13 +189,9 @@ if [ "$#" -gt 0 ]; then
       # The only way a film is called finished. Exits 1 when it is not finished, 2 when the gate could not run.
       run_backend gate "$@"
       ;;
-    gemini-review)
-      # gemini-review --json must keep npm lifecycle banners off stdout.
-      run_backend gemini-review "$@"
-      ;;
     all-check)
-      # aideos all-check <slug> [--reference <mp4>] [--rounds <n>] [--target <score>] [--agent claude|agy|codex|opencode] [--model <id>] [--allow-forbidden-model] [--wait]
-      # Runs the whole video check (render long and reel, measured and Gemini review, fix, repeat); the agent
+      # aideos all-check <slug> [--rounds <n>] [--agent claude|agy|codex|opencode] [--model <id>] [--allow-forbidden-model] [--wait]
+      # Runs the whole video check (render long and reel, measured review, export gate, frame check, fix, repeat); the agent
       # session it is run from does the fixing (a replacement agent only when no session is running). Also: all-check status|wait|round|frames|rollback|finish <slug>.
       run_backend all-check "$@"
       ;;
@@ -425,8 +421,7 @@ if [ "$#" -gt 0 ]; then
       echo "  aideos direct <prompt>  Auto-prompt: LLM director plans and produces a draft film (--final-export renders mp4s)"
       echo "  aideos film          One call from a screenplay to a draft film (--final-export renders verified mp4s)"
       echo "  aideos gate <slug|mp4>      Is this film finished? Call to action, first 3 seconds, pace, sound effects"
-      echo "  aideos gemini-review <mp4>  Gemini 3.8 Flash native video quality review"
-      echo "  aideos all-check <slug>     Full check of long cut and reel in a background agent (see docs/REVIEW.md)"
+      echo "  aideos all-check <slug>     Full check of long cut and reel (measured review, export gate, frame check)"
       echo "  aideos cinema render|shot|verify-determinism|hud-sheet <manifest>  Render and verify code-first Cinema shot films"
       echo "  aideos channel list|show|init ...  Manage local private multi-channel brand profiles (~/.aideos/channels/)"
       echo "  aideos youtube connect|link|numbers|refresh  Show views, retention and click rate of published films"

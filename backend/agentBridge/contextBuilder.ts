@@ -10,7 +10,6 @@ import fs from "node:fs";
 import path from "node:path";
 import { FILM_ID, readFilm, ROOT } from "../pipeline/filmStore";
 import type { AgentTaskContext, DispatchOptions } from "./types";
-import { RUBRIC_SUMMARY } from "../goodVideoRubric";
 import { getVideosDir } from "../videoPackageLoader";
 import { parseLookPlan } from "../lookPlan/schema";
 import { STORY_SCRIPT_RULES } from "../scriptIntake";
@@ -233,7 +232,7 @@ A text-only judge (Jev) then rules on every frame and rates every suggestion, so
 - Audio Spine: ${audioRef} (${durationText}, ${shotsText})
 ${wordTimingInfo}
 
-${themeLine}${RUBRIC_SUMMARY}
+${themeLine}
 
 🎯 Directing Mission for Agent:
 1. **Look task first:** read \`videos/${ctx.filmId}/design/LOOK_BRIEF.md\`, the screenplay and film, then write \`videos/${ctx.filmId}/design/look.json\`. Run \`aideos look check ${ctx.filmId}\` until PASS.

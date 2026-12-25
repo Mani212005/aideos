@@ -18,7 +18,6 @@ import { parseLookPlan } from "../lookPlan/schema";
 import { readFilmFacts, type FilmFacts } from "../review/source";
 import { evaluateCriteria } from "../review/criteria";
 import { stageTruth, stageTruthText } from "../review/stageTruth";
-import { inspectCamera } from "../geminiReview/facts";
 import type { Narration } from "../review/speech";
 import type { RenderFacts } from "../review/renderFacts";
 import type { Scene } from "../../src/dl/scene/types";
@@ -159,16 +158,6 @@ test("J7: the stage camera is measured in each output; the same pan is a move in
   assert.equal(long.camera.moves.length, 0);
   assert.equal(reel.camera.moves.length, 1);
   assert.match(reel.camera.moves[0].note, /1080x1920/);
-  const dir = fs.mkdtempSync(path.join(resolvePackageDir("iona-receive"), "..", "camera-"));
-  try {
-    const filmPath = path.join(dir, "film.json");
-    fs.writeFileSync(filmPath, JSON.stringify(film));
-    assert.equal(inspectCamera(filmPath, 10, reel).moveCount, 1);
-    assert.match(inspectCamera(filmPath, 10, reel).summary, /reel output/);
-    assert.equal(inspectCamera(filmPath, 10, long).hasCameraMoves, false);
-    const unknown = inspectCamera(filmPath, 10, null);
-    assert.equal(unknown.measured, false, "without the output size the stage camera is not measured, never assumed");
-  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
 test("J7: a there-and-back stage pan remains one projected camera move in the reel", () => {

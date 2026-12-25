@@ -184,8 +184,7 @@ over files bundled at build time.
 |---|---|---|---|
 | `GEMINI_API_KEY` | Yes | - | Google Gemini API key for agent compilation |
 | `GOOGLE_API_KEY` | Alternative / No | - | Fallback Google GenAI and Cloud TTS API key |
-| `AIDEOS_GEMINI_MODEL` | No | `gemini-3.5-flash` (`backend/modelClient.ts`) | Gemini text model for screenplay intake, the director and the edit planner; not the video review model (see the next row) |
-| `AIDEOS_GEMINI_REVIEW_MODEL` | No | `videoModels.reviewer.model` in `aideos.config.json` | agy CLI model catalog ID for video quality review loop; see [review model policy](REVIEW.md#5-video-model-policy) |
+| `AIDEOS_GEMINI_MODEL` | No | `gemini-3.5-flash` (`backend/modelClient.ts`) | Gemini text model for screenplay intake, the director and the edit planner |
 | `AIDEOS_PUBLIC_API_URL` | No | `https://aideos-backend.onrender.com` | Public backend URL; its origin joins the CORS allowlist |
 | `DEEPGRAM_API_KEY` | No | - | Deepgram API key for speech recognition and neural TTS |
 | `AIDEOS_KOKORO` | No | - | Override container memory gate for local Kokoro TTS (1 to force enable, 0 to force disable) |
