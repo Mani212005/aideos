@@ -99,9 +99,9 @@ File Description: This file defines the core guidelines, coding principles, and 
 - Leave `[VISUAL]` and `[ON SCREEN]` slots empty. Agents fill only those.
 - Use `backend/jev.ts` as the one shared decision client. Never fork a second client.
 - Reuse the endpoint, timeout and mock shape of `backend/jev.ts`.
-- Ask Jev once per film, not once per beat. Use `prefetchShotVisualAnswers` and `prefetchPrimitiveAnswers`.
-- Gate each answer with `resolveShotVisual` or `resolvePrimitive` against the live state of the beat.
-- Never call `selectShotVisual` or `selectPrimitive` in a per-beat loop.
+- Ask Jev once per film, not once per beat. Use `prefetchShotVisualAnswers`.
+- Gate each answer with `resolveShotVisual` against the live state of the beat.
+- Never call `selectShotVisual` in a per-beat loop.
 - Run `bun run eval:visuals [-- --jev]` before you change a threshold, the criteria wording or the model.
 - Add a labelled eval case only for a bad pick the captain identified. Use the captain's label.
 - `compileFilmFromScreenplayAsync` is the compile path. The design stage of `run.ts` uses it.
@@ -311,7 +311,6 @@ File Description: This file defines the core guidelines, coding principles, and 
 - Do not fork a second client. Do not add a Gemini step to this loop.
 - The judge never writes a film. Only a passing `buildDesign` writes a film.
 - When image reviews and embeddings are absent, skip the vision judge cleanly. Do not evaluate text alone.
-- Ask the primitive pick by communicative job. The pick must name the spoken phrase it serves (`servesPhrase`).
 - Detail: `docs/REVIEW.md`, section "Agent rules detail (moved from AGENTS.md)".
 
 ## Video model policy

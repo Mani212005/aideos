@@ -10,9 +10,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   MAX_BATCH_QUESTIONS,
-  clearMockJevHandler,
   clearMockShotVisualHandler,
-  prefetchPrimitiveAnswers,
   prefetchShotVisualAnswers,
   resolveShotVisual,
 } from "./jev";
@@ -134,12 +132,6 @@ test("JevBatch: compiling a multi-beat film makes exactly one Jev request", asyn
   const result = await compileFilmFromScreenplayAsync(script, segments, shotDurations, { title: "Batch", maxFootageShots: 0 }, { apiKey: "k", endpoint: "https://jev.test", fetchFn });
   assert.equal(calls.length, 1, "one round-trip for the whole film");
   assert.equal(result.film.shots.length, 3);
-});
-
-test("JevBatch: prefetchPrimitiveAnswers with nothing to ask makes no Jev request", async () => {
-  clearMockJevHandler();
-  const { fetchFn } = fakeFetch(() => ({ choice: "TextReveal", confidence: 0.9 }));
-  assert.ok(await prefetchPrimitiveAnswers([], { apiKey: "k", fetchFn }) === null, "nothing to ask costs nothing");
 });
 
 test("readQuantity: labels and values come from the narration", () => {

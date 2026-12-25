@@ -1,9 +1,9 @@
 /**
  * File Description: Tests for the vision-judge loop.
  * Covers the 5-7 frame sampler, Jev's frameVerdict and suggestion ratings (mock, live-shaped
- * batched request, confidence and heuristic fallbacks), the reframed primitive pick (job rubric,
- * named spoken phrase, no repeat), and the whole judge on a temporary copy of the demo film with a
- * fake renderer, fake dispatch and fake Jev client, so nothing needs Chrome, a live agent or the network.
+ * batched request, confidence and heuristic fallbacks), and the whole judge on a temporary copy of
+ * the demo film with a fake renderer, fake dispatch and fake Jev client, so nothing needs Chrome, a
+ * live agent or the network.
  * Inputs and outputs: sampled frames and simulated Jev verdicts -> test assertions.
  * Used by: npm test.
  */
@@ -14,18 +14,11 @@ import path from "node:path";
 import test from "node:test";
 import { TEST_VIDEOS_DIR } from "../testSupport/fixtureVideosDir";
 import {
-  ANIMATED_PRIMITIVES,
-  PRIMITIVE_CRITERIA,
-  applyConfidenceGating,
-  buildDecisionRequest,
   buildFrameVerdictRequest,
-  candidatePhrases,
   clearMockFrameVerdictHandler,
   heuristicFrameVerdict,
   heuristicSuggestionVerdict,
   judgeFrameVerdicts,
-  parseDecisionResponse,
-  prefetchPrimitiveAnswers,
   setMockFrameVerdictHandler,
   type FrameVerdictState,
 } from "../jev";
@@ -148,69 +141,6 @@ test("FrameVerdict: with no key or a failing endpoint the heuristic rules", asyn
   const failed = await judgeFrameVerdicts([state], { apiKey: "k", endpoint: "https://jev.test", fetchFn: failing });
   assert.equal(failed[0].source, "heuristic-fallback");
   assert.equal(failed[0].suggestionVerdicts[0], "accept");
-});
-
-test("Primitive: every criterion states its job, when to pick and when not", () => {
-  for (const p of ANIMATED_PRIMITIVES) {
-    assert.match(PRIMITIVE_CRITERIA[p], /JOB:/, p);
-    assert.match(PRIMITIVE_CRITERIA[p], /WHEN /, p);
-    assert.match(PRIMITIVE_CRITERIA[p], /WHEN NOT:/, p);
-  }
-});
-
-test("Primitive: the request carries camera, previous pick and the phrases a pick can serve", () => {
-  const state = { narration: "Latency drops by 40%, and it stays low.", onscreen: ["Latency"], camera: "zoom-out", previousPick: "Card" };
-  const req = buildDecisionRequest(state) as { state: Record<string, unknown>; questions: Record<string, any> };
-  assert.equal(req.state.camera, "zoom-out");
-  assert.equal(req.state.previousPick, "Card");
-  assert.deepEqual(Object.keys(req.questions), ["primitive", "servesPhrase"]);
-  assert.match(req.questions.servesPhrase.criteria.phrase1, /Latency drops by 40%/);
-  assert.deepEqual(candidatePhrases("Hello."), []);
-});
-
-test("Primitive: a complex pick that names no spoken phrase degrades safely, a named one ships", () => {
-  const state = { narration: "Latency drops by 40%, and it stays low.", onscreen: ["Latency"] };
-  const phrases = candidatePhrases(state.narration);
-  const response = { answers: { primitive: { choice: "StatCounter", confidence: 0.9 }, servesPhrase: { choice: "phrase1", confidence: 0.9 } } };
-  const named = parseDecisionResponse(response, phrases);
-  assert.equal(named.phrase, phrases[0]);
-  assert.equal(applyConfidenceGating(named, state).primitive, "StatCounter");
-  assert.equal(applyConfidenceGating(named, state).phrase, phrases[0]);
-  const unnamed = parseDecisionResponse({ answers: { primitive: { choice: "StatCounter", confidence: 0.9 }, servesPhrase: { choice: "nonsense" } } }, phrases);
-  assert.equal(unnamed.phrase, null);
-  const gated = applyConfidenceGating(unnamed, state);
-  assert.equal(gated.primitive, "TextReveal");
-  assert.match(gated.fallbackReason ?? "", /no spoken phrase/);
-});
-
-test("Primitive: a back-to-back repeat gives way to Jev's close runner-up, but not to a distant one", () => {
-  const state = { narration: "x", activeComponents: ["Card"], previousPick: "Card" };
-  const close = applyConfidenceGating({ choice: "Card", confidence: 0.8, probabilities: { Card: 0.8, StatCounter: 0.6 } }, state);
-  assert.equal(close.primitive, "StatCounter");
-  const far = applyConfidenceGating({ choice: "Card", confidence: 0.8, probabilities: { Card: 0.8, StatCounter: 0.1 } }, state);
-  assert.equal(far.primitive, "Card");
-});
-
-test("Primitive: the batched request asks every beat's primitive and phrase in one request", async () => {
-  const bodies: any[] = [];
-  const fetchFn = (async (_u: string, init: { body: string }) => {
-    const body = JSON.parse(init.body);
-    bodies.push(body);
-    const answers: Record<string, unknown> = {};
-    Object.keys(body.questions).forEach((k) => {
-      answers[k] = k.endsWith("phrase") ? { choice: "phrase1", confidence: 0.9 } : { choice: "TextReveal", confidence: 0.9 };
-    });
-    return { ok: true, json: async () => ({ answers }) };
-  }) as unknown as typeof fetch;
-  const states = [
-    { narration: "The cache cuts latency by 40%, every time.", onscreen: ["Latency"], camera: "cut" },
-    { narration: "Then it shut its eyes for good.", onscreen: [] },
-  ];
-  const out = await prefetchPrimitiveAnswers(states, { apiKey: "k", endpoint: "https://jev.test", fetchFn });
-  assert.equal(bodies.length, 1);
-  assert.deepEqual(Object.keys(bodies[0].questions), ["q0", "q0phrase", "q1", "q1phrase"]);
-  assert.equal(bodies[0].state.beats[1].alreadyOnScreen[0], "Latency");
-  assert.ok(out && "answer" in out[0] && out[0].answer.phrase === "The cache cuts latency by 40%");
 });
 
 test("AgentReview: a malformed review is refused and a stored one is only read when newer", () => {
