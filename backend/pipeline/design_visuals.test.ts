@@ -146,31 +146,54 @@ test("DesignVisuals: async compile refuses a mismatched narration spine", async 
   );
 });
 
-const FOOTAGE_SCRIPT = `## 0:00 - The Rat
+function footageScript(middleBeat: string): string {
+  return `## 0:00 - The Rat
 [VISUAL] A grey cartoon rat sniffing a wedge of cheese
 [NARRATION] Think of a language model like a curious rat.
 
-## 0:05 - Scale
-[VISUAL] A big counter climbs to 70 billion
-[ON SCREEN] 70B parameters
-[NARRATION] This one has seventy billion parameters.
+## 0:05 - Middle
+${middleBeat}
 
 ## 0:10 - Tokens
 [VISUAL] The sentence splits into token chips, one per token
 [NARRATION] It reads text as a strip of tokens.
 `;
+}
 
-test("DesignVisuals: async compile keeps footage beats around a StatCounter beat schema-valid", async () => {
+test("DesignVisuals: async compile keeps footage beats around a StatCounter or Text beat schema-valid", async () => {
   const { segments, shotDurations } = spine([4, 4, 4]);
-  const result = await compileFilmFromScreenplayAsync(
-    FOOTAGE_SCRIPT,
-    segments,
-    shotDurations,
-    { title: "Footage Probe", maxFootageShots: 2 },
-  );
-  const firsts = result.film.shots.map((s) => s.blocks[0]?.c);
-  assert.equal(firsts[0], "AnalogyInset", "beat 1 must be footage");
-  assert.equal(firsts[2], "AnalogyInset", "beat 3 must be footage");
+  const cases = [
+    {
+      name: "no-copy",
+      middle: `[VISUAL] A big counter climbs to 70 billion\n[NARRATION] This one has seventy billion parameters.`,
+      checkMiddle: (kinds: string[]) => assert.deepEqual(kinds, [], "no-copy beat stays empty"),
+    },
+    {
+      name: "StatCounter",
+      middle: `[VISUAL] A big counter climbs to 70 billion\n[ON SCREEN] 70B parameters\n[NARRATION] This one has seventy billion parameters.`,
+      checkMiddle: (kinds: string[]) => assert.ok(kinds.includes("StatCounter"), `expected StatCounter on beat 2, got ${kinds.join(", ")}`),
+    },
+    {
+      name: "Text",
+      middle: `[VISUAL] A clean framing diagram\n[ON SCREEN] Clear framing\n[NARRATION] A calm explanation keeps the whole picture readable.`,
+      checkMiddle: (kinds: string[]) => assert.deepEqual(kinds, ["TextReveal"], `expected TextReveal on beat 2, got ${kinds.join(", ")}`),
+    },
+  ];
+  for (const c of cases) {
+    const result = await compileFilmFromScreenplayAsync(
+      footageScript(c.middle),
+      segments,
+      shotDurations,
+      { title: "Footage Probe", maxFootageShots: 2 },
+    );
+    for (const shot of result.film.shots) {
+      assert.doesNotThrow(() => shotSchema.parse(shot), `${c.name}: shot ${shot.id} failed schema`);
+    }
+    const firsts = result.film.shots.map((s) => s.blocks[0]?.c);
+    assert.equal(firsts[0], "AnalogyInset", `${c.name}: beat 1 must be footage`);
+    c.checkMiddle(result.film.shots[1].blocks.map((b) => b.c));
+    assert.equal(firsts[2], "AnalogyInset", `${c.name}: beat 3 must be footage`);
+  }
 });
 
 test("DesignVisuals: a device the narration does not carry falls back to the on-screen copy", () => {
