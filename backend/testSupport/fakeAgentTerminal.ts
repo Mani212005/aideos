@@ -9,6 +9,9 @@
 
 import type { DispatchTmuxRun } from "../agentBridge/dispatcher";
 
+/** Pastes longer than this many characters collapse to a placeholder, like the real UIs. */
+const COLLAPSE_PASTE_OVER = 200;
+
 export type FakeAgentKind = "claude" | "codex";
 
 export interface FakeTerminalOptions {
@@ -22,8 +25,6 @@ export interface FakeTerminalOptions {
   busyMs?: number;
   /** The agent is already working on something until this virtual time. */
   busyUntil?: number;
-  /** Pastes longer than this many characters collapse to a placeholder, like the real UIs. */
-  collapsePasteOver?: number;
   /** The text already typed into the composer (a person's half-written message). */
   initialInput?: string;
 }
@@ -55,7 +56,6 @@ export class FakeAgentTerminal {
       agent: options.agent,
       swallowEnterWithinMs: options.swallowEnterWithinMs ?? 150,
       busyMs: options.busyMs ?? 5000,
-      collapsePasteOver: options.collapsePasteOver ?? 200,
     };
   }
 
@@ -70,11 +70,6 @@ export class FakeAgentTerminal {
   /** True while the agent is working on a submitted prompt. */
   isBusy(): boolean {
     return this.time < this.busyUntil;
-  }
-
-  /** Marks the agent as working until the given virtual time. */
-  setBusyUntil(at: number): void {
-    this.busyUntil = at;
   }
 
   /** The text currently sitting in the composer. */
@@ -118,7 +113,7 @@ export class FakeAgentTerminal {
 
   /** How the composer shows its text: long pastes fold into a placeholder like the real UIs. */
   private composerShown(): string {
-    if (this.input.length > this.opts.collapsePasteOver && this.pasteCount > 0) {
+    if (this.input.length > COLLAPSE_PASTE_OVER && this.pasteCount > 0) {
       const lines = this.input.split("\n").length;
       return this.opts.agent === "claude"
         ? `[Pasted text #${this.pasteCount} +${lines} lines]`

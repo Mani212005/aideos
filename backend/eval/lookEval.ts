@@ -7,7 +7,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { checkLookPlan } from "../lookPlan/check";
-import { safeParseLookPlan, type LookTreatment } from "../lookPlan/schema";
+import { parseLookPlan, safeParseLookPlan, type LookTreatment } from "../lookPlan/schema";
 
 /** A labelled treatment error with its evidence-based reason. */
 export interface LookEvalWrongLabel {
@@ -71,22 +71,10 @@ function isLookEvalCase(value: unknown): value is LookEvalCase {
 /** Scores one look plan by matching its shot id to one labelled beat id. */
 export function scoreLookEvalCase(evalCase: LookEvalCase, rawPlan: unknown): LookEvalRow {
   if (rawPlan === undefined) return { id: evalCase.id, chosen: null, hit: false, result: "missing" };
-  const parsed = safeParseLookPlan(rawPlan);
-  if (!parsed.success) {
-    const detail = parsed.error.issues.map((issue) => `${issue.path.join(".")}: ${issue.message}`).join("; ");
-    throw new Error(`invalid look plan for ${evalCase.id}: ${detail}`);
-  }
-  const shot = parsed.data.shots.find((candidate) => candidate.id === evalCase.id);
+  const shot = parseLookPlan(rawPlan).shots.find((candidate) => candidate.id === evalCase.id);
   if (!shot) return { id: evalCase.id, chosen: null, hit: false, result: "missing" };
-  const right = evalCase.right.includes(shot.treatment);
-  const wrong = evalCase.wrong.some((label) => label.treatment === shot.treatment);
-  const hit = right && !wrong;
+  const hit = evalCase.right.includes(shot.treatment);
   return { id: evalCase.id, chosen: shot.treatment, hit, result: hit ? "right" : "wrong" };
-}
-
-/** Scores each labelled case against an optional map of plans keyed by case id. */
-export function scoreLookPlans(cases: LookEvalCase[], plans: ReadonlyMap<string, unknown>): LookEvalRow[] {
-  return cases.map((evalCase) => scoreLookEvalCase(evalCase, plans.get(evalCase.id)));
 }
 
 /** Loads plans from one look.json file or a directory keyed by case id. */
@@ -116,7 +104,6 @@ export function loadLookPlans(inputPath: string, cases: LookEvalCase[]): Map<str
   return plans;
 }
 
-/** Reads one JSON plan from disk. */
 function readPlan(file: string): unknown {
   try {
     return JSON.parse(fs.readFileSync(file, "utf8")) as unknown;
@@ -142,14 +129,11 @@ export function evaluateLookPlans(
   plans: ReadonlyMap<string, unknown>,
   options: { minimum?: number } = {},
 ): { rows: LookEvalRow[]; agreement: number; passed: boolean } {
-  if (options.minimum !== undefined && (!Number.isFinite(options.minimum) || options.minimum < 0 || options.minimum > 100)) {
-    throw new Error("--min must be a number from 0 to 100");
-  }
   for (const [id, plan] of plans) {
     const report = checkLookPlan(plan, id);
     if (!report.ok) throw new Error(`look plan for ${id} fails aideos look check: ${report.findings.map((finding) => finding.message).join("; ")}`);
   }
-  const rows = scoreLookPlans(cases, plans);
+  const rows = cases.map((evalCase) => scoreLookEvalCase(evalCase, plans.get(evalCase.id)));
   const agreement = (100 * rows.filter((row) => row.hit).length) / Math.max(1, rows.length);
   const passed = options.minimum === undefined || agreement >= options.minimum;
   return { rows, agreement, passed };

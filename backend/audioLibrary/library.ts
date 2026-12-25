@@ -14,7 +14,7 @@ import { promisify } from "node:util";
 import { getProjectRoot, getAudioLibraryCacheDir } from "../videoPackageLoader";
 import { overrideSoundtrackLibrary } from "../../src/dl/audio/sectionMixer";
 import { audioItemIdSchema, parseAudioLibrary, type AudioItem, type AudioLibrary } from "./schema";
-import { fetchWithin, HttpDeadlineError, HTTP_DEADLINES, readWithin, startDeadline, type NowFn } from "../httpDeadline";
+import { fetchWithin, HttpDeadlineError, HTTP_DEADLINES, readWithin, startDeadline } from "../httpDeadline";
 import { execFileSyncBounded } from "../proc";
 
 export type AudioItemStatus = "valid" | "missing" | "mismatch" | "unavailable";
@@ -82,8 +82,8 @@ if (environment.AIDEOS_AUDIO_LIBRARY?.trim()) {
 }
 
 // Loads and validates audio/library.json from disk.
-export function loadAudioLibrary(customPath?: string): AudioLibrary {
-  const filePath = customPath ? path.resolve(customPath) : getDefaultLibraryPath();
+export function loadAudioLibrary(): AudioLibrary {
+  const filePath = getDefaultLibraryPath();
   if (!fs.existsSync(filePath)) {
     throw new Error(`Audio library file not found: ${filePath}`);
   }
@@ -107,12 +107,8 @@ export function getAudioItemFilename(item: Pick<AudioItem, "id" | "url" | "archi
 }
 
 // Returns the full absolute path of an audio item inside the cache.
-export function getAudioItemCachePath(
-  item: Pick<AudioItem, "id" | "url" | "archivePath">,
-  customCacheDir?: string
-): string {
-  const cacheDir = customCacheDir ? path.resolve(customCacheDir) : getAudioLibraryCacheDir();
-  return path.join(cacheDir, getAudioItemFilename(item));
+export function getAudioItemCachePath(item: Pick<AudioItem, "id" | "url" | "archivePath">): string {
+  return path.join(getAudioLibraryCacheDir(), getAudioItemFilename(item));
 }
 
 // Computes the lowercase SHA256 hex digest of a file on disk.
@@ -124,9 +120,9 @@ export function computeFileSha256(filePath: string): string {
 }
 
 // Verifies a single audio item against the cache on disk.
-export function verifyAudioItem(item: AudioItem, customCacheDir?: string): AudioItemVerifyResult {
+export function verifyAudioItem(item: AudioItem): AudioItemVerifyResult {
   const filename = getAudioItemFilename(item);
-  const filePath = getAudioItemCachePath(item, customCacheDir);
+  const filePath = getAudioItemCachePath(item);
 
   if (!fs.existsSync(filePath)) {
     if (item.url === null) {
@@ -189,9 +185,9 @@ export function verifyAudioItem(item: AudioItem, customCacheDir?: string): Audio
 }
 
 // Verifies every item in an audio library against the shared cache.
-export function verifyAudioLibrary(library: AudioLibrary, options: { cacheDir?: string } = {}): AudioLibraryVerifyReport {
-  const cacheDir = options.cacheDir ? path.resolve(options.cacheDir) : getAudioLibraryCacheDir();
-  const results = library.items.map((item) => verifyAudioItem(item, cacheDir));
+export function verifyAudioLibrary(library: AudioLibrary): AudioLibraryVerifyReport {
+  const cacheDir = getAudioLibraryCacheDir();
+  const results = library.items.map((item) => verifyAudioItem(item));
 
   const summary = {
     total: results.length,
@@ -221,18 +217,17 @@ function downloadHeaders(url: string): Record<string, string> {
   };
 }
 
-/** Injectable download behaviour: time budget, fetch and clock (tests never touch the network or wait). */
+/** Injectable download behaviour: time budget and fetch (tests never touch the network or wait). */
 export interface DownloadOptions {
   /** Time budget (ms) for one download, including the curl fallback; defaults to 2 minutes. */
   timeoutMs?: number;
   fetchImpl?: typeof fetch;
-  now?: NowFn;
 }
 
 // Downloads raw bytes from a URL and saves them to a destination file within one time budget; an HTML page is never accepted as audio.
 async function downloadToFile(url: string, destPath: string, options: DownloadOptions = {}): Promise<void> {
   const headers = downloadHeaders(url);
-  const deadline = startDeadline(options.timeoutMs ?? HTTP_DEADLINES.audioDownloadMs, options.now);
+  const deadline = startDeadline(options.timeoutMs ?? HTTP_DEADLINES.audioDownloadMs);
   const what = `Download of ${url}`;
   let htmlRejected = false;
   try {
@@ -463,13 +458,9 @@ export async function fetchAudioLibrary(
 // Imports a local audio file as a manual item into the shared cache.
 export function importManualAudioItem(
   id: string,
-  sourceFilePath: string,
-  options: {
-    libraryPath?: string;
-    cacheDir?: string;
-  } = {}
+  sourceFilePath: string
 ): { item: AudioItem; cachePath: string; sha256: string } {
-  const library = loadAudioLibrary(options.libraryPath);
+  const library = loadAudioLibrary();
   const item = library.items.find((i) => i.id === id);
   if (!item) {
     throw new Error(`Audio item "${id}" not found in audio library manifest`);
@@ -487,7 +478,7 @@ export function importManualAudioItem(
     );
   }
 
-  const cacheDir = options.cacheDir ? path.resolve(options.cacheDir) : getAudioLibraryCacheDir();
+  const cacheDir = getAudioLibraryCacheDir();
   fs.mkdirSync(cacheDir, { recursive: true });
 
   const filename = getAudioItemFilename(item);
