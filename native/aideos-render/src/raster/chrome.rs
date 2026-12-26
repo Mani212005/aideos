@@ -443,11 +443,21 @@ impl CaptionLayout {
     }
 }
 
+fn caption_spec<'a>(node: &'a CaptionsNode, size: f64, color: Rgba, text: &'a str) -> TextSpec<'a> {
+    TextSpec {
+        text,
+        font: &node.font,
+        size,
+        color,
+        letter_spacing: 0.0,
+        line_height: Some(CAPTION_LINE_HEIGHT),
+        align: TextAlign::Left,
+        shadows: Vec::new(),
+    }
+}
+
 /// Lays out the kinetic captions' visible phrase at the frame, or None when no card shows.
-pub(crate) fn caption_layout<'n>(
-    ctx: &OverlayCtx,
-    node: &'n CaptionsNode,
-) -> Option<CaptionLayout> {
+pub(crate) fn caption_layout(ctx: &OverlayCtx, node: &CaptionsNode) -> Option<CaptionLayout> {
     if !eval::is_visible(node.visible.as_ref(), ctx.frame) {
         return None;
     }
@@ -461,23 +471,17 @@ pub(crate) fn caption_layout<'n>(
     let size = placement.font_size;
     let primary = ir_color(&node.color);
     let highlight = ir_color(&node.highlight_color);
-    let spec_for = |text: &'n str| -> TextSpec<'n> {
-        TextSpec {
-            text: "",
-            font: &node.font,
-            size,
-            color: primary,
-            letter_spacing: 0.0,
-            line_height: Some(CAPTION_LINE_HEIGHT),
-            align: TextAlign::Left,
-            shadows: Vec::new(),
-        }
-        .with_text(text)
-    };
     let natural_word_widths: Vec<f64> = cf
         .words
         .iter()
-        .map(|wf| ctx.l.fonts.measure(&spec_for(&node.words[wf.index].text)))
+        .map(|wf| {
+            ctx.l.fonts.measure(&caption_spec(
+                node,
+                size,
+                primary,
+                &node.words[wf.index].text,
+            ))
+        })
         .collect();
     let max_word_width = (card.inner_width - captions::WORD_MARGIN_X).max(0.0);
     let word_widths: Vec<f64> = natural_word_widths
@@ -504,16 +508,7 @@ pub(crate) fn caption_layout<'n>(
         .iter()
         .enumerate()
         .map(|(i, text)| {
-            let spec = TextSpec {
-                text,
-                font: &node.font,
-                size,
-                color: primary,
-                letter_spacing: 0.0,
-                line_height: Some(CAPTION_LINE_HEIGHT),
-                align: TextAlign::Left,
-                shadows: Vec::new(),
-            };
+            let spec = caption_spec(node, size, primary, text);
             f64::from(
                 ctx.l
                     .fonts
@@ -622,16 +617,12 @@ pub(crate) fn caption_word_widths(
         texts
             .iter()
             .map(|text| {
-                fonts.measure(&TextSpec {
+                fonts.measure(&caption_spec(
+                    node,
+                    placement.font_size,
+                    ir_color(&node.color),
                     text,
-                    font: &node.font,
-                    size: placement.font_size,
-                    color: ir_color(&node.color),
-                    letter_spacing: 0.0,
-                    line_height: Some(CAPTION_LINE_HEIGHT),
-                    align: TextAlign::Left,
-                    shadows: Vec::new(),
-                })
+                ))
             })
             .collect(),
     )
@@ -645,6 +636,7 @@ pub fn draw_captions(canvas: &Canvas, ctx: &OverlayCtx, node: &CaptionsNode) {
     let origins = layout.word_origins();
     let CaptionLayout {
         cf,
+        opacity,
         size,
         primary,
         highlight,
@@ -654,7 +646,6 @@ pub fn draw_captions(canvas: &Canvas, ctx: &OverlayCtx, node: &CaptionsNode) {
         rr,
         ..
     } = layout;
-    let opacity = cf.opacity * node.opacity.unwrap_or(1.0);
     super::with_opacity(canvas, opacity, || {
         gaussian_box_shadow(
             canvas,
@@ -743,14 +734,8 @@ pub fn draw_captions(canvas: &Canvas, ctx: &OverlayCtx, node: &CaptionsNode) {
                     captions::WordRole::Future => (Rgba { a: 0.38, ..primary }, Vec::new()),
                 };
                 let spec = TextSpec {
-                    text: &wrapped_words[i],
-                    font: &node.font,
-                    size,
-                    color,
-                    letter_spacing: 0.0,
-                    line_height: Some(CAPTION_LINE_HEIGHT),
-                    align: TextAlign::Left,
                     shadows,
+                    ..caption_spec(node, size, color, &wrapped_words[i])
                 };
                 let paragraph = ctx.l.fonts.paragraph(&spec, word_widths[i] as f32);
                 let ww = word_widths[i];
@@ -769,13 +754,6 @@ pub fn draw_captions(canvas: &Canvas, ctx: &OverlayCtx, node: &CaptionsNode) {
         }
         canvas.restore();
     });
-}
-
-impl<'a> TextSpec<'a> {
-    /// The same spec with different text.
-    fn with_text(self, text: &'a str) -> TextSpec<'a> {
-        TextSpec { text, ..self }
-    }
 }
 
 /// Relative luminance of a colour (WCAG 2), ignoring alpha.
