@@ -214,11 +214,10 @@ export function FilmChat({ chat, status, film, comments, onSee, onRecord, onSett
         }}
       >
         {missing ? (
-          <Note tone="warn">
-            {status.installed.length
-              ? "No agent is chosen. Choose one with the button at the top of this panel."
-              : "Claude Code is not installed on this Mac. Install it from claude.com/claude-code, sign in once, and reload this page."}
-          </Note>
+          <div className="flex flex-col items-start gap-3">
+            <p className="font-sans text-sm text-ink-soft">Nobody is connected who could work on the film. Connect a subscription you already have.</p>
+            <Button size="md" tone="primary" onClick={onSettings}>Connect</Button>
+          </div>
         ) : null}
         {chat.messages.length === 0 && !missing ? (
           <div className="mt-auto flex flex-col gap-3">

@@ -109,7 +109,7 @@ export const oneShotDriver: AgentDriver = {
   // Runs the agent's command line for this task; the output tail is its only progress. In a conversation what it prints is its answer.
   async run(options, onEvent, signal): Promise<RunOutcome> {
     if (signal.aborted) return { ok: false, stop: "cancelled", exitCode: null, output: "" };
-    const command = agentCommand(options.agent as OneShotAgent, options.prompt, { mcpUrl: options.mcpUrl, scratch: options.scratch, model: options.model });
+    const command = agentCommand(options.agent as OneShotAgent, options.prompt, { mcpUrl: options.mcpUrl, scratch: options.scratch, model: options.model, effort: options.effort });
     const ran = await execOnce(options, command, signal, options.conversation ? (chunk) => onEvent({ type: "text", text: chunk.toString("utf8") }) : undefined);
     const cancelled = signal.aborted;
     const ok = ran.code === 0 && !cancelled;

@@ -1,21 +1,14 @@
 /**
- * File Description: The Agent sheet, opened from the chat panel: it picks the coding agent the studio runs for its tasks, shows the task it is running with a Cancel, the last result and the live work, and removes the agent. The studio starts the agent itself for each task (backend/agentRun/runner.ts), so there is nothing to pair, paste or keep alive.
- * Inputs and outputs: the agent status and the trace stream from the dev server -> a side sheet; the choice, removal and cancel are sent to /api/agent.
+ * File Description: The Agent sheet, opened from the Connect screen: the task the agent is running with a Cancel, the last result and the live work. Who does the work is chosen in the Connect screen (editor/src/components/team/Connect.tsx).
+ * Inputs and outputs: the agent status and the trace stream from the dev server -> a side sheet; a cancel is sent to /api/agent/cancel.
  * Used by: editor/src/App.tsx.
  */
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { LocalStudioGuide } from "./LocalStudioGuide";
 import { Bot, Square, Trash2, X } from "lucide-react";
-import { Button, Input, Note, Spinner, cn } from "../ui";
-import type { Agent, AgentStatusApi } from "../../state/useAgentStatus";
-
-const AGENTS: Array<{ id: Agent; label: string }> = [
-  { id: "claude", label: "Claude Code" },
-  { id: "codex", label: "Codex" },
-  { id: "agy", label: "Antigravity" },
-  { id: "opencode", label: "OpenCode" },
-];
+import { Button, Note, Spinner, cn } from "../ui";
+import type { AgentStatusApi } from "../../state/useAgentStatus";
 
 /** One step the agent or the pipeline reported on the trace stream. */
 interface TraceStep {
@@ -41,36 +34,6 @@ function ago(iso: string): string {
   if (s < 60) return `${s}s ago`;
   if (s < 3600) return `${Math.round(s / 60)}m ago`;
   return `${Math.round(s / 3600)}h ago`;
-}
-
-// A radio row of agents; agents that are not installed are shown but cannot be picked.
-function AgentChoice({ value, installed, onChange }: { value: Agent | null; installed: Agent[]; onChange: (v: Agent) => void }) {
-  return (
-    <div role="radiogroup" aria-label="Agent" className="grid grid-cols-2 gap-1.5">
-      {AGENTS.map((it) => {
-        const present = installed.includes(it.id);
-        return (
-          <button
-            key={it.id}
-            type="button"
-            role="radio"
-            aria-checked={value === it.id}
-            disabled={!present}
-            title={present ? undefined : `${it.label} is not installed on this machine`}
-            onClick={() => onChange(it.id)}
-            className={cn(
-              "flex min-h-9 flex-col justify-center rounded-lg border px-2.5 text-left font-sans text-xs font-semibold transition-colors disabled:cursor-not-allowed",
-              value === it.id ? "border-select bg-select text-select-ink" : "border-line bg-paper-3 text-ink hover:bg-sunken disabled:hover:bg-paper-3",
-              !present && "py-1 text-ink-mute",
-            )}
-          >
-            {it.label}
-            {present ? null : <span className="font-mono text-xs font-normal">not installed</span>}
-          </button>
-        );
-      })}
-    </div>
-  );
 }
 
 // Reads the trace stream while `open` is true; the server replays the recent steps on connect.
@@ -123,25 +86,12 @@ export interface AgentSheetProps {
   onClose: () => void;
 }
 
-/** The Agent sheet: choose who does the work, and see what it did. */
+/** The Agent sheet: see what the agent does and did. */
 export function AgentSheet({ agent, open, onClose }: AgentSheetProps) {
   const { status, refresh } = agent;
-  const [pick, setPick] = useState<Agent | null>(null);
-  const [model, setModel] = useState("");
-  const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const sheetRef = useRef<HTMLElement>(null);
   const trace = useTrace(open);
-
-  // Sets the form to the saved choice when the sheet opens; later polls never overwrite what the owner is typing.
-  const latest = useRef(status);
-  latest.current = status;
-  useEffect(() => {
-    if (!open) return;
-    setPick(latest.current?.agent ?? latest.current?.installed[0] ?? null);
-    setModel(latest.current?.model ?? "");
-    setError(null);
-  }, [open]);
 
   // Close on Escape and put the focus in the sheet when it opens.
   useEffect(() => {
@@ -153,19 +103,6 @@ export function AgentSheet({ agent, open, onClose }: AgentSheetProps) {
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [open, onClose]);
-
-  // Sends a change to the studio and shows the status it returns.
-  const send = async (method: "PUT" | "DELETE", body?: unknown) => {
-    setBusy(true);
-    setError(null);
-    try {
-      await agent.change(method, body);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setBusy(false);
-    }
-  };
 
   // Stops the task the agent is running.
   const cancel = async () => {
@@ -182,7 +119,6 @@ export function AgentSheet({ agent, open, onClose }: AgentSheetProps) {
   const remote = status && !status.local;
   const phaseWord = remote ? "Read-only" : working ? "Working" : status?.agent ? "Ready" : "None";
   const dot = remote ? "bg-ink-mute" : working ? "bg-info animate-pulse" : status?.agent ? "bg-success" : "bg-ink-mute";
-  const changed = pick !== null && (pick !== status?.agent || model.trim() !== (status?.model ?? ""));
 
   return (
     <>
@@ -211,31 +147,7 @@ export function AgentSheet({ agent, open, onClose }: AgentSheetProps) {
                 <Note tone="info">
                   <LocalStudioGuide purpose="use an agent" />
                 </Note>
-              ) : (
-                <section className="flex flex-col gap-3">
-                  <p className="font-sans text-xs text-ink-soft">The studio starts this agent for each task. It works only through the aideos tools.</p>
-                  {status.installed.length === 0 ? (
-                    <Note tone="warn">No coding agent is installed on this machine. Install Claude Code, Codex, Antigravity or OpenCode, then reopen this sheet.</Note>
-                  ) : null}
-                  <AgentChoice value={pick} installed={status.installed} onChange={setPick} />
-                  <label className="flex flex-col gap-1 font-sans text-xs font-semibold text-ink-soft">
-                    Model
-                    <Input value={model} onChange={(e) => setModel(e.target.value)} placeholder="The agent's default" aria-label="Model" className="h-8 text-xs" />
-                  </label>
-                  <div className="flex items-center gap-2">
-                    <Button tone="primary" size="sm" onClick={() => void send("PUT", { agent: pick, model })} disabled={busy || !changed}>
-                      {busy ? <Spinner /> : null}
-                      {status.agent ? "Save" : "Use this agent"}
-                    </Button>
-                    {status.agent ? (
-                      <Button size="sm" onClick={() => void send("DELETE")} disabled={busy}>
-                        <Trash2 className="h-3.5 w-3.5" /> Remove
-                      </Button>
-                    ) : null}
-                  </div>
-                  {error ? <Note tone="danger">{error}</Note> : null}
-                </section>
-              )}
+              ) : null}
 
               {status?.running ? (
                 <section className="flex flex-col gap-2">

@@ -1,6 +1,6 @@
 /**
- * File Description: The Cloudflare Worker of the hosted Studio: it passes backend paths to Render and answers the page addresses the built files do not cover.
- * Inputs and outputs: a request no file in editor/dist answered -> the Render backend's response, the Studio page, or a 404.
+ * File Description: The Cloudflare Worker of the front page and the hosted Studio: it passes backend paths to Render and answers the page addresses the built files do not cover.
+ * Inputs and outputs: a request no file in editor/front/dist answered -> the Render backend's response, the front page, the Studio page, or a 404.
  * Used by: wrangler.jsonc (wrangler deploy and wrangler preview).
  */
 
@@ -11,7 +11,9 @@ interface Env {
 
 const BACKEND_ORIGIN = "https://aideos-backend.onrender.com";
 const BACKEND_PATH = /^\/(?:(?:api|videos|\.tmp_audio)|examples\/[^/]+\/visuals)(?:\/|$)/;
-/** Built files. A missing one is a 404: the Studio page in its place would run as a broken script. */
+/** Page addresses of the Studio. Every other page address belongs to the front page. */
+const STUDIO_PATH = /^\/studio(?:\/|$)/;
+/** Built files. A missing one is a 404: a page in its place would run as a broken script. */
 const FILE_PATH = /^\/(?:assets\/|favicon\.ico$|robots\.txt$)/;
 
 // Passes a request to the backend, which decides access itself (backend/studioApiGuard.ts).
@@ -29,6 +31,6 @@ export default {
     const url = new URL(request.url);
     if (BACKEND_PATH.test(url.pathname)) return passToBackend(request, url);
     if (FILE_PATH.test(url.pathname)) return new Response("Not found\n", { status: 404 });
-    return env.ASSETS.fetch(new Request(new URL("/", url), request));
+    return env.ASSETS.fetch(new Request(new URL(STUDIO_PATH.test(url.pathname) ? "/studio/" : "/", url), request));
   },
 };

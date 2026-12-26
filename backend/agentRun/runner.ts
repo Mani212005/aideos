@@ -93,6 +93,7 @@ export interface RunnerStatus {
   agent?: RunAgent;
   agentLabel?: string;
   model?: string;
+  effort?: string;
   /** Who answers in the film chat; also set when nobody was chosen and the chat's default is installed. */
   chatAgent?: RunAgent;
   chatAgentLabel?: string;
@@ -106,6 +107,7 @@ export interface RunnerStatus {
 interface Choice {
   agent: RunAgent;
   model?: string;
+  effort?: string;
 }
 
 /** Effects the runner needs; tests pass a PATH holding stand-in agents. */
@@ -197,7 +199,11 @@ export class AgentRunner {
     try {
       const raw = JSON.parse(fs.readFileSync(this.file, "utf8"));
       if (!isRunAgent(raw?.agent)) return null;
-      return { agent: raw.agent, ...(typeof raw.model === "string" && raw.model.trim() ? { model: raw.model.trim() } : {}) };
+      return {
+        agent: raw.agent,
+        ...(typeof raw.model === "string" && raw.model.trim() ? { model: raw.model.trim() } : {}),
+        ...(typeof raw.effort === "string" && raw.effort.trim() ? { effort: raw.effort.trim() } : {}),
+      };
     } catch {
       return null;
     }
@@ -266,12 +272,13 @@ export class AgentRunner {
     return this.decide !== undefined;
   }
 
-  /** Chooses the agent that runs the studio's tasks. Refuses an agent that is not installed. */
-  choose(agent: unknown, model?: unknown): Choice {
+  /** Chooses the agent (plus optional model and thinking level) that runs the studio's tasks. Refuses an agent that is not installed. */
+  choose(agent: unknown, model?: unknown, effort?: unknown): Choice {
     if (!isRunAgent(agent)) throw new Error(`agent must be one of ${Object.keys(RUN_AGENT_LABEL).join(", ")}`);
     if (!this.installed().includes(agent)) throw new Error(`${RUN_AGENT_LABEL[agent]} is not installed on this machine (no \`${agent}\` on PATH)`);
     const trimmed = typeof model === "string" ? model.trim().slice(0, 120) : "";
-    this.choice = { agent, ...(trimmed ? { model: trimmed } : {}) };
+    const trimmedEffort = typeof effort === "string" ? effort.trim().slice(0, 40) : "";
+    this.choice = { agent, ...(trimmed ? { model: trimmed } : {}), ...(trimmedEffort ? { effort: trimmedEffort } : {}) };
     this.save();
     return this.choice;
   }
@@ -290,7 +297,7 @@ export class AgentRunner {
     const chat = this.chatAgent();
     return {
       installed: this.installed(),
-      ...(c ? { agent: c.agent, agentLabel: RUN_AGENT_LABEL[c.agent], ...(c.model ? { model: c.model } : {}) } : {}),
+      ...(c ? { agent: c.agent, agentLabel: RUN_AGENT_LABEL[c.agent], ...(c.model ? { model: c.model } : {}), ...(c.effort ? { effort: c.effort } : {}) } : {}),
       ...(chat ? { chatAgent: chat.agent, chatAgentLabel: RUN_AGENT_LABEL[chat.agent] } : {}),
       ...(this.current
         ? { running: { taskId: this.current.task.id, eventType: this.current.task.eventType, filmId: this.current.task.filmId, startedAt: this.current.startedAt } }
@@ -400,7 +407,11 @@ export class AgentRunner {
         return this.pump();
       }
       choice = decision.agent
-        ? { agent: decision.agent, ...(this.choice?.agent === decision.agent && this.choice.model ? { model: this.choice.model } : {}) }
+        ? {
+            agent: decision.agent,
+            ...(this.choice?.agent === decision.agent && this.choice.model ? { model: this.choice.model } : {}),
+            ...(this.choice?.agent === decision.agent && this.choice.effort ? { effort: this.choice.effort } : {}),
+          }
         : null;
     }
     if (!choice) {
@@ -432,7 +443,7 @@ export class AgentRunner {
       const ran = current.cancelled
         ? { ok: false, stop: "cancelled" as const, exitCode: null, output: "", hint: undefined }
         : await driver.run(
-            { agent: choice.agent, prompt: begun?.prompt ?? task.prompt, mcpUrl, scratch: begun?.folder ?? scratch!, model: choice.model, ...(claudeAuthMode ? { claudeAuthMode } : {}), ...(begun ? { conversation: { session: begun.session } } : {}), env: this.env, timeoutMs: this.timeoutMs, killGraceMs: this.killGraceMs, cancelWaitMs: this.cancelWaitMs, idleTimeoutMs: this.idleTimeoutMs },
+            { agent: choice.agent, prompt: begun?.prompt ?? task.prompt, mcpUrl, scratch: begun?.folder ?? scratch!, model: choice.model, effort: choice.effort, ...(claudeAuthMode ? { claudeAuthMode } : {}), ...(begun ? { conversation: { session: begun.session } } : {}), env: this.env, timeoutMs: this.timeoutMs, killGraceMs: this.killGraceMs, cancelWaitMs: this.cancelWaitMs, idleTimeoutMs: this.idleTimeoutMs },
             chat
               ? (event) => {
                   trace.onEvent(event);

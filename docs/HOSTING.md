@@ -1,10 +1,10 @@
-<!-- File Description: How to host a read-only Studio on Cloudflare with its backend on Render, and what the Studio API allows from outside. -->
+<!-- File Description: How to host the front page and a read-only Studio on Cloudflare with its backend on Render, and what the Studio API allows from outside. -->
 
 # Hosting
 
 The hosted Studio is for looking, not for making: it opens films and plays them, and it refuses every write, upload, voice and export. Make films with a local Studio.
 
-It has two parts. A Cloudflare Worker serves the built editor (`editor/dist`) and passes `/api/*`, `/videos/*` and example art on. A Docker container on Render runs the backend, FFmpeg and the native renderer, which draws the preview. The addresses in the files are this project's own; change them to yours.
+It has two parts. A Cloudflare Worker serves the [front page](../editor/front/README.md) at `/` and the built editor at `/studio/`, and passes `/api/*`, `/videos/*` and example art on. A Docker container on Render runs the backend, FFmpeg and the native renderer, which draws the preview. The addresses in the files are this project's own; change them to yours.
 
 ## What you need
 
@@ -17,10 +17,11 @@ Choose **New**, **Blueprint**, and connect your fork. Render reads `render.yaml`
 
 The free plan sleeps after 15 minutes without a visitor and needs about 50 seconds to wake. It has 512 MB of memory, so local Kokoro speech is skipped there.
 
-## 2. The Studio on Cloudflare
+## 2. The front page and the Studio on Cloudflare
 
-`wrangler.jsonc` describes one Worker named `aideos`. Cloudflare serves the files of `editor/dist` itself. Any other
-path runs `cloudflare/worker.ts`, which passes backend paths to Render and answers page addresses with the Studio page.
+`wrangler.jsonc` describes one Worker named `aideos`. Cloudflare serves the files of `editor/front/dist` itself: the
+front page build puts itself and the built Studio (`editor/dist`) there. Any other path runs `cloudflare/worker.ts`, which
+passes backend paths to Render and answers page addresses with the Studio page (under `/studio`) or the front page.
 The Worker decides nothing about access: the backend does (see [Studio API access](#studio-api-access)). Set your Render
 address in `BACKEND_ORIGIN` in `cloudflare/worker.ts`.
 
@@ -31,6 +32,7 @@ Needs dependencies installed and Node 22. `whoami` shows the account that will b
 ```sh
 npx wrangler@4.172.1 whoami
 npm --prefix editor run build
+npm --prefix editor run build:front
 npx wrangler@4.172.1 deploy
 ```
 
@@ -38,7 +40,7 @@ npx wrangler@4.172.1 deploy
 
 `.github/workflows/hosting.yml` deploys `main` to the live address and gives each pull request of this repository its own
 address, `https://pr-<number>-aideos.<account>.workers.dev`, shown in the job summary. Until both repository secrets exist
-it only prints a notice and passes. It starts only when a file that can alter the Studio changed (`paths` in the workflow).
+it only prints a notice and passes. It starts only when a file that can alter the front page or the Studio changed (`paths` in the workflow).
 It is not part of `all-green`, so it never blocks a merge.
 
 | Repository secret | Value |

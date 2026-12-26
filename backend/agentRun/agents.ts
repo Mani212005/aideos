@@ -88,6 +88,8 @@ export interface AgentCommandOptions {
   scratch: string;
   /** provider/model or model id; the agent's own default applies when omitted. */
   model?: string;
+  /** Thinking / reasoning effort level (passed as `--effort` for Claude). */
+  effort?: string;
 }
 
 // Writes a per-run config file the agent reads, readable only by this user.
@@ -99,14 +101,15 @@ function writeConfig(scratch: string, name: string, value: unknown): string {
 
 /** The command that runs one task through a one-shot agent, confined to the aideos MCP tools: no shell, no file edits, and an empty scratch folder as its working directory. */
 export function agentCommand(agent: OneShotAgent, prompt: string, options: AgentCommandOptions): AgentCommand {
-  const { mcpUrl, scratch, model } = options;
+  const { mcpUrl, scratch, model, effort } = options;
   const modelArgs = model ? ["--model", model] : [];
   if (agent === "claude") {
     const config = writeConfig(scratch, "aideos-mcp.json", { mcpServers: { aideos: { type: "http", url: mcpUrl } } });
+    const effortArgs = effort ? ["--effort", effort] : [];
     // No built-in tools at all, every aideos tool pre-approved, anything else refused.
     return {
       cmd: "claude",
-      args: ["-p", prompt, "--mcp-config", config, "--strict-mcp-config", "--tools", "", "--allowedTools", "mcp__aideos", "--permission-mode", "dontAsk", ...modelArgs],
+      args: ["-p", prompt, "--mcp-config", config, "--strict-mcp-config", "--tools", "", "--allowedTools", "mcp__aideos", "--permission-mode", "dontAsk", ...modelArgs, ...effortArgs],
       env: {},
     };
   }
