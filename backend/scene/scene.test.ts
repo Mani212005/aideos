@@ -60,6 +60,7 @@ test("Scene actors fail explicitly because character rigs are not rendered", () 
   assert.equal(result.isValid, false);
   assert.equal(result.errors.length, 1);
   assert.equal(result.errors[0].entityId, "courier");
+  assert.equal(result.errors[0].rule, 21);
   assert.match(result.errors[0].message, /Actor "courier" cannot be rendered/);
   assert.match(result.errors[0].message, /character rigs are not supported/);
   assert.match(result.errors[0].message, /SVG backgrounds and props only/);
@@ -87,22 +88,6 @@ test("Scene with more than 15 actors still fails on unsupported character rigs",
   assert.equal(res.isValid, false);
   assert.equal(res.errors.length, 16);
   assert.ok(res.errors.every((e) => e.rule === 21));
-});
-
-test("S-2 Negative Case 3: Unsupported actor validation names the actor", () => {
-  const scene = makeValidScene();
-  scene.actors.push({
-    instanceId: "actor-astro-1",
-    rigId: "developer",
-    position: { x: 500, y: 500 },
-    scale: 1.0,
-    facing: "right",
-  });
-  const res = validateScene(scene);
-  assert.equal(res.isValid, false);
-  const err = res.errors.find((e) => e.rule === 21);
-  assert.ok(err);
-  assert.equal(err.entityId, "actor-astro-1");
 });
 
 test("S-2 Negative Case 11: Rule 11 rejects non-existent svgSource file", () => {
@@ -140,21 +125,4 @@ test("S-2 Negative Case 15 (S-7): Rule 15 rejects any retired RotatingSubGroup a
   assert.ok(err);
   assert.equal(err.entityId, "prop-bicycle");
   assert.match(err.message, /SVG sub-group rotation \(subGroups\) is retired: rotate the element with a linear "rotate" clip in the asset's animation, its origin at the old pivot/);
-});
-
-test("Single solo actor scene fails with exactly one unsupported character rig error", () => {
-  const scene = makeValidScene();
-  scene.actors = [
-    {
-      instanceId: "actor-solo",
-      rigId: "astronaut",
-      position: { x: 960, y: 540 },
-      scale: 2.5, // Extreme close-up solo shot
-      facing: "right",
-    },
-  ];
-  const res = validateScene(scene);
-  assert.equal(res.isValid, false);
-  assert.equal(res.errors.length, 1);
-  assert.match(res.errors[0].message, /character rigs are not supported/);
 });
