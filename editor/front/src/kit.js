@@ -128,8 +128,11 @@ const want = (v) => {
   }
   return s;
 };
-// Play a film; a browser that refuses simply keeps showing the still picture.
+// Play a film; a browser that refuses simply keeps showing the still picture. With reduced motion nothing plays.
 export const play = (v) => {
+  if (calm) {
+    return;
+  }
   want(v).play = true;
   if (v.readyState >= 1) {
     v.play().catch((e) => console.debug('film waits for a touch:', e.name));
