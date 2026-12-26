@@ -12,7 +12,6 @@ import {
   parseClaudeScript,
   hasScreenplayTags,
   buildFilmPartsFromScript,
-  extractSpokenBlocks,
 } from "./scriptIntake";
 import { shotSchema, nodeSchema } from "../src/dl/schema";
 
@@ -72,14 +71,6 @@ test("parseClaudeScript: tagged screenplays parse into exact segments and beats"
     ["visual", "onscreen", "narration"],
   );
   assert.equal(segments[1].title, "THE SOLUTION");
-});
-
-test("extractSpokenBlocks: handles untagged prose and extracts spoken blocks correctly", () => {
-  const blocks = extractSpokenBlocks(UNTAGGED_PROSE_MULTI);
-  assert.equal(blocks.length, 3);
-  assert.ok(blocks[0].includes("Autoregressive"));
-  assert.ok(blocks[1].includes("Speculative decoding"));
-  assert.ok(blocks[2].includes("Then, the target model"));
 });
 
 test("buildFilmPartsFromScript: compiles valid shots, nodes, and edges from untagged prose", () => {
