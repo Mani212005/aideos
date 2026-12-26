@@ -36,14 +36,14 @@ export function filmPicture(container: HTMLElement | null, point?: { x: number; 
       context.stroke();
     }
     if (number === undefined) return;
-    // The number hangs beside the ring, so what lies at the spot stays visible.
-    const [x, y] = [point.x * width + (point.x > 0.85 ? -1.7 : 1.7) * radius, point.y * height];
+    // The number hangs above or below the ring, so what lies at the spot stays visible.
+    const [x, y] = [point.x * width, point.y * height + (point.y < 0.15 ? 1.6 : -1.6) * radius];
     context.beginPath();
-    context.arc(x, y, radius * 0.7, 0, Math.PI * 2);
+    context.arc(x, y, radius * 0.6, 0, Math.PI * 2);
     context.fillStyle = "black";
     context.fill();
     context.fillStyle = "white";
-    context.font = `600 ${Math.round(radius * 0.85)}px sans-serif`;
+    context.font = `600 ${Math.round(radius * 0.75)}px sans-serif`;
     context.textAlign = "center";
     context.textBaseline = "middle";
     context.fillText(String(number), x, y);

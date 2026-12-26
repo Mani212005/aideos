@@ -6,7 +6,7 @@
 
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { Check } from "lucide-react";
+import { Check, Trash2 } from "lucide-react";
 import type { FilmComment } from "../../../../backend/studioChat/types";
 import type { FilmComments } from "../../state/useFilmComments";
 import { clock } from "../chat/filmWords";
@@ -27,7 +27,7 @@ function Card({ label, children, onEscape }: { label: string; children: ReactNod
   const anchor = useRef<HTMLSpanElement>(null);
   const card = useRef<HTMLDivElement>(null);
   const [at, setAt] = useState<{ left: number; top: number } | null>(null);
-  // Runs after every render: the preview can change its size, and the card its height.
+  // Unseen until it is placed, but there: a hidden field could not take the cursor. Runs after every render: the preview can change its size, and the card its height.
   useLayoutEffect(() => {
     const place = () => {
       if (!anchor.current || !card.current) return;
@@ -51,7 +51,7 @@ function Card({ label, children, onEscape }: { label: string; children: ReactNod
           aria-label={label}
           data-testid="comment-card"
           className="fixed z-[60] flex flex-col gap-3 rounded-lg border border-line bg-paper-2 p-3 font-sans text-sm text-ink"
-          style={{ width: CARD_WIDTH, left: at?.left ?? 0, top: at?.top ?? 0, visibility: at ? "visible" : "hidden" }}
+          style={{ width: CARD_WIDTH, left: at?.left ?? 0, top: at?.top ?? 0, opacity: at ? 1 : 0 }}
           onKeyDown={(event) => {
             event.stopPropagation();
             if (event.key === "Escape") onEscape();
@@ -133,7 +133,7 @@ function Opened({ comment, comments }: { comment: FilmComment; comments: FilmCom
           {state === "open" ? <Button size="sm" tone="primary" onClick={() => void run(comments.send([id]))}>Send to Claude</Button> : <Button size="sm" onClick={() => void run(comments.setDone(id, false))}>Open again</Button>}
           <Button size="sm" onClick={() => setEditing(true)}>Edit</Button>
           {state === "open" ? <Button size="sm" onClick={() => void run(comments.setDone(id, true))}>Done</Button> : null}
-          <Button size="sm" onClick={() => void run(comments.remove(id))}>Delete</Button>
+          <Button size="sm" iconOnly className="ml-auto" title="Delete" aria-label="Delete this comment" onClick={() => void run(comments.remove(id))}><Trash2 className="h-3.5 w-3.5" aria-hidden /></Button>
         </div>
       )}
     </>
