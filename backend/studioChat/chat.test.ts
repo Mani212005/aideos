@@ -31,7 +31,7 @@ async function desk(t: test.TestContext) {
   fs.writeFileSync(filmFile, fs.readFileSync(filmFile, "utf8").replace(/examples\/hello-scene\//g, `videos/${film}/`).replace('"id": "hello-scene"', `"id": "${film}"`));
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "studio-chat-"));
   const calls = installFakeClaude(path.join(root, "bin"));
-  const runner = new AgentRunner(path.join(root, "agent.json"), { env: { PATH: path.join(root, "bin") }, tmpDir: root, defaultAgent: "claude" });
+  const runner = new AgentRunner(path.join(root, "agent.json"), { env: { PATH: path.join(root, "bin") }, tmpDir: root, chatDefault: "claude" });
   const server = http.createServer((req, res) => void handleMcpRequest(req, res, runner));
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   runner.noteStudioAddress(server.address() as AddressInfo);
@@ -52,12 +52,13 @@ async function desk(t: test.TestContext) {
     return last();
   };
   const accent = () => readStoredFilm(film)!.film.accent?.toLowerCase();
-  return { film, pkg, runner, calls, say, last, accent };
+  return { film, pkg, bin: path.join(root, "bin"), runner, calls, say, last, accent };
 }
 
 test("a message reaches Claude without a choice or a key, changes the film, and is reported from the film", async (t) => {
   const { say, accent, calls, runner } = await desk(t);
-  assert.equal(runner.status().agentLabel, "Claude Code", "Claude Code is there by default when it is installed");
+  assert.equal(runner.status().chatAgentLabel, "Claude Code", "Claude Code answers by default when it is installed");
+  assert.equal(runner.enqueue({ id: "design-1", eventType: "design_film", filmId: "any", prompt: "" }), false, "nothing but the chat starts it without the owner's choice");
   const message = await say("Please make it orange.\nThe second line stays too.");
   assert.equal(accent(), "#ff5500");
   assert.equal(message.state, "answered", String(message.error));
@@ -100,6 +101,37 @@ test("an Undo never takes away what the owner edited afterwards", async (t) => {
   assert.equal(readStoredFilm(film)!.film.title, "The owner's title");
 });
 
+test("an Undo gives back the film file byte for byte, also one that no tool wrote", async (t) => {
+  const { film, pkg, say } = await desk(t);
+  const file = path.join(pkg, "film.json");
+  // Written by hand: another layout, a number spelled out, defaults left out.
+  const { captions: _captions, ...stored } = JSON.parse(fs.readFileSync(file, "utf8"));
+  const byHand = `${JSON.stringify(stored, null, 1).replace(/"dur": (\d+)(,|\n)/, '"dur": $1.0$2')}\n\n`;
+  fs.writeFileSync(file, byHand);
+  const message = await say("make it orange");
+  assert.notEqual(fs.readFileSync(file, "utf8"), byHand);
+  undoMessage(film, message.id);
+  assert.equal(fs.readFileSync(file, "utf8"), byHand);
+});
+
+for (const [when, text] of [["while Claude works", "make it orange, then look"], ["after Claude's last step", "make it orange, then stop"]]) {
+  test(`what the owner edits ${when} is not called Claude's change, and Undo does not take it away`, async (t) => {
+    const { film, pkg, bin, runner, last } = await desk(t);
+    sendMessage(film, { id: "m-test-meanwhile", text, pictures: [] }, runner);
+    // The stand-in goes on when it finds the file below.
+    while (readStoredFilm(film)!.film.accent?.toLowerCase() !== "#ff5500") {
+      await new Promise((done) => fs.watch(pkg).once("change", function (this: fs.FSWatcher) { this.close(); done(null); }));
+    }
+    const now = readStoredFilm(film)!;
+    writeFilm(film, { ...now.film, title: "The owner's title" }, { owner: true, baseRev: now.rev });
+    fs.writeFileSync(path.join(bin, "look-now"), "");
+    await runner.whenIdle();
+    assert.equal(last().change?.title, "The colours");
+    assert.equal(readStoredFilm(film)!.film.title, "The owner's title");
+    assert.throws(() => undoMessage(film, "m-test-meanwhile"), /changed again after this/);
+  });
+}
+
 test("follow-ups continue the conversation, and one Claude has forgotten is told again", async (t) => {
   const { say, calls } = await desk(t);
   await say("the first message");
@@ -121,6 +153,41 @@ test("the agent of a chat cannot touch another film", async (t) => {
   const { say } = await desk(t);
   const message = await say("touch another film");
   assert.match(message.answer ?? "", /may not touch \\?"another-film/);
+});
+
+test("no tool of a chat reaches another film, whichever argument names it", async (t) => {
+  const [open, other] = [await desk(t), await desk(t)];
+  const url = `${open.runner.mcpUrl()!}?film=${open.film}`;
+  const call = async (method: string, params: object) => {
+    const res = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json", Accept: "application/json, text/event-stream" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }) });
+    return { status: res.status, body: await res.text() };
+  };
+  const everyFile = () => fs.readdirSync(other.pkg, { recursive: true, encoding: "utf8" }).sort().map((name) => {
+    const file = path.join(other.pkg, name);
+    return fs.statSync(file).isFile() ? `${name} ${fs.readFileSync(file, "base64")}` : name;
+  });
+  const before = everyFile();
+  const { rev } = readStoredFilm(other.film)!;
+  const rest = { rev, request: "make it red", plan: "Red.", ops: [{ op: "set_accent", hex: "#ff0000" }], path: "visuals/nodes.svg", content: "<svg/>", changes: [{ old: 'id="node-a"', new: 'id="node-z"' }], atSec: [1], answers: ["Yes"], samples: [] };
+
+  const { tools } = (JSON.parse((await call("tools/list", {})).body) as { result: { tools: Array<{ name: string }> } }).result;
+  assert.ok(tools.length > 10);
+  for (const { name } of tools) {
+    for (const films of [
+      { filmId: open.film, slug: other.film },
+      { filmId: other.film, slug: open.film },
+      { filmId: open.film, slug: open.film, film: other.film },
+      { slug: other.film },
+      { filmId: other.film },
+      { filmId: [other.film], slug: open.film },
+      {},
+    ]) {
+      const { status, body } = await call("tools/call", { name, arguments: { ...rest, ...films } });
+      assert.equal(status, 403, `${name} with ${JSON.stringify(films)} was let through: ${body.slice(0, 200)}`);
+    }
+  }
+  assert.deepEqual(everyFile(), before, "the other film is as it was");
+  assert.equal((await call("tools/call", { name: "aideos_edit_context", arguments: { slug: open.film } })).status, 200, "its own film stays within reach");
 });
 
 test("until a rebuild keeps the owner's own changes, a chat never rebuilds the film: with the chapter bar turned off it stays off", async (t) => {

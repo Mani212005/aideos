@@ -10,7 +10,7 @@ import { z } from "zod";
 import { readFilm } from "../pipeline/filmStore";
 import { sharedCinemaPreviewEngine } from "../preview/cinemaPreview";
 import { sharedPreviewEngine } from "../preview/previewRoutes";
-import { currentMessage, offerChoices } from "../studioChat/chat";
+import { currentMessage, offerChoices, watchFilm } from "../studioChat/chat";
 import { picturePath, pictureType } from "../studioChat/store";
 import { READABLE, registerDesignTools, resolveFilmFile, WRITABLE, writeDesignFile, type DesignToolOptions } from "./designTools";
 import { registerEditTools } from "./editTools";
@@ -46,9 +46,33 @@ function numbered(lines: string[], from: number, to: number): string {
 /** Until a rebuild keeps what the owner changed by hand, a chat changes only drawings and what the edit tools can. */
 const DESIGN: DesignToolOptions = { drawingsOnly: true };
 
-/** Builds the server of one film's chat. */
-export function createChatMcpServer(): McpServer {
+/** The arguments by which a tool can name the film it works on. */
+export const FILM_ARGUMENTS = ["filmId", "slug", "film"] as const;
+
+// Holds every tool of a server to one film. A tool that does not say by a known argument which film it works on cannot be held to it, so it is refused when the server is built.
+function holdToFilm(server: McpServer, film: string): void {
+  const register = server.registerTool.bind(server) as (name: string, config: { inputSchema?: object }, run: (args: Record<string, unknown>, extra: unknown) => unknown) => unknown;
+  server.registerTool = ((name: string, config: { inputSchema?: object }, run: (args: Record<string, unknown>, extra: unknown) => unknown) => {
+    const names = FILM_ARGUMENTS.filter((argument) => argument in (config.inputSchema ?? {}));
+    if (names.length === 0) throw new Error(`the chat tool ${name} does not say which film it works on (${FILM_ARGUMENTS.join(", ")})`);
+    return register(name, config, async (args, extra) => {
+      const other = names.find((argument) => args[argument] !== film);
+      if (other) return reply(`This chat is about the film "${film}" and may not touch "${String(args[other])}".`, true);
+      watchFilm(film, "before");
+      try {
+        return await run(args, extra);
+      } finally {
+        // At once, before a save of the owner can come in between: the film as it is now is the agent's own work.
+        watchFilm(film, "after");
+      }
+    });
+  }) as McpServer["registerTool"];
+}
+
+/** Builds the server of one film's chat; none of its tools works on another film. */
+export function createChatMcpServer(film: string): McpServer {
   const server = new McpServer({ name: "aideos", version: "1.0.0" }, { instructions: "The tools of the AIDeos Studio for the film its owner is looking at." });
+  holdToFilm(server, film);
   registerDesignTools(server, DESIGN);
   registerEditTools(server);
 
