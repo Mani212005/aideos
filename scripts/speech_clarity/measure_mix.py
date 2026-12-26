@@ -1,6 +1,6 @@
 # File Description: Read-only speech-clarity measurement of a delivered aideos mix against its own narration stem.
 # Inputs and outputs: delivered mp4 + narration wav (decoded in memory, never written) -> JSON report of per-second voice/music levels, SII-style band audibility, STOI, swells.
-# Used by: run by hand when judging narration clarity; see docs/SPEECH_CLARITY.md.
+# Used by: run by hand when judging narration clarity.
 # Run: python3 -I scripts/speech_clarity/measure_mix.py <label> <mix.mp4> <voice.wav> [<label> <mix.mp4> <voice.wav> ...]
 import json
 import subprocess

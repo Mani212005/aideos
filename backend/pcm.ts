@@ -10,12 +10,7 @@
  */
 
 import { HOUSE_PACE } from "../src/dl/pacingProfile";
-import {
-  compactInternalPauses,
-  DEFAULT_MAX_CLAUSE_PAUSE_MS,
-  DEFAULT_MAX_MID_CLAUSE_PAUSE_MS,
-  DEFAULT_MID_CLAUSE_TRIGGER_MS,
-} from "./narrationFlow";
+import { compactInternalPauses } from "./narrationFlow";
 
 /** One synthesized piece of narration and the text it speaks. */
 export interface PcmChunk {
@@ -245,12 +240,6 @@ export interface AssembleOptions {
   silenceThreshold: number;
   /** When true, compacts unwanted engine-inserted internal silences inside each sentence chunk. */
   compactInternalPauses?: boolean;
-  /** Mid-clause silence duration (ms) above which internal pause compaction triggers. */
-  midClauseTriggerMs?: number;
-  /** Target pause length (ms) kept when compacting a mid-clause stall inside a sentence. */
-  maxMidClausePauseMs?: number;
-  /** Maximum pause length (ms) kept at a clause boundary inside a sentence. */
-  maxClausePauseMs?: number;
 }
 
 // Decision D4: narration breath at chapter cuts so music changes can land in a pause instead of under speech,
@@ -265,9 +254,6 @@ export const DEFAULT_ASSEMBLE_OPTIONS: Omit<AssembleOptions, "sampleRate"> = {
   fadeMs: 6,
   silenceThreshold: 0.005,
   compactInternalPauses: true,
-  midClauseTriggerMs: DEFAULT_MID_CLAUSE_TRIGGER_MS,
-  maxMidClausePauseMs: DEFAULT_MAX_MID_CLAUSE_PAUSE_MS,
-  maxClausePauseMs: DEFAULT_MAX_CLAUSE_PAUSE_MS,
 };
 
 /**
@@ -290,9 +276,6 @@ export function assembleSegments(
     fadeMs,
     silenceThreshold,
     compactInternalPauses: shouldCompact = false,
-    midClauseTriggerMs,
-    maxMidClausePauseMs,
-    maxClausePauseMs,
   } = options;
   const standardGap = Math.round((segmentGapMs / 1000) * sampleRate);
   const chapterGap = Math.round(((chapterGapMs ?? segmentGapMs) / 1000) * sampleRate);
@@ -312,9 +295,6 @@ export function assembleSegments(
           shouldCompact && trimmed.length > 0
             ? compactInternalPauses(trimmed, sampleRate, {
                 sentenceText: chunk.text,
-                midClauseTriggerMs,
-                maxMidClausePauseMs,
-                maxClausePauseMs,
                 fadeMs,
               })
             : trimmed;

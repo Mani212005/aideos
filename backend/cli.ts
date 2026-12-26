@@ -23,6 +23,7 @@ import { registerAllCheckCommands, rewriteAllCheckArgv } from "./allCheck/cli";
 import { registerVerdictCommands } from "./lessons/cli";
 import { registerVoicePolish } from "./audio/voiceBooth/cli";
 import { registerAudioCommands } from "./audioLibrary/cli";
+import { registerBeatCommand } from "./beatTiming/cli";
 import { registerCharacterCommands } from "./characters/commands";
 import { registerReelCommands } from "./reelCut/cli";
 import { registerCompareCommands } from "./compare/cli";
@@ -37,6 +38,7 @@ import { registerChannelCommands } from "./channels/cli";
 import { registerYoutubeCommands } from "./youtube/cli";
 import { registerFilmApprovalCommands } from "./filmApproval/cli";
 import { registerToolboxCommand } from "./toolbox/cli";
+import { registerVisionCommand } from "./vision/cli";
 import { environment } from "./env";
 import { channelBanner, releaseChannel } from "./releaseChannel";
 
@@ -146,10 +148,12 @@ program
         throw new Error("A shot with no narration is not allowed mid-script in v1");
       }
 
-      // The owner approves a film's channel, style and music before it is authored; the record then owns them.
+      // The owner says what the film should be, then approves its channel, style and music, before it is authored.
       const { slugify, filmFileRevision, replaceFilmFile } = await import("./pipeline/filmStore");
       const slug = options.slug?.trim() || slugify(options.script.slice(0, 30).trim());
       const { requireFilmApproval, applyApprovedCanvasChoices } = await import("./filmApproval/record");
+      const { requireVision, voiceForVision } = await import("./vision/store");
+      const vision = requireVision(slug);
       const approved = requireFilmApproval(slug, {
         channel: options.channel, direction: options.direction, music: options.music,
       });
@@ -172,6 +176,12 @@ program
         if (result.status === "needs_cinema") process.exitCode = 3;
         return;
       }
+      const voice = voiceForVision(vision, {
+        named: { backend: options.tts, voice: options.voice },
+        fromChannel: { backend: channelDefaults.ttsBackend, voice: channelDefaults.voice },
+        silent: false,
+      });
+      if (voice.notice) console.log(voice.notice);
       const { produceAudioPipeline, buildFilmFromAudioResult } = await import("./audio");
       const { runPreRenderSyncGate } = await import("./ideation/segmentSync");
       const outDir = path.resolve(ROOT, options.out);
@@ -180,8 +190,8 @@ program
       console.log(`[Audio-First Pipeline] Synthesizing script into audio timing spine...`);
 
       const audioResult = await produceAudioPipeline(options.script, outDir, {
-        backend: options.tts ?? channelDefaults?.ttsBackend,
-        voice: options.voice ?? channelDefaults?.voice,
+        backend: voice.backend,
+        voice: voice.voice,
         language: options.language,
       });
       console.log(
@@ -288,6 +298,7 @@ export interface FilmCliOptions {
   formats?: string;
   direction?: ProductionRequest["direction"];
   production?: string;
+  cutOnBeat?: boolean;
   out?: string;
   broll?: boolean;
   brollEngine: string;
@@ -326,6 +337,7 @@ export function buildFilmProductionRequest(
     formats: options.formats?.split(",").map((f) => f.trim()).filter(Boolean) as ProductionFormat[] | undefined,
     outDir: options.out,
     direction: options.direction,
+    cutOnBeat: options.cutOnBeat ? "on" : undefined,
     deliver: options.finalExport,
     broll: Boolean(options.broll),
     brollEngine: options.brollEngine,
@@ -372,6 +384,7 @@ program
   .option("--formats <list>", "comma-separated formats (Canvas defaults to long,reel and Cinema to long)")
   .addOption(new Option("--direction <mode>", "creative direction (default canvas)").choices(["canvas", "cinema"]))
   .option("--production <path>", "per-film production controls as a JSON file")
+  .option("--cut-on-beat", "move scene cuts onto the beat of the music where the voice leaves room (off by default)")
   .option("--out <dir>", "where the finished mp4s land instead of the title library (never replaces an existing file)")
   .option("--broll", "generate b-roll footage on the GPU and wire it into the film")
   .option("--broll-engine <name>", "which VideoEngine renders b-roll", "ssh-wangp")
@@ -459,6 +472,7 @@ export interface DirectCliOptions {
   formats?: string;
   direction?: ProductionRequest["direction"];
   production?: string;
+  cutOnBeat?: boolean;
   out?: string;
   broll?: boolean;
   brollEngine: string;
@@ -493,6 +507,7 @@ export function buildDirectorRequest(
     formats: options.formats?.split(",").map((f) => f.trim()).filter(Boolean) as ProductionFormat[] | undefined,
     outDir: options.out,
     direction: options.direction,
+    cutOnBeat: options.cutOnBeat ? "on" : undefined,
     deliver: options.finalExport,
     broll: Boolean(options.broll),
     brollEngine: options.brollEngine,
@@ -526,6 +541,7 @@ program
   .option("--formats <list>", "comma-separated formats (Canvas defaults to long,reel and Cinema to long)")
   .addOption(new Option("--direction <mode>", "creative direction (default canvas)").choices(["canvas", "cinema"]))
   .option("--production <path>", "per-film production controls as a JSON file")
+  .option("--cut-on-beat", "move scene cuts onto the beat of the music where the voice leaves room (off by default)")
   .option("--out <dir>", "where the finished mp4s land instead of the title library (never replaces an existing file)")
   .option("--broll", "generate b-roll footage on the GPU and wire it into the film")
   .option("--broll-engine <name>", "which VideoEngine renders b-roll", "ssh-wangp")
@@ -839,6 +855,7 @@ program
 registerAllCheckCommands(program);
 registerCharacterCommands(program);
 registerAudioCommands(program);
+registerBeatCommand(program);
 registerVoicePolish(program);
 registerStudyCommands(program);
 registerCompareCommands(program);
@@ -849,6 +866,7 @@ registerChannelCommands(program);
 registerYoutubeCommands(program);
 registerFilmApprovalCommands(program);
 registerToolboxCommand(program);
+registerVisionCommand(program);
 
 export { program };
 

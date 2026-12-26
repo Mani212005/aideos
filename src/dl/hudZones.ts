@@ -1,7 +1,7 @@
 /**
  * File Description: Single source of truth for portrait YouTube Shorts and Instagram Reels HUD exclusion zones, shared between backend checks and the browser Studio overlay.
  * Inputs and outputs: Normalized exclusion zone definitions -> pixel rects and overlap calculations.
- * Used by: backend/cinema/craft/hudOverlay.ts, editor/src/components/cinema/HudSafeOverlay.tsx.
+ * Used by: backend/cinema/craft/hudOverlay.ts, backend/cinema/lenses/live-stage/kit/index.ts, editor/src/components/cinema/HudSafeOverlay.tsx.
  */
 
 /** Normalized exclusion zone on a portrait YouTube Shorts / Reels frame. */

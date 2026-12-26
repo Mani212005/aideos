@@ -21,7 +21,6 @@ import {
   assertLoopbackVcdUrl,
   detectVcdLanguage,
   DEFAULT_VCD_LINE_TIMEOUT_MS,
-  listVcdVoices,
   resolveVcdLineTimeoutMs,
   resolveVcdVoiceId,
   synthesizeWithVcd,
@@ -512,7 +511,7 @@ test("a request that hangs forever is aborted by the budget and reported as a ti
     (err: unknown) => err instanceof VcdUnavailableError && err.code === "timeout",
   );
   await assert.rejects(
-    () => listVcdVoices(VCD, { fetch: hanging }, 50),
+    () => synthesizeWithVcd({ text: "Hang.", url: VCD, timeoutMs: 50 }, { fetch: hanging, sleep: async () => {} }),
     (err: unknown) => err instanceof VcdUnavailableError && err.code === "timeout",
   );
 });

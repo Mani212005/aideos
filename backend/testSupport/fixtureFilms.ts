@@ -15,3 +15,8 @@ const FILMS_DIR = path.resolve(__dirname, "../../test_fixtures/films");
 export function loadFixtureFilm(name: string): Film {
   return JSON.parse(fs.readFileSync(path.join(FILMS_DIR, `${name}.json`), "utf8")) as Film;
 }
+
+/** A fixture film with a 20 s voiceover and no music or sound effects. */
+export function silentFilm(): Film {
+  return { ...loadFixtureFilm("fixture-canvas-a"), voiceover: { src: "voiceover.wav", volume: 1, durationSec: 20 } };
+}
