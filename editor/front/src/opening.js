@@ -766,6 +766,7 @@ o1=vec4(0.);
   // The scene comes to rest there; from then on the page scrolls like any page.
   s.max = AT.rest;
   const P0 = art.uniforms;
+  P0.nt.value = root.contains('night') ? 1 : 0;
   const DAY = V(1.45, 1.32, 1.08);
   pg.from = AT.dawn - 0.05;
   s.rest = (away) => {

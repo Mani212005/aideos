@@ -57,6 +57,10 @@ export function run(s, f) {
   let gone = false;
   s.p = want();
   const tick = (n) => {
+    if (document.documentElement.classList.contains('flat')) {
+      s.rest(true);
+      return;
+    }
     const dt = Math.min(0.05, (n - last) / 1000);
     last = n;
     s.before(n / 1000, dt);
