@@ -15,8 +15,9 @@ import { validateSceneWithNodeAssets } from "../../backend/scene/validateSceneNo
 import { compileScene } from "../../src/dl/scene/compile";
 import { loadSceneAssets } from "../../backend/scene/loadSceneAssets";
 import { buildSvgSources } from "../../backend/scene/buildSvgSources";
+import { FPS, shotFrames } from "../../backend/sceneKit";
 import { BEATS, CHAPTERS } from "./beats";
-import { buildScene, shotFrames, FPS } from "./scene";
+import { buildScene } from "./scene";
 import { readVoiceoverTiming } from "./produceVoiceover";
 import { writeAssets } from "./writeAssets";
 

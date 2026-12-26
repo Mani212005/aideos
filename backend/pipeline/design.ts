@@ -9,11 +9,11 @@
  * shot's screen time can be its narration's measured duration, which is what keeps picture and
  * voice locked together instead of merely close.
  *
- * Each device-eligible beat's visual strategy is chosen through the shared Jev decision client
- * (backend/jev.ts). A StatCounter is read straight from the narration (backend/shotVisualCues.ts);
- * every other chart's contents are written by a text model from the beat's own words and checked
- * for honesty (backend/pipeline/deviceData.ts). A chart with no checked data is never drawn: the
- * beat keeps its text card rather than showing stand-in numbers.
+ * Each device-eligible beat's visual strategy is chosen deterministically by
+ * backend/shotVisualHeuristic.ts. A StatCounter is read straight from the narration
+ * (backend/shotVisualCues.ts); every other chart's contents are written by a text model from the
+ * beat's own words and checked for honesty (backend/pipeline/deviceData.ts). A chart with no
+ * checked data is never drawn: the beat keeps its text card rather than showing stand-in numbers.
  */
 
 import { DEFAULT_FPS } from "../../src/dl/defaults";
@@ -30,15 +30,12 @@ import { shotDurationsOnMillisecondGrid } from "../pcm";
 import { productionCaptionsOff, type ProductionControls } from "../../src/dl/productionControls";
 import { slugify } from "./filmStore";
 import {
-  selectShotVisual,
-  prefetchShotVisualAnswers,
-  resolveShotVisual,
+  heuristicShotVisualSelection,
   SHOT_COMPLEX_VISUALS,
-  type JevDecisionOptions,
   type ShotVisual,
   type ShotVisualResult,
   type ShotVisualState,
-} from "../jev";
+} from "../shotVisualHeuristic";
 import { narrationSupportsVisual, readQuantity } from "../shotVisualCues";
 import { authorDeviceData, AUTHORED_DEVICES, type AuthoredDevices, type DeviceLlmCaller, type DeviceReport } from "./deviceData";
 import { DEFAULT_BACKGROUND_FILE } from "../designSpec/spec";
@@ -188,7 +185,7 @@ export interface DesignOptions {
   lookPlan?: LookPlan;
   /** The theme and accent the user chose for the project; binding, so a recompile never replaces it. */
   theme?: { background: string; accent: string };
-  /** Bootstrap only: compile timing and copy without asking Jev or a chart model. */
+  /** Bootstrap only: compile timing and copy without asking a chart model. */
   textOnly?: boolean;
 }
 
@@ -205,10 +202,10 @@ export interface DesignResult {
   footage: FootageRequest[];
 }
 
-/** What the Jev-driven compile produces: the film, its footage jobs, and each Jev decision it asked for. */
+/** What the async design compile produces: the film, its footage jobs, and each visual choice. */
 export interface AsyncDesignResult extends DesignResult {
   shotVisuals: Map<string, ShotVisualResult>;
-  /** For every beat Jev gave a chart, whether its data was authored or why it was refused. */
+  /** For every beat given a chart, whether its data was authored or why it was refused. */
   deviceReports: Map<string, DeviceReport>;
 }
 
@@ -309,7 +306,7 @@ function spineLook(nodes: CanvasNode[], index: number, reach: number): string[] 
 }
 
 
-// Maps planned primitive names outside Jev's chart set to its text report discriminator.
+// Maps planned primitive names outside the chart set to its text report discriminator.
 function choiceKindForReport(name?: string): ShotVisual {
   return (["StatCounter", ...AUTHORED_DEVICES] as readonly string[]).includes(name ?? "") ? name as ShotVisual : "Text";
 }
@@ -365,16 +362,15 @@ export function buildBlocksForShotVisual(visual: ShotVisual, narration: string, 
 /**
  * Compiles a screenplay and its measured narration into a validated film.
  *
- * A look plan owns shot treatments and device names. Jev's gated alternatives are kept only for
- * device shots, and every device still needs honest data. Explicit template films retain the
- * node-graph runsheet rotation, with text beats and canvas returns placed before their deadlines.
+ * A look plan owns shot treatments and device names, and every device still needs honest data.
+ * Explicit template films retain the node-graph runsheet rotation, with text beats and canvas
+ * returns placed before their deadlines.
  */
 export async function compileFilmFromScreenplayAsync(
   script: string,
   narration: SegmentAudioInfo[],
   shotDurations: number[],
   options: DesignOptions,
-  jevOptions?: JevDecisionOptions,
 ): Promise<AsyncDesignResult> {
   const sections = parseClaudeScript(script);
   const voiceOff = options.production?.voice === "off";
@@ -498,9 +494,7 @@ export async function compileFilmFromScreenplayAsync(
   const maxDevices = Math.max(2, Math.round(beats.length / 4));
   const activeVisuals: string[] = [];
 
-  // Every beat that could hold a device is asked about up front in one batched Jev request.
-  // Whether a candidate is finally used still depends on the running device budget below, so a
-  // few answers may go unused; that is cheaper than one round-trip per beat.
+  // Identify every beat that could hold a device so chart contents can be authored in one batch.
   const candidateStates = new Map<number, ShotVisualState>();
   beats.forEach((beat, i) => {
     const dur = shotDurations[i];
@@ -520,10 +514,6 @@ export async function compileFilmFromScreenplayAsync(
     });
   });
   const candidateOrder = [...candidateStates.keys()];
-  const prefetched = await prefetchShotVisualAnswers(
-    candidateOrder.map((i) => candidateStates.get(i)!),
-    jevOptions,
-  );
 
   // Chart contents for the same candidates, also in one request: every chart kind the beat's
   // narration could support, since the final pick depends on the running rotation below.
@@ -577,15 +567,10 @@ export async function compileFilmFromScreenplayAsync(
         durationSec: dur,
         wantsFootage,
       };
-      const slot = prefetched ? candidateOrder.indexOf(i) : -1;
       const namedVisual = planned?.device;
-      const selected = prefetched && slot >= 0
-        ? resolveShotVisual(prefetched[slot], state, jevOptions)
-        : await selectShotVisual(state, jevOptions);
-      // Keep Jev's gated runner-ups for inspection, while the accepted plan owns the device shown.
       const decision: ShotVisualResult = options.lookPlan
-        ? { ...selected, rawChoice: namedVisual, visual: choiceKindForReport(namedVisual), source: "heuristic-fallback", fallbackReason: "device named by look plan" }
-        : selected;
+        ? { rawChoice: namedVisual, visual: choiceKindForReport(namedVisual), source: "look-plan", fallbackReason: "device named by look plan" }
+        : { visual: heuristicShotVisualSelection(state), source: "heuristic" };
       shotVisuals.set(shotId, decision);
       const choice = decision.visual;
       const repeatsLast = lastDeviceKind !== null && choice.toLowerCase() === lastDeviceKind.toLowerCase();

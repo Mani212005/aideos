@@ -293,14 +293,14 @@ async function decode(file: string): Promise<Float32Array> {
 }
 
 /** Returns where the beat of a cached track is kept: beside the track itself. */
-export function beatFilePath(item: Pick<AudioItem, "id" | "url" | "archivePath">, cacheDir?: string): string {
-  return path.join(path.dirname(getAudioItemCachePath(item, cacheDir)), `${item.id}.beat.json`);
+export function beatFilePath(item: Pick<AudioItem, "id" | "url" | "archivePath">): string {
+  return path.join(path.dirname(getAudioItemCachePath(item)), `${item.id}.beat.json`);
 }
 
 /** Returns the steady beat of a cached track (null when it has none), finding it once and keeping it beside the track. */
-export async function trackBeat(item: AudioItem, options: { cacheDir?: string; force?: boolean } = {}): Promise<TrackBeat | null> {
+export async function trackBeat(item: AudioItem, options: { force?: boolean } = {}): Promise<TrackBeat | null> {
   if (item.kind !== "music") throw new Error(`${item.id} is a sound effect, not music`);
-  const file = beatFilePath(item, options.cacheDir);
+  const file = beatFilePath(item);
   if (!options.force && fs.existsSync(file)) {
     // A record of other bytes, or one a newer version wrote, is simply worked out again.
     try {
@@ -308,9 +308,9 @@ export async function trackBeat(item: AudioItem, options: { cacheDir?: string; f
       if (kept.success && kept.data.sha256 === item.sha256) return kept.data.beat;
     } catch { /* unreadable: work it out again */ }
   }
-  const cached = verifyAudioItem(item, options.cacheDir);
+  const cached = verifyAudioItem(item);
   if (cached.status !== "valid") throw new Error(`${item.id} is not in the audio cache; run "aideos audio fetch --item ${item.id}"`);
-  const beat = findBeat(await decode(getAudioItemCachePath(item, options.cacheDir)));
+  const beat = findBeat(await decode(getAudioItemCachePath(item)));
   const staged = `${file}.${process.pid}.tmp`;
   fs.writeFileSync(staged, `${JSON.stringify({ schema: "aideos.track-beat/1", item: item.id, sha256: item.sha256, beat }, null, 2)}\n`);
   fs.renameSync(staged, file);

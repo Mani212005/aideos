@@ -261,16 +261,14 @@ export function tameBreaths(
   channels: number,
   breaths: BreathSpan[],
   floorDb: number,
-  reductionDb = BREATH_REDUCTION_DB,
 ): { samples: Float32Array; lowered: number; maxReductionDb: number } {
   assertPcm(samples, rate, channels);
-  if (!(reductionDb >= 0)) throw new Error("Breath reduction must be zero or more dB");
   const out = new Float32Array(samples);
   const frames = samples.length / channels;
   let lowered = 0;
   let maxReductionDb = 0;
   for (const breath of breaths) {
-    const cut = Math.min(reductionDb, Math.max(0, breath.levelDb - (floorDb + 2)));
+    const cut = Math.min(BREATH_REDUCTION_DB, Math.max(0, breath.levelDb - (floorDb + 2)));
     if (cut < 1) continue;
     const gain = 10 ** (-cut / 20);
     const start = Math.max(0, Math.round(breath.start * rate));
