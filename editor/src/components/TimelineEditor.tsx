@@ -389,24 +389,12 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({
 
       setDragState(
         beginDrag({
-          mode: mode === "move" ? "move" : mode,
+          mode,
           pointerX: e.clientX,
           pointerY: e.clientY,
           timeSec: timeFromClientX(e.clientX),
-          clip: {
-            id: clip.id,
-            layerId: clip.layerId,
-            position: clip.position,
-            start: clip.start,
-            end: clip.end,
-          },
-          selection: participants.map((c) => ({
-            id: c.id,
-            layerId: c.layerId,
-            position: c.position,
-            start: c.start,
-            end: c.end,
-          })),
+          clip,
+          selection: participants,
           snapEnabled: snapEnabled && !e.altKey,
         }),
       );

@@ -245,7 +245,7 @@ test("(d) hand-editing a recorded key drops that entry and everything after it",
   const world = makeWorld();
   const first = await runAttempt(world);
   const record = readRecord(first);
-  (record.entries[1] as Record<string, unknown>).key = "f".repeat(64);
+  record.entries[1].key = "f".repeat(64);
   writeRecord(first, record);
   const second = await runAttempt(world, { resumeFrom: first.evidence });
   assert.deepEqual(reused(second), ["ci"]);

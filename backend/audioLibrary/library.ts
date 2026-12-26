@@ -352,7 +352,6 @@ export async function fetchAudioItem(
 
     const downloadedSha256 = computeFileSha256(tempPath);
     if (downloadedSha256 !== item.sha256) {
-      fs.unlinkSync(tempPath);
       throw new Error(
         `SHA256 mismatch for "${item.id}": expected ${item.sha256}, got ${downloadedSha256}`
       );
