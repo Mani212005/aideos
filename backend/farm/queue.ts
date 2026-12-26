@@ -43,13 +43,6 @@ export interface TaskRecord {
   state: TaskState;
   attempts: number;
   maxAttempts: number;
-  /** Earliest time (epoch ms) a queued task may be leased; later than now while it backs off. */
-  availableAt: number;
-  lease: { worker: string; attempt: number; expiresAt: number } | null;
-  submittedAt: number;
-  /** When the task became ready (after parking, the release time). */
-  queuedAt: number;
-  firstStartedAt: number | null;
   finishedAt: number | null;
   /** How many submissions named this task (a repeat is a cache hit or coalesced). */
   submissions: number;
@@ -96,7 +89,6 @@ export interface SubmitInput {
   /** Who asked (a studio owner key or a batch name); fair share and the concurrency cap apply per owner. */
   owner: string;
   priorityClass: PriorityClass;
-  maxAttempts?: number;
   /** Checks a finished result outside the write transaction; an error leaves the task unchanged. */
   isResultValid?: (result: TaskResult) => boolean | Promise<boolean>;
 }
@@ -153,22 +145,11 @@ export interface QueueMetrics {
   totalCostUsd: number;
 }
 
-/** A worker as the registry knows it. */
-export interface WorkerInfo {
-  id: string;
-  pid: number;
-  host: string;
-  startedAt: number;
-  heartbeatAt: number;
-  stoppedAt: number | null;
-}
-
 /** A lease the queue still honours; the janitor keeps the attempt directory of each. */
 export interface LiveLease {
   taskId: Digest;
   worker: string;
   attempt: number;
-  expiresAt: number;
 }
 
 /** Which stored objects the garbage collector must keep. */
@@ -186,13 +167,10 @@ export interface QueueOptions {
   maxAttempts?: number;
   /** First retry delay; each further retry multiplies it by four. */
   backoffBaseMs?: number;
-  backoffCapMs?: number;
   /** Batch work submitted while the oldest ready task is older than this is parked. */
   maxBacklogAgeMs?: number;
   /** Parked work is released only while fewer than this many tasks are ready. */
   resumeBelowDepth?: number;
-  /** Tasks one owner may have leased at once, unless the owner has its own cap. */
-  defaultOwnerCap?: number;
 }
 
 export const QUEUE_DEFAULTS = Object.freeze({
@@ -201,7 +179,6 @@ export const QUEUE_DEFAULTS = Object.freeze({
   backoffCapMs: 5 * 60_000,
   maxBacklogAgeMs: 30 * 60_000,
   resumeBelowDepth: 8,
-  defaultOwnerCap: 1_000_000,
 });
 
 /** The delay before a retry: base * 4^(attempt - 1), capped. */
@@ -247,12 +224,12 @@ export interface TaskQueue {
   workerHeartbeat(id: string): Promise<void>;
   /** Marks a worker stopped. */
   stopWorker(id: string): Promise<void>;
-  /** Workers heard from within `staleMs`. */
-  liveWorkers(staleMs: number): Promise<WorkerInfo[]>;
+  /** Ids of workers heard from within `staleMs`. */
+  liveWorkers(staleMs: number): Promise<string[]>;
   /** Every lease that has not expired. */
   liveLeases(): Promise<LiveLease[]>;
   /** Lists all tasks (for the CLI and tests). */
-  listTasks(filter?: { state?: TaskState }): Promise<TaskRecord[]>;
+  listTasks(): Promise<TaskRecord[]>;
   /** Closes the connection. */
   close(): void;
 }
