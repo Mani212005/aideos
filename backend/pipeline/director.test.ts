@@ -211,7 +211,8 @@ test("runDirector: an explicit title overrides the one the screenplay drafts for
 
 test("every brief a film is written, planned, designed or shot from holds the film guide exactly once", () => {
   const film = parseFilm(JSON.parse(fs.readFileSync(path.join(ROOT, "examples/hello-scene/film.json"), "utf8")));
-  const pkg = fs.mkdtempSync(path.join(os.tmpdir(), "aideos-guide-"));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "aideos-guide-"));
+  const pkg = path.join(dir, "guide-film");
   try {
     const briefs: Record<string, string> = {
       script: buildDirectorSystemInstruction(),
@@ -224,7 +225,7 @@ test("every brief a film is written, planned, designed or shot from holds the fi
     };
     for (const [name, brief] of Object.entries(briefs)) assert.equal(brief.split(filmGuide()).length - 1, 1, name);
   } finally {
-    fs.rmSync(pkg, { recursive: true, force: true });
+    fs.rmSync(dir, { recursive: true, force: true });
   }
 });
 

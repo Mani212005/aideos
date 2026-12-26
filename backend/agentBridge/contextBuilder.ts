@@ -16,6 +16,7 @@ import { parseLookPlan } from "../lookPlan/schema";
 import { STORY_SCRIPT_RULES } from "../scriptIntake";
 import { boundTheme, boundThemeName } from "../../src/projectTheme";
 import { errorMessage, isFileNotFound } from "../fsErrors";
+import { filmContext } from "../filmContext";
 
 /** Reports a package file that exists but could not be used, so the agent prompt does not silently lose it. */
 function warnUnusableFile(what: string, filmId: string, err: unknown): void {
@@ -154,7 +155,8 @@ export function buildTaskContext(opts: DispatchOptions, rootDir: string = ROOT):
 export function buildDirectingPrompt(opts: DispatchOptions, context?: AgentTaskContext): string {
   const ctx = context || buildTaskContext(opts);
   const title = ctx.filmTitle || ctx.filmId;
-  const themeLine = themeDirective(ctx.theme);
+  // What binds every task on this film: the owner's vision and the chosen theme.
+  const bindingContext = [FILM_ID.test(ctx.filmId) && filmContext(ctx.filmId), themeDirective(ctx.theme)].filter(Boolean).join("\n");
   if (opts.eventType === "reel_cut") {
     return `Write the separate condensed reel narration for ${ctx.filmId}.\n${opts.customInstruction ?? "Read reel/REEL_BRIEF.md and write reel/cut.json, then run aideos reel check."}\nThe long film and shared picture are authoritative. Approval belongs to the captain after rendering.`;
   }
@@ -172,7 +174,7 @@ export function buildDirectingPrompt(opts: DispatchOptions, context?: AgentTaskC
 
 The human asked for a new design for this one shot${opts.customInstruction ? `: "${opts.customInstruction}"` : "."}
 ${opts.metadata?.says ? `It says: ${opts.metadata.says}\n` : ""}
-${themeLine}${lookText}1. ${look ? `Read videos/${ctx.filmId}/design/LOOK.md for the treatment and cast contract` : `Plan the look first, from videos/${ctx.filmId}/design/LOOK_BRIEF.md`}, then read videos/${ctx.filmId}/design/BRIEF.md for the standard layer and commands.
+${bindingContext}${lookText}1. ${look ? `Read videos/${ctx.filmId}/design/LOOK.md for the treatment and cast contract` : `Plan the look first, from videos/${ctx.filmId}/design/LOOK_BRIEF.md`}, then read videos/${ctx.filmId}/design/BRIEF.md for the standard layer and commands.
 2. Keep this shot's treatment and carried cast as planned. A treatment may change only by editing videos/${ctx.filmId}/design/look.json and passing \`aideos_look_check\` (or \`aideos look check ${ctx.filmId}\`) first.
 3. If videos/${ctx.filmId}/design/design.json exists, change only what ${shotId} shows: its clips (cued to its words) and, if needed, its \`shots.${shotId}\` cards. Keep every other shot as it is.
    If there is no design.json yet, design the whole film as the brief describes, giving ${shotId} particular care.
@@ -183,7 +185,7 @@ The studio reloads the film on its own once a build passes.`;
 
 This film gets a bespoke design, unique to it. Everything you need is in videos/${ctx.filmId}/design/BRIEF.md:
 what the film says shot by shot, the standard layer, the design.json format and the commands.
-${themeLine}
+${bindingContext}
 1. Read videos/${ctx.filmId}/design/BRIEF.md.
 2. Write videos/${ctx.filmId}/design/design.json and the SVG artwork it names in videos/${ctx.filmId}/visuals/.
 3. Run \`${buildCommand}\` and fix what it reports until it prints PASS.
@@ -221,7 +223,7 @@ The studio reloads the film on its own once a build passes.${opts.customInstruct
 - Audio Spine: ${audioRef} (${durationText}, ${shotsText})
 ${wordTimingInfo}
 
-${themeLine}${RUBRIC_SUMMARY}
+${bindingContext}${RUBRIC_SUMMARY}
 
 🎯 Directing Mission for Agent:
 1. **Look task first:** read \`videos/${ctx.filmId}/design/LOOK_BRIEF.md\`, the screenplay and film, then write \`videos/${ctx.filmId}/design/look.json\`. Run \`aideos look check ${ctx.filmId}\` until PASS.
