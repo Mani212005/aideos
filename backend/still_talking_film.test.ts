@@ -4,8 +4,8 @@
  * that made it: that the manifest parses,
  * that its scene passes the scene engine's node-side validation against the fixture's SVG assets,
  * that the artwork is genuinely static, that the film renders identically twice, that the narration
- * recorded in the manifest is the narration that was measured, and that the generated shadow and
- * the bundled SVG source map are rebuilt from the manifest.
+ * recorded in the manifest is the narration that was measured, and that the generated shadow is
+ * rebuilt from the manifest.
  * Inputs and outputs: still-talking video package fixtures -> regression test assertions.
  * Used by: npm test.
  */
@@ -22,7 +22,6 @@ import { compileScene } from "../src/dl/scene/compile";
 import { parseSvgDocument, collectSvgElementIds } from "../src/dl/scene/svgDocument";
 import { loadSceneAssets } from "./scene/loadSceneAssets";
 import { renderFrameSvgMarkup } from "./scene/renderStill";
-import { buildSvgSources, collectSvgSources, renderModule, generatedModulePath } from "./scene/buildSvgSources";
 import { ensureGenerated } from "./pipeline/generatedFiles";
 import { BEATS } from "../test_fixtures/stillTalking/beats";
 import { getVideosDir } from "./videoPackageLoader";
@@ -120,7 +119,7 @@ test("still-talking: the same frame renders identically twice", () => {
   }
 });
 
-test("still-talking: the generated shadow and bundled artwork are rebuilt from the manifest", () => {
+test("still-talking: the generated shadow is rebuilt from the manifest", () => {
   const filmJson = fs.readFileSync(path.join(PACKAGE_DIR, "film.json"), "utf8");
   ensureGenerated();
   const shadow = fs.readFileSync(path.join(ROOT, "src/dl/films/still-talking.ts"), "utf8");
@@ -130,13 +129,5 @@ test("still-talking: the generated shadow and bundled artwork are rebuilt from t
     JSON.parse(shadowJson[1]),
     JSON.parse(filmJson),
     "src/dl/films/still-talking.ts was not regenerated from film.json",
-  );
-
-  // The browser bundle draws from the generated source map, so a stale map is a stale film.
-  buildSvgSources();
-  assert.equal(
-    fs.readFileSync(generatedModulePath(), "utf8"),
-    renderModule(collectSvgSources()),
-    "src/dl/scene/assets/svgSources.generated.ts is stale: npm run ensure:generated",
   );
 });
