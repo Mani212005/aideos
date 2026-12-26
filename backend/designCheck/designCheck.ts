@@ -11,7 +11,7 @@
  * (the illustrated stage) provenance, palette on pixels, no text (OCR), label contrast and resolution (pictures.ts), and SVG
  * composed with pictures: callout anchors on the picture, no label hidden under a picture, leader contrast (pictureComposition.ts),
  * the voice of choice (a package narrated by another voice than the owner's cloned voice fails unless overridden), and the rights of user assets
- * (a film that uses an asset whose rights are not own or green fails, naming the asset, its shots and the reason).
+ * (a film that uses an asset marked as blocked, or one whose file is missing, retired or changed, fails, naming the asset, its shots and the reason).
  * Inputs and outputs: Film or Scene data -> standard-layer design rule violations and warnings.
  * Used by: backend/cli.ts, backend/designSpec/build.ts, backend/designSpec/brief.ts, backend/designSpec/soundtrackStudio.ts, backend/designCheck/captionPlacementDraft.ts, backend/mcp/designTools.ts, backend/reelCut/build.ts, backend/reelCut/motion.ts, editor/src/components/ReelPanel.tsx.
  */
@@ -507,7 +507,7 @@ export function checkFilmDesign(raw: unknown, context: DesignCheckContext = {}):
   }
 
   findings.push(...checkChosenAccent(film, context.lookPlan));
-  // Rights gate: a film may use only user assets that are the owner's own or green-listed (backend/assets/rightsGate.ts).
+  // Rights gate: a film may use any user asset nobody marked as blocked (backend/assets/rightsGate.ts).
   for (const asset of assessFilmRights(film).assets) {
     if (asset.refusal) findings.push({ rule: "rights", severity: "error", where: `asset ${asset.assetId}`, message: asset.refusal.message });
   }

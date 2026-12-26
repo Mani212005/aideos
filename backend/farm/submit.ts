@@ -41,7 +41,7 @@ export async function stageFilmTask(store: ObjectStore, request: FilmTaskRequest
 
 /** Stages and submits one film in one format. A repeat is a cache hit while its output is still in the store. */
 export async function submitFilmTask(deps: { queue: TaskQueue; store: ObjectStore }, request: FilmTaskRequest): Promise<SubmitResult> {
-  // The rights gate: a film that uses a user asset that is not own or green never reaches a worker, which has no package to check it against.
+  // The rights gate: a film that uses a user asset marked as blocked never reaches a worker, which has no package to check it against.
   assertFilmRights(request.film);
   /** Stages the inputs and enqueues the task. */
   const submitOnce = async (): Promise<SubmitResult> => {

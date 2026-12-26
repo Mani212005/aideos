@@ -453,7 +453,7 @@ if [ "$#" -gt 0 ]; then
       echo "  aideos pictures exhibit <film>     Store a local original PNG and its source record"
       echo "  aideos blocking check|render <scene.json>  Check or render a grey-box blocking scene to reference frames for your own image tool (docs/BLOCKING.md)"
       echo "  aideos clips add|list|pin <film>   Hand over a clip your agent made with its own video tool as a take of a shot, list the takes, pin the one the film plays"
-      echo "  aideos assets add|rights|list|retire <film>  Put your own videos and images into a film (originals kept byte for byte; only own and green-listed rights render)"
+      echo "  aideos assets add|rights|list|retire <film>  Put your own videos and images into a film (originals kept byte for byte; one marked blocked never renders)"
       echo "  aideos mcp                  Serve the production tools over MCP (stdio)"
       echo "  aideos engine-test          Run the backend engine self-test"
       echo "  aideos lint                 Run the lint gate"
