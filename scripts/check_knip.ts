@@ -14,32 +14,40 @@ import { spawnSyncBounded } from "../backend/proc";
 /** Path of the committed shrink-only knip baseline file. */
 export const BASELINE_PATH = path.join(REPO_ROOT, "scripts", "knip-baseline.json");
 
-/** One named symbol entry inside a knip JSON issue record. */
+/** One named symbol inside a knip issue record; `namespace` is the enum, class or namespace that owns a member. */
 export interface KnipIssueSymbol {
   name: string;
-  parentSymbol?: string;
+  namespace?: string;
 }
 
-/** One per-file issue record emitted by `knip --reporter json`. */
-export interface KnipFileIssue {
-  file: string;
-  dependencies?: KnipIssueSymbol[];
-  devDependencies?: KnipIssueSymbol[];
-  optionalPeerDependencies?: KnipIssueSymbol[];
-  unlisted?: KnipIssueSymbol[];
-  unresolved?: KnipIssueSymbol[];
-  exports?: KnipIssueSymbol[];
-  types?: KnipIssueSymbol[];
-  enumMembers?: Record<string, KnipIssueSymbol[]> | KnipIssueSymbol[];
-  classMembers?: Record<string, KnipIssueSymbol[]> | KnipIssueSymbol[];
-  duplicates?: KnipIssueSymbol[][];
-}
+/** One per-file issue record of `knip --reporter json`: the file, and one list for each kind of issue. */
+export type KnipFileIssue = { file: string } & { [kind: string]: string | KnipIssueSymbol[] | KnipIssueSymbol[][] };
 
-/** Top-level JSON report emitted by `knip --reporter json`. */
+/** Top-level JSON report of the pinned knip 6. Unused files are in `issues` too, as a `files` list. */
 export interface KnipJsonReport {
-  files?: string[];
-  issues?: KnipFileIssue[];
+  issues: KnipFileIssue[];
 }
+
+/** Each kind of issue knip can report -> its prefix in a finding key. A kind that is not listed stops the check, so none is ever dropped in silence. */
+const FINDING_PREFIX: Record<string, string> = {
+  files: "file",
+  dependencies: "dependency",
+  devDependencies: "devDependency",
+  optionalPeerDependencies: "optionalPeerDependency",
+  unlisted: "unlisted",
+  unresolved: "unresolved",
+  exports: "export",
+  nsExports: "nsExport",
+  types: "type",
+  nsTypes: "nsType",
+  enumMembers: "enumMember",
+  namespaceMembers: "namespaceMember",
+  duplicates: "duplicate",
+  catalog: "catalog",
+  catalogReferences: "catalogReference",
+  cycles: "cycle",
+  subpaths: "subpath",
+};
 
 /** Shape stored in scripts/knip-baseline.json. */
 export interface KnipBaseline {
@@ -61,55 +69,21 @@ function normPath(file: string): string {
   return file.replace(/\\/g, "/").replace(/^\.\//, "");
 }
 
-/** Extracts member findings from either a record-by-parent or flat array representation. */
-function collectMemberFindings(
-  category: "enumMember" | "classMember",
-  file: string,
-  members: Record<string, KnipIssueSymbol[]> | KnipIssueSymbol[] | undefined,
-  out: Set<string>,
-): void {
-  if (!members) return;
-  if (Array.isArray(members)) {
-    for (const item of members) {
-      const label = item.parentSymbol ? `${item.parentSymbol}.${item.name}` : item.name;
-      out.add(`${category}:${file}:${label}`);
-    }
-    return;
-  }
-  for (const [parent, list] of Object.entries(members)) {
-    for (const item of list ?? []) {
-      out.add(`${category}:${file}:${parent}.${item.name}`);
-    }
-  }
-}
-
 /** Flattens a knip JSON report into deterministic, sorted finding keys. */
 export function collectKnipFindings(report: KnipJsonReport): string[] {
+  if (!Array.isArray(report.issues)) throw new Error("knip JSON report has no issues list; its format changed");
   const out = new Set<string>();
-  for (const file of report.files ?? []) {
-    out.add(`file:${normPath(file)}`);
-  }
-  for (const issue of report.issues ?? []) {
+  for (const issue of report.issues) {
     const file = normPath(issue.file);
-    const simpleLists: Array<[string, KnipIssueSymbol[] | undefined]> = [
-      ["dependency", issue.dependencies],
-      ["devDependency", issue.devDependencies],
-      ["optionalPeerDependency", issue.optionalPeerDependencies],
-      ["unlisted", issue.unlisted],
-      ["unresolved", issue.unresolved],
-      ["export", issue.exports],
-      ["type", issue.types],
-    ];
-    for (const [category, list] of simpleLists) {
-      for (const item of list ?? []) {
-        out.add(`${category}:${file}:${item.name}`);
+    for (const [kind, list] of Object.entries(issue)) {
+      if (!Array.isArray(list) || list.length === 0) continue;
+      const prefix = FINDING_PREFIX[kind];
+      if (!prefix) throw new Error(`knip reported "${kind}" for ${file}, which scripts/check_knip.ts does not know`);
+      for (const item of list) {
+        if (Array.isArray(item)) out.add(`${prefix}:${file}:${item.map((part) => part.name).sort().join("+")}`);
+        else if (kind === "files") out.add(`${prefix}:${file}`);
+        else out.add(`${prefix}:${file}:${item.namespace ? `${item.namespace}.` : ""}${item.name}`);
       }
-    }
-    collectMemberFindings("enumMember", file, issue.enumMembers, out);
-    collectMemberFindings("classMember", file, issue.classMembers, out);
-    for (const group of issue.duplicates ?? []) {
-      const names = group.map((item) => item.name).sort().join("+");
-      if (names) out.add(`duplicate:${file}:${names}`);
     }
   }
   return [...out].sort();

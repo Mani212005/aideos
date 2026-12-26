@@ -19,47 +19,44 @@ import {
   readBaseline,
 } from "./check_knip";
 
-test("collectKnipFindings normalizes files, deps, exports, types, members and duplicates deterministically", () => {
+test("collectKnipFindings reads every kind of issue in knip 6's report shape, unused files included", () => {
   const findings = collectKnipFindings({
-    files: ["./backend/orphan.ts", "editor/src/unused.tsx"],
     issues: [
-      {
-        file: "package.json",
-        dependencies: [{ name: "left-pad" }],
-        devDependencies: [{ name: "unused-dev" }],
-      },
+      { file: "./backend/orphan.ts", files: [{ name: "backend/orphan.ts" }], exports: [] },
+      { file: "package.json", dependencies: [{ name: "left-pad" }], devDependencies: [{ name: "unused-dev" }] },
       {
         file: "backend/foo.ts",
         exports: [{ name: "unusedFn" }],
         types: [{ name: "UnusedType" }],
-        enumMembers: { Status: [{ name: "Obsolete" }] },
-        classMembers: [{ name: "deadMethod", parentSymbol: "Worker" }],
+        enumMembers: [{ name: "Obsolete", namespace: "Status" }],
         duplicates: [[{ name: "default" }, { name: "Foo" }]],
       },
     ],
   });
 
   assert.deepEqual(findings, [
-    "classMember:backend/foo.ts:Worker.deadMethod",
     "dependency:package.json:left-pad",
     "devDependency:package.json:unused-dev",
     "duplicate:backend/foo.ts:Foo+default",
     "enumMember:backend/foo.ts:Status.Obsolete",
     "export:backend/foo.ts:unusedFn",
     "file:backend/orphan.ts",
-    "file:editor/src/unused.tsx",
     "type:backend/foo.ts:UnusedType",
   ]);
   assert.deepEqual(countByCategory(findings), {
-    classMember: 1,
     dependency: 1,
     devDependency: 1,
     duplicate: 1,
     enumMember: 1,
     export: 1,
-    file: 2,
+    file: 1,
     type: 1,
   });
+});
+
+test("a report in a shape the check does not know stops it instead of passing", () => {
+  assert.throws(() => collectKnipFindings({ issues: [{ file: "a.ts", novelKind: [{ name: "x" }] }] }), /novelKind/);
+  assert.throws(() => collectKnipFindings(JSON.parse('{"files":["a.ts"]}')), /no issues list/);
 });
 
 test("diffKnipFindings fails only on NEW findings and lets resolved baseline entries pass", () => {

@@ -518,7 +518,7 @@ fi
 # Interactive agent selection menu (always prompts, before the server or browser starts)
 SAVED_AGENT=""
 if [ -f "$CONFIG_FILE" ]; then
-  SAVED_AGENT="$(cat "$CONFIG_FILE" | tr -d '[:space:]')"
+  SAVED_AGENT="$(tr -d '[:space:]' < "$CONFIG_FILE")"
 fi
 
 DEFAULT_LABEL="Claude Code [1]"

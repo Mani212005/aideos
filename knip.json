@@ -1,5 +1,6 @@
 {
   "$schema": "https://unpkg.com/knip@6/schema.json",
+  "exclude": ["binaries"],
   "ignore": [
     "src/dl/activeFilm.ts",
     "src/dl/films/**",
@@ -12,8 +13,11 @@
   ],
   "workspaces": {
     ".": {
+      "ignoreDependencies": ["git-cliff"],
       "entry": [
         "backend/cli.ts",
+        "backend/sceneKit/reviewFrames.ts",
+        "backend/testSupport/bunTestEnv.ts",
         "backend/eval/*.ts",
         "backend/kokoroWorker.mjs",
         "backend/blocking/page.ts",

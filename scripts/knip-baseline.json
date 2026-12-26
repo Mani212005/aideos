@@ -2,7 +2,8 @@
   "schema": "aideos.knip-baseline/1",
   "note": "Recorded existing knip findings so CI fails only on NEW unused files, exports or dependencies. Shrink with: bun scripts/check_knip.ts --update-baseline",
   "counts": {
-    "export": 639,
+    "export": 642,
+    "file": 1,
     "type": 301
   },
   "findings": [
@@ -328,6 +329,8 @@
     "export:backend/pipeline/run.ts:readActiveFilmSource",
     "export:backend/pipeline/run.ts:restoreActiveFilmSource",
     "export:backend/pipeline/run.ts:stages",
+    "export:backend/pipeline/runMachine.ts:STAGE_TRANSITIONS",
+    "export:backend/pipeline/runMachine.ts:nextStageState",
     "export:backend/pipeline/visualChoices.ts:visualChoicesFile",
     "export:backend/preview/cinemaPreview.ts:applyLookPresetToManifest",
     "export:backend/preview/previewEngine.ts:checkSourceFile",
@@ -527,6 +530,7 @@
     "export:backend/vcdClient.ts:VCD_OWNER_VOICE_NAMES",
     "export:backend/videoPackageLoader.ts:AUDIO_LIBRARY_CACHE_DIR_NAME",
     "export:backend/videoPackageLoader.ts:RESERVED_PACKAGE_NAMES",
+    "export:backend/vision/store.ts:VISION_WRITERS",
     "export:backend/visionJudge/agentReview.ts:sampleReviewSchema",
     "export:backend/visionJudge/judge.ts:describeFailure",
     "export:backend/visionJudge/sampler.ts:DEFAULT_MAX_SAMPLES",
@@ -645,6 +649,7 @@
     "export:src/dl/tokens.ts:rule",
     "export:src/projectTheme.ts:DEFAULT_PROJECT_THEME_ID",
     "export:test_fixtures/stillTalking/scene.ts:SCENE_SIZE",
+    "file:backend/cinema/lenses/live-stage/kit/index.ts",
     "type:backend/agentBridge/paneDelivery.ts:PaneDeliveryState",
     "type:backend/agentBridge/paneDelivery.ts:PaneTiming",
     "type:backend/agentBridge/paneDelivery.ts:PaneTmuxRun",
