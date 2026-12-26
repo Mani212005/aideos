@@ -1,7 +1,10 @@
 /**
  * File Description: Deterministic video facts extractor for the Gemini review pipeline.
  * Measures hard ground-truth facts (duration, placed-caption presence via OCR, audio loudness,
- * and camera tracks) using ffprobe, ffmpeg, tesseract, and film metadata.
+ * and camera tracks) using ffprobe, ffmpeg, tesseract, and film metadata. For a Three stage film
+ * the camera and the stage (characters drawn, per-shot presence, contact against the decisive
+ * word, what is unmeasured) are measured in this video's own output through the measured review's
+ * film facts, so both reviewers read the same numbers.
  * Inputs and outputs: video mp4, transcript words, and film metadata -> deterministic GroundTruthFacts.
  * Used by: backend/geminiReview/geminiReview.ts.
  */
@@ -18,7 +21,9 @@ import { errorMessage } from "../fsErrors";
 import { THRESHOLDS } from "../review/thresholds";
 import { parseFilm } from "../../src/dl/schema";
 import { readFilmFacts, type FilmFacts, type ReviewViewport } from "../review/source";
+import { loadNarration } from "../review/speech";
 import { productionCaptionsOff, type ProductionControls } from "../../src/dl/productionControls";
+import { stageTruth, stageTruthText, type StageTruth } from "../review/stageTruth";
 import { DELIVERY_CONFIG } from "../../src/dl/delivery";
 import { probeVideo } from "../media/probe";
 import { execFileSyncBounded, spawnSyncBounded } from "../proc";
@@ -336,7 +341,7 @@ export function inspectCamera(
           score: hasStageMoves ? 9.0 : 0.0,
           summary: hasStageMoves
             ? `${stageMoves} camera moves in the ${stageFacts.format} output, measured from the compiled stage camera projected into this crop (meets requirement of >= ${neededMoves})`
-            : `Static camera in the ${stageFacts.format} output: ${stageMoves} moves of the compiled stage camera projected into this crop (needs >= ${neededMoves}); a moving prop is not a camera move`,
+            : `Static camera in the ${stageFacts.format} output: ${stageMoves} moves of the compiled stage camera projected into this crop (needs >= ${neededMoves}); a moving character or prop is not a camera move`,
         };
       }
 
@@ -479,10 +484,12 @@ export async function extractDeterministicFacts(
   let placementNote: string | null = null;
   let captionMeasurementNote: string | null = null;
   let stageNote: string | null = null;
+  let wordsDir = filmPath ? path.dirname(filmPath) : null;
   if (filmPath && fs.existsSync(filmPath)) {
     try {
       const film = parseFilm(JSON.parse(fs.readFileSync(filmPath, "utf8")));
       production = film.production;
+      if (path.basename(path.dirname(filmPath)) === "reel" && !film.voiceover?.src.includes("/reel/")) wordsDir = path.dirname(path.dirname(filmPath));
       const format = viewport
         ? viewport.width < viewport.height ? "reel" : "long"
         : undefined;
@@ -532,6 +539,15 @@ export async function extractDeterministicFacts(
   }
 
   const camera = inspectCamera(filmPath, storySec, filmFacts);
+  const wordsPath = wordsDir && production?.voice !== "off" ? path.join(wordsDir, "voiceover_words.json") : null;
+  let narration: ReturnType<typeof loadNarration> | null = null;
+  try {
+    narration = wordsPath && fs.existsSync(wordsPath) ? loadNarration(wordsPath) : null;
+  } catch (err) {
+    console.warn(`[geminiReview] Could not load the narration word timings ${wordsPath}: ${errorMessage(err)}`);
+    narration = null;
+  }
+  const stage: StageTruth | undefined = filmFacts ? stageTruth(filmFacts, narration) : undefined;
 
   const rawSummaryText = [
     placementNote,
@@ -541,7 +557,7 @@ export async function extractDeterministicFacts(
       ? `- Exact Video Duration: ${durationSec.toFixed(1)}s (do NOT hallucinate a different duration such as 120s)`
       : `- Video Duration: NOT measured (${metadata.error ?? "ffprobe reported no duration"}); judge pacing and length from the video itself and trust no duration figure.`,
     metadata.width && metadata.height ? `- Dimensions: ${metadata.width}x${metadata.height}` : null,
-    stageNote,
+    stage ? `=== STAGE FACTS FOR THIS OUTPUT (projected geometry and action data; pixels and craft unmeasured) ===\n${stageTruthText(stage)}` : stageNote,
     filmFacts?.endCard ? endCardFactLine(filmFacts.endCard) : null,
     production?.voice === "off" ? "- This film uses authored shot timing with narration disabled. Use the following checks for this film's narration-related rubric entries and preserve the same criterion keys and hard gates. Judge cause and effect from visible actions. For the audio-sync hard gate cite where visible actions land against audible accents and whether the ending resolves on the score. Evaluate story and grounding from what the film shows and says in its on-screen copy. Judge loudness and clean mixing on the delivered score." : null,
     captionsOff ? "- Narration captions are intentionally disabled. For the caption hard gate, check the footage shows no narration caption cards and cite timestamps. Text depicted as a subject of the film is stage content and still has to meet readability and safe-area gates." : null,
@@ -561,7 +577,8 @@ export async function extractDeterministicFacts(
       : `2. Caption Placement Gate (stable result key: bottom_captions): If the measured fact indicates 0% captions or FAIL, you MUST set isGate=true, passed=false, score=0.0 for "bottom_captions". Do NOT pass captions when 0% are present. Owner-declared cards may be anywhere within the frame; do not require a moved card to be at the bottom.`,
     `3. Camera Gate: If camera motion is verified present above, do not claim the camera is static or award 0/10. Evaluate its framing purpose.`,
     `4. Duration and Pacing: ${durationMeasured ? `Base all pacing and duration comments on the exact measured duration (${durationSec.toFixed(1)}s)` : "The duration could not be measured, so base pacing comments on what you see in the video"}${filmFacts?.endCard ? `, of which the story is the first ${filmFacts.endCard.startSec.toFixed(1)}s; judge audio sync, pacing and the payoff on the story, and the end card only for readability and overlap` : ""}.`,
-    reelLength ? `5. Reel length: enforce the ${reelLength.capSec} s cap including the end card. An over-cap reel cannot be accepted, regardless of other scores.` : null,
+    stage || stageNote ? `5. Stage: the stage facts say where geometry and contacts are, not what the pixels show. A character or prop counts only if you can see it in the video. Face appeal, finger contact and occlusion are unmeasured: judge them from the video, and never pass a criterion on these facts alone.` : null,
+    reelLength ? `6. Reel length: enforce the ${reelLength.capSec} s cap including the end card. An over-cap reel cannot be accepted, regardless of other scores.` : null,
   ]
     .filter(Boolean)
     .join("\n");
@@ -571,6 +588,7 @@ export async function extractDeterministicFacts(
     durationMeasured,
     ...(reelLength ? { reelLength } : {}),
     endCard: filmFacts?.endCard ? { startSec: filmFacts.endCard.startSec, endSec: filmFacts.endCard.endSec } : null,
+    ...(stage ? { stage } : {}),
     width: metadata.width,
     height: metadata.height,
     fps: metadata.fps,
