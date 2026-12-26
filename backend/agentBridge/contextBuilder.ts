@@ -23,19 +23,6 @@ function warnUnusableFile(what: string, filmId: string, err: unknown): void {
   console.warn(`[AgentBridge] Could not use ${what} for "${filmId}": ${errorMessage(err)}`);
 }
 
-/** Core design invariants enforced across the Aideos explainer video standard. */
-export const DESIGN_INVARIANTS: string[] = [
-  "Color Palette: Per-film declared palette with a measured contrast floor.",
-  "Typography: Geist for voice/narrative, JetBrains Mono for all system/code/numbers.",
-  "Motion Easing: Ease-out-expo cubic-bezier(0.16, 1, 0.3, 1) for all transitions.",
-  "7 Animated Primitives: TextReveal, StatCounter, CodeBlock, Card, Divider, IconLabel, ProgressBar.",
-  "Single Scene Stage: one persistent 2D stage carries objects across shots with continuous camera motion and a wide payoff.",
-  "Look-First Flow: write and check look.json before design.json or SVG artwork; use the planned treatment for each shot.",
-  "Audio-Visual Sync: Lock shot durations strictly to voiceover audio narration timestamps.",
-  "No Long Dashes: Zero em dashes or en dashes; use standard hyphens, colons, or parentheses.",
-  `The Script: ${STORY_SCRIPT_RULES}`,
-];
-
 /** The binding theme paragraph for a task prompt, or an empty string when the project recorded no chosen accent. */
 export function themeDirective(theme: { background: string; accent: string } | null | undefined): string {
   if (!theme) return "";
@@ -139,7 +126,6 @@ export function buildTaskContext(opts: DispatchOptions, rootDir: string = ROOT):
     voiceoverWords,
     durationSec,
     shotCount,
-    designInvariants: DESIGN_INVARIANTS,
     customInstruction: opts.customInstruction,
     metadata: opts.metadata,
   };
@@ -163,12 +149,12 @@ export function buildDirectingPrompt(opts: DispatchOptions, context?: AgentTaskC
       const look = shotLookContext(ctx.filmId, shotId);
       const lookText = look
         ? `Look plan for this shot: treatment is \`${look.treatment}\`; carried cast: ${look.cast.length ? look.cast.map((item) => `\`${item.id}\` (${item.what})`).join(", ") : "none listed"}.\n`
-        : "No valid look-plan entry is available for this shot yet. Read LOOK_BRIEF.md and resolve the look plan before changing the design.\n";
+        : "No valid look-plan entry is available for this shot yet. Resolve the look plan before changing the design.\n";
       return `🎬 [Aideos Studio] Redesign shot ${shotId} of "${title}" (${ctx.filmId})
 
 The human asked for a new design for this one shot${opts.customInstruction ? `: "${opts.customInstruction}"` : "."}
 ${opts.metadata?.says ? `It says: ${opts.metadata.says}\n` : ""}
-${bindingContext}${lookText}1. ${look ? `Read videos/${ctx.filmId}/design/LOOK.md for the treatment and cast contract` : `Plan the look first, from videos/${ctx.filmId}/design/LOOK_BRIEF.md`}, then read videos/${ctx.filmId}/design/BRIEF.md for the standard layer and commands.
+${bindingContext}${lookText}1. ${look ? `Read videos/${ctx.filmId}/design/LOOK.md for the treatment and cast contract` : `Run \`aideos look brief ${ctx.filmId}\` and plan the look first, from the file it writes`}, then run \`aideos design brief ${ctx.filmId}\` and read the file it writes.
 2. Keep this shot's treatment and carried cast as planned. A treatment may change only by editing videos/${ctx.filmId}/design/look.json and passing \`aideos_look_check\` (or \`aideos look check ${ctx.filmId}\`) first.
 3. If videos/${ctx.filmId}/design/design.json exists, change only what ${shotId} shows: its clips (cued to its words) and, if needed, its \`shots.${shotId}\` cards. Keep every other shot as it is.
    If there is no design.json yet, design the whole film as the brief describes, giving ${shotId} particular care.
@@ -177,10 +163,9 @@ The studio reloads the film on its own once a build passes.`;
     }
     return `🎬 [Aideos Studio] Design the picture for "${title}" (${ctx.filmId})
 
-This film gets a bespoke design, unique to it. Everything you need is in videos/${ctx.filmId}/design/BRIEF.md:
-what the film says shot by shot, the standard layer, the design.json format and the commands.
+This film gets its own design. The design brief holds everything you need.
 ${bindingContext}
-1. Read videos/${ctx.filmId}/design/BRIEF.md.
+1. Run \`aideos design brief ${ctx.filmId}\` and read the file it writes.
 2. Write videos/${ctx.filmId}/design/design.json and the SVG artwork it names in videos/${ctx.filmId}/visuals/.
 3. Run \`${buildCommand}\` and fix what it reports until it prints PASS.
 4. Run \`aideos design check ${ctx.filmId} --stills\`, look at the stills in .frames/${ctx.filmId}/, and improve anything that reads badly, then build again.
@@ -220,8 +205,8 @@ ${wordTimingInfo}
 ${bindingContext}${filmGuide()}
 
 🎯 Directing Mission for Agent:
-1. **Look task first:** read \`videos/${ctx.filmId}/design/LOOK_BRIEF.md\`, the screenplay and film, then write \`videos/${ctx.filmId}/design/look.json\`. Run \`aideos look check ${ctx.filmId}\` until PASS.
-2. **Design task second:** read \`videos/${ctx.filmId}/design/LOOK.md\` and \`design/BRIEF.md\`, then write \`design/design.json\` and its SVG assets to follow the checked treatment and cast. Keep the scene stage visible.
+1. **Look task first:** run \`aideos look brief ${ctx.filmId}\` and read the file it writes, then write \`videos/${ctx.filmId}/design/look.json\`. Run \`aideos look check ${ctx.filmId}\` until PASS.
+2. **Design task second:** run \`aideos design brief ${ctx.filmId}\` and read the file it writes, then write \`design/design.json\` and its SVG assets to build the checked look.
 3. Run \`aideos design build ${ctx.filmId}\`, then \`npm run validate:film ${ctx.filmPath}\`, and repair findings until both pass.
 4. **The script:** ${STORY_SCRIPT_RULES}
 5. If using MCP, call \`aideos_claim_task\` to acknowledge and \`aideos_complete_task\` when done. The live studio at http://localhost:${DEFAULT_STUDIO_PORT} hot-reloads automatically as you edit.`;

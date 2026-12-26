@@ -2,7 +2,7 @@
  * File Description: Prints a data format for an agent straight from its Zod schema, in the short notation of TypeScript types.
  * The briefs use it in place of a sample file, because agents copy the look of a sample.
  * Inputs and outputs: Zod schema -> one line per field, with the field's description when the schema has one.
- * Used by: backend/lookPlan/brief.ts, backend/designSpec/brief.ts.
+ * Used by: backend/lookPlan/brief.ts, backend/designSpec/brief.ts, backend/pipeline/cinema.ts.
  */
 
 import { z } from "zod";

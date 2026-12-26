@@ -839,8 +839,8 @@ export interface DirectorTaskOptions {
 export function generateAgentPrompt(opts: DirectorTaskOptions): string {
   const title = opts.filmTitle || opts.projectId;
   return `Direct the explainer video for "${title}" (${opts.projectId}):
-1. **Look task first:** read videos/${opts.projectId}/design/LOOK_BRIEF.md, the screenplay and film. Write design/look.json and run \`aideos look check ${opts.projectId}\` until PASS.
-2. **Design task second:** read design/LOOK.md and design/BRIEF.md, then author design/design.json and its SVG artwork to follow the checked treatment and cast.
+1. **Look task first:** run \`aideos look brief ${opts.projectId}\` and read the file it writes. Write design/look.json and run \`aideos look check ${opts.projectId}\` until PASS.
+2. **Design task second:** run \`aideos design brief ${opts.projectId}\` and read the file it writes, then author design/design.json and its SVG artwork to build the checked look.
 3. Run \`aideos design build ${opts.projectId}\`, then \`npm run validate:film videos/${opts.projectId}/film.json\` until both pass.
 4. ${STORY_SCRIPT_RULES}`;
 }
@@ -867,10 +867,10 @@ Give it its picture. The look brief says how.
 
 ## 🎯 Directing Objectives:
 1. **Look task, then design task**:
-   - Read \`videos/${opts.projectId}/design/LOOK_BRIEF.md\`, then write \`design/look.json\` and run
+   - Run \`aideos look brief ${opts.projectId}\`, read the file it writes, then write \`design/look.json\` and run
      \`aideos look check ${opts.projectId}\` until PASS before creating any picture assets.
-   - Read the generated \`design/LOOK.md\` and \`design/BRIEF.md\`; make \`design/design.json\` and
-     artwork follow the checked shot treatments and cast.
+   - Run \`aideos design brief ${opts.projectId}\`, read the file it writes, and make \`design/design.json\`
+     and its artwork build the checked look.
 2. **The script**: ${STORY_SCRIPT_RULES}
 
 ---
