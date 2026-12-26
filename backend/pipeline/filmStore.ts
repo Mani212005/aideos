@@ -236,7 +236,7 @@ export function asStored(film: Film, madeFrom: Film | undefined): Film {
 const uneditedFilmPath = (slug: string) => path.join(resolvePackageDir(slug), "design/unedited-film.json");
 
 /** Reads the film as AIDeos would have it without anybody's edits, or null when that was never recorded. */
-function readUneditedFilm(slug: string): Film | null {
+export function readUneditedFilm(slug: string): Film | null {
   try {
     const film = JSON.parse(fs.readFileSync(uneditedFilmPath(slug), "utf8")) as Film;
     return film.id === slug ? film : null;
