@@ -18,7 +18,7 @@ import { decodeWav, encodeWav } from "../pcm";
 import { FILMS_DIR, readFilm, readStoredFilm, writeFilm } from "../pipeline/filmStore";
 import { attachVoiceBoothTake } from "../preview/voiceBoothRoutes";
 import { findChromeBinary } from "../scene/renderStill";
-import { installFakeClaude } from "../testSupport/fakeClaude";
+import { installFakeClaude, onlyFakeClaude } from "../testSupport/fakeClaude";
 import { createFakeVcdFetch } from "../testSupport/fakeVcd";
 import { runFixtureProduction } from "../testSupport/fixtureProduction";
 import { startEditor, StudioPage } from "../testSupport/studioDriver";
@@ -148,10 +148,12 @@ async function inStudio(workDir: string, slug: string, body: (desk: { page: Stud
   if (!chrome) throw new Error("Chrome is needed for this journey");
   installFakeClaude(path.join(workDir, "bin"));
   const voice = await standInVoice();
-  const { PATH: pathBefore, AIDEOS_VCD_URL: voiceBefore } = process.env;
-  Object.assign(process.env, { PATH: `${path.join(workDir, "bin")}${path.delimiter}${pathBefore ?? ""}`, AIDEOS_VCD_URL: voice.url });
+  const realMakersBack = onlyFakeClaude(path.join(workDir, "bin"));
+  const { AIDEOS_VCD_URL: voiceBefore } = process.env;
+  Object.assign(process.env, { AIDEOS_VCD_URL: voice.url });
   const server = await startEditor(getVideosDir());
-  Object.assign(process.env, { PATH: pathBefore, AIDEOS_VCD_URL: voiceBefore });
+  Object.assign(process.env, { AIDEOS_VCD_URL: voiceBefore });
+  realMakersBack();
   const page = await StudioPage.open(chrome);
   const says = (text: string) => `document.querySelector('[data-testid="film-chat"]')?.innerText.includes(${JSON.stringify(text)})`;
   try {

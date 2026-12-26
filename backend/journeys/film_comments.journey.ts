@@ -11,7 +11,7 @@ import { after } from "node:test";
 import { buildDesign } from "../designSpec/build";
 import { FILMS_DIR, readFilm } from "../pipeline/filmStore";
 import { findChromeBinary } from "../scene/renderStill";
-import { installFakeClaude } from "../testSupport/fakeClaude";
+import { installFakeClaude, onlyFakeClaude } from "../testSupport/fakeClaude";
 import { runFixtureProduction } from "../testSupport/fixtureProduction";
 import { startEditor, StudioPage } from "../testSupport/studioDriver";
 import { getVideosDir } from "../videoPackageLoader";
@@ -41,10 +41,9 @@ journey("Comments on the film: two are pinned, survive a reload and go to Claude
   const { fps } = readFilm(SLUG)!;
 
   const bin = path.join(ctx.workDir, "bin"), calls = installFakeClaude(bin);
-  const pathBefore = process.env.PATH;
-  process.env.PATH = `${bin}${path.delimiter}${pathBefore ?? ""}`;
+  const realMakersBack = onlyFakeClaude(bin);
   const server = await startEditor(getVideosDir());
-  process.env.PATH = pathBefore;
+  realMakersBack();
   const page = await StudioPage.open(chrome);
   const frame = () => page.eval<number>("Number(document.querySelector('input[type=range]').value)");
   const pins = () => page.eval<string[]>("[...document.querySelectorAll('[data-comment-pin]')].map((pin) => pin.dataset.commentPin)");

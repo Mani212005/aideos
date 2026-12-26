@@ -10,7 +10,7 @@ import os from "node:os";
 import path from "node:path";
 import { journey } from "./harness";
 import { findChromeBinary } from "../scene/renderStill";
-import { installFakeClaude } from "../testSupport/fakeClaude";
+import { installFakeClaude, onlyFakeClaude } from "../testSupport/fakeClaude";
 import { startEditor, StudioPage } from "../testSupport/studioDriver";
 import { installVoiceOfChoiceForTests } from "../testSupport/fakeVcd";
 import { loadAudioLibrary } from "../audioLibrary/library";
@@ -111,8 +111,7 @@ journey("J3 studio: Look keeps its layout and theme when launched outside the ed
 journey("J3 studio: a message to Claude changes the film, survives a reload, and one Undo takes it back", async (ctx) => {
   // The stand-in claude comes first on the studio's PATH; it changes the film through the studio's real tools.
   const calls = installFakeClaude(path.join(ctx.workDir, "bin"));
-  const pathBefore = process.env.PATH;
-  process.env.PATH = `${path.join(ctx.workDir, "bin")}${path.delimiter}${pathBefore ?? ""}`;
+  const realMakersBack = onlyFakeClaude(path.join(ctx.workDir, "bin"));
   try {
     await withStudio([AI_SLUG], async ({ page, url, videosDir, serverLog }) => {
       const filmFile = path.join(videosDir, AI_SLUG, "film.json");
@@ -170,7 +169,7 @@ journey("J3 studio: a message to Claude changes the film, survives a reload, and
       assert.equal(await page.eval(`document.querySelector('${field}').value`), "words I do not want to lose");
     });
   } finally {
-    process.env.PATH = pathBefore;
+    realMakersBack();
   }
 });
 
