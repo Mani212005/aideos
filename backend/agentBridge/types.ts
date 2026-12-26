@@ -84,7 +84,6 @@ export interface DispatchOptions {
   timeoutMs?: number;
   enableFallback?: boolean;
   fallbackHandler?: (task: AgentTask) => Promise<any>;
-  sessionName?: string;
   pane?: string;
   /**
    * Reuse an equivalent task instead of creating another. Equivalent means the same film, event and
@@ -111,14 +110,10 @@ export interface DispatchResult {
   /** Where the prompt stands in the agent's terminal pane: sending now, queued behind a busy agent, or dropped as a duplicate. */
   pane?: PaneDelivery;
   message: string;
-  error?: string;
 }
 
 export interface AgentSessionInfo {
   agent: string;
-  sessionType: "tmux" | "process" | "standalone";
   tmuxSession?: string;
   tmuxPane?: string;
-  pid?: number;
-  updatedAt: string;
 }

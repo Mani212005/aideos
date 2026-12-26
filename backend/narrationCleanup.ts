@@ -56,8 +56,6 @@ export interface NarrationCleanupOptions {
   enabled?: boolean;
   /** Override the local cleanup command template containing {in} and {out}. */
   command?: string;
-  /** Override the command timeout in milliseconds. */
-  timeoutMs?: number;
   /** Injectable command runner for tests. */
   runner?: CleanupCommandRunner;
   /** Environment override (tests). */
@@ -166,12 +164,7 @@ export function resolveNarrationCleanupConfig(
   const command = (options.command ?? env[NARRATION_CLEANUP_CMD_ENV] ?? fromFile.command ?? "").trim();
 
   let timeoutMs: number;
-  if (options.timeoutMs !== undefined) {
-    if (!Number.isFinite(options.timeoutMs) || options.timeoutMs <= 0) {
-      throw new NarrationCleanupError("invalid_config", `narration cleanup timeoutMs must be positive, got ${options.timeoutMs}`);
-    }
-    timeoutMs = options.timeoutMs;
-  } else if (env[NARRATION_CLEANUP_TIMEOUT_ENV] !== undefined && env[NARRATION_CLEANUP_TIMEOUT_ENV]!.trim() !== "") {
+  if (env[NARRATION_CLEANUP_TIMEOUT_ENV] !== undefined && env[NARRATION_CLEANUP_TIMEOUT_ENV]!.trim() !== "") {
     timeoutMs = parseTimeoutSeconds(env[NARRATION_CLEANUP_TIMEOUT_ENV]!, NARRATION_CLEANUP_TIMEOUT_ENV);
   } else {
     timeoutMs = Math.round(fromFile.timeoutSec * 1000);

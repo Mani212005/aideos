@@ -57,11 +57,6 @@ export function realRoundDeps(onProgress: (message: string) => void): RoundDeps 
   };
 }
 
-// SHA-256 of a file that must exist.
-function hashFile(file: string): string {
-  return hashBytes(fs.readFileSync(file));
-}
-
 // Feeds a saved round record to the acceptance machine as the render and measured events it stands for.
 export function recordRoundAcceptance(slug: string, rec: FormatRoundRecord): void {
   const mp4Hash = hashFileOrNull(rec.videoPath);
@@ -224,7 +219,7 @@ export async function runFormatRound(req: RoundRequest, round: number, _config: 
   const renderSidecar = `${rendered}.render.json`;
   if (fs.existsSync(renderSidecar)) fs.copyFileSync(renderSidecar, `${videoPath}.render.json`);
   else fs.rmSync(`${videoPath}.render.json`, { force: true });
-  const filmHash = hashFile(filmFile);
+  const filmHash = hashBytes(fs.readFileSync(filmFile));
 
   const wordsFile = inputs.words;
   const measuredDir = path.join(dir, `${format}-measured`);

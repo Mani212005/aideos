@@ -443,7 +443,6 @@ export function normalizeForPronunciation(text: string): string {
     .replace(/[\u2018\u2019]/g, "'")
     .replace(/'s\b/g, "")
     .replace(/[^a-z0-9]+/g, " ")
-    .replace(/\s+/g, " ")
     .trim();
 }
 
@@ -628,16 +627,6 @@ export function verifyPronunciationTranscript(
   method = "local offline speech recognition (no audio output on headless host)",
 ): PronunciationCheckReport {
   const expected = countLexiconTermsInScript(scriptText, lexicon);
-  if (expected.length === 0) {
-    return {
-      status: "passed",
-      method,
-      transcript: transcriptText,
-      terms: [],
-      failures: [],
-    };
-  }
-
   const normalizedTranscript = normalizeForPronunciation(transcriptText);
   const normalizedScript = normalizeForPronunciation(stripSpokenMarkup(scriptText));
   const possessiveExpected = new Map(expected.map(({ entry, possessiveCount }) => [entry, possessiveCount]));
