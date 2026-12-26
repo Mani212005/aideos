@@ -221,7 +221,9 @@ test("AgentRun: Antigravity runs over ACP, the studio hands its endpoint over in
 
   const all = calls();
   const acp = all.find((c) => c.args[0] === "acp")!;
-  assert.deepEqual(acp.args, ["acp", "--sandbox"], "the agent's own sandbox, no skip-permissions flag");
+  assert.deepEqual(acp.args.slice(0, 2), ["acp", "--sandbox"], "the agent's own sandbox, no skip-permissions flag");
+  assert.equal(acp.args[2], "--gemini-dir", "isolated empty gemini-dir so global MCP servers never launch");
+  assert.ok(!fs.existsSync(acp.args[3]), "the isolated gemini-dir is removed after the run");
   const init = all.find((c) => c.init)!.init;
   assert.deepEqual([init.clientCapabilities.fs, init.clientCapabilities.terminal], [{ readTextFile: false, writeTextFile: false }, false], "no client file access and no terminal");
   const session = all.find((c) => c.sessionNew)!.sessionNew;

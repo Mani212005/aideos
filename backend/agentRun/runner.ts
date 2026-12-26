@@ -120,6 +120,8 @@ export interface RunnerDeps {
   chatDefault?: RunAgent;
   /** Returns the default maker (first ticked and connected) for every task when no agent is explicitly chosen. */
   defaultAgent?: () => RunAgent | null;
+  /** Checks whether a saved agent choice in .aideos/agent.json is currently ticked and connected. */
+  isUsable?: (agent: RunAgent) => boolean;
 }
 
 // The host agents reach the studio on: loopback for a wildcard or loopback bind, the bound address itself for a specific interface.
@@ -163,6 +165,7 @@ export class AgentRunner {
   private readonly idleTimeoutMs: number;
   private readonly chatDefault: RunAgent | undefined;
   private readonly defaultAgent: (() => RunAgent | null) | undefined;
+  private readonly isUsable: ((agent: RunAgent) => boolean) | undefined;
 
   // Plain fields rather than parameter properties: the editor build allows only erasable syntax.
   constructor(file: string, deps: RunnerDeps = {}) {
@@ -176,6 +179,7 @@ export class AgentRunner {
     this.choice = this.load();
     this.chatDefault = deps.chatDefault;
     this.defaultAgent = deps.defaultAgent;
+    this.isUsable = deps.isUsable;
   }
 
   // Reads the saved choice; a missing or unreadable file means no agent is chosen.
@@ -216,21 +220,30 @@ export class AgentRunner {
     return this.choice;
   }
 
-  /** The agent that answers when nobody is chosen: the first ticked and connected maker (or chatDefault when no defaultAgent hook is wired). */
+  // Saved choice counts only while its maker is ticked and connected (when isUsable is wired).
+  private usableChoice(): Choice | null {
+    if (!this.choice) return null;
+    if (this.isUsable && !this.isUsable(this.choice.agent)) return null;
+    return this.choice;
+  }
+
+  /** The agent that answers when nobody is chosen (or the saved choice is unticked/disconnected): the first ticked and connected maker. */
   chatAgent(): Choice | null {
-    if (this.choice || fs.existsSync(this.file)) return this.choice;
+    const usable = this.usableChoice();
+    if (usable) return usable;
     if (this.defaultAgent) {
       const picked = this.defaultAgent();
       return picked && this.installed().includes(picked) ? { agent: picked } : null;
     }
-    if (!this.chatDefault) return null;
+    if (fs.existsSync(this.file) || !this.chatDefault) return null;
     return this.installed().includes(this.chatDefault) ? { agent: this.chatDefault } : null;
   }
 
-  // The agent a task goes to: the chosen one, or the first ticked and connected maker for every task when nobody is chosen.
+  // The agent a task goes to: the saved choice (while ticked and connected), or the first ticked and connected maker for every task.
   private agentFor(task: RunTask): Choice | null {
     if (task.conversation) return this.chatAgent();
-    if (this.choice || fs.existsSync(this.file)) return this.choice;
+    const usable = this.usableChoice();
+    if (usable) return usable;
     if (this.defaultAgent) {
       const picked = this.defaultAgent();
       return picked && this.installed().includes(picked) ? { agent: picked } : null;
@@ -446,8 +459,13 @@ export class AgentRunner {
 
 let shared: AgentRunner | null = null;
 
-/** The studio server's agent runner; its choice is kept in .aideos/agent.json at the repo root. When nobody is chosen, the first ticked and connected maker runs every Studio task. */
+/** The studio server's agent runner; its choice is kept in .aideos/agent.json at the repo root. A saved choice counts only while ticked and connected; otherwise the first ticked and connected maker runs every Studio task. */
 export function agentRunner(): AgentRunner {
-  if (!shared) shared = new AgentRunner(path.resolve(__dirname, "../../.aideos/agent.json"), { defaultAgent: () => connectionManager().defaultConnectedAgent() });
+  if (!shared) {
+    shared = new AgentRunner(path.resolve(__dirname, "../../.aideos/agent.json"), {
+      defaultAgent: () => connectionManager().defaultConnectedAgent(),
+      isUsable: (id) => connectionManager().isTickedAndConnected(id),
+    });
+  }
   return shared;
 }
