@@ -43,6 +43,7 @@ export const JOURNEY_WEIGHTS_SECONDS: Readonly<Record<string, number>> = {
   "user_asset_masters.journey.ts": 34,
   "chat_spoken_words.journey.ts": 42, // run 51956435206, before both journeys ran to the end.
   "j3_studio_edit.journey.ts": 33,
+  "film_comments.journey.ts": 25, // 20 s on a laptop; no GitHub run yet.
   "distribution_bars.journey.ts": 30,
   "matrix_grids.journey.ts": 30,
   "legacy_audio_native.journey.ts": 29,

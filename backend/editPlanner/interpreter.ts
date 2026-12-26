@@ -162,6 +162,16 @@ function cutAndRippleSpan(film: LayeredFilm, cutStart: number, cutEnd: number): 
   return closed.film;
 }
 
+/** Heights of the named places of a title. The bottom is where a title without a spot goes. */
+const TITLE_HEIGHT = { top: 0.15, center: 0.5, bottom: undefined } as const;
+
+// Where a title goes: the spot that was named, far enough from the side edges to be read, or its named height in the middle.
+function titleSpot({ x, y, position }: Extract<EditOp, { op: "add_text_overlay" }>): { x?: number; y?: number } {
+  const height = y ?? (position && TITLE_HEIGHT[position]);
+  if (x === undefined && height === undefined) return {};
+  return { x: Math.min(0.7, Math.max(0.15, x ?? 0.5)), y: Math.min(0.9, Math.max(0.1, height ?? 0.5)) };
+}
+
 /**
  * Applies a single EditOp to a working copy of LayeredFilm.
  */
@@ -192,6 +202,7 @@ function applySingleOp(
           text: op.text,
           size: op.size || "headline",
           accentWord: op.accentWord,
+          ...titleSpot(op),
         },
         opacity: 1,
         volume: 1,

@@ -154,13 +154,17 @@ export function describeChange(earlier: Film, later: Film, drawings: string[]): 
     ...(removed ? [`${removed} ${removed === 1 ? "scene" : "scenes"} taken out`] : []),
     ...parts,
   ];
+  if (!isDeepStrictEqual(before.overlayClips, after.overlayClips)) titles.unshift("The titles over the film");
   if (titles.length === 0 && (clips || spans.length > 0)) titles.push("The timeline");
   if (titles.length === 0) return isDeepStrictEqual(JSON.parse(JSON.stringify(before)), JSON.parse(JSON.stringify(after))) ? null : { title: "The film", fromSec: 0, toSec: end / after.fps };
+  const stretches = changedStretches(before, after, drawings);
   const [first, last] = touched.length ? [timeline[touched[0]], timeline[touched[touched.length - 1]]] : [null, null];
+  // Titles and other clips changed in no scene: the way there leads to them, not to the start of the film.
+  const span = !first && clips && stretches.length ? { fromSec: Math.min(...stretches.map(({ fromSec }) => fromSec)), toSec: Math.max(...stretches.map(({ toSec }) => toSec)) } : null;
   return {
     title: titles.map((title, index) => (index === 0 ? title : title.charAt(0).toLowerCase() + title.slice(1))).join(", "),
-    fromSec: (first?.from ?? 0) / after.fps,
-    toSec: (last?.to ?? end) / after.fps,
-    stretches: changedStretches(before, after, drawings),
+    fromSec: span?.fromSec ?? (first?.from ?? 0) / after.fps,
+    toSec: span?.toSec ?? (last?.to ?? end) / after.fps,
+    stretches,
   };
 }
