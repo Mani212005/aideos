@@ -59,11 +59,7 @@ journey("legacy sfx with durationSec: the studio preview plays past more effects
     await page.reload();
     await page.waitFor(`document.querySelector('button[title="Play (Space)"]')`, "Edit stage play button");
     // A real pointer press gives the page the user activation Chrome requires before audio may play.
-    const box = await page.eval<{ x: number; y: number }>(
-      `(() => { const r = document.querySelector('button[title="Play (Space)"]').getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`,
-    );
-    await page.send("Input.dispatchMouseEvent", { type: "mousePressed", x: box.x, y: box.y, button: "left", buttons: 1, clickCount: 1 });
-    await page.send("Input.dispatchMouseEvent", { type: "mouseReleased", x: box.x, y: box.y, button: "left", buttons: 0, clickCount: 1 });
+    await page.drag('button[title="Play (Space)"]', 0, 0);
     // Time on the transport readout moving past the last effect (3.0s plus its length) proves the preview did not stop.
     await page.waitFor(
       `(() => { const m = /0:0*(\\d+) \\/ /.exec(document.body.innerText); return m && Number(m[1]) >= 4; })()`,

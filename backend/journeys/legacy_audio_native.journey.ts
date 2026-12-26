@@ -5,12 +5,11 @@
  */
 
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { journey, REPO_ROOT } from "./harness";
 import { nativeJourneyProblem, nativeJourneysRequired } from "./nativeFrames";
-import { nativeAudioProblems, RATE } from "./audioParity";
+import { nativeAudioProblems, sineTone } from "./audioParity";
 import { ensureGenerated, packageDir } from "../pipeline/filmStore";
 import { writeFixtureFilm as writeFilm } from "../testSupport/writeFixtureFilm";
 import { retimeAudioSync } from "../audio";
@@ -82,11 +81,6 @@ const FIXTURES: Fixture[] = [
   },
 ];
 
-// Writes a mono 16-bit sine tone at 48 kHz (lavfi's default amplitude, 1/8), as j14 does.
-function tone(file: string, frequency: number, seconds = 20): void {
-  execFileSync("ffmpeg", ["-v", "error", "-y", "-f", "lavfi", "-i", `sine=frequency=${frequency}:sample_rate=${RATE}:duration=${seconds}`, "-c:a", "pcm_s16le", file]);
-}
-
 journey("legacy audio: timeline clips, legacy music beds, legacy effects and path-only soundtracks are mixed natively and match the frozen measures of Remotion's mix", async (ctx) => {
   if (skip) return;
   const pkgDir = packageDir(SLUG);
@@ -95,7 +89,7 @@ journey("legacy audio: timeline clips, legacy music beds, legacy effects and pat
     fs.mkdirSync(pkgDir, { recursive: true });
     fs.cpSync(path.join(REPO_ROOT, "examples/hello-scene/visuals"), path.join(pkgDir, "visuals"), { recursive: true });
     for (const [file, frequency] of [["narration_440.wav", 440], ["music_1000.wav", 1000], ["music_2000.wav", 2000], ["effect_3000.wav", 3000], ["effect_2500.wav", 2500]] as const) {
-      tone(path.join(pkgDir, file), frequency);
+      sineTone(path.join(pkgDir, file), frequency);
     }
     const src = (file: string) => `videos/${SLUG}/${file}`;
     retimeAudioSync(src("narration_440.wav"), 1.25, { outPath: path.join(pkgDir, "narration_440.x1.25.wav") });

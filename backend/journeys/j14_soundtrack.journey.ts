@@ -10,23 +10,13 @@ import path from "node:path";
 import { execSync } from "node:child_process";
 import { journey, REPO_ROOT } from "./harness";
 import { nativeJourneyProblem, nativeJourneysRequired } from "./nativeFrames";
+import { sineTone } from "./audioParity";
 import { readFilm, ensureGenerated, packageDir } from "../pipeline/filmStore";
 import { writeFixtureFilm as writeFilm } from "../testSupport/writeFixtureFilm";
 import { mixFilmAudioNatively } from "../review/music";
 import { convertFilmToLayeredFilm, convertLayeredFilmToFilm } from "../../src/dl/convertFilm";
 import { importMediaAssetToLayeredFilm } from "../timeline/layer_engine";
 import type { Film } from "../../src/dl/schema";
-
-// Generates a mono 16-bit PCM WAV tone at the requested frequency.
-function generateSineTone(filePath: string, freq: number, durationSec: number = 20): void {
-  if (!fs.existsSync(filePath)) {
-    fs.mkdirSync(path.dirname(filePath), { recursive: true });
-    execSync(
-      `ffmpeg -y -f lavfi -i "sine=frequency=${freq}:sample_rate=48000:duration=${durationSec}" -c:a pcm_s16le "${filePath}"`,
-      { stdio: "ignore" }
-    );
-  }
-}
 
 // Measures bandpass RMS in decibels within a given time window for a target center frequency.
 function measureBandpassRms(wavPath: string, startSec: number, endSec: number, freq: number): number {
@@ -55,12 +45,13 @@ journey("decision D6: studio soundtrack journey covers narration retention, asse
   fs.cpSync(path.join(REPO_ROOT, "examples/hello-scene/visuals"), path.join(pkgDir, "visuals"), { recursive: true });
 
   const tonesDir = path.join(ctx.workDir, "tones");
+  fs.mkdirSync(tonesDir, { recursive: true });
   const t440 = path.join(tonesDir, "narration_440.wav");
   const t1000 = path.join(tonesDir, "music_a_1000.wav");
   const t2000 = path.join(tonesDir, "music_b_2000.wav");
-  generateSineTone(t440, 440, 20);
-  generateSineTone(t1000, 1000, 20);
-  generateSineTone(t2000, 2000, 20);
+  sineTone(t440, 440, 20);
+  sineTone(t1000, 1000, 20);
+  sineTone(t2000, 2000, 20);
 
   fs.copyFileSync(t440, path.join(pkgDir, "voiceover.wav"));
   fs.copyFileSync(t1000, path.join(pkgDir, "music-a.wav"));

@@ -33,48 +33,6 @@ installVoiceOfChoiceForTests();
 const SLUG = "journey-caption-placement";
 const SCRIPT =
   "## 0:00 - Question\n[NARRATION] A cache keeps recent answers close so repeated questions skip the slow database, and the first request pays the full price while every later one comes back almost for free.\n[VISUAL] One request arrives at the cache.\n## 0:08 - Answer\n[NARRATION] The next request finds the saved answer and returns it to the caller, which is why the second visit to a busy page feels so much faster than the first one did.\n[VISUAL] The request returns with its answer.";
-// Dispatches real pointer input to a composition-scaled control, including a release away from its start.
-async function drag(
-  page: StudioPage,
-  selector: string,
-  dx: number,
-  dy: number,
-): Promise<void> {
-  await page.waitFor(
-    `(() => { const e = document.querySelector(${JSON.stringify(selector)}); if (!e) return false; const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0 && e.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)); })()`,
-    "caption control ready for pointer input",
-  );
-  const box = await page.eval<{ x: number; y: number }>(
-    `(() => { const r = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`,
-  );
-  await page.send("Input.dispatchMouseEvent", {
-    type: "mouseMoved",
-    x: box.x,
-    y: box.y,
-  });
-  await page.send("Input.dispatchMouseEvent", {
-    type: "mousePressed",
-    x: box.x,
-    y: box.y,
-    button: "left",
-    buttons: 1,
-    clickCount: 1,
-  });
-  await page.send("Input.dispatchMouseEvent", {
-    type: "mouseMoved",
-    x: box.x + dx,
-    y: box.y + dy,
-    buttons: 1,
-  });
-  await page.send("Input.dispatchMouseEvent", {
-    type: "mouseReleased",
-    x: box.x + dx,
-    y: box.y + dy,
-    button: "left",
-    buttons: 0,
-    clickCount: 1,
-  });
-}
 // Waits for the real autosave before inspecting disk or reloading, and for the native preview to have drawn the saved
 // film (it stages each edit asynchronously, where the Remotion Player re-rendered in the same commit).
 async function saved(page: StudioPage): Promise<void> {
@@ -300,7 +258,7 @@ journey(
         `document.querySelector('audio')?.readyState >= 2`,
         "narration ready",
       );
-      await drag(page, 'button[title="Play video"]', 0, 0);
+      await page.drag('button[title="Play video"]', 0, 0);
       await page.waitFor(
         `document.querySelector('[data-film-preview]').innerText.includes('00:01')`,
         "player progress",
@@ -333,7 +291,7 @@ journey(
           `${previewSelector("[data-caption-object]")}`,
           "caption object in the preview",
         );
-        await drag(page, "[data-caption-object]", 0, 0);
+        await page.drag("[data-caption-object]", 0, 0);
         await page.waitFor(
           `${previewSelector("[data-caption-object]")}.getAttribute('aria-pressed') === 'true'`,
           "click selects the captions",
@@ -365,21 +323,20 @@ journey(
         const moveDy = await page.eval<number>(
           `-${previewSelector("[data-caption-overlay]")}.getBoundingClientRect().height * 0.5`,
         );
-        await drag(page, "[data-caption-object]", 0, moveDy);
+        await page.drag("[data-caption-object]", 0, moveDy);
         await saved(page);
         assert.ok(resolveCaptionPlacement(film(), format).y < before.y);
         assert.equal(film().shots[0].captionPlacement?.[format], undefined, "a drag never writes a shot-only position");
         await page.clickButton("Undo");
         await saved(page);
         assert.equal(resolveCaptionPlacement(film(), format).y, before.y);
-        await drag(page, "[data-caption-object]", 0, moveDy);
+        await page.drag("[data-caption-object]", 0, moveDy);
         await saved(page);
         const moved = resolveCaptionPlacement(film(), format);
         assert.equal(film().captionPlacement?.[format]?.w, undefined, "moving an auto-width caption leaves w unset");
         assert.ok(moved.x !== before.x || moved.y !== before.y);
         await assertAutoCardGeometry(page, format, moved);
-        await drag(
-          page,
+        await page.drag(
           'button[aria-label="Resize caption right edge"]',
           -35,
           0,
@@ -396,7 +353,7 @@ journey(
         await saved(page);
         const locked = resolveCaptionPlacement(film(), format);
         assert.equal(locked.locked, true);
-        await drag(page, "[data-caption-object]", 0, 30);
+        await page.drag("[data-caption-object]", 0, 30);
         await saved(page);
         const draggedWhileLocked = resolveCaptionPlacement(film(), format);
         assert.equal(draggedWhileLocked.locked, true, "the lock survives an owner drag");
@@ -422,9 +379,9 @@ journey(
         assert.equal(film().captionPlacement?.[format], undefined);
         // Leave a real placement for the independent native preview/export comparison. A resize now starts from the
         // visible card, so widening keeps a card wide enough for the preview page and the export to wrap identically.
-        await drag(page, "[data-caption-object]", 0, -45);
+        await page.drag("[data-caption-object]", 0, -45);
         await saved(page);
-        await drag(page, 'button[aria-label="Resize caption right edge"]', 300, 0);
+        await page.drag('button[aria-label="Resize caption right edge"]', 300, 0);
         await saved(page);
         await page.clickButton("Lock", { exact: true });
         await saved(page);

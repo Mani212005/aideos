@@ -322,16 +322,18 @@ export function guardStudioApiRequest(
     return { allow: true };
   }
 
+  const originRefused: StudioGuardDecision = {
+    allow: false,
+    status: 403,
+    code: "origin_not_allowed",
+    error: "Origin is not allowed by Aideos Studio.",
+  };
+
   // The aideos MCP endpoint is called by agent processes (which send no Origin). Its route answers only a process on the
   // studio's own machine (backend/agentRun/mcpRoute.ts); here a foreign browser Origin is refused as well.
   if (method === "POST" && pathname === "/api/mcp") {
     if (singleHeader(req.headers, "origin") && resolveAllowedCorsOrigin(req, env) === null) {
-      return {
-        allow: false,
-        status: 403,
-        code: "origin_not_allowed",
-        error: "Origin is not allowed by Aideos Studio.",
-      };
+      return originRefused;
     }
     return { allow: true };
   }
@@ -346,23 +348,13 @@ export function guardStudioApiRequest(
 
   if (isHostedSafeBrowserRoute) {
     if (PREVIEW_POST_ROUTES.has(pathname) && !singleHeader(req.headers, "origin")) {
-      return {
-        allow: false,
-        status: 403,
-        code: "origin_not_allowed",
-        error: "Origin is not allowed by Aideos Studio.",
-      };
+      return originRefused;
     }
     const allowed = isLoopbackHostRequest(req)
       ? isLocalStudioRequest(req)
       : isAllowedHostedStudioBrowserRequest(req, env);
     if (!allowed) {
-      return {
-        allow: false,
-        status: 403,
-        code: "origin_not_allowed",
-        error: "Origin is not allowed by Aideos Studio.",
-      };
+      return originRefused;
     }
     return { allow: true };
   }

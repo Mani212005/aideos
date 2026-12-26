@@ -431,6 +431,21 @@ export class StudioPage {
     if (!ok) throw new Error(`could not focus ${selector}`);
   }
 
+  /** Dispatches real pointer press, move and release on the centre of the first hittable element matching `selector`. */
+  async drag(selector: string, dx: number, dy: number): Promise<void> {
+    await this.waitFor(
+      `(() => { const e = document.querySelector(${JSON.stringify(selector)}); if (!e) return false; const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0 && e.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)); })()`,
+      `control ready for pointer input (${selector})`,
+    );
+    const box = await this.eval<{ x: number; y: number }>(
+      `(() => { const r = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`,
+    );
+    await this.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: box.x, y: box.y });
+    await this.send("Input.dispatchMouseEvent", { type: "mousePressed", x: box.x, y: box.y, button: "left", buttons: 1, clickCount: 1 });
+    await this.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: box.x + dx, y: box.y + dy, buttons: 1 });
+    await this.send("Input.dispatchMouseEvent", { type: "mouseReleased", x: box.x + dx, y: box.y + dy, button: "left", buttons: 0, clickCount: 1 });
+  }
+
   /** Types text into the focused field the way a user's keyboard would (a real input event per insertion, so controlled React fields update). */
   async typeText(text: string): Promise<void> {
     await this.send("Input.insertText", { text });
