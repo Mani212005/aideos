@@ -54,6 +54,7 @@ journey("Comments on the film: two are pinned, survive a reload and go to Claude
     for (const type of ["mousePressed", "mouseReleased"]) await page.send("Input.dispatchMouseEvent", { type, x, y, button: "left", clickCount: 1 });
   };
   const goTo = async (at: number) => {
+    await page.waitFor(`document.querySelector('input[type=range]')?.disabled === false`, "the film to be open");
     await page.eval(`(() => { const range = document.querySelector('input[type=range]'); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(range, String(${at})); range.dispatchEvent(new Event('input', { bubbles: true })); range.dispatchEvent(new Event('change', { bubbles: true })); })()`);
     await page.waitFor(`Number(document.querySelector('input[type=range]').value) === ${at}`, `frame ${at}`);
   };
@@ -115,6 +116,22 @@ journey("Comments on the film: two are pinned, survive a reload and go to Claude
     await page.waitFor(`document.querySelector('[data-testid="comment-card"]')?.innerText.includes("Comment 2")`, "the second comment to open");
     await page.eval(`document.querySelector('[aria-label="Delete this comment"]').click()`);
     await page.waitFor(`document.querySelectorAll('[data-comment-mark]').length === 1`, "the comment to be deleted");
+
+    // A comment made on the tall film opens the tall film, also from the wide one.
+    const formatIs = (size: string) => `document.querySelector('[aria-label="Output format"] [aria-selected="true"]')?.title === "${size}"`;
+    const show = async (size: string) => {
+      await page.eval(`document.querySelector('[aria-label="Output format"] [title="${size}"]').click()`);
+      await page.waitFor(formatIs(size), `the film at ${size}`);
+    };
+    await show("1080 by 1920");
+    await comment(second, 0.5, 0.3, "only on the tall film");
+    await show("1920 by 1080");
+    await goTo(first);
+    await page.eval(`[...document.querySelectorAll('[data-testid="comment-list"] li button')].find((row) => row.innerText.includes("only on the tall film")).click()`);
+    await page.waitFor(`document.querySelector('[data-testid="comment-card"]')?.innerText.includes("only on the tall film") && ${formatIs("1080 by 1920")}`, "the tall film with its comment");
+    await page.waitFor(`document.querySelector('input[type=range]')?.disabled === false && document.querySelector('[data-film-preview] canvas').dataset.stageFrame === "${second}"`, "the picture of the comment's moment");
+    assert.equal(await frame(), second, "the comment leads to another moment");
+    assert.equal((await pins()).length, 1, "the comment is not pinned on the tall film");
   } finally {
     await page.close();
     server.stop();

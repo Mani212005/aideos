@@ -309,7 +309,7 @@ function Studio({ stage, setStage }: { stage: View | null; setStage: (view: View
   const comments = useFilmComments({
     filmId: film.id, chat, atSec: currentFrame / film.fps, format, picture: preview.getContainerNode,
     look: useCallback(() => { setPointing(false); lookAt(); }, [lookAt]),
-    goTo: (second, shown) => { setFormat(shown); lookAt(second); },
+    goTo: (second, shown) => { setChoice({ id: film.id, format: shown }); lookAt(second); },
     onSend: () => showChat(true),
   });
 
