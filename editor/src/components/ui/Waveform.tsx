@@ -14,7 +14,6 @@ export interface WaveformProps {
   height: number;
 }
 
-/** Mirrored amplitude waveform drawn as a single filled path, for audio clip bodies. */
 export function Waveform({ peaks, width, height }: WaveformProps) {
   const path = useMemo(() => {
     if (peaks.length === 0 || width <= 0) return "";

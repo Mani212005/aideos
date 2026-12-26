@@ -601,18 +601,18 @@ test("verdict: all good needs a passing long and reel from one round and the fil
     const good = await passingRound(slug, fakeRound());
     assert.ok(good.every((r) => r.passed));
 
-    const ok = decideVerdict(readRecords(slug), filmHash);
+    const ok = decideVerdict(readRecords(slug), { long: filmHash, reel: filmHash });
     assert.equal(ok.passed, true);
     assert.equal(ok.round, 1);
 
     // The film changed after the final re-check: not all good, and it says why.
-    const changed = decideVerdict(readRecords(slug), "different");
+    const changed = decideVerdict(readRecords(slug), { long: "different", reel: "different" });
     assert.equal(changed.passed, false);
     assert.match(changed.stillFailing.join(" "), /film.json changed after the last check/);
 
     // A passing long from an earlier round plus a passing reel from a later one is not a re-check of both.
     fs.rmSync(path.join(allCheckDir(slug), "round-1", "reel.json"));
-    const lone = decideVerdict(readRecords(slug), filmHash);
+    const lone = decideVerdict(readRecords(slug), { long: filmHash, reel: filmHash });
     assert.equal(lone.passed, false);
     assert.match(lone.stillFailing.join(" "), /reel was never measured/);
   } finally {
@@ -630,7 +630,7 @@ test("verdict: when nothing passes the best complete round is reported with what
     await runRound({ slug, format: "both" }, fakeRound({ measuredOk: false, gateFailures: ["overlap"] })); // round 2: closer (1 failure)
     checkFrames(slug, 2, ["long", "reel"]);
     await runRound({ slug, format: "long" }, fakeRound()); // round 3 has no reel
-    const verdict = decideVerdict(readRecords(slug), null);
+    const verdict = decideVerdict(readRecords(slug), { long: null, reel: null });
     assert.equal(verdict.passed, false);
     assert.equal(verdict.round, 2);
     assert.match(verdict.stillFailing.join("\n"), /long: measured gates failed: overlap/);

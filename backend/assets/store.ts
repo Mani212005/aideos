@@ -1,12 +1,13 @@
 /**
  * File Description: The asset store of a film package. `addAsset` takes one user file (a video or an image) into `assets/<assetId>/` as a write-once original (byte for byte, never rewritten) beside its master, sound.wav, poster, contact sheet, 540p proxy and asset.json record; the same bytes are the same asset, so a repeat add is a no-op. Everything is built in a staging folder and published by one rename, so a refused or interrupted add leaves nothing behind. Limits (2 GB or 10 minutes per file, 10 GB per package) and free disk are checked first, and nothing the user owns is ever deleted: `retireAsset` only sets `retired: true` in the record.
- * Inputs and outputs: a package directory and a source file -> the asset record (and whether it was created now); a package -> its asset records; an asset id -> the retired record. Refuses with an AssetRefusal that names the reason.
- * Used by: backend/assets/cli.ts (aideos assets add|list|retire), backend/assets/upload.ts (the studio route), the intake tests.
+ * Inputs and outputs: a package directory and a source file -> the asset record (and whether it was created now); a package -> its asset records; an asset id -> the retired record. Refuses with an AssetRefusal that names the reason. `updateAssetRecord` is the one locked way to change a stored record.
+ * Used by: backend/assets/cli.ts (aideos assets add|list|retire), backend/assets/upload.ts (the studio route), backend/assets/rights.ts, backend/assets/tagging.ts, the intake tests.
  */
 
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import lockfile from "proper-lockfile";
 import { frameTiming, probeFrameTimes, probeMedia, type MediaFacts } from "../media/probe";
 import { buildImageMaster, buildVideoMaster, hostFilters, planVideoMaster, verifyVideoMaster, type HostFilters } from "./master";
 import { AssetRefusal, ASSET_LIMITS, checkFileBytes, formatBytes, freeDiskBytes, type AssetLimits } from "./limits";
@@ -294,15 +295,47 @@ export function listAssets(pkg: string, options: { includeRetired?: boolean } = 
   return { assets, problems };
 }
 
+// Sleeps this thread for a few milliseconds (a short wait for a record lock another writer holds).
+function pause(ms: number): void {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+}
+
+/**
+ * Changes one asset's record under its own lock: reads the record fresh, hands it to `change`, and writes the result by a
+ * temporary file and one rename, so a reader never sees half a record and two writers (tagging, rights, retire) never drop each
+ * other's fields. `change` returns the next record, or null to leave it as it is. Throws `unknown-asset` for an id the package does not hold.
+ */
+export function updateAssetRecord(pkg: string, id: string, change: (record: AssetRecord) => AssetRecord | null): AssetRecord {
+  if (!readAsset(pkg, id)) throw new AssetRefusal("unknown-asset", `this film has no asset ${id}`);
+  const lockTarget = path.join(pkg, assetFiles(id, "mp4", "video").record);
+  const lockfilePath = path.join(path.dirname(lockTarget), ".record.lock");
+  let release: (() => void) | null = null;
+  for (let attempt = 0; release === null; attempt += 1) {
+    try {
+      release = lockfile.lockSync(lockTarget, { realpath: false, lockfilePath, stale: 10_000 });
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ELOCKED") throw error;
+      if (attempt >= 100) throw new AssetRefusal("busy", `another command is changing asset ${id} right now; try again in a moment`);
+      pause(20);
+    }
+  }
+  try {
+    const record = readAsset(pkg, id);
+    if (!record) throw new AssetRefusal("unknown-asset", `this film has no asset ${id}`);
+    const changed = change(record);
+    if (changed === null) return record;
+    const next = assetRecordSchema.parse(changed);
+    const file = path.join(pkg, assetFiles(id, record.extension, record.kind).record);
+    const temp = `${file}.${crypto.randomBytes(4).toString("hex")}.tmp`;
+    fs.writeFileSync(temp, `${JSON.stringify(next, null, 2)}\n`);
+    fs.renameSync(temp, file);
+    return next;
+  } finally {
+    release();
+  }
+}
+
 /** Marks an asset retired (out of use). Its files stay where they are; asking again changes nothing. Throws `unknown-asset` for an id the package does not hold. */
 export function retireAsset(pkg: string, id: string, now: () => Date = () => new Date()): AssetRecord {
-  const record = readAsset(pkg, id);
-  if (!record) throw new AssetRefusal("unknown-asset", `this film has no asset ${id}`);
-  if (record.retired) return record;
-  const next = assetRecordSchema.parse({ ...record, retired: true, retiredAt: now().toISOString() });
-  const file = path.join(pkg, assetFiles(id, record.extension, record.kind).record);
-  const temp = `${file}.${crypto.randomBytes(4).toString("hex")}.tmp`;
-  fs.writeFileSync(temp, `${JSON.stringify(next, null, 2)}\n`);
-  fs.renameSync(temp, file);
-  return next;
+  return updateAssetRecord(pkg, id, (record) => (record.retired ? null : { ...record, retired: true, retiredAt: now().toISOString() }));
 }

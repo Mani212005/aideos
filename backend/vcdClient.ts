@@ -122,7 +122,6 @@ export function resolveVcdLineTimeoutMs(env: NodeJS.ProcessEnv = environment): n
   return Math.round(seconds * 1000);
 }
 
-// Waits for the given number of milliseconds.
 function defaultSleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
@@ -180,7 +179,7 @@ export function detectVcdLanguage(
 }
 
 // Builds the per-line cache voice key that embeds both the enrolled voice id and language.
-export function vcdVoiceCacheKey(voiceId: string, language: VcdLanguage | VcdLanguagePreference): string {
+export function vcdVoiceCacheKey(voiceId: string, language: VcdLanguagePreference): string {
   return `vcd:${voiceId}:${language}`;
 }
 
@@ -219,7 +218,6 @@ async function vcdRead<T>(
   try {
     return await readWithin(deadline, `Local voice service at ${baseUrl}`, read, capMs);
   } catch (err) {
-    if (err instanceof VcdUnavailableError) throw err;
     throw toVcdError(err, baseUrl);
   }
 }
@@ -448,14 +446,6 @@ export async function synthesizeWithVcd(
     break;
   }
 
-  if (!jobId) {
-    throw new VcdUnavailableError(
-      "job_failed",
-      `Local voice service queue at ${baseUrl} stayed full. Wait for running jobs to finish and try again.`,
-    );
-  }
-
-  // Poll until the job completes.
   for (;;) {
     if (deadline.expired()) throw jobTimeout(baseUrl, jobId);
     const pollRes = await vcdFetch(`${baseUrl}/v1/jobs/${encodeURIComponent(jobId)}`, baseUrl, { method: "GET" }, fetchImpl, deadline);

@@ -31,7 +31,6 @@ export class TaskQueue {
   private tasks = new Map<string, AgentTask>();
   private listeners: TaskLifecycleListener[] = [];
 
-  /** Registers a lifecycle listener callback on the task queue. */
   addListener(listener: TaskLifecycleListener): () => void {
     this.listeners.push(listener);
     return () => {
@@ -39,7 +38,6 @@ export class TaskQueue {
     };
   }
 
-  /** Emits a lifecycle transition event to all registered listeners. */
   private emit(event: TaskLifecycleEvent, task: AgentTask): void {
     for (const listener of this.listeners) {
       try {
@@ -72,7 +70,6 @@ export class TaskQueue {
     return task;
   }
 
-  /** Retrieves a task by its unique identifier. */
   getTask(id: string): AgentTask | undefined {
     return this.tasks.get(id);
   }

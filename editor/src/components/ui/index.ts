@@ -16,4 +16,5 @@ export { EmptyState, Note, ProgressBar, Spinner, IconToggle, ToastStack, type No
 export { Toolbar, ToolbarGroup, ToolbarDivider } from "./Toolbar";
 export { Waveform } from "./Waveform";
 export { ThemeToggle } from "./ThemeToggle";
+export { Switch } from "./Switch";
 export { Skeleton, SkeletonRows } from "./Skeleton";

@@ -51,20 +51,19 @@ function samePose(a: GlidePose, b: GlidePose): boolean {
 }
 
 // Builds the camera track the compile would build from the first `count` poses at these frames, or undefined when they are not a valid timeline.
-function trackOf(input: GlideInput, frames: ReadonlyArray<number | undefined>, count = input.poses.length): CameraTrack | undefined {
+function trackOf(input: GlideInput, frames: readonly number[], count = input.poses.length): CameraTrack | undefined {
   const timeline = new Timeline("glide", input.totalFrames);
   let prev = -1;
   for (let i = 0; i < count; i++) {
     const frame = frames[i];
-    if (frame === undefined) return undefined;
     if (prev >= 0) {
       // The compile skips a repeated identical pose on the same frame; mirror it so this track is the compiled one.
       if (frame === frames[prev] && samePose(input.poses[i], input.poses[prev])) continue;
-      if (frame <= frames[prev]!) return undefined;
+      if (frame <= frames[prev]) return undefined;
       const from = input.poses[prev], to = input.poses[i];
       try {
         timeline.camera({ id: to.id, from: { center: { x: from.center[0], y: from.center[1] }, zoom: from.zoom }, to: { center: { x: to.center[0], y: to.center[1] }, zoom: to.zoom },
-          start: frames[prev]!, end: frame, ...(to.easing ? { easing: to.easing } : {}) });
+          start: frames[prev], end: frame, ...(to.easing ? { easing: to.easing } : {}) });
       } catch {
         return undefined;
       }
@@ -76,19 +75,19 @@ function trackOf(input: GlideInput, frames: ReadonlyArray<number | undefined>, c
 }
 
 // Moves pose `index` to `frame` and pushes any later pure hold pose (same camera state as its predecessor) just past it.
-function withPoseAt(input: GlideInput, frames: ReadonlyArray<number | undefined>, index: number, frame: number): Array<number | undefined> {
+function withPoseAt(input: GlideInput, frames: readonly number[], index: number, frame: number): number[] {
   const out = [...frames];
   out[index] = frame;
   for (let j = index + 1; j < input.poses.length; j++) {
     const here = out[j];
-    if (here === undefined || !samePose(input.poses[j], input.poses[j - 1]) || here > out[j - 1]!) break;
-    out[j] = out[j - 1]! + 1;
+    if (!samePose(input.poses[j], input.poses[j - 1]) || here > out[j - 1]) break;
+    out[j] = out[j - 1] + 1;
   }
   return out;
 }
 
 // Whether the compiled curve of the first `count` poses keeps the speed, acceleration and zoom step limits within [from, to] frames.
-function curveFits(input: GlideInput, frames: ReadonlyArray<number | undefined>, count: number, from: number, to: number): boolean {
+function curveFits(input: GlideInput, frames: readonly number[], count: number, from: number, to: number): boolean {
   const track = trackOf(input, frames, count);
   if (!track) return false;
   const curve = compileCameraTrack(track, input.totalFrames, input.sceneSize, input.fps);
@@ -100,7 +99,7 @@ function curveFits(input: GlideInput, frames: ReadonlyArray<number | undefined>,
 }
 
 // Finds the fewest frames the move into pose `index` needs from `start` under the camera limits when it ends in a hold, or undefined when none is feasible.
-function framesNeeded(input: GlideInput, frames: ReadonlyArray<number | undefined>, index: number, start: number): number | undefined {
+function framesNeeded(input: GlideInput, frames: readonly number[], index: number, start: number): number | undefined {
   const a = input.poses[index - 1], b = input.poses[index];
   const panPx = Math.hypot(b.center[0] - a.center[0], b.center[1] - a.center[1]);
   const fits = (length: number) => curveFits(input, withPoseAt(input, frames, index, start + length), index + 1, start, start + length);
@@ -126,33 +125,33 @@ function shotAt(shots: readonly GlideShot[], frame: number): string {
 }
 
 // Counts the frames of a shot in which the camera is travelling between two different poses; the stretched move is counted whole, so a shot that cannot hold it shows a negative rest.
-function movingFramesIn(input: GlideInput, frames: ReadonlyArray<number | undefined>, shot: GlideShot, stretchedIndex: number): number {
+function movingFramesIn(input: GlideInput, frames: readonly number[], shot: GlideShot, stretchedIndex: number): number {
   let moving = 0;
   for (let j = 1; j < input.poses.length; j++) {
     if (samePose(input.poses[j], input.poses[j - 1])) continue;
-    const a = Math.min(Math.max(frames[j - 1]!, shot.from), shot.to);
-    const b = j === stretchedIndex ? Math.max(frames[j]!, shot.from) : Math.min(Math.max(frames[j]!, shot.from), shot.to);
+    const a = Math.min(Math.max(frames[j - 1], shot.from), shot.to);
+    const b = j === stretchedIndex ? Math.max(frames[j], shot.from) : Math.min(Math.max(frames[j], shot.from), shot.to);
     moving += b - a;
   }
   return moving;
 }
 
 // Applies the spacing the compile runs at the cuts, so a plan is checked on the frames that are compiled.
-function spacedAtCuts(input: GlideInput, frames: ReadonlyArray<number | undefined>): Array<number | undefined> {
+function spacedAtCuts(input: GlideInput, frames: readonly number[]): number[] {
   const spaced = spacePosesAtCuts([...frames], input.cuts, input.gap);
   return frames.map((frame, index) => spaced.get(index) ?? frame);
 }
 
 // Reports the first later pose whose own move no longer has the frames it needs after the pose at `index` moved, or undefined when all fit.
-function laterPoseConflict(input: GlideInput, before: ReadonlyArray<number | undefined>, after: ReadonlyArray<number | undefined>, index: number): string | undefined {
+function laterPoseConflict(input: GlideInput, before: readonly number[], after: readonly number[], index: number): string | undefined {
   for (let j = index + 1; j < input.poses.length && after[j - 1] !== before[j - 1]; j++) {
     if (samePose(input.poses[j], input.poses[j - 1])) continue;
-    const found = framesNeeded(input, after, j, after[j - 1]!);
-    const straddles = input.cuts.some((c) => c >= after[j - 1]! && c <= after[j]!);
+    const found = framesNeeded(input, after, j, after[j - 1]);
+    const straddles = input.cuts.some((c) => c >= after[j - 1] && c <= after[j]);
     const own = found !== undefined && straddles ? Math.max(found, input.gap) : found;
-    const have = after[j]! - after[j - 1]!;
+    const have = after[j] - after[j - 1];
     if (own !== undefined && own <= have) continue;
-    const shot = shotAt(input.keptShots, after[j]!);
+    const shot = shotAt(input.keptShots, after[j]);
     return `camera "${input.poses[j].id}": kept shot "${shot}" has no room: the glide to "${input.poses[index].id}" now finishes at frame ${after[index]} and the move on to "${input.poses[j].id}" needs ${own ?? "more"} frames but has ${have}; missing ${own === undefined ? "frames" : `${own - have} frames`} in "${shot}"`;
   }
   return undefined;
@@ -167,15 +166,15 @@ function laterPoseConflict(input: GlideInput, before: ReadonlyArray<number | und
  */
 export function planStretchedGlides(input: GlideInput): GlidePlan {
   const raw = input.frames;
-  if (raw.some((f) => f === undefined) || input.poses.length < 2) return { frames: [...raw], errors: [] };
-  let out: Array<number | undefined> = [...raw];
+  if (!raw.every((f): f is number => f !== undefined) || input.poses.length < 2) return { frames: [...raw], errors: [] };
+  let out: number[] = [...raw];
   for (let i = 1; i < input.poses.length; i++) {
-    const cutsBetween = input.cuts.filter((c) => c >= raw[i - 1]! && c <= raw[i]!);
+    const cutsBetween = input.cuts.filter((c) => c >= raw[i - 1] && c <= raw[i]);
     if (!cutsBetween.length || samePose(input.poses[i], input.poses[i - 1])) continue;
     const compiled = spacedAtCuts(input, out);
-    const compiledNeeded = framesNeeded(input, compiled, i, compiled[i - 1]!);
-    if (compiledNeeded !== undefined && compiledNeeded <= Math.max(compiled[i]! - compiled[i - 1]!, input.gap)) continue;
-    const start = out[i - 1]!;
+    const compiledNeeded = framesNeeded(input, compiled, i, compiled[i - 1]);
+    if (compiledNeeded !== undefined && compiledNeeded <= Math.max(compiled[i] - compiled[i - 1], input.gap)) continue;
+    const start = out[i - 1];
     const needed = framesNeeded(input, out, i, start);
     const from = input.poses[i - 1].id, to = input.poses[i].id;
     if (needed === undefined) return { frames: [...raw], errors: [`camera "${to}": the glide from "${from}" cannot keep the camera speed, acceleration and zoom step limits at any length that fits the film`] };

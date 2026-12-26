@@ -201,7 +201,6 @@ export function createSqliteQueue(file: string, options: QueueOptions = {}): Tas
       const id = String(r.id);
       const attempts = num(r.attempts);
       writeLog(id, { worker: String(r.lease_owner), attempt: num(r.lease_attempt), event: "lease_expired" }, at);
-      bump("lease_expiries");
       if (attempts >= num(r.max_attempts)) {
         kill(id, `lease expired on attempt ${attempts} of ${num(r.max_attempts)} (worker ${String(r.lease_owner)} stopped answering)`, attempts, at);
       } else {
@@ -262,7 +261,6 @@ export function createSqliteQueue(file: string, options: QueueOptions = {}): Tas
                 id,
               );
               writeLog(id, { event: "cache_invalidated", data: { outputDigest: result.outputDigest } }, at);
-              bump("cache_invalidated");
               return { id, outcome: "enqueued", state: "queued" };
             }
             bump("cache_hits");

@@ -127,7 +127,6 @@ export function isOwnerApprovedForFilm(
     record.recordedBy === "owner" &&
     record.verdict === "publish" &&
     record.filmHash !== null &&
-    currentFilmHash !== null &&
     record.filmHash === currentFilmHash
   );
 }

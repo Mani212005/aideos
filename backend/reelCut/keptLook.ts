@@ -20,13 +20,10 @@ export type FormatPlanSourceKind = "long" | "kept-from-cut" | "absent" | "missin
 /** Resolved look plan and provenance metadata for one reviewed delivery format. */
 export interface FormatPlanSelection {
   kind: FormatPlanSourceKind;
-  lookPath: string | null;
   lookHash: string | null;
-  cutPath: string | null;
   cutHash: string | null;
   plan: LookPlan | null;
   expectedShots: number | null;
-  droppedShots?: string[];
   reason?: string;
 }
 
@@ -98,7 +95,7 @@ export function resolvePackageLookPlan(options: {
   const { packageDir, format } = options;
   const lookPath = path.join(packageDir, "design", "look.json");
   if (!fs.existsSync(lookPath)) {
-    return { kind: "absent", lookPath: null, lookHash: null, cutPath: null, cutHash: null, plan: null, expectedShots: null };
+    return { kind: "absent", lookHash: null, cutHash: null, plan: null, expectedShots: null };
   }
   const lookHash = fileSha256(lookPath);
   let longLook: LookPlan;
@@ -107,9 +104,7 @@ export function resolvePackageLookPlan(options: {
     if (!parsed.success) {
       return {
         kind: "invalid",
-        lookPath,
         lookHash,
-        cutPath: null,
         cutHash: null,
         plan: null,
         expectedShots: null,
@@ -120,9 +115,7 @@ export function resolvePackageLookPlan(options: {
   } catch (err) {
     return {
       kind: "invalid",
-      lookPath,
       lookHash,
-      cutPath: null,
       cutHash: null,
       plan: null,
       expectedShots: null,
@@ -133,9 +126,7 @@ export function resolvePackageLookPlan(options: {
   if (format === "long") {
     return {
       kind: "long",
-      lookPath,
       lookHash,
-      cutPath: null,
       cutHash: null,
       plan: longLook,
       expectedShots: longLook.shots.length,
@@ -166,9 +157,7 @@ export function resolvePackageLookPlan(options: {
   if (identityReel) {
     return {
       kind: "long",
-      lookPath,
       lookHash,
-      cutPath: null,
       cutHash: null,
       plan: longLook,
       expectedShots: longLook.shots.length,
@@ -178,9 +167,7 @@ export function resolvePackageLookPlan(options: {
   if (!hasCutFile) {
     return {
       kind: "missing-cut",
-      lookPath,
       lookHash,
-      cutPath: null,
       cutHash: null,
       plan: null,
       expectedShots: null,
@@ -195,9 +182,7 @@ export function resolvePackageLookPlan(options: {
   } catch (err) {
     return {
       kind: "invalid",
-      lookPath,
       lookHash,
-      cutPath,
       cutHash,
       plan: null,
       expectedShots: null,
@@ -208,9 +193,7 @@ export function resolvePackageLookPlan(options: {
   if (!parsedCut.success) {
     return {
       kind: "invalid",
-      lookPath,
       lookHash,
-      cutPath,
       cutHash,
       plan: null,
       expectedShots: null,
@@ -222,9 +205,7 @@ export function resolvePackageLookPlan(options: {
   if (!longFilm) {
     return {
       kind: "stale-cut",
-      lookPath,
       lookHash,
-      cutPath,
       cutHash,
       plan: null,
       expectedShots: null,
@@ -263,9 +244,7 @@ export function resolvePackageLookPlan(options: {
   if (staleReasons.length) {
     return {
       kind: "stale-cut",
-      lookPath,
       lookHash,
-      cutPath,
       cutHash,
       plan: null,
       expectedShots: null,
@@ -277,12 +256,9 @@ export function resolvePackageLookPlan(options: {
   const keptPlan = lookPlanForKeptShots(longLook, dropped);
   return {
     kind: "kept-from-cut",
-    lookPath,
     lookHash,
-    cutPath,
     cutHash,
     plan: keptPlan,
     expectedShots: keptPlan.shots.length,
-    droppedShots: [...dropped],
   };
 }

@@ -37,8 +37,6 @@ export interface ExecutionContext {
   stage(name: string): void;
   /** Appends a structured line to the task log. */
   log(event: string, data?: Record<string, unknown>): void;
-  /** Receives the renderer's progress output. */
-  onOutput(text: string): void;
 }
 
 /** What an executor returns: the finished file, and the sidecar that describes it. */
@@ -51,7 +49,6 @@ export type Executor = (context: ExecutionContext) => Promise<ExecutionResult>;
 
 /** Raised into the executor when the queue no longer honours the lease. */
 export class LeaseLostError extends Error {
-  /** Names the task whose lease was lost. */
   constructor(taskId: Digest) {
     super(`LEASE_LOST: the lease on task ${taskId.slice(0, 12)} is gone`);
     this.name = "LeaseLostError";
@@ -60,18 +57,15 @@ export class LeaseLostError extends Error {
 
 /** Raised into the executor when the task passes its disk or memory budget. */
 export class BudgetExceededError extends Error {
-  readonly kind: "disk" | "memory";
   /** Says which budget and by how much. */
   constructor(kind: "disk" | "memory", used: number, budget: number) {
     super(`TASK_${kind.toUpperCase()}_BUDGET: the task used ${(used / 1024 ** 2).toFixed(0)} MiB of ${kind} and its budget is ${(budget / 1024 ** 2).toFixed(0)} MiB`);
     this.name = "BudgetExceededError";
-    this.kind = kind;
   }
 }
 
 /** Raised into the executor when the worker is told to stop now. */
 export class WorkerStoppedError extends Error {
-  /** Marks a deliberate stop. */
   constructor() {
     super("WORKER_STOPPED: the worker is shutting down");
     this.name = "WorkerStoppedError";
@@ -100,7 +94,6 @@ export interface WorkerOptions {
   /** How long to stop leasing after a task hit the disk reserve. */
   diskPauseMs?: number;
   now?: () => number;
-  sleep?: (ms: number) => Promise<void>;
   statfs?: StatFs;
   freeMemory?: () => number;
   sampleMemory?: () => number;
@@ -133,7 +126,6 @@ function defaultSleep(ms: number): Promise<void> {
 export function createWorker(options: WorkerOptions) {
   const { id, queue, store, cache, workRoot, executor } = options;
   const now = options.now ?? Date.now;
-  const sleep = options.sleep ?? defaultSleep;
   const leaseMs = options.leaseMs ?? 60_000;
   const heartbeatMs = options.heartbeatMs ?? Math.max(50, Math.floor(leaseMs / 3));
   const pollMs = options.pollMs ?? 500;
@@ -152,7 +144,6 @@ export function createWorker(options: WorkerOptions) {
   let stopping = false;
   let running: AbortController | undefined;
   let currentDir: string | undefined;
-  let tasksRun = 0;
 
   /** Reports a notable worker event. */
   const event = (line: string): void => options.onEvent?.(`[worker ${id}] ${line}`);
@@ -283,7 +274,7 @@ export function createWorker(options: WorkerOptions) {
       sample();
       controller.signal.throwIfAborted();
       stage("preparing");
-      const execution = await executor({ task, attempt: token.attempt, attemptDir, inputs: fetched.inputs, signal: controller.signal, stage, log, onOutput: () => {} });
+      const execution = await executor({ task, attempt: token.attempt, attemptDir, inputs: fetched.inputs, signal: controller.signal, stage, log });
       sample();
       controller.signal.throwIfAborted();
       stage("promoting");
@@ -354,7 +345,6 @@ export function createWorker(options: WorkerOptions) {
       const bytes = directoryBytes(attemptDir);
       fs.rmSync(attemptDir, { recursive: true, force: true, maxRetries: 3 });
       currentDir = undefined;
-      tasksRun++;
       cache.evict();
       log("attempt_cleaned", { tempBytesRemoved: bytes, tempBytesLeft: directoryBytes(attemptDir), peakDiskBytes: peakDisk, peakMemoryBytes: peakMemory });
       await lineChain;
@@ -398,7 +388,7 @@ export function createWorker(options: WorkerOptions) {
         } catch (error) {
           event(`pass failed: ${error instanceof Error ? error.message : String(error)}`);
         }
-        if (step === null || step.kind === "idle" || step.kind === "paused") await sleep(pollMs);
+        if (step === null || step.kind === "idle" || step.kind === "paused") await defaultSleep(pollMs);
         if (now() - lastSweep > sweepMs) {
           lastSweep = now();
           await tidy();
@@ -418,11 +408,6 @@ export function createWorker(options: WorkerOptions) {
       stopping = true;
       fs.rmSync(workerDir, { recursive: true, force: true, maxRetries: 3 });
       await queue.stopWorker(id).catch((error) => console.warn(`[Farm] Could not deregister ${id}`, error));
-    },
-
-    /** How many tasks this worker has run, for tests and logs. */
-    get tasksRun(): number {
-      return tasksRun;
     },
   };
 }

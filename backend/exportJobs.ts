@@ -15,7 +15,6 @@ import {
 import { createNativeRenderer } from "./nativeRenderer";
 import type { RenderProcessDeps } from "./renderProcess";
 import type { MasterResult } from "./masterAudio";
-export type { ExportStatus, ExportJobSnapshot } from "./exportJobTypes";
 
 export interface ExportJobInput {
   film: Film;
@@ -30,13 +29,10 @@ export interface ExportJobInput {
   deliver?: boolean;
   prepare?: (film: Film) => Promise<Film>;
   onMaster?: (master: MasterResult, film: Film) => string | void;
-  /** Runs once after the final export file is atomically published (never on cancel or failure). */
-  onDone?: () => void | Promise<void>;
   cleanup?: () => void;
 }
 
 export interface ExportJobDeps extends RenderProcessDeps {
-  now?: () => number;
   renderer?: () => Renderer;
   services?: Partial<RenderServices>;
 }
@@ -78,7 +74,6 @@ export function progressFraction(
 /** Creates the studio registry; all preparation, cancellation and terminal-state ownership live in RenderJob. */
 export function createExportJobs(deps: ExportJobDeps = {}) {
   const jobs = new Map<string, Job>();
-  const now = deps.now ?? Date.now;
   let counter = 0;
 
   /** Finds the export still in flight for the studio's existing busy response. */
@@ -93,7 +88,7 @@ export function createExportJobs(deps: ExportJobDeps = {}) {
       const running = active();
       if (running) return { job: { ...running.snapshot }, busy: true };
       const snapshot: ExportJobSnapshot = {
-        id: `exp-${now().toString(36)}-${(counter++).toString(36)}`,
+        id: `exp-${Date.now().toString(36)}-${(counter++).toString(36)}`,
         filmId: input.filmId,
         format: input.format,
         filmTitle: input.filmTitle,
@@ -105,7 +100,7 @@ export function createExportJobs(deps: ExportJobDeps = {}) {
         encodedFrames: 0,
         totalFrames: 0,
         filename: input.filename,
-        startedAt: now(),
+        startedAt: Date.now(),
       };
       let pending = "";
       /** Updates progress only from complete renderer output lines. */
@@ -161,20 +156,11 @@ export function createExportJobs(deps: ExportJobDeps = {}) {
                   ? "finishing"
                   : state;
             if (["done", "failed", "cancelled"].includes(state))
-              snapshot.finishedAt = now();
+              snapshot.finishedAt = Date.now();
             if (state === "done") {
               read(pending);
               snapshot.progress = 1;
               snapshot.downloadUrl = input.downloadUrl;
-              const warnHookFailure = (error: unknown) =>
-                console.warn(
-                  `[export] post-export hook failed: ${error instanceof Error ? error.message : String(error)}`,
-                );
-              try {
-                void Promise.resolve(input.onDone?.()).catch(warnHookFailure);
-              } catch (error) {
-                warnHookFailure(error);
-              }
             }
           },
         },
@@ -234,5 +220,3 @@ export function createExportJobs(deps: ExportJobDeps = {}) {
     },
   };
 }
-
-export type ExportJobs = ReturnType<typeof createExportJobs>;

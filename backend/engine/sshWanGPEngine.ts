@@ -135,7 +135,7 @@ function quoteRemote(p: string): string {
 }
 
 /** rsync a remote path (file or dir) into a local directory. */
-async function rsyncBack(remotePath: string, localDir: string): Promise<string> {
+async function rsyncBack(remotePath: string, localDir: string): Promise<void> {
   await fs.mkdir(localDir, { recursive: true });
   const res = await runTransfer(
     "rsync",
@@ -150,7 +150,6 @@ async function rsyncBack(remotePath: string, localDir: string): Promise<string> 
     600,
   );
   if (res.code !== 0) throw new Error(`rsync failed:\n${clean(res.out)}`);
-  return localDir;
 }
 
 /** Turn a VideoJobSpec into a concrete WanGP settings JSON object. */
@@ -204,13 +203,13 @@ export class SshWanGPEngine implements VideoEngine {
     const [logPart, mp4Part] = log.out.split(/^---$/m);
     if (mp4Part && mp4Part.trim()) return { state: "done", progress: 1 };
     if (/Queue completed/i.test(logPart)) return { state: "done", progress: 1 };
-    if (!alive && !/Queue completed/i.test(logPart)) {
+    if (!alive) {
       return { state: "failed", error: `render session ended without success; log tail:\n${logPart.slice(-800)}` };
     }
     // Progress: last "[N/M]" step marker in the denoise log, if any.
     const step = [...logPart.matchAll(/\[(\d+)\/(\d+)\]/g)].pop();
     const progress = step ? Math.min(0.99, Number(step[1]) / Number(step[2])) : undefined;
-    return { state: alive ? "running" : "queued", progress };
+    return { state: "running", progress };
   }
 
   /** rsync the finished clip back and return nothing; throws if no mp4 exists. */

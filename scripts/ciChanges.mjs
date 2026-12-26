@@ -73,9 +73,20 @@ function isDependencyFile(file) {
   );
 }
 
-// Checks if a changed file touches security-sensitive server routes in editor.
+// Server route files of the Studio, where a mistake can expose the local server.
+const SECURITY_SENSITIVE_FILES = [
+  "editor/vite.config.ts",
+  "backend/preview/previewRoutes.ts",
+  "backend/preview/cinemaRoutes.ts",
+  "backend/preview/voiceBoothRoutes.ts",
+  "backend/youtube/routes.ts",
+  "backend/studioChat/routes.ts",
+  "backend/agentRun/mcpRoute.ts",
+];
+
+// Checks if a changed file touches security-sensitive server routes: the files above and everything under backend/server/.
 function isSecuritySensitiveFile(file) {
-  return file === "editor/vite.config.ts";
+  return SECURITY_SENSITIVE_FILES.includes(file) || file.startsWith("backend/server/");
 }
 
 // Checks if a changed file is documentation only.
@@ -150,7 +161,7 @@ export function computeRisk({ event, files, error, threshold = MAX_FILES_THRESHO
 
   const securityFiles = files.filter(isSecuritySensitiveFile);
   if (securityFiles.length > 0) {
-    highReasons.push("touches security-sensitive server routes in editor/vite.config.ts");
+    highReasons.push(`touches security-sensitive server routes (${securityFiles.slice(0, 2).join(", ")}${securityFiles.length > 2 ? `, +${securityFiles.length - 2} more` : ""})`);
   }
 
   if (highReasons.length > 0) {

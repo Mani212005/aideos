@@ -61,7 +61,8 @@ function db(meanSquare: number): number {
 }
 
 // The Pearson correlation of two equally long series.
-function pearson(x: ArrayLike<number>, y: ArrayLike<number>, n = Math.min(x.length, y.length)): number {
+function pearson(x: ArrayLike<number>, y: ArrayLike<number>): number {
+  const n = Math.min(x.length, y.length);
   let sx = 0, sy = 0, sxy = 0, sxx = 0, syy = 0;
   for (let i = 0; i < n; i++) {
     const a = x[i];

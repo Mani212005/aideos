@@ -1,7 +1,7 @@
 /**
- * File Description: The `aideos assets` commands. `add` takes video and image files into a film package as assets (original, master, sound, poster, contact sheet, proxy and record; `--rights <class>` notes their rights, and `blocked` keeps them out of every film), `rights` declares or shows the rights of one asset (the rights log), `list` prints the asset cards, and `retire` takes an asset out of use without deleting any file. A refusal prints its reason and the command exits 1 when any file was refused.
+ * File Description: The `aideos assets` commands. `add` takes video and image files into a film package as assets (original, master, sound, poster, contact sheet, proxy and record; `--rights <class>` notes their rights, and `blocked` keeps them out of every film), `rights` declares or shows the rights of one asset (the rights log), `list` prints the asset cards, `retire` takes an asset out of use without deleting any file, `tag` finds scene cuts and (only after previews are turned on) has the preview sheet described, `consent` records the faces consent note, and `previews` shows or sets the switch for sending preview sheets to Google Gemini. A refusal prints its reason and the command exits 1 when any file was refused.
  * Inputs and outputs: a film id, file paths or an asset id -> assets under videos/<film>/assets/, lines on stdout (or JSON with --json).
- * Used by: backend/cli.ts (registerAssetCommands), bin/aideos (`aideos assets add|list|retire`), backend/clips/commands.ts (callerDirectory).
+ * Used by: backend/cli.ts (registerAssetCommands), bin/aideos (`aideos assets add|list|retire|rights|tag|consent|previews`), backend/clips/commands.ts (callerDirectory).
  */
 
 import path from "node:path";
@@ -11,11 +11,12 @@ import { callerWorkingDirectory } from "../paths";
 import { AssetRefusal, formatBytes } from "./limits";
 import type { RightsDeclaration, RightsEntry } from "./rights";
 import { GREEN_BASES, type AssetRecord } from "./schema";
+import { currentFacesConsent, currentVision } from "./vision";
 
 /** Loads the asset store and rights modules only when an assets command runs, so every other command starts without them. */
 async function loadAssets() {
-  const [pkg, rights, outputs, store] = await Promise.all([import("./package"), import("./rights"), import("./rightsOutputs"), import("./store")]);
-  return { ...pkg, ...rights, ...outputs, ...store };
+  const [pkg, rights, outputs, store, tagging, setting] = await Promise.all([import("./package"), import("./rights"), import("./rightsOutputs"), import("./store"), import("./tagging"), import("./previewSetting")]);
+  return { ...pkg, ...rights, ...outputs, ...store, ...tagging, ...setting };
 }
 
 /** One line of an asset card: id, kind, size, length, sound and state. */
@@ -24,6 +25,25 @@ export function describeAsset(record: AssetRecord): string {
   const length = record.kind === "video" ? `${record.master.durationSec.toFixed(1)}s ${record.master.fps}fps` : "still";
   const sound = record.kind === "video" ? (record.audio.present ? `sound ${record.audio.lufs === null ? "silent" : `${record.audio.lufs} LUFS`}` : "no sound") : "";
   return [record.id, record.kind, size, length, sound, formatBytes(record.bytes), `rights ${record.rights.class}`, record.retired ? "retired" : "", `"${record.originalName}"`].filter(Boolean).join("  ");
+}
+
+/** The tagging lines of an asset card: cuts, the model's description, faces and the consent note. */
+function describeTags(record: AssetRecord): string[] {
+  const lines: string[] = [];
+  if (record.cutScan) lines.push(`  cuts: ${record.cuts.length === 0 ? "none" : record.cuts.map((cut) => `${cut}s`).join(", ")} (${record.segments.length} segment${record.segments.length === 1 ? "" : "s"})`);
+  const v = currentVision(record);
+  if (v) {
+    lines.push(`  description (model-written${v.reusedFrom ? `, copied from ${v.reusedFrom.film}` : ""}): ${v.description}`);
+    if (record.tags.length > 0) lines.push(`  tags: ${record.tags.join(", ")}`);
+    const extras = [v.onScreenText.present ? `on-screen text "${v.onScreenText.text}"` : "", v.screen ? "shows a screen" : "", v.logos.length ? `logos ${v.logos.join(", ")}` : ""].filter(Boolean);
+    if (extras.length) lines.push(`  ${extras.join("; ")}`);
+    if (v.faces > 0) {
+      const note = currentFacesConsent(record);
+      const consent = note ? `consent note by ${note.by}: "${note.note}"` : "NO consent note yet: this clip cannot be used until one is written";
+      lines.push(`  faces: ${v.faces}; ${consent}`);
+    } else lines.push("  faces: none seen");
+  } else if (record.visionAttempt) lines.push(`  description: the last send failed (${record.visionAttempt.error})`);
+  return lines;
 }
 
 /** The options the rights flags set, as commander hands them over. */
@@ -169,7 +189,10 @@ export function registerAssetCommands(program: Command): void {
         const { assets, problems } = listAssets(writablePackageDir(film), { includeRetired: options.all });
         if (options.json) console.log(JSON.stringify({ assets, problems }, null, 2));
         else {
-          for (const asset of assets) console.log(describeAsset(asset));
+          for (const asset of assets) {
+            console.log(describeAsset(asset));
+            for (const line of describeTags(asset)) console.log(line);
+          }
           for (const problem of problems) console.error(`problem: ${problem}`);
           if (assets.length === 0) console.log(`no assets in ${film}`);
         }
@@ -179,6 +202,86 @@ export function registerAssetCommands(program: Command): void {
         console.error(`refused: ${error.message}`);
         process.exitCode = 1;
       }
+    });
+
+  program
+    .command("assets-tag")
+    .description("Tag a film's assets: find scene cuts and segments (local, always) and, only while previews are on, send each clip's small preview sheet (up to 12 stills, never the video or its sound) to Google Gemini to describe it. A clip already described is never sent again")
+    .argument("<film>", "film id under videos/")
+    .argument("[assetIds...]", "the assets to tag (default: every asset in use)")
+    .option("--no-previews", "find cuts only and send nothing, whatever the previews switch says")
+    .option("--retry", "send again a clip whose last send failed")
+    .option("--json", "print one JSON result per asset")
+    .action(async (film: string, assetIds: string[], options: { previews?: boolean; retry?: boolean; json?: boolean }) => {
+      const { listAssets, readPreviewSetting, tagAsset, writablePackageDir } = await loadAssets();
+      let failed = 0;
+      try {
+        const pkg = writablePackageDir(film);
+        const ids = assetIds.length > 0 ? assetIds : listAssets(pkg).assets.map((asset) => asset.id);
+        if (ids.length === 0) console.log(`no assets in ${film}`);
+        const setting = readPreviewSetting();
+        if (options.previews !== false && setting.allowed && !options.json) console.log("Previews are on: a sheet of small stills from each clip not yet described is sent to Google Gemini (never the video or its sound). Turn this off with: aideos assets previews off");
+        for (const id of ids) {
+          try {
+            const outcome = await tagAsset(pkg, id, { previews: options.previews === false ? false : undefined, retry: options.retry, onWait: options.json ? undefined : () => console.log(`${id}  waiting: another run (the Studio or another command) is tagging this file`) });
+            if (options.json) console.log(JSON.stringify({ asset: id, ok: true, cuts: outcome.cuts, vision: outcome.vision, sent: outcome.sent, error: outcome.error, record: outcome.record }));
+            else {
+              const sheet = outcome.sent ? `one ${outcome.sent.width}x${outcome.sent.height} sheet of ${outcome.sent.tiles} stills (${Math.round(outcome.sent.bytes / 1024)} KB)` : "";
+              const sent = !outcome.sent ? "sent nothing" : outcome.vision === "failed" ? `handed ${sheet} to the vision client; no description came back` : `sent ${sheet}`;
+              console.log(`${id}  cuts ${outcome.cuts}, description ${outcome.vision}: ${sent}${outcome.error ? ` (${outcome.error})` : ""}`);
+              for (const line of describeTags(outcome.record)) console.log(line);
+            }
+            if (outcome.vision === "failed") failed += 1;
+          } catch (error) {
+            if (!(error instanceof AssetRefusal)) throw error;
+            failed += 1;
+            if (options.json) console.log(JSON.stringify({ asset: id, ok: false, code: error.code, reason: error.message }));
+            else console.error(`refused  ${id}: ${error.message}`);
+          }
+        }
+      } catch (error) {
+        if (!(error instanceof AssetRefusal)) throw error;
+        console.error(`refused: ${error.message}`);
+        failed += 1;
+      }
+      if (failed > 0) process.exitCode = 1;
+    });
+
+  program
+    .command("assets-consent")
+    .description("Record the consent note an asset needs when its previews show faces: that the people shown agreed to be in this film, or that the face is your own. Until it exists the rights gate refuses the asset")
+    .argument("<film>", "film id under videos/")
+    .argument("<assetId>", "the asset id, a- and 12 hex digits")
+    .requiredOption("--note <text>", "the consent note, one line")
+    .option("--by <name>", "who writes it (default: the operating system user)")
+    .action(async (film: string, assetId: string, options: { note: string; by?: string }) => {
+      const { recordFacesConsent, writablePackageDir } = await loadAssets();
+      try {
+        const record = recordFacesConsent(writablePackageDir(film), assetId, options.note, options.by);
+        console.log(`consent noted  ${describeAsset(record)}`);
+        for (const line of describeTags(record)) console.log(line);
+      } catch (error) {
+        if (!(error instanceof AssetRefusal)) throw error;
+        console.error(`refused: ${error.message}`);
+        process.exitCode = 1;
+      }
+    });
+
+  program
+    .command("assets-previews")
+    .description("Show or set the switch for sending a sheet of small stills from each clip to Google Gemini (off by default). Off sends nothing")
+    .argument("[state]", "on or off (omit to show the current state)")
+    .action(async (state: string | undefined) => {
+      const { PREVIEWS_NOTICE, previewSettingPath, readPreviewSetting, writePreviewSetting } = await loadAssets();
+      if (state !== undefined && state !== "on" && state !== "off") {
+        console.error(`refused: "${state}" is not on or off`);
+        process.exitCode = 1;
+        return;
+      }
+      const setting = state === undefined ? readPreviewSetting() : writePreviewSetting(state === "on", "cli");
+      const how = setting.source === "default" ? "default, off until you turn it on" : setting.source === "unreadable" ? `the setting file ${previewSettingPath()} cannot be read, so previews are off` : `set by ${setting.changedBy} on ${setting.changedAt}`;
+      console.log(`previews ${setting.allowed ? "on" : "off"} (${how})`);
+      console.log(PREVIEWS_NOTICE);
     });
 
   program

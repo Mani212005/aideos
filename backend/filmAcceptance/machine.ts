@@ -85,14 +85,9 @@ export type AcceptanceEvent =
 
 /** Thrown when an event cannot happen in the record's state: a caller bug or a record that lost its evidence. */
 export class ImpossibleTransitionError extends Error {
-  readonly state: AcceptanceState;
-  readonly event: AcceptanceEvent["type"];
-
   constructor(state: AcceptanceState, event: AcceptanceEvent["type"], reason: string) {
     super(`impossible acceptance transition: ${event} while ${state}: ${reason}`);
     this.name = "ImpossibleTransitionError";
-    this.state = state;
-    this.event = event;
   }
 }
 

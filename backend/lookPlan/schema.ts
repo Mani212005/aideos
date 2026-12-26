@@ -54,7 +54,6 @@ export const lookChangeSchema = z.object({
   state: z.string().min(1).optional().describe("what is different once the change is done"),
   magnitude: z.enum(["major", "moderate", "minor"]).optional(),
 });
-export type LookChange = z.infer<typeof lookChangeSchema>;
 
 /** A member of the cast of objects that lives on the stage and carries over across beats. */
 export const lookCastItemSchema = z.object({
@@ -63,7 +62,6 @@ export const lookCastItemSchema = z.object({
   enters: z.string().min(1),
   changes: z.array(lookChangeSchema).default([]),
 });
-export type LookCastItem = z.infer<typeof lookCastItemSchema>;
 
 /** A camera pose cue in the look plan. */
 export const lookCameraPoseSchema = z.object({
@@ -72,7 +70,6 @@ export const lookCameraPoseSchema = z.object({
   why: z.string().min(1),
   focus: z.string().regex(/^[a-z0-9-]+$/).optional().describe("cast id this pose frames"),
 });
-export type LookCameraPose = z.infer<typeof lookCameraPoseSchema>;
 
 /** Captions configuration in the look plan. */
 export const lookCaptionsSchema = z.object({

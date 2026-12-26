@@ -18,6 +18,9 @@ Commands:
   assets-add [options] <film> <files...>              Add video and image files to a film as assets: the original is kept byte for byte, with a clean master, sound, poster, contact sheet, proxy and record. They need no rights declaration to render; --rights blocked keeps one out
   assets-rights [options] <film> <assetId>            Declare or show the rights of one asset. With --rights it appends a line to the rights log (who, when, why); without it, it prints the asset's rights history. Only an asset marked blocked is kept out of a film
   assets-list [options] <film>                        List a film's assets (the cards the director reads); retired assets only with --all
+  assets-tag [options] <film> [assetIds...]           Tag a film's assets: find scene cuts and segments (local, always) and, only while previews are on, send each clip's small preview sheet (up to 12 stills, never the video or its sound) to Google Gemini to describe it. A clip already described is never sent again
+  assets-consent [options] <film> <assetId>           Record the consent note an asset needs when its previews show faces: that the people shown agreed to be in this film, or that the face is your own. Until it exists the rights gate refuses the asset
+  assets-previews [state]                             Show or set the switch for sending a sheet of small stills from each clip to Google Gemini (off by default). Off sends nothing
   assets-retire <film> <assetId>                      Take an asset out of use: sets retired in its record and deletes nothing
   clips-add [options] <film> <shot> <file>            Store a video clip the connected agent made with its own tool as one take of a shot, with its prompt, tool, model and seed; the file is kept byte for byte
   clips-list [options] <film> [shot]                  List the takes of each shot (Try 1, Try 2, Final) with the pinned one marked

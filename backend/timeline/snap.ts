@@ -86,7 +86,6 @@ export function collectSnapTargets(
         targets.push({ timeSec: startSec, type: "boundary", sourceId: clip.id, label: `${clip.id} start` });
         targets.push({ timeSec: endSec, type: "boundary", sourceId: clip.id, label: `${clip.id} cut` });
       }
-      accumulated = Math.max(accumulated, endSec);
     }
   } else if (Array.isArray(film.shots)) {
     for (const shot of film.shots) {

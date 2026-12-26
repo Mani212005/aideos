@@ -119,8 +119,6 @@ export class PronunciationAsrUnavailableError extends Error {
 
 /**
  * Standing pronunciation lexicon for names and other terms with known pronunciation issues.
- * Seeded from the 2026-11-28 distillation script (OpenAI, Anthropic, DeepSeek, Llama, Codex, Epoch AI,
- * GPUs, H100, H800, 405B, DeepSeek-R1, DeepSeek-V3) and Riemann facts (Riemann, Euler, Dirichlet, Gauss, zeta).
  */
 export const DEFAULT_PRONUNCIATION_LEXICON: readonly PronunciationEntry[] = [
   {
@@ -432,7 +430,6 @@ const TRANSCRIBE_TIMEOUT_MS = 30 * 60_000;
 
 export { stripSpokenMarkup };
 
-// Escapes regex metacharacters in a literal lexicon entry.
 function escapeRegex(literal: string): string {
   return literal.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
@@ -443,7 +440,6 @@ export function normalizeForPronunciation(text: string): string {
     .replace(/[\u2018\u2019]/g, "'")
     .replace(/'s\b/g, "")
     .replace(/[^a-z0-9]+/g, " ")
-    .replace(/\s+/g, " ")
     .trim();
 }
 
@@ -628,16 +624,6 @@ export function verifyPronunciationTranscript(
   method = "local offline speech recognition (no audio output on headless host)",
 ): PronunciationCheckReport {
   const expected = countLexiconTermsInScript(scriptText, lexicon);
-  if (expected.length === 0) {
-    return {
-      status: "passed",
-      method,
-      transcript: transcriptText,
-      terms: [],
-      failures: [],
-    };
-  }
-
   const normalizedTranscript = normalizeForPronunciation(transcriptText);
   const normalizedScript = normalizeForPronunciation(stripSpokenMarkup(scriptText));
   const possessiveExpected = new Map(expected.map(({ entry, possessiveCount }) => [entry, possessiveCount]));

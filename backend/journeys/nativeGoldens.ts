@@ -25,8 +25,8 @@ export const JOURNEY_GOLDEN_ROOT = path.resolve(__dirname, "goldens");
 const cleared = new Set<string>();
 
 /** Whether this run rewrites the goldens instead of comparing against them. */
-export function nativeGoldenUpdate(env: NodeJS.ProcessEnv = process.env): boolean {
-  return env.AIDEOS_NATIVE_GOLDEN_UPDATE === "1";
+export function nativeGoldenUpdate(): boolean {
+  return process.env.AIDEOS_NATIVE_GOLDEN_UPDATE === "1";
 }
 
 /**

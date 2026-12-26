@@ -41,7 +41,6 @@ export interface RoundDeps {
   onProgress: (message: string) => void;
 }
 
-// The real tools.
 export function realRoundDeps(onProgress: (message: string) => void): RoundDeps {
   return {
     render: (slug, format) => {
@@ -55,11 +54,6 @@ export function realRoundDeps(onProgress: (message: string) => void): RoundDeps 
     still: extractStill,
     onProgress,
   };
-}
-
-// SHA-256 of a file that must exist.
-function hashFile(file: string): string {
-  return hashBytes(fs.readFileSync(file));
 }
 
 // Feeds a saved round record to the acceptance machine as the render and measured events it stands for.
@@ -101,7 +95,7 @@ export function readConfig(slug: string): AllCheckConfig {
 }
 
 // The highest round number that has a folder, or 0.
-export function latestRound(slug: string): number {
+function latestRound(slug: string): number {
   const dir = allCheckDir(slug);
   if (!fs.existsSync(dir)) return 0;
   return fs
@@ -224,7 +218,7 @@ export async function runFormatRound(req: RoundRequest, round: number, _config: 
   const renderSidecar = `${rendered}.render.json`;
   if (fs.existsSync(renderSidecar)) fs.copyFileSync(renderSidecar, `${videoPath}.render.json`);
   else fs.rmSync(`${videoPath}.render.json`, { force: true });
-  const filmHash = hashFile(filmFile);
+  const filmHash = hashBytes(fs.readFileSync(filmFile));
 
   const wordsFile = inputs.words;
   const measuredDir = path.join(dir, `${format}-measured`);
