@@ -22,6 +22,7 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import "../testSupport/fixtureVideosDir";
 import { answerFixtureVision } from "../testSupport/fixtureProduction";
 import { environment } from "../env";
+import { encodeWav } from "../pcm";
 import { initChannelProfile, resolveChannelDefaults } from "../channels/store";
 import { createProfileFromTemplate } from "../channels/templates/index";
 import { createMcpServer } from "../mcp/server";
@@ -190,27 +191,6 @@ test("audit F8: a channel's default lens is never the always-throwing miniature-
   });
 });
 
-// Writes a short silent 16-bit mono WAV, standing in for the narration aideos produce synthesizes.
-function writeSilentWav(file: string, seconds: number): void {
-  const rate = 8000;
-  const data = Buffer.alloc(Math.round(seconds * rate) * 2);
-  const header = Buffer.alloc(44);
-  header.write("RIFF", 0);
-  header.writeUInt32LE(36 + data.length, 4);
-  header.write("WAVEfmt ", 8);
-  header.writeUInt32LE(16, 16);
-  header.writeUInt16LE(1, 20);
-  header.writeUInt16LE(1, 22);
-  header.writeUInt32LE(rate, 24);
-  header.writeUInt32LE(rate * 2, 28);
-  header.writeUInt16LE(2, 32);
-  header.writeUInt16LE(16, 34);
-  header.write("data", 36);
-  header.writeUInt32LE(data.length, 40);
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(file, Buffer.concat([header, data]));
-}
-
 test("owner decision 2026-12-25: an approved custom track is the only music file a run may use", async () => {
   await withChannel(async (channel) => withFilm(async (slug) => {
     assert.throws(() => proposeFilmApproval(slug, channel, "canvas-smooth-dark", "custom-track"), /needs a music file/);
@@ -267,7 +247,7 @@ test("owner decision 2026-12-25: aideos produce binds an approved canvas-smooth-
     const proposed = proposeFilmApproval(slug, channel, "canvas-smooth-dark", "engine-score");
     stampOwnerApproval(slug, proposed.revision, "owner");
     const voiceover = path.join(packageDir(slug), "voiceover.wav");
-    writeSilentWav(voiceover, 10.9);
+    fs.writeFileSync(voiceover, encodeWav(new Float32Array(Math.round(10.9 * 8000)), 8000));
     const built = buildFilmFromAudioResult("Approval Test", {
       segments: [
         { text: "A cache keeps useful data close.", duration: 3.0, startOffset: 0, words: [], utterances: [] },
