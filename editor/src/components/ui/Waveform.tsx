@@ -5,7 +5,6 @@
  */
 
 import { useMemo } from "react";
-import { cn } from "./cn";
 
 export interface WaveformProps {
   /** Normalised amplitude peaks in the range 0 to 1. */
@@ -13,13 +12,10 @@ export interface WaveformProps {
   /** Width in CSS pixels the waveform must fill. */
   width: number;
   height: number;
-  /** Stroke colour token for the waveform body. */
-  color?: string;
-  className?: string;
 }
 
 /** Mirrored amplitude waveform drawn as a single filled path, for audio clip bodies. */
-export function Waveform({ peaks, width, height, color = "var(--nb-select)", className }: WaveformProps) {
+export function Waveform({ peaks, width, height }: WaveformProps) {
   const path = useMemo(() => {
     if (peaks.length === 0 || width <= 0) return "";
     const mid = height / 2;
@@ -39,15 +35,15 @@ export function Waveform({ peaks, width, height, color = "var(--nb-select)", cla
 
   return (
     <svg
-      className={cn("pointer-events-none block", className)}
+      className="pointer-events-none block"
       width={width}
       height={height}
       viewBox={`0 0 ${width} ${height}`}
       preserveAspectRatio="none"
       aria-hidden
     >
-      <path d={path} fill={color} fillOpacity={0.55} />
-      <line x1={0} y1={height / 2} x2={width} y2={height / 2} stroke={color} strokeOpacity={0.35} strokeWidth={1} />
+      <path d={path} fill="var(--nb-select)" fillOpacity={0.55} />
+      <line x1={0} y1={height / 2} x2={width} y2={height / 2} stroke="var(--nb-select)" strokeOpacity={0.35} strokeWidth={1} />
     </svg>
   );
 }

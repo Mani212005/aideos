@@ -122,7 +122,8 @@ const FAKE_ACP_AGENT = `#!${process.execPath}${FAKE_ACP_BODY}`;
 
 // A runner with stand-in agents on PATH and the real MCP endpoint on a loopback port.
 async function harness(t: test.TestContext, agents: string[] = ["claude", "agy", "opencode"]) {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), "agent-run-"));
+  // The real path: macOS links /var to /private/var, and a started agent reports its folder by the real one.
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "agent-run-")));
   const bin = path.join(root, "bin");
   fs.mkdirSync(bin);
   for (const name of agents) fs.writeFileSync(path.join(bin, name), name === "agy" ? FAKE_ACP_AGENT : FAKE_AGENT, { mode: 0o755 });

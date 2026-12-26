@@ -22,7 +22,6 @@ export interface FilmTaskRequest {
   rendererVersion: string;
   owner: string;
   priorityClass: PriorityClass;
-  maxAttempts?: number;
 }
 
 /** Stores the IR, the package files and the film snapshot, and returns the spec and payload that name them. */
@@ -52,7 +51,6 @@ export async function submitFilmTask(deps: { queue: TaskQueue; store: ObjectStor
       payload: staged.payload,
       owner: request.owner,
       priorityClass: request.priorityClass,
-      maxAttempts: request.maxAttempts,
       isResultValid: (result) => deps.store.has(result.outputDigest),
     });
   };

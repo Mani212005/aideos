@@ -19,7 +19,6 @@ const HAVE_PYTHON = spawnSync("python3", ["--version"]).status === 0;
 type Channel = "dev" | "stable";
 
 interface Sandbox {
-  tmp: string;
   project: string;
   home: string;
   events: string;
@@ -80,7 +79,7 @@ function makeSandbox(tmp: string, channel: Channel): Sandbox {
 
   const env: NodeJS.ProcessEnv = { ...process.env, HOME: home, PATH: `${shims}:${process.env.PATH}`, NO_COLOR: "1" };
   delete env.TMUX;
-  return { tmp, project, home, events, session, env };
+  return { project, home, events, session, env };
 }
 
 // Runs fn with a fresh sandbox and removes it afterwards.

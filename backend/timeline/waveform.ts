@@ -1,10 +1,11 @@
 /**
  * File Description: PCM waveform peak extraction for Aideos audio clips.
  * Shells out to ffprobe and ffmpeg to reduce an audio file to normalised amplitude peaks for
- * the Studio server (/api/audio/peaks, asynchronously so the server event loop never stalls) and
- * offline tooling/tests. It lives apart from voiceover_engine.ts because it depends on Node
- * built-ins, and voiceover_engine.ts has to stay importable from the browser bundle. The editor
- * decodes waveforms in the browser as fallback (see editor/src/components/timeline/useAudioPeaks.ts).
+ * the Studio server (/api/audio/peaks, asynchronously so the server event loop never stalls, with at
+ * most PEAKS_DECODE_SLOTS decodes at once) and offline tooling/tests. It lives apart from
+ * voiceover_engine.ts because it depends on Node built-ins, and voiceover_engine.ts has to stay
+ * importable from the browser bundle. The editor decodes waveforms in the browser as fallback (see
+ * editor/src/components/timeline/useAudioPeaks.ts).
  * Inputs and outputs: audio file path and target peak count -> normalized peak amplitude array.
  * Used by: editor/vite.config.ts, backend/timeline/voiceover_editing.test.ts, backend/preview/previewParallel.test.ts.
  */
@@ -12,6 +13,7 @@
 import { execFile, spawn } from "node:child_process";
 import fs from "node:fs";
 import { promisify } from "node:util";
+import { createConcurrencyLimit } from "../concurrencyLimit";
 import { defaultTimeoutMs, execFileSyncBounded } from "../proc";
 
 const execFileAsync = promisify(execFile);
@@ -20,6 +22,9 @@ const execFileAsync = promisify(execFile);
 const MAX_PCM_BYTES = 50 * 1024 * 1024;
 /** Reported sample rate field kept identical for every waveform response. */
 const WAVEFORM_SAMPLE_RATE = 44100;
+/** Most async peak decodes (each one ffprobe plus one ffmpeg of up to MAX_PCM_BYTES) that run at once; the rest wait in order. */
+const PEAKS_DECODE_SLOTS = 2;
+const peaksDecodeLimit = createConcurrencyLimit(PEAKS_DECODE_SLOTS);
 
 export interface WaveformData {
   /** Normalised amplitude peaks in the range 0 to 1. */
@@ -138,6 +143,7 @@ export function extractAudioPeaks(audioFilePath: string, numPeaks = 100): Wavefo
 
 /**
  * Non-blocking twin of `extractAudioPeaks` for HTTP handlers so decoding long audio never stalls the server event loop.
+ * At most PEAKS_DECODE_SLOTS decodes run at once, so a timeline asking for many clips cannot start many ffmpeg processes together.
  * Produces byte-for-byte identical peaks, durationSec and sampleRate as `extractAudioPeaks`.
  */
 export async function extractAudioPeaksAsync(audioFilePath: string, numPeaks = 100): Promise<WaveformData> {
@@ -148,15 +154,21 @@ export async function extractAudioPeaksAsync(audioFilePath: string, numPeaks = 1
   }
 
   try {
-    const [probeResult, rawPcm] = await Promise.all([
-      execFileAsync(
-        "ffprobe",
-        ["-v", "error", "-show_entries", "format=duration", "-of", "default=noprint_wrappers=1:nokey=1", audioFilePath],
-        { encoding: "utf8", timeout: defaultTimeoutMs("ffprobe"), killSignal: "SIGKILL" },
-      ),
-      decodeU8PcmAsync(audioFilePath),
-    ]);
-    const durationSec = parseFloat(probeResult.stdout.trim()) || 10.0;
+    // allSettled keeps the slot until both processes have exited, even when one of them fails early.
+    const [probe, decode] = await peaksDecodeLimit(() =>
+      Promise.allSettled([
+        execFileAsync(
+          "ffprobe",
+          ["-v", "error", "-show_entries", "format=duration", "-of", "default=noprint_wrappers=1:nokey=1", audioFilePath],
+          { encoding: "utf8", timeout: defaultTimeoutMs("ffprobe"), killSignal: "SIGKILL" },
+        ),
+        decodeU8PcmAsync(audioFilePath),
+      ]),
+    );
+    if (probe.status === "rejected") throw probe.reason;
+    if (decode.status === "rejected") throw decode.reason;
+    const rawPcm = decode.value;
+    const durationSec = parseFloat(probe.value.stdout.trim()) || 10.0;
 
     return {
       peaks: computePeaksFromU8Pcm(rawPcm, numPeaks),

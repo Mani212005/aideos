@@ -88,7 +88,7 @@ export function findAssetUses(film: unknown, filmSlug: string): AssetUse[] {
     if (typeof value === "string") {
       const match = ASSET_PATH.exec(value);
       if (match) {
-        const slug = match[1] && isSafeId(match[1]) ? match[1] : filmSlug;
+        const slug = match[1] ?? filmSlug;
         uses.push({ assetId: match[2], slug, src: value, where, shotId, ...span(holder ?? {}) });
       } else if (BARE_ID.test(value) && packageHasAsset(filmSlug, value)) {
         uses.push({ assetId: value, slug: filmSlug, src: null, where, shotId, ...span(holder ?? {}) });
@@ -141,7 +141,7 @@ function placesOf(uses: readonly AssetUse[]): string {
 }
 
 /** Decides whether one asset may render, from its record, its file and the rights log. */
-function assessAsset(slug: string, assetId: string, uses: AssetUse[], logs: Map<string, { pkg: string; log: RightsLog }>): AssessedAsset {
+function assessAsset(slug: string, assetId: string, uses: AssetUse[], logs: Map<string, RightsLog>): AssessedAsset {
   const places = placesOf(uses);
   const refuse = (kind: RightsRefusalKind, message: string, base: Partial<AssessedAsset> = {}): AssessedAsset => ({
     assetId, slug, record: null, state: "unknown", entry: null, uses, ...base, refusal: { kind, message },
@@ -160,8 +160,8 @@ function assessAsset(slug: string, assetId: string, uses: AssetUse[], logs: Map<
   }
   if (!record) return refuse("missing", `Asset ${assetId} is used in ${places} but film "${slug}" holds no such asset. Add the file with aideos assets add ${slug} <file> or take it out of the film.`);
   const name = `${assetId} ("${record.originalName}")`;
-  if (!logs.has(slug)) logs.set(slug, { pkg, log: readRightsLog(pkg) });
-  const { log } = logs.get(slug) as { pkg: string; log: RightsLog };
+  if (!logs.has(slug)) logs.set(slug, readRightsLog(pkg));
+  const log = logs.get(slug) as RightsLog;
   // The log decides. The copy in asset.json is read only when the log cannot answer, so a damaged or lost log never turns a block into a pass.
   const entry = log.problem ? null : headEntry(log.entries, assetId);
   const state: RightsClass = entry?.class ?? (record.rights.class === "blocked" ? "blocked" : "unknown");
@@ -201,7 +201,7 @@ export function assessFilmRights(film: unknown): RightsAssessment {
   if (uses.length === 0) return { assets: [], refusals: [] };
   const grouped = new Map<string, AssetUse[]>();
   for (const use of uses) grouped.set(`${use.slug}\0${use.assetId}`, [...(grouped.get(`${use.slug}\0${use.assetId}`) ?? []), use]);
-  const logs = new Map<string, { pkg: string; log: RightsLog }>();
+  const logs = new Map<string, RightsLog>();
   const assets = [...grouped.values()].map((group) => assessAsset(group[0].slug, group[0].assetId, group, logs));
   return { assets, refusals: assets.flatMap((asset) => (asset.refusal ? [asset.refusal.message] : [])) };
 }

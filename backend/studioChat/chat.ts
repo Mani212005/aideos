@@ -1,0 +1,305 @@
+/**
+ * File Description: The Studio's film chat. A message goes to the coding agent the Studio runs, with the moment, the selection and the pictures; its words and steps are kept as they come; when it ends the film is compared with the copy taken before the message, and that comparison is what the panel shows as the change. Undo puts the film and its design back, unless the film was edited since. Follow-up messages continue the agent's own session, or bring the earlier messages along when it has none.
+ * Inputs and outputs: a film id and the owner's message, a stop or an undo -> the stored conversation, agent runs, and the film put back.
+ * Used by: backend/studioChat/routes.ts, backend/mcp/chatTools.ts, backend/studioChat/chat.test.ts.
+ */
+
+import crypto from "node:crypto";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { agentRunner, type AgentRunner, type RunConversation, type RunResult } from "../agentRun/runner";
+import { RUN_AGENT_LABEL, type RunAgent } from "../agentRun/agents";
+import type { RunEvent } from "../agentRun/driver";
+import { readFilm, readStoredFilm, undoFilm, type StoredFilm } from "../pipeline/filmStore";
+import { buildSvgSources } from "../scene/buildSvgSources";
+import { getVideosDir } from "../videoPackageLoader";
+import { describeChange } from "./changes";
+import { chatPrompt } from "./prompt";
+import { changedDrawings, forgetChat, readConversation, readDrawings, readSnapshot, restoreDesign, savePicture, takeSnapshot, writeConversation } from "./store";
+import type { ChatChange, ChatMessage, ChatMoment, ChatPicture, ChatView } from "./types";
+
+/** What the owner sends. */
+export interface NewMessage {
+  /** Made by the page, so a repeated send of the same message is taken once. */
+  id: string;
+  text: string;
+  moment?: ChatMoment;
+  /** Pictures as data URLs. */
+  pictures: Array<{ kind: ChatPicture["kind"]; dataUrl: string }>;
+}
+
+/** A refusal the owner should read, with the HTTP status that fits. */
+export class ChatRefusal extends Error {
+  readonly status: number;
+
+  // Keeps the status beside the sentence.
+  constructor(status: number, message: string) {
+    super(message);
+    this.status = status;
+  }
+}
+
+/** What the agent does now, in the owner's words, by the tool it uses. */
+const DOING: Record<string, string> = {
+  aideos_get_pictures: "Looking at your picture",
+  aideos_look_at_film: "Looking at the film",
+  aideos_get_film: "Reading the film",
+  aideos_read_file: "Reading how the film is made",
+  aideos_find_in_file: "Reading how the film is made",
+  aideos_design_brief: "Reading how the film is made",
+  aideos_look_brief: "Reading how the film is made",
+  aideos_change_file: "Changing the picture",
+  aideos_write_file: "Drawing",
+  aideos_design_build: "Putting the change into the film",
+  aideos_design_check: "Checking the film",
+  aideos_look_check: "Checking the film",
+  aideos_edit_context: "Listening to the film",
+  aideos_edit_film: "Editing the film",
+  aideos_ask_owner: "Writing a question",
+};
+
+/** What the running message has said and done so far; written to the stored message when it ends. */
+interface Live {
+  filmId: string;
+  messageId: string;
+  doing: string;
+  said: string;
+  session?: string;
+  /** Revision of the film after the agent's last own write; another one means the owner edited meanwhile. */
+  agentRev: string | null;
+  ownerEdited: boolean;
+  /** The film and its drawings when the agent's present tool call began. */
+  before?: { stored: StoredFilm; drawings: Map<string, string> };
+  /** What each tool call changed, for when the owner edited the film meanwhile: comparing the whole film would call their edit the agent's. */
+  steps: Array<Omit<ChatChange, "afterRev">>;
+}
+
+let live: Live | null = null;
+
+// Changes one stored message.
+function update(filmId: string, messageId: string, patch: Partial<ChatMessage>): void {
+  const conversation = readConversation(filmId);
+  const message = conversation.messages.find((one) => one.id === messageId);
+  if (!message) return;
+  Object.assign(message, patch);
+  writeConversation(filmId, conversation);
+}
+
+// The film's own folder for the agent, outside the repository so no project instructions are read there, and the same for every message because an agent finds its session by folder.
+function agentFolder(filmId: string): string {
+  const key = crypto.createHash("sha256").update(path.join(getVideosDir(), filmId)).digest("hex").slice(0, 16);
+  const folder = path.join(os.tmpdir(), `aideos-chat-${key}`);
+  fs.mkdirSync(folder, { recursive: true, mode: 0o700 });
+  return folder;
+}
+
+// Compares the film with the copy taken before a message.
+function findChange(filmId: string, messageId: string): ChatMessage["change"] {
+  const before = readSnapshot(filmId, messageId);
+  const now = readStoredFilm(filmId);
+  if (!before || !now) return undefined;
+  // A drawing the film uses is in the film as soon as its file changes, also when film.json stays the same.
+  const change = describeChange(before.film, now.film, changedDrawings(filmId, before));
+  return change ? { ...change, afterRev: now.rev } : undefined;
+}
+
+// What the agent's own tool calls changed, as one change that a plain Undo can no longer take back; undefined when they changed nothing.
+function ownChange(steps: Live["steps"]): ChatMessage["change"] {
+  if (steps.length === 0) return undefined;
+  const titles = [...new Set(steps.map((step) => step.title))];
+  return {
+    title: titles.map((title, index) => (index === 0 ? title : title.charAt(0).toLowerCase() + title.slice(1))).join(", "),
+    fromSec: Math.min(...steps.map((step) => step.fromSec)),
+    toSec: Math.max(...steps.map((step) => step.toSec)),
+    afterRev: "",
+  };
+}
+
+// Hands a message to the agent. False when no agent can take it.
+function enqueue(filmId: string, messageId: string, runner: AgentRunner): boolean {
+  const conversationRun: RunConversation = {
+    begin: (agent) => {
+      const conversation = readConversation(filmId);
+      const index = conversation.messages.findIndex((one) => one.id === messageId);
+      const message = conversation.messages[index];
+      const stored = readStoredFilm(filmId);
+      if (!message || !stored) throw new Error("the film or the message is gone");
+      takeSnapshot(filmId, messageId);
+      const session = conversation.session?.agent === agent ? conversation.session.id : undefined;
+      live = { filmId, messageId, doing: "Thinking", said: "", agentRev: stored.rev, ownerEdited: false, steps: [] };
+      update(filmId, messageId, { state: "working", startedAt: new Date().toISOString(), agentLabel: RUN_AGENT_LABEL[agent] });
+      return { prompt: chatPrompt(stored.film, message, conversation.messages.slice(0, index), session !== undefined), folder: agentFolder(filmId), session };
+    },
+    onEvent: (event) => hear(event),
+    end: (result, answer) => finish(filmId, messageId, runner, result, answer),
+  };
+  return runner.enqueue({ id: messageId, eventType: "studio_chat", filmId, prompt: "", conversation: conversationRun });
+}
+
+// Keeps what the agent says and does for the panel.
+function hear(event: RunEvent): void {
+  if (!live) return;
+  if (event.type === "text") live.said += event.text;
+  else if (event.type === "session") live.session = event.id;
+  else if (event.type === "tool") {
+    const name = /aideos_[a-z_]+/.exec(event.title)?.[0] ?? "";
+    // Words before a tool call are thinking aloud; the answer is what comes after the last one.
+    if (event.status === "in_progress" || event.status === "pending") {
+      live.said = "";
+      live.doing = DOING[name] ?? "Working";
+    }
+  }
+}
+
+// Settles a message: the answer, what changed in the film, and the session to continue with.
+function finish(filmId: string, messageId: string, runner: AgentRunner, result: RunResult, answer: string): void {
+  const run = live?.messageId === messageId ? live : null;
+  live = null;
+  try {
+    // An edit made after the last tool call is the owner's too.
+    if (run && readStoredFilm(filmId)?.rev !== run.agentRev) run.ownerEdited = true;
+    const conversation = readConversation(filmId);
+    const message = conversation.messages.find((one) => one.id === messageId);
+    if (!message) return;
+    const hadSession = conversation.session !== undefined;
+    if (!result.ok && !result.cancelled && hadSession && /no conversation found/i.test(answer)) {
+      // The agent no longer has this conversation: start a new one that is told what was said before.
+      delete conversation.session;
+      message.state = "waiting";
+      writeConversation(filmId, conversation);
+      if (enqueue(filmId, messageId, runner)) return;
+    }
+    const agent = runner.chatAgent()?.agent;
+    if (run?.session && agent) conversation.session = { agent: agent as RunAgent, id: run.session };
+    const change = run?.ownerEdited ? ownChange(run.steps) : message.startedAt ? findChange(filmId, messageId) : undefined;
+    Object.assign(message, {
+      state: result.cancelled ? "stopped" : result.ok ? "answered" : "failed",
+      endedAt: result.endedAt,
+      ...(result.ok ? { answer: (answer || run?.said || "").trim() } : {}),
+      ...(change ? { change } : {}),
+      ...(!result.ok && !result.cancelled ? { error: result.hint ?? result.summary } : {}),
+    } satisfies Partial<ChatMessage>);
+    writeConversation(filmId, conversation);
+  } catch (error) {
+    console.error(`[Studio chat] Could not store the answer to ${messageId}`, error);
+  }
+}
+
+/** Notes which film writes are the agent's own: called around each of its tool calls, so an edit the owner made in between is seen. */
+export function watchFilm(filmId: string, moment: "before" | "after"): void {
+  if (live?.filmId !== filmId) return;
+  const stored = readStoredFilm(filmId);
+  if (moment === "before") {
+    if (stored?.rev !== live.agentRev) live.ownerEdited = true;
+    live.before = stored ? { stored, drawings: readDrawings(filmId) } : undefined;
+  } else if (stored && live.before) {
+    const { before } = live;
+    const now = readDrawings(filmId);
+    const redrawn = [...new Set([...before.drawings.keys(), ...now.keys()])].filter((name) => before.drawings.get(name) !== now.get(name));
+    const step = stored.rev === before.stored.rev && redrawn.length === 0 ? null : describeChange(before.stored.film, stored.film, redrawn);
+    if (step) live.steps.push(step);
+  }
+  live.agentRev = stored?.rev ?? null;
+}
+
+/** The message being worked on in a film, for the tools that need its pictures or put a question to the owner. */
+export function currentMessage(filmId: string): ChatMessage | null {
+  if (live?.filmId !== filmId) return null;
+  const { messageId } = live;
+  return readConversation(filmId).messages.find((one) => one.id === messageId) ?? null;
+}
+
+/** Stores the answers the agent offers to its question. */
+export function offerChoices(filmId: string, choices: string[]): void {
+  const message = currentMessage(filmId);
+  if (message) update(filmId, message.id, { choices });
+}
+
+/** A film's chat as the panel shows it, with the running message's words so far. */
+export function viewChat(filmId: string, agent: AgentRunner = agentRunner()): ChatView {
+  const { messages } = readConversation(filmId);
+  const status = agent.status();
+  return {
+    filmId,
+    messages: messages.map((message) => {
+      if (live?.messageId === message.id) return { ...message, doing: live.doing, answer: live.said.trim() };
+      // A run ends with the Studio process: a message still marked as open belongs to one that was closed.
+      const open = message.state === "working" || (message.state === "waiting" && status.running === undefined && status.queued === 0);
+      return open ? { ...message, state: "failed" as const, error: "The Studio was closed while this was being done. Send it again." } : message;
+    }),
+  };
+}
+
+/** Takes a message and hands it to the agent. A message that came before is not taken twice. */
+export function sendMessage(filmId: string, input: NewMessage, agent: AgentRunner = agentRunner()): void {
+  if (!readFilm(filmId)) throw new ChatRefusal(404, `There is no film "${filmId}".`);
+  const runner = ready(agent);
+  const conversation = readConversation(filmId);
+  if (conversation.messages.some((one) => one.id === input.id)) return;
+  const message: ChatMessage = {
+    id: input.id,
+    at: new Date().toISOString(),
+    text: input.text,
+    ...(input.moment ? { moment: input.moment } : {}),
+    pictures: input.pictures.map(({ kind, dataUrl }) => ({ kind, file: savePicture(filmId, dataUrl) })),
+    state: "waiting",
+  };
+  conversation.messages.push(message);
+  writeConversation(filmId, conversation);
+  hand(filmId, message.id, runner);
+}
+
+/** Sends a message that failed or was stopped once more, with its pictures and its moment. */
+export function resendMessage(filmId: string, messageId: string, agent: AgentRunner = agentRunner()): void {
+  const runner = ready(agent);
+  const conversation = readConversation(filmId);
+  const message = conversation.messages.find((one) => one.id === messageId);
+  if (!message || message.change || live?.messageId === messageId) throw new ChatRefusal(409, "This message cannot be sent again. Write it once more.");
+  const { id, at, text, moment, pictures } = message;
+  // It moves to the end: what was said meanwhile came before this try.
+  conversation.messages = [...conversation.messages.filter((one) => one !== message), { id, at, text, ...(moment ? { moment } : {}), pictures, state: "waiting" }];
+  writeConversation(filmId, conversation);
+  hand(filmId, messageId, runner);
+}
+
+// The runner, when an agent is there to take a message.
+function ready(runner: AgentRunner): AgentRunner {
+  if (runner.chatAgent()) return runner;
+  throw new ChatRefusal(409, runner.installed().length ? "No agent is chosen. Choose one at the top of this panel." : "Claude Code is not installed on this Mac. Install it from claude.com/claude-code, sign in once, then send this again.");
+}
+
+// Hands a stored message to the agent, or marks it as failed when none could take it.
+function hand(filmId: string, messageId: string, runner: AgentRunner): void {
+  if (!enqueue(filmId, messageId, runner)) update(filmId, messageId, { state: "failed", error: "The agent could not start. Send it again in a moment." });
+}
+
+/** Stops a message that waits or is being worked on. */
+export function stopMessage(messageId: string): boolean {
+  return agentRunner().cancel(messageId);
+}
+
+/** Puts the film back to how it was before a message. Refuses when the film was edited since, because that edit would be lost. */
+export function undoMessage(filmId: string, messageId: string): void {
+  const { messages } = readConversation(filmId);
+  const at = messages.findIndex((one) => one.id === messageId);
+  const message = messages[at];
+  if (!message?.change || message.change.undone) throw new ChatRefusal(409, "There is nothing to undo here.");
+  if (live?.filmId === filmId) throw new ChatRefusal(409, "Claude is changing the film right now. Undo when it is ready, or stop it first.");
+  const before = readSnapshot(filmId, messageId);
+  const now = readStoredFilm(filmId);
+  if (!before || !now) throw new ChatRefusal(409, "The film from before this change is no longer kept.");
+  // A changed drawing leaves the film's revision as it was, so later messages are asked too.
+  const changedLater = messages.slice(at + 1).some((one) => one.change && !one.change.undone);
+  if (changedLater || now.rev !== message.change.afterRev) throw new ChatRefusal(409, "The film was changed again after this, and undoing it here would lose that. Undo the later change first, or use the Undo arrow at the top.");
+  if (now.rev !== before.rev) undoFilm(filmId, before, now.rev);
+  restoreDesign(filmId, before);
+  buildSvgSources();
+  update(filmId, messageId, { change: { ...message.change, undone: true } });
+}
+
+/** Forgets a film's conversation, so the next message starts a new one. */
+export function clearChat(filmId: string): void {
+  if (live?.filmId === filmId) throw new ChatRefusal(409, "Stop the running message first.");
+  forgetChat(filmId);
+}
