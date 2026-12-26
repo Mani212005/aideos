@@ -1,5 +1,5 @@
 /**
- * File Description: The Films home. It lists every film with its state chip (Draft, Fail, Pass, Old, OK) and holds the Start box. Pick a film to open it in Words. It replaces the project select and the New project button of the old header.
+ * File Description: The Films home. It lists every film by its title and a picture of it, with its state chip (Draft, Fail, Pass, Old, OK), and holds the Start box. Pick a film to open it. It replaces the project select and the New project button of the old header.
  * Inputs and outputs: the film ids, the open film and two callbacks -> the home screen; picking a film calls onOpen, starting a film calls onStarted.
  * Used by: editor/src/App.tsx.
  */
@@ -9,6 +9,7 @@ import { useStudioReadOnly } from "../../state/studioAccess";
 import type { Film } from "../../../../src/dl/schema";
 import { useFilmStates } from "../../state/useFilmStates";
 import { Card, Panel, Skeleton, cn } from "../ui";
+import { FilmPicture } from "../FilmPicture";
 import { StateChip } from "../StateChip";
 import { StartBox } from "./StartBox";
 
@@ -18,6 +19,8 @@ export interface FilmsHomeProps {
   onOpen: (id: string) => void;
   onStarted: (film: Film) => Promise<boolean>;
 }
+
+const PICTURE_BOX = "aspect-video w-24 shrink-0 overflow-hidden rounded-md min-[1161px]:w-32";
 
 /** Pair the story composer with a responsive library of the real film packages. */
 export function FilmsHome({ filmIds, openId, onOpen, onStarted }: FilmsHomeProps) {
@@ -45,6 +48,7 @@ export function FilmsHome({ filmIds, openId, onOpen, onStarted }: FilmsHomeProps
         <ul className="grid grid-cols-1 gap-3 md:grid-cols-2" aria-label="Films">
           {filmIds.map((id) => {
             const load = states[id];
+            const title = load?.title || id;
             return (
               <li key={id} className="min-w-0">
                 <Card
@@ -52,7 +56,8 @@ export function FilmsHome({ filmIds, openId, onOpen, onStarted }: FilmsHomeProps
                   selected={id === openId}
                   role="button"
                   tabIndex={0}
-                  aria-label={id}
+                  data-film={id}
+                  aria-label={title}
                   aria-current={id === openId ? "true" : undefined}
                   onClick={() => onOpen(id)}
                   onKeyDown={(e) => {
@@ -63,14 +68,18 @@ export function FilmsHome({ filmIds, openId, onOpen, onStarted }: FilmsHomeProps
                   }}
                   className="group flex items-center gap-2 p-3 hover:border-select hover:bg-select-tint min-[1161px]:gap-3 min-[1161px]:p-4"
                 >
-                  <FilmIcon
-                    aria-hidden
-                    className={cn(
-                      "h-8 w-8 shrink-0 rounded-md p-2 min-[1161px]:h-9 min-[1161px]:w-9",
-                      id === openId ? "bg-select text-select-ink" : "bg-sunken text-ink-soft group-hover:text-select",
-                    )}
+                  <FilmPicture
+                    filmId={id}
+                    version={load?.rev}
+                    alt=""
+                    className={PICTURE_BOX}
+                    fallback={
+                      <span aria-hidden className={cn(PICTURE_BOX, "grid place-items-center", id === openId ? "bg-select text-select-ink" : "bg-sunken text-ink-soft group-hover:text-select")}>
+                        <FilmIcon className="h-5 w-5" />
+                      </span>
+                    }
                   />
-                  <span className="min-w-0 flex-1 truncate text-base font-semibold" title={id}>{id}</span>
+                  <span className="line-clamp-2 min-w-0 flex-1 text-base font-semibold" title={id}>{title}</span>
                   {!load || load.status === "loading" ? <Skeleton className="h-5 w-14" /> : null}
                   {load?.status === "ready" ? <StateChip state={load.state} /> : null}
                   <ChevronRight aria-hidden size={16} className="shrink-0 text-ink-soft motion-safe:transition-transform motion-safe:group-hover:translate-x-1" />
