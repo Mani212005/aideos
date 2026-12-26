@@ -35,7 +35,7 @@ export const JOURNEY_WEIGHTS_SECONDS: Readonly<Record<string, number>> = {
   "anchor_inset.journey.ts": 89,
   "j13_caption_placement.journey.ts": 83,
   "multi_block.journey.ts": 82,
-  "own_voice.journey.ts": 75,
+  "own_voice.journey.ts": 42,
   "theme_textures.journey.ts": 69,
   "j3_j5_stage.journey.ts": 64,
   "imported_footage.journey.ts": 47,
