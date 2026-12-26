@@ -112,16 +112,13 @@ export function checkReelCut(
     if ("drop" in entry) {
       if (
         shot === context.shots[0] ||
-        shot === context.shots[context.shots.length - 1] ||
-        shot.decisive
+        shot === context.shots[context.shots.length - 1]
       ) {
         findings.push({
           rule: "drop",
           severity: "error",
           shotId: entry.id,
-          message: shot.decisive
-            ? "a decisive performance cannot be dropped; keep this shot condensed"
-            : "keep the first-shot hook and last-shot payoff",
+          message: "keep the first-shot hook and last-shot payoff",
         });
       }
       continue;
@@ -173,8 +170,7 @@ export function checkReelCut(
     const cues = createCues(timing, context.fps);
     for (const lock of shot.locks) {
       try {
-        if (lock.unique) cues.wordOnce(entry.id, lock.phrase);
-        else cues.word(entry.id, lock.phrase);
+        cues.word(entry.id, lock.phrase);
       } catch (err) {
         findings.push({
           rule: "phrase",

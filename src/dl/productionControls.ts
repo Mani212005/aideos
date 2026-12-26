@@ -30,9 +30,26 @@ export const ruleSettingsShape = {
   narrationRate: z.number().min(0.7).max(1.5).optional(),
   /** `quick`: a strong first 3 seconds, and a change with its own sound every few seconds. `free`: the film sets its own pace. */
   tempo: z.enum(["quick", "free"]).optional(),
+  /** The owner's word on the ground: `plain` needs no reason, `textured` refuses a flat one. */
+  background: z.enum(["plain", "textured"]).optional(),
   music: component.optional(),
   sfx: component.optional(),
 };
+
+// True for a film that carries settings of its own. One without was started before 2026-12-25, and the rules of that time still hold it.
+export function hasOwnSettings(controls: { tempo?: string } | undefined): boolean {
+  return controls?.tempo !== undefined;
+}
+
+// True for a film that may stand on a flat ground: it has settings of its own, and they do not ask for texture.
+export function flatGroundAllowed(controls: { tempo?: string; background?: unknown } | undefined): boolean {
+  return hasOwnSettings(controls) && controls?.background !== "textured";
+}
+
+// True when a plain ground is wanted: the owner asked for it, or the design says why.
+export function plainGroundWanted(film: { production?: { background?: unknown }; plainGround?: { reason: string } }): boolean {
+  return film.production?.background === "plain" || Boolean(film.plainGround?.reason.trim());
+}
 
 export const productionControlsSchema = z.strictObject({
   ...ruleSettingsShape,
@@ -47,8 +64,7 @@ export const productionControlsSchema = z.strictObject({
   /** Moves cuts onto the beat of the library music, inside the silences between words (backend/beatTiming/). Absent means off. */
   cutOnBeat: component.optional(),
   background: z.union([
-    z.literal("textured"),
-    z.literal("multi-ground"),
+    z.enum(["plain", "textured", "multi-ground"]),
     z.strictObject({ plain: z.string().trim().min(1).max(200) }),
   ]).optional(),
   chapterRail: component.optional(),

@@ -144,7 +144,7 @@ export function evaluateRecord(
 }
 
 // Renders a record as the markdown the agent and the report read.
-export function recordMarkdown(rec: FormatRoundRecord): string {
+function recordMarkdown(rec: FormatRoundRecord): string {
   const lines = [
     `# Round ${rec.round} - ${rec.format} - ${rec.passed ? "PASSED" : "NOT PASSED"}`,
     ``,

@@ -14,7 +14,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { getVideosDir } from "../videoPackageLoader";
+import { getVideosDir, resolvePackageDir } from "../videoPackageLoader";
 import { expectFile, formatForReview } from "../testSupport/expectFile";
 import { parseFilm, type Film } from "../../src/dl/schema";
 import { evaluateCriteria, type ReviewInputs } from "./criteria";
@@ -535,7 +535,6 @@ test("source: scene elements that stay and transform across a boundary count as 
   const cleared = readFilmFacts(sceneFilm(false));
   assert.equal(cleared.boundaries[0].kept, 0);
   assert.ok(kept.clipStarts.includes(5), "a clip starting at frame 150 is a cue at 5 s");
-  assert.deepEqual(kept.performanceContacts, [], "SVG-only scene facts have no performance contacts");
 });
 
 test("source: scene camera detects constant-zoom pans from canonical and loose keyframes", () => {
@@ -725,7 +724,7 @@ test("criteria: look plan adherence passes matching scene data and fails measure
   const filmFacts: FilmFacts = {
     filmId: "plan-fixture", kind: "scene", durationSec: 10, fps: 30, shotBoundaries: [5], shotDurations: [5, 5],
     camera: { available: true, kind: "scene-track", moves: [], driftOnly: 0, maxSpeed: 0 },
-    boundaries: [], clipStarts: [], performanceContacts: [], nodeOverlaps: [], voiceoverSec: 10, lookPlan,
+    boundaries: [], clipStarts: [], nodeOverlaps: [], voiceoverSec: 10, lookPlan,
     cameraKeyframes: [1, 6],
     planShots: [
       { id: "shot-1", startSec: 0, endSec: 5, stage: "none", visibleAtStart: ["object"], visibleAtEnd: ["object"], motions: [{ castId: "object", startSec: 1 }] },
@@ -862,15 +861,8 @@ test("criteria: cue timing needs word timings and a lift over chance", () => {
   const aimedResult = byKey(evaluateCriteria(inputs({ film: aimed, narration })), "cue-timing");
   assert.equal(aimedResult.status, "pass");
   assert.equal(aimedResult.metrics.clipStarts, 20);
-  assert.equal(aimedResult.metrics.performanceContacts, 0);
-  assert.match(aimedResult.summary, /20 SVG clip starts and 0 performance contacts/);
+  assert.match(aimedResult.summary, /of 20 SVG clip starts sit within/);
   assert.equal(byKey(evaluateCriteria(inputs({ film: loose, narration })), "cue-timing").status, "fail");
-  const twoPairs = { ...aimed, performanceContacts: [words[20].start, words[20].start] };
-  const twoPairsResult = byKey(evaluateCriteria(inputs({ film: twoPairs, narration })), "cue-timing");
-  assert.equal(twoPairsResult.metrics.clipStarts, 20);
-  assert.equal(twoPairsResult.metrics.performanceContacts, 2);
-  assert.equal(twoPairsResult.metrics.cueEvents, 22);
-  assert.match(twoPairsResult.summary, /20 SVG clip starts and 2 performance contacts/);
 });
 
 // ---- end to end ------------------------------------------------------------------------------------
@@ -1086,4 +1078,37 @@ test("review: a synthetic held end card is excluded from story freezes", async (
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+// The facts of a committed scene film without characters, drawn on the Three stage with one authored camera track.
+function stageCameraMoves(keyframes: Array<[frame: number, x: number]>, viewport: { width: number; height: number }) {
+  const film = parseFilm(JSON.parse(fs.readFileSync(path.join(resolvePackageDir("inset-stage"), "film.json"), "utf8")));
+  const scene = { ...film.scene!, renderer: "three", camera: { keyframes: keyframes.map(([frame, x]) => ({ frame, center: { x, y: 960 }, zoom: 1 })) } } as typeof film.scene;
+  return readFilmFacts({ ...film, scene }, viewport).camera.moves;
+}
+
+test("the stage camera is measured in each output; the same pan is a move in the reel but drift in the long cut", () => {
+  const pan: Array<[number, number]> = [[0, 960], [30, 960], [90, 1020]];
+  assert.equal(stageCameraMoves(pan, { width: 1920, height: 1080 }).length, 0);
+  const reel = stageCameraMoves(pan, { width: 1080, height: 1920 });
+  assert.equal(reel.length, 1);
+  assert.match(reel[0].note, /1080x1920/);
+});
+
+test("a there-and-back stage pan remains one projected camera move in the reel", () => {
+  const reel = stageCameraMoves([[0, 960], [45, 1080], [90, 960]], { width: 1080, height: 1920 });
+  assert.equal(reel.length, 1);
+  assert.ok(reel[0].shiftWidth >= 0.04, `projected excursion was ${reel[0].shiftWidth}`);
+});
+
+test("SVG scene facts do not depend on the reviewed output, apart from stage visibility and the end card", () => {
+  const film = parseFilm(JSON.parse(fs.readFileSync(path.join(resolvePackageDir("inset-stage"), "film.json"), "utf8")));
+  const { endCard: longCard, stageSpans: longSpans, ...long } = readFilmFacts(film, { width: 1920, height: 1080 });
+  const { endCard: reelCard, stageSpans: reelSpans, ...reel } = readFilmFacts(film, { width: 1080, height: 1920 });
+  assert.deepEqual(long, reel);
+  assert.ok(longSpans?.length && reelSpans?.length);
+  const story = (spans: NonNullable<typeof longSpans>) => spans.filter((span) => span.segment === "story");
+  assert.deepEqual(story(longSpans), story(reelSpans));
+  assert.notEqual(longSpans[longSpans.length - 1].to, reelSpans[reelSpans.length - 1].to, "each format carries its own end-card duration");
+  assert.deepEqual([longCard, reelCard].map((card) => (card ? card.endSec - card.startSec : 0)), [6, 3]);
 });

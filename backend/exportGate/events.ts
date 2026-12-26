@@ -9,7 +9,6 @@ import { buildTimeline, shotAt } from "../../src/dl/camera";
 import { deliveryTimeline, type DeliveryFormat } from "../../src/dl/delivery";
 import type { CinemaEvidence } from "../review/cinemaEvidence";
 import { filmCameraMoves } from "../review/source";
-import { stageContactFrames } from "../stagePerformances";
 import { buildCaptionPhrases } from "../../src/dl/captionPhrases";
 import { resolveCaptionPlacement } from "../../src/dl/captionPlacement";
 import { captionWordsForFilm } from "../../src/dl/captionsParser";
@@ -73,7 +72,6 @@ export function filmEvents(film: Film, format: DeliveryFormat): VisualEvent[] {
         if (isMajorClip(clip, fps, asset.scale, film.scene.sceneSize.w)) events.push({ timeSec: clip.startFrame / fps, kind: "object" });
       }
     }
-    for (const frame of stageContactFrames(film.scene)) events.push({ timeSec: frame / fps, kind: "object" });
   }
   for (const clip of film.videoClips ?? []) events.push({ timeSec: clip.position, kind: "scene" });
   const delivery = deliveryTimeline(film, format);

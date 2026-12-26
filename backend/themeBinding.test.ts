@@ -18,7 +18,6 @@ import { buildDirectingPrompt, buildTaskContext, themeDirective } from "./agentB
 import { checkFilmDesign, foreignAccentColours } from "./designCheck/designCheck";
 import { renderDesignBrief } from "./designSpec/brief";
 import { parseLookPlan } from "./lookPlan/schema";
-import { availableCharacters } from "./characters/library";
 import { renderLookBrief } from "./lookPlan/brief";
 import { compileFilmFromScreenplayAsync } from "./pipeline/design";
 import { readFilm } from "./pipeline/filmStore";
@@ -114,7 +113,7 @@ test("themeBinding: a project with no chosen accent gets no theme paragraph rath
 test("themeBinding: the agent briefs hand over the chosen accent and never present purple as the default", () => {
   const film = parseFilm(themedFilm(ORANGE));
   const design = renderDesignBrief(film);
-  const look = renderLookBrief(film, []);
+  const look = renderLookBrief(film);
   for (const brief of [design, look]) {
     assert.ok(brief.includes(ORANGE), "the brief names the chosen accent");
     assert.ok(!brief.includes("#635BFF"), "no purple example is left for the agent to copy");
@@ -201,15 +200,6 @@ test("themeBinding: a look plan accent compiled into a film never becomes the us
   assert.equal(boundTheme(compiled.film), null);
 });
 
-test("themeBinding: the character example in the look brief is drawn in the film's accent, not purple", () => {
-  const film = parseFilm(themedFilm(ORANGE));
-  const characters = availableCharacters(path.join(TEST_VIDEOS_DIR, "iona-receive"));
-  assert.ok(characters.length > 0, "a character is available for the example");
-  const brief = renderLookBrief(film, characters);
-  assert.match(brief, /## Character films/);
-  assert.ok(!brief.includes("#635BFF"), "no purple example is left for the agent to copy");
-});
-
 test("themeBinding: a new project's film theme marks the accent chosen exactly when the request carried a theme or accent", () => {
   const chosen = newProjectFilmTheme("blueprint", "#12AB34");
   assert.equal(chosen.accentChosen, true);
@@ -250,7 +240,7 @@ test("themeBinding: a bound film on a background that is not a dialog theme is n
   assert.ok(paragraph.includes("parchment"));
   assert.ok(!paragraph.includes("Smooth Dark"));
   assert.ok(paragraph.includes(ORANGE));
-  for (const brief of [renderDesignBrief(parseFilm(film)), renderLookBrief(parseFilm(film), [])]) {
+  for (const brief of [renderDesignBrief(parseFilm(film)), renderLookBrief(parseFilm(film))]) {
     assert.ok(brief.includes(`"parchment"`) && !brief.includes("Smooth Dark") && brief.includes(ORANGE));
   }
 });

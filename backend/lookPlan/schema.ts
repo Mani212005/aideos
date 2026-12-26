@@ -5,9 +5,30 @@
  */
 
 import { z } from "zod";
-import { stageTreatmentSchema } from "../../src/dl/scene/materials/treatment";
-import { decisiveSchema } from "../../src/dl/scene/stageContract";
 import { filmDirectionSchema } from "../../src/dl/productionControls";
+
+/** Message returned when an old character look plan is opened. */
+const REMOVED_CHARACTER_LOOK_MESSAGE =
+  "characters were removed from aideos; aideos.look/2 character look plans and performances are no longer supported";
+
+/** Detects removed character fields on a raw look.json value before structural schema parsing. */
+export function removedCharacterLookError(raw: unknown): string | null {
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return null;
+  const obj = raw as Record<string, unknown>;
+  if (obj.schema === "aideos.look/2") return REMOVED_CHARACTER_LOOK_MESSAGE;
+  const film = obj.film;
+  if (typeof film === "object" && film !== null && !Array.isArray(film)) {
+    const f = film as Record<string, unknown>;
+    if (Array.isArray(f.performances) && f.performances.length > 0) return REMOVED_CHARACTER_LOOK_MESSAGE;
+    if (
+      Array.isArray(f.cast) &&
+      f.cast.some((c) => typeof c === "object" && c !== null && ("character" in c || (c as Record<string, unknown>).renderer === "three"))
+    ) {
+      return REMOVED_CHARACTER_LOOK_MESSAGE;
+    }
+  }
+  return null;
+}
 
 /** Marks a field that is still read from saved plans and no longer asked for. */
 const oldField = { deprecated: true };
@@ -60,7 +81,7 @@ export const lookCaptionsSchema = z.object({
 });
 
 /** One of the worlds a film takes place in. */
-export const lookWorldSchema = z.object({
+const lookWorldSchema = z.object({
   id: z.string().regex(/^[a-z0-9-]+$/, "world id must be lowercase alphanumeric with hyphens"),
   what: z.string().min(1),
   colours: z.array(hexColor).min(1),
@@ -114,7 +135,7 @@ export const lookApprovalSchema = z.object({
 });
 
 /** The authoritative look plan schema (aideos.look/1). */
-export const lookSchema = z.object({
+export const lookPlanSchema = z.object({
   schema: z.literal("aideos.look/1"),
   decidedBy: lookDecidedBySchema,
   film: lookFilmSchema,
@@ -122,51 +143,13 @@ export const lookSchema = z.object({
   approval: lookApprovalSchema.optional().meta(oldField),
 });
 
-/**
- * The character a performance plans, pinned by spec id, version and content hash (as printed by
- * `aideos character check <id>`). The version is identity; a hash that changed within the same
- * version is reported by the look check, and design and render rebuild with the new art.
- */
-export const lookCharacterRefSchema = z.strictObject({
-  id: z.string().regex(/^[a-z][a-z0-9-]*$/, "a character id is lowercase letters, digits and hyphens"),
-  version: z.number().int().positive(),
-  hash: z.string().regex(/^[0-9a-f]{64}$/, "hash is the 64 lowercase hex characters `aideos character check` prints"),
-});
-export type LookCharacterRef = z.infer<typeof lookCharacterRefSchema>;
-
-/** Cue-level acting intention, independent of sparse poses and mesh geometry. */
-export const lookPerformanceSchema = z.strictObject({ id: z.string().min(1), action: z.literal("receive-v1"), actor: z.string().min(1), character: lookCharacterRefSchema, prop: z.string().min(1), start: z.union([z.string().min(1).max(120), z.number().int().min(0)]), decisive: decisiveSchema, afterState: z.string().min(1), carries: z.array(z.string()).min(1) });
-export type LookPerformance = z.infer<typeof lookPerformanceSchema>;
-const stageLookSchema = lookSchema.extend({
-  schema: z.literal("aideos.look/2"),
-  decidedBy: lookDecidedBySchema.strict(),
-  film: lookFilmSchema.extend({
-    renderer: z.literal("three"),
-    treatment: stageTreatmentSchema.optional(),
-    cast: z.array(lookCastItemSchema.extend({
-      changes: z.array(lookChangeSchema.strict()).default([]),
-      renderer: z.enum(["svg", "three"]),
-      character: z.string().regex(/^[a-z][a-z0-9-]*$/).optional(),
-      asset: z.enum(["iona-art-v1", "paper-glider-v1"]).optional(),
-      rig: z.literal("iona-v1").optional(),
-      treatment: stageTreatmentSchema.optional(),
-    }).strict()).min(1),
-    camera: z.array(lookCameraPoseSchema.strict()).min(1),
-    palette: z.strictObject({ bg: hexColor, accent: hexColor }),
-    captions: lookCaptionsSchema.strict(),
-    performances: z.array(lookPerformanceSchema).min(1),
-  }).strict(),
-  shots: z.array(lookShotSchema.extend({ stageTreatment: stageTreatmentSchema.optional(), performances: z.array(z.string()).default([]) }).strict()).min(1),
-  approval: lookApprovalSchema.strict().optional(),
-}).strict();
-/** Discriminated on `schema`, so an error names the field of the version the plan declares rather than "Invalid input". */
-export const lookPlanSchema = z.discriminatedUnion("schema", [stageLookSchema, lookSchema]);
-
 export type LookPlan = z.infer<typeof lookPlanSchema>;
-export type LegacyLookPlan = z.infer<typeof lookSchema>;
+export type LegacyLookPlan = LookPlan;
 
 // Parses and validates a raw look plan object.
 export function parseLookPlan(data: unknown): LookPlan {
+  const removed = removedCharacterLookError(data);
+  if (removed) throw new Error(removed);
   return lookPlanSchema.parse(data);
 }
 

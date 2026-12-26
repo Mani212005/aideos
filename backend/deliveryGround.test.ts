@@ -26,6 +26,7 @@ import { encodePng } from "./pictures/png";
 import { flatPlatePicture, PICTURES_STAGE } from "./testSupport/pictureFixtures";
 import { assertVideoDeliverable, groundGaps } from "./deliveryGround";
 import { DeliveryRefusedError } from "./deliveryGate";
+import { checkGround } from "./designCheck/pictures";
 import { createRenderJob, type Renderer } from "./renderJob";
 import { texturedGroundSvg, TEXTURED_GROUND_FILE } from "./testSupport/texturedGround";
 
@@ -191,4 +192,54 @@ test("owner decision 2026-11-28 (D2): an SVG ground of a few flat blocks is refu
     design.background = { file, scale: 4.8 };
   });
   assertRefusedForGround(builtFilm(), /SVG ground is flat: drawn at its on-screen size its fine texture measures 0\.00 grey levels \(at least 1\.6\)/);
+});
+
+test("2026-12-25: a film with its own settings may stand on any ground its design chose, never on the one nobody chose", () => {
+  const film = builtFilm();
+  film.production = { ...film.production, tempo: "free" };
+  const sheet = '<rect x="-300" y="-200" width="600" height="400" fill="#F2F1EE"/>';
+  const standOn = (file: string, art = sheet): void => {
+    sceneOf(film).background = { ...sceneOf(film).background, raster: undefined, svgSource: `videos/${SLUG}/visuals/${file}`, scale: 4.8 };
+    fs.writeFileSync(path.join(resolvePackageDir(SLUG), "visuals", file), `<svg xmlns="http://www.w3.org/2000/svg" viewBox="-300 -200 600 400">${art}</svg>\n`);
+  };
+  const refusals = (): string => BOTH.flatMap((format) => groundGaps(film, format)).map((gap) => gap.message).join("\n");
+  standOn("sheet.svg");
+  assert.equal(refusals(), "");
+  sceneOf(film).background.opacity = 0;
+  assert.match(refusals(), /the bare canvas colour shows through it/);
+  sceneOf(film).background.opacity = 1;
+  standOn("canvas.svg");
+  assert.match(refusals(), /stands on visuals\/canvas.svg[\s\S]*choose the ground of this film/);
+  standOn("sheet.svg");
+  film.production = { ...film.production, background: "textured" };
+  assert.match(refusals(), /a plain slate with no texture/, "the owner asked for texture");
+  film.production = { ...film.production, background: undefined };
+  const gradient = '<defs><linearGradient id="g"><stop offset="0" stop-color="#F2F1EE"/><stop offset="1" stop-color="#8A8A8E"/></linearGradient></defs>';
+  for (const seen of [gradient + sheet.replace("#F2F1EE", "url(#g)"), sheet.replace("/>", "><title>Sky</title></rect>"), sheet.replace("/>", ' opacity="0.6"/>').repeat(2)]) {
+    standOn("sheet.svg", seen);
+    assert.equal(refusals(), "", seen);
+  }
+  const clear = sheet.replace("/>", ' opacity="0"/>');
+  for (const empty of [clear, `<g fill-opacity="0">${sheet}</g>`, `${clear}<circle r="1" fill="#F2F1EE"/>`]) {
+    standOn("sheet.svg", empty);
+    assert.match(refusals(), /paints nothing you can see/, empty);
+  }
+  const advice = (): string => checkGround(film, sceneOf(film), undefined, BOTH).filter((f) => f.severity === "warning").map((f) => f.message).join();
+  standOn("sheet.svg");
+  assert.match(advice(), /write one line why/, "an agent chose a flat ground without a reason");
+  film.plainGround = { reason: "It is a letter." };
+  assert.equal(advice() + refusals(), "");
+  film.plainGround = undefined;
+  film.production = { ...film.production, background: "plain" };
+  assert.equal(advice() + refusals(), "", "the owner asked for a plain ground");
+  standOn("canvas.svg");
+  assert.equal(advice() + refusals(), "", "also the bare canvas");
+  standOn("sheet.svg", clear);
+  assert.match(refusals(), /paints nothing you can see/, "a mistake stays a mistake");
+  film.production = { ...film.production, background: undefined };
+  film.scene = undefined;
+  film.theme = { ...film.theme, background: "smooth-dark" };
+  assert.match(refusals(), /default theme, and nobody chose it/);
+  film.theme = { ...film.theme, background: "parchment" };
+  assert.equal(refusals(), "");
 });

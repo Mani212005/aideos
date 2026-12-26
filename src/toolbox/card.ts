@@ -14,7 +14,6 @@ export const CREATIVE_AREAS = {
   light: "How is it lit and finished?",
   ground: "What does everything stand on, and in which colours?",
   type: "How do words look on screen?",
-  characters: "Who, if anyone, do we follow?",
   imagery: "What do we show to make the idea visible?",
   camera: "How does the viewer move through it?",
   transitions: "How does one moment become the next?",
