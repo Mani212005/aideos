@@ -105,7 +105,7 @@ export const UNIT_WEIGHTS_SECONDS: Readonly<Record<string, number>> = {
   "backend/reelCut/build.test.ts": 13,
   "backend/voiceOfChoice.test.ts": 12,
   "backend/renderIr/dots.test.ts": 12,
-  "backend/aideosLauncherMenuFirst.test.ts": 10,
+  "backend/aideosLauncherStudio.test.ts": 3,
   "scripts/release_channel.test.ts": 9,
   "backend/reelCut/reelCut.test.ts": 9,
   "backend/renderIr/stage3d.test.ts": 9,
