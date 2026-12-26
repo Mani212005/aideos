@@ -113,11 +113,13 @@ function clipsOf(film: Film) {
     .map(({ key, asset }) => ({ key, clips: asset.animation?.clips ?? [] }));
 }
 
+type Clip = ReturnType<typeof clipsOf>[number]["clips"][number];
+
 /** Longest animation that keeps its own length when its start moves, in seconds. A longer one keeps its end, which the script may have aimed at a word. */
 const ACCENT_SEC = 0.6;
 
-// Places the clips of one object after a move. A quick accent keeps its snap, together with the accents chained onto it; null when one would vanish.
-function placeClips(clips: ReturnType<typeof clipsOf>[number]["clips"], map: Map<number, number>, fps: number): Array<{ id: string; start: number; length: number }> | null {
+/** Places the clips of one object after its frames move. A quick accent keeps its snap, together with the accents chained onto it; null when one would vanish. */
+export function placeClips(clips: readonly Clip[], map: ReadonlyMap<number, number>, fps: number): Array<{ id: string; start: number; length: number }> | null {
   const starts = new Map(clips.map((clip) => [clip, map.get(clip.startFrame)!]));
   const placed = [...clips].sort((a, b) => a.startFrame - b.startFrame).map((clip) => {
     const end = clip.startFrame + clip.durationFrames, start = starts.get(clip)!;

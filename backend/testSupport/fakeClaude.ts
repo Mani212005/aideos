@@ -1,7 +1,7 @@
 /**
  * File Description: A stand-in for the claude command line in the film chat's tests: it speaks Claude Code's stream format, keeps a session in its folder, and does what the owner's message says through the real aideos tools of the chat's endpoint.
  * Inputs and outputs: a folder -> an executable named claude in it, and the command lines it was started with.
- * Used by: backend/studioChat/chat.test.ts, backend/journeys/j3_studio_edit.journey.ts.
+ * Used by: backend/studioChat/chat.test.ts, backend/journeys/j3_studio_edit.journey.ts, backend/journeys/chat_spoken_words.journey.ts.
  */
 
 import fs from "node:fs";
@@ -60,6 +60,8 @@ const finish = (answer, failed) => {
     ];
     return finish(answers.map((one) => (JSON.stringify(one.refused || "") .includes("your own changes could be lost") ? "refused" : "done")).join(" "));
   }
+  const line = /^change "(.+)" to "(.+)"$/.exec(words.trim());
+  if (line) { const got = await tool("aideos_change_spoken_line", { filmId: film, line: line[1], newLine: line[2] }); return finish(got.refused ? "The tool said: " + JSON.stringify(got.refused) : "Read the new line and decide."); }
   if (/ask me/.test(words)) { await tool("aideos_ask_owner", { filmId: film, answers: ["Make it orange", "Leave it"] }); return finish("Which colour do you want?"); }
   if (/wait/.test(words)) { await wait(60000); return finish("Waited."); }
   if (/sign in problem/.test(words)) return finish("Not logged in", true);

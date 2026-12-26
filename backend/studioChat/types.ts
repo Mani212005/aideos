@@ -37,6 +37,35 @@ export interface ChatChange {
   undone?: boolean;
 }
 
+/** What changing a line would do, for the owner to read before it happens. */
+export interface SpokenLinePlan {
+  /** The scene that says the line, as the timeline counts. */
+  scene: number;
+  /** Where that scene starts, in seconds. */
+  atSec: number;
+  before: string;
+  after: string;
+  /** Who speaks the film. */
+  voice: "own" | "computer";
+  /** True when the owner has to record the line; false when a computer voice says it or the recording already holds the words. */
+  needsRecording: boolean;
+  /** How much longer (or, negative, shorter) the film gets, estimated from the length of the words. */
+  longerSec: number;
+  /** True when the film's Short has a cut and a narration of its own, which keep the old words. */
+  shortKeepsOld: boolean;
+}
+
+/** A change of one spoken line that the agent prepared. Nothing happens to the film until the owner says so. */
+export interface SpokenProposal extends SpokenLinePlan {
+  /**
+   * "offered": the owner decides; "speaking": the computer voice says it now; "recording": the script has it and the owner's
+   * recording is awaited; "said": it is in the film; "left": the owner does not want it.
+   */
+  state: "offered" | "speaking" | "recording" | "said" | "left";
+  /** Why it did not work the last time. */
+  problem?: string;
+}
+
 type ChatState = "waiting" | "working" | "answered" | "failed" | "stopped";
 
 /** One message of the owner and what came of it. */
@@ -58,6 +87,7 @@ export interface ChatMessage {
   /** Answers the agent offers to its own question, shown as buttons. */
   choices?: string[];
   change?: ChatChange;
+  spoken?: SpokenProposal;
   /** Why it failed, and what to do about it. */
   error?: string;
 }

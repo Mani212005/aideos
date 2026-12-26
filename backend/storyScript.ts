@@ -9,6 +9,7 @@
  */
 
 import {
+  plainTextToTaggedScript,
   parseClaudeScript,
   plainTextToSegments,
   serializeSegmentsToScript,
@@ -108,6 +109,27 @@ export function storyToScript(story: StorySection[]): string {
 /** The spoken narration lines of a script, in order: the one list the voice-over and the change list share. */
 export function narrationLines(script: string): string[] {
   return extractSpokenBlocks(script).map((line) => line.trim()).filter(Boolean);
+}
+
+// One line with single spaces, to compare what is said and not how it is wrapped.
+const oneLine = (text: string): string => text.replace(/\s+/g, " ").trim();
+
+/** The lines a script speaks with single spaces, a plain story read the way the voice reads it. */
+export function scriptLines(script: string): string[] {
+  return narrationLines(plainTextToTaggedScript(script)).map(oneLine);
+}
+
+/** Changes one spoken line of a script and leaves every other character as it was. Null when the line cannot be replaced by the text as one line. */
+export function changeScriptLine(script: string, index: number, text: string): string | null {
+  const lines = scriptLines(script), next = oneLine(text);
+  const wanted = JSON.stringify(lines.map((line, i) => (i === index ? next : line)));
+  const words = lines[index].split(" ").map((word) => word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+  // The same words may stand elsewhere in the script; the place whose change gives exactly the wanted lines is the line.
+  for (const match of script.matchAll(new RegExp(words.join("\\s+"), "g"))) {
+    const changed = script.slice(0, match.index) + next + script.slice(match.index + match[0].length);
+    if (JSON.stringify(scriptLines(changed)) === wanted) return changed;
+  }
+  return null;
 }
 
 /**

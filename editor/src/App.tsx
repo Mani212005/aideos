@@ -559,6 +559,7 @@ function Studio({ stage, setStage }: { stage: View | null; setStage: (view: View
                   preview.pause();
                   seekFrame(second * film.fps);
                 }}
+                onRecord={openBooth}
                 onSettings={() => setAgentSheetOpen(true)}
                 onClose={() => showChat(false)}
               />
@@ -573,7 +574,7 @@ function Studio({ stage, setStage }: { stage: View | null; setStage: (view: View
             filmTitle={film.title}
             initialScript=""
             readOnly={readOnly}
-            onClose={() => { setBoothFilm(null); setStage(stage); }}
+            onClose={() => { setBoothFilm(null); setStage(stage); chat.refresh(); }}
             onNotify={notify}
           />
 

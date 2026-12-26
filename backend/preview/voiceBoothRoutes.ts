@@ -22,6 +22,8 @@ import type { TrimReport } from "../audio/voiceBooth/trimPlan";
 import type { CleanlinessMetrics } from "../audio/voiceBooth/voiceContinuity";
 import { isSafeId, readJsonBody, resolveInside, safeDecodeURIComponent } from "../studioRequest";
 import type { TranscribedWord } from "../transcribe";
+import { respeakFromRecording } from "../spokenLine";
+import { awaitedLine } from "../studioChat/chat";
 import { resolvePackageDir } from "../videoPackageLoader";
 import { splitScriptIntoDecks } from "../../editor/src/utils/voiceBoothSplitter";
 
@@ -639,10 +641,15 @@ async function attachOwnLines(opts: AttachRequest, pkgDir: string, takeDir: stri
     };
   }
   let keptDir: string | null = null;
-  const narration = publishOwnNarration(pkgDir, texts, () => { keptDir = keepEarlierNarration(pkgDir, pkgDir, "long"); });
+  const keep = (): void => { keptDir = keepEarlierNarration(pkgDir, pkgDir, "long"); };
+  // A film that is the owner's recording already keeps every scene, cut and edit; only the lines spoken anew move it.
+  const awaited = awaitedLine(opts.filmId);
+  const respoken = respeakFromRecording(opts.filmId, texts, () => { awaited?.beforeWriting(); keep(); });
+  if (respoken) awaited?.done(respoken.at);
+  const narration = respoken?.narration ?? publishOwnNarration(pkgDir, texts, keep);
   const left = linesToRecord(pkgDir, forShort).map((entry) => ({ ...entry, short: true as const }));
   const shortNote = left.length > 0 ? ` The Short words some lines differently, so it needs ${describeLines(left)}.` : "";
-  const note = `${await followNarration(opts.filmId, narration)}${shortNote}`;
+  const note = `${respoken ? "" : await followNarration(opts.filmId, narration)}${shortNote}`;
   const poor = refused.filter(({ why }) => !/not heard|missing/.test(why));
   const again = poor.length > 0 ? ` The earlier recording was kept for ${describeLines(poor)}.` : "";
   return {
