@@ -152,3 +152,5 @@ The Studio, the command line and agents may write the same film at once. A write
 `aideos design build` and a new run make the film again from its script and design. What was changed in the film since then goes back in, and the answer names what was kept. If the script or the design now changes the same thing, nothing is written, and the message shows both versions. New artwork does not fit a film that was cut in the Studio: undo the cut, build again, and then make the cut once more.
 
 A film from before this was recorded has no such memory. Its first rebuild keeps the title, the lines and the timing. A changed picture or heading looks like the old design there, so the new design replaces it: the message names everything it replaced, and the film as it was is kept in `design/before-rebuild.json`.
+
+The Short follows the same rules. It takes over the title, the headings and what a scene shows when you change them in the long film, and a change made only in `reel/film.json` stays when the Short is built again. Its cut, its spoken lines and its timing are its own (`reel/cut.json`).

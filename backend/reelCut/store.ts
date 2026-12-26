@@ -9,7 +9,10 @@ import path from "node:path";
 import { parseFilm, type Film } from "../../src/dl/schema";
 import { resolvePackageDir } from "../videoPackageLoader";
 import { DELIVERY_CONFIG, deliveryTimeline, type DeliveryConfig, type DeliveryFormat } from "../../src/dl/delivery";
-import { filmFileRevision, replaceFilmFile } from "../pipeline/filmStore";
+import { withoutBeatTiming } from "../beatTiming/record";
+import { writeJsonAtomic } from "../designSpec/buildRecord";
+import { describeClashes, keepEdits, uneditedAfterOwnWork, withoutGenerated } from "../filmEdits";
+import { asStored, filmFileRevision, replaceFilmFile } from "../pipeline/filmStore";
 import { FILMS_DIR, filmModule } from "../pipeline/generatedFiles";
 import { ProductionError } from "../pipeline/types";
 import { parseReelBudget, type ReelBudget } from "./schema";
@@ -38,15 +41,69 @@ export function readStoredReel(slug: string): { film: Film; rev: string } | null
   return rev === null ? null : { film: parseFilm(JSON.parse(fs.readFileSync(file, "utf8"))), rev };
 }
 
-// Writes only the derived reel manifest and shadow, without mutating the long owner record. With `baseRev`, a Short that has changed since is not overwritten.
-export function writeReelFilm(slug: string, film: Film, baseRev?: string): Film {
+// Names the record of the Short as AIDeos made it, without anybody's edits.
+const uneditedReelPath = (slug: string) => path.join(resolvePackageDir(slug), "reel/unedited-film.json");
+
+/** Reads the Short as AIDeos would have it without anybody's edits, or null when that was never recorded. */
+export function readUneditedReel(slug: string): Film | null {
+  try {
+    return JSON.parse(fs.readFileSync(uneditedReelPath(slug), "utf8")) as Film;
+  } catch {
+    // Without a readable record an edit cannot be told from AIDeos's own work; withShortEdits then keeps a copy.
+    return null;
+  }
+}
+
+/** Copy of a Short as it was before the first rebuild that had no record of it. */
+const REEL_BEFORE_REBUILD = "reel/before-rebuild.json";
+
+/** A newly made Short with the edits of the one on disk in it. */
+export interface RemadeReel {
+  film: Film;
+  /** Revision of the Short the edits were read from; null when there was none. */
+  rev: string | null;
+  /** What to tell whoever builds it, in plain words. */
+  notes: string[];
+}
+
+/** Puts what was changed in the Short alone into a Short AIDeos made anew, before its music is chosen. Refused when both changed the same thing. */
+export function withShortEdits(slug: string, made: Film): RemadeReel {
+  const stored = readStoredReel(slug);
+  if (!stored) return { film: made, rev: null, notes: [] };
+  const now = withoutGenerated(withoutBeatTiming(stored.film)), next = asStored(made), recorded = readUneditedReel(slug);
+  if (!recorded) {
+    const replaced = keepEdits(next, now, next).kept;
+    if (replaced.length === 0) return { film: made, rev: stored.rev, notes: [] };
+    fs.copyFileSync(path.join(resolvePackageDir(slug), "reel/film.json"), path.join(resolvePackageDir(slug), REEL_BEFORE_REBUILD));
+    return { film: made, rev: stored.rev, notes: [`this Short was last built before AIDeos kept a record of edits, so it cannot tell whether these were its own work or an edit: ${replaced.join(", ")}. The new Short replaced them. The Short as it was is in videos/${slug}/${REEL_BEFORE_REBUILD}`] };
+  }
+  const { film, kept, clashes } = keepEdits(withoutGenerated(recorded), now, next);
+  if (clashes.length > 0) {
+    throw new ProductionError("reel", `the Short was edited since AIDeos last made it, and making it again would change the same thing: ${describeClashes(clashes).join("; ")}. ` +
+      `The film of the Short stays as it is. Put the version you want into reel/cut.json or design/design.json, or take the edit back in reel/film.json, and run aideos reel build ${slug} again.`);
+  }
+  return { film, rev: stored.rev, notes: kept.length > 0 ? [`kept what was edited in the Short: ${kept.join(", ")}`] : [] };
+}
+
+/** How a Short is written: which Short the write is based on (the one on disk now when left out), and the Short without edits when it was made anew. */
+export interface WriteReelOptions { baseRev?: string | null; unedited?: Film }
+
+// Writes only the derived reel manifest, its shadow and its record of the Short without edits, without mutating the long owner record. With `baseRev`, a Short that has changed since is not overwritten.
+export function writeReelFilm(slug: string, film: Film, { baseRev, unedited }: WriteReelOptions = {}): Film {
   const validated = parseFilm(prepareSoundtrack(parseFilm(film)));
   if (validated.id !== slug) throw new Error(`reel film id must be ${slug}`);
   const dir = path.join(resolvePackageDir(slug), "reel");
   const file = path.join(dir, "film.json");
-  replaceFilmFile(file, JSON.stringify(validated, null, 2) + "\n", baseRev ?? filmFileRevision(file), { name: `the Short of ${slug}` });
-  fs.mkdirSync(FILMS_DIR, { recursive: true });
-  fs.writeFileSync(path.join(FILMS_DIR, `${slug}.reel.ts`), filmModule(validated));
+  const before = readStoredReel(slug), known = readUneditedReel(slug);
+  const record = unedited ? asStored(unedited) : known && before ? uneditedAfterOwnWork(known, before.film, validated) : null;
+  replaceFilmFile(file, JSON.stringify(validated, null, 2) + "\n", baseRev === undefined ? before?.rev ?? null : baseRev, {
+    name: `the Short of ${slug}`,
+    afterWrite: () => {
+      fs.mkdirSync(FILMS_DIR, { recursive: true });
+      fs.writeFileSync(path.join(FILMS_DIR, `${slug}.reel.ts`), filmModule(validated));
+      if (record) writeJsonAtomic(uneditedReelPath(slug), record);
+    },
+  });
   return validated;
 }
 

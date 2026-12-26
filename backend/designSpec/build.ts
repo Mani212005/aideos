@@ -38,7 +38,7 @@ import { resolveSoundtrack } from "./soundtrack";
 import { setBeatCuts, wantsBeatCuts, withoutBeatTiming } from "../beatTiming/record";
 import { filmDifferences } from "../filmAcceptance/machine";
 import { filmEditState } from "../filmAcceptance/store";
-import { readReelFilm, writeReelFilm } from "../reelCut/store";
+import { readReelFilm, readUneditedReel, withShortEdits, writeReelFilm } from "../reelCut/store";
 import { bindLookContract, contractErrors, matchCameraPose, realizeLookContract, type PlanItem } from "../lookPlan/contract";
 import { CAMERA_CUE_LANDING_TOLERANCE_SECONDS } from "../../src/dl/scene/cameraTrack";
 import { designInputHash, readOpenBuildRequest, writeJsonAtomic } from "./buildRecord";
@@ -407,7 +407,12 @@ export function buildDesign(filmId: string, source: DesignSource = "agent", opti
         const reelCues = createCues(narrationTimingForFilm(reelFilm, reelWords), reelFilm.fps);
         const reelSoundtrack = resolveSoundtrack(spec.soundtrack, reelCues, reelFilm, "reel");
         // Cuts on the beat fit the music they were moved to, so such a reel is left alone; a changed design makes it stale and the reel stage builds it again.
-        if (!reelFilm.beatTiming) writeReelFilm(filmId, { ...reelFilm, soundtrack: reelSoundtrack });
+        if (!reelFilm.beatTiming) {
+          const known = readUneditedReel(filmId), made = { ...(known ?? reelFilm), soundtrack: reelSoundtrack };
+          // Music somebody chose for the Short alone stays; when the design changes it too, the Short is left as it is and its own build says so.
+          const { film, rev } = known ? withShortEdits(filmId, made) : { film: made, rev: undefined };
+          writeReelFilm(filmId, film, known ? { baseRev: rev, unedited: made } : {});
+        }
       }
     } catch {
       // Don't fail the long design build if reel is mid-edit
