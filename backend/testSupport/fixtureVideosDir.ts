@@ -6,7 +6,7 @@
  * videos/ folder. Loaded with `node --import` by `npm test` and, idempotently, by any test file that
  * needs a fixture package when run on its own: it sets AIDEOS_VIDEOS_DIR before anything resolves it.
  * It also makes the owner's voice the test narrator: the default vcd address is answered by a deterministic fake voice service (backend/testSupport/fakeVcd.ts), so no test reaches a real service.
- * Inputs and outputs: test_fixtures/packages/ and audio/library.json -> isolated video packages, title library root, synthetic audio cache and fake owner voice service.
+ * Inputs and outputs: test_fixtures/packages/ and audio/library.json -> isolated video packages, an isolated settings folder, title library root, synthetic audio cache and fake owner voice service.
  * Used by: npm test (Node test preload module).
  */
 
@@ -128,6 +128,8 @@ function installFixtureVideosDir(): string {
   process.env.AIDEOS_CHANNELS_DIR = path.join(dir, ".channels");
   // The owner's kept YouTube sign-in (the macOS Keychain) is never read by a test.
   process.env.AIDEOS_SECRETS_DIR = path.join(dir, ".secrets");
+  // The owner's machine settings (such as the asset previews switch) are never read or written by a test.
+  process.env.AIDEOS_SETTINGS_DIR = path.join(dir, ".settings");
   process.env.AIDEOS_TEST_VIDEOS_DIR = dir;
   process.env.AIDEOS_TEST_VIDEOS_PID = String(process.pid);
   process.on("exit", () => fs.rmSync(dir, { recursive: true, force: true }));

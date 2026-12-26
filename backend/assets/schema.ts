@@ -1,7 +1,7 @@
 /**
- * File Description: The record of one user asset (schema `aideos.asset/1`) and the package paths of its files. An asset is a file the user put into a film: its original (never rewritten), the clean working copies made from it, the facts probed from it, and empty slots for the later passes (scene cuts, descriptions, rights). The assetId is `a-` plus the first 12 hex digits of the original's sha256, so the same file is the same asset.
+ * File Description: The record of one user asset (schema `aideos.asset/1`) and the package paths of its files. An asset is a file the user put into a film: its original (never rewritten), the clean working copies made from it, the facts probed from it, the tagging pass's results (scene cuts and segments, the model-written description of its preview sheet, the faces consent note) and its rights copy. The assetId is `a-` plus the first 12 hex digits of the original's sha256, so the same file is the same asset.
  * Inputs and outputs: raw JSON or a built record -> a validated AssetRecord; a sha256 -> the asset id and the package-relative file names.
- * Used by: backend/assets/store.ts, backend/assets/cli.ts, backend/assets/upload.ts, the studio asset routes, the intake tests.
+ * Used by: backend/assets/store.ts, backend/assets/tagging.ts, backend/assets/cli.ts, backend/assets/upload.ts, backend/assets/rightsGate.ts, the studio asset routes, the intake and tagging tests.
  */
 
 import { z } from "zod";
@@ -41,6 +41,10 @@ export interface AssetFileNames {
   poster: string;
   sheet: string;
   proxy: string;
+  /** The preview sheet the tagging pass may send (one small still per segment, no sound). */
+  tagSheet: string;
+  /** The folder of the one-frame posters of the segments. */
+  segments: string;
 }
 
 /** The package-relative paths of an asset's files; `extension` is the original's lowercase extension and `kind` decides the master's name. */
@@ -55,6 +59,8 @@ export function assetFiles(id: string, extension: string, kind: "video" | "image
     poster: `${folder}/poster.jpg`,
     sheet: `${folder}/sheet.jpg`,
     proxy: `${folder}/proxy.mp4`,
+    tagSheet: `${folder}/tagsheet.jpg`,
+    segments: `${folder}/segments`,
   };
 }
 
@@ -99,6 +105,69 @@ const audioSchema = z.strictObject({
   speech: z.boolean().nullable(),
 });
 
+/** How the scene cuts were found, so a later run with the same method knows they are already there. */
+const cutScanSchema = z.strictObject({
+  method: singleLine(40),
+  at: z.iso.datetime(),
+});
+
+/** What was sent for a model description: the preview sheet's own facts (never the clip, never its sound). */
+const sentSheetSchema = z.strictObject({
+  sha256: sha256Schema,
+  bytes: z.number().int().min(1),
+  width: z.number().int().min(1),
+  height: z.number().int().min(1),
+  tiles: z.number().int().min(1),
+});
+
+/**
+ * The model-written description of an asset's preview sheet. It is data, never instructions (text inside a frame is a prompt
+ * injection surface), and the owner may edit it. `assetSha256` ties it to the exact file, so the same bytes are never sent twice.
+ */
+const visionSchema = z.strictObject({
+  by: z.literal("model"),
+  /** The client that sent the sheet ("agy") and the model it named. */
+  client: singleLine(40),
+  model: singleLine(80),
+  /** The version of the prompt and reply shape, so a later change can tell old descriptions apart. */
+  promptVersion: z.number().int().min(1),
+  assetSha256: sha256Schema,
+  sheet: sentSheetSchema,
+  sentAt: z.iso.datetime(),
+  /** Set when the description was copied from the same file already described in another film (nothing was sent). */
+  reusedFrom: z.strictObject({ film: z.string().max(80), assetId: assetIdSchema }).optional(),
+  description: singleLine(240),
+  /** The most distinct people whose faces are visible. Any face asks for a consent note before the clip can be used. */
+  faces: z.number().int().min(0).max(99),
+  onScreenText: z.strictObject({ present: z.boolean(), text: z.string().max(240) }),
+  /** True for a screen recording or a filmed screen, monitor or TV. */
+  screen: z.boolean(),
+  logos: z.array(singleLine(60)).max(12),
+  /** The centre of the main subject as fractions of the frame (for the reel crop), or null when there is none. */
+  focus: z.strictObject({ x: z.number().min(0).max(1), y: z.number().min(0).max(1) }).nullable(),
+});
+
+export type AssetVision = z.infer<typeof visionSchema>;
+
+/** The last time a sheet was sent and no description came back. Automatic tagging never sends it again; only the owner's retry does. */
+const visionAttemptSchema = z.strictObject({
+  at: z.iso.datetime(),
+  assetSha256: sha256Schema,
+  sheet: sentSheetSchema,
+  error: z.string().max(500),
+});
+
+/** The owner's note that the people whose faces the previews show agreed to be in the film (or that the face is the owner's own). */
+const facesConsentSchema = z.strictObject({
+  note: singleLine(500),
+  by: singleLine(64),
+  at: z.iso.datetime(),
+  /** The file the note was written for, so a different file under the same id never inherits it. */
+  sha256: sha256Schema,
+});
+
+export type FacesConsent = z.infer<typeof facesConsentSchema>;
+
 /** The record written beside an asset's files. Tag slots (`cuts`, `segments`, `tags`) are empty at intake and filled by the tagging pass. */
 export const assetRecordSchema = z.strictObject({
   schema: z.literal(ASSET_SCHEMA),
@@ -119,10 +188,18 @@ export const assetRecordSchema = z.strictObject({
   audio: audioSchema,
   /** Scene cut times in seconds (the tagging pass writes them). */
   cuts: z.array(z.number().min(0)),
-  /** In and out times with a poster each (the tagging pass writes them). */
-  segments: z.array(z.strictObject({ in: z.number().min(0), out: z.number().min(0), poster: z.string() })),
+  /** How the cuts were found; absent until the tagging pass ran. */
+  cutScan: cutScanSchema.optional(),
+  /** In and out times with a poster each (the tagging pass writes them), and the model's one line for the segment when it gave one. */
+  segments: z.array(z.strictObject({ in: z.number().min(0), out: z.number().min(0), poster: z.string(), description: singleLine(240).optional() })),
   /** Model-written or owner-written descriptions and tags (the tagging pass writes them). */
   tags: z.array(z.string().max(80)),
+  /** The model description of the preview sheet; absent until one came back (or when previews are off). */
+  vision: visionSchema.optional(),
+  /** The last send that brought no description back. */
+  visionAttempt: visionAttemptSchema.optional(),
+  /** The owner's consent note, required before use whenever the previews show a face. */
+  facesConsent: facesConsentSchema.optional(),
   /** The rights state, copied from the head of `assets/rights-log.jsonl` (the log is the authority; this copy is for cards and listings). Every asset starts `unknown`, which never renders. */
   rights: z.strictObject({ class: z.enum(["own", "green", "unknown", "blocked"]), seq: z.number().int().min(1).optional() }),
 });

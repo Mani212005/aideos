@@ -22,5 +22,8 @@
     "url": "http://127.0.0.1:8740",
     "voiceId": "",
     "language": "auto"
+  },
+  "assetVision": {
+    "model": "gemini-4-neon-low"
   }
 }
