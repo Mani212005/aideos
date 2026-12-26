@@ -28,7 +28,7 @@ export function characterCandidates(id: string, packageDir?: string): string[] {
 }
 
 // Reads and verifies one spec file; a missing hash is an error, since an unstamped spec was never checked.
-export function loadCharacterFile(file: string): LoadedCharacter {
+function loadCharacterFile(file: string): LoadedCharacter {
   let raw: unknown;
   try {
     raw = JSON.parse(fs.readFileSync(file, "utf8"));

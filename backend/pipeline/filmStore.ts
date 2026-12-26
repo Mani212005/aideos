@@ -236,7 +236,7 @@ export function asStored(film: Film, madeFrom: Film | undefined): Film {
 const uneditedFilmPath = (slug: string) => path.join(resolvePackageDir(slug), "design/unedited-film.json");
 
 /** Reads the film as AIDeos would have it without anybody's edits, or null when that was never recorded. */
-export function readUneditedFilm(slug: string): Film | null {
+function readUneditedFilm(slug: string): Film | null {
   try {
     const film = JSON.parse(fs.readFileSync(uneditedFilmPath(slug), "utf8")) as Film;
     return film.id === slug ? film : null;
@@ -389,7 +389,7 @@ export async function changeFilm(slug: string, change: (film: Film) => Film | Pr
 }
 
 /** Reads the film a package's design started from, or null when it has none. */
-export function readBaseFilm(slug: string): Film | null {
+function readBaseFilm(slug: string): Film | null {
   try {
     return parseFilm(JSON.parse(fs.readFileSync(path.join(resolvePackageDir(slug), "design/base-film.json"), "utf8")));
   } catch (error) {
