@@ -36,6 +36,17 @@ journey("Connect: the first start asks once, a sign-in shows by itself, and a ti
     await page.eval(`${button("Sign in")}.click()`);
     await page.waitFor(`${dialog}.innerText.includes("Finish on the page that opened")`, "the sign-in to begin");
     await page.waitFor(`${button("Start with Claude")}?.disabled === false`, "the row to turn to Connected by itself");
+    // Who signs in from here wants to use it: the tick is saved before Start is pressed.
+    assert.equal(await page.eval(`(async () => { for (let i = 0; i < 40; i++) { const all = await (await fetch("/api/connections")).json(); if (!all.first && all.connections[0].enabled) return true; await new Promise((next) => setTimeout(next, 250)); } return false; })()`), true, "the sign-in did not save a tick");
+    // A folder in the place of the file: nothing can be saved, so the screen stays and says so.
+    const file = path.join(bin, "home/.aideos/connections.json");
+    fs.rmSync(file);
+    fs.mkdirSync(file);
+    await page.eval(`${button("Start with Claude")}.click()`);
+    await page.waitFor(`${dialog}?.querySelector('[role="alert"]')`, "the screen to say that nothing was saved");
+    await new Promise((next) => setTimeout(next, 4_000));
+    assert.equal(await page.eval(`Boolean(${dialog}?.querySelector('[role="alert"]'))`), true, "the sentence went away though nothing was saved");
+    fs.rmdirSync(file);
     await page.eval(`${button("Start with Claude")}.click()`);
     await page.waitFor(`!${dialog}`, "the first start to close");
     assert.equal(saved().enabled.claude, true);

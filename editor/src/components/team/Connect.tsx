@@ -89,7 +89,7 @@ export function Connect({ connections, problem, first = false, aside, onDone, ..
   return (
     <TeamFrame
       title={first ? "Who makes your films with you?" : "Your subscriptions"}
-      about={first ? "Tick what you already have. You sign in at the maker, never here." : "Tick the ones aideos may use on this Mac."}
+      about={first ? "Tick what you already have. You sign in on their own page, never here." : "Tick the ones aideos may use on this Mac."}
       onClose={first ? undefined : onDone}
       aside={aside}
       next={<Button size="lg" tone={ready.length > 0 ? "primary" : "default"} disabled={first && ready.length === 0} onClick={onDone}>{!first ? "Done" : ready.length === 1 ? `Start with ${ready[0].name}` : "Start"}</Button>}
