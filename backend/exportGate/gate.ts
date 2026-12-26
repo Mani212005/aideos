@@ -64,6 +64,8 @@ export interface GateReport {
   /** The only way a film is called finished. */
   finished: boolean;
   checks: GateCheck[];
+  /** Present when the film data was checked but the video file could not be verified against its render record. */
+  videoNotChecked?: string;
 }
 
 /** Thrown when an export is stopped because its film is not finished, in one format or more. */
@@ -242,8 +244,9 @@ export function evaluateExportGate(facts: GateFacts): GateReport {
 
 // Lists everything that keeps a film from being finished, one sentence each.
 export function gateProblems(report: GateReport): string[] {
-  return report.checks.flatMap((check) => [
+  const problems = report.checks.flatMap((check) => [
     ...check.failures.map((failure) => `${check.name}: ${failure}`), ...check.notChecked.map((why) => `${check.name}: not checked, because ${why}.`)]);
+  return report.videoNotChecked ? [...problems, `Video file: ${report.videoNotChecked}`] : problems;
 }
 
 const STATUS_TEXT: Record<GateStatus, string> = { pass: "pass", fail: "FAIL", not_checked: "NOT CHECKED", switched_off: "switched off" };
@@ -255,6 +258,10 @@ export function formatGateReport(report: GateReport): string {
     lines.push(`  ${STATUS_TEXT[check.status]}: ${check.name}${check.detail && check.status !== "fail" ? ` - ${check.detail}` : ""}`);
     for (const failure of check.failures) lines.push(`    ${failure}`);
     for (const why of check.notChecked) lines.push(`    Not checked: ${why}.`);
+  }
+  if (report.videoNotChecked) {
+    lines.push(`  ${STATUS_TEXT.not_checked}: Video file`);
+    lines.push(`    Not checked: ${report.videoNotChecked}`);
   }
   return lines.join("\n");
 }
