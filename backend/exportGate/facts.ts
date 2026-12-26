@@ -8,7 +8,7 @@ import fs from "node:fs";
 import path from "node:path";
 import type { Film } from "../../src/dl/schema";
 import { normalizeFilmSoundtrack } from "../../src/dl/schema";
-import { filmDirection } from "../../src/dl/productionControls";
+import { filmDirection, type ProductionControls } from "../../src/dl/productionControls";
 import { deliveryTimeline, type DeliveryFormat } from "../../src/dl/delivery";
 import { resolveAudioSourcePath } from "../audio";
 import type { ResolvedCinemaTimeline } from "../cinema/cues";
@@ -54,13 +54,13 @@ export function filmWordsFile(film: Film): string | null {
   }
 }
 
-// Reads the owner's production controls that switch a rule off for this film.
-function switchedOff(film: Film): GateFacts["switchedOff"] {
-  const controls = film.production;
-  const off = (part: string) => `the owner switched ${part} off in this film's production controls`;
+// Reads the settings that switch a rule off for this film.
+function switchedOff(controls: ProductionControls | undefined): GateFacts["switchedOff"] {
+  const off = (part: string) => `${part} is off in this film's settings`;
   return {
     ...(controls?.voice === "off" ? { cta: off("the voice") } : controls?.cta === "off" ? { cta: off("the call to action") } : {}),
     ...(controls?.sfx === "off" ? { sfx: off("sound effects") } : {}),
+    ...(controls?.tempo === "free" ? { tempo: "this film sets its own pace" } : {}),
   };
 }
 
@@ -85,8 +85,13 @@ export async function filmFacts(film: Film, format: DeliveryFormat, options: { w
     declaredEffects: effects,
     ...(film.soundtrack?.quiet ? { quiet: film.soundtrack.quiet } : {}),
     delivery: { value: [...deliveryGaps(film, format), ...groundGaps(film, format)].map((gap) => gap.message) },
-    switchedOff: switchedOff(film),
+    switchedOff: switchedOff(film.production),
   };
+}
+
+// Reads the same for Cinema, which held every rule until films had settings of their own: an older film is still held to all.
+export function cinemaSwitchedOff(controls: ProductionControls | undefined): GateFacts["switchedOff"] {
+  return controls?.tempo === undefined ? {} : switchedOff(controls);
 }
 
 /** The files of one rendered Cinema video. */
@@ -98,6 +103,8 @@ export interface CinemaRender {
   evidence?: string;
   words?: string;
   stems?: StemFiles;
+  /** The film's settings. Without them the video is held to every rule. */
+  controls?: ProductionControls;
 }
 
 // Names the stem files the Cinema renderer writes beside its video.
@@ -134,12 +141,12 @@ export async function cinemaFacts(render: CinemaRender): Promise<GateFacts> {
     delivery: evidence.status === "stale" || evidence.status === "invalid"
       ? { value: [`The evidence file does not belong to this video (${unsigned}): render it again.`] }
       : unsigned ? { missing: unsigned } : "missing" in sound ? { missing: `music: ${sound.missing}` } : { value: silentMusicGap(sound.value) },
-    switchedOff: {},
+    switchedOff: cinemaSwitchedOff(render.controls),
   };
 }
 
 // Gathers what a Cinema draft already shows before it is rendered; its sound is not known yet.
-export function cinemaDraftFacts(timeline: ResolvedCinemaTimeline, words: readonly TimedWord[], format: DeliveryFormat): GateFacts {
+export function cinemaDraftFacts(timeline: ResolvedCinemaTimeline, words: readonly TimedWord[], format: DeliveryFormat, controls?: ProductionControls): GateFacts {
   const missing = "the film is not rendered yet";
   return {
     subject: timeline.manifest.title, title: timeline.manifest.title, format, direction: "cinema",
@@ -154,6 +161,6 @@ export function cinemaDraftFacts(timeline: ResolvedCinemaTimeline, words: readon
       ],
     }) },
     captionSec: { value: timeline.captions.map((caption) => caption.startSec) },
-    sound: { missing }, declaredEffects: null, delivery: { missing }, switchedOff: {},
+    sound: { missing }, declaredEffects: null, delivery: { missing }, switchedOff: cinemaSwitchedOff(controls),
   };
 }

@@ -15,7 +15,6 @@ import { boundTheme, boundThemeName, filmAccent } from "../../src/projectTheme";
 import { LOCKED_PALETTE, MAX_CAMERA_PAN_ACCEL_WIDTHS, MAX_CAMERA_ZOOM_STEP } from "../designCheck/designCheck";
 import { designDir, readCheckedLookPlan } from "./build";
 import { filmGuide } from "../filmGuide";
-import { RUBRIC_SUMMARY } from "../goodVideoRubric";
 import { resolvePackageDir } from "../videoPackageLoader";
 import { HOUSE_PACE } from "../../src/dl/pacingProfile";
 import { formatDurationSec } from "../formatDurationSec";
@@ -26,6 +25,7 @@ import {
 } from "../../src/dl/fullScreenHeroLayout";
 import type { LookPlan } from "../lookPlan/schema";
 import { loadAudioLibrary } from "../audioLibrary/library";
+import { withFilmContext } from "../filmContext";
 
 
 // Writes the inset region of each format in scene units, the coordinates artwork is placed in.
@@ -115,9 +115,6 @@ build never touches the film, so iterate freely. The smallest worked example of 
 \`examples/hello-scene/\`; a full-length one is \`test_fixtures/packages/still-talking/\` (built by
 \`test_fixtures/stillTalking/scene.ts\` on the same kit).
 
-## Video Quality Expectations
-${RUBRIC_SUMMARY}
-
 ## The standard layer (enforced by the build)
 
 - **Palette:** only ${LOCKED_NEUTRALS.join(", ")} (and their alpha versions) plus the film's one \`accent\`${accentNote}. Greys, black and white are fine. The accent is used sparingly: at most three accented things per frame.${purpleClaim}
@@ -141,9 +138,9 @@ ${RUBRIC_SUMMARY}
 - **Camera framing:** a pose at centre (cx, cy) and zoom z shows scene x cx +/- 960/z by y cy +/- 960/z, then each format crops that view: the wide cut keeps the middle 1080 rows (y +/- 540/z) and the reel the middle 1080 columns (x +/- 540/z). So at zoom 1.25 the reel sees only 864 scene columns. Pose so everything a beat needs stays inside both crops, and do not push in so far that artwork at the edge of the safe square is cut off.
 - **Length:** the film schema refuses a film shorter than ${HOUSE_PACE.minFilmSec} s at the house pace (10 s at narration rate 1, scaled by the narration rate), so narrate enough for the whole film to reach it.
 - **Timing:** never write frames. Cue every clip to the narration: \`"shot"\`, \`"shot@0.4"\`, \`"shot@end"\`, \`'shot:"spoken phrase"'\`, \`'shot:"spoken phrase"@end'\`, \`"end"\`, each optionally \`+N\`/\`-N\` frames. Aim at the word being said: every visual depicts what is spoken at that moment. A cue naming a phrase that is not spoken in that shot fails the build.
-- **Export gate:** the film is refused at export unless \`aideos gate ${film.id}\` calls it finished. The picture needs two visual events in the first 3 seconds after the opening frame, and no stretch over about 5 seconds (3 in the reel) without a camera move, an object that enters, leaves, travels, grows or turns, or a card. A slow drift does not count. Rules: docs/EXPORT_GATE.md.
+- **Export gate:** the film is refused at export unless \`aideos gate ${film.id}\` calls it finished.${freeTempo(film) ? "" : " The picture needs two visual events in the first 3 seconds after the opening frame, and no stretch over about 5 seconds (3 in the reel) without a camera move, an object that enters, leaves, travels, grows or turns, or a card. A slow drift does not count."} Rules: docs/EXPORT_GATE.md.
 - **Honest data:** any number, label or chart on screen must come from the narration. A counter must show a number that is actually said.
-- **Quality review gate:** Every rendered video must pass the Gemini 3.8 Flash quality review (\`aideos all-check ${film.id}\` for the long cut and the reel, or \`aideos gemini-review\` for one rendered mp4). The model evaluates the real video and audio against the 12-criterion rubric. An agent may only claim done once Gemini rates the video 9.0 or higher with all 6 hard gates passing (verdict: ACCEPT).
+- **Quality review gate:** Every rendered video must pass the measured review, export gate and frame check (\`aideos all-check ${film.id}\` for the long cut and the reel, or \`aideos review\` for one rendered mp4).
 
 ## design.json
 
@@ -158,11 +155,11 @@ ${JSON.stringify(exampleSpecFor(accent), null, 2)}
 - \`camera\` (optional, at least two poses): \`at\` is a cue (same grammar as clips), \`center\` [x, y] in the scene, \`zoom\` (0.5 to 4), and optional \`focus\` naming the focused cast id from look.json. A cue on the film's end lands on its last frame. Poses must be in time order and at least one frame apart; an \`id\` names a pose in build errors.
 - \`holdPush\` (optional, needs \`camera\`): 0.01 to 0.03. A slow push-in over every camera hold (a hold of 3 seconds or more gets the full amount, under 1 second none), so a held composition is not frozen. It zooms about the camera centre, stays inside the camera caps and still lands each pose, so frame the held pose a little wide of what must stay visible. Omit it for no push.
 - \`shots\` (optional): \`{ "<shot id>": { "blocks": [...], "stage": "frame" } }\` replaces the cards drawn over the scene for that shot (film schema blocks, at most 4). Text-only blocks default to stage "frame" (scene stays visible), no blocks to "none". Use it to remove a chart the narration does not support or to write your own card.
-- \`soundtrack\` (compulsory outcome): sections and sound effects chosen from the curated library and timed with cues. Every video needs music and sound effects: author them here, or \`aideos design build\` completes whichever you leave out with the default score and effects. Delivery is refused for a video without music, sound effects or the end card, which is always appended.
+- \`soundtrack\` (compulsory outcome): sections and sound effects chosen from the curated library and timed with cues. Every video needs music and sound effects: author them here, or \`aideos design build\` completes whichever you leave out with the default score and effects. Delivery is refused for a video without music or sound effects, unless this film switched them off. The end card is added by itself on a film that has one.
 
 ${performanceSection}
 
-${renderSoundSection()}
+${renderSoundSection(film)}
 
 ## What the film says
 
@@ -172,7 +169,7 @@ ${shots}
 
 - \`aideos design build ${film.id}\`: compile, check, and write the film when it passes. Result also in \`videos/${film.id}/design/status.json\`. When your task names a request id, add \`--source agent --request <id>\` (over MCP: aideos_design_build with requestId) so the build is recorded as its answer.
 - \`aideos design check ${film.id} --stills\`: re-check and render review stills into \`.frames/${film.id}/\`. Look at them: fix anything that reads badly, collides with captions, or is off the safe square.
-- \`aideos gemini-review videos/${film.id}/renders/long.mp4\`: run a single Gemini 3.8 Flash video review with timestamp evidence and prioritized feedback.
+- \`aideos review videos/${film.id}/renders/long.mp4\`: run the deterministic measured checks on one rendered mp4.
 `;
 }
 
@@ -207,8 +204,13 @@ ${JSON.stringify(example, null, 2)}
 ${fence}`;
 }
 
+// True for a film that sets its own pace, so the rules of a quick film do not hold it.
+function freeTempo(film: Film): boolean {
+  return film.production?.tempo === "free";
+}
+
 // Renders the Sound section of the design brief detailing curated audio library items and mixing rules.
-function renderSoundSection(): string {
+function renderSoundSection(film: Film): string {
   const library = loadAudioLibrary();
   const musicRows = library.items
     .filter((item) => item.kind === "music")
@@ -236,7 +238,7 @@ Choose music tracks and sound effects ONLY from the curated library tables below
 - **Tracks per story act**: One track per story act (3 to 4 tracks for a long cut, changing only at chapter cuts; 1 track, at most 2, for a reel) (Decision D3).
 - **Cue grammar**: Author sections and effects with cues (e.g. \`"intro"\`, \`"intro@end"\`, \`'intro:"word"'\`, \`"end"\`).
 - **Every effect has a picture**: Every sound effect must land within +/- 2 frames of a real visual event (shot boundary, chapter cut, scene clip start, camera pose arrival, counter start or end, text card appearing, end card).
-- **Effects are a floor, not a cap** (docs/EXPORT_GATE.md): every scene change, camera move and reveal has an effect that can be heard beside the voice and music. A small change that shares the sound before it, or that should not pull the ear, may stay quiet: list it in \`soundtrack.quiet\` as \`{ "at": <cue>, "why": "<reason>" }\`. The first 3 seconds, scene cuts and the end card always need a sound, and at most two changes in three may be quiet. The first event of the opening gets a recorded impact (\`safe-lock\` or \`stapler\`). A film without authored effects gets this by default.
+${freeTempo(film) ? `- **Effects follow the story**: put a sound where it helps a moment, and leave the others silent.` : `- **Effects are a floor, not a cap** (docs/EXPORT_GATE.md): every scene change, camera move and reveal has an effect that can be heard beside the voice and music. A small change that shares the sound before it, or that should not pull the ear, may stay quiet: list it in \`soundtrack.quiet\` as \`{ "at": <cue>, "why": "<reason>" }\`. The first 3 seconds, scene cuts and the end card always need a sound, and at most two changes in three may be quiet. The first event of the opening gets a recorded impact (\`safe-lock\` or \`stapler\`). A film without authored effects gets this by default.`}
   - **Recorded foley only**: choose effects marked "yes" in the Foley column (paper, latch, click, soft whoosh). Never pick a synthesized, tech or sci-fi sound (Foley "no"); the default scorer never does either.
   - Defaults by event: \`shut-lock\` on the end card, \`arrow-whoosh\`, \`page-turn\`, \`paper-move\` or \`whoosh-soft\` on a scene change, \`paper-slide\` on a card, element or camera move and \`switch-click\` on a counter end.
   - Transition sounds (\`whoosh-soft\`, \`arrow-whoosh\`, \`page-turn\`, \`paper-move\`) are ducked under speech: use them in a gap, and a card sound (\`paper-slide\`) under a spoken line.
@@ -266,6 +268,6 @@ export function writeDesignBrief(filmId: string): string {
   const dir = designDir(filmId);
   fs.mkdirSync(dir, { recursive: true });
   const file = path.join(dir, "BRIEF.md");
-  fs.writeFileSync(file, renderDesignBrief(film, readCheckedLookPlan(film).plan));
+  fs.writeFileSync(file, withFilmContext(filmId, renderDesignBrief(film, readCheckedLookPlan(film).plan)));
   return file;
 }

@@ -26,7 +26,6 @@ import { deliverReel } from "./writer";
 import { assertReelCap, reelForRender, reelSourceFingerprint } from "./store";
 import { ProductionError } from "../pipeline/types";
 import { runFixtureProduction as runProduction } from "../testSupport/fixtureProduction";
-import { setMockShotVisualHandler, clearMockShotVisualHandler } from "../jev";
 import { buildDesign } from "../designSpec/build";
 import { emitRenderIr, type Measurer } from "../renderIr/emit";
 import { resolveRepoPath } from "../nativeRenderer";
@@ -268,9 +267,7 @@ test("reel delivery: server validates and retries measured cap failures using th
   assert.throws(() => reelForRender(long.id), /stale/);
 });
 
-test("runProduction reel stage: inline stop resumes with an injected writer and invalidates after a long change", async (t) => {
-  setMockShotVisualHandler(() => ({ choice: "Text", confidence: 1, probabilities: {} }));
-  t.after(clearMockShotVisualHandler);
+test("runProduction reel stage: inline stop resumes with an injected writer and invalidates after a long change", async () => {
   const slug = "reel-pipeline-resume";
   const text = "Paper moves and stays in your hands. ".repeat(13);
   const script = `# Reel pipeline\n## The Hands\n${`[ON SCREEN]\nPaper moves.\n[NARRATION]\n${text}\n`.repeat(6)}`;
@@ -297,9 +294,7 @@ test("runProduction reel stage: inline stop resumes with an injected writer and 
   assert.ok(events.includes("running"));
 });
 
-test("runProduction assemble: B-roll wired into a condensed reel keeps the reel renderable and reusable", async (t) => {
-  setMockShotVisualHandler(() => ({ choice: "Text", confidence: 1, probabilities: {} }));
-  t.after(clearMockShotVisualHandler);
+test("runProduction assemble: B-roll wired into a condensed reel keeps the reel renderable and reusable", async () => {
   const slug = "reel-pipeline-broll";
   const pkg = path.join(TEST_VIDEOS_DIR, slug);
   fs.rmSync(pkg, { recursive: true, force: true });

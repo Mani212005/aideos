@@ -1,7 +1,7 @@
 /**
  * File Description: Preflight of `aideos all-check`. Before any agent starts it checks the things a
- * run cannot recover from halfway: the video package, its voiceover, ffmpeg and tesseract, Herdr, the
- * background agent's CLI and the agy login that the Gemini review runs on. Each failure carries the
+ * run cannot recover from halfway: the video package, its voiceover, ffmpeg and tesseract, Herdr, and the
+ * background agent's CLI. Each failure carries the
  * exact fix, and all failures are reported together as one message. Process access is injectable.
  * Inputs and outputs: slug and environment -> preflight readiness check result.
  * Used by: backend/allCheck/index.ts.
@@ -19,7 +19,7 @@ import { herdrSocket, realHerdr, type HerdrRun } from "./herdr";
 
 /** One thing that must be fixed before a run can start. */
 export interface PreflightProblem {
-  check: "package" | "voiceover" | "ffmpeg" | "tesseract" | "herdr" | "agent" | "agy-login";
+  check: "package" | "voiceover" | "ffmpeg" | "tesseract" | "herdr" | "agent";
   message: string;
   fix: string;
 }
@@ -113,33 +113,6 @@ function checkVoiceover(slug: string, film: Record<string, unknown> | null, dir:
   });
 }
 
-// Checks that the Gemini review's engine, plain agy, is installed and signed in.
-function checkAgyLogin(deps: PreflightDeps, problems: PreflightProblem[]): void {
-  if (!deps.which("agy")) {
-    problems.push({
-      check: "agy-login",
-      message: "agy (Antigravity CLI) is not on PATH, and the Gemini review runs on it",
-      fix: "install the Antigravity CLI, then run: agy",
-    });
-    return;
-  }
-  const probe = deps.run("agy", ["models"], 30000);
-  const text = `${probe.stdout}\n${probe.stderr}\n${probe.error ?? ""}`;
-  if (/sign in|signed in|log ?in|authenticat/i.test(text) || (probe.status !== 0 && probe.status !== null)) {
-    problems.push({
-      check: "agy-login",
-      message: "agy is not signed in, and the Gemini review runs on plain agy",
-      fix: "run `agy` once in a terminal and sign in with your Google account, then re-run all-check",
-    });
-  } else if (probe.status === null) {
-    problems.push({
-      check: "agy-login",
-      message: `agy did not answer within 30 seconds (${probe.error ?? "timed out"})`,
-      fix: "check your network, run `agy models` yourself, then re-run all-check",
-    });
-  }
-}
-
 // Checks only that the video package exists and is usable: the cheap check run before the lock is taken.
 export function packageProblems(slug: string): PreflightProblem[] {
   const problems: PreflightProblem[] = [];
@@ -190,7 +163,6 @@ export function runPreflight(
       fix: `install the ${input.agent} CLI, or pass a different --agent`,
     });
   }
-  checkAgyLogin(deps, problems);
   return problems;
 }
 

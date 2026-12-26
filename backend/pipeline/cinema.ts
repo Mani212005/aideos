@@ -5,6 +5,8 @@
  * timeline identity, hashed with the cache-verified sound plan (the manifest gains the default scorer's library track when it named none).
  * Used by: backend/pipeline/run.ts and backend/pipeline/render.ts.
  */
+import type { ProductionControls } from "../../src/dl/productionControls";
+import { withFilmContext } from "../filmContext";
 import fs from "node:fs";
 import path from "node:path";
 import { createHash } from "node:crypto";
@@ -18,6 +20,7 @@ import { loadCinemaScene } from "../cinema/sceneProgram";
 import { loadCinemaManifest, loadTimedWords, prepareNarration } from "../cinema/runner";
 import { cinemaInputs } from "../reelCut/store";
 import { gateCinemaDraft } from "../exportGate";
+import { cinemaSwitchedOff } from "../exportGate/facts";
 import { filmGuide } from "../filmGuide";
 import { inputNeeded } from "./runMachine";
 import type { ProductionFormat } from "./types";
@@ -61,11 +64,27 @@ export function cinemaPresetIssues(
   return issues;
 }
 
+// Lists what the export gate will hold this film to, or nothing when its channel asks for none of it.
+function gateSection(controls: ProductionControls | undefined): string {
+  const off = cinemaSwitchedOff(controls);
+  const rules = [
+    ...(off.cta ? [] : ["- The last thing the narration says asks the viewer to act and names this subject."]),
+    ...(off.tempo ? [] : [`- The first 3 seconds hold two visual events after the opening frame (a cut, a
+  contact or a camera move) and one impact sound as loud as the voice.
+- No stretch longer than about 3 seconds (reel) or 5 seconds (long) passes
+  without a cut, a contact or a camera move. List every one of them in shots,
+  contacts or camera.
+- Every cut, camera move and contact has its own sound within half a second. The
+  automatic recorded foley covers them, and the hook gets the impact.`]),
+  ];
+  return rules.length ? `The export gate refuses a film that breaks any of these (docs/EXPORT_GATE.md):\n${rules.join("\n")}\n` : "";
+}
+
 // Writes a package-local brief that stays useful across edits to the narration.
-export function cinemaBrief(pkg: string, formats: ProductionFormat[], preset?: CinemaLookPreset) {
+export function cinemaBrief(pkg: string, formats: ProductionFormat[], preset?: CinemaLookPreset, controls?: ProductionControls) {
   const file = path.join(pkg, "cinema/BRIEF.md");
   fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(file, `# Cinema authoring brief
+  fs.writeFileSync(file, withFilmContext(path.basename(pkg), `# Cinema authoring brief
 
 ${filmGuide()}
 
@@ -86,7 +105,7 @@ voiceover.wav together beside the reel manifest for its own narration.
 Plan a visual metaphor, ground, typography, material, camera intent and editorial
 bridge for each shot. Bind cuts, captions, contact and sound to spoken words.
 Give shots a "camera" list of push, pull or pan moves bound to the words they
-serve, so the picture changes about every 3 s. Pick music with
+serve. Pick music with
 "music": {"source": "library", "track": "<audio/library.json music id>"}; when
 omitted the default scorer picks a cached track and records it here. Recorded
 foley effects (paper, latch, click, soft whoosh; never synthesized sounds) are
@@ -99,23 +118,14 @@ when a render warns that a sound is missing from the audio cache.
 Set score.quantizePauses and score.bpm to snap pauses without stretching speech.
 Check HUD clearance and the opening hook.
 
-The export gate refuses a film that breaks any of these (docs/EXPORT_GATE.md):
-- The last thing the narration says asks the viewer to act and names this subject.
-- The first 3 seconds hold two visual events after the opening frame (a cut, a
-  contact or a camera move) and one impact sound as loud as the voice.
-- No stretch longer than about 3 seconds (reel) or 5 seconds (long) passes
-  without a cut, a contact or a camera move. List every one of them in shots,
-  contacts or camera.
-- Every cut, camera move and contact has its own sound within half a second. The
-  automatic recorded foley covers them, and the hook gets the impact.
-Rerun the same command to validate
+${gateSection(controls)}Rerun the same command to validate
 the draft. Only --final-export produces masters, stems, sheets and review reports.
-${preset ? presetBriefSection(preset) : ""}`);
+${preset ? presetBriefSection(preset) : ""}`));
   return file;
 }
 
 // Validates the scene program and resolves the exact post-quantization timeline before export.
-export async function planCinema(slug: string, format: ProductionFormat, requireIndependent = false, preset?: CinemaLookPreset) {
+export async function planCinema(slug: string, format: ProductionFormat, requireIndependent = false, preset?: CinemaLookPreset, controls?: ProductionControls) {
   const inputs = cinemaInputs(slug, format);
   const { manifestPath, wordsPath, narrationWavPath } = inputs;
   if (!fs.existsSync(manifestPath) || (requireIndependent && !inputs.independent)) {
@@ -152,7 +162,7 @@ export async function planCinema(slug: string, format: ProductionFormat, require
     timeline = resolveCinemaTimeline(loadCinemaManifest(manifestPath), words);
   }
   if (format === "reel" && timeline.durationSec > DELIVERY_CONFIG.reel.maxSec) throw new Error("Cinema reel exceeds the reel duration cap");
-  const draftGate = gateCinemaDraft(timeline, words, format);
+  const draftGate = gateCinemaDraft(timeline, words, format, controls);
   // The mix is made by code and the cache-verified library, so its version and sound plan are part of what an earlier render was made from.
   const hash = createHash("sha256").update(JSON.stringify([CINEMA_MIX_VERSION, format, inputs.independent, timeline.manifest, words, scene.hash]));
   hash.update(cinemaSoundPlanIdentity(timeline));

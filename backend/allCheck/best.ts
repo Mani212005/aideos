@@ -19,15 +19,16 @@ import { spawnSyncBounded } from "../proc";
 /** A round has to be this much worse than the best one before a rollback is forced (score points). */
 const ROLLBACK_MARGIN = 0.05;
 
-// Ranks one record by what the tools measured: reviewer score, minus a penalty per failing measured gate or reviewer gate, minus a recorded frame issue.
+// Ranks one record by what the tools measured: measured gates, export gate, and recorded frame issues.
 export function rankRecord(rec: FormatRoundRecord | undefined): number {
   if (!rec) return -100;
-  if (rec.review.error) return -100;
-  let rank = rec.review.score ?? 0;
-  rank -= rec.measured.error ? 1 : rec.measured.gateFailures.length * 0.5;
-  if (rec.review.gatesPassed === false) rank -= 0.5;
-  if (rec.pairwise && rec.pairwise.passed !== true) rank -= 0.5;
-  if (rec.frameCheck.status === "issues") rank -= rec.frameCheck.issues.length * 0.1;
+  if (rec.measured.error) return -50;
+  let rank = 10;
+  rank -= rec.measured.gateFailures.length * 1.0;
+  rank -= rec.measured.softFailures.length * 0.25;
+  if (rec.exportGate?.error) rank -= 2;
+  else if (rec.exportGate && !rec.exportGate.finished) rank -= rec.exportGate.problems.length * 0.5;
+  if (rec.frameCheck.status === "issues") rank -= rec.frameCheck.issues.length * 0.2;
   return rank;
 }
 
