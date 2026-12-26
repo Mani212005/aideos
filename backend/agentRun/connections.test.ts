@@ -635,7 +635,7 @@ describe("ConnectionManager and routes", () => {
       assert.equal(firstBody.connections.find((c) => c.id === "codex")?.enabled, true);
       assert.equal(firstBody.connections.find((c) => c.id === "agy")?.enabled, false);
       assert.ok(firstBody.connections.every((c) => c.installUrl.startsWith("https://")));
-      assert.equal(manager.defaultConnectedAgent(), "codex");
+      assert.equal(manager.whoWorks(null)?.id, "codex");
 
       // Bad PUT body rejected
       assert.equal((await callRoute(manager, "PUT", "/api/connections/codex", { body: {} })).status, 400);
@@ -653,7 +653,7 @@ describe("ConnectionManager and routes", () => {
 
       // Unticking codex moves defaultConnectedAgent to agy
       await callRoute(manager, "PUT", "/api/connections/codex", { body: { enabled: false } });
-      assert.equal(manager.defaultConnectedAgent(), "agy");
+      assert.equal(manager.whoWorks(null)?.id, "agy");
     });
   });
 
@@ -701,6 +701,37 @@ describe("ConnectionManager and routes", () => {
       states.claude = "problem";
       await manager.check("claude");
       assert.equal((await manager.decideAgent("claude")).agent, "claude");
+    });
+  });
+
+  it("names the same maker before a message as the one that then answers, also when it cannot work now", async () => {
+    await withTempDir(async (dir) => {
+      const states: Record<AgentId, "connected" | "allowance_empty"> = { claude: "allowance_empty", codex: "connected", agy: "connected", opencode: "connected" };
+      const manager = new ConnectionManager({
+        configFile: path.join(dir, "connections.json"),
+        env: { PATH: dir },
+        probe: async (id) => ({ state: states[id], models: [], ...(states[id] === "connected" ? {} : { message: "Allowance empty, back at 09:30.", refillsAt: "2099-01-01T09:30:00.000Z" }) }),
+      });
+      await manager.list();
+      const ticks: AgentId[][] = [["claude", "codex", "agy"], ["codex", "agy"], ["claude"], []];
+      const everyone: Array<AgentId | null> = [null, "claude", "codex", "agy", "opencode"];
+      for (const ticked of ticks) {
+        for (const id of ["claude", "codex", "agy", "opencode"] as const) await manager.setEnabled(id, ticked.includes(id));
+        for (const saved of everyone) {
+          for (const pinned of everyone) {
+            const shown = manager.whoWorks(saved, pinned), decided = await manager.decideAgent(saved, pinned);
+            const what = `ticked ${ticked.join()}, chosen ${saved}, conversation of ${pinned}`;
+            assert.equal(shown?.id, decided.agent ?? decided.blocked?.agent, what);
+            assert.equal(shown?.state === "allowance_empty", decided.blocked !== undefined, what);
+          }
+        }
+      }
+      for (const id of ["claude", "codex"] as const) await manager.setEnabled(id, true);
+      assert.equal(manager.whoWorks("claude")?.id, "claude", "a chosen maker stays, also when it is empty");
+      assert.equal(manager.whoWorks(null, "claude")?.id, "claude", "so does the maker of the conversation");
+      assert.equal(manager.whoWorks(null)?.id, "codex", "nobody chosen: the first that can work");
+      for (const id of ["codex", "agy"] as const) await manager.setEnabled(id, false);
+      assert.equal((await manager.decideAgent(null)).blocked?.message, "Allowance empty, back at 09:30.", "the only one says why, not that nobody is there");
     });
   });
 
@@ -764,7 +795,7 @@ describe("ConnectionManager and routes", () => {
     });
   });
 
-  it("uses defaultAgent for every task (including design_film) when nobody is chosen", async () => {
+  it("gives every task to who works (including design_film) when nobody is chosen", async () => {
     await withTempDir(async (dir) => {
       writeExecutable(dir, "codex", "exit 0");
       const runnerFile = path.join(dir, "agent.json");
@@ -772,7 +803,7 @@ describe("ConnectionManager and routes", () => {
       const runner = new AgentRunner(runnerFile, {
         env: { PATH: `${dir}:${process.env.PATH}` },
         tmpDir: dir,
-        defaultAgent: () => picked,
+        whoWorks: () => picked && { id: picked, state: "connected" },
       });
       runner.noteStudioAddress({ address: "127.0.0.1", family: "IPv4", port: 4000 });
       assert.equal(runner.chatAgent()?.agent, "codex");
@@ -784,26 +815,25 @@ describe("ConnectionManager and routes", () => {
     });
   });
 
-  it("uses a saved agent.json choice only while ticked and connected, otherwise falls back to defaultAgent", async () => {
+  it("uses a saved agent.json choice only while ticked, otherwise the first ticked maker", async () => {
     await withTempDir(async (dir) => {
       writeExecutable(dir, "claude", "exit 0");
       writeExecutable(dir, "codex", "exit 0");
       const runnerFile = path.join(dir, "agent.json");
       fs.writeFileSync(runnerFile, JSON.stringify({ agent: "claude" }), { mode: 0o600 });
-      const usable = new Set<AgentId>(["claude", "codex"]);
+      const ticked = new Set<AgentId>(["claude", "codex"]);
       const runner = new AgentRunner(runnerFile, {
         env: { PATH: `${dir}:${process.env.PATH}` },
         tmpDir: dir,
-        isUsable: (id) => usable.has(id),
-        defaultAgent: () => (usable.has("codex") ? "codex" : null),
+        whoWorks: (saved) => ({ id: saved && ticked.has(saved) ? saved : "codex", state: "connected" }),
       });
       runner.noteStudioAddress({ address: "127.0.0.1", family: "IPv4", port: 4000 });
       assert.equal(runner.chatAgent()?.agent, "claude");
       assert.equal(runner.status().chatAgent, "claude");
       assert.equal(runner.status().chatAgentLabel, "Claude Code");
 
-      // Untick/disconnect Claude -> falls back to Codex for status, chatAgent, and every task.
-      usable.delete("claude");
+      // Untick Claude -> falls back to Codex for status, chatAgent, and every task.
+      ticked.delete("claude");
       assert.equal(runner.chatAgent()?.agent, "codex");
       assert.equal(runner.status().chatAgent, "codex");
       assert.equal(runner.status().chatAgentLabel, "Codex");

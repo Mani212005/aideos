@@ -4,6 +4,8 @@
  * Used by: editor/src/App.tsx, editor/src/components/shell/AgentSheet.tsx, editor/src/components/chat/FilmChat.tsx.
  */
 
+import { CONNECTION_LABEL } from "../../../backend/agentRun/connectionTypes";
+import type { Seat } from "../components/team/SeatPicker";
 import { useCallback, useEffect, useState } from "react";
 
 type Agent = "claude" | "codex" | "agy" | "opencode";
@@ -15,6 +17,8 @@ export interface AgentStatus {
   agent?: Agent;
   agentLabel?: string;
   model?: string;
+  /** The chosen thinking level. */
+  effort?: string;
   /** Who answers in the film chat; also set when nobody was chosen and Claude Code is installed. */
   chatAgent?: Agent;
   chatAgentLabel?: string;
@@ -36,6 +40,8 @@ export interface AgentStatusApi {
   /** Null until the first answer, and while the Studio server is out of reach. */
   status: AgentStatus | null;
   refresh: () => Promise<void>;
+  /** Gives the work to a maker, a model and a thinking level from the next message on; answers with why not. */
+  choose: (seat: Seat) => Promise<string | null>;
 }
 
 /** Reads the agent status every 2 s while `watching` or while a task runs, else every 15 s. */
@@ -60,10 +66,21 @@ export function useAgentStatus(watching: boolean, onLocalChange: (local: boolean
     return () => window.clearInterval(timer);
   }, [refresh, watching, running]);
 
-  return { status, refresh };
+  const choose = useCallback(async (seat: Seat): Promise<string | null> => {
+    try {
+      const res = await fetch("/api/agent", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(seat) });
+      const answer = await res.json().catch(() => null);
+      if (!res.ok || !answer) return answer?.error ?? `The Studio did not answer (${res.status}).`;
+      setStatus(answer as AgentStatus);
+      return null;
+    } catch {
+      return "The Studio is not running, so nothing was changed.";
+    }
+  }, []);
+  return { status, refresh, choose };
 }
 
 /** The name of who answers in the chat, as the owner knows it: "Claude" rather than "Claude Code". */
 export function agentName(status: AgentStatus | null): string {
-  return status?.chatAgent === "claude" ? "Claude" : (status?.chatAgentLabel ?? "Agent");
+  return status?.chatAgent ? CONNECTION_LABEL[status.chatAgent] : "Agent";
 }

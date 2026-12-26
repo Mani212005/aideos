@@ -7,7 +7,10 @@
 import { useEffect, useRef, useState } from "react";
 import { PanelRightClose, Plus, Settings2, Square, Undo2 } from "lucide-react";
 import type { ChatMessage, SpokenProposal } from "../../../../backend/studioChat/types";
+import type { AgentId, Connection } from "../../../../backend/agentRun/connectionTypes";
 import { agentName, type AgentStatus } from "../../state/useAgentStatus";
+import { SeatPicker, type Seat } from "../team/SeatPicker";
+import { inSentence, whyNot } from "../team/teamWords";
 import type { FilmChat as FilmChatState } from "../../state/useFilmChat";
 import { Button, Note, Spinner, cn } from "../ui";
 import type { FilmComments } from "../../state/useFilmComments";
@@ -67,6 +70,8 @@ function SpokenLine({ spoken, busy, onSay, onLeave, onRecord, onSee }: { spoken:
 }
 
 interface MessageProps {
+  /** The name of who answers from here on, when somebody else answered before. */
+  takesOver: string | null;
   message: ChatMessage;
   filmId: string;
   name: string;
@@ -78,13 +83,24 @@ interface MessageProps {
   onSee: (atSec: number) => void;
   onAnswer: (text: string) => void;
   onAgain: () => void;
+  /** Gives the work to another maker and sends the message to it. */
+  onInstead: (agent: AgentId) => void;
   onSay: () => void;
   onLeave: () => void;
   onRecord: () => void;
 }
 
+// Older conversations hold the name of the program.
+const nameOf = ({ agentLabel }: ChatMessage) => (agentLabel === "Claude Code" ? "Claude" : agentLabel);
+
+// The name of who answers a message, when another one answered the message before it.
+function takesOver(messages: ChatMessage[], index: number): string | null {
+  const now = nameOf(messages[index]), before = messages.slice(0, index).map(nameOf).filter(Boolean).pop();
+  return now && before && now !== before ? now : null;
+}
+
 // What the owner wrote, and what came of it.
-function Message({ message, filmId, name, last, busy, onStop, onUndo, onSee, onAnswer, onAgain, onSay, onLeave, onRecord }: MessageProps) {
+function Message({ takesOver: newcomer, message, filmId, name, last, busy, onStop, onUndo, onSee, onAnswer, onAgain, onInstead, onSay, onLeave, onRecord }: MessageProps) {
   const working = message.state === "working";
   const elapsed = useElapsed(message.startedAt, working);
   const { change, moment } = message;
@@ -92,6 +108,7 @@ function Message({ message, filmId, name, last, busy, onStop, onUndo, onSee, onA
   const quiet = message.state === "answered" && !change && !message.choices?.length && !message.spoken;
   return (
     <li className="flex flex-col gap-3" data-chat-state={message.state}>
+      {newcomer ? <p data-testid="chat-takes-over" className="text-center font-sans text-xs text-ink-soft">{newcomer} answers from here</p> : null}
       <div className="ml-8 self-end rounded-lg bg-select-tint px-3 py-2 font-sans text-sm text-ink">
         <p className="whitespace-pre-wrap break-words">{message.text}</p>
         {references.length > 0 ? (
@@ -138,7 +155,10 @@ function Message({ message, filmId, name, last, busy, onStop, onUndo, onSee, onA
         <Note tone="danger">
           <span className="flex flex-col items-start gap-2">
             <span>{message.error}</span>
-            <Button size="xs" onClick={onAgain} disabled={busy}>Send again</Button>
+            <span className="flex flex-wrap gap-1.5">
+              {change ? null : message.alternatives?.map((other) => <Button key={other.id} size="xs" tone="primary" onClick={() => onInstead(other.id)} disabled={busy}>Use {other.name} instead</Button>)}
+              <Button size="xs" onClick={onAgain} disabled={busy}>Send again</Button>
+            </span>
           </span>
         </Note>
       ) : null}
@@ -156,6 +176,10 @@ function Message({ message, filmId, name, last, busy, onStop, onUndo, onSee, onA
 export interface FilmChatProps {
   chat: FilmChatState;
   status: AgentStatus | null;
+  /** The makers the owner can give the work to. */
+  connections: Connection[];
+  /** Gives the work to somebody else from the next message on; answers with why not. */
+  onSeat: (seat: Seat) => Promise<string | null>;
   film: FilmInView;
   comments: FilmComments;
   /** Shows a moment of the film. */
@@ -167,13 +191,16 @@ export interface FilmChatProps {
 }
 
 /** The chat panel. */
-export function FilmChat({ chat, status, film, comments, onSee, onRecord, onSettings, onClose }: FilmChatProps) {
+export function FilmChat({ chat, status, connections, onSeat, film, comments, onSee, onRecord, onSettings, onClose }: FilmChatProps) {
   const name = agentName(status);
   const busy = chat.messages.some((message) => message.state === "working" || message.state === "waiting" || message.spoken?.state === "speaking");
   const [problem, setProblem] = useState<string | null>(null);
   const log = useRef<HTMLDivElement>(null);
   const missing = status !== null && !status.chatAgent;
-  const word = !status ? "Connecting" : missing ? "Not connected" : busy ? "working" : "ready";
+  // The model and the thinking level belong to the maker they were chosen for.
+  const seat: Seat | null = status?.chatAgent ? { agent: status.chatAgent, ...(status.agent === status.chatAgent ? { model: status.model, effort: status.effort } : {}) } : null;
+  const trouble = chat.answers && !chat.answers.checking ? whyNot(chat.answers) : null;
+  const word = !status ? "Connecting" : missing ? "Not connected" : busy ? "working" : trouble ? inSentence(trouble) : "ready";
 
   // Follows the conversation down, unless the owner scrolled up to read.
   const latest = chat.messages[chat.messages.length - 1];
@@ -181,6 +208,16 @@ export function FilmChat({ chat, status, film, comments, onSee, onRecord, onSett
   useEffect(() => {
     if (pinned.current && log.current) log.current.scrollTop = log.current.scrollHeight;
   }, [chat.messages.length, latest?.answer, latest?.state, latest?.change, latest?.spoken]);
+  // The last words stay in sight when the panel gets lower, for example when the comments open.
+  useEffect(() => {
+    const node = log.current;
+    if (!node) return;
+    const sizes = new ResizeObserver(() => {
+      if (pinned.current) node.scrollTop = node.scrollHeight;
+    });
+    sizes.observe(node);
+    return () => sizes.disconnect();
+  }, []);
 
   /** Runs a request and shows its refusal. */
   const run = async (request: Promise<string | null>) => setProblem(await request);
@@ -196,7 +233,7 @@ export function FilmChat({ chat, status, film, comments, onSee, onRecord, onSett
   return (
     <aside aria-label={`Talk to ${name}`} data-testid="film-chat" className="flex min-h-0 w-full shrink-0 flex-col border-l border-line bg-paper-2 max-md:h-[45vh] max-md:border-l-0 max-md:border-t md:w-[320px] min-[1400px]:w-[360px]">
       <div className="flex h-12 shrink-0 items-center gap-2 border-b border-line pl-4 pr-2">
-        <span aria-hidden className={cn("h-2 w-2 shrink-0 rounded-full", !status || missing ? "bg-ink-mute" : busy ? "animate-pulse bg-info" : "bg-success")} />
+        <span aria-hidden className={cn("h-2 w-2 shrink-0 rounded-full", !status || missing ? "bg-ink-mute" : busy ? "animate-pulse bg-info" : trouble ? "bg-warn" : "bg-success")} />
         <h2 className="min-w-0 flex-1 truncate font-sans text-sm text-ink-soft"><strong className="font-semibold text-ink">{name}</strong>, {word}</h2>
         {chat.messages.length > 0 ? (
           <Button tone="ghost" size="sm" iconOnly disabled={busy} onClick={() => void run(chat.clear())} title="Start a new conversation" aria-label="Start a new conversation"><Plus className="h-4 w-4" aria-hidden /></Button>
@@ -228,9 +265,10 @@ export function FilmChat({ chat, status, film, comments, onSee, onRecord, onSett
           </div>
         ) : null}
         <ul className="flex flex-col gap-6">
-          {chat.messages.map((message) => (
+          {chat.messages.map((message, index) => (
             <Message
               key={message.id}
+              takesOver={takesOver(chat.messages, index)}
               message={message}
               filmId={film.id}
               name={name}
@@ -241,6 +279,7 @@ export function FilmChat({ chat, status, film, comments, onSee, onRecord, onSett
               onSee={onSee}
               onAnswer={say}
               onAgain={() => void run(chat.again(message.id))}
+              onInstead={(agent) => void run(onSeat({ agent }).then((refusal) => refusal ?? chat.again(message.id)))}
               onSay={() => void sayLine(message)}
               onLeave={() => void run(chat.leaveLine(message.id))}
               onRecord={onRecord}
@@ -251,7 +290,9 @@ export function FilmChat({ chat, status, film, comments, onSee, onRecord, onSett
       </div>
 
       <CommentList key={`comments-${film.id}`} comments={comments} busy={busy} disabled={!status || missing} />
-      <Composer key={film.id} film={film} agentName={name} disabled={!status || missing} onSend={chat.send} />
+      <Composer key={film.id} film={film} agentName={name} disabled={!status || missing} onSend={chat.send}
+        picker={seat ? <SeatPicker seat={seat} trouble={trouble} connections={connections} onChange={(next) => void run(onSeat(next))} onConnect={onSettings} /> : null}
+      />
     </aside>
   );
 }

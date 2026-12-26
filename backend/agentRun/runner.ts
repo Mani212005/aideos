@@ -22,7 +22,7 @@ import { traceBus, type TraceStatus } from "../agentBridge/traceBus";
 import { acpDriver } from "./acpDriver";
 import { claudeChatDriver } from "./claudeChatDriver";
 import { connectionManager } from "./connections";
-import type { AgentAlternative, AgentDecision } from "./connectionTypes";
+import type { AgentAlternative, AgentDecision, SeatedMaker } from "./connectionTypes";
 import { removeStaleAgyServerOnce } from "./agyMigration";
 import { installedAgents, isRunAgent, runFailureHint, RUN_AGENT_LABEL, type RunAgent } from "./agents";
 import type { AgentDriver, RunEvent, RunStop } from "./driver";
@@ -125,10 +125,8 @@ export interface RunnerDeps {
   idleTimeoutMs?: number;
   /** The agent that answers in the film chat when it is installed and the owner never chose or removed one. Nothing else starts it: other tasks wait for a choice. */
   chatDefault?: RunAgent;
-  /** Returns the default maker (first ticked and connected) for every task when no agent is explicitly chosen. */
-  defaultAgent?: () => RunAgent | null;
-  /** Checks whether a saved agent choice in .aideos/agent.json is currently ticked and connected. */
-  isUsable?: (agent: RunAgent) => boolean;
+  /** Who does the next task, by the same rule as `decide`, as far as is known now. */
+  whoWorks?: (savedChoice: RunAgent | null, pinnedAgent?: RunAgent | null) => SeatedMaker | null;
   /** Async decision hook (waits for bounded cold-start probes, never silently switches a chosen/pinned maker). */
   decide?: (savedChoice: RunAgent | null, pinnedAgent?: RunAgent | null) => Promise<AgentDecision>;
 }
@@ -174,8 +172,7 @@ export class AgentRunner {
   private readonly cancelWaitMs: number;
   private readonly idleTimeoutMs: number;
   private readonly chatDefault: RunAgent | undefined;
-  private readonly defaultAgent: (() => RunAgent | null) | undefined;
-  private readonly isUsable: ((agent: RunAgent) => boolean) | undefined;
+  private readonly whoWorks: RunnerDeps["whoWorks"];
   private readonly decide: ((savedChoice: RunAgent | null, pinnedAgent?: RunAgent | null) => Promise<AgentDecision>) | undefined;
 
   // Plain fields rather than parameter properties: the editor build allows only erasable syntax.
@@ -189,8 +186,7 @@ export class AgentRunner {
     this.idleTimeoutMs = deps.idleTimeoutMs ?? IDLE_TIMEOUT_MS;
     this.choice = this.load();
     this.chatDefault = deps.chatDefault;
-    this.defaultAgent = deps.defaultAgent;
-    this.isUsable = deps.isUsable;
+    this.whoWorks = deps.whoWorks;
     this.decide = deps.decide;
   }
 
@@ -236,35 +232,28 @@ export class AgentRunner {
     return this.choice;
   }
 
-  // Saved choice counts only while its maker is ticked and connected (when isUsable is wired).
-  private usableChoice(): Choice | null {
-    if (!this.choice) return null;
-    if (this.isUsable && !this.isUsable(this.choice.agent)) return null;
-    return this.choice;
+  /** Who takes the next message of a conversation, and whether that maker can work now. */
+  seated(pinnedAgent?: RunAgent | null): SeatedMaker | null {
+    if (this.whoWorks) return this.whoWorks(this.choice?.agent ?? null, pinnedAgent);
+    if (this.choice) return { id: this.choice.agent, state: "connected" };
+    if (fs.existsSync(this.file) || !this.chatDefault || !this.installed().includes(this.chatDefault)) return null;
+    return { id: this.chatDefault, state: "connected" };
   }
 
-  /** The agent that answers when nobody is chosen (or the saved choice is unticked/disconnected): the first ticked and connected maker. */
-  chatAgent(): Choice | null {
-    const usable = this.usableChoice();
-    if (usable) return usable;
-    if (this.defaultAgent) {
-      const picked = this.defaultAgent();
-      return picked && this.installed().includes(picked) ? { agent: picked } : null;
-    }
-    if (fs.existsSync(this.file) || !this.chatDefault) return null;
-    return this.installed().includes(this.chatDefault) ? { agent: this.chatDefault } : null;
+  // A maker with the model and the thinking level the owner chose for it.
+  private seatOf(agent: RunAgent): Choice {
+    return this.choice?.agent === agent ? this.choice : { agent };
   }
 
-  // The agent a task goes to: the saved choice (while ticked and connected), or the first ticked and connected maker for every task.
+  /** The agent that takes the next message of a conversation. */
+  chatAgent(pinnedAgent?: RunAgent | null): Choice | null {
+    const seated = this.seated(pinnedAgent);
+    return seated && this.seatOf(seated.id);
+  }
+
+  // The agent a task goes to. Without the makers' states only the chat has a default; other tasks wait for a choice.
   private agentFor(task: RunTask): Choice | null {
-    if (task.conversation) return this.chatAgent();
-    const usable = this.usableChoice();
-    if (usable) return usable;
-    if (this.defaultAgent) {
-      const picked = this.defaultAgent();
-      return picked && this.installed().includes(picked) ? { agent: picked } : null;
-    }
-    return null;
+    return task.conversation || this.whoWorks ? this.chatAgent(task.pinnedAgent) : this.choice;
   }
 
   /** True when cold-start/explicit-choice checks run asynchronously inside pump(). */
@@ -406,13 +395,7 @@ export class AgentRunner {
         this.drop(task, decision.blocked.message, false, decision.blocked.alternatives);
         return this.pump();
       }
-      choice = decision.agent
-        ? {
-            agent: decision.agent,
-            ...(this.choice?.agent === decision.agent && this.choice.model ? { model: this.choice.model } : {}),
-            ...(this.choice?.agent === decision.agent && this.choice.effort ? { effort: this.choice.effort } : {}),
-          }
-        : null;
+      choice = decision.agent ? this.seatOf(decision.agent) : null;
     }
     if (!choice) {
       this.drop(task, this.decide ? "No agent is ticked and connected." : "no agent is chosen any more");
@@ -459,7 +442,8 @@ export class AgentRunner {
         if (ok) connectionManager().recordRunSuccess(choice.agent);
         else connectionManager().recordRunFailure(choice.agent, ran.stop, ran.errorText ?? "");
       }
-      const hint = ok || cancelled ? null : (ran.hint ?? runFailureHint(choice.agent, ran.output, choice.model));
+      const blocked = ok || cancelled ? undefined : connectionManager().blockedNow(choice.agent);
+      const hint = ok || cancelled ? null : (ran.hint ?? (blocked?.state === "allowance_empty" ? blocked.message : runFailureHint(choice.agent, ran.output, choice.model)));
       answer = ran.output.trim();
       const lines = ran.output.trim().split("\n").slice(-8).join("\n");
       result = {
@@ -470,6 +454,7 @@ export class AgentRunner {
         summary: cancelled ? "cancelled in the studio" : lines || (ok ? "done" : ran.exitCode === null ? `stopped (${ran.stop})` : `exited with code ${ran.exitCode}`),
         ...(hint ? { hint } : {}),
         ...(cancelled ? { cancelled: true } : {}),
+        ...(blocked ? { alternatives: blocked.alternatives } : {}),
         endedAt: new Date().toISOString(),
       };
     } catch (err) {
@@ -530,8 +515,7 @@ export function agentRunner(): AgentRunner {
   if (!shared) {
     connectionManager().setDefaultTickHint(() => shared?.chosen()?.agent ?? null);
     shared = new AgentRunner(path.resolve(__dirname, "../../.aideos/agent.json"), {
-      defaultAgent: () => connectionManager().defaultConnectedAgent(),
-      isUsable: (id) => connectionManager().isTickedAndConnected(id),
+      whoWorks: (saved, pinned) => connectionManager().whoWorks(saved, pinned),
       decide: (saved, pinned) => connectionManager().decideAgent(saved, pinned),
     });
   }

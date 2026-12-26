@@ -57,6 +57,9 @@ export interface Connection {
   checkedAt: string;
 }
 
+/** Who answers next, and whether that maker can work now. */
+export type SeatedMaker = Pick<Connection, "id" | "state" | "refillsAt" | "checking">;
+
 /** Friendly maker names shown on the Connect screen and in status messages. */
 export const CONNECTION_LABEL: Record<AgentId, string> = {
   claude: "Claude",

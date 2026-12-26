@@ -177,20 +177,37 @@ export class ConnectionManager {
     return list.map((c) => ({ ...c, enabled: c.id === defaultId }));
   }
 
-  /** First ticked and connected maker, used for every Studio task when nobody is chosen. */
-  defaultConnectedAgent(): AgentId | null {
-    const cached = RUN_AGENTS.map((id) => this.cache.get(id)).filter((c): c is Connection => Boolean(c));
-    // Nobody was looked at yet: begin now, so the next question has an answer also when no page asks for the connections.
-    if (cached.length === 0) this.snapshot();
-    const effective = this.withEnabled(cached);
-    return effective.find((c) => c.enabled && c.state === "connected")?.id ?? null;
+  // The one rule for who does a task: the owner's ticked choice, else the ticked maker of this conversation, else the first ticked
+  // one that is connected. When none is, the first ticked one stands there with the reason why it cannot work.
+  private pick(list: Connection[], savedChoice: AgentId | null, pinnedAgent?: AgentId | null): Connection | undefined {
+    const ticked = list.filter((c) => c.enabled);
+    const find = (id: AgentId | null | undefined) => ticked.find((c) => c.id === id);
+    return find(savedChoice) ?? find(pinnedAgent) ?? ticked.find((c) => c.state === "connected") ?? ticked[0];
   }
 
-  /** True when this maker is currently cached as connected AND ticked by the owner (or first-start default). */
-  isTickedAndConnected(id: AgentId): boolean {
-    const cached = RUN_AGENTS.map((agent) => this.cache.get(agent)).filter((c): c is Connection => Boolean(c));
-    const entry = this.withEnabled(cached).find((c) => c.id === id);
-    return Boolean(entry && entry.enabled && entry.state === "connected");
+  /** Who does the next task, as far as is known now; begins to look at the makers when nobody did yet. decideAgent() follows the same rule. */
+  whoWorks(savedChoice: AgentId | null, pinnedAgent?: AgentId | null): Connection | null {
+    return this.pick(this.snapshot(), savedChoice, pinnedAgent) ?? null;
+  }
+
+  // Why a maker cannot take a task, with who could instead; undefined when it can. A look that timed out ("problem") stops nobody.
+  private blockOf(entry: Connection, all: Connection[]): AgentDecision["blocked"] {
+    const { id, state } = entry;
+    if (state === "connected" || state === "problem") return undefined;
+    const message =
+      state === "allowance_empty"
+        ? entry.message || `${CONNECTION_LABEL[id]} is out of allowance.`
+        : state === "sign_in_needed"
+          ? `Sign in to ${CONNECTION_LABEL[id]} to continue.`
+          : `${CONNECTION_LABEL[id]} is not on this Mac.`;
+    return { agent: id, state, message, alternatives: this.alternativesFrom(all, id) };
+  }
+
+  /** Why a maker whose run just failed cannot take the next one either, and who could; undefined when it still can. */
+  blockedNow(id: AgentId): AgentDecision["blocked"] {
+    const all = this.withEnabled(RUN_AGENTS.map((agent) => this.cache.get(agent)).filter((c): c is Connection => Boolean(c)));
+    const entry = all.find((c) => c.id === id);
+    return entry && this.blockOf(entry, all);
   }
 
   // Effective ticked & connected makers as plain alternative descriptors.
@@ -202,53 +219,29 @@ export class ConnectionManager {
 
   /**
    * Decides which maker runs a task (waiting for bounded probes on cold start).
-   * Order: explicit ticked choice first, then pinned conversation maker (only while ticked), then first ticked and connected maker.
+   * Who it is says pick().
    * Before blocking on an empty, signed-out, or missing state older than 30s (or past refillsAt), probes that one maker freshly.
    * A probe timeout ("problem") never blocks an explicit or pinned choice.
    */
   async decideAgent(savedChoice: AgentId | null, pinnedAgent?: AgentId | null): Promise<AgentDecision> {
-    let all = await this.list();
-    let byId = new Map(all.map((c) => [c.id, c]));
-
-    const savedEntry = savedChoice ? byId.get(savedChoice) : undefined;
-    const pinnedEntry = pinnedAgent ? byId.get(pinnedAgent) : undefined;
-    const target =
-      savedEntry?.enabled ? savedChoice : pinnedEntry?.enabled ? pinnedAgent : null;
-
-    if (target) {
-      let entry = byId.get(target)!;
-      const isBlockingState =
-        entry.state === "allowance_empty" || entry.state === "sign_in_needed" || entry.state === "not_installed";
-      if (isBlockingState) {
-        const now = this.nowMs();
-        const checkedMs = Date.parse(entry.checkedAt);
-        const refillMs = entry.refillsAt ? Date.parse(entry.refillsAt) : NaN;
-        const stale =
-          !Number.isFinite(checkedMs) ||
-          now - checkedMs > BLOCK_STALE_MS ||
-          (Number.isFinite(refillMs) && refillMs <= now);
-        if (stale) {
-          entry = await this.check(target);
-          all = this.withEnabled(RUN_AGENTS.map((id) => (id === target ? entry : this.cache.get(id))).filter((c): c is Connection => Boolean(c)));
-          byId = new Map(all.map((c) => [c.id, c]));
-        }
-        if (entry.state === "allowance_empty" || entry.state === "sign_in_needed" || entry.state === "not_installed") {
-          const alternatives = this.alternativesFrom(all, target);
-          const why =
-            entry.state === "allowance_empty"
-              ? entry.message || `${CONNECTION_LABEL[target]} is out of allowance.`
-              : entry.state === "sign_in_needed"
-                ? `Sign in to ${CONNECTION_LABEL[target]} to continue.`
-                : `${CONNECTION_LABEL[target]} is not on this Mac.`;
-          return { blocked: { agent: target, state: entry.state, message: why, alternatives } };
-        }
+    const all = await this.list();
+    const entry = this.pick(all, savedChoice, pinnedAgent);
+    if (!entry) return {};
+    let blocked = this.blockOf(entry, all);
+    if (blocked) {
+      const now = this.nowMs();
+      const checkedMs = Date.parse(entry.checkedAt);
+      const refillMs = entry.refillsAt ? Date.parse(entry.refillsAt) : NaN;
+      const stale =
+        !Number.isFinite(checkedMs) ||
+        now - checkedMs > BLOCK_STALE_MS ||
+        (Number.isFinite(refillMs) && refillMs <= now);
+      if (stale) {
+        const fresh = await this.check(entry.id);
+        blocked = this.blockOf(fresh, all.map((c) => (c.id === entry.id ? fresh : c)));
       }
-      // Both "connected" and "problem" (probe timeout) let the run proceed.
-      return { agent: target };
     }
-
-    const first = all.find((c) => c.enabled && c.state === "connected");
-    return first ? { agent: first.id } : {};
+    return blocked ? { blocked } : { agent: entry.id };
   }
 
   /**

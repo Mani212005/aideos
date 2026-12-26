@@ -9,7 +9,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { agentRunner, type AgentRunner, type RunConversation, type RunResult } from "../agentRun/runner";
-import { RUN_AGENT_LABEL, type RunAgent } from "../agentRun/agents";
+import type { RunAgent } from "../agentRun/agents";
+import { CONNECTION_LABEL } from "../agentRun/connectionTypes";
 import type { RunEvent } from "../agentRun/driver";
 import { RespeakError } from "../filmRespeak";
 import { readFilm, readStoredFilm, undoFilm, type StoredFilm } from "../pipeline/filmStore";
@@ -128,7 +129,7 @@ function enqueue(filmId: string, messageId: string, runner: AgentRunner): boolea
       takeSnapshot(filmId, messageId);
       const session = conversation.session?.agent === agent ? conversation.session.id : undefined;
       live = { filmId, messageId, doing: "Thinking", said: "", agent, agentRev: stored.rev, ownerEdited: false, steps: [] };
-      update(filmId, messageId, { state: "working", startedAt: new Date().toISOString(), agentLabel: RUN_AGENT_LABEL[agent] });
+      update(filmId, messageId, { state: "working", startedAt: new Date().toISOString(), agentLabel: CONNECTION_LABEL[agent] });
       return { prompt: chatPrompt(stored.film, message, conversation.messages.slice(0, index), session !== undefined), folder: agentFolder(filmId), session };
     },
     onEvent: (event) => hear(event),
@@ -179,6 +180,7 @@ function finish(filmId: string, messageId: string, runner: AgentRunner, result: 
       ...(result.ok ? { answer: (answer || run?.said || "").trim() } : {}),
       ...(change ? { change } : {}),
       ...(!result.ok && !result.cancelled ? { error: result.hint ?? result.summary } : {}),
+      ...(result.alternatives?.length ? { alternatives: result.alternatives.slice(0, 2) } : {}),
     } satisfies Partial<ChatMessage>);
     writeConversation(filmId, conversation);
   } catch (error) {
@@ -325,7 +327,7 @@ export function awaitedLine(filmId: string): { beforeWriting: () => void; done: 
 
 /** A film's chat as the panel shows it, with the running message's words so far. */
 export function viewChat(filmId: string, agent: AgentRunner = agentRunner()): ChatView {
-  const { messages } = readConversation(filmId);
+  const { messages, session } = readConversation(filmId);
   const status = agent.status();
   const shown = messages.map((message) => {
       if (live?.messageId === message.id) return { ...message, doing: live.doing, answer: live.said.trim() };
@@ -336,7 +338,7 @@ export function viewChat(filmId: string, agent: AgentRunner = agentRunner()): Ch
       }
       return open ? { ...message, state: "failed" as const, error: "The Studio was closed while this was being done. Send it again." } : message;
   });
-  return { filmId, messages: shown, ...showComments(filmId, shown) };
+  return { filmId, answers: agent.seated(session?.agent), messages: shown, ...showComments(filmId, shown) };
 }
 
 /** Takes a message and hands it to the agent. A message that came before is not taken twice. */

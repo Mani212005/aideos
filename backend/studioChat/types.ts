@@ -4,6 +4,8 @@
  * Used by: backend/studioChat/store.ts, backend/studioChat/chat.ts, backend/studioChat/comments.ts, backend/studioChat/changes.ts, backend/studioChat/routes.ts, editor/src/state/useFilmChat.ts, editor/src/components/chat/FilmChat.tsx.
  */
 
+import type { AgentAlternative, SeatedMaker } from "../agentRun/connectionTypes";
+
 /** The most pictures one message carries, the moment's own picture included. */
 export const MAX_CHAT_PICTURES = 7;
 /** The most characters one message holds: far more than anyone types, small enough to hand to an agent. */
@@ -131,11 +133,15 @@ export interface ChatMessage {
   spoken?: SpokenProposal;
   /** Why it failed, and what to do about it. */
   error?: string;
+  /** Who could answer it instead, when its maker cannot work now. */
+  alternatives?: AgentAlternative[];
 }
 
 /** What the panel reads. */
 export interface ChatView {
   filmId: string;
+  /** Who takes the next message; null when nobody can. */
+  answers: SeatedMaker | null;
   messages: ChatMessage[];
   comments: FilmComment[];
   /** Why the comments cannot be read, when they cannot. */

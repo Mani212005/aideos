@@ -1,7 +1,7 @@
 /**
  * File Description: How the small windows of the agent screens behave: they open beside their button, stay on the screen, close with Escape or a click elsewhere, give the focus back to the button, and are walked with the arrow keys.
  * Inputs and outputs: none -> the open state, the refs of the parts, and the key handlers.
- * Used by: editor/src/components/team/SmallChoice.tsx, editor/src/components/team/Connect.tsx.
+ * Used by: editor/src/components/team/SeatPicker.tsx, editor/src/components/team/SmallChoice.tsx, editor/src/components/team/Connect.tsx.
  */
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
@@ -39,14 +39,22 @@ export function usePopover() {
   useLayoutEffect(() => {
     const node = pane.current;
     if (!open || !node) return;
-    const { left, right } = node.getBoundingClientRect();
-    const over = Math.max(0, right + EDGE_PX - document.documentElement.clientWidth) || Math.min(0, left - EDGE_PX);
-    if (over) node.style.transform = `translateX(${-over}px)`;
+    const place = () => {
+      node.style.transform = "";
+      const { left, right } = node.getBoundingClientRect();
+      const over = Math.max(0, right + EDGE_PX - document.documentElement.clientWidth) || Math.min(0, left - EDGE_PX);
+      if (over) node.style.transform = `translateX(${-over}px)`;
+    };
+    place();
+    window.addEventListener("resize", place);
+    return () => window.removeEventListener("resize", place);
   }, [open]);
 
   useEffect(() => {
     if (!open) return;
     (pane.current?.querySelector<HTMLButtonElement>('[aria-checked="true"]:not(:disabled)') ?? pane.current?.querySelector<HTMLButtonElement>("button:not(:disabled)"))?.focus();
+    // A long list opens at what is chosen.
+    for (const chosen of pane.current?.querySelectorAll('[aria-checked="true"]') ?? []) chosen.scrollIntoView({ block: "nearest" });
     const onDown = (event: PointerEvent) => {
       if (!root.current?.contains(event.target as Node)) setOpen(false);
     };
