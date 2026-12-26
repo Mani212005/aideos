@@ -30,6 +30,7 @@ import type { RunStop } from "./driver";
 import { signalTree, trackAgentStop } from "./processGroup";
 
 const CACHE_TTL_MS = 5 * 60 * 1000;
+const BLOCK_STALE_MS = 30 * 1000;
 const SIGN_IN_KILL_GRACE_MS = 1000;
 const PROBE_HARD_MARGIN_MS = 500;
 const SIGN_IN_ERROR_PATTERN = /unauthorized|invalid api key|authentication|not logged in|please run .*login/i;
@@ -198,18 +199,36 @@ export class ConnectionManager {
 
   /**
    * Decides which maker runs a task (waiting for bounded probes on cold start).
-   * Never silently switches an explicit choice or a pinned conversation maker that is empty, signed out, or not installed.
-   * Only unticking an explicit choice releases it. A probe timeout ("problem") never blocks an explicit choice.
+   * Order: explicit ticked choice first, then pinned conversation maker (only while ticked), then first ticked and connected maker.
+   * Before blocking on an empty, signed-out, or missing state older than 30s (or past refillsAt), probes that one maker freshly.
+   * A probe timeout ("problem") never blocks an explicit or pinned choice.
    */
   async decideAgent(savedChoice: AgentId | null, pinnedAgent?: AgentId | null): Promise<AgentDecision> {
-    const all = await this.list();
-    const byId = new Map(all.map((c) => [c.id, c]));
+    let all = await this.list();
+    let byId = new Map(all.map((c) => [c.id, c]));
 
-    const target = pinnedAgent ?? savedChoice;
+    const savedEntry = savedChoice ? byId.get(savedChoice) : undefined;
+    const pinnedEntry = pinnedAgent ? byId.get(pinnedAgent) : undefined;
+    const target =
+      savedEntry?.enabled ? savedChoice : pinnedEntry?.enabled ? pinnedAgent : null;
+
     if (target) {
-      const entry = byId.get(target);
-      const mustHonor = Boolean(pinnedAgent) || Boolean(entry?.enabled);
-      if (mustHonor && entry) {
+      let entry = byId.get(target)!;
+      const isBlockingState =
+        entry.state === "allowance_empty" || entry.state === "sign_in_needed" || entry.state === "not_installed";
+      if (isBlockingState) {
+        const now = this.nowMs();
+        const checkedMs = Date.parse(entry.checkedAt);
+        const refillMs = entry.refillsAt ? Date.parse(entry.refillsAt) : NaN;
+        const stale =
+          !Number.isFinite(checkedMs) ||
+          now - checkedMs > BLOCK_STALE_MS ||
+          (Number.isFinite(refillMs) && refillMs <= now);
+        if (stale) {
+          entry = await this.check(target);
+          all = this.withEnabled(RUN_AGENTS.map((id) => (id === target ? entry : this.cache.get(id))).filter((c): c is Connection => Boolean(c)));
+          byId = new Map(all.map((c) => [c.id, c]));
+        }
         if (entry.state === "allowance_empty" || entry.state === "sign_in_needed" || entry.state === "not_installed") {
           const alternatives = this.alternativesFrom(all, target);
           const why =
@@ -220,9 +239,9 @@ export class ConnectionManager {
                 : `${CONNECTION_LABEL[target]} is not on this Mac.`;
           return { blocked: { agent: target, state: entry.state, message: why, alternatives } };
         }
-        // Both "connected" and "problem" (probe timeout) let the run proceed.
-        return { agent: target };
       }
+      // Both "connected" and "problem" (probe timeout) let the run proceed.
+      return { agent: target };
     }
 
     const first = all.find((c) => c.enabled && c.state === "connected");
