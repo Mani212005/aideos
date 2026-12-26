@@ -5,6 +5,7 @@
  */
 import "../testSupport/fixtureVideosDir";
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -13,12 +14,12 @@ import { resolveCinemaTimeline } from "../cinema/cues";
 import { loadCinemaManifest, loadTimedWords } from "../cinema/runner";
 import { hashFile } from "../assets/store";
 import { readPackageFilm } from "../pipeline/filmStore";
-import { resolvePackageDir } from "../videoPackageLoader";
+import { getVideosDir, resolvePackageDir } from "../videoPackageLoader";
 import { createRenderJob, renderFilmHash } from "../renderJob";
 import { loadFixtureFilm } from "../testSupport/fixtureFilms";
 import type { SpokenSentence } from "./cta";
 import type { VisualEvent } from "./events";
-import { evaluateExportGate, type GateCheckKey, type GateFacts, type GateReport } from "./gate";
+import { evaluateExportGate, formatGateReport, type GateCheckKey, type GateFacts, type GateReport } from "./gate";
 import { ExportGateError, gateCinemaDraft, runExportGate } from "./index";
 import type { StemLevels } from "./sound";
 
@@ -194,6 +195,111 @@ test("gate checks a finished scene MP4 against its film and rejects mismatched b
   assert.equal(report.direction, "canvas");
   assert.equal(report.subject, film.title);
   assert.deepEqual(report, (await runExportGate({ target: film.id, format: "long" }))[0]);
+  fs.appendFileSync(target, "changed");
+  await assert.rejects(runExportGate({ target }), /does not match/);
+});
+
+// Creates a minimal film package in the throwaway videos dir whose own gate checks all pass.
+function writePassingScenePackage(t: test.TestContext, slug: string) {
+  const base = readPackageFilm("hello-scene");
+  assert.ok(base);
+  const reason = "fixture for gate hash test";
+  const film = {
+    ...base,
+    id: slug,
+    subtitles: false,
+    plainGround: { reason },
+    production: { voice: "off" as const, captions: "off" as const, cta: "off" as const, music: "off" as const, sfx: "off" as const, tempo: "free" as const, background: { plain: reason } },
+  };
+  const pkg = path.join(getVideosDir(), slug);
+  fs.rmSync(pkg, { recursive: true, force: true });
+  fs.mkdirSync(pkg, { recursive: true });
+  fs.writeFileSync(path.join(pkg, "film.json"), JSON.stringify(film, null, 2));
+  t.after(() => fs.rmSync(pkg, { recursive: true, force: true }));
+  return film;
+}
+
+test("gate never reports an older render record without outputHash as finished", async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "scene-gate-no-hash-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const target = path.join(dir, "Old.mp4");
+  fs.copyFileSync(path.join(resolvePackageDir("footage-hero"), "footage/broll-16fps.mp4"), target);
+  const film = writePassingScenePackage(t, `gate-no-hash-${process.pid}-${Date.now()}`);
+  const [byName] = await runExportGate({ target: film.id, format: "long" });
+  assert.equal(byName.finished, true, formatGateReport(byName));
+
+  const recordWithoutHash = {
+    filmId: film.id, filmHash: renderFilmHash(film), renderer: "native", profile: "final",
+    output: { format: "long" },
+  };
+  fs.writeFileSync(`${target}.render.json`, JSON.stringify(recordWithoutHash));
+
+  const checkUnverified = async (label: string) => {
+    const [report] = await runExportGate({ target });
+    assert.equal(report.finished, false, `${label}: must not be finished`);
+    assert.ok(report.videoNotChecked, `${label}: must carry videoNotChecked`);
+    assert.match(report.videoNotChecked, /film data was checked/i);
+    assert.match(report.videoNotChecked, /video file could not be/i);
+    assert.match(report.videoNotChecked, /no (?:video )?hash/i);
+    assert.match(report.videoNotChecked, /render.*again/i);
+
+    const text = formatGateReport(report);
+    assert.match(text, /^NOT FINISHED:/);
+    assert.ok(text.includes(report.videoNotChecked), `${label}: plain text must explain why`);
+
+    const cliJson = spawnSync(
+      path.resolve(__dirname, "../../bin/aideos"),
+      ["gate", target, "--json"],
+      { encoding: "utf8", env: { ...process.env } },
+    );
+    assert.equal(cliJson.status, 1, `${label}: CLI exit code must be 1, got ${cliJson.status}: ${cliJson.stderr}`);
+    const parsed = JSON.parse(cliJson.stdout) as GateReport[];
+    assert.equal(parsed[0].finished, false);
+    assert.equal(parsed[0].videoNotChecked, report.videoNotChecked);
+
+    const cliText = spawnSync(
+      path.resolve(__dirname, "../../bin/aideos"),
+      ["gate", target],
+      { encoding: "utf8", env: { ...process.env } },
+    );
+    assert.equal(cliText.status, 1, `${label}: CLI text exit code must be 1, got ${cliText.status}: ${cliText.stderr}`);
+    assert.match(cliText.stdout, /^NOT FINISHED:/);
+    assert.ok(cliText.stdout.includes(report.videoNotChecked), `${label}: CLI plain text must explain why`);
+  };
+
+  // Untouched MP4 without outputHash.
+  await checkUnverified("untouched");
+
+  // Changed MP4 without outputHash.
+  fs.appendFileSync(target, "tampered");
+  await checkUnverified("changed");
+});
+
+test("gate keeps the hash check unchanged: passes when valid, fails when changed", async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "scene-gate-hash-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const target = path.join(dir, "Hashed.mp4");
+  fs.copyFileSync(path.join(resolvePackageDir("footage-hero"), "footage/broll-16fps.mp4"), target);
+  const film = writePassingScenePackage(t, `gate-with-hash-${process.pid}-${Date.now()}`);
+  const record = {
+    filmId: film.id, filmHash: renderFilmHash(film), renderer: "native", profile: "final",
+    output: { format: "long" }, outputHash: await hashFile(target),
+  };
+  fs.writeFileSync(`${target}.render.json`, JSON.stringify(record));
+  const [byPath] = await runExportGate({ target });
+  const [byName] = await runExportGate({ target: film.id, format: "long" });
+  assert.equal(byPath.finished, true, formatGateReport(byPath));
+  assert.equal(byPath.videoNotChecked, undefined);
+  assert.deepEqual(byPath, byName);
+
+  const cliPass = spawnSync(
+    path.resolve(__dirname, "../../bin/aideos"),
+    ["gate", target],
+    { encoding: "utf8", env: { ...process.env } },
+  );
+  assert.equal(cliPass.status, 0, cliPass.stderr);
+  assert.match(cliPass.stdout, /^FINISHED:/);
+
   fs.appendFileSync(target, "changed");
   await assert.rejects(runExportGate({ target }), /does not match/);
 });
