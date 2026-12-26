@@ -10,7 +10,7 @@ import { deliveryTimeline } from "../../src/dl/delivery";
 import { FPS, type Cues } from "../sceneKit";
 import { resolveCue } from "./cues";
 import type { SpecSoundtrack } from "./spec";
-import { soundtrackMixDefault, type Film, type Soundtrack, type SoundtrackSection, type SoundtrackSfx } from "../../src/dl/schema";
+import { keepEffectRules, soundtrackMixDefault, type Film, type Soundtrack, type SoundtrackSection, type SoundtrackSfx } from "../../src/dl/schema";
 
 export interface VisualEvent {
   frame: number;
@@ -171,7 +171,7 @@ export function resolveSoundtrack(
     }
   }
 
-  return {
+  const soundtrack: Soundtrack = {
     library: libraryHash,
     sections,
     speech: film.soundtrack?.speech ?? [],
@@ -182,4 +182,5 @@ export function resolveSoundtrack(
     ...(specSoundtrack.quiet ? { quiet: specSoundtrack.quiet.map((moment) => ({ timeSec: Number((resolveCue(moment.at, cues) / fps).toFixed(3)), why: moment.why })) } : {}),
     credits,
   };
+  return keepEffectRules({ ...film, soundtrack }, film).soundtrack!;
 }
