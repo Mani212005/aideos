@@ -19,7 +19,7 @@ use crate::eval::captions::build_phrases;
 use crate::eval::Format;
 use crate::footage::Footage;
 use crate::raster::stage3d::Stage3dScene;
-use crate::raster::text::{Fonts, TextSpec};
+use crate::raster::text::Fonts;
 use crate::raster::{self, Loaded};
 use crate::sha256::sha256_hex;
 use crate::svg::{self, SvgDocument};
@@ -350,15 +350,7 @@ impl Renderer {
         ir_path: impl AsRef<Path>,
         package_dir: Option<&Path>,
     ) -> Result<Renderer, RenderError> {
-        let ir_path = ir_path.as_ref();
-        let ir = load_from_path(ir_path).map_err(RenderError::Ir)?;
-        let package = match package_dir {
-            Some(p) => p.to_path_buf(),
-            None => ir_path
-                .parent()
-                .map_or_else(|| PathBuf::from("."), Path::to_path_buf),
-        };
-        Renderer::new(ir, &package)
+        Renderer::open_shared(ir_path, package_dir, SharedAssets::default())
     }
 
     /// Loads a validated IR's assets from the package directory and prepares every frame-independent input.
@@ -623,11 +615,9 @@ impl Renderer {
     /// Renders a frame on Skia's CPU rasterizer, the deterministic reference.
     pub fn render_frame(&self, format: Format, frame: u32) -> Result<RenderedFrame, RenderError> {
         let (w, h) = self.check(format, frame)?;
-        let info = ImageInfo::new_n32_premul((w as i32, h as i32), None);
-        let mut surface = surfaces::raster(&info, None, Some(&frame_surface_props()))
-            .ok_or_else(|| RenderError::Skia(format!("cannot create a {w}x{h} raster surface")))?;
-        raster::draw_frame(surface.canvas(), &self.loaded, format, frame, w, h)?;
-        read_rgba(&mut surface, w, h)
+        let mut scratch = None;
+        let surface = self.draw_reused(format, frame, &mut scratch)?;
+        read_rgba(surface, w, h)
     }
 
     /// Draws a frame on the CPU rasterizer into a reused raster surface: `scratch` is made (or remade) at the format's size and
@@ -800,21 +790,12 @@ fn caption_phrases(
                 continue;
             };
             let measure = |text: &str| {
-                fonts.measure(&TextSpec {
+                fonts.measure(&crate::measure::spec(
                     text,
-                    font: &c.font,
-                    size: placement.font_size,
-                    color: crate::svg::color::Rgba {
-                        r: 1.0,
-                        g: 1.0,
-                        b: 1.0,
-                        a: 1.0,
-                    },
-                    letter_spacing: 0.0,
-                    line_height: None,
-                    align: skia_safe::textlayout::TextAlign::Left,
-                    shadows: Vec::new(),
-                })
+                    &c.font,
+                    placement.font_size,
+                    0.0,
+                ))
             };
             let phrases = build_phrases(
                 &c.words,

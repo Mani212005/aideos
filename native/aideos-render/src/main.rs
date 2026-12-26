@@ -430,25 +430,5 @@ fn main() -> ExitCode {
         }
         _ => {}
     }
-    let args = match parse_args(raw) {
-        Ok(a) => a,
-        Err(message) => {
-            if message.is_empty() {
-                println!("{USAGE}");
-                return ExitCode::SUCCESS;
-            }
-            eprintln!("aideos-render: {message}\n\n{USAGE}");
-            return ExitCode::from(2);
-        }
-    };
-    match run(args) {
-        Ok(line) => {
-            println!("{line}");
-            ExitCode::SUCCESS
-        }
-        Err(message) => {
-            eprintln!("aideos-render: {message}");
-            ExitCode::from(1)
-        }
-    }
+    finish(parse_args(raw).map(run))
 }
