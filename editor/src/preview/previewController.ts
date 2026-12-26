@@ -126,12 +126,18 @@ export function createPreviewController(): PreviewController {
     emit("frameupdate", frame);
   };
 
+  const clockFrameNow = () => {
+    const fps = timing.fps || 30;
+    return audioLeads()
+      ? Math.floor(audio!.currentTime * fps + FRAME_EPSILON)
+      : clockFrame + Math.floor(((performance.now() - clockStart) / 1000) * fps + FRAME_EPSILON);
+  };
+
   // One animation frame of playback: read the clock, follow it, and stop or loop at the end.
   const tick = () => {
     raf = 0;
     if (!playing) return;
-    const fps = timing.fps || 30;
-    const at = audioLeads() ? Math.floor(audio!.currentTime * fps + FRAME_EPSILON) : clockFrame + Math.floor(((performance.now() - clockStart) / 1000) * fps + FRAME_EPSILON);
+    const at = clockFrameNow();
     if (at > lastFrame()) {
       if (timing.loop) {
         seek(firstFrame());
@@ -210,9 +216,7 @@ export function createPreviewController(): PreviewController {
       playWanted = false;
       if (!playing) return;
       // Settle on the frame the clock is at now, not the one the last animation frame saw, so picture and sound stop together.
-      const fps = timing.fps || 30;
-      const at = audioLeads() ? Math.floor(audio!.currentTime * fps + FRAME_EPSILON) : clockFrame + Math.floor(((performance.now() - clockStart) / 1000) * fps + FRAME_EPSILON);
-      setFrame(Math.max(firstFrame(), Math.min(lastFrame(), at)));
+      setFrame(Math.max(firstFrame(), Math.min(lastFrame(), clockFrameNow())));
       stop();
     },
     toggle: () => (playing || playWanted ? controller.pause() : controller.play()),

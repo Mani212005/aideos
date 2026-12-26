@@ -7,6 +7,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 import { RENDER_RESERVE_BYTES } from "../renderProcess";
 import { directoryBytes, type ObjectStore, type LocalCache } from "./contentStore";
 import { collectGarbage } from "./gc";
@@ -116,11 +117,6 @@ export type WorkerStep =
   | { kind: "failed"; taskId: Digest; outcome: FailOutcome; error: string }
   | { kind: "released"; taskId: Digest; reason: string }
   | { kind: "lost"; taskId: Digest };
-
-/** Waits for `ms` milliseconds. */
-function defaultSleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
-}
 
 /** Creates a worker. `runOnce` does one pass; `run` loops until `stop`. */
 export function createWorker(options: WorkerOptions) {
@@ -388,7 +384,7 @@ export function createWorker(options: WorkerOptions) {
         } catch (error) {
           event(`pass failed: ${error instanceof Error ? error.message : String(error)}`);
         }
-        if (step === null || step.kind === "idle" || step.kind === "paused") await defaultSleep(pollMs);
+        if (step === null || step.kind === "idle" || step.kind === "paused") await sleep(pollMs);
         if (now() - lastSweep > sweepMs) {
           lastSweep = now();
           await tidy();

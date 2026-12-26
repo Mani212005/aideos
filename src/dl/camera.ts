@@ -185,13 +185,6 @@ export const buildTimeline = (film: Film, targetDurationSec?: number): TimedShot
 export const totalFrames = (timeline: TimedShot[]) =>
   timeline.length === 0 ? 1 : timeline.reduce((max, t) => Math.max(max, t.to), 1);
 
-export const activeShotAt = (timeline: TimedShot[], frame: number): TimedShot | null => {
-  for (const t of timeline) {
-    if (frame >= t.from && frame < t.to) return t;
-  }
-  return null;
-};
-
 export const shotAt = (timeline: TimedShot[], frame: number): TimedShot => {
   for (const t of timeline) if (frame < t.to) return t;
   return timeline[timeline.length - 1];

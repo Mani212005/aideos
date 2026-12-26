@@ -121,7 +121,7 @@ export function loadRunState(slug: string, title: string, runId: string): Loaded
     }
     interrupted = true;
     notices.push(`the ${record.stage} stage was left running by a run that did not finish; it will run again`);
-    return applyStageEvent(record, { type: "interrupt", reason: "interrupted: the run that started this stage did not finish" });
+    return applyStageEvent(record, { type: "interrupt", error: "interrupted: the run that started this stage did not finish" });
   });
   if (interrupted) saveRunState(state);
   return { state, notices };

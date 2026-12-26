@@ -10,7 +10,7 @@ import assert from "node:assert/strict";
 import { validateLayeredFilm } from "../../src/dl/validateLayeredFilm";
 import { convertFilmToLayeredFilm, convertLayeredFilmToFilm } from "../../src/dl/convertFilm";
 import { loadFixtureFilm } from "../testSupport/fixtureFilms";
-import { buildTimeline, activeShotAt } from "../../src/dl/camera";
+import { buildTimeline } from "../../src/dl/camera";
 import type { LayeredFilm } from "../../src/dl/layeredSchema";
 
 const fixtureFilmA = loadFixtureFilm("fixture-canvas-a");
@@ -167,8 +167,8 @@ test("L1-4: Migration fidelity: Converting the fixture films to LayeredFilm and 
   }
 });
 
-// L1-5: The Gap Bug Asserted at the Render Layer
-test("L1-5: A clip at position: 4.0 with nothing before it produces null activeShotAt at frame 30 (t=1.0s)", () => {
+// L1-5: A clip at position: 4.0 with nothing before it starts at frame 120 (t=4.0s).
+test("L1-5: A clip at position: 4.0 with nothing before it starts at frame 120 (t=4.0s)", () => {
   const film = createValidLayeredFilm();
   // Move clip-anim-1 to position: 4.0s (leaving 0.0s .. 4.0s gap)
   film.clips[1].position = 4.0;
@@ -177,15 +177,8 @@ test("L1-5: A clip at position: 4.0 with nothing before it produces null activeS
   const reconFilm = convertLayeredFilmToFilm(film);
   const timeline = buildTimeline(reconFilm);
 
-  // In the gap at frame 30 (1.0s): activeShotAt is null
-  const activeInGap = activeShotAt(timeline, 30);
-  assert.equal(activeInGap, null);
-
-  // At frame 120 (4.0s): activeShotAt is shot-1
-  const activeAtStart = activeShotAt(timeline, 120);
-  assert.ok(activeAtStart);
-  assert.equal(activeAtStart.shot.id, "shot-1");
-  assert.equal(activeAtStart.from, 120);
+  assert.equal(timeline[0].shot.id, "shot-1");
+  assert.equal(timeline[0].from, 120);
 });
 
 // The layer model cannot represent every Film field, so the reverse conversion takes the
