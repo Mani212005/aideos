@@ -295,7 +295,8 @@ export class AgentRunner {
       ...(this.current
         ? { running: { taskId: this.current.task.id, eventType: this.current.task.eventType, filmId: this.current.task.filmId, startedAt: this.current.startedAt } }
         : {}),
-      queued: this.queue.length,
+      // A task still waits while it is decided who takes it.
+      queued: this.queue.length + (this.decidingTask ? 1 : 0),
       ...(this.last ? { lastResult: this.last } : {}),
       activity: this.activities.slice(-12),
     };

@@ -114,9 +114,11 @@ export function onlyFakeClaude(bin: string): () => void {
   const { PATH, HOME } = process.env;
   const home = path.join(bin, "home");
   fs.mkdirSync(home, { recursive: true });
-  // Node may lie in the same folder as a real maker.
-  if (!fs.existsSync(path.join(bin, "node"))) fs.symlinkSync(process.execPath, path.join(bin, "node"));
-  process.env.PATH = [bin, ...(PATH ?? "").split(path.delimiter).filter((dir) => dir && !MAKERS.some((maker) => fs.existsSync(path.join(dir, maker))))].join(path.delimiter);
+  const dirs = (PATH ?? "").split(path.delimiter).filter(Boolean);
+  // Node may lie in the same folder as a real maker. The program that runs this test is not always node.
+  const node = dirs.map((dir) => path.join(dir, "node")).find((file) => fs.existsSync(file));
+  if (node && !fs.existsSync(path.join(bin, "node"))) fs.symlinkSync(fs.realpathSync(node), path.join(bin, "node"));
+  process.env.PATH = [bin, ...dirs.filter((dir) => !MAKERS.some((maker) => fs.existsSync(path.join(dir, maker))))].join(path.delimiter);
   process.env.HOME = home;
   return () => Object.assign(process.env, { PATH, HOME });
 }
