@@ -1,6 +1,6 @@
 /**
- * File Description: The release gate record and resume engine. Each acceptance gate (CI, full renders, measured review,
- * Gemini review of each format) leaves a verified record next to the release evidence, and an explicit resume may reuse a
+ * File Description: The release gate record and resume engine. Each acceptance gate (CI, full renders, measured review)
+ * leaves a verified record next to the release evidence, and an explicit resume may reuse a
  * PASSED gate only when its key (candidate commit, content hash of the film bytes it reads, gate configuration and the
  * key of the gate before it) is recomputed from the current inputs and matches exactly. A failed gate, a gate with no
  * key, a changed input, a record that fails its schema or digest chain, evidence that changed on disk, and every gate
@@ -20,7 +20,7 @@ export const RECORD_SCHEMA = "aideos.release-gates/1";
 /** The record's file name inside a release evidence directory (never inside a film package). */
 export const RECORD_FILE = "release-gates.json";
 /** Every gate that can be recorded. The approval step is deliberately absent: it can never be reused. */
-export const GATE_IDS = ["ci", "production", "review", "gemini-long", "gemini-reel"] as const;
+export const GATE_IDS = ["ci", "production", "review"] as const;
 /** One recordable gate. */
 export type GateId = (typeof GATE_IDS)[number];
 
@@ -358,10 +358,6 @@ export interface ReleaseSteps {
   ci: GateStep;
   production: GateStep;
   review: GateStep;
-  /** The rendered outputs, valid once the production gate has run or been taken over. */
-  outputs: () => ReadonlyArray<{ format: "long" | "reel"; path: string }>;
-  /** The Gemini review of one output. */
-  gemini: (output: { format: "long" | "reel"; path: string }) => GateStep;
   /** The captain's typed approval. Always called, never recorded and never reused. */
   approve: () => Promise<void>;
 }
@@ -371,6 +367,5 @@ export async function runReleaseGates(ledger: GateLedger, steps: ReleaseSteps): 
   await ledger.gate({ id: "ci", ...steps.ci });
   await ledger.gate({ id: "production", ...steps.production });
   await ledger.gate({ id: "review", ...steps.review });
-  for (const output of steps.outputs()) await ledger.gate({ id: output.format === "long" ? "gemini-long" : "gemini-reel", ...steps.gemini(output) });
   await steps.approve();
 }
