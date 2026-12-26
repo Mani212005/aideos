@@ -477,10 +477,18 @@ export function narrationWordTimings(segments: AssembledSegment[]): { words: Pun
   return { words, segments: records };
 }
 
-/** Encodes mono Float32 samples as a 16-bit PCM WAV file buffer. */
-export function encodeWav(samples: Float32Array, sampleRate: number): Buffer {
+/** Encodes one or more Float32 channel arrays (mono or interleaved multi-channel) as a 16-bit PCM WAV file buffer. */
+export function encodeWav(samples: Float32Array | readonly Float32Array[], sampleRate: number): Buffer {
+  const tracks = Array.isArray(samples) ? samples : [samples];
+  const channels = tracks.length;
+  if (channels === 0) throw new Error("encodeWav requires at least one channel");
+  const frames = tracks[0].length;
+  for (let ch = 1; ch < channels; ch++) {
+    if (tracks[ch].length !== frames) throw new Error("encodeWav channel lengths must match");
+  }
   const bytesPerSample = 2;
-  const dataBytes = samples.length * bytesPerSample;
+  const blockAlign = channels * bytesPerSample;
+  const dataBytes = frames * blockAlign;
   const buffer = Buffer.alloc(44 + dataBytes);
 
   buffer.write("RIFF", 0, "ascii");
@@ -489,17 +497,21 @@ export function encodeWav(samples: Float32Array, sampleRate: number): Buffer {
   buffer.write("fmt ", 12, "ascii");
   buffer.writeUInt32LE(16, 16); // PCM fmt chunk size
   buffer.writeUInt16LE(1, 20); // format = PCM
-  buffer.writeUInt16LE(1, 22); // channels = mono
+  buffer.writeUInt16LE(channels, 22);
   buffer.writeUInt32LE(sampleRate, 24);
-  buffer.writeUInt32LE(sampleRate * bytesPerSample, 28); // byte rate
-  buffer.writeUInt16LE(bytesPerSample, 32); // block align
+  buffer.writeUInt32LE(sampleRate * blockAlign, 28); // byte rate
+  buffer.writeUInt16LE(blockAlign, 32); // block align
   buffer.writeUInt16LE(16, 34); // bits per sample
   buffer.write("data", 36, "ascii");
   buffer.writeUInt32LE(dataBytes, 40);
 
-  for (let i = 0; i < samples.length; i++) {
-    const clamped = Math.max(-1, Math.min(1, samples[i]));
-    buffer.writeInt16LE(Math.round(clamped * 32767), 44 + i * bytesPerSample);
+  let offset = 44;
+  for (let i = 0; i < frames; i++) {
+    for (let ch = 0; ch < channels; ch++) {
+      const clamped = Math.max(-1, Math.min(1, tracks[ch][i]));
+      buffer.writeInt16LE(Math.round(clamped * 32767), offset);
+      offset += bytesPerSample;
+    }
   }
   return buffer;
 }

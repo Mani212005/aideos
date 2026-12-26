@@ -7,7 +7,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { THRESHOLDS } from "../../review/thresholds";
-import type { TimedWord } from "../../pcm";
+import { encodeWav, type TimedWord } from "../../pcm";
 import type { ResolvedAudioCue, ResolvedCinemaTimeline } from "../cues";
 import {
   CINEMA_EFFECT_MAX_PREROLL_SEC,
@@ -483,40 +483,6 @@ export function resampleMono(samples: Float32Array, fromRate: number, toRate: nu
     out[i] = samples[i0] * (1 - frac) + samples[i1] * frac;
   }
   return out;
-}
-
-// Encodes a stereo Float32Array track as a 16-bit PCM WAV Buffer.
-export function encodeStereoWav(track: StereoTrack, sampleRate: number): Buffer {
-  const frames = track.left.length;
-  const channels = 2;
-  const bytesPerSample = 2;
-  const blockAlign = channels * bytesPerSample;
-  const dataBytes = frames * blockAlign;
-  const buf = Buffer.allocUnsafe(44 + dataBytes);
-
-  buf.write("RIFF", 0, "ascii");
-  buf.writeUInt32LE(36 + dataBytes, 4);
-  buf.write("WAVE", 8, "ascii");
-  buf.write("fmt ", 12, "ascii");
-  buf.writeUInt32LE(16, 16);
-  buf.writeUInt16LE(1, 20);
-  buf.writeUInt16LE(channels, 22);
-  buf.writeUInt32LE(sampleRate, 24);
-  buf.writeUInt32LE(sampleRate * blockAlign, 28);
-  buf.writeUInt16LE(blockAlign, 32);
-  buf.writeUInt16LE(16, 34);
-  buf.write("data", 36, "ascii");
-  buf.writeUInt32LE(dataBytes, 40);
-
-  let off = 44;
-  for (let i = 0; i < frames; i++) {
-    const l = Math.max(-1, Math.min(1, track.left[i]));
-    const r = Math.max(-1, Math.min(1, track.right[i]));
-    buf.writeInt16LE(Math.round(l * 32767), off);
-    buf.writeInt16LE(Math.round(r * 32767), off + 2);
-    off += 4;
-  }
-  return buf;
 }
 
 // Applies ITU-R BS.1770-4 K-weighting (48 kHz pre-filter shelf + RLB high-pass) to one channel.
@@ -1103,10 +1069,10 @@ export function renderCinemaSoundtrack(
   const fxPath = path.join(outDir, "fx.wav");
   const masterPath = path.join(outDir, "master.wav");
 
-  fs.writeFileSync(narrationPath, encodeStereoWav(voiceTrack, sampleRate));
-  fs.writeFileSync(musicPath, encodeStereoWav(music, sampleRate));
-  fs.writeFileSync(fxPath, encodeStereoWav(fx, sampleRate));
-  fs.writeFileSync(masterPath, encodeStereoWav(master, sampleRate));
+  fs.writeFileSync(narrationPath, encodeWav([voiceTrack.left, voiceTrack.right], sampleRate));
+  fs.writeFileSync(musicPath, encodeWav([music.left, music.right], sampleRate));
+  fs.writeFileSync(fxPath, encodeWav([fx.left, fx.right], sampleRate));
+  fs.writeFileSync(masterPath, encodeWav([master.left, master.right], sampleRate));
 
   return {
     sampleRate,
