@@ -235,7 +235,7 @@ export function DesignView({ film, onSelectShot, selectedShotId, topPanel, choic
                       <div className="whitespace-nowrap tabular-nums">
                         {formatTimecode(shot.startSec)}-{formatTimecode(shot.endSec)}
                       </div>
-                      {shot.treatment ? <Badge tone={shot.treatment === "device" ? "warn" : "info"}>{shot.treatment}</Badge> : null}
+                      {shot.treatment && shot.treatment !== "scene" ? <Badge tone={shot.treatment === "device" ? "warn" : "info"}>{shot.treatment}</Badge> : null}
                       {shot.needsFootage ? <Badge tone="warn">Footage</Badge> : null}
                     </div>
                     <div className="flex min-w-0 flex-col gap-2">

@@ -21,6 +21,8 @@ export interface LookStageProps {
   commit: (next: Film, label: string) => void;
   accent: string;
   onAccentChange: (color: string) => void;
+  /** The number of the scene the film stands in, shown first. */
+  firstScene: number | null;
   /** Moves the playhead of the film to a scene, so the chat speaks about the scene chosen here. */
   onShowScene: (shotId: string) => void;
   /** Changes when the saved film or its artwork does, so the small pictures are drawn again. */
@@ -28,10 +30,10 @@ export interface LookStageProps {
 }
 
 /** The Look lens: the chosen scene, look plan, accent, background and the shots. */
-export function LookStage({ film, commit, accent, onAccentChange, onShowScene, pictureVersion }: LookStageProps) {
+export function LookStage({ film, commit, accent, onAccentChange, firstScene, onShowScene, pictureVersion }: LookStageProps) {
   const readOnly = useStudioReadOnly();
   // The scene that plays. It follows the scene list and the select.
-  const [shotId, setShotId] = useState(film.shots[0]?.id ?? "");
+  const [shotId, setShotId] = useState(film.shots[(firstScene ?? 1) - 1]?.id ?? "");
   const [scoutOpen, setScoutOpen] = useState(false);
   const [cinemaAvailable, setCinemaAvailable] = useState(false);
   const isCinema = cinemaAvailable || filmDirection(film) === "cinema" || Boolean(film.cinema?.manifest || film.cinema?.reelManifest);

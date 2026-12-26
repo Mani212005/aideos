@@ -180,6 +180,8 @@ function Studio({ stage, setStage }: { stage: View | null; setStage: (view: View
     (shotId: string) => {
       const start = sceneStart(film, shotId);
       if (start !== null) seekFrame(start);
+      // What was chosen on the timeline is not what is spoken about any more.
+      setSelectedClipIds([]);
     },
     [film, seekFrame],
   );
@@ -464,6 +466,7 @@ function Studio({ stage, setStage }: { stage: View | null; setStage: (view: View
                         commit={commit}
                         accent={accent}
                         onAccentChange={setAccent}
+                        firstScene={scene}
                         onShowScene={showScene}
                         pictureVersion={`${project.lastSavedAt ?? 0} ${pictureVersion}`}
                       />
