@@ -130,8 +130,8 @@ function defaultDesign(): Loose {
       { id: "packet-travel", asset: "packet-stage", targets: ["packet"], property: "translateX", from: 0, to: 110, start: 'beat-01:"travels"', end: "beat-01@end", easing: "expoOut" },
       { id: "packet-arrive", asset: "packet-stage", targets: ["packet"], property: "translateX", from: 110, to: 255, start: 'beat-02:"arrives"', end: 'beat-02:"arrives"+20', easing: "expoOut" },
       { id: "dock-latch", asset: "packet-stage", targets: ["dock-led"], property: "scale", from: 1, to: 1.15, start: 'beat-02:"arrives"+20', end: 'beat-03:"acknowledgment"', origin: [140, -42], easing: "linear" },
-      { id: "dock-pulse", asset: "packet-stage", targets: ["dock-led"], property: "scale", from: 1.15, to: 1.4, start: 'beat-03:"acknowledgment"', end: 'beat-03:"acknowledgment"+18', origin: [140, -42], easing: "expoOut" },
-      { id: "dock-settle", asset: "packet-stage", targets: ["dock-led"], property: "scale", from: 1.4, to: 1, start: 'beat-03:"acknowledgment"+18', end: "end", origin: [140, -42], easing: "expoOut" },
+      { id: "dock-pulse", asset: "packet-stage", targets: ["dock"], property: "scale", from: 1, to: 1.08, start: 'beat-03:"acknowledgment"', end: 'beat-03:"acknowledgment"+18', origin: [140, 0], easing: "expoOut" },
+      { id: "dock-settle", asset: "packet-stage", targets: ["dock"], property: "scale", from: 1.08, to: 1, start: 'beat-03:"acknowledgment"+18', end: "end", origin: [140, 0], easing: "expoOut" },
     ],
     camera: [
       { id: "wide-open", at: "beat-01", center: [960, 960], zoom: 1 },

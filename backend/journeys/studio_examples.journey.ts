@@ -78,7 +78,7 @@ journey("Look shows example artwork, single-line shot times and a short invalid 
       .map(el => el.textContent)`);
     assert.deepEqual(times, ["0:00-0:03", "0:03-0:06", "0:06-0:10"]);
     const text = await page.eval<string>("document.body.innerText");
-    assert.match(text, /look\.json.*schema.*aideos\.look\/2/);
+    assert.match(text, /look\.json.*schema.*aideos\.look\/1/);
     assert.doesNotMatch(text, /invalid_union/);
     await page.eval('document.querySelector("main ol img").src = "/examples/hello-scene/visuals/missing.svg"');
     await page.waitFor('document.querySelector(\'main ol [role="img"]\')?.innerText === "nodes"', "readable missing artwork label");
