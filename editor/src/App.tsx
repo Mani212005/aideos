@@ -306,7 +306,7 @@ function Studio({ stage, setStage }: { stage: View | null; setStage: (view: View
   /** Opens a film from the Films home: the film itself when it has a voice, else its words, where the voice is made. */
   const openFilm = useCallback(
     async (id: string) => {
-      const opened = id === film.id ? film : await project.selectFilm(id);
+      const opened = await project.selectFilm(id);
       if (opened) setStage(opened.voiceover?.src ? "cut" : "script");
     },
     [film, project, setStage],

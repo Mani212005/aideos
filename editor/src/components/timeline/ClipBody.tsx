@@ -123,7 +123,7 @@ export function ClipBody({
         <span className="h-2 w-2 shrink-0 rotate-45 border border-line bg-primary" />
         <span className="max-w-40 truncate border border-line bg-paper px-1 py-0.5 font-sans text-xs font-semibold leading-none">{label}</span>
       </div> : showLabel ? (
-        <div className="pointer-events-none relative flex h-full items-center justify-between gap-1 px-1.5">
+        <div className="pointer-events-none relative flex h-full items-center justify-between gap-1 px-3">
           <span className="flex min-w-0 items-center gap-1">
             {clip.linkedClipId ? <Link2 className="h-3 w-3 shrink-0 text-ink" /> : null}
             {locked ? <Lock className="h-3 w-3 shrink-0 text-ink" /> : null}

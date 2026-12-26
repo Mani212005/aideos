@@ -558,6 +558,10 @@ export function useFilmProject(initialFilm: Film, knownFilmIds: string[], readOn
   /** Load another project, replacing the open film and its history; unsaved edits are saved first, never dropped. */
   const selectFilm = useCallback(
     async (id: string): Promise<Film | null> => {
+      if (id === filmRef.current.id) {
+        linkFilm(id);
+        return filmRef.current;
+      }
       if (!(await settleBeforeLeaving())) return null;
       if (!(await loadFilm(id, null))) return null;
       await rememberActiveFilm(id, readOnly);
