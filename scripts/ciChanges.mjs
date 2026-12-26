@@ -27,7 +27,7 @@ export function isJourneysSkippable(file) {
   if (normalized === "LICENSE") return true;
   if (normalized.startsWith(".agents/skills/")) return true;
 
-  // backend/allCheck/ and backend/geminiReview/ are NOT skippable: the journeys import backend/geminiReview/facts.
+  // backend/allCheck/ is NOT skippable.
   return false;
 }
 
@@ -37,7 +37,7 @@ export function isRenderFile(file) {
   if (normalized.startsWith("backend/pipeline/render")) return true;
   if (normalized.startsWith("backend/scene/renderStill")) return true;
   if (normalized.startsWith("backend/lookPlan/render")) return true;
-  if (normalized.startsWith("backend/geminiReview/render")) return true;
+  if (normalized.startsWith("backend/allCheck/render")) return true;
   if (normalized === "scripts/render_active.ts") return true;
   if (normalized === "render.yaml") return true;
   // The native renderer and encoder draw and encode every render journey, so a change there is render code.

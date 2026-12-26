@@ -128,7 +128,6 @@ test("aideos launcher help exits 0 and the top-level help lists look and design"
       "produce",
       "direct",
       "film",
-      "gemini-review",
       "all-check",
       "review",
       "look brief|check",

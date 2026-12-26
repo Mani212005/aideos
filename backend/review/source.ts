@@ -6,7 +6,7 @@
  * film it is which opacity-driven elements stay visible. Also: node overlap on the canvas and the
  * times shots and animation clips start. Pure functions over a parsed Film.
  * Inputs and outputs: Film manifest, the reviewed viewport and optional look plan -> FilmFacts on camera moves, node arrivals, stage persistence and plan adherence.
- * Used by: backend/review/review.ts, backend/geminiReview/facts.ts.
+ * Used by: backend/review/review.ts.
  */
 
 import fs from "node:fs";

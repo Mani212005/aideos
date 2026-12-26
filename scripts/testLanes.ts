@@ -21,7 +21,6 @@ export const PARALLEL_SAFE: ReadonlySet<string> = new Set([
   "backend/cinema/production.test.ts",
   "backend/cinema/sceneProgram.test.ts",
   "backend/compare/compare.test.ts",
-  "backend/geminiReview/geminiReview.test.ts",
   "backend/journeys/anchor_inset.journey.ts",
   "backend/journeys/attention_arcs.journey.ts",
   "backend/journeys/code_cards.journey.ts",

@@ -142,12 +142,11 @@ test("editor changes run journeys", () => {
   assert.equal(result.journeys, "true");
 });
 
-// Decision (captain, 2026-12-08): never skip a check that guards behaviour. The journeys import backend/geminiReview/facts,
-// so a change there must run the journeys.
-test("allCheck and geminiReview changes run journeys", () => {
+// Decision (captain, 2026-12-08): never skip a check that guards behaviour.
+test("allCheck changes run journeys", () => {
   const result = classify({
     event: "pull_request",
-    files: ["backend/geminiReview/eval.ts", "backend/allCheck/runner.ts"],
+    files: ["backend/allCheck/runner.ts"],
   });
   assert.equal(result.journeys, "true");
 });
