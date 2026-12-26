@@ -1,6 +1,6 @@
 # File Description: Offline what-if of ducking transition effects under speech on a delivered mix, measured with the same clarity metrics.
 # Inputs and outputs: delivered mp4 + narration wav + film.json + effect cache dir (decoded in memory) -> JSON of before/after clarity per duck depth.
-# Used by: run by hand when judging narration clarity; see docs/SPEECH_CLARITY.md.
+# Used by: run by hand when judging narration clarity.
 # Rule simulated: only effects whose audio/library.json roles include "transition" are ducked under speech.
 # Run: python3 -I scripts/speech_clarity/simulate_effect_duck.py <label> <mix.mp4> <voice.wav> <film.json> <effectCacheDir> [...]
 import glob

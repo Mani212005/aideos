@@ -23,7 +23,6 @@ export interface ProjectThemeOption {
   id: string;
   name: string;
   accent: string;
-  swatch: string;
 }
 
 /** The accent of the default theme, and the one every stage falls back to when a film names no accent; never purple, which appears only when the user chose it. */
@@ -31,10 +30,10 @@ export const DEFAULT_PROJECT_ACCENT = "#FF6B00";
 
 /** The themes a request to `/api/projects/new` can name; `id` is a `film.theme.background` preset (the schema rejects any other value). */
 export const PROJECT_THEMES: readonly ProjectThemeOption[] = [
-  { id: "smooth-dark", name: "Smooth Dark", accent: DEFAULT_PROJECT_ACCENT, swatch: "#0A0A0B" },
-  { id: "paper-white", name: "Paper White", accent: "#635BFF", swatch: "#F5F5F5" },
-  { id: "blueprint", name: "Blueprint", accent: "#00E5FF", swatch: "#F5F5F5" },
-  { id: "dot-grid", name: "Terminal Dots", accent: "#10B981", swatch: "#F5F5F5" },
+  { id: "smooth-dark", name: "Smooth Dark", accent: DEFAULT_PROJECT_ACCENT },
+  { id: "paper-white", name: "Paper White", accent: "#635BFF" },
+  { id: "blueprint", name: "Blueprint", accent: "#00E5FF" },
+  { id: "dot-grid", name: "Terminal Dots", accent: "#10B981" },
 ];
 
 /** The accents the Look lens offers, one click each. A film's own accent that is not in this list is shown beside them. */

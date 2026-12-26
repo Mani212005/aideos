@@ -1,7 +1,7 @@
 /**
- * File Description: Comprehensive test suite for Phase 3 Scene Compiler (C-1 through C-14).
- * Covers dense frame generation, layer sorting, deterministic compilation, C-6 hand-computed kinematics,
- * the refusal of retired SVG sub-groups, D5 depth crossing, C-14 rest-hold gap anchoring, and Phase 0 performance benchmarks.
+ * File Description: Test suite for the scene compiler.
+ * Covers dense frame generation, layer sorting, deterministic compilation, the refusal of retired SVG sub-groups,
+ * stable entity ids, background transforms, dangling animation targets and camera holds.
  * Inputs and outputs: scene graph structures and keyframes -> compile output test assertions.
  * Used by: npm test.
  */
@@ -79,28 +79,6 @@ test("C-3: Compilation is deterministic: two compiles of the same scene are deep
   assert.equal(run1.meta.maxVelocityDiscontinuity, run2.meta.maxVelocityDiscontinuity);
 });
 
-// C-4: A deliberate velocity discontinuity fails compilation; error names actor, joint, frame
-
-
-// C-5: End-to-End Compiler Joint-Mask Blending: walk + wave overlapping produces rightArm from wave,
-// while legs, torso, and leftArm remain 100% byte-identical to a walk-only compilation
-
-
-// C-6: Parent composition is correct: rotating torso 30° moves child leftArm to hand-computed expected value
-
-
-// C-7 (Phase 0 Performance Gate): A 15-actor, 180-frame scene compiles; report metrics
-
-
-// C-8: D5 Derived Layering: Actor A at y=100, Actor B at y=400, neither with explicit layer
-
-
-// C-9: D5 Explicit Override: Actor A given explicit layer > Actor B derived layer
-
-
-// C-10: D5 Depth Crossing: Actor moving in Y crossing static actor swaps render order at EXACT crossing frame
-
-
 // C-11: SVG sub-group rotation (D1) is retired (owner decision 2 of the Remotion removal, option A): compiling a scene that
 // still carries one fails with the migration to a `rotate` animation clip, never silently without the motion.
 test("C-11: a scene with a retired SVG sub-group fails to compile and names the migration", () => {
@@ -119,12 +97,6 @@ test("C-13: D5 DOM Key Stability: Entity IDs remain invariant across depth cross
     assert.equal(ids.length, uniqueIds.size, `Frame ${frame.frame} must have strictly unique entity IDs for React keying`);
   }
 });
-
-// C-14: Rest-Hold Gap Anchoring: joint value stays at rest (0) for middle 50% of 60-frame gap
-
-
-// Negative Case C-14: Verifies that an unanchored piecewise spline floats/drifts between distant knots
-
 
 // Regression C-15: A pinned clock makes the whole CompiledScene, meta included, reproducible.
 test("C-15: compileScene with a pinned clock is byte-identical across runs", () => {

@@ -36,7 +36,7 @@ The first four checks hold only where they are asked for. A channel asks with a 
 - `pass`: measured and good.
 - `FAIL`: each problem is one plain sentence: what is wrong, where in the video, what to change.
 - `NOT CHECKED`: something the check needs is missing (word times, stems, signed evidence, the native mixer). It never counts as a pass, so the film is not finished.
-- `switched off`: this film is not asked for it, by the film's [production controls](PRODUCTION_PIPELINE.md#opt-in-production-controls) (`voice`, `cta`, `sfx` or `tempo`). It is shown and does not block.
+- `switched off`: this film is not asked for it, by the film's [production controls](MAKING_FILMS.md#settings-of-one-film) (`voice`, `cta`, `sfx` or `tempo`). It is shown and does not block.
 
 ## Where it runs
 

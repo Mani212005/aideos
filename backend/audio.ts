@@ -84,6 +84,7 @@ export {
   DEFAULT_PRONUNCIATION_LEXICON,
   PronunciationCheckError,
   PronunciationAsrUnavailableError,
+  narrationLineNotes,
 } from "./narrationPronunciation";
 export {
   applyNarrationCleanup,
@@ -160,7 +161,7 @@ export interface ProduceAudioOptions {
    */
   narrationRate?: number;
   /**
-   * Natural-narration take selection (backend/narrationTakes.ts, docs/NATURAL_NARRATION.md): speak each line as up
+   * Natural-narration take selection (backend/narrationTakes.ts): speak each line as up
    * to `maxTakes` takes and keep the one the selector chooses. Only a backend with `synthesizeTake` makes more than one
    * take; any other is deterministic and is held to a single take (still judged by the gates and the scorer). Off by default; the chosen take is cached under a
    * voice key that carries the selector, so changing it re-records the lines and an unchanged one reuses them.
@@ -492,6 +493,8 @@ export interface VerifyAndPublishNarrationInput {
   pronunciationTranscriber?: PronunciationTranscriber;
   /** True when the synthesizer carries no speech (the tone placeholder). */
   speechless?: boolean;
+  /** The narration language, when it was chosen. */
+  language?: string;
 }
 
 /**
@@ -515,6 +518,8 @@ export async function verifyAndPublishNarration(
       lexicon: input.lexicon,
       transcriber: input.pronunciationTranscriber,
       speechless: input.speechless,
+      lines: input.segments,
+      language: input.language,
     });
     if (pronunciationCheck.status === "failed") throw new PronunciationCheckError(pronunciationCheck);
 
@@ -650,6 +655,7 @@ export async function produceAudioPipeline(
     maxInSentenceGapSec,
     pronunciationTranscriber: options?.pronunciationTranscriber,
     speechless: backend.name === "tone",
+    language: options?.language,
   });
 
   // Shot durations run boundary to boundary so every shot starts exactly where its narration
