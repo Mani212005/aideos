@@ -6,7 +6,7 @@
  * text matches what is said, and the frame a cue phrase lands on inside one shot. No I/O besides
  * reading the file named by the caller.
  * Inputs and outputs: voiceover words or script text -> SpeechFacts on pace, dead air, cut alignment and cue frames.
- * Used by: backend/review/review.ts, backend/review/criteria.ts, backend/review/stageTruth.ts.
+ * Used by: backend/review/review.ts, backend/review/criteria.ts.
  */
 
 import fs from "node:fs";
@@ -214,18 +214,4 @@ export function spokenNumericValues(text: string): number[] {
     }
   }
   return values;
-}
-
-// Finds the film frame a spoken phrase starts or ends on among the words that start inside one shot, as design build resolves a word cue.
-export function phraseFrame(narration: Narration | null, phrase: string, edge: "start" | "end", range: { startSec: number; endSec: number }, fps: number): number | null {
-  if (!narration?.timed) return null;
-  const want = phrase.split(/\s+/).map(normalizeWord).filter(Boolean);
-  if (!want.length) return null;
-  const words = narration.words.filter((w) => w.start >= range.startSec - 1e-6 && w.start < range.endSec - 1e-6);
-  for (let index = 0; index <= words.length - want.length; index++) {
-    if (want.every((word, offset) => normalizeWord(words[index + offset].word) === word)) {
-      return Math.round((edge === "start" ? words[index].start : words[index + want.length - 1].end) * fps);
-    }
-  }
-  return null;
 }

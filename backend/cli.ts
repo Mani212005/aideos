@@ -1,5 +1,5 @@
 /**
- * File Description: Command-line interface for producing, directing, look planning, designing (including the illustrated stage's picture cache), reviewing, rendering Aideos films, adding user assets and checking characters.
+ * File Description: Command-line interface for producing, directing, look planning, designing (including the illustrated stage's picture cache), reviewing, rendering Aideos films and adding user assets.
  * Every authoring command (produce, film, direct) needs the owner's approved channel, style recipe and music first;
  * `aideos approval` proposes and confirms them.
  * Inputs and outputs: CLI arguments and subcommands -> runs production pipeline, review, or inspection commands.
@@ -815,7 +815,6 @@ export const COMMAND_GROUPS: readonly CommandGroupEntry[] = [
     commands: ["all-check", ...ALL_CHECK_SUBCOMMANDS.map((sub) => `all-check-${sub}`)],
     load: async () => (await import("./allCheck/cli")).registerAllCheckCommands,
   },
-  { id: "character", commands: ["character"], load: async () => (await import("./characters/commands")).registerCharacterCommands },
   { id: "audio", commands: ["audio"], load: async () => (await import("./audioLibrary/cli")).registerAudioCommands },
   { id: "beat", commands: ["beat"], load: async () => (await import("./beatTiming/cli")).registerBeatCommand },
   { id: "voice", commands: ["voice-clean", "voice-words", "voice-setup", "voice-polish"], load: async () => (await import("./audio/voiceBooth/cli")).registerVoicePolish },

@@ -1,68 +1,14 @@
-//! File Description: The tile rasterizer of the stage3d node. The frame's triangles (and, in the dots-v1 treatment, its point sprites after them, see dots.rs) are binned, in draw order, into 32 x 32 pixel tiles; each tile is drawn on its own with a depth and a colour buffer of its own (z-buffer, LEQUAL, GL-pattern MSAA samples, coverage from exact integer edge equations with the top-left rule), shading each pixel once at its centre (three's toon, basic, face and ink shaders, sRGB encoded to 8 bits), then resolved by averaging the samples into a premultiplied RGBA layer. A tile reads only its own triangle list and writes only its own pixels, so tiles can run in any order or on any number of threads and the layer is the same bytes.
+//! File Description: The tile rasterizer of the stage3d node. The frame's triangles (and, in the dots-v1 treatment, its point sprites after them, see dots.rs) are binned, in draw order, into 32 x 32 pixel tiles; each tile is drawn on its own with a depth and a colour buffer of its own (z-buffer, LEQUAL, GL-pattern MSAA samples, coverage from exact integer edge equations with the top-left rule), shading each pixel once at its centre (three's toon, basic and ink shaders, sRGB encoded to 8 bits), then resolved by averaging the samples into a premultiplied RGBA layer. A tile reads only its own triangle list and writes only its own pixels, so tiles can run in any order or on any number of threads and the layer is the same bytes.
 //! Inputs and outputs: the `Prepared` triangles of a frame and the loaded scene -> a premultiplied RGBA8 `Layer` covering the touched pixels, or None when nothing is drawn.
 //! Used by: crate::raster::stage3d (`render_layer`).
 
-use std::sync::OnceLock;
-
-use super::dots::{blend_white, smoothstep, Sprite};
-use super::face::Texture;
+use super::dots::{blend_white, Sprite};
 use super::setup::{Look, Prepared, Tri};
-use super::{encode_channel, Layer, Shading, Stage3dScene, SUBPIXEL};
+use super::{Layer, Shading, Stage3dScene, SUBPIXEL};
 use aideos_render_ir::types::Side;
 
 /// Tile edge in pixels.
 const TILE: i32 = 32;
-
-/// The 8-bit sRGB to linear table three's sRGB8 texture decode gives (computed once, in f32 as the shader's formula is).
-pub(super) fn srgb_to_linear_table() -> &'static [f32; 256] {
-    static TABLE: OnceLock<[f32; 256]> = OnceLock::new();
-    TABLE.get_or_init(|| {
-        let mut t = [0f32; 256];
-        for (i, v) in t.iter_mut().enumerate() {
-            let c = i as f32 / 255.0;
-            *v = if c <= 0.040_45 {
-                c * 0.077_399_38
-            } else {
-                (c * 0.947_867_3 + 0.052_132_7).powf(2.4)
-            };
-        }
-        t
-    })
-}
-
-/// One texel of a face texture as linear floats, clamped to the edge.
-fn texel(tex: &Texture, x: i64, y: i64, table: &[f32; 256]) -> [f32; 3] {
-    let last = tex.size as i64 - 1;
-    let i = (y.clamp(0, last) as usize * tex.size + x.clamp(0, last) as usize) * 3;
-    [
-        table[tex.rgb[i] as usize],
-        table[tex.rgb[i + 1] as usize],
-        table[tex.rgb[i + 2] as usize],
-    ]
-}
-
-/// Samples a face texture bilinearly in linear light with clamp-to-edge and no mipmaps (three's linear filter on an sRGB8 texture).
-fn sample_face(tex: &Texture, u: f32, v: f32, flip_y: bool) -> [f32; 3] {
-    let table = srgb_to_linear_table();
-    let n = tex.size as f32;
-    let row = if flip_y { 1.0 - v } else { v };
-    let (x, y) = (u * n - 0.5, row * n - 0.5);
-    let (x0, y0) = (x.floor(), y.floor());
-    let (fx, fy) = (x - x0, y - y0);
-    let (ix, iy) = (x0 as i64, y0 as i64);
-    let (a, b, c, d) = (
-        texel(tex, ix, iy, table),
-        texel(tex, ix + 1, iy, table),
-        texel(tex, ix, iy + 1, table),
-        texel(tex, ix + 1, iy + 1, table),
-    );
-    let mut out = [0f32; 3];
-    for k in 0..3 {
-        out[k] =
-            (a[k] * (1.0 - fx) + b[k] * fx) * (1.0 - fy) + (c[k] * (1.0 - fx) + d[k] * fx) * fy;
-    }
-    out
-}
 
 /// Shades one pixel of a triangle from its barycentric coordinates at the pixel centre; the result is opaque RGBA8.
 fn shade(scene: &Stage3dScene, prep: &Prepared, t: &Tri, lam: [f32; 3]) -> u32 {
@@ -101,37 +47,6 @@ fn shade(scene: &Stage3dScene, prep: &Prepared, t: &Tri, lam: [f32; 3]) -> u32 {
             let count = bands.len() as i32;
             let band = (((dot * 0.5 + 0.5) * count as f32).floor() as i32).clamp(0, count - 1);
             bands[band as usize]
-        }
-        Shading::Face { texture, color } | Shading::FaceLuma { texture, color } => {
-            let part = &scene.parts[d.part];
-            let (u, v) = match &part.uvs {
-                Some(uvs) => {
-                    let at = |k: usize| {
-                        lam[0] * uvs[t.v[0] as usize * 2 + k]
-                            + lam[1] * uvs[t.v[1] as usize * 2 + k]
-                            + lam[2] * uvs[t.v[2] as usize * 2 + k]
-                    };
-                    (at(0), at(1))
-                }
-                None => (0.0, 0.0),
-            };
-            match &prep.textures[*texture] {
-                Some(tex) => {
-                    let s = sample_face(tex, u, v, scene.texture_flip_y(*texture));
-                    let mut lit = [s[0] * color[0], s[1] * color[1], s[2] * color[2]];
-                    if matches!(shading, Shading::FaceLuma { .. }) {
-                        // The dots face paper: no chroma, a grey ramp of the painted luma.
-                        let luma = 0.2126 * lit[0] + 0.7152 * lit[1] + 0.0722 * lit[2];
-                        let g = smoothstep(0.06, 0.4, f64::from(luma)) as f32;
-                        lit = [g, g, g];
-                    }
-                    encode_channel(lit[0])
-                        | (encode_channel(lit[1]) << 8)
-                        | (encode_channel(lit[2]) << 16)
-                        | 0xff00_0000
-                }
-                None => 0xff00_0000,
-            }
         }
     }
 }

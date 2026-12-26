@@ -19,9 +19,7 @@ import { prepareDefaultSoundtrack } from "../defaultSoundtrack";
 import { setBeatCuts, wantsBeatCuts, withoutBeatTiming } from "../beatTiming/record";
 import { buildDesign, designDir, formatBuildStatus, readCheckedLookPlan } from "../designSpec/build";
 import { designSpecSchema } from "../designSpec/spec";
-import { DOT_RESOURCES, STAGE_RESOURCES, STAGE_RESOURCE_HASH, CEL_TREATMENT } from "../../src/dl/scene/rigs/registry";
-import { resolveRepoAssetPath } from "../videoPackageLoader";
-import { characterCandidates } from "../characters/library";
+import { CEL_TREATMENT } from "../../src/dl/scene/rigs/registry";
 import type { LookPlan } from "../lookPlan/schema";
 import { designAcceptance } from "../lookPlan/contract";
 import { writeLookMd } from "../lookPlan/render";
@@ -127,8 +125,11 @@ function carryExistingSound(existing: Film | null | undefined, rebuilt: Film): v
   if (controls?.sfx !== "off" && existing?.sfx?.length && !rebuilt.sfx?.length) rebuilt.sfx = existing.sfx;
 }
 
+/** The last stage identity that took part in the design key. It stays, or every film already made would be designed and rendered again. */
+const MADE_WITH_STAGE = "b66a7bd7b49ad846c020514cea0ebc749ec85de8a0dddb0b063f690451c13b43";
+
 // Hashes authored design inputs so a valid SVG or spec edit also reopens downstream production.
-export function designFilesFingerprint(slug: string, options: { receiveSourceFile?: string } = {}): string | null {
+function designFilesFingerprint(slug: string): string | null {
   const specFile = path.join(designDir(slug), "design.json");
   if (!fs.existsSync(specFile)) return null;
   const raw = fs.readFileSync(specFile, "utf8");
@@ -137,47 +138,19 @@ export function designFilesFingerprint(slug: string, options: { receiveSourceFil
     if (!parsed.success) return fingerprint(raw);
     // Pictures are pinned by sha256 inside design.json itself, so the raw text already covers them.
     const files = [...parsed.data.assets.flatMap((a) => "file" in a && a.file !== undefined ? [a.file] : []), ...(parsed.data.background && "file" in parsed.data.background ? [parsed.data.background.file] : [])];
-    const dots = "performances" in parsed.data && (parsed.data.treatment === "dots-v1" || parsed.data.assets.some((asset) => "treatment" in asset && asset.treatment === "dots-v1") || Object.values(parsed.data.shots ?? {}).some((shot) => shot.stageTreatment === "dots-v1"));
-    const resources = "performances" in parsed.data ? Object.keys({ ...STAGE_RESOURCES, ...(dots ? DOT_RESOURCES : {}) }).map((file) => {
-      const absolute = resolveRepoAssetPath(file);
-      return [file, fs.existsSync(absolute) ? fs.readFileSync(absolute, "utf8") : null];
-    }) : null;
-    const wordsFile = path.join(packageDir(slug), "voiceover_words.json");
-    const timing = "performances" in parsed.data && fs.existsSync(wordsFile) ? fs.readFileSync(wordsFile, "utf8") : null;
-    const needsReceiveSource = "performances" in parsed.data && parsed.data.performances.some((performance) => performance.action === "receive-v1");
-    const receiveSourceFile = needsReceiveSource ? options.receiveSourceFile ?? characterCandidates("iona").find((candidate) => fs.existsSync(candidate)) : undefined;
-    const receiveSource = receiveSourceFile ? [receiveSourceFile, fs.existsSync(receiveSourceFile) ? fs.readFileSync(receiveSourceFile, "utf8") : null] : null;
-    // A changed character spec (rig, material, face, parts) reopens design even when design.json is unchanged.
-    const characters = parsed.data.assets.flatMap((a) => ("kind" in a && a.kind === "character" ? [a.character] : [])).map((id) => {
-      const file = characterCandidates(id, packageDir(slug)).find((candidate) => fs.existsSync(candidate));
-      return [id, file ? fs.readFileSync(file, "utf8") : null];
-    });
-    return fingerprint(raw, resources, timing, receiveSource, STAGE_RESOURCE_HASH, CEL_TREATMENT, ...(characters.length ? [characters] : []), files.map((file) => {
+    return fingerprint(raw, null, null, null, MADE_WITH_STAGE, CEL_TREATMENT, files.map((file) => {
       const absolute = path.join(packageDir(slug), file);
       return [file, fs.existsSync(absolute) ? fs.readFileSync(absolute, "utf8") : null];
     }));
   } catch { return fingerprint(raw); }
 }
 
-// Hashes the look plan together with every character it names, so a character edit changes the design stage's look input.
-export function lookPlanFingerprint(slug: string): string | null {
+// Hashes the look plan so any edit changes the design stage's look input.
+function lookPlanFingerprint(slug: string): string | null {
   const file = path.join(designDir(slug), "look.json");
   if (!fs.existsSync(file)) return null;
-  const raw = fs.readFileSync(file, "utf8");
-  let ids: string[] = [];
-  try {
-    const plan = JSON.parse(raw) as { film?: { cast?: Array<{ character?: unknown; asset?: unknown }>; performances?: Array<{ character?: { id?: unknown } }> } };
-    ids = [
-      ...(plan.film?.cast ?? []).map((item) => item.character ?? (item.asset === "iona-art-v1" ? "iona" : undefined)),
-      ...(plan.film?.performances ?? []).map((p) => p.character?.id),
-    ].filter((id): id is string => typeof id === "string" && /^[a-z][a-z0-9-]*$/.test(id));
-  } catch { return fingerprint(raw); }
-  // A spec that no longer verifies still changes the key through its bytes, so a broken edit never reuses old work.
-  const characters = [...new Set(ids)].sort().map((id) => {
-    const candidate = characterCandidates(id, packageDir(slug)).find((c) => fs.existsSync(c));
-    return [id, candidate ? crypto.createHash("sha256").update(fs.readFileSync(candidate)).digest("hex") : null];
-  });
-  return fingerprint(raw, characters);
+  // The empty list is where a film once named its characters; it keeps the keys of films already made.
+  return fingerprint(fs.readFileSync(file, "utf8"), []);
 }
 
 /**

@@ -69,8 +69,6 @@
     "goldens:native:ir": "node scripts/run.mjs scripts/native_golden_ir.ts",
     "ci": "node scripts/run.mjs scripts/ci.ts",
     "farm": "tsx scripts/farm.ts",
-    "performance:filmstrip": "node scripts/run.mjs scripts/performance_filmstrip.ts",
-    "performance:check": "node scripts/run.mjs scripts/performance_check.ts",
     "render-ir:schema": "node scripts/run.mjs scripts/render_ir_schema.ts",
     "design:check": "tsx backend/cli.ts design-check",
     "test:visual": "RUN_VISUAL_TESTS=1 node scripts/run.mjs scripts/runTests.ts backend/live/svgAnimation.live.ts",

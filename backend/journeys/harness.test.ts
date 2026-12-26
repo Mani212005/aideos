@@ -10,7 +10,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { DiskHeadroomError, assertDiskHeadroom, frameDiff, frameStats, freeGiB, saveArtifacts, sizeOf, tempEntries, ARTIFACT_DIR, type Rgb } from "./harness";
-import { retargetShotIds } from "./ionaFilm";
+import { retargetShotIds } from "./sceneFilm";
 
 /** A flat RGB frame of one colour. */
 function solid(width: number, height: number, rgb: [number, number, number]): Rgb {
@@ -66,6 +66,6 @@ test("saveArtifacts copies kept evidence under .ci-artifacts/<journey> for CI to
 });
 
 test("retargetShotIds rewrites fixture shot ids at any depth and leaves other strings alone", () => {
-  const out = retargetShotIds({ start: "approach", decisive: { shotId: "catch", phrase: "catches" }, carries: ["approach", "receipt", "iona"] });
-  assert.deepEqual(out, { start: "beat-01", decisive: { shotId: "beat-02", phrase: "catches" }, carries: ["beat-01", "beat-03", "iona"] });
+  const out = retargetShotIds({ start: "approach", decisive: { shotId: "arrival", phrase: "arrives" }, carries: ["approach", "receipt", "packet"] });
+  assert.deepEqual(out, { start: "beat-01", decisive: { shotId: "beat-02", phrase: "arrives" }, carries: ["beat-01", "beat-03", "packet"] });
 });

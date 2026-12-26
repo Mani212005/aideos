@@ -23,13 +23,13 @@
       "path": "meshes/stage.mesh",
       "parts": [
         {
-          "id": "head",
+          "id": "body",
           "vertices": 3,
           "indices": 3,
-          "uv": true
+          "uv": false
         },
         {
-          "id": "tip",
+          "id": "fin",
           "vertices": 3,
           "indices": 3,
           "uv": false
@@ -127,7 +127,7 @@
       "sampleFrames": 3,
       "nodes": [
         {
-          "id": "actor.group.placement",
+          "id": "prop.group.placement",
           "position": [
             25,
             -290,
@@ -142,8 +142,8 @@
           "scale": 85
         },
         {
-          "id": "actor.group.head",
-          "parent": "actor.group.placement",
+          "id": "prop.group.body",
+          "parent": "prop.group.placement",
           "position": [
             0,
             1.6,
@@ -158,8 +158,8 @@
           "scale": 1
         },
         {
-          "id": "actor.mesh.head",
-          "parent": "actor.group.later",
+          "id": "prop.mesh.body",
+          "parent": "prop.group.later",
           "position": [
             0,
             0,
@@ -174,8 +174,8 @@
           "scale": 1
         },
         {
-          "id": "actor.mesh.headInk",
-          "parent": "actor.mesh.head",
+          "id": "prop.mesh.bodyInk",
+          "parent": "prop.mesh.body",
           "position": [
             0,
             0,
@@ -190,7 +190,7 @@
           "scale": 1
         },
         {
-          "id": "actor.group.head",
+          "id": "prop.group.body",
           "position": [
             0,
             0,
@@ -207,7 +207,7 @@
       ],
       "channels": [
         {
-          "node": "actor.group.head",
+          "node": "prop.group.body",
           "quaternion": [
             0,
             0,
@@ -224,7 +224,7 @@
           ]
         },
         {
-          "node": "actor.group.absent",
+          "node": "prop.group.absent",
           "scale": [
             1,
             1,
@@ -232,7 +232,7 @@
           ]
         },
         {
-          "node": "actor.group.head",
+          "node": "prop.group.body",
           "scale": [
             1,
             1,
@@ -242,23 +242,22 @@
       ],
       "drawables": [
         {
-          "id": "actor.mesh.head",
-          "node": "actor.mesh.head",
-          "part": "head",
+          "id": "prop.mesh.body",
+          "node": "prop.mesh.body",
+          "part": "body",
           "material": {
-            "kind": "face",
-            "texture": "actor.absentFace",
+            "kind": "basic",
             "color": [
-              1,
-              1,
-              1
+              0.95,
+              0.9,
+              0.82
             ],
             "side": "front"
           }
         },
         {
-          "id": "actor.mesh.headInk",
-          "node": "actor.mesh.headInk",
+          "id": "prop.mesh.bodyInk",
+          "node": "prop.mesh.bodyInk",
           "part": "absent",
           "material": {
             "kind": "ink",
@@ -272,9 +271,9 @@
           }
         },
         {
-          "id": "actor.mesh.head",
-          "node": "actor.mesh.head",
-          "part": "tip",
+          "id": "prop.mesh.body",
+          "node": "prop.mesh.body",
+          "part": "fin",
           "material": {
             "kind": "toon",
             "color": [
@@ -288,224 +287,6 @@
               "units": -2
             }
           }
-        }
-      ],
-      "faceTextures": [
-        {
-          "id": "actor.face",
-          "size": 256,
-          "flipY": true,
-          "filter": "linear",
-          "mipmaps": false,
-          "colorSpace": "srgb",
-          "programs": [
-            0,
-            0,
-            2
-          ]
-        }
-      ],
-      "facePrograms": [
-        {
-          "ops": [
-            {
-              "op": "setTransform",
-              "args": [
-                256,
-                0,
-                0,
-                -256,
-                128,
-                128
-              ]
-            },
-            {
-              "op": "lineJoin",
-              "value": "round"
-            },
-            {
-              "op": "lineCap",
-              "value": "round"
-            },
-            {
-              "op": "fillStyle",
-              "paint": {
-                "kind": "color",
-                "color": "#f2d3b8",
-                "alpha": 1
-              }
-            },
-            {
-              "op": "fillRect",
-              "args": [
-                -0.5,
-                -0.5,
-                1,
-                1
-              ]
-            },
-            {
-              "op": "save"
-            },
-            {
-              "op": "scale",
-              "args": [
-                -1,
-                1
-              ]
-            },
-            {
-              "op": "translate",
-              "args": [
-                0.1,
-                0.05
-              ]
-            },
-            {
-              "op": "beginPath"
-            },
-            {
-              "op": "ellipse",
-              "args": [
-                0,
-                0,
-                0.07,
-                0.088,
-                0,
-                0,
-                7
-              ]
-            },
-            {
-              "op": "clip"
-            },
-            {
-              "op": "fillStyle",
-              "paint": {
-                "kind": "linearGradient",
-                "x0": 0,
-                "y0": -0.06,
-                "x1": 0,
-                "y1": 0.07,
-                "stops": [
-                  {
-                    "offset": 0,
-                    "color": "#3a5a40",
-                    "alpha": 1
-                  },
-                  {
-                    "offset": 1,
-                    "color": "#a3b18a",
-                    "alpha": 1
-                  }
-                ]
-              }
-            },
-            {
-              "op": "arc",
-              "args": [
-                0,
-                0.022,
-                0.012,
-                0,
-                7
-              ]
-            },
-            {
-              "op": "fill"
-            },
-            {
-              "op": "restore"
-            },
-            {
-              "op": "strokeStyle",
-              "paint": {
-                "kind": "color",
-                "color": "#2b1d14",
-                "alpha": 0.35
-              }
-            },
-            {
-              "op": "lineWidth",
-              "value": 0.009
-            },
-            {
-              "op": "globalAlpha",
-              "value": 0.6
-            },
-            {
-              "op": "beginPath"
-            },
-            {
-              "op": "moveTo",
-              "args": [
-                -0.085,
-                -0.2
-              ]
-            },
-            {
-              "op": "lineTo",
-              "args": [
-                0,
-                -0.21
-              ]
-            },
-            {
-              "op": "quadraticCurveTo",
-              "args": [
-                0,
-                -0.25,
-                0.085,
-                -0.2
-              ]
-            },
-            {
-              "op": "bezierCurveTo",
-              "args": [
-                0.05,
-                -0.22,
-                -0.05,
-                -0.22,
-                -0.085,
-                -0.2
-              ]
-            },
-            {
-              "op": "stroke"
-            }
-          ]
-        },
-        {
-          "ops": [
-            {
-              "op": "setTransform",
-              "args": [
-                256,
-                0,
-                0,
-                -256,
-                128,
-                128
-              ]
-            },
-            {
-              "op": "fillStyle",
-              "paint": {
-                "kind": "color",
-                "color": "#f2d3b8",
-                "alpha": 1
-              }
-            },
-            {
-              "op": "fillRect",
-              "args": [
-                -0.5,
-                -0.5,
-                1,
-                1
-              ]
-            }
-          ]
         }
       ]
     }

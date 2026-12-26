@@ -2,7 +2,7 @@
  * File Description: Writes design/BRIEF.md, what a designer needs to build a planned look: the film guide, the words of each beat,
  * the space, the time grammar and the format of design.json, printed from its schema. It shows no sample design, because agents
  * copy the look of a sample.
- * Inputs and outputs: film and checked look plan -> Markdown brief.
+ * Inputs and outputs: film -> Markdown brief.
  * Used by: backend/designSpec/designer.ts, backend/designSpec/shotTools.ts, backend/designSpec/motionRequests.ts, backend/mcp/designTools.ts, backend/cli.ts.
  */
 
@@ -12,7 +12,7 @@ import { parseFilm, type Film } from "../../src/dl/schema";
 import { CAPTION_SAFE_SQUARE, FORMAT_WINDOWS, SAFE_SQUARE, SCENE_SIZE } from "../sceneKit";
 import { boundTheme, boundThemeName, filmAccent } from "../../src/projectTheme";
 import { LOCKED_PALETTE, MAX_CAMERA_PAN_ACCEL_WIDTHS, MAX_CAMERA_PAN_WIDTHS, MAX_CAMERA_ZOOM_STEP } from "../designCheck/designCheck";
-import { designDir, readCheckedLookPlan } from "./build";
+import { designDir } from "./build";
 import { filmGuide } from "../filmGuide";
 import { resolvePackageDir } from "../videoPackageLoader";
 import { TYPEFACES } from "../../src/dl/tokens";
@@ -22,11 +22,10 @@ import {
   INSET_FORMAT_FRAMES,
   REEL_STAGE_CENTER_Y_RATIO,
 } from "../../src/dl/fullScreenHeroLayout";
-import type { LookPlan } from "../lookPlan/schema";
 import { tempoSection } from "../lookPlan/brief";
 import { schemaText } from "../schemaText";
 import { flatGroundAllowed, productionCaptionsOff } from "../../src/dl/productionControls";
-import { stageDesignSchema, svgDesignSchema } from "./spec";
+import { designSpecSchema } from "./spec";
 import { withFilmContext } from "../filmContext";
 
 
@@ -73,14 +72,13 @@ const CALLOUTS = `## Labels on a picture
 To point at a part of a picture, wrap the callout in \`<g data-callout="<picture asset id>">\` and mark its one dot or arrow tip \`data-anchor="true"\`. Its leader is a stroked \`<line>\`, \`<polyline>\` or straight \`<path>\`. Give the callout asset the picture's position, layer it above the picture, and give both the same scale or move clip. The build fails an anchor beside the picture, a label the picture hides, and a leader or label that cannot be read on it.`;
 
 /** The design brief of a film: the guide, the checked look, the space and time it is built in, and the format of design.json. */
-export function renderDesignBrief(film: Film, lookPlan?: LookPlan): string {
+export function renderDesignBrief(film: Film): string {
   let t = 0;
   const beats = film.shots.map((s) => {
     const line = `- \`${s.id}\` (${formatDurationSec(t)}-${formatDurationSec(t + s.dur)}, ${s.dur.toFixed(1)}s, chapter "${s.ch}")\n  - says: ${s.scriptText?.trim() || "(nothing)"}${s.visualDirection ? `\n  - the script shows: ${s.visualDirection}` : ""}${s.blocks.length ? `\n  - cards on screen now: ${s.blocks.map((b) => b.c).join(", ")}` : ""}`;
     t += s.dur;
     return line;
   }).join("\n");
-  const three = lookPlan?.schema === "aideos.look/2" ? lookPlan : undefined;
   const { wide, reel } = FORMAT_WINDOWS;
 
   return `# Design brief: ${film.title} (\`${film.id}\`)
@@ -122,10 +120,10 @@ A phrase must be spoken in that beat. A clip starts from the value the last clip
 ${tempoSection(film)}## The format of design.json
 
 \`\`\`text
-${schemaText(three ? stageDesignSchema : svgDesignSchema)}
+${schemaText(designSpecSchema)}
 \`\`\`
 
-${three ? `${renderPerformanceSection(three)}\n\n` : ""}## Pictures
+## Pictures
 
 People, faces and photos from the internet or the owner are welcome. Never make a fake realistic picture of a real person doing something they did not do.
 Declare a picture you want made under \`pictures\`, place it as an asset with \`picture\`, and store the file with \`aideos pictures add\`. \`aideos pictures status ${film.id}\` prints the exact prompt of each one still to make. Words in a picture are fine when you list them under \`words\`. A supplied photo or chart is an exhibit: \`aideos pictures exhibit\`.
@@ -142,24 +140,12 @@ Choose music and sounds with \`aideos toolbox music\` and \`aideos toolbox sound
 `;
 }
 
-// Says how each performance of the checked look is carried into the design.
-function renderPerformanceSection(plan: Extract<LookPlan, { schema: "aideos.look/2" }>): string {
-  const carried = plan.film.performances.map(({ id, action, actor, prop, start, decisive, afterState }) => ({ id, action, actor, prop, start, decisive, afterState }));
-  return `## Three-stage performances (\`aideos.design/2\`)
-
-Copy these performances of the checked look into \`performances\`. Keep \`id\`, \`action\`, \`actor\`, \`prop\`, \`start\`, \`decisive\` and \`afterState\` identical. Each \`actor\` and \`prop\` is also an asset with that id. Use \`targetOffset\` to fit the hand to the prop, and \`limits\` to refuse (\`fail\`) or bend (\`clamp\`) a reach the character cannot make.
-
-\`\`\`json
-${JSON.stringify(carried, null, 2)}
-\`\`\``;
-}
-
 // Writes design/BRIEF.md for a film and returns its path.
 export function writeDesignBrief(filmId: string): string {
   const film = parseFilm(JSON.parse(fs.readFileSync(path.join(resolvePackageDir(filmId), "film.json"), "utf8")));
   const dir = designDir(filmId);
   fs.mkdirSync(dir, { recursive: true });
   const file = path.join(dir, "BRIEF.md");
-  fs.writeFileSync(file, withFilmContext(filmId, renderDesignBrief(film, readCheckedLookPlan(film).plan)));
+  fs.writeFileSync(file, withFilmContext(filmId, renderDesignBrief(film)));
   return file;
 }
