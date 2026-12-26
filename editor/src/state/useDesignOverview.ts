@@ -9,8 +9,6 @@
 import { useCallback, useEffect, useState } from "react";
 import type { DesignOverview } from "../../../backend/designSpec/shotTools";
 
-export type { DesignOverview };
-
 /** The overview for a film, refetched whenever `revision` changes. */
 export function useDesignOverview(filmId: string, revision: unknown) {
   const [overview, setOverview] = useState<DesignOverview | null>(null);

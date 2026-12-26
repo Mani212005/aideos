@@ -74,8 +74,8 @@ export function writeIonaDesign(slug: string, edit: (design: Loose) => void = ()
  * film without a scene stands on that theme's texture. A delivered video never stands on a plain slate, so a node-graph
  * journey film picks a theme that draws one (blueprint).
  */
-export function createThemedProject(slug: string, title: string, themeId = "blueprint"): void {
-  const theme = newProjectFilmTheme(themeId, undefined);
+export function createThemedProject(slug: string, title: string): void {
+  const theme = newProjectFilmTheme("blueprint", undefined);
   writeFilm(slug, buildNewProjectFilm({ id: slug, title, accent: theme.accent, theme, storyScript: "", autoCompile: false }));
 }
 

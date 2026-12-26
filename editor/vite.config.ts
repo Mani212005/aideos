@@ -31,7 +31,6 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { pipeline } from 'node:stream'
 import { execFileSyncBounded, isProcTimeout } from '../backend/proc.ts'
-import { readTranscriptWords } from '../backend/transcribe.ts'
 import { applyCaptionPlacementDraft } from '../backend/designCheck/captionPlacement.ts';
 import { checkCaptionPlacementDraftAsync } from '../backend/designCheck/captionPlacementDraft.ts';
 import { filmSchema } from '../src/dl/schema.ts'
@@ -53,6 +52,7 @@ import { listChannelProfiles } from '../backend/channels/store.ts';
 import { settleFilm } from '../backend/filmSettings.ts';
 import { sharedCinemaPreviewEngine } from '../backend/preview/cinemaPreview.ts';
 import { agentRunner } from '../backend/agentRun/runner.ts';
+import { handleChatRoute } from '../backend/studioChat/routes.ts';
 import { ensureEndCardVoice } from '../backend/endCard/voice.ts'
 import { createExportJobs } from '../backend/exportJobs.ts'
 import {
@@ -85,14 +85,8 @@ import {
   type VcdLanguagePreference,
 } from '../backend/vcdClient.ts'
 import { extractAudioPeaksAsync } from '../backend/timeline/waveform.ts'
-import { detectFillers } from '../backend/editContext/detectFillers.ts'
-import { detectSilences } from '../backend/editContext/detectSilences.ts'
-import { buildEditContext } from '../backend/editContext/buildEditContext.ts'
-import { planEdits } from '../backend/editPlanner/planner.ts'
-import { applyEditProgram } from '../backend/editPlanner/interpreter.ts'
-import { assertFilmWriteAssetsExist, assertLayeredAssetsExist, layeredMediaSources } from '../backend/timeline/layerAssetCheck.ts'
-import { appendEditProvenanceRecord, readEditProvenanceLog } from '../backend/editPlanner/provenanceLog.ts'
-import { convertFilmToLayeredFilm, convertLayeredFilmToFilm } from '../src/dl/convertFilm.ts'
+import { assertFilmWriteAssetsExist } from '../backend/timeline/layerAssetCheck.ts'
+import { readEditProvenanceLog } from '../backend/editPlanner/provenanceLog.ts'
 import {
   extractSpokenBlocks as extractSpokenVoiceoverBlocks,
   buildFilmPartsFromScript,
@@ -801,7 +795,9 @@ function setupApiMiddlewares(server: { middlewares: any; httpServer?: { address(
     }
 
     // Handle /api/agent (the agent the studio runs for its tasks) and /api/mcp (the aideos tools that agent works
-    // through). See backend/agentRun/runner.ts.
+    // through), and /api/chat (the film chat, whose messages that agent answers). See backend/agentRun/runner.ts and
+    // backend/studioChat/.
+    if (handleChatRoute(req, res, url, { readBody, sendJson, isLocal: isLocalStudioPage })) return;
     if (url === '/api/agent' || url === '/api/agent/cancel' || url === '/api/mcp') {
       void handleAgentRoutes(req, res, url).catch((err) => {
         if (!res.headersSent) sendJson(res, 500, { error: err instanceof Error ? err.message : String(err) });
@@ -1617,201 +1613,6 @@ function setupApiMiddlewares(server: { middlewares: any; httpServer?: { address(
           }
           const records = readEditProvenanceLog(videosDir, filmId);
           sendJson(res, 200, { filmId, count: records.length, records });
-          return;
-        }
-
-        if (url.startsWith('/api/edit-log') && req.method === 'POST') {
-          void readBody(req).then((body: any) => {
-            const { filmId, request, plan, ops, attempts = 1, dryRun = false, source = 'studio', warnings = [] } = body || {};
-            if (!filmId || !FILM_ID.test(filmId)) {
-              sendJson(res, 400, { error: 'filmId is required and must be a valid film slug' });
-              return;
-            }
-            appendEditProvenanceRecord(videosDir, filmId, {
-              request: request || 'Applied AI edit',
-              plan: plan || '',
-              ops: Array.isArray(ops) ? ops : [],
-              attempts: typeof attempts === 'number' ? attempts : 1,
-              dryRun: Boolean(dryRun),
-              source,
-              warnings: Array.isArray(warnings) ? warnings : [],
-            });
-            sendJson(res, 200, { ok: true, filmId });
-          }).catch((err) => sendJson(res, 500, { error: String(err) }));
-          return;
-        }
-
-        // Handle /api/ai-edit (Model-driven AI editing core, planning and executing EditOp programs)
-        if (url === '/api/ai-edit' && req.method === 'POST') {
-          void readBody(req).then(async (body: any) => {
-            const { film, request, agentHints, transcript: providedTranscript, dryRun = true, baseRev } = body || {};
-            if (!film || !request) {
-              sendJson(res, 400, { error: 'film and request are required' });
-              return;
-            }
-            if (film.id !== undefined && !isSafeId(film.id)) {
-              sendJson(res, 400, { error: 'film.id must be lowercase letters, digits and dashes' });
-              return;
-            }
-
-            try {
-              // Convert Film to LayeredFilm if necessary
-              const layered = film.layers && film.clips ? film : convertFilmToLayeredFilm(film);
-              const filmId = film.id || 'film';
-
-              // Load or use provided transcript
-              const { words: transcript, warning } = Array.isArray(providedTranscript) && providedTranscript.length
-                ? { words: providedTranscript, warning: undefined }
-                : readTranscriptWords(filmId, videosDir);
-
-              const fillers = detectFillers(transcript);
-              const silences = detectSilences(transcript);
-              const durationSec = layered.clips.reduce((max: number, c: any) => Math.max(max, c.position + (c.end - c.start)), 0) || 30;
-
-              const context = buildEditContext(layered, transcript, fillers, silences, {
-                fps: layered.fps || DEFAULT_FPS,
-                durationSec,
-                accent: layered.accent,
-                theme: layered.theme,
-              });
-
-              // Automatically prompt and dispatch to connected coding agent across channels
-              const dispatch = await dispatchTask({
-                eventType: "ai_edit",
-                filmId,
-                filmTitle: film.title || filmId,
-                customInstruction: request,
-                durationSec,
-                shotCount: film.shots?.length || 0,
-                metadata: { editRequest: request, dryRun },
-              });
-
-              traceBus.recordStep({
-                phase: "ai_edit",
-                source: "pipeline",
-                filmId,
-                title: `AI Edit Request: "${request.slice(0, 60)}"`,
-                description: `Planning video edit program for ${film.title || filmId}`,
-                status: "running",
-                details: [
-                  `Request: ${request}`,
-                  `Clips: ${layered.clips.length}`,
-                  `Duration: ${durationSec.toFixed(1)}s`,
-                ],
-              });
-
-              const planResult = await planEdits(request, context, undefined, { agentHints });
-              const warnings = warning ? [...planResult.warnings, warning] : planResult.warnings;
-
-              traceBus.recordStep({
-                phase: "ai_edit",
-                source: "pipeline",
-                filmId,
-                title: `AI Edit Planned: ${planResult.ops.length} op(s)`,
-                description: planResult.plan.slice(0, 100),
-                status: "done",
-                details: planResult.ops.map((o: any) => `${o.op}`),
-              });
-
-              // If dryRun, return plan and ops for client preview/approval
-              if (dryRun) {
-                appendEditProvenanceRecord(videosDir, filmId, {
-                  request,
-                  plan: planResult.plan,
-                  ops: planResult.ops,
-                  attempts: planResult.attempts,
-                  dryRun: true,
-                  source: "studio",
-                  warnings,
-                });
-
-                sendJson(res, 200, {
-                  ok: true,
-                  dryRun: true,
-                  plan: planResult.plan,
-                  ops: planResult.ops,
-                  attempts: planResult.attempts,
-                  warnings,
-                  context,
-                  dispatch,
-                });
-                return;
-              }
-
-              // Apply the edit program
-              const appliedResult = applyEditProgram(layered, planResult.ops, context);
-              if (appliedResult.rejected.length > 0) {
-                sendJson(res, 422, {
-                  ok: false,
-                  error: 'Failed to apply planned operations',
-                  rejected: appliedResult.rejected,
-                  plan: planResult.plan,
-                  ops: planResult.ops,
-                  dispatch,
-                });
-                return;
-              }
-
-              const updatedFilm = convertLayeredFilmToFilm(appliedResult.film, film);
-              try {
-                const onDisk = readFilm(updatedFilm.id);
-                const knownSources = onDisk ? layeredMediaSources(convertFilmToLayeredFilm(onDisk)) : new Set<string>();
-                assertLayeredAssetsExist(appliedResult.film, { baseDir: PUBLIC_DIR, knownSources });
-              } catch (assetError) {
-                sendJson(res, 422, {
-                  ok: false,
-                  error: assetError instanceof Error ? assetError.message : String(assetError),
-                  code: 'missing_asset',
-                  plan: planResult.plan,
-                  ops: planResult.ops,
-                  dispatch,
-                });
-                return;
-              }
-              writeFilm(updatedFilm.id, updatedFilm, {
-                owner: false,
-                baseRev: baseRev ?? null,
-                agentEdit: planResult.ops.some((op: { op: string }) => op.op === 'set_caption_placement'),
-              });
-
-              appendEditProvenanceRecord(videosDir, filmId, {
-                request,
-                plan: planResult.plan,
-                ops: planResult.ops,
-                attempts: planResult.attempts,
-                dryRun: false,
-                source: "studio",
-                warnings,
-              });
-
-              traceBus.recordStep({
-                phase: "ai_edit",
-                source: "pipeline",
-                filmId,
-                title: `AI Edit Applied: ${planResult.ops.length} op(s)`,
-                description: `Successfully applied and saved edit program to ${updatedFilm.id}`,
-                status: "done",
-              });
-
-              sendJson(res, 200, {
-                ok: true,
-                dryRun: false,
-                plan: planResult.plan,
-                ops: planResult.ops,
-                attempts: planResult.attempts,
-                warnings,
-                film: updatedFilm,
-                dispatch,
-              });
-            } catch (err: any) {
-              if (err instanceof StaleFilmError) {
-                sendStaleFilm(res, film.id, err.message);
-                return;
-              }
-              console.error('[ai-edit] Error planning/applying edit:', err);
-              sendJson(res, 500, { error: err?.message || 'Failed to process AI edit request' });
-            }
-          }).catch((err) => sendJson(res, 500, { error: String(err) }));
           return;
         }
 

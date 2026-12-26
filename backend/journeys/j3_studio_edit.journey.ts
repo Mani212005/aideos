@@ -1,6 +1,6 @@
 /**
- * File Description: J3 Studio journeys in headless Chrome cover Look styling from another directory, AI edit Apply, project creation, script save and reload, input gating while the stored script loads, an edit made while the connection is down, and one made just before the page closes.
- * The journey makes the model-backed `/api/ai-edit` endpoint deterministic by answering it from the test (a valid `set_accent` plan) and leaves every other request real: the click on Apply Edits runs the real interpreter in the page, and the save, the edit log and the reload hit the real dev server and disk.
+ * File Description: J3 Studio journeys in headless Chrome cover Look styling from another directory, a message to Claude with its Undo, project creation, script save and reload, input gating while the stored script loads, an edit made while the connection is down, and one made just before the page closes.
+ * A stand-in `claude` on the PATH does the agent's part of a chat message through the studio's real tools; everything else (the panel, the dev server, the guarded write, the edit log, the disk) is real.
  * Inputs and outputs: a throwaway videos folder with a film made by the real pipeline (owner voice through the fake voice service, template design, no model or key) -> asserts the edit is applied, written to film.json, logged, and still there after a reload, where the native preview's frame matches the native export of the edited film; a new project's script is on disk and in the editor after a reload.
  * Used by: npm run test:journeys and npm run ci journeys (needs Chrome; AIDEOS_SMOKE_REQUIRED=1 turns a missing Chrome into a failure).
  */
@@ -10,6 +10,7 @@ import os from "node:os";
 import path from "node:path";
 import { journey } from "./harness";
 import { findChromeBinary } from "../scene/renderStill";
+import { installFakeClaude } from "../testSupport/fakeClaude";
 import { startEditor, StudioPage } from "../testSupport/studioDriver";
 import { installVoiceOfChoiceForTests } from "../testSupport/fakeVcd";
 import { captureStudioCanvas, openNativeExport, previewSsim, PREVIEW_SSIM_MIN } from "./playerFrames";
@@ -99,79 +100,70 @@ journey("J3 studio: Look keeps its layout and theme when launched outside the ed
   }, workDir);
 });
 
-journey("J3 studio: Apply Edits on an AI edit plan applies, saves and survives a reload", async (ctx) => {
-  await withStudio([AI_SLUG], async ({ page, url, videosDir, serverLog }) => {
-    const filmFile = path.join(videosDir, AI_SLUG, "film.json");
-    const accentBefore = (JSON.parse(fs.readFileSync(filmFile, "utf8")) as { accent: string }).accent;
-    assert.notEqual(accentBefore.toLowerCase(), NEW_ACCENT, "the fixture plan must change something");
+journey("J3 studio: a message to Claude changes the film, survives a reload, and one Undo takes it back", async (ctx) => {
+  // The stand-in claude comes first on the studio's PATH; it changes the film through the studio's real tools.
+  const calls = installFakeClaude(path.join(ctx.workDir, "bin"));
+  const pathBefore = process.env.PATH;
+  process.env.PATH = `${path.join(ctx.workDir, "bin")}${path.delimiter}${pathBefore ?? ""}`;
+  try {
+    await withStudio([AI_SLUG], async ({ page, url, videosDir, serverLog }) => {
+      const filmFile = path.join(videosDir, AI_SLUG, "film.json");
+      const accentOnDisk = () => (JSON.parse(fs.readFileSync(filmFile, "utf8")) as { accent: string }).accent.toLowerCase();
+      const accentBefore = accentOnDisk();
+      assert.notEqual(accentBefore, NEW_ACCENT, "the request must change something");
+      const field = '[data-testid="chat-field"]';
+      const card = `document.querySelector('[data-testid="chat-change"]')`;
+      const panelSays = (text: string) => `document.querySelector('[data-testid="film-chat"]')?.innerText.includes(${JSON.stringify(text)})`;
 
-    const planRequests: Array<{ request?: string; dryRun?: boolean; film?: { id?: string } }> = [];
-    await page.intercept("POST", "/api/ai-edit", (req) => {
-      planRequests.push(JSON.parse(req.body ?? "{}"));
-      return { json: { ok: true, dryRun: true, plan: "Set the accent colour to orange.", ops: [{ op: "set_accent", hex: NEW_ACCENT }], warnings: [], attempts: 1 } };
+      // The panel is open when the film is, and says who is there without a key or a choice.
+      await openProject(page, url, AI_SLUG, "cut");
+      await page.waitFor(`document.querySelector('[data-film-preview]')?.getAttribute('data-preview-state') === 'ready'`, "the preview to show the film");
+      await page.waitFor(panelSays("Claude, ready"), "the panel to say that Claude is ready");
+
+      await page.focus(field);
+      await page.typeText("make it orange, slowly");
+      await page.clickButton("Send (Enter)");
+      await page.waitFor(panelSays("Claude, working"), "the panel to show the work");
+      assert.equal(await page.eval(`${card} === null`), true, "a change was claimed while the work was still going on");
+      await page.waitFor(card, "the change to be shown", 30000);
+      assert.equal(accentOnDisk(), NEW_ACCENT, "the panel says changed and film.json does not carry the change");
+      assert.ok(await page.eval(panelSays("The colour is orange now.")), "the answer is not shown");
+      assert.equal(await page.eval(`document.querySelector('${field}').value`), "", "the sent text is still in the field");
+      assert.equal(calls().length, 1, "one message is one run");
+
+      const log = fs.readFileSync(path.join(videosDir, AI_SLUG, "edit_log.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l) as { dryRun?: boolean; ops?: Array<{ op: string }> });
+      const committed = log.filter((r) => r.dryRun === false);
+      assert.equal(committed.length, 1, "the committed edit is in edit_log.jsonl exactly once");
+      assert.equal(committed[0].ops?.[0]?.op, "set_accent");
+
+      // Reload: the conversation is still there, and the preview is the native export's frame of the changed film.
+      await page.reload();
+      await page.waitFor(`document.querySelector('[data-film-preview]')`, "the preview player after reload");
+      await page.waitFor(card, "the conversation after reload");
+      const preview = path.join(ctx.workDir, "reloaded-preview-0.png");
+      const exported = path.join(ctx.workDir, "reloaded-export-0.png");
+      ctx.keep(preview); ctx.keep(exported);
+      await captureStudioCanvas(page, 0, preview);
+      openNativeExport(AI_SLUG, ctx.workDir).still("Long", 0, exported);
+      const score = previewSsim(preview, exported);
+      assert.ok(score >= PREVIEW_SSIM_MIN, `the reloaded preview does not match the native export of the edited film (SSIM ${score}, under ${PREVIEW_SSIM_MIN})`);
+
+      await page.eval(`[...${card}.querySelectorAll('button')].find((b) => b.textContent.trim() === 'Undo').click()`);
+      await page.waitFor(panelSays("Undone. The film is as it was before."), "the undo to be confirmed");
+      assert.equal(accentOnDisk(), accentBefore, "the undo did not reach film.json");
+      assertNoErrors(page, serverLog());
+
+      // An error never takes the words away.
+      await page.intercept("POST", `/api/chat/${AI_SLUG}`, () => ({ status: 503, json: { error: "The Studio is busy. Try again." } }));
+      await page.focus(field);
+      await page.typeText("words I do not want to lose");
+      await page.clickButton("Send (Enter)");
+      await page.waitFor(panelSays("The Studio is busy. Try again."), "the error to be shown");
+      assert.equal(await page.eval(`document.querySelector('${field}').value`), "words I do not want to lose");
     });
-
-    await openProject(page, url, AI_SLUG, "cut");
-    await page.waitFor(`document.querySelector('[data-film-preview]')`, "the preview player");
-
-    // The user asks, reviews the plan, and clicks Apply Edits.
-    await page.waitFor(`document.querySelector('input[placeholder^="Ask AI to edit"]')`, "the AI edit prompt");
-    await page.focus('input[placeholder^="Ask AI to edit"]');
-    await page.typeText("make the accent orange");
-    await page.clickButton("Plan", { exact: true });
-    await page.waitFor(`[...document.querySelectorAll('button')].some((b) => b.textContent.trim() === 'Apply Edits')`, "the plan to be shown");
-    assert.equal(planRequests.length, 1, "the studio asked for exactly one plan");
-    assert.equal(planRequests[0].request, "make the accent orange");
-    assert.equal(planRequests[0].film?.id, AI_SLUG);
-
-    // Nothing may claim the edit is saved or applied while its writes are in flight: the header read
-    // "Saved" during the save request, so a reader of the disk (this journey in CI) could run ahead of it.
-    const releaseSave = await page.hold("POST", `/api/films/${AI_SLUG}`);
-    const releaseLog = await page.hold("POST", "/api/edit-log");
-    const headerSays = (pattern: string) =>
-      `[...document.querySelectorAll('button')].some((b) => (b.getAttribute('title') || '').startsWith('Save the project') && ${pattern}.test(b.textContent))`;
-    await page.clickButton("Apply Edits", { exact: true });
-    await page.waitFor(headerSays("/saving/i"), "the header to show the save in flight");
-    assert.ok(!(await page.eval<boolean>(headerSays("/saved/i"))), "the header says Saved while the save is held");
-    assert.ok(!(await page.eval<string>("document.body.innerText")).includes("Applied AI edit successfully"), "the apply was confirmed before its save landed");
-    assert.equal((JSON.parse(fs.readFileSync(filmFile, "utf8")) as { accent: string }).accent, accentBefore, "the held save reached the disk");
-    releaseSave();
-    await waitForSaved(page);
-    assert.ok(!(await page.eval<string>("document.body.innerText")).includes("Applied AI edit successfully"), "the apply was confirmed before its edit log landed");
-    releaseLog();
-
-    await page.waitFor(`document.body.innerText.includes('Applied AI edit successfully') || document.body.innerText.includes('Application rejected')`, "the apply to finish");
-    const shown = await page.eval<string>("document.body.innerText");
-    assert.ok(!shown.includes("Application rejected"), `Apply Edits was rejected: ${/Application rejected[^\n]*/.exec(shown)?.[0]}`);
-    assert.ok(shown.includes("Applied AI edit successfully"), "the studio did not confirm the edit");
-
-    // It is on disk (the apply gesture's own save and the autosave), and the edit is logged as committed.
-    await waitForSaved(page);
-    const saved = JSON.parse(fs.readFileSync(filmFile, "utf8")) as { accent: string };
-    assert.equal(saved.accent.toLowerCase(), NEW_ACCENT, "film.json on disk does not carry the applied edit");
-    const log = fs.readFileSync(path.join(videosDir, AI_SLUG, "edit_log.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l) as { dryRun?: boolean; source?: string; ops?: Array<{ op: string }> });
-    const committed = log.filter((r) => r.dryRun === false);
-    assert.equal(committed.length, 1, "the committed edit is in edit_log.jsonl exactly once");
-    assert.equal(committed[0].ops?.[0]?.op, "set_accent");
-
-    // Reload: the studio reads the film back and shows the new accent on its own controls.
-    await page.reload();
-    await page.waitFor(`document.querySelector('[data-film-preview]')`, "the preview player after reload");
-    await page.waitFor(`document.querySelector('input[placeholder^="Ask AI to edit"]')`, "the AI edit prompt after reload");
-    await page.focus('input[placeholder^="Ask AI to edit"]');
-    await page.typeText("x");
-    const planBackground = await page.eval<string>(`getComputedStyle([...document.querySelectorAll('button')].find((b) => b.textContent.trim() === 'Plan')).backgroundColor`);
-    assert.equal(planBackground, "rgb(255, 85, 0)", "after a reload the studio does not show the applied accent");
-    // The reloaded preview is the native renderer's frame of the edited film: it matches the native export of frame 0.
-    const preview = path.join(ctx.workDir, "reloaded-preview-0.png");
-    const exported = path.join(ctx.workDir, "reloaded-export-0.png");
-    ctx.keep(preview); ctx.keep(exported);
-    await captureStudioCanvas(page, 0, preview);
-    openNativeExport(AI_SLUG, ctx.workDir).still("Long", 0, exported);
-    const score = previewSsim(preview, exported);
-    assert.ok(score >= PREVIEW_SSIM_MIN, `the reloaded preview does not match the native export of the edited film (SSIM ${score}, under ${PREVIEW_SSIM_MIN})`);
-    assertNoErrors(page, serverLog());
-  });
+  } finally {
+    process.env.PATH = pathBefore;
+  }
 });
 
 journey("J3 studio: a new project's script saves to disk and is still there after a reload", async () => {

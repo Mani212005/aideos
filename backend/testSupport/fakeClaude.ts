@@ -1,0 +1,83 @@
+/**
+ * File Description: A stand-in for the claude command line in the film chat's tests: it speaks Claude Code's stream format, keeps a session in its folder, and does what the owner's message says through the real aideos tools of the chat's endpoint.
+ * Inputs and outputs: a folder -> an executable named claude in it, and the command lines it was started with.
+ * Used by: backend/studioChat/chat.test.ts, backend/journeys/j3_studio_edit.journey.ts.
+ */
+
+import fs from "node:fs";
+import path from "node:path";
+
+const BODY = `
+const fs = require("node:fs");
+const path = require("node:path");
+const args = process.argv.slice(2);
+const after = (flag) => { const at = args.indexOf(flag); return at < 0 ? undefined : args[at + 1]; };
+const prompt = after("-p") || "";
+fs.appendFileSync(path.join(__dirname, "calls.jsonl"), JSON.stringify({ args, prompt, cwd: process.cwd() }) + "\\n");
+const say = (line) => process.stdout.write(JSON.stringify(line) + "\\n");
+const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const sessions = path.join(process.cwd(), "sessions.txt");
+const known = fs.existsSync(sessions) ? fs.readFileSync(sessions, "utf8") : "";
+const session = after("--resume") || "session-" + Date.now() + "-" + process.pid;
+if (after("--resume") && !known.includes(session)) { console.error("No conversation found with session ID: " + session); process.exit(1); }
+fs.appendFileSync(sessions, session + "\\n");
+const { url } = JSON.parse(fs.readFileSync(after("--mcp-config"), "utf8")).mcpServers.aideos;
+const film = new URL(url).searchParams.get("film");
+const words = prompt.split("THE OWNER WRITES\\n").pop();
+let uses = 0;
+const tool = async (name, input) => {
+  const id = "use-" + ++uses;
+  say({ type: "assistant", message: { content: [{ type: "tool_use", id, name: "mcp__aideos__" + name, input }] } });
+  const res = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json", Accept: "application/json, text/event-stream" }, body: JSON.stringify({ jsonrpc: "2.0", id: uses, method: "tools/call", params: { name, arguments: input } }) });
+  const body = await res.json();
+  const failed = !res.ok || Boolean(body.error || (body.result && body.result.isError));
+  say({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: id, is_error: failed }] } });
+  return failed ? { refused: body.error || body.result } : JSON.parse(body.result.content[0].text.startsWith("{") ? body.result.content[0].text : JSON.stringify({ text: body.result.content[0].text }));
+};
+const accent = async (hex) => {
+  const { rev } = await tool("aideos_edit_context", { slug: film });
+  return tool("aideos_edit_film", { slug: film, rev, request: words, plan: "Change the colour.", ops: [{ op: "set_accent", hex }] });
+};
+const finish = (answer, failed) => {
+  for (const text of answer.match(/[^ ]+ ?/g) || []) say({ type: "stream_event", event: { type: "content_block_delta", delta: { type: "text_delta", text } } });
+  say({ type: "result", subtype: failed ? "error" : "success", is_error: Boolean(failed), result: answer, session_id: session });
+  process.exitCode = failed ? 1 : 0;
+};
+(async () => {
+  say({ type: "system", subtype: "init", session_id: session });
+  say({ type: "stream_event", event: { type: "message_start" } });
+  if (/make it orange/.test(words)) { await accent("#ff5500"); if (/slowly/.test(words)) await wait(1500); if (/then look|then stop/.test(words)) { while (!fs.existsSync(path.join(__dirname, "look-now"))) await wait(20); if (!/then stop/.test(words)) await tool("aideos_edit_context", { slug: film }); } return finish("The colour is orange now."); }
+  if (/make it green, then blue/.test(words)) { await accent("#00aa55"); await accent("#1155ff"); return finish("The colour is blue now."); }
+  if (/touch another film/.test(words)) { const got = await tool("aideos_edit_context", { slug: "another-film" }); return finish("The tool said: " + JSON.stringify(got.refused)); }
+  if (/dots bigger, the other one/.test(words)) { await tool("aideos_change_file", { filmId: film, path: "visuals/nodes.svg", changes: [{ old: 'id="node-b" cx="0" cy="0" r="26"', new: 'id="node-b" cx="0" cy="0" r="40"' }] }); return finish("The middle dot is bigger too."); }
+  if (/make the dots bigger/.test(words)) { await tool("aideos_change_file", { filmId: film, path: "visuals/nodes.svg", changes: [{ old: 'id="node-a" cx="-180" cy="0" r="26"', new: 'id="node-a" cx="-180" cy="0" r="40"' }] }); return finish("The left dot is bigger."); }
+  if (/break the drawing/.test(words)) { const got = await tool("aideos_change_file", { filmId: film, path: "visuals/nodes.svg", changes: [{ old: '<g id="nodes">', new: "<g>" }] }); return finish("The tool said: " + JSON.stringify(got.refused)); }
+  if (/build it again/.test(words)) {
+    const answers = [
+      await tool("aideos_write_file", { filmId: film, path: "design/design.json", content: "{}" }),
+      await tool("aideos_write_file", { filmId: film, path: "visuals/new.svg", content: "<svg/>" }),
+      await tool("aideos_design_build", { filmId: film }),
+    ];
+    return finish(answers.map((one) => (JSON.stringify(one.refused || "") .includes("your own changes could be lost") ? "refused" : "done")).join(" "));
+  }
+  if (/ask me/.test(words)) { await tool("aideos_ask_owner", { filmId: film, answers: ["Make it orange", "Leave it"] }); return finish("Which colour do you want?"); }
+  if (/wait/.test(words)) { await wait(60000); return finish("Waited."); }
+  if (/sign in problem/.test(words)) return finish("Not logged in", true);
+  finish("You said: " + words);
+})().catch((error) => { console.error(String(error)); process.exit(2); });
+`;
+
+/** One start of the stand-in. */
+export interface FakeClaudeCall {
+  args: string[];
+  prompt: string;
+  cwd: string;
+}
+
+/** Puts the stand-in into a folder and returns a reader of the times it was started. The first line names the runtime of this process, so no other one is needed. */
+export function installFakeClaude(bin: string): () => FakeClaudeCall[] {
+  fs.mkdirSync(bin, { recursive: true });
+  fs.writeFileSync(path.join(bin, "claude"), `#!${process.execPath}${BODY}`, { mode: 0o755 });
+  const log = path.join(bin, "calls.jsonl");
+  return () => (fs.existsSync(log) ? fs.readFileSync(log, "utf8").trim().split("\n").map((line) => JSON.parse(line) as FakeClaudeCall) : []);
+}

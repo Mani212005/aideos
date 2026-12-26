@@ -4,7 +4,7 @@
  * state, and film metadata. Pure and synchronous so the planner prompt is built from one
  * fully-formed, testable object rather than re-deriving state ad hoc at request time.
  * Inputs and outputs: film, transcript words, and silence/filler spans -> assembled EditContext data structure.
- * Used by: backend/editContext/editContext.test.ts, backend/editPlanner/planner.ts.
+ * Used by: backend/editContext/editContext.test.ts, backend/mcp/editTools.ts.
  */
 
 import type { LayeredFilm } from "../../src/dl/layeredSchema";

@@ -161,10 +161,9 @@ export class PaneDeliveryQueue {
     return entry ? this.snapshot(entry) : undefined;
   }
 
-  /** Snapshots of the recent deliveries, newest first, optionally for one pane. */
-  list(pane?: string): PaneDelivery[] {
+  /** Snapshots of the recent deliveries, newest first. */
+  list(): PaneDelivery[] {
     return this.entries
-      .filter((e) => !pane || e.pane === pane)
       .map((e) => this.snapshot(e))
       .reverse();
   }

@@ -7,7 +7,7 @@
  * tool calls and refused requests) goes to the trace bus and the activity the Agent sheet shows.
  * Inputs and outputs: the agent choice (kept in .aideos/agent.json) and tasks from the dispatcher -> agent runs, task queue
  * transitions (which the task queue reports on the trace bus), trace steps, and the status the Agent sheet shows.
- * Used by: backend/agentBridge/dispatcher.ts, backend/agentRun/mcpRoute.ts, editor/vite.config.ts,
+ * Used by: backend/agentBridge/dispatcher.ts, backend/agentRun/mcpRoute.ts, backend/studioChat/chat.ts, editor/vite.config.ts,
  * backend/agentRun/agentRun.test.ts.
  */
 
@@ -20,6 +20,7 @@ import path from "node:path";
 import { taskQueue } from "../agentBridge/taskQueue";
 import { traceBus, type TraceStatus } from "../agentBridge/traceBus";
 import { acpDriver } from "./acpDriver";
+import { claudeChatDriver } from "./claudeChatDriver";
 import { removeStaleAgyServerOnce } from "./agyMigration";
 import { installedAgents, isRunAgent, runFailureHint, RUN_AGENT_LABEL, type RunAgent } from "./agents";
 import type { AgentDriver, RunEvent, RunStop } from "./driver";
@@ -34,7 +35,7 @@ const CANCEL_WAIT_MS = 10 * 1000;
 const IDLE_TIMEOUT_MS = 15 * 60 * 1000;
 const KILL_GRACE_MS = 5000;
 const ACTIVITY_KEEP = 60;
-const CONFINED_EVENT_TYPES: ReadonlySet<string> = new Set(["design_film"]);
+const CONFINED_EVENT_TYPES: ReadonlySet<string> = new Set(["design_film", "studio_chat"]);
 /** How many characters of the agent's own words one trace step keeps. */
 const TRACE_TEXT_KEEP = 600;
 
@@ -44,6 +45,17 @@ export interface RunTask {
   eventType: string;
   filmId: string;
   prompt: string;
+  /** Set for a message of the film chat, which has a folder and a session of its own and wants to hear what the agent does. */
+  conversation?: RunConversation;
+}
+
+/** One chat message as the runner carries it out. */
+export interface RunConversation {
+  /** Called when the agent takes the message: what to say to it, the folder the conversation lives in and the agent's session, when it has one. */
+  begin(agent: RunAgent): { prompt: string; folder: string; session?: string };
+  onEvent(event: RunEvent): void;
+  /** Called once with how it ended, also when it never started; `answer` is everything the agent said last. */
+  end(result: RunResult, answer: string): void;
 }
 
 /** How a run ended. */
@@ -75,6 +87,9 @@ export interface RunnerStatus {
   agent?: RunAgent;
   agentLabel?: string;
   model?: string;
+  /** Who answers in the film chat; also set when nobody was chosen and the chat's default is installed. */
+  chatAgent?: RunAgent;
+  chatAgentLabel?: string;
   running?: { taskId: string; eventType: string; filmId: string; startedAt: string };
   queued: number;
   lastResult?: RunResult;
@@ -100,6 +115,8 @@ export interface RunnerDeps {
   cancelWaitMs?: number;
   /** Longest an ACP agent may stay silent before the run is stopped. */
   idleTimeoutMs?: number;
+  /** The agent that answers in the film chat when it is installed and the owner never chose or removed one. Nothing else starts it: other tasks wait for a choice. */
+  chatDefault?: RunAgent;
 }
 
 // The host agents reach the studio on: loopback for a wildcard or loopback bind, the bound address itself for a specific interface.
@@ -141,6 +158,7 @@ export class AgentRunner {
   private readonly killGraceMs: number;
   private readonly cancelWaitMs: number;
   private readonly idleTimeoutMs: number;
+  private readonly chatDefault: RunAgent | undefined;
 
   // Plain fields rather than parameter properties: the editor build allows only erasable syntax.
   constructor(file: string, deps: RunnerDeps = {}) {
@@ -152,6 +170,7 @@ export class AgentRunner {
     this.cancelWaitMs = deps.cancelWaitMs ?? CANCEL_WAIT_MS;
     this.idleTimeoutMs = deps.idleTimeoutMs ?? IDLE_TIMEOUT_MS;
     this.choice = this.load();
+    this.chatDefault = deps.chatDefault;
   }
 
   // Reads the saved choice; a missing or unreadable file means no agent is chosen.
@@ -165,14 +184,10 @@ export class AgentRunner {
     }
   }
 
-  // Writes the choice (or removes it).
+  // Writes the choice; a removed agent is written down too, so the default does not come back by itself.
   private save(): void {
-    if (!this.choice) {
-      fs.rmSync(this.file, { force: true });
-      return;
-    }
     fs.mkdirSync(path.dirname(this.file), { recursive: true });
-    fs.writeFileSync(this.file, JSON.stringify(this.choice, null, 2) + "\n", { mode: 0o600 });
+    fs.writeFileSync(this.file, JSON.stringify(this.choice ?? { agent: null }, null, 2) + "\n", { mode: 0o600 });
   }
 
   /** Remembers where this studio listens, from the address its HTTP server is bound to; the first call with a TCP address wins. */
@@ -196,6 +211,17 @@ export class AgentRunner {
     return this.choice;
   }
 
+  /** The agent that answers in the film chat: the chosen one, or the default until the owner chooses or removes one. */
+  chatAgent(): Choice | null {
+    if (this.choice || !this.chatDefault || fs.existsSync(this.file)) return this.choice;
+    return this.installed().includes(this.chatDefault) ? { agent: this.chatDefault } : null;
+  }
+
+  // The agent a task goes to.
+  private agentFor(task: RunTask): Choice | null {
+    return task.conversation ? this.chatAgent() : this.choice;
+  }
+
   /** Chooses the agent that runs the studio's tasks. Refuses an agent that is not installed. */
   choose(agent: unknown, model?: unknown): Choice {
     if (!isRunAgent(agent)) throw new Error(`agent must be one of ${Object.keys(RUN_AGENT_LABEL).join(", ")}`);
@@ -210,16 +236,18 @@ export class AgentRunner {
   clear(): void {
     this.choice = null;
     this.save();
-    for (const task of this.queue.splice(0)) this.settle(task, false, "the agent was removed in the studio before this task started");
+    for (const task of this.queue.splice(0)) this.drop(task, "the agent was removed in the studio before this task started");
     this.cancel();
   }
 
   /** What the Agent sheet shows. */
   status(): RunnerStatus {
     const c = this.choice;
+    const chat = this.chatAgent();
     return {
       installed: this.installed(),
       ...(c ? { agent: c.agent, agentLabel: RUN_AGENT_LABEL[c.agent], ...(c.model ? { model: c.model } : {}) } : {}),
+      ...(chat ? { chatAgent: chat.agent, chatAgentLabel: RUN_AGENT_LABEL[chat.agent] } : {}),
       ...(this.current
         ? { running: { taskId: this.current.task.id, eventType: this.current.task.eventType, filmId: this.current.task.filmId, startedAt: this.current.startedAt } }
         : {}),
@@ -232,15 +260,20 @@ export class AgentRunner {
   /** Queues a task for the chosen agent and starts it when the agent is free. False when no agent is chosen or the confined toolset cannot finish the task's event type. */
   enqueue(task: RunTask): boolean {
     if (!CONFINED_EVENT_TYPES.has(task.eventType)) return false;
-    if (!this.choice || !this.mcpUrl()) return false;
+    if (!this.agentFor(task) || !this.mcpUrl()) return false;
     this.queue.push(task);
     void this.pump();
     return true;
   }
 
-  /** Stops the running task. False when nothing runs. */
-  cancel(): boolean {
-    if (!this.current) return false;
+  /** Stops the running task, or with an id that task even when it still waits. False when there is nothing to stop. */
+  cancel(taskId?: string): boolean {
+    const waiting = taskId === undefined ? -1 : this.queue.findIndex((task) => task.id === taskId);
+    if (waiting >= 0) {
+      this.drop(this.queue.splice(waiting, 1)[0], "cancelled in the studio", true);
+      return true;
+    }
+    if (!this.current || (taskId !== undefined && this.current.task.id !== taskId)) return false;
     this.current.cancelled = true;
     this.current.abort.abort();
     return true;
@@ -263,6 +296,12 @@ export class AgentRunner {
     if (this.activities.length > ACTIVITY_KEEP) this.activities = this.activities.slice(-ACTIVITY_KEEP);
   }
 
+  // Ends a task that never started.
+  private drop(task: RunTask, summary: string, cancelled = false): void {
+    this.settle(task, false, summary);
+    task.conversation?.end({ taskId: task.id, ok: false, exitCode: null, summary, ...(cancelled ? { cancelled } : {}), endedAt: new Date().toISOString() }, "");
+  }
+
   // Moves a task in the queue to its final state; a task the agent already finished itself is left as it is.
   private settle(task: RunTask, ok: boolean, summary: string): void {
     const queued = taskQueue.getTask(task.id);
@@ -279,20 +318,28 @@ export class AgentRunner {
       for (const resolve of this.idleWaiters.splice(0)) resolve();
       return;
     }
-    const choice = this.choice!;
+    const choice = this.agentFor(task);
+    if (!choice) {
+      this.drop(task, "no agent is chosen any more");
+      return this.pump();
+    }
     const startedAt = new Date().toISOString();
     const current: Running = { task, startedAt, abort: new AbortController(), cancelled: false };
     this.current = current;
-    const driver: AgentDriver = acpLaunchFor(choice.agent) ? acpDriver : oneShotDriver;
+    const chat = task.conversation;
+    const driver: AgentDriver = acpLaunchFor(choice.agent) ? acpDriver : chat && choice.agent === "claude" ? claudeChatDriver : oneShotDriver;
     const trace = this.traceFor(task);
     let scratch: string | undefined;
     let result: RunResult;
+    let answer = "";
     try {
       const queued = taskQueue.getTask(task.id);
       if (queued?.status === "pending") taskQueue.claimTask(task.id, `studio:${choice.agent}`);
       this.record(`started ${task.eventType} for ${task.filmId}`);
-      scratch = fs.mkdtempSync(path.join(this.tmpDir, "aideos-task-"));
-      const mcpUrl = this.mcpUrl()!;
+      const begun = chat?.begin(choice.agent);
+      if (!begun) scratch = fs.mkdtempSync(path.join(this.tmpDir, "aideos-task-"));
+      // A chat may touch only the film it is about; the endpoint holds the agent to it.
+      const mcpUrl = begun ? `${this.mcpUrl()!}?film=${encodeURIComponent(task.filmId)}` : this.mcpUrl()!;
       if (choice.agent === "agy") {
         const note = await removeStaleAgyServerOnce(this.env, path.join(path.dirname(this.file), "agy-global-mcp-cleaned"));
         if (note) this.record(note);
@@ -300,14 +347,20 @@ export class AgentRunner {
       const ran = current.cancelled
         ? { ok: false, stop: "cancelled" as const, exitCode: null, output: "", hint: undefined }
         : await driver.run(
-            { agent: choice.agent, prompt: task.prompt, mcpUrl, scratch, model: choice.model, env: this.env, timeoutMs: this.timeoutMs, killGraceMs: this.killGraceMs, cancelWaitMs: this.cancelWaitMs, idleTimeoutMs: this.idleTimeoutMs },
-            trace.onEvent,
+            { agent: choice.agent, prompt: begun?.prompt ?? task.prompt, mcpUrl, scratch: begun?.folder ?? scratch!, model: choice.model, ...(begun ? { conversation: { session: begun.session } } : {}), env: this.env, timeoutMs: this.timeoutMs, killGraceMs: this.killGraceMs, cancelWaitMs: this.cancelWaitMs, idleTimeoutMs: this.idleTimeoutMs },
+            chat
+              ? (event) => {
+                  trace.onEvent(event);
+                  chat.onEvent(event);
+                }
+              : trace.onEvent,
             current.abort.signal,
           );
       trace.finish(ran.stop);
       const cancelled = current.cancelled;
       const ok = ran.ok && !cancelled;
       const hint = ok || cancelled ? null : (ran.hint ?? runFailureHint(choice.agent, ran.output, choice.model));
+      answer = ran.output.trim();
       const lines = ran.output.trim().split("\n").slice(-8).join("\n");
       result = {
         taskId: task.id,
@@ -330,6 +383,7 @@ export class AgentRunner {
       this.last = result;
       this.settle(task, result.ok, result.hint ? `${result.summary}\n${result.hint}` : result.summary);
       this.record(result.ok ? "task finished" : result.cancelled ? "task cancelled" : "task failed");
+      chat?.end(result, answer);
     } finally {
       this.current = null;
       void this.pump();
@@ -371,8 +425,8 @@ export class AgentRunner {
 
 let shared: AgentRunner | null = null;
 
-/** The studio server's agent runner; its choice is kept in .aideos/agent.json at the repo root. */
+/** The studio server's agent runner; its choice is kept in .aideos/agent.json at the repo root. Until the owner chooses, Claude Code answers in the film chat and nowhere else. */
 export function agentRunner(): AgentRunner {
-  if (!shared) shared = new AgentRunner(path.resolve(__dirname, "../../.aideos/agent.json"));
+  if (!shared) shared = new AgentRunner(path.resolve(__dirname, "../../.aideos/agent.json"), { chatDefault: "claude" });
   return shared;
 }

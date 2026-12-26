@@ -51,23 +51,19 @@ const ICON_SIZE_CLASSES: Record<ButtonSize, string> = {
 };
 
 /** Editor action button: hairline border, one radius, no shadow. */
-export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(function Button(
-  {
-    tone = "default",
-    size = "sm",
-    iconOnly = false,
-    block = false,
-    active = false,
-    className,
-    children,
-    type = "button",
-    ...rest
-  },
-  ref,
-) {
+export function Button({
+  tone = "default",
+  size = "sm",
+  iconOnly = false,
+  block = false,
+  active = false,
+  className,
+  children,
+  type = "button",
+  ...rest
+}: ButtonProps) {
   return (
     <button
-      ref={ref}
       type={type}
       data-tone={tone}
       className={cn(
@@ -86,4 +82,4 @@ export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(function 
       {children}
     </button>
   );
-});
+}

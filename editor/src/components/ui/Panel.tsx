@@ -41,8 +41,6 @@ export interface PanelHeaderProps extends Omit<React.HTMLAttributes<HTMLDivEleme
   icon?: React.ReactNode;
   /** Right-aligned controls for this region. */
   actions?: React.ReactNode;
-  /** Tint the caption bar with the accent to mark the screen's focal region. */
-  accent?: boolean;
 }
 
 /** Caption bar for a Panel, separated from the body by a hairline seam. */
@@ -50,7 +48,6 @@ export function PanelHeader({
   title,
   icon,
   actions,
-  accent = false,
   className,
   children,
   ...rest
@@ -58,8 +55,7 @@ export function PanelHeader({
   return (
     <div
       className={cn(
-        "flex min-h-10 shrink-0 items-center justify-between gap-3 border-b border-line px-panel py-2",
-        accent ? "bg-select-tint" : "bg-paper-2",
+        "flex min-h-10 shrink-0 items-center justify-between gap-3 border-b border-line px-panel py-2 bg-paper-2",
         className,
       )}
       {...rest}

@@ -78,7 +78,7 @@ async function tryAgent<T>(
   // look is recognised as new by its content; neither depends on when a file was last written.
   const lookFile = path.join(designDir(filmId), "look.json");
   const lookBefore = kind === "look" ? fileDigest(lookFile) : null;
-  const request = kind === "design" ? openBuildRequest(filmId, "design") : null;
+  const request = kind === "design" ? openBuildRequest(filmId) : null;
   const answered = (): boolean => {
     if (!request) return fileDigest(lookFile) !== null && fileDigest(lookFile) !== lookBefore;
     const status = readDesignStatus(filmId);
