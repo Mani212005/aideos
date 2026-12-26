@@ -1,7 +1,7 @@
 /**
  * File Description: The shared set of shot visual choices.
  * Inputs and outputs: None -> typed shot visual vocabulary.
- * Used by: Jev and narration grounding.
+ * Used by: backend/shotVisualHeuristic.ts, backend/shotVisualCues.ts, backend/designCheck/designCheck.ts.
  */
 
 export const SHOT_VISUALS = [

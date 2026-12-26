@@ -65,7 +65,6 @@ export class DigestMismatchError extends Error {
 /** Raised when an object a task needs is not in its source. */
 export class MissingBlobError extends Error {
   readonly digest: Digest;
-  /** Names the missing digest. */
   constructor(digest: Digest) {
     super(`MISSING_BLOB: ${digest} is not in the store`);
     this.name = "MissingBlobError";
@@ -186,13 +185,13 @@ export function createContentStore(root: string, options: ContentStoreOptions = 
     },
 
     /** Stores bytes and returns their digest. */
-    putBytes(bytes: Uint8Array | string, check?: { expect?: Digest }): Promise<PutResult> {
-      return putStream(Readable.from([Buffer.from(bytes)]), check);
+    putBytes(bytes: Uint8Array | string): Promise<PutResult> {
+      return putStream(Readable.from([Buffer.from(bytes)]));
     },
 
     /** Stores a file by copying it, so later changes to the original cannot reach the store. */
-    putFile(file: string, check?: { expect?: Digest }): Promise<PutResult> {
-      return putStream(fs.createReadStream(file), check);
+    putFile(file: string): Promise<PutResult> {
+      return putStream(fs.createReadStream(file));
     },
 
     /** Reads a whole object; use only for small objects such as an IR. */
@@ -299,11 +298,6 @@ export function createContentStore(root: string, options: ContentStoreOptions = 
       return { removed, bytes };
     },
 
-    /** Total bytes of all stored objects. */
-    totalBytes(): number {
-      return this.list().reduce((sum, object) => sum + object.size, 0);
-    },
-
     /** Bytes of unfinished puts. */
     tmpBytes(): number {
       return directoryBytes(tmpDir);
@@ -315,13 +309,6 @@ export function createContentStore(root: string, options: ContentStoreOptions = 
 }
 
 export type ContentStore = ReturnType<typeof createContentStore>;
-
-/** What an eviction pass did. */
-export interface EvictReport {
-  removed: number;
-  bytes: number;
-  remainingBytes: number;
-}
 
 /** How long an object may go unused before the sweeps remove it: 7 days. Overridable per cache (`maxAgeMs`), per collection (`resultTtlMs`) and on the farm command line (`--ttl-days`). */
 export const DEFAULT_OBJECT_MAX_AGE_MS = 7 * 24 * 60 * 60_000;
@@ -337,9 +324,6 @@ export interface LocalCacheOptions {
 /** A bounded worker cache: fetches verified objects from a source and evicts the least recently used. */
 export function createLocalCache(root: string, options: LocalCacheOptions) {
   const store = createContentStore(root, { now: options.now });
-  let hits = 0;
-  let misses = 0;
-  let fetchedBytes = 0;
 
   return {
     store,
@@ -347,37 +331,23 @@ export function createLocalCache(root: string, options: LocalCacheOptions) {
     /** Returns a local path for an object, fetching it from the source when the cache lacks it. */
     async ensure(source: BlobSource, digest: Digest): Promise<{ path: string; hit: boolean }> {
       if (store.has(digest)) {
-        hits++;
         store.touch(digest);
         return { path: store.pathOf(digest), hit: true };
       }
-      const put = await store.putStream(await source.readStream(digest), { expect: digest });
-      misses++;
-      fetchedBytes += put.size;
+      await store.putStream(await source.readStream(digest), { expect: digest });
       return { path: store.pathOf(digest), hit: false };
     },
 
     /** Removes objects unused for longer than the age limit, then least recently used ones until the cache is within its bound; `protect` objects stay. */
-    evict(protect: ReadonlySet<Digest> = new Set()): EvictReport {
+    evict(protect: ReadonlySet<Digest> = new Set()): void {
       const objects = store.list().sort((a, b) => a.mtimeMs - b.mtimeMs);
       let total = objects.reduce((sum, object) => sum + object.size, 0);
-      let removed = 0;
-      let bytes = 0;
       const cutoff = (options.now ?? Date.now)() - (options.maxAgeMs ?? DEFAULT_OBJECT_MAX_AGE_MS);
       for (const object of objects) {
         if (total <= options.maxBytes && object.mtimeMs >= cutoff) break;
         if (protect.has(object.digest)) continue;
-        const freed = store.remove(object.digest);
-        total -= freed;
-        bytes += freed;
-        removed++;
+        total -= store.remove(object.digest);
       }
-      return { removed, bytes, remainingBytes: total };
-    },
-
-    /** Fetch counts since the cache was created. */
-    stats(): { hits: number; misses: number; fetchedBytes: number } {
-      return { hits, misses, fetchedBytes };
     },
   };
 }

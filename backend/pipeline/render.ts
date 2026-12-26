@@ -6,6 +6,7 @@
  * Used by: backend/pipeline/run.ts (verify stage), backend/renderJob.ts (probe).
  */
 
+import type { ProductionControls } from "../../src/dl/productionControls";
 import fs from "fs";
 import { assertCinemaFinished } from "../exportGate";
 import { renderCinemaFilm } from "../cinema/runner";
@@ -218,7 +219,7 @@ export async function renderCinemaOutput(plan: CinemaPlan, outDir: string, previ
 }
 
 // Runs the CLI's deterministic reviewer and then the export gate on the exact master and its retimed narration. Returns the reviewer gates it could not measure.
-export async function verifyCinemaOutput(output: RenderedOutput, options?: { channel?: string }): Promise<string[]> {
+export async function verifyCinemaOutput(output: RenderedOutput, options?: { channel?: string; controls?: ProductionControls }): Promise<string[]> {
   if (!output.cinema) throw new Error("Missing Cinema output metadata");
   const { reviewVideo, uncheckedGates } = await import("../review/review.js");
   const report = await reviewVideo({
@@ -231,7 +232,7 @@ export async function verifyCinemaOutput(output: RenderedOutput, options?: { cha
   }
   await assertCinemaFinished({
     mp4: output.path, title: output.cinema.title, format: output.format,
-    evidence: output.cinema.evidence, words: output.cinema.words,
+    evidence: output.cinema.evidence, words: output.cinema.words, controls: options?.controls,
   });
   return uncheckedGates(report);
 }

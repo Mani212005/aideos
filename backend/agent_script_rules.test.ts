@@ -29,7 +29,6 @@ const EVENTS: AgentEventType[] = [
   "canvas_updated",
   "design_film",
   "reel_cut",
-  "frame_review",
 ];
 
 // Phrasings that would send an agent off to rework what the user wrote.

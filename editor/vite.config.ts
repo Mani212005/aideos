@@ -39,6 +39,7 @@ import { withFootage } from '../src/dl/footageWiring.ts'
 import { newProjectFilmTheme } from '../src/projectTheme.ts';
 import type { Film } from '../src/dl/schema.ts'
 import { decideSave, filmRevision, revisionOfFilm } from '../backend/filmRevision.ts';
+import { shotsAwaitingFootage } from '../backend/footageReady.ts';
 import { CorruptFilmError, StaleFilmError, readFilm, readStoredFilm, writeFilm as writeStoredFilm, type WriteFilmOptions } from '../backend/pipeline/filmStore.ts';
 import { getVideosDir, getExamplesDir, listVideoPackages, resolvePackageDir } from '../backend/videoPackageLoader.ts'
 import { DEFAULT_PRONUNCIATION_LEXICON, isNarrationDeliveryError, lexiconVoiceKey, narrationLineNotes, verifyAndPublishNarration, splitSentencesForTTS, stripSpokenMarkup, toSpokenForm, trimSilence, resolveAudioSourcePath, buildCaptionsVtt } from '../backend/audio.ts'
@@ -49,6 +50,7 @@ import { handleVoiceBoothRoute } from '../backend/preview/voiceBoothRoutes.ts';
 import { handleYoutubeRoute } from '../backend/youtube/routes.ts';
 import { checkVision, saveVision } from '../backend/vision/store.ts';
 import { listChannelProfiles } from '../backend/channels/store.ts';
+import { settleFilm } from '../backend/filmSettings.ts';
 import { sharedCinemaPreviewEngine } from '../backend/preview/cinemaPreview.ts';
 import { agentRunner } from '../backend/agentRun/runner.ts';
 import { ensureEndCardVoice } from '../backend/endCard/voice.ts'
@@ -86,7 +88,8 @@ import { extractAudioPeaksAsync } from '../backend/timeline/waveform.ts'
 import { detectFillers } from '../backend/editContext/detectFillers.ts'
 import { detectSilences } from '../backend/editContext/detectSilences.ts'
 import { buildEditContext } from '../backend/editContext/buildEditContext.ts'
-import { planEdits, applyEditProgram } from '../backend/editPlanner/index.ts'
+import { planEdits } from '../backend/editPlanner/planner.ts'
+import { applyEditProgram } from '../backend/editPlanner/interpreter.ts'
 import { assertFilmWriteAssetsExist, assertLayeredAssetsExist, layeredMediaSources } from '../backend/timeline/layerAssetCheck.ts'
 import { appendEditProvenanceRecord, readEditProvenanceLog } from '../backend/editPlanner/provenanceLog.ts'
 import { convertFilmToLayeredFilm, convertLayeredFilmToFilm } from '../src/dl/convertFilm.ts'
@@ -109,7 +112,7 @@ import { probeDuration } from '../backend/media/probe.ts'
 import { bodyLimitFor, declaredBodyTooLarge, isSafeId, readJsonBody, resolveInside, safeDecodeURIComponent, SAFE_ID } from '../backend/studioRequest.ts'
 import { readNarrationLog, readScriptText, syncNarrationLog } from '../backend/narrationLog.ts'
 import { recordedStatus, synthesizeLines, resampleLinear, voiceLinesDir, pacedVoiceKey, unpacedVoiceKey, lineSpeakerKeys, narratingVoiceKey, studioSpeakersKey, type SpokenLine } from '../backend/voiceLines.ts'
-import { NARRATION_RATE } from '../src/dl/pacingProfile.ts'
+import { NARRATION_RATE, narrationGapsAt } from '../src/dl/pacingProfile.ts'
 import { DEFAULT_KOKORO_SPEED } from '../backend/tts.ts'
 import {
   assembleSegments,
@@ -155,9 +158,14 @@ for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) {
 const DEFAULT_VOICE_KEY = VCD_DEFAULT_VOICE_KEY;
 
 // Builds the same recording key for Studio cache lookups, status checks and fresh synthesis.
-function studioLineCacheKey(speakers: string[], isClonedVoice: boolean): string {
+function studioLineCacheKey(speakers: string[], isClonedVoice: boolean, rate: number): string {
   const voiceKey = isClonedVoice ? speakers[0] : studioSpeakersKey(speakers);
-  return pacedVoiceKey(lexiconVoiceKey(voiceKey, DEFAULT_PRONUNCIATION_LEXICON), NARRATION_RATE);
+  return pacedVoiceKey(lexiconVoiceKey(voiceKey, DEFAULT_PRONUNCIATION_LEXICON), rate);
+}
+
+// How fast the narration of a film plays: its own rate, or the house rate for a film from before it had one.
+function filmNarrationRate(filmId: string): number {
+  return readFilm(filmId)?.production?.narrationRate ?? NARRATION_RATE;
 }
 
 // Maps a stored narration backend or voiceLines voiceKey back to a Studio voice selector id.
@@ -1102,10 +1110,7 @@ function setupApiMiddlewares(server: { middlewares: any; httpServer?: { address(
               const spawnedJobs: BrollJobRecord[] = [];
 
               if (allPending) {
-                const pendingShots = filmObj.shots.filter((s) => {
-                  if (!s.needsFootage) return false;
-                  return !fs.existsSync(path.join(videosDir, filmId, 'footage', `${s.id}.mp4`));
-                });
+                const pendingShots = shotsAwaitingFootage({ ...filmObj, id: filmId });
 
                 if (pendingShots.length === 0) {
                   sendJson(res, 200, { ok: true, message: 'All B-roll footage already rendered and available', jobs: [] });
@@ -1220,7 +1225,7 @@ function setupApiMiddlewares(server: { middlewares: any; httpServer?: { address(
                 );
               }
             }
-            const recorded = recordedStatus(pkgDir, lines, studioLineCacheKey([cacheVoiceKey], isVcdStudioVoice(requestedVoice)));
+            const recorded = recordedStatus(pkgDir, lines, studioLineCacheKey([cacheVoiceKey], isVcdStudioVoice(requestedVoice), filmNarrationRate(narrationId)));
             sendJson(res, 200, {
               ok: true,
               revision: createHash('sha1').update(text).digest('hex').slice(0, 12),
@@ -1865,6 +1870,7 @@ function setupApiMiddlewares(server: { middlewares: any; httpServer?: { address(
             let assembledShotDurations: number[] | undefined;
             let narrationChecks: Awaited<ReturnType<typeof verifyAndPublishNarration>> | undefined;
             const isClonedVoice = isVcdStudioVoice(voice);
+            const narrationRate = filmNarrationRate(projectId);
 
             try {
               if (isClonedVoice) {
@@ -1914,18 +1920,18 @@ function setupApiMiddlewares(server: { middlewares: any; httpServer?: { address(
                   const wav = decodeWav(spoken.wav);
                   sampleRate = wav.sampleRate;
                   speakers.push(spoken.provider === 'vcd' ? cacheVoiceKey : spoken.voiceKey);
-                  // Studio voices have no speaking-rate setting here, so every sentence is re-paced to the house rate.
+                  // Studio voices have no speaking-rate setting here, so every sentence is re-paced to the film's rate.
                   chunks.push({
                     text: stripSpokenMarkup(sentence),
-                    samples: timeStretch(wav.samples, NARRATION_RATE, wav.sampleRate),
+                    samples: timeStretch(wav.samples, narrationRate, wav.sampleRate),
                   });
                 }
                 return {
                   audio: { sampleRate, chunks },
-                  voiceKey: studioLineCacheKey(speakers, isClonedVoice),
+                  voiceKey: studioLineCacheKey(speakers, isClonedVoice, narrationRate),
                 };
               };
-              const requestedLineKey = studioLineCacheKey([cacheVoiceKey], isClonedVoice);
+              const requestedLineKey = studioLineCacheKey([cacheVoiceKey], isClonedVoice, narrationRate);
               const lineResult = await synthesizeLines({ pkgDir, texts: narrationLinesToSpeak, voiceKey: requestedLineKey, synthesize: recordLine });
               lineSummary = { total: lineResult.lines.length, recorded: lineResult.recorded, reused: lineResult.reused };
               // Lines another voice spoke because the requested one failed, so the studio can say so.
@@ -1945,8 +1951,12 @@ function setupApiMiddlewares(server: { middlewares: any; httpServer?: { address(
                   samples: resampleLinear(chunk.samples, line.audio.sampleRate, rate),
                 })),
               );
+              const { gapMs, chapterGapMs, chunkGapMs } = narrationGapsAt(narrationRate);
               const assembled = assembleSegments(segmentChunks, {
                 ...DEFAULT_ASSEMBLE_OPTIONS,
+                segmentGapMs: gapMs,
+                chapterGapMs,
+                chunkGapMs,
                 sampleRate: rate,
               });
               const normalized = normalizePeak(assembled.samples);
@@ -2201,7 +2211,10 @@ function setupApiMiddlewares(server: { middlewares: any; httpServer?: { address(
             const storyScript = plainTextToTaggedScript(script, { speed: Number(voiceSpeed) > 0 ? Number(voiceSpeed) : DEFAULT_KOKORO_SPEED });
 
             // The first film: compiled from the story, or one title shot when the story is under the minimum film length (backend/newProjectFilm.ts).
-            const newFilm: Film = buildNewProjectFilm({ id: cleanId, title: title.trim(), accent, theme: filmTheme, storyScript, autoCompile: Boolean(autoCompile) });
+            const newFilm: Film = {
+              ...buildNewProjectFilm({ id: cleanId, title: title.trim(), accent, theme: filmTheme, storyScript, autoCompile: Boolean(autoCompile) }),
+              production: settleFilm(answers, undefined).controls,
+            };
 
             fs.mkdirSync(newPkgDir, { recursive: true });
             saveVision(cleanId, answers, 'the owner in the Studio');
