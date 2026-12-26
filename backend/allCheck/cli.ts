@@ -8,12 +8,11 @@
  * Used by: backend/cli.ts, bin/aideos.
  */
 
-import { REPO_ROOT as repositoryRoot } from "../paths";
+import { REPO_ROOT } from "../paths";
 
 import type { Command } from "commander";
 import type { AllCheckResult, CheckFormat, FormatRoundRecord } from "./index";
 
-const REPO_ROOT = repositoryRoot;
 /** Minutes of agent silence, with no round running, after which `wait` closes the run itself. */
 const DEFAULT_IDLE_MIN = 10;
 
@@ -32,10 +31,9 @@ export function rewriteAllCheckArgv(argv: string[]): string[] {
 }
 
 // Prints an error as one clear message and sets the exit code.
-async function fail(err: unknown, code = 2): Promise<void> {
-  const { AllCheckError } = await import("./types");
+async function fail(err: unknown): Promise<void> {
   console.error(err instanceof Error ? err.message : String(err));
-  process.exitCode = err instanceof AllCheckError ? 2 : code;
+  process.exitCode = 2;
 }
 
 // Formats one record as the lines the agent reads after a round.

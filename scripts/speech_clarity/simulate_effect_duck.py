@@ -51,7 +51,6 @@ def fit_effects(rest, effects, rate):
     fitted = []
     for e in effects:
         start = int(round(e["timeSec"] * rate))
-        best = None
         n = len(e["signal"])
         sig = e["signal"]
         span = int(0.3 * rate)
@@ -62,10 +61,9 @@ def fit_effects(rest, effects, rate):
         seg = rest[a : a + n]
         sig = sig[: len(seg)]
         c = float(np.dot(seg, sig) / max(np.dot(sig, sig), 1e-12))
-        best = (float(np.sum((seg - c * sig) ** 2)), a, c)
-        _, a, c = best
+        residual = float(np.sum((seg - c * sig) ** 2))
         before = float(np.sum(rest[a : a + len(e["signal"])] ** 2))
-        fitted.append({**e, "start": a, "coef": c, "explainedShare": round(1 - best[0] / max(before, 1e-12), 3)})
+        fitted.append({**e, "start": a, "coef": c, "explainedShare": round(1 - residual / max(before, 1e-12), 3)})
     return fitted
 
 
@@ -101,7 +99,7 @@ def score(voice, other, speech_seconds, near, rate):
     v10 = np.fft.irfft(np.fft.rfft(voice)[: n10 // 2 + 1], n10) * n10 / len(voice)
     m10 = np.fft.irfft(np.fft.rfft(mix)[: n10 // 2 + 1], n10) * n10 / len(mix)
     out["stoi"] = round(stoi(v10, m10), 4)
-    return out, rows, v10, m10
+    return out, rows
 
 
 # Runs the what-if for one format at the given duck depths and returns before/after numbers.
@@ -144,7 +142,7 @@ def simulate(label, mix_path, voice_path, film_path, cache_dir, depths):
             {k: (round(x, 3) if isinstance(x, float) else x) for k, x in e.items() if k != "signal"} for e in fitted
         ],
     }
-    original, _, _, _ = score(voice, rest, speech_seconds, near, rate)
+    original, _ = score(voice, rest, speech_seconds, near, rate)
     results["deliveredAsIs"] = original
     for depth in depths:
         other = music.copy()
@@ -154,7 +152,7 @@ def simulate(label, mix_path, voice_path, film_path, cache_dir, depths):
             level = depth if e["item"] in ducked_items else 0
             gains = [10 ** (duck_db(e["start"] / rate + f / FPS, phrases, level) / 20) for f in range(frames)]
             other[e["start"] : e["start"] + n] += e["coef"] * e["signal"][:n] * sample_gain(gains, e["start"], n, rate)
-        scored, rows, _, _ = score(voice, other, speech_seconds, near, rate)
+        scored, rows = score(voice, other, speech_seconds, near, rate)
         results[f"effectDuck{depth}dB"] = scored
         if depth == min(depths):
             results["worstSecondsAtDeepest"] = sorted(
