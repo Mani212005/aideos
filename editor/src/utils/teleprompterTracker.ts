@@ -22,11 +22,7 @@ const STOP_WORDS = new Set([
 
 // Normalizes a spoken or script word to lowercase alphanumeric text for punctuation-insensitive matching.
 export function normalizeSpokenWord(raw: string): string {
-  return raw
-    .toLowerCase()
-    .replace(/['’]/g, "")
-    .replace(/[^a-z0-9]/g, "")
-    .trim();
+  return raw.toLowerCase().replace(/[^a-z0-9]/g, "");
 }
 
 // Flattens a teleprompter deck into an ordered list of word tokens preserving line and word positions.
