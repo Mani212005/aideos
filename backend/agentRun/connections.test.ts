@@ -838,4 +838,195 @@ describe("ConnectionManager and routes", () => {
       assert.deepEqual(last?.alternatives, [{ id: "codex", name: "ChatGPT" }]);
     });
   });
+
+  it("lets an explicit ticked choice beat a pin, switches chat session cleanly both ways, and drops an unticked pin (Fixes 1 & 2)", async () => {
+    await withTempDir(async (dir) => {
+      const manager = new ConnectionManager({
+        configFile: path.join(dir, "connections.json"),
+        env: { PATH: dir },
+        probe: async (id) =>
+          id === "claude" || id === "codex" ? { state: "connected", models: [] } : { state: "not_installed", models: [] },
+      });
+      await manager.list();
+      await manager.setEnabled("claude", true);
+      await manager.setEnabled("codex", true);
+
+      // Explicit ticked choice (codex) beats pinned claude conversation.
+      assert.equal((await manager.decideAgent("codex", "claude")).agent, "codex");
+
+      // Switching back to claude picks claude.
+      assert.equal((await manager.decideAgent("claude", "codex")).agent, "claude");
+
+      // Unticked pinned maker (claude) must NOT run through the pin -> falls through to ticked codex.
+      await manager.setEnabled("claude", false);
+      assert.equal((await manager.decideAgent(null, "claude")).agent, "codex");
+
+      // Runner-level chat switch: Claude chat -> choose ChatGPT -> old session id NOT passed -> back to Claude.
+      const seen: Array<{ agent: AgentId; session?: string; prompt: string }> = [];
+      let choice: AgentId | null = "claude";
+      let storedSession: { agent: AgentId; id: string } | undefined = { agent: "claude", id: "sess-claude-1" };
+      const runnerFile = path.join(dir, "agent.json");
+      writeExecutable(dir, "claude", "exit 0");
+      writeExecutable(dir, "codex", "exit 0");
+      const runner = new AgentRunner(runnerFile, {
+        env: { PATH: `${dir}:${process.env.PATH}` },
+        tmpDir: dir,
+        decide: (saved, pinned) => manager.decideAgent(saved, pinned),
+      });
+      runner.noteStudioAddress({ address: "127.0.0.1", family: "IPv4", port: 4000 });
+      await manager.setEnabled("claude", true);
+
+      const sendTurn = async (id: string) => {
+        if (choice) runner.choose(choice);
+        runner.enqueue({
+          id,
+          eventType: "studio_chat",
+          filmId: "f1",
+          prompt: "",
+          pinnedAgent: storedSession?.agent,
+          conversation: {
+            begin: (agent) => {
+              const session = storedSession?.agent === agent ? storedSession.id : undefined;
+              const prompt = session ? "follow-up" : "earlier messages + follow-up";
+              seen.push({ agent, session, prompt });
+              return { prompt, folder: dir, session };
+            },
+            onEvent: () => {},
+            end: (res) => {
+              if (res.ok) storedSession = { agent: seen[seen.length - 1].agent, id: `sess-${seen[seen.length - 1].agent}` };
+            },
+          },
+        });
+        await runner.whenIdle();
+      };
+
+      choice = "codex";
+      await sendTurn("m-2");
+      assert.equal(seen[0].agent, "codex");
+      assert.equal(seen[0].session, undefined);
+      assert.match(seen[0].prompt, /earlier messages/);
+
+      choice = "claude";
+      await sendTurn("m-3");
+      assert.equal(seen[1].agent, "claude");
+      assert.equal(seen[1].session, undefined);
+      assert.match(seen[1].prompt, /earlier messages/);
+    });
+  });
+
+  it("re-probes freshly before blocking when cached failure is older than 30s or refillsAt passed (Fix 3)", async () => {
+    await withTempDir(async (dir) => {
+      let nowMs = Date.parse("2026-12-27T00:00:00.000Z");
+      let codexState: "allowance_empty" | "connected" = "allowance_empty";
+      let codexCalls = 0;
+      const manager = new ConnectionManager({
+        configFile: path.join(dir, "connections.json"),
+        env: { PATH: dir },
+        now: () => new Date(nowMs).toISOString(),
+        nowMs: () => nowMs,
+        probe: async (id) => {
+          if (id === "codex") {
+            codexCalls += 1;
+            return codexState === "allowance_empty"
+              ? { state: "allowance_empty", refillsAt: "2026-12-27T00:05:00.000Z", message: "empty", models: [] }
+              : { state: "connected", message: "back", models: [] };
+          }
+          return { state: "not_installed", models: [] };
+        },
+      });
+      await manager.list();
+      await manager.setEnabled("codex", true);
+      assert.equal(codexCalls, 1);
+
+      // Fresh (< 30s, before refillsAt): blocks immediately without re-probing.
+      nowMs = Date.parse("2026-12-27T00:00:10.000Z");
+      assert.equal((await manager.decideAgent("codex")).blocked?.agent, "codex");
+      assert.equal(codexCalls, 1);
+
+      // Older than 30s and maker has recovered: re-probes freshly and allows run!
+      codexState = "connected";
+      nowMs = Date.parse("2026-12-27T00:00:35.000Z");
+      assert.equal((await manager.decideAgent("codex")).agent, "codex");
+      assert.equal(codexCalls, 2);
+    });
+  });
+
+  it("cancels a task waiting in decide() and recovers cleanly if decide() throws (Fixes 4 & 5)", async () => {
+    await withTempDir(async (dir) => {
+      writeExecutable(dir, "claude", "exit 0");
+      const runnerFile = path.join(dir, "agent.json");
+      let release!: (d: { agent: AgentId }) => void;
+      const runner = new AgentRunner(runnerFile, {
+        env: { PATH: `${dir}:${process.env.PATH}` },
+        tmpDir: dir,
+        decide: () =>
+          new Promise((resolve) => {
+            release = resolve;
+          }),
+      });
+      runner.noteStudioAddress({ address: "127.0.0.1", family: "IPv4", port: 4000 });
+      let started = false;
+      runner.enqueue({
+        id: "t-cancel-decide",
+        eventType: "design_film",
+        filmId: "f1",
+        prompt: "hi",
+        conversation: {
+          begin: () => {
+            started = true;
+            return { prompt: "hi", folder: dir };
+          },
+          onEvent: () => {},
+          end: () => {},
+        },
+      });
+      await new Promise((r) => setImmediate(r));
+      assert.equal(runner.cancel("t-cancel-decide"), true);
+      release({ agent: "claude" });
+      await runner.whenIdle();
+      assert.equal(started, false);
+      assert.equal(runner.status().lastResult?.cancelled, true);
+
+      // Fix 5: decide() throwing must fail the task with a plain sentence and let the next queued task run.
+      let call = 0;
+      const runner2 = new AgentRunner(path.join(dir, "agent2.json"), {
+        env: { PATH: `${dir}:${process.env.PATH}` },
+        tmpDir: dir,
+        decide: async () => {
+          call += 1;
+          if (call === 1) throw new Error("Probe crashed unexpectedly.");
+          return { agent: "claude" };
+        },
+      });
+      runner2.noteStudioAddress({ address: "127.0.0.1", family: "IPv4", port: 4000 });
+      const ends: Array<{ id: string; ok: boolean; summary: string }> = [];
+      runner2.enqueue({
+        id: "t-throw",
+        eventType: "studio_chat",
+        filmId: "f1",
+        prompt: "",
+        conversation: {
+          begin: () => ({ prompt: "hi", folder: dir }),
+          onEvent: () => {},
+          end: (res) => ends.push({ id: "t-throw", ok: res.ok, summary: res.summary }),
+        },
+      });
+      runner2.enqueue({
+        id: "t-after-throw",
+        eventType: "studio_chat",
+        filmId: "f1",
+        prompt: "",
+        conversation: {
+          begin: () => ({ prompt: "hi", folder: dir }),
+          onEvent: () => {},
+          end: (res) => ends.push({ id: "t-after-throw", ok: res.ok, summary: res.summary }),
+        },
+      });
+      await runner2.whenIdle();
+      assert.equal(ends.length, 2);
+      assert.equal(ends[0].ok, false);
+      assert.match(ends[0].summary, /Probe crashed unexpectedly/i);
+      assert.equal(ends[1].ok, true);
+    });
+  });
 });

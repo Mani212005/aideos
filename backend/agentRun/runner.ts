@@ -158,7 +158,7 @@ export class AgentRunner {
   private studioUrl: string | null = null;
   private queue: RunTask[] = [];
   private current: Running | null = null;
-  private deciding = false;
+  private decidingTask: { task: RunTask; cancelled: boolean } | null = null;
   private last: RunResult | undefined;
   private activities: RunActivity[] = [];
   private seq = 0;
@@ -311,11 +311,15 @@ export class AgentRunner {
     return true;
   }
 
-  /** Stops the running task, or with an id that task even when it still waits. False when there is nothing to stop. */
+  /** Stops the running task, a task awaiting decide(), or with an id that task even when it still waits. False when there is nothing to stop. */
   cancel(taskId?: string): boolean {
     const waiting = taskId === undefined ? -1 : this.queue.findIndex((task) => task.id === taskId);
     if (waiting >= 0) {
       this.drop(this.queue.splice(waiting, 1)[0], "cancelled in the studio", true);
+      return true;
+    }
+    if (this.decidingTask && (taskId === undefined || this.decidingTask.task.id === taskId)) {
+      this.decidingTask.cancelled = true;
       return true;
     }
     if (!this.current || (taskId !== undefined && this.current.task.id !== taskId)) return false;
@@ -331,7 +335,7 @@ export class AgentRunner {
 
   /** Resolves once nothing runs and nothing is queued. */
   whenIdle(): Promise<void> {
-    if (!this.current && !this.deciding && this.queue.length === 0) return Promise.resolve();
+    if (!this.current && !this.decidingTask && this.queue.length === 0) return Promise.resolve();
     return new Promise((resolve) => this.idleWaiters.push(resolve));
   }
 
@@ -367,7 +371,7 @@ export class AgentRunner {
 
   // Starts the next queued task when the agent is free.
   private async pump(): Promise<void> {
-    if (this.current || this.deciding) return;
+    if (this.current || this.decidingTask) return;
     const task = this.queue.shift();
     if (!task) {
       for (const resolve of this.idleWaiters.splice(0)) resolve();
@@ -375,12 +379,20 @@ export class AgentRunner {
     }
     let choice = this.agentFor(task);
     if (this.decide) {
-      this.deciding = true;
+      const pending = { task, cancelled: false };
+      this.decidingTask = pending;
       let decision: AgentDecision;
       try {
         decision = await this.decide(this.choice?.agent ?? null, task.pinnedAgent ?? null);
-      } finally {
-        this.deciding = false;
+      } catch (err) {
+        this.decidingTask = null;
+        this.drop(task, pending.cancelled ? "cancelled in the studio" : err instanceof Error ? err.message : String(err), pending.cancelled);
+        return this.pump();
+      }
+      this.decidingTask = null;
+      if (pending.cancelled) {
+        this.drop(task, "cancelled in the studio", true);
+        return this.pump();
       }
       if (decision.blocked) {
         this.drop(task, decision.blocked.message, false, decision.blocked.alternatives);
