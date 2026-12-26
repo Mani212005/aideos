@@ -16,7 +16,6 @@ export function fakeClock(start = 1_700_000_000_000) {
   return {
     /** The current fake time in epoch milliseconds. */
     now: (): number => t,
-    /** Moves the clock forward. */
     advance(ms: number): void {
       t += ms;
     },

@@ -48,7 +48,6 @@ export function midrangeShareDb(broadbandDb: number[], speechBandDb: number[]): 
     broadband += power(broadbandDb[i]);
     band += power(speechBandDb[i]);
   }
-  if (broadband <= 0) return SILENCE_DB;
   return Math.min(0, Math.round(10 * Math.log10(Math.max(band, 1e-12) / broadband) * 10) / 10);
 }
 

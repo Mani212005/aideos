@@ -40,11 +40,6 @@ function flatten(nodes: unknown): IrNode[] {
   return list.flatMap((n) => [n, ...flatten(n.children ?? [])]);
 }
 
-// Reads a node's placement box in one format, or undefined when it has none there.
-function placementOf(node: IrNode, format: "long" | "reel"): { x: number; y: number; w: number; h: number } | undefined {
-  return node.placement?.[format];
-}
-
 test("svg bounds: shapes are measured from their attributes, stroke included", () => {
   assert.deepEqual(boundsOf(`<rect x="10" y="20" width="30" height="40"/>`), { x0: 10, y0: 20, x1: 40, y1: 60 });
   assert.deepEqual(boundsOf(`<circle cx="0" cy="0" r="10" stroke="#F5F5F5" stroke-width="4"/>`), { x0: -12, y0: -12, x1: 12, y1: 12 });
@@ -88,7 +83,7 @@ test("render tree: the editor preview and the export both draw the one emitted R
 
     const panel = nodes.find((n) => n.kind === "rect" && n.id.endsWith("-panel"));
     assert.ok(panel, `the ${format} document must draw an inset device panel`);
-    const rect = placementOf(panel, format);
+    const rect = panel.placement?.[format];
     assert.ok(rect, `the ${format} inset panel is placed in ${format}`);
     assert.ok(Math.abs(rect.x - expected.x) < 1e-4, `panel x matches getInsetRegion for ${format}`);
     assert.ok(Math.abs(rect.y - expected.y) < 1e-4, `panel y matches getInsetRegion for ${format}`);
@@ -104,7 +99,7 @@ test("render tree: the editor preview and the export both draw the one emitted R
     const margin = format === "reel" ? { left: 64, right: 64, top: 160, bottom: 384 } : { left: 96, right: 96, top: 96, bottom: 96 };
     const safe = { x: margin.left, y: margin.top, w: width - margin.left - margin.right, h: height - margin.top - margin.bottom };
     for (const node of nodes.filter((n) => n.kind === "rect")) {
-      const box = placementOf(node, format);
+      const box = node.placement?.[format];
       assert.ok(!box || !(box.x === safe.x && box.y === safe.y && box.w === safe.w && box.h === safe.h), `${node.id} must not be a full-frame panel covering the target safe area for ${format}`);
     }
   }
