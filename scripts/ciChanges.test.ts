@@ -248,6 +248,13 @@ test("computeRisk rates High for render, stage, golden, workflows, dependencies,
   assert.equal(computeRisk({ event: "pull_request", files: ["package.json"] }).risk, "High");
   assert.equal(computeRisk({ event: "pull_request", files: ["editor/package-lock.json"] }).risk, "High");
   assert.equal(computeRisk({ event: "pull_request", files: ["editor/vite.config.ts"] }).risk, "High");
+  assert.equal(computeRisk({ event: "pull_request", files: ["backend/server/studioRoutes.ts"] }).risk, "High");
+  assert.equal(computeRisk({ event: "pull_request", files: ["backend/preview/previewRoutes.ts"] }).risk, "High");
+  assert.equal(computeRisk({ event: "pull_request", files: ["backend/preview/cinemaRoutes.ts"] }).risk, "High");
+  assert.equal(computeRisk({ event: "pull_request", files: ["backend/preview/voiceBoothRoutes.ts"] }).risk, "High");
+  assert.equal(computeRisk({ event: "pull_request", files: ["backend/youtube/routes.ts"] }).risk, "High");
+  assert.equal(computeRisk({ event: "pull_request", files: ["backend/studioChat/routes.ts"] }).risk, "High");
+  assert.equal(computeRisk({ event: "pull_request", files: ["backend/agentRun/mcpRoute.ts"] }).risk, "High");
 
   const largeSet = Array.from({ length: 26 }, (_, i) => `src/file_${i}.ts`);
   const largeResult = computeRisk({ event: "pull_request", files: largeSet });

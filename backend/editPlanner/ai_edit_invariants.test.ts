@@ -17,7 +17,7 @@ import { convertFilmToLayeredFilm, convertLayeredFilmToFilm } from "../../src/dl
 import { validateLayeredFilm } from "../../src/dl/validateLayeredFilm";
 import { applyEditProgram } from "./interpreter";
 import { validateEditProgram } from "./validator";
-import { buildEditContext, type EditContext } from "../editContext/buildEditContext";
+import { buildEditContext } from "../editContext/buildEditContext";
 import type { EditOp } from "./schema";
 
 /**
@@ -146,19 +146,18 @@ test("Invariant 3: Filler removal cuts the exact duration, preserves A/V sync, a
   const originalFilm = createComprehensiveFilmFixture();
   const layered = convertFilmToLayeredFilm(originalFilm);
 
-  const context: EditContext = {
-    transcript: [
+  const context = buildEditContext(
+    layered,
+    [
       { word: "Here", start: 0, end: 1 },
       { word: "um", start: 2, end: 3.5, confidence: 0.3 }, // 1.5s filler
       { word: "is", start: 4, end: 5 },
       { word: "the", start: 5, end: 6 },
     ],
-    fillers: [{ startIndex: 1, endIndex: 1, start: 2, end: 3.5, text: "um" }],
-    silences: [],
-    lanes: layered.layers,
-    clips: layered.clips.map((c) => ({ id: c.id, kind: c.kind, layerId: c.layerId, position: c.position, start: c.start, end: c.end })),
-    meta: { fps: 30, durationSec: 8 },
-  };
+    [{ startIndex: 1, endIndex: 1, start: 2, end: 3.5, text: "um" }],
+    [],
+    { fps: 30, durationSec: 8 },
+  );
 
   const ops: EditOp[] = [{ op: "remove_fillers", scope: "all" }];
   const result = applyEditProgram(layered, ops, context);

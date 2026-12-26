@@ -146,8 +146,6 @@ export interface RunMachine {
   reuse(stage: ProductionStage): void;
   /** Takes recorded work already on disk as this stage's done result. */
   adopt(stage: ProductionStage, fingerprint: string): void;
-  /** Re-stamps a done stage's fingerprint after later work changed what it hashes. */
-  restamp(stage: ProductionStage, fingerprint: string): void;
   /** Ends every stage this run still has running (an unexpected exit), as failed. */
   release(runId: string, reason: string): void;
   /** Saves the state, for non-stage data (b-roll clips, outputs) changed by the run. */
@@ -194,7 +192,6 @@ export function createRunMachine(state: RunState, persist: (state: RunState) => 
     needInput: (stage, message) => apply(stage, { type: "need_input", message }),
     reuse: (stage) => apply(stage, { type: "reuse" }),
     adopt: (stage, fingerprint) => apply(stage, { type: "adopt", fingerprint }),
-    restamp: (stage, fingerprint) => apply(stage, { type: "restamp", fingerprint }),
     release(runId, reason) {
       let changed = false;
       for (const record of state.stages) {

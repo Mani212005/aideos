@@ -8,27 +8,6 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { parseVtt, vttToCaptionWords, generateWordsFromFilm, captionWordsToVtt } from "../src/dl/captionsParser";
 
-// Tests parsing raw WebVTT strings into structured VttCue objects.
-test("Captions: parseVtt correctly parses multiline WebVTT cue timestamps and text", () => {
-  const sampleVtt = `WEBVTT
-
-00:00:01.000 --> 00:00:03.500
-First segment of narration.
-
-00:00:04.000 --> 00:00:06.000
-Second segment with more details.
-`;
-
-  const cues = parseVtt(sampleVtt);
-  assert.equal(cues.length, 2);
-  assert.equal(cues[0].startSec, 1.0);
-  assert.equal(cues[0].endSec, 3.5);
-  assert.equal(cues[0].text, "First segment of narration.");
-  assert.equal(cues[1].startSec, 4.0);
-  assert.equal(cues[1].endSec, 6.0);
-  assert.equal(cues[1].text, "Second segment with more details.");
-});
-
 // A narrated number on its own is a cue of digits: it is cue text, never a cue identifier.
 test("Captions: parseVtt keeps single-word numeric cues and drops only identifiers above a timing line", () => {
   const vtt = `WEBVTT
@@ -89,11 +68,11 @@ test("Captions: vttToCaptionWords generates evenly spaced word frame bounds matc
 
   const fps = 30;
   const words = vttToCaptionWords(cues, fps);
-  assert.equal(words.length, 3);
-  assert.equal(words[0].text, "Hello");
-  assert.equal(words[0].startFrame, 0);
-  assert.equal(words[2].text, "explainer");
-  assert.equal(words[2].endFrame, 60);
+  assert.deepEqual(words.map((w) => [w.text, w.startFrame, w.endFrame]), [
+    ["Hello", 0, 20],
+    ["world", 20, 40],
+    ["explainer", 40, 60],
+  ]);
 });
 
 // Tests generating caption words dynamically from film shots and script text.

@@ -19,7 +19,6 @@ struct VertexOut {
   float3 local;
   float3 world;
   float3 normal;
-  uint index [[flat]];
   float3 dims;
   float4 color;
   float4 uv;
@@ -60,7 +59,6 @@ vertex VertexOut vertexMain(
   r.normal = n;
   r.local = loc;
   r.world = u;
-  r.index = i;
   r.dims = float3(length(a.x.xyz), length(a.y.xyz), length(a.z.xyz));
   r.color = a.color;
   r.uv = a.uv;

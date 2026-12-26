@@ -72,48 +72,32 @@ export function evaluateHudSafety(
   }));
 
   const details: HudOverlapDetail[] = [];
-  let captionCollisions = 0;
-  let focalCollisions = 0;
-
-  for (const cap of captions) {
-    const area = Math.max(1, cap.rect.width * cap.rect.height);
-    let collided = false;
-    for (const zr of zoneRects) {
-      const inter = rectIntersectionArea(cap.rect, zr.rect);
-      if (inter > 0) {
-        collided = true;
-        details.push({
-          targetKind: "caption",
-          targetId: cap.id,
-          zoneId: zr.zone.id,
-          overlapPixels: inter,
-          overlapRatio: Number((inter / area).toFixed(4)),
-          rect: cap.rect,
-        });
+  // Records every zone each target overlaps and returns how many targets collided.
+  const scan = (targetKind: HudOverlapDetail["targetKind"], targets: ReadonlyArray<{ id: string; rect: ScreenRect }>): number => {
+    let collisions = 0;
+    for (const target of targets) {
+      const area = Math.max(1, target.rect.width * target.rect.height);
+      let collided = false;
+      for (const zr of zoneRects) {
+        const inter = rectIntersectionArea(target.rect, zr.rect);
+        if (inter > 0) {
+          collided = true;
+          details.push({
+            targetKind,
+            targetId: target.id,
+            zoneId: zr.zone.id,
+            overlapPixels: inter,
+            overlapRatio: Number((inter / area).toFixed(4)),
+            rect: target.rect,
+          });
+        }
       }
+      if (collided) collisions += 1;
     }
-    if (collided) captionCollisions += 1;
-  }
-
-  for (const focal of focals) {
-    const area = Math.max(1, focal.rect.width * focal.rect.height);
-    let collided = false;
-    for (const zr of zoneRects) {
-      const inter = rectIntersectionArea(focal.rect, zr.rect);
-      if (inter > 0) {
-        collided = true;
-        details.push({
-          targetKind: "focal",
-          targetId: focal.id,
-          zoneId: zr.zone.id,
-          overlapPixels: inter,
-          overlapRatio: Number((inter / area).toFixed(4)),
-          rect: focal.rect,
-        });
-      }
-    }
-    if (collided) focalCollisions += 1;
-  }
+    return collisions;
+  };
+  const captionCollisions = scan("caption", captions);
+  const focalCollisions = scan("focal", focals);
 
   return {
     passed: captionCollisions === 0 && focalCollisions === 0,
@@ -214,19 +198,14 @@ export function overlayHudZonesOnFrame(
     blendRect(out, width, height, { x: railCenterX - r, y: cy - r, width: r * 2, height: r * 2 }, [255, 255, 255], 0.45);
   }
 
-  if (options?.focalRect) {
-    const focalCollides = hudZones(width, height).some(
-      (z) => rectIntersectionArea(options.focalRect!, zoneToPixelRect(z, width, height)) > 0,
-    );
-    strokeRect(out, width, height, options.focalRect, focalCollides ? [255, 50, 50] : [80, 210, 255], 5);
-  }
-
-  if (options?.captionRect) {
-    const capCollides = hudZones(width, height).some(
-      (z) => rectIntersectionArea(options.captionRect!, zoneToPixelRect(z, width, height)) > 0,
-    );
-    strokeRect(out, width, height, options.captionRect, capCollides ? [255, 40, 40] : [45, 235, 110], 6);
-  }
+  // Outlines one target, in the hit colour when it overlaps any HUD zone.
+  const drawTarget = (rect: ScreenRect | null | undefined, hitColor: [number, number, number], okColor: [number, number, number], thickness: number) => {
+    if (!rect) return;
+    const collides = hudZones(width, height).some((z) => rectIntersectionArea(rect, zoneToPixelRect(z, width, height)) > 0);
+    strokeRect(out, width, height, rect, collides ? hitColor : okColor, thickness);
+  };
+  drawTarget(options?.focalRect, [255, 50, 50], [80, 210, 255], 5);
+  drawTarget(options?.captionRect, [255, 40, 40], [45, 235, 110], 6);
 
   return out;
 }

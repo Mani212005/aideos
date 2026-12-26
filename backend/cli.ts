@@ -799,7 +799,7 @@ export const COMMAND_GROUPS: readonly CommandGroupEntry[] = [
     load: async () => (await import("./pictures/commands")).registerPictureCommands,
   },
   { id: "blocking", commands: ["blocking-check", "blocking-render"], load: async () => (await import("./blocking/commands")).registerBlockingCommands },
-  { id: "assets", commands: ["assets-add", "assets-rights", "assets-list", "assets-retire"], load: async () => (await import("./assets/cli")).registerAssetCommands },
+  { id: "assets", commands: ["assets-add", "assets-rights", "assets-list", "assets-tag", "assets-consent", "assets-previews", "assets-retire"], load: async () => (await import("./assets/cli")).registerAssetCommands },
   { id: "clips", commands: ["clips-add", "clips-list", "clips-pin"], load: async () => (await import("./clips/commands")).registerClipCommands },
   {
     id: "inline",

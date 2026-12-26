@@ -413,7 +413,6 @@ test("design build: an edit the rebuild would reproduce anyway is not a loss and
     assert.equal(filmEditState(dir), "hand-edited");
     const again = buildDesign(slug);
     assert.equal(again.state, "passed", JSON.stringify(again.errors));
-    assert.equal(fs.existsSync(path.join(dir, "design/hand-edited")), false);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

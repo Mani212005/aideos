@@ -544,7 +544,7 @@ pub(crate) fn caption_layout<'n>(
         })
         .collect();
     // A content-sized card hugs its text: one row is as wide as its words, and a phrase that wraps is as wide as its
-    // widest balanced row, rounded up (src/dl/captionPhrases.ts `captionHugWidth`), plus the fixed horizontal padding and
+    // widest balanced row, rounded up, plus the fixed horizontal padding and
     // border. It never exceeds 92% of the placement width.
     let widest_row = row_widths.iter().copied().fold(0.0, f64::max);
     let card_w = if card.fixed {

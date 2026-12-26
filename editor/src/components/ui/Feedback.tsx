@@ -189,8 +189,6 @@ export interface ToastMessage {
   id: number;
   tone: NoteTone;
   text: string;
-  /** Optional progress percentage rendered under the message for in-flight jobs. */
-  progress?: number;
   /** Keep the toast until it is dismissed or replaced instead of auto-expiring. */
   sticky?: boolean;
 }
@@ -237,14 +235,6 @@ function Toast({ toast, onDismiss }: ToastProps) {
     >
       <div className="min-w-0 flex-1">
         <p className="whitespace-pre-wrap break-words font-mono text-xs font-semibold leading-snug">{toast.text}</p>
-        {typeof toast.progress === "number" ? (
-          <div className="mt-2 h-2 w-full overflow-hidden rounded-full border border-line bg-paper-3">
-            <div
-              className="h-full bg-ink transition-[width] duration-nb ease-nb"
-              style={{ width: `${Math.max(0, Math.min(100, toast.progress))}%` }}
-            />
-          </div>
-        ) : null}
       </div>
       <button
         type="button"

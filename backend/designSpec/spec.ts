@@ -106,11 +106,7 @@ export const specPictureAssetSchema = z.strictObject({
   id: specAssetSchema.shape.id,
   /** The id of an entry in `pictures.items`. */
   picture: pictureId,
-  position: vec2,
-  scale: z.number().positive().max(20).default(1),
-  layer: z.number().int().min(0).max(50).optional(),
-  rotation: z.number().default(0),
-  opacity: z.number().min(0).max(1).default(1),
+  ...specAssetSchema.pick({ position: true, scale: true, layer: true, rotation: true, opacity: true }).shape,
 });
 
 /** A rectangle in an exhibit's own source pixels, measured from the original image's top left. */

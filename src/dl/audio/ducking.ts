@@ -13,6 +13,11 @@ export const voiceLevel = (frame: number, level: number, total: number) =>
   Math.min(1, frame / 6) *
   Math.min(1, Math.max(0, total - frame) / 12);
 
+// Music level under the voice, as a share of the base music volume.
+const DUCKED_FACTOR = 0.25;
+// Seconds the music takes to ramp between the ducked and the full level next to speech.
+const RAMP_DURATION_SEC = 0.15;
+
 export interface DuckingOptions {
   frame: number;
   fps: number;
@@ -22,8 +27,6 @@ export interface DuckingOptions {
   speechIntervals?: SpeechInterval[];
   /** Prebuilt voice timeline; takes precedence over speechIntervals so a per-frame caller builds it once. */
   voice?: VoiceTimeline;
-  duckedFactor?: number;
-  rampDurationSec?: number;
 }
 
 /**
@@ -40,8 +43,6 @@ export function calculateDuckingVolume(options: DuckingOptions): number {
     duckUnderVoiceover = true,
     speechIntervals = [],
     voice,
-    duckedFactor = 0.25,
-    rampDurationSec = 0.15,
   } = options;
 
   if (musicVolume <= 0) return 0;
@@ -57,14 +58,14 @@ export function calculateDuckingVolume(options: DuckingOptions): number {
   const context = voiceContextAt(timeline, timeSec);
   let duckLevel = 1.0;
   if (context.state !== "gap") {
-    duckLevel = duckedFactor;
+    duckLevel = DUCKED_FACTOR;
   } else {
     const untilSpeech = context.nextStartSec - timeSec;
     const sinceSpeech = timeSec - context.previousEndSec;
-    if (untilSpeech <= rampDurationSec) {
-      duckLevel = duckedFactor + (1.0 - duckedFactor) * (untilSpeech / rampDurationSec);
-    } else if (sinceSpeech <= rampDurationSec) {
-      duckLevel = duckedFactor + (1.0 - duckedFactor) * (sinceSpeech / rampDurationSec);
+    if (untilSpeech <= RAMP_DURATION_SEC) {
+      duckLevel = DUCKED_FACTOR + (1.0 - DUCKED_FACTOR) * (untilSpeech / RAMP_DURATION_SEC);
+    } else if (sinceSpeech <= RAMP_DURATION_SEC) {
+      duckLevel = DUCKED_FACTOR + (1.0 - DUCKED_FACTOR) * (sinceSpeech / RAMP_DURATION_SEC);
     }
   }
 

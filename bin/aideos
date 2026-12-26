@@ -86,7 +86,7 @@ case "${1:-}" in
   design) case "${2:-}" in check|build|brief) ;; *) load_channel ;; esac ;;
   pictures) case "${2:-}" in status|add|takes|pin-take|exhibit) ;; *) load_channel ;; esac ;;
   blocking) case "${2:-}" in check|render) ;; *) load_channel ;; esac ;;
-  assets) case "${2:-}" in add|list|retire|rights) ;; *) load_channel ;; esac ;;
+  assets) case "${2:-}" in add|list|retire|rights|tag|consent|previews) ;; *) load_channel ;; esac ;;
   clips) case "${2:-}" in add|list|pin) ;; *) load_channel ;; esac ;;
   look) case "${2:-}" in brief|check) ;; *) load_channel ;; esac ;;
   audio) case "${2:-}" in fetch|verify|import|profile) ;; *) load_channel ;; esac ;;
@@ -299,11 +299,11 @@ if [ "$#" -gt 0 ]; then
       esac
       ;;
     assets)
-      # aideos assets add <film> <files...> [--rights <class>] | aideos assets rights <film> <assetId> [--rights <class>] | aideos assets list <film> [--all] [--json] | aideos assets retire <film> <assetId>
+      # aideos assets add <film> <files...> [--rights <class>] | aideos assets rights <film> <assetId> [--rights <class>] | aideos assets list <film> [--all] [--json] | aideos assets retire <film> <assetId> | aideos assets tag <film> [assetIds...] | aideos assets consent <film> <assetId> --note <text> | aideos assets previews [on|off]
       SUB="${1:-}"
       shift || true
       case "$SUB" in
-        add|list|retire|rights)
+        add|list|retire|rights|tag|consent|previews)
           export AIDEOS_CALLER_CWD="${AIDEOS_CALLER_CWD:-$PWD}"; run_backend "assets-$SUB" "$@"
           ;;
         *)
@@ -311,6 +311,9 @@ if [ "$#" -gt 0 ]; then
           echo "       aideos assets rights <film> <assetId> [--rights own|green|blocked|unknown] [--why text]" >&2
           echo "       aideos assets list <film> [--all] [--json]" >&2
           echo "       aideos assets retire <film> <assetId>" >&2
+          echo "       aideos assets tag <film> [assetIds...] [--no-previews] [--retry] [--json]" >&2
+          echo "       aideos assets consent <film> <assetId> --note <text>" >&2
+          echo "       aideos assets previews [on|off]" >&2
           exit 1
           ;;
       esac

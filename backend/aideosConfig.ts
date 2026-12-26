@@ -1,14 +1,14 @@
 /**
  * File Description: Loads `aideos.config.json` (repo root), the committed home of the video model
  * policy: which generation models are refused unless a run passes an explicit override, and an
- * optional `generation` override.
+ * optional `generation` override, and the model that describes asset preview sheets (`assetVision`).
  * Generation and fixing follow the user's own agent session by default (the agent and model recorded
  * in backend/agentSession/originSession.ts); `generation` is used only when no session is recorded. It also validates the delivery settings (the
  * end card and the reel length budget) through `src/dl/delivery.ts`, which owns their shape so the
  * browser bundle and Node agree. Node-only, with the file path injectable so tests never read the
  * real config.
  * Inputs and outputs: config file on disk or environment variables -> loaded AideosConfig object.
- * Used by: backend/pipeline/director.ts, backend/designSpec/designer.ts, backend/allCheck/agent.ts, backend/reelCut/writer.ts, backend/narrationCleanup.ts, backend/tts.ts, backend/voiceSynthesis.ts, editor/vite.config.ts, scripts/releaseGateInputs.ts.
+ * Used by: backend/assets/visionAgy.ts, backend/pipeline/director.ts, backend/designSpec/designer.ts, backend/allCheck/agent.ts, backend/reelCut/writer.ts, backend/narrationCleanup.ts, backend/tts.ts, backend/voiceSynthesis.ts, editor/vite.config.ts, scripts/releaseGateInputs.ts.
  */
 
 import { environment } from "./env";
@@ -58,6 +58,15 @@ export interface NarrationCleanupConfig {
   timeoutSec: number;
 }
 
+/** Which model describes the preview sheets of a user's own clips (backend/assets/visionAgy.ts). */
+interface AssetVisionConfig {
+  /** The agy model id (default gemini-4-neon-low). */
+  model: string;
+}
+
+/** The model the asset vision pass asks when neither the config nor AIDEOS_ASSET_VISION_MODEL names one. */
+const DEFAULT_ASSET_VISION_MODEL = "gemini-4-neon-low";
+
 /** The parsed config file. */
 export interface AideosConfig {
   schema: "aideos.config/1";
@@ -68,6 +77,8 @@ export interface AideosConfig {
   voiceClone?: VoiceCloneConfig;
   /** Local post-synthesis voice cleanup settings (absent section defaults to enabled: true, command: ""). */
   narrationCleanup?: NarrationCleanupConfig;
+  /** The asset vision model (absent section takes DEFAULT_ASSET_VISION_MODEL). */
+  assetVision?: AssetVisionConfig;
 }
 
 /** An unusable config or a refused model, as one clear message. */
@@ -115,7 +126,27 @@ export function loadAideosConfig(file: string = configPath()): AideosConfig {
     delivery: parseDelivery(raw),
     voiceClone: parseVoiceClone(raw),
     narrationCleanup: parseNarrationCleanup(raw),
+    assetVision: parseAssetVision(raw),
   };
+}
+
+// Validates the optional assetVision section, defaulting to DEFAULT_ASSET_VISION_MODEL.
+function parseAssetVision(raw: unknown): AssetVisionConfig {
+  const section = (raw as { assetVision?: Record<string, unknown> } | undefined)?.assetVision;
+  if (section === undefined) return { model: DEFAULT_ASSET_VISION_MODEL };
+  if (!section || typeof section !== "object" || Array.isArray(section)) {
+    throw new AideosConfigError(`aideos.config.json: assetVision must be an object`);
+  }
+  const model = section.model === undefined ? DEFAULT_ASSET_VISION_MODEL : section.model;
+  if (typeof model !== "string" || !model.trim()) {
+    throw new AideosConfigError(`aideos.config.json: assetVision.model must be a non-empty model id`);
+  }
+  return { model: model.trim() };
+}
+
+/** The model that describes asset preview sheets: an explicit id, then AIDEOS_ASSET_VISION_MODEL, then assetVision.model in aideos.config.json. */
+export function assetVisionModel(explicit?: string, env: NodeJS.ProcessEnv = environment, file?: string): string {
+  return explicit?.trim() || env.AIDEOS_ASSET_VISION_MODEL?.trim() || (loadAideosConfig(file ?? configPath(env)).assetVision?.model ?? DEFAULT_ASSET_VISION_MODEL);
 }
 
 // Validates the optional narrationCleanup section, defaulting to enabled: true and an empty command until configured.

@@ -122,7 +122,6 @@ export function resolveVcdLineTimeoutMs(env: NodeJS.ProcessEnv = environment): n
   return Math.round(seconds * 1000);
 }
 
-// Waits for the given number of milliseconds.
 function defaultSleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
@@ -447,7 +446,6 @@ export async function synthesizeWithVcd(
     break;
   }
 
-  // Poll until the job completes.
   for (;;) {
     if (deadline.expired()) throw jobTimeout(baseUrl, jobId);
     const pollRes = await vcdFetch(`${baseUrl}/v1/jobs/${encodeURIComponent(jobId)}`, baseUrl, { method: "GET" }, fetchImpl, deadline);

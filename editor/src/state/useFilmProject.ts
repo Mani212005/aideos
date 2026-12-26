@@ -105,7 +105,7 @@ export interface FilmProject {
   takeTheirs: () => void;
   /** Says which chat message the film updates that arrive now belong to; null when they are nobody's. */
   setChatEdit: (edit: ChatEdit | null) => void;
-  notify: (tone: NoteTone, text: string, options?: { sticky?: boolean; progress?: number }) => number;
+  notify: (tone: NoteTone, text: string, options?: { sticky?: boolean }) => number;
   updateToast: (id: number, patch: Partial<Omit<ToastMessage, "id">>) => void;
   dismissToast: (id: number) => void;
 }
@@ -269,7 +269,7 @@ export function useFilmProject(initialFilm: Film, knownFilmIds: string[], readOn
 
   /** Queue a non-blocking status message and return its id so it can be updated later. */
   const notify = useCallback(
-    (tone: NoteTone, text: string, options?: { sticky?: boolean; progress?: number }) => {
+    (tone: NoteTone, text: string, options?: { sticky?: boolean }) => {
       const id = toastSeq.current++;
       setToasts((prev) => [...prev.slice(-3), { id, tone, text, ...options }]);
       return id;
@@ -425,9 +425,6 @@ export function useFilmProject(initialFilm: Film, knownFilmIds: string[], readOn
 
   /** Step forward one labelled edit. */
   const redo = useCallback(() => moveCursor(indexRef.current + 1), [moveCursor]);
-
-  /** Jump directly to any point in the history surface. */
-  const jumpTo = useCallback((index: number) => moveCursor(index), [moveCursor]);
 
   /** Send one film through the sync machine: one request in flight at a time, based on the revision it started from. */
   const runSave = useCallback(
@@ -680,9 +677,7 @@ export function useFilmProject(initialFilm: Film, knownFilmIds: string[], readOn
   // Live studio hot-reload: subscribe to film_updated events over the SSE trace transport. Every
   // (re)connection also reads the film from disk, because events missed while disconnected are not replayed.
   useEffect(() => {
-    if (typeof window === "undefined" || !("EventSource" in window)) return;
     const activeId = film.id;
-    if (!activeId) return;
 
     let eventSource: EventSource | null = null;
     let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
@@ -804,7 +799,7 @@ export function useFilmProject(initialFilm: Film, knownFilmIds: string[], readOn
     saveFilm,
     undo,
     redo,
-    jumpTo,
+    jumpTo: moveCursor,
     save,
     selectFilm,
     registerFilm,

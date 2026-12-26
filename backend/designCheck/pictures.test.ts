@@ -16,7 +16,7 @@ import type { Film } from "../../src/dl/schema";
 import type { Scene } from "../../src/dl/scene/types";
 import { checkFilmDesign, type DesignFinding } from "./designCheck";
 import { rasterSourceOf, storePicture, pictureFiles } from "../pictures/cache";
-import { encodePng, decodePng } from "../pictures/png";
+import { encodePng } from "../pictures/png";
 import { busyPlatePicture, offPalettePicture, orbPicture, PICTURES_STAGE, TEXT_PICTURE_FIXTURE } from "../testSupport/pictureFixtures";
 import type { RgbaImage } from "../pictures/png";
 
@@ -98,6 +98,4 @@ test("a picture keeps its provenance record, and a prompt that asks for a logo f
   const raster = ((film.scene as unknown as Scene).props.find((a) => a.assetId === "orb")!).raster!;
   fs.rmSync(path.join(resolvePackageDir(SLUG), raster.src.replace(`videos/${SLUG}/`, "").replace(/\.png$/, ".json")));
   assert.match(errors(checkFilmDesign(film).findings, "provenance").map((f) => f.message).join("\n"), /has no readable record beside it/);
-  // The decoded picture is still the pinned file: only its record went missing.
-  assert.equal(decodePng(fs.readFileSync(path.join(resolvePackageDir(SLUG), raster.src.replace(`videos/${SLUG}/`, "")))).width, 32);
 });

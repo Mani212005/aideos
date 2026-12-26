@@ -11,7 +11,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { applyEditProgram } from "./interpreter";
 import type { LayeredFilm, Clip } from "../../src/dl/layeredSchema";
-import type { EditContext } from "../editContext/buildEditContext";
+import { buildEditContext } from "../editContext/buildEditContext";
 import type { EditOp } from "./schema";
 
 /**
@@ -86,18 +86,17 @@ test("interpreter: add_text_overlay adds text clip and creates lane if missing",
 
 test("interpreter: remove_fillers cuts filler span and shifts video+audio in sync", () => {
   const film = createLinkedFixture();
-  const context: EditContext = {
-    transcript: [
+  const context = buildEditContext(
+    film,
+    [
       { word: "Hello", start: 0, end: 1 },
       { word: "um", start: 2, end: 3, confidence: 0.95 },
       { word: "world", start: 4, end: 6 },
     ],
-    fillers: [{ startIndex: 1, endIndex: 1, start: 2, end: 3, text: "um" }],
-    silences: [],
-    lanes: film.layers,
-    clips: film.clips.map((c) => ({ id: c.id, kind: c.kind, layerId: c.layerId, position: c.position, start: c.start, end: c.end })),
-    meta: { fps: 30, durationSec: 12 },
-  };
+    [{ startIndex: 1, endIndex: 1, start: 2, end: 3, text: "um" }],
+    [],
+    { fps: 30, durationSec: 12 },
+  );
 
   const ops: EditOp[] = [
     {
@@ -134,17 +133,16 @@ test("interpreter: remove_fillers cuts filler span and shifts video+audio in syn
 
 test("interpreter: remove_dead_air trims qualifying silences and leaves target gap", () => {
   const film = createLinkedFixture();
-  const context: EditContext = {
-    transcript: [
+  const context = buildEditContext(
+    film,
+    [
       { word: "Start", start: 0, end: 1 },
       { word: "End", start: 4, end: 6 },
     ],
-    fillers: [],
-    silences: [{ start: 1, end: 4 }], // 3.0s silence
-    lanes: film.layers,
-    clips: film.clips.map((c) => ({ id: c.id, kind: c.kind, layerId: c.layerId, position: c.position, start: c.start, end: c.end })),
-    meta: { fps: 30, durationSec: 12 },
-  };
+    [],
+    [{ start: 1, end: 4 }], // 3.0s silence
+    { fps: 30, durationSec: 12 },
+  );
 
   const ops: EditOp[] = [
     {
@@ -222,10 +220,11 @@ test("interpreter: atomic rollback on error restores original film completely", 
   assert.equal(result.film.accent, "#635BFF", "Accent should be rolled back to original");
 });
 
-test("interpreter: reorder_segments repositions linked audio and video in sync", () => {
-  const film: LayeredFilm = {
-    id: "test-reorder-film",
-    title: "Reorder Test Film",
+/** Two linked video and audio pairs back to back: the first 4 s long, the second `secondLength` s long. */
+function twoLinkedPairs(secondLength: number): LayeredFilm {
+  return {
+    id: "test-linked-pairs-film",
+    title: "Linked Pairs Test Film",
     fps: 30,
     accent: "#635BFF",
     canvas: { nodes: [{ id: "n1", label: "Scene", x: 0, y: 0, w: 190, h: 62 }], edges: [] },
@@ -237,10 +236,14 @@ test("interpreter: reorder_segments repositions linked audio and video in sync",
     clips: [
       { id: "v1", layerId: "layer-video", position: 0, start: 0, end: 4, kind: "video", payload: { src: "media/clip1.mp4" }, linkedClipId: "a1", opacity: 1, volume: 1 },
       { id: "a1", layerId: "layer-audio-footage", position: 0, start: 0, end: 4, kind: "audio", payload: { src: "media/clip1.mp4", channel: "external" }, linkedClipId: "v1", opacity: 1, volume: 1 },
-      { id: "v2", layerId: "layer-video", position: 4, start: 0, end: 6, kind: "video", payload: { src: "media/clip2.mp4" }, linkedClipId: "a2", opacity: 1, volume: 1 },
-      { id: "a2", layerId: "layer-audio-footage", position: 4, start: 0, end: 6, kind: "audio", payload: { src: "media/clip2.mp4", channel: "external" }, linkedClipId: "v2", opacity: 1, volume: 1 },
+      { id: "v2", layerId: "layer-video", position: 4, start: 0, end: secondLength, kind: "video", payload: { src: "media/clip2.mp4" }, linkedClipId: "a2", opacity: 1, volume: 1 },
+      { id: "a2", layerId: "layer-audio-footage", position: 4, start: 0, end: secondLength, kind: "audio", payload: { src: "media/clip2.mp4", channel: "external" }, linkedClipId: "v2", opacity: 1, volume: 1 },
     ],
   };
+}
+
+test("interpreter: reorder_segments repositions linked audio and video in sync", () => {
+  const film = twoLinkedPairs(6);
 
   const ops: EditOp[] = [
     {
@@ -264,24 +267,7 @@ test("interpreter: reorder_segments repositions linked audio and video in sync",
 });
 
 test("interpreter: set_clip_speed retimes linked partner and cascades collisions", () => {
-  const film: LayeredFilm = {
-    id: "test-speed-film",
-    title: "Speed Test Film",
-    fps: 30,
-    accent: "#635BFF",
-    canvas: { nodes: [{ id: "n1", label: "Scene", x: 0, y: 0, w: 190, h: 62 }], edges: [] },
-    chapters: [],
-    layers: [
-      { id: "layer-video", number: 15, label: "Video Footage", locked: false, hidden: false, muted: false, height: 72 },
-      { id: "layer-audio-footage", number: 5, label: "Footage Audio", locked: false, hidden: false, muted: false, height: 48 },
-    ],
-    clips: [
-      { id: "v1", layerId: "layer-video", position: 0, start: 0, end: 4, kind: "video", payload: { src: "media/clip1.mp4" }, linkedClipId: "a1", opacity: 1, volume: 1 },
-      { id: "a1", layerId: "layer-audio-footage", position: 0, start: 0, end: 4, kind: "audio", payload: { src: "media/clip1.mp4", channel: "external" }, linkedClipId: "v1", opacity: 1, volume: 1 },
-      { id: "v2", layerId: "layer-video", position: 4, start: 0, end: 8, kind: "video", payload: { src: "media/clip2.mp4" }, linkedClipId: "a2", opacity: 1, volume: 1 },
-      { id: "a2", layerId: "layer-audio-footage", position: 4, start: 0, end: 8, kind: "audio", payload: { src: "media/clip2.mp4", channel: "external" }, linkedClipId: "v2", opacity: 1, volume: 1 },
-    ],
-  };
+  const film = twoLinkedPairs(8);
 
   // Slow down v1 by 0.5x (duration 4 -> 8s)
   const ops: EditOp[] = [
@@ -308,17 +294,16 @@ test("interpreter: set_clip_speed retimes linked partner and cascades collisions
 
 test("interpreter: add_caption_track clamps adjacent subtitle cue durations to prevent overlap", () => {
   const film = createLinkedFixture();
-  const context: EditContext = {
-    transcript: [
+  const context = buildEditContext(
+    film,
+    [
       { word: "quick", start: 0.1, end: 0.13 },
       { word: "words", start: 0.14, end: 0.3 },
     ],
-    fillers: [],
-    silences: [],
-    lanes: film.layers,
-    clips: film.clips.map((c) => ({ id: c.id, kind: c.kind, layerId: c.layerId, position: c.position, start: c.start, end: c.end })),
-    meta: { fps: 30, durationSec: 12 },
-  };
+    [],
+    [],
+    { fps: 30, durationSec: 12 },
+  );
 
   const ops: EditOp[] = [
     {

@@ -38,13 +38,11 @@ const LONG = {
 test("a reel hero fills the vertical frame", () => {
   const layout = getFullScreenHeroLayout(REEL);
 
+  // `contain` on a 16:9 source in a 9:16 frame resolves to roughly 32% of the frame height.
+  // `cover` is what makes the block live up to its name, so the old behaviour must not return.
   assert.equal(layout.media.objectFit, "cover");
   assert.equal(layout.media.width, "100%");
   assert.equal(layout.media.height, "100%");
-
-  // `contain` on a 16:9 source in a 9:16 frame resolves to roughly 32% of the frame height.
-  // `cover` is what makes the block live up to its name, so the old behaviour must not return.
-  assert.notEqual(layout.media.objectFit as string, "contain");
 });
 
 // Verifies that landscape heroes cover the canvas too, so one rule governs both cuts.
@@ -59,20 +57,14 @@ test("a landscape hero fills the horizontal frame", () => {
 test("a reel hero caption clears the burned-in subtitle band", () => {
   const layout = getFullScreenHeroLayout(REEL);
 
+  // The old placement anchored the caption to the bottom margin, which lands below the
+  // subtitle band inside Shorts bottom chrome on a 1080x1920 frame.
   assert.equal(layout.caption.top, REEL.margin.top);
   assert.equal(layout.caption.bottom, undefined);
   assert.equal(layout.subtitleBandTop, REEL.height * subtitleBandTopRatio("reel"));
   assert.ok(
     layout.captionBand.bottom < layout.subtitleBandTop,
     `caption band ends at ${layout.captionBand.bottom} but the subtitle card starts at ${layout.subtitleBandTop}`,
-  );
-
-  // The old placement anchored the caption to the bottom margin, which lands below the
-  // subtitle band inside Shorts bottom chrome on a 1080x1920 frame.
-  const oldCaptionBottom = REEL.height - REEL.margin.bottom;
-  assert.ok(
-    oldCaptionBottom > layout.subtitleBandTop,
-    "the old bottom-margin placement should be below the subtitle band",
   );
 });
 

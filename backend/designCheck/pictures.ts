@@ -9,7 +9,7 @@ import path from "node:path";
 import { converter } from "culori";
 import type { Film } from "../../src/dl/schema";
 import type { EnvironmentAsset, RasterSource, Scene } from "../../src/dl/scene/types";
-import { compileScene, type CompiledEntity, type CompiledScene } from "../../src/dl/scene/compile";
+import type { CompiledEntity, CompiledScene } from "../../src/dl/scene/compile";
 import { buildTimeline } from "../../src/dl/camera";
 import { parseSvgDocument, type SvgNode } from "../../src/dl/scene/svgDocument";
 import { elementOpacity, VISIBLE_OPACITY_MIN } from "../../src/dl/scene/visibility";
@@ -356,7 +356,6 @@ export function composite(x: number, y: number, pictures: DrawnPicture[], canvas
  */
 export function checkLabelContrast(film: Film, scene: Scene, compiled: CompiledScene, formats: ReadonlyArray<"long" | "reel">): DesignFinding[] {
   const t = PICTURE_THRESHOLDS;
-  if (![scene.background, ...scene.props].some((a) => a?.raster)) return [];
   const canvas = canvasChannels(film);
   const findings: DesignFinding[] = [];
   const reported = new Set<string>();
@@ -657,7 +656,7 @@ export function checkGround(film: Film, scene: Scene, compiled: CompiledScene | 
 }
 
 /** Runs every picture rule over a scene: provenance and prompt, planned words only, label contrast and resolution. */
-export function checkPictures(film: Film, scene: Scene, options: {
+export function checkPictures(film: Film, scene: Scene, compiled: CompiledScene, options: {
   formats: ReadonlyArray<"long" | "reel">;
   ocr?: PictureOcr;
 }): DesignFinding[] {
@@ -675,12 +674,6 @@ export function checkPictures(film: Film, scene: Scene, options: {
     if (!image) continue; // The scene rule reports a missing or changed file.
     findings.push(...checkPictureVisible(asset, image));
     findings.push(...checkPictureText(asset, image, canvas, options.ocr ?? tesseractOcr));
-  }
-  let compiled: CompiledScene;
-  try {
-    compiled = compileScene(scene, { clockMs: 0, skipContinuityVerification: true });
-  } catch {
-    return findings; // The scene rule reports a scene that does not compile.
   }
   findings.push(...checkLabelContrast(film, scene, compiled, options.formats));
   findings.push(...checkPictureResolution(scene, compiled, options.formats));

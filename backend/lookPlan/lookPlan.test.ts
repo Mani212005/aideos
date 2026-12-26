@@ -189,9 +189,10 @@ test("context check: reports unavailable inputs in plain language", () => {
 });
 
 test("schema reject: rejects invalid schema version or missing fields", () => {
-  const invalidVersion = { ...VALID_LOOK_PLAN, schema: "aideos.look/2" };
+  const invalidVersion = { ...VALID_LOOK_PLAN, schema: "aideos.look/99" };
   const res1 = safeParseLookPlan(invalidVersion);
   assert.equal(res1.success, false);
+  assert.deepEqual(res1.error?.issues.map((issue) => issue.path.join(".")), ["schema"]);
 
   const missingStage = {
     ...VALID_LOOK_PLAN,
@@ -286,7 +287,7 @@ test("schema reject: captions position must be bottom", () => {
     ...VALID_LOOK_PLAN,
     film: {
       ...VALID_LOOK_PLAN.film,
-      captions: { position: "top" as any, kineticColumn: false },
+      captions: { position: "top", kineticColumn: false },
     },
   };
   const res = safeParseLookPlan(badPos);

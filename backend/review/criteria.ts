@@ -862,17 +862,12 @@ const GREETING_OPENERS: RegExp[] = [
   /^(?:my name is|i'?m [a-z]+ and|before we (?:begin|start))\b/,
 ];
 
-// True when a spoken word ends a sentence (. ! ? with optional closing quotes), not an abbreviation such as "U.S." or "Dr.".
-function endsSentence(word: string): boolean {
-  return isSentenceEndingWord(word);
-}
-
 // Criterion 15: how the reel opens (gating): no greeting, and a voice that starts at once unless the plan sets a free tempo.
 export function reelHook(narration: Narration | null, free = false): CriterionResult {
   const name = "Reel hook";
   if (!narration?.timed || narration.words.length === 0) return skipped(15, "hook", name, true, "needs timed narration words");
   const words = narration.words;
-  const end = words.findIndex((w) => endsSentence(w.word));
+  const end = words.findIndex((w) => isSentenceEndingWord(w.word));
   // Word timings without sentence punctuation cannot say where the first sentence stops, so nothing is guessed.
   if (end < 0) return skipped(15, "hook", name, true, "the narration words carry no sentence punctuation, so the first sentence cannot be measured");
   const sentence = words.slice(0, end + 1);

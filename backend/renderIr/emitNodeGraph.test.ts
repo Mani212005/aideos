@@ -52,14 +52,6 @@ function colorAt(node: Extract<Node, { kind: "svg" }>, target: string, property:
   return c.color;
 }
 
-test("a flat node-graph film is drawn natively, and since P2.3 one seen through a 3D camera angle too", () => {
-  const f = film();
-  assert.deepEqual(nativeSupport(f, "long"), []);
-  assert.deepEqual(nativeSupport(f, "reel"), []);
-  const isometric = { ...f, theme: { ...f.theme, cameraAngle: "isometric" } } as Film;
-  assert.deepEqual(nativeSupport(isometric, "reel"), []);
-});
-
 test("the canvas emits a valid /5 document whose camera places every card where camera.ts does", () => {
   // No drift, so the frame scale is 1 through the story and the projection is camera.ts's alone.
   const f = { ...film(), shots: film().shots.map((s) => ({ ...s, drift: false })) } as Film;

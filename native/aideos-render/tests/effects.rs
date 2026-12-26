@@ -84,7 +84,7 @@ fn glyph_and_shutter_match_reviewed_frames_and_preserve_chrome() {
     let blurred = renderer(ir.clone())
         .render_frame(Format::Long, 10)
         .expect("blurred frame");
-    let mut sharp_ir = ir.clone();
+    let mut sharp_ir = ir;
     sharp_ir.shutter = None;
     let sharp = renderer(sharp_ir.clone())
         .render_frame(Format::Long, 10)

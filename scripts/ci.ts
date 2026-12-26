@@ -391,9 +391,7 @@ export function runStep(
       if (reportPath && reportDir) {
         try {
           const raw = JSON.parse(fs.readFileSync(reportPath, "utf8"));
-          if (Array.isArray(raw)) {
-            todoNames = raw as string[];
-          } else if (raw && typeof raw === "object") {
+          if (raw && typeof raw === "object") {
             todoNames = (raw.todos ?? []) as string[];
             skippedNames = (raw.skipped ?? []) as string[];
           }

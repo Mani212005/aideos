@@ -16,8 +16,6 @@ import { STUDY, type Metric, type NotMeasured } from "./types";
 
 /** Injectable effects, so a test never needs a real OCR process. */
 export interface CaptionDeps {
-  /** Reads caption words from a full-resolution gray frame. Defaults to the review's caption-region tesseract reader. */
-  ocr?: (gray: Uint8Array, width: number, height: number) => Promise<OcrWord[]>;
   /** Whether tesseract exists. Defaults to running `tesseract --version`. */
   hasTesseract?: () => boolean;
 }
@@ -66,7 +64,6 @@ export interface CaptionAnalysis {
 // Samples frames at the review's cadence and measures caption presence by OCR and by band ink.
 export async function measureCaptions(file: string, video: VideoFacts, deps: CaptionDeps = {}): Promise<CaptionAnalysis> {
   const hasTesseract = (deps.hasTesseract ?? defaultHasTesseract)();
-  const ocr = deps.ocr ?? readCaptionRegion;
   let samples = 0;
   let ocrCaptions = 0;
   let inkCaptions = 0;
@@ -74,7 +71,7 @@ export async function measureCaptions(file: string, video: VideoFacts, deps: Cap
     samples++;
     if (bandHasInk(gray, video.width, video.height)) inkCaptions++;
     if (hasTesseract) {
-      const words = await ocr(gray, video.width, video.height);
+      const words = await readCaptionRegion(gray, video.width, video.height);
       if (analyzeSample([], gray, video.width, video.height, t, undefined, words).hasCaption) ocrCaptions++;
     }
   });
