@@ -15,7 +15,27 @@ export const productionFormatsSchema = z.array(productionFormatSchema).min(1).ma
 
 const component = z.enum(["on", "off"]);
 
+/** Who the owner chose to speak, as narration.json can prove it: the cloned voice, any other computer voice, or the owner's own recording. */
+const narratorSchema = z.enum(["cloned", "other", "owner"]);
+export type Narrator = z.infer<typeof narratorSchema>;
+
+/**
+ * The settings a channel may fix for all its films (backend/channels/rules.ts). A film without one of them was made
+ * before it existed and keeps the rule of that time; a new film always has them.
+ */
+export const ruleSettingsShape = {
+  /** The spoken request and the end card. */
+  cta: component.optional(),
+  /** How much faster than spoken the narration plays; 1 is as spoken. */
+  narrationRate: z.number().min(0.7).max(1.5).optional(),
+  /** `quick`: a strong first 3 seconds, and a change with its own sound every few seconds. `free`: the film sets its own pace. */
+  tempo: z.enum(["quick", "free"]).optional(),
+  music: component.optional(),
+  sfx: component.optional(),
+};
+
 export const productionControlsSchema = z.strictObject({
+  ...ruleSettingsShape,
   direction: filmDirectionSchema.optional(),
   timeSource: z.discriminatedUnion("kind", [
     z.strictObject({ kind: z.literal("narration") }),
@@ -23,8 +43,7 @@ export const productionControlsSchema = z.strictObject({
   ]).optional(),
   voice: component.optional(),
   captions: component.optional(),
-  music: component.optional(),
-  sfx: component.optional(),
+  narrator: narratorSchema.optional(),
   /** Moves cuts onto the beat of the library music, inside the silences between words (backend/beatTiming/). Absent means off. */
   cutOnBeat: component.optional(),
   background: z.union([
@@ -32,7 +51,6 @@ export const productionControlsSchema = z.strictObject({
     z.literal("multi-ground"),
     z.strictObject({ plain: z.string().trim().min(1).max(200) }),
   ]).optional(),
-  cta: component.optional(),
   chapterRail: component.optional(),
   formats: productionFormatsSchema.optional(),
 }).superRefine((controls, ctx) => {

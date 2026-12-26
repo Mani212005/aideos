@@ -52,8 +52,9 @@ import { resolveCue } from "../designSpec/cues";
 import { checkSoundtrack } from "./soundtrack";
 import { checkPictures } from "./pictures";
 import { checkPictureComposition } from "./pictureComposition";
+import { chosenVoiceFinding, otherVoiceOverrideActive, voiceOfChoiceFinding } from "../voiceOfChoice";
+import { attachedRecording } from "../audio/voiceBooth/attachedTake";
 import { narrationCheckStatus } from "../narrationCheckStatus";
-import { otherVoiceOverrideActive, voiceOfChoiceFinding } from "../voiceOfChoice";
 import { assessFilmRights } from "../assets/rightsGate";
 
 /** The standard layer rules a finding can belong to. */
@@ -614,7 +615,8 @@ export function checkFilmDesign(raw: unknown, context: DesignCheckContext = {}):
   checkHonestData(film, findings);
   checkSoundtrack(film, findings, context);
   if (context.narration) {
-    const voice = voiceOfChoiceFinding(context.narration.ttsBackend, context.allowOtherVoice === true);
+    const chosen = film.production?.narrator;
+    const voice = chosen ? chosenVoiceFinding(context.narration, chosen) : voiceOfChoiceFinding(context.narration.ttsBackend, context.allowOtherVoice === true);
     if (voice) findings.push({ rule: "voice-of-choice", where: "narration.json", ...voice });
   }
   if (context.narrationCheck?.checked === false) {
@@ -638,7 +640,7 @@ export function narratorContext(pkg: string): Pick<DesignCheckContext, "narratio
   if (!fs.existsSync(file)) return {};
   try {
     const raw = JSON.parse(fs.readFileSync(file, "utf8")) as { ttsBackend?: unknown };
-    return { narration: { ttsBackend: raw?.ttsBackend }, allowOtherVoice: otherVoiceOverrideActive(), narrationCheck: narrationCheckStatus(pkg) ?? undefined };
+    return { narration: { ttsBackend: raw?.ttsBackend, ownRecording: attachedRecording(pkg) !== undefined }, allowOtherVoice: otherVoiceOverrideActive(), narrationCheck: narrationCheckStatus(pkg) ?? undefined };
   } catch {
     return {};
   }
