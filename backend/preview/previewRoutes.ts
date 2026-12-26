@@ -1,5 +1,5 @@
 /**
- * File Description: The Studio's native preview routes. `POST /api/preview/session` opens a preview session of the film as the editor shows it (or answers why the native renderer cannot draw it yet), `GET /api/preview/frame` returns one frame as PNG (lossless, the export's pixels) or a scaled JPEG with the drawn caption cards in the `X-Aideos-Frame` header, `GET /api/preview/frames` draws a run of frames in parallel for playback (a 4-byte length, a JSON index, then the images back to back), `GET /api/preview/audio` streams a session's mixed soundtrack (keyed by its audio content, so visual edits never reload it) with range support, `GET /api/preview/picture` returns the small still of a saved film for the films list (204 when it cannot be drawn here), and `POST /api/preview/caption-widths` measures caption words in the font that draws them. One preview engine (and one native worker) serves the whole server process and is removed when it exits.
+ * File Description: The Studio's native preview routes. `POST /api/preview/session` opens a preview session of the film as the editor shows it (or answers why the native renderer cannot draw it yet), `GET /api/preview/frame` returns one frame as PNG (lossless, the export's pixels) or a scaled JPEG with the drawn caption cards in the `X-Aideos-Frame` header, `GET /api/preview/frames` draws a run of frames in parallel for playback (a 4-byte length, a JSON index, then the images back to back), `GET /api/preview/audio` streams a session's mixed soundtrack (keyed by its audio content, so visual edits never reload it) with range support, `GET /api/preview/picture` returns the small still of a saved film for the films list (204 when it cannot be drawn here), only to the Studio on the owner's own machine, and `POST /api/preview/caption-widths` measures caption words in the font that draws them. One preview engine (and one native worker) serves the whole server process and is removed when it exits.
  * Inputs and outputs: an HTTP request on /api/preview/* -> JSON, image bytes or audio bytes; any other URL -> false (not handled).
  * Used by: editor/vite.config.ts (the Studio server's API middleware, local and hosted).
  */
@@ -13,6 +13,7 @@ import { PreviewWorkerRefusal } from "./previewWorker";
 import { filmPicture } from "./filmPicture";
 import { readStoredFilm } from "../pipeline/filmStore";
 import { FILM_ID } from "../pipeline/generatedFiles";
+import { isLocalStudioPage } from "../studioApiGuard";
 
 /** What the routes borrow from the Studio server. */
 export interface PreviewRouteDeps {
@@ -137,6 +138,11 @@ export function handlePreviewRoute(req: IncomingMessage, res: ServerResponse, ur
   }
 
   if (url === "/api/preview/picture" && req.method === "GET") {
+    // It draws any saved film by its name, so a visitor of a hosted, read-only Studio may not ask.
+    if (!isLocalStudioPage(req)) {
+      deps.sendJson(res, 403, { error: "Pictures of films are drawn only in the Studio on your own machine." });
+      return true;
+    }
     const id = params.get("film") ?? "";
     if (!FILM_ID.test(id)) {
       deps.sendJson(res, 400, { error: "Expected the id of a film" });
