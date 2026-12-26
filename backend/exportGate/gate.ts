@@ -35,13 +35,13 @@ export interface GateFacts {
   quiet?: ReadonlyArray<{ timeSec: number; why: string }>;
   /** What the delivery rules (music, end card, ground, signed evidence) say is missing. */
   delivery: Known<string[]>;
-  /** Parts the owner switched off for this film in its production controls. */
-  switchedOff: { cta?: string; sfx?: string };
+  /** Rules this film's settings switch off, each with the reason shown in the report. `tempo` covers the opening, the pace and a sound on every change. */
+  switchedOff: { cta?: string; sfx?: string; tempo?: string };
 }
 
 export type GateCheckKey = "spoken-cta" | "opening" | "pace" | "sound-effects" | "delivery";
 
-/** `not_checked` is never a pass. `switched_off` is the owner's own production control, shown but not held against the film. */
+/** `not_checked` is never a pass. `switched_off` is a rule this film's settings do not ask for, shown but not held against the film. */
 export type GateStatus = "pass" | "fail" | "not_checked" | "switched_off";
 
 export interface GateCheck {
@@ -220,10 +220,20 @@ export function silentMusicGap(sound: StemLevels): string[] {
   return stemSounds(sound.musicDb) ? [] : ["No music can be heard anywhere in the video: add a score."];
 }
 
-// Holds one export to every rule.
+/** The rules of a quick film: they hold only where the channel or the film asks for that tempo. */
+const QUICK_CHECKS = [
+  { key: "opening", name: "First 3 seconds", check: opening },
+  { key: "pace", name: "Pace", check: pace },
+  { key: "sound-effects", name: "Sound effects", check: soundEffects },
+] as const;
+
+// Holds one export to every rule its film asks for.
 export function evaluateExportGate(facts: GateFacts): GateReport {
   const moments = "value" in facts.events ? visualMoments(facts.events.value) : null;
-  const checks = [spokenCta(facts), opening(facts, moments), pace(facts, moments), soundEffects(facts, moments), delivery(facts)];
+  const tempo = facts.switchedOff.tempo;
+  const quick = tempo ? QUICK_CHECKS.map(({ key, name }): GateCheck => ({ key, name, status: "switched_off", failures: [], notChecked: [], detail: tempo }))
+    : QUICK_CHECKS.map(({ check }) => check(facts, moments));
+  const checks = [spokenCta(facts), ...quick, delivery(facts)];
   return {
     schema: "aideos.export-gate/1", subject: facts.subject, format: facts.format, direction: facts.direction,
     finished: checks.every((check) => check.status === "pass" || check.status === "switched_off"), checks,

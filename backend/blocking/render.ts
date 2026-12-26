@@ -66,12 +66,9 @@ export interface BlockingRenderResult {
   film: string;
   /** Absolute path of the render folder. */
   dir: string;
-  /** The folder relative to the film package. */
-  relativeDir: string;
   sceneHash: string;
   outputHash: string;
   manifestFile: string;
-  sceneFile: string;
   /** One start/reference frame per shot, absolute paths. */
   references: Array<{ shotId: string; file: string; sha256: string }>;
   /** Frames of the PNG sequence across all shots. */
@@ -228,11 +225,9 @@ export async function renderBlockingScene(raw: unknown, options: BlockingRenderO
     return {
       film: options.film,
       dir: finalDir,
-      relativeDir,
       sceneHash: hash,
       outputHash: total,
       manifestFile: path.join(finalDir, "manifest.json"),
-      sceneFile: path.join(finalDir, "scene.json"),
       references: shots.map((s) => ({ shotId: s.id, file: path.join(pkg, s.reference.file), sha256: s.reference.sha256 })),
       sequenceFrameCount: shots.reduce((sum, s) => sum + s.frames.count, 0),
       manifest,

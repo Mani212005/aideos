@@ -12,7 +12,7 @@ import { directoryBytes, type ObjectStore, type LocalCache } from "./contentStor
 import { collectGarbage } from "./gc";
 import { attemptDirName, createJanitor } from "./janitor";
 import type { CompleteOutcome, FailOutcome, LeasedTask, TaskQueue, TaskRecord, TaskResult } from "./queue";
-import { freeDiskBytes, freeMemoryBytes, processTreeRssBytes, type StatFs } from "./resources";
+import { freeDiskBytes, processTreeRssBytes, type StatFs } from "./resources";
 import { inputDigests, type Digest } from "./taskSpec";
 
 const GIB = 1024 ** 3;
@@ -142,7 +142,7 @@ export function createWorker(options: WorkerOptions) {
   const reserve = options.diskReserveBytes ?? RENDER_RESERVE_BYTES;
   const price = options.pricePerHourUsd ?? DEFAULT_PRICE_PER_HOUR_USD;
   const diskPauseMs = options.diskPauseMs ?? 10_000;
-  const freeMemory = options.freeMemory ?? freeMemoryBytes;
+  const freeMemory = options.freeMemory ?? os.freemem;
   const sampleMemory = options.sampleMemory ?? (() => processTreeRssBytes());
   const workerDir = path.join(workRoot, id);
   const maintenance = store.maintenance;
