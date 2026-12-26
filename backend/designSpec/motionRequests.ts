@@ -160,7 +160,7 @@ export async function requestMotion(film: Film, shotId: string, prompt: string, 
   };
   writeDesignBrief(film.id);
   // The request is open before the agent is asked, so the agent's builds carry its id.
-  openBuildRequest(film.id, "motion", id);
+  openBuildRequest(film.id, id);
   const dispatch = await (options.dispatch ?? dispatchTask)({
     eventType: "design_film",
     filmId: film.id,

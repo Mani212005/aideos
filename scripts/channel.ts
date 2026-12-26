@@ -10,8 +10,7 @@ import { channelBanner, releaseChannel } from "../backend/releaseChannel";
 
 const info = releaseChannel(process.argv[2]);
 const field = process.argv[3];
-if (field === "port") process.stdout.write(String(info.port));
-else if (field === "version") console.log(info.description);
+if (field === "version") console.log(info.description);
 else if (field === "which") console.log(`${info.label}: ${info.root}`);
 else {
   console.error(channelBanner(info, environment.NO_COLOR !== undefined));

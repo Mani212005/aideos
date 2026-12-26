@@ -13,9 +13,10 @@ import { loadAudioLibrary } from "./audioLibrary/library";
 import { allowsClusteredSfx, deliveryGaps } from "./deliveryGate";
 import { assertVideoDeliverable, groundGaps } from "./deliveryGround";
 import { checkSoundtrack } from "./designCheck/soundtrack";
-import { EXAMPLE_CINEMA_LOOK_PLAN, renderLookBrief } from "./lookPlan/brief";
+import { renderLookBrief } from "./lookPlan/brief";
 import { checkLookPlan } from "./lookPlan/check";
 import { renderLookMd } from "./lookPlan/render";
+import { parseLookPlan, type LookPlan } from "./lookPlan/schema";
 import { loadFixtureFilm } from "./testSupport/fixtureFilms";
 
 // Builds a minimal scored film on a flat theme so direction controls whether single-textured-ground applies.
@@ -116,26 +117,24 @@ test("cinema soundtrack check: allows closely timed authored SFX clusters while 
 test("cinema look brief and checker: generates cinema-native brief and permits non-wide cinema camera openings", () => {
   const cinemaFilm = baseScoredFilm({ direction: "cinema" });
   const cinemaBrief = renderLookBrief(cinemaFilm);
-  assert.match(cinemaBrief, /# Cinema Look Brief:/);
-  assert.match(cinemaBrief, /Visual metaphor per shot/);
-  assert.match(cinemaBrief, /Chromatic rhythm/);
-  assert.match(cinemaBrief, /Typography hierarchy/);
-  assert.match(cinemaBrief, /Tactile materiality/);
-  assert.match(cinemaBrief, /Optical polish/);
-  assert.match(cinemaBrief, /Shot-to-shot editorial bridges/);
-  assert.ok(!cinemaBrief.includes("Never clear or jump between disconnected stages"));
+  assert.match(cinemaBrief, /cut from shots: set `film\.direction` to `"cinema"`/);
+  assert.doesNotMatch(renderLookBrief(baseScoredFilm()), /cut from shots/);
 
-  // Canvas brief stays untouched
-  const canvasBrief = renderLookBrief(baseScoredFilm());
-  assert.match(canvasBrief, /# Look Brief:/);
-  assert.match(canvasBrief, /The 6 Look Questions to Answer/);
-
-  // EXAMPLE_CINEMA_LOOK_PLAN passes checkLookPlan even with macro start and close-up end
-  const report = checkLookPlan(EXAMPLE_CINEMA_LOOK_PLAN, "cinema-test");
+  const plan: LookPlan = parseLookPlan({
+    schema: "aideos.look/1",
+    decidedBy: { agent: "test", model: "test", at: "2026-12-19T12:00:00Z" },
+    film: {
+      mode: "scene", direction: "cinema", stage: "a tabletop", chromaticRhythm: "warm, then dark",
+      camera: [{ at: "beat-01", pose: "tight macro on the socket", why: "open on the hook" }],
+      palette: { bg: "#0A0A0B", accent: "#FF6B00" }, captions: { position: "bottom" },
+    },
+    shots: [{ id: "beat-01", cue: "swap", why: "the swap is the claim", editorialBridge: "cut on the upward pull" }],
+  });
+  const report = checkLookPlan(plan, "cinema-test");
   assert.equal(report.ok, true, JSON.stringify(report.findings));
 
-  // Rendering LOOK.md for cinema includes direction, chromatic rhythm, materiality, optical polish and editorial bridges
-  const md = renderLookMd(EXAMPLE_CINEMA_LOOK_PLAN as Parameters<typeof renderLookMd>[0], "Cinema Test");
+  // LOOK.md of a saved cinema plan keeps its direction, colour and bridge notes.
+  const md = renderLookMd(plan, "Cinema Test");
   assert.match(md, /\*\*Direction\*\*: `cinema`/);
   assert.match(md, /\*\*Chromatic Rhythm\*\*:/);
   assert.match(md, /bridge:/);

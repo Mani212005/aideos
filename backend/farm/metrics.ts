@@ -6,7 +6,7 @@
 
 import { directoryBytes, type ContentStore } from "./contentStore";
 import type { Distribution, QueueMetrics, TaskQueue } from "./queue";
-import { freeDiskBytes, type StatFs } from "./resources";
+import { freeDiskBytes } from "./resources";
 
 export interface FarmMetrics extends QueueMetrics {
   freeDiskBytes: number;
@@ -17,16 +17,16 @@ export interface FarmMetrics extends QueueMetrics {
 }
 
 /** Reads the queue metrics and the host facts. */
-export async function farmMetrics(input: { queue: TaskQueue; store: ContentStore; cacheDir?: string; workRoot: string; statfs?: StatFs }): Promise<FarmMetrics> {
+export async function farmMetrics(input: { queue: TaskQueue; store: ContentStore; cacheDir: string; workRoot: string }): Promise<FarmMetrics> {
   const queue = await input.queue.metrics();
   const objects = input.store.list();
   return {
     ...queue,
-    freeDiskBytes: freeDiskBytes(input.workRoot, input.statfs),
+    freeDiskBytes: freeDiskBytes(input.workRoot),
     workRootBytes: directoryBytes(input.workRoot),
     storeBytes: objects.reduce((sum, o) => sum + o.size, 0),
     storeObjects: objects.length,
-    cacheBytes: input.cacheDir ? directoryBytes(input.cacheDir) : 0,
+    cacheBytes: directoryBytes(input.cacheDir),
   };
 }
 

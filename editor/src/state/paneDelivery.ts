@@ -11,7 +11,6 @@ export interface PaneDeliveryView {
   agent: string;
   state: "queued" | "sending" | "sent" | "failed";
   duplicate: boolean;
-  verified: boolean;
   error?: string;
 }
 
