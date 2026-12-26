@@ -142,7 +142,7 @@ export function stageTimeline(film: Film, format: DeliveryFormat, options: { com
       const before = geometryAt && geometryAt.frame === f ? geometryAt.key : JSON.stringify(visibleParts(f));
       const afterParts = visibleParts(n), after = JSON.stringify(afterParts);
       geometryAt = { frame: n, key: after };
-      moving = (before !== "[]" || after !== "[]") && before !== after;
+      moving = before !== after;
     }
     const state: StageState = { segment: "story", motion: moving ? "moving" : "holding" };
     const last = spans[spans.length - 1];

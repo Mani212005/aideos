@@ -139,8 +139,7 @@ function describeRun(record: RunRecord, eventLimit: number) {
 }
 
 /** The few task fields an agent needs back after claiming or completing (the full context is large). */
-function taskSummary(task: { id: string; status: string; eventType: string; filmId: string; claimedAt?: string; completedAt?: string } | null | undefined) {
-  if (!task) return task;
+function taskSummary(task: { id: string; status: string; eventType: string; filmId: string; claimedAt?: string; completedAt?: string }) {
   return { id: task.id, status: task.status, eventType: task.eventType, filmId: task.filmId, claimedAt: task.claimedAt, completedAt: task.completedAt };
 }
 
@@ -390,11 +389,11 @@ export function createMcpServer(options: McpServerOptions = {}): McpServer {
       title: "Read a film manifest",
       description: "Return the validated film manifest for a package: chapters, canvas nodes, and every shot with its narration.",
       inputSchema: {
-        slug: z.string().regex(/^[a-z0-9-]+$/).describe("The package slug under videos/."),
+        slug: z.string().regex(FILM_ID).describe("The package slug under videos/."),
       },
     },
     async ({ slug }) => {
-      const film = FILM_ID.test(slug) ? readFilm(slug) : null;
+      const film = readFilm(slug);
       if (!film) return jsonResult({ error: `no film found for "${slug}"`, videosDir: path.relative(ROOT, VIDEOS_DIR) });
       return jsonResult(film);
     },

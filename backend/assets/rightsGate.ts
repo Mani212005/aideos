@@ -88,7 +88,7 @@ export function findAssetUses(film: unknown, filmSlug: string): AssetUse[] {
     if (typeof value === "string") {
       const match = ASSET_PATH.exec(value);
       if (match) {
-        const slug = match[1] && isSafeId(match[1]) ? match[1] : filmSlug;
+        const slug = match[1] ?? filmSlug;
         uses.push({ assetId: match[2], slug, src: value, where, shotId, ...span(holder ?? {}) });
       } else if (BARE_ID.test(value) && packageHasAsset(filmSlug, value)) {
         uses.push({ assetId: value, slug: filmSlug, src: null, where, shotId, ...span(holder ?? {}) });

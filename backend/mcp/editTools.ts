@@ -20,7 +20,7 @@ import { FILM_ID, StaleFilmError, changeFilm, readStoredFilm, ROOT, VIDEOS_DIR, 
 import { assertLayeredAssetsExist, layeredMediaSources } from "../timeline/layerAssetCheck";
 import { readTranscriptWords } from "../transcribe";
 
-const slugSchema = z.string().regex(/^[a-z0-9-]+$/).describe("The package slug under videos/.");
+const slugSchema = z.string().regex(FILM_ID).describe("The package slug under videos/.");
 
 // Wraps a JSON payload in the content shape MCP tool results use.
 function jsonResult(payload: unknown) {
@@ -65,7 +65,7 @@ export function registerEditTools(server: McpServer): void {
       inputSchema: { slug: slugSchema },
     },
     async ({ slug }) => {
-      const stored = FILM_ID.test(slug) ? readStoredFilm(slug) : null;
+      const stored = readStoredFilm(slug);
       if (!stored) return jsonResult({ error: `no film found for "${slug}"` });
       rememberPlanned(slug, stored);
       const { context, warnings } = editContextOf(stored.film, slug);
@@ -101,7 +101,7 @@ export function registerEditTools(server: McpServer): void {
       },
     },
     async ({ slug, rev, request, plan, ops, dryRun = false }) => {
-      if (!FILM_ID.test(slug) || !readStoredFilm(slug)) return jsonResult({ error: `no film found for "${slug}"`, videosDir: path.relative(ROOT, VIDEOS_DIR) });
+      if (!readStoredFilm(slug)) return jsonResult({ error: `no film found for "${slug}"`, videosDir: path.relative(ROOT, VIDEOS_DIR) });
       const stored = plannedFilms.get(`${slug}@${rev}`);
       if (!stored) return jsonResult({ slug, applied: false, error: "This rev is not one aideos_edit_context gave lately. Call it again and plan the steps on what it returns." });
       const { context, warnings } = editContextOf(stored.film, slug);
