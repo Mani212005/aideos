@@ -96,7 +96,7 @@ export function readConfig(slug: string): AllCheckConfig {
 }
 
 // The highest round number that has a folder, or 0.
-export function latestRound(slug: string): number {
+function latestRound(slug: string): number {
   const dir = allCheckDir(slug);
   if (!fs.existsSync(dir)) return 0;
   return fs
