@@ -1056,7 +1056,9 @@ describe("ConnectionManager and routes", () => {
       });
       await manager.list();
       assert.equal(await manager.validateChoice("claude", "claude-opus-5", "high"), null);
-      assert.match((await manager.validateChoice("claude", "unknown-model")) ?? "", /does not offer model/i);
+      // Point 1: unknown full model id passes through so typed model names keep working.
+      assert.equal(await manager.validateChoice("claude", "claude-sonnet-4-5-20250929"), null);
+      assert.equal(await manager.validateChoice("claude", "claude-sonnet-4-5-20250929", "high"), null);
       assert.match((await manager.validateChoice("claude", "claude-haiku-4-5-20251001", "high")) ?? "", /does not offer thinking level/i);
       assert.equal(await manager.validateChoice("codex", "any-model", "high"), null);
 
@@ -1070,16 +1072,20 @@ describe("ConnectionManager and routes", () => {
       assert.equal(r2.status().model, "claude-opus-5");
       assert.equal(r2.status().effort, "high");
 
-      // acpDriver sets thought_level via session/set_config_option
+      // acpDriver sets thought_level using the updated configOptions returned after changing the model (Point 2).
       const setLog = path.join(dir, "acp-set.log");
       fs.writeFileSync(
         path.join(dir, "agy"),
         `#!/usr/bin/env node
 const fs = require("node:fs");
 if (process.argv[2] === "--version") { console.log("1.6.4"); process.exit(0); }
-const cfg = [
-  { id: "model", category: "model", type: "select", currentValue: "gemini-helium", options: [{ value: "gemini-helium", name: "Gemini Helium" }] },
+const cfgModelA = [
+  { id: "model", category: "model", type: "select", currentValue: "gemini-helium", options: [{ value: "gemini-helium", name: "Gemini Helium" }, { value: "gemini-4-hydrogen", name: "Gemini Hydrogen" }] },
   { id: "thought_level", category: "thought_level", type: "select", currentValue: "low", options: [{ value: "low", name: "Low" }, { value: "high", name: "High" }] },
+];
+const cfgModelB = [
+  { id: "model", category: "model", type: "select", currentValue: "gemini-4-hydrogen", options: [{ value: "gemini-helium", name: "Gemini Helium" }, { value: "gemini-4-hydrogen", name: "Gemini Hydrogen" }] },
+  { id: "thought_level", category: "thought_level", type: "select", currentValue: "minimal", options: [{ value: "minimal", name: "Minimal" }, { value: "max", name: "Max" }] },
 ];
 let buf = "";
 process.stdin.on("data", (d) => {
@@ -1089,10 +1095,11 @@ process.stdin.on("data", (d) => {
     if (!line.trim()) continue;
     const msg = JSON.parse(line);
     if (msg.method === "initialize") console.log(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: { protocolVersion: 1, agentCapabilities: { mcpCapabilities: { http: true } } } }));
-    else if (msg.method === "session/new") console.log(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: { sessionId: "s1", configOptions: cfg } }));
+    else if (msg.method === "session/new") console.log(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: { sessionId: "s1", configOptions: cfgModelA } }));
     else if (msg.method === "session/set_config_option") {
       fs.appendFileSync(${JSON.stringify(setLog)}, JSON.stringify(msg.params) + "\\n");
-      console.log(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: { configOptions: cfg } }));
+      const next = msg.params.configId === "model" && msg.params.value === "gemini-4-hydrogen" ? cfgModelB : cfgModelA;
+      console.log(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: { configOptions: next } }));
     } else if (msg.method === "session/prompt") {
       console.log(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: { stopReason: "end_turn" } }));
     }
@@ -1107,8 +1114,8 @@ process.stdin.on("data", (d) => {
           prompt: "hi",
           mcpUrl: "http://127.0.0.1:1/api/mcp",
           scratch: dir,
-          model: "gemini-helium",
-          effort: "high",
+          model: "gemini-4-hydrogen",
+          effort: "max",
           env: { PATH: `${dir}:${process.env.PATH}` },
           timeoutMs: 5000,
           killGraceMs: 500,
@@ -1120,7 +1127,8 @@ process.stdin.on("data", (d) => {
       );
       assert.equal(outcome.ok, true, outcome.output);
       const logged = fs.readFileSync(setLog, "utf8");
-      assert.match(logged, /"configId":"thought_level","value":"high"/);
+      assert.match(logged, /"configId":"model","value":"gemini-4-hydrogen"/);
+      assert.match(logged, /"configId":"thought_level","value":"max"/);
     });
   });
 });

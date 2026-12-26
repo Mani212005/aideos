@@ -248,14 +248,18 @@ export class ConnectionManager {
     return first ? { agent: first.id } : {};
   }
 
-  /** Checks whether a requested model and thinking level match what the maker's probe found. Returns a plain refusal or null when valid. */
+  /**
+   * Checks a requested model and thinking level against what the probe found.
+   * Unknown typed model ids (such as full model ids not listed in short aliases) pass through so the maker itself decides.
+   * Only refuses a thinking level that a known model (or, when no model is given, any probed model) does not offer.
+   */
   async validateChoice(agent: AgentId, model?: string, effort?: string): Promise<string | null> {
     if (!model && !effort) return null;
     const entry = this.cache.get(agent) ?? (await this.check(agent));
     if (entry.models.length === 0) return null;
     if (model) {
       const found = entry.models.find((m) => m.id === model);
-      if (!found) return `${CONNECTION_LABEL[agent]} does not offer model "${model}".`;
+      if (!found) return null;
       if (effort && !found.efforts.includes(effort)) {
         return `${CONNECTION_LABEL[agent]} does not offer thinking level "${effort}" for ${found.name}.`;
       }
