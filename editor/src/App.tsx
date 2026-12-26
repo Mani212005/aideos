@@ -273,6 +273,8 @@ function Studio({ stage, setStage }: { stage: View | null; setStage: (view: View
   const agent = useAgentStatus(agentSheetOpen, updateAccess);
   const [connecting, setConnecting] = useState(false);
   const makers = useConnections(!readOnly, connecting, () => void agent.refresh());
+  // Until the server has looked at the makers nobody can say that none is connected.
+  const looking = !agent.status?.chatAgent && !makers.problem && (makers.connections === null || makers.connections.some(({ checking }) => checking));
   // A new owner meets the makers once, on the page where films begin; later says no without choosing.
   const [later, setLater] = useState(false);
   const firstStart = makers.first && !later && stage === "films" && !readOnly;
@@ -571,7 +573,7 @@ function Studio({ stage, setStage }: { stage: View | null; setStage: (view: View
               <FilmChat
                 chat={chat}
                 comments={comments}
-                status={agent.status}
+                status={looking ? null : agent.status}
                 film={{
                   id: film.id,
                   label: `At ${clock(atSec)}${scene ? `, scene ${scene}` : ""}`,

@@ -7,7 +7,7 @@
 import type { ReactNode } from "react";
 import { Check, ExternalLink } from "lucide-react";
 import { Button, Skeleton, Spinner, cn } from "../ui";
-import type { AgentId, Connection } from "./contract";
+import type { AgentId, Connection } from "../../../../backend/agentRun/connectionTypes";
 import { SmallChoice } from "./SmallChoice";
 import { stateWords } from "./teamWords";
 import { TeamFrame } from "./TeamFrame";
@@ -24,7 +24,7 @@ const TONE: Record<Connection["state"], string> = {
 /** How Claude can be paid. The key names its price, so nobody chooses it by mistake. */
 const PAID = [{ value: "plan", label: "Your plan" }, { value: "key", label: "API key, paid per use" }] as const;
 
-export interface ConnectProps {
+interface ConnectProps {
   /** Null until the Studio has looked. */
   connections: Connection[] | null;
   /** What did not work, in one sentence. */

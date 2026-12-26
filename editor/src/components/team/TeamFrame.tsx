@@ -1,14 +1,14 @@
 /**
- * File Description: The frame of the two screens about the owner's agents, Connect and Team: a title with one sentence, the content, and one next step. The top stays where it is and the height follows the content.
+ * File Description: The frame of the screens about the owner's agents: a title with one sentence, the content, and one next step. The top stays where it is and the height follows the content.
  * Inputs and outputs: title, sentence, content and the buttons at the foot -> a window over the Studio, or the whole page at the very first start.
- * Used by: editor/src/components/team/Connect.tsx, editor/src/components/team/TeamBoard.tsx.
+ * Used by: editor/src/components/team/Connect.tsx.
  */
 
 import { useEffect, useRef, type KeyboardEvent, type ReactNode } from "react";
 import { X } from "lucide-react";
 import { Button, cn } from "../ui";
 
-export interface TeamFrameProps {
+interface TeamFrameProps {
   title: string;
   about: string;
   children: ReactNode;

@@ -396,7 +396,7 @@ export function resendMessage(filmId: string, messageId: string, agent: AgentRun
 // The runner, when an agent is there to take a message (or async cold-start decision will resolve it in pump()).
 function ready(runner: AgentRunner): AgentRunner {
   if (runner.chatAgent() || runner.hasAsyncDecide()) return runner;
-  throw new ChatRefusal(409, runner.installed().length ? "No agent is chosen. Choose one at the top of this panel." : "Claude Code is not installed on this Mac. Install it from claude.com/claude-code, sign in once, then send this again.");
+  throw new ChatRefusal(409, "Nobody is connected who could work on the film. Connect a subscription at the top of this panel, then send this again.");
 }
 
 // Hands a stored message to the agent, or marks it as failed when none could take it.

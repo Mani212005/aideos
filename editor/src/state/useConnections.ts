@@ -5,7 +5,7 @@
  */
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { AgentId, Connection } from "../components/team/contract";
+import type { AgentId, Connection } from "../../../backend/agentRun/connectionTypes";
 
 /** How often a maker that is looked at or signed in to is read (ms): soon enough to feel like it happens by itself. */
 const BUSY_POLL_MS = 1_500;
@@ -20,7 +20,7 @@ interface Answer {
   error?: string;
 }
 
-export interface ConnectionsApi {
+interface ConnectionsApi {
   /** Null until the first answer. */
   connections: Connection[] | null;
   problem: string | null;
