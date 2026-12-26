@@ -34,23 +34,11 @@ export const MAX_FILES_THRESHOLD: number;
 /** Checks whether a changed file can safely skip the journeys test suite. */
 export function isJourneysSkippable(file: string): boolean;
 
-/** Checks whether a changed file touches render code. */
-export function isRenderFile(file: string): boolean;
-
 /** Checks whether a changed file touches stage or scene code. */
 export function isStageFile(file: string): boolean;
 
-/** Checks whether a changed file touches golden regression code or reference frames. */
-export function isGoldenFile(file: string): boolean;
-
 /** Checks whether a changed file touches GitHub Actions workflow files. */
 export function isWorkflowFile(file: string): boolean;
-
-/** Checks whether a changed file touches dependencies or lockfiles. */
-export function isDependencyFile(file: string): boolean;
-
-/** Checks whether a changed file touches security-sensitive routes in editor/vite.config.ts. */
-export function isSecuritySensitiveFile(file: string): boolean;
 
 /** Checks whether a changed file is documentation-only. */
 export function isDocFile(file: string): boolean;

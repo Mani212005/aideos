@@ -6,6 +6,7 @@
  */
 
 import { CINEMA_LOOK_PRESETS } from "../../src/dl/cinemaPresets";
+import { STYLE_RECIPES } from "../../src/styleRecipes";
 import type { ToolCard } from "../../src/toolbox/card";
 import { DARKROOM_PRESETS } from "./darkroom/presets";
 import { cinemaAudioCueSchema, cinemaCameraMoveSchema } from "./schema";
@@ -14,19 +15,32 @@ import { cinemaAudioCueSchema, cinemaCameraMoveSchema } from "./schema";
 export const CINEMA_PRESET_CARDS: readonly ToolCard[] = CINEMA_LOOK_PRESETS.map((preset) => ({
   id: `ground/${preset.id}`, name: preset.name, does: `${preset.tagline}, changing from shot to shot.`,
   goodFor: preset.goodFor, notFor: preset.notFor,
-  use: "approve its style, then copy its palette into cinema/manifest.json; ground order: " + preset.groundSequence.join(", "),
-  reach: preset.id === "editorial-ivory" ? "by-hand" : "film", direction: "cinema",
-  ...(preset.id === "editorial-ivory" ? { limits: "The approval step does not offer it yet; pick it in the Studio's look test." } : {}),
+  use: `approve its style, then copy its palette into cinema/manifest.json; ground order: ${preset.groundSequence.join(", ")}`,
+  direction: "cinema", partOf: "ground/cinema-palettes",
+  ...(STYLE_RECIPES.some((recipe) => recipe.cinemaPreset === preset.id) ? { reach: "film" }
+    : { reach: "by-hand", limits: "The approval step does not offer it yet; pick it in the Studio's look test." }),
 }));
 
 /** One card per Darkroom finish. */
 export const DARKROOM_CARDS: readonly ToolCard[] = Object.values(DARKROOM_PRESETS).map((preset) => ({
   id: `light/${preset.id}`, name: `${preset.name} finish`, does: preset.description,
   goodFor: preset.goodFor, notFor: preset.notFor,
-  use: "applyDarkroomPass in backend/cinema/darkroom; no film render calls it yet", reach: "none",
+  use: "applyDarkroomPass in backend/cinema/darkroom; no film render calls it yet", reach: "none", partOf: "light/darkroom",
 }));
 
 export const CINEMA_CARDS: readonly ToolCard[] = [
+  {
+    id: "ground/cinema-palettes", name: "Ready Cinema palettes",
+    does: "Tested colour sets where the ground changes from shot to shot.",
+    goodFor: "a bold film that turns with its colours", notFor: "a subject with colours of its own",
+    use: "approve the style that has it, then copy its palette into cinema/manifest.json", reach: "film", direction: "cinema",
+  },
+  {
+    id: "light/darkroom", name: "Darkroom finishes",
+    does: "Finishes the whole picture with grain, warmth, paper or chalk.",
+    goodFor: "one mood over a whole film", notFor: "hiding a weak picture",
+    use: "applyDarkroomPass in backend/cinema/darkroom; no film render calls it yet", reach: "none",
+  },
   {
     id: "ground/own-palette", name: "Your own Cinema palette",
     does: "Named colours you invent, one ground per shot.",

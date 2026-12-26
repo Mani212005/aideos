@@ -5,7 +5,7 @@
  * range trimming, splitting, moving clips, clip speed, volume, lane mute/hide, accent, theme,
  * and segment reordering.
  * Inputs and outputs: raw edit operation JSON -> Zod validated EditOp and EditProgram objects.
- * Used by: backend/editPlanner/validator.ts, backend/editPlanner/interpreter.ts.
+ * Used by: backend/editPlanner/validator.ts, backend/editPlanner/interpreter.ts, backend/mcp/editTools.ts.
  */
 
 import { captionPlacementSchema } from "../../src/dl/schema";
