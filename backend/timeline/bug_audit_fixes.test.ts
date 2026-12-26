@@ -37,7 +37,7 @@ import {
 import {
   easeExpo,
 } from "../../src/dl/motion";
-import type { Film, Shot, AudioClip } from "../../src/dl/schema";
+import type { Film, Shot } from "../../src/dl/schema";
 import type { LayeredFilm } from "../../src/dl/layeredSchema";
 
 // Creates a typed Shot fixture with required defaults.
@@ -165,32 +165,6 @@ test("Finding 4: resolveLayerCollisions cascades downstream clips without overla
   assert.ok(rc3.position >= rc2.position + (rc2.end - rc2.start));
 });
 
-test("Finding 6: Left edge audio trim clamps start to non-negative numbers", () => {
-  const ac: AudioClip = {
-    id: "clip-vo",
-    src: "voiceover.wav",
-    position: 5,
-    start: 1,
-    end: 10,
-    volume: 1,
-    channel: "voiceover",
-  };
-
-  // Attempt to drag left by -4s (newPos = 1s, delta = -4s)
-  const newPos = 1;
-  const rawDelta = newPos - ac.position; // -4
-  const delta = Math.max(-ac.start, rawDelta); // max(-1, -4) = -1
-  const updated = {
-    ...ac,
-    position: ac.position + delta,
-    start: ac.start + delta,
-  };
-
-  assert.equal(updated.start, 0);
-  assert.equal(updated.position, 4);
-  assert.ok(updated.start >= 0);
-});
-
 // Finding 7: Subtitle generator respects shot positions and avoids drifting into gaps.
 test("Finding 7: generateWordsFromFilm calculates word timestamps using explicit shot positions", () => {
   const film = createTestFilm([
@@ -300,48 +274,6 @@ test("Finding 11: closeAudioGapWithDependencies avoids stacking overlapping clip
   assert.ok(c3.position >= c2.position + (c2.end - c2.start), "Clip 3 must not overlap Clip 2");
 });
 
-test("Finding 12: Speed-adjusted audio clip calculates split offsets in source time domain", () => {
-  const speed = 1.5;
-  const targetAudio: AudioClip = {
-    id: "ac-fast",
-    src: "vo.wav",
-    position: 2.0,
-    start: 0,
-    end: 6.0, // 6s source = 4s timeline at 1.5x
-    speed: 1.5,
-    volume: 1,
-    channel: "voiceover",
-  };
-
-  const playheadSec = 4.0; // 2.0s into the clip on the timeline
-  const splitOffsetTimeline = playheadSec - targetAudio.position; // 2.0s
-  const splitOffsetSource = splitOffsetTimeline * speed; // 3.0s
-
-  const leftClip: AudioClip = {
-    ...targetAudio,
-    id: `${targetAudio.id}-part1`,
-    position: targetAudio.position,
-    start: targetAudio.start,
-    end: Number((targetAudio.start + splitOffsetSource).toFixed(3)),
-  };
-
-  const rightClip: AudioClip = {
-    ...targetAudio,
-    id: `${targetAudio.id}-part2`,
-    position: playheadSec,
-    start: Number((targetAudio.start + splitOffsetSource).toFixed(3)),
-    end: targetAudio.end,
-  };
-
-  assert.equal(leftClip.end, 3.0);
-  assert.equal(rightClip.start, 3.0);
-  assert.equal(rightClip.end, 6.0);
-  const leftTimelineDur = (leftClip.end - leftClip.start) / speed;
-  const rightTimelineDur = (rightClip.end - rightClip.start) / speed;
-  assert.equal(leftTimelineDur, 2.0);
-  assert.equal(rightTimelineDur, 2.0);
-});
-
 test("Finding 13: validateFilm accounts for voiceover.speed in duration sum validation", () => {
   const film = createTestFilm([
     { id: "s1", ch: "ch1", position: 0, startSec: 0, dur: 24, stage: "frame", look: "n1", move: "cut", blocks: [] },
@@ -355,15 +287,11 @@ test("Finding 13: validateFilm accounts for voiceover.speed in duration sum vali
   });
 });
 
-// Finding 14: Ease expo and camera drift clamp progress to [0, 1] during gaps.
-test("Finding 14: easeExpo and camera drift progress clamp negative values to 0", () => {
+// Finding 14: Ease expo clamps progress to [0, 1] during gaps.
+test("Finding 14: easeExpo clamps negative progress to 0", () => {
   // Negative progress before a shot starts
   const negativeProgress = -0.25;
-  const clampedProgress = Math.max(0, Math.min(1, negativeProgress));
   const eased = easeExpo(negativeProgress);
-  const drift = 1 + (1.04 - 1) * clampedProgress;
 
-  assert.equal(clampedProgress, 0);
   assert.equal(eased, 0);
-  assert.equal(drift, 1.0);
 });

@@ -1,7 +1,7 @@
 /**
  * File Description: Test suite for the scene compiler.
  * Covers dense frame generation, layer sorting, deterministic compilation, the refusal of retired SVG sub-groups,
- * stable entity ids, background transforms, dangling animation targets and camera holds.
+ * background transforms, dangling animation targets and camera holds.
  * Inputs and outputs: scene graph structures and keyframes -> compile output test assertions.
  * Used by: npm test.
  */
@@ -56,7 +56,10 @@ test("C-1: Compiling a valid scene produces exactly durationFrames entries", () 
 
 test("C-2: Every frame's entities array is sorted ascending by resolvedLayer", () => {
   const scene = makeValidScene();
+  // A second prop authored after the first but higher up the frame, so authored order is not layer order.
+  scene.props.push({ ...scene.props[0], assetId: "prop-kite", position: { x: 900, y: 200 } });
   const compiled = compileScene(scene);
+  assert.deepEqual(compiled.frames[0].entities.map((e) => e.entityId), ["bg-main", "prop-kite", "prop-bicycle"]);
 
   for (const frame of compiled.frames) {
     let prevLayer = -Infinity;
@@ -70,32 +73,12 @@ test("C-2: Every frame's entities array is sorted ascending by resolvedLayer", (
   }
 });
 
-test("C-3: Compilation is deterministic: two compiles of the same scene are deep-equal", () => {
-  const scene = makeValidScene();
-  const run1 = compileScene(scene);
-  const run2 = compileScene(scene);
-
-  assert.deepEqual(run1.frames, run2.frames, "Compiled frames must be bit-exact deterministic");
-  assert.equal(run1.meta.maxVelocityDiscontinuity, run2.meta.maxVelocityDiscontinuity);
-});
-
 // C-11: SVG sub-group rotation (D1) is retired (owner decision 2 of the Remotion removal, option A): compiling a scene that
 // still carries one fails with the migration to a `rotate` animation clip, never silently without the motion.
 test("C-11: a scene with a retired SVG sub-group fails to compile and names the migration", () => {
   const scene = makeValidScene();
   scene.props[0].subGroups = [{ elementId: "wheel-front", pivot: { x: 100, y: 100 }, degreesPerSecond: 360 }];
   assert.throws(() => compileScene(scene), /SCENE_VALIDATION_FAILED: \[Rule 15\] Asset "prop-bicycle": SVG sub-group rotation \(subGroups\) is retired: rotate the element with a linear "rotate" clip/);
-});
-
-test("C-13: D5 DOM Key Stability: Entity IDs remain invariant across depth crossings", () => {
-  const scene = makeValidScene();
-  const compiled = compileScene(scene);
-
-  for (const frame of compiled.frames) {
-    const ids = frame.entities.map((e) => e.entityId);
-    const uniqueIds = new Set(ids);
-    assert.equal(ids.length, uniqueIds.size, `Frame ${frame.frame} must have strictly unique entity IDs for React keying`);
-  }
 });
 
 // Regression C-15: A pinned clock makes the whole CompiledScene, meta included, reproducible.

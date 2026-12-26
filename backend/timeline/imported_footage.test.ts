@@ -1,6 +1,6 @@
 /**
  * File Description: Comprehensive Test Suite for Phase L-3 (Imported Footage & Video/Audio Linking).
- * Implements L3-1..L3-8 and named negative assertions:
+ * Implements L3-2..L3-8 and named negative assertions:
  * - Auto-splitting imported video into linked [video + audio] clips (U-6).
  * - Symmetrical movement of linked clips and independent placement after Unlink.
  * - Layer compositing rules (topmost wins: video covers animation, animation draws over video).
@@ -93,20 +93,6 @@ function createBaseLayeredFilm(): LayeredFilm {
   };
 }
 
-test("L3-1: Media asset specifies duration, dimensions, and type", () => {
-  const asset: MediaAssetInput = {
-    filename: "screen_recording.mov",
-    src: "media/screen_recording.mov",
-    type: "video",
-    duration: 12.5,
-    width: 1920,
-    height: 1080,
-  };
-  assert.equal(asset.type, "video");
-  assert.equal(asset.duration, 12.5);
-  assert.equal(asset.width, 1920);
-});
-
 test("L3-2: Importing a video splits into two linked clips [video + audio] cross-referenced symmetrically", () => {
   const film = createBaseLayeredFilm();
   const asset: MediaAssetInput = {
@@ -184,9 +170,6 @@ test("L3-4 & L3-5: Layer z-order determines composition priority (topmost layer 
   };
 
   const { film: imported } = importMediaAssetToLayeredFilm(film, asset, 0);
-
-  const layersByZ = [...imported.layers].sort((a, b) => a.number - b.number);
-  assert.ok(layersByZ[0].number <= layersByZ[1].number);
 
   // Video layer (number: 15) is above Animation layer (number: 10) by default
   const videoLayer = imported.layers.find((l) => l.id === "layer-video")!;
@@ -269,8 +252,6 @@ test("Phase L-3 Negative Case: Imported video creates kind='video' and kind='aud
   const vClip = imported.clips.find((c) => c.id === videoClipId)!;
   const aClip = imported.clips.find((c) => c.id === audioClipId)!;
 
-  assert.notEqual(vClip.kind, "subtitle");
-  assert.notEqual(vClip.kind, "text");
   assert.equal(vClip.kind, "video");
   assert.equal(aClip.kind, "audio");
 });
