@@ -45,7 +45,6 @@ export interface ClipBodyProps {
   durationSec: number;
   selected: boolean;
   locked: boolean;
-  muted: boolean;
   /** Render as the translucent original while its ghost is being dragged elsewhere. */
   dimmed?: boolean;
   /** Render as the drag ghost: dashed outline, no pointer events. */
@@ -68,7 +67,6 @@ export function ClipBody({
   durationSec,
   selected,
   locked,
-  muted,
   dimmed = false,
   ghost = false,
   waveformSrc,
@@ -108,7 +106,6 @@ export function ClipBody({
             : "cursor-grab active:cursor-grabbing",
         dimmed && "opacity-30",
         selected && !ghost && "z-20 ring-2 ring-select ring-offset-0",
-        muted && "nb-hatch",
       )}
       style={{ left: positionSec * pxPerSec, width, height: bodyHeight }}
       title={`${label}\n${positionSec.toFixed(2)}s to ${(positionSec + durationSec).toFixed(2)}s (${durationSec.toFixed(2)}s)`}
