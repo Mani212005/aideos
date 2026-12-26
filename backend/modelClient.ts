@@ -2,7 +2,7 @@
  * File Description: Google Gen AI (@google/genai) client helper for Gemini text and JSON prompts.
  * Provides authenticated client setup, generateText (with transient-error backoff retries), and
  * generateStructuredJson (fence stripping through backend/modelReply.ts and a 3-attempt parse retry loop without schema validation).
- * Inputs and outputs: prompts and Gemini model/temperature options -> parsed JSON or plain text from Google Gen AI.
+ * Inputs and outputs: prompts and Gemini temperature/system-instruction options -> parsed JSON or plain text from Google Gen AI.
  * Used by: backend/pipeline/director.ts, backend/pipeline/deviceData.ts, backend/editPlanner/planner.ts, backend/ideation/visualSelector.ts.
  */
 
@@ -32,13 +32,11 @@ export function isGoogleAiConfigured(): boolean {
 export async function generateStructuredJson<T>(
   prompt: string,
   options?: {
-    model?: string;
     systemInstruction?: string;
     temperature?: number;
   }
 ): Promise<T> {
   const ai = getGoogleAiClient();
-  const modelName = options?.model || DEFAULT_GEMINI_MODEL;
 
   const MAX_ATTEMPTS = 3;
   let lastError: unknown;
@@ -46,7 +44,7 @@ export async function generateStructuredJson<T>(
   for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
     try {
       const response = await ai.models.generateContent({
-        model: modelName,
+        model: DEFAULT_GEMINI_MODEL,
         contents: prompt,
         config: {
           responseMimeType: "application/json",
@@ -72,18 +70,16 @@ export async function generateStructuredJson<T>(
 export async function generateText(
   prompt: string,
   options?: {
-    model?: string;
     systemInstruction?: string;
     temperature?: number;
   }
 ): Promise<string> {
   const ai = getGoogleAiClient();
-  const modelName = options?.model || DEFAULT_GEMINI_MODEL;
 
   for (let attempt = 1; ; attempt++) {
     try {
       const response = await ai.models.generateContent({
-        model: modelName,
+        model: DEFAULT_GEMINI_MODEL,
         contents: prompt,
         config: {
           systemInstruction: options?.systemInstruction,

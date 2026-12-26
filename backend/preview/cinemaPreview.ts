@@ -11,15 +11,13 @@ import os from "node:os";
 import path from "node:path";
 import zlib from "node:zlib";
 import { CINEMA_LOOK_PRESETS, type CinemaLookPreset } from "../../src/dl/cinemaPresets";
-import { PORTRAIT_HUD_ZONES } from "../../src/dl/hudZones";
-import { filmDirection } from "../../src/dl/productionControls";
 import type { Film } from "../../src/dl/schema";
 import { buildCinemaAtlas, type BuiltAtlas } from "../cinema/craft/atlas";
 import { renderCinemaSoundtrack } from "../cinema/craft/audioSynth";
 import { loadCinemaSoundAssets } from "../cinema/craft/libraryAudio";
 import { evaluateHudSafety, type HudCheckSummary } from "../cinema/craft/hudOverlay";
 import { CinemaStageBuilder, type PackedFrame, type ScreenRect } from "../cinema/craft/math3d";
-import { ensureMetalBinary, resolveStageBackend, type CinemaRenderBackend } from "../cinema/craft/metalStage";
+import { ensureMetalBinary, resolveStageBackend } from "../cinema/craft/metalStage";
 import { renderFrameSoftware, type SoftwareAtlas } from "../cinema/craft/softwareStage";
 import { resolveCinemaTimeline, resolveFrameContext, type ResolvedCinemaTimeline } from "../cinema/cues";
 import {
@@ -248,9 +246,6 @@ class WarmMetalStageWorker {
 
 /** Open Cinema preview session stored in memory for scrubbing and playback. */
 interface CinemaSession {
-  id: string;
-  slug: string;
-  format: NativeFormat;
   manifest: CinemaManifest;
   timeline: ResolvedCinemaTimeline;
   scene: CinemaSceneProgram;
@@ -258,8 +253,6 @@ interface CinemaSession {
   atlasKey: string;
   previewWidth: number;
   previewHeight: number;
-  audioKey: string | null;
-  audioPath: string | null;
   captionRects: Record<string, ScreenRect>;
   focalRects: Record<string, ScreenRect>;
   hudCheck: HudCheckSummary;
@@ -285,8 +278,6 @@ export interface CinemaProjectSnapshot {
   available: boolean;
   slug: string;
   format: NativeFormat;
-  independent: boolean;
-  manifestPath: string;
   manifest: CinemaManifest | null;
   lookPreset: string | null;
   timeline: {
@@ -308,7 +299,6 @@ export interface CinemaProjectSnapshot {
       startFrame: number;
       endFrame: number;
       startCue: CinemaManifest["shots"][number]["startCue"];
-      captionY?: number;
     }>;
     captions: Array<{
       id: string;
@@ -327,9 +317,7 @@ export interface CinemaProjectSnapshot {
       pan: number;
     }>;
   } | null;
-  hudZones: typeof PORTRAIT_HUD_ZONES;
   hudCheck: HudCheckSummary | null;
-  lookPresets: readonly CinemaLookPreset[];
 }
 
 // Hashes a JSON-serializable object into a 32-character lowercase hex identifier.
@@ -344,7 +332,6 @@ function resolveManifestAndWords(
   film?: Film,
   manifestOverride?: unknown,
 ): {
-  independent: boolean;
   manifestPath: string;
   manifest: CinemaManifest;
   words: TimedWord[];
@@ -368,7 +355,6 @@ function resolveManifestAndWords(
   const wavPath = fs.existsSync(inputs.narrationWavPath) ? inputs.narrationWavPath : undefined;
   const prepared = prepareNarration(manifest, rawWords, wavPath);
   return {
-    independent: inputs.independent,
     manifestPath: inputs.manifestPath,
     manifest,
     words: prepared.words,
@@ -390,9 +376,8 @@ export function applyLookPresetToManifest(manifest: CinemaManifest, preset: Cine
 }
 
 // Creates a reusable Cinema preview engine managing warm Metal workers, sessions, audio stems, and shot clips.
-export function createCinemaPreviewEngine(options?: { backend?: CinemaRenderBackend }) {
+export function createCinemaPreviewEngine() {
   const rootDir = fs.mkdtempSync(path.join(os.tmpdir(), "aideos-cinema-preview-"));
-  const requestedBackend: CinemaRenderBackend = options?.backend ?? "auto";
   const sessions = new Map<string, CinemaSession>();
   const audioFiles = new Map<string, string>();
   const shotClips = new Map<string, string>();
@@ -418,9 +403,8 @@ export function createCinemaPreviewEngine(options?: { backend?: CinemaRenderBack
     atlasKey: string,
     width: number,
     height: number,
-  ): Promise<{ rgba: Buffer; backend: "metal" | "software"; renderMs: number }> => {
-    const t0 = performance.now();
-    const backend = resolveStageBackend(requestedBackend);
+  ): Promise<{ rgba: Buffer; backend: "metal" | "software" }> => {
+    const backend = resolveStageBackend();
     if (backend === "software") {
       let swAtlas = softwareAtlases.get(atlasKey);
       if (!swAtlas) {
@@ -433,7 +417,7 @@ export function createCinemaPreviewEngine(options?: { backend?: CinemaRenderBack
         softwareAtlases.set(atlasKey, swAtlas);
       }
       const rgba = renderFrameSoftware(packed, swAtlas, width, height);
-      return { rgba, backend: "software", renderMs: Number((performance.now() - t0).toFixed(2)) };
+      return { rgba, backend: "software" };
     }
 
     const workerKey = `${atlasKey}:${width}x${height}`;
@@ -458,15 +442,13 @@ export function createCinemaPreviewEngine(options?: { backend?: CinemaRenderBack
     }
 
     const rgba = await worker.render(packed);
-    return { rgba, backend: "metal", renderMs: Number((performance.now() - t0).toFixed(2)) };
+    return { rgba, backend: "metal" };
   };
 
   // Returns true when a film should be previewed through the Cinema optical engine instead of the legacy canvas worker.
   const isCinemaFilm = (film: Film, format: NativeFormat): boolean => {
     if (film.cinema?.manifest || (format === "reel" && film.cinema?.reelManifest)) return true;
-    const inputs = cinemaInputs(film.id, format);
-    if (fs.existsSync(inputs.manifestPath)) return true;
-    return filmDirection(film) === "cinema" && fs.existsSync(inputs.manifestPath);
+    return fs.existsSync(cinemaInputs(film.id, format).manifestPath);
   };
 
   // Opens or reuses a Cinema preview session compatible with Studio's FilmPreviewCanvas contract.
@@ -555,9 +537,6 @@ export function createCinemaPreviewEngine(options?: { backend?: CinemaRenderBack
     };
 
     const session: CinemaSession = {
-      id: sessionId,
-      slug: film.id,
-      format,
       manifest,
       timeline,
       scene,
@@ -565,8 +544,6 @@ export function createCinemaPreviewEngine(options?: { backend?: CinemaRenderBack
       atlasKey,
       previewWidth,
       previewHeight,
-      audioKey,
-      audioPath,
       captionRects,
       focalRects,
       hudCheck,
@@ -677,18 +654,14 @@ export function createCinemaPreviewEngine(options?: { backend?: CinemaRenderBack
         available: false,
         slug,
         format,
-        independent: false,
-        manifestPath: cinemaInputs(slug, format).manifestPath,
         manifest: null,
         lookPreset: film?.cinema?.lookPreset ?? null,
         timeline: null,
-        hudZones: PORTRAIT_HUD_ZONES,
         hudCheck: null,
-        lookPresets: CINEMA_LOOK_PRESETS,
       };
     }
 
-    const { independent, manifestPath, manifest, words } = resolved;
+    const { manifestPath, manifest, words } = resolved;
     const timeline = resolveCinemaTimeline(manifest, words);
     const { program: scene, hash: sceneHash } = await loadCinemaScene(manifestPath, manifest.scene);
     const atlasSpec = scene.buildAtlasSpec(timeline);
@@ -711,8 +684,6 @@ export function createCinemaPreviewEngine(options?: { backend?: CinemaRenderBack
       available: true,
       slug,
       format,
-      independent,
-      manifestPath,
       manifest,
       lookPreset: film?.cinema?.lookPreset ?? null,
       timeline: {
@@ -734,7 +705,6 @@ export function createCinemaPreviewEngine(options?: { backend?: CinemaRenderBack
           startFrame: s.startFrame,
           endFrame: s.endFrame,
           startCue: s.manifest.startCue,
-          captionY: typeof s.manifest.params?.captionY === "number" ? s.manifest.params.captionY : undefined,
         })),
         captions: timeline.captions.map((c) => ({
           id: c.id,
@@ -753,9 +723,7 @@ export function createCinemaPreviewEngine(options?: { backend?: CinemaRenderBack
           pan: a.pan,
         })),
       },
-      hudZones: PORTRAIT_HUD_ZONES,
       hudCheck,
-      lookPresets: CINEMA_LOOK_PRESETS,
     };
   };
 
@@ -810,7 +778,6 @@ export function createCinemaPreviewEngine(options?: { backend?: CinemaRenderBack
       wordsPath: tmpWordsPath,
       narrationWavPath: fs.existsSync(inputs.narrationWavPath) ? inputs.narrationWavPath : undefined,
       outDir,
-      backend: requestedBackend,
       width,
       height,
     });

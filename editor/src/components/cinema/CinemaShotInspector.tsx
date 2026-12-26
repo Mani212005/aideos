@@ -74,7 +74,6 @@ export interface CinemaInspectResponse {
   available: boolean;
   slug: string;
   format: Format;
-  independent: boolean;
   lookPreset: string | null;
   manifest: BrowserCinemaManifest | null;
   timeline: {
@@ -96,7 +95,6 @@ export interface CinemaInspectResponse {
       startFrame: number;
       endFrame: number;
       startCue: BrowserCinemaCue;
-      captionY?: number;
     }>;
     captions: Array<{
       id: string;

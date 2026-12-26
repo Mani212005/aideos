@@ -19,7 +19,7 @@ import { resolvePackageDir } from "../videoPackageLoader";
 const REPO_ROOT = repositoryRoot;
 
 // Renders a film's review stills into .frames/<id>/ and returns that directory.
-export async function renderFilmReviewStills(filmId: string, scale = 0.5): Promise<string> {
+export async function renderFilmReviewStills(filmId: string): Promise<string> {
   const film = parseFilm(JSON.parse(fs.readFileSync(path.join(resolvePackageDir(filmId), "film.json"), "utf8")));
   const fps = film.fps ?? FPS;
   const spans = new Map<string, { from: number; to: number }>();
@@ -29,7 +29,7 @@ export async function renderFilmReviewStills(filmId: string, scale = 0.5): Promi
     spans.set(shot.id, { from: cursor, to });
     cursor = to;
   }
-  const picks: StillPick[] = midShotPicks(spans, "Long");
+  const picks: StillPick[] = midShotPicks(spans);
   const ids = [...spans.keys()];
   const reelIds = [...new Set([ids[0], ids[Math.floor(ids.length / 2)], ids[ids.length - 1]])];
   reelIds.forEach((id, i) => {
@@ -37,5 +37,5 @@ export async function renderFilmReviewStills(filmId: string, scale = 0.5): Promi
     picks.push({ composition: "Reel", frame: Math.round(span.from + (span.to - span.from) * 0.55), name: `reel-${i + 1}-${id}` });
   });
 
-  return renderReviewStills(film, picks, path.join(REPO_ROOT, ".frames", filmId), scale);
+  return renderReviewStills(film, picks, path.join(REPO_ROOT, ".frames", filmId));
 }
