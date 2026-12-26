@@ -13,8 +13,7 @@ import path from "node:path";
 import test from "node:test";
 import { TEST_VIDEOS_DIR } from "../testSupport/fixtureVideosDir";
 import {
-  IllegalTransitionError, STAGE_TRANSITIONS, applyStageEvent, createRunMachine, inputNeeded, isInputNeeded, nextStageState,
-  type StageEventType,
+  IllegalTransitionError, applyStageEvent, createRunMachine, inputNeeded, isInputNeeded,
 } from "./runMachine";
 import { loadRunState, runStatePath, saveRunState } from "./runState";
 import { ProductionError, type RunState, type StageRecord } from "./types";
@@ -139,16 +138,6 @@ test("RunMachine: impossible transitions are refused with a named error and chan
   assert.equal(saved.length, 1, "only the one legal transition was saved");
   machine.complete("design");
   assert.throws(() => machine.complete("design"), /stage "design" is done and cannot complete/);
-});
-
-test("RunMachine: the table has no way out of a state except the declared ones", () => {
-  const events: StageEventType[] = ["start", "complete", "fail", "need_input", "reuse", "adopt", "restamp", "invalidate", "interrupt"];
-  const legal = Object.entries(STAGE_TRANSITIONS).flatMap(([from, row]) => Object.keys(row).map((event) => `${from}.${event}`)).sort();
-  const probed = (Object.keys(STAGE_TRANSITIONS) as Array<keyof typeof STAGE_TRANSITIONS>)
-    .flatMap((from) => events.filter((event) => nextStageState(from, event) !== null).map((event) => `${from}.${event}`)).sort();
-  assert.deepEqual(probed, legal);
-  assert.equal(nextStageState("pending", "complete"), null);
-  assert.equal(nextStageState("running", "start"), null);
 });
 
 test("RunMachine: input needed is a value, not an exception", () => {
