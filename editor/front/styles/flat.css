@@ -1,0 +1,76 @@
+/*
+  File Description: The front page without 3D graphics or without script: a still of the house and the same words one below the other.
+  Inputs and outputs: the class "flat" on the html element -> the still version.
+  Used by: editor/front/index.html.
+*/
+
+.flat {
+  background: #101a4a;
+}
+.flat body {
+  background: url('../assets/house.jpg') center/cover fixed;
+}
+.flat #gl,
+.flat #sign,
+.flat .pc,
+.flat .ask3,
+.flat .slot,
+.flat .nt,
+.flat #snd,
+.flat .src,
+.flat .swimmer,
+.flat .reader,
+.flat #fly {
+  display: none;
+}
+.flat .duo {
+  display: block;
+}
+.flat #night {
+  background:
+    linear-gradient(#0d1c52, transparent 30%),
+    url('../assets/house.jpg') center/cover;
+}
+.flat .opening {
+  height: auto !important;
+}
+.flat .stage {
+  position: static;
+  height: auto;
+  overflow: visible;
+  transform: none;
+}
+.flat .skip {
+  display: none;
+}
+.flat header {
+  position: absolute;
+}
+.flat .t {
+  position: relative;
+  inset: auto;
+  visibility: visible;
+  opacity: 1;
+  transform: none;
+  max-width: 60vw;
+  min-height: 100vh;
+  padding: clamp(100px, 14vh, 140px) 0 0 clamp(32px, 4.6vw, 76px);
+  margin: 0;
+  text-align: left;
+}
+.flat .t h2 i {
+  display: block;
+}
+.flat .t p {
+  margin-left: 0;
+  max-width: 22em;
+}
+@media (max-aspect-ratio: 1/1) {
+  .flat body {
+    background-image: url('../assets/house-m.jpg');
+  }
+  .flat .t {
+    max-width: none;
+    padding: 96px 26px 0;
+  }
+}
