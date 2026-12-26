@@ -74,3 +74,57 @@
     padding: 96px 26px 0;
   }
 }
+/* Static layout for the agent cards and finished film when script is off. */
+@media (scripting: none) {
+  .page #agents {
+    max-width: 1128px;
+    padding: 0 24px;
+  }
+  .pin {
+    position: static;
+    height: auto;
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+    gap: 18px;
+    padding: clamp(100px, 14vh, 140px) 0 40px;
+  }
+  .pin .say {
+    position: static;
+    grid-column: 1 / -1;
+    width: auto;
+    max-width: 680px;
+    padding: 0;
+  }
+  .board {
+    position: static;
+    grid-column: 1 / -1;
+    max-width: 330px;
+    min-height: 110px;
+    padding: 18px 22px;
+    margin-bottom: 6px;
+  }
+  .step,
+  .fin {
+    position: static;
+    opacity: 1;
+    aspect-ratio: 2 / 3;
+  }
+}
+@media (scripting: none) and (max-aspect-ratio: 1/1) {
+  .page #agents {
+    padding: 0 20px;
+  }
+  .pin {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 14px;
+  }
+  .step {
+    aspect-ratio: auto;
+    min-height: 160px;
+  }
+  .fin {
+    grid-column: 1 / -1;
+    aspect-ratio: auto;
+    height: 100px;
+  }
+}

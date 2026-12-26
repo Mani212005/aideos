@@ -111,8 +111,42 @@ export const tex = (u) =>
       no,
     ),
   );
+const intent = new WeakMap();
+const want = (v) => {
+  let s = intent.get(v);
+  if (!s) {
+    s = { play: false, time: null };
+    intent.set(v, s);
+  }
+  return s;
+};
 // Play a film; a browser that refuses simply keeps showing the still picture.
-export const play = (v) => v.play().catch((e) => console.debug('film waits for a touch:', e.name));
+export const play = (v) => {
+  want(v).play = true;
+  if (v.readyState >= 1) {
+    v.play().catch((e) => console.debug('film waits for a touch:', e.name));
+  }
+};
+// Pause a film and remember not to start it when it finishes loading.
+export const pause = (v) => {
+  want(v).play = false;
+  v.pause();
+};
+// Jump to a moment, or hold it until the film finishes loading.
+export const seek = (v, t) => {
+  const s = want(v);
+  if (v.readyState >= 1) {
+    s.time = null;
+    v.currentTime = t;
+  } else {
+    s.time = t;
+  }
+};
+// Where a film is now, or where it is waiting to jump.
+export const moment = (v) => {
+  const s = intent.get(v);
+  return s && s.time !== null ? s.time : v.currentTime;
+};
 // Fetch a whole film first, then hand it to the video element: jumping to a moment then works on any host.
 export async function load(v, address) {
   try {
@@ -120,13 +154,22 @@ export async function load(v, address) {
     if (!answer.ok) {
       throw new Error(`status ${answer.status}`);
     }
-    const wanted = !v.paused;
-    const from = v.currentTime;
-    v.src = URL.createObjectURL(await answer.blob());
-    v.currentTime = from;
-    if (wanted) {
-      play(v);
-    }
+    const url = URL.createObjectURL(await answer.blob());
+    v.addEventListener(
+      'loadedmetadata',
+      () => {
+        const s = want(v);
+        if (s.time !== null) {
+          v.currentTime = s.time;
+          s.time = null;
+        }
+        if (s.play) {
+          v.play().catch((e) => console.debug('film waits for a touch:', e.name));
+        }
+      },
+      { once: true },
+    );
+    v.src = url;
   } catch (e) {
     console.warn(`film not loaded: ${address}`, e);
   }

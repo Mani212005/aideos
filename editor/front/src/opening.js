@@ -1,7 +1,7 @@
 // File Description: the opening of the front page: a small red house at night, painted live, that opens like a dollhouse to show the crew, and lights up when the film is done.
 // Inputs and outputs: scroll, pointer, typed letters, pictures and example films -> the moving picture behind the headlines.
 // Used by: editor/front/index.html.
-import { T, $, stage, run, ask, film, load, play, tex, mouse, ramp, lerp, clamp, rnd, calm } from './kit.js';
+import { T, $, stage, run, ask, film, load, play, pause, seek, moment, tex, mouse, ramp, lerp, clamp, rnd, calm } from './kit.js';
 import { films, pictures } from './assets.js';
 import { crew } from './crew.js';
 import { page } from './page.js';
@@ -11,6 +11,7 @@ import { picture } from './picture.js';
 import { starFilm } from './starFilm.js';
 import { V, DOOR, WIN, EYE, LAMP, NB, bulbs, L, NOISE, OUT, VS, crook, paint } from './paint.js';
 const pg = page();
+if (!document.documentElement.classList.contains('flat')) {
 const s = stage({ dpr: 1.5 });
 s.r.domElement.addEventListener('webglcontextlost', () => document.documentElement.classList.add('flat'));
 const r = s.r;
@@ -763,7 +764,7 @@ const DAY = V(1.45, 1.32, 1.08);
 pg.from = AT.dawn - 0.05;
 s.rest = (away) => {
   if (away) {
-    f.v.pause();
+    pause(f.v);
   } else if (rolling) {
     play(f.v);
   }
@@ -908,11 +909,11 @@ run(s, (p, t, dt) => {
   if (now !== playing) {
     const [a, b] = pv;
     if (now === 2) {
-      b.currentTime = playing ? a.currentTime : 5.3;
+      seek(b, playing ? moment(a) : 5.3);
     } else if (now === 1 && !playing) {
-      a.currentTime = 5.3;
+      seek(a, 5.3);
     }
-    [a, b].forEach((v, i) => (now === i + 1 ? play(v) : v.pause()));
+    [a, b].forEach((v, i) => (now === i + 1 ? play(v) : pause(v)));
     playing = now;
   }
   pv[1].style.opacity = big;
@@ -924,12 +925,12 @@ run(s, (p, t, dt) => {
     if (roll) {
       play(f.v);
     } else {
-      f.v.pause();
+      pause(f.v);
     }
   }
   const fgo = p > AT.films - 0.05;
   if (fgo && fk === 0) {
-    f.v.currentTime = 0.1;
+    seek(f.v, 0.1);
   }
   fk = clamp(fk + ((fgo ? 1 : -1) * dt) / (calm ? 0.01 : 1.15));
   const nk = fk * (1 - ramp(dk, 0.0, 0.55) * P0.nt.value);
@@ -999,6 +1000,9 @@ run(s, (p, t, dt) => {
   const A2 = scr(SC.x - SC.w / 2, SC.y + SC.w * 0.3125, SC.z);
   const B3 = scr(SC.x + SC.w / 2, SC.y - SC.w * 0.3125, SC.z);
   if (live) {
-    pc.style.cssText += `;width:${B3[0] - A2[0]}px;height:${B3[1] - A2[1]}px;transform:translate(${A2[0]}px,${A2[1]}px)`;
+    pc.style.width = `${B3[0] - A2[0]}px`;
+    pc.style.height = `${B3[1] - A2[1]}px`;
+    pc.style.transform = `translate(${A2[0]}px,${A2[1]}px)`;
   }
 });
+}

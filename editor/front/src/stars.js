@@ -78,14 +78,8 @@ export function stars(seen, near) {
     x.globalAlpha = a;
     x.drawImage(dots[s.c], X - g, Y - g, g * 2, g * 2);
     if (s.r > 1.5) {
-      x.globalAlpha = a * 0.85;
+      x.globalAlpha = a * 0.9775;
       const l = s.r * 8 * (0.6 + 0.4 * a);
-      for (const [w, h] of [
-        [l * 2, s.r * 0.75],
-        [s.r * 0.75, l * 2],
-      ]) {
-        x.drawImage(dots[s.c], X - w / 2, Y - h / 2, w, h);
-      }
       for (const [w, h] of [
         [l * 2, s.r * 0.75],
         [s.r * 0.75, l * 2],

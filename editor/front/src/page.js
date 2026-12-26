@@ -563,6 +563,14 @@ export function page() {
   S.nightTop = () => stops.night;
   S.from = 5.9;
   measure();
+  let wasFlat = document.documentElement.classList.contains('flat');
+  new MutationObserver(() => {
+    const isFlat = document.documentElement.classList.contains('flat');
+    if (isFlat && !wasFlat) {
+      measure();
+    }
+    wasFlat = isFlat;
+  }).observe(document.documentElement, { attributes: true, attributeFilter: ['class'] });
   const again = () => measure();
   addEventListener('resize', again);
   document.fonts.ready.then(again);
