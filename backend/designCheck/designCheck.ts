@@ -16,7 +16,7 @@
  * Used by: backend/cli.ts, backend/designSpec/build.ts, backend/designSpec/brief.ts, backend/designSpec/soundtrackStudio.ts, backend/designCheck/captionPlacementDraft.ts, backend/mcp/designTools.ts, backend/reelCut/build.ts, backend/reelCut/motion.ts, editor/src/components/ReelPanel.tsx.
  */
 
-import { REPO_ROOT as repositoryRoot } from "../paths";
+import { REPO_ROOT } from "../paths";
 
 import { stageTimeline, STORY_HOLD_MAX_SEC } from "../stageTimeline";
 import { compileScene } from "../../src/dl/scene/compile";
@@ -70,8 +70,6 @@ const DEFAULT_SYSTEM_ACCENT = "#635BFF";
 
 /** Elements that would make an asset animate itself or reach outside the package. */
 const FORBIDDEN_TAGS = new Set(["script", "animate", "animateTransform", "animateMotion", "foreignObject", "set"]);
-
-const REPO_ROOT = repositoryRoot;
 
 // Converts a #rgb or #rrggbb literal to its channels.
 function hexChannels(hex: string): [number, number, number] {
@@ -393,9 +391,9 @@ function checkCamera(scene: Scene, findings: DesignFinding[], targets: DesignChe
     
     const frames = p2.frame - p1.frame;
     if (frames > 0) {
-      const durationSec = frames / (scene.fps || FPS);
+      const durationSec = frames / scene.fps;
       const speed = dist / durationSec;
-      const maxSpeed = (scene.sceneSize?.w ?? 1920) * MAX_CAMERA_PAN_WIDTHS;
+      const maxSpeed = scene.sceneSize.w * MAX_CAMERA_PAN_WIDTHS;
       if (speed > maxSpeed) {
         findings.push({ rule: "camera", severity: "error", where: `scene.camera segment ${p1.frame}-${p2.frame}`, message: `camera moves ${speed.toFixed(1)} px/s, exceeding the speed limit of 20% of frame width (${maxSpeed} px/s).` });
       }
@@ -410,19 +408,16 @@ function checkCamera(scene: Scene, findings: DesignFinding[], targets: DesignChe
   }
 
   // The compiled curve is what the viewer sees: an eased move can stay under the average speed cap and still burst.
-  const fps = scene.fps || FPS;
-  const sceneW = scene.sceneSize?.w ?? 1920;
-  const trackSize = scene.sceneSize ?? { w: sceneW, h: sceneW };
-  const stats = measureCameraMotion(compileCameraTrack(scene.camera, scene.durationFrames, trackSize, fps), fps);
+  const stats = measureCameraMotion(compileCameraTrack(scene.camera, scene.durationFrames, scene.sceneSize, scene.fps), scene.fps);
   const hint = "Leave `easing` off the keyframes so the camera flows through them, or give the move more frames.";
   if (stats.peakZoomStep > MAX_CAMERA_ZOOM_STEP) {
     findings.push({ rule: "camera", severity: "error", where: "scene.camera", message: `camera zoom changes ${(stats.peakZoomStep * 100).toFixed(2)}% in a single frame, above the ${(MAX_CAMERA_ZOOM_STEP * 100).toFixed(1)}% limit, which reads as a jerk. ${hint}` });
   }
-  const maxAccel = sceneW * MAX_CAMERA_PAN_ACCEL_WIDTHS;
+  const maxAccel = scene.sceneSize.w * MAX_CAMERA_PAN_ACCEL_WIDTHS;
   if (stats.peakPanAccel > maxAccel) {
     findings.push({ rule: "camera", severity: "error", where: "scene.camera", message: `camera pan accelerates at ${stats.peakPanAccel.toFixed(0)} px/s^2, above the limit of ${maxAccel.toFixed(0)} px/s^2, which reads as a jerk. ${hint}` });
   }
-  const maxLandingGap = CAMERA_CUE_LANDING_TOLERANCE_SECONDS * fps;
+  const maxLandingGap = CAMERA_CUE_LANDING_TOLERANCE_SECONDS * scene.fps;
   for (let i = 0; i < (targets?.length ?? 0); i++) {
     const target = targets![i];
     const keyframe = kfs.reduce((nearest, candidate) =>
@@ -431,7 +426,7 @@ function checkCamera(scene: Scene, findings: DesignFinding[], targets: DesignChe
     const keyframeIndex = kfs.indexOf(keyframe) + 1;
     const gap = Math.abs(keyframe.frame - target.frame);
     if (gap > maxLandingGap) {
-      findings.push({ rule: "camera", severity: "warning", where: `scene.camera keyframe ${keyframeIndex}`, message: `move lands ${(gap / fps).toFixed(1)}s from its planned cue.` });
+      findings.push({ rule: "camera", severity: "warning", where: `scene.camera keyframe ${keyframeIndex}`, message: `move lands ${(gap / scene.fps).toFixed(1)}s from its planned cue.` });
     }
     if (target.focus) {
       if (target.authoredFocus !== target.focus) {
@@ -453,7 +448,7 @@ function checkCamera(scene: Scene, findings: DesignFinding[], targets: DesignChe
 // Checks that a change the plan names really happens to that object in that shot. How large it is and how long it stays is the author's choice.
 function checkPlannedChanges(film: Film, scene: Scene, plan: LookPlan | undefined, findings: DesignFinding[]): void {
   if (!plan) return;
-  const fps = scene.fps || FPS;
+  const fps = scene.fps;
   const shotFrames = new Map<string, { start: number; end: number }>();
   let shotTime = 0;
   for (const shot of film.shots) {
@@ -556,7 +551,7 @@ export function checkFilmDesign(raw: unknown, context: DesignCheckContext = {}):
       }
     }
     // Pictures are measured on their pixels: provenance, planned words, label contrast and resolution.
-    if (result.errors.length === 0) findings.push(...checkPictures(film, scene, { formats, ...(context.pictureOcr ? { ocr: context.pictureOcr } : {}) }));
+    if (compiled) findings.push(...checkPictures(film, scene, compiled, { formats, ...(context.pictureOcr ? { ocr: context.pictureOcr } : {}) }));
     // Advice about a flat ground. What a delivery refuses is the ground half of the delivery gate (backend/deliveryGround.ts).
     if (flatGroundAllowed(film.production) && filmDirection(film) !== "cinema") findings.push(...checkGround(film, scene, undefined, formats).filter((f) => f.severity === "warning"));
     // SVG composed with pictures: callouts stay on their picture, no picture hides a label, leaders keep contrast.
@@ -564,14 +559,14 @@ export function checkFilmDesign(raw: unknown, context: DesignCheckContext = {}):
     checkCamera(scene, findings, context.cameraTargets);
     checkPlannedChanges(film, scene, context.lookPlan, findings);
     // The inset rule reads the compiled scene, which only exists when the scene itself is valid.
-    if (result.errors.length === 0) {
+    if (compiled) {
       for (const { format, timeline } of stageTimes) {
         if (film.production?.tempo !== "free") for (const hold of timeline.holds) findings.push({
           rule: "stage-hold", severity: "error", where: `${format} / shot ${hold.shots.join(", ")}`,
           message: `story picture holds unchanged from ${hold.start.toFixed(2)}s to ${hold.end.toFixed(2)}s (${(hold.end - hold.start).toFixed(2)}s; max ${STORY_HOLD_MAX_SEC}s). Animate a visible stage element or move the camera during this hold.`,
         });
       }
-      for (const f of checkInsetRegions(film, scene, formats)) findings.push({ rule: "inset", severity: "error", ...f });
+      for (const f of checkInsetRegions(film, scene, compiled, formats)) findings.push({ rule: "inset", severity: "error", ...f });
     }
   }
   checkAudioLock(film, findings);

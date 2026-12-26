@@ -19,7 +19,7 @@ import {
   INSET_FORMAT_FRAMES,
   type InsetRect,
 } from "../../src/dl/fullScreenHeroLayout";
-import { compileScene, type CompiledEntity, type CompiledFrame } from "../../src/dl/scene/compile";
+import { compileScene, type CompiledEntity, type CompiledFrame, type CompiledScene } from "../../src/dl/scene/compile";
 import type { Scene } from "../../src/dl/scene/types";
 import { stageProjection } from "../../src/dl/scene/projection";
 import { parseSvgDocument, type SvgNode } from "../../src/dl/scene/svgDocument";
@@ -238,15 +238,9 @@ export function prepareSvgProjection(
 }
 
 // Checks every inset shot of a scene film keeps the inset region free of visible scene art in both formats.
-export function checkInsetRegions(film: Film, scene: Scene, formats: ReadonlyArray<"long" | "reel"> = ["long", "reel"]): InsetFinding[] {
+export function checkInsetRegions(film: Film, scene: Scene, compiled: CompiledScene, formats: ReadonlyArray<"long" | "reel"> = ["long", "reel"]): InsetFinding[] {
   const insetShots = film.shots.filter((s) => s.stage === "inset");
   if (insetShots.length === 0) return [];
-  let compiled;
-  try {
-    compiled = compileScene(scene, { clockMs: 0, skipContinuityVerification: true });
-  } catch (err) {
-    return [{ where: "scene", message: `could not compile the scene to check the inset region: ${err instanceof Error ? err.message.slice(0, 200) : String(err)}` }];
-  }
   const findings: InsetFinding[] = [];
   const timeline = buildTimeline(film);
   for (const timed of timeline) {

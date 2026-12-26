@@ -98,7 +98,6 @@ export function distributionLayout(ctx: FlowCtx, block: DistributionBlock, width
   const noteN = noteLineH * noteLines.length;
   const gap = 1.5 * g;
   let y = 0;
-  const promptTop = y;
   if (flow) y += promptH + g + gap;
   const rowTops = sorted.map(() => {
     const top = y;
@@ -109,7 +108,7 @@ export function distributionLayout(ctx: FlowCtx, block: DistributionBlock, width
   y = chipTop + chipH;
   const noteTop = y + gap;
   if (block.note) y = noteTop + noteN;
-  return { g, px, caption, labelSize, sorted, promptSize, serifN, flow, promptH, promptTop, labelN, valueSize, valueN, rowH, rowTops, chipTop, chipH, chipBaseline: baseline, chipLabelM, winnerSize, winnerM, noteN, noteLineH, noteLines, noteRefusal, noteTop, height: y };
+  return { g, px, caption, labelSize, sorted, promptSize, serifN, flow, labelN, valueSize, valueN, rowH, rowTops, chipTop, chipH, chipBaseline: baseline, chipLabelM, winnerSize, winnerM, noteLineH, noteLines, noteRefusal, noteTop, height: y };
 }
 
 /** Why a Distribution's note cannot be wrapped natively in a column `width` wide, or undefined. */
@@ -151,7 +150,7 @@ export function distributionNode(ctx: FlowCtx, id: string, block: DistributionBl
   const accent = ctx.accent;
   const place = (b: Box) => ({ [fmt]: b });
   if (L.flow && block.prompt !== undefined) {
-    children.push(...flowNodes(ctx, `${id}-prompt`, L.flow, L.promptSize, L.serifN, box.x, top + L.promptTop, { base: ctx.tokens.muted, alt: ctx.tokens.ink }));
+    children.push(...flowNodes(ctx, `${id}-prompt`, L.flow, L.promptSize, L.serifN, box.x, top, { base: ctx.tokens.muted, alt: ctx.tokens.ink }));
   }
   const trackX = box.x + px(LABEL_COLUMN) + gapOf(g);
   const trackW = box.w - px(LABEL_COLUMN) - px(VALUE_COLUMN) - 2 * gapOf(g);
