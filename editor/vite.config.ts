@@ -52,6 +52,8 @@ import { listChannelProfiles } from '../backend/channels/store.ts';
 import { settleFilm } from '../backend/filmSettings.ts';
 import { sharedCinemaPreviewEngine } from '../backend/preview/cinemaPreview.ts';
 import { agentRunner } from '../backend/agentRun/runner.ts';
+import { isRunAgent } from '../backend/agentRun/agents.ts';
+import { connectionManager } from '../backend/agentRun/connections.ts';
 import { handleChatRoute } from '../backend/studioChat/routes.ts';
 import { handleConnectionRoute } from '../backend/agentRun/connectionRoutes.ts';
 import { ensureEndCardVoice } from '../backend/endCard/voice.ts'
@@ -379,9 +381,15 @@ async function handleAgentRoutes(req: IncomingMessage, res: ServerResponse, url:
     return sendJson(res, 200, { ...runner.status(), local: isLocalStudioPage(req) });
   }
   if (url === '/api/agent' && req.method === 'PUT') {
-    const body = (await readBody(req).catch(() => ({}))) as { agent?: unknown; model?: unknown };
+    const body = (await readBody(req).catch(() => ({}))) as { agent?: unknown; model?: unknown; effort?: unknown };
+    const model = typeof body?.model === 'string' ? body.model.trim() || undefined : undefined;
+    const effort = typeof body?.effort === 'string' ? body.effort.trim() || undefined : undefined;
+    if (isRunAgent(body?.agent) && (model || effort)) {
+      const problem = await connectionManager().validateChoice(body.agent, model, effort);
+      if (problem) return sendJson(res, 400, { error: problem });
+    }
     try {
-      runner.choose(body?.agent, body?.model);
+      runner.choose(body?.agent, model, effort);
     } catch (err) {
       return sendJson(res, 400, { error: err instanceof Error ? err.message : String(err) });
     }

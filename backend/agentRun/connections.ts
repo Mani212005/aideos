@@ -101,6 +101,7 @@ export class ConnectionManager {
   private claudeModelsCache: { version: string; models: ConnectionModel[] } | undefined;
   private signIns = new Map<AgentId, ActiveSignIn>();
   private startingSignIns = new Set<AgentId>();
+  private recheckingAfterSignIn = new Set<AgentId>();
 
   constructor(deps: ConnectionManagerDeps = {}) {
     this.configFile = deps.configFile ?? path.join(os.homedir(), ".aideos", "connections.json");
@@ -248,6 +249,30 @@ export class ConnectionManager {
     return first ? { agent: first.id } : {};
   }
 
+  /**
+   * Checks a requested model and thinking level against what the probe found.
+   * Unknown typed model ids (such as full model ids not listed in short aliases) pass through so the maker itself decides.
+   * Only refuses a thinking level that a known model (or, when no model is given, any probed model) does not offer.
+   */
+  async validateChoice(agent: AgentId, model?: string, effort?: string): Promise<string | null> {
+    if (!model && !effort) return null;
+    const entry = this.cache.get(agent) ?? (await this.check(agent));
+    if (entry.models.length === 0) return null;
+    if (model) {
+      const found = entry.models.find((m) => m.id === model);
+      if (!found) return null;
+      if (effort && !found.efforts.includes(effort)) {
+        return `${CONNECTION_LABEL[agent]} does not offer thinking level "${effort}" for ${found.name}.`;
+      }
+      return null;
+    }
+    if (effort) {
+      const offered = new Set(entry.models.flatMap((m) => m.efforts));
+      if (!offered.has(effort)) return `${CONNECTION_LABEL[agent]} does not offer thinking level "${effort}".`;
+    }
+    return null;
+  }
+
   /** Claude's saved auth mode choice ("plan" by default). */
   claudeAuthMode(): ClaudeAuthMode {
     return this.config.claudeAuthMode ?? "plan";
@@ -385,6 +410,7 @@ export class ConnectionManager {
       const cached = this.cache.get(id);
       if (cached) {
         this.maybeRefreshInBackground(id, cached);
+        if (this.recheckingAfterSignIn.has(id)) return { ...cached, checking: true as const };
         return this.signIns.has(id) ? { ...cached, signingIn: true } : cached;
       }
       if (!this.inFlight.has(id)) void this.runProbe(id, false);
@@ -510,7 +536,10 @@ export class ConnectionManager {
           this.cache.set(id, next);
         }
         if (!active.stopped) {
-          void this.check(id);
+          this.recheckingAfterSignIn.add(id);
+          void this.check(id).finally(() => {
+            this.recheckingAfterSignIn.delete(id);
+          });
         }
       };
 
