@@ -4,6 +4,7 @@
  * Used by: backend/cli.ts, backend/designSpec/designer.ts, backend/mcp/designTools.ts.
  */
 
+import { withFilmContext } from "../filmContext";
 import fs from "node:fs";
 import path from "node:path";
 import { parseFilm, type Film } from "../../src/dl/schema";
@@ -407,6 +408,6 @@ export function writeLookBrief(filmId: string): string {
   const dir = path.join(pkgDir, "design");
   fs.mkdirSync(dir, { recursive: true });
   const briefFile = path.join(dir, "LOOK_BRIEF.md");
-  fs.writeFileSync(briefFile, renderLookBrief(film, availableCharacters(pkgDir)), "utf8");
+  fs.writeFileSync(briefFile, withFilmContext(filmId, renderLookBrief(film, availableCharacters(pkgDir))), "utf8");
   return briefFile;
 }

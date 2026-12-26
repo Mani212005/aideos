@@ -67,6 +67,11 @@ test("resolveCommandGroupsForArgv routes single commands, help <cmd>, all-check 
   const approval = resolveCommandGroupsForArgv(["node", "backend/cli.ts", "approval", "--help"]);
   assert.deepEqual(approval.groups.map((g) => g.id), ["approval"]);
 
+  for (const command of ["beat", "vision"]) {
+    const result = resolveCommandGroupsForArgv(["node", "backend/cli.ts", command, "--help"]);
+    assert.deepEqual(result.groups.map((g) => g.id), [command]);
+  }
+
   const helpApproval = resolveCommandGroupsForArgv(["node", "backend/cli.ts", "help", "approval"]);
   assert.deepEqual(helpApproval.groups.map((g) => g.id), ["approval"]);
 

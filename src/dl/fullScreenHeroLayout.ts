@@ -114,7 +114,7 @@ export function getStageCardRect(
  * Top edge of the burned-in subtitle card in widescreen 16:9, as a fraction of frame height.
  * For 9:16 reels use `REEL_CAPTION_SAFE_ZONE.defaultY` (via `subtitleBandTopRatio("reel")`).
  * `KineticSubtitles` and `fullScreenHero` derive their bands from these constants rather than
- * independently guessed numbers (see src/dl/README.md).
+ * independently guessed numbers.
  */
 export const SUBTITLE_BAND_TOP_RATIO = 0.78;
 

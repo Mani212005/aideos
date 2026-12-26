@@ -28,6 +28,8 @@ import { writeJsonAtomic } from "../designSpec/buildRecord";
 import { packageDir } from "../pipeline/filmStore";
 import { LEGACY_CHANNEL_DEFAULT } from "./constants";
 import { ProductionError, type ProductionRequest } from "../pipeline/types";
+import { NO_CHANNEL } from "../../src/vision";
+import { readVision } from "../vision/store";
 
 export { LEGACY_CHANNEL_DEFAULT };
 
@@ -211,6 +213,10 @@ export function requireFilmApproval(slug: string, request: ApprovalRequest) {
       `Film "${slug}" is missing the owner's approval of channel "${record.channel}", style "${style}" and music "${record.music}", ` +
       `so authoring cannot start. The owner confirms in their own terminal with: aideos approval approve ${slug}.`,
     );
+  }
+  const wanted = readVision(slug)?.answers.channel ?? NO_CHANNEL;
+  if (wanted !== NO_CHANNEL && wanted !== record.channel) {
+    throw intakeError(`The owner said film "${slug}" is for channel "${wanted}", but its approval names "${record.channel}". Ask which is right. Then propose the film again, or save the answer: aideos vision ${slug} --channel ${record.channel}.`);
   }
   // The approved choices must still be valid for the live channel profile (it may have been edited since).
   let resolved: ReturnType<typeof resolveChoices>;
