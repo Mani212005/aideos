@@ -182,7 +182,11 @@ program
         silent: false,
       });
       if (voice.notice) console.log(voice.notice);
+      const { settleFilm, settlingAnswers } = await import("./filmSettings");
+      const { controls: production, notes } = settleFilm(settlingAnswers(slug, vision), undefined);
+      for (const note of notes) console.log(note);
       const { produceAudioPipeline, buildFilmFromAudioResult } = await import("./audio");
+      const { narrationAt } = await import("../src/dl/pacingProfile");
       const { runPreRenderSyncGate } = await import("./ideation/segmentSync");
       const outDir = path.resolve(ROOT, options.out);
       const filmJsonPath = path.join(outDir, "film.json");
@@ -193,6 +197,7 @@ program
         backend: voice.backend,
         voice: voice.voice,
         language: options.language,
+        ...(production?.narrationRate === undefined ? {} : narrationAt(production.narrationRate)),
       });
       console.log(
         `[Audio-First Pipeline] Concatenated ${audioResult.segments.length} segment(s) into voiceover.wav (${audioResult.totalAudioDuration.toFixed(2)}s total duration)`,
@@ -210,7 +215,7 @@ program
       const title = options.script.slice(0, 30).trim() || "Produced Film";
       // The approved recipe's theme and the approved music (default soundtrack, custom track or none) bind the film.
       const film = await applyApprovedCanvasChoices(
-        buildFilmFromAudioResult(title, audioResult, { sfx: sfxTrack }),
+        { ...buildFilmFromAudioResult(title, audioResult, { sfx: sfxTrack }), ...(production ? { production } : {}) },
         approved,
         options.format === "reel" ? "reel" : "long",
         (message) => console.warn(message),
@@ -753,7 +758,7 @@ program
 
 program
   .command("review")
-  .description("Review a rendered video against the good-video rubric: measurable checks on the mp4 (and film data), evidence frames, exit 1 when a gate fails")
+  .description("Review a rendered video: measurable checks on the mp4 (and film data), evidence frames, exit 1 when a gate fails")
   .argument("<target>", "a film slug under videos/ or the path of an mp4")
   .option("--format <format>", "review long or reel; default reviews every rendered format")
   .option("--film <film.json>", "film data to read the camera, persistence and geometry from (a slug review finds it itself)")
@@ -789,66 +794,6 @@ program
       // A tool error is not a gate failure: exit 2 so callers can tell "could not review" from "reviewed and failed".
       console.error(err instanceof Error ? err.message : String(err));
       process.exitCode = 2;
-    }
-  });
-
-program
-  .command("gemini-review")
-  .description("Review a rendered mp4 video or run pairwise comparison using Gemini 3.8 Flash against the 12-criterion quality rubric")
-  .argument("<video>", "Path to rendered mp4 video file")
-  .option("--pairwise <other>", "Optional second mp4 video to run cross-review pairwise comparison against")
-  .option("--film <path>", "Optional path to film.json for camera track and boundary facts")
-  .option("--no-facts", "Skip deterministic facts extraction (OCR, audio loudness, ffprobe)")
-  .option("--json", "Print output report as raw JSON")
-  .action(async (video: string, options: { pairwise?: string; film?: string; facts: boolean; json?: boolean }) => {
-    const { reviewVideo, reviewPairwise, formatReviewSummary } = await import("./geminiReview");
-
-    if (options.pairwise) {
-      const logMsg = `Starting pairwise review: Video A (${video}) vs Video B (${options.pairwise})...`;
-      if (options.json) console.error(logMsg);
-      else console.log(logMsg);
-      const report = await reviewPairwise(video, options.pairwise, {
-        onProgress: (msg) => options.json ? console.error(`  ${msg}`) : console.log(`  ${msg}`),
-      });
-
-      if (options.json) {
-        console.log(JSON.stringify(report, null, 2));
-      } else {
-        const formatScore = (n: number) => typeof n === "number" ? n.toFixed(1) : String(n ?? "N/A");
-        console.log("");
-        console.log("=== PAIRWISE CROSS-REVIEW RESULTS ===");
-        console.log(`Video A: ${report.videoA.path}`);
-        console.log(`  Rating by its watcher: ${formatScore(report.videoA.ratingByWatcher)}`);
-        console.log(`  Rating by other agent: ${formatScore(report.videoA.ratingByOther)}`);
-        console.log(`  FINAL SCORE: ${formatScore(report.videoA.finalRating)}`);
-        console.log("");
-        console.log(`Video B: ${report.videoB.path}`);
-        console.log(`  Rating by its watcher: ${formatScore(report.videoB.ratingByWatcher)}`);
-        console.log(`  Rating by other agent: ${formatScore(report.videoB.ratingByOther)}`);
-        console.log(`  FINAL SCORE: ${formatScore(report.videoB.finalRating)}`);
-        console.log("");
-        console.log(`WINNER: ${report.winner}`);
-      }
-      return;
-    }
-
-    const logMsg = `Reviewing video with Gemini 3.8 Flash: ${video}...`;
-    if (options.json) console.error(logMsg);
-    else console.log(logMsg);
-    const report = await reviewVideo(video, {
-      filmPath: options.film,
-      skipFacts: !options.facts,
-      onProgress: (msg) => options.json ? console.error(`  ${msg}`) : console.log(`  ${msg}`),
-    });
-
-    if (options.json) {
-      console.log(JSON.stringify(report, null, 2));
-    } else {
-      console.log("\n" + formatReviewSummary(report));
-    }
-
-    if (report.verdict !== "ACCEPT") {
-      process.exitCode = 1;
     }
   });
 

@@ -99,20 +99,11 @@ function fitText(text: string, maxWidth: number, scale: number): string {
   return out;
 }
 
-/** What is drawn for one side of one row. */
-interface CellPlan {
-  side: Side;
-  moment: Moment | null;
-  file: string;
-  bible: StudyBible;
-}
-
 // Draws the sheet and writes it to outFile; returns what it drew.
 export function renderContactSheet(input: { ours: { file: string; bible: StudyBible }; ref: { file: string; bible: StudyBible }; outFile: string }): SheetManifest {
   const S = COMPARE.sheet;
   const plans: Record<Side, ReturnType<typeof planMoments>> = { ref: planMoments(input.ref.bible), ours: planMoments(input.ours.bible) };
   const frames: Record<Side, { width: number; height: number }> = { ref: fitFrame(input.ref.bible.media.width, input.ref.bible.media.height), ours: fitFrame(input.ours.bible.media.width, input.ours.bible.media.height) };
-  const sources: Record<Side, { file: string; bible: StudyBible }> = { ref: input.ref, ours: input.ours };
   const cutRows = Math.max(plans.ref.cuts.length, plans.ours.cuts.length);
   const colX: Record<Side, number> = { ref: S.gap, ours: S.gap * 2 + S.cellWidth };
   const width = S.gap * 3 + S.cellWidth * 2;
@@ -143,21 +134,20 @@ export function renderContactSheet(input: { ours: { file: string; bible: StudyBi
   const cells: SheetCell[] = [];
   let rowIndex = 0;
   // Draws one row: a label line, the two frames (or a "no cut" box), and the swatch strips.
-  const drawRow = (pair: Record<Side, CellPlan>): void => {
+  const drawRow = (pair: Record<Side, Moment | null>): void => {
     for (const side of ["ref", "ours"] as Side[]) {
-      const plan = pair[side];
+      const m = pair[side];
       const fit = frames[side];
       const x = colX[side] + Math.round((S.cellWidth - fit.width) / 2);
       const top = y + labelH;
-      if (!plan.moment) {
+      if (!m) {
         fillRect(canvas, colX[side], top, S.cellWidth, rowH, [38, 38, 44]);
         drawText(canvas, colX[side] + 8, top + 8, `NO ${side === "ref" ? "REF" : "OURS"} CUT HERE`, S.labelScale, MUTED);
         continue;
       }
-      const m = plan.moment;
       const label = `${side === "ref" ? "REF" : "OURS"}${m.label ? ` ${m.label}` : ""} F${m.frameId} T${m.timeSec.toFixed(2)}S (${Math.round(m.fraction * 100)}%)`;
       drawText(canvas, colX[side], y + 3, fitText(label, S.cellWidth, S.labelScale), S.labelScale, SIDE_COLOR[side]);
-      const rgb = extractFrame(plan.file, plan.bible, m.frameId, fit.width, fit.height);
+      const rgb = extractFrame(input[side].file, input[side].bible, m.frameId, fit.width, fit.height);
       blit(canvas, x, top, fit.width, fit.height, rgb);
       const swatches = palette(rgb, S.swatches);
       const sw = Math.floor(S.cellWidth / S.swatches);
@@ -174,20 +164,14 @@ export function renderContactSheet(input: { ours: { file: string; bible: StudyBi
   drawText(canvas, S.gap, y, "MATCHED MOMENTS (EQUAL FRACTIONS OF EACH DURATION)", S.labelScale, TEXT);
   y += sectionH;
   for (let i = 0; i < S.momentCount; i++) {
-    drawRow({
-      ref: { side: "ref", moment: plans.ref.moments[i], file: sources.ref.file, bible: sources.ref.bible },
-      ours: { side: "ours", moment: plans.ours.moments[i], file: sources.ours.file, bible: sources.ours.bible },
-    });
+    drawRow({ ref: plans.ref.moments[i], ours: plans.ours.moments[i] });
   }
   if (cutRows > 0) {
     const omitted = plans.ref.cutsOmitted + plans.ours.cutsOmitted;
     drawText(canvas, S.gap, y, fitText(`CUT POINTS (EACH VIDEO HAS ITS OWN AGREED CUTS, BY ORDER${omitted ? `; ${omitted} NOT SHOWN` : ""})`, width - 2 * S.gap, S.labelScale), S.labelScale, TEXT);
     y += sectionH;
     for (let i = 0; i < cutRows; i++) {
-      drawRow({
-        ref: { side: "ref", moment: plans.ref.cuts[i] ?? null, file: sources.ref.file, bible: sources.ref.bible },
-        ours: { side: "ours", moment: plans.ours.cuts[i] ?? null, file: sources.ours.file, bible: sources.ours.bible },
-      });
+      drawRow({ ref: plans.ref.cuts[i] ?? null, ours: plans.ours.cuts[i] ?? null });
     }
   }
   fs.mkdirSync(path.dirname(input.outFile), { recursive: true });

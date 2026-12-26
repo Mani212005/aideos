@@ -12,7 +12,6 @@ import { DEFAULT_STUDIO_PORT } from "../../src/dl/defaults";
 
 import { REPO_ROOT as repositoryRoot } from "../paths";
 
-import { formatScore } from "../geminiReview/verdictPolicy";
 import fs from "node:fs";
 import path from "node:path";
 import { resolvePackageDir } from "../videoPackageLoader";
@@ -153,14 +152,15 @@ export function reportMarkdown(slug: string, config: AllCheckConfig, records: Fo
   const lines = [
     `# all-check report: ${slug}`,
     ``,
-    `**${verdict.passed ? "ALL GOOD" : "NOT ALL GOOD"}** - target ${config.target.toFixed(1)} on ${config.formats?.join(", ") ?? "both formats"}, round budget ${config.rounds}, agent ${config.agent}${config.reference ? `, reference ${path.basename(config.reference)}` : ""}.`,
+    `**${verdict.passed ? "ALL GOOD" : "NOT ALL GOOD"}** - ${config.formats?.join(", ") ?? "both formats"}, round budget ${config.rounds}, agent ${config.agent}.`,
     ``,
-    `| Round | Format | Reviewer | Measured | Cross-review | Frame check | Passed |`,
+    `| Round | Format | Measured | Export gate | Judge | Frame check | Passed |`,
     `|---|---|---|---|---|---|---|`,
   ];
   for (const r of records) {
+    const gateCell = !r.exportGate ? "-" : r.exportGate.error ? "error" : r.exportGate.finished ? "finished" : "FAIL";
     lines.push(
-      `| ${r.round} | ${r.format} | ${r.review.error ? "error" : `${r.review.score === null ? "n/a" : formatScore(r.review.score)} ${r.review.verdict}`} | ${r.measured.error ? "error" : r.measured.passed ? "pass" : "FAIL"} | ${r.pairwise ? (r.pairwise.error ? "error" : r.pairwise.winner) : "-"} | ${r.frameCheck.status} | ${r.passed ? "yes" : "no"} |`,
+      `| ${r.round} | ${r.format} | ${r.measured.error ? "error" : r.measured.passed ? "pass" : "FAIL"} | ${gateCell} | ${r.judge?.status ?? "not-judged"} | ${r.frameCheck.status} | ${r.passed ? "yes" : "no"} |`,
     );
   }
   lines.push(``);
@@ -176,7 +176,7 @@ export function reportMarkdown(slug: string, config: AllCheckConfig, records: Fo
   if (result.strayFiles.length) {
     lines.push(`## Rule violation: files outside videos/${slug}/`, `The agent was told to touch only the video package, but these paths appeared in the repository during the run. Review and delete them:`, ...result.strayFiles.map((f) => `- ${f}`), ``);
   }
-  lines.push(`## Per-round detail`, `Each round folder holds <format>.md (feedback and failures), <format>-gemini.json, <format>-measured/review.json, <format>-frames/ and the rendered <format>.mp4.`, ``);
+  lines.push(`## Per-round detail`, `Each round folder holds <format>.md (measured checks and failures), <format>-measured/review.json, <format>-frames/ and the rendered <format>.mp4.`, ``);
   return lines.join("\n");
 }
 
@@ -222,17 +222,15 @@ export function finishRun(slug: string, deps: FinishDeps = REAL_FINISH_DEPS): Al
     finals[rec.format] = dest;
   }
   const summarize = (rec: FormatRoundRecord | null) =>
-    rec ? { score: rec.review.score, passed: rec.passed, round: rec.round, finalPath: finals[rec.format] } : null;
+    rec ? { passed: rec.passed, round: rec.round, finalPath: finals[rec.format] } : null;
 
   const result: AllCheckResult = {
     schema: "aideos.all-check.result/1",
     slug,
     status: verdict.passed ? "passed" : "failed",
-    target: config.target,
     roundBudget: config.rounds,
     roundsUsed: records.length ? Math.max(...records.map((r) => r.round)) : 0,
     ...(config.formats ? { formats: config.formats } : {}),
-    reference: config.reference,
     agent: config.agent,
     bestRound: verdict.round,
     long: summarize(verdict.long),
@@ -250,7 +248,7 @@ export function finishRun(slug: string, deps: FinishDeps = REAL_FINISH_DEPS): Al
 
   if (!config.studioWasRunning && deps.studioRunning()) deps.stopStudio();
 
-  const fmt = (s: AllCheckResult["long"]) => (s?.score != null ? formatScore(s.score) : "n/a");
+  const fmt = (s: AllCheckResult["long"]) => (s ? (s.passed ? "passed" : "not passed") : "n/a");
   deps.notify(
     verdict.passed ? "all-check: all good" : "all-check: needs a look",
     `${slug}: long ${fmt(result.long)}, reel ${fmt(result.reel)}${verdict.passed ? "" : ` - ${verdict.stillFailing[0] ?? "see report"}`}`,

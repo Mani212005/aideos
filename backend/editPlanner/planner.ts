@@ -4,7 +4,7 @@
  * and validates the resulting EditOp program in a 3-attempt validate-then-repair loop.
  * Phase 3 additions: add_lower_third in the planner vocabulary for broadcast-style callouts.
  * Inputs and outputs: EditContext, natural language prompt, and LLM caller -> validated EditProgram.
- * Used by: backend/editPlanner/index.ts, backend/mcp/server.ts.
+ * Used by: backend/mcp/server.ts, editor/vite.config.ts.
  */
 
 import type { EditContext } from "../editContext/buildEditContext";

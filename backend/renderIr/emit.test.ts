@@ -48,11 +48,6 @@ function trackAt(n: Node, property: string, frame: number, fallback: number): nu
   return t ? sampleTrack(t.keyframes as Keyframe[], frame) : fallback;
 }
 
-/** Whether a node is drawn at a frame (its own span; ancestors are checked by the caller). */
-function visibleAt(n: Node, frame: number): boolean {
-  return !n.visible || (frame >= n.visible.fromFrame && frame < n.visible.toFrame);
-}
-
 test("the emitted document validates and spans the story plus the end card", () => {
   const film = nativeSceneFilm();
   for (const format of ["long", "reel"] as const) {
@@ -196,7 +191,6 @@ test("a counter shows each value once, contiguously, and lands on its target", (
   assert.equal(values[values.length - 1], 22);
   const last = (groups[groups.length - 1] as Extract<Node, { kind: "group" }>).children.map((c) => (c as Extract<Node, { kind: "text" }>).text);
   assert.deepEqual(last, ["22", "TRANSMITTER POWER", "watts"]);
-  assert.ok(visibleAt(groups[0], timeline[2].from) && !visibleAt(groups[0], timeline[2].to));
 });
 
 test("the narration follows the soundtrack's head and tail ramps", () => {

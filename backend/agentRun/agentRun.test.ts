@@ -21,6 +21,7 @@ import { resolveFilmFile } from "../mcp/designTools";
 import { agentCommand, installedAgents, runFailureHint } from "./agents";
 import { acpLaunchFor } from "./launchTable";
 import { handleMcpRequest } from "./mcpRoute";
+import { filmGuide } from "../filmGuide";
 import { runTaskPrompt } from "./prompt";
 import { AgentRunner } from "./runner";
 
@@ -173,10 +174,10 @@ test("AgentRun: a chosen agent runs a task at once through the studio's MCP tool
   assert.ok(!fs.existsSync(run.cwd), "the scratch folder is removed after the run");
 });
 
-test("AgentRun: only design tasks are taken; reel cuts and frame reviews stay with the other channels", async (t) => {
+test("AgentRun: only design tasks are taken; reel cuts stay with the other channels", async (t) => {
   const { runner, calls } = await harness(t);
   runner.choose("claude");
-  for (const eventType of ["reel_cut", "frame_review"] as const) {
+  for (const eventType of ["reel_cut"] as const) {
     const id = `task-skip-${eventType}`;
     taskQueue.createTask({ id, eventType, filmId: "demo", filmTitle: "Demo", prompt: "do it", context: { filmId: "demo", filmTitle: "Demo" }, dispatchedChannels: ["mcp_queue"], timeoutMs: 1000 });
     assert.equal(runner.enqueue({ id, eventType, filmId: "demo", prompt: "do it" }), false, `${eventType} is not taken`);
@@ -379,10 +380,11 @@ test("AgentRun: a free-tier refusal and a spent usage limit are explained, an un
   assert.equal(runFailureHint("opencode", "some unrelated crash", undefined), null);
 });
 
-test("AgentRun: task prompts map shell steps onto the aideos tools", () => {
+test("AgentRun: task prompts map shell steps onto the aideos tools and carry the film guide", () => {
   const p = runTaskPrompt("t-9", "Run `aideos design build demo` until PASS.");
   assert.match(p, /task t-9/);
   assert.match(p, /aideos_design_build/);
+  assert.ok(p.includes(filmGuide()), "studio-run task prompt carries the film guide text");
   assert.match(p, /Run `aideos design build demo` until PASS\.$/);
 });
 

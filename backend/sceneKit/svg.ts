@@ -9,7 +9,7 @@
  */
 
 import { escapeXmlText } from "../../src/dl/scene/svgDocument";
-import { FPS, FORMAT_WINDOWS } from "./stage";
+import { FPS, FORMAT_WINDOWS } from "../../src/dl/scene/projection";
 import type { Face } from "./typeMetrics";
 import { DEFAULT_PROJECT_ACCENT } from "../../src/projectTheme";
 

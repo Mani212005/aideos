@@ -107,7 +107,7 @@ export function filmEditState(pkgDir: string): FilmEditState {
   return classifyFilmEdit(readAcceptance(pkgDir).toolWrites, hashFileOrNull(path.join(pkgDir, "film.json")));
 }
 
-// The Check lens view (state, six gates, score against the bar) of the film that would be exported in one format.
+// The Check lens view (state, six gates, advisory judge status) of the film that would be exported in one format.
 export function acceptanceCheck(pkgDir: string, format: AcceptanceFormat, currentFilmHash: string | null): CheckView {
   const file = readAcceptance(pkgDir);
   const voice = narrationCheckStatus(pkgDir);

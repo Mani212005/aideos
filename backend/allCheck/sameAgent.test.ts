@@ -15,7 +15,7 @@ import path from "node:path";
 import { spawnSync } from "node:child_process";
 import test from "node:test";
 import { getVideosDir } from "../videoPackageLoader";
-import { generationCaller, generationCallerOrNull, loadAideosConfig, NoGenerationModelError, reviewerModel } from "../aideosConfig";
+import { generationCaller, generationCallerOrNull, loadAideosConfig, NoGenerationModelError } from "../aideosConfig";
 import { designFilm, planFilmLook, serverDesignCaller } from "../designSpec/designer";
 import {
   detectOriginSession,
@@ -82,7 +82,7 @@ function startDeps(live: OriginSession | null, env: NodeJS.ProcessEnv = {}, lock
   const herdr = fakeHerdr();
   return {
     env,
-    preflight: { herdr, which: (c: string) => `/usr/bin/${c}`, run: () => ({ status: 0, stdout: "gemini-3.8-flash-high\n", stderr: "" }) },
+    preflight: { herdr, which: (c: string) => `/usr/bin/${c}`, run: () => ({ status: 0, stdout: "", stderr: "" }) },
     lock: { paneLive: () => true, pidAlive: () => true, now: () => Date.now(), ...lock },
     herdr,
     studioRunning: () => false,
@@ -96,15 +96,15 @@ function startDeps(live: OriginSession | null, env: NodeJS.ProcessEnv = {}, lock
   } as StartDeps & { launched: Array<{ script: string; agent: string }> };
 }
 
-// A failing round record for a format, as the reviewer left it.
+// A failing round record for a format, as the measured review left it.
 function reviseRecord(slug: string, format: "long" | "reel" = "long"): FormatRoundRecord {
   return {
     schema: "aideos.all-check.round/1", round: 1, format, videoPath: `/v/${slug}/renders/${format}.mp4`, filmHash: "h", createdAt: "2026-11-14T10:00:00.000Z",
-    review: { score: 7.4, verdict: "REVISE", gatesPassed: false, summary: "caption clipped", failedCriteria: ["bottom captions: clipped"], feedback: [{ priority: "high", timestamp: "0:12", issue: "caption clipped by the edge", recommendation: "move it up" }], reportPath: null },
-    measured: { passed: true, gateFailures: [], softFailures: [], recommendations: [], reportPath: null },
+    judge: { status: "not-judged", advisory: true },
+    measured: { passed: false, gateFailures: ["captions"], softFailures: [], recommendations: [], reportPath: null },
     frameCheck: { status: "pending", issues: [], stillsDir: "x", stills: [] },
     passed: false,
-    failing: ["reviewer 7.4 is under the 9.0 bar"],
+    failing: ["measured gates failed: captions (0:12: caption clipped by the edge)"],
   };
 }
 
@@ -340,7 +340,7 @@ test("replacement: a session whose model is not exposed leaves the choice to its
   assert.deepEqual({ agent: unknown.agent, model: unknown.model }, { agent: "codex", model: null });
   assert.throws(() => resolveAgent({ origin: session("pi", "x") }), /cannot start as a replacement/);
   const cfg = loadAideosConfig();
-  assert.throws(() => resolveAgent({ origin: session("agy", null), config: { ...cfg, videoModels: { ...cfg.videoModels, reviewer: { agent: "claude", model: "r" } } } }), /needs a model|no model is known/);
+  assert.throws(() => resolveAgent({ origin: session("agy", null), config: cfg }), /needs a model|no model is known/);
 });
 
 test("no hard-coded fix model: the session wins over any configured override, the override wins only with no session", () => {
@@ -355,9 +355,7 @@ test("no hard-coded fix model: the session wins over any configured override, th
   assert.equal(cfg.videoModels.generation, undefined);
 });
 
-test("reviewer: the Gemini reviewer role is untouched and still comes from the config", () => {
-  assert.equal(reviewerModel(undefined, {}), "gemini-3.8-flash-low");
-  assert.equal(loadAideosConfig().videoModels.reviewer.agent, "agy");
+test("policy: forbidden generation models still come from the config", () => {
   assert.ok(loadAideosConfig().videoModels.forbiddenGenerationModels.includes("gemini-3.1-pro"));
 });
 

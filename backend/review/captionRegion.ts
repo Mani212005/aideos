@@ -11,8 +11,8 @@ import {
   captionCardRect,
   resolveCaptionPlacement,
   resolveCaptionCardWidth,
-  type CaptionRect,
 } from "../../src/dl/captionPlacement";
+import type { CaptionRect } from "../../src/dl/fullScreenHeroLayout";
 import { measureCaptionWords } from "./captionMeasurements";
 import { THRESHOLDS } from "./thresholds";
 
