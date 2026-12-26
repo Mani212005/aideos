@@ -1,7 +1,7 @@
 /**
  * File Description: Keeps a film's Short in step when cutting on the beat moves the long film's cuts, without narrating it again: only its picture and its music start move.
  * Inputs and outputs: film slug and the long film about to be saved -> the retimed Short, recorded as current.
- * Used by: backend/beatTiming/cli.ts and editor/vite.config.ts.
+ * Used by: backend/beatTiming/cli.ts and backend/server/studioFilms.ts.
  */
 
 import fs from "node:fs";
