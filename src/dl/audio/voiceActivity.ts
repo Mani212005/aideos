@@ -154,11 +154,6 @@ export function voiceContextAt(timeline: VoiceTimeline, timeSec: number): VoiceC
   };
 }
 
-// Reads just the voice state at a time.
-export function voiceStateAt(timeline: VoiceTimeline, timeSec: number): VoiceState {
-  return voiceContextAt(timeline, timeSec).state;
-}
-
 // Turns per-frame narration levels into the active speech runs the machine consumes.
 export function activeRunsFromLevels(levelsDb: number[], frameSec: number = ACTIVITY_FRAME_SEC): VoiceInterval[] {
   const runs: VoiceInterval[] = [];
