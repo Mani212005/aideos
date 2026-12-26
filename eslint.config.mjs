@@ -78,7 +78,6 @@ const LEGACY_FILM_PATHS = [
   "backend/blocking/render.ts",
   "backend/cli.ts",
   "backend/designCheck/designCheck.ts",
-  "backend/designCheck/stills.ts",
   "backend/designSpec/brief.ts",
   "backend/designSpec/build.ts",
   "backend/designSpec/buildRecord.ts",

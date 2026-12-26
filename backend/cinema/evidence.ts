@@ -95,6 +95,7 @@ export interface CinemaEvidence {
   durationSec: number;
   rendererVersion: string;
   rendererBackend: "metal" | "software";
+  atlasBackend?: "pillow" | "software";
   edits: EvidenceEditRecord[];
   captions: EvidenceCaptionRecord[];
   cues: EvidenceCueRecord[];
@@ -197,8 +198,9 @@ export function writeCinemaEvidence(params: {
   hudCheck: HudCheckSummary;
   audioMetrics: AudioMasterMetrics;
   renderMetrics: RenderStageMetrics;
+  atlasBackend?: "pillow" | "software";
 }): CinemaEvidence {
-  const { mp4Path, width, height, evidencePath, timeline, captionRects, hudCheck, audioMetrics, renderMetrics } = params;
+  const { mp4Path, width, height, evidencePath, timeline, captionRects, hudCheck, audioMetrics, renderMetrics, atlasBackend } = params;
   const mp4Sha256 = computeFileSha256(mp4Path);
 
   const sx = width / timeline.manifest.width;
@@ -288,6 +290,7 @@ export function writeCinemaEvidence(params: {
     durationSec: Number(timeline.durationSec.toFixed(4)),
     rendererVersion: renderMetrics.rendererVersion,
     rendererBackend: renderMetrics.backend,
+    ...(atlasBackend ? { atlasBackend } : {}),
     edits,
     captions,
     cues,
