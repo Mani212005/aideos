@@ -436,10 +436,6 @@ export function createSqliteQueue(file: string, options: QueueOptions = {}): Tas
       tx(() => void db.prepare("INSERT INTO owner_limits(owner, cap) VALUES(?, ?) ON CONFLICT(owner) DO UPDATE SET cap = excluded.cap").run(owner, cap));
     },
 
-    async releaseParked(): Promise<number> {
-      return tx(() => releaseParkedTx(now()));
-    },
-
     async metrics(): Promise<QueueMetrics> {
       const at = now();
       const depth: Record<TaskState, number> = { parked: 0, queued: 0, leased: 0, done: 0, dead: 0 };
