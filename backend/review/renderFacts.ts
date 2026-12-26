@@ -9,7 +9,7 @@
  * Used by: backend/review/review.ts.
  */
 
-import type { CaptionRect } from "../../src/dl/captionPlacement";
+import type { CaptionRect } from "../../src/dl/fullScreenHeroLayout";
 import os from "node:os";
 import { streamSampleFrames, streamSmallFrames } from "./media";
 import { analyzeSample, captionRegion, ocrCaptionRegion, ocrFrame, type SampleAnalysis } from "./ocr";

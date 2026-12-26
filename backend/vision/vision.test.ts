@@ -1,0 +1,100 @@
+/**
+ * File Description: Tests that encode the owner's rule of 2026-12-25: nothing about a new film is planned before the owner
+ * was asked what it should be, in one message; the channel and the voice need a real answer for every film; and a film
+ * made before this step existed still runs.
+ * Inputs and outputs: throwaway channels and film packages -> assertions on the refusal, the saved answers and the voice used.
+ * Used by: bun run test / npm test (backend glob).
+ */
+
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import test, { after } from "node:test";
+import "../testSupport/fixtureVideosDir";
+import { VISION_QUESTIONS, YOU_DECIDE } from "../../src/vision";
+import { initChannelProfile } from "../channels/store";
+import { environment } from "../env";
+import { filmContextText } from "../filmContext";
+import { runDirector } from "../pipeline/director";
+import { packageDir } from "../pipeline/filmStore";
+import { runProduction } from "../pipeline/run";
+import { answerFixtureVision, runFixtureProduction } from "../testSupport/fixtureProduction";
+import { readVision, requireVision, saveVision, voiceForVision } from "./store";
+
+const channels = fs.mkdtempSync(path.join(os.tmpdir(), "aideos-vision-test-"));
+const previousChannels = environment.AIDEOS_CHANNELS_DIR;
+environment.AIDEOS_CHANNELS_DIR = channels;
+initChannelProfile("story-lab", "multi-style-lab");
+
+const slugs: string[] = [];
+// Names a film nobody made yet, removed when the tests end.
+function newFilm(): string {
+  const slug = `vision-${Date.now().toString(36)}-${slugs.length}`;
+  slugs.push(slug);
+  return slug;
+}
+
+after(() => {
+  for (const slug of slugs) fs.rmSync(packageDir(slug), { recursive: true, force: true });
+  fs.rmSync(channels, { recursive: true, force: true });
+  if (previousChannels === undefined) delete environment.AIDEOS_CHANNELS_DIR;
+  else environment.AIDEOS_CHANNELS_DIR = previousChannels;
+});
+
+const LEFT_TO_AGENT = { feeling: YOU_DECIDE, audience: YOU_DECIDE, style: YOU_DECIDE, music: YOU_DECIDE, shape: YOU_DECIDE, extra: YOU_DECIDE };
+
+test("a new film stops, before anything is written, with every question to ask", async () => {
+  const slug = newFilm();
+  const asksEverything = (error: unknown) => {
+    assert.match(String(error), /needs_vision/);
+    for (const question of Object.values(VISION_QUESTIONS)) assert.ok(String(error).includes(question.ask), `the message leaves out "${question.ask}"`);
+    return true;
+  };
+  await assert.rejects(runProduction({ script: "A cache keeps answers close.", slug }), asksEverything);
+  await assert.rejects(runDirector({ prompt: "a film about caches", slug, generateScreenplay: () => assert.fail("a script was drafted before the owner was asked") }), asksEverything);
+  assert.equal(fs.existsSync(packageDir(slug)), false);
+});
+
+test("the owner may leave a choice to the agent, except the channel and the voice", () => {
+  const slug = newFilm();
+  assert.throws(() => saveVision(slug, LEFT_TO_AGENT, "an agent"), (error: Error) =>
+    error.message.includes(VISION_QUESTIONS.channel.ask) && error.message.includes(VISION_QUESTIONS.voice.ask) && !error.message.includes(VISION_QUESTIONS.music.ask));
+  assert.throws(() => saveVision(slug, { ...LEFT_TO_AGENT, channel: YOU_DECIDE, voice: "cloned-voice" }, "an agent"), /is not a channel.*story-lab, none/);
+  assert.throws(() => saveVision(slug, { ...LEFT_TO_AGENT, channel: "story-lab", voice: YOU_DECIDE }, "an agent"), /Whose voice/);
+  assert.equal(readVision(slug), undefined, "a refused answer was saved");
+
+  saveVision(slug, { ...LEFT_TO_AGENT, channel: "story-lab", voice: "own-recording" }, "an agent");
+  saveVision(slug, { music: "slow piano" }, "an agent");
+  assert.equal(readVision(slug)?.answers.channel, "story-lab", "changing one answer lost another");
+  assert.match(filmContextText(slug), /slow piano/, "agents are not told the answer");
+});
+
+test("a run cannot use another voice than the one the owner chose", () => {
+  const slug = newFilm();
+  answerFixtureVision(slug);
+  const cloned = readVision(slug);
+  const kokoroChannel = { backend: "kokoro", voice: "af_heart" } as const;
+  assert.deepEqual(voiceForVision(cloned, { named: {}, fromChannel: kokoroChannel, silent: false }), { backend: "vcd", voice: undefined }, "a channel's voice went to another synthesizer");
+  assert.throws(() => voiceForVision(cloned, { named: { backend: "kokoro" }, fromChannel: {}, silent: false }), /their cloned voice/);
+  assert.throws(() => voiceForVision(cloned, { named: {}, fromChannel: {}, silent: true }), /timed without a voice/);
+  assert.throws(() => voiceForVision(saveVision(slug, { voice: "other-voice" }, "an agent"), { named: {}, fromChannel: { backend: "vcd" }, silent: false }), /another computer voice/);
+  assert.throws(() => voiceForVision(saveVision(slug, { voice: "no-voice" }, "an agent"), { named: {}, fromChannel: {}, silent: false }), /no voice/);
+});
+
+test("a run never replaces the owner's own recording with a computer voice", async () => {
+  const slug = newFilm();
+  const take = path.join(packageDir(slug), "voice-booth", "takes", "long-20261225T100000Z-abc123");
+  fs.mkdirSync(take, { recursive: true });
+  for (const file of [path.join(take, "master.wav"), path.join(packageDir(slug), "voiceover.wav")]) fs.writeFileSync(file, "the owner's voice");
+  await assert.rejects(runFixtureProduction({ script: "## 0:00 - Kite\n[NARRATION] A kite is afraid of the wind.", slug, stopAfter: "narrate" }), /the owner's own recording/);
+  assert.equal(fs.readFileSync(path.join(packageDir(slug), "voiceover.wav"), "utf8"), "the owner's voice");
+});
+
+test("a film made before the vision step still runs without one", () => {
+  const slug = newFilm();
+  fs.mkdirSync(packageDir(slug), { recursive: true });
+  fs.writeFileSync(path.join(packageDir(slug), "film.json"), "{}");
+  assert.equal(requireVision(slug), undefined);
+  assert.equal(filmContextText(slug), "");
+});

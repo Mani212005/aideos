@@ -34,11 +34,12 @@ import { produceAudioPipeline, splitIntoSentences, type ProduceAudioResult } fro
 import { DEFAULT_PRONUNCIATION_LEXICON, lexiconFingerprint, narrationLineNotes } from "../narrationPronunciation";
 import { narrationCleanupFingerprint } from "../narrationCleanup";
 import { DEFAULT_KOKORO_SPEED } from "../tts";
-import { HOUSE_PACE } from "../../src/dl/pacingProfile";
+import { HOUSE_PACE, narrationAt } from "../../src/dl/pacingProfile";
 import { DELIVERY_CONFIG } from "../../src/dl/delivery";
 import { productionCaptionsOff, productionControlsSchema, productionFormatsSchema, type ProductionControls } from "../../src/dl/productionControls";
-import { ensureEndCardVoice, narrationVoiceOf, synthesizeEndCardLine } from "../endCard/voice";
+import { ensureEndCardVoice, narrationVoiceOf, pacedVoice, synthesizeEndCardLine } from "../endCard/voice";
 import { readRecordedNarration } from "./recordedNarration";
+import { attachedRecording } from "../audio/voiceBooth/attachedTake";
 import { deliverReel } from "../reelCut/writer";
 import { cinemaBrief, planCinema, type CinemaPlan } from "./cinema";
 import { cinemaInputs, readReelFilm, reelForRender, reelSourceFingerprint, writeReelFilm } from "../reelCut/store";
@@ -70,6 +71,8 @@ import { writeDescriptionCredits } from "../masterAudio";
 import { assertVideoDeliverable } from "../deliveryGround";
 import { resolveChannelDefaults } from "../channels/store";
 import { approvalStyleName, requireFilmApproval } from "../filmApproval/record";
+import { requireVision, voiceForVision } from "../vision/store";
+import { settleFilm, settlingAnswers } from "../filmSettings";
 import { recipeCanvasTheme, recipeCinemaPreset } from "../../src/styleRecipes";
 import { filmEditState } from "../filmAcceptance/store";
 import { boundTheme } from "../../src/projectTheme";
@@ -279,8 +282,9 @@ export async function runProduction(
   // and then blocked polling them.
   const wantsBroll = request.broll === true;
 
-  // No film is authored before the owner approved its channel, style recipe and music; the record then owns them.
+  // No film is authored before the owner said what it should be and approved its channel, style recipe and music.
   // Checked before the run state is touched, so a refused run leaves the package exactly as it was.
+  const vision = request.exemptFromOwnerApproval === true ? undefined : requireVision(slug);
   const approved = request.exemptFromOwnerApproval === true ? undefined : requireFilmApproval(slug, request);
 
   const runId = crypto.randomUUID();
@@ -294,8 +298,6 @@ export async function runProduction(
   const cinemaPreset = approved?.recipe ? recipeCinemaPreset(approved.recipe) : undefined;
   // An approved custom track is the film's music file; otherwise only an unapproved (fixture) run names one.
   const musicFile = approved ? approved.musicFile : request.music;
-  const effectiveTtsBackend = request.ttsBackend ?? channelDefaults?.ttsBackend;
-  const effectiveVoice = request.voice ?? channelDefaults?.voice;
   const settings = readScriptSettings(request.script ?? "");
   const chosenControls = request.production !== undefined
     ? productionControlsSchema.parse(request.production)
@@ -310,12 +312,20 @@ export async function runProduction(
   }
   const resolvedDirection = approved ? approved.direction :
     request.direction ?? (savedControls?.direction === undefined ? channelDefaults?.direction : undefined);
-  const controls = resolvedDirection === undefined ? savedControls :
+  const askedControls = resolvedDirection === undefined ? savedControls :
     productionControlsSchema.parse({
       ...savedControls, direction: resolvedDirection,
       ...(approved ? { music: approved.music } : {}),
       formats: request.production?.formats ?? request.formats ?? savedControls?.formats ?? channelDefaults?.formats,
     });
+  const answers = settlingAnswers(slug, vision, !resume);
+  // A film with settings of its own keeps a named speed there too, where a channel rule can win over it.
+  const { controls, notes: ruleNotes } = settleFilm(answers, answers && request.speed !== undefined
+    ? productionControlsSchema.parse({ ...askedControls, narrationRate: request.speed }) : askedControls);
+  warnings.push(...ruleNotes);
+  if (request.production?.narrator && !(answers && request.production.narrator === controls?.narrator)) {
+    throw new ProductionError("intake", `the narrator is the owner's answer, not a setting. Save it with: aideos vision ${slug} --voice <answer>.`);
+  }
   const cinema = controls?.direction === "cinema";
   const requestedFormats = request.formats?.length ? productionFormatsSchema.parse(request.formats) : undefined;
   if (controls?.formats && requestedFormats &&
@@ -327,11 +337,20 @@ export async function runProduction(
   const independent = formats.includes("reel") && cinemaInputs(slug, "reel").independent;
   if ((cinema || independent) && request.renderFrames) throw new ProductionError("intake", "Cinema requires a complete timeline");
   if (cinema && controls?.voice === "off") throw new ProductionError("intake", "Cinema requires narrated word timings");
+  if ((cinema || independent) && controls?.tempo && (controls.music === "off" || controls.sfx === "off")) {
+    throw new ProductionError("intake", "Cinema always plays music and sound effects, and this film asks to leave them out. Make it a canvas film, or keep them on.");
+  }
   const production = controls && { ...controls, formats };
   // Cuts meet the beat after every stage below has its film, so the switch alone never makes one run again.
   const { cutOnBeat: _applied, ...designControls } = controls ?? {};
   const stageControls = Object.keys(designControls).length ? { ...designControls, formats } : undefined;
   const authoredTiming = production?.timeSource?.kind === "shots" ? production.timeSource.seconds : undefined;
+  const { backend: effectiveTtsBackend, voice: effectiveVoice, notice: voiceNotice } = voiceForVision(vision, {
+    named: { backend: request.ttsBackend, voice: request.voice },
+    fromChannel: { backend: channelDefaults?.ttsBackend, voice: channelDefaults?.voice },
+    silent: authoredTiming !== undefined,
+  });
+  if (voiceNotice) warnings.push(voiceNotice);
   if (production?.music === "off" && musicFile) {
     throw new ProductionError("intake", "a music source conflicts with music: off");
   }
@@ -486,7 +505,7 @@ export async function runProduction(
     await runPlainStage("verify", identity, () => null, async () => {
       for (const { output, film, gated } of outputs) {
         if (!film) {
-          const unchecked = await verifyCinemaOutput(output, { channel: channelSlug });
+          const unchecked = await verifyCinemaOutput(output, { channel: channelSlug, controls: production });
           if (unchecked.length) warnings.push(`${output.format}: the reviewer did not check ${unchecked.join(", ")}`);
         } else if (request.renderFrames) emit("verify", "running", `${output.format}: not checked by the export gate, because only frames ${request.renderFrames.join(" to ")} were rendered`);
         else if (!gated) await assertFilmFinished(film, output.format, (message) => emit("verify", "running", message));
@@ -565,13 +584,15 @@ export async function runProduction(
     if (shouldStop("intake")) return buildResult("intake");
 
     // ---- narrate: synthesize the voiceover and derive the timing spine -----------------------
+    const spokenAt = production?.narrationRate === undefined
+      ? { narrationRate: HOUSE_PACE.narrationRate, speed: request.speed } : narrationAt(production.narrationRate);
     const narrationFingerprint = fingerprint(
       script,
       effectiveTtsBackend ?? "auto",
       effectiveVoice ?? "default",
-      request.speed ?? DEFAULT_KOKORO_SPEED,
-      // The house narration rate, pronunciation lexicon and voice cleanup setting all shape the final narration.
-      `rate:${HOUSE_PACE.narrationRate}`,
+      spokenAt.speed ?? DEFAULT_KOKORO_SPEED,
+      // The narration rate, pronunciation lexicon and voice cleanup setting all shape the final narration.
+      `rate:${spokenAt.narrationRate}`,
       `lex:${lexiconFingerprint(DEFAULT_PRONUNCIATION_LEXICON)}`,
       narrationCleanupFingerprint(),
       ...(request.language && request.language !== "auto" ? [request.language] : []),
@@ -602,12 +623,17 @@ export async function runProduction(
       narrationFingerprint,
       () => readRecordedNarration(pkgDir, script),
       async () => {
+        const take = forced.has("narrate") ? undefined : attachedRecording(pkgDir);
+        if (take) {
+          throw new Error(`the narration of "${slug}" is the owner's own recording (Voice Booth take ${take}), and this step would replace it with a computer voice. ` +
+            "Go on with this film in the Studio. Only if the owner wants the computer voice back, run again with --force narrate; the take is kept.");
+        }
         const result = await produceAudioPipeline(script, pkgDir, {
           intakeSource: settings.script,
           backend: effectiveTtsBackend,
           voice: effectiveVoice,
           language: request.language,
-          speed: request.speed,
+          ...spokenAt,
           onProgress: (done, total, label) =>
             emit("narrate", "running", `synthesizing ${done}/${total}: "${label}"`, done / total),
           onIntakeNotice: (issue) => emit("narrate", "running", issue.message),
@@ -643,7 +669,7 @@ export async function runProduction(
         const voice = narrationVoiceOf(result);
         if (!cinema && production?.cta !== "off" && DELIVERY_CONFIG.endCard.enabled && line && voice) {
           try {
-            const record = await synthesizeEndCardLine(pkgDir, line, voice);
+            const record = await synthesizeEndCardLine(pkgDir, line, pacedVoice(voice, production));
             emit("narrate", "running", `end card line, ${record.durationSec.toFixed(2)}s`);
           } catch (err) {
             warnings.push(`end card line was not synthesized (${err instanceof Error ? err.message : String(err)}); the card stays silent`);
@@ -655,13 +681,13 @@ export async function runProduction(
     if (shouldStop("narrate")) return buildResult("narrate");
     if (cinema || (independent && formats.length === 1)) {
       const brief = await runPlainStage("look", fingerprint(formats, script, cinemaPreset?.id ?? null), () => null,
-        async () => cinemaBrief(pkgDir, formats, cinemaPreset));
+        async () => cinemaBrief(pkgDir, formats, cinemaPreset, production));
       if (shouldStop("look")) return buildResult("look");
       const plans: CinemaPlan[] = [];
       for (const format of formats) {
         const stage = format === "long" ? "design" : "reel";
         const plan = await runStage<CinemaPlan>(stage, fingerprint(format, brief), () => null,
-          async () => planCinema(slug, format, format === "reel" && formats.includes("long"), cinemaPreset));
+          async () => planCinema(slug, format, format === "reel" && formats.includes("long"), cinemaPreset, production));
         if (isInputNeeded(plan)) return { ...buildResult(), status: plan.status, nextSteps: plan.nextSteps };
         plans.push(plan);
         primaryPlan ??= plan;
@@ -841,7 +867,7 @@ export async function runProduction(
     }
 
     // ---- reel: same picture and voice, separate condensed narration when the long does not fit.
-    const reelPlan = independent ? await planCinema(slug, "reel", true, cinemaPreset) : undefined;
+    const reelPlan = independent ? await planCinema(slug, "reel", true, cinemaPreset, production) : undefined;
     if (isInputNeeded(reelPlan)) return haltForInput(reelPlan);
     // Cinema edits affect the render, never the Canvas long assembly or its audio.
     const reelFingerprint = () => fingerprint(reelSourceFingerprint(slug), request.reel ?? mode, formats.includes("reel"), ...(reelPlan ? ["cinema"] : []));

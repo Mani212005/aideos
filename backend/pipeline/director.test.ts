@@ -8,7 +8,7 @@
  * Used by: npm test.
  */
 
-import test, { after, before } from "node:test";
+import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "fs";
 import os from "os";
@@ -22,18 +22,10 @@ import { renderDesignBrief } from "../designSpec/brief";
 import { filmGuide } from "../filmGuide";
 import { renderLookBrief } from "../lookPlan/brief";
 import { parseFilm } from "../../src/dl/schema";
-import { clearMockShotVisualHandler, heuristicShotVisualSelection, setMockShotVisualHandler } from "../jev";
 import { installVoiceOfChoiceForTests } from "../testSupport/fakeVcd";
 
 // Narrate in the voice of choice (the owner voice) through the deterministic fake voice service, even when this file runs alone.
 installVoiceOfChoiceForTests();
-
-// The end-to-end runs reach the design stage, so pin its shot-visual choice to the deterministic
-// heuristic rather than a live Jev request, whatever keys the environment holds.
-before(() => {
-  setMockShotVisualHandler((state) => ({ choice: heuristicShotVisualSelection(state), confidence: 1, probabilities: {} }));
-});
-after(() => clearMockShotVisualHandler());
 
 /** A screenplay that always parses: one section, one narration beat, naming the topic in the title. */
 function screenplayFor(topic: string): string {
@@ -219,12 +211,13 @@ test("runDirector: an explicit title overrides the one the screenplay drafts for
 
 test("every brief a film is written, planned, designed or shot from holds the film guide exactly once", () => {
   const film = parseFilm(JSON.parse(fs.readFileSync(path.join(ROOT, "examples/hello-scene/film.json"), "utf8")));
-  const pkg = fs.mkdtempSync(path.join(os.tmpdir(), "aideos-guide-"));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "aideos-guide-"));
+  const pkg = path.join(dir, "guide-film");
   try {
     const briefs: Record<string, string> = {
       script: buildDirectorSystemInstruction(),
-      "script without a spoken ask": buildDirectorSystemInstruction(false),
-      "script for fixed shot times": buildDirectorSystemInstruction(true, 4),
+      "script without a spoken ask": buildDirectorSystemInstruction({ cta: "off" }),
+      "script for fixed shot times": buildDirectorSystemInstruction({}, 4),
       "canvas look": renderLookBrief(film, []),
       "cinema look": renderLookBrief({ ...film, direction: "cinema" }, []),
       design: renderDesignBrief(film),
@@ -232,7 +225,7 @@ test("every brief a film is written, planned, designed or shot from holds the fi
     };
     for (const [name, brief] of Object.entries(briefs)) assert.equal(brief.split(filmGuide()).length - 1, 1, name);
   } finally {
-    fs.rmSync(pkg, { recursive: true, force: true });
+    fs.rmSync(dir, { recursive: true, force: true });
   }
 });
 

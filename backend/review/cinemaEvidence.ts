@@ -8,7 +8,7 @@ import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { z } from "zod";
-import type { CaptionRect } from "../../src/dl/captionPlacement";
+import type { CaptionRect } from "../../src/dl/fullScreenHeroLayout";
 import { filmDirectionSchema } from "../../src/dl/productionControls";
 
 /** One declared transition inside a cinema-evidence sidecar. */

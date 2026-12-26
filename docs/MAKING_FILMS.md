@@ -16,6 +16,7 @@ The first command builds the renderer, which draws the preview and the export. T
 ## The steps
 
 ```bash
+aideos vision my-film                                   # say what the film should be
 aideos approval propose my-film --channel my-channel   # choose channel, style and music
 aideos approval approve my-film                        # you confirm, in your own terminal
 aideos film --script-file script.md --title "My film" --slug my-film
@@ -26,7 +27,7 @@ aideos film --script-file script.md --title "My film" --slug my-film --final-exp
 
 | Step | What it does | What it writes |
 | --- | --- | --- |
-| intake | checks the approval and reads the script | `script.md` |
+| intake | checks your answers and the approval, and reads the script | `script.md` |
 | narrate | speaks the script and times every word | `voiceover.wav`, `voiceover_words.json`, `captions.vtt` |
 | look | plans how the film looks | `design/look.json` |
 | design | builds the scenes and checks them | `design/design.json`, `film.json` |
@@ -41,6 +42,12 @@ Without `--final-export` a run stops after `assemble` with a draft. Look at it i
 **Exit code 3 means it is your turn, not that something broke.** The look, the design and the reel cut are written by you or by the agent that runs the command. The run prints which file to write, which brief explains it and which command checks it. Write it and run the same command again.
 
 `--force <step>` runs one step and everything after it again. `--no-resume` starts over. A changed line of narration is recorded again on its own; the other lines are kept.
+
+## What the film should be
+
+A new film does not start before its owner was asked what it should be. All questions fit in one message: the channel, the voice, the feeling, the audience, the style, the music, the length and shape, and anything else. The Studio asks them under the story, `aideos vision <film>` asks them in a terminal or saves them from flags, and an agent uses `aideos_save_vision`. "You decide" is a fine answer, except for the channel and the voice.
+
+A run without answers stops with `needs_vision` and the questions. It cannot use another voice than the one the owner chose. Every brief an agent reads opens with the answers. A film started before this step existed runs without them.
 
 ## The script
 
@@ -64,7 +71,7 @@ A film is not authored before a person approved its channel, its style and its m
 
 ## Voice of choice
 
-By default films are narrated by your own cloned voice, through a voice service (`vcd`) on `127.0.0.1:8740`. If it runs on another machine, open a tunnel: `ssh -N -L 8740:127.0.0.1:8740 <that machine>`. When the service cannot be reached the run stops with a plain reason. It never changes to another voice by itself.
+The owner names the voice of each new film ([what the film should be](#what-the-film-should-be)), and the design check holds the film to it. A film from before that question is held to your cloned voice. The cloned voice speaks through a voice service (`vcd`) on `127.0.0.1:8740`. If it runs on another machine, open a tunnel: `ssh -N -L 8740:127.0.0.1:8740 <that machine>`. When the service cannot be reached the run stops with a plain reason. It never changes to another voice by itself.
 
 Without a cloned voice, choose the offline Kokoro voice, which needs no key, and say that you mean it:
 
@@ -82,7 +89,7 @@ After narration the final sound is checked. No sentence may hold a gap over 0.35
 
 ## Settings of one film
 
-Music, sound effects, a textured ground and an end card are part of every film. Export refuses a film that lacks one. To leave one out on purpose, pass a settings file with `--production production.json`:
+Music, sound effects and a textured ground are part of every film. Export refuses a film that lacks one. A new film has no closing request, no end card, no faster speech and no forced pace, unless its [channel rules](CHANNELS.md#rules-every-film-follows) or its own settings ask for them. A film started before keeps the end card and the rules of its time. To change a setting, pass a settings file with `--production production.json`:
 
 ```json
 { "captions": "off", "cta": "off", "background": { "plain": "The film is about empty space." }, "formats": ["long"] }
@@ -93,9 +100,13 @@ Music, sound effects, a textured ground and an end card are part of every film. 
 | `direction` | `canvas` (one drawn world, the default) or `cinema` (separate shots) |
 | `formats` | `["long"]`, `["reel"]` or both |
 | `voice`, `captions`, `music`, `sfx`, `cta`, `chapterRail` | `on` or `off` |
+| `tempo` | `quick`: a strong first 3 seconds and a change with a sound every few seconds. `free`: the film sets its own pace |
+| `narrationRate` | how fast the voice plays; 1 is as spoken. `--speed` sets it too |
 | `timeSource` | `{ "kind": "narration" }`, or `{ "kind": "shots", "seconds": [4, 6, 5] }` for a film without a voice |
 | `background` | `"textured"`, `"multi-ground"` or `{ "plain": "<your reason>" }` |
 | `cutOnBeat` | `on` moves cuts to the beat of the music ([how](AUDIO_LIBRARY.md#cutting-on-the-beat)) |
+
+A channel rule wins over a setting here, and the run says so. `narrator` is the owner's answer about the voice and cannot be set here. A Cinema film always plays music and sound effects.
 
 The end card's words and handle are in `aideos.config.json`. Change them before you publish: they name this project's own channel.
 
@@ -137,6 +148,7 @@ Point an agent at `aideos mcp` (stdio). The Studio can also run Claude Code, Cod
 | Tool | Use |
 | --- | --- |
 | `aideos_produce_film`, `aideos_run_status` | start a run and follow it; `finalExport` only when the user asks for the final video |
+| `aideos_save_vision` | save what the owner wants, before anything is planned |
 | `aideos_propose_film_approval` | propose channel, style and music |
 | `aideos_look_brief`, `aideos_look_check` | the look plan |
 | `aideos_design_brief`, `aideos_design_build`, `aideos_design_check` | the design |
