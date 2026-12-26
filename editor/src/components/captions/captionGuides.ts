@@ -154,11 +154,16 @@ export function dragWithGuides({
     },
   };
 }
-// Returns the regions outside the safe placement area, with the Reel platform zones labelled, in composition pixels.
-export function safeAreaRects(format: CaptionFormat): SafeAreaRect[] {
+// Computes the frame dimensions, safe margins and bottom safe limit shared by safeAreaRects and limitLines.
+function frameLimits(format: CaptionFormat) {
   const { width, height } = CAPTION_FRAMES[format];
   const margins = getFrameMargins(format, width);
   const bottomLimit = format === "reel" ? REEL_CAPTION_SAFE_ZONE.bottom * height : height - margins.bottom;
+  return { width, height, margins, bottomLimit };
+}
+// Returns the regions outside the safe placement area, with the Reel platform zones labelled, in composition pixels.
+export function safeAreaRects(format: CaptionFormat): SafeAreaRect[] {
+  const { width, height, margins, bottomLimit } = frameLimits(format);
   const middleHeight = bottomLimit - margins.top;
   const rects: SafeAreaRect[] = [
     { id: "top", kind: "margin", label: format === "reel" ? "Top of frame" : undefined, x: 0, y: 0, w: width, h: margins.top },
@@ -191,9 +196,7 @@ export function safeAreaRects(format: CaptionFormat): SafeAreaRect[] {
 // Returns the safe-area edges a drag is pressing against, as lines in composition pixels, so the limit can be brightened.
 export function limitLines(format: CaptionFormat, limits?: MoveLimits): { id: string; vertical: boolean; at: number }[] {
   if (!limits) return [];
-  const { width, height } = CAPTION_FRAMES[format];
-  const margins = getFrameMargins(format, width);
-  const bottomLimit = format === "reel" ? REEL_CAPTION_SAFE_ZONE.bottom * height : height - margins.bottom;
+  const { width, margins, bottomLimit } = frameLimits(format);
   const lines: { id: string; vertical: boolean; at: number }[] = [];
   if (limits.left) lines.push({ id: "left", vertical: true, at: margins.left });
   if (limits.right) lines.push({ id: "right", vertical: true, at: width - margins.right });

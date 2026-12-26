@@ -29,7 +29,6 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import fs from 'node:fs'
 import path from 'node:path'
-import { pipeline } from 'node:stream'
 import { execFileSyncBounded, isProcTimeout } from '../backend/proc.ts'
 import { applyCaptionPlacementDraft } from '../backend/designCheck/captionPlacement.ts';
 import { checkCaptionPlacementDraftAsync } from '../backend/designCheck/captionPlacementDraft.ts';
@@ -39,7 +38,7 @@ import { newProjectFilmTheme } from '../src/projectTheme.ts';
 import type { Film } from '../src/dl/schema.ts'
 import { decideSave, filmRevision, revisionOfFilm } from '../backend/filmRevision.ts';
 import { shotsAwaitingFootage } from '../backend/footageReady.ts';
-import { CorruptFilmError, StaleFilmError, readFilm, readStoredFilm, writeFilm as writeStoredFilm, type WriteFilmOptions } from '../backend/pipeline/filmStore.ts';
+import { StaleFilmError, readFilm, readStoredFilm, writeFilm as writeStoredFilm, type WriteFilmOptions } from '../backend/pipeline/filmStore.ts';
 import { getVideosDir, getExamplesDir, listVideoPackages, resolvePackageDir } from '../backend/videoPackageLoader.ts'
 import { DEFAULT_PRONUNCIATION_LEXICON, isNarrationDeliveryError, lexiconVoiceKey, narrationLineNotes, verifyAndPublishNarration, splitSentencesForTTS, stripSpokenMarkup, toSpokenForm, trimSilence, resolveAudioSourcePath, writeNarrationTimings, type ProduceAudioResult } from '../backend/audio.ts'
 import { setActiveFilm } from '../backend/pipeline/generatedFiles.ts';
@@ -58,12 +57,12 @@ import { agentRunner } from '../backend/agentRun/runner.ts';
 import { handleChatRoute } from '../backend/studioChat/routes.ts';
 import { ensureEndCardVoice } from '../backend/endCard/voice.ts'
 import { createExportJobs } from '../backend/exportJobs.ts'
+import { readBody, sendFilmReadError, sendJson, sendStaleFilm, serveFileWithRange } from '../backend/server/http.ts'
 import {
   applyStudioCorsHeaders,
   guardStudioApiRequest,
   isLocalStudioPage,
   resolveAllowedHosts,
-  resolveResourcePolicy,
   resolveStudioHost,
 } from '../backend/studioApiGuard.ts'
 import {
@@ -110,7 +109,7 @@ import { recordFacesConsent } from '../backend/assets/rights.ts'
 import { startTagJob, tagJobsOf } from '../backend/assets/tagJobs.ts'
 import { storeUploadedMedia } from '../backend/media/uploadStore.ts'
 import { probeDuration } from '../backend/media/probe.ts'
-import { bodyLimitFor, declaredBodyTooLarge, isSafeId, readJsonBody, resolveInside, safeDecodeURIComponent, SAFE_ID } from '../backend/studioRequest.ts'
+import { bodyLimitFor, declaredBodyTooLarge, isSafeId, resolveInside, safeDecodeURIComponent, SAFE_ID } from '../backend/studioRequest.ts'
 import { readNarrationLog, readScriptText, syncNarrationLog, writeScriptWithLog } from '../backend/narrationLog.ts'
 import { recordedStatus, synthesizeLines, resampleLinear, voiceLinesDir, pacedVoiceKey, unpacedVoiceKey, lineSpeakerKeys, narratingVoiceKey, studioSpeakersKey, type SpokenLine } from '../backend/voiceLines.ts'
 import { NARRATION_RATE, narrationGapsAt } from '../src/dl/pacingProfile.ts'
@@ -273,106 +272,6 @@ function loadDispatchFilm(filmId: string, posted: unknown): Film | null {
   if (parsed?.success) return parsed.data;
   const file = path.join(videosDir, filmId, 'film.json');
   return fs.existsSync(file) ? filmSchema.parse(JSON.parse(fs.readFileSync(file, 'utf8'))) : null;
-}
-
-// Refuses a write that was based on an older film, with the film now on disk, so the caller can keep both versions.
-function sendStaleFilm(res: ServerResponse, id: string, message = 'conflict'): void {
-  const stored = readStoredFilm(id);
-  sendJson(res, 409, { error: message, code: 'stale_revision', rev: stored?.rev ?? null, order: traceBus.getFilmUpdateOrder(id), film: stored?.film ?? null });
-}
-
-// Sends a film-store read failure: a corrupt film.json gets its own code so the studio can say what to repair.
-function sendFilmReadError(res: ServerResponse, error: unknown): void {
-  if (error instanceof CorruptFilmError) {
-    sendJson(res, 500, { error: error.message, code: 'corrupt_film' });
-    return;
-  }
-  sendJson(res, 500, { error: `Could not read the film: ${error instanceof Error ? error.message : String(error)}` });
-}
-
-const sendJson = (res: ServerResponse, status: number, body: unknown) => {
-  res.statusCode = status;
-  res.setHeader('Content-Type', 'application/json');
-  res.end(JSON.stringify(body));
-};
-
-/** Reads the request's JSON body, refusing more than the route's byte cap (see backend/studioRequest.ts). */
-const readBody = (req: IncomingMessage) => readJsonBody(req, bodyLimitFor(req.url));
-
-const ASSET_MIME_TYPES: Record<string, string> = {
-  '.mp4': 'video/mp4',
-  '.webm': 'video/webm',
-  '.mov': 'video/quicktime',
-  '.wav': 'audio/wav',
-  '.mp3': 'audio/mpeg',
-  '.json': 'application/json',
-  '.md': 'text/markdown',
-  '.vtt': 'text/vtt',
-  '.png': 'image/png',
-  '.jpg': 'image/jpeg',
-  '.jpeg': 'image/jpeg',
-  '.svg': 'image/svg+xml',
-};
-
-// Streams a file to the response and closes both ends when either fails or the browser goes away mid-download (a bare .pipe() leaves the file handle open when a client aborts a range request, as video scrubbing does constantly).
-function streamFileTo(res: ServerResponse, file: fs.ReadStream): void {
-  pipeline(file, res, () => {
-    /* pipeline has already destroyed both streams; a dropped client is not an error worth logging */
-  });
-}
-
-// Serves a file from disk with byte-range support, so video/audio scrubbing works for
-// per-video package assets that live outside Vite's publicDir (which won't follow the
-// public/videos -> ../videos symlink due to its realpath containment check).
-function serveFileWithRange(req: IncomingMessage, res: ServerResponse, filePath: string) {
-  const stat = fs.statSync(filePath);
-  const contentType = ASSET_MIME_TYPES[path.extname(filePath).toLowerCase()] || 'application/octet-stream';
-  const range = req.headers.range;
-
-  const allowedOrigin = applyStudioCorsHeaders(req, res, {
-    methods: 'GET, HEAD, OPTIONS',
-    headers: 'Range, Accept-Ranges, Content-Type',
-    exposeHeaders: 'Content-Range, Accept-Ranges, Content-Length',
-  });
-  res.setHeader('Cross-Origin-Resource-Policy', resolveResourcePolicy(req, allowedOrigin));
-
-  if (range) {
-    const match = /bytes=(-?\d*)-(\d*)/.exec(range);
-    let start = 0;
-    let end = stat.size - 1;
-
-    if (match) {
-      if (match[1].startsWith('-')) {
-        const suffix = parseInt(match[1].slice(1), 10);
-        start = Math.max(0, stat.size - suffix);
-      } else {
-        start = match[1] ? parseInt(match[1], 10) : 0;
-        end = match[2] ? parseInt(match[2], 10) : stat.size - 1;
-      }
-    }
-
-    if (start >= stat.size || end >= stat.size || start > end) {
-      res.writeHead(416, { 'Content-Range': `bytes */${stat.size}` });
-      res.end();
-      return;
-    }
-
-    res.writeHead(206, {
-      'Content-Range': `bytes ${start}-${end}/${stat.size}`,
-      'Accept-Ranges': 'bytes',
-      'Content-Length': end - start + 1,
-      'Content-Type': contentType,
-    });
-    streamFileTo(res, fs.createReadStream(filePath, { start, end }));
-    return;
-  }
-
-  res.writeHead(200, {
-    'Content-Length': stat.size,
-    'Content-Type': contentType,
-    'Accept-Ranges': 'bytes',
-  });
-  streamFileTo(res, fs.createReadStream(filePath));
 }
 
 interface BrollJobRecord {

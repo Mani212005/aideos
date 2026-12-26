@@ -12,6 +12,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { createContentStore, directoryBytes } from "./contentStore";
 import { createJanitor } from "./janitor";
+import { mib } from "./metrics";
 import { farmPaths } from "./paths";
 import { percentile } from "./stats";
 import { createSqliteQueue } from "./sqliteQueue";
@@ -308,7 +309,6 @@ export async function runLoadTest(options: LoadTestOptions): Promise<LoadTestRep
 
 /** Renders a report as the table the PR and the handoff carry. */
 export function formatLoadReport(r: LoadTestReport): string {
-  const mib = (b: number): string => `${(b / 1024 ** 2).toFixed(1)} MiB`;
   const rows: Array<[string, string]> = [
     ["films (both formats), tasks, workers", `${r.films}, ${r.tasks}, ${r.workers}`],
     ["workers killed mid-render (replaced)", String(r.killedWorkers)],

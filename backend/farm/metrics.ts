@@ -35,9 +35,11 @@ function dist(d: Distribution, scale = 1, digits = 2): string {
   return `p50 ${(d.p50 * scale).toFixed(digits)}, p95 ${(d.p95 * scale).toFixed(digits)} (n=${d.count})`;
 }
 
+/** Formats a byte count in MiB with one decimal place. */
+export const mib = (bytes: number): string => `${(bytes / 1024 ** 2).toFixed(1)} MiB`;
+
 /** Renders the metrics as the lines `farm status` prints. */
 export function formatMetrics(m: FarmMetrics): string {
-  const mib = (bytes: number): string => `${(bytes / 1024 ** 2).toFixed(1)} MiB`;
   const lines = [
     `queue depth: parked ${m.depth.parked}, queued ${m.depth.queued}, leased ${m.depth.leased}, done ${m.depth.done}, dead ${m.depth.dead}`,
     `ready by class: ${Object.entries(m.readyByClass).map(([k, v]) => `${k} ${v}`).join(", ")}`,

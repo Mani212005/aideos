@@ -98,9 +98,9 @@ export function pictureFiles(fingerprint: string): { png: string; record: string
 export function readCachedPicture(pkgDir: string, request: PictureRequest): CachedPicture | null {
   const fingerprint = pictureFingerprint(request);
   const files = pictureFiles(fingerprint);
+  const record = readRecordFile(pkgDir, files.record, fingerprint);
+  if (!record) return null;
   try {
-    const record = JSON.parse(fs.readFileSync(path.join(pkgDir, files.record), "utf8")) as PictureRecord;
-    if (record.schema !== "aideos.picture/1" || record.fingerprint !== fingerprint) return null;
     const bytes = fs.readFileSync(path.join(pkgDir, files.png));
     if (sha256Hex(bytes) !== record.sha256) return null;
     return { record, file: files.png };
@@ -182,6 +182,16 @@ function writeAtomic(pkgDir: string, rel: string, data: string | Uint8Array): vo
   fs.renameSync(tmp, target);
 }
 
+/** Copies the image and record currently under a fingerprint to sha256-suffixed archive names when not already kept. */
+function archiveCurrent(pkgDir: string, fingerprint: string, sha256: string): void {
+  const files = pictureFiles(fingerprint);
+  const archived = archivedPictureFiles(fingerprint, sha256);
+  if (!fs.existsSync(path.join(pkgDir, archived.png))) writeAtomic(pkgDir, archived.png, fs.readFileSync(path.join(pkgDir, files.png)));
+  if (fs.existsSync(path.join(pkgDir, files.record)) && !fs.existsSync(path.join(pkgDir, archived.record))) {
+    writeAtomic(pkgDir, archived.record, fs.readFileSync(path.join(pkgDir, files.record)));
+  }
+}
+
 /**
  * Makes an earlier take of a picture the current one, so the design can pin it: the image now under the fingerprint's own name is
  * first kept under its sha256-suffixed names (when it is not already), then the chosen take's PNG and record are copied over the
@@ -195,11 +205,7 @@ export function selectPictureTake(pkgDir: string, request: PictureRequest, take:
   const fingerprint = pictureFingerprint(request);
   const files = pictureFiles(fingerprint);
   const now = takes.find((t) => t.current);
-  if (now) {
-    const archived = archivedPictureFiles(fingerprint, now.record.sha256);
-    if (!fs.existsSync(path.join(pkgDir, archived.png))) writeAtomic(pkgDir, archived.png, fs.readFileSync(path.join(pkgDir, files.png)));
-    if (!fs.existsSync(path.join(pkgDir, archived.record))) writeAtomic(pkgDir, archived.record, fs.readFileSync(path.join(pkgDir, files.record)));
-  }
+  if (now) archiveCurrent(pkgDir, fingerprint, now.record.sha256);
   const source = archivedPictureFiles(fingerprint, chosen.record.sha256);
   writeAtomic(pkgDir, files.png, fs.readFileSync(path.join(pkgDir, source.png)));
   writeAtomic(pkgDir, files.record, fs.readFileSync(path.join(pkgDir, source.record)));
@@ -231,7 +237,6 @@ export function storePicture(
   const files = pictureFiles(fingerprint);
   const previousSha = storedPictureSha256(pkgDir, fingerprint);
   const sha256 = sha256Hex(png);
-  const recordPath = path.join(pkgDir, files.record);
   if (previousSha === sha256) {
     const kept = listPictureTakes(pkgDir, request).find((t) => t.current);
     if (kept) return { ...kept.record, take: kept.take };
@@ -252,13 +257,7 @@ export function storePicture(
     const taken = takes.find((t) => t.take === made.take);
     if (taken) throw new Error(`take ${made.take} of this picture already holds a different image (sha256 ${taken.record.sha256}); use the next free take (${nextPictureTake(takes)}) or leave --take out`);
   }
-  if (previousSha !== null && previousSha !== sha256) {
-    const archived = archivedPictureFiles(fingerprint, previousSha);
-    const archivedPng = path.join(pkgDir, archived.png);
-    const archivedRecord = path.join(pkgDir, archived.record);
-    if (!fs.existsSync(archivedPng)) fs.copyFileSync(path.join(pkgDir, files.png), archivedPng);
-    if (fs.existsSync(recordPath) && !fs.existsSync(archivedRecord)) fs.copyFileSync(recordPath, archivedRecord);
-  }
+  if (previousSha !== null && previousSha !== sha256) archiveCurrent(pkgDir, fingerprint, previousSha);
   const record: PictureRecord & { take: number } = {
     schema: "aideos.picture/1",
     fingerprint,

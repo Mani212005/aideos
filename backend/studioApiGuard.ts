@@ -1,7 +1,7 @@
 /**
  * File Description: Local-first network binding, CORS allowlisting, and request guard for the Aideos Studio HTTP API.
  * Inputs and outputs: incoming HTTP request metadata, pathname, and process env -> host bind setting, allowlisted CORS origin, and allow/403 guard decision.
- * Used by: editor/vite.config.ts, backend/studioApiGuard.test.ts.
+ * Used by: editor/vite.config.ts, backend/server/http.ts, backend/studioApiGuard.test.ts.
  */
 
 import { environment } from "./env";

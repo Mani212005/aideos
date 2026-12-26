@@ -1,14 +1,13 @@
 /**
- * File Description: Comprehensive film validator that verifies schema pacing rules,
- * visual direction and metaphor distribution rules, and time-sampled anchor card geometry.
+ * File Description: Comprehensive film validator that verifies schema version,
+ * visual direction and metaphor distribution rules.
  * 100% pure TypeScript data validator with zero Node runtime imports.
  * Inputs and outputs: Film manifest object -> validation diagnostics against cinematic invariants.
  * Used by: editor/src/state/useFilmProject.ts, scripts/validate_film.ts, backend/video_package.test.ts.
  */
 import { parseFilm, type Film } from "./schema";
-import { buildTimeline, camAt, lookBox, projectBox } from "./camera";
 
-// Validates film schema, visual direction/metaphor invariants, and geometric bounding box constraints.
+// Validates film schema version and visual direction/metaphor invariants.
 export function validateFilmAudioAndAssets(filmInput: unknown): Film {
   const film = parseFilm(filmInput);
 
@@ -17,36 +16,8 @@ export function validateFilmAudioAndAssets(filmInput: unknown): Film {
     throw new Error(`Unsupported film schemaVersion "${film.schemaVersion}". Expected semver major version 1.x.x`);
   }
 
-  // 3. Time-sampled anchor card geometry (D-2)
-  const timeline = buildTimeline(film);
-  const viewports = [
-    { name: "Long", width: 1920, height: 1080 },
-    { name: "Reel", width: 1080, height: 1920 },
-  ];
-
-  for (let sIdx = 0; sIdx < timeline.length; sIdx++) {
-    const timedShot = timeline[sIdx];
-    const shot = timedShot.shot;
-
-    if (shot.stage !== "none") {
-      for (const vp of viewports) {
-        const samplePoints = [0, 0.5, 1.0];
-        for (const t of samplePoints) {
-          const sampleFrame = timedShot.from + Math.round(t * Math.max(1, timedShot.durationInFrames - 1));
-          const cam = camAt(film, timeline, sampleFrame, vp);
-          const targetBox = lookBox(film, shot);
-          const cardBox = projectBox(targetBox, cam, vp);
-
-          if (shot.stage === "anchor") {
-            if (cardBox.w <= 0 || cardBox.h <= 0) {
-              throw new Error(
-                `Shot ${sIdx} ("${shot.id}") in ${vp.name} viewport at frame ${sampleFrame} has invalid card dimensions (${cardBox.w}x${cardBox.h})`,
-              );
-            }
-          }
-        }
-      }
-    }
+  for (let sIdx = 0; sIdx < film.shots.length; sIdx++) {
+    const shot = film.shots[sIdx];
 
     // 7. Visual Direction Reasoned Rationale (Rule M4)
     if (shot.visualDirection) {

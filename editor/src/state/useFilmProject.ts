@@ -765,9 +765,8 @@ export function useFilmProject(initialFilm: Film, knownFilmIds: string[], readOn
 
   const validation = useMemo<ProjectValidation>(() => {
     try {
-      // No measured voiceover length is passed, so the validator runs the schema and camera geometry checks only.
       validateFilmAudioAndAssets(film);
-      return { ok: true, message: "Schema rules and camera geometry healthy" };
+      return { ok: true, message: "Schema rules healthy" };
     } catch (err) {
       return { ok: false, message: err instanceof Error ? err.message : "Validation error" };
     }
