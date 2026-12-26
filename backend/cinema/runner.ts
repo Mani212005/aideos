@@ -275,6 +275,7 @@ export async function renderCinemaFilm(options: CinemaRenderOptions): Promise<Ci
     hudCheck,
     audioMetrics,
     renderMetrics,
+    atlasBackend: atlas.backend,
   });
 
   return {
