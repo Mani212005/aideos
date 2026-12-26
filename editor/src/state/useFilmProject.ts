@@ -43,6 +43,8 @@ export interface HistoryEntry {
   film: Film;
   label: string;
   at: number;
+  /** The chat message this step came from; all its film updates are one step. */
+  chatMessage?: string;
 }
 
 export interface ProjectValidation {
@@ -100,6 +102,8 @@ export interface FilmProject {
   keepMine: () => void;
   /** Conflict resolution: take the film from disk as a new undoable step. */
   takeTheirs: () => void;
+  /** Says which chat message the film updates that arrive now belong to; null when they are nobody's. */
+  setChatEdit: (edit: ChatEdit | null) => void;
   notify: (tone: NoteTone, text: string, options?: { sticky?: boolean; progress?: number }) => number;
   updateToast: (id: number, patch: Partial<Omit<ToastMessage, "id">>) => void;
   dismissToast: (id: number) => void;
@@ -213,8 +217,16 @@ function withMeasurements(current: Film, incoming: Film): Film {
   };
 }
 
+/** A chat message that is changing the film. */
+export interface ChatEdit {
+  messageId: string;
+  label: string;
+}
+
 /** Project-wide editor state: the open film, its history, persistence and status messages. */
 export function useFilmProject(initialFilm: Film, knownFilmIds: string[], readOnly: boolean): FilmProject {
+  // The chat message whose changes arrive now, and what Undo calls them.
+  const chatEdit = useRef<ChatEdit | null>(null);
   const [history, setHistory] = useState<HistoryEntry[]>([
     { film: initialFilm, label: "Opened project", at: Date.now() },
   ]);
@@ -307,6 +319,14 @@ export function useFilmProject(initialFilm: Film, knownFilmIds: string[], readOn
           historyRef.current.map((entry) => (entry.film === current ? { ...entry, film: incoming } : entry)),
           indexRef.current,
         );
+        return;
+      }
+      if (chatEdit.current) {
+        // The agent may write the film several times for one message; for the owner that is one change and one Undo.
+        const { messageId, label } = chatEdit.current;
+        const steps = historyRef.current.slice(0, indexRef.current + 1);
+        const kept = steps[steps.length - 1]?.chatMessage === messageId ? steps.slice(0, -1) : steps.slice(-(HISTORY_LIMIT - 1));
+        writeHistory([...kept, { film: incoming, label, at: Date.now(), chatMessage: messageId }], kept.length);
         return;
       }
       pushHistory(incoming, "Live sync update");
@@ -480,6 +500,10 @@ export function useFilmProject(initialFilm: Film, knownFilmIds: string[], readOn
   const keepMine = useCallback(() => {
     dispatchSync({ type: "keep_mine" });
   }, [dispatchSync]);
+
+  const setChatEdit = useCallback((edit: ChatEdit | null) => {
+    chatEdit.current = edit;
+  }, []);
 
   /** Load a project from the server into the open film, with the revision it has on disk. */
   const loadFilm = useCallback(
@@ -758,6 +782,7 @@ export function useFilmProject(initialFilm: Film, knownFilmIds: string[], readOn
     registerFilm,
     keepMine,
     takeTheirs,
+    setChatEdit,
     notify,
     updateToast,
     dismissToast,

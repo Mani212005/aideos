@@ -47,12 +47,6 @@ const HIT_PAD = 6;
 /** Keyboard nudges within this many milliseconds merge into one undo step. */
 const NUDGE_MERGE_MS = 700;
 
-export interface CaptionTargetRect {
-  left: number;
-  top: number;
-  width: number;
-  height: number;
-}
 type Props = {
   film: Film;
   previewFilm: Film;
@@ -66,10 +60,6 @@ type Props = {
   onSelectedChange: (selected: boolean) => void;
   onDraft: (film: Film | null) => void;
   onCommit: (film: Film, label: string) => void;
-  /** Reports the caption box in preview-host pixels so floating panels can tell whether they cover it. */
-  onTargetRect?: (rect: CaptionTargetRect | null) => void;
-  /** Reports whether the pointer or keyboard focus is on the caption, so a floating panel can step aside. */
-  onHotChange?: (hot: boolean) => void;
 };
 type GestureKind = "move" | "left" | "right";
 type Gesture = {
@@ -111,8 +101,6 @@ export function CaptionObject({
   onSelectedChange,
   onDraft,
   onCommit,
-  onTargetRect,
-  onHotChange,
 }: Props) {
   const timeline = previewTimeline;
   const shot = shotAt(timeline, frame).shot;
@@ -290,23 +278,6 @@ export function CaptionObject({
         height: box.h * viewport.scale,
       }
     : null;
-
-  // Lets floating panels stay clear of the caption.
-  const hostRect = shownBox && viewport ? { left: viewport.left + shownBox.left, top: viewport.top + shownBox.top, width: shownBox.width, height: shownBox.height } : null;
-  const hostRectRef = useRef(hostRect);
-  hostRectRef.current = hostRect;
-  const hostRectKey = hostRect ? `${hostRect.left}|${hostRect.top}|${hostRect.width}|${hostRect.height}` : "";
-  useEffect(() => onTargetRect?.(hostRectRef.current), [onTargetRect, hostRectKey]);
-  useEffect(() => () => {
-    onTargetRect?.(null);
-    onHotChange?.(false);
-  }, [onTargetRect, onHotChange]);
-
-  // A caption that leaves the screen cannot fire a pointer-leave, so clear the hover state explicitly.
-  const hasBox = shownBox !== null;
-  useEffect(() => {
-    if (!hasBox) onHotChange?.(false);
-  }, [hasBox, onHotChange]);
 
   const collision = shot.stage === "inset" && captionRectsOverlap(band, getInsetRegion(format, width, height));
   const artNotes = useMemo(() => {
@@ -623,10 +594,6 @@ export function CaptionObject({
                   aria-label={`Captions, ${formatName}, whole video, ${Math.round(effective.y * 100)}% from top${wholeVideo.locked ? ", locked" : ""}`}
                   title={shotException ? "This shot has its own caption position" : "Click to select captions, drag to move"}
                   onKeyDown={keyDown}
-                  onPointerEnter={() => onHotChange?.(true)}
-                  onPointerLeave={() => onHotChange?.(false)}
-                  onFocus={() => onHotChange?.(true)}
-                  onBlur={() => onHotChange?.(false)}
                   onPointerDown={(event) => begin(event, "move")}
                   className={`group pointer-events-auto absolute outline-none ${dragging ? "cursor-grabbing" : shotException ? "cursor-pointer" : "cursor-grab"}`}
                   style={{

@@ -156,7 +156,6 @@
   .signal-lead { top: 76px; }
   .signal-lead h1 { font-size: min(17.4vw, 23dvh); margin-top: var(--nb-space-4); }
   .signal-art { min-height: 560px; }
-  .signal-marker::before { height: max(0px, 47dvh - var(--inset) - 48px); }
 }
 
 @media (max-width: 880px) and (max-height: 680px) {

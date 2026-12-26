@@ -38,14 +38,14 @@ export function loadPicture(raster: RasterSource): RgbaImage | null {
 }
 
 /** The pixel box of a picture's visible (not cut-out) pixels, or null when every pixel is transparent. */
-export function alphaBounds(image: RgbaImage, floor: number = ALPHA_FLOOR): { x0: number; y0: number; x1: number; y1: number } | null {
+export function alphaBounds(image: RgbaImage): PictureBox | null {
   let x0 = image.width;
   let y0 = image.height;
   let x1 = -1;
   let y1 = -1;
   for (let y = 0; y < image.height; y++) {
     for (let x = 0; x < image.width; x++) {
-      if (image.rgba[(y * image.width + x) * 4 + 3] <= floor) continue;
+      if (image.rgba[(y * image.width + x) * 4 + 3] <= ALPHA_FLOOR) continue;
       if (x < x0) x0 = x;
       if (x > x1) x1 = x;
       if (y < y0) y0 = y;

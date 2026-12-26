@@ -51,7 +51,7 @@ test("Live Studio server refuses unsafe ids and oversized bodies before touching
 
     assert.equal((await post("/api/broll/generate", { filmId: climb, shotId: "beat-01" })).status, 400);
     assert.equal((await post("/api/broll/generate", { filmId: "a-film", shotId: "../beat" })).status, 400);
-    assert.equal((await post("/api/ai-edit", { film: { id: climb, fps: 30, shots: [] }, request: "trim" })).status, 400);
+    assert.equal((await post(`/api/chat/${encodeURIComponent(climb)}`, { id: "m-12345678", text: "trim", pictures: [] })).status, 400);
     assert.equal((await post("/api/media/upload", { filename: "..", base64Data: "aGk=" })).status, 400);
 
     // A body that announces more than its route accepts is refused on the header; uploads get the larger cap.
