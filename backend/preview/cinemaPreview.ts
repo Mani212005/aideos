@@ -11,7 +11,6 @@ import os from "node:os";
 import path from "node:path";
 import zlib from "node:zlib";
 import { CINEMA_LOOK_PRESETS, type CinemaLookPreset } from "../../src/dl/cinemaPresets";
-import { filmDirection } from "../../src/dl/productionControls";
 import type { Film } from "../../src/dl/schema";
 import { buildCinemaAtlas, type BuiltAtlas } from "../cinema/craft/atlas";
 import { renderCinemaSoundtrack } from "../cinema/craft/audioSynth";
@@ -449,9 +448,7 @@ export function createCinemaPreviewEngine() {
   // Returns true when a film should be previewed through the Cinema optical engine instead of the legacy canvas worker.
   const isCinemaFilm = (film: Film, format: NativeFormat): boolean => {
     if (film.cinema?.manifest || (format === "reel" && film.cinema?.reelManifest)) return true;
-    const inputs = cinemaInputs(film.id, format);
-    if (fs.existsSync(inputs.manifestPath)) return true;
-    return filmDirection(film) === "cinema" && fs.existsSync(inputs.manifestPath);
+    return fs.existsSync(cinemaInputs(film.id, format).manifestPath);
   };
 
   // Opens or reuses a Cinema preview session compatible with Studio's FilmPreviewCanvas contract.
