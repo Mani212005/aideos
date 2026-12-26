@@ -37,10 +37,6 @@ export interface DragState {
   /** Latest pointer screen coordinates. */
   pointerX: number;
   pointerY: number;
-  /** Timeline time under the pointer when the gesture opened. */
-  originTimeSec: number;
-  /** Latest timeline time under the pointer. */
-  pointerTimeSec: number;
   /** Distance from the primary clip's position to the pointer at grab time. */
   grabOffsetSec: number;
   primaryClipId: string | null;
@@ -69,8 +65,6 @@ export const IDLE_DRAG: DragState = {
   startY: 0,
   pointerX: 0,
   pointerY: 0,
-  originTimeSec: 0,
-  pointerTimeSec: 0,
   grabOffsetSec: 0,
   primaryClipId: null,
   clipIds: [],
@@ -114,14 +108,11 @@ export function beginDrag(input: BeginDragInput): DragState {
   const primary = input.clip ?? participants[0] ?? null;
 
   return {
-    ...IDLE_DRAG,
     mode: input.mode,
     startX: input.pointerX,
     startY: input.pointerY,
     pointerX: input.pointerX,
     pointerY: input.pointerY,
-    originTimeSec: input.timeSec,
-    pointerTimeSec: input.timeSec,
     grabOffsetSec: primary ? input.timeSec - primary.position : 0,
     primaryClipId: primary?.id ?? null,
     clipIds: participants.map((c) => c.id),
@@ -169,7 +160,6 @@ export function updateDrag(state: DragState, input: UpdateDragInput): DragState 
       ...state,
       pointerX: input.pointerX,
       pointerY: input.pointerY,
-      pointerTimeSec: input.timeSec,
       hasMoved,
       snapEnabled,
       marquee: { x1: state.startX, y1: state.startY, x2: input.pointerX, y2: input.pointerY },
@@ -182,7 +172,6 @@ export function updateDrag(state: DragState, input: UpdateDragInput): DragState 
       ...state,
       pointerX: input.pointerX,
       pointerY: input.pointerY,
-      pointerTimeSec: input.timeSec,
       candidateSec: Math.max(0, candidate),
       snapTarget: input.snapped?.target ?? null,
       snapEnabled,
@@ -208,7 +197,6 @@ export function updateDrag(state: DragState, input: UpdateDragInput): DragState 
     ...state,
     pointerX: input.pointerX,
     pointerY: input.pointerY,
-    pointerTimeSec: input.timeSec,
     targetLayerId: state.mode === "move" ? (input.layerId ?? state.targetLayerId) : state.targetLayerId,
     candidateSec: candidate,
     deltaSec: Number((candidate - reference).toFixed(4)),

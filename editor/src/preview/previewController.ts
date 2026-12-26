@@ -58,10 +58,10 @@ export interface PreviewController {
 /** A small margin so a time exactly on a frame boundary maps to that frame despite floating point. */
 const FRAME_EPSILON = 1e-6;
 
-/** Creates a controller at frame `initialFrame`; it plays nothing until a canvas binds a film to it. */
-export function createPreviewController(initialFrame = 0): PreviewController {
+/** Creates a controller at frame 0; it plays nothing until a canvas binds a film to it. */
+export function createPreviewController(): PreviewController {
   const listeners = new Map<PreviewEvent, Set<(value?: unknown) => void>>();
-  let frame = Math.max(0, Math.round(initialFrame));
+  let frame = 0;
   let playing = false;
   // A play asked for before a film is bound (its length unknown); it starts when the film binds, unless paused first.
   let playWanted = false;
@@ -271,9 +271,9 @@ export function createPreviewController(initialFrame = 0): PreviewController {
 }
 
 /** A controller that lives as long as the component that owns it (created once; paused and its audio graph closed on unmount). */
-export function usePreviewController(initialFrame = 0): PreviewController {
+export function usePreviewController(): PreviewController {
   const ref = useRef<PreviewController | null>(null);
-  ref.current ??= createPreviewController(initialFrame);
+  ref.current ??= createPreviewController();
   useEffect(() => {
     const controller = ref.current!;
     return () => controller.release();

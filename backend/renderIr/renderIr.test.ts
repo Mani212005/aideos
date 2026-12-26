@@ -40,7 +40,6 @@ test("invalid fixtures are refused with the verdict the Rust loader also gives",
   for (const [rel, want] of Object.entries(expectations.invalid)) {
     const result = parseRenderIr(read(rel));
     assert.ok(!result.ok, `${rel} should be refused`);
-    if (result.ok) continue;
     assert.equal(result.error.kind, want.kind, rel);
     if (want.kind === "unsupported_version" && result.error.kind === "unsupported_version") {
       assert.equal(result.error.found, want.found, rel);
@@ -75,7 +74,6 @@ test("a missing or non-string schema field is an invalid document, not an unsupp
 test("the golden example declares both formats and the scene pieces", () => {
   const result = parseRenderIr(read("valid/tiny-scene.json"));
   assert.ok(result.ok);
-  if (!result.ok) return;
   const { ir } = result;
   assert.deepEqual(ir.formats, { long: { width: 1920, height: 1080 }, reel: { width: 1080, height: 1920 } });
   assert.equal(ir.film.durationFrames, 90);
@@ -104,11 +102,10 @@ test("the /2 example and every /1 example survive a JSON round trip unchanged, k
     const original = JSON.parse(read(rel)) as { schema: string };
     const first = validateRenderIr(original);
     assert.ok(first.ok, rel);
-    if (!first.ok) continue;
     assert.equal(first.ir.schema, original.schema, rel);
     const again = parseRenderIr(JSON.stringify(first.ir));
     assert.ok(again.ok, rel);
-    if (again.ok) assert.deepEqual(again.ir, first.ir, rel);
+    assert.deepEqual(again.ir, first.ir, rel);
   }
   const stage = (JSON.parse(read("valid/stage3d-minimal.json")) as { schema: string }).schema;
   assert.equal(stage, "aideos.render/2");
