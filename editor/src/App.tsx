@@ -30,6 +30,7 @@ import { Brand } from "./components/shell/Brand";
 import { LensBar } from "./components/shell/LensBar";
 import { FilmsHome } from "./components/shell/FilmsHome";
 import { AgentSheet } from "./components/shell/AgentSheet";
+import { Connect } from "./components/team/Connect";
 import { FilmChat } from "./components/chat/FilmChat";
 import { clock } from "./components/chat/filmWords";
 import { describeSelection, sceneAt, sceneStart } from "./components/chat/filmWords";
@@ -41,6 +42,7 @@ import { EditStage } from "./screens/EditStage";
 import { CheckStage } from "./screens/CheckStage";
 import { useExportJob } from "./state/useExportJob";
 import { agentName, useAgentStatus } from "./state/useAgentStatus";
+import { useConnections } from "./state/useConnections";
 import { useFilmComments } from "./state/useFilmComments";
 import { useFilmChat } from "./state/useFilmChat";
 import type { ExportJobSnapshot } from "../../backend/exportJobTypes";
@@ -269,6 +271,11 @@ function Studio({ stage, setStage }: { stage: View | null; setStage: (view: View
 
   const [agentSheetOpen, setAgentSheetOpen] = useState(false);
   const agent = useAgentStatus(agentSheetOpen, updateAccess);
+  const [connecting, setConnecting] = useState(false);
+  const makers = useConnections(!readOnly, connecting, () => void agent.refresh());
+  // A new owner meets the makers once, on the page where films begin; later says no without choosing.
+  const [later, setLater] = useState(false);
+  const firstStart = makers.first && !later && stage === "films" && !readOnly;
   const [chatHidden, setChatHidden] = useState(() => localStorage.getItem(CHAT_HIDDEN_KEY) === "1");
   /** Shows or hides the chat panel, and keeps it so. */
   const showChat = useCallback((shown: boolean) => {
@@ -577,7 +584,7 @@ function Studio({ stage, setStage }: { stage: View | null; setStage: (view: View
                 }}
                 onSee={lookAt}
                 onRecord={openBooth}
-                onSettings={() => setAgentSheetOpen(true)}
+                onSettings={() => setConnecting(true)}
                 onClose={() => showChat(false)}
               />
             ) : null}
@@ -594,6 +601,23 @@ function Studio({ stage, setStage }: { stage: View | null; setStage: (view: View
             onClose={() => { setBoothFilm(null); setStage(stage); chat.refresh(); }}
             onNotify={notify}
           />
+
+          {connecting || firstStart ? (
+            <Connect
+              connections={makers.connections}
+              problem={makers.problem}
+              first={firstStart && !connecting}
+              onEnable={(id, enabled) => void makers.enable(id, enabled)}
+              onAuthMode={(id, authMode) => void makers.payWith(id, authMode)}
+              onSignIn={(id) => void makers.signIn(id)}
+              onStopSignIn={(id) => void makers.stopSignIn(id)}
+              onCheck={(id) => void makers.check(id)}
+              aside={connecting
+                ? <Button tone="ghost" size="md" className="-ml-4" onClick={() => { setConnecting(false); setAgentSheetOpen(true); }}>What they did</Button>
+                : <Button tone="ghost" size="md" className="-ml-4" onClick={() => setLater(true)}>Later</Button>}
+              onDone={() => { if (connecting) setConnecting(false); else void makers.start(); }}
+            />
+          ) : null}
 
           <AgentSheet agent={agent} open={agentSheetOpen} onClose={() => setAgentSheetOpen(false)} />
 

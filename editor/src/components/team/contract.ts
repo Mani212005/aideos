@@ -23,6 +23,12 @@ export interface Connection {
   message?: string;
   refillsAt?: string;
   signingIn?: boolean;
+  /** The owner's tick: aideos may use it. */
+  enabled: boolean;
+  /** The maker's own page with the program. */
+  installUrl: string;
+  /** What is left, when the maker's interface tells it. */
+  allowance?: { leftPercent: number; window: "hours" | "week" };
   /** How Claude is paid: with the plan the owner signed in to, or with a key they set up themselves. */
   authMode?: "plan" | "key";
   models: AgentModel[];
@@ -39,6 +45,12 @@ export interface Seat {
 
 export type Team = Record<Job, Seat>;
 
+/** Where the team waits for the owner. */
+export interface Stops {
+  afterScript: boolean;
+  beforeExport: boolean;
+}
+
 /** One piece of work somebody of the team has. */
 export interface Work {
   id: string;
@@ -46,6 +58,8 @@ export interface Work {
   seat: Seat;
   state: "waiting" | "working" | "needs_you" | "done" | "failed" | "stopped";
   now?: string;
+  /** What it asks the owner, while it needs them. */
+  question?: string;
   sceneId?: string;
   startedAt?: string;
   endedAt?: string;

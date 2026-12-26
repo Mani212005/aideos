@@ -59,7 +59,7 @@ export function WorkList({ connections, team, work, onSeat, onStop, onStopAll, o
         {JOBS.filter((job) => job !== "orchestrator").map((job) => {
           const latest = work.filter((one) => one.job === job).at(-1);
           const state = latest?.state ?? "waiting";
-          const words = state === "done" ? latest?.result : latest?.now;
+          const words = state === "done" ? latest?.result : state === "needs_you" ? (latest?.question ?? latest?.now) : latest?.now;
           return (
             <li key={job} className={cn("flex h-[66px] items-start gap-3 px-4 py-1", state === "needs_you" && "bg-select-tint")}>
               <span className="flex h-6 items-center"><Sign state={state} /></span>

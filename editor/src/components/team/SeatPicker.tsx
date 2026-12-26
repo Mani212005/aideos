@@ -4,14 +4,12 @@
  * Used by: editor/src/components/team/TeamBoard.tsx, editor/src/components/team/WorkList.tsx, the message field of the chat.
  */
 
-import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useId, type ReactNode } from "react";
 import { Check, ChevronDown, Plus } from "lucide-react";
 import { cn } from "../ui";
 import type { Connection, Job, Seat } from "./contract";
 import { effortWord, seatWords, whyNot } from "./teamWords";
-
-/** The least room between the window and the edge of the screen. */
-const EDGE_PX = 12;
+import { onArrows, usePopover } from "./usePopover";
 
 interface Choice {
   key: string;
@@ -25,7 +23,7 @@ interface Choice {
 // One column of the window.
 function Column({ title, choices, className, children }: { title: string; choices: Choice[]; className?: string; children?: ReactNode }) {
   return (
-    <div data-column role="radiogroup" aria-label={title} className={cn("flex min-h-0 flex-col gap-0.5 overflow-y-auto p-2", className)}>
+    <div data-column role="radiogroup" aria-label={title} className={cn("flex min-h-0 flex-col gap-0.5 p-2 max-sm:border-x-0 max-sm:border-b sm:overflow-y-auto", className)}>
       <p className="px-2 pb-1 pt-1 font-sans text-xs text-ink-soft">{title}</p>
       {choices.map(({ key, label, note, chosen, disabled, onChoose }) => (
         <button
@@ -53,23 +51,6 @@ function Column({ title, choices, className, children }: { title: string; choice
   );
 }
 
-// Moves the focus with the arrow keys: up and down in a column, left and right between columns.
-function onArrows(event: KeyboardEvent<HTMLDivElement>) {
-  if (!["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(event.key)) return;
-  event.preventDefault();
-  const buttonsOf = (column: Element) => [...column.querySelectorAll<HTMLButtonElement>("button:not(:disabled)")];
-  const columns = [...event.currentTarget.querySelectorAll("[data-column]")];
-  const at = columns.findIndex((column) => column.contains(document.activeElement));
-  if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
-    const column = columns[at + (event.key === "ArrowRight" ? 1 : -1)];
-    if (column) (column.querySelector<HTMLButtonElement>('[aria-checked="true"]:not(:disabled)') ?? buttonsOf(column)[0])?.focus();
-    return;
-  }
-  const buttons = at < 0 ? [] : buttonsOf(columns[at]);
-  const now = buttons.indexOf(document.activeElement as HTMLButtonElement);
-  buttons[(now + (event.key === "ArrowDown" ? 1 : buttons.length - 1)) % buttons.length]?.focus();
-}
-
 export interface SeatPickerProps {
   seat: Seat;
   connections: Connection[];
@@ -90,43 +71,18 @@ export interface SeatPickerProps {
 
 /** Shows who does something and lets the owner change it. */
 export function SeatPicker({ seat, connections, job, onChange, onConnect, side = "below", align = "right", quiet = false, short = false, className }: SeatPickerProps) {
-  const [open, setOpen] = useState(false);
-  const root = useRef<HTMLDivElement>(null);
-  const button = useRef<HTMLButtonElement>(null);
+  const { open, setOpen, root, button, pane, onKeyDown, onBlur } = usePopover();
   const id = useId();
-  const pane = useRef<HTMLDivElement>(null);
-  // The window stays on the screen, also when its button is near the edge.
-  useLayoutEffect(() => {
-    const node = pane.current;
-    if (!open || !node) return;
-    const { left, right } = node.getBoundingClientRect();
-    const over = Math.max(0, right + EDGE_PX - document.documentElement.clientWidth) || Math.min(0, left - EDGE_PX);
-    if (over) node.style.transform = `translateX(${-over}px)`;
-  }, [open]);
   const { name, detail } = seatWords(seat, connections);
   const maker = connections.find((one) => one.id === seat.agent);
   const model = maker?.models.find((one) => one.id === seat.model);
-
-  useEffect(() => {
-    if (!open) return;
-    root.current?.querySelector<HTMLButtonElement>('[role="radio"][aria-checked="true"]:not(:disabled), [role="radio"]:not(:disabled)')?.focus();
-    const onDown = (event: PointerEvent) => {
-      if (!root.current?.contains(event.target as Node)) setOpen(false);
-    };
-    window.addEventListener("pointerdown", onDown);
-    return () => window.removeEventListener("pointerdown", onDown);
-  }, [open]);
 
   return (
     <div
       ref={root}
       className={cn("relative inline-flex min-w-0", className)}
-      onKeyDown={(event) => {
-        if (event.key !== "Escape" || !open) return;
-        event.stopPropagation();
-        setOpen(false);
-        button.current?.focus();
-      }}
+      onKeyDown={onKeyDown}
+      onBlur={onBlur}
     >
       <button
         ref={button}
@@ -134,7 +90,7 @@ export function SeatPicker({ seat, connections, job, onChange, onConnect, side =
         aria-haspopup="dialog"
         aria-expanded={open}
         aria-controls={open ? id : undefined}
-        title="Change who does this"
+        title={detail ? `${name} ${detail}. Change who does this` : "Change who does this"}
         onClick={() => setOpen(!open)}
         className={cn(
           "inline-flex min-w-0 items-center gap-1.5 rounded-lg font-sans text-ink nb-interactive",
@@ -153,7 +109,7 @@ export function SeatPicker({ seat, connections, job, onChange, onConnect, side =
           aria-label="Who does this"
           onKeyDown={onArrows}
           className={cn(
-            "absolute z-50 grid h-[276px] w-[500px] max-w-[90vw] grid-cols-[158px_1fr_136px] overflow-hidden rounded-lg border border-line bg-paper-2 shadow-frame",
+            "absolute z-50 grid w-[500px] max-w-[calc(100vw-24px)] grid-cols-[158px_1fr_136px] sm:h-[276px] max-sm:max-h-[60vh] max-sm:w-64 max-sm:grid-cols-1 max-sm:overflow-y-auto sm:overflow-hidden rounded-lg border border-line bg-paper-2 shadow-frame",
             side === "above" ? "bottom-full mb-2" : "top-full mt-2",
             align === "right" ? "right-0" : "left-0",
           )}
@@ -161,7 +117,7 @@ export function SeatPicker({ seat, connections, job, onChange, onConnect, side =
           <Column
             title="Who"
             className="border-r border-line bg-paper"
-            choices={connections.map((one) => {
+            choices={connections.filter((one) => one.enabled || one.id === seat.agent).map((one) => {
               const reason = whyNot(one, job);
               return { key: one.id, label: one.name, note: reason ?? undefined, chosen: one.id === seat.agent, disabled: reason !== null, onChoose: () => { if (one.id !== seat.agent) onChange({ agent: one.id }); } };
             })}
@@ -189,7 +145,7 @@ export function SeatPicker({ seat, connections, job, onChange, onConnect, side =
                 ...model.efforts.map((effort) => ({ key: effort, label: effortWord(effort), chosen: effort === seat.effort, onChoose: () => onChange({ ...seat, effort }) })),
               ]}
             />
-          ) : <div className="border-l border-line" />}
+          ) : <div className="border-l border-line max-sm:hidden" />}
         </div>
       ) : null}
     </div>
