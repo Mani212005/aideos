@@ -52,7 +52,7 @@ export function TimelineRuler({ durationSec, pxPerSec, widthPx }: TimelineRulerP
           style={{ left: sec * pxPerSec }}
         >
           {major ? (
-            <span className="absolute -top-[15px] left-1 whitespace-nowrap font-mono text-xs font-semibold leading-none text-ink-soft">
+            <span className="absolute -top-[12px] left-1 whitespace-nowrap font-mono text-xs font-semibold leading-none text-ink-soft">
               {formatTimecode(sec, step < 1)}
             </span>
           ) : null}

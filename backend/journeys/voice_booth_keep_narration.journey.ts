@@ -95,7 +95,7 @@ journey("Voice Booth keeps every take and never changes the open film's narratio
     await page.eval(`localStorage.setItem("aideos_active_film_id", ${JSON.stringify(FILM)})`);
     await page.goto(`${server.url}#look`);
     await page.reload();
-    await page.waitFor(`document.body.innerText.includes("beat-01") && [...document.querySelectorAll("button")].some((b) => b.innerText.includes("Voice Booth") && !b.disabled)`, "the opened film and its Voice Booth button");
+    await page.waitFor(`document.body.innerText.includes("Scene 1") && [...document.querySelectorAll("button")].some((b) => b.innerText.includes("Voice Booth") && !b.disabled)`, "the opened film and its Voice Booth button");
     await page.clickButton("Voice Booth");
     await page.waitFor(`document.querySelector('[role="dialog"][aria-label="Guided Voice Booth"]')`, "the Voice Booth");
 

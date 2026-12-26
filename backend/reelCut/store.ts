@@ -51,6 +51,11 @@ export function writeReelFilm(slug: string, film: Film, baseRev?: string): Film 
   return validated;
 }
 
+// Reads the derived reel film of a package, or null when it has none.
+export function readReelFilm(slug: string): Film | null {
+  return readStoredReel(slug)?.film ?? null;
+}
+
 // Names each format's authoritative inputs and resolved look-plan provenance, using the long words and long plan for an identity reel.
 export function formatInputs(slug: string, format: DeliveryFormat): { film: string; words: string; plan: FormatPlanSelection } {
   const pkg = resolvePackageDir(slug);
