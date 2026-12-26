@@ -71,7 +71,7 @@ export function visionPrompt(tiles: number, kind: "video" | "image"): string {
 }
 
 /** Cuts a model string to one plain line of at most `max` characters (control and format characters become spaces). */
-export function plainLine(value: unknown, max: number): string {
+function plainLine(value: unknown, max: number): string {
   if (typeof value !== "string") return "";
   const line = value.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+/gu, " ").replace(/\s+/g, " ").trim();
   return line.length <= max ? line : `${line.slice(0, max - 1).trimEnd()}.`;

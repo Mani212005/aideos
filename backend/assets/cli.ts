@@ -28,7 +28,7 @@ export function describeAsset(record: AssetRecord): string {
 }
 
 /** The tagging lines of an asset card: cuts, the model's description, faces and the consent note. */
-export function describeTags(record: AssetRecord): string[] {
+function describeTags(record: AssetRecord): string[] {
   const lines: string[] = [];
   if (record.cutScan) lines.push(`  cuts: ${record.cuts.length === 0 ? "none" : record.cuts.map((cut) => `${cut}s`).join(", ")} (${record.segments.length} segment${record.segments.length === 1 ? "" : "s"})`);
   const v = currentVision(record);

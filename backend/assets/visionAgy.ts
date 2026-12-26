@@ -24,7 +24,7 @@ const MAX_OUTPUT_BYTES = 4 * 1024 * 1024;
 const WORKSPACE_RULE = "Look at the image file sheet.jpg in this folder. It is the only file you may read. Do not run commands, do not write files and do not open any other path.";
 
 /** Turns an agy failure into one plain sentence the owner can act on (the raw text stays only when it matches no known case). */
-export function plainAgyError(message: string, model: string): string {
+function plainAgyError(message: string, model: string): string {
   if (/not recognized as a known model|invalid model selection/i.test(message)) return `agy on this computer does not offer the model "${model}"; set assetVision.model in aideos.config.json or AIDEOS_ASSET_VISION_MODEL to one that "agy models" lists`;
   if (/not authenticated|not signed in/i.test(message)) return "agy is not signed in on this computer; run agy login";
   if (/quota|rate limit|RESOURCE_EXHAUSTED|429/i.test(message)) return "the Gemini quota is used up or rate limited; try again later";
@@ -34,7 +34,7 @@ export function plainAgyError(message: string, model: string): string {
 }
 
 /** Reads agy's `--output-format json` envelope: the reply text, or an error carrying agy's own message. */
-export function agyReplyText(stdout: string): string {
+function agyReplyText(stdout: string): string {
   let envelope: unknown;
   try {
     envelope = JSON.parse(stdout);

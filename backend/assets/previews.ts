@@ -110,7 +110,7 @@ export interface TagSheetFacts {
 }
 
 /** Reads the pixel size of a baseline or progressive JPEG from its frame header, or null when the bytes are not a JPEG. */
-export function jpegSize(bytes: Buffer): { width: number; height: number } | null {
+function jpegSize(bytes: Buffer): { width: number; height: number } | null {
   if (bytes.length < 4 || bytes[0] !== 0xff || bytes[1] !== 0xd8) return null;
   let at = 2;
   while (at + 9 < bytes.length) {

@@ -110,7 +110,7 @@ export function frameSeconds(master: string): number[] {
 }
 
 /** Decodes a video into tiny grey frames and returns the change score of each frame (streamed, so a 10 minute clip never sits in memory). */
-export function scanFrameChanges(master: string): Promise<number[]> {
+function scanFrameChanges(master: string): Promise<number[]> {
   return new Promise((resolve, reject) => {
     const args = ["-v", "error", "-nostdin", "-i", master, "-an", "-vf", `scale=${SCAN_SIDE}:${SCAN_SIDE}:flags=area,format=gray`, ...passthroughFrames(), "-f", "rawvideo", "pipe:1"];
     const child = spawn("ffmpeg", args, { stdio: ["ignore", "pipe", "pipe"] });
@@ -156,7 +156,7 @@ export function frameAt(frameTimes: readonly number[], seconds: number): number 
 }
 
 /** The width of a segment poster in pixels (the long edge for a portrait clip). */
-export const SEGMENT_POSTER_EDGE = 320;
+const SEGMENT_POSTER_EDGE = 320;
 
 /**
  * Writes one small JPEG poster per segment (the frame in its middle) into `dir` as 001.jpg, 002.jpg and so on, in one ffmpeg call,

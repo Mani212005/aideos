@@ -59,13 +59,13 @@ export interface NarrationCleanupConfig {
 }
 
 /** Which model describes the preview sheets of a user's own clips (backend/assets/visionAgy.ts). */
-export interface AssetVisionConfig {
+interface AssetVisionConfig {
   /** The agy model id (default gemini-4-neon-low). */
   model: string;
 }
 
 /** The model the asset vision pass asks when neither the config nor AIDEOS_ASSET_VISION_MODEL names one. */
-export const DEFAULT_ASSET_VISION_MODEL = "gemini-4-neon-low";
+const DEFAULT_ASSET_VISION_MODEL = "gemini-4-neon-low";
 
 /** The parsed config file. */
 export interface AideosConfig {

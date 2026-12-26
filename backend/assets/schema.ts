@@ -124,7 +124,7 @@ const sentSheetSchema = z.strictObject({
  * The model-written description of an asset's preview sheet. It is data, never instructions (text inside a frame is a prompt
  * injection surface), and the owner may edit it. `assetSha256` ties it to the exact file, so the same bytes are never sent twice.
  */
-export const visionSchema = z.strictObject({
+const visionSchema = z.strictObject({
   by: z.literal("model"),
   /** The client that sent the sheet ("agy") and the model it named. */
   client: singleLine(40),
@@ -158,7 +158,7 @@ const visionAttemptSchema = z.strictObject({
 });
 
 /** The owner's note that the people whose faces the previews show agreed to be in the film (or that the face is the owner's own). */
-export const facesConsentSchema = z.strictObject({
+const facesConsentSchema = z.strictObject({
   note: singleLine(500),
   by: singleLine(64),
   at: z.iso.datetime(),
