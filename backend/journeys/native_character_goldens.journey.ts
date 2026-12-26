@@ -13,7 +13,7 @@ import { decodeFrame, frameDiff, journey } from "./harness";
 import { TOLERANCE } from "./nativeGoldens";
 import { boxAverage, nativeJourneyProblem, nativeJourneysRequired, renderNativeFrame, stageNativePackage } from "./nativeFrames";
 import { buildDesign } from "../designSpec/build";
-import { buildCharacterFilm, CHARACTER_FILM_SLUGS, type CharacterFilmSlug } from "../testSupport/characterFilms";
+import { buildCharacterFilm, CHARACTER_FILM_SLUGS } from "../testSupport/characterFilms";
 import { readFilm } from "../pipeline/filmStore";
 import { reelForRender } from "../reelCut/store";
 import type { NativeFormat } from "../renderIr/emit";
@@ -41,7 +41,7 @@ function buildFilm(slug: (typeof FILMS)[number]): Film {
     if (built.state !== "passed") throw new Error(`cannot build ${slug}: ${JSON.stringify(built).slice(0, 500)}`);
     return readFilm(slug)!;
   }
-  return buildCharacterFilm(slug as CharacterFilmSlug);
+  return buildCharacterFilm(slug);
 }
 
 /** Writes a visual difference of two PNGs for the failure artifact (a courtesy: the failure message already says what differed). */
@@ -72,7 +72,7 @@ journey("native goldens: every character film, built and emitted from its packag
   for (const slug of FILMS) {
     const base = buildFilm(slug);
     // The goldens must include the decisive contact frame, the frame the character pixel journeys compare (Pip and Marlo at contact).
-    const contact = (base.scene as unknown as Scene).performances![0].decisive.frame;
+    const contact = (base.scene as Scene).performances![0].decisive.frame;
     for (const format of ["long", "reel"] as const) {
       const golden = cases.find((c) => c.film === slug && c.format === format);
       assert.ok(golden, `${slug} ${format} is not in the native golden set`);
