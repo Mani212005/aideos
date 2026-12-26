@@ -796,7 +796,7 @@ export const filmBaseSchema = z.object({
   /**
    * A vector stage that replaces the node graph as this film's canvas. Present means the film is
    * drawn from committed SVG assets driven by declarative animation clips; absent is the default
-   * node-graph film. See scene/README.md.
+   * node-graph film.
    */
   scene: sceneSchema.optional(),
   /**
