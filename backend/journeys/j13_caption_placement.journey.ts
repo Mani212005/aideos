@@ -287,12 +287,11 @@ journey(
         `/no voiceover yet/i.test(document.body.innerText)`,
         "empty Edit stage",
       );
-      // Open the film with a voice from the Films home, then go to Cut.
+      // Open the film with a voice from the Films home: the film itself opens, with its own address.
       await page.clickButton("Films", { exact: true });
       await page.waitFor(`document.querySelector('[data-testid="films-home"]')`, "the Films home");
-      await page.eval(`document.querySelector('[aria-label="${SLUG}"]').click()`);
-      await page.waitFor(`document.querySelector('[data-testid="story-editor"]')`, "the film opened in Words");
-      await page.clickButton("Cut", { exact: true });
+      await page.eval(`document.querySelector('[data-film="${SLUG}"]').click()`);
+      await page.waitFor(`location.hash === "#cut" && new URLSearchParams(location.search).get("film") === "${SLUG}"`, "the film opened with its own address");
       await page.waitFor(
         `document.querySelector('[data-film-preview]')`,
         "late mounted player",

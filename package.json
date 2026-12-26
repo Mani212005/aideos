@@ -78,7 +78,6 @@
     "typecheck": "node scripts/run.mjs scripts/typecheck_tracked.ts",
     "lint": "node scripts/run.mjs scripts/ci.ts static",
     "pretest": "node scripts/run.mjs scripts/ensure_generated.ts",
-    "prelint": "node scripts/run.mjs scripts/ensure_generated.ts",
     "prerender": "tsx scripts/ensure_generated.ts",
     "posttest": "node scripts/run.mjs scripts/ensure_generated.ts",
     "prerender:reel": "tsx scripts/ensure_generated.ts",

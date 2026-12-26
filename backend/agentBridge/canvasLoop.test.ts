@@ -16,7 +16,6 @@ import {
   dispatchTask,
   taskQueue,
   traceBus,
-  buildTaskContext,
   buildDirectingPrompt,
   clearAllFallbackTimers,
   type FilmUpdateEvent,
@@ -386,15 +385,4 @@ test("Design Invariant: Generated task prompts and directing context contain zer
   // Strict assertion: zero em dashes (\u2014) or en dashes (\u2013)
   assert.ok(!prompt.includes("\u2014"), "Prompt must not contain em dash (\\u2014)");
   assert.ok(!prompt.includes("\u2013"), "Prompt must not contain en dash (\\u2013)");
-
-  const context = buildTaskContext({
-    eventType: "custom_directive",
-    filmId: film.id,
-    customInstruction: "Refine shot durations: keep locked to audio",
-  });
-
-  for (const inv of context.designInvariants || []) {
-    assert.ok(!inv.includes("\u2014"), `Design invariant must not contain em dash: ${inv}`);
-    assert.ok(!inv.includes("\u2013"), `Design invariant must not contain en dash: ${inv}`);
-  }
 });

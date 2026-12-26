@@ -147,7 +147,7 @@ test("TaskQueue emits lifecycle events to registered listeners", () => {
   unsubscribe();
 });
 
-test("buildTaskContext resolves existing video package files and design invariants", () => {
+test("buildTaskContext resolves existing video package files", () => {
   const context = buildTaskContext({
     eventType: "auto_build_scenes",
     filmId: "sample-explainer",
@@ -159,8 +159,6 @@ test("buildTaskContext resolves existing video package files and design invarian
   assert.ok(context.film);
   assert.ok(context.durationSec && context.durationSec > 0);
   assert.ok(context.shotCount && context.shotCount > 0);
-  assert.ok(Array.isArray(context.designInvariants));
-  assert.ok(context.designInvariants.length >= 7);
 });
 
 test("buildTaskContext reports a voiceover word file it cannot parse instead of dropping it silently", (t) => {

@@ -14,6 +14,7 @@ import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { INLINE_SPOKEN_RE, stripSpokenMarkup } from "../src/dl/spokenMarkup";
 import { environment, whisperEnvironment } from "./env";
 import { hearLines, whyLineIsNotJudged, type LineHearing } from "./narrationLines";
 import { decodeWav, encodeWav } from "./pcm";
@@ -429,8 +430,7 @@ export const DEFAULT_PRONUNCIATION_LEXICON: readonly PronunciationEntry[] = [
 /** Maximum time (ms) allowed for offline Whisper transcription of a narration WAV. */
 const TRANSCRIBE_TIMEOUT_MS = 30 * 60_000;
 
-/** Inline pronunciation markup `{written|spoken}` shared with backend/review/speech.ts. */
-const INLINE_SPOKEN_RE = /\{([^|}]*)\|([^}]*)\}/g;
+export { stripSpokenMarkup };
 
 // Escapes regex metacharacters in a literal lexicon entry.
 function escapeRegex(literal: string): string {
@@ -445,11 +445,6 @@ export function normalizeForPronunciation(text: string): string {
     .replace(/[^a-z0-9]+/g, " ")
     .replace(/\s+/g, " ")
     .trim();
-}
-
-// Removes inline `{written|spoken}` annotations, returning the clean written spelling for captions and timings.
-export function stripSpokenMarkup(text: string): string {
-  return text.replace(INLINE_SPOKEN_RE, "$1");
 }
 
 // Merges custom lexicon entries over the default lexicon (custom entries with the same written form replace defaults).

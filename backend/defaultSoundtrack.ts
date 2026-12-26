@@ -18,7 +18,9 @@ import { detectVisualEvent, effectFamily, getVisualEventFrames } from "./designS
 import { generateWordsFromFilm } from "../src/dl/captionsParser";
 import { filmEvents, visualMoments, type VisualEventKind } from "./exportGate/events";
 import { GATE_RULES } from "./exportGate/rules";
-import { applyBeatTiming, wantsBeatCuts, withoutBeatTiming } from "./beatTiming/apply";
+import { applyBeatTiming } from "./beatTiming/apply";
+import { wantsBeatCuts, withoutBeatTiming } from "./beatTiming/record";
+import { withoutGenerated } from "./filmEdits";
 import { pickMusic, rankMusic, type MusicAct, type MusicCandidate } from "./musicSelector";
 
 type Act = Pick<SoundtrackSection, "role" | "from" | "to">;
@@ -33,18 +35,6 @@ export function hasExplicitMusic(film: Film): boolean {
 export function hasExplicitEffects(film: Film): boolean {
   return Boolean(film.sfx?.length || film.audioClips?.some((clip) => clip.channel === "sfx") ||
     film.soundtrack?.sfx.some((effect) => !effect.generated));
-}
-
-// Removes generated music and generated effects while preserving every piece of owner-authored soundtrack data.
-export function withoutGenerated(film: Film): Film {
-  const soundtrack = film.soundtrack;
-  if (!soundtrack || (!soundtrack.defaultScore && !soundtrack.sfx.some((effect) => effect.generated))) return film;
-  const sections = soundtrack.defaultScore ? [] : soundtrack.sections;
-  const sfx = soundtrack.sfx.filter((effect) => !effect.generated);
-  const { soundtrack: _generated, ...rest } = film;
-  if (sections.length === 0 && sfx.length === 0) return rest;
-  const { defaultScore: _marker, ...kept } = soundtrack;
-  return { ...rest, soundtrack: { ...kept, sections, sfx } };
 }
 
 // Returns frame-aligned chapter starts from the same timeline that playback uses.
