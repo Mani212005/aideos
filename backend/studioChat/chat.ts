@@ -17,9 +17,11 @@ import { buildSvgSources } from "../scene/buildSvgSources";
 import { planSpokenLine, respeakFromRecording, speakLine, stopWaiting, waitForRecording, type SpokenAt } from "../spokenLine";
 import { getVideosDir } from "../videoPackageLoader";
 import { describeChange } from "./changes";
-import { chatPrompt } from "./prompt";
-import { changedDrawings, forgetChat, readConversation, readDrawings, readSnapshot, restoreDesign, savePicture, takeSnapshot, writeConversation } from "./store";
-import type { ChatChange, ChatMessage, ChatMoment, ChatPicture, ChatView, SpokenLinePlan, SpokenProposal } from "./types";
+import { commentsToSend, markSent, settleComments, viewComments } from "./comments";
+import { chatPrompt, clock } from "./prompt";
+import { ChatRefusal } from "./refusal";
+import { changedDrawings, forgetChat, readConversation, readDrawings, readSnapshot, restoreDesign, savePicture, sendCommentPicture, takeSnapshot, writeConversation } from "./store";
+import type { ChatChange, ChatMessage, ChatMoment, ChatPicture, ChatView, SentComment, SpokenLinePlan, SpokenProposal } from "./types";
 
 /** What the owner sends. */
 export interface NewMessage {
@@ -29,17 +31,6 @@ export interface NewMessage {
   moment?: ChatMoment;
   /** Pictures as data URLs. */
   pictures: Array<{ kind: ChatPicture["kind"]; dataUrl: string }>;
-}
-
-/** A refusal the owner should read, with the HTTP status that fits. */
-export class ChatRefusal extends Error {
-  readonly status: number;
-
-  // Keeps the status beside the sentence.
-  constructor(status: number, message: string) {
-    super(message);
-    this.status = status;
-  }
 }
 
 /** What the agent does now, in the owner's words, by the tool it uses. */
@@ -325,9 +316,7 @@ export function awaitedLine(filmId: string): { beforeWriting: () => void; done: 
 export function viewChat(filmId: string, agent: AgentRunner = agentRunner()): ChatView {
   const { messages } = readConversation(filmId);
   const status = agent.status();
-  return {
-    filmId,
-    messages: messages.map((message) => {
+  const shown = messages.map((message) => {
       if (live?.messageId === message.id) return { ...message, doing: live.doing, answer: live.said.trim() };
       // A run ends with the Studio process: a message still marked as open belongs to one that was closed.
       const open = message.state === "working" || (message.state === "waiting" && status.running === undefined && status.queued === 0);
@@ -335,27 +324,49 @@ export function viewChat(filmId: string, agent: AgentRunner = agentRunner()): Ch
         return { ...message, spoken: { ...message.spoken, state: "offered" as const, problem: "The Studio was closed while the line was being spoken. The film did not change." } };
       }
       return open ? { ...message, state: "failed" as const, error: "The Studio was closed while this was being done. Send it again." } : message;
-    }),
-  };
+  });
+  return { filmId, messages: shown, comments: viewComments(filmId, shown) };
 }
 
 /** Takes a message and hands it to the agent. A message that came before is not taken twice. */
 export function sendMessage(filmId: string, input: NewMessage, agent: AgentRunner = agentRunner()): void {
   if (!readFilm(filmId)) throw new ChatRefusal(404, `There is no film "${filmId}".`);
   const runner = ready(agent);
-  const conversation = readConversation(filmId);
-  if (conversation.messages.some((one) => one.id === input.id)) return;
-  const message: ChatMessage = {
+  if (readConversation(filmId).messages.some((one) => one.id === input.id)) return;
+  take(filmId, {
     id: input.id,
     at: new Date().toISOString(),
     text: input.text,
     ...(input.moment ? { moment: input.moment } : {}),
     pictures: input.pictures.map(({ kind, dataUrl }) => ({ kind, file: savePicture(filmId, dataUrl) })),
     state: "waiting",
-  };
+  }, runner);
+}
+
+// Stores a new message and hands it to the agent.
+function take(filmId: string, message: ChatMessage, runner: AgentRunner): void {
+  const conversation = readConversation(filmId);
   conversation.messages.push(message);
   writeConversation(filmId, conversation);
   hand(filmId, message.id, runner);
+}
+
+/** Sends open comments on the film as one message, each with its moment, its spot and its still. */
+export function sendComments(filmId: string, messageId: string, ids: readonly string[], agent: AgentRunner = agentRunner()): void {
+  const { messages } = viewChat(filmId, agent);
+  if (messages.some((one) => one.id === messageId)) return;
+  const comments = commentsToSend(filmId, ids, messages);
+  const runner = ready(agent);
+  const pictures = comments.flatMap(({ picture, number }): ChatPicture[] => (picture ? [{ kind: "moment", file: picture, comment: number }] : []));
+  for (const { file } of pictures) sendCommentPicture(filmId, file);
+  // Marked first, so a comment is never open and on its way at the same time.
+  markSent(filmId, ids, messageId);
+  take(filmId, { id: messageId, at: new Date().toISOString(), text: comments.map(asLine).join("\n"), comments, pictures, state: "waiting" }, runner);
+}
+
+// A comment as one line of the message it goes out with.
+function asLine({ number, atSec, text }: SentComment): string {
+  return `Comment ${number} at ${clock(atSec)}: ${text}`;
 }
 
 /** Sends a message that failed or was stopped once more, with its pictures and its moment. */
@@ -364,9 +375,9 @@ export function resendMessage(filmId: string, messageId: string, agent: AgentRun
   const conversation = readConversation(filmId);
   const message = conversation.messages.find((one) => one.id === messageId);
   if (!message || message.change || live?.messageId === messageId) throw new ChatRefusal(409, "This message cannot be sent again. Write it once more.");
-  const { id, at, text, moment, pictures } = message;
+  const { id, at, text, moment, comments, pictures } = message;
   // It moves to the end: what was said meanwhile came before this try.
-  conversation.messages = [...conversation.messages.filter((one) => one !== message), { id, at, text, ...(moment ? { moment } : {}), pictures, state: "waiting" }];
+  conversation.messages = [...conversation.messages.filter((one) => one !== message), { id, at, text, ...(moment ? { moment } : {}), ...(comments ? { comments } : {}), pictures, state: "waiting" }];
   writeConversation(filmId, conversation);
   hand(filmId, messageId, runner);
 }
@@ -413,5 +424,7 @@ export function clearChat(filmId: string): void {
   if (live?.filmId === filmId) throw new ChatRefusal(409, "Stop the running message first.");
   if (speaking.has(filmId)) throw new ChatRefusal(409, "A new line is being spoken right now. Wait until it is ready.");
   for (const { spoken } of readConversation(filmId).messages) if (spoken?.state === "recording") stopWaiting(filmId, spoken);
+  // The comments stay when the conversation goes.
+  settleComments(filmId, viewChat(filmId).messages);
   forgetChat(filmId);
 }

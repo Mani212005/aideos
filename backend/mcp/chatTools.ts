@@ -81,7 +81,7 @@ export function createChatMcpServer(film: string): McpServer {
     "aideos_get_pictures",
     {
       title: "See the pictures of this message",
-      description: "The pictures the owner sent with the message you are answering: first the film exactly as they saw it (a ring marks the spot they pointed at), then the reference pictures they added.",
+      description: "The pictures the owner sent with the message you are answering: first the film exactly as they saw it (a ring marks the spot they pointed at, a numbered pin the spot of a comment), then the reference pictures they added.",
       inputSchema: { filmId: z.string() },
     },
     ({ filmId }) => guarded(() => {
@@ -90,7 +90,7 @@ export function createChatMcpServer(film: string): McpServer {
       return reply(pictures.flatMap((picture): Content[] => {
         const file = picturePath(filmId, picture.file);
         if (!file) return [];
-        return [{ type: "text", text: picture.kind === "moment" ? "The film as the owner sees it:" : "A reference picture from the owner:" }, { type: "image", data: fs.readFileSync(file).toString("base64"), mimeType: pictureType(file) }];
+        return [{ type: "text", text: picture.comment !== undefined ? `The film as the owner saw it at comment ${picture.comment}:` : picture.kind === "moment" ? "The film as the owner sees it:" : "A reference picture from the owner:" }, { type: "image", data: fs.readFileSync(file).toString("base64"), mimeType: pictureType(file) }];
       }));
     }),
   );
