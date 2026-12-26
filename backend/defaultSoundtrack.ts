@@ -9,7 +9,7 @@ import fs from "node:fs";
 import { buildTimeline } from "../src/dl/camera";
 import { lastSectionHeadroomFrames, lastSectionTrackFrames, soundtrackItemSrc } from "../src/dl/audio/sectionMixer";
 import { deliveryTimeline, type DeliveryFormat } from "../src/dl/delivery";
-import { soundtrackMixDefault, type Film, type SoundtrackSection, type SoundtrackSfx } from "../src/dl/schema";
+import { keepEffectRules, soundtrackMixDefault, type Film, type SoundtrackSection, type SoundtrackSfx } from "../src/dl/schema";
 import { computeFileSha256, getDefaultLibraryPath, loadAudioLibrary, verifyAudioItem } from "./audioLibrary/library";
 import type { AudioItem, AudioLibrary } from "./audioLibrary/schema";
 import { checkSoundtrack } from "./designCheck/soundtrack";
@@ -219,11 +219,11 @@ export function scoreDefaultSoundtrack(film: Film, format: DeliveryFormat, libra
   }
   const kept = base.soundtrack;
   const sfx = needsEffects ? defaultEffects(base, format, cachedLibrary) : kept?.sfx ?? [];
-  return { ...base, soundtrack: {
+  return keepEffectRules({ ...base, soundtrack: {
     library: computeFileSha256(getDefaultLibraryPath()), ...(needsMusic ? { defaultScore: { format } } : {}), sections,
     speech: kept?.speech ?? [], speechSource: kept?.speechSource, narrationPeakDb: kept?.narrationPeakDb,
     mix: kept?.mix ?? soundtrackMixDefault, sfx, credits: kept?.credits ?? [],
-  } };
+  } }, film);
 }
 
 // Validates the default music and effects and gets them ready for persistence; a missing narration file or audio cache leaves the gap for the delivery gate to refuse.
