@@ -1,6 +1,6 @@
 /**
- * File Description: Journey of the owner's makers: the very first start asks once who makes the films, a sign-in turns to Connected by itself, a tick decides who works and stays after a reload, and the keyboard alone is enough.
- * Inputs and outputs: a stand-in claude that is signed out and an empty home folder -> assertions on the page and on the saved ticks.
+ * File Description: Journey of the owner's makers: the very first start asks once who makes the films, a sign-in turns to Connected by itself, a tick decides who works and stays after a reload, the keyboard alone is enough, and the model chosen under the message is the one that answers.
+ * Inputs and outputs: a stand-in claude that is signed out and an empty home folder -> assertions on the page, on the saved ticks and on how claude is started.
  * Used by: scripts/run_node_tests.ts.
  */
 
@@ -11,15 +11,19 @@ import { getVideosDir } from "../videoPackageLoader";
 import { findChromeBinary } from "../scene/renderStill";
 import { installFakeClaude, onlyFakeClaude } from "../testSupport/fakeClaude";
 import { startEditor, StudioPage } from "../testSupport/studioDriver";
-import { journey } from "./harness";
+import { journey, REPO_ROOT } from "./harness";
 
-journey("Connect: the first start asks once, a sign-in shows by itself, and a tick decides who works", async (ctx) => {
+journey("Connect: the first start asks once, a sign-in shows by itself, and a tick decides who works, and the chosen model answers", async (ctx) => {
   const chrome = findChromeBinary();
   if (!chrome) throw new Error("Chrome is needed for this journey");
   const bin = path.join(ctx.workDir, "bin");
-  installFakeClaude(bin);
+  const calls = installFakeClaude(bin);
   fs.writeFileSync(path.join(bin, "signed-out"), "");
   const realMakersBack = onlyFakeClaude(bin);
+  // The Studio keeps the chosen model beside the code, so whoever runs this gets their own choice back.
+  const choiceFile = path.join(REPO_ROOT, ".aideos/agent.json");
+  const choiceBefore = fs.existsSync(choiceFile) ? fs.readFileSync(choiceFile) : null;
+  fs.rmSync(choiceFile, { force: true });
   const server = await startEditor(getVideosDir());
   realMakersBack();
   const page = await StudioPage.open(chrome);
@@ -75,8 +79,44 @@ journey("Connect: the first start asks once, a sign-in shows by itself, and a ti
     await page.waitFor(`document.querySelector('[data-testid="film-chat"]').innerText.includes("Claude, ready")`, "Claude to work again");
     await press("Escape", 27);
     await page.waitFor(`!${dialog} && document.activeElement === ${opener}`, "the focus to come back to the button");
+
+    // Who types nothing gets the maker's own choice; a choice counts from the next message on, also after a reload.
+    const picker = `document.querySelector('[data-testid="film-chat"] form [aria-haspopup="dialog"]')`;
+    const say = async (text: string) => {
+      await page.focus('[data-testid="chat-field"]');
+      await page.typeText(text);
+      await page.waitFor(`document.querySelector('[aria-label="Send"]')?.disabled === false`, "the message to be ready");
+      await page.eval(`document.querySelector('[aria-label="Send"]').click()`);
+      await page.waitFor(`document.querySelector('[data-testid="film-chat"]').innerText.includes(${JSON.stringify(`You said: ${text}`)})`, `the answer to ${text}`);
+      const { args } = calls().slice(-1)[0];
+      return ["--model", "--effort"].map((flag) => (args.includes(flag) ? args[args.indexOf(flag) + 1] : null));
+    };
+    assert.deepEqual(await say("first"), [null, null], "a model was named though none was chosen");
+    await page.focus('[data-testid="film-chat"] form [aria-haspopup="dialog"]');
+    await press("Enter", 13, "\r");
+    await page.waitFor(`document.activeElement?.role === "radio"`, "the choice to open");
+    await press("ArrowRight", 39);
+    await press("ArrowDown", 40);
+    await press("Enter", 13, "\r");
+    await page.waitFor(`${picker}.innerText.includes("Opus")`, "Opus to be chosen");
+    await press("ArrowRight", 39);
+    await press("ArrowDown", 40);
+    await press("ArrowDown", 40);
+    await press("Enter", 13, "\r");
+    await page.waitFor(`${picker}.innerText.includes("Opus, High")`, "High to be chosen");
+    await press("Escape", 27);
+    await page.waitFor(`document.activeElement === ${picker}`, "the focus to come back to the choice");
+    await page.reload();
+    await page.waitFor(`${picker}?.innerText.includes("Opus, High")`, "the choice to stay after a reload");
+    assert.deepEqual(await say("second"), ["opus", "high"]);
+    await page.eval(`${picker}.click()`);
+    await page.eval(`[...document.querySelectorAll('[role="radio"]')].find((one) => one.innerText.startsWith("Claude chooses")).click()`);
+    await page.waitFor(`!${picker}.innerText.includes("Opus")`, "the choice to go back to Claude");
+    assert.deepEqual(await say("third"), [null, null], "the old choice still counted");
   } finally {
     await page.close();
     server.stop();
+    fs.rmSync(choiceFile, { force: true });
+    if (choiceBefore) fs.writeFileSync(choiceFile, choiceBefore);
   }
 });
