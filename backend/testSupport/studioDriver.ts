@@ -174,7 +174,8 @@ export class StudioPage {
   /** Uncaught exceptions and console.error lines seen since the page opened. */
   readonly errors: string[] = [];
   private nextId = 1;
-  private readonly pending = new Map<number, (result: CdpResult) => void>();
+  private readonly pending = new Map<number, { answered: (result: CdpResult) => void; failed: (error: Error) => void }>();
+  private closed = false;
   /** Answers for intercepted requests, tried in order; a request no rule matches continues to the real server. */
   private readonly interceptRules: Array<{ method: string; urlPath: string; respond: (req: InterceptedRequest) => FakeResponse }> = [];
   /** Requests a journey holds back until it releases them; a released rule lets later matches straight through. */
@@ -189,7 +190,7 @@ export class StudioPage {
     ws.onmessage = (event) => {
       const msg = JSON.parse(String(event.data)) as CdpMessage;
       if (msg.id !== undefined) {
-        this.pending.get(msg.id)?.(msg.result ?? {});
+        this.pending.get(msg.id)?.answered(msg.result ?? {});
         this.pending.delete(msg.id);
       } else if (msg.method === "Fetch.requestPaused" && msg.params?.requestId && msg.params.request) {
         this.answerPausedRequest(msg.params.requestId, msg.params.request);
@@ -266,13 +267,17 @@ export class StudioPage {
 
   /** Sends one DevTools command and waits for its result. */
   send(method: string, params: Record<string, unknown> = {}): Promise<CdpResult> {
+    if (this.closed) return Promise.reject(new Error(`Studio DevTools command ${method} came after the page was closed`));
     return new Promise((resolve, reject) => {
       const id = this.nextId++;
       const timer = setTimeout(() => {
         this.pending.delete(id);
         reject(new Error(`Studio DevTools command ${method} timed out after 30000ms`));
       }, 30000);
-      this.pending.set(id, (result) => { clearTimeout(timer); resolve(result); });
+      this.pending.set(id, {
+        answered: (result) => { clearTimeout(timer); resolve(result); },
+        failed: (error) => { clearTimeout(timer); reject(error); },
+      });
       try { this.ws.send(JSON.stringify({ id, method, params })); }
       catch (error) { clearTimeout(timer); this.pending.delete(id); reject(error); }
     });
@@ -392,8 +397,15 @@ export class StudioPage {
     await this.send("Fetch.enable", { patterns: [{ urlPattern: "*/api/*", requestStage: "Request" }] });
     return () => {
       rule.released = true;
-      for (const requestId of rule.paused.splice(0)) void this.send("Fetch.continueRequest", { requestId }).catch(() => undefined);
+      for (const requestId of rule.paused.splice(0)) this.answerRequest("Fetch.continueRequest", { requestId });
     };
+  }
+
+  /** Sends the answer to a paused request. Nobody waits for it: a failure is an error of this page, and a page that was closed needs no answer. */
+  private answerRequest(method: string, params: Record<string, unknown>): void {
+    this.send(method, params).catch((error: Error) => {
+      if (!this.closed) this.errors.push(error.message);
+    });
   }
 
   /** Fulfils a paused request from the first matching rule, or lets it continue untouched. */
@@ -406,11 +418,11 @@ export class StudioPage {
     }
     const rule = this.interceptRules.find((r) => r.method === request.method && r.urlPath === urlPath);
     if (!rule) {
-      void this.send("Fetch.continueRequest", { requestId });
+      this.answerRequest("Fetch.continueRequest", { requestId });
       return;
     }
     const answer = rule.respond({ url: request.url, method: request.method, body: request.postData });
-    void this.send("Fetch.fulfillRequest", {
+    this.answerRequest("Fetch.fulfillRequest", {
       requestId,
       responseCode: answer.status ?? 200,
       responseHeaders: [{ name: "Content-Type", value: "application/json" }],
@@ -431,6 +443,10 @@ export class StudioPage {
 
   /** Closes the page, kills Chrome and removes its profile. */
   async close(): Promise<void> {
+    this.closed = true;
+    // Chrome answers nothing any more. A command left waiting would fail half a minute later, inside whatever test runs then.
+    for (const command of this.pending.values()) command.failed(new Error("the Studio page was closed"));
+    this.pending.clear();
     try {
       this.ws.close();
     } catch {
