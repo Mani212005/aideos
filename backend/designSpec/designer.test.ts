@@ -56,7 +56,7 @@ test("Designer: the server model's design is built, checked and written", async 
     const prompts: string[] = [];
     const caller: DesignLlmCaller = async (prompt, system) => {
       prompts.push(prompt);
-      assert.match(system, /## What the film says/);
+      assert.match(system, /## The format of design\.json/);
       return "```json\n" + JSON.stringify(demoReply()) + "\n```";
     };
     const outcome = await designFilm(ID, { mode: "server", skipAgent: true, llmCaller: caller });
@@ -103,7 +103,7 @@ test("Designer: inline with no listener stops for design without calling a serve
   }
 });
 
-test("Designer brief: a Three look's performance maps into a worked design/2 example", () => {
+test("Designer brief: a Three look's performances are carried over word for word", () => {
   fs.rmSync(STAGE_BRIEF_PKG, { recursive: true, force: true });
   fs.cpSync(STAGE_DEMO, STAGE_BRIEF_PKG, { recursive: true });
   const filmFile = path.join(STAGE_BRIEF_PKG, "film.json");
@@ -113,13 +113,11 @@ test("Designer brief: a Three look's performance maps into a worked design/2 exa
     const section = brief.split("## Three-stage performances (")[1];
     assert.ok(section, "Three-stage performance guidance is present");
     const encoded = section.match(/```json\n([\s\S]*?)\n```/)?.[1];
-    assert.ok(encoded, "the worked performance example is valid JSON");
-    const example = JSON.parse(encoded);
-    assert.equal(example.schema, "aideos.design/2");
-    assert.deepEqual(example.performances[0], {
+    assert.ok(encoded, "the performances of the look are printed as JSON");
+    assert.deepEqual(JSON.parse(encoded)[0], {
       id: "receive-message", action: "receive-v1", actor: "iona", prop: "glider", start: "approach",
       decisive: { shotId: "catch", phrase: "catches", edge: "start", event: "contact" },
-      targetOffset: [0, 0, 0], limits: "fail", afterState: "message-received",
+      afterState: "message-received",
     });
     assert.match(section, /Keep `id`, `action`, `actor`, `prop`, `start`, `decisive` and `afterState` identical/);
   } finally {

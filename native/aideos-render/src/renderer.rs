@@ -11,12 +11,13 @@ use aideos_render_ir::mesh::decode_mesh;
 use aideos_render_ir::types::{Asset, Node, RenderIr};
 use aideos_render_ir::{load_from_path, LoadError};
 use skia_safe::{
-    surfaces, AlphaType, Canvas, ColorType, Data, Image, ImageInfo, PixelGeometry, Pixmap, SurfaceProps, SurfacePropsFlags,
+    surfaces, AlphaType, Canvas, ColorType, Data, Image, ImageInfo, PixelGeometry, Pixmap,
+    SurfaceProps, SurfacePropsFlags,
 };
 
 use crate::eval::captions::build_phrases;
-use crate::footage::Footage;
 use crate::eval::Format;
+use crate::footage::Footage;
 use crate::raster::stage3d::Stage3dScene;
 use crate::raster::text::{Fonts, TextSpec};
 use crate::raster::{self, Loaded};
@@ -245,11 +246,7 @@ fn load_stage3d(
     ir: &RenderIr,
     package_dir: &Path,
 ) -> Result<Option<Arc<Stage3dScene>>, RenderError> {
-    let Some(Node::Stage3d(node)) = ir
-        .stage
-        .iter()
-        .find(|n| matches!(n, Node::Stage3d(_)))
-    else {
+    let Some(Node::Stage3d(node)) = ir.stage.iter().find(|n| matches!(n, Node::Stage3d(_))) else {
         return Ok(None);
     };
     let asset = ir
@@ -281,7 +278,10 @@ fn load_stage3d(
 /// Decodes the image asset an image node draws, once at load: its bytes must be the pinned ones (sha256) and decode to exactly the declared size. The pixels are decoded eagerly with mipmaps, so no frame decodes or builds them again.
 fn load_image(package_dir: &Path, asset: &Asset) -> Result<Image, RenderError> {
     let Asset::Image(a) = asset else {
-        return Err(RenderError::Unsupported(format!("asset {:?} is not an image", asset.id())));
+        return Err(RenderError::Unsupported(format!(
+            "asset {:?} is not an image",
+            asset.id()
+        )));
     };
     let fail = |reason: String| RenderError::Asset {
         id: a.id.clone(),
@@ -292,7 +292,9 @@ fn load_image(package_dir: &Path, asset: &Asset) -> Result<Image, RenderError> {
     if let Some(pin) = &a.sha256 {
         let actual = sha256_hex(&bytes);
         if &actual != pin {
-            return Err(fail(format!("the file's sha256 is {actual}, not the pinned {pin}")));
+            return Err(fail(format!(
+                "the file's sha256 is {actual}, not the pinned {pin}"
+            )));
         }
     }
     let encoded = Image::from_encoded(Data::new_copy(&bytes))
@@ -312,11 +314,21 @@ fn load_image(package_dir: &Path, asset: &Asset) -> Result<Image, RenderError> {
     let row = w as usize * 4;
     let premul = ImageInfo::new((w, h), ColorType::N32, AlphaType::Premul, None);
     let mut pixels = vec![0u8; row * h as usize];
-    if !encoded.read_pixels(&premul, &mut pixels, row, (0, 0), skia_safe::image::CachingHint::Disallow) {
+    if !encoded.read_pixels(
+        &premul,
+        &mut pixels,
+        row,
+        (0, 0),
+        skia_safe::image::CachingHint::Disallow,
+    ) {
         return Err(fail("the image could not be decoded".into()));
     }
     let opaque = pixels.chunks_exact(4).all(|p| p[3] == 255);
-    let info = if opaque { premul.with_alpha_type(AlphaType::Opaque) } else { premul };
+    let info = if opaque {
+        premul.with_alpha_type(AlphaType::Opaque)
+    } else {
+        premul
+    };
     let raster = skia_safe::images::raster_from_data(&info, Data::new_copy(&pixels), row)
         .ok_or_else(|| fail("the decoded image could not be wrapped".into()))?;
     Ok(raster.with_default_mipmaps().unwrap_or(raster))
@@ -430,9 +442,16 @@ impl Renderer {
                     if images.contains_key(&n.asset) {
                         continue;
                     }
-                    let asset = ir.assets.iter().find(|a| a.id() == n.asset).ok_or_else(|| {
-                        RenderError::Unsupported(format!("image node {:?} names no asset", n.id))
-                    })?;
+                    let asset = ir
+                        .assets
+                        .iter()
+                        .find(|a| a.id() == n.asset)
+                        .ok_or_else(|| {
+                            RenderError::Unsupported(format!(
+                                "image node {:?} names no asset",
+                                n.id
+                            ))
+                        })?;
                     images.insert(n.asset.clone(), load_image(package_dir, asset)?);
                 }
                 Arc::new(images)
@@ -453,18 +472,29 @@ impl Renderer {
                     if videos.contains_key(&n.asset) {
                         continue;
                     }
-                    let asset = ir.assets.iter().find(|a| a.id() == n.asset).ok_or_else(|| {
-                        RenderError::Unsupported(format!("video node {:?} names no asset", n.id))
-                    })?;
+                    let asset = ir
+                        .assets
+                        .iter()
+                        .find(|a| a.id() == n.asset)
+                        .ok_or_else(|| {
+                            RenderError::Unsupported(format!(
+                                "video node {:?} names no asset",
+                                n.id
+                            ))
+                        })?;
                     let Asset::Video(video) = asset else {
-                        return Err(RenderError::Unsupported(format!("asset {:?} is not a video", n.asset)));
+                        return Err(RenderError::Unsupported(format!(
+                            "asset {:?} is not a video",
+                            n.asset
+                        )));
                     };
                     let path = resolve_asset(package_dir, asset)?;
-                    let footage = Footage::open(&path, video).map_err(|reason| RenderError::Asset {
-                        id: video.id.clone(),
-                        path: video.path.clone(),
-                        reason,
-                    })?;
+                    let footage =
+                        Footage::open(&path, video).map_err(|reason| RenderError::Asset {
+                            id: video.id.clone(),
+                            path: video.path.clone(),
+                            reason,
+                        })?;
                     videos.insert(n.asset.clone(), footage);
                 }
                 Arc::new(videos)
@@ -511,9 +541,9 @@ impl Renderer {
     /// Refuses a Three-stage backend that cannot draw this film's stage: the lit look (`/13`) draws only on the Vulkan stage.
     pub fn check_stage_backend(&self, backend: StageBackend) -> Result<(), RenderError> {
         match &self.loaded.stage3d {
-            Some(scene) if scene.is_lit() && backend == StageBackend::Cpu => {
-                Err(RenderError::Stage3d(crate::raster::stage3d::LIT_NEEDS_VULKAN.into()))
-            }
+            Some(scene) if scene.is_lit() && backend == StageBackend::Cpu => Err(
+                RenderError::Stage3d(crate::raster::stage3d::LIT_NEEDS_VULKAN.into()),
+            ),
             _ => Ok(()),
         }
     }
@@ -571,13 +601,21 @@ impl Renderer {
     }
 
     /// The caption cards a frame draws, laid out by the drawing code itself (frame pixels), for the editor preview's caption object.
-    pub fn caption_cards(&self, format: Format, frame: u32) -> Result<Vec<raster::CaptionCard>, RenderError> {
+    pub fn caption_cards(
+        &self,
+        format: Format,
+        frame: u32,
+    ) -> Result<Vec<raster::CaptionCard>, RenderError> {
         let (w, h) = self.check(format, frame)?;
         Ok(raster::caption_cards(&self.loaded, format, frame, w, h))
     }
 
     /// The widths of `texts` in the film's captions font and size (frame pixels), or None when the film shows no captions in the format.
-    pub fn caption_word_widths(&self, format: Format, texts: &[String]) -> Result<Option<Vec<f64>>, RenderError> {
+    pub fn caption_word_widths(
+        &self,
+        format: Format,
+        texts: &[String],
+    ) -> Result<Option<Vec<f64>>, RenderError> {
         self.frame_size(format)?;
         Ok(raster::caption_word_widths(&self.loaded, format, texts))
     }
@@ -594,12 +632,22 @@ impl Renderer {
 
     /// Draws a frame on the CPU rasterizer into a reused raster surface: `scratch` is made (or remade) at the format's size and
     /// otherwise cleared to the transparent black a new surface starts as, so the pixels are the ones `render_frame` reads back.
-    pub fn draw_reused<'s>(&self, format: Format, frame: u32, scratch: &'s mut Option<skia_safe::Surface>) -> Result<&'s mut skia_safe::Surface, RenderError> {
+    pub fn draw_reused<'s>(
+        &self,
+        format: Format,
+        frame: u32,
+        scratch: &'s mut Option<skia_safe::Surface>,
+    ) -> Result<&'s mut skia_safe::Surface, RenderError> {
         let (w, h) = self.check(format, frame)?;
-        if scratch.as_ref().is_none_or(|s| (s.width(), s.height()) != (w as i32, h as i32)) {
+        if scratch
+            .as_ref()
+            .is_none_or(|s| (s.width(), s.height()) != (w as i32, h as i32))
+        {
             let info = ImageInfo::new_n32_premul((w as i32, h as i32), None);
-            let surface = surfaces::raster(&info, None, Some(&frame_surface_props()))
-                .ok_or_else(|| RenderError::Skia(format!("cannot create a {w}x{h} raster surface")))?;
+            let surface =
+                surfaces::raster(&info, None, Some(&frame_surface_props())).ok_or_else(|| {
+                    RenderError::Skia(format!("cannot create a {w}x{h} raster surface"))
+                })?;
             *scratch = Some(surface);
         }
         let Some(surface) = scratch.as_mut() else {
@@ -617,7 +665,13 @@ impl Renderer {
     /// `render_frame` followed by `video::rgba_to_i420`. `scratch` keeps the raster surface between calls (see `draw_reused`),
     /// and an opaque frame is converted from the surface's own pixels instead of an unpremultiplied copy (premultiplied and
     /// straight are the same at full alpha).
-    pub fn render_frame_i420(&self, format: Format, frame: u32, scratch: &mut Option<skia_safe::Surface>, out: &mut [u8]) -> Result<(), RenderError> {
+    pub fn render_frame_i420(
+        &self,
+        format: Format,
+        frame: u32,
+        scratch: &mut Option<skia_safe::Surface>,
+        out: &mut [u8],
+    ) -> Result<(), RenderError> {
         let surface = self.draw_reused(format, frame, scratch)?;
         let (w, h) = (surface.width() as u32, surface.height() as u32);
         if let Some(pixmap) = surface.peek_pixels() {
@@ -639,14 +693,23 @@ impl Renderer {
 
 /// A drawn surface's pixels when every one is opaque and they are tightly packed 8-bit RGBA or BGRA (premultiplied and
 /// straight alpha are the same bytes then), with whether the order is BGRA; None otherwise.
-pub(crate) fn opaque_n32_pixels<'p>(pixmap: &'p Pixmap, w: u32, h: u32) -> Option<(&'p [u8], bool)> {
+pub(crate) fn opaque_n32_pixels<'p>(
+    pixmap: &'p Pixmap,
+    w: u32,
+    h: u32,
+) -> Option<(&'p [u8], bool)> {
     let bgra = match pixmap.color_type() {
         ColorType::BGRA8888 => true,
         ColorType::RGBA8888 => false,
         _ => return None,
     };
-    let bytes = pixmap.bytes().filter(|b| pixmap.row_bytes() == w as usize * 4 && b.len() == w as usize * h as usize * 4)?;
-    bytes.chunks_exact(4).all(|p| p[3] == 255).then_some((bytes, bgra))
+    let bytes = pixmap.bytes().filter(|b| {
+        pixmap.row_bytes() == w as usize * 4 && b.len() == w as usize * h as usize * 4
+    })?;
+    bytes
+        .chunks_exact(4)
+        .all(|p| p[3] == 255)
+        .then_some((bytes, bgra))
 }
 
 /// Refuses a glyph track whose shaped index does not exist in every declared output format.
@@ -655,14 +718,26 @@ fn check_glyph_tracks(ir: &RenderIr, fonts: &Fonts) -> Result<(), RenderError> {
     walk(&ir.overlay, &mut nodes);
     for node in nodes {
         let Node::Text(t) = node else { continue };
-        let Some(tracks) = &t.glyph_tracks else { continue };
-        if tracks.is_empty() { continue; }
+        let Some(tracks) = &t.glyph_tracks else {
+            continue;
+        };
+        if tracks.is_empty() {
+            continue;
+        }
         for format in [Format::Long, Format::Reel] {
-            let Some(b) = format.pick(&t.placement) else { continue };
-            let count = fonts.paragraph(&raster::text_spec(t, b.font_size), b.w as f32).glyph_count();
+            let Some(b) = format.pick(&t.placement) else {
+                continue;
+            };
+            let count = fonts
+                .paragraph(&raster::text_spec(t, b.font_size), b.w as f32)
+                .glyph_count();
             if let Some(track) = tracks.iter().find(|track| track.glyph.0 as usize >= count) {
                 return Err(RenderError::Unsupported(format!(
-                    "text {:?} glyph {} is outside the {} shaped glyphs in {}", t.id, track.glyph.0, count, format.name()
+                    "text {:?} glyph {} is outside the {} shaped glyphs in {}",
+                    t.id,
+                    track.glyph.0,
+                    count,
+                    format.name()
                 )));
             }
         }
@@ -677,7 +752,12 @@ const TEXT_GAMMA: f32 = 1.2;
 
 /// The surface properties every frame surface is drawn with, so glyph masks get Chrome's contrast and gamma.
 pub(crate) fn frame_surface_props() -> SurfaceProps {
-    SurfaceProps::new_with_text_properties(SurfacePropsFlags::default(), PixelGeometry::Unknown, TEXT_CONTRAST, TEXT_GAMMA)
+    SurfaceProps::new_with_text_properties(
+        SurfacePropsFlags::default(),
+        PixelGeometry::Unknown,
+        TEXT_CONTRAST,
+        TEXT_GAMMA,
+    )
 }
 
 /// Reads a surface's pixels as straight-alpha RGBA8.

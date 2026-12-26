@@ -322,7 +322,8 @@ fn wgpu_lit_look_only_darkens_the_ground_behind_the_cast() {
     use serde_json::{json, Value};
 
     let selection = test_adapter();
-    let gpu = Arc::new(StageGpu::new(selection).expect("the requested Vulkan adapter is available"));
+    let gpu =
+        Arc::new(StageGpu::new(selection).expect("the requested Vulkan adapter is available"));
     let case = cases()
         .into_iter()
         .find(|c| c.film == "journey-three-characters" && c.format == "long")
@@ -360,12 +361,20 @@ fn wgpu_lit_look_only_darkens_the_ground_behind_the_cast() {
             .with_stage_gpu(gpu.clone())
     };
     let frame = case.frames[1];
-    let render = |r: &Renderer| r.render_frame(Format::Long, frame).expect("the frame renders").rgba;
+    let render = |r: &Renderer| {
+        r.render_frame(Format::Long, frame)
+            .expect("the frame renders")
+            .rgba
+    };
     let bare = render(&variant(false, true, &gpu));
     let cel = render(&variant(false, false, &gpu));
     let lit = render(&variant(true, false, &gpu));
     let (mut ground, mut shadowed) = (0usize, 0usize);
-    for ((b, c), l) in bare.chunks_exact(4).zip(cel.chunks_exact(4)).zip(lit.chunks_exact(4)) {
+    for ((b, c), l) in bare
+        .chunks_exact(4)
+        .zip(cel.chunks_exact(4))
+        .zip(lit.chunks_exact(4))
+    {
         if b != c {
             continue;
         }
@@ -379,7 +388,10 @@ fn wgpu_lit_look_only_darkens_the_ground_behind_the_cast() {
         }
     }
     eprintln!("lit look: {shadowed} of {ground} ground pixels darkened by 16 levels or more");
-    assert!(shadowed > 2_000, "the backdrop shadow is missing: {shadowed} ground pixels darkened");
+    assert!(
+        shadowed > 2_000,
+        "the backdrop shadow is missing: {shadowed} ground pixels darkened"
+    );
     if matches!(selection, StageAdapter::Lavapipe) {
         let second = Arc::new(StageGpu::new(selection).expect("a second lavapipe device opens"));
         assert!(
@@ -457,7 +469,9 @@ fn native_golden_frames_are_reproduced() {
         return;
     }
     if !cfg!(target_os = "linux") {
-        eprintln!("native goldens are verified on Linux only: macOS glyphs are rasterized by CoreText");
+        eprintln!(
+            "native goldens are verified on Linux only: macOS glyphs are rasterized by CoreText"
+        );
         return;
     }
     let manifest = manifest();

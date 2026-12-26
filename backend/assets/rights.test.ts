@@ -1,5 +1,5 @@
 /**
- * File Description: The executable contract of slice 2 of the user-assets feature (the rights record and gate): the append-only log chains every change and finds an edit in the middle, only own and green declarations render, declarations that lack what their class needs are refused, the render job refuses a film that uses an asset that is not cleared before any renderer starts and leaves a rights manifest beside the output of one that is, hook-rights.json is derived from the same rights (hand-written entries stay), and `aideos assets add --rights` works as a user runs it. The design check cases are in backend/designCheck/designCheck.test.ts. Media is synthetic.
+ * File Description: The executable contract of slice 2 of the user-assets feature (the rights record and gate): the append-only log chains every change and finds an edit in the middle, only own and green declarations render, declarations that lack what their class needs are refused, the render job refuses a film that uses an asset that is not cleared before any renderer starts and leaves a rights manifest beside the output of one that is, and `aideos assets add --rights` works as a user runs it. The design check cases are in backend/designCheck/designCheck.test.ts. Media is synthetic.
  * Inputs and outputs: generated packages under the test videos directory, the real CLI -> assertions on log lines, refusals, sidecar files and exit codes.
  * Used by: npm test (found by glob), the CI unit job.
  */
@@ -18,7 +18,7 @@ import { forAll, pick, randInt } from "../testSupport/propertyTest";
 import { AssetRefusal } from "./limits";
 import { declareRights, headEntry, readRightsLog, rightsLogPath, RIGHTS_CLASSES, type RightsDeclaration } from "./rights";
 import { assessFilmRights } from "./rightsGate";
-import { buildRightsManifest, deriveHookRights, rightsManifestPath } from "./rightsOutputs";
+import { buildRightsManifest, rightsManifestPath } from "./rightsOutputs";
 import { readAsset, retireAsset } from "./store";
 
 const ROOT = path.resolve(__dirname, "../..");
@@ -139,7 +139,7 @@ function stubs(): { calls: string[]; renderer: Renderer; services: Partial<Rende
   };
 }
 
-// Captain's decision, user-assets slice 2: anything that is not own or green never renders, a refused film starts no renderer, a cleared one leaves a rights manifest beside the output and hook-rights.json derived from the same rights.
+// Captain's decision, user-assets slice 2: anything that is not own or green never renders, a refused film starts no renderer, a cleared one leaves a rights manifest beside the output.
 test("the render job refuses a film with an uncleared asset before any renderer starts, and writes the manifest for a cleared one", async () => {
   const pkg = makeRightsPackage("rights-render");
   const assets = [addFakeAsset(pkg, "own-clip"), addFakeAsset(pkg, "green-clip")];
@@ -173,12 +173,6 @@ test("the render job refuses a film with an uncleared asset before any renderer 
     assert.equal(green.masterSha256, assets[1].master.sha256);
     assert.deepEqual(green.uses.map((u: { in: number | null; out: number | null }) => [u.in, u.out]), [[0.5, 3.5]]);
 
-    const rights = JSON.parse(fs.readFileSync(path.join(pkg, "evidence", "hook-rights.json"), "utf8")).pictures;
-    const key = `videos/rights-render/assets/${assets[0].id}/master.mp4`;
-    assert.equal(rights[key].rights, "green");
-    assert.match(rights[key].note, /^own: I filmed it/);
-    assert.equal(rights[`videos/rights-render/assets/${assets[1].id}/master.mp4`].rights, "green");
-
     // A later render of a film with no user asset leaves no manifest from the render before it.
     const plain = stubs();
     const bare = filmUsingAssets("rights-render", []) as unknown as Film;
@@ -187,29 +181,6 @@ test("the render job refuses a film with an uncleared asset before any renderer 
   } finally {
     fs.rmSync(path.dirname(out), { recursive: true, force: true });
   }
-});
-
-// Captain's decision, user-assets slice 2: hook-rights.json is derived for criterion 15; entries written by hand for exhibits stay, and a blocked asset is red, an unknown one has no entry.
-test("hook-rights.json keeps hand-written entries and follows the asset rights", () => {
-  const pkg = makeRightsPackage("rights-hook");
-  const assets = [addFakeAsset(pkg, "a"), addFakeAsset(pkg, "b")];
-  fs.mkdirSync(path.join(pkg, "evidence"));
-  const hand = { rights: "green", note: "public-release-chart: our capture" };
-  fs.writeFileSync(path.join(pkg, "evidence", "hook-rights.json"), JSON.stringify({ pictures: { "videos/rights-hook/evidence/x/image.png": hand } }));
-  const film = filmUsingAssets("rights-hook", assets);
-  declareRights(pkg, assets[0].id, DECLARATIONS.blocked);
-  const read = () => JSON.parse(fs.readFileSync(path.join(pkg, "evidence", "hook-rights.json"), "utf8")).pictures;
-  assert.equal(deriveHookRights(film).written, true);
-  const key = (id: string) => `videos/rights-hook/assets/${id}/master.mp4`;
-  assert.deepEqual(read()["videos/rights-hook/evidence/x/image.png"], hand);
-  assert.equal(read()[key(assets[0].id)].rights, "red");
-  assert.equal(key(assets[1].id) in read(), false, "an unknown asset has no entry, so criterion 15 reads rights unclear");
-  declareRights(pkg, assets[0].id, DECLARATIONS.own);
-  deriveHookRights(film);
-  assert.equal(read()[key(assets[0].id)].rights, "green", "the derived entry follows the new state");
-  fs.writeFileSync(path.join(pkg, "evidence", "hook-rights.json"), "{ not json");
-  assert.match(deriveHookRights(film).problem ?? "", /not valid JSON/);
-  assert.equal(fs.readFileSync(path.join(pkg, "evidence", "hook-rights.json"), "utf8"), "{ not json", "a file that cannot be read is left as it is");
 });
 
 // Review of slice 2: a declare never writes a stale copy of asset.json over a retire that landed after it first read the record.
@@ -243,28 +214,6 @@ test("a path that names another film's asset is assessed against that film", () 
   const own = assessFilmRights({ id: "rights-guest", shots: [{ id: "s1", blocks: [{ src: master }] }] });
   assert.equal(own.assets[0].slug, "rights-guest");
   assert.equal(own.assets[0].refusal?.kind, "missing");
-});
-
-// Review of slice 2: criterion 15 never reads green for an asset the gate refuses, and entries of assets a film no longer uses are dropped.
-test("hook-rights.json skips refused assets and drops derived entries when the film stops using assets", () => {
-  const pkg = makeRightsPackage("rights-hook-clean");
-  const assets = [addFakeAsset(pkg, "a"), addFakeAsset(pkg, "b")];
-  declareRights(pkg, assets[0].id, DECLARATIONS.own);
-  declareRights(pkg, assets[1].id, DECLARATIONS.own);
-  retireAsset(pkg, assets[1].id);
-  const film = filmUsingAssets("rights-hook-clean", assets);
-  const file = path.join(pkg, "evidence", "hook-rights.json");
-  const read = () => JSON.parse(fs.readFileSync(file, "utf8")).pictures;
-  const key = (id: string) => `videos/rights-hook-clean/assets/${id}/master.mp4`;
-  deriveHookRights(film);
-  assert.equal(read()[key(assets[0].id)].rights, "green");
-  assert.equal(key(assets[1].id) in read(), false, "a retired asset has no green entry");
-  const without = filmUsingAssets("rights-hook-clean", []);
-  assert.equal(deriveHookRights(without).written, true);
-  assert.deepEqual(read(), {});
-  const text = fs.readFileSync(file, "utf8");
-  assert.equal(deriveHookRights(without).written, false);
-  assert.equal(fs.readFileSync(file, "utf8"), text);
 });
 
 // Captain's decision, user-assets slice 2: a film without user assets is unaffected, and the gate reads nothing from disk for it.

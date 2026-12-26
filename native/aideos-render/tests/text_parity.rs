@@ -41,8 +41,13 @@ fn render(ir: RenderIr, format: Format, frame: u32) -> RenderedFrame {
 /// The first and last x in row `y` whose red channel is at least 20: the card's white 12% border (red 22 to 28) against the dark frame and the card.
 fn card_edges(frame: &RenderedFrame, y: u32) -> (u32, u32) {
     let lit = |x: u32| pixel(frame, x, y)[0] >= 20;
-    let left = (0..frame.width).find(|x| lit(*x)).expect("a card edge on the left");
-    let right = (0..frame.width).rev().find(|x| lit(*x)).expect("a card edge on the right");
+    let left = (0..frame.width)
+        .find(|x| lit(*x))
+        .expect("a card edge on the left");
+    let right = (0..frame.width)
+        .rev()
+        .find(|x| lit(*x))
+        .expect("a card edge on the right");
     (left, right)
 }
 
@@ -51,7 +56,11 @@ fn card_edges(frame: &RenderedFrame, y: u32) -> (u32, u32) {
 fn a_sprung_caption_word_is_not_clipped_to_the_content_box() {
     // The last word is the active one at its first frame, where the spring scale is 1.12 about the word's centre, so its
     // full stop reaches past the 6 px word margin and the 28 px padding stays free for it. Red ink only comes from it.
-    let frame = render(with_caption_words(&[("an", 0, 29), ("acknowledgment.", 30, 40)], "#FF0000"), Format::Reel, 30);
+    let frame = render(
+        with_caption_words(&[("an", 0, 29), ("acknowledgment.", 30, 40)], "#FF0000"),
+        Format::Reel,
+        30,
+    );
     let mid = (0.78 * 1920.0) as u32 + 50;
     let (_, card_right) = card_edges(&frame, mid);
     let content_right = card_right - 28;
@@ -73,14 +82,22 @@ fn a_sprung_caption_word_is_not_clipped_to_the_content_box() {
 /// A phrase that wraps onto two rows gets a card as wide as its widest balanced row plus the 29 px inset on each side (captain's V10 feedback: the box hugs the text).
 #[test]
 fn a_wrapped_caption_card_hugs_its_widest_row() {
-    let words = [("Authentication", 0, 8), ("acknowledgment", 9, 16), ("internationalization", 17, 24), ("receipts.", 25, 32)];
+    let words = [
+        ("Authentication", 0, 8),
+        ("acknowledgment", 9, 16),
+        ("internationalization", 17, 24),
+        ("receipts.", 25, 32),
+    ];
     let frame = render(with_caption_words(&words, "#FF0000"), Format::Reel, 28);
     let mid = (0.78 * 1920.0) as u32 + 82;
     let (left, right) = card_edges(&frame, mid);
     let width = right - left + 1;
     // The widest balanced row of these four words is 598 px with its 12 px word margins; with the 58 px of padding and border
     // the card is 656 px, well under the 775.0 px cap (0.92 of the 0.78 reel safe-zone width) it used to keep.
-    assert!((655..=657).contains(&width), "the wrapped card is {width} px wide, expected its widest row plus padding (656)");
+    assert!(
+        (655..=657).contains(&width),
+        "the wrapped card is {width} px wide, expected its widest row plus padding (656)"
+    );
 }
 
 /// Text is drawn unhinted: a 45 px Geist capital H is 32 rows tall (cap height 0.71 em), not the 33 that slight hinting snaps it to.
@@ -92,13 +109,28 @@ fn text_is_drawn_without_hinting() {
         for child in &mut group.children {
             if let Node::Text(text) = child {
                 text.text = "H".into();
-                text.placement.long.as_mut().expect("a long placement").font_size = 45.0;
+                text.placement
+                    .long
+                    .as_mut()
+                    .expect("a long placement")
+                    .font_size = 45.0;
             }
         }
     }
     let frame = render(ir, Format::Long, 30);
     // The first lit column of the title's left stem.
-    let rows = |x: u32| (0..frame.height).filter(|y| pixel(&frame, x, *y)[0] >= 128 && *y > 150 && *y < 330).count();
-    let stem_x = (160..260).find(|x| rows(*x) > 20).expect("the H stem is drawn");
-    assert_eq!(rows(stem_x + 2), 32, "the capital H stem is {} rows tall", rows(stem_x + 2));
+    let rows = |x: u32| {
+        (0..frame.height)
+            .filter(|y| pixel(&frame, x, *y)[0] >= 128 && *y > 150 && *y < 330)
+            .count()
+    };
+    let stem_x = (160..260)
+        .find(|x| rows(*x) > 20)
+        .expect("the H stem is drawn");
+    assert_eq!(
+        rows(stem_x + 2),
+        32,
+        "the capital H stem is {} rows tall",
+        rows(stem_x + 2)
+    );
 }

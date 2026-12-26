@@ -618,7 +618,7 @@ test("source: the designed fixture package loads its plan and per-shot scene fac
 // ---- criteria --------------------------------------------------------------------------------------
 
 const VIDEO: VideoFacts = { path: "x.mp4", durationSec: 60, width: 1920, height: 1080, fps: 30, hasAudio: true, audioDurationSec: 60 };
-const RENDER: RenderFacts = { persistence: { median: 0.85, p10: 0.6, min: 0.3, weakest: [], samples: 100 }, stageClearTimes: [], hardCutTimes: [], staticRuns: [], meanCoverage: 0.04, samples: [], ocrRan: true };
+const RENDER: RenderFacts = { persistence: { median: 0.85, p10: 0.6, min: 0.3, weakest: [], samples: 100 }, stageClearTimes: [], hardCutTimes: [], staticRuns: [], blankRuns: [], meanCoverage: 0.04, samples: [], ocrRan: true };
 
 // Builds review inputs with the given overrides on top of a healthy default.
 function inputs(over: Partial<ReviewInputs> = {}, samples: RenderFacts["samples"] = []): ReviewInputs {
@@ -633,38 +633,49 @@ test("criteria: a healthy video passes every gate it can be measured on and skip
   const rs = evaluateCriteria(inputs({}, samples));
   for (const key of ["persistent-stage", "captions", "readability", "overlap", "audio-sync"]) assert.equal(byKey(rs, key).status, "pass", key);
   assert.equal(byKey(rs, "camera").status, "skipped", "camera is never read from pixels");
-  assert.equal(byKey(rs, "carry-over").status, "skipped");
   assert.equal(byKey(rs, "grounding").status, "skipped", "no narration, nothing to ground against");
   assert.ok(rs.every((c) => c.status !== "skipped" || c.score === null));
 });
 
-test("criteria: a video with no captions, a cleared stage and small text fails the gates with evidence", () => {
+test("criteria: a video with no captions, a blank stretch and small text fails the gates with evidence", () => {
   const samples = Array.from({ length: 30 }, (_, i) => sample(i * 2 + 1, { hasCaption: false, captionLines: 0, smallWords: 8 }));
-  const render: RenderFacts = { ...RENDER, persistence: { ...RENDER.persistence!, median: 0.5 }, stageClearTimes: [10, 20, 30, 40], samples };
+  const render: RenderFacts = { ...RENDER, blankRuns: [{ start: 10, end: 12 }], samples };
   const rs = evaluateCriteria(inputs({ render }));
   assert.equal(byKey(rs, "captions").status, "fail");
   assert.equal(byKey(rs, "captions").metrics.coverage, 0);
   assert.equal(byKey(rs, "persistent-stage").status, "fail");
   assert.equal(byKey(rs, "readability").status, "fail");
-  assert.ok(byKey(rs, "persistent-stage").evidence.some((e) => Math.abs(e.t - 11) < 0.01), "the frame after a stage clear is evidence");
+  assert.ok(byKey(rs, "persistent-stage").evidence.some((e) => Math.abs(e.t - 11) < 0.01), "the middle of the blank stretch is evidence");
   assert.ok(byKey(rs, "captions").evidence.length > 0);
   assert.ok(byKey(rs, "captions").fix);
 });
 
-test("criteria: persistence cutoff separates the accepted references and DNS from RAG", () => {
-  const calibrated = [
-    ["preferred reference A", 0.85, "pass"],
-    ["selected reference B", 0.69, "pass"],
-    ["accepted DNS film", 0.68, "pass"],
-    ["rejected RAG film", 0.5, "fail"],
-  ] as const;
-  for (const [name, median, expected] of calibrated) {
-    const render: RenderFacts = {
-      ...RENDER,
-      persistence: { ...RENDER.persistence!, median },
-    };
-    assert.equal(byKey(evaluateCriteria(inputs({ render })), "persistent-stage").status, expected, name);
-  }
+// Owner decision of 2026-12-25: how much of the stage stays from beat to beat is the author's choice.
+test("criteria: a film that changes its whole picture often passes; a blank picture fails, unless the plan sets a free tempo", () => {
+  const stage = (render: Partial<RenderFacts>, over: Partial<ReviewInputs> = {}) => byKey(evaluateCriteria(inputs({ render: { ...RENDER, ...render }, ...over })), "persistent-stage");
+  const changing = stage({ persistence: { ...RENDER.persistence!, median: 0.2 }, stageClearTimes: [10, 20, 30, 40] });
+  assert.equal(changing.status, "pass");
+  assert.equal(changing.metrics.stageClearEvents, 4, "still measured");
+  assert.equal(stage({ blankRuns: [{ start: 5, end: 5.4 }] }).status, "pass", "a blink between two pictures");
+  const blank = { blankRuns: [{ start: 5, end: 7 }] };
+  assert.equal(stage(blank).status, "fail");
+  assert.equal(stage(blank, { production: { tempo: "free" } }).status, "pass");
+  assert.equal(stage({ blankRuns: undefined }).status, "skipped", "frames nobody read are not a pass");
+});
+
+test("criteria: a free tempo is measured and not judged, but stray cuts still fail it", () => {
+  const slow: Partial<ReviewInputs> = { render: { ...RENDER, staticRuns: [{ start: 10, end: 16 }] }, silences: [{ start: 20, end: 24 }] };
+  const pacing = (over: Partial<ReviewInputs>) => byKey(evaluateCriteria(inputs(over)), "pacing");
+  assert.equal(pacing(slow).status, "fail");
+  assert.equal(pacing({ ...slow, production: { tempo: "free" } }).status, "pass");
+  assert.equal(pacing({ render: { ...RENDER, hardCutTimes: [5, 10, 15, 20] }, production: { tempo: "free" } }).status, "fail");
+});
+
+test("criteria: a cut where a beat starts is planned and never counts against the film", () => {
+  const film = { ...readFilmFacts(nodeFilm([{ look: "a" }, { look: "b" }])), durationSec: 60, shotBoundaries: [5, 10, 15, 20] };
+  const pacing = byKey(evaluateCriteria(inputs({ film, render: { ...RENDER, hardCutTimes: [5, 10, 15, 20] } })), "pacing");
+  assert.equal(pacing.metrics.unplannedCuts, 0);
+  assert.doesNotMatch(pacing.summary, /hard cuts/);
 });
 
 test("criteria: captions are only required over narrated time", () => {
@@ -683,9 +694,10 @@ test("criteria: caption text that is not the narration fails, a third caption li
   assert.equal(byKey(evaluateCriteria(inputs({}, tall)), "captions").status, "fail");
 });
 
-test("criteria: camera comes from film data and fails a scene film without one", () => {
+// Owner decision of 2026-12-25: how often the camera moves is the author's choice, so only a move too fast to follow fails.
+test("criteria: camera comes from film data; a still camera passes and a move too fast to follow fails", () => {
   const sceneFacts = readFilmFacts(sceneFilm(true));
-  assert.equal(byKey(evaluateCriteria(inputs({ film: sceneFacts })), "camera").status, "fail");
+  assert.equal(byKey(evaluateCriteria(inputs({ film: sceneFacts })), "camera").status, "pass");
   const moving = readFilmFacts(nodeFilm([{ look: "a" }, { look: "a", zoom: 1.1 }, { look: "a", zoom: 1.2 }]));
   const ok = byKey(evaluateCriteria(inputs({ film: moving, video: { ...VIDEO, durationSec: 24, audioDurationSec: 24 } })), "camera");
   assert.equal(ok.status, "pass");
@@ -799,7 +811,7 @@ test("source: each output carries its own end card span and the spoken line's wo
   assert.equal(reel.endSec - reel.startSec, 3);
 });
 
-test("criteria: the end card is part of the delivered length, its line is captioned narration, and it owes no camera moves", () => {
+test("criteria: the end card is part of the delivered length and its line is captioned narration", () => {
   const story = { ...readFilmFacts(nodeFilm([{ look: "a" }, { look: "b" }])), durationSec: 54, shotBoundaries: [] };
   const card = { startSec: 54, endSec: 60, words: [{ word: "like", start: 55, end: 55.4 }, { word: "and", start: 55.45, end: 55.6 }, { word: "subscribe.", start: 55.65, end: 56.4 }] };
   assert.equal(byKey(evaluateCriteria(inputs({ film: { ...story, endCard: card } })), "audio-sync").status, "pass", "54 s story + 6 s card = the 60 s video");
@@ -815,12 +827,6 @@ test("criteria: the end card is part of the delivered length, its line is captio
   assert.equal(ok.status, "pass");
   assert.equal(ok.metrics.captionWordMatch, 1);
   assert.equal(byKey(evaluateCriteria(inputs({ narration, film: { ...story, endCard: { ...card, words: [] } } }, uncaptioned)), "captions").status, "pass", "a silent card needs no caption");
-
-  // A 36 s video whose last 6 s are the card owes one move (one per 17 s at the 2026-11-21 house pace), not two.
-  const moving = readFilmFacts(nodeFilm([{ look: "a" }, { look: "a", zoom: 1.1 }]));
-  const thirtySix = { ...VIDEO, durationSec: 36, audioDurationSec: 36 };
-  assert.equal(byKey(evaluateCriteria(inputs({ film: { ...moving, endCard: { startSec: 30, endSec: 36, words: [] } }, video: thirtySix })), "camera").metrics.movesNeeded, 1);
-  assert.equal(byKey(evaluateCriteria(inputs({ film: { ...moving, endCard: null }, video: thirtySix })), "camera").metrics.movesNeeded, 2);
 });
 
 test("criteria: untimed silence on a delayed end-card line is excluded while story dead air still fails", () => {
@@ -835,7 +841,7 @@ test("criteria: untimed silence on a delayed end-card line is excluded while sto
   assert.equal(genuineStoryGap.status, "fail");
 });
 
-test("criteria: pacing fails hard cuts, loudness fails a hot mix, grounding fails unspoken numbers", () => {
+test("criteria: pacing fails cuts away from any beat, loudness fails a hot mix, grounding fails unspoken numbers", () => {
   const cuts = byKey(evaluateCriteria(inputs({ render: { ...RENDER, hardCutTimes: [5, 10, 15, 20] } })), "pacing");
   assert.equal(cuts.status, "fail");
   assert.equal(byKey(evaluateCriteria(inputs({ loudness: { integratedLufs: -9, truePeakDb: 0 } })), "loudness").status, "fail");
@@ -869,38 +875,41 @@ test("criteria: cue timing needs word timings and a lift over chance", () => {
 
 // ---- end to end ------------------------------------------------------------------------------------
 
-// Renders a synthetic 1920x1080 video with ffmpeg: a persistent stage ("stable") or one replaced every 3 s ("cleared").
-function synth(name: string, kind: "stable" | "cleared", extra: string[] = []): string {
+// Renders a synthetic 1920x1080 video with ffmpeg: a persistent stage ("stable"), one replaced every 3 s ("cleared") or one that goes blank from 9 to 12 s ("blank").
+function synth(name: string, kind: "stable" | "cleared" | "blank", extra: string[] = []): string {
   const out = path.join(TMP, `${name}.mp4`);
   const boxes = (x: number, enable: string) => [0, 1, 2, 3].map((k) => `drawbox=x=${x + k * 260}:y=${180 + (k % 2) * 300}:w=200:h=200:color=white@1:t=fill:enable='${enable}'`).join(",");
   const stage =
-    kind === "stable"
-      ? `${boxes(300, "1")},drawbox=x='300+20*t':y=800:w=120:h=120:color=white:t=fill`
+    kind !== "cleared"
+      ? `${boxes(300, kind === "blank" ? "not(between(t,9,12))" : "1")},drawbox=x='300+20*t':y=800:w=120:h=120:color=white:t=fill${kind === "blank" ? ":enable='not(between(t,9,12))'" : ""}`
       : `${boxes(100, "lt(mod(t,6),3)")},${boxes(900, "between(mod(t,6),3.4,6)")}`;
   const r = spawnSync("ffmpeg", ["-v", "error", "-y", "-f", "lavfi", "-i", "color=c=0x0a0a0b:s=1920x1080:r=10:d=24", "-f", "lavfi", "-i", "sine=frequency=220:duration=24", "-vf", stage, "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", ...extra, out]);
   assert.equal(r.status, 0, r.stderr?.toString());
   return out;
 }
 
-test("review: a stable stage passes persistence, a stage replaced every beat fails it with evidence frames", { skip: !HAVE_FFMPEG }, async () => {
+test("review: a steady stage and one replaced every beat both pass, a stage that goes blank fails with evidence frames", { skip: !HAVE_FFMPEG }, async () => {
   const stable = await reviewVideo({ target: synth("stable", "stable"), outDir: path.join(TMP, "out-stable"), skipOcr: true });
   const cleared = await reviewVideo({ target: synth("cleared", "cleared"), outDir: path.join(TMP, "out-cleared"), skipOcr: true });
+  const blank = await reviewVideo({ target: synth("blank", "blank"), outDir: path.join(TMP, "out-blank"), skipOcr: true });
   const st = byKey(stable.criteria, "persistent-stage");
   const cl = byKey(cleared.criteria, "persistent-stage");
   assert.equal(st.status, "pass", st.summary);
-  assert.equal(cl.status, "fail", cl.summary);
+  assert.equal(cl.status, "pass", cl.summary);
+  assert.equal(byKey(blank.criteria, "persistent-stage").status, "fail");
   assert.ok((st.metrics.layoutCorrelationMedian as number) > (cl.metrics.layoutCorrelationMedian as number));
   assert.ok((cl.metrics.stageClearEvents as number) >= 3);
   assert.equal(stable.passed, true);
-  assert.deepEqual(cleared.gateFailures, ["persistent-stage"]);
+  assert.deepEqual(cleared.gateFailures, []);
+  assert.deepEqual(blank.gateFailures, ["persistent-stage"]);
   assert.equal(byKey(stable.criteria, "captions").status, "skipped", "OCR was skipped, so captions are unmeasured, not passed");
   // The report and an evidence frame for each failing criterion's first moment were written.
-  const written = JSON.parse(fs.readFileSync(path.join(TMP, "out-cleared", "review.json"), "utf8"));
+  const written = JSON.parse(fs.readFileSync(path.join(TMP, "out-blank", "review.json"), "utf8"));
   assert.equal(written.schema, "aideos.review/1");
   assert.equal(written.passed, false);
   const frame = written.criteria.find((c: { key: string }) => c.key === "persistent-stage").evidence[0].frame as string;
-  assert.ok(frame && fs.existsSync(path.join(TMP, "out-cleared", frame)), `evidence frame ${frame}`);
-  assert.ok(written.recommendations[0].startsWith("[gate] One persistent stage"));
+  assert.ok(frame && fs.existsSync(path.join(TMP, "out-blank", frame)), `evidence frame ${frame}`);
+  assert.ok(written.recommendations[0].startsWith("[gate] No blank or broken frames"));
   assert.ok(byKey(stable.criteria, "loudness").metrics.integratedLufs !== undefined);
   type Measured = { key: string; score: number | null; summary: string; metrics: Record<string, unknown>; threshold: Record<string, unknown>; evidence: unknown[] };
   const measuredKeys = ["persistent-stage", "pacing", "audio-sync", "loudness"];
@@ -912,10 +921,9 @@ test("review: a stable stage passes persistence, a stage replaced every beat fai
   for (const key of measuredKeys) inRange(measured(key).score, 0, 4, `${key} score`);
   const stage = measured("persistent-stage");
   const stageMetrics = stage.metrics;
-  const stageLimits = stage.threshold as { layoutCorrelationMedianMin: number; stageClearsPer30sMax: number };
-  inRange(stageMetrics.layoutCorrelationMedian, -1, stageLimits.layoutCorrelationMedianMin - 1e-9, "layoutCorrelationMedian (the captured persistent-stage fail needs it under the threshold)");
+  inRange(stageMetrics.layoutCorrelationMedian, -1, 1, "layoutCorrelationMedian");
   inRange(stageMetrics.layoutCorrelationP10, -1, 1, "layoutCorrelationP10");
-  inRange(stageMetrics.stageClearEvents, 3, 24, "stageClearEvents");
+  inRange(stageMetrics.stageClearEvents, 0, 24, "stageClearEvents");
   inRange(stageMetrics.stageClearsPer30s, 0, 30, "stageClearsPer30s");
   assert.ok(stage.evidence.length > 0, "the captured persistent-stage fail carries evidence");
   const pacing = measured("pacing");
@@ -933,12 +941,12 @@ test("review: a stable stage passes persistence, a stage replaced every beat fai
   inRange(loudness.metrics.integratedLufs, -40, loudnessLimits.lufsMin - 1e-9, "integratedLufs (the captured loudness fail needs it under the window)");
   inRange(loudness.metrics.truePeakDb, -30, 0, "truePeakDb");
   const placeholder = (value: unknown) => (typeof value === "number" ? "<measured>" : value);
-  const deterministicMetrics = new Set(["deadAirStretches", "shotBoundariesChecked"]);
+  const deterministicMetrics = new Set(["deadAirStretches", "shotBoundariesChecked", "blankFrameRuns"]);
   const captured = {
     ...written,
-    subject: "synthetic-cleared.mp4",
+    subject: "synthetic-blank.mp4",
     createdAt: "<captured timestamp>",
-    video: { ...written.video, path: "synthetic-cleared.mp4", durationSec: "<measured>", containerDurationSec: "<measured>", audioDurationSec: "<measured>" },
+    video: { ...written.video, path: "synthetic-blank.mp4", durationSec: "<measured>", containerDurationSec: "<measured>", audioDurationSec: "<measured>" },
     criteria: written.criteria.map((c: Measured) =>
       measuredKeys.includes(c.key)
         ? { ...c, score: placeholder(c.score), summary: "<measured summary>", metrics: Object.fromEntries(Object.entries(c.metrics).map(([k, v]) => [k, deterministicMetrics.has(k) ? v : placeholder(v)])), evidence: c.evidence.length ? ["<measured evidence>"] : [] }
@@ -967,14 +975,13 @@ function synthLight(name: string, kind: "stable" | "cleared"): string {
   return out;
 }
 
-test("review: on a light paper ground caption swaps keep one persistent stage, a stage replaced every beat still fails it", { skip: !HAVE_FFMPEG }, async () => {
+test("review: on a light paper ground caption swaps are not stage clears, a stage replaced every beat is measured as such", { skip: !HAVE_FFMPEG }, async () => {
   const stable = byKey((await reviewVideo({ target: synthLight("light-stable", "stable"), noWrite: true, skipOcr: true })).criteria, "persistent-stage");
   const cleared = byKey((await reviewVideo({ target: synthLight("light-cleared", "cleared"), noWrite: true, skipOcr: true })).criteria, "persistent-stage");
   assert.equal(stable.metrics.captionCardExcluded, true, "the paper ground is light, so the caption card is left out of the stage ink");
   assert.equal(stable.status, "pass", stable.summary);
   assert.equal(stable.metrics.stageClearEvents, 0);
   assert.equal(cleared.metrics.captionCardExcluded, true);
-  assert.equal(cleared.status, "fail", cleared.summary);
   assert.ok((cleared.metrics.stageClearEvents as number) >= 3, `the replaced stage clears, got ${String(cleared.metrics.stageClearEvents)}`);
 });
 
@@ -983,9 +990,9 @@ test("review: the CLI exits 0 when the gates pass, 1 when one fails, 2 when it c
   const ok = run([synth("cli-stable", "stable"), "--no-ocr", "--out", path.join(TMP, "cli-ok"), "--json"]);
   assert.equal(ok.status, 0, ok.stderr);
   assert.equal(JSON.parse(ok.stdout).passed, true);
-  const bad = run([synth("cli-cleared", "cleared"), "--no-ocr", "--out", path.join(TMP, "cli-bad")]);
+  const bad = run([synth("cli-blank", "blank"), "--no-ocr", "--out", path.join(TMP, "cli-bad")]);
   assert.equal(bad.status, 1, bad.stderr);
-  assert.match(bad.stdout, /FAIL .*cli-cleared\.mp4/);
+  assert.match(bad.stdout, /FAIL .*cli-blank\.mp4/);
   const missing = run([path.join(TMP, "nope.mp4")]);
   assert.equal(missing.status, 2);
   assert.match(missing.stderr, /no video/);
