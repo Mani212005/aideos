@@ -60,6 +60,7 @@ interface Live {
   messageId: string;
   doing: string;
   said: string;
+  agent?: RunAgent;
   session?: string;
   /** Revision of the film after the agent's last own write; another one means the owner edited meanwhile. */
   agentRev: string | null;
@@ -116,6 +117,7 @@ function ownChange(steps: Live["steps"]): ChatMessage["change"] {
 
 // Hands a message to the agent. False when no agent can take it.
 function enqueue(filmId: string, messageId: string, runner: AgentRunner): boolean {
+  const pinnedAgent = readConversation(filmId).session?.agent;
   const conversationRun: RunConversation = {
     begin: (agent) => {
       const conversation = readConversation(filmId);
@@ -125,14 +127,14 @@ function enqueue(filmId: string, messageId: string, runner: AgentRunner): boolea
       if (!message || !stored) throw new Error("the film or the message is gone");
       takeSnapshot(filmId, messageId);
       const session = conversation.session?.agent === agent ? conversation.session.id : undefined;
-      live = { filmId, messageId, doing: "Thinking", said: "", agentRev: stored.rev, ownerEdited: false, steps: [] };
+      live = { filmId, messageId, doing: "Thinking", said: "", agent, agentRev: stored.rev, ownerEdited: false, steps: [] };
       update(filmId, messageId, { state: "working", startedAt: new Date().toISOString(), agentLabel: RUN_AGENT_LABEL[agent] });
       return { prompt: chatPrompt(stored.film, message, conversation.messages.slice(0, index), session !== undefined), folder: agentFolder(filmId), session };
     },
     onEvent: (event) => hear(event),
     end: (result, answer) => finish(filmId, messageId, runner, result, answer),
   };
-  return runner.enqueue({ id: messageId, eventType: "studio_chat", filmId, prompt: "", conversation: conversationRun });
+  return runner.enqueue({ id: messageId, eventType: "studio_chat", filmId, prompt: "", conversation: conversationRun, ...(pinnedAgent ? { pinnedAgent } : {}) });
 }
 
 // Keeps what the agent says and does for the panel.
@@ -168,8 +170,8 @@ function finish(filmId: string, messageId: string, runner: AgentRunner, result: 
       writeConversation(filmId, conversation);
       if (enqueue(filmId, messageId, runner)) return;
     }
-    const agent = runner.chatAgent()?.agent;
-    if (run?.session && agent) conversation.session = { agent: agent as RunAgent, id: run.session };
+    const agent = run?.agent ?? runner.chatAgent()?.agent;
+    if (run?.session && agent) conversation.session = { agent, id: run.session };
     const change = run?.ownerEdited ? ownChange(run.steps) : message.startedAt ? findChange(filmId, messageId) : undefined;
     Object.assign(message, {
       state: result.cancelled ? "stopped" : result.ok ? "answered" : "failed",
@@ -391,9 +393,9 @@ export function resendMessage(filmId: string, messageId: string, agent: AgentRun
   hand(filmId, messageId, runner);
 }
 
-// The runner, when an agent is there to take a message.
+// The runner, when an agent is there to take a message (or async cold-start decision will resolve it in pump()).
 function ready(runner: AgentRunner): AgentRunner {
-  if (runner.chatAgent()) return runner;
+  if (runner.chatAgent() || runner.hasAsyncDecide()) return runner;
   throw new ChatRefusal(409, runner.installed().length ? "No agent is chosen. Choose one at the top of this panel." : "Claude Code is not installed on this Mac. Install it from claude.com/claude-code, sign in once, then send this again.");
 }
 

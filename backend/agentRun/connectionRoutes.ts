@@ -60,7 +60,7 @@ async function answer(
       deps.sendJson(res, 405, { error: "Use GET." });
       return;
     }
-    const connections = await manager.list();
+    const connections = manager.snapshot();
     deps.sendJson(res, 200, { connections, ...(manager.isFirstStart() ? { first: true } : {}) });
     return;
   }
