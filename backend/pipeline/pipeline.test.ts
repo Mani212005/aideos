@@ -1093,7 +1093,7 @@ test("generationCaller: server text uses the configured Claude model and propaga
   try {
     fs.writeFileSync(file, JSON.stringify({ videoModels: {
       generation: { agent: "claude", model: "claude-test-model" },
-      reviewer: { agent: "agy", model: "gemini-review" }, forbiddenGenerationModels: [],
+      forbiddenGenerationModels: [],
     } }));
     const calls: Array<{ command: string; args: string[] }> = [];
     const caller = generationCaller(file, async (command, args) => { calls.push({ command, args }); return "a reply"; });
@@ -1105,7 +1105,7 @@ test("generationCaller: server text uses the configured Claude model and propaga
     const failing = generationCaller(file, async () => { throw new Error("CLI unavailable"); });
     await assert.rejects(() => failing("prompt", "system"), /CLI unavailable/);
     for (const generation of [{ agent: "agy", model: "gemini-test" }, { agent: "claude", model: "gemini-test" }]) {
-      fs.writeFileSync(file, JSON.stringify({ videoModels: { generation, reviewer: { agent: "agy", model: "gemini-review" } } }));
+      fs.writeFileSync(file, JSON.stringify({ videoModels: { generation } }));
       assert.throws(() => generationCaller(file), /allowed Claude generation model/);
     }
   } finally { fs.rmSync(file, { force: true }); }

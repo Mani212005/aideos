@@ -14,10 +14,9 @@ import path from "node:path";
 import { spawnSync } from "node:child_process";
 import test from "node:test";
 import { getVideosDir } from "../videoPackageLoader";
-import type { GeminiReviewReport, PairwiseRunReport } from "../geminiReview";
 import type { ReviewReport } from "../review/types";
 import { agentPrompt, buildAgentCommand, resolveAgent } from "./agent";
-import { forbiddenGenerationMatch, loadAideosConfig, reviewerModel, type AideosConfig } from "../aideosConfig";
+import { forbiddenGenerationMatch, loadAideosConfig, type AideosConfig } from "../aideosConfig";
 import { parseDeliveryConfig } from "../../src/dl/delivery";
 import { buildBrief } from "./brief";
 import { ALL_CHECK_SUBCOMMANDS, rewriteAllCheckArgv } from "./cli";
@@ -28,7 +27,7 @@ import { writeLaunchScript } from "./launch";
 import { paneLive, type HerdrLocation, type HerdrRun } from "./herdr";
 import { acquireLock, lockIsLive, lockPath, readLock, releaseLock, type LockDeps, type LockRecord } from "./lock";
 import { parseAllCheckOptions } from "./options";
-import { formatPreflight, packageProblems, runPreflight, type PreflightDeps, type ProcResult } from "./preflight";
+import { formatPreflight, packageProblems, runPreflight, type PreflightDeps } from "./preflight";
 import { evaluateRecord, readRecords, recordFrameCheck, recordMarkdown, runRound, type RoundDeps } from "./round";
 import { allCheckDir, AllCheckError, recordPath, type AllCheckConfig, type FormatRoundRecord } from "./types";
 
@@ -60,12 +59,12 @@ function dropPackage(slug: string): void {
   fs.rmSync(path.join(getVideosDir(), slug), { recursive: true, force: true });
 }
 
-// Preflight dependencies where every tool is installed and agy is signed in, with overrides.
-function fakePreflight(over: { missing?: string[]; agy?: Partial<ProcResult> } = {}): PreflightDeps {
+// Preflight dependencies where every tool is installed, with overrides.
+function fakePreflight(over: { missing?: string[] } = {}): PreflightDeps {
   return {
     herdr: (args) => ({ status: 0, stdout: args[0] === "--version" ? "herdr 0.8.0" : JSON.stringify({ result: { panes: [] } }), stderr: "" }),
     which: (c) => (over.missing?.includes(c) ? null : `/usr/bin/${c}`),
-    run: () => ({ status: 0, stdout: "gemini-3.8-flash-high\n", stderr: "", ...over.agy }),
+    run: () => ({ status: 0, stdout: "", stderr: "" }),
   };
 }
 
@@ -87,32 +86,21 @@ const NO_DASH = /[\u2013\u2014]/;
 
 test("options: defaults, validation and aliases", () => {
   const ok = parseAllCheckOptions("hnsw");
-  assert.deepEqual({ rounds: ok.rounds, target: ok.target, agent: ok.agent, reference: ok.reference }, { rounds: 6, target: 9, agent: undefined, reference: undefined });
+  assert.deepEqual({ rounds: ok.rounds, agent: ok.agent }, { rounds: 6, agent: undefined });
 
   assert.throws(() => parseAllCheckOptions("Bad Slug"), /not a film slug/);
   assert.throws(() => parseAllCheckOptions(""), /not a film slug/);
   for (const rounds of ["0", "31", "1.5", "abc"]) assert.throws(() => parseAllCheckOptions("hnsw", { rounds }), /--rounds/);
-  for (const target of ["0", "11", "x"]) assert.throws(() => parseAllCheckOptions("hnsw", { target }), /--target/);
   assert.throws(() => parseAllCheckOptions("hnsw", { agent: "gpt" }), /--agent/);
   assert.equal(parseAllCheckOptions("hnsw", { agent: "Antigravity" }).agent, "agy");
-  assert.equal(parseAllCheckOptions("hnsw", { rounds: "3", target: "8.5" }).rounds, 3);
-  assert.equal(parseAllCheckOptions("hnsw", { rounds: 3, target: 8.5 }).target, 8.5);
-
-  assert.throws(() => parseAllCheckOptions("hnsw", { reference: "/nope/ref.mp4" }), /--reference/);
-  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "allcheck-ref-"));
-  const ref = path.join(tmp, "ref.mp4");
-  fs.writeFileSync(ref, "x");
-  assert.equal(parseAllCheckOptions("hnsw", { reference: ref }).reference, ref);
-  fs.writeFileSync(path.join(tmp, "ref.txt"), "x");
-  assert.throws(() => parseAllCheckOptions("hnsw", { reference: path.join(tmp, "ref.txt") }), /--reference/);
-  fs.rmSync(tmp, { recursive: true, force: true });
+  assert.equal(parseAllCheckOptions("hnsw", { rounds: "3" }).rounds, 3);
+  assert.equal(parseAllCheckOptions("hnsw", { rounds: 3 }).rounds, 3);
 });
 
 const POLICY: AideosConfig = {
   schema: "aideos.config/1",
   videoModels: {
     generation: { agent: "claude", model: "claude-sonnet-5-5" },
-    reviewer: { agent: "agy", model: "gemini-3.8-flash-high" },
     forbiddenGenerationModels: ["gemini-3.1-pro"],
   },
   delivery: parseDeliveryConfig({}),
@@ -122,10 +110,9 @@ test("config: the committed aideos.config.json holds the video model policy", ()
   const cfg = loadAideosConfig();
   // Captain's rule: no fix or generation model is hard-coded; the committed config carries none (the generation override is optional).
   assert.equal(cfg.videoModels.generation, undefined);
-  assert.deepEqual(cfg.videoModels.reviewer, { agent: "agy", model: "gemini-3.8-flash-low" });
   assert.ok(forbiddenGenerationMatch("gemini-3.1-pro-high", cfg.videoModels));
   assert.ok(forbiddenGenerationMatch("Gemini-3-1-Pro", cfg.videoModels));
-  assert.equal(forbiddenGenerationMatch("gemini-3.8-flash-high", cfg.videoModels), undefined);
+  assert.equal(forbiddenGenerationMatch("claude-sonnet-5-5", cfg.videoModels), undefined);
 });
 
 test("config: a missing, malformed or incomplete file is an error, not a default", () => {
@@ -139,20 +126,9 @@ test("config: a missing, malformed or incomplete file is an error, not a default
   fs.rmSync(tmp, { recursive: true, force: true });
 });
 
-test("config: the reviewer model is explicit, then env, then the config", () => {
-  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "aideos-config-"));
-  const file = path.join(tmp, "c.json");
-  fs.writeFileSync(file, JSON.stringify(POLICY));
-  assert.equal(reviewerModel(undefined, {}, file), "gemini-3.8-flash-high");
-  assert.equal(reviewerModel(undefined, { AIDEOS_GEMINI_REVIEW_MODEL: "m-env" }, file), "m-env");
-  assert.equal(reviewerModel("m-explicit", { AIDEOS_GEMINI_REVIEW_MODEL: "m-env" }, file), "m-explicit");
-  fs.rmSync(tmp, { recursive: true, force: true });
-});
-
 test("agent: the configured generation agent and model win, whoever invoked all-check", () => {
   assert.deepEqual(resolveAgent({ config: POLICY }), { agent: "claude", model: "claude-sonnet-5-5", source: "config", note: undefined });
-  // An explicit agent without a model gets that agent's configured model, never its own default.
-  assert.equal(resolveAgent({ flag: "agy", config: POLICY }).model, "gemini-3.8-flash-high");
+  assert.throws(() => resolveAgent({ flag: "agy", config: POLICY }), /no model is known for the agy agent/);
   assert.deepEqual(
     (({ agent, model, source }) => ({ agent, model, source }))(resolveAgent({ flag: "claude", modelFlag: "claude-opus-5-5", config: POLICY })),
     { agent: "claude", model: "claude-opus-5-5", source: "flag" },
@@ -175,8 +151,8 @@ test("agent: the launch command names the model for each agent", () => {
   const claude = buildAgentCommand("claude", "/b/brief.md", "hnsw", "claude-sonnet-5-5");
   assert.equal(claude.command, "claude");
   assert.deepEqual(claude.args, ["--model", "claude-sonnet-5-5", "--dangerously-skip-permissions", agentPrompt("/b/brief.md", "hnsw")]);
-  const agy = buildAgentCommand("agy", "/b/brief.md", "hnsw", "gemini-3.8-flash-high");
-  assert.deepEqual(agy.args, ["--model", "gemini-3.8-flash-high", "--prompt-interactive", agentPrompt("/b/brief.md", "hnsw"), "--dangerously-skip-permissions"]);
+  const agy = buildAgentCommand("agy", "/b/brief.md", "hnsw", "agy-test-model");
+  assert.deepEqual(agy.args, ["--model", "agy-test-model", "--prompt-interactive", agentPrompt("/b/brief.md", "hnsw"), "--dangerously-skip-permissions"]);
 });
 
 test("preflight: a ready machine has no problems, each failure names its fix", () => {
@@ -191,15 +167,6 @@ test("preflight: a ready machine has no problems, each failure names its fix", (
       assert.match(problems[0].fix, /brew install/);
     }
     assert.deepEqual(runPreflight({ slug, agent: "claude" }, fakePreflight({ missing: ["claude"] })).map((p) => p.check), ["agent"]);
-
-    // Signed-out agy prints a sign-in message; a nonzero exit counts too; a missing agy is its own message.
-    const signedOut = runPreflight({ slug, agent: "agy" }, fakePreflight({ agy: { status: 1, stderr: "Error: Please sign in to view available models." } }));
-    assert.equal(signedOut.length, 1);
-    assert.equal(signedOut[0].check, "agy-login");
-    assert.match(signedOut[0].fix, /agy/);
-    assert.match(runPreflight({ slug, agent: "claude" }, fakePreflight({ missing: ["agy"] })).find((p) => p.check === "agy-login")?.message ?? "", /not on PATH/);
-    const timedOut = runPreflight({ slug, agent: "agy" }, fakePreflight({ agy: { status: null, error: "spawnSync agy ETIMEDOUT" } }));
-    assert.match(timedOut[0].message, /did not answer/);
 
     const message = formatPreflight(slug, runPreflight({ slug, agent: "agy" }, fakePreflight({ missing: ["ffmpeg", "herdr"] })));
     assert.match(message, /2 things to fix/);
@@ -396,14 +363,14 @@ test("start: writes config, brief and launch script, opens one window, refuses a
   try {
     const windows = new Set<string>();
     const deps = fakeStart({ windows });
-    const options = parseAllCheckOptions(slug, { rounds: "4", target: "9.2", agent: "claude" });
+    const options = parseAllCheckOptions(slug, { rounds: "4", agent: "claude" });
     const started = startAllCheck(options, deps);
 
     assert.equal(started.agent.agent, "claude");
     assert.equal(started.workspace?.paneId, "w7:p1");
     const dir = allCheckDir(slug);
     const config = JSON.parse(fs.readFileSync(path.join(dir, "config.json"), "utf8")) as AllCheckConfig;
-    assert.deepEqual({ rounds: config.rounds, target: config.target, agent: config.agent, studioWasRunning: config.studioWasRunning }, { rounds: 4, target: 9.2, agent: "claude", studioWasRunning: false });
+    assert.deepEqual({ rounds: config.rounds, agent: config.agent, studioWasRunning: config.studioWasRunning }, { rounds: 4, agent: "claude", studioWasRunning: false });
     const brief = fs.readFileSync(started.briefPath, "utf8");
     assert.match(brief, new RegExp(`Only touch \`videos/${slug}/\``));
     assert.match(brief, /never score your own work|You never score your own work/);
@@ -427,8 +394,8 @@ test("start: a failing preflight starts nothing and leaves no lock; an unknown v
   const slug = "ac-start-fail";
   makePackage(slug);
   try {
-    const deps = fakeStart({ preflight: fakePreflight({ agy: { status: 1, stderr: "Please sign in" } }) });
-    assert.throws(() => startAllCheck(parseAllCheckOptions(slug, { agent: "agy" }), deps), /agy is not signed in/);
+    const deps = fakeStart({ preflight: fakePreflight({ missing: ["ffmpeg"] }) });
+    assert.throws(() => startAllCheck(parseAllCheckOptions(slug, { agent: "claude" }), deps), /ffmpeg/);
     assert.equal(deps.launched.length, 0);
     assert.equal(readLock(slug), null);
     assert.ok(!fs.existsSync(path.join(allCheckDir(slug), "config.json")));
@@ -436,7 +403,7 @@ test("start: a failing preflight starts nothing and leaves no lock; an unknown v
     dropPackage(slug);
   }
   const deps = fakeStart();
-  assert.throws(() => startAllCheck(parseAllCheckOptions("ac-ghost", { agent: "agy" }), deps), /no video package/);
+  assert.throws(() => startAllCheck(parseAllCheckOptions("ac-ghost", { agent: "claude" }), deps), /no video package/);
   assert.ok(!fs.existsSync(path.join(getVideosDir(), "ac-ghost")));
 });
 
@@ -468,14 +435,14 @@ test("start: an earlier run's files are archived, a stale lock is replaced", () 
   makePackage(slug);
   try {
     const deps = fakeStart();
-    startAllCheck(parseAllCheckOptions(slug, { agent: "agy" }), deps);
+    startAllCheck(parseAllCheckOptions(slug, { agent: "claude" }), deps);
     fs.mkdirSync(path.join(allCheckDir(slug), "round-1"));
     fs.writeFileSync(path.join(allCheckDir(slug), "round-1", "long.json"), "{}");
     fs.writeFileSync(path.join(allCheckDir(slug), "result.json"), "{}");
 
     // The agent window disappears without finishing: the next run takes over and starts from a clean folder.
     deps.lock.paneLive = () => false;
-    const second = startAllCheck(parseAllCheckOptions(slug, { agent: "agy" }), deps);
+    const second = startAllCheck(parseAllCheckOptions(slug, { agent: "claude" }), deps);
     assert.equal(second.tookOverStaleLock, true);
     assert.ok(!fs.existsSync(path.join(allCheckDir(slug), "round-1")));
     assert.ok(!fs.existsSync(path.join(allCheckDir(slug), "result.json")));
@@ -492,9 +459,9 @@ test("launch script quotes a hostile slug-free path and keeps the window open", 
   makePackage(slug);
   try {
     fs.mkdirSync(allCheckDir(slug), { recursive: true });
-    const script = writeLaunchScript(slug, "agy", "/tmp/it's a brief.md", "gemini-3.8-flash-high");
+    const script = writeLaunchScript(slug, "agy", "/tmp/it's a brief.md", "agy-test-model");
     const text = fs.readFileSync(script, "utf8");
-    assert.match(text, /'agy' '--model' 'gemini-3.8-flash-high' '--prompt-interactive'/);
+    assert.match(text, /'agy' '--model' 'agy-test-model' '--prompt-interactive'/);
     assert.ok(text.includes(`'\\''`), "single quotes in a path are escaped");
     assert.equal(fs.statSync(script).mode & 0o111, 0o111);
   } finally {
@@ -502,29 +469,14 @@ test("launch script quotes a hostile slug-free path and keeps the window open", 
   }
 });
 
-// Minimal reviewer report with the given score and gate state.
-function geminiReport(score: number, gateOk = true): GeminiReviewReport {
-  return {
-    overallScore: score,
-    verdict: score >= 9 && gateOk ? "ACCEPT" : "REVISE",
-    summary: "s",
-    criteria: [{ name: "persistent_stage", title: "Persistent stage", isGate: true, score: gateOk ? 9 : 4, passed: gateOk, evidenceTimestamps: ["0:10"], reason: "r" }],
-    feedback: [{ priority: "high", timestamp: "0:12", issue: "clipped", recommendation: "move it" }],
-    model: "m",
-    evaluatedAt: "t",
-    videoHash: "h",
-    videoPath: "p",
-  } as unknown as GeminiReviewReport;
-}
-
 // Minimal measured report; `stageProfile` is what criterion 1 records when a non-default window scored it, `skipped` leaves criterion 1 unscored.
-function measuredReport(passed: boolean, stageProfile?: string, skipped = false): ReviewReport {
+function measuredReport(passed: boolean, stageProfile?: string, skipped = false, gateFailures?: string[]): ReviewReport {
   const criteria = [{ key: "persistent-stage", status: skipped ? "skipped" : "pass", metrics: stageProfile ? { stageProfile } : {} }];
-  return { passed, gateFailures: passed ? [] : ["overlap"], softFailures: ["pacing"], recommendations: passed ? [] : ["[gate] overlap: fix it"], criteria } as unknown as ReviewReport;
+  return { passed, gateFailures: gateFailures ?? (passed ? [] : ["overlap"]), softFailures: ["pacing"], recommendations: passed ? [] : ["[gate] overlap: fix it"], criteria } as unknown as ReviewReport;
 }
 
 // Round dependencies that render a stub file and return the given reports.
-function fakeRound(over: { score?: number; gateOk?: boolean; measuredOk?: boolean; pairwise?: "Video A" | "Video B" | "Tie"; geminiError?: string; stageProfile?: string; stageSkipped?: boolean; measureError?: string } = {}): RoundDeps & { renders: string[] } {
+function fakeRound(over: { measuredOk?: boolean; gateFailures?: string[]; stageProfile?: string; stageSkipped?: boolean; measureError?: string } = {}): RoundDeps & { renders: string[] } {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "allcheck-render-"));
   const renders: string[] = [];
   return {
@@ -539,13 +491,8 @@ function fakeRound(over: { score?: number; gateOk?: boolean; measuredOk?: boolea
       fs.mkdirSync(req.outDir, { recursive: true });
       fs.writeFileSync(path.join(req.outDir, "review.json"), "{}");
       if (over.measureError) throw new Error(over.measureError);
-      return measuredReport(over.measuredOk ?? true, over.stageProfile, over.stageSkipped);
+      return measuredReport(over.measuredOk ?? true, over.stageProfile, over.stageSkipped, over.gateFailures);
     },
-    gemini: async () => {
-      if (over.geminiError) throw new Error(over.geminiError);
-      return geminiReport(over.score ?? 9.3, over.gateOk ?? true);
-    },
-    pairwise: async () => ({ winner: over.pairwise ?? "Video A", videoA: { finalRating: 9.1 }, videoB: { finalRating: 8.8 } }) as unknown as PairwiseRunReport,
     durationOf: () => 10,
     still: (_v, _t, out) => {
       fs.mkdirSync(path.dirname(out), { recursive: true });
@@ -558,7 +505,7 @@ function fakeRound(over: { score?: number; gateOk?: boolean; measuredOk?: boolea
 
 // Writes a run config for a package without going through a start.
 function writeConfig(slug: string, over: Partial<AllCheckConfig> = {}): AllCheckConfig {
-  const config: AllCheckConfig = { schema: "aideos.all-check.config/1", slug, rounds: 3, target: 9, agent: "agy", startedAt: "2026-10-02T10:00:00.000Z", studioWasRunning: false, ...over };
+  const config: AllCheckConfig = { schema: "aideos.all-check.config/1", slug, rounds: 3, agent: "claude", startedAt: "2026-10-02T10:00:00.000Z", studioWasRunning: false, ...over };
   fs.mkdirSync(allCheckDir(slug), { recursive: true });
   fs.writeFileSync(path.join(allCheckDir(slug), "config.json"), JSON.stringify(config));
   return config;
@@ -567,38 +514,28 @@ function writeConfig(slug: string, over: Partial<AllCheckConfig> = {}): AllCheck
 test("evaluateRecord: every part must pass, and each failure says what to do", () => {
   const base: Omit<FormatRoundRecord, "passed" | "failing"> = {
     schema: "aideos.all-check.round/1", round: 1, format: "long", videoPath: "v.mp4", filmHash: "h", createdAt: "t",
-    review: { score: 9.3, verdict: "ACCEPT", gatesPassed: true, summary: "", failedCriteria: [], feedback: [], reportPath: null },
+    judge: { status: "not-judged", advisory: true },
     measured: { passed: true, gateFailures: [], softFailures: [], recommendations: [], reportPath: null },
     frameCheck: { status: "clean", issues: [], stillsDir: "/frames", stills: [] },
   };
-  assert.deepEqual(evaluateRecord(base, 9), { passed: true, failing: [] });
-  assert.equal(evaluateRecord({ ...base, review: { ...base.review, score: 8.9 } }, 9).passed, false);
-  assert.equal(evaluateRecord({ ...base, review: { ...base.review, score: 8.9 } }, 8.5).passed, true);
-  assert.match(evaluateRecord({ ...base, review: { ...base.review, gatesPassed: false, failedCriteria: ["No overlap [gate]"] } }, 9).failing.join(" "), /hard gate/);
-  const gated = evaluateRecord({ ...base, review: { ...base.review, gatesPassed: false, failedCriteria: ["Storyline 8.2/10: ok", "No overlap 2.2/10 [gate]: clipped"], failedGates: ["No overlap 2.2/10 [gate]: clipped"] } }, 9).failing.join(" ");
-  assert.match(gated, /No overlap 2\.2/);
-  assert.doesNotMatch(gated, /Storyline/, "only the gates that block a pass are listed, not every criterion under 9");
-  assert.match(evaluateRecord({ ...base, review: { ...base.review, error: "not signed in" } }, 9).failing.join(" "), /could not run: not signed in/);
-  assert.match(evaluateRecord({ ...base, measured: { ...base.measured, passed: false, gateFailures: ["captions"] } }, 9).failing.join(" "), /measured gates failed: captions/);
-  assert.match(evaluateRecord({ ...base, frameCheck: { ...base.frameCheck, status: "pending" } }, 9).failing.join(" "), /frame check not recorded/);
-  assert.match(evaluateRecord({ ...base, frameCheck: { ...base.frameCheck, status: "issues", issues: ["12s: clipped"] } }, 9).failing.join(" "), /12s: clipped/);
-  const lost = evaluateRecord({ ...base, pairwise: { reference: "r.mp4", winner: "Video B", candidateScore: 8, referenceScore: 9, passed: false, reportPath: null } }, 9);
-  assert.match(lost.failing.join(" "), /lost the cross-review/);
-  assert.equal(evaluateRecord({ ...base, pairwise: { reference: "r.mp4", winner: "Tie", candidateScore: 9, referenceScore: 9, passed: true, reportPath: null } }, 9).passed, true);
+  assert.deepEqual(evaluateRecord(base), { passed: true, failing: [] });
+  assert.match(evaluateRecord({ ...base, measured: { ...base.measured, error: "ffprobe missing" } }).failing.join(" "), /could not run: ffprobe missing/);
+  assert.match(evaluateRecord({ ...base, measured: { ...base.measured, passed: false, gateFailures: ["captions"] } }).failing.join(" "), /measured gates failed: captions/);
+  assert.match(evaluateRecord({ ...base, exportGate: { finished: false, problems: ["missing CTA"] } }).failing.join(" "), /export gate: missing CTA/);
+  assert.match(evaluateRecord({ ...base, frameCheck: { ...base.frameCheck, status: "pending" } }).failing.join(" "), /frame check not recorded/);
+  assert.match(evaluateRecord({ ...base, frameCheck: { ...base.frameCheck, status: "issues", issues: ["12s: clipped"] } }).failing.join(" "), /12s: clipped/);
 });
 
-test("round: records, backups, budget, pairwise on long only, frame check decides the pass", async () => {
+test("round: records, backups, budget, advisory not-judged slot, frame check decides the pass", async () => {
   const slug = "ac-round";
   makePackage(slug);
   try {
-    const reference = path.join(os.tmpdir(), "ac-ref.mp4");
-    writeConfig(slug, { rounds: 2, reference });
+    writeConfig(slug, { rounds: 2 });
     const deps = fakeRound();
 
     const [long] = await runRound({ slug, format: "long" }, deps);
     assert.equal(long.round, 1);
-    assert.equal(long.review.score, 9.3);
-    assert.equal(long.pairwise?.passed, true);
+    assert.deepEqual(long.judge, { status: "not-judged", advisory: true });
     assert.equal(long.passed, false, "a round never passes before the agent's frame check is recorded");
     assert.match(long.failing[0], /frame check not recorded/);
     assert.equal(long.frameCheck.stills.length, 2, "a 10 s video with stills every 4 s: 2 s and 6 s");
@@ -612,9 +549,9 @@ test("round: records, backups, budget, pairwise on long only, frame check decide
     assert.match(dirty.failing.join(" "), /label clipped/);
     assert.equal(readRecords(slug).length, 1);
 
-    // "both" measures both formats in one round; the cross-review is for the long cut only.
+    // "both" measures both formats in one round.
     const both = await runRound({ slug, format: "both" }, deps);
-    assert.deepEqual(both.map((r) => [r.round, r.format, r.pairwise === undefined]), [[2, "long", false], [2, "reel", true]]);
+    assert.deepEqual(both.map((r) => [r.round, r.format, r.judge.status]), [[2, "long", "not-judged"], [2, "reel", "not-judged"]]);
     assert.deepEqual(deps.renders, ["long", "long", "reel"]);
 
     // The budget is two rounds.
@@ -648,21 +585,20 @@ test("round: the record and its summary name the persistent-stage profile that s
   }
 });
 
-test("round: a reviewer that cannot run is an error, never a pass", async () => {
+test("round: a measured review that cannot run is an error, never a pass", async () => {
   const slug = "ac-round-err";
   makePackage(slug);
   try {
     writeConfig(slug);
-    const [rec] = await runRound({ slug, format: "reel" }, fakeRound({ geminiError: "agy is not signed in" }));
-    assert.equal(rec.review.error, "agy is not signed in");
-    assert.equal(rec.review.score, null);
+    const [rec] = await runRound({ slug, format: "reel" }, fakeRound({ measureError: "ffprobe failed" }));
+    assert.equal(rec.measured.error, "ffprobe failed");
     assert.equal(rec.passed, false);
     // Even a clean frame check cannot rescue it.
     assert.equal(recordFrameCheck({ slug, round: 1, format: "reel", issues: [] }).passed, false);
 
-    const [low] = await runRound({ slug, format: "reel" }, fakeRound({ score: 8.2, gateOk: false, measuredOk: false }));
+    const [low] = await runRound({ slug, format: "reel" }, fakeRound({ measuredOk: false }));
     assert.equal(recordFrameCheck({ slug, round: low.round, format: "reel", issues: [] }).passed, false);
-    assert.match(low.failing.join("\n"), /under the 9.0 target/);
+    assert.match(low.failing.join("\n"), /measured gates failed: overlap/);
   } finally {
     dropPackage(slug);
   }
@@ -712,16 +648,16 @@ test("verdict: when nothing passes the best complete round is reported with what
   makePackage(slug);
   try {
     writeConfig(slug, { rounds: 5 });
-    await runRound({ slug, format: "both" }, fakeRound({ score: 7.5, measuredOk: false })); // round 1
+    await runRound({ slug, format: "both" }, fakeRound({ measuredOk: false, gateFailures: ["overlap", "captions"] })); // round 1: 2 failures
     checkFrames(slug, 1, ["long", "reel"]);
-    await runRound({ slug, format: "both" }, fakeRound({ score: 8.6 })); // round 2 is closer
+    await runRound({ slug, format: "both" }, fakeRound({ measuredOk: false, gateFailures: ["overlap"] })); // round 2: closer (1 failure)
     checkFrames(slug, 2, ["long", "reel"]);
-    await runRound({ slug, format: "long" }, fakeRound({ score: 9.5 })); // round 3 has no reel
+    await runRound({ slug, format: "long" }, fakeRound()); // round 3 has no reel
     const verdict = decideVerdict(readRecords(slug), null);
     assert.equal(verdict.passed, false);
     assert.equal(verdict.round, 2);
-    assert.match(verdict.stillFailing.join("\n"), /long: reviewer score 8.6 is under the 9.0 target/);
-    assert.match(verdict.stillFailing.join("\n"), /reel: reviewer score 8.6/);
+    assert.match(verdict.stillFailing.join("\n"), /long: measured gates failed: overlap/);
+    assert.match(verdict.stillFailing.join("\n"), /reel: measured gates failed: overlap/);
   } finally {
     dropPackage(slug);
   }
@@ -732,7 +668,7 @@ test("finish: a pass copies the final videos, writes the report and result, open
   makePackage(slug);
   try {
     writeConfig(slug, { rounds: 4 });
-    fs.writeFileSync(lockPath(slug), JSON.stringify({ slug, agent: "agy", startedAt: "x", launcherPid: 1 }));
+    fs.writeFileSync(lockPath(slug), JSON.stringify({ slug, agent: "claude", startedAt: "x", launcherPid: 1 }));
     await passingRound(slug, fakeRound());
 
     const calls = { notes: [] as string[], opened: [] as string[], stopped: 0 };
@@ -746,17 +682,17 @@ test("finish: a pass copies the final videos, writes the report and result, open
     const result = finishRun(slug, deps);
 
     assert.equal(result.status, "passed");
-    assert.equal(result.long?.score, 9.3);
+    assert.equal(result.long?.passed, true);
     assert.ok(fs.readFileSync(result.long!.finalPath!, "utf8").startsWith("video-long"));
     assert.ok(fs.readFileSync(result.reel!.finalPath!, "utf8").startsWith("video-reel"));
     const report = fs.readFileSync(result.reportPath, "utf8");
     assert.match(report, /ALL GOOD/);
-    assert.match(report, /\| 1 \| long \| 9\.3 ACCEPT \| pass/);
+    assert.match(report, /\| 1 \| long \| pass \| - \| not-judged \| clean \| yes \|/);
     assert.ok(!NO_DASH.test(report));
     assert.equal(JSON.parse(fs.readFileSync(path.join(allCheckDir(slug), "result.json"), "utf8")).status, "passed");
     assert.equal(readLock(slug), null);
     assert.deepEqual(calls.opened.map((f) => path.basename(f)), ["final-long.mp4", "final-reel.mp4"]);
-    assert.match(calls.notes[0], /all good\|ac-finish-pass: long 9.3, reel 9.3/);
+    assert.match(calls.notes[0], /all good\|ac-finish-pass: long passed, reel passed/);
     assert.equal(calls.stopped, 0);
   } finally {
     dropPackage(slug);
@@ -768,7 +704,7 @@ test("finish: a failure opens nothing and says what still fails; the studio stop
   makePackage(slug);
   try {
     writeConfig(slug, { rounds: 4, studioWasRunning: false });
-    await runRound({ slug, format: "both" }, fakeRound({ score: 8.1 }));
+    await runRound({ slug, format: "both" }, fakeRound({ measuredOk: false }));
     const opened: string[] = [];
     let stopped = 0;
     let studio = true;
@@ -784,7 +720,7 @@ test("finish: a failure opens nothing and says what still fails; the studio stop
     };
     const result = finishRun(slug, deps);
     assert.equal(result.status, "failed");
-    assert.ok(result.stillFailing.some((f) => /8.1/.test(f)));
+    assert.ok(result.stillFailing.some((f) => /overlap/.test(f)));
     assert.deepEqual(opened, []);
     assert.equal(stopped, 1, "all-check's own studio is stopped");
 
@@ -853,9 +789,8 @@ test("cli: `all-check <sub>` is rewritten to the hyphenated command, the launch 
 });
 
 test("brief: states the hard rules, the settings and the long-reel-final order", () => {
-  const config: AllCheckConfig = { schema: "aideos.all-check.config/1", slug: "hnsw", rounds: 6, target: 9, agent: "agy", startedAt: "t", studioWasRunning: false, reference: "/refs/a.mp4" };
+  const config: AllCheckConfig = { schema: "aideos.all-check.config/1", slug: "hnsw", rounds: 6, agent: "claude", startedAt: "t", studioWasRunning: false };
   const brief = buildBrief(config, "/repo");
-  assert.match(brief, /Reference video: \/refs\/a\.mp4/);
   assert.match(brief, /Long\.\*\* Run/);
   assert.match(brief, /Reel\.\*\*/);
   assert.match(brief, /Final re-check/);
@@ -869,8 +804,8 @@ test("brief: states the hard rules, the settings and the long-reel-final order",
   assert.match(brief, /character check <id-or-file>` validates a spec and prints its version and hash/);
   assert.match(brief, /character sheet <id-or-file>` draws its model sheet/);
   assert.match(brief, /face appeal, finger contact and occlusion as unmeasured/);
+  assert.match(brief, /not-judged/);
   assert.ok(!NO_DASH.test(brief));
-  assert.doesNotMatch(buildBrief({ ...config, reference: undefined }, "/repo"), /cross-review against the reference/);
 });
 
 // A rollback that only copies the backup (the real one also regenerates the render shadows).
@@ -913,12 +848,12 @@ test("rollback: a round that scores lower than the best so far puts the best fil
   try {
     writeConfig(slug, { rounds: 6 });
     writeFilmVersion(slug, "v1");
-    await runRound({ slug, format: "long" }, fakeRound({ score: 8.6 })); // round 1
+    await runRound({ slug, format: "long" }, fakeRound({ measuredOk: false, gateFailures: ["overlap"] })); // round 1: 1 failure
     assert.equal(settleRound(slug, 1, readRecords(slug), plainRestore), null, "nothing to compare with yet");
     checkFrames(slug, 1, ["long"]);
 
     writeFilmVersion(slug, "v2");
-    await runRound({ slug, format: "long" }, fakeRound({ score: 7.9 })); // round 2 is worse
+    await runRound({ slug, format: "long" }, fakeRound({ measuredOk: false, gateFailures: ["overlap", "captions"] })); // round 2: 2 failures (worse)
     const note = settleRound(slug, 2, readRecords(slug), plainRestore);
     assert.equal(note?.restoredRound, 1);
     assert.match(note?.message ?? "", /ROLLED BACK: round 2 scored lower/);
@@ -928,7 +863,7 @@ test("rollback: a round that scores lower than the best so far puts the best fil
 
     // An equal or better round keeps its film.
     writeFilmVersion(slug, "v3");
-    await runRound({ slug, format: "long" }, fakeRound({ score: 8.7 })); // round 3
+    await runRound({ slug, format: "long" }, fakeRound()); // round 3: 0 failures
     assert.equal(settleRound(slug, 3, readRecords(slug), plainRestore), null);
     assert.equal(JSON.parse(fs.readFileSync(path.join(getVideosDir(), slug, "film.json"), "utf8")).version, "v3");
   } finally {
@@ -941,9 +876,9 @@ test("rollback: rounds are only compared on the formats both measured, and rollb
   makePackage(slug);
   try {
     writeConfig(slug, { rounds: 6 });
-    await runRound({ slug, format: "long" }, fakeRound({ score: 9.2 })); // round 1: long only
+    await runRound({ slug, format: "long" }, fakeRound()); // round 1: long only (pass)
     checkFrames(slug, 1, ["long"]);
-    await runRound({ slug, format: "reel" }, fakeRound({ score: 6.0 })); // round 2: reel only, nothing to compare
+    await runRound({ slug, format: "reel" }, fakeRound({ measuredOk: false, gateFailures: ["overlap", "captions"] })); // round 2: reel only, nothing to compare
     const records = readRecords(slug);
     assert.equal(betterEarlierRound(records, 2), null, "a reel round is not judged against a long round");
     assert.ok(rankRecord(records[0]) > rankRecord(records[1]));
@@ -960,10 +895,10 @@ test("finish: a run that does not pass restores the best round's film and keeps 
   try {
     writeConfig(slug, { rounds: 4 });
     writeFilmVersion(slug, "v1");
-    await runRound({ slug, format: "both" }, fakeRound({ score: 8.5 })); // round 1: the best
+    await runRound({ slug, format: "both" }, fakeRound({ measuredOk: false, gateFailures: ["overlap"] })); // round 1: the best (1 failure)
     checkFrames(slug, 1, ["long", "reel"]);
     writeFilmVersion(slug, "v2");
-    await runRound({ slug, format: "both" }, fakeRound({ score: 7.0 })); // round 2: worse, film v2 left on disk
+    await runRound({ slug, format: "both" }, fakeRound({ measuredOk: false, gateFailures: ["overlap", "captions"] })); // round 2: worse, film v2 left on disk
 
     const result = finishRun(slug, quietFinish());
     assert.equal(result.status, "failed");
@@ -1106,7 +1041,7 @@ test("launch script: the caller environment survives shell state and a real proc
     fs.mkdirSync(allCheckDir(slug), { recursive: true });
     const evidence = path.join(scratch, "env.txt");
     const finish = path.join(scratch, "finish.txt");
-    fs.writeFileSync(path.join(scratch, "claude"), '#!/bin/sh\nprintf "%s\\n" "$AIDEOS_CONFIG" "${AIDEOS_GEMINI_REVIEW_MODEL-unset}" > "$AC_ENV_EVIDENCE"\n', { mode: 0o755 });
+    fs.writeFileSync(path.join(scratch, "claude"), '#!/bin/sh\nprintf "%s\\n" "$AIDEOS_CONFIG" "${CLAUDE_CONFIG_DIR-unset}" > "$AC_ENV_EVIDENCE"\n', { mode: 0o755 });
     fs.writeFileSync(path.join(scratch, "npx"), '#!/bin/sh\nprintf "%s" "$*" > "$AC_FINISH_EVIDENCE"\n', { mode: 0o755 });
     const config = "caller's $(literal) `configuration`";
     const script = writeLaunchScript(slug, "claude", "/tmp/brief.md", "claude-sonnet-5-5", {
@@ -1114,7 +1049,7 @@ test("launch script: the caller environment survives shell state and a real proc
     });
     const child = spawnSync("bash", ["-c", 'bash "$1"; printf "workspace-shell-survived\\n"', "all-check-shell", script], {
       encoding: "utf8", timeout: 30_000,
-      env: { ...process.env, AIDEOS_CONFIG: "server's stale config", AIDEOS_GEMINI_REVIEW_MODEL: "stale-review-model", AC_ENV_EVIDENCE: evidence, AC_FINISH_EVIDENCE: finish },
+      env: { ...process.env, AIDEOS_CONFIG: "server's stale config", CLAUDE_CONFIG_DIR: "stale-claude-config", AC_ENV_EVIDENCE: evidence, AC_FINISH_EVIDENCE: finish },
     });
     assert.equal(child.status, 0, child.stderr || child.error?.message || "");
     assert.equal(child.stdout, `\nall-check agent exited. Result: ${allCheckDir(slug)}/result.json (this workspace stays open).\nworkspace-shell-survived\n`);
