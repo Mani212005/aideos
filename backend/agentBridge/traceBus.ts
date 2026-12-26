@@ -9,37 +9,17 @@
 import type { Film } from "../../src/dl/schema";
 import { revisionOfFilm } from "../filmRevision";
 
-export type TracePhase =
-  | "grounding"
-  | "synthesis"
-  | "authoring"
-  | "validation"
-  | "ai_edit"
-  | "broll"
-  | "dispatch"
-  | "complete";
-
 export type TraceStatus = "pending" | "running" | "done" | "corrected" | "failed";
-
-export type TraceSource =
-  | "agent"
-  | "pipeline"
-  | "ai_edit"
-  | "tts"
-  | "broll"
-  | "validation"
-  | "bridge"
-  | string;
 
 export interface TraceStep {
   id: string;
-  phase: TracePhase | string;
+  phase: string;
   title: string;
   description: string;
   timestamp: string;
   status: TraceStatus;
   details?: string[];
-  source?: TraceSource;
+  source?: string;
   filmId?: string;
   durationMs?: number;
   createdAt: string;
@@ -49,13 +29,13 @@ export interface TraceStep {
 
 export interface RecordStepInput {
   id?: string;
-  phase?: TracePhase | string;
+  phase?: string;
   title: string;
   description?: string;
   timestamp?: string;
   status?: TraceStatus;
   details?: string[];
-  source?: TraceSource;
+  source?: string;
   filmId?: string;
   durationMs?: number;
   createdAt?: string;

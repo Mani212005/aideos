@@ -1,8 +1,7 @@
 /**
  * File Description: Relationship-Aware Spatial Graph Layout Generator (Section 7 Option b).
  * Generates 3-8 canvas nodes whose coordinates reflect conceptual relationships:
- * sequential progression left-to-right, conceptual contrasts opposed vertically,
- * and related subproblems clustered in proximity.
+ * sequential progression left-to-right and conceptual contrasts opposed vertically.
  * Inputs and outputs: screenplay sections and relationships -> 2D coordinates for canvas nodes.
  * Used by: backend/pipeline/design.ts, backend/audio.ts.
  */
@@ -14,7 +13,7 @@ export interface ConceptEntity {
   label: string;
   sub?: string;
   chapterIndex?: number;
-  relationship?: "sequential" | "contrast" | "hierarchy" | "parallel";
+  relationship?: "sequential" | "contrast";
   relatedTo?: string;
 }
 
@@ -26,20 +25,8 @@ export interface GeneratedGraph {
 /**
  * Generates relationship-aware canvas nodes and directed edges from concept entities.
  */
-export function generateRelationshipAwareCanvas(
-  concepts: ConceptEntity[],
-  _options: { canvasWidth?: number; canvasHeight?: number } = {}
-): GeneratedGraph {
+export function generateRelationshipAwareCanvas(concepts: ConceptEntity[]): GeneratedGraph {
   const count = concepts.length;
-  if (count === 0) {
-    return {
-      nodes: [
-        { id: "node-1", label: "Intro", x: 120, y: 320, w: 190, h: 62 },
-        { id: "node-2", label: "Conclusion", x: 600, y: 320, w: 190, h: 62 },
-      ],
-      edges: [{ from: "node-1", to: "node-2", dashed: false }],
-    };
-  }
 
   const nodes: CanvasNode[] = [];
   const edges: CanvasEdge[] = [];
@@ -60,16 +47,6 @@ export function generateRelationshipAwareCanvas(
       const parent = concept.relatedTo ? byId.get(concept.relatedTo) : undefined;
       x = parent ? parent.x + 80 : seqX;
       y = i % 2 === 0 ? baseY - 160 : baseY + 160;
-    } else if (concept.relationship === "hierarchy" && concept.relatedTo) {
-      // Hierarchical subproblems clustered below their parent concept
-      const parent = byId.get(concept.relatedTo);
-      if (parent) {
-        x = parent.x + 40;
-        y = parent.y + 140;
-      }
-    } else if (concept.relationship === "parallel") {
-      // Parallel branches placed alongside the main flow
-      y = i % 2 === 0 ? baseY - 110 : baseY + 110;
     }
 
     const node: CanvasNode = {

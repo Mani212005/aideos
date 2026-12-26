@@ -1,5 +1,5 @@
 /**
- * File Description: The captions as a direct-manipulation object in the Edit preview: hover ring, click to select, drag to move for the whole video, edge handles, snap guides while dragging, keyboard and touch support, plus the strip under the preview.
+ * File Description: The captions as a direct-manipulation object in the Edit preview: hover ring, click to select, drag to move for the whole video, edge handles, snap guides while dragging, keyboard and touch support, plus the strip over the timeline's bar while the captions are selected.
  * Inputs and outputs: film, playhead and the native preview (its letterboxed picture, the caption cards it drew and its caption word widths) -> a selection ring that hugs the rendered caption card, live drafts while dragging and one labelled undo step per gesture.
  * Used by: EditStage.
  */
@@ -47,12 +47,6 @@ const HIT_PAD = 6;
 /** Keyboard nudges within this many milliseconds merge into one undo step. */
 const NUDGE_MERGE_MS = 700;
 
-export interface CaptionTargetRect {
-  left: number;
-  top: number;
-  width: number;
-  height: number;
-}
 type Props = {
   film: Film;
   previewFilm: Film;
@@ -66,10 +60,6 @@ type Props = {
   onSelectedChange: (selected: boolean) => void;
   onDraft: (film: Film | null) => void;
   onCommit: (film: Film, label: string) => void;
-  /** Reports the caption box in preview-host pixels so floating panels can tell whether they cover it. */
-  onTargetRect?: (rect: CaptionTargetRect | null) => void;
-  /** Reports whether the pointer or keyboard focus is on the caption, so a floating panel can step aside. */
-  onHotChange?: (hot: boolean) => void;
 };
 type GestureKind = "move" | "left" | "right";
 type Gesture = {
@@ -111,8 +101,6 @@ export function CaptionObject({
   onSelectedChange,
   onDraft,
   onCommit,
-  onTargetRect,
-  onHotChange,
 }: Props) {
   const timeline = previewTimeline;
   const shot = shotAt(timeline, frame).shot;
@@ -219,7 +207,7 @@ export function CaptionObject({
   // Track the real letterboxed composition, including media-bin and timeline resize changes.
   useEffect(() => {
     if (!host) return;
-    // Maps composition coordinates into the editor matte's local coordinate system.
+    // Maps composition coordinates into the preview host's local coordinate system.
     const measure = () => {
       const container = preview.getContainerNode();
       if (!container) return;
@@ -290,23 +278,6 @@ export function CaptionObject({
         height: box.h * viewport.scale,
       }
     : null;
-
-  // Lets floating panels stay clear of the caption.
-  const hostRect = shownBox && viewport ? { left: viewport.left + shownBox.left, top: viewport.top + shownBox.top, width: shownBox.width, height: shownBox.height } : null;
-  const hostRectRef = useRef(hostRect);
-  hostRectRef.current = hostRect;
-  const hostRectKey = hostRect ? `${hostRect.left}|${hostRect.top}|${hostRect.width}|${hostRect.height}` : "";
-  useEffect(() => onTargetRect?.(hostRectRef.current), [onTargetRect, hostRectKey]);
-  useEffect(() => () => {
-    onTargetRect?.(null);
-    onHotChange?.(false);
-  }, [onTargetRect, onHotChange]);
-
-  // A caption that leaves the screen cannot fire a pointer-leave, so clear the hover state explicitly.
-  const hasBox = shownBox !== null;
-  useEffect(() => {
-    if (!hasBox) onHotChange?.(false);
-  }, [hasBox, onHotChange]);
 
   const collision = shot.stage === "inset" && captionRectsOverlap(band, getInsetRegion(format, width, height));
   const artNotes = useMemo(() => {
@@ -623,10 +594,6 @@ export function CaptionObject({
                   aria-label={`Captions, ${formatName}, whole video, ${Math.round(effective.y * 100)}% from top${wholeVideo.locked ? ", locked" : ""}`}
                   title={shotException ? "This shot has its own caption position" : "Click to select captions, drag to move"}
                   onKeyDown={keyDown}
-                  onPointerEnter={() => onHotChange?.(true)}
-                  onPointerLeave={() => onHotChange?.(false)}
-                  onFocus={() => onHotChange?.(true)}
-                  onBlur={() => onHotChange?.(false)}
                   onPointerDown={(event) => begin(event, "move")}
                   className={`group pointer-events-auto absolute outline-none ${dragging ? "cursor-grabbing" : shotException ? "cursor-pointer" : "cursor-grab"}`}
                   style={{
@@ -690,22 +657,26 @@ export function CaptionObject({
       <span role="status" aria-live="polite" className="sr-only">
         {announcement}
       </span>
-      <CaptionStrip
-        selected={selected}
-        formatName={formatName}
-        otherFormatName={otherFormatName}
-        shotCount={film.shots.length}
-        locked={wholeVideo.locked}
-        shotException={shotException}
-        limitHint={limitMessage}
-        artWarnings={artNotes}
-        unfittableWords={activePhrase?.unfittableWords.map((word) => word.text) ?? []}
-        onCenter={center}
-        onDefault={useDefault}
-        onCopy={copyToOther}
-        onToggleLock={toggleLock}
-        onFollowWholeVideo={followWholeVideo}
-      />
+      {/* Over the timeline's bar, so the picture keeps its size while a caption is dragged. */}
+      {selected ? (
+        <div className="absolute inset-x-0 top-0 z-[60]">
+          <CaptionStrip
+            formatName={formatName}
+            otherFormatName={otherFormatName}
+            shotCount={film.shots.length}
+            locked={wholeVideo.locked}
+            shotException={shotException}
+            limitHint={limitMessage}
+            artWarnings={artNotes}
+            unfittableWords={activePhrase?.unfittableWords.map((word) => word.text) ?? []}
+            onCenter={center}
+            onDefault={useDefault}
+            onCopy={copyToOther}
+            onToggleLock={toggleLock}
+            onFollowWholeVideo={followWholeVideo}
+          />
+        </div>
+      ) : null}
     </>
   );
 }

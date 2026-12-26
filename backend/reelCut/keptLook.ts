@@ -8,6 +8,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { DELIVERY_CONFIG, deliveryTimeline, type DeliveryFormat } from "../../src/dl/delivery";
 import { parseFilm, type Film } from "../../src/dl/schema";
+import { endCardHandleForDir } from "../channels/handle";
 import { cueShot } from "../designSpec/cues";
 import { safeParseLookPlan, type LookPlan } from "../lookPlan/schema";
 import { narrationHash } from "./constraints";
@@ -49,7 +50,9 @@ export function reelSourceFingerprintForDir(pkgDir: string): string {
   if (fs.existsSync(visuals)) {
     files.push(...fs.readdirSync(visuals).filter((f) => f.endsWith(".svg")).sort().map((f) => `visuals/${f}`));
   }
-  const hash = createHash("sha256").update(JSON.stringify(DELIVERY_CONFIG));
+  // The handle now comes from the channel; hashing it in the config's place keeps every reel built before that current.
+  const delivery = { ...DELIVERY_CONFIG, endCard: { ...DELIVERY_CONFIG.endCard, handle: endCardHandleForDir(pkgDir) } };
+  const hash = createHash("sha256").update(JSON.stringify(delivery));
   for (const file of files) {
     hash.update(file);
     const absolute = path.join(pkgDir, file);

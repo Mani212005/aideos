@@ -182,12 +182,7 @@ export function isLocalStudioRequest(req: StudioGuardRequest): boolean {
   const origin = parseHttpOrigin(singleHeader(req.headers, "origin"));
   if (!requestOrigin || !origin) return false;
 
-  return (
-    origin.protocol === "http:" &&
-    isLoopbackHostname(requestOrigin.hostname) &&
-    isLoopbackHostname(origin.hostname) &&
-    origin.origin === requestOrigin.origin
-  );
+  return isLoopbackHostname(requestOrigin.hostname) && origin.origin === requestOrigin.origin;
 }
 
 // Resolves the exact allowlisted CORS origin to echo for a request, or null when no CORS grant applies.

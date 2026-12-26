@@ -127,15 +127,14 @@ export function checkFileHeader(content: string): HeaderCheckResult {
   return { ok: true };
 }
 
-export interface HeaderAuditSummary {
+interface HeaderAuditSummary {
   total: number;
-  passed: number;
   failures: { file: string; reason: string }[];
 }
 
 // Scans all git-tracked code files in the repository and verifies their headers.
-export function checkAllHeaders(rootDir?: string): HeaderAuditSummary {
-  const root = rootDir ?? path.resolve(__dirname, "..");
+function checkAllHeaders(): HeaderAuditSummary {
+  const root = path.resolve(__dirname, "..");
   const rawList = execFileSyncBounded("git", ["ls-files"], {
     cwd: root,
     encoding: "utf8",
@@ -144,16 +143,13 @@ export function checkAllHeaders(rootDir?: string): HeaderAuditSummary {
   const codeFiles = trackedFiles.filter(isCodeFile);
 
   const failures: { file: string; reason: string }[] = [];
-  let passed = 0;
 
   for (const file of codeFiles) {
     const fullPath = path.join(root, file);
     try {
       const content = fs.readFileSync(fullPath, "utf8");
       const res = checkFileHeader(content);
-      if (res.ok) {
-        passed++;
-      } else {
+      if (!res.ok) {
         failures.push({ file, reason: res.reason });
       }
     } catch (err) {
@@ -164,7 +160,7 @@ export function checkAllHeaders(rootDir?: string): HeaderAuditSummary {
     }
   }
 
-  return { total: codeFiles.length, passed, failures };
+  return { total: codeFiles.length, failures };
 }
 
 // Runs the header enforcement audit from CLI and exits non-zero on failure.

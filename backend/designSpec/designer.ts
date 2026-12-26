@@ -78,7 +78,7 @@ async function tryAgent<T>(
   // look is recognised as new by its content; neither depends on when a file was last written.
   const lookFile = path.join(designDir(filmId), "look.json");
   const lookBefore = kind === "look" ? fileDigest(lookFile) : null;
-  const request = kind === "design" ? openBuildRequest(filmId, "design") : null;
+  const request = kind === "design" ? openBuildRequest(filmId) : null;
   const answered = (): boolean => {
     if (!request) return fileDigest(lookFile) !== null && fileDigest(lookFile) !== lookBefore;
     const status = readDesignStatus(filmId);
@@ -185,7 +185,7 @@ async function tryServerModel(
   opts: DesignFilmOptions,
   instruction?: string,
 ): Promise<DesignBuildStatus> {
-  const film = parseFilm(JSON.parse(fs.readFileSync(path.join(resolvePackageDir(filmId), "film.json"), "utf8")));
+  const film = parseFilm(readFilm(filmId));
   const system =
     withFilmContext(filmId, renderDesignBrief(film, readCheckedLookPlan(film).plan)) +
     `\n## Accepted look plan\n${fs.existsSync(path.join(designDir(filmId), "look.json")) ? fs.readFileSync(path.join(designDir(filmId), "look.json"), "utf8") : "Legacy film without a look plan."}\n` +
@@ -253,7 +253,7 @@ export async function serverDesignCaller(filmId?: string): Promise<DesignLlmCall
 // Marks a film as keeping its template design so the studio can flag it.
 async function markTemplates(filmId: string, note: string): Promise<void> {
   if (!readFilm(filmId)) return;
-  await changeFilm(filmId, (film) => templateFilm(filmId, film, note), { owner: false });
+  await changeFilm(filmId, (film) => templateFilm(filmId, film, note), { owner: false, generated: true });
 }
 
 // Returns the film scored and marked as a template film.

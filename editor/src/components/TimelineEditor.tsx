@@ -28,17 +28,16 @@ import {
   Layers,
   Lock,
   Magnet,
+  PanelBottomClose,
   Maximize2,
   Pause,
   Play,
   Plus,
-  Redo2,
   Scissors,
   SkipBack,
   SkipForward,
   Trash2,
   Unlink,
-  Undo2,
   ZoomIn,
   ZoomOut,
 } from "lucide-react";
@@ -72,6 +71,7 @@ import {
   clipEndSec,
 } from "../../../backend/timeline/layer_engine";
 import type { LayeredTimelineApi } from "../state/useLayeredTimeline";
+import { sceneName } from "../utils/sceneName";
 import {
   Badge,
   Button,
@@ -79,7 +79,6 @@ import {
   Toolbar,
   ToolbarDivider,
   ToolbarGroup,
-  ToolbarLabel,
   cn,
 } from "./ui";
 import { ClipBody, type ClipPointerMode } from "./timeline/ClipBody";
@@ -124,19 +123,18 @@ export interface TimelineEditorProps {
   onSelectionChange: (ids: string[]) => void;
   onSeekFrame: (frame: number) => void;
   onTogglePlay: () => void;
-  canUndo: boolean;
-  canRedo: boolean;
-  onUndo: () => void;
-  onRedo: () => void;
+  onFold: () => void;
   onReject: (message: string) => void;
   onMusicSection?: (index: number) => void;
 }
 
 /** Short human label for a clip, used inside its body and in the inspector. */
-export function clipLabel(clip: Clip): string {
+export function clipLabel(film: Film, clip: Clip): string {
   switch (clip.kind) {
-    case "animation":
-      return (clip.payload as AnimationPayload).shotId ?? clip.id;
+    case "animation": {
+      const shotId = (clip.payload as AnimationPayload).shotId;
+      return shotId ? sceneName(film, shotId) : clip.id;
+    }
     case "audio": {
       const payload = clip.payload as AudioPayload;
       const title = library.items.find((item) => item.id === payload.itemId)?.title ?? payload.itemId;
@@ -183,10 +181,7 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({
   onSelectionChange,
   onSeekFrame,
   onTogglePlay,
-  canUndo,
-  canRedo,
-  onUndo,
-  onRedo,
+  onFold,
   onReject,
   onMusicSection,
 }) => {
@@ -378,6 +373,10 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({
         nextSelection = partner ? [clip.id, partner.id] : [clip.id];
       }
       onSelectionChange(nextSelection);
+      // Choosing a scene shows it; a playhead that is already inside it stays where it is.
+      if (clip.kind === "animation" && !additive && (playheadSec < clip.position || playheadSec >= clipEndSec(clip))) {
+        onSeekFrame(Math.round(clip.position * fps));
+      }
 
       const participants =
         mode === "move"
@@ -420,6 +419,7 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({
       onReject,
       onSeekFrame,
       onSelectionChange,
+      playheadSec,
       readOnly,
       runAutoScroll,
       selectedClipIds,
@@ -959,8 +959,8 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({
           </Button>
           <div className="flex items-baseline gap-1 border border-line bg-paper-3 px-2 py-1 font-mono text-xs font-semibold tabular-nums text-ink">
             <span>{formatFrameTimecode(playheadSec, fps)}</span>
-            <span className="text-ink-mute">/</span>
-            <span className="text-ink-soft">
+            <span className="text-ink-mute max-[1500px]:hidden">/</span>
+            <span className="text-ink-soft max-[1500px]:hidden">
               {formatFrameTimecode(timelineSec - RUNWAY_SEC, fps)}
             </span>
           </div>
@@ -969,7 +969,6 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({
         <ToolbarDivider />
 
         <ToolbarGroup>
-          <ToolbarLabel>Tool</ToolbarLabel>
           <Button
             size="sm"
             tone={tool === "select" ? "select" : "default"}
@@ -979,7 +978,7 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({
             title="Select and move clips (V)"
           >
             <ArrowLeftRight className="h-3.5 w-3.5" />
-            Select
+            <span className="max-[1500px]:sr-only">Select</span>
           </Button>
           <Button
             size="sm"
@@ -990,7 +989,7 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({
             title="Razor: click a clip to cut it there (C)"
           >
             <Scissors className="h-3.5 w-3.5" />
-            Razor
+            <span className="max-[1500px]:sr-only">Razor</span>
           </Button>
           <Button
             size="sm"
@@ -1001,7 +1000,7 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({
             title="Snap to clip edges, the playhead and the grid (N, hold Alt to bypass)"
           >
             <Magnet className="h-3.5 w-3.5" />
-            Snap
+            <span className="max-[1500px]:sr-only">Snap</span>
           </Button>
           <Button
             size="sm"
@@ -1012,7 +1011,7 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({
             title="Ripple mode: auto-close gaps when trimming or deleting clips (R)"
           >
             <ChevronsLeftRight className="h-3.5 w-3.5" />
-            Ripple
+            <span className="max-[1500px]:sr-only">Ripple</span>
           </Button>
         </ToolbarGroup>
 
@@ -1050,29 +1049,6 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({
           </Button>
         </ToolbarGroup>
 
-        <ToolbarDivider />
-
-        <ToolbarGroup>
-          <Button
-            size="sm"
-            iconOnly
-            disabled={readOnly || !canUndo}
-            onClick={onUndo}
-            title="Undo (Cmd+Z)"
-          >
-            <Undo2 className="h-3.5 w-3.5" />
-          </Button>
-          <Button
-            size="sm"
-            iconOnly
-            disabled={readOnly || !canRedo}
-            onClick={onRedo}
-            title="Redo (Cmd+Shift+Z)"
-          >
-            <Redo2 className="h-3.5 w-3.5" />
-          </Button>
-        </ToolbarGroup>
-
         <div className="ml-auto flex items-center gap-1.5">
           <Button
             size="sm"
@@ -1081,7 +1057,7 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({
             title="Add a new timeline lane"
           >
             <Plus className="h-3.5 w-3.5" />
-            Lane
+            <span className="max-[1500px]:sr-only">Lane</span>
           </Button>
           <ToolbarDivider />
           <Button
@@ -1108,9 +1084,13 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({
           >
             <Maximize2 className="h-3.5 w-3.5" />
           </Button>
-          <Badge tone="quiet" className="font-mono" title="Timeline zoom">
+          <Badge tone="quiet" className="font-mono max-[1500px]:hidden" title="Timeline zoom">
             {pxPerSec.toFixed(0)} px/s
           </Badge>
+          <Button size="sm" onClick={onFold} title="Fold the timeline away: the film gets the space">
+            <PanelBottomClose className="h-3.5 w-3.5" />
+            Fold
+          </Button>
         </div>
       </Toolbar>
 
@@ -1220,7 +1200,7 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({
                         <ClipBody
                           key={clip.id}
                           clip={clip}
-                          label={clipLabel(clip)}
+                          label={clipLabel(film, clip)}
                           pxPerSec={pxPerSec}
                           laneHeight={lane.height}
                           positionSec={clip.position}
@@ -1245,7 +1225,7 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({
                     {dragGhost && dragGhost.laneId === lane.id ? (
                       <ClipBody
                         clip={dragGhost.clip}
-                        label={clipLabel(dragGhost.clip)}
+                        label={clipLabel(film, dragGhost.clip)}
                         pxPerSec={pxPerSec}
                         laneHeight={lane.height}
                         positionSec={dragGhost.positionSec}

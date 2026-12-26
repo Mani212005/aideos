@@ -204,7 +204,8 @@ struct VideoArgs {
 
 /// Parses a whole number option value.
 fn whole(name: &str, v: &str) -> Result<u32, String> {
-    v.parse::<u32>().map_err(|_| format!("{name}: {v:?} is not a whole number"))
+    v.parse::<u32>()
+        .map_err(|_| format!("{name}: {v:?} is not a whole number"))
 }
 
 /// Parses the `video` subcommand's arguments.
@@ -227,20 +228,28 @@ fn parse_video_args(raw: Vec<String>) -> Result<VideoArgs, String> {
             "--out" => out = Some(PathBuf::from(value("--out")?)),
             "--format" => {
                 let v = value("--format")?;
-                format = Some(Format::parse(&v).ok_or_else(|| format!("--format: {v:?} is not long or reel"))?);
+                format = Some(
+                    Format::parse(&v)
+                        .ok_or_else(|| format!("--format: {v:?} is not long or reel"))?,
+                );
             }
             "--frames" => {
                 let v = value("--frames")?;
-                let (a, b) = v.split_once('-').ok_or_else(|| format!("--frames: {v:?} is not A-B"))?;
+                let (a, b) = v
+                    .split_once('-')
+                    .ok_or_else(|| format!("--frames: {v:?} is not A-B"))?;
                 frames = Some((whole("--frames", a)?, whole("--frames", b)?));
             }
             "--profile" => {
                 let v = value("--profile")?;
-                profile = Profile::parse(&v).ok_or_else(|| format!("--profile: {v:?} is not draft, review or final"))?;
+                profile = Profile::parse(&v)
+                    .ok_or_else(|| format!("--profile: {v:?} is not draft, review or final"))?;
             }
             "--backend" => {
                 let v = value("--backend")?;
-                backend = BackendChoice::parse(&v).ok_or_else(|| format!("--backend: {v:?} is not auto, software, vaapi or videotoolbox"))?;
+                backend = BackendChoice::parse(&v).ok_or_else(|| {
+                    format!("--backend: {v:?} is not auto, software, vaapi or videotoolbox")
+                })?;
             }
             "--stage-backend" => {
                 stage_backend = Some(parse_stage_backend(&arg, &value(&arg)?)?);
@@ -306,14 +315,22 @@ fn run_video(args: VideoArgs) -> Result<String, String> {
 /// Runs a measure request file and returns the JSON answer.
 fn run_measure(raw: Vec<String>) -> Result<String, String> {
     let [path] = raw.as_slice() else {
-        return Err(if raw.is_empty() { "missing the request file".into() } else { "measure takes one request file".into() });
+        return Err(if raw.is_empty() {
+            "missing the request file".into()
+        } else {
+            "measure takes one request file".into()
+        });
     };
     let path = Path::new(path);
-    let text = std::fs::read_to_string(path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
-    let request: aideos_render::measure::MeasureRequest =
-        serde_json::from_str(&text).map_err(|e| format!("{} is not a measure request: {e}", path.display()))?;
+    let text = std::fs::read_to_string(path)
+        .map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+    let request: aideos_render::measure::MeasureRequest = serde_json::from_str(&text)
+        .map_err(|e| format!("{} is not a measure request: {e}", path.display()))?;
     // A bare file name has the empty path as its parent: its directory is the current one.
-    let base = path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or_else(|| Path::new("."));
+    let base = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
     let report = aideos_render::measure::measure(&request, base)?;
     serde_json::to_string(&report).map_err(|e| e.to_string())
 }
@@ -326,7 +343,11 @@ fn parse_check_args(raw: Vec<String>) -> Result<(PathBuf, Option<PathBuf>), Stri
     while let Some(arg) = it.next() {
         match arg.as_str() {
             "-h" | "--help" => return Err(String::new()),
-            "--package" => package = Some(PathBuf::from(it.next().ok_or("--package needs a directory")?)),
+            "--package" => {
+                package = Some(PathBuf::from(
+                    it.next().ok_or("--package needs a directory")?,
+                ))
+            }
             other if other.starts_with('-') => return Err(format!("unknown option {other}")),
             other if ir.is_none() => ir = Some(PathBuf::from(other)),
             other => return Err(format!("unexpected argument {other}")),
@@ -341,7 +362,11 @@ fn run_check((ir, package): (PathBuf, Option<PathBuf>)) -> Result<String, String
     renderer
         .check_stage_backend(resolve_stage_backend(None)?)
         .map_err(|e| e.to_string())?;
-    Ok(format!("ok {} ({})", renderer.ir().film.id, renderer.ir().schema))
+    Ok(format!(
+        "ok {} ({})",
+        renderer.ir().film.id,
+        renderer.ir().schema
+    ))
 }
 
 /// Prints a subcommand's result and maps it to an exit code (1 failure, 2 usage).
@@ -382,7 +407,11 @@ fn main() -> ExitCode {
             raw.remove(0);
             if !raw.is_empty() {
                 let help = raw.iter().any(|a| a == "-h" || a == "--help");
-                return finish(Err(if help { String::new() } else { "preview takes no arguments".into() }));
+                return finish(Err(if help {
+                    String::new()
+                } else {
+                    "preview takes no arguments".into()
+                }));
             }
             let stdin = std::io::stdin().lock();
             let stdout = std::io::stdout().lock();

@@ -8,6 +8,7 @@ import { existsSync, readFileSync } from "node:fs";
 import js from "@eslint/js";
 import reactHooks from "eslint-plugin-react-hooks";
 import globals from "globals";
+import { builtinModules } from "node:module";
 import tseslint from "typescript-eslint";
 
 /** The shared base: ESLint's and typescript-eslint's recommended rules, and the two React Hooks rules. */
@@ -25,6 +26,16 @@ const base = [
       "@typescript-eslint/no-empty-object-type": "off",
     },
   },
+];
+
+const nodeBuiltins = builtinModules.map((name) => ({
+  name,
+  message: "Keep shared and browser film modules usable without Node.",
+}));
+const nodeBuiltinPattern = { group: ["node:*"], message: "Keep shared and browser film modules usable without Node." };
+const browserFilmPatterns = [
+  nodeBuiltinPattern,
+  { group: ["**/backend/**", "**/scripts/**", "**/test_fixtures/**"], message: "Keep browser film code independent of Node and test layers." },
 ];
 
 /**
@@ -69,9 +80,6 @@ const LEGACY_FILM_PATHS = [
   "backend/designCheck/designCheck.ts",
   "backend/designCheck/stills.ts",
   "backend/designSpec/brief.ts",
-  "backend/designSpec/build.ts",
-  "backend/designSpec/buildRecord.ts",
-  "backend/designSpec/designer.ts",
   "backend/filmAcceptance/store.ts",
   "backend/lessons/cli.ts",
   "backend/lessons/verdict.ts",
@@ -81,7 +89,6 @@ const LEGACY_FILM_PATHS = [
   "backend/mcp/designTools.ts",
   "backend/pictures/commands.ts",
   "backend/pipeline/generatedFiles.ts",
-  "backend/pipeline/run.ts",
   "backend/reelCut/brief.ts",
   "backend/reelCut/build.ts",
   "backend/reelCut/keptLook.ts",
@@ -156,13 +163,43 @@ export default [
   {
     // Browser film code cannot depend on Node tools or test-only sources.
     files: ["src/**/*.{ts,tsx}"],
-    rules: { "no-restricted-imports": ["error", { patterns: [{ group: ["**/backend/**", "**/scripts/**", "**/test_fixtures/**"], message: "Keep browser film code independent of Node and test layers." }] }] },
+    rules: { "no-restricted-imports": ["error", { paths: nodeBuiltins, patterns: browserFilmPatterns }] },
   },
   {
     // Production backend modules cannot depend on scripts or fixture data.
     files: ["backend/**/*.{ts,tsx}"],
     ignores: TEST_CODE,
     rules: { "no-restricted-imports": ["error", { patterns: [{ group: ["**/scripts/**", "**/test_fixtures/**"], message: "Keep production backend code independent of scripts and fixtures." }] }] },
+  },
+  {
+    // The editor browser bundle loads these same data-only modules.
+    files: [
+      "backend/scriptIntake.ts",
+      "backend/editContext/**/*.ts",
+      "backend/editPlanner/interpreter.ts",
+      "backend/timeline/{drag_machine,voiceover_engine}.ts",
+    ],
+    ignores: ["**/*.test.ts"],
+    rules: {
+      "no-restricted-imports": ["error", {
+        paths: nodeBuiltins,
+        patterns: [
+          nodeBuiltinPattern,
+          { group: ["**/scripts/**", "**/test_fixtures/**"], message: "Keep production backend code independent of scripts and fixtures." },
+        ],
+      }],
+    },
+  },
+  {
+    files: ["editor/**/*.{ts,tsx}"],
+    rules: {
+      "no-restricted-imports": ["error", {
+        patterns: [{
+          regex: "(?:^|/)src/dl/(?:films(?:/|$)|activeFilm(?:\\.ts)?$)",
+          message: "Load the film through the Studio project instead of importing a generated film shadow.",
+        }],
+      }],
+    },
   },
   {
     files: LEGACY_ANY,

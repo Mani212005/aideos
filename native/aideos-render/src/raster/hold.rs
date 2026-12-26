@@ -46,7 +46,13 @@ pub(crate) fn resample_held_stage(layer: Layer) -> Layer {
             }
         }
     }
-    Layer { x: layer.x - 1, y: layer.y - 1, width: ow as u32, height: oh as u32, rgba }
+    Layer {
+        x: layer.x - 1,
+        y: layer.y - 1,
+        width: ow as u32,
+        height: oh as u32,
+        rgba,
+    }
 }
 
 #[cfg(test)]
@@ -56,11 +62,20 @@ mod tests {
     /// One opaque pixel spreads over its 3 x 3 neighbourhood as the `1 6 1` kernel squared over 64: 36, 6 and 1, rounded to nearest.
     #[test]
     fn one_pixel_spreads_as_the_squared_kernel() {
-        let layer = Layer { x: 10, y: 20, width: 1, height: 1, rgba: vec![255, 128, 0, 255] };
+        let layer = Layer {
+            x: 10,
+            y: 20,
+            width: 1,
+            height: 1,
+            rgba: vec![255, 128, 0, 255],
+        };
         let out = resample_held_stage(layer);
         assert_eq!((out.x, out.y, out.width, out.height), (9, 19, 3, 3));
         let alpha = |x: usize, y: usize| out.rgba[(y * 3 + x) * 4 + 3];
-        assert_eq!((alpha(1, 1), alpha(0, 1), alpha(1, 0), alpha(0, 0)), (143, 24, 24, 4));
+        assert_eq!(
+            (alpha(1, 1), alpha(0, 1), alpha(1, 0), alpha(0, 0)),
+            (143, 24, 24, 4)
+        );
         let red = |x: usize, y: usize| out.rgba[(y * 3 + x) * 4];
         assert_eq!(red(1, 1), 143);
     }
@@ -68,7 +83,13 @@ mod tests {
     /// A flat opaque layer keeps its level away from its edge, so only the content's boundary softens.
     #[test]
     fn a_flat_interior_keeps_its_level() {
-        let layer = Layer { x: 0, y: 0, width: 5, height: 5, rgba: vec![200; 5 * 5 * 4] };
+        let layer = Layer {
+            x: 0,
+            y: 0,
+            width: 5,
+            height: 5,
+            rgba: vec![200; 5 * 5 * 4],
+        };
         let out = resample_held_stage(layer);
         assert_eq!(out.width, 7);
         assert_eq!(out.rgba[(3 * 7 + 3) * 4], 200);

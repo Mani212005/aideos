@@ -46,40 +46,34 @@ export function Field({ label, hint, aside, htmlFor, className, children }: Fiel
 export type InputProps = React.InputHTMLAttributes<HTMLInputElement>;
 
 /** Single-line text control with a hairline border and an accent focus state. */
-export const Input = React.forwardRef<HTMLInputElement, InputProps>(function Input({ className, ...rest }, ref) {
-  return <input ref={ref} className={cn(CONTROL_BASE, className)} {...rest} />;
-});
+export function Input({ className, ...rest }: InputProps) {
+  return <input className={cn(CONTROL_BASE, className)} {...rest} />;
+}
 
 export type TextareaProps = React.TextareaHTMLAttributes<HTMLTextAreaElement>;
 
 /** Multi-line text control used by script, prompt and note surfaces. */
-export const Textarea = React.forwardRef<HTMLTextAreaElement, TextareaProps>(function Textarea(
-  { className, ...rest },
-  ref,
-) {
-  return <textarea ref={ref} className={cn(CONTROL_BASE, "leading-relaxed", className)} {...rest} />;
-});
+export function Textarea({ className, ...rest }: TextareaProps) {
+  return <textarea className={cn(CONTROL_BASE, "leading-relaxed", className)} {...rest} />;
+}
 
 export type SelectProps = React.SelectHTMLAttributes<HTMLSelectElement>;
 
 /** Native select restyled with a hairline border and a system caret. */
-export const Select = React.forwardRef<HTMLSelectElement, SelectProps>(function Select(
-  { className, children, ...rest },
-  ref,
-) {
+export function Select({ className, children, ...rest }: SelectProps) {
   return (
-    <select ref={ref} className={cn(CONTROL_BASE, "cursor-pointer", className)} {...rest}>
+    <select className={cn(CONTROL_BASE, "cursor-pointer", className)} {...rest}>
       {children}
     </select>
   );
-});
+}
 
 export interface RangeProps extends React.InputHTMLAttributes<HTMLInputElement> {}
 
 /** Slider used for zoom, speed and scalar settings. */
-export const Range = React.forwardRef<HTMLInputElement, RangeProps>(function Range({ className, ...rest }, ref) {
-  return <input ref={ref} type="range" className={cn("nb-range", className)} {...rest} />;
-});
+export function Range({ className, ...rest }: RangeProps) {
+  return <input type="range" className={cn("nb-range", className)} {...rest} />;
+}
 
 export interface NumberStepperProps {
   value: number;
@@ -93,8 +87,6 @@ export interface NumberStepperProps {
   precision?: number;
   disabled?: boolean;
   title?: string;
-  className?: string;
-  id?: string;
 }
 
 /** Precise numeric entry with clamping, used for times, durations and frame counts. */
@@ -108,8 +100,6 @@ export function NumberStepper({
   precision = 2,
   disabled = false,
   title,
-  className,
-  id,
 }: NumberStepperProps) {
   const [draft, setDraft] = React.useState<string | null>(null);
 
@@ -125,9 +115,8 @@ export function NumberStepper({
   };
 
   return (
-    <div className={cn("nb-stepper inline-flex h-8 items-stretch overflow-hidden rounded-lg border border-line bg-paper-3", className)} title={title}>
+    <div className="nb-stepper inline-flex h-8 items-stretch overflow-hidden rounded-lg border border-line bg-paper-3" title={title}>
       <input
-        id={id}
         inputMode="decimal"
         disabled={disabled}
         value={draft ?? value.toFixed(precision)}

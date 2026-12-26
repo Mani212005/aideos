@@ -1,6 +1,6 @@
 /**
  * File Description: Sample-domain BPM musical-grid pause quantizer that aligns inter-clause silence gaps onto a musical subdivision grid without time-stretching speech.
- * Inputs and outputs: Narration PCM Float32Array, TimedWord[] and BPM grid options -> aligned PCM narration, remapped TimedWord[], and exact frame count.
+ * Inputs and outputs: Narration PCM Float32Array, TimedWord[] and BPM grid options -> aligned PCM narration padded to whole frames, remapped TimedWord[] and the placed clauses.
  * Used by: backend/cinema/runner.ts, backend/cinema/cues.test.ts.
  */
 
@@ -12,43 +12,37 @@ export interface RhythmQuantizeOptions {
   bpm: number;
   /** Beat subdivisions per quarter note (e.g. 2 = eighth-notes, 4 = sixteenth-notes). */
   subdivision?: number;
-  /** Minimum gap in seconds between spoken clauses to trigger a pause boundary. */
-  minClauseGapSec?: number;
-  /** Default musical rest added after a clause before rounding to the BPM grid. */
-  clauseRestSec?: number;
-  /** Stronger rest added after sentence-ending punctuation (. ! ?). */
-  sentenceRestSec?: number;
-  /** Lead-in offset in seconds before the first spoken word. */
-  leadInSec?: number;
   /** Tail pad in seconds after the final spoken word. */
   tailPadSec?: number;
-  /** Edge fade duration in milliseconds applied to each speech slice to prevent clicks. */
-  fadeMs?: number;
   /** Frame rate used to align the total narration length to whole frames. */
   fps?: number;
 }
 
 /** One contiguous spoken clause extracted from the narration track. */
 export interface SpokenClause {
-  startWordIndex: number;
-  endWordIndex: number;
   sourceStartSec: number;
   sourceEndSec: number;
   placedStartSec: number;
   placedEndSec: number;
-  endsSentence: boolean;
 }
 
 /** Result of sample-domain BPM pause quantization. */
 export interface QuantizedNarration {
   samples: Float32Array;
-  sampleRate: number;
   words: TimedWord[];
   clauses: SpokenClause[];
-  frameCount: number;
-  durationSec: number;
-  gridStepSec: number;
 }
+
+/** Minimum gap in seconds between spoken clauses to trigger a pause boundary. */
+const MIN_CLAUSE_GAP_SEC = 0.28;
+/** Default musical rest in seconds added after a clause before rounding to the BPM grid. */
+const CLAUSE_REST_SEC = 0.24;
+/** Stronger rest in seconds added after sentence-ending punctuation (. ! ?). */
+const SENTENCE_REST_SEC = 0.38;
+/** Lead-in offset in seconds before the first spoken word. */
+const LEAD_IN_SEC = 0.085;
+/** Edge fade duration in milliseconds applied to each speech slice to prevent clicks. */
+const FADE_MS = 6;
 
 // Groups timed words into contiguous clauses separated by sentence punctuation or long silences.
 function splitIntoClauses(words: readonly TimedWord[], minClauseGapSec: number): Array<{ startIdx: number; endIdx: number; endsSentence: boolean }> {
@@ -91,32 +85,23 @@ export function quantizeNarrationPauses(
   }
   const subdivision = options.subdivision ?? 2;
   const gridStepSec = 60 / options.bpm / subdivision;
-  const minClauseGapSec = options.minClauseGapSec ?? 0.28;
-  const clauseRestSec = options.clauseRestSec ?? 0.24;
-  const sentenceRestSec = options.sentenceRestSec ?? 0.38;
-  const leadInSec = options.leadInSec ?? 0.085;
   const tailPadSec = options.tailPadSec ?? 0.6;
-  const fadeMs = options.fadeMs ?? 6;
   const fps = options.fps ?? 30;
 
-  const groups = splitIntoClauses(sourceWords, minClauseGapSec);
+  const groups = splitIntoClauses(sourceWords, MIN_CLAUSE_GAP_SEC);
   if (groups.length === 0) {
     const emptyFrames = Math.max(1, Math.ceil(tailPadSec * fps));
     const emptyDur = emptyFrames / fps;
     return {
       samples: new Float32Array(Math.round(emptyDur * sampleRate)),
-      sampleRate,
       words: [],
       clauses: [],
-      frameCount: emptyFrames,
-      durationSec: emptyDur,
-      gridStepSec,
     };
   }
 
   const clauses: SpokenClause[] = [];
   const remappedWords: TimedWord[] = [];
-  let cursorSec = leadInSec;
+  let cursorSec = LEAD_IN_SEC;
 
   for (const g of groups) {
     const srcStart = sourceWords[g.startIdx].start;
@@ -127,13 +112,10 @@ export function quantizeNarrationPauses(
     const delta = placedStart - srcStart;
 
     clauses.push({
-      startWordIndex: g.startIdx,
-      endWordIndex: g.endIdx,
       sourceStartSec: srcStart,
       sourceEndSec: srcEnd,
       placedStartSec: Number(placedStart.toFixed(4)),
       placedEndSec: Number(placedEnd.toFixed(4)),
-      endsSentence: g.endsSentence,
     });
 
     for (let i = g.startIdx; i <= g.endIdx; i++) {
@@ -145,7 +127,7 @@ export function quantizeNarrationPauses(
       });
     }
 
-    const desiredRest = g.endsSentence ? sentenceRestSec : clauseRestSec;
+    const desiredRest = g.endsSentence ? SENTENCE_REST_SEC : CLAUSE_REST_SEC;
     cursorSec = snapToGrid(placedEnd + desiredRest, gridStepSec, placedEnd + 0.06);
   }
 
@@ -157,7 +139,7 @@ export function quantizeNarrationPauses(
 
   const prePadSamples = Math.round(0.028 * sampleRate);
   const postPadSamples = Math.round(0.032 * sampleRate);
-  const fadeSamples = Math.max(1, Math.round((fadeMs / 1000) * sampleRate));
+  const fadeSamples = Math.max(1, Math.round((FADE_MS / 1000) * sampleRate));
 
   for (const clause of clauses) {
     const srcLo = Math.max(0, Math.round(clause.sourceStartSec * sampleRate) - prePadSamples);
@@ -179,11 +161,7 @@ export function quantizeNarrationPauses(
 
   return {
     samples: out,
-    sampleRate,
     words: remappedWords,
     clauses,
-    frameCount,
-    durationSec,
-    gridStepSec,
   };
 }

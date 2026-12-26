@@ -25,6 +25,8 @@ import {
 import { diffNarration, narrationLines, scriptToStory, storyToScript } from "./storyScript";
 import { readNarrationLog, syncNarrationLog } from "./narrationLog";
 import { flattenScreenplay } from "./pipeline/design";
+import { heardLines } from "./pipeline/recordedNarration";
+import { editWritten } from "../src/dl/spokenMarkup";
 
 const STORY = `#Start
 Most people think a cache just makes things faster.
@@ -274,6 +276,30 @@ test("change list: an agent writing the whole script into an empty project lists
       ["agent", "added", "Why caches exist."],
       ["agent", "added", "What they forget."],
     ]);
+  } finally {
+    fs.rmSync(pkg, { recursive: true, force: true });
+  }
+});
+
+test("typing in the written text keeps how the other words are said", () => {
+  const marked = "Early {ChatGPT|Chat G P T} was asked by {OpenAI|Open A I}.";
+  assert.equal(editWritten(marked, "Early ChatGPT was asked by OpenAI."), marked, "no edit changes nothing");
+  assert.equal(editWritten(marked, "The early ChatGPT was asked by OpenAI."), "The early {ChatGPT|Chat G P T} was asked by {OpenAI|Open A I}.");
+  assert.equal(editWritten(marked, "Early ChatGPT was once asked by OpenAI."), "Early {ChatGPT|Chat G P T} was once asked by {OpenAI|Open A I}.");
+  assert.equal(editWritten(marked, "Early ChatGPT was asked by OpenAI. Twice."), `${marked} Twice.`);
+  assert.equal(editWritten(marked, "Early Claude was asked by OpenAI."), "Early Claude was asked by {OpenAI|Open A I}.", "a word that is replaced loses its spoken form");
+  assert.equal(editWritten(marked, ""), "");
+});
+
+test("a line the film already says needs no recording, whichever voice said it", () => {
+  const pkg = fs.mkdtempSync(path.join(os.tmpdir(), "aideos-heard-"));
+  try {
+    const lines = ["Early {ChatGPT|Chat G P T} came back.", "A new line."];
+    assert.deepEqual(heardLines(pkg, lines), [false, false], "no voice yet");
+    fs.writeFileSync(path.join(pkg, "narration.json"), JSON.stringify({ segments: [{ text: "Early ChatGPT came back." }] }));
+    assert.deepEqual(heardLines(pkg, lines), [false, false], "the words without the sound");
+    fs.writeFileSync(path.join(pkg, "voiceover.wav"), "");
+    assert.deepEqual(heardLines(pkg, lines), [true, false]);
   } finally {
     fs.rmSync(pkg, { recursive: true, force: true });
   }

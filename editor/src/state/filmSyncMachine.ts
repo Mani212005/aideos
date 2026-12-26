@@ -41,8 +41,6 @@ export type SyncState<F> =
     } & Known)
   | ({ phase: "conflict"; remote: RemoteFilm<F> } & Known);
 
-export type SyncPhase = SyncState<unknown>["phase"];
-
 export type SyncEvent<F> =
   | { type: "load_started"; seq: number }
   | { type: "loaded"; seq: number; rev: string | null; order: number }

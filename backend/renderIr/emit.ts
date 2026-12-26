@@ -121,6 +121,8 @@ export interface EmitInput {
    * False leaves the rail node out, so the stage shows through where it would be, as Film.tsx does.
    */
   showRail?: boolean;
+  /** The channel handle on the end card; empty leaves the line out. Default: the committed config's. */
+  endCardHandle?: string;
   /** Reads a footage clip (a full-screen AnalogyInset's `src`, an imported video clip's) from disk; required only by a film that plays footage (P2.7). */
   probeFootage?: FootageProber;
   /** Reads an image overlay clip's file from disk; required only by a film with an image overlay (P2.7b). */
@@ -1714,7 +1716,8 @@ function build(input: EmitInput, width_: LayoutCtx["width_"], metrics: LayoutCtx
   // The compulsory end card over the held stage.
   if (card) {
     const copy = DELIVERY_CONFIG.endCard;
-    const geo = getEndCardLayout({ format, width, height, hasHandle: copy.handle.trim().length > 0, headline: copy.headline });
+    const handle = (input.endCardHandle ?? copy.handle).trim();
+    const geo = getEndCardLayout({ format, width, height, hasHandle: handle.length > 0, headline: copy.headline });
     overlay.push({
       kind: "endCard",
       id: "end-card",
@@ -1728,7 +1731,7 @@ function build(input: EmitInput, width_: LayoutCtx["width_"], metrics: LayoutCtx
       surface: rgbHex(theme.surface),
       hairline: cssColor(theme.hairline),
       muted: ctx.tokens.muted,
-      copy: { label: copy.label, headline: copy.headline, likeLabel: copy.like, subscribeLabel: copy.subscribe, handle: copy.handle.trim() || " " },
+      copy: { label: copy.label, headline: copy.headline, likeLabel: copy.like, subscribeLabel: copy.subscribe, handle: handle || " " },
       pressFrame: subscribePressFrame(card, delivery.cardWords, copy.subscribe, fps),
       layout: { [format]: { card: geo.card, scale: geo.scale, padX: geo.padX, padY: geo.padY, gap: geo.gap, radius: geo.radius, type: geo.type, chip: geo.chip } },
     });
@@ -2089,8 +2092,8 @@ export function resolveAudio(film: Film, delivery: ReturnType<typeof deliveryTim
       return;
     }
     const item = soundtrackItem(sfx.item, sfx.sha256);
-    // A library recording plays from where it becomes audible, so it is heard on its change; a film's own file plays from its start.
-    const onsetSec = sfx.src ? 0 : item.onsetSec ?? 0;
+    // A library recording plays from where it becomes audible, so it is heard on its change; a film's own file, and every effect of a film finished before that rule, plays from its start.
+    const onsetSec = sfx.src || soundtrack.mix.effectStart === "file" ? 0 : item.onsetSec ?? 0;
     const frames = Math.min(Math.max(1, Math.ceil((item.durationSec - onsetSec) * fps)), total - startFrame);
     const g = effectGain(sfx, soundtrack.mix, narrationPeakDb);
     const gain = (f: number) => g * effectDuckGain(sfx, f / fps, measuredVoice, soundtrack.mix);

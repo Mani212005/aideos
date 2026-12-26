@@ -1,5 +1,5 @@
 /**
- * File Description: The footage action of the Look lens. For the chosen shot that needs footage it shows the state of the generated clip and one button that starts the GPU job. It replaces only the Generate Video button and the clip wiring of the old Styleboard and shot modal. It does not replace the B-Roll on/off switch (the shot inspector that had it is gone in P6; the pipeline design stage sets needsFootage, and an agent changes it through Ask), narration (Words lens), duration (Cut) or visual direction (Ask). While the lens is mounted, a clip that is on disk is wired into every shot that needs footage, in one undo step per poll result, so the export gate never waits on a clip that finished for another shot.
+ * File Description: The footage action of the Look lens. For the chosen shot that needs footage it shows the state of the generated clip and one button that starts the GPU job. It replaces only the Generate Video button and the clip wiring of the old Styleboard and shot modal. It does not replace the B-Roll on/off switch (the shot inspector that had it is gone in P6; the pipeline design stage sets needsFootage, and Claude changes it from the chat), narration (Words lens), duration (Cut) or visual direction (the chat). While the lens is mounted, a clip that is on disk is wired into every shot that needs footage, in one undo step per poll result, so the export gate never waits on a clip that finished for another shot.
  * Inputs and outputs: film, chosen shot -> footage state, a start request to /api/broll/generate, a film commit when clips must be wired in.
  * Used by: editor/src/screens/LookStage.tsx.
  */
@@ -18,7 +18,6 @@ interface BrollJob {
 }
 
 interface BrollStatus {
-  filmId: string;
   jobs: BrollJob[];
   existingFootage: Record<string, string>;
 }
@@ -31,12 +30,12 @@ export interface LookFootageProps {
 
 // True when the shot already holds a clip block that points at this source.
 function holdsClip(blocks: Block[], src: string): boolean {
-  return blocks.some((b) => b.c === "AnalogyInset" && (b as { src?: string }).src === src);
+  return blocks.some((b) => b.c === "AnalogyInset" && b.src === src);
 }
 
 // True when the shot holds a clip block with any source.
 function holdsAnyClip(blocks: Block[]): boolean {
-  return blocks.some((b) => b.c === "AnalogyInset" && Boolean((b as { src?: string }).src));
+  return blocks.some((b) => b.c === "AnalogyInset" && Boolean(b.src));
 }
 
 // True when the shot at this index needs a clip, has none, and its previous shot does not hold one. The film schema rejects two clip blocks in a row, so a shot after a clip stays unwired.
@@ -56,7 +55,7 @@ export function LookFootage(props: LookFootageProps) {
   return <LookFootageForFilm key={props.film.id} {...props} />;
 }
 
-// The footage state of one film. It is remounted when the film changes, and it ignores a status that names another film.
+// The footage state of one film. It is remounted when the film changes.
 function LookFootageForFilm({ film, shotId, commit }: LookFootageProps) {
   const shot = film.shots.find((s) => s.id === shotId);
   const needsFootage = Boolean(shot?.needsFootage);
@@ -64,10 +63,9 @@ function LookFootageForFilm({ film, shotId, commit }: LookFootageProps) {
   const [status, setStatus] = useState<BrollStatus | null>(null);
   const [starting, setStarting] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const current = status?.filmId === film.id ? status : null;
-  const job = current?.jobs.find((j) => j.shotId === shotId);
+  const job = status?.jobs.find((j) => j.shotId === shotId);
   const running = job?.state === "queued" || job?.state === "running";
-  const clip = current?.existingFootage[shotId];
+  const clip = status?.existingFootage[shotId];
 
   // Reads the job and the clips on disk. A failed read keeps the last state.
   const refresh = useCallback(async () => {
@@ -75,7 +73,7 @@ function LookFootageForFilm({ film, shotId, commit }: LookFootageProps) {
       const res = await fetch(`/api/broll/status?filmId=${encodeURIComponent(film.id)}`);
       if (!res.ok) return;
       const body = (await res.json()) as Partial<BrollStatus>;
-      setStatus({ filmId: film.id, jobs: Array.isArray(body.jobs) ? body.jobs : [], existingFootage: body.existingFootage ?? {} });
+      setStatus({ jobs: Array.isArray(body.jobs) ? body.jobs : [], existingFootage: body.existingFootage ?? {} });
     } catch {
       // The state is a convenience. A failed read keeps the last one.
     }
@@ -92,11 +90,11 @@ function LookFootageForFilm({ film, shotId, commit }: LookFootageProps) {
 
   // Wire every clip that is on disk into its shot, all in one commit. A shot right after a clip shot stays unwired, because the film schema forbids two clips in a row.
   useEffect(() => {
-    if (!current) return;
+    if (!status) return;
     let changed = false;
     const shots: Shot[] = [];
     film.shots.forEach((s, i) => {
-      const src = current.existingFootage[s.id];
+      const src = status.existingFootage[s.id];
       const prev = i > 0 ? shots[i - 1] : null;
       if (!s.needsFootage || !src || holdsClip(s.blocks, src) || (prev && holdsAnyClip(prev.blocks))) {
         shots.push(s);
@@ -106,7 +104,7 @@ function LookFootageForFilm({ film, shotId, commit }: LookFootageProps) {
       shots.push(withClip(s, src));
     });
     if (changed) commit({ ...film, shots }, "Add footage");
-  }, [current, film, commit]);
+  }, [status, film, commit]);
 
   // Starts the GPU job for this shot.
   const start = async () => {

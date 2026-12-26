@@ -16,7 +16,7 @@ import type { Film } from "../../src/dl/schema";
 import { dispatchTask, reachedAgent } from "../agentBridge/dispatcher";
 import { taskQueue } from "../agentBridge/taskQueue";
 import { shotLookContext } from "../agentBridge/contextBuilder";
-import { readFilm, readStoredFilm, writeFilm } from "../pipeline/filmStore";
+import { readFilm, remakeFilm } from "../pipeline/filmStore";
 import { buildDesign, designDir, readDesignStatus } from "./build";
 import { closeBuildRequest, openBuildRequest } from "./buildRecord";
 import { writeDesignBrief } from "./brief";
@@ -160,7 +160,7 @@ export async function requestMotion(film: Film, shotId: string, prompt: string, 
   };
   writeDesignBrief(film.id);
   // The request is open before the agent is asked, so the agent's builds carry its id.
-  openBuildRequest(film.id, "motion", id);
+  openBuildRequest(film.id, id);
   const dispatch = await (options.dispatch ?? dispatchTask)({
     eventType: "design_film",
     filmId: film.id,
@@ -222,8 +222,7 @@ export function revertMotion(filmId: string, requestId: string): MotionRequest {
     // The film had no design of its own: go back to the film as it was before its first build.
     const base = path.join(designDir(filmId), "base-film.json");
     if (fs.existsSync(base)) {
-      const stored = readStoredFilm(filmId);
-      if (stored) writeFilm(filmId, JSON.parse(fs.readFileSync(base, "utf8")), { owner: false, baseRev: stored.rev });
+      if (readFilm(filmId)) remakeFilm(filmId, JSON.parse(fs.readFileSync(base, "utf8")) as Film);
     }
     if (fs.existsSync(spec)) fs.rmSync(spec);
   }

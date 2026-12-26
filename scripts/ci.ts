@@ -23,6 +23,8 @@ import { SMOKE_ITEM, UNIT_TESTS, UNIT_TEST_GLOBS, parseShardSpec, planJourneySha
 import { activeToolchain, pick, testCommand, withTestReport, type Toolchain } from "./toolchain";
 
 const ROOT = repositoryRoot;
+/** Pins rustfmt and clippy for a rustup cargo; a cargo installed another way ignores it and uses its own version. */
+const rustLintEnv = { RUSTUP_TOOLCHAIN: fs.readFileSync(path.join(ROOT, "native/.rust-version"), "utf8").trim() };
 
 /** One command of a job. `skip` returns a reason to leave the step out on this machine. */
 export interface CiStep {
@@ -198,8 +200,9 @@ export function jobsFor(toolchain: Toolchain): CiJob[] {
   return [
     {
       id: "static",
-      title: "Static checks: headers, wiring, eslint, type-checks, editor build, ruff",
+      title: "Static checks: tracked sources, headers, wiring, eslint, type-checks, editor build, ruff",
       steps: [
+        { name: "tracked sources", cmd: cmd(["npx", "tsx", "scripts/check_tracked_sources.ts"], ["bun", "scripts/check_tracked_sources.ts"]) },
         { name: "ensure generated files", cmd: ensureGeneratedCmd },
         { name: "file headers", cmd: cmd(["npx", "tsx", "scripts/check_headers.ts"], ["bun", "scripts/check_headers.ts"]) },
         { name: "no import circles", cmd: cmd(["npx", "tsx", "scripts/check_import_circles.ts"], ["bun", "scripts/check_import_circles.ts"]) },
@@ -218,6 +221,24 @@ export function jobsFor(toolchain: Toolchain): CiJob[] {
         ...editorBuildSteps,
         ruffStep("ruff check", ["check", "."]),
         ruffStep("ruff format --check", ["format", "--check", "."]),
+      ],
+    },
+    {
+      id: "rust",
+      title: "Rust checks: cargo fmt --check and cargo clippy",
+      steps: [
+        {
+          name: "native rustfmt (cargo fmt --check)",
+          cmd: ["cargo", "fmt", "--manifest-path", "native/Cargo.toml", "--check"],
+          env: rustLintEnv,
+          skip: cargoMissing,
+        },
+        {
+          name: "native clippy (cargo clippy --locked --all-targets -- -D warnings)",
+          cmd: ["cargo", "clippy", "--locked", "--manifest-path", "native/Cargo.toml", "--all-targets", "--", "-D", "warnings"],
+          env: rustLintEnv,
+          skip: cargoMissing,
+        },
       ],
     },
     {
@@ -256,7 +277,7 @@ export const TOOLCHAIN: Toolchain = activeToolchain(environment);
 export const JOBS: CiJob[] = jobsFor(TOOLCHAIN);
 
 /** The jobs `bun run ci` runs when none is named: everything a pull request runs. */
-export const PR_JOBS = ["static", "unit", "journeys"];
+export const PR_JOBS = ["static", "rust", "unit", "journeys"];
 
 /** Resolves the bare program name `bun` to this runner's own Bun binary when it is not on PATH (Bun lifecycle scripts); other programs pass through. */
 function resolveProgram(program: string): string {

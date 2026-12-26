@@ -11,15 +11,11 @@
 
 import { useState, type KeyboardEvent } from "react";
 import { Link2, Scissors, Trash2, Unlink } from "lucide-react";
-import type { Clip } from "../../../src/dl/layeredSchema";
+import type { Clip, SubtitlePayload } from "../../../src/dl/layeredSchema";
 import { isSoundtrackClipId } from "../../../src/dl/convertFilm";
-import type {
-  AnimationPayload,
-  AudioPayload,
-  SubtitlePayload,
-  TextPayload,
-  VideoPayload,
-} from "../../../src/dl/layeredSchema";
+import { stripSpokenMarkup } from "../../../src/dl/spokenMarkup";
+import type { Film } from "../../../src/dl/schema";
+import { sceneNumber } from "../utils/sceneName";
 import {
   clipDuration,
   clipEndSec,
@@ -51,6 +47,7 @@ const KIND_TONE = {
 } as const;
 
 export interface ClipInspectorProps {
+  film: Film;
   api: LayeredTimelineApi;
   clipId: string;
   fps: number;
@@ -64,18 +61,15 @@ export interface ClipInspectorProps {
 function describeClip(clip: Clip): string {
   switch (clip.kind) {
     case "animation":
-      return (
-        (clip.payload as AnimationPayload).scriptText ||
-        (clip.payload as AnimationPayload).shotId
-      );
+      return stripSpokenMarkup(clip.payload.scriptText ?? "") || clip.payload.shotId;
     case "audio":
-      return (clip.payload as AudioPayload).src;
+      return clip.payload.src;
     case "video":
-      return (clip.payload as VideoPayload).src;
+      return clip.payload.src;
     case "text":
-      return (clip.payload as TextPayload).text;
+      return clip.payload.text;
     case "subtitle":
-      return (clip.payload as SubtitlePayload).text;
+      return clip.payload.text;
     default:
       return clip.id;
   }
@@ -184,6 +178,7 @@ function CaptionWordEditor({ text, startFrame, endFrame, fps, disabled, onCommit
 
 /** Precise numeric editor for one timeline clip. */
 export function ClipInspector({
+  film,
   api,
   clipId,
   fps,
@@ -249,7 +244,7 @@ export function ClipInspector({
     <div className="flex flex-col gap-3 p-2">
       <Panel tone="flat" className="border">
         <PanelHeader
-          title={clip.kind}
+          title={clip.kind === "animation" ? sceneNumber(film, clip.payload.shotId) : clip.kind}
           actions={
             <Badge tone={KIND_TONE[clip.kind]}>{duration.toFixed(2)}s</Badge>
           }
@@ -261,7 +256,6 @@ export function ClipInspector({
           >
             {describeClip(clip)}
           </p>
-          <Stat label="Clip id" value={clip.id} />
           <Stat label="Starts" value={`${clip.position.toFixed(2)}s`} />
           <Stat label="Ends" value={`${clipEndSec(clip).toFixed(2)}s`} />
           <Stat

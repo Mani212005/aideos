@@ -138,7 +138,7 @@ export function buildSeed(bible: StudyBible): LookSeed {
     boundary: IP_BOUNDARY,
     source: bible.source.file,
     partialLook: partial,
-    entries: entries.map((e) => ({ ...e, value: typeof e.value === "number" ? round(e.value) : e.value })),
+    entries,
     excluded: bible.metrics.filter((m) => !m.seedEligible).map((m) => ({ metric: m.id, status: m.status, reason: m.reason ?? "not measured by two methods" })),
     brief: briefParagraph(bible),
   };

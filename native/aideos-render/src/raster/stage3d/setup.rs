@@ -83,9 +83,15 @@ impl View {
     /// The world (x, y) a frame pixel position shows: the inverse of `project`.
     #[cfg(feature = "wgpu-stage")]
     pub(super) fn unproject(&self, px: f64, py: f64) -> (f64, f64) {
-        let (u, v) = ((px - self.half_width) / self.zoom_fit, (py - self.half_height) / self.zoom_fit);
+        let (u, v) = (
+            (px - self.half_width) / self.zoom_fit,
+            (py - self.half_height) / self.zoom_fit,
+        );
         let (dx, dy) = (u * self.cos + v * self.sin, -u * self.sin + v * self.cos);
-        (dx - self.scene_half.0 + self.center.0, self.scene_half.1 - self.center.1 - dy)
+        (
+            dx - self.scene_half.0 + self.center.0,
+            self.scene_half.1 - self.center.1 - dy,
+        )
     }
 
     /// Projects a world point to frame pixels (y down).
@@ -200,7 +206,10 @@ pub(crate) fn prepare(
     let mut draws: Vec<Draw> = Vec::with_capacity(scene.drawables.len());
     let mut dotted: Vec<bool> = Vec::with_capacity(scene.drawables.len());
     #[cfg(feature = "wgpu-stage")]
-    let mut lit_world: Option<Vec<Vec<f32>>> = scene.lit.as_ref().map(|_| vec![Vec::new(); scene.drawables.len()]);
+    let mut lit_world: Option<Vec<Vec<f32>>> = scene
+        .lit
+        .as_ref()
+        .map(|_| vec![Vec::new(); scene.drawables.len()]);
     for (di, d) in scene.drawables.iter().enumerate() {
         let on = d.dots.is_some() && scene.treatment_of(d.group, frame) == Treatment::DotsV1;
         dotted.push(on);
@@ -338,7 +347,12 @@ pub(crate) fn prepare(
         };
         LitInputs {
             world,
-            corners: [corner(0.0, 0.0), corner(w, 0.0), corner(0.0, h), corner(w, h)],
+            corners: [
+                corner(0.0, 0.0),
+                corner(w, 0.0),
+                corner(0.0, h),
+                corner(w, h),
+            ],
         }
     });
     Ok(Prepared {

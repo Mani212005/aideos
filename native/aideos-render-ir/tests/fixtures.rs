@@ -45,8 +45,18 @@ fn normalize(v: Value) -> Value {
 #[test]
 fn every_fixture_file_is_listed_in_the_expectations() {
     let exp = expectations();
-    let valid: BTreeSet<String> = exp["valid"].as_array().unwrap().iter().map(|v| v.as_str().unwrap().to_string()).collect();
-    let invalid: BTreeSet<String> = exp["invalid"].as_object().unwrap().keys().cloned().collect();
+    let valid: BTreeSet<String> = exp["valid"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| v.as_str().unwrap().to_string())
+        .collect();
+    let invalid: BTreeSet<String> = exp["invalid"]
+        .as_object()
+        .unwrap()
+        .keys()
+        .cloned()
+        .collect();
     assert_eq!(valid, listing("valid"));
     assert_eq!(invalid, listing("invalid"));
 }
@@ -77,9 +87,19 @@ fn invalid_fixtures_are_refused_with_the_expected_verdict() {
                     // A structural failure: the codes agree, the wording and location are the validator's own.
                     assert!(issues.iter().all(|i| i.code == "schema"), "{rel}: {err}");
                 } else {
-                    let mut got: Vec<(String, String)> = issues.iter().map(|i| (i.code.clone(), i.path.clone())).collect();
-                    let mut exp: Vec<(String, String)> =
-                        want_issues.iter().map(|i| (i["code"].as_str().unwrap().to_string(), i["path"].as_str().unwrap().to_string())).collect();
+                    let mut got: Vec<(String, String)> = issues
+                        .iter()
+                        .map(|i| (i.code.clone(), i.path.clone()))
+                        .collect();
+                    let mut exp: Vec<(String, String)> = want_issues
+                        .iter()
+                        .map(|i| {
+                            (
+                                i["code"].as_str().unwrap().to_string(),
+                                i["path"].as_str().unwrap().to_string(),
+                            )
+                        })
+                        .collect();
                     got.sort();
                     exp.sort();
                     assert_eq!(got, exp, "{rel}");
@@ -96,7 +116,11 @@ fn the_golden_example_survives_a_round_trip_through_the_typed_model() {
     let ir: RenderIr = load_from_str(&text).expect("tiny-scene loads");
     let again = serde_json::to_value(&ir).unwrap();
     let original: Value = serde_json::from_str(&text).unwrap();
-    assert_eq!(normalize(again), normalize(original), "a field was dropped or renamed by the typed model");
+    assert_eq!(
+        normalize(again),
+        normalize(original),
+        "a field was dropped or renamed by the typed model"
+    );
 }
 
 #[test]
@@ -106,7 +130,11 @@ fn the_stage3d_example_survives_a_round_trip_and_keeps_its_version() {
     assert_eq!(ir.schema, aideos_render_ir::VERSION_2);
     let again = serde_json::to_value(&ir).unwrap();
     let original: Value = serde_json::from_str(&text).unwrap();
-    assert_eq!(normalize(again), normalize(original), "a field was dropped or renamed by the typed model");
+    assert_eq!(
+        normalize(again),
+        normalize(original),
+        "a field was dropped or renamed by the typed model"
+    );
     let kinds: Vec<&str> = ir.stage.iter().map(|n| n.kind_name()).collect();
     assert_eq!(kinds, ["group", "stage3d"]);
 }
@@ -118,15 +146,31 @@ fn every_version_1_example_keeps_its_version_through_the_typed_model() {
         let original: Value = serde_json::from_str(&read(rel)).unwrap();
         let ir = load_from_str(&read(rel)).unwrap();
         assert_eq!(ir.schema, original["schema"].as_str().unwrap(), "{rel}");
-        assert_eq!(normalize(serde_json::to_value(&ir).unwrap()), normalize(original), "{rel}");
+        assert_eq!(
+            normalize(serde_json::to_value(&ir).unwrap()),
+            normalize(original),
+            "{rel}"
+        );
     }
 }
 
 #[test]
 fn the_golden_example_declares_both_formats_and_the_scene_pieces() {
     let ir = load_from_path(fixtures().join("valid/tiny-scene.json")).unwrap();
-    assert_eq!((ir.formats.long.as_ref().unwrap().width.0, ir.formats.long.as_ref().unwrap().height.0), (1920, 1080));
-    assert_eq!((ir.formats.reel.as_ref().unwrap().width.0, ir.formats.reel.as_ref().unwrap().height.0), (1080, 1920));
+    assert_eq!(
+        (
+            ir.formats.long.as_ref().unwrap().width.0,
+            ir.formats.long.as_ref().unwrap().height.0
+        ),
+        (1920, 1080)
+    );
+    assert_eq!(
+        (
+            ir.formats.reel.as_ref().unwrap().width.0,
+            ir.formats.reel.as_ref().unwrap().height.0
+        ),
+        (1080, 1920)
+    );
     assert_eq!(ir.film.duration_frames.0, 90);
     assert!(ir.camera.is_some());
     let kinds: Vec<&str> = ir.overlay.iter().map(|n| n.kind_name()).collect();
@@ -142,7 +186,13 @@ fn a_missing_file_is_an_io_error_naming_the_path() {
 
 #[test]
 fn a_version_string_that_is_not_exactly_the_supported_one_is_refused() {
-    for found in ["aideos.render/0", "aideos.render/1.1", "aideos.render/14", "AIDEOS.RENDER/1", ""] {
+    for found in [
+        "aideos.render/0",
+        "aideos.render/1.1",
+        "aideos.render/14",
+        "AIDEOS.RENDER/1",
+        "",
+    ] {
         let doc = format!("{{\"schema\": {found:?}}}");
         match load_from_str(&doc) {
             Err(LoadError::UnsupportedVersion { found: f, .. }) => assert_eq!(f, found),
@@ -153,7 +203,16 @@ fn a_version_string_that_is_not_exactly_the_supported_one_is_refused() {
 
 #[test]
 fn a_non_string_or_missing_schema_field_is_an_invalid_document() {
-    for doc in ["{}", "{\"schema\": 1}", "[1]", "\"aideos.render/1\"", "null"] {
-        assert!(matches!(load_from_str(doc), Err(LoadError::Invalid(_))), "{doc}");
+    for doc in [
+        "{}",
+        "{\"schema\": 1}",
+        "[1]",
+        "\"aideos.render/1\"",
+        "null",
+    ] {
+        assert!(
+            matches!(load_from_str(doc), Err(LoadError::Invalid(_))),
+            "{doc}"
+        );
     }
 }

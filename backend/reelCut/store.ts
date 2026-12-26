@@ -6,10 +6,10 @@
 import fs from "node:fs";
 import { prepareSoundtrack } from "../soundtrack";
 import path from "node:path";
-import { parseFilm, type Film } from "../../src/dl/schema";
+import { keepEffectRules, parseFilm, type Film } from "../../src/dl/schema";
 import { resolvePackageDir } from "../videoPackageLoader";
 import { DELIVERY_CONFIG, deliveryTimeline, type DeliveryConfig, type DeliveryFormat } from "../../src/dl/delivery";
-import { filmFileRevision, replaceFilmFile } from "../pipeline/filmStore";
+import { filmFileRevision, readStoredFilm, replaceFilmFile } from "../pipeline/filmStore";
 import { FILMS_DIR, filmModule } from "../pipeline/generatedFiles";
 import { ProductionError } from "../pipeline/types";
 import { parseReelBudget, type ReelBudget } from "./schema";
@@ -40,7 +40,8 @@ export function readStoredReel(slug: string): { film: Film; rev: string } | null
 
 // Writes only the derived reel manifest and shadow, without mutating the long owner record. With `baseRev`, a Short that has changed since is not overwritten.
 export function writeReelFilm(slug: string, film: Film, baseRev?: string): Film {
-  const validated = parseFilm(prepareSoundtrack(parseFilm(film)));
+  // The Short is scored from the long film, so its effects play the same way.
+  const validated = parseFilm(keepEffectRules(prepareSoundtrack(parseFilm(film)), readStoredFilm(slug)?.film));
   if (validated.id !== slug) throw new Error(`reel film id must be ${slug}`);
   const dir = path.join(resolvePackageDir(slug), "reel");
   const file = path.join(dir, "film.json");
@@ -48,6 +49,11 @@ export function writeReelFilm(slug: string, film: Film, baseRev?: string): Film 
   fs.mkdirSync(FILMS_DIR, { recursive: true });
   fs.writeFileSync(path.join(FILMS_DIR, `${slug}.reel.ts`), filmModule(validated));
   return validated;
+}
+
+// Reads the derived reel film of a package, or null when it has none.
+export function readReelFilm(slug: string): Film | null {
+  return readStoredReel(slug)?.film ?? null;
 }
 
 // Names each format's authoritative inputs and resolved look-plan provenance, using the long words and long plan for an identity reel.

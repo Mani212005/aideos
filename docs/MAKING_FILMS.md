@@ -110,7 +110,7 @@ A channel rule wins over a setting here, and the run says so. `narrator` is the 
 
 A new film may stand on any ground somebody chose, also a flat one. An agent that picks a ground without texture writes one line why; without it the design check gives advice and the film goes on. When the owner asks for a plain ground, nobody writes a reason: save it for one film with `aideos vision <film> --ground plain`, or for a channel with a rule that sets `background=plain`. Export refuses a ground nobody chose and one that paints nothing. A film started before 2026-12-25, and one set to `"textured"`, needs texture you can see.
 
-The end card's words and handle are in `aideos.config.json`. Change them before you publish: they name this project's own channel.
+The end card's words are in `aideos.config.json`. Its handle is [the channel's](CHANNELS.md#the-handle-on-the-end-card).
 
 ## Cinema films
 
@@ -155,8 +155,13 @@ Point an agent at `aideos mcp` (stdio). The Studio can also run Claude Code, Cod
 | `aideos_look_brief`, `aideos_look_check` | the look plan |
 | `aideos_design_brief`, `aideos_design_build`, `aideos_design_check` | the design |
 | `aideos_read_file`, `aideos_write_file` | the look, the design and the artwork of a film |
-| `aideos_frame_stills` | see the film as pictures |
 | `aideos_edit_film` | change a film in plain words |
 | `aideos_add_clip`, `aideos_add_picture`, `aideos_pin_take` | hand over media the agent made ([your own material](USER_ASSETS.md)) |
 
 The Studio, the command line and agents may write the same film at once. A write based on an old version is refused with `stale_revision` instead of erasing the newer one.
+
+## Your edits stay
+
+`aideos design build` and a new run make the film again from its script and design. What was changed in the film since then goes back in, and the answer names what was kept. If the script or the design now changes the same thing, nothing is written, and the message shows both versions. New artwork does not fit a film that was cut in the Studio: undo the cut, build again, and then make the cut once more.
+
+A film from before this was recorded has no such memory. Its first rebuild keeps the title, the lines and the timing. A changed picture or heading looks like the old design there, so the new design replaces it: the message names everything it replaced, and the film as it was is kept in `design/before-rebuild.json`.

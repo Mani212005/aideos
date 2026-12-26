@@ -11,7 +11,7 @@ import path from "node:path";
 import { z } from "zod";
 import { NO_CHANNEL, VISION_QUESTIONS, VOICE_ANSWERS, YOU_DECIDE, parseVisionAnswers, questionList, visionAnswersSchema, type VisionAnswers } from "../../src/vision";
 import { listChannelProfiles } from "../channels/store";
-import { writeJsonAtomic } from "../designSpec/buildRecord";
+import { writeJsonAtomic } from "../fsAtomic";
 import { errorMessage, isFileNotFound } from "../fsErrors";
 import { FILM_ID, hasFilm, packageDir } from "../pipeline/filmStore";
 import { ProductionError } from "../pipeline/types";
