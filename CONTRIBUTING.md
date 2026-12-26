@@ -59,7 +59,7 @@ Run the native Rust tests when changing `native/`. Two footage tests compare exa
 cargo test --locked --manifest-path native/Cargo.toml
 ```
 
-Run the full local CI command list (same commands GitHub Actions runs):
+List every command GitHub Actions runs for a pull request (`bun run ci` runs them all):
 
 ```bash
 bun run ci -- --list

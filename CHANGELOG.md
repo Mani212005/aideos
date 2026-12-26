@@ -9,6 +9,7 @@ This file is generated from Conventional Commit titles by `git-cliff`; do not ed
 
 ### Features
 
+- **vision**: Ask the owner what a new film should be before anything is planned (#495)
 - **studio**: Cut on the beat of the music, off by default (#482)
 - **toolbox**: List every creative tool from the code that defines it (#492)
 - **hosting**: Serve the hosted Studio from Cloudflare instead of Vercel (#465)
@@ -254,6 +255,7 @@ This file is generated from Conventional Commit titles by `git-cliff`; do not ed
 
 ### Documentation
 
+- A clean front door for people who find this repository (#519)
 - One short film guide, and an AGENTS.md that is only for developers (#496)
 - **review**: Correct the cut counts after calibration (#473)
 - Add stage 0 playbook for a same-day topical Short (#365)
@@ -272,6 +274,7 @@ This file is generated from Conventional Commit titles by `git-cliff`; do not ed
 
 ### Testing
 
+- Remove or repair tests that stay green when the code is broken (#507)
 - Remove mutation-proven tests and assertions that cannot fail (#481)
 - **backend**: Replace wall-clock sleeps with fake clocks and readiness signals (#401)
 - **backend**: Freeze Remotion parity goldens as native goldens and drop the legacy CI job (#396)
