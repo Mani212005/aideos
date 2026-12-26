@@ -1,4 +1,4 @@
-// File Description: Reads container and stream facts from a media file by running ffprobe, so the encoder can verify what it produced and the audio mixer can learn a source's channel layout.
+// File Description: Reads stream facts from a media file by running ffprobe, so the encoder can verify what it produced and the audio mixer can learn a source's channel layout.
 // Inputs and outputs: a media file path -> MediaFacts (per-stream codec, pixel format, range, colour tags, size, rate, channels, duration).
 // Used by: src/encode.rs (hardware backend conformance check), src/audio.rs (source channels), tests/encode.rs.
 
@@ -32,11 +32,9 @@ pub struct StreamFacts {
     pub duration_sec: Option<f64>,
 }
 
-/// The container and its streams.
+/// The media streams.
 #[derive(Clone, Debug, Default, Serialize)]
 pub struct MediaFacts {
-    pub format_name: String,
-    pub duration_sec: Option<f64>,
     pub streams: Vec<StreamFacts>,
 }
 
@@ -140,14 +138,7 @@ pub(crate) fn probe_cancellable(
 ) -> Result<Option<MediaFacts>, String> {
     let mut command = Command::new(ffprobe);
     command
-        .args([
-            "-v",
-            "error",
-            "-show_streams",
-            "-show_format",
-            "-of",
-            "json",
-        ])
+        .args(["-v", "error", "-show_streams", "-of", "json"])
         .arg(path);
     let Some(output) = command_output(&mut command, cancel)
         .map_err(|e| format!("cannot run {}: {e}", ffprobe.display()))?
@@ -188,9 +179,5 @@ pub(crate) fn probe_cancellable(
                 .collect()
         })
         .unwrap_or_default();
-    Ok(Some(MediaFacts {
-        format_name: text(&doc["format"], "format_name").unwrap_or_default(),
-        duration_sec: number(&doc["format"], "duration"),
-        streams,
-    }))
+    Ok(Some(MediaFacts { streams }))
 }
