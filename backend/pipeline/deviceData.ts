@@ -1,18 +1,18 @@
 /**
  * File Description: Model-authored data for the design stage's chart devices.
- * Jev picks what kind of chart a beat gets; this module has a text model write that chart's
- * contents (the tokens, the bars, the axis names) from the beat's own narration, in one batched
- * request per film, and then checks every authored block before it can reach the screen: it must
- * parse against the film schema, and every word and number it shows must come from what the beat
- * says. A block that fails is dropped and the beat keeps its text card, so a film never shows
- * made-up data - there are no canned stand-ins.
+ * The shot-visual heuristic picks what kind of chart a beat gets; this module has a text model
+ * write that chart's contents (the tokens, the bars, the axis names) from the beat's own
+ * narration, in one batched request per film, and then checks every authored block before it can
+ * reach the screen: it must parse against the film schema, and every word and number it shows
+ * must come from what the beat says. A block that fails is dropped and the beat keeps its text
+ * card, so a film never shows made-up data - there are no canned stand-ins.
  * Inputs and outputs: chart beat narration and device type -> structured chart datasets.
  * Used by: backend/pipeline/design.ts.
  */
 
 import { generateText, isGoogleAiConfigured } from "../modelClient";
 import { blockSchema, type Block } from "../../src/dl/schema";
-import { SHOT_COMPLEX_VISUALS, type ShotVisual } from "../jev";
+import { SHOT_COMPLEX_VISUALS, type ShotVisual } from "../shotVisualHeuristic";
 import { numbersIn } from "../shotVisualCues";
 
 /** Chart devices whose contents are authored (StatCounter is read straight from the narration). */

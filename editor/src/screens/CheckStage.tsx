@@ -1,5 +1,5 @@
 /**
- * File Description: Check lens for Aideos Studio. One answer to "can this film go out": the state of the film (Draft, Fail, Pass, Old, OK), the 6 hard gates and the reviewer score against the 9.0 bar from acceptance.json, a fix list, and Export in the same lens (Export, Start, Cancel, Download). It replaces the Review charts, the Critique studio and the Export dialog. The fix list holds what refuses an export (footage, a hidden visual lane, missing music, sound effects or end card) and what a director can still fix (no voice, failed gates), so Export and the list never disagree.
+ * File Description: Check lens for Aideos Studio. One answer to "can this film go out": the state of the film (Draft, Fail, Pass, Old, OK), the measured safety gates and advisory judge status from acceptance.json, a fix list, and Export in the same lens (Export, Start, Cancel, Download). It replaces the Review charts, the Critique studio and the Export dialog. The fix list holds what refuses an export (footage, a hidden visual lane, missing music, sound effects or end card) and what a director can still fix (no voice, failed gates), so Export and the list never disagree.
  * Inputs and outputs: film, film on screen, format, validation and the export job -> the Check lens with the gate list, fix list and Export controls.
  * Used by: editor/src/App.tsx.
  */
@@ -102,12 +102,11 @@ function verdictHint(view: CheckView): string {
       return "Film changed. Check again.";
     case "fail":
       if (failed > 0) return "Gates fail.";
-      if (view.reviewerGatesFail) return "Reviewer gate fails.";
-      return `Score ${view.score.text}. Bar ${view.score.bar}.`;
+      return "Check failed.";
     case "pass":
-      return view.score.text ? `Gates and score pass. Score ${view.score.text}.` : "Gates pass.";
+      return "Measured gates pass.";
     case "ok":
-      return view.score.text ? `Accepted. Score ${view.score.text}.` : "Accepted.";
+      return "Accepted.";
   }
 }
 
@@ -204,11 +203,11 @@ export function CheckStage({ film, renderFilm, format, durationInFrames, validat
                   </li>
                 ))}
                 {view ? (
-                  <li className="flex items-center gap-3 border-b border-line px-panel py-2 last:border-b-0" data-testid="check-score">
-                    <span className={cn("h-2 w-2 shrink-0 rounded-full", RESULT_DOT[view.score.result])} aria-hidden />
-                    <span className="font-sans text-sm text-ink">Score</span>
-                    <span className={cn("ml-auto font-mono text-xs", RESULT_TEXT_CLASS[view.score.result])}>
-                      {view.score.text ? `${view.score.text} (bar ${view.score.bar})` : `Not run (bar ${view.score.bar})`}
+                  <li className="flex items-center gap-3 border-b border-line px-panel py-2 last:border-b-0" data-testid="check-judge">
+                    <span className={cn("h-2 w-2 shrink-0 rounded-full", RESULT_DOT.none)} aria-hidden />
+                    <span className="font-sans text-sm text-ink">Judge</span>
+                    <span className={cn("ml-auto font-mono text-xs", RESULT_TEXT_CLASS.none)}>
+                      {view.judge.status === "judged" ? "Judged (advisory)" : "Not judged"}
                     </span>
                   </li>
                 ) : null}

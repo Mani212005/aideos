@@ -6,7 +6,7 @@
  * and the playing length of any audio or video file (`probeDuration`), even one whose container states none.
  * Inputs and outputs: media file path (+ countFrames option) -> VideoFacts, or a clip path -> FrameTimes, or a media path -> seconds; throws a clear
  * error when the file, ffprobe, a video stream or a duration is missing.
- * Used by: backend/review/media.ts (aideos review, all-check, study), backend/journeys/harness.ts, backend/geminiReview/facts.ts, backend/nativeRenderer.ts (probeFootage), backend/assets/ (probeMedia: the intake of user assets), editor/vite.config.ts (probeDuration: media upload and voiceover).
+ * Used by: backend/review/media.ts (aideos review, all-check, study), backend/journeys/harness.ts, backend/nativeRenderer.ts (probeFootage), backend/assets/ (probeMedia: the intake of user assets), editor/vite.config.ts (probeDuration: media upload and voiceover).
  */
 
 

@@ -46,7 +46,6 @@ export const LOCK_FILE = "lock.json";
 /** A lock with no pane yet is the launcher still starting: trusted this long. */
 const STARTING_GRACE_MS = 120_000;
 
-// Path of a video's lock file.
 export function lockPath(slug: string): string {
   return path.join(allCheckDir(slug), LOCK_FILE);
 }
@@ -135,7 +134,6 @@ export function readOwnedWorkspace(slug: string): HerdrLocation | null {
   }
 }
 
-// Releases a video's lock.
 export function releaseLock(slug: string): void {
   fs.rmSync(lockPath(slug), { force: true });
 }

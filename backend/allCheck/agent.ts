@@ -52,7 +52,7 @@ export function resolveAgent({ flag, modelFlag, allowForbiddenModel, config, ori
     if (err instanceof AideosConfigError) throw new AllCheckError(err.message);
     throw err;
   }
-  const { generation, reviewer, forbiddenGenerationModels } = cfg.videoModels;
+  const { generation, forbiddenGenerationModels } = cfg.videoModels;
   const originAgent = origin && isLaunchable(origin.agent) ? origin.agent : undefined;
   const agent: AgentName | undefined = flag ?? originAgent ?? generation?.agent;
   if (!agent) {
@@ -64,16 +64,14 @@ export function resolveAgent({ flag, modelFlag, allowForbiddenModel, config, ori
     );
   }
   const fromOrigin = origin && origin.agent === agent ? origin.model : null;
-  // The reviewer model is a last resort for agy only: never the agent's own default, which may be gemini-3.1-pro.
   const model =
     modelFlag?.trim() ||
     fromOrigin ||
     (generation && agent === generation.agent ? generation.model : "") ||
-    (agent === reviewer.agent ? reviewer.model : "") ||
     null;
   if (!model && agent === "agy") throw new AllCheckError(`no model is known for the agy agent: pass --model <id>`);
 
-  const hit = model ? forbiddenGenerationMatch(model, { generation, reviewer, forbiddenGenerationModels }) : undefined;
+  const hit = model ? forbiddenGenerationMatch(model, { generation, forbiddenGenerationModels }) : undefined;
   let note: string | undefined;
   if (hit) {
     if (!allowForbiddenModel) {

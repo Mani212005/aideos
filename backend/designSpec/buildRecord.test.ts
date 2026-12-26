@@ -69,7 +69,7 @@ async function designWithFakeAgent(
   delete process.env.NODE_TEST_CONTEXT;
   try {
     const design = designFilm(ID, {
-      mode: "inline", judge: false, pollMs, agentTimeoutMs: timeoutMs,
+      mode: "inline", pollMs, agentTimeoutMs: timeoutMs,
       onProgress: (message) => {
         if (message.startsWith("design task delivered")) notifyPolling();
       },

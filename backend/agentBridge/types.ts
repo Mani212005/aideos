@@ -16,8 +16,7 @@ export type AgentEventType =
   | "produce_film"
   | "canvas_updated"
   | "design_film"
-  | "reel_cut"
-  | "frame_review";
+  | "reel_cut";
 
 export type AgentTaskStatus =
   | "pending"

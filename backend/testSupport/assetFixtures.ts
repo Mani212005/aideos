@@ -18,11 +18,11 @@ export interface ClipSpec {
   quadrants?: boolean;
   pixFmt?: string;
   /** "libx264" (default) or "ffv1" (which allows odd sizes and 4:4:4). */
-  codec?: "libx264" | "ffv1" | "mpeg4";
+  codec?: "libx264" | "ffv1";
   /** The container file extension (default mp4). */
   ext?: string;
   /** Colour tags as ffmpeg's flags name them. */
-  tags?: { colorspace?: string; primaries?: string; trc?: string; range?: string };
+  tags?: { colorspace?: string; primaries?: string; trc?: string };
   /** A sample aspect ratio such as "4/3". */
   sar?: string;
   sound?: boolean;
@@ -64,7 +64,7 @@ export function makeClip(dir: string, name: string, spec: ClipSpec = {}): string
   if (spec.interlaced) filters.push("interlace=scan=tff");
   const tags = spec.tags ?? {};
   // ffmpeg 7 and later take the colour tags from the frames, not from the output options below.
-  const frameTags = [["colorspace", tags.colorspace], ["color_primaries", tags.primaries], ["color_trc", tags.trc], ["range", tags.range]].filter(([, value]) => value);
+  const frameTags = [["colorspace", tags.colorspace], ["color_primaries", tags.primaries], ["color_trc", tags.trc]].filter(([, value]) => value);
   if (frameTags.length) filters.push(`format=${spec.pixFmt ?? "yuv420p"}`, `setparams=${frameTags.map((pair) => pair.join("=")).join(":")}`);
   const codec = spec.codec ?? "libx264";
   const args = ["-f", "lavfi", "-i", source({ size, seconds, rate, quadrants: spec.quadrants ?? false })];
@@ -76,7 +76,6 @@ export function makeClip(dir: string, name: string, spec: ClipSpec = {}): string
   if (tags.colorspace) args.push("-colorspace", tags.colorspace);
   if (tags.primaries) args.push("-color_primaries", tags.primaries);
   if (tags.trc) args.push("-color_trc", tags.trc);
-  if (tags.range) args.push("-color_range", tags.range);
   if (spec.vfr || spec.startSec) args.push(...passthroughFrames());
   if (spec.sound) args.push("-c:a", spec.ext === "mkv" ? "pcm_s16le" : "aac", "-shortest");
   args.push(out);
@@ -113,10 +112,10 @@ export function setDisplayRotation(file: string, clockwise: 90 | 180 | 270): str
   return out;
 }
 
-/** Writes a PNG with a transparent quadrant (RGBA) of the given size and returns its path. */
-export function makeTransparentPng(dir: string, name: string, size: [number, number] = [64, 48]): string {
+/** Writes a PNG with a transparent quadrant (RGBA, 64 x 48) and returns its path. */
+export function makeTransparentPng(dir: string, name: string): string {
   const out = path.join(dir, `${name}.png`);
-  ffmpeg(["-f", "lavfi", "-i", `color=c=red@0.5:s=${size[0]}x${size[1]},format=rgba`, "-frames:v", "1", "-update", "1", out]);
+  ffmpeg(["-f", "lavfi", "-i", "color=c=red@0.5:s=64x48,format=rgba", "-frames:v", "1", "-update", "1", out]);
   return out;
 }
 
@@ -124,9 +123,9 @@ export function makeTransparentPng(dir: string, name: string, size: [number, num
  * Writes a JPEG of the quadrant picture whose EXIF block says it must be shown with `orientation` (1 to 8), the way a phone
  * stores an upright photo it took held sideways: the pixels are as stored, the tag asks for the turn.
  */
-export function makeJpegWithOrientation(dir: string, name: string, orientation: number, size: [number, number] = [96, 64]): string {
+export function makeJpegWithOrientation(dir: string, name: string, orientation: number): string {
   const plain = path.join(dir, `${name}-plain.jpg`);
-  ffmpeg(["-f", "lavfi", "-i", source({ size, seconds: 1, rate: 1, quadrants: true }), "-frames:v", "1", "-pix_fmt", "yuvj420p", "-update", "1", plain]);
+  ffmpeg(["-f", "lavfi", "-i", source({ size: [96, 64], seconds: 1, rate: 1, quadrants: true }), "-frames:v", "1", "-pix_fmt", "yuvj420p", "-update", "1", plain]);
   const jpeg = fs.readFileSync(plain);
   // A little-endian TIFF block with one entry: tag 0x0112 (orientation), type SHORT, count 1, the value.
   const tiff = Buffer.alloc(8 + 2 + 12 + 4);
@@ -179,7 +178,6 @@ export interface IntakeForm {
   spec: ClipSpec;
   rotate?: 90 | 180 | 270;
   expected: [number, number];
-  sound?: boolean;
 }
 
 /** The source forms of the intake contract (rotation, HDR, variable frame rate, sound, odd size, non-square pixels, late start, range and colour, size). */
@@ -191,7 +189,7 @@ export const INTAKE_FORMS: IntakeForm[] = [
   { name: "an HDR (PQ, BT.2020, 10-bit) clip", spec: { size: [160, 90], pixFmt: "yuv420p10le", tags: { colorspace: "bt2020nc", primaries: "bt2020", trc: "smpte2084" } }, expected: [160, 90] },
   { name: "an HLG clip", spec: { size: [160, 90], pixFmt: "yuv420p10le", tags: { colorspace: "bt2020nc", primaries: "bt2020", trc: "arib-std-b67" } }, expected: [160, 90] },
   { name: "a variable frame rate clip", spec: { size: [160, 90], rate: 25, seconds: 3, vfr: true }, expected: [160, 90] },
-  { name: "a clip with a sound track", spec: { size: [160, 90], sound: true }, expected: [160, 90], sound: true },
+  { name: "a clip with a sound track", spec: { size: [160, 90], sound: true }, expected: [160, 90] },
   { name: "a clip with an odd size (161 x 91, 4:4:4)", spec: { size: [161, 91], codec: "ffv1", pixFmt: "yuv444p", ext: "mkv" }, expected: [162, 92] },
   { name: "a clip with non-square pixels (120 x 90 at 4:3)", spec: { size: [120, 90], sar: "4/3" }, expected: [160, 90] },
   { name: "a clip whose first frame is 1.5 s into the timeline", spec: { size: [160, 90], startSec: 1.5 }, expected: [160, 90] },
