@@ -1,7 +1,7 @@
 /**
  * File Description: Says whether a film's narration is what the owner recorded in the Voice Booth, so nothing replaces it by accident.
  * Inputs and outputs: a film package folder -> the id of the recorded take voiceover.wav came from, or undefined.
- * Used by: backend/preview/voiceBoothRoutes.ts (sameBytes) and backend/pipeline/run.ts.
+ * Used by: backend/preview/voiceBoothRoutes.ts (sameBytes), backend/pipeline/run.ts and backend/designCheck/designCheck.ts.
  */
 
 import fs from "node:fs";

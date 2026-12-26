@@ -442,10 +442,6 @@ export function createSqliteQueue(file: string, options: QueueOptions = {}): Tas
       return tx(() => releaseParkedTx(now()));
     },
 
-    async reclaimExpired(): Promise<number> {
-      return tx(() => reclaimExpiredTx(now()));
-    },
-
     async metrics(): Promise<QueueMetrics> {
       const at = now();
       const depth: Record<TaskState, number> = { parked: 0, queued: 0, leased: 0, done: 0, dead: 0 };

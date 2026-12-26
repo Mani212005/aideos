@@ -216,8 +216,8 @@ test("every brief a film is written, planned, designed or shot from holds the fi
   try {
     const briefs: Record<string, string> = {
       script: buildDirectorSystemInstruction(),
-      "script without a spoken ask": buildDirectorSystemInstruction(false),
-      "script for fixed shot times": buildDirectorSystemInstruction(true, 4),
+      "script without a spoken ask": buildDirectorSystemInstruction({ cta: "off" }),
+      "script for fixed shot times": buildDirectorSystemInstruction({}, 4),
       "canvas look": renderLookBrief(film, []),
       "cinema look": renderLookBrief({ ...film, direction: "cinema" }, []),
       design: renderDesignBrief(film),
