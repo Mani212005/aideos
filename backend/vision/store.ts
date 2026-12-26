@@ -112,7 +112,7 @@ export function voiceForVision(vision: FilmVision | undefined, { named, fromChan
       return speaker("vcd");
     case "other-voice": {
       const other = speaker();
-      if (!other.backend || other.backend === "vcd") throw refuse("they chose another computer voice. Name it with --tts kokoro, google or say.");
+      if (!other.backend || other.backend === "vcd") throw refuse("they chose another computer voice. Name it with --tts kokoro or say.");
       return other;
     }
     case "own-recording":

@@ -243,7 +243,7 @@ export function createMcpServer(options: McpServerOptions = {}): McpServer {
         brollMaxClips: z.number().int().min(0).max(12).optional().describe("Cap on generated b-roll clips. Defaults to 4."),
         brollSeconds: z.number().min(3).max(12).optional().describe("Length of each b-roll clip in seconds. Defaults to 8."),
         ttsBackend: z
-          .enum(["vcd", "kokoro", "google", "say", "tone"])
+          .enum(["vcd", "kokoro", "say", "tone"])
           .optional()
           .describe("Pin the speech synthesizer. Defaults to vcd (My voice, the local cloned voice and the voice of choice); use another only with the captain's word."),
         voice: z.string().optional().describe("Voice id for the chosen synthesizer (for example an enrolled vcd voice_... id or Kokoro af_heart)."),

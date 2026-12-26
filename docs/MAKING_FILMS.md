@@ -80,7 +80,7 @@ export AIDEOS_ALLOW_OTHER_VOICE=1
 aideos film --script-file script.md --title "My film" --slug my-film --tts kokoro
 ```
 
-`google` and macOS `say` work the same way. `tone` is a silent placeholder for tests.
+macOS `say` works the same way. `tone` is a silent placeholder for tests.
 
 After narration the final sound is checked. No sentence may hold a gap over 0.35 s. Then the computer listens to it: every line of the script must be said once and in full, and names must be said correctly. A line fails only when a second listen agrees. A clean-up of the voice runs before them. Both outside tools are yours to install or to switch off; a run stops and says so when one is missing:
 

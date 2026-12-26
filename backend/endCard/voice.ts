@@ -27,7 +27,7 @@ import { changeFilm, readFilm } from "../pipeline/filmStore";
 /** Folder inside a package holding the spoken line. */
 export const END_CARD_DIR = "endcard";
 const RECORD_FILE = "line.json";
-const TTS_BACKENDS: TtsBackendName[] = ["vcd", "kokoro", "google", "say", "tone"];
+const TTS_BACKENDS: TtsBackendName[] = ["vcd", "kokoro", "say", "tone"];
 
 /** Reassemble cached lines mastered before short narration had dynamic peak limiting. */
 const END_CARD_MASTER_VERSION = 2;

@@ -10,7 +10,7 @@
 
 /** Default per-operation budgets (ms) for the external services that have no budget of their own. */
 export const HTTP_DEADLINES = {
-  /** One speech-provider synthesis request (Deepgram Aura or Google Cloud TTS), per text chunk. */
+  /** One speech-provider synthesis request (Deepgram Aura), per text chunk. */
   speechRequestMs: 60_000,
   /** All chunks of one speech-provider attempt; a stalled provider then fails over to the next one. */
   speechProviderMs: 5 * 60_000,

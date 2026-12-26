@@ -22,6 +22,7 @@ import { renderDesignBrief } from "../designSpec/brief";
 import { filmGuide } from "../filmGuide";
 import { renderLookBrief } from "../lookPlan/brief";
 import { parseFilm } from "../../src/dl/schema";
+import { screenplayCaller } from "../aideosConfig";
 import { installVoiceOfChoiceForTests } from "../testSupport/fakeVcd";
 
 // Narrate in the voice of choice (the owner voice) through the deterministic fake voice service, even when this file runs alone.
@@ -126,18 +127,26 @@ test("draftScreenplay: an empty prompt is rejected before the generator is ever 
   assert.equal(called, false);
 });
 
-test("draftScreenplay: with no generator injected and no cloud key configured, fails clearly rather than silently stubbing a film", async () => {
-  const originalGemini = process.env.GEMINI_API_KEY;
-  const originalGoogle = process.env.GOOGLE_API_KEY;
-  delete process.env.GEMINI_API_KEY;
-  delete process.env.GOOGLE_API_KEY;
-
+test("draftScreenplay: with no generator injected and no writer that can run, fails clearly rather than silently stubbing a film", async () => {
+  const original = process.env.AIDEOS_AGENT;
+  process.env.AIDEOS_AGENT = "codex";
   try {
-    await assert.rejects(() => draftScreenplay("Unconfigured Case"), /GEMINI_API_KEY|GOOGLE_API_KEY/);
+    await assert.rejects(() => draftScreenplay("Unconfigured Case"), /with Claude Code, and this is codex[^]*aideos film --script-file/);
   } finally {
-    if (originalGemini) process.env.GEMINI_API_KEY = originalGemini;
-    if (originalGoogle) process.env.GOOGLE_API_KEY = originalGoogle;
+    if (original === undefined) delete process.env.AIDEOS_AGENT; else process.env.AIDEOS_AGENT = original;
   }
+});
+
+test("the screenplay is written by Claude Code, on the session's model or its own default, with no key", async () => {
+  const calls: string[][] = [];
+  const runner = async (command: string, args: string[]) => { calls.push([command, ...args]); return screenplayFor("Coding agent"); };
+  for (const session of [{ agent: "claude", model: "claude-opus-5-5" }, null]) {
+    const drafted = await draftScreenplay("Coding agent", { writer: screenplayCaller(session, runner) });
+    assert.equal(drafted.attempts, 1);
+  }
+  assert.ok(calls.every(([command]) => command === "claude"));
+  assert.equal(calls[0][calls[0].indexOf("--model") + 1], "claude-opus-5-5");
+  assert.ok(!calls[1].includes("--model"), "a plain terminal leaves the model to Claude Code");
 });
 
 // End-to-end: a prompt drafted by an injected director produces a real, verified package through
@@ -244,19 +253,13 @@ test("the guide is never silently left out: a missing or empty file stops the ru
 test("a resumed film whose ask is switched off is not told to ask for anything", async () => {
   const slug = `director-resume-${Date.now().toString(36)}`;
   const state = { slug, title: "Resumed", updatedAt: new Date().toISOString(), stages: [], brollClips: [], outputs: [], production: { cta: "off" as const } };
-  const realFetch = globalThis.fetch;
-  const realKey = process.env.GEMINI_API_KEY;
   // The writer's instructions, as they leave for the model.
   const instructionsFor = async (request: { resume?: boolean; production?: { cta: "on" } }): Promise<string> => {
     let sent = "";
-    globalThis.fetch = async (input, init) => {
-      sent = input instanceof Request ? await input.text() : String(init?.body);
-      return new Response(JSON.stringify({ error: { code: 400, message: "stop here" } }), { status: 400 });
-    };
-    await assert.rejects(() => runDirector({ prompt: "Resumed", slug, ...request }, () => undefined));
+    const writer = async (_prompt: string, system: string): Promise<string> => { sent = system; throw new Error("stop here"); };
+    await assert.rejects(() => runDirector({ prompt: "Resumed", slug, writer, ...request }, () => undefined), /stop here/);
     return sent;
   };
-  process.env.GEMINI_API_KEY = "test-key";
   try {
     saveRunState(state);
     const ask = /asks the viewer to do/;
@@ -264,8 +267,6 @@ test("a resumed film whose ask is switched off is not told to ask for anything",
     assert.match(await instructionsFor({ resume: false }), ask);
     assert.match(await instructionsFor({ production: { cta: "on" } }), ask);
   } finally {
-    globalThis.fetch = realFetch;
-    if (realKey === undefined) delete process.env.GEMINI_API_KEY; else process.env.GEMINI_API_KEY = realKey;
     fs.rmSync(path.join(VIDEOS_DIR, slug), { recursive: true, force: true });
   }
 });

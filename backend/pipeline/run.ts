@@ -14,7 +14,7 @@
 import { environment } from "../env";
 
 import { stageSegments, storyRanges } from "../stageTimeline";
-import { designFilm, planFilmLook } from "../designSpec/designer";
+import { designFilm, planFilmLook, serverDesignCaller } from "../designSpec/designer";
 import { prepareDefaultSoundtrack } from "../defaultSoundtrack";
 import { setBeatCuts, wantsBeatCuts, withoutBeatTiming } from "../beatTiming/record";
 import { buildDesign, designDir, formatBuildStatus, readCheckedLookPlan } from "../designSpec/build";
@@ -47,7 +47,6 @@ import { parseClaudeScript, plainTextToTaggedScript, readScriptSettings } from "
 import { createEngine } from "../engine";
 import { traceBus } from "../agentBridge";
 import { compileFilmFromScreenplayAsync, flattenScreenplay, FOOTAGE_HEADROOM_SEC, type FootageRequest } from "./design";
-import { defaultDeviceCaller } from "./deviceData";
 import { writeVisualChoices } from "./visualChoices";
 import {
   ROOT,
@@ -791,7 +790,7 @@ export async function runProduction(
         const compiled = await compileFilmFromScreenplayAsync(script, narrationSegments, shotDurations, {
           ...compileOptions,
           ...(look ? { lookPlan: look } : {}),
-          deviceCaller: request.deviceCaller !== undefined ? request.deviceCaller : environment.NODE_TEST_CONTEXT ? null : await defaultDeviceCaller(),
+          deviceCaller: request.deviceCaller !== undefined ? request.deviceCaller : mode !== "server" || environment.NODE_TEST_CONTEXT ? null : await serverDesignCaller(slug),
         });
         remake("design", compiled.film);
         // Every new compile becomes the build's base. A stale first-build snapshot must never

@@ -121,7 +121,7 @@ export interface ProductionRequest {
   designLlmCaller?: DesignLlmCaller | null;
   /** Renderer-independent visual judgment injection. */
   designJudgeRunner?: DesignJudgeRunner;
-  /** Writes chart contents from the narration; defaults to Gemini when configured, null for none. */
+  /** Writes chart contents from the narration; defaults to the server model in server design mode, null for none. */
   deviceCaller?: import("./deviceData").DeviceLlmCaller | null;
 }
 
