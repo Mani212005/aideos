@@ -1,7 +1,7 @@
 /**
  * File Description: What the Studio calls a scene: its number in the film and the first words spoken in it. A stored id such as "beat-07" stays the key in the film and is never shown.
  * Inputs and outputs: a film and the stored id of a scene -> "Scene 7", or "7. The username was SolidGoldMagikarp".
- * Used by: editor/src/components/{TimelineEditor,DesignView,LookScene}.tsx.
+ * Used by: editor/src/components/{TimelineEditor,ClipInspector,DesignView,LookScene}.tsx.
  */
 
 import type { Film } from "../../../src/dl/schema";

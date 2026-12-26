@@ -13,16 +13,17 @@ import { produceAudioPipeline, type ProduceAudioResult } from "../audio";
 import { readNarrationVoice, type LineSynthesizer } from "../endCard/voice";
 import { checkFilmDesign, narratorContext, MAX_CAMERA_PAN_ACCEL_WIDTHS, MAX_CAMERA_PAN_WIDTHS, MAX_CAMERA_ZOOM_STEP, type DesignFinding } from "../designCheck/designCheck";
 import { checkDesignAgainstLook, resolveDesignCharacters } from "../designSpec/build";
-import { compileDesign, narrationTimingForFilm } from "../designSpec/compile";
+import { compileDesign } from "../designSpec/compile";
 import type { TimedWord } from "../pcm";
 import { resolveCue } from "../designSpec/cues";
 import { resolveSoundtrack } from "../designSpec/soundtrack";
 import { prepareDefaultSoundtrack } from "../defaultSoundtrack";
+import { applyBeatTiming, setBeatCuts, wantsBeatCuts, withoutBeatTiming } from "../beatTiming/apply";
 import { designSpecSchema, type DesignSpec } from "../designSpec/spec";
 import { resolvePinnedPictures } from "../pictures/cache";
 import { prepareExhibitDesign } from "../designSpec/exhibits";
 import { lookPlanSchema, type LookPlan } from "../lookPlan/schema";
-import { createCues } from "../sceneKit/timing";
+import { createCues, narrationTimingForFilm } from "../sceneKit/timing";
 import { ProductionError } from "../pipeline/types";
 import { writeJsonAtomic } from "../designSpec/buildRecord";
 import { renumberReelChapters } from "./chapters";
@@ -240,12 +241,19 @@ export function compileReel(input: {
 // Validates, narrates with the long's recorded voice, compiles and measures one candidate without trimming.
 export async function buildReel(slug: string, options: { synthesize?: LineSynthesizer; onProgress?: (message: string) => void } = {}): Promise<Film> {
   const pkg = reelPackageDir(slug);
-  const long = parseFilm(JSON.parse(fs.readFileSync(path.join(pkg, "film.json"), "utf8")));
+  // The reel has its own music and its own cuts, so it starts from the long film before its cuts met the beat.
+  const long = withoutBeatTiming(parseFilm(JSON.parse(fs.readFileSync(path.join(pkg, "film.json"), "utf8"))));
   const delivered = deliveryTimeline(long, "reel");
   const mode = delivered.totalFrames / long.fps <= DELIVERY_CONFIG.reel.maxSec ? "identity" : "cut";
   const status: ReelBuildStatus = { state: "failed", mode, fingerprint: reelSourceFingerprint(slug), at: new Date().toISOString(), errors: [], findings: [] };
   try {
     if (mode === "identity") {
+      // With music the owner chose, such a Short plays the long film itself (reelForRender); only the timing of its cuts is its own.
+      if (long.soundtrack?.sections.length && !long.soundtrack.defaultScore && wantsBeatCuts(long)) {
+        const film = writeReelFilm(slug, await applyBeatTiming(long, "reel"));
+        recordReelStatus(slug, { ...status, state: "passed", measuredSec: delivered.totalFrames / long.fps });
+        return film;
+      }
       let reelFilm = long;
       const specFile = path.join(pkg, "design/design.json");
       if (fs.existsSync(specFile)) {
@@ -291,6 +299,7 @@ export async function buildReel(slug: string, options: { synthesize?: LineSynthe
       look: fs.existsSync(lookFile) ? lookPlanSchema.parse(JSON.parse(fs.readFileSync(lookFile, "utf8"))) : undefined,
     });
     status.findings = compiled.findings;
+    if (compiled.film) compiled.film = setBeatCuts(compiled.film, wantsBeatCuts(long));
     if (!compiled.film) throw new Error([...compiled.errors, ...compiled.findings.filter((f) => f.severity === "error").map((f) => `${f.rule}: ${f.where}: ${f.message}`)].join("\n"));
     assertReelCap(compiled.film);
     const film = writeReelFilm(slug, await prepareDefaultSoundtrack(compiled.film, "reel"));

@@ -87,6 +87,9 @@ export interface RunnerStatus {
   agent?: RunAgent;
   agentLabel?: string;
   model?: string;
+  /** Who answers in the film chat; also set when nobody was chosen and the chat's default is installed. */
+  chatAgent?: RunAgent;
+  chatAgentLabel?: string;
   running?: { taskId: string; eventType: string; filmId: string; startedAt: string };
   queued: number;
   lastResult?: RunResult;
@@ -112,8 +115,8 @@ export interface RunnerDeps {
   cancelWaitMs?: number;
   /** Longest an ACP agent may stay silent before the run is stopped. */
   idleTimeoutMs?: number;
-  /** The agent used when it is installed and the owner never chose or removed one. */
-  defaultAgent?: RunAgent;
+  /** The agent that answers in the film chat when it is installed and the owner never chose or removed one. Nothing else starts it: other tasks wait for a choice. */
+  chatDefault?: RunAgent;
 }
 
 // The host agents reach the studio on: loopback for a wildcard or loopback bind, the bound address itself for a specific interface.
@@ -155,6 +158,7 @@ export class AgentRunner {
   private readonly killGraceMs: number;
   private readonly cancelWaitMs: number;
   private readonly idleTimeoutMs: number;
+  private readonly chatDefault: RunAgent | undefined;
 
   // Plain fields rather than parameter properties: the editor build allows only erasable syntax.
   constructor(file: string, deps: RunnerDeps = {}) {
@@ -166,8 +170,7 @@ export class AgentRunner {
     this.cancelWaitMs = deps.cancelWaitMs ?? CANCEL_WAIT_MS;
     this.idleTimeoutMs = deps.idleTimeoutMs ?? IDLE_TIMEOUT_MS;
     this.choice = this.load();
-    const { defaultAgent } = deps;
-    if (!this.choice && defaultAgent && !fs.existsSync(this.file) && this.installed().includes(defaultAgent)) this.choice = { agent: defaultAgent };
+    this.chatDefault = deps.chatDefault;
   }
 
   // Reads the saved choice; a missing or unreadable file means no agent is chosen.
@@ -208,6 +211,17 @@ export class AgentRunner {
     return this.choice;
   }
 
+  /** The agent that answers in the film chat: the chosen one, or the default until the owner chooses or removes one. */
+  chatAgent(): Choice | null {
+    if (this.choice || !this.chatDefault || fs.existsSync(this.file)) return this.choice;
+    return this.installed().includes(this.chatDefault) ? { agent: this.chatDefault } : null;
+  }
+
+  // The agent a task goes to.
+  private agentFor(task: RunTask): Choice | null {
+    return task.conversation ? this.chatAgent() : this.choice;
+  }
+
   /** Chooses the agent that runs the studio's tasks. Refuses an agent that is not installed. */
   choose(agent: unknown, model?: unknown): Choice {
     if (!isRunAgent(agent)) throw new Error(`agent must be one of ${Object.keys(RUN_AGENT_LABEL).join(", ")}`);
@@ -229,9 +243,11 @@ export class AgentRunner {
   /** What the Agent sheet shows. */
   status(): RunnerStatus {
     const c = this.choice;
+    const chat = this.chatAgent();
     return {
       installed: this.installed(),
       ...(c ? { agent: c.agent, agentLabel: RUN_AGENT_LABEL[c.agent], ...(c.model ? { model: c.model } : {}) } : {}),
+      ...(chat ? { chatAgent: chat.agent, chatAgentLabel: RUN_AGENT_LABEL[chat.agent] } : {}),
       ...(this.current
         ? { running: { taskId: this.current.task.id, eventType: this.current.task.eventType, filmId: this.current.task.filmId, startedAt: this.current.startedAt } }
         : {}),
@@ -244,7 +260,7 @@ export class AgentRunner {
   /** Queues a task for the chosen agent and starts it when the agent is free. False when no agent is chosen or the confined toolset cannot finish the task's event type. */
   enqueue(task: RunTask): boolean {
     if (!CONFINED_EVENT_TYPES.has(task.eventType)) return false;
-    if (!this.choice || !this.mcpUrl()) return false;
+    if (!this.agentFor(task) || !this.mcpUrl()) return false;
     this.queue.push(task);
     void this.pump();
     return true;
@@ -302,7 +318,11 @@ export class AgentRunner {
       for (const resolve of this.idleWaiters.splice(0)) resolve();
       return;
     }
-    const choice = this.choice!;
+    const choice = this.agentFor(task);
+    if (!choice) {
+      this.drop(task, "no agent is chosen any more");
+      return this.pump();
+    }
     const startedAt = new Date().toISOString();
     const current: Running = { task, startedAt, abort: new AbortController(), cancelled: false };
     this.current = current;
@@ -405,8 +425,8 @@ export class AgentRunner {
 
 let shared: AgentRunner | null = null;
 
-/** The studio server's agent runner; its choice is kept in .aideos/agent.json at the repo root, and Claude Code does the work until the owner chooses. */
+/** The studio server's agent runner; its choice is kept in .aideos/agent.json at the repo root. Until the owner chooses, Claude Code answers in the film chat and nowhere else. */
 export function agentRunner(): AgentRunner {
-  if (!shared) shared = new AgentRunner(path.resolve(__dirname, "../../.aideos/agent.json"), { defaultAgent: "claude" });
+  if (!shared) shared = new AgentRunner(path.resolve(__dirname, "../../.aideos/agent.json"), { chatDefault: "claude" });
   return shared;
 }

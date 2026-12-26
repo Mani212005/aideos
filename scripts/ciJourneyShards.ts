@@ -1,7 +1,7 @@
 /**
  * File Description: Splits the journeys and unit CI jobs into shards. Holds the committed duration tables, lists the test files on disk, and plans a deterministic, balanced, disjoint partition of every test file and every other step of the job (longest first, greedy). No clock, no randomness, no network.
  * Inputs and outputs: a job, a shard spec such as "2/4", the repo root and the weight tables -> the test files and the steps that one shard runs.
- * Used by: scripts/ci.ts (the journeys and unit jobs), scripts/ciJourneyShards.test.ts, docs/CI.md.
+ * Used by: scripts/ci.ts (the journeys and unit jobs), scripts/ciJourneyShards.test.ts.
  */
 
 import fs from "node:fs";
@@ -109,7 +109,6 @@ export const UNIT_WEIGHTS_SECONDS: Readonly<Record<string, number>> = {
   "backend/designCheck/designCheck.test.ts": 20,
   "backend/study/study.test.ts": 17,
   "backend/cinema/cinema.test.ts": 10,
-  "backend/geminiReview/agyProcess.test.ts": 15,
   "backend/assets/cli.test.ts": 14,
   "backend/reelCut/build.test.ts": 13,
   "backend/voiceOfChoice.test.ts": 12,
@@ -126,7 +125,6 @@ export const UNIT_WEIGHTS_SECONDS: Readonly<Record<string, number>> = {
   "backend/characters/dots.test.ts": 5,
   "backend/preview/cinemaPreview.test.ts": 5,
   "backend/audio/voiceBooth/voiceContinuity.test.ts": 4,
-  "backend/geminiReview/geminiReview.test.ts": 4,
   "backend/blocking/blocking.test.ts": 4,
   "backend/audio/voiceBooth/autoTrim.test.ts": 4,
   "backend/channels/channels.test.ts": 4,

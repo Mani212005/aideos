@@ -2,7 +2,7 @@
  * File Description: The `aideos review` orchestrator: resolves what to review, measures the rendered
  * video (picture, text, audio) plus film data and narration where they exist, evaluates the rubric
  * criteria, extracts evidence frames for what failed, and writes review.json. The JSON is the
- * interface other tools read (the Gemini review loop includes it as context); the process exit code
+ * interface other tools read. The process exit code
  * is non-zero when any gate criterion fails. Deterministic: same video, same report.
  * Inputs and outputs: video path, optional film data, and voiceover -> ReviewReport JSON.
  * Used by: backend/cli.ts, backend/allCheck/round.ts, scripts/calibrate_review.ts (measureReview).
@@ -30,6 +30,7 @@ import { captionLookupFromEvidence, loadCinemaEvidence, type CinemaEvidenceLoadR
 import type { CriterionResult, ReviewReport } from "./types";
 import { cinemaInputs, formatInputs, type FormatPlanSelection } from "../reelCut/store";
 import { latestDeliveredMaster } from "../deliveredMaster";
+import { narrationCheckStatus } from "../narrationCheckStatus";
 import { readFilm } from "../pipeline/filmStore";
 import { resolveChannelDefaults } from "../channels/store";
 
@@ -267,6 +268,7 @@ export async function measureReview(req: ReviewRequest): Promise<MeasuredReview>
   const musicUnderVoice = audioFilm ? await measureMusicUnderVoice(audioFilm, format, req.onProgress)
     : verifiedEvidence?.direction === "cinema" ? await measureCinemaMusic(path.dirname(target.mp4)) : undefined;
   const production = audioFilm?.production;
+  const narrationCheck = target.subject === target.mp4 ? null : narrationCheckStatus(resolvePackageDir(target.subject));
   const productionVerified = audioFilm?.production ? await matchesProductionRender(audioFilm, target.mp4, format) : undefined;
   const channelDefaults = req.channel ? resolveChannelDefaults(req.channel) : undefined;
   const allowSilencePauses = req.allowSilencePauses ?? channelDefaults?.allowSilencePauses;
@@ -280,6 +282,7 @@ export async function measureReview(req: ReviewRequest): Promise<MeasuredReview>
       render,
       film,
       narration,
+      ...(narrationCheck && production?.voice !== "off" ? { narrationCheck } : {}),
       loudness,
       silences,
       format,

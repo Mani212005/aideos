@@ -1,7 +1,7 @@
 /**
  * File Description: Renders human-readable LOOK.md documentation from a machine-checked look.json LookPlan, including character performances in plain words.
  * Inputs and outputs: LookPlan object, optional Film metadata and character names -> Markdown string formatted as LOOK.md.
- * Used by: backend/cli.ts, backend/pipeline/run.ts, backend/mcp/designTools.ts; Gemini review reads its shot section.
+ * Used by: backend/cli.ts, backend/pipeline/run.ts, backend/mcp/designTools.ts.
  */
 
 import fs from "node:fs";

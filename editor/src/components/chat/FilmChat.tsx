@@ -132,7 +132,7 @@ export function FilmChat({ chat, status, film, onSee, onSettings, onClose }: Fil
   const busy = chat.messages.some((message) => message.state === "working" || message.state === "waiting");
   const [problem, setProblem] = useState<string | null>(null);
   const log = useRef<HTMLDivElement>(null);
-  const missing = status !== null && !status.agent;
+  const missing = status !== null && !status.chatAgent;
   const word = !status ? "Connecting" : missing ? "Not connected" : busy ? "working" : "ready";
 
   // Follows the conversation down, unless the owner scrolled up to read.

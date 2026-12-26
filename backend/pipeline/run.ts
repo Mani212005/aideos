@@ -16,6 +16,7 @@ import { environment } from "../env";
 import { stageSegments, storyRanges } from "../stageTimeline";
 import { designFilm, planFilmLook } from "../designSpec/designer";
 import { prepareDefaultSoundtrack } from "../defaultSoundtrack";
+import { setBeatCuts, wantsBeatCuts, withoutBeatTiming } from "../beatTiming/apply";
 import { buildDesign, designDir, formatBuildStatus, readCheckedLookPlan } from "../designSpec/build";
 import { designSpecSchema } from "../designSpec/spec";
 import { DOT_RESOURCES, STAGE_RESOURCES, STAGE_RESOURCE_HASH, CEL_TREATMENT } from "../../src/dl/scene/rigs/registry";
@@ -30,19 +31,20 @@ import fsp from "fs/promises";
 import path from "path";
 import type { Film } from "../../src/dl/schema";
 import { produceAudioPipeline, splitIntoSentences, type ProduceAudioResult } from "../audio";
-import { DEFAULT_PRONUNCIATION_LEXICON, lexiconFingerprint } from "../narrationPronunciation";
+import { DEFAULT_PRONUNCIATION_LEXICON, lexiconFingerprint, narrationLineNotes } from "../narrationPronunciation";
 import { narrationCleanupFingerprint } from "../narrationCleanup";
 import { DEFAULT_KOKORO_SPEED } from "../tts";
 import { HOUSE_PACE } from "../../src/dl/pacingProfile";
 import { DELIVERY_CONFIG } from "../../src/dl/delivery";
-import { productionCaptionsOff, productionControlsSchema, productionFormatsSchema } from "../../src/dl/productionControls";
+import { productionCaptionsOff, productionControlsSchema, productionFormatsSchema, type ProductionControls } from "../../src/dl/productionControls";
 import { ensureEndCardVoice, narrationVoiceOf, synthesizeEndCardLine } from "../endCard/voice";
 import { readRecordedNarration } from "./recordedNarration";
+import { attachedRecording } from "../audio/voiceBooth/attachedTake";
 import { deliverReel } from "../reelCut/writer";
 import { cinemaBrief, planCinema, type CinemaPlan } from "./cinema";
 import { cinemaInputs, reelForRender, reelSourceFingerprint, writeReelFilm } from "../reelCut/store";
 import { recordReelStatus, type ReelBuildStatus } from "../reelCut/build";
-import { parseClaudeScript, plainTextToTaggedScript } from "../scriptIntake";
+import { parseClaudeScript, plainTextToTaggedScript, readScriptSettings } from "../scriptIntake";
 import { createEngine } from "../engine";
 import { traceBus } from "../agentBridge";
 import { compileFilmFromScreenplayAsync, flattenScreenplay, FOOTAGE_HEADROOM_SEC, type FootageRequest } from "./design";
@@ -67,6 +69,7 @@ import { writeDescriptionCredits } from "../masterAudio";
 import { assertVideoDeliverable } from "../deliveryGround";
 import { resolveChannelDefaults } from "../channels/store";
 import { approvalStyleName, requireFilmApproval } from "../filmApproval/record";
+import { requireVision, voiceForVision } from "../vision/store";
 import { recipeCanvasTheme, recipeCinemaPreset } from "../../src/styleRecipes";
 import { filmEditState } from "../filmAcceptance/store";
 import { boundTheme } from "../../src/projectTheme";
@@ -96,8 +99,18 @@ function fingerprint(...parts: unknown[]): string {
   return crypto.createHash("sha1").update(JSON.stringify(parts)).digest("hex").slice(0, 16);
 }
 
+// Returns the saved controls with "cut on the beat" as the film itself has it, because the owner may have used the switch in the Studio since the last run.
+function beatSwitchOf(slug: string, saved: ProductionControls | undefined): ProductionControls | undefined {
+  const film = readFilm(slug);
+  if (!film) return saved;
+  const { cutOnBeat: _saved, ...others } = saved ?? {};
+  const current: ProductionControls = wantsBeatCuts(film) ? { ...others, cutOnBeat: "on" } : others;
+  return Object.keys(current).length ? current : undefined;
+}
+
 // Carries the existing film's authored soundtrack, music and legacy sfx onto a rebuilt film that lacks them.
 function carryExistingSound(existing: Film | null | undefined, rebuilt: Film): void {
+  existing = existing && withoutBeatTiming(existing);
   const controls = rebuilt.production;
   if (existing?.soundtrack && !existing.soundtrack.defaultScore) {
     rebuilt.soundtrack = {
@@ -266,8 +279,9 @@ export async function runProduction(
   // and then blocked polling them.
   const wantsBroll = request.broll === true;
 
-  // No film is authored before the owner approved its channel, style recipe and music; the record then owns them.
+  // No film is authored before the owner said what it should be and approved its channel, style recipe and music.
   // Checked before the run state is touched, so a refused run leaves the package exactly as it was.
+  const vision = request.exemptFromOwnerApproval === true ? undefined : requireVision(slug);
   const approved = request.exemptFromOwnerApproval === true ? undefined : requireFilmApproval(slug, request);
 
   const runId = crypto.randomUUID();
@@ -281,11 +295,12 @@ export async function runProduction(
   const cinemaPreset = approved?.recipe ? recipeCinemaPreset(approved.recipe) : undefined;
   // An approved custom track is the film's music file; otherwise only an unapproved (fixture) run names one.
   const musicFile = approved ? approved.musicFile : request.music;
-  const effectiveTtsBackend = request.ttsBackend ?? channelDefaults?.ttsBackend;
-  const effectiveVoice = request.voice ?? channelDefaults?.voice;
-  const savedControls = request.production !== undefined
+  const settings = readScriptSettings(request.script ?? "");
+  const chosenControls = request.production !== undefined
     ? productionControlsSchema.parse(request.production)
-    : resume ? state.production : undefined;
+    : resume ? beatSwitchOf(slug, state.production) : undefined;
+  const cutOnBeat = request.cutOnBeat ?? request.production?.cutOnBeat ?? settings.cutOnBeat;
+  const savedControls = cutOnBeat ? { ...chosenControls, cutOnBeat } : chosenControls;
   if (request.direction && request.production?.direction && request.direction !== request.production.direction) {
     throw new ProductionError("intake", "direction differs from the production controls");
   }
@@ -312,7 +327,16 @@ export async function runProduction(
   if ((cinema || independent) && request.renderFrames) throw new ProductionError("intake", "Cinema requires a complete timeline");
   if (cinema && controls?.voice === "off") throw new ProductionError("intake", "Cinema requires narrated word timings");
   const production = controls && { ...controls, formats };
+  // Cuts meet the beat after every stage below has its film, so the switch alone never makes one run again.
+  const { cutOnBeat: _applied, ...designControls } = controls ?? {};
+  const stageControls = Object.keys(designControls).length ? { ...designControls, formats } : undefined;
   const authoredTiming = production?.timeSource?.kind === "shots" ? production.timeSource.seconds : undefined;
+  const { backend: effectiveTtsBackend, voice: effectiveVoice, notice: voiceNotice } = voiceForVision(vision, {
+    named: { backend: request.ttsBackend, voice: request.voice },
+    fromChannel: { backend: channelDefaults?.ttsBackend, voice: channelDefaults?.voice },
+    silent: authoredTiming !== undefined,
+  });
+  if (voiceNotice) warnings.push(voiceNotice);
   if (production?.music === "off" && musicFile) {
     throw new ProductionError("intake", "a music source conflicts with music: off");
   }
@@ -510,10 +534,10 @@ export async function runProduction(
     // ---- intake: validate the script and park it in the package ------------------------------
     // A plain-text story is converted to the internal tagged script right here, deterministically and with no
     // agent, so the user's narration is never reformatted later; a tagged script passes through unchanged.
-    const script = plainTextToTaggedScript(request.script ?? "", { speed: request.speed ?? DEFAULT_KOKORO_SPEED });
+    const script = plainTextToTaggedScript(settings.script, { speed: request.speed ?? DEFAULT_KOKORO_SPEED });
     await runPlainStage(
       "intake",
-      fingerprint(script, title, slug, ...(production ? [production] : [])),
+      fingerprint(script, title, slug, ...(stageControls ? [stageControls] : [])),
       () => (fs.existsSync(path.join(pkgDir, "script.md")) ? true : null),
       async () => {
         if (!script.trim()) throw new Error("no script was provided; the pipeline has nothing to narrate");
@@ -583,8 +607,13 @@ export async function runProduction(
       narrationFingerprint,
       () => readRecordedNarration(pkgDir, script),
       async () => {
+        const take = forced.has("narrate") ? undefined : attachedRecording(pkgDir);
+        if (take) {
+          throw new Error(`the narration of "${slug}" is the owner's own recording (Voice Booth take ${take}), and this step would replace it with a computer voice. ` +
+            "Go on with this film in the Studio. Only if the owner wants the computer voice back, run again with --force narrate; the take is kept.");
+        }
         const result = await produceAudioPipeline(script, pkgDir, {
-          intakeSource: request.script ?? "",
+          intakeSource: settings.script,
           backend: effectiveTtsBackend,
           voice: effectiveVoice,
           language: request.language,
@@ -614,6 +643,10 @@ export async function runProduction(
               ? `pronunciation check (${check.status}): ${check.reason}`
               : `pronunciation check (${check.status}, ${check.method}): ${check.terms.length} lexicon term(s) checked`,
           );
+          for (const note of narrationLineNotes(check)) {
+            emit("narrate", "running", note);
+            if (/^(NOT CHECKED|CHECK THIS WORD)/.test(note)) warnings.push(note);
+          }
         }
         // The end card's spoken line, once, in the voice the story was just narrated in.
         const line = DELIVERY_CONFIG.endCard.spokenLine.trim();
@@ -685,7 +718,7 @@ export async function runProduction(
       // A project created in the studio carries the theme the user chose; every recompile keeps it.
       ...(chosenTheme ? { theme: chosenTheme } : {}),
     };
-    const lookFingerprint = fingerprint(script, shotDurations, title, mode, ...(production ? [production] : []));
+    const lookFingerprint = fingerprint(script, shotDurations, title, mode, ...(stageControls ? [stageControls] : []));
     const lookRun = await runStage<LookPlan | false>(
       "look", lookFingerprint,
       () => {
@@ -726,7 +759,7 @@ export async function runProduction(
     const lookHash = look ? lookPlanFingerprint(slug) : null;
     const designFingerprint = () => fingerprint(script, shotDurations, musicFile ?? null,
       wantsBroll, mode, lookHash, "look-contract-v1", "default-soundtrack-v1", mode === "templates" ? null : designFilesFingerprint(slug),
-      ...(production ? [production] : []));
+      ...(stageControls ? [stageControls] : []));
 
     const designRun = await runStage(
       "design",
@@ -794,7 +827,7 @@ export async function runProduction(
     );
     if (isInputNeeded(designRun)) return haltForInput(designRun);
     const design = designRun;
-    design.film = await changeFilm(slug, (film) => prepareDefaultSoundtrack(film, production && !formats.includes("long") ? "reel" : "long", (message) => {
+    design.film = await changeFilm(slug, (film) => prepareDefaultSoundtrack(setBeatCuts(film, production?.cutOnBeat === "on"), production && !formats.includes("long") ? "reel" : "long", (message) => {
       warnings.push(message);
       emit("design", "done", message);
     }), { owner: false });

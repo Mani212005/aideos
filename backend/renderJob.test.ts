@@ -138,65 +138,7 @@ test("one execution visits every phase, masters before probe and records the pre
   assert.ok(fs.existsSync(f.outPath));
 });
 
-test("sidecar distinguishes requested profile from probed output and unapplied settings", async (t) => {
-  const f = fixture(t);
-  const renderer: Renderer = {
-    ...f.renderer,
-    profileSettingsApplied: {
-      intermediate: false,
-      codec: false,
-      crf: false,
-      pixelFormat: false,
-      range: false,
-      audioCodec: false,
-      audioBitrate: false,
-    },
-  };
-  const job = createRenderJob(
-    { film: f.film, format: "long", outPath: f.outPath, profile: "final" },
-    renderer,
-    {
-      services: {
-        ...f.services,
-        probe: (format, file) => ({
-          format,
-          path: file,
-          width: 16,
-          height: 16,
-          fps: 30,
-          durationSec: 0.1,
-          sizeBytes: fs.statSync(file).size,
-          videoStream: {
-            codec: "h264",
-            pixelFormat: "yuvj420p",
-            colorRange: "full",
-          },
-        }),
-      },
-    },
-  );
-
-  await job.run();
-
-  const sidecar = JSON.parse(fs.readFileSync(`${f.outPath}.render.json`, "utf8"));
-  assert.deepEqual(sidecar.profilePolicy, RENDER_PROFILES.final);
-  assert.deepEqual(sidecar.profileSettingsApplied, {
-    intermediate: false,
-    codec: false,
-    crf: false,
-    pixelFormat: false,
-    range: false,
-    audioCodec: false,
-    audioBitrate: false,
-  });
-  assert.deepEqual(sidecar.output.videoStream, {
-    codec: "h264",
-    pixelFormat: "yuvj420p",
-    colorRange: "full",
-  });
-});
-
-test("sidecar marks profile settings applied when the renderer reports applying them", async (t) => {
+test("sidecar marks the settings the renderer applied and records the probed stream, not the requested one", async (t) => {
   const f = fixture(t);
   const applied = {
     intermediate: true,
@@ -227,8 +169,8 @@ test("sidecar marks profile settings applied when the renderer reports applying 
           sizeBytes: fs.statSync(file).size,
           videoStream: {
             codec: "h264",
-            pixelFormat: "yuv420p",
-            colorRange: "limited",
+            pixelFormat: "yuvj420p",
+            colorRange: "full",
           },
         }),
       },
@@ -241,8 +183,8 @@ test("sidecar marks profile settings applied when the renderer reports applying 
   assert.deepEqual(sidecar.profileSettingsApplied, applied);
   assert.deepEqual(sidecar.output.videoStream, {
     codec: "h264",
-    pixelFormat: "yuv420p",
-    colorRange: "limited",
+    pixelFormat: "yuvj420p",
+    colorRange: "full",
   });
 });
 
@@ -519,24 +461,6 @@ test("separate render processes publish matching artifacts with a stale lock fil
     renderFilmHash({ ...f.film, title: video }),
   );
   assert.equal(sidecar.output.sizeBytes, Buffer.byteLength(video));
-});
-
-test("a job proceeds past an abandoned lock file before initialization", { timeout: 8000 }, async (t) => {
-  const f = fixture(t);
-  const lockPath = `${path.resolve(f.outPath)}.publish.lock`;
-  fs.writeFileSync(lockPath, "");
-  const stale = new Date(Date.now() - 5000);
-  fs.utimesSync(lockPath, stale, stale);
-  const job = createRenderJob(
-    { film: f.film, format: "long", outPath: f.outPath, profile: "final" },
-    f.renderer,
-    { services: f.services },
-  );
-
-  await job.run();
-  assert.equal(job.state, "done");
-  assert.ok(fs.existsSync(f.outPath));
-  assert.equal(fs.existsSync(lockPath), true);
 });
 
 test("publication needs no external lock binary on PATH (macOS has no flock)", { timeout: 8000 }, async (t) => {

@@ -23,6 +23,7 @@ import { registerAllCheckCommands, rewriteAllCheckArgv } from "./allCheck/cli";
 import { registerVerdictCommands } from "./lessons/cli";
 import { registerVoicePolish } from "./audio/voiceBooth/cli";
 import { registerAudioCommands } from "./audioLibrary/cli";
+import { registerBeatCommand } from "./beatTiming/cli";
 import { registerCharacterCommands } from "./characters/commands";
 import { registerReelCommands } from "./reelCut/cli";
 import { registerCompareCommands } from "./compare/cli";
@@ -37,6 +38,7 @@ import { registerChannelCommands } from "./channels/cli";
 import { registerYoutubeCommands } from "./youtube/cli";
 import { registerFilmApprovalCommands } from "./filmApproval/cli";
 import { registerToolboxCommand } from "./toolbox/cli";
+import { registerVisionCommand } from "./vision/cli";
 import { environment } from "./env";
 import { channelBanner, releaseChannel } from "./releaseChannel";
 
@@ -146,10 +148,12 @@ program
         throw new Error("A shot with no narration is not allowed mid-script in v1");
       }
 
-      // The owner approves a film's channel, style and music before it is authored; the record then owns them.
+      // The owner says what the film should be, then approves its channel, style and music, before it is authored.
       const { slugify, filmFileRevision, replaceFilmFile } = await import("./pipeline/filmStore");
       const slug = options.slug?.trim() || slugify(options.script.slice(0, 30).trim());
       const { requireFilmApproval, applyApprovedCanvasChoices } = await import("./filmApproval/record");
+      const { requireVision, voiceForVision } = await import("./vision/store");
+      const vision = requireVision(slug);
       const approved = requireFilmApproval(slug, {
         channel: options.channel, direction: options.direction, music: options.music,
       });
@@ -172,6 +176,12 @@ program
         if (result.status === "needs_cinema") process.exitCode = 3;
         return;
       }
+      const voice = voiceForVision(vision, {
+        named: { backend: options.tts, voice: options.voice },
+        fromChannel: { backend: channelDefaults.ttsBackend, voice: channelDefaults.voice },
+        silent: false,
+      });
+      if (voice.notice) console.log(voice.notice);
       const { produceAudioPipeline, buildFilmFromAudioResult } = await import("./audio");
       const { runPreRenderSyncGate } = await import("./ideation/segmentSync");
       const outDir = path.resolve(ROOT, options.out);
@@ -180,8 +190,8 @@ program
       console.log(`[Audio-First Pipeline] Synthesizing script into audio timing spine...`);
 
       const audioResult = await produceAudioPipeline(options.script, outDir, {
-        backend: options.tts ?? channelDefaults?.ttsBackend,
-        voice: options.voice ?? channelDefaults?.voice,
+        backend: voice.backend,
+        voice: voice.voice,
         language: options.language,
       });
       console.log(
@@ -288,6 +298,7 @@ export interface FilmCliOptions {
   formats?: string;
   direction?: ProductionRequest["direction"];
   production?: string;
+  cutOnBeat?: boolean;
   out?: string;
   broll?: boolean;
   brollEngine: string;
@@ -326,6 +337,7 @@ export function buildFilmProductionRequest(
     formats: options.formats?.split(",").map((f) => f.trim()).filter(Boolean) as ProductionFormat[] | undefined,
     outDir: options.out,
     direction: options.direction,
+    cutOnBeat: options.cutOnBeat ? "on" : undefined,
     deliver: options.finalExport,
     broll: Boolean(options.broll),
     brollEngine: options.brollEngine,
@@ -372,6 +384,7 @@ program
   .option("--formats <list>", "comma-separated formats (Canvas defaults to long,reel and Cinema to long)")
   .addOption(new Option("--direction <mode>", "creative direction (default canvas)").choices(["canvas", "cinema"]))
   .option("--production <path>", "per-film production controls as a JSON file")
+  .option("--cut-on-beat", "move scene cuts onto the beat of the music where the voice leaves room (off by default)")
   .option("--out <dir>", "where the finished mp4s land instead of the title library (never replaces an existing file)")
   .option("--broll", "generate b-roll footage on the GPU and wire it into the film")
   .option("--broll-engine <name>", "which VideoEngine renders b-roll", "ssh-wangp")
@@ -459,6 +472,7 @@ export interface DirectCliOptions {
   formats?: string;
   direction?: ProductionRequest["direction"];
   production?: string;
+  cutOnBeat?: boolean;
   out?: string;
   broll?: boolean;
   brollEngine: string;
@@ -493,6 +507,7 @@ export function buildDirectorRequest(
     formats: options.formats?.split(",").map((f) => f.trim()).filter(Boolean) as ProductionFormat[] | undefined,
     outDir: options.out,
     direction: options.direction,
+    cutOnBeat: options.cutOnBeat ? "on" : undefined,
     deliver: options.finalExport,
     broll: Boolean(options.broll),
     brollEngine: options.brollEngine,
@@ -526,6 +541,7 @@ program
   .option("--formats <list>", "comma-separated formats (Canvas defaults to long,reel and Cinema to long)")
   .addOption(new Option("--direction <mode>", "creative direction (default canvas)").choices(["canvas", "cinema"]))
   .option("--production <path>", "per-film production controls as a JSON file")
+  .option("--cut-on-beat", "move scene cuts onto the beat of the music where the voice leaves room (off by default)")
   .option("--out <dir>", "where the finished mp4s land instead of the title library (never replaces an existing file)")
   .option("--broll", "generate b-roll footage on the GPU and wire it into the film")
   .option("--broll-engine <name>", "which VideoEngine renders b-roll", "ssh-wangp")
@@ -737,7 +753,7 @@ program
 
 program
   .command("review")
-  .description("Review a rendered video against the good-video rubric: measurable checks on the mp4 (and film data), evidence frames, exit 1 when a gate fails")
+  .description("Review a rendered video: measurable checks on the mp4 (and film data), evidence frames, exit 1 when a gate fails")
   .argument("<target>", "a film slug under videos/ or the path of an mp4")
   .option("--format <format>", "review long or reel; default reviews every rendered format")
   .option("--film <film.json>", "film data to read the camera, persistence and geometry from (a slug review finds it itself)")
@@ -776,69 +792,10 @@ program
     }
   });
 
-program
-  .command("gemini-review")
-  .description("Review a rendered mp4 video or run pairwise comparison using Gemini 3.8 Flash against the 12-criterion quality rubric")
-  .argument("<video>", "Path to rendered mp4 video file")
-  .option("--pairwise <other>", "Optional second mp4 video to run cross-review pairwise comparison against")
-  .option("--film <path>", "Optional path to film.json for camera track and boundary facts")
-  .option("--no-facts", "Skip deterministic facts extraction (OCR, audio loudness, ffprobe)")
-  .option("--json", "Print output report as raw JSON")
-  .action(async (video: string, options: { pairwise?: string; film?: string; facts: boolean; json?: boolean }) => {
-    const { reviewVideo, reviewPairwise, formatReviewSummary } = await import("./geminiReview");
-
-    if (options.pairwise) {
-      const logMsg = `Starting pairwise review: Video A (${video}) vs Video B (${options.pairwise})...`;
-      if (options.json) console.error(logMsg);
-      else console.log(logMsg);
-      const report = await reviewPairwise(video, options.pairwise, {
-        onProgress: (msg) => options.json ? console.error(`  ${msg}`) : console.log(`  ${msg}`),
-      });
-
-      if (options.json) {
-        console.log(JSON.stringify(report, null, 2));
-      } else {
-        const formatScore = (n: number) => typeof n === "number" ? n.toFixed(1) : String(n ?? "N/A");
-        console.log("");
-        console.log("=== PAIRWISE CROSS-REVIEW RESULTS ===");
-        console.log(`Video A: ${report.videoA.path}`);
-        console.log(`  Rating by its watcher: ${formatScore(report.videoA.ratingByWatcher)}`);
-        console.log(`  Rating by other agent: ${formatScore(report.videoA.ratingByOther)}`);
-        console.log(`  FINAL SCORE: ${formatScore(report.videoA.finalRating)}`);
-        console.log("");
-        console.log(`Video B: ${report.videoB.path}`);
-        console.log(`  Rating by its watcher: ${formatScore(report.videoB.ratingByWatcher)}`);
-        console.log(`  Rating by other agent: ${formatScore(report.videoB.ratingByOther)}`);
-        console.log(`  FINAL SCORE: ${formatScore(report.videoB.finalRating)}`);
-        console.log("");
-        console.log(`WINNER: ${report.winner}`);
-      }
-      return;
-    }
-
-    const logMsg = `Reviewing video with Gemini 3.8 Flash: ${video}...`;
-    if (options.json) console.error(logMsg);
-    else console.log(logMsg);
-    const report = await reviewVideo(video, {
-      filmPath: options.film,
-      skipFacts: !options.facts,
-      onProgress: (msg) => options.json ? console.error(`  ${msg}`) : console.log(`  ${msg}`),
-    });
-
-    if (options.json) {
-      console.log(JSON.stringify(report, null, 2));
-    } else {
-      console.log("\n" + formatReviewSummary(report));
-    }
-
-    if (report.verdict !== "ACCEPT") {
-      process.exitCode = 1;
-    }
-  });
-
 registerAllCheckCommands(program);
 registerCharacterCommands(program);
 registerAudioCommands(program);
+registerBeatCommand(program);
 registerVoicePolish(program);
 registerStudyCommands(program);
 registerCompareCommands(program);
@@ -849,6 +806,7 @@ registerChannelCommands(program);
 registerYoutubeCommands(program);
 registerFilmApprovalCommands(program);
 registerToolboxCommand(program);
+registerVisionCommand(program);
 
 export { program };
 

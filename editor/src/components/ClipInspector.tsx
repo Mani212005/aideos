@@ -14,6 +14,8 @@ import { Link2, Scissors, Trash2, Unlink } from "lucide-react";
 import type { Clip } from "../../../src/dl/layeredSchema";
 import { isSoundtrackClipId } from "../../../src/dl/convertFilm";
 import { stripSpokenMarkup } from "../../../src/dl/spokenMarkup";
+import type { Film } from "../../../src/dl/schema";
+import { sceneNumber } from "../utils/sceneName";
 import type {
   AnimationPayload,
   AudioPayload,
@@ -52,6 +54,7 @@ const KIND_TONE = {
 } as const;
 
 export interface ClipInspectorProps {
+  film: Film;
   api: LayeredTimelineApi;
   clipId: string;
   fps: number;
@@ -185,6 +188,7 @@ function CaptionWordEditor({ text, startFrame, endFrame, fps, disabled, onCommit
 
 /** Precise numeric editor for one timeline clip. */
 export function ClipInspector({
+  film,
   api,
   clipId,
   fps,
@@ -250,7 +254,7 @@ export function ClipInspector({
     <div className="flex flex-col gap-3 p-2">
       <Panel tone="flat" className="border">
         <PanelHeader
-          title={clip.kind}
+          title={clip.kind === "animation" ? sceneNumber(film, (clip.payload as AnimationPayload).shotId) : clip.kind}
           actions={
             <Badge tone={KIND_TONE[clip.kind]}>{duration.toFixed(2)}s</Badge>
           }
@@ -262,7 +266,6 @@ export function ClipInspector({
           >
             {describeClip(clip)}
           </p>
-          <Stat label="Clip id" value={clip.id} />
           <Stat label="Starts" value={`${clip.position.toFixed(2)}s`} />
           <Stat label="Ends" value={`${clipEndSec(clip).toFixed(2)}s`} />
           <Stat

@@ -13,6 +13,7 @@ import path from "node:path";
 import { getVideosDir } from "./videoPackageLoader";
 import { createRenderJob, type RenderServices, type RenderState } from "./renderJob";
 import { createNativeRenderer } from "./nativeRenderer";
+import { encodeWav } from "./pcm";
 import { parseRenderIr } from "./renderIr/validate";
 import { nativeSceneFilm, PROBE_SVG } from "./testSupport/nativeSceneFilm";
 
@@ -45,31 +46,12 @@ process.stdout.write("frames 30/60\\nframes 60/60\\n");
 process.stdout.write(JSON.stringify({ encoder: process.env.STUB_ENCODER || "libx264", frames: 60, elapsedSec: 0.5, framesPerSecond: 120, fallbackReason: null }, null, 2) + "\\n");
 `;
 
-/** A one-second mono 8-bit WAV. */
-function wav(): Buffer {
-  const n = 8000;
-  const header = Buffer.alloc(44);
-  header.write("RIFF", 0);
-  header.writeUInt32LE(36 + n, 4);
-  header.write("WAVEfmt ", 8);
-  header.writeUInt32LE(16, 16);
-  header.writeUInt16LE(1, 20);
-  header.writeUInt16LE(1, 22);
-  header.writeUInt32LE(8000, 24);
-  header.writeUInt32LE(8000, 28);
-  header.writeUInt16LE(1, 32);
-  header.writeUInt16LE(8, 34);
-  header.write("data", 36);
-  header.writeUInt32LE(n, 40);
-  return Buffer.concat([header, Buffer.alloc(n, 128)]);
-}
-
 /** Writes the film's package into the throwaway videos dir and the stub into a temp dir. */
 function setup(t: test.TestContext, env: Record<string, string> = {}) {
   const pkg = path.join(getVideosDir(), "native-probe");
   fs.mkdirSync(path.join(pkg, "visuals"), { recursive: true });
   fs.writeFileSync(path.join(pkg, "visuals", "probe.svg"), PROBE_SVG);
-  fs.writeFileSync(path.join(pkg, "voiceover.wav"), wav());
+  fs.writeFileSync(path.join(pkg, "voiceover.wav"), encodeWav(new Float32Array(8000), 8000));
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "aideos-native-test-"));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const binary = path.join(dir, "aideos-render");

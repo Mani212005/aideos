@@ -97,7 +97,7 @@ function meanShotSec(timeline: ResolvedCinemaTimeline): number | null {
 export type CinemaSoundPlanResolved = Pick<CinemaSoundAssets, "music" | "effects" | "warnings">;
 
 // Resolves the music decision and effect plan from the cache-verified library without decoding or printing anything.
-export function resolveCinemaSoundPlan(timeline: ResolvedCinemaTimeline, library: AudioLibrary = loadAudioLibrary()): CinemaSoundPlanResolved {
+export function resolveCinemaSoundPlan(timeline: ResolvedCinemaTimeline, library: AudioLibrary): CinemaSoundPlanResolved {
   const verified = new Map<string, boolean>();
   const isCached = (item: AudioItem): boolean => {
     let ok = verified.get(item.id);
@@ -121,7 +121,8 @@ export function resolveCinemaSoundPlan(timeline: ResolvedCinemaTimeline, library
 }
 
 // Returns the identity of the sound a render makes from the library: the music decision, the effect plan and the content hash of every item they use.
-export function cinemaSoundPlanIdentity(timeline: ResolvedCinemaTimeline, library: AudioLibrary = loadAudioLibrary()): string {
+export function cinemaSoundPlanIdentity(timeline: ResolvedCinemaTimeline): string {
+  const library = loadAudioLibrary();
   const { music, effects } = resolveCinemaSoundPlan(timeline, library);
   const sha256 = Object.fromEntries(libraryItemsInPlan(effects).map((id) => [id, library.items.find((item) => item.id === id)?.sha256 ?? null]));
   const musicIdentity = music.source === "library" ? { choice: music.choice, sha256: music.item.sha256 } : { source: music.source };

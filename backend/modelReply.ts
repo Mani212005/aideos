@@ -2,7 +2,7 @@
  * File Description: The one parser for model replies: strips Markdown code fences (any language tag, prose around
  * them, unterminated fences) and returns the JSON text or the parsed and schema-checked value. Pure: no Node imports.
  * Inputs and outputs: raw model reply text (and an optional zod-style schema) -> clean JSON text, a parsed value, or fence-free prose.
- * Used by: backend/geminiReview/geminiReview.ts, backend/modelClient.ts, backend/designSpec/designer.ts, backend/reelCut/writer.ts, backend/pipeline/director.ts.
+ * Used by: backend/modelClient.ts, backend/designSpec/designer.ts, backend/reelCut/writer.ts, backend/pipeline/director.ts.
  */
 
 /** The opening marker line of a fence: three backticks, an optional language tag, then the end of that line. */

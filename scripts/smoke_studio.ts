@@ -136,7 +136,7 @@ async function scrubSaveReload(page: StudioPage, url: string, filmFile: string):
   await page.goto(`${url}#cut`);
   await page.reload();
   await page.waitFor(`document.querySelector('[data-film-preview]')`, "the preview player");
-  await page.waitFor(`document.body.innerText.includes(${JSON.stringify(SLUG)}) || document.querySelector('select, [role=combobox]')`, "the project switcher");
+  await page.waitFor(`document.querySelector('header [title=${JSON.stringify(SLUG)}]')`, "the opened film in the header");
   const { total } = await readFrames(page, fps);
   if (total < fps * 5) problems.push(`the opened film is only ${total} frames; the narrated fixture should be longer`);
   await expectFrame(page, fps, 0, "a freshly opened film starts at frame 0");

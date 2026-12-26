@@ -26,6 +26,9 @@ import { decisiveSchema, vec3Schema } from "../../src/dl/scene/stageContract";
 import { PICTURE_ASPECTS } from "../pictures/policy";
 import { exhibitIdSchema } from "../../src/dl/scene/schema";
 
+/** File the build writes when a spec has no background: the plain canvas colour. */
+export const DEFAULT_BACKGROUND_FILE = "visuals/canvas.svg";
+
 const vec2 = z.tuple([z.number(), z.number()]);
 const hex = z.string().regex(/^#[0-9a-fA-F]{6}$/, "an accent is a #rrggbb colour");
 const cue = z.union([z.string().min(1).max(120), z.number().int().min(0)]);

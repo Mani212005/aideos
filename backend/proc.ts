@@ -1,7 +1,7 @@
 /**
  * File Description: The one runner for blocking child processes (execFileSync and spawnSync) that gives every call a time limit. A call that sets its own `timeout` keeps it; any other call gets a default picked by the program: a short limit for quick tools (ffprobe, git, lsof, ps, unzip, open, osascript) and a long ceiling for heavy media and analysis work. A hung child is killed with SIGKILL, so a stalled tool can never freeze a render, a review or the Studio server.
  * Inputs and outputs: a program, its arguments and the usual node child_process options -> the same result node gives (stdout text or Buffer for execFileSyncBounded, a SpawnSyncReturns for spawnSyncBounded), or a failure once the time limit passes.
- * Used by: backend/ (render, audio, review, study, media, geminiReview, allCheck, sceneKit and other tool callers), scripts/, editor/vite.config.ts.
+ * Used by: backend/ (render, audio, review, study, media, allCheck, sceneKit and other tool callers), scripts/, editor/vite.config.ts.
  */
 
 import {
