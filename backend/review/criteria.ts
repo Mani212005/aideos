@@ -18,18 +18,20 @@ import {
   captionMatch,
   chanceNearWordStarts,
   cutsThroughWords,
-  detectInSentenceSilences,
-  detectInSentenceWordGaps,
-  isSentenceEndingWord,
   normalizeWord,
   pauses,
-  sentenceSpansFromWords,
   shareNearWordStarts,
   spokenNumbers,
   wordsPerMinute,
-  type InSentenceGap,
   type Narration,
 } from "./speech";
+import {
+  detectInSentenceSilences,
+  detectInSentenceWordGaps,
+  isSentenceEndingWord,
+  sentenceSpansFromWords,
+  type InSentenceGap,
+} from "../narrationFlow";
 import type { MusicUnderVoice } from "./music";
 import type { NarrationCheckStatus } from "../narrationCheckStatus";
 import { THRESHOLDS as T, type PacingProfileName } from "./thresholds";

@@ -149,7 +149,7 @@ fn draw_on_reveals_the_edge_where_the_camera_projects_it() {
     let ir = r.ir();
     // The edge's midpoint is the asset origin, placed at scene (960, 960).
     let at = |f: u32| {
-        let pose = eval::camera(ir, f);
+        let pose = eval::camera_at(ir, f64::from(f));
         let (x, y) = eval::project(ir, &pose, 1920, 1080, 960.0, 960.0);
         pixel(
             &r.render_frame(Format::Long, f).expect("render"),
@@ -268,8 +268,7 @@ fn colour_and_dash_offset_tracks_repaint_and_move_the_artwork() {
             { "frame": 0, "color": "#00FF00", "ease": "linear" }, { "frame": 10, "color": "#0000FF" }] }]
     }))
     .expect("the /5 svg node parses");
-    let dir = std::path::PathBuf::from(r.package_dir());
-    let r = Renderer::new(ir, &dir).expect("the /5 document loads");
+    let r = Renderer::new(ir, r.package_dir()).expect("the /5 document loads");
     let first = r.render_frame(Format::Long, 0).expect("render frame 0");
     // At frame 0 the camera shows scene y 420 to 1500 at full size: the rect's rows are 0 to 480 on screen.
     assert_eq!(

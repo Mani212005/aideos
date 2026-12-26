@@ -249,7 +249,6 @@ pub fn draw_rail(canvas: &Canvas, ctx: &OverlayCtx, node: &RailNode) {
             p.set_shader(super::chrome_dither(
                 shader,
                 &canvas.local_to_device_as_3x3(),
-                (0.0, 0.0),
             ));
             canvas.draw_rect(
                 Rect::from_xywh(0.0, top as f32, w as f32, b.scrim_height as f32),

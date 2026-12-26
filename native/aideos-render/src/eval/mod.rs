@@ -62,12 +62,7 @@ pub struct CameraPose {
     pub rotation: f64,
 }
 
-/// Evaluates the camera at a frame; without a camera the scene centre is held at zoom 1.
-pub fn camera(ir: &RenderIr, frame: u32) -> CameraPose {
-    camera_at(ir, f64::from(frame))
-}
-
-/// Resolves the camera at fractional frame time.
+/// Resolves the camera at fractional frame time; without a camera the scene centre is held at zoom 1.
 pub fn camera_at(ir: &RenderIr, frame: f64) -> CameraPose {
     let dur = ir.film.duration_frames.0;
     match &ir.camera {
@@ -186,27 +181,6 @@ pub fn boxed_transform_at(
         opacity: 1.0,
     };
     placed_transform_at(identity, static_opacity, tracks, frame, dur)
-}
-
-/// Resolves a placed node at an integer frame.
-pub fn placed_transform(
-    base: NodeTransform,
-    opacity: Option<f64>,
-    tracks: &[NodeTrack],
-    frame: u32,
-    dur: u32,
-) -> NodeTransform {
-    placed_transform_at(base, opacity, tracks, f64::from(frame), dur)
-}
-
-/// Resolves a boxed node at an integer frame.
-pub fn boxed_transform(
-    opacity: Option<f64>,
-    tracks: &[NodeTrack],
-    frame: u32,
-    dur: u32,
-) -> NodeTransform {
-    boxed_transform_at(opacity, tracks, f64::from(frame), dur)
 }
 
 /// The animated state of one element inside an SVG asset at a frame.
@@ -417,20 +391,6 @@ pub fn element_states_of_at(
         }
     }
     states
-}
-
-/// Resolves the tracks of an SVG node at an integer frame.
-pub fn element_states(node: &SvgNode, frame: u32, dur: u32) -> BTreeMap<String, ElementState> {
-    element_states_at(node, f64::from(frame), dur)
-}
-
-/// Resolves element tracks at an integer frame.
-pub fn element_states_of(
-    tracks: &[ElementTrack],
-    frame: u32,
-    dur: u32,
-) -> BTreeMap<String, ElementState> {
-    element_states_of_at(tracks, f64::from(frame), dur)
 }
 
 /// The chapter rail at one frame.

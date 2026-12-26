@@ -6,7 +6,7 @@ mod common;
 
 use aideos_render::eval::captions::{build_phrases, caption_frame, WordRole};
 use aideos_render::eval::spring::spring;
-use aideos_render::eval::track::{apply_ease, sample};
+use aideos_render::eval::track::{apply_ease, sample_at};
 use aideos_render::eval::{self, Format};
 use aideos_render_ir::types::{CaptionSpan, CaptionWord, Chapter, Ease, Keyframe, Whole};
 
@@ -80,24 +80,24 @@ fn a_track_holds_its_ends_and_eases_each_segment_by_its_first_keyframe() {
         kf(30, 10.0, None),
     ];
     assert_eq!(
-        sample(&track, 0, 100),
+        sample_at(&track, 0.0, 100),
         2.0,
         "before the first keyframe the first value holds"
     );
-    assert_eq!(sample(&track, 15, 100), 3.0, "linear midpoint");
+    assert_eq!(sample_at(&track, 15.0, 100), 3.0, "linear midpoint");
     assert_eq!(
-        sample(&track, 29, 100),
+        sample_at(&track, 29.0, 100),
         4.0,
         "a hold segment keeps its start value until the next keyframe"
     );
-    assert_eq!(sample(&track, 30, 100), 10.0);
+    assert_eq!(sample_at(&track, 30.0, 100), 10.0);
     assert_eq!(
-        sample(&track, 99, 100),
+        sample_at(&track, 99.0, 100),
         10.0,
         "after the last keyframe the last value holds"
     );
     assert_eq!(
-        sample(&[kf(40, 7.5, None)], 3, 100),
+        sample_at(&[kf(40, 7.5, None)], 3.0, 100),
         7.5,
         "one keyframe is a constant"
     );
@@ -144,9 +144,24 @@ fn the_camera_spline_matches_compile_camera_track() {
         (99, 500.0, 900.0, 1.2),
     ];
     for (f, ex, ey, ez) in expected {
-        assert_near(sample(&cx, f, 100), ex, 1e-9, &format!("centerX at {f}"));
-        assert_near(sample(&cy, f, 100), ey, 1e-9, &format!("centerY at {f}"));
-        assert_near(sample(&zoom, f, 100), ez, 1e-9, &format!("zoom at {f}"));
+        assert_near(
+            sample_at(&cx, f64::from(f), 100),
+            ex,
+            1e-9,
+            &format!("centerX at {f}"),
+        );
+        assert_near(
+            sample_at(&cy, f64::from(f), 100),
+            ey,
+            1e-9,
+            &format!("centerY at {f}"),
+        );
+        assert_near(
+            sample_at(&zoom, f64::from(f), 100),
+            ez,
+            1e-9,
+            &format!("zoom at {f}"),
+        );
     }
 }
 
@@ -290,7 +305,7 @@ fn element_states_follow_their_tracks() {
         panic!("the fixture stage starts with an svg node")
     };
     let dur = ir.film.duration_frames.0;
-    let s = eval::element_states(node, 30, dur);
+    let s = eval::element_states_at(node, 30.0, dur);
     assert_eq!(
         s["node-b"].scale_x, s["node-b"].scale_y,
         "uniform scale drives both axes"
@@ -312,11 +327,11 @@ fn element_states_follow_their_tracks() {
         "an element whose opacity no track drives keeps its authored opacity"
     );
     assert_eq!(
-        eval::element_states(node, 0, dur)["orbit-ring"].opacity,
+        eval::element_states_at(node, 0.0, dur)["orbit-ring"].opacity,
         Some(0.4)
     );
     assert_eq!(
-        eval::element_states(node, 0, dur)["node-a"].translate_x,
+        eval::element_states_at(node, 0.0, dur)["node-a"].translate_x,
         0.0,
         "before its clip the start value holds"
     );
@@ -326,7 +341,7 @@ fn element_states_follow_their_tracks() {
 #[test]
 fn the_camera_projection_and_cover_fit_follow_projection_ts() {
     let ir = common::tiny_scene();
-    let pose = eval::camera(&ir, 0);
+    let pose = eval::camera_at(&ir, 0.0);
     assert_eq!(
         (pose.center_x, pose.center_y, pose.zoom, pose.rotation),
         (960.0, 960.0, 1.0, 0.0)
@@ -338,7 +353,7 @@ fn the_camera_projection_and_cover_fit_follow_projection_ts() {
         (960.0, 540.0),
         "the camera centre lands mid-frame"
     );
-    let late = eval::camera(&ir, 90 - 1);
+    let late = eval::camera_at(&ir, 89.0);
     let (x, _) = eval::project(&ir, &late, 1920, 1080, 960.0, 960.0);
     assert_near(x, 960.0 + (960.0 - 700.0) * 1.6, 1e-9, "zoomed and panned");
 }
@@ -398,10 +413,9 @@ fn formats_parse_by_their_wire_names() {
     assert_eq!(Format::parse("wide"), None);
 }
 
-/// Checks fractional samples retain integer results and stay bounded for seeded linear tracks.
+/// Checks fractional samples stay bounded for seeded linear tracks.
 #[test]
-fn fractional_sampling_preserves_integer_values_and_linear_bounds() {
-    use aideos_render::eval::track::sample_at;
+fn fractional_sampling_stays_within_linear_bounds() {
     let mut seed = 0x8f13_72a5_u32;
     for _ in 0..256 {
         seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
@@ -410,10 +424,6 @@ fn fractional_sampling_preserves_integer_values_and_linear_bounds() {
         let last = f64::from(seed % 2000) / 10.0 - 100.0;
         let keys = [kf(2, first, Some(Ease::Linear)), kf(18, last, None)];
         for frame in 0..=20 {
-            assert_eq!(
-                sample_at(&keys, f64::from(frame), 21),
-                sample(&keys, frame, 21)
-            );
             let fractional = sample_at(&keys, f64::from(frame) + 0.375, 21);
             assert!(fractional >= first.min(last) - 1e-10 && fractional <= first.max(last) + 1e-10);
         }
@@ -437,7 +447,7 @@ fn colour_tracks_mix_like_interpolate_colors_and_dash_offset_follows_its_track()
     )
     .expect("the svg node parses");
     let rgba255 = |c: aideos_render::svg::color::Rgba| [c.r * 255.0, c.g * 255.0, c.b * 255.0, c.a];
-    let at = |frame: u32| eval::element_states(&node, frame, 90);
+    let at = |frame: u32| eval::element_states_at(&node, f64::from(frame), 90);
     // From TypeScript: interpolateColors(9, [0, 18], ["#8E8E98", "#E2E8F0"]) is rgba(184, 187, 196, 1).
     let label = rgba255(at(9)["label"].fill.expect("the label's fill is driven"));
     for (got, want) in label.iter().zip([184.0, 187.0, 196.0, 1.0]) {

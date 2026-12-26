@@ -7,7 +7,7 @@ use crate::frames::{
     Fps, FrameSource, FrameSpec, Pattern, PixelFormat, SourceError, SyntheticSource,
 };
 use crate::probe::probe_cancellable;
-use crate::profile::{Backend, BackendChoice, Profile, VAAPI_QP};
+use crate::profile::{Backend, BackendChoice, Profile, AUDIO_BITRATE, VAAPI_QP, X264_CRF};
 use crate::tools::Tools;
 use serde::Serialize;
 use std::ffi::OsString;
@@ -246,7 +246,7 @@ fn build_args(
                 "-preset",
                 profile.x264_preset(),
                 "-crf",
-                &profile.policy().crf.to_string(),
+                &X264_CRF.to_string(),
                 "-pix_fmt",
                 "yuv420p",
             ]);
@@ -293,7 +293,7 @@ fn build_args(
             "-c:a",
             "aac",
             "-b:a",
-            &profile.policy().audio_bitrate.to_string(),
+            &AUDIO_BITRATE.to_string(),
             "-ar",
             &SAMPLE_RATE.to_string(),
             "-ac",
