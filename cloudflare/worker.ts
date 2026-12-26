@@ -1,7 +1,7 @@
 /**
  * File Description: The Cloudflare Worker of the hosted Studio: it passes backend paths to Render and answers the page addresses the built files do not cover.
  * Inputs and outputs: a request no file in editor/dist answered -> the Render backend's response, the Studio page, or a 404.
- * Used by: wrangler.jsonc (wrangler deploy and wrangler preview). Documented in docs/DEPLOY_HOSTING.md.
+ * Used by: wrangler.jsonc (wrangler deploy and wrangler preview).
  */
 
 /** The parts of the Cloudflare static assets binding this Worker uses. */

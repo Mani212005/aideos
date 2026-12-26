@@ -20,6 +20,7 @@ import { acceptanceCheck, acceptanceCheckForFilm, hashFileOrNull } from '../back
 import { REEL_MAX_SEC, reelCutSchema } from '../backend/reelCut/schema.ts';
 import { deliveryTimeline, DELIVERY_CONFIG } from '../src/dl/delivery.ts';
 import { persistStudioSoundtrack, rebuildStudioSoundtrack, studioSoundtrackRequestSchema } from '../backend/designSpec/soundtrackStudio.ts';
+import { shortAfterSave } from '../backend/beatTiming/reel.ts';
 import { fetchAudioItem, getAudioItemFilename, loadAudioLibrary, verifyAudioItem } from '../backend/audioLibrary/library.ts';
 import { defineConfig } from 'vite'
 import type { Plugin } from 'vite'
@@ -40,7 +41,7 @@ import type { Film } from '../src/dl/schema.ts'
 import { decideSave, filmRevision, revisionOfFilm } from '../backend/filmRevision.ts';
 import { CorruptFilmError, StaleFilmError, readFilm, readStoredFilm, writeFilm as writeStoredFilm, type WriteFilmOptions } from '../backend/pipeline/filmStore.ts';
 import { getVideosDir, getExamplesDir, listVideoPackages, resolvePackageDir } from '../backend/videoPackageLoader.ts'
-import { DEFAULT_PRONUNCIATION_LEXICON, isNarrationDeliveryError, lexiconVoiceKey, verifyAndPublishNarration, splitSentencesForTTS, stripSpokenMarkup, toSpokenForm, trimSilence, resolveAudioSourcePath, buildCaptionsVtt } from '../backend/audio.ts'
+import { DEFAULT_PRONUNCIATION_LEXICON, isNarrationDeliveryError, lexiconVoiceKey, narrationLineNotes, verifyAndPublishNarration, splitSentencesForTTS, stripSpokenMarkup, toSpokenForm, trimSilence, resolveAudioSourcePath, buildCaptionsVtt } from '../backend/audio.ts'
 import { setActiveFilm } from '../backend/pipeline/generatedFiles.ts';
 import { handlePreviewRoute } from '../backend/preview/previewRoutes.ts';
 import { handleCinemaRoute } from '../backend/preview/cinemaRoutes.ts';
@@ -235,9 +236,11 @@ const FILM_ID = SAFE_ID;
 const studioFilmWrites = new Map<string, string>();
 
 // Writes a film through the one film store (backend/pipeline/filmStore.ts) and returns the film as written with its revision.
-// The owner's save also persists the studio soundtrack authoring data before either file lands.
+// The owner's save also persists the studio soundtrack authoring data before either file lands, and brings the Short along when cuts are on the beat.
 function writeFilm(filmId: string, incoming: Film, options: Omit<WriteFilmOptions, 'beforeWrite'>): { film: Film; rev: string } {
+  const followShort = options.owner ? shortAfterSave(filmId, incoming) : null;
   const film = writeStoredFilm(filmId, incoming, { ...options, beforeWrite: options.owner ? persistStudioSoundtrack : undefined });
+  followShort?.().catch((error: unknown) => console.warn(`[beat] The Short of ${filmId} did not follow: ${error instanceof Error ? error.message : String(error)}`));
   const rev = revisionOfFilm(film);
   studioFilmWrites.set(filmId, rev);
   return { film, rev };
@@ -755,7 +758,8 @@ function setupApiMiddlewares(server: { middlewares: any; httpServer?: { address(
         const { status, cut } = readStudioReelInputs(slug);
         const identity = deliveryTimeline(film, 'reel').totalFrames / film.fps <= DELIVERY_CONFIG.reel.maxSec && !film.soundtrack?.defaultScore;
         const current = status?.state === 'passed' && 'fingerprint' in status && status.fingerprint === reelSourceFingerprint(slug);
-        const previewFilm = identity ? film : current && fs.existsSync(reelFilmPath)
+        // The reel's shorter end card moves the music, so cuts on the beat are timed for each format.
+        const previewFilm = identity && !film.beatTiming ? film : current && fs.existsSync(reelFilmPath)
           ? filmSchema.parse(JSON.parse(fs.readFileSync(reelFilmPath, 'utf8'))) : null;
         const report = identity ? null : checkReelCut(cut, loadReelContext(slug), reelBudgetFor(film));
         const durationSec = previewFilm
@@ -1965,10 +1969,12 @@ function setupApiMiddlewares(server: { middlewares: any; httpServer?: { address(
                 publishPath: publicPath,
                 segments: assembled.segments,
                 lexicon: DEFAULT_PRONUNCIATION_LEXICON,
+                language: resolvedVcdLanguage,
               });
               console.log(`[TTS] voice cleanup: ${narrationChecks.cleanup.summary}`);
               console.log(`[TTS] flow check: ${narrationChecks.flowCheck.summary}`);
               console.log(`[TTS] pronunciation check (${narrationChecks.pronunciationCheck.status}): ${narrationChecks.pronunciationCheck.reason ?? narrationChecks.pronunciationCheck.method}`);
+              for (const note of narrationLineNotes(narrationChecks.pronunciationCheck)) console.log(`[TTS] ${note}`);
 
               if (isClonedVoice) {
                 // Write word timings, WebVTT captions, and narration metadata so the master clock,

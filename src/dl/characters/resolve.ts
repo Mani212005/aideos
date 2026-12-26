@@ -31,7 +31,6 @@ export function isLegacyIonaReference(cast: CharacterReference): boolean {
 // Uses embedded data for current films and the stamped library spec for the narrow P0 Iona alias.
 export function resolveCharacterSpec(cast: CharacterReference): CharacterSpec | undefined {
   if (cast.character) return cast.character;
-  // This alias preserves only the original Iona P0 actor contract.
   if (isLegacyIonaReference(cast)) return IONA_CHARACTER_SPEC;
   return undefined;
 }

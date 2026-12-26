@@ -5,9 +5,11 @@
  * retimes the whole picture instead of drifting away from it, and a rewritten line that drops a
  * cued word fails the build instead of silently mis-timing the film.
  * Inputs and outputs: word timings and cue definitions -> resolved frame cues locked to narration.
- * Used by: test_fixtures/stillTalking/scene.ts.
+ * Used by: backend/designSpec/, backend/designCheck/designCheck.ts, backend/lookPlan/check.ts, backend/reelCut/build.ts, test_fixtures/stillTalking/scene.ts.
  */
 
+import type { Film } from "../../src/dl/schema";
+import type { TimedWord } from "../pcm";
 import { FPS } from "./stage";
 
 /** Measured narration for a film: one segment per shot, with word-level offsets. */
@@ -20,6 +22,27 @@ export interface NarrationTiming {
     durationSec: number;
     words: Array<{ word: string; startSec: number; endSec: number }>;
   }>;
+}
+
+// Builds the kit's narration timing from a film's shots and its voiceover word offsets.
+export function narrationTimingForFilm(film: Film, words: TimedWord[]): NarrationTiming {
+  let cursor = 0;
+  const segments = film.shots.map((shot) => {
+    const startSec = cursor;
+    cursor += shot.dur;
+    // Word timestamps are rounded to milliseconds; give the rounded onset to the nearest shot boundary.
+    const wordTimeRoundingSec = 0.0005;
+    return {
+      shotId: shot.id,
+      text: shot.scriptText ?? "",
+      startSec,
+      durationSec: shot.dur,
+      words: words
+        .filter((w) => w.start >= startSec - wordTimeRoundingSec && w.start < cursor - wordTimeRoundingSec)
+        .map((w) => ({ word: w.punctuated_word ?? w.word, startSec: w.start, endSec: w.end })),
+    };
+  });
+  return { totalDurationSec: cursor, segments };
 }
 
 /** Frame spans of every shot, derived from the measured narration and nothing else. */

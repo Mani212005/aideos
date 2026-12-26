@@ -1,7 +1,7 @@
 /**
  * File Description: Emits the Render IR documents and artwork the native golden frames are rendered from (hello-scene, still-talking, the Three-stage character films iona-receive, pixels-stage-pip, pixels-stage-marlo and journey-three-characters, and the picture fixture pictures-stage, long and reel) into native/aideos-render/fixtures/golden/, plus cases.json naming the golden frames. Narration, music and effect clips are dropped from the committed IR (the frame raster never opens audio), so the files stay small; everything the picture depends on is the emitter's own output (for the Three-stage films that includes the stage3d node, its face programs and the mesh file).
  * Inputs and outputs: the committed example and fixture films, the release aideos-render binary (text measurement) -> native/aideos-render/fixtures/golden/<film>/render.<format>.json, visuals/*.svg, pictures/*.png and cases.json.
- * Used by: `npm run goldens:native:ir` (run before `AIDEOS_NATIVE_GOLDEN_UPDATE=1 cargo test ... --test golden`), docs/NATIVE_RENDERER.md.
+ * Used by: `npm run goldens:native:ir` (run before `AIDEOS_NATIVE_GOLDEN_UPDATE=1 cargo test ... --test golden`).
  */
 
 import "../backend/testSupport/fixtureVideosDir";
