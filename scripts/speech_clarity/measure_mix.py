@@ -140,7 +140,9 @@ def separate_voice(mix_path, voice_path, rate):
 # Measures one delivered mix: separates voice by least squares, then reports levels, band audibility, STOI and swells.
 def measure(mix_path, voice_path, label):
     rate = 16000
-    v, story, voice, rest, lag, gain = separate_voice(mix_path, voice_path, rate)  # rest = music + effects + codec error
+    v, story, voice, rest, lag, gain = separate_voice(
+        mix_path, voice_path, rate
+    )  # rest = music + effects + codec error
     frame = rate // 100
     raw_db = np.array([db(np.mean(v[i : i + frame] ** 2)) for i in range(0, story - frame, frame)])
     active = raw_db > -40  # SPEECH_FLOOR_DB on the narration stem, as the mixer defines it
