@@ -33,7 +33,7 @@ export const VCD_DEFAULT_VOICE_KEY = "vcd-my-voice";
 export const VCD_HINDI_VOICE_KEY = "vcd-my-voice-hi";
 
 /** Languages accepted by vcd /v1/jobs. */
-export type VcdLanguage = "en" | "hi";
+type VcdLanguage = "en" | "hi";
 
 /** Language preference exposed in config, CLI, and Studio ("auto" detects Devanagari -> "hi", else "en"). */
 export type VcdLanguagePreference = "auto" | VcdLanguage;
@@ -69,7 +69,6 @@ export interface VcdSynthesisResult {
   voiceId: string;
   language: VcdLanguage;
   jobId: string;
-  sampleRate: number;
 }
 
 /** Machine-readable reason why the local vcd service could not synthesize audio. */
@@ -170,7 +169,7 @@ export function vcdStudioVoiceLanguage(
 }
 
 // Picks the vcd language code ("en" or "hi") for one narration line.
-export function detectVcdLanguage(
+function detectVcdLanguage(
   text: string,
   preference: VcdLanguagePreference = "auto",
 ): VcdLanguage {
@@ -359,14 +358,6 @@ export async function probeVcdService(
   }
 }
 
-// Parses the sample rate out of a RIFF/WAVE header, defaulting to 24000 Hz if unreadable.
-function wavSampleRate(wav: Buffer): number {
-  if (wav.length >= 28 && wav.toString("ascii", 0, 4) === "RIFF" && wav.toString("ascii", 8, 12) === "WAVE") {
-    return wav.readUInt32LE(24) || 24000;
-  }
-  return 24000;
-}
-
 // Submits a synthesis job to vcd, polls until it finishes, and fetches the resulting WAV buffer; `timeoutMs` bounds the whole operation.
 export async function synthesizeWithVcd(
   req: {
@@ -504,7 +495,6 @@ export async function synthesizeWithVcd(
     voiceId,
     language,
     jobId,
-    sampleRate: wavSampleRate(wav),
   };
 }
 
