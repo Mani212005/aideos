@@ -108,7 +108,7 @@ def simulate(label, mix_path, voice_path, film_path, cache_dir, depths):
     film = json.load(open(film_path))
     soundtrack = film["soundtrack"]
     phrases = sorted(soundtrack["speech"], key=lambda p: p["startSec"])
-    v, story, voice, rest = separate_voice(mix_path, voice_path, rate)
+    v, story, voice, rest, _, _ = separate_voice(mix_path, voice_path, rate)
     effects = []
     for e in soundtrack["sfx"]:
         if e["timeSec"] * rate >= story:
