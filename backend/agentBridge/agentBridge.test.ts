@@ -13,6 +13,7 @@ import os from "node:os";
 import path from "node:path";
 import childProcess from "node:child_process";
 import { ROOT } from "../pipeline/filmStore";
+import { filmGuide } from "../filmGuide";
 import { dispatchLocalAndTmux } from "./dispatcher";
 import { writeAgentSessionFile } from "../testSupport/agentSessionFile";
 import { paneDelivery } from "./paneDelivery";
@@ -191,7 +192,8 @@ test("buildDirectingPrompt formats structured markdown with package refs and rul
   assert.ok(prompt.includes("videos/why-dit-replaced-unet/script.md"));
   assert.ok(prompt.includes("videos/why-dit-replaced-unet/film.json"));
   assert.ok(prompt.includes("videos/why-dit-replaced-unet/voiceover.wav"));
-  assert.doesNotMatch(prompt, /DIRECTOR_GUIDE/, "the Studio agent cannot open the guide, so its look brief carries the text")
+  assert.doesNotMatch(prompt, /DIRECTOR_GUIDE/, "the Studio agent cannot open the guide, so its look brief carries the text");
+  assert.ok(prompt.includes(filmGuide()), "directing prompt carries the film guide text");
   assert.ok(prompt.includes("npm run validate:film videos/why-dit-replaced-unet/film.json"));
   assert.ok(prompt.indexOf("Look task first") < prompt.indexOf("Design task second"));
   assert.ok(prompt.includes("aideos look check why-dit-replaced-unet"));

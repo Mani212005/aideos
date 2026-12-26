@@ -1,5 +1,5 @@
 /**
- * File Description: Shared fixtures for character tests: the committed specs, a seeded random source and random humanoid proportions.
+ * File Description: Shared fixtures for character tests: the committed specs and random humanoid proportions.
  * Inputs and outputs: library and fixture spec files, a seed -> parsed specs and deterministic proportion variants that stand on the ground.
  * Used by: backend/characters/*.test.ts and backend/journeys/*.journey.ts.
  */
@@ -26,9 +26,6 @@ export function characterPin(name: FixtureCharacter): { id: string; version: num
   const { id, version, hash } = rawSpec(name) as { id: string; version: number; hash: string };
   return { id, version, hash };
 }
-
-// Re-exported so every character test keeps its import: the one seeded random source lives in propertyTest.ts.
-export { seeded };
 
 /** The proportion knobs a random variant draws, kept for failure messages. */
 export interface ProportionDraw { seed: number; leg: number; thigh: number; arm: number; upper: number; torso: number; shoulders: number; hips: number }

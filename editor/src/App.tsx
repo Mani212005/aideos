@@ -166,9 +166,6 @@ function Studio({ stage, setStage }: { stage: View | null; setStage: (view: View
     [deliveredFrames, preview],
   );
 
-  /** Toggle preview playback from anywhere in the shell. */
-  const togglePlay = useCallback(() => preview.toggle(), [preview]);
-
   // Keep the shell's frame and playing state in step with the preview's playhead.
   useEffect(() => {
     const offs = [
@@ -397,7 +394,7 @@ function Studio({ stage, setStage }: { stage: View | null; setStage: (view: View
                         currentFrame={currentFrame}
                         isPlaying={isPlaying}
                         onSeekFrame={seekFrame}
-                        onTogglePlay={togglePlay}
+                        onTogglePlay={preview.toggle}
                         selectedClipIds={selectedClipIds}
                         onSelectionChange={setSelectedClipIds}
                         onReject={handleReject}

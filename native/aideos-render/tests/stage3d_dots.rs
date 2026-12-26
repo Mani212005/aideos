@@ -527,15 +527,15 @@ fn a_dots_frame_is_deterministic_in_any_order_and_on_any_number_of_threads() {
         first.render_frame(Format::Long, 1).unwrap().rgba == reference[1],
         "a frame after another differs"
     );
-    let shared = first.stage3d_scene();
-    assert!(shared.is_some());
+    let shared = first.shared_assets();
+    assert!(shared.stage3d.is_some());
     let reference = Arc::new(reference);
     let handles: Vec<_> = (0..4u32)
         .map(|t| {
             let (ir, dir, shared, reference) =
                 (ir.clone(), dir.clone(), shared.clone(), reference.clone());
             std::thread::spawn(move || {
-                let r = Renderer::open_sharing(&ir, Some(&dir), shared).expect("opens");
+                let r = Renderer::open_shared(&ir, Some(&dir), shared).expect("opens");
                 for k in 0..6u32 {
                     let f = (k * 5 + t) % 6;
                     assert!(

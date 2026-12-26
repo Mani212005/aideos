@@ -8,7 +8,7 @@
  * Used by: backend/agentRun/acpDriver.ts.
  */
 
-import type { PermissionOption, RequestPermissionRequest, RequestPermissionResponse } from "@agentclientprotocol/sdk";
+import type { RequestPermissionRequest, RequestPermissionResponse } from "@agentclientprotocol/sdk";
 
 /** What the policy decided for one permission request. */
 export interface PermissionDecision {
@@ -36,16 +36,12 @@ export function isAideosToolRequest(request: RequestPermissionRequest, serverNam
   return serverName.test(text(rawInput, "ServerName")) && /^aideos_[a-z0-9_]+$/.test(text(rawInput, "ToolName"));
 }
 
-// Picks the option of a kind, never by id: agents name their option ids freely.
-function optionOfKind(options: readonly PermissionOption[], kind: PermissionOption["kind"]): PermissionOption | undefined {
-  return options.find((option) => option.kind === kind);
-}
-
 /** Decides one permission request: allow once for an aideos tool, refuse once for anything else, cancel when no fitting option exists. */
 export function decidePermission(request: RequestPermissionRequest, serverName: RegExp): PermissionDecision {
   const title = (request.toolCall.title ?? "").trim() || (request.toolCall.name ?? "").trim() || "an action";
   const aideos = isAideosToolRequest(request, serverName);
-  const option = optionOfKind(request.options ?? [], aideos ? "allow_once" : "reject_once");
+  // Pick by kind, never by id: agents name their option ids freely.
+  const option = (request.options ?? []).find((item) => item.kind === (aideos ? "allow_once" : "reject_once"));
   if (!option) return { response: { outcome: { outcome: "cancelled" } }, allowed: false, title };
   return { response: { outcome: { outcome: "selected", optionId: option.optionId } }, allowed: aideos, title };
 }

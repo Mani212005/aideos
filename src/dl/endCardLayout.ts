@@ -7,14 +7,13 @@
  * Used by: backend/renderIr/emit.ts, backend/endCardLayout.test.ts.
  */
 
-import type { Format } from "./tokens";
 import type { CardWord, EndCardSpan } from "./delivery";
 import {
   DEFAULT_CAPTION_PLACEMENT_BY_FORMAT,
   DEFAULT_CAPTION_PLACEMENT_WIDTH_BY_FORMAT,
   REEL_ACTION_ZONE,
 } from "./captionPlacement";
-import { getFrameMargins, getStageSafeRegion, subtitleCardBottom } from "./fullScreenHeroLayout";
+import { getFrameMargins, getStageSafeRegion, subtitleCardBottom, type Format } from "./fullScreenHeroLayout";
 import { easeExpo, frames } from "./motion";
 
 /** A rectangle in render pixels. */

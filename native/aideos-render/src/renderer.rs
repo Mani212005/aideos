@@ -366,23 +366,6 @@ impl Renderer {
         Renderer::new_sharing(ir, package_dir, SharedAssets::default())
     }
 
-    /// Opens an IR file like `open`, reusing the Three stage another renderer of the same IR already loaded (its mesh and its painted faces, from `stage3d_scene`), so worker threads paint each face program once.
-    pub fn open_sharing(
-        ir_path: impl AsRef<Path>,
-        package_dir: Option<&Path>,
-        stage: Option<Arc<Stage3dScene>>,
-    ) -> Result<Renderer, RenderError> {
-        Renderer::open_shared(
-            ir_path,
-            package_dir,
-            SharedAssets {
-                stage3d: stage,
-                images: None,
-                videos: None,
-            },
-        )
-    }
-
     /// Opens an IR file like `open`, reusing everything another renderer of the same IR already loaded (`shared_assets`): the Three stage and the decoded pictures, so worker threads decode each picture once and share its pixels.
     pub fn open_shared(
         ir_path: impl AsRef<Path>,
@@ -581,12 +564,6 @@ impl Renderer {
         }
     }
 
-    /// The loaded Three stage, to hand to `open_sharing` so other renderers of the same IR reuse it.
-    pub fn stage3d_scene(&self) -> Option<Arc<Stage3dScene>> {
-        self.loaded.stage3d.clone()
-    }
-
-    /// The loaded IR.
     pub fn ir(&self) -> &RenderIr {
         &self.loaded.ir
     }

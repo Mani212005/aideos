@@ -36,8 +36,7 @@ export interface VideoJobStatus {
 
 /**
  * The entire swap surface between Aideos and a generation backend.
- * NullEngine today, SshWanGPEngine now, McpWanGPEngine later; callers
- * depend only on this interface.
+ * Callers depend only on this interface.
  */
 export interface VideoEngine {
   name: string;

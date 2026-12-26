@@ -383,7 +383,6 @@ impl Footage {
         &self.ir_path
     }
 
-    /// The frame count.
     pub fn frame_count(&self) -> u32 {
         self.frame_count
     }

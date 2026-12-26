@@ -39,6 +39,7 @@ import { withFootage } from '../src/dl/footageWiring.ts'
 import { newProjectFilmTheme } from '../src/projectTheme.ts';
 import type { Film } from '../src/dl/schema.ts'
 import { decideSave, filmRevision, revisionOfFilm } from '../backend/filmRevision.ts';
+import { shotsAwaitingFootage } from '../backend/footageReady.ts';
 import { CorruptFilmError, StaleFilmError, readFilm, readStoredFilm, writeFilm as writeStoredFilm, type WriteFilmOptions } from '../backend/pipeline/filmStore.ts';
 import { getVideosDir, getExamplesDir, listVideoPackages, resolvePackageDir } from '../backend/videoPackageLoader.ts'
 import { DEFAULT_PRONUNCIATION_LEXICON, isNarrationDeliveryError, lexiconVoiceKey, narrationLineNotes, verifyAndPublishNarration, splitSentencesForTTS, stripSpokenMarkup, toSpokenForm, trimSilence, resolveAudioSourcePath, buildCaptionsVtt } from '../backend/audio.ts'
@@ -86,7 +87,8 @@ import { extractAudioPeaksAsync } from '../backend/timeline/waveform.ts'
 import { detectFillers } from '../backend/editContext/detectFillers.ts'
 import { detectSilences } from '../backend/editContext/detectSilences.ts'
 import { buildEditContext } from '../backend/editContext/buildEditContext.ts'
-import { planEdits, applyEditProgram } from '../backend/editPlanner/index.ts'
+import { planEdits } from '../backend/editPlanner/planner.ts'
+import { applyEditProgram } from '../backend/editPlanner/interpreter.ts'
 import { assertFilmWriteAssetsExist, assertLayeredAssetsExist, layeredMediaSources } from '../backend/timeline/layerAssetCheck.ts'
 import { appendEditProvenanceRecord, readEditProvenanceLog } from '../backend/editPlanner/provenanceLog.ts'
 import { convertFilmToLayeredFilm, convertLayeredFilmToFilm } from '../src/dl/convertFilm.ts'
@@ -1102,10 +1104,7 @@ function setupApiMiddlewares(server: { middlewares: any; httpServer?: { address(
               const spawnedJobs: BrollJobRecord[] = [];
 
               if (allPending) {
-                const pendingShots = filmObj.shots.filter((s) => {
-                  if (!s.needsFootage) return false;
-                  return !fs.existsSync(path.join(videosDir, filmId, 'footage', `${s.id}.mp4`));
-                });
+                const pendingShots = shotsAwaitingFootage({ ...filmObj, id: filmId });
 
                 if (pendingShots.length === 0) {
                   sendJson(res, 200, { ok: true, message: 'All B-roll footage already rendered and available', jobs: [] });
