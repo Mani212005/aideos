@@ -196,6 +196,19 @@ function createFourShotPackage(slug: string, options: { longDurEach?: number; dr
   return { pkg, reelWords };
 }
 
+/** The plan-adherence criterion of a reel of `durationSec` with these film facts and narration, and nothing else measured. */
+function adherence(film: ReviewInputs["film"], narration: Narration, durationSec: number) {
+  return evaluateCriteria({
+    format: "reel",
+    video: { ...BASE_VIDEO, durationSec, audioDurationSec: durationSec },
+    render: { persistence: null, stageClearTimes: [], hardCutTimes: [], staticRuns: [], meanCoverage: 0.1, samples: [], ocrRan: false },
+    film,
+    narration,
+    loudness: null,
+    silences: [],
+  }).find((c) => c.key === "plan-adherence")!;
+}
+
 test("bug 1: retained-plan resolution handles long, identity, dropped-shot, missing-retained-shot, stale-cut and missing-cut", () => {
   const created: string[] = [];
   try {
@@ -219,16 +232,7 @@ test("bug 1: retained-plan resolution handles long, identity, dropped-shot, miss
     assert.equal(explicitLoaded.facts.lookPlanSelection?.kind, "kept-from-cut");
     assert.equal(explicitLoaded.facts.lookPlan?.shots.length, 2);
     const narration: Narration = { words: reelWords, text: reelWords.map((w) => w.word).join(" "), timed: true };
-    const passEval = evaluateCriteria({
-      format: "reel",
-      video: { ...BASE_VIDEO, durationSec: 10, audioDurationSec: 10 },
-      render: { persistence: null, stageClearTimes: [], hardCutTimes: [], staticRuns: [], meanCoverage: 0.1, samples: [], ocrRan: false },
-      film: explicitLoaded.facts,
-      narration,
-      loudness: null,
-      silences: [],
-    });
-    const adherencePass = passEval.find((c) => c.key === "plan-adherence")!;
+    const adherencePass = adherence(explicitLoaded.facts, narration, 10);
     assert.equal(adherencePass.status, "pass", adherencePass.summary);
     assert.equal(adherencePass.metrics.planSource, "kept-from-cut");
     assert.equal(adherencePass.metrics.expectedShots, 2);
@@ -248,16 +252,7 @@ test("bug 1: retained-plan resolution handles long, identity, dropped-shot, miss
     const missingLoaded = loadFilmFacts(path.join(pkgMissing, "reel/film.json"), { width: 1080, height: 1920 });
     assert.equal(missingLoaded.facts.lookPlanSelection?.kind, "kept-from-cut");
     assert.equal(missingLoaded.facts.lookPlan?.shots.length, 3, "expected shots come from validated cut, never rendered film");
-    const missingEval = evaluateCriteria({
-      format: "reel",
-      video: { ...BASE_VIDEO, durationSec: 10, audioDurationSec: 10 },
-      render: { persistence: null, stageClearTimes: [], hardCutTimes: [], staticRuns: [], meanCoverage: 0.1, samples: [], ocrRan: false },
-      film: missingLoaded.facts,
-      narration: { words: missingWords, text: missingWords.map((w) => w.word).join(" "), timed: true },
-      loudness: null,
-      silences: [],
-    });
-    const adherenceMissing = missingEval.find((c) => c.key === "plan-adherence")!;
+    const adherenceMissing = adherence(missingLoaded.facts, { words: missingWords, text: missingWords.map((w) => w.word).join(" "), timed: true }, 10);
     assert.equal(adherenceMissing.status, "fail");
     assert.match(adherenceMissing.summary, /planned shot "beat-02" is missing from film data/);
 
@@ -270,15 +265,7 @@ test("bug 1: retained-plan resolution handles long, identity, dropped-shot, miss
     assert.equal(stalePlan.plan, null);
     assert.match(stalePlan.reason ?? "", /long narration hash mismatch on beat-01/);
     const staleLoaded = loadFilmFacts(path.join(pkgStale, "reel/film.json"), { width: 1080, height: 1920 });
-    const staleAdherence = evaluateCriteria({
-      format: "reel",
-      video: { ...BASE_VIDEO, durationSec: 15, audioDurationSec: 15 },
-      render: { persistence: null, stageClearTimes: [], hardCutTimes: [], staticRuns: [], meanCoverage: 0.1, samples: [], ocrRan: false },
-      film: staleLoaded.facts,
-      narration,
-      loudness: null,
-      silences: [],
-    }).find((c) => c.key === "plan-adherence")!;
+    const staleAdherence = adherence(staleLoaded.facts, narration, 15);
     assert.equal(staleAdherence.status, "fail");
     assert.equal(staleAdherence.metrics.planSource, "stale-cut");
 
