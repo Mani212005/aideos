@@ -7,15 +7,16 @@
 import "../testSupport/fixtureVideosDir";
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import type { IncomingMessage, ServerResponse } from "node:http";
+import http, { type IncomingMessage, type ServerResponse } from "node:http";
 import path from "node:path";
 import test from "node:test";
 import { parseFilm } from "../../src/dl/schema";
 import { synthesizeCadenceNarration } from "../cinema/craft/audioSynth";
 import { loadCinemaManifest, loadTimedWords } from "../cinema/runner";
 import { encodeWav } from "../pcm";
+import { sendJson as serverSendJson } from "../server/http";
 import { resolvePackageDir } from "../videoPackageLoader";
-import { createCinemaPreviewEngine, encodeRgbaToPng } from "./cinemaPreview";
+import { createCinemaPreviewEngine, encodeRgbaToPng, type CinemaPreviewEngine } from "./cinemaPreview";
 import { handleCinemaRoute } from "./cinemaRoutes";
 import { handlePreviewRoute } from "./previewRoutes";
 
@@ -208,4 +209,84 @@ test("warm Cinema preview engine serves live PNG frames, audio stems, single-sho
   } finally {
     engine.close();
   }
+});
+
+test("preview frame route escapes non-ASCII caption text in X-Aideos-Frame and answers cleanly on failure", async (t) => {
+  const session = "0123456789abcdef0123456789abcdef";
+  const png = encodeRgbaToPng(Buffer.alloc(4 * 4 * 4, 180), 4, 4);
+  const caption = {
+    left: 120,
+    top: 820,
+    right: 980,
+    bottom: 910,
+    phraseStartFrame: 0,
+    phraseEndFrame: 60,
+    text: "It\u2019s \u0928\u092e\u0938\u094d\u0924\u0947 time \u{1f680}",
+    opacity: 1,
+    words: [
+      { left: 120, top: 820, right: 260, bottom: 910, text: "It\u2019s" },
+      { left: 280, top: 820, right: 560, bottom: 910, text: "\u0928\u092e\u0938\u094d\u0924\u0947" },
+      { left: 580, top: 820, right: 760, bottom: 910, text: "time" },
+      { left: 780, top: 820, right: 980, bottom: 910, text: "\u{1f680}" },
+    ],
+  };
+
+  let shouldFail = false;
+  const fakeEngine = {
+    hasSession: (id: string) => id === session,
+    frame: async () => {
+      if (shouldFail) {
+        return {
+          bytes: png,
+          contentType: "image/png" as const,
+          frame: 0,
+          width: 1920,
+          height: 1080,
+          get captions() {
+            throw new Error("caption serialization failed");
+          },
+        };
+      }
+      return { bytes: png, contentType: "image/png" as const, frame: 0, width: 1920, height: 1080, captions: [caption] };
+    },
+  } as unknown as CinemaPreviewEngine;
+
+  const server = http.createServer((req, res) => {
+    const pathname = new URL(req.url ?? "/", "http://127.0.0.1").pathname;
+    handlePreviewRoute(req, res, pathname, {
+      readBody: async () => ({}),
+      sendJson: serverSendJson,
+      serveFile: () => undefined,
+      cinemaEngine: () => fakeEngine,
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => new Promise<void>((resolve, reject) => server.close((err) => (err ? reject(err) : resolve()))));
+  const port = (server.address() as { port: number }).port;
+
+  // 1. Caption with curly apostrophe, Hindi word and emoji returns 200 with exact PNG and ASCII-escaped JSON header.
+  const okRes = await fetch(`http://127.0.0.1:${port}/api/preview/frame?session=${session}&frame=0&encoding=png`);
+  assert.equal(okRes.status, 200);
+  const rawHeader = okRes.headers.get("X-Aideos-Frame");
+  assert.ok(rawHeader, "X-Aideos-Frame header must be present");
+  assert.match(rawHeader, /^[\x20-\x7e]*$/, "X-Aideos-Frame must contain printable ASCII only");
+  assert.ok(rawHeader.includes("\\u2019"));
+  assert.ok(rawHeader.includes("\\u0928"));
+  assert.ok(rawHeader.includes("\\ud83d\\ude80"));
+  const meta = JSON.parse(rawHeader) as { frame: number; width: number; height: number; captions: typeof caption[] };
+  assert.equal(meta.frame, 0);
+  assert.equal(meta.width, 1920);
+  assert.equal(meta.height, 1080);
+  assert.deepEqual(meta.captions, [caption]);
+  const bytes = Buffer.from(await okRes.arrayBuffer());
+  assert.deepEqual(bytes, png);
+
+  // 2. A failure while preparing the frame response returns a clean 500 JSON error without stale PNG headers.
+  shouldFail = true;
+  const errRes = await fetch(`http://127.0.0.1:${port}/api/preview/frame?session=${session}&frame=0&encoding=png`);
+  assert.equal(errRes.status, 500);
+  assert.equal(errRes.headers.get("cache-control"), null);
+  assert.equal(errRes.headers.get("x-aideos-frame"), null);
+  const errBody = (await errRes.json()) as { error: string };
+  assert.equal(errBody.error, "caption serialization failed");
 });
