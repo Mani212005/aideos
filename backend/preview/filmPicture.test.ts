@@ -1,5 +1,5 @@
 /**
- * File Description: Tests that the small picture of a film follows the files it is drawn from, and that only the Studio on the owner's own machine may ask for one.
+ * File Description: Tests that the small picture of a film, or of one scene, follows the files it is drawn from, and that only the Studio on the owner's own machine may ask for one.
  * Inputs and outputs: a throwaway film package and an engine that counts its drawings -> which picture is answered, and to whom.
  * Used by: bun run test.
  */
@@ -41,13 +41,13 @@ function filmWithDrawing(t: { after: (done: () => void) => void }) {
 }
 
 // Asks for the picture the way the films list does.
-async function ask(engine: CinemaPreviewEngine, headers: Record<string, string>, remoteAddress = "127.0.0.1"): Promise<{ status: number; body: string }> {
+async function ask(engine: CinemaPreviewEngine, headers: Record<string, string>, remoteAddress = "127.0.0.1", scene = ""): Promise<{ status: number; body: string }> {
   return new Promise((resolve) => {
     const res = {
       statusCode: 200, destroyed: false, setHeader: () => undefined,
       end(this: { statusCode: number }, body?: Buffer | string) { resolve({ status: this.statusCode, body: String(body ?? "") }); },
     } as unknown as ServerResponse;
-    const req = { method: "GET", url: `/api/preview/picture?film=${SLUG}`, headers, socket: { remoteAddress } } as unknown as IncomingMessage;
+    const req = { method: "GET", url: `/api/preview/picture?film=${SLUG}${scene ? `&scene=${scene}` : ""}`, headers, socket: { remoteAddress } } as unknown as IncomingMessage;
     assert.equal(handlePreviewRoute(req, res, "/api/preview/picture", {
       readBody: async () => ({}),
       sendJson: (r, status, body) => { r.statusCode = status; r.end(JSON.stringify(body)); },
@@ -68,6 +68,11 @@ test("the picture of a film is drawn again when a drawing changes and film.json 
   fs.writeFileSync(drawing, "<svg>changed</svg>");
   assert.equal((await ask(engine, LOCAL)).body, "<svg>changed</svg>");
   assert.equal(drawings(), 2);
+
+  assert.equal((await ask(engine, LOCAL, undefined, "s1")).body, "<svg>changed</svg>");
+  fs.writeFileSync(drawing, "<svg>scene again</svg>");
+  assert.equal((await ask(engine, LOCAL, undefined, "s1")).body, "<svg>scene again</svg>", "the picture of a scene follows its drawing too");
+  assert.equal((await ask(engine, LOCAL, undefined, "no-such-scene")).status, 204);
 });
 
 test("a visitor of a hosted Studio gets no picture of a film, and nothing is drawn", async (t) => {
@@ -80,9 +85,11 @@ test("a visitor of a hosted Studio gets no picture of a film, and nothing is dra
     [LOCAL, "203.0.113.7"],
   ];
   for (const [headers, from] of visitors) {
-    const answer = await ask(engine, headers, from);
-    assert.equal(answer.status, 403, JSON.stringify(headers));
-    assert.match(answer.body, /only in the Studio on your own machine/);
+    for (const scene of ["", "s1"]) {
+      const answer = await ask(engine, headers, from, scene);
+      assert.equal(answer.status, 403, JSON.stringify([headers, scene]));
+      assert.match(answer.body, /only in the Studio on your own machine/);
+    }
   }
   assert.equal(drawings(), 0);
 });

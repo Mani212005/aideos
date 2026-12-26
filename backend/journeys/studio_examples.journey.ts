@@ -69,7 +69,12 @@ journey("Look shows example artwork, single-line shot times and a short invalid 
     const svg = await fetch(new URL("/examples/hello-scene/visuals/nodes.svg", server.url));
     assert.equal(svg.status, 200);
     assert.match(svg.headers.get("content-type") ?? "", /^image\/svg\+xml\b/);
-    await page.waitFor('[...document.querySelectorAll("main ol img")].every(img => img.complete)', "shot artwork to load");
+    // Every scene shows how it really looks; its artwork stands in where that still cannot be made.
+    const stills = '[...document.querySelectorAll("main ol img")]';
+    await page.waitFor(`${stills}.length === 3 && ${stills}.every(img => { img.loading = "eager"; return img.complete && img.naturalWidth > 0; })`, "a still of each scene", 60000);
+    assert.deepEqual(await page.eval(`${stills}.map(img => img.alt)`), ["Scene 1", "Scene 2", "Scene 3"]);
+    await page.eval(`${stills}.forEach(img => { img.src = "/api/preview/picture?film=hello-scene&scene=no-such-scene"; })`);
+    await page.waitFor(`${stills}.length === 4 && ${stills}.every(img => img.complete)`, "shot artwork to load");
     const artwork = await page.eval('[...document.querySelectorAll("main ol img")].filter(img => img.naturalWidth > 0).map(img => img.alt)');
     assert.deepEqual(artwork, ["nodes", "query", "query", "query"]);
     const times = await page.eval(`[...document.querySelectorAll("main ol button div")]

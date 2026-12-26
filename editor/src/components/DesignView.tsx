@@ -1,6 +1,6 @@
 /**
- * File Description: The body of the Look lens: the film's look plan (stage, cast, approval) and the shots, each with the pictures it is drawn from. Cast and shots show the film's own artwork. A film still on the template design gets one action instead: send it to the connected agent. The Ask box and the accent and background choices are passed in as slots, so this file holds no edit controls of its own.
- * Inputs and outputs: active film, the design overview from the server, the chosen shot -> look plan panel, shot list with pictures and the slot panels.
+ * File Description: The body of the Look lens: the film's look plan (stage, cast, approval) and the scenes, each with a still of how it really looks (its artwork where no still can be drawn). The cast shows the film's own artwork. A film still on the template design gets one action instead: send it to the connected agent. The playing scene and the accent and background choices are passed in as slots, so this file holds no edit controls of its own.
+ * Inputs and outputs: active film, the design overview from the server, the chosen shot -> look plan panel, scene list with pictures and the slot panels.
  * Used by: editor/src/screens/LookStage.tsx.
  */
 
@@ -11,6 +11,7 @@ import type { Film } from "../../../src/dl/schema";
 import { Badge, Button, EmptyState, Note, Panel, PanelBody, PanelHeader, Skeleton, SkeletonRows, cn } from "./ui";
 import { postDesignAction, useDesignOverview } from "../state/useDesignOverview";
 import { formatTimecode } from "../utils/time";
+import { FilmPicture } from "./FilmPicture";
 import { sceneNumber } from "../utils/sceneName";
 import { stripSpokenMarkup } from "../../../src/dl/spokenMarkup";
 
@@ -41,16 +42,18 @@ function Thumb({ src, label, className }: { src: string; label: string; classNam
 export interface DesignViewProps {
   film: Film;
   onSelectShot: (id: string) => void;
-  /** The shot the Look lens's Ask applies to, marked in the shot list. */
+  /** The scene that plays in the Look lens, marked in the list. */
   selectedShotId?: string;
-  /** Shown at the top of the left column (the Look lens puts the picture and Ask here). */
+  /** Shown at the top of the left column (the Look lens puts the playing scene here). */
   topPanel?: ReactNode;
   /** Shown under the look plan in the left column (the Look lens puts the accent and background here). */
   choicesPanel?: ReactNode;
+  /** Changes when the saved film or its artwork does. */
+  pictureVersion: string;
 }
 
 /** The look plan of the film and its shots with their pictures. */
-export function DesignView({ film, onSelectShot, selectedShotId, topPanel, choicesPanel }: DesignViewProps) {
+export function DesignView({ film, onSelectShot, selectedShotId, topPanel, choicesPanel, pictureVersion }: DesignViewProps) {
   const readOnly = useStudioReadOnly();
   // What is said and shown comes from the film being edited, so a swap shows at once; the
   // overview adds what only the server knows (artwork, motion, look plan, build status).
@@ -232,18 +235,27 @@ export function DesignView({ film, onSelectShot, selectedShotId, topPanel, choic
                       <div className="whitespace-nowrap tabular-nums">
                         {formatTimecode(shot.startSec)}-{formatTimecode(shot.endSec)}
                       </div>
-                      {shot.treatment ? <Badge tone={shot.treatment === "device" ? "warn" : "info"}>{shot.treatment}</Badge> : null}
+                      {shot.treatment && shot.treatment !== "scene" ? <Badge tone={shot.treatment === "device" ? "warn" : "info"}>{shot.treatment}</Badge> : null}
                       {shot.needsFootage ? <Badge tone="warn">Footage</Badge> : null}
                     </div>
                     <div className="flex min-w-0 flex-col gap-2">
                       <p className="font-sans text-xs leading-snug text-ink">{shot.says || "(no words)"}</p>
-                      {shot.pictures.length ? (
-                        <div className="flex flex-wrap gap-1">
-                          {shot.pictures.map((id) => (
-                            <Thumb key={id} src={artwork.get(id) ?? ""} label={id} className="w-20" />
-                          ))}
-                        </div>
-                      ) : null}
+                      <FilmPicture
+                        filmId={film.id}
+                        version={pictureVersion}
+                        scene={shot.id}
+                        alt={sceneNumber(film, shot.id)}
+                        className="aspect-video w-40 rounded-md border border-line"
+                        fallback={
+                          shot.pictures.length ? (
+                            <div className="flex flex-wrap gap-1">
+                              {shot.pictures.map((id) => (
+                                <Thumb key={id} src={artwork.get(id) ?? ""} label={id} className="w-20" />
+                              ))}
+                            </div>
+                          ) : null
+                        }
+                      />
                     </div>
                   </button>
                 </li>

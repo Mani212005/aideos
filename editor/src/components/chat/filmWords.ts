@@ -18,6 +18,15 @@ export function sceneAt(film: Film, frame: number): number | null {
   }
 }
 
+/** The frame a scene starts at; null when the film has no such scene or no timeline yet. */
+export function sceneStart(film: Film, shotId: string): number | null {
+  try {
+    return buildTimeline(film, film.voiceover?.durationSec).find(({ shot }) => shot.id === shotId)?.from ?? null;
+  } catch {
+    return null;
+  }
+}
+
 /** What the selected clips are, in words. */
 export function describeSelection(film: Film, clips: Clip[], ids: string[]): string[] {
   return ids.flatMap((id) => {
