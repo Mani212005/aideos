@@ -176,7 +176,7 @@ export function nativeSupport(film: Film, format: NativeFormat): string[] {
   if (!scene) reasons.push(...nodeGraphCanvasReasons(film));
   else {
     if (scene.renderer === "three") reasons.push(...stage3dCarryReasons(scene));
-    // Legacy 2D actors and SVG sub-group rotation are retired: the scene schema refuses both (src/dl/scene/README.md), so no film reaches here with either.
+    // Legacy 2D actors and SVG sub-group rotation are retired: the scene schema refuses both, so no film reaches here with either.
     const seenAssetIds = new Set<string>();
     for (const asset of [scene.background, ...scene.props].filter(Boolean) as EnvironmentAsset[]) {
       if (seenAssetIds.has(asset.assetId)) reasons.push(`asset ${asset.assetId}: its id is used by more than one asset`);

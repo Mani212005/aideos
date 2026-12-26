@@ -33,7 +33,7 @@ function connectionFact(name: "WAN_GPU_HOST" | "WAN_GPU_USER"): string {
 const host = () => connectionFact("WAN_GPU_HOST");
 const user = () => connectionFact("WAN_GPU_USER");
 
-/** Dedicated keyfile path; installed once by the runbook recipe. */
+/** Dedicated ed25519 keyfile; its public half must be in ~/.ssh/authorized_keys on the box. */
 const keyFile = () => path.join(os.homedir(), ".ssh", "wan_gpu_key");
 
 /** True when passwordless key auth to the box is available. */

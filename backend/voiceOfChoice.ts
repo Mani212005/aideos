@@ -51,6 +51,6 @@ export function voiceOfChoiceFinding(ttsBackend: unknown, allowOther: boolean): 
   }
   return {
     severity: "error",
-    message: `${spoken}. Narrate it again with the default voice (start the voice service, see "Voice of choice" in docs/PRODUCTION_PIPELINE.md). Only the captain may allow another voice, by setting ${OTHER_VOICE_OVERRIDE_ENV}=1.`,
+    message: `${spoken}. Narrate it again with the default voice (start the voice service, see "Voice of choice" in docs/MAKING_FILMS.md). Only the captain may allow another voice, by setting ${OTHER_VOICE_OVERRIDE_ENV}=1.`,
   };
 }
