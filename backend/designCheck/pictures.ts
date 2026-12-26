@@ -22,7 +22,7 @@ import { promptProblems } from "../pictures/policy";
 import type { PictureRecord } from "../pictures/cache";
 import { parseTsv, toPgm } from "../review/ocr";
 import { apply, IDENTITY, leafBounds, multiply, NON_DRAWING_TAGS, parseTransform, rotation, scaling, styleValue, translation, type Affine, type Box } from "./svgBounds";
-import type { DesignFinding } from "./types";
+import type { DesignFinding, PictureOcr, PictureWord } from "./types";
 import { sceneToFrame, stateMatrix } from "./insetRegion";
 import { DEFAULT_BACKGROUND_FILE } from "../designSpec/spec";
 import { rasterizeSvgGround } from "./groundRaster";
@@ -73,9 +73,6 @@ export const PICTURE_THRESHOLDS = {
   groundSampleGrid: 16,
 } as const;
 
-import type { PictureWord, PictureOcr } from "./types";
-export type { PictureWord, PictureOcr } from "./types";
-
 /** The record file kept beside a picture (`<fingerprint>.json` beside `<fingerprint>.png`). */
 function recordPath(raster: RasterSource): string {
   return resolveRepoAssetPath(raster.src).replace(/\.png$/i, ".json");
@@ -91,8 +88,8 @@ export function checkProvenance(asset: EnvironmentAsset & { raster: RasterSource
     return [{ rule: "provenance", severity: "error", where, message: `picture ${asset.raster.src} has no readable record beside it (${path.basename(recordPath(asset.raster))}); store pictures through the picture cache (\`aideos pictures add\`) so the prompt, date, seconds, tool and sha256 are kept.` }];
   }
   const findings: DesignFinding[] = [];
-  const missing = (["prompt", "createdAt", "tool", "sha256"] as const).filter((k) => typeof record[k] !== "string" || !record[k]);
-  if (typeof record.seconds !== "number") missing.push("seconds" as never);
+  const missing: string[] = (["prompt", "createdAt", "tool", "sha256"] as const).filter((k) => typeof record[k] !== "string" || !record[k]);
+  if (typeof record.seconds !== "number") missing.push("seconds");
   if (missing.length) findings.push({ rule: "provenance", severity: "error", where, message: `picture record lacks ${missing.join(", ")}.` });
   if (record.sha256 && record.sha256 !== asset.raster.sha256) findings.push({ rule: "provenance", severity: "error", where, message: `picture record names sha256 ${record.sha256} but the scene pins ${asset.raster.sha256}; the original file must be the one recorded.` });
   for (const [label, text] of [["style paragraph", record.style ?? ""], ["prompt", record.objectPrompt ?? ""]] as const) {

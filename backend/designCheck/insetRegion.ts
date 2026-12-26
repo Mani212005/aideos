@@ -226,7 +226,7 @@ export function prepareSvgProjection(
 ) {
   const packageSlug = typeof packageSlugOrOptions === "string" ? packageSlugOrOptions : packageSlugOrOptions?.packageSlug;
   const opts = typeof packageSlugOrOptions === "object" && packageSlugOrOptions !== null ? packageSlugOrOptions : options;
-  const compiled = compileScene(scene, { clockMs: 0, skipContinuityVerification: true });
+  const compiled = compileScene(scene, { clockMs: 0 });
   // Returns the drawn parts at exactly this frame, preserving element animation and authored opacity.
   return (frame: number) => {
     const current = compiled.frames[Math.max(0, Math.min(compiled.frames.length - 1, frame))];
