@@ -75,8 +75,10 @@ const sha256 = z.string().regex(/^[0-9a-f]{64}$/, "a pin is the approved image's
  */
 export const specPictureSchema = z.strictObject({
   id: pictureId,
-  /** The object only, abstract, no text, people, logos, brands or artists (backend/pictures/policy.ts). */
+  /** What the picture shows: no logos, brands, named artists or realistic real people (backend/pictures/policy.ts). */
   prompt: z.string().min(10).max(1200),
+  /** The words this picture shows on purpose. Any other text read in it fails the build. */
+  words: z.array(z.string().trim().min(1).max(120)).max(20).optional(),
   aspect: z.enum(PICTURE_ASPECTS),
   /** How the transparent background is obtained ("none" for the plate); part of the fingerprint. */
   cutout: z.string().min(1).max(80).default("none"),
@@ -90,12 +92,12 @@ export const specPictureSchema = z.strictObject({
   tool: z.string().min(1).max(80).optional(),
 });
 
-/** The film's pictures: one style paragraph pasted into every prompt, one tool label, about one plate and 8 objects. */
+/** The film's pictures: one style paragraph pasted into every prompt and one tool label. */
 export const specPicturesSchema = z.strictObject({
   style: z.string().min(20).max(1500),
   /** Which generator makes them, e.g. "codex-imagegen"; a label recorded and fingerprinted, never called by aideos. A picture's own `tool` overrides it. */
   tool: z.string().min(1).max(80),
-  items: z.array(specPictureSchema).min(1).max(12),
+  items: z.array(specPictureSchema).min(1).max(40),
 });
 
 /** A declared picture placed on the stage, like an SVG asset; clips move, scale, rotate and fade it by its asset id. */
@@ -206,8 +208,8 @@ const legacyDesignSchema = z.object({
   }),
   /** The film's one accent colour; everything else uses the locked palette. */
   accent: hex.optional(),
-  /** Opts the film into the `kinetic-launch` persistent-stage window of `aideos review` (see `Film.stageProfile`). Omit for an explainer. */
-  stageProfile: z.enum(["kinetic-launch"]).optional(),
+  /** Kept to read designs of before 2026-12-25; the review no longer judges how much of the stage stays. */
+  stageProfile: z.enum(["kinetic-launch"]).optional().meta({ deprecated: true }),
   /** Opts the film into `cinema` shot-directed mode instead of the default `canvas` continuous-stage mode. */
   direction: filmDirectionSchema.optional(),
   /**
@@ -250,10 +252,12 @@ const legacyDesignSchema = z.object({
   soundtrack: specSoundtrackSchema.optional(),
 });
 
-export const designSpecSchema = legacyDesignSchema.extend({
+/** The design of a film drawn in SVG and pictures. */
+export const svgDesignSchema = legacyDesignSchema.extend({
   schema: z.literal("aideos.design/1").optional(),
   renderer: z.literal("svg").optional(),
 });
+export const designSpecSchema = svgDesignSchema;
 
 export type DesignSpec = z.infer<typeof designSpecSchema>;
 export type LegacyDesignSpec = z.infer<typeof legacyDesignSchema>;

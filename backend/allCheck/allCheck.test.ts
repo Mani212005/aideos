@@ -28,7 +28,7 @@ import { paneLive, type HerdrLocation, type HerdrRun } from "./herdr";
 import { acquireLock, lockIsLive, lockPath, readLock, releaseLock, type LockDeps, type LockRecord } from "./lock";
 import { parseAllCheckOptions } from "./options";
 import { formatPreflight, packageProblems, runPreflight, type PreflightDeps } from "./preflight";
-import { evaluateRecord, readRecords, recordFrameCheck, recordMarkdown, runRound, type RoundDeps } from "./round";
+import { evaluateRecord, readRecords, recordFrameCheck, runRound, type RoundDeps } from "./round";
 import { allCheckDir, AllCheckError, recordPath, type AllCheckConfig, type FormatRoundRecord } from "./types";
 
 // Makes a throwaway video package (film.json plus a voiceover) in the test videos folder.
@@ -469,14 +469,14 @@ test("launch script quotes a hostile slug-free path and keeps the window open", 
   }
 });
 
-// Minimal measured report; `stageProfile` is what criterion 1 records when a non-default window scored it, `skipped` leaves criterion 1 unscored.
-function measuredReport(passed: boolean, stageProfile?: string, skipped = false, gateFailures?: string[]): ReviewReport {
-  const criteria = [{ key: "persistent-stage", status: skipped ? "skipped" : "pass", metrics: stageProfile ? { stageProfile } : {} }];
+// Minimal measured report.
+function measuredReport(passed: boolean, gateFailures?: string[]): ReviewReport {
+  const criteria = [{ key: "persistent-stage", status: "pass", metrics: {} }];
   return { passed, gateFailures: gateFailures ?? (passed ? [] : ["overlap"]), softFailures: ["pacing"], recommendations: passed ? [] : ["[gate] overlap: fix it"], criteria } as unknown as ReviewReport;
 }
 
 // Round dependencies that render a stub file and return the given reports.
-function fakeRound(over: { measuredOk?: boolean; gateFailures?: string[]; stageProfile?: string; stageSkipped?: boolean; measureError?: string } = {}): RoundDeps & { renders: string[] } {
+function fakeRound(over: { measuredOk?: boolean; gateFailures?: string[]; measureError?: string } = {}): RoundDeps & { renders: string[] } {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "allcheck-render-"));
   const renders: string[] = [];
   return {
@@ -491,7 +491,7 @@ function fakeRound(over: { measuredOk?: boolean; gateFailures?: string[]; stageP
       fs.mkdirSync(req.outDir, { recursive: true });
       fs.writeFileSync(path.join(req.outDir, "review.json"), "{}");
       if (over.measureError) throw new Error(over.measureError);
-      return measuredReport(over.measuredOk ?? true, over.stageProfile, over.stageSkipped, over.gateFailures);
+      return measuredReport(over.measuredOk ?? true, over.gateFailures);
     },
     durationOf: () => 10,
     still: (_v, _t, out) => {
@@ -557,29 +557,6 @@ test("round: records, backups, budget, advisory not-judged slot, frame check dec
     // The budget is two rounds.
     await assert.rejects(() => runRound({ slug, format: "long" }, deps), /round budget is spent/);
     assert.throws(() => recordFrameCheck({ slug, round: 9, format: "long", issues: [] }), /no long record/);
-  } finally {
-    dropPackage(slug);
-  }
-});
-
-test("round: the record and its summary name the persistent-stage profile that scored the measured review", async () => {
-  const slug = "ac-round-profile";
-  makePackage(slug);
-  try {
-    writeConfig(slug);
-    const [plain] = await runRound({ slug, format: "long" }, fakeRound());
-    assert.equal(plain.measured.stageProfile, "default");
-    assert.match(fs.readFileSync(recordPath(slug, plain.round, "long").replace(/\.json$/, ".md"), "utf8"), /^- Measured checks: pass; soft failures: pacing; stage profile: default$/m);
-    recordFrameCheck({ slug, round: plain.round, format: "long", issues: [] });
-    const [launch] = await runRound({ slug, format: "long" }, fakeRound({ stageProfile: "kinetic-launch" }));
-    assert.equal(launch.measured.stageProfile, "kinetic-launch");
-    assert.match(fs.readFileSync(recordPath(slug, launch.round, "long").replace(/\.json$/, ".md"), "utf8"), /^- Measured checks: pass; soft failures: pacing; stage profile: kinetic-launch$/m);
-    recordFrameCheck({ slug, round: launch.round, format: "long", issues: [] });
-    const [unscored] = await runRound({ slug, format: "long" }, fakeRound({ stageProfile: "kinetic-launch", stageSkipped: true }));
-    assert.equal(unscored.measured.stageProfile, undefined, "a skipped criterion 1 names no window");
-    assert.match(recordMarkdown(unscored), /^- Measured checks: pass; soft failures: pacing$/m);
-    const errored: FormatRoundRecord = { ...launch, measured: { ...launch.measured, error: "ffprobe failed" } };
-    assert.match(recordMarkdown(errored), /^- Measured checks: error: ffprobe failed; soft failures: pacing$/m, "an errored measured review names no window");
   } finally {
     dropPackage(slug);
   }

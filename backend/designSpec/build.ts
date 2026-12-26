@@ -35,7 +35,8 @@ import { filmEditState } from "../filmAcceptance/store";
 import { writeReelFilm } from "../reelCut/store";
 import { bindLookContract, contractErrors, matchCameraPose, realizeLookContract, type PlanItem } from "../lookPlan/contract";
 import { CAMERA_CUE_LANDING_TOLERANCE_SECONDS } from "../../src/dl/scene/cameraTrack";
-import { designInputHash, readOpenBuildRequest, writeJsonAtomic } from "./buildRecord";
+import { designInputHash, readOpenBuildRequest } from "./buildRecord";
+import { writeJsonAtomic } from "../fsAtomic";
 import { resolvePinnedPictures } from "../pictures/cache";
 import { prepareExhibitDesign } from "./exhibits";
 

@@ -73,7 +73,6 @@ const LEGACY_FILM_PATHS = [
   "backend/allCheck/finish.ts",
   "backend/allCheck/preflight.ts",
   "backend/allCheck/round.ts",
-  "backend/assets/cli.ts",
   "backend/assets/package.ts",
   "backend/blocking/render.ts",
   "backend/cli.ts",

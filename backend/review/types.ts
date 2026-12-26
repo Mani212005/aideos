@@ -35,7 +35,6 @@ export interface Evidence {
 /** The criteria this tool measures, keyed by a stable slug. */
 export type CriterionKey =
   | "persistent-stage"
-  | "carry-over"
   | "plan-adherence"
   | "cue-timing"
   | "camera"

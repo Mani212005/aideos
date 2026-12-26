@@ -11,6 +11,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { endCardHandle } from "./channels/handle";
 import { loadSceneAssets } from "./scene/loadSceneAssets";
 import { resolveRepoAssetPath } from "./videoPackageLoader";
 import type { Film } from "../src/dl/schema";
@@ -180,7 +181,7 @@ export function probeImage(repoRelative: string): ImageProbe {
 /** Emits the Render IR of one format of a film, reading its scene artwork and any footage from disk; `showRail` false leaves the chapter rail out. */
 export function emitFilmIr(film: Film, format: NativeFormat, binary = nativeRendererBinary(), options: { showRail?: boolean } = {}): EmitResult {
   const svgSources = film.scene ? loadSceneAssets(film.scene).svgSources : {};
-  return emitRenderIr({ film, format, svgSources, measure: binaryMeasurer(binary), resolvePath: resolveRepoPath, showRail: options.showRail, probeFootage, probeImage });
+  return emitRenderIr({ film, format, svgSources, measure: binaryMeasurer(binary), resolvePath: resolveRepoPath, showRail: options.showRail, endCardHandle: endCardHandle(film.id), probeFootage, probeImage });
 }
 
 /** Writes an emitted IR and its files into `dir` (hard links for large files where the filesystem allows). */

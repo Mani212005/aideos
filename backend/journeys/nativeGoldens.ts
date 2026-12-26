@@ -9,6 +9,11 @@ import fs from "node:fs";
 import path from "node:path";
 import { decodeFrame, frameDiff, type JourneyContext, type Rgb } from "./harness";
 import { boxAverage } from "./nativeFrames";
+import { initChannelProfile } from "../channels/store";
+
+// The frozen pictures were drawn with this handle on the end card. In the throwaway channels folder of the tests it is the
+// only channel with a handle, so the fixture films show it and the pictures stay as they were frozen.
+initChannelProfile("golden-pictures", "tech-explainer", { youtubeHandle: "@Mani_Jos" });
 
 /** The strict golden tolerance (the same in native/aideos-render/tests/golden.rs): a changed layout moves far more than this. Never loosen it. */
 export const TOLERANCE = { meanAbs: 0.05, changedShare: 0.001 };
