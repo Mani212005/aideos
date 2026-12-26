@@ -8,28 +8,16 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { once } from "node:events";
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { createMcpServer } from "./server";
 import { TEST_VIDEOS_DIR } from "../testSupport/fixtureVideosDir";
+import { toolText, withMcpClient } from "../testSupport/mcpClient";
 import fs from "node:fs";
 import path from "node:path";
 import { FILMS_DIR } from "../pipeline/filmStore";
 import { runFixtureProduction as runProduction } from "../testSupport/fixtureProduction";
 import type { ProductionRequest } from "../pipeline/types";
 
-/** Reads the text payload from one MCP call result. */
-function toolText(result: unknown): string {
-  if (!result || typeof result !== "object" || !("content" in result) || !Array.isArray(result.content)) return "";
-  return String((result.content[0] as { text?: string } | undefined)?.text);
-}
-
 test("MCP look tools expose an executable look-first contract and produce defaults to inline", async () => {
-  const server = createMcpServer();
-  const client = new Client({ name: "mcp-look-test", version: "1.0.0" });
-  const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
-  try {
-    await Promise.all([server.connect(serverTransport), client.connect(clientTransport)]);
+  await withMcpClient({}, async (client) => {
     const { tools } = await client.listTools();
     const brief = tools.find((tool) => tool.name === "aideos_look_brief");
     const check = tools.find((tool) => tool.name === "aideos_look_check");
@@ -49,26 +37,20 @@ test("MCP look tools expose an executable look-first contract and produce defaul
     const checkResult = await client.callTool({ name: "aideos_look_check", arguments: { filmId } });
     assert.match(toolText(checkResult), /^PASS speculative-decoding-designed/m);
     assert.ok(fs.existsSync(path.join(TEST_VIDEOS_DIR, filmId, "design/LOOK.md")));
-  } finally {
-    await client.close();
-    await server.close();
-  }
+  });
 });
 
 test("MCP produce resumes inline after a checked fixture look and reports needs_look then needs_design", async () => {
   let production: ReturnType<typeof runProduction> | undefined;
-  const server = createMcpServer({
-    runProduction: (...args) => {
-      production = runProduction(...args);
-      return production;
-    },
-  });
-  const client = new Client({ name: "mcp-produce-look-test", version: "1.0.0" });
-  const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
   const filmId = `mcp-look-${Date.now().toString(36)}`;
   const packageDir = path.join(TEST_VIDEOS_DIR, filmId);
   try {
-    await Promise.all([server.connect(serverTransport), client.connect(clientTransport)]);
+    await withMcpClient({
+      runProduction: (...args) => {
+        production = runProduction(...args);
+        return production;
+      },
+    }, async (client) => {
     // Starts through MCP and reads the terminal status after the real pipeline settles.
     const produce = async () => {
       const previous = production;
@@ -133,26 +115,21 @@ test("MCP produce resumes inline after a checked fixture look and reports needs_
     const second = await produce();
     assert.equal(second.result.status, "needs_design");
     assert.ok(second.result.nextSteps.includes(`Run aideos design build ${filmId}`));
+    });
   } finally {
     fs.rmSync(packageDir, { recursive: true, force: true });
     fs.rmSync(path.join(FILMS_DIR, `${filmId}.ts`), { force: true });
-    await client.close();
-    await server.close();
   }
 });
 
 test("MCP produce is a draft by default: only finalExport lifts the assemble stop", async () => {
   const requests: ProductionRequest[] = [];
-  const server = createMcpServer({
+  await withMcpClient({
     runProduction: async (request) => {
       requests.push(request);
       return new Promise<never>(() => {});
     },
-  });
-  const client = new Client({ name: "mcp-final-export-test", version: "1.0.0" });
-  const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
-  try {
-    await Promise.all([server.connect(serverTransport), client.connect(clientTransport)]);
+  }, async (client) => {
     const produce = (args: Record<string, unknown>) =>
       client.callTool({ name: "aideos_produce_film", arguments: { script: "## A\n[NARRATION] Hello.", ...args } });
     await produce({});
@@ -161,34 +138,27 @@ test("MCP produce is a draft by default: only finalExport lifts the assemble sto
     await produce({ stopAfter: "design", finalExport: true });
     assert.deepEqual(requests.map((r) => r.stopAfter), ["assemble", undefined, "design", "design"]);
     assert.ok(requests.every((r) => !("finalExport" in r)));
-  } finally {
-    await client.close();
-    await server.close();
-  }
+  });
 });
 
 test("MCP edit surfaces a warning when an existing transcript is corrupt, and stays silent when there is none", async () => {
   const filmId = "speculative-decoding-designed";
   const wordsPath = path.join(TEST_VIDEOS_DIR, filmId, "voiceover_words.json");
-  const server = createMcpServer();
-  const client = new Client({ name: "mcp-transcript-warning-test", version: "1.0.0" });
-  const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
-  const planWarnings = async (): Promise<string[]> => {
-    const { rev } = JSON.parse(toolText(await client.callTool({ name: "aideos_edit_context", arguments: { slug: filmId } }))) as { rev: string };
-    const result = await client.callTool({ name: "aideos_edit_film", arguments: { slug: filmId, rev, request: "trim the start", plan: "Trim the start.", ops: [{ op: "trim_range", fromSec: 0, toSec: 1 }], dryRun: true } });
-    return (JSON.parse(toolText(result)) as { warnings: string[] }).warnings;
-  };
   try {
-    await Promise.all([server.connect(serverTransport), client.connect(clientTransport)]);
-    assert.equal((await planWarnings()).some((w) => w.includes("voiceover_words.json")), false, "a missing transcript is not a warning");
+    await withMcpClient({}, async (client) => {
+      const planWarnings = async (): Promise<string[]> => {
+        const { rev } = JSON.parse(toolText(await client.callTool({ name: "aideos_edit_context", arguments: { slug: filmId } }))) as { rev: string };
+        const result = await client.callTool({ name: "aideos_edit_film", arguments: { slug: filmId, rev, request: "trim the start", plan: "Trim the start.", ops: [{ op: "trim_range", fromSec: 0, toSec: 1 }], dryRun: true } });
+        return (JSON.parse(toolText(result)) as { warnings: string[] }).warnings;
+      };
+      assert.equal((await planWarnings()).some((w) => w.includes("voiceover_words.json")), false, "a missing transcript is not a warning");
 
-    fs.writeFileSync(wordsPath, "{ not json");
-    const warnings = await planWarnings();
-    assert.equal(warnings.filter((w) => /voiceover_words\.json exists but could not be read/.test(w)).length, 1);
-    assert.match(warnings[0], /planning without a transcript/);
+      fs.writeFileSync(wordsPath, "{ not json");
+      const warnings = await planWarnings();
+      assert.equal(warnings.filter((w) => /voiceover_words\.json exists but could not be read/.test(w)).length, 1);
+      assert.match(warnings[0], /planning without a transcript/);
+    });
   } finally {
     fs.rmSync(wordsPath, { force: true });
-    await client.close();
-    await server.close();
   }
 });

@@ -7,12 +7,11 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import test from "node:test";
-import { TEST_VIDEOS_DIR } from "../testSupport/fixtureVideosDir";
-import { loadFixtureFilm } from "../testSupport/fixtureFilms";
-import { parseFilm, type Film } from "../../src/dl/schema";
+import "./../testSupport/fixtureVideosDir";
+import type { Film } from "../../src/dl/schema";
 import { deliveryTimeline } from "../../src/dl/delivery";
 import { compileCameraTrack } from "../../src/dl/scene/cameraTrack";
-import { buildCaptionsVtt, type ProduceAudioResult } from "../audio";
+import type { ProduceAudioResult } from "../audio";
 import { compileDesign } from "../designSpec/compile";
 import { designSpecSchema, type DesignSpec } from "../designSpec/spec";
 import { MAX_CAMERA_PAN_WIDTHS, MAX_CAMERA_ZOOM_STEP } from "../designCheck/designCheck";
@@ -22,43 +21,14 @@ import { createReelContext } from "./constraints";
 import { compileReel } from "./build";
 import { SPLICE_DEFAULT_FRAMES, SPLICE_EASING, SPLICE_MIN_FRAMES } from "./splice";
 import type { ReelCut } from "./schema";
-import { FAKE_OWNER_BACKEND_NAME, FAKE_OWNER_VOICE_ID } from "../testSupport/fakeVcd";
+import { cutDropping, narration, setupSplicePackage, spliceShotId as id } from "../testSupport/pictureReelCut";
 
 const SLUG = "reel-splice-fixture";
 const SHOTS = 12;
-const LONG_SHOT_SEC = 10;
-const SOURCE = path.resolve(__dirname, "../../test_fixtures/packages/speculative-decoding-designed");
-
-// Returns the zero-padded shot id of the one-based index.
-const id = (n: number) => `s${String(n).padStart(2, "0")}`;
-// Returns a number-free narration line for a shot so the reel number checks stay out of the way.
-const line = (n: number) => `The cargo ${["crosses", "leaves", "reaches", "passes", "climbs", "skips"][n % 6]} the ${["road", "gate", "bridge", "hill", "bank", "bay"][n % 6]} while the reader waits patiently here.`;
-
-// Makes a measured narration spine with exact shot boundaries for the real cue matcher.
-function narration(texts: string[], durations: number[]): ProduceAudioResult {
-  let cursor = 0;
-  const segments = texts.map((text, index) => {
-    const startOffset = cursor, duration = durations[index];
-    const tokens = text.split(/\s+/);
-    const words = tokens.map((word, k) => ({ word, punctuated_word: word, start: k * duration / tokens.length, end: (k + 1) * duration / tokens.length }));
-    cursor += duration;
-    return { text, duration, startOffset, words, utterances: [] };
-  });
-  const words = segments.flatMap((s) => s.words.map((w) => ({ ...w, start: s.startOffset + w.start, end: s.startOffset + w.end })));
-  return { segments, words, shotDurations: durations, totalAudioDuration: cursor, captionsVttContent: buildCaptionsVtt(words), ttsBackend: FAKE_OWNER_BACKEND_NAME, voice: FAKE_OWNER_VOICE_ID, speed: 0.75,
-    voiceoverPath: "voiceover.wav", wordsPath: "voiceover_words.json", captionsPath: "captions.vtt" };
-}
 
 // Builds the long film, its design and the package artwork; every shot carries a camera move and a visible change.
 function fixture(): { long: Film; base: Film; spec: DesignSpec; pkg: string; words: ProduceAudioResult["words"] } {
-  const pkg = path.join(TEST_VIDEOS_DIR, SLUG);
-  fs.rmSync(pkg, { recursive: true, force: true });
-  fs.mkdirSync(path.join(pkg, "visuals"), { recursive: true });
-  for (const file of ["canvas", "road", "memory"]) fs.copyFileSync(path.join(SOURCE, `visuals/${file}.svg`), path.join(pkg, `visuals/${file}.svg`));
-  const template = parseFilm(loadFixtureFilm("fixture-canvas-a"));
-  const base: Film = { ...template, id: SLUG, scene: undefined, voiceover: { src: `videos/${SLUG}/voiceover.wav`, volume: 1, durationSec: SHOTS * LONG_SHOT_SEC },
-    shots: Array.from({ length: SHOTS }, (_, i) => ({ ...template.shots[0], id: id(i + 1), dur: LONG_SHOT_SEC, look: "all", stage: "none" as const, blocks: [], scriptText: line(i) })) };
-  const audio = narration(base.shots.map((s) => s.scriptText ?? ""), base.shots.map((s) => s.dur));
+  const { pkg, base, audio } = setupSplicePackage(SLUG, SHOTS);
   const spec = designSpecSchema.parse({
     brief: { concept: "A cargo crosses a road while the camera sweeps between two views." },
     assets: [{ id: "road", file: "visuals/road.svg", position: [960, 1215], scale: 0.9, layer: 1 }, { id: "memory", file: "visuals/memory.svg", position: [600, 1215], scale: 0.9, layer: 2 }],
@@ -73,13 +43,6 @@ function fixture(): { long: Film; base: Film; spec: DesignSpec; pkg: string; wor
   assert.ok(compiled.film, JSON.stringify(compiled.errors));
   fs.writeFileSync(path.join(pkg, "film.json"), JSON.stringify(compiled.film));
   return { long: compiled.film, base, spec, pkg, words: audio.words };
-}
-
-// Builds a checked cut that keeps the first and last shot and drops the named middle shots.
-function cutDropping(long: Film, drops: number[], splice?: ReelCut["splice"]): ReelCut {
-  const context = createReelContext({ film: long });
-  return { schema: "aideos.reelcut/1", source: "agent", long: { shots: Object.fromEntries(context.shots.map((s) => [s.id, s.hash])) }, ...(splice ? { splice } : {}),
-    shots: context.shots.map((s, i) => drops.includes(i + 1) ? { id: s.id, drop: true as const, reason: "restates the previous shot" } : { id: s.id, narration: s.narration }) };
 }
 
 // Compiles a cut with each kept shot narrated for the given seconds.

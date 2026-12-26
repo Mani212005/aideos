@@ -1195,37 +1195,3 @@ function measureCinemaMix(params: {
     effects,
   };
 }
-
-// Finds the exact timestamp (in seconds) of the highest-energy audio transient inside [windowStartSec, windowEndSec] of a 16-bit WAV file.
-export function findWavPeakTimeInWindow(wavPath: string, windowStartSec: number, windowEndSec: number): { peakTimeSec: number; peakAmplitude: number } {
-  const buf = fs.readFileSync(wavPath);
-  if (buf.length < 44 || buf.toString("ascii", 0, 4) !== "RIFF") {
-    throw new Error(`Invalid WAV file at ${wavPath}`);
-  }
-  const channels = buf.readUInt16LE(22);
-  const sampleRate = buf.readUInt32LE(24);
-  const dataOffset = 44;
-  const frameStride = channels * 2;
-  const totalFrames = Math.floor((buf.length - dataOffset) / frameStride);
-
-  const lo = Math.max(0, Math.floor(windowStartSec * sampleRate));
-  const hi = Math.min(totalFrames - 1, Math.ceil(windowEndSec * sampleRate));
-  let bestFrame = lo;
-  let bestAmp = 0;
-
-  for (let f = lo; f <= hi; f++) {
-    let amp = 0;
-    for (let ch = 0; ch < channels; ch++) {
-      const v = Math.abs(buf.readInt16LE(dataOffset + f * frameStride + ch * 2) / 32768);
-      if (v > amp) amp = v;
-    }
-    if (amp > bestAmp) {
-      bestAmp = amp;
-      bestFrame = f;
-    }
-  }
-  return {
-    peakTimeSec: Number((bestFrame / sampleRate).toFixed(4)),
-    peakAmplitude: Number(bestAmp.toFixed(4)),
-  };
-}

@@ -8,19 +8,11 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { createMcpServer } from "./server";
 import { TEST_VIDEOS_DIR } from "../testSupport/fixtureVideosDir";
+import { toolText, withMcpClient } from "../testSupport/mcpClient";
 import type { PromptPack } from "../promptPack/promptPack";
 
 const STYLE = "Flat painterly illustration of ancient India, warm sandstone and gold, soft window light.";
-
-/** Reads the text payload from one MCP call result. */
-function toolText(result: unknown): string {
-  if (!result || typeof result !== "object" || !("content" in result) || !Array.isArray(result.content)) return "";
-  return String((result.content[0] as { text?: string } | undefined)?.text);
-}
 
 /** Writes a JSON file, making its folder. */
 function writeJson(file: string, value: unknown): void {
@@ -78,19 +70,7 @@ function makePackage(filmId: string): string {
   return dir;
 }
 
-/** Connects an in-memory client to a server, runs the body, and closes both. */
-async function withClient(remote: boolean, body: (client: Client) => Promise<void>): Promise<void> {
-  const server = createMcpServer({ remote });
-  const client = new Client({ name: "prompt-pack-test", version: "1.0.0" });
-  const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
-  try {
-    await Promise.all([server.connect(serverTransport), client.connect(clientTransport)]);
-    await body(client);
-  } finally {
-    await client.close();
-    await server.close();
-  }
-}
+const withClient = (remote: boolean, body: Parameters<typeof withMcpClient>[1]) => withMcpClient({ remote }, body);
 
 test("aideos_prompt_pack: an agent gets per-shot image and video prompts read from the film package, and the package is not written", async () => {
   const filmId = `prompt-pack-${Date.now().toString(36)}`;

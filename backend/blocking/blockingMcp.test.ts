@@ -8,10 +8,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { createMcpServer } from "../mcp/server";
 import { TEST_VIDEOS_DIR } from "../testSupport/fixtureVideosDir";
+import { withMcpClient } from "../testSupport/mcpClient";
 import { findChromeBinary } from "../scene/chromeBinary";
 import { fixtureScene } from "./fixtureScene";
 
@@ -23,19 +21,9 @@ function outcome(result: unknown): { text: string; isError: boolean } {
   return { text: String(r.content?.[0]?.text), isError: r.isError === true };
 }
 
-/** Connects a client to a fresh in-process server; `remote` selects the studio's confined toolset. */
-async function connect(remote: boolean): Promise<{ client: Client; close: () => Promise<void> }> {
-  const server = createMcpServer({ remote });
-  const client = new Client({ name: "blocking-mcp-test", version: "1.0.0" });
-  const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
-  await Promise.all([server.connect(serverTransport), client.connect(clientTransport)]);
-  return { client, close: async () => { await client.close(); await server.close(); } };
-}
-
 test("blocking MCP: both toolsets list the tools, and a bad scene is refused with its problems and draws nothing", async () => {
   for (const remote of [false, true]) {
-    const { client, close } = await connect(remote);
-    try {
+    await withMcpClient({ remote }, async (client) => {
       const { tools } = await client.listTools();
       const names = tools.map((tool) => tool.name);
       assert.ok(names.includes("aideos_blocking_check") && names.includes("aideos_blocking_render"));
@@ -61,38 +49,36 @@ test("blocking MCP: both toolsets list the tools, and a bad scene is refused wit
       const badFilm = outcome(await client.callTool({ name: "aideos_blocking_render", arguments: { filmId: "../etc", scene: fixtureScene() } }));
       assert.ok(badFilm.isError);
       assert.match(badFilm.text, /not a film id/);
-    } finally {
-      await close();
-    }
+    });
   }
 });
 
 test("blocking MCP: check passes the fixture and render writes reference frames the same way twice", { skip: findChromeBinary() === null && "no Chrome or Chromium installed" }, async () => {
   fs.rmSync(path.join(TEST_VIDEOS_DIR, FILM, "blocking"), { recursive: true, force: true });
-  const { client, close } = await connect(false);
   try {
-    const checked = outcome(await client.callTool({ name: "aideos_blocking_check", arguments: { scene: fixtureScene() } }));
-    assert.ok(!checked.isError);
-    assert.match(checked.text, /^PASS test-hall \(scene hash [0-9a-f]{64}, 2 shot\(s\)\)$/);
+    await withMcpClient({ remote: false }, async (client) => {
+      const checked = outcome(await client.callTool({ name: "aideos_blocking_check", arguments: { scene: fixtureScene() } }));
+      assert.ok(!checked.isError);
+      assert.match(checked.text, /^PASS test-hall \(scene hash [0-9a-f]{64}, 2 shot\(s\)\)$/);
 
-    const first = outcome(await client.callTool({ name: "aideos_blocking_render", arguments: { filmId: FILM, scene: fixtureScene() } }));
-    assert.ok(!first.isError, first.text);
-    const result = JSON.parse(first.text);
-    assert.equal(result.sequenceFrameCount, 3, "the tool draws the whole sequence");
-    assert.ok(fs.existsSync(path.join(result.dir, "frames", "push", "0001.png")));
-    assert.equal(result.references.length, 2);
-    assert.deepEqual(result.cast.map((c: { id: string }) => c.id), ["king", "archer"]);
-    for (const reference of result.references) {
-      assert.ok(reference.file.startsWith(path.join(TEST_VIDEOS_DIR, FILM, "blocking")), "written inside the film's blocking folder");
-      assert.equal(fs.readFileSync(reference.file).subarray(0, 4).toString("hex"), "89504e47");
-    }
-    assert.equal(JSON.parse(fs.readFileSync(result.manifestFile, "utf8")).outputHash, result.outputHash);
-    assert.match(path.basename(result.dir), new RegExp(`^test-hall-${result.sceneHash.slice(0, 12)}$`));
+      const first = outcome(await client.callTool({ name: "aideos_blocking_render", arguments: { filmId: FILM, scene: fixtureScene() } }));
+      assert.ok(!first.isError, first.text);
+      const result = JSON.parse(first.text);
+      assert.equal(result.sequenceFrameCount, 3, "the tool draws the whole sequence");
+      assert.ok(fs.existsSync(path.join(result.dir, "frames", "push", "0001.png")));
+      assert.equal(result.references.length, 2);
+      assert.deepEqual(result.cast.map((c: { id: string }) => c.id), ["king", "archer"]);
+      for (const reference of result.references) {
+        assert.ok(reference.file.startsWith(path.join(TEST_VIDEOS_DIR, FILM, "blocking")), "written inside the film's blocking folder");
+        assert.equal(fs.readFileSync(reference.file).subarray(0, 4).toString("hex"), "89504e47");
+      }
+      assert.equal(JSON.parse(fs.readFileSync(result.manifestFile, "utf8")).outputHash, result.outputHash);
+      assert.match(path.basename(result.dir), new RegExp(`^test-hall-${result.sceneHash.slice(0, 12)}$`));
 
-    const second = JSON.parse(outcome(await client.callTool({ name: "aideos_blocking_render", arguments: { filmId: FILM, scene: fixtureScene() } })).text);
-    assert.equal(second.outputHash, result.outputHash, "the same scene gives the same output hash through the tool");
+      const second = JSON.parse(outcome(await client.callTool({ name: "aideos_blocking_render", arguments: { filmId: FILM, scene: fixtureScene() } })).text);
+      assert.equal(second.outputHash, result.outputHash, "the same scene gives the same output hash through the tool");
+    });
   } finally {
-    await close();
     fs.rmSync(path.join(TEST_VIDEOS_DIR, FILM, "blocking"), { recursive: true, force: true });
   }
 });

@@ -8,35 +8,13 @@ import "../testSupport/fixtureVideosDir";
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
-import { getVideosDir } from "../videoPackageLoader";
 import { addPicture } from "./cli";
 import { archivedPictureFiles, pictureFingerprint, pictureFiles, requestFor, type DeclaredPictures } from "./cache";
-import { encodePng, sha256Hex } from "./png";
-import { chipPicture, orbPicture } from "../testSupport/pictureFixtures";
+import { sha256Hex } from "./png";
+import { picturesFilm, pngFile } from "../testSupport/pictureFixtures";
 
-const FIXTURE = path.resolve(__dirname, "../../test_fixtures/packages/pictures-stage");
-
-/** A fresh copy of the fixture film in the throwaway videos directory, with its generated pictures removed so the test starts empty. */
-function film(t: test.TestContext): { id: string; pkg: string; designFile: string } {
-  const id = `pictures-no-overwrite-${process.pid}-${Date.now()}`;
-  const pkg = path.join(getVideosDir(), id);
-  fs.cpSync(FIXTURE, pkg, { recursive: true });
-  fs.rmSync(path.join(pkg, "visuals/generated"), { recursive: true, force: true });
-  t.after(() => fs.rmSync(pkg, { recursive: true, force: true }));
-  return { id, pkg, designFile: path.join(pkg, "design/design.json") };
-}
-
-/** Writes a PNG file outside the package, as the generator would hand it over. */
-function pngFile(t: test.TestContext, draw: "orb" | "chip"): { file: string; sha256: string } {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "aideos-picture-file-"));
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
-  const bytes = encodePng(draw === "orb" ? orbPicture() : chipPicture());
-  const file = path.join(dir, `${draw}.png`);
-  fs.writeFileSync(file, bytes);
-  return { file, sha256: sha256Hex(bytes) };
-}
+const film = (t: test.TestContext) => picturesFilm(t, "pictures-no-overwrite");
 
 test("pictures add refuses a different image for an unchanged prompt without --replace, and with --replace keeps the previous original and record under sha256-suffixed names", (t) => {
   const { id, pkg, designFile } = film(t);

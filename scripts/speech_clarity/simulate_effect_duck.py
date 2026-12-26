@@ -11,7 +11,7 @@ import sys
 import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from measure_mix import band_powers, db, decode, find_lag, shift, sii_index, stoi  # noqa: E402
+from measure_mix import band_powers, db, decode, separate_voice, sii_index, stoi  # noqa: E402
 
 HOLD_SEC, PRE_DUCK_SEC, FPS = 0.6, 0.25, 30
 LIBRARY_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "audio", "library.json")
@@ -108,15 +108,7 @@ def simulate(label, mix_path, voice_path, film_path, cache_dir, depths):
     film = json.load(open(film_path))
     soundtrack = film["soundtrack"]
     phrases = sorted(soundtrack["speech"], key=lambda p: p["startSec"])
-    mix = decode(mix_path, rate)
-    voice_raw = decode(voice_path, rate)
-    lag = find_lag(mix, voice_raw, rate)
-    story = min(len(mix), len(voice_raw) + max(lag, 0))
-    v = shift(voice_raw, lag, story)
-    m = mix[:story]
-    gain = float(np.dot(m, v) / np.dot(v, v))
-    voice = gain * v
-    rest = m - voice
+    v, story, voice, rest = separate_voice(mix_path, voice_path, rate)
     effects = []
     for e in soundtrack["sfx"]:
         if e["timeSec"] * rate >= story:

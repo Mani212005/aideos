@@ -7,15 +7,17 @@
 import fs from "node:fs";
 import path from "node:path";
 import { resolvePackageDir } from "../videoPackageLoader";
-import type { Film } from "../../src/dl/schema";
+import { parseFilm, type Film } from "../../src/dl/schema";
 import { buildCaptionsVtt, type ProduceAudioResult } from "../audio";
 import { buildDesign } from "../designSpec/build";
 import { readFilm } from "../pipeline/filmStore";
 import { createReelContext } from "../reelCut/constraints";
 import type { ReelCut } from "../reelCut/schema";
 import { FAKE_OWNER_BACKEND_NAME, FAKE_OWNER_VOICE_ID } from "./fakeVcd";
+import { loadFixtureFilm } from "./fixtureFilms";
 
 const FIXTURE = path.resolve(__dirname, "../../test_fixtures/packages/pictures-stage");
+const SPLICE_SOURCE = path.resolve(__dirname, "../../test_fixtures/packages/speculative-decoding-designed");
 /** How many times the fixture's 10 s story is stretched, so its reel (story plus end card) is over the 179 s cap and must be cut. */
 const STRETCH = 20;
 /** The reel's narration per shot: tighter than the long's, still speaking every phrase the design's clips are cued to. */
@@ -81,4 +83,31 @@ export function writePictureCut(slug: string, long: Film): (script: string, dir:
   fs.mkdirSync(path.join(resolvePackageDir(slug), "reel"), { recursive: true });
   fs.writeFileSync(path.join(resolvePackageDir(slug), "reel/cut.json"), JSON.stringify(cut));
   return async (script, dir) => narration(script.split("\n").filter((line) => Object.values(TIGHT_NARRATION).includes(line)), REEL_SHOT_SECONDS, dir);
+}
+
+/** Zero-padded shot id for a one-based index in the synthetic splice fixtures. */
+export const spliceShotId = (n: number): string => `s${String(n).padStart(2, "0")}`;
+
+/** Number-free narration line for a splice fixture shot so reel number checks stay out of the way. */
+const spliceShotLine = (n: number): string =>
+  `The cargo ${["crosses", "leaves", "reaches", "passes", "climbs", "skips"][n % 6]} the ${["road", "gate", "bridge", "hill", "bank", "bay"][n % 6]} while the reader waits patiently here.`;
+
+/** Resets a splice fixture package, copies its SVGs and builds the base film and narration stub. */
+export function setupSplicePackage(slug: string, shotCount: number, longShotSec = 10): { pkg: string; base: Film; audio: ProduceAudioResult } {
+  const pkg = resolvePackageDir(slug);
+  fs.rmSync(pkg, { recursive: true, force: true });
+  fs.mkdirSync(path.join(pkg, "visuals"), { recursive: true });
+  for (const file of ["canvas", "road", "memory"]) fs.copyFileSync(path.join(SPLICE_SOURCE, `visuals/${file}.svg`), path.join(pkg, `visuals/${file}.svg`));
+  const template = parseFilm(loadFixtureFilm("fixture-canvas-a"));
+  const base: Film = { ...template, id: slug, scene: undefined, voiceover: { src: `videos/${slug}/voiceover.wav`, volume: 1, durationSec: shotCount * longShotSec },
+    shots: Array.from({ length: shotCount }, (_, i) => ({ ...template.shots[0], id: spliceShotId(i + 1), dur: longShotSec, look: "all", stage: "none" as const, blocks: [], scriptText: spliceShotLine(i) })) };
+  const audio = narration(base.shots.map((s) => s.scriptText ?? ""), base.shots.map((s) => s.dur));
+  return { pkg, base, audio };
+}
+
+/** Builds a checked reel cut that drops the given one-based shot indices, with an optional splice setting. */
+export function cutDropping(long: Film, drops: number[], splice?: ReelCut["splice"]): ReelCut {
+  const context = createReelContext({ film: long });
+  return { schema: "aideos.reelcut/1", source: "agent", long: { shots: Object.fromEntries(context.shots.map((s) => [s.id, s.hash])) }, ...(splice ? { splice } : {}),
+    shots: context.shots.map((s, i) => drops.includes(i + 1) ? { id: s.id, drop: true as const, reason: "restates the previous shot" } : { id: s.id, narration: s.narration }) };
 }

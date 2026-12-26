@@ -9,8 +9,8 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { execFileSync, spawnSync } from "node:child_process";
 import { loadFixtureFilm } from "./testSupport/fixtureFilms";
+import { rms, tone } from "./testSupport/soundtrackTones";
 import { prepareSoundtrack } from "./soundtrack";
 import { THRESHOLDS as T } from "./review/thresholds";
 import { normalizeFilmSoundtrack, parseFilm } from "../src/dl/schema";
@@ -23,29 +23,6 @@ import { nativeJourneysRequired } from "./journeys/nativeFrames";
 // The mix comes from the release binaries; a machine without them skips with the reason, CI (which builds them) fails instead.
 const problem = nativeBinaryProblem();
 const skip = problem && !nativeJourneysRequired() ? problem : false;
-
-// Writes a mono 48 kHz tone, optionally gated by an ffmpeg expression and normalized to a loudness.
-function tone(file: string, frequency: number, duration: number, options: { gate?: string; lufs?: number; amplitude?: number } = {}): void {
-  const amplitude = options.amplitude ?? 0.1;
-  execFileSync("ffmpeg", [
-    "-v", "error", "-y", "-f", "lavfi", "-i",
-    `aevalsrc='${amplitude}*sin(2*PI*${frequency}*t)${options.gate ? `*(${options.gate})` : ""}':s=48000:d=${duration}`,
-    ...(options.lufs === undefined ? [] : ["-af", `loudnorm=I=${options.lufs}:TP=-1:LRA=11`]),
-    "-ar", "48000", "-ac", "1", "-c:a", "pcm_s16le", file,
-  ]);
-}
-
-// Measures one tone's RMS through two narrow bandpasses so the other stems do not leak into the reading.
-function rms(file: string, from: number, to: number, frequency: number): number {
-  const result = spawnSync("ffmpeg", [
-    "-hide_banner", "-ss", String(from), "-t", String(to - from), "-i", file,
-    "-af", `aformat=channel_layouts=stereo,bandpass=f=${frequency}:width_type=q:w=20,bandpass=f=${frequency}:width_type=q:w=20,astats`, "-f", "null", "-",
-  ], { encoding: "utf8" });
-  if (result.status !== 0) throw new Error(result.stderr);
-  const value = /RMS level dB:\s*([^\s]+)/.exec(result.stderr)?.[1];
-  if (!value) throw new Error(`Missing effect duck RMS result: ${result.stderr}`);
-  return Number(value);
-}
 
 // Requires a measured level within a tolerance, printing the measured value on failure.
 function near(actual: number, expected: number, tolerance: number, message: string): void {

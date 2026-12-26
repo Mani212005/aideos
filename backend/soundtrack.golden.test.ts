@@ -11,6 +11,7 @@ import os from "node:os";
 import path from "node:path";
 import { execFileSync, spawnSync } from "node:child_process";
 import { loadFixtureFilm } from "./testSupport/fixtureFilms";
+import { rms as rawRms, tone as rawTone } from "./testSupport/soundtrackTones";
 import { prepareSoundtrack } from "./soundtrack";
 import { parseFilm } from "../src/dl/schema";
 import { deliveryTimeline, type DeliveryFormat } from "../src/dl/delivery";
@@ -24,26 +25,8 @@ import { nativeJourneysRequired } from "./journeys/nativeFrames";
 const problem = nativeBinaryProblem();
 const skip = problem && !nativeJourneysRequired() ? problem : false;
 
-// Produces mono tone assets at the library item's recorded loudness, with an identifiable real ending.
-function tone(file: string, frequency: number, duration: number, lufs: number, gate?: string): void {
-  execFileSync("ffmpeg", [
-    "-v", "error", "-y", "-f", "lavfi", "-i",
-    `aevalsrc='0.1*sin(2*PI*${frequency}*t)${gate ? `*(${gate})` : ""}':s=48000:d=${duration}`,
-    "-af", `loudnorm=I=${lufs}:TP=-1:LRA=11`, "-ar", "48000", "-ac", "1", "-c:a", "pcm_s16le", file,
-  ]);
-}
-
-// Measures tone RMS with two bandpasses to reject loud narration leakage into the -18 dB music stem.
-function rms(file: string, from: number, to: number, frequency: number): number {
-  const result = spawnSync("ffmpeg", [
-    "-hide_banner", "-ss", String(from), "-t", String(to - from), "-i", file,
-    "-af", `aformat=channel_layouts=stereo,bandpass=f=${frequency}:width_type=q:w=20,bandpass=f=${frequency}:width_type=q:w=20,astats`, "-f", "null", "-",
-  ], { encoding: "utf8" });
-  if (result.status !== 0) throw new Error(result.stderr);
-  const value = /RMS level dB:\s*([^\s]+)/.exec(result.stderr)?.[1];
-  if (!value) throw new Error(`Missing D6 RMS result: ${result.stderr}`);
-  return Number(value);
-}
+const tone = (file: string, frequency: number, duration: number, lufs: number, gate?: string) => rawTone(file, frequency, duration, { lufs, gate });
+const rms = (file: string, from: number, to: number, frequency: number) => rawRms(file, from, to, frequency, "D6");
 
 // Reads integrated loudness from ffmpeg's final EBU R128 summary.
 function integrated(file: string): number {

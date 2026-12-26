@@ -29,9 +29,9 @@ export function drawChart(cfg: ChartConfig) {
   });
 
   // Curve
+  const pts = data.map((d) => ({ px: x + d.x * w, py: y + h - d.y * h }));
   let pathD = "";
-  if (data.length > 0) {
-    const pts = data.map(d => ({ px: x + d.x * w, py: y + h - d.y * h }));
+  if (pts.length > 0) {
     pathD = `M ${n(pts[0].px)} ${n(pts[0].py)}`;
     for (let i = 1; i < pts.length; i++) {
       pathD += ` L ${n(pts[i].px)} ${n(pts[i].py)}`;
@@ -46,27 +46,15 @@ export function drawChart(cfg: ChartConfig) {
 
   // Dot
   let dot = "";
-  if (dotProgress !== undefined && data.length > 1) {
+  if (dotProgress !== undefined && pts.length > 1) {
     // Interpolate point with clamped progress
     const clampedProgress = Math.max(0, Math.min(1, dotProgress));
-    const maxIdx = data.length - 1;
-    const exactIdx = clampedProgress * maxIdx;
+    const exactIdx = clampedProgress * (pts.length - 1);
     const i = Math.floor(exactIdx);
     const j = Math.ceil(exactIdx);
     const t = exactIdx - i;
-    
-    let dotX, dotY;
-    if (i === j) {
-      dotX = x + data[i].x * w;
-      dotY = y + h - data[i].y * h;
-    } else {
-      const p1x = x + data[i].x * w;
-      const p1y = y + h - data[i].y * h;
-      const p2x = x + data[j].x * w;
-      const p2y = y + h - data[j].y * h;
-      dotX = p1x + (p2x - p1x) * t;
-      dotY = p1y + (p2y - p1y) * t;
-    }
+    const dotX = pts[i].px + (pts[j].px - pts[i].px) * t;
+    const dotY = pts[i].py + (pts[j].py - pts[i].py) * t;
 
     dot = el("circle", {
       id: `${id}-dot`,
