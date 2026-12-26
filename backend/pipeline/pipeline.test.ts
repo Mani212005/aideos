@@ -9,7 +9,7 @@
  * Used by: npm test.
  */
 
-import test, { after, before } from "node:test";
+import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "fs";
 import os from "os";
@@ -35,7 +35,6 @@ import { parseFilm } from "../../src/dl/schema";
 import { buildCaptionsVtt, splitScriptIntoSegments, type ProduceAudioResult, type SegmentAudioInfo, type WordInfo } from "../audio";
 import { deriveShotDurations, distributeWordTimings, encodeWav, type AssembledSegment } from "../pcm";
 import { PCM_SAMPLE_RATE } from "../tts";
-import { clearMockShotVisualHandler, heuristicShotVisualSelection, setMockShotVisualHandler } from "../jev";
 import type { LookPlan } from "../lookPlan/schema";
 import { buildDesign, readCheckedLookPlan } from "../designSpec/build";
 import { generationCaller } from "../aideosConfig";
@@ -87,13 +86,6 @@ function spine(durations: number[], gapSec = 0.2): { segments: SegmentAudioInfo[
   });
   return { segments, shotDurations };
 }
-
-// Every design-stage call in this file, including the ones runProduction makes, gets the
-// deterministic heuristic instead of a live Jev request, whatever keys the environment holds.
-before(() => {
-  setMockShotVisualHandler((state) => ({ choice: heuristicShotVisualSelection(state), confidence: 1, probabilities: {} }));
-});
-after(() => clearMockShotVisualHandler());
 
 test("flattenScreenplay: yields one beat per narration line, in document order", () => {
   const beats = flattenScreenplay(parseClaudeScript(SCRIPT));
@@ -1093,7 +1085,7 @@ test("generationCaller: server text uses the configured Claude model and propaga
   try {
     fs.writeFileSync(file, JSON.stringify({ videoModels: {
       generation: { agent: "claude", model: "claude-test-model" },
-      reviewer: { agent: "agy", model: "gemini-review" }, forbiddenGenerationModels: [],
+      forbiddenGenerationModels: [],
     } }));
     const calls: Array<{ command: string; args: string[] }> = [];
     const caller = generationCaller(file, async (command, args) => { calls.push({ command, args }); return "a reply"; });
@@ -1105,7 +1097,7 @@ test("generationCaller: server text uses the configured Claude model and propaga
     const failing = generationCaller(file, async () => { throw new Error("CLI unavailable"); });
     await assert.rejects(() => failing("prompt", "system"), /CLI unavailable/);
     for (const generation of [{ agent: "agy", model: "gemini-test" }, { agent: "claude", model: "gemini-test" }]) {
-      fs.writeFileSync(file, JSON.stringify({ videoModels: { generation, reviewer: { agent: "agy", model: "gemini-review" } } }));
+      fs.writeFileSync(file, JSON.stringify({ videoModels: { generation } }));
       assert.throws(() => generationCaller(file), /allowed Claude generation model/);
     }
   } finally { fs.rmSync(file, { force: true }); }
@@ -1194,7 +1186,7 @@ test("runProduction: server mode plans, validates, designs and completes the aut
   } finally { cleanProbe(slug); }
 });
 
-test("Compile: a plan controls scene and card treatments without asking Jev; dishonest devices become cards with a refusal", async () => {
+test("Compile: a plan controls scene and card treatments without visual-choice lookups; dishonest devices become cards with a refusal", async () => {
   const slug = `probe-treatments-${Date.now().toString(36)}`;
   try {
     await runProduction(inlineRequest(slug));
@@ -1308,10 +1300,10 @@ test("Compile: a 120-second scene-only plan passes while a non-scene film retain
   try {
     const narration = spine([20, 20, 20, 20, 20, 20], 0);
     const template = await compileFilmFromScreenplayAsync(SCRIPT, narration.segments, narration.shotDurations,
-      { title: "Long Scene", slug, maxFootageShots: 0 }, { apiKey: "" });
+      { title: "Long Scene", slug, maxFootageShots: 0 });
     writeFilm(slug, template.film);
     const compiled = await compileFilmFromScreenplayAsync(SCRIPT, narration.segments, narration.shotDurations,
-      { title: "Long Scene", slug, lookPlan: probeLook(slug), deviceCaller: null }, { apiKey: "" });
+      { title: "Long Scene", slug, lookPlan: probeLook(slug), deviceCaller: null });
     assert.equal(compiled.film.voiceover?.durationSec, 120);
     assert.ok(compiled.film.scene);
     assert.ok(compiled.film.shots.every((shot) => shot.stage === "none" && shot.blocks.length === 0));
@@ -1395,7 +1387,7 @@ test("runProduction: failed judgment stops design; skipped and passing judgment 
       let calls = 0;
       request.designJudgeRunner = async () => {
         calls++;
-        return { filmId: slug, passed: ruling, ...(ruling === null ? { skipped: "test renderer has no image evidence" } : {}), agentRound: "skipped", samples: [], failures: [] };
+        return { filmId: slug, passed: ruling, ...(ruling === null ? { skipped: "test renderer has no image evidence" } : {}) };
       };
       const result = await runProduction(request);
       assert.equal(calls, 1);

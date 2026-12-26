@@ -20,7 +20,8 @@ import { renderCinemaSoundtrack, synthesizeCadenceNarration } from "./craft/audi
 import { decodeAudioFileStereo, loadCinemaSoundAssets } from "./craft/libraryAudio";
 import { buildCinemaAtlas, type BuiltAtlas } from "./craft/atlas";
 import { CinemaStageBuilder } from "./craft/math3d";
-import { buildPackedFrames, getCinemaScene } from "./runner";
+import { buildPackedFrames } from "./runner";
+import { getCinemaScene } from "./sceneProgram";
 import { parseCinemaManifest } from "./schema";
 
 const FIXTURE_DIR = path.join(REPO_ROOT, "test_fixtures/cinema/cartridge-swap");

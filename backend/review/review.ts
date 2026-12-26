@@ -2,7 +2,7 @@
  * File Description: The `aideos review` orchestrator: resolves what to review, measures the rendered
  * video (picture, text, audio) plus film data and narration where they exist, evaluates the rubric
  * criteria, extracts evidence frames for what failed, and writes review.json. The JSON is the
- * interface other tools read (the Gemini review loop includes it as context); the process exit code
+ * interface other tools read. The process exit code
  * is non-zero when any gate criterion fails. Deterministic: same video, same report.
  * Inputs and outputs: video path, optional film data, and voiceover -> ReviewReport JSON.
  * Used by: backend/cli.ts, backend/allCheck/round.ts, scripts/calibrate_review.ts (measureReview).

@@ -13,17 +13,15 @@ import { resolveMetric } from "./agreement";
 import { analyzeAudio } from "./audio";
 import { analyzeCamera, buildPyramid, cornerSpeed, estimateBlocks, estimateTiles, staticOverlayMask, type FramePyramid, type MotionModel, type OverlayMask, type SpeedSeries } from "./camera";
 import { measureCaptions, type CaptionDeps } from "./captions";
-import { analyzeCuts, changedBlockShare, sceneCutsFfmpeg, type SceneCut } from "./cuts";
+import { analyzeCuts, changedBlockShare, sceneCutsFfmpeg } from "./cuts";
 import { analysisSize, streamRawFrames } from "./decode";
 import { measureTone } from "./tone";
 import { IP_BOUNDARY, round, STUDY, STUDY_SCHEMA, type Metric, type NotMeasured, type StudyBible } from "./types";
 
-/** What a test or caller may replace: every outside effect and the second camera method. */
+/** What a test or caller may replace: the caption effects and the second camera method. */
 export interface StudyDeps extends CaptionDeps {
   /** Replaces camera method B (used to prove that a disagreement is excluded). */
   estimateBlocks?: (prev: FramePyramid, cur: FramePyramid, mask?: OverlayMask) => MotionModel | null;
-  /** Replaces the ffmpeg scene detection of cut method A. */
-  sceneCuts?: (file: string) => SceneCut[];
   onProgress?: (message: string) => void;
 }
 
@@ -112,7 +110,7 @@ export async function studyReference(file: string, options: StudyOptions = {}): 
   say(`probed ${path.basename(file)}: ${video.width}x${video.height}, ${video.durationSec.toFixed(1)} s, ${video.fps} fps`);
 
   say("cuts: scene score (method A)");
-  const sceneCuts = (deps.sceneCuts ?? sceneCutsFfmpeg)(file);
+  const sceneCuts = sceneCutsFfmpeg(file);
   say("cuts and camera: one pass over the analysis frames (changed-block coverage, tile Lucas-Kanade, block matching)");
   const pass = await framePass(file, video.width, video.height, video.fps, deps);
   const cuts = analyzeCuts(sceneCuts, pass.blockCuts, video.durationSec);

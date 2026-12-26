@@ -1,7 +1,7 @@
 /**
  * File Description: Persists derived reel films and resolves each delivery's film, words, look-plan provenance and source identity.
  * Inputs and outputs: package slug and derived Film -> reel manifest, generated shadow and checked delivery inputs with plan provenance.
- * Used by: reel build, production rendering, deterministic review, Gemini facts and all-check.
+ * Used by: reel build, production rendering, deterministic review and all-check.
  */
 import fs from "node:fs";
 import { prepareSoundtrack } from "../soundtrack";

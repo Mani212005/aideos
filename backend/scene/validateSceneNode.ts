@@ -16,15 +16,6 @@ import { resolveRepoAssetPath } from "../videoPackageLoader";
 import { validateStageResources } from "../performance/resources";
 import { rasterFileProblems } from "../pictures/png";
 
-/**
- * Resolves an asset svgSource: absolute, relative to the working directory, or relative to the
- * repo root, with "videos/<id>/..." following AIDEOS_VIDEOS_DIR. The editor dev server runs from
- * editor/, so a cwd-only lookup missed every asset.
- */
-function resolveAssetPath(svgSource: string): string {
-  return resolveRepoAssetPath(svgSource);
-}
-
 /** Validates a scene including every filesystem-backed check the pure validator cannot make. */
 export function validateSceneWithNodeAssets(sceneInput: Scene): ValidationResult {
   const result = pureValidateScene(sceneInput);
@@ -46,7 +37,7 @@ export function validateSceneWithNodeAssets(sceneInput: Scene): ValidationResult
       continue;
     }
     if (!asset.svgSource) continue;
-    const resolvedPath = resolveAssetPath(asset.svgSource);
+    const resolvedPath = resolveRepoAssetPath(asset.svgSource);
 
     if (!fs.existsSync(resolvedPath)) {
       result.isValid = false;

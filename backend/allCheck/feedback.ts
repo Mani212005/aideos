@@ -32,10 +32,8 @@ export function formatFeedbackMessage(slug: string, records: FormatRoundRecord[]
   const failing = records.filter((r) => !r.passed);
   const lines = [`all-check review for "${slug}": ${failing.length ? "REVISE" : "passed"}. Fix it in this session, then run the next round (aideos all-check round ${slug} --format <long|reel|both>).`];
   for (const rec of failing) {
-    const score = rec.review.score === null ? "n/a" : rec.review.score.toFixed(1);
-    lines.push(`[${rec.format}] round ${rec.round}: reviewer ${rec.review.error ? "ERROR" : `${score} ${rec.review.verdict}`}, measured ${rec.measured.error ? "ERROR" : rec.measured.passed ? "pass" : "FAIL"}`);
+    lines.push(`[${rec.format}] round ${rec.round}: measured ${rec.measured.error ? "ERROR" : rec.measured.passed ? "pass" : "FAIL"}, frame check ${rec.frameCheck.status}`);
     for (const f of rec.failing) lines.push(`  - ${f}`);
-    for (const fb of rec.review.feedback.slice(0, 8)) lines.push(`  - ${fb.timestamp ? `${fb.timestamp}: ` : ""}${fb.issue} (${fb.recommendation})`);
     lines.push(`  details: ${rec.videoPath.replace(/\.mp4$/, ".md")}`);
   }
   return lines.join("\n");

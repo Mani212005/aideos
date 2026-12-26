@@ -8,7 +8,7 @@
  * which stays browser-safe for the studio) plus the ground. The only exit is a plain ground the design declares with a
  * written one-line reason (`film.plainGround`, recorded in the render sidecar). Every render goes through it.
  * Inputs and outputs: films and their delivery formats -> ground gaps, or a thrown DeliveryRefusedError naming each gap and how to fix it.
- * Used by: backend/renderJob.ts (every render: aideos render and reel, studio export, the farm, runProduction and the gemini review render), backend/pipeline/run.ts, backend/geminiReview/render.ts, scripts/farm.ts, backend/deliveryGround.test.ts.
+ * Used by: backend/renderJob.ts (every render: aideos render and reel, studio export, the farm, runProduction and the all-check render), backend/pipeline/run.ts, backend/allCheck/render.ts, scripts/farm.ts, backend/deliveryGround.test.ts.
  */
 
 import type { Film } from "../src/dl/schema";

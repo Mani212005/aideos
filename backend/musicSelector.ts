@@ -25,14 +25,13 @@ export const REUSE_COST = 4;
 export const TIE_EPSILON = 0.25;
 
 /** Energy (1 quiet to 5 driving) each story position wants before the pace adjusts it: calm under explanation, lifted for the hook and the payoff. */
-export const ROLE_ENERGY: Readonly<Record<string, number>> = { hook: 3, explain: 2, payoff: 3, reel: 3, outro: 2 };
+export const ROLE_ENERGY: Readonly<Record<string, number>> = { hook: 3, explain: 2, payoff: 3, reel: 3 };
 /** Mood tags (library vocabulary) each story position prefers. */
 export const ROLE_MOODS: Readonly<Record<string, readonly string[]>> = {
   hook: ["Tension", "Mysterious", "Investigation", "Serious", "Cinematic"],
   explain: ["Underscore", "Atmospheric", "Ambient", "Meditative", "Relaxed", "Technology"],
   payoff: ["Positive", "Hopeful", "Motivational", "Reflective", "Cinematic"],
   reel: ["Rhythmic Underscore", "Futuristic", "Technology", "Positive", "Chillout"],
-  outro: ["Hopeful", "Reflective", "Ambient", "Relaxed"],
 };
 /** Mean shot length (seconds) under which an act is fast cut (wants one more step of energy) and over which it is slow (one fewer). */
 export const FAST_SHOT_SEC = 8;

@@ -18,12 +18,12 @@ import { renderFrames } from "./craft/metalStage";
 import { loadCinemaEvidence } from "../review/cinemaEvidence";
 import {
   buildPackedFrames,
-  getCinemaScene,
   loadCinemaManifest,
   loadTimedWords,
   renderCinemaFilm,
   verifyCinemaDeterminism,
 } from "./runner";
+import { getCinemaScene } from "./sceneProgram";
 
 const MANIFEST_PATH = path.join(REPO_ROOT, "test_fixtures/cinema/cartridge-swap/manifest.json");
 const WORDS_PATH = path.join(REPO_ROOT, "test_fixtures/cinema/cartridge-swap/words.json");
