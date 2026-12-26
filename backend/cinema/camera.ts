@@ -6,6 +6,7 @@
 
 import { THRESHOLDS } from "../review/thresholds";
 import type { CinemaCameraMove } from "./schema";
+import { EXPO } from "../../src/dl/motion";
 
 /** Default push or pull zoom change when a move omits `amount` (12% closer or wider). */
 export const DEFAULT_CAMERA_ZOOM_AMOUNT = 0.12;
@@ -47,29 +48,10 @@ export interface ResolvedCameraMove {
   peakSpeedWidthPerSec: number;
 }
 
-// Evaluates the cubic-bezier(0.16, 1, 0.3, 1) ease-out-expo curve from the design standard at progress x in [0, 1].
-function easeOutExpoBezier(x: number): number {
-  const p1x = 0.16;
-  const p1y = 1;
-  const p2x = 0.3;
-  const p2y = 1;
-  const bx = (t: number) => 3 * (1 - t) * (1 - t) * t * p1x + 3 * (1 - t) * t * t * p2x + t * t * t;
-  const by = (t: number) => 3 * (1 - t) * (1 - t) * t * p1y + 3 * (1 - t) * t * t * p2y + t * t * t;
-  let lo = 0;
-  let hi = 1;
-  // The x(t) curve is monotonic for these control points, so bisection converges to the exact parameter.
-  for (let i = 0; i < 48; i++) {
-    const mid = (lo + hi) / 2;
-    if (bx(mid) < x) lo = mid;
-    else hi = mid;
-  }
-  return by((lo + hi) / 2);
-}
-
 // Maps linear move progress in [0, 1] to eased progress for the named curve.
 export function cameraEase(ease: CinemaCameraMove["ease"], progress: number): number {
   const x = Math.max(0, Math.min(1, progress));
-  if (ease === "expo") return easeOutExpoBezier(x);
+  if (ease === "expo") return EXPO(x);
   // Smootherstep: zero velocity and acceleration at both ends, so a move never jolts at its start or end.
   return x * x * x * (x * (x * 6 - 15) + 10);
 }
