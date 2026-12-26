@@ -206,7 +206,7 @@ test("house pace (2026-11-21): the mean beat may be at most 10 s and shorter is 
 test("hook: what the opening shows never fails a reel", () => {
   const n = narrate([OPENER, "Here is why."]);
   assert.equal(byKey(evaluateCriteria(reelInputs(n)), "hook")!.status, "pass");
-  assert.deepEqual(Object.keys(hook(n).metrics).sort(), ["firstSentenceWords", "firstWordStartSec", "greetingOpener"]);
+  assert.deepEqual(Object.keys(reelHook(n).metrics).sort(), ["firstSentenceWords", "firstWordStartSec", "greetingOpener"]);
 });
 
 // A changing or quiet pace is the author's choice when the plan says so: a film may open on silence, but not on a greeting.
