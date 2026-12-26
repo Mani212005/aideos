@@ -6,7 +6,7 @@
  * Used by: backend/cli.ts.
  */
 
-import { callerWorkingDirectory, REPO_ROOT as repositoryRoot } from "../paths";
+import { callerWorkingDirectory, REPO_ROOT } from "../paths";
 
 import fs from "node:fs";
 import path from "node:path";
@@ -15,8 +15,6 @@ import { formatBible, formatSeed } from "./format";
 import { buildSeed } from "./seed";
 import { isRemoteReference, studyReference, type StudyDeps } from "./study";
 import type { StudyBible } from "./types";
-
-const REPO_ROOT = repositoryRoot;
 
 /** Options of a study run. */
 export interface StudyRunOptions {

@@ -24,7 +24,7 @@ export interface PixelRequest {
 }
 export interface PixelResult {
   ab: Array<{ frame: number; differing: number; maxDelta: number }>;
-  golden: { png: string; differing: number; meanDelta: number; otherFrameDiffering: number } | null;
+  golden: { differing: number; meanDelta: number; otherFrameDiffering: number } | null;
   goldenPng: string;
   legacyGolden: { differing: number; meanDelta: number } | null;
   cast: Array<{ id: string; format: "wide" | "reel"; coverage: number; stillDifference: number; png: string }>;
@@ -99,7 +99,7 @@ async function run(request: PixelRequest): Promise<PixelResult> {
         const reference = await decode(request.golden.dataUrl, SIZE, SIZE), g = compare(reference, after.pixels, 24);
         // The same tolerance must reject a genuinely different picture, or the golden proves nothing.
         const other = compare(reference, firstFrame, 24);
-        golden = { png: after.png, differing: g.differing / (SIZE * SIZE), meanDelta: g.meanDelta, otherFrameDiffering: other.differing / (SIZE * SIZE) };
+        golden = { differing: g.differing / (SIZE * SIZE), meanDelta: g.meanDelta, otherFrameDiffering: other.differing / (SIZE * SIZE) };
       }
     }
   }

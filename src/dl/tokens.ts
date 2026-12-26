@@ -114,18 +114,10 @@ export const BACKGROUND_THEMES: Record<BackgroundPreset, BackgroundTheme> = {
   },
 };
 
-/** Default palette (Archival White Paper) */
+/** Default system accent. */
 export const PALETTE = {
-  canvas: BACKGROUND_THEMES["paper-white"].canvas,
-  surface: BACKGROUND_THEMES["paper-white"].surface,
-  ink: BACKGROUND_THEMES["paper-white"].ink,
-  muted: BACKGROUND_THEMES["paper-white"].muted,
-  hairline: BACKGROUND_THEMES["paper-white"].hairline,
   accent: "#635BFF",
 } as const;
-
-/** Deep slate archival ink at an arbitrary alpha. Hairlines, scrims, grid lines. */
-export const ink = (alpha: number) => `rgba(17, 24, 39, ${alpha})`;
 
 /** The six values a component needs, resolved against whichever theme is actually rendering. */
 export interface ThemeTokens {
@@ -176,12 +168,6 @@ export function tokensFor(theme: BackgroundTheme): ThemeTokens {
   };
 }
 
-/**
- * Hairline at a multiple of its base strength. `1` is the token; `2` is the
- * emphasis used for chart axes, which need to out-read the grid behind them.
- */
-export const rule = (strength = 1) => ink(0.12 * strength);
-
 /** Accent at an alpha. Fills behind an active border are always this at ~0.10. Throws when `hex` is not a #rrggbb colour. */
 export const accentAt = (hex: string, alpha: number) => `rgba(${channels(hex)}, ${alpha})`;
 
@@ -190,7 +176,6 @@ export const accentAt = (hex: string, alpha: number) => `rgba(${channels(hex)}, 
  * narrower camera on the canvas, not a redesign of it (§06 rule 05).
  */
 import type { Format } from "./fullScreenHeroLayout";
-export type { Format } from "./fullScreenHeroLayout";
 
 export type TypeToken = "display" | "headline" | "subhead" | "body" | "caption";
 

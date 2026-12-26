@@ -13,8 +13,9 @@ import {
   SUBTITLE_BAND_TOP_RATIO,
   getFrameMargins,
   subtitleCardHeight as captionCardHeight,
+  type CaptionRect,
 } from "./fullScreenHeroLayout";
-export { REEL_CAPTION_SAFE_ZONE };
+export type { CaptionRect };
 export type CaptionFormat = "long" | "reel";
 export type CaptionScope = { kind: "film" } | { kind: "shot"; shotId: string };
 export type ResolvedCaptionPlacement = CaptionPlacement & {
@@ -48,9 +49,6 @@ export const REEL_ACTION_ZONE = {
   x: REEL_CAPTION_SAFE_ZONE.right,
   y: REEL_CAPTION_SAFE_ZONE.top,
 };
-import type { CaptionRect } from "./fullScreenHeroLayout";
-export type { CaptionRect } from "./fullScreenHeroLayout";
-export { captionCardHeight };
 // Keeps absent widths content-sized while reserving the default envelope for editor and collision geometry.
 export function resolveCaptionCardWidth(
   placement: CaptionPlacement & { source?: ResolvedCaptionPlacement["source"] },

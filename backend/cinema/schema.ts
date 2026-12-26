@@ -236,7 +236,6 @@ export const cinemaManifestSchema = z.object({
   }),
 });
 
-export type RgbTuple = z.infer<typeof rgbTupleSchema>;
 export type ColorSpec = z.infer<typeof colorSpecSchema>;
 export type CueRef = z.infer<typeof cueRefSchema>;
 export type CinemaCameraMove = z.infer<typeof cinemaCameraMoveSchema>;
@@ -246,7 +245,6 @@ export type CinemaContactCue = z.infer<typeof cinemaContactCueSchema>;
 export type CinemaAudioCue = z.infer<typeof cinemaAudioCueSchema>;
 export type CinemaCaptionPhrase = z.infer<typeof cinemaCaptionSchema>;
 export type CinemaClaim = z.infer<typeof cinemaClaimSchema>;
-export type CinemaScoreConfig = z.infer<typeof cinemaScoreSchema>;
 export type CinemaManifest = z.infer<typeof cinemaManifestSchema>;
 
 // Parses and validates a raw Cinema manifest object, enforcing unique shot IDs and valid references.
