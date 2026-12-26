@@ -42,14 +42,16 @@ export interface ConnectProps {
 
 // One maker.
 function Row({ connection, lead, ...on }: { connection: Connection; lead: boolean } & Pick<ConnectProps, "onEnable" | "onAuthMode" | "onSignIn" | "onStopSignIn" | "onCheck">) {
-  const { id, name, state, signingIn, enabled, authMode, installUrl } = connection;
-  const usable = state === "connected" || state === "allowance_empty";
+  const { id, name, state, enabled, authMode, installUrl, checking } = connection;
+  // Busy with the maker: nothing can be ticked or pressed until it has answered.
+  const signingIn = connection.signingIn && !checking, busy = signingIn || checking;
+  const usable = !checking && (state === "connected" || state === "allowance_empty");
   const [word, ...rest] = stateWords(connection).split(", ");
   const words = (
     <span className="min-w-0 flex-1">
       <span className="block font-sans text-base font-semibold text-ink">{name}</span>
       <span className="line-clamp-2 font-sans text-sm text-ink-soft">
-        {state === "connected" && !signingIn ? <><span className={TONE.connected}>{word}</span>{rest.map((part) => `, ${part}`)}</> : <span className={signingIn ? undefined : TONE[state]}>{stateWords(connection)}</span>}
+        {state === "connected" && !busy ? <><span className={TONE.connected}>{word}</span>{rest.map((part) => `, ${part}`)}</> : <span className={busy ? undefined : TONE[state]}>{stateWords(connection)}</span>}
       </span>
     </span>
   );
@@ -63,12 +65,13 @@ function Row({ connection, lead, ...on }: { connection: Connection; lead: boolea
         </button>
       ) : (
         <div className="flex min-w-0 flex-1 items-center gap-4 py-2">
-          <span aria-hidden className="flex h-5 w-5 shrink-0 items-center justify-center">{signingIn ? <Spinner /> : null}</span>
+          <span aria-hidden className="flex h-5 w-5 shrink-0 items-center justify-center">{busy ? <Spinner /> : null}</span>
           {words}
         </div>
       )}
-      {authMode && !signingIn && state !== "not_installed" ? <SmallChoice label={`How ${name} is paid`} value={authMode} choices={PAID} onChange={(next) => on.onAuthMode(id, next)} /> : null}
+      {authMode && !busy && state !== "not_installed" ? <SmallChoice label={`How ${name} is paid`} value={authMode} choices={PAID} onChange={(next) => on.onAuthMode(id, next)} /> : null}
       {signingIn ? <Button size="md" tone="ghost" onClick={() => on.onStopSignIn(id)}>Cancel</Button>
+        : checking || (state === "sign_in_needed" && connection.signIn === false) ? null
         : state === "sign_in_needed" ? <Button size="md" tone={tone} onClick={() => on.onSignIn(id)} aria-label={`Sign in to ${name}`}>Sign in</Button>
           : state === "not_installed" ? <Button size="md" tone={tone} onClick={() => window.open(installUrl, "_blank", "noopener")} title={`Opens the page of ${name}`} aria-label={`Get ${name}`}>Get it<ExternalLink className="h-3.5 w-3.5" aria-hidden /></Button>
             : state === "problem" ? <Button size="md" onClick={() => on.onCheck(id)} aria-label={`Check ${name} again`}>Check again</Button> : null}
@@ -79,10 +82,10 @@ function Row({ connection, lead, ...on }: { connection: Connection; lead: boolea
 /** The makers on this Mac and which of them aideos may use. */
 export function Connect({ connections, problem, first = false, aside, onDone, ...on }: ConnectProps) {
   const all = connections ?? [];
-  const ready = all.filter(({ enabled, state }) => enabled && state === "connected");
+  const ready = all.filter(({ enabled, state, checking }) => enabled && !checking && state === "connected");
   // With nobody to tick and nobody signing in, the next step is a row and not the button at the foot.
-  const stuck = !all.some(({ state, signingIn }) => state === "connected" || signingIn);
-  const lead = stuck ? (all.find(({ state }) => state === "sign_in_needed") ?? all.find(({ state }) => state === "not_installed"))?.id : undefined;
+  const stuck = !all.some(({ state, signingIn, checking }) => state === "connected" || signingIn || checking);
+  const lead = stuck ? (all.find(({ state, signIn }) => state === "sign_in_needed" && signIn !== false) ?? all.find(({ state }) => state === "not_installed"))?.id : undefined;
   return (
     <TeamFrame
       title={first ? "Who makes your films with you?" : "Your subscriptions"}

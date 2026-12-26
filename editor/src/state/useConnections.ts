@@ -1,5 +1,5 @@
 /**
- * File Description: The owner's makers as the Studio server sees them, kept fresh while the Connect screen is open: read when it opens, looked at again when the owner comes back to the page, and followed while a sign-in goes on.
+ * File Description: The owner's makers as the Studio server sees them, kept fresh while the Connect screen is open: read when it opens, looked at again when the owner comes back to the page, and followed while the server still looks or a sign-in goes on.
  * Inputs and outputs: whether the screen is open, and what to do after a change -> the makers, what went wrong, whether this is the very first start, and the changes the owner can make.
  * Used by: editor/src/App.tsx.
  */
@@ -7,8 +7,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { AgentId, Connection } from "../components/team/contract";
 
-/** How often a sign-in is looked at (ms): soon enough to feel like it happens by itself. */
-const SIGN_IN_POLL_MS = 1_500;
+/** How often a maker that is looked at or signed in to is read (ms): soon enough to feel like it happens by itself. */
+const BUSY_POLL_MS = 1_500;
+/** How often the makers are read while the screen is open and nothing is going on (ms). */
+const OPEN_POLL_MS = 3_000;
 
 /** What the server answers: all makers, one of them, or why not. */
 interface Answer {
@@ -42,7 +44,7 @@ export function useConnections(local: boolean, open: boolean, onChange: () => vo
   changed.current = onChange;
 
   // Sends one request and shows what the server knows after it.
-  const ask = useCallback(async (path: string, method = "GET", body?: unknown): Promise<boolean> => {
+  const ask = useCallback(async (path: string, method = "GET", body?: unknown): Promise<void> => {
     try {
       const res = await fetch(`/api/connections${path}`, { method, ...(body ? { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : {}) });
       const answer = (await res.json().catch(() => null)) as Answer | null;
@@ -55,16 +57,13 @@ export function useConnections(local: boolean, open: boolean, onChange: () => vo
       }
       if (one) setConnections((before) => before && before.map((old) => (old.id === one.id ? one : old)));
       setProblem(null);
-      return true;
     } catch (error) {
       setProblem(error instanceof TypeError ? "The Studio is not running." : error instanceof Error ? error.message : String(error));
-      return false;
     }
   }, []);
 
   useEffect(() => {
-    // Who does the work is known only after the server has looked at the makers.
-    if (local) void ask("").then((read) => { if (read) changed.current(); });
+    if (local) void ask("");
   }, [local, open, ask]);
 
   // The owner may have installed or signed in somewhere else meanwhile.
@@ -76,19 +75,21 @@ export function useConnections(local: boolean, open: boolean, onChange: () => vo
     return () => window.removeEventListener("focus", look);
   }, [open, ids, ask]);
 
-  const signingIn = connections?.some((one) => one.signingIn) ?? false;
+  const busy = connections?.some((one) => one.signingIn || one.checking) ?? false;
+  const watched = open || first;
   useEffect(() => {
-    if (!signingIn) return;
-    const timer = window.setInterval(() => void ask(""), SIGN_IN_POLL_MS);
-    return () => {
-      window.clearInterval(timer);
-      changed.current();
-    };
-  }, [signingIn, ask]);
+    if (!busy && !watched) return;
+    const timer = window.setInterval(() => void ask(""), busy ? BUSY_POLL_MS : OPEN_POLL_MS);
+    return () => window.clearInterval(timer);
+  }, [busy, watched, ask]);
+  // Another maker may do the work once one was connected or lost.
+  const states = connections?.map(({ id, state, enabled, checking }) => `${id} ${state} ${enabled} ${checking ?? ""}`).join() ?? "";
+  useEffect(() => {
+    if (states) changed.current();
+  }, [states]);
 
-  /** Changes one maker and lets the rest of the page know. */
   const change = async (id: AgentId, body: { enabled: boolean } | { authMode: "plan" | "key" }) => {
-    if (await ask(`/${id}`, "PUT", body)) changed.current();
+    await ask(`/${id}`, "PUT", body);
   };
   return {
     connections, problem, first,
@@ -96,7 +97,7 @@ export function useConnections(local: boolean, open: boolean, onChange: () => vo
     payWith: (id, authMode) => change(id, { authMode }),
     signIn: async (id) => { await ask(`/${id}/sign-in`, "POST"); },
     stopSignIn: async (id) => { await ask(`/${id}/sign-in`, "DELETE"); },
-    check: async (id) => { if (await ask(`/${id}/check`, "POST")) changed.current(); },
+    check: async (id) => { await ask(`/${id}/check`, "POST"); },
     start: async () => {
       for (const { id, enabled } of connections ?? []) await change(id, { enabled });
       setFirst(false);
