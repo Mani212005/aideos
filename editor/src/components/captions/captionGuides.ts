@@ -9,14 +9,16 @@ import {
   DEFAULT_CAPTION_PLACEMENT_BY_FORMAT,
   DEFAULT_CAPTION_PLACEMENT_WIDTH_BY_FORMAT,
   REEL_ACTION_ZONE,
-  REEL_CAPTION_SAFE_ZONE,
   captionBounds,
-  captionCardHeight,
   clampCaptionPlacement,
   dragCaption,
   type CaptionFormat,
 } from "../../../../src/dl/captionPlacement";
-import { getFrameMargins } from "../../../../src/dl/fullScreenHeroLayout";
+import {
+  REEL_CAPTION_SAFE_ZONE,
+  getFrameMargins,
+  subtitleCardHeight as captionCardHeight,
+} from "../../../../src/dl/fullScreenHeroLayout";
 
 /** Screen pixels within which a dragged caption snaps to a guide, so snapping feels the same at any preview size. */
 export const SNAP_DISTANCE_PX = 6;

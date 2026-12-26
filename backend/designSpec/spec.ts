@@ -20,7 +20,7 @@ import { z } from "zod";
 import { blockSchema } from "../../src/dl/schema";
 import { filmDirectionSchema } from "../../src/dl/productionControls";
 import { MAX_HOLD_PUSH, MIN_HOLD_PUSH } from "../../src/dl/holdPush";
-import { SCENE_SIZE } from "../sceneKit/stage";
+import { SCENE_SIZE } from "../../src/dl/scene/projection";
 import { PICTURE_ASPECTS } from "../pictures/policy";
 import { exhibitIdSchema } from "../../src/dl/scene/schema";
 

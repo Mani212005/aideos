@@ -52,7 +52,11 @@ export interface ToolCard {
   /** The values to choose from, read from the code that accepts them. */
   options?: readonly string[];
   limits?: string;
-  /** The card this one is an example of (one song of the library). It is listed under that card, not in the short list. */
+  /**
+   * The family this tool belongs to (one song of the library, one of the ready grounds). A family takes one line in the
+   * short list, which names its members. Give a new tool a family when it is another version of tools that exist, and a
+   * line of its own only when it is a choice of its own.
+   */
   partOf?: ToolCard["id"];
 }
 

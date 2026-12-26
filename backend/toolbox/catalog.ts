@@ -32,19 +32,28 @@ export function toolCards(): ToolCard[] {
     ...listLenses().map((lens) => lens.card),
     ...SCENE_CARDS, ...IMAGERY_CARDS, ...Object.values(TREATMENT_CARDS), ...DARKROOM_CARDS,
     ...Object.values(GROUND_CARDS), ...CINEMA_PRESET_CARDS, ...SCHEMA_CARDS, ...Object.values(BLOCK_CARDS), ...CINEMA_CARDS,
-    ...NATIVE_EFFECT_CARDS, ...Object.values(TRANSITION_CARDS), ...SPEECH_CARDS, ...Object.values(VOICE_CARDS), ...SOUND_CARDS, ...ENDING_CARDS,
+    ...Object.values(NATIVE_EFFECT_CARDS), ...Object.values(TRANSITION_CARDS), ...SPEECH_CARDS, ...Object.values(VOICE_CARDS), ...SOUND_CARDS, ...ENDING_CARDS,
     ...audioItemCards(loadAudioLibrary()),
   ];
   return AREAS.flatMap((area) => all.filter((card) => areaOf(card) === area));
 }
 
-// Writes one line per tool under its area; the examples of a collection are only counted.
+/** The largest family whose members are still named in the short list; a larger one (the songs) is only counted. */
+const NAMED_FAMILY_MAX = 12;
+
+// Says which tools a family holds, so no agent misses one that has no line of its own.
+function familyText(family: ToolCard, members: readonly ToolCard[]): string {
+  if (!members.length) return "";
+  if (members.length > NAMED_FAMILY_MAX) return ` ${members.length} to choose from.`;
+  return ` One of: ${members.map((card) => card.id.slice(card.id.indexOf("/") + 1) + (card.reach === family.reach ? "" : REACH_TEXT[card.reach].mark)).join(", ")}.`;
+}
+
+// Writes one line per tool under its area.
 function listLines(cards: readonly ToolCard[], everyCard: readonly ToolCard[]): string {
   return AREAS.flatMap((area) => {
     const rows = cards.filter((card) => areaOf(card) === area).map((card) => {
-      const examples = everyCard.filter((other) => other.partOf === card.id).length;
       const only = card.direction ? ` (${card.direction})` : "";
-      return `- ${card.id}${only}${REACH_TEXT[card.reach].mark}: ${card.does}${examples ? ` ${examples} to choose from.` : ""}`;
+      return `- ${card.id}${only}${REACH_TEXT[card.reach].mark}: ${card.does}${familyText(card, everyCard.filter((other) => other.partOf === card.id))}`;
     });
     return rows.length ? [`\n${area}: ${CREATIVE_AREAS[area]}`, ...rows] : [];
   }).join("\n").trim();

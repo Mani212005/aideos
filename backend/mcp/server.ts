@@ -30,7 +30,8 @@ import { assertLayeredAssetsExist, layeredMediaSources } from "../timeline/layer
 import { buildEditContext } from "../editContext/buildEditContext";
 import { detectFillers } from "../editContext/detectFillers";
 import { detectSilences } from "../editContext/detectSilences";
-import { planEdits, applyEditProgram } from "../editPlanner";
+import { planEdits } from "../editPlanner/planner";
+import { applyEditProgram } from "../editPlanner/interpreter";
 import { appendEditProvenanceRecord, readEditProvenanceLog } from "../editPlanner/provenanceLog";
 import { readTranscriptWords } from "../transcribe";
 import { taskQueue, traceBus } from "../agentBridge";

@@ -32,7 +32,7 @@ export function isJourneysSkippable(file) {
 }
 
 // Checks if a changed file is considered render code.
-export function isRenderFile(file) {
+function isRenderFile(file) {
   const normalized = file.trim().replace(/^\.\//, "").replace(/^\/+/, "");
   if (normalized.startsWith("backend/pipeline/render")) return true;
   if (normalized.startsWith("backend/scene/renderStill")) return true;
@@ -55,7 +55,7 @@ export function isStageFile(file) {
 }
 
 // Checks if a changed file is considered golden code or baseline.
-export function isGoldenFile(file) {
+function isGoldenFile(file) {
   const normalized = file.trim().replace(/^\.\//, "").replace(/^\/+/, "");
   if (normalized.startsWith("backend/journeys/nativeGoldens")) return true;
   if (normalized.startsWith("backend/journeys/goldens/")) return true;
@@ -69,7 +69,7 @@ export function isWorkflowFile(file) {
 }
 
 // Checks if a changed file is a project dependency or lockfile.
-export function isDependencyFile(file) {
+function isDependencyFile(file) {
   const normalized = file.trim().replace(/^\.\//, "").replace(/^\/+/, "");
   return (
     normalized === "package.json" ||
@@ -80,7 +80,7 @@ export function isDependencyFile(file) {
 }
 
 // Checks if a changed file touches security-sensitive server routes in editor.
-export function isSecuritySensitiveFile(file) {
+function isSecuritySensitiveFile(file) {
   const normalized = file.trim().replace(/^\.\//, "").replace(/^\/+/, "");
   return normalized === "editor/vite.config.ts";
 }
