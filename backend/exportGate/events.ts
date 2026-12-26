@@ -109,7 +109,6 @@ export function medianGap(times: readonly number[], endSec: number): number {
   return gaps[Math.floor(gaps.length / 2)];
 }
 
-// Orders events by time.
 function sorted(events: VisualEvent[]): VisualEvent[] {
   return events.sort((a, b) => a.timeSec - b.timeSec);
 }

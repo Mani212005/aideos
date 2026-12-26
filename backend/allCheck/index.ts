@@ -55,7 +55,6 @@ export interface StartDeps {
   launch: (slug: string, scriptPath: string, agent: AgentName, onCreated: (location: HerdrLocation) => void) => LaunchedWorkspace;
 }
 
-// The real dependencies of a start.
 export function realStartDeps(): StartDeps {
   const herdr = realHerdr;
   return {
