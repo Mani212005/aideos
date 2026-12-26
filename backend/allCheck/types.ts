@@ -130,12 +130,10 @@ export function allCheckDir(slug: string): string {
   return path.join(resolvePackageDir(slug), "all-check");
 }
 
-// The folder of one round.
 export function roundDir(slug: string, round: number): string {
   return path.join(allCheckDir(slug), `round-${round}`);
 }
 
-// Path of the record of one format in one round.
 export function recordPath(slug: string, round: number, format: CheckFormat): string {
   return path.join(roundDir(slug, round), `${format}.json`);
 }
