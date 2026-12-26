@@ -315,7 +315,7 @@ test("a comment without a change stays open, a done one can be opened again, and
   const { film, runner } = await desk(t);
   const states = () => viewChat(film, runner).comments.map(({ state }) => state);
   const place = (id: string, text: string) => addComment(film, { id, text, atSec: 1, format: "long", spot: { kind: "point", x: 0.5, y: 0.5 } });
-  place("c-orange", "make it orange");
+  place("c-orange", "make the dots bigger");
   place("c-nothing", "just saying");
   sendComments(film, "m-nothing-1", ["c-nothing"], runner);
   await runner.whenIdle();
@@ -328,6 +328,64 @@ test("a comment without a change stays open, a done one can be opened again, and
   assert.deepEqual(states(), ["open", "open"]);
   editComment(film, "c-nothing", "just saying more", []);
   assert.equal(viewChat(film, runner).comments[1].text, "just saying more");
+});
+
+test("a comment sent alone stays open when only the colour of the whole film changed", async (t) => {
+  const { film, runner } = await desk(t);
+  addComment(film, { id: "c-alone-1", text: "make it orange", atSec: 2, format: "long", spot: { kind: "point", x: 0.5, y: 0.5 } });
+  sendComments(film, "m-alone-1", ["c-alone-1"], runner);
+  await runner.whenIdle();
+  const { messages: [message], comments } = viewChat(film, runner);
+  assert.deepEqual([message.change?.stretches, message.carriedOut, comments[0].state], [[], [1], "open"]);
+});
+
+test("a comment sent alone stays open when the film had changed before it was sent", async (t) => {
+  const { film, runner } = await desk(t);
+  addComment(film, { id: "c-moved-1", text: "make the dots bigger", atSec: 1, format: "long", spot: { kind: "point", x: 0.5, y: 0.5 } });
+  const { film: now, rev } = readStoredFilm(film)!;
+  writeFilm(film, { ...now, shots: now.shots.map((shot, i) => (i === 0 ? { ...shot, dur: shot.dur + 10 / now.fps } : shot)) }, { owner: true, baseRev: rev });
+  sendComments(film, "m-moved-1", ["c-moved-1"], runner);
+  await runner.whenIdle();
+  const after = viewChat(film, runner);
+  assert.ok(after.messages[0].change?.stretches?.length);
+  assert.deepEqual([after.messages[0].comments?.[0].filmChanged, after.messages[0].carriedOut, after.comments[0].state], [true, [1], "open"]);
+});
+
+test("comments that cannot be read leave the chat open and their file as it is", async (t) => {
+  const { film, pkg, runner, say } = await desk(t);
+  addComment(film, { id: "c-kept-01", text: "bigger", atSec: 1, format: "long", spot: { kind: "point", x: 0.5, y: 0.5 }, picture: PIXEL });
+  const file = path.join(pkg, "comments/comments.json"), stills = fs.readdirSync(path.join(pkg, "comments/pictures"));
+  const good = JSON.parse(fs.readFileSync(file, "utf8"));
+  const newer = { ...good, comments: [{ ...good.comments[0], spot: { kind: "area", points: [] } }] };
+  for (const broken of ["{ not json", JSON.stringify({ ...good, version: 2 }), JSON.stringify({ version: 1, comments: [null] }), JSON.stringify(newer)]) {
+    fs.writeFileSync(file, broken);
+    const view = viewChat(film, runner);
+    assert.deepEqual(view.comments, []);
+    assert.match(view.commentsUnreadable ?? "", /comments cannot be read/);
+    const refused = { name: "Error", status: 409, message: /comments cannot be read/ };
+    assert.throws(() => addComment(film, { id: "c-other-1", text: "more", atSec: 1, format: "long", spot: { kind: "point", x: 0.5, y: 0.5 }, picture: PIXEL }), refused);
+    assert.throws(() => deleteComment(film, "c-kept-01", []), refused);
+    assert.throws(() => sendComments(film, "m-broken-1", ["c-kept-01"], runner), refused);
+    assert.equal((await say("just saying")).state, "answered");
+    clearChat(film);
+    assert.equal(viewChat(film, runner).messages.length, 0);
+    assert.equal(fs.readFileSync(file, "utf8"), broken);
+    assert.deepEqual(fs.readdirSync(path.join(pkg, "comments/pictures")), stills);
+  }
+});
+
+test("a still that is empty, not the picture it claims to be, or over 10 MB is refused and nothing is kept", async (t) => {
+  const { film, pkg, runner } = await desk(t);
+  const png = Buffer.from(PIXEL.split(",")[1], "base64");
+  const asUrl = (type: string, bytes: Buffer) => `data:image/${type};base64,${bytes.toString("base64")}`;
+  const place = (picture: string) => addComment(film, { id: "c-still-1", text: "bigger", atSec: 1, format: "long", spot: { kind: "point", x: 0.5, y: 0.5 }, picture });
+  for (const picture of ["", "data:image/png;base64,", "data:image/png;base64,=", asUrl("jpeg", png), asUrl("webp", png), asUrl("png", Buffer.from("just some words"))]) {
+    assert.throws(() => place(picture), { status: 400, message: /not a picture/ }, picture.slice(0, 40));
+  }
+  assert.throws(() => place(asUrl("png", Buffer.concat([png, Buffer.alloc(10 * 1024 * 1024)]))), { status: 413, message: /10 MB/ });
+  assert.deepEqual([viewChat(film, runner).comments, fs.existsSync(path.join(pkg, "comments"))], [[], false]);
+  place(PIXEL);
+  assert.equal(viewChat(film, runner).comments.length, 1);
 });
 
 test("a comment says so when the film was cut before its moment, and Claude is told", async (t) => {

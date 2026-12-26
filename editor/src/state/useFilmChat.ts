@@ -36,6 +36,8 @@ export interface FilmChat {
   leaveLine: (messageId: string) => Promise<string | null>;
   clear: () => Promise<string | null>;
   comments: FilmComment[];
+  /** Why the comments cannot be read, when they cannot. */
+  commentsUnreadable: string | null;
   addComment: (comment: Pick<FilmComment, "text" | "atSec" | "format" | "spot"> & { picture?: string }) => Promise<string | null>;
   editComment: (id: string, text: string) => Promise<string | null>;
   deleteComment: (id: string) => Promise<string | null>;
@@ -75,6 +77,7 @@ export function useFilmChat(filmId: string | null): FilmChat {
 
   const messages = useMemo(() => (view && view.filmId === filmId ? view.messages : []), [view, filmId]);
   const comments = useMemo(() => (view && view.filmId === filmId ? view.comments : []), [view, filmId]);
+  const commentsUnreadable = (view?.filmId === filmId && view?.commentsUnreadable) || null;
   const working = messages.find((message) => message.state === "working");
   const open = messages.some((message) => message.state === "working" || message.state === "waiting" || message.spoken?.state === "speaking");
 
@@ -112,5 +115,5 @@ export function useFilmChat(filmId: string | null): FilmChat {
   const setCommentDone = useCallback((id: string, done: boolean) => request(`/comments/${id}/${done ? "done" : "reopen"}`, { method: "POST" }), [request]);
   const sendComments = useCallback((ids: string[]) => request("/comments/send", json("POST", { id: newId("m"), comments: ids })), [request]);
 
-  return { filmId, messages, comments, addComment, editComment, deleteComment, setCommentDone, sendComments, working, unreadable, send, stop, undo, again, sayLine, leaveLine, clear, refresh };
+  return { filmId, messages, comments, commentsUnreadable, addComment, editComment, deleteComment, setCommentDone, sendComments, working, unreadable, send, stop, undo, again, sayLine, leaveLine, clear, refresh };
 }

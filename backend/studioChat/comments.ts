@@ -8,9 +8,9 @@ import crypto from "node:crypto";
 import { buildTimeline } from "../../src/dl/camera";
 import type { Film } from "../../src/dl/schema";
 import { readFilm } from "../pipeline/filmStore";
-import { ChatRefusal } from "./refusal";
+import { ChatRefusal, UnreadableComments } from "./refusal";
 import { readComments, saveCommentPicture, writeComments, type StoredComment } from "./store";
-import type { ChatMessage, CommentSpot, FilmComment, SentComment } from "./types";
+import type { ChatMessage, ChatView, CommentSpot, FilmComment, SentComment } from "./types";
 
 /** The most comments one film keeps. */
 const MAX_COMMENTS = 200;
@@ -48,18 +48,16 @@ function stateOf(comment: StoredComment, messages: readonly ChatMessage[]): Film
   const message = messages.find((one) => one.id === comment.messageId);
   if (!message) return "open";
   if (message.state === "waiting" || message.state === "working") return "sent";
-  if (message.change && !message.change.undone) {
-    if (message.comments?.length === 1) return "done";
-    // One message may answer several comments: only the ones the agent names and whose own moment changed are done, and an unclear one stays open.
-    const sent = message.comments?.find((one) => one.id === comment.id);
-    return sent && !sent.filmChanged && message.carriedOut?.includes(sent.number) && message.change.stretches?.some(({ fromSec, toSec }) => sent.atSec >= fromSec && sent.atSec < toSec) ? "done" : "open";
-  }
   // New spoken words wait for the owner's own decision.
-  return message.spoken && message.spoken.state !== "left" && message.spoken.state !== "said" ? "sent" : "open";
+  if (message.spoken && message.spoken.state !== "left" && message.spoken.state !== "said") return "sent";
+  if (!message.change || message.change.undone) return "open";
+  // Only a comment the agent names and whose own moment changed is done, also when it was sent alone; an unclear one stays open.
+  const sent = message.comments?.find((one) => one.id === comment.id);
+  return sent && !sent.filmChanged && message.carriedOut?.includes(sent.number) && message.change.stretches?.some(({ fromSec, toSec }) => sent.atSec >= fromSec && sent.atSec < toSec) ? "done" : "open";
 }
 
-/** A film's comments as the page shows them, beside the conversation they were sent in. */
-export function viewComments(filmId: string, messages: readonly ChatMessage[]): FilmComment[] {
+// A film's comments as the page shows them, beside the conversation they were sent in.
+function viewComments(filmId: string, messages: readonly ChatMessage[]): FilmComment[] {
   const stored = readComments(filmId);
   const film = stored.length > 0 ? readFilm(filmId) : null;
   return stored.map((comment) => {
@@ -71,6 +69,16 @@ export function viewComments(filmId: string, messages: readonly ChatMessage[]): 
       ...(state !== "done" && film && timingUpTo(film, comment.atSec) !== timing ? { filmChanged: true as const } : {}),
     };
   });
+}
+
+/** What the chat shows of the comments. It opens also when they cannot be read, and says so. */
+export function showComments(filmId: string, messages: readonly ChatMessage[]): Pick<ChatView, "comments" | "commentsUnreadable"> {
+  try {
+    return { comments: viewComments(filmId, messages) };
+  } catch (error) {
+    if (error instanceof UnreadableComments) return { comments: [], commentsUnreadable: error.message };
+    throw error;
+  }
 }
 
 /** Places a comment. One that came before is not placed twice. */
@@ -85,7 +93,7 @@ export function addComment(filmId: string, { id, text, atSec, format, spot, pict
     id, number: Math.max(0, ...comments.map((one) => one.number)) + 1, at: new Date().toISOString(),
     text, atSec, format, spot, state: "open", timing: timingUpTo(film, atSec),
     ...(scene ? { scene } : {}),
-    ...(picture ? { picture: saveCommentPicture(filmId, picture) } : {}),
+    ...(picture !== undefined ? { picture: saveCommentPicture(filmId, picture) } : {}),
   }]);
 }
 
@@ -132,8 +140,9 @@ export function markSent(filmId: string, ids: readonly string[], messageId: stri
   writeComments(filmId, readComments(filmId).map((comment) => (ids.includes(comment.id) ? { ...comment, state: "sent", messageId } : comment)));
 }
 
-/** Writes down what became of the sent comments, before their conversation is forgotten. */
+/** Writes down what became of the sent comments, before their conversation is forgotten. Comments that cannot be read are left as they are. */
 export function settleComments(filmId: string, messages: readonly ChatMessage[]): void {
+  if (showComments(filmId, messages).commentsUnreadable) return;
   const comments = readComments(filmId);
   if (comments.length > 0) writeComments(filmId, comments.map(({ messageId: _sent, ...comment }, i) => ({ ...comment, state: stateOf(comments[i], messages) })));
 }

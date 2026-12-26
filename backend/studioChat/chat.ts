@@ -17,7 +17,7 @@ import { buildSvgSources } from "../scene/buildSvgSources";
 import { planSpokenLine, respeakFromRecording, speakLine, stopWaiting, waitForRecording, type SpokenAt } from "../spokenLine";
 import { getVideosDir } from "../videoPackageLoader";
 import { describeChange } from "./changes";
-import { commentsToSend, markSent, settleComments, viewComments } from "./comments";
+import { commentsToSend, markSent, settleComments, showComments } from "./comments";
 import { chatPrompt, clock } from "./prompt";
 import { ChatRefusal } from "./refusal";
 import { changedDrawings, forgetChat, readConversation, readDrawings, readSnapshot, restoreDesign, savePicture, sendCommentPicture, takeSnapshot, writeConversation } from "./store";
@@ -334,7 +334,7 @@ export function viewChat(filmId: string, agent: AgentRunner = agentRunner()): Ch
       }
       return open ? { ...message, state: "failed" as const, error: "The Studio was closed while this was being done. Send it again." } : message;
   });
-  return { filmId, messages: shown, comments: viewComments(filmId, shown) };
+  return { filmId, messages: shown, ...showComments(filmId, shown) };
 }
 
 /** Takes a message and hands it to the agent. A message that came before is not taken twice. */

@@ -113,7 +113,7 @@ export interface ChatMessage {
   moment?: ChatMoment;
   /** The comments on the film this message carries; its text lists them too. */
   comments?: SentComment[];
-  /** The numbers of the comments the agent says it carried out. Only its word: a comment is done when the film changed at its moment too. */
+  /** The numbers of the comments the agent says it carried out. Only its word: a comment is done only when the film changed at its moment too. */
   carriedOut?: number[];
   pictures: ChatPicture[];
   state: ChatState;
@@ -138,4 +138,6 @@ export interface ChatView {
   filmId: string;
   messages: ChatMessage[];
   comments: FilmComment[];
+  /** Why the comments cannot be read, when they cannot. */
+  commentsUnreadable?: string;
 }

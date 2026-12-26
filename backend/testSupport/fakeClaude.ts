@@ -46,7 +46,7 @@ const finish = (answer, failed) => {
 (async () => {
   say({ type: "system", subtype: "init", session_id: session });
   say({ type: "stream_event", event: { type: "message_start" } });
-  if (/make it orange/.test(words)) { await accent("#ff5500"); if (/slowly/.test(words)) await wait(1500); if (/then look|then stop/.test(words)) { while (!fs.existsSync(path.join(__dirname, "look-now"))) await wait(20); if (!/then stop/.test(words)) await tool("aideos_edit_context", { slug: film }); } return finish("The colour is orange now."); }
+  if (/make it orange/.test(words)) { await accent("#ff5500"); if (/slowly/.test(words)) await wait(1500); if (/then look|then stop/.test(words)) { while (!fs.existsSync(path.join(__dirname, "look-now"))) await wait(20); if (!/then stop/.test(words)) await tool("aideos_edit_context", { slug: film }); } const named = [...words.matchAll(/Comment (\\d+) at [^:]+:\\d+: make it orange/g)].map((one) => Number(one[1])); if (named.length) await tool("aideos_comments_done", { filmId: film, numbers: named }); return finish("The colour is orange now."); }
   if (/make it green, then blue/.test(words)) { await accent("#00aa55"); await accent("#1155ff"); return finish("The colour is blue now."); }
   const wish = /Comment (\\d+) at [^:]+:\\d+: write "(.+?)" here/.exec(words);
   if (wish) {

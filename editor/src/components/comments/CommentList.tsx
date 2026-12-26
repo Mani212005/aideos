@@ -28,6 +28,7 @@ function Row({ comment, onShow }: { comment: FilmComment; onShow: () => void }) 
 export function CommentList({ comments, busy, disabled }: { comments: FilmComments; busy: boolean; disabled: boolean }) {
   const [showDone, setShowDone] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
+  if (comments.unreadable) return <p role="alert" data-testid="comments-unreadable" className="shrink-0 border-t border-line p-3 font-sans text-sm text-danger-text">{comments.unreadable}</p>;
   if (comments.all.length === 0) return null;
   const ordered = [...comments.all].sort((a, b) => a.atSec - b.atSec || a.number - b.number);
   const [open, done] = [ordered.filter(({ state }) => state === "open"), ordered.filter(({ state }) => state === "done")];

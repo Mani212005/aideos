@@ -29,6 +29,8 @@ interface DraftComment {
 export interface FilmComments {
   filmId: string;
   all: FilmComment[];
+  /** Why the comments cannot be read, when they cannot. */
+  unreadable: string | null;
   /** The comments of this format whose moment is on screen. */
   here: FilmComment[];
   /** True while the next click on the film chooses a spot. */
@@ -130,7 +132,7 @@ export function useFilmComments({ filmId, chat, atSec, format, picture, look, go
   const opened = here.find((comment) => comment.id === openId) ?? null;
 
   return {
-    filmId, all, here, placing, setPlacing, draft, place, save, cancel: () => setDraft(null), opened, close: () => setOpenId(null), show,
+    filmId, all, unreadable: chat.commentsUnreadable, here, placing, setPlacing, draft, place, save, cancel: () => setDraft(null), opened, close: () => setOpenId(null), show,
     edit: chat.editComment, remove: chat.deleteComment, setDone: chat.setCommentDone, send,
   };
 }

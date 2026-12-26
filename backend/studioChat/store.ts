@@ -12,6 +12,8 @@ import { isHandEdited, packageDir, readStoredFilm } from "../pipeline/filmStore"
 import { resolvePackageDir } from "../videoPackageLoader";
 import { writeJsonAtomic } from "../fsAtomic";
 import type { RunAgent } from "../agentRun/agents";
+import { z } from "zod";
+import { ChatRefusal, UnreadableComments } from "./refusal";
 import { dropLegacyFilmBlocks, type Film } from "../../src/dl/schema";
 import type { ChatMessage, FilmComment } from "./types";
 
@@ -19,6 +21,9 @@ import type { ChatMessage, FilmComment } from "./types";
 const SNAPSHOTS_KEPT = 20;
 /** The files a change can touch besides film.json: the design and its drawings. */
 const DESIGN_FILES = ["design.json", "look.json", "base-film.json"];
+
+/** The largest still of a comment. */
+const MAX_STILL_BYTES = 10 * 1024 * 1024;
 
 /** A film's stored conversation. */
 export interface Conversation {
@@ -70,15 +75,27 @@ function commentPath(filmId: string, ...rest: string[]): string {
   return path.join(filmFolder(filmId), "comments", ...rest);
 }
 
-/** Reads the comments on a film. */
+// The shape of the comments file; what a newer Studio adds beside it is kept.
+const storedComments = z.object({
+  version: z.literal(1),
+  comments: z.array(z.looseObject({
+    id: z.string(), number: z.number(), at: z.string(), text: z.string(), atSec: z.number(), timing: z.string(),
+    format: z.enum(["long", "reel"]), state: z.enum(["open", "sent", "done"]),
+    spot: z.looseObject({ kind: z.literal("point"), x: z.number(), y: z.number() }),
+    scene: z.looseObject({ id: z.string(), number: z.number(), atSec: z.number() }).optional(),
+    picture: z.string().optional(), messageId: z.string().optional(),
+  })),
+});
+
+/** Reads the comments on a film. Throws UnreadableComments when the file is damaged or newer, so nobody writes over it. */
 export function readComments(filmId: string): StoredComment[] {
+  const file = commentPath(filmId, "comments.json");
   try {
-    const stored = JSON.parse(fs.readFileSync(commentPath(filmId, "comments.json"), "utf8")) as { version: 1; comments: StoredComment[] };
-    if (stored.version === 1 && Array.isArray(stored.comments)) return stored.comments;
-    throw new Error("the comments have an unknown shape");
+    return storedComments.parse(JSON.parse(fs.readFileSync(file, "utf8"))).comments;
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
-    throw error;
+    console.error(`[Studio chat] ${file} cannot be read`, error);
+    throw new UnreadableComments();
   }
 }
 
@@ -92,7 +109,7 @@ export function writeComments(filmId: string, comments: StoredComment[]): void {
 
 /** Stores the still of a comment and returns its file name. */
 export function saveCommentPicture(filmId: string, dataUrl: string): string {
-  return writePicture(commentPath(filmId, "pictures"), dataUrl);
+  return writePicture(commentPath(filmId, "pictures"), dataUrl, MAX_STILL_BYTES);
 }
 
 /** Copies the still of a comment into the conversation, where it stays when the comment is deleted. */
@@ -105,11 +122,19 @@ export function savePicture(filmId: string, dataUrl: string): string {
   return writePicture(chatPath(filmId, "pictures"), dataUrl);
 }
 
+// The type a picture's first bytes tell, or null when they are none of the three.
+function pictureKind(bytes: Buffer): "png" | "jpeg" | "webp" | null {
+  if (bytes.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) return "png";
+  if (bytes.subarray(0, 3).equals(Buffer.from([0xff, 0xd8, 0xff]))) return "jpeg";
+  return bytes.toString("latin1", 0, 4) === "RIFF" && bytes.toString("latin1", 8, 12) === "WEBP" ? "webp" : null;
+}
+
 // Writes the picture of a data URL into a folder, named by what it holds.
-function writePicture(folder: string, dataUrl: string): string {
+function writePicture(folder: string, dataUrl: string, maxBytes = Infinity): string {
   const match = /^data:image\/(png|jpeg|webp);base64,([A-Za-z0-9+/=]+)$/.exec(dataUrl);
-  if (!match) throw new Error("That file is not a picture Claude can open. Use a PNG, JPEG or WebP picture.");
-  const bytes = Buffer.from(match[2], "base64");
+  const bytes = Buffer.from(match?.[2] ?? "", "base64");
+  if (!match || pictureKind(bytes) !== match[1]) throw new ChatRefusal(400, "That file is not a picture Claude can open. Use a PNG, JPEG or WebP picture.");
+  if (bytes.length > maxBytes) throw new ChatRefusal(413, `The picture is larger than ${maxBytes / 1024 / 1024} MB.`);
   const file = `${crypto.createHash("sha256").update(bytes).digest("hex").slice(0, 24)}.${match[1] === "jpeg" ? "jpg" : match[1]}`;
   const target = path.join(folder, file);
   fs.mkdirSync(path.dirname(target), { recursive: true });
