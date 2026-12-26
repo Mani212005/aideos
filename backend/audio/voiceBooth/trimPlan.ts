@@ -49,6 +49,7 @@ export interface TrimReport {
   cleanedDurationSec: number;
   removedFillers: number;
   removedRetakes: number;
+  retakeCuts?: Array<Span & { text: string }>;
   trimmedSilenceSec: number;
   keptSegments: KeptSegment[];
 }
@@ -78,21 +79,36 @@ function normalize(text: string): string {
   return text.toLowerCase().replace(/[^\p{L}\p{N}'\s]/gu, "").replace(/\s+/g, " ").trim();
 }
 
-// Match a paused unfinished prefix against a longer restart, keeping the last attempt.
+// Compare adjacent readings first, then check for a paused, unfinished prefix of the next reading.
 export function detectRetakes(words: TranscribedWord[], expectedLines: string[] = []): Span[] {
   const script = " " + normalize(expectedLines.join(" ")) + " ";
   const parts = words.map((item) => normalize(item.word));
   const cuts: Span[] = [];
+  // Follow only earlier occurrences of the same opening word, nearest first.
+  const last = new Map<string, number>();
+  const previous = parts.map((part, index) => {
+    const before = last.get(part) ?? -1;
+    last.set(part, index);
+    return before;
+  });
   let earliest = 0;
   for (let next = 1; next < words.length; next++) {
     // Whisper often emits touching timestamps even for an audible restart.
     const gap = words[next].start - words[next - 1].end;
-    if (gap <= 3 && !/(?:[!?]|(?<!\.)\.)$/.test(words[next - 1].word)) {
-      for (let size = Math.min(4, next - earliest, words.length - next); size >= 1; size--) {
-        const first = next - size;
+    if (parts[next]) {
+      const lower = Math.max(earliest, 2 * next - words.length);
+      for (let first = previous[next]; first >= lower; first = previous[first]) {
+        const size = next - first;
+        if (parts[next - 1] !== parts[next + size - 1]) continue;
+        const complete = /(?:[!?]|(?<!\.)\.)$/.test(words[next - 1].word);
+        if (gap > 3 && !complete) continue;
+        let matched = 1;
+        while (matched < size && parts[first + matched] === parts[next + matched]) matched++;
+        if (matched !== size) continue;
         const phrase = parts.slice(first, next).join(" ");
-        if (!phrase || phrase !== parts.slice(next, next + size).join(" ")) continue;
         if (script.includes(` ${phrase} ${phrase} `)) continue;
+        // A shared opening alone is not a second complete sentence.
+        if (complete && !/[.!?]$/.test(words[next + size - 1].word) && next + size < words.length) continue;
         cuts.push({ start: words[first].start, end: words[next - 1].end });
         earliest = next;
         break;
@@ -162,14 +178,23 @@ function compressPauses(speech: Span[], silence: Span[]): Span[] {
 // Compress gaps to 215 ms after the 25 ms overlap and account for each sample once.
 // With phrase pauses, each pause gets its natural length for the punctuation before it instead.
 export function planTrim(
-  duration: number, words: TranscribedWord[], silence: Span[], expectedLines: string[] = [], phrasePauses?: Span[],
+  duration: number, words: TranscribedWord[], silence: Span[], expectedLines: string[] = [], phrasePauses?: Span[], restoredStarts: readonly number[] = [],
 ): TrimReport {
   // Normalize drawn-out vocal hesitations without changing the shared detector's vocabulary.
   const fillers = detectFillers(words.map((item) =>
     /^(?:u+h+|u+m+|h+m+|m{2,}|a+h+|e+r+|e+h+|erm+)$/i.test(normalize(item.word))
       ? { ...item, word: "um" } : item));
   const excluded = new Set(fillers.flatMap((item) => [item.startIndex, item.endIndex]));
-  const retakes = detectRetakes(words.filter((_, index) => !excluded.has(index)), expectedLines);
+  const spoken = words.filter((_, index) => !excluded.has(index));
+  const restored = new Set(restoredStarts);
+  const retakes = detectRetakes(spoken, expectedLines).filter((cut) => !restored.has(cut.start));
+  let cursorWord = 0;
+  const retakeCuts = retakes.map((cut) => {
+    while (cursorWord < spoken.length && spoken[cursorWord].start < cut.start) cursorWord++;
+    const first = cursorWord;
+    while (cursorWord < spoken.length && spoken[cursorWord].end <= cut.end) cursorWord++;
+    return { ...cut, text: spoken.slice(first, cursorWord).map((w) => w.word).join(" ") };
+  });
   const speechCuts = union([...fillers, ...retakes]);
   const cuts = phrasePauses ? pauseCuts(phrasePauses, speechCuts, words, duration, FADE / RATE) : compressPauses(speechCuts, silence);
   const keptSegments: KeptSegment[] = [];
@@ -194,5 +219,5 @@ export function planTrim(
   const removed = (ranges: Span[]) => ranges.reduce((sum, item) =>
     sum + Math.round(item.end * RATE) - Math.round(item.start * RATE), 0);
   return { rawDurationSec: duration, cleanedDurationSec: output / RATE, removedFillers: fillers.length,
-    removedRetakes: retakes.length, trimmedSilenceSec: (removed(cuts) - removed(speechCuts)) / RATE, keptSegments };
+    removedRetakes: retakes.length, retakeCuts, trimmedSilenceSec: (removed(cuts) - removed(speechCuts)) / RATE, keptSegments };
 }

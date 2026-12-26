@@ -195,5 +195,8 @@ test("Booth polish keeps the last complete sentence after five restarts without 
   const report = autoTrim(input, path.join(dir, "master.wav"), { transcript, expectedLines: [sentence] });
   assert.equal(report.removedRetakes, 5);
   assert.equal(report.keptSegments[0].start, 10);
+  assert.equal(report.retakeCuts?.[2].text, sentence);
+  const restored = autoTrim(input, path.join(dir, "restored.wav"), { transcript, expectedLines: [sentence], restoredStarts: [4] });
+  assert.deepEqual(restored.keptSegments.map(({ start, end }) => [start, end]), [[4, 6], [10, 12]]);
   assert.deepEqual(fs.readFileSync(input), original);
 });

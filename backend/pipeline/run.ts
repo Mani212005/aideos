@@ -37,6 +37,7 @@ import { DELIVERY_CONFIG } from "../../src/dl/delivery";
 import { hasOwnSettings, productionCaptionsOff, productionControlsSchema, productionFormatsSchema, type ProductionControls } from "../../src/dl/productionControls";
 import { ensureEndCardVoice, narrationVoiceOf, pacedVoice, synthesizeEndCardLine } from "../endCard/voice";
 import { readRecordedNarration } from "./recordedNarration";
+import { OWN_RECORDING } from "../voiceOfChoice";
 import { ownVoiceState } from "../ownVoice";
 import { deliverReel } from "../reelCut/writer";
 import { cinemaBrief, planCinema, type CinemaPlan } from "./cinema";
@@ -709,7 +710,12 @@ export async function runProduction(
     };
     // Writes a film made anew from the script. Whatever was edited in the film on disk stays, also when it was saved while this run was working; a clash stops the run and says so.
     const remake = (stage: "look" | "design", film: Film): Film => {
-      carryExistingSound(readPackageFilm(slug), film);
+      const existing = readPackageFilm(slug);
+      carryExistingSound(existing, film);
+      // The Booth already versioned this WAV when the owner attached it. Recompiling its script keeps that cache key.
+      if (narrationResult?.ttsBackend === OWN_RECORDING && existing?.voiceover?.version && film.voiceover?.src === existing.voiceover.src) {
+        film.voiceover.version = existing.voiceover.version;
+      }
       const made = remakeFilm(slug, film);
       if (made.kept.length > 0) emit(stage, "running", `kept what was edited in the film: ${made.kept.join(", ")}`);
       if (made.guessed) {

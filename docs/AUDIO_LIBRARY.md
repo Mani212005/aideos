@@ -50,6 +50,10 @@ An option, off by default. With it on, scene cuts and picture changes move to th
 
 ## The Voice Booth: where your voice goes
 
+Open the Booth for a specific film at `?film=<slug>#voice-booth`. Opening it from the Studio puts that link in the address bar. The script shows the film title and format. A Short made on its own uses the full script without a second reading deck.
+
+When word timings are available, Studio Polish keeps the last complete reading of a repeated sentence. Repetitions written in the script stay. The preview lists removed restarts with their original times and words. Choose **Restore** beside a cut to make another take from the raw WAV and saved word timings. The original and the earlier polished take stay unchanged.
+
 The recording step has three ways to move the script, and the page says what each one does with the voice:
 
 - **Follow on this computer** (the default when `whisper-server` and a cached whisper model are installed): the Studio's own machine hears the last 4 seconds of speech. Nothing is saved or sent to the internet for this. The recognizer uses about 740 MB with the small model while the recording step is open, and stops when the take ends or after 60 seconds without use.

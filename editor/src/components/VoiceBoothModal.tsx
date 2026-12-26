@@ -58,7 +58,8 @@ interface ProcessedTake {
       neuralDevice?: "mps" | "cpu";
       ffmpegStrength?: string;
       neuralSkipped?: string;
-      alignment: "whisper-cli" | "none";
+      alignment: "whisper-cli" | "supplied" | "none";
+      retakeCuts?: Array<{ start: number; end: number; text: string }>;
       keptTiming: boolean;
       steps: string[];
     };
@@ -117,6 +118,7 @@ export interface VoiceBoothModalProps {
   open: boolean;
   filmId: string;
   filmTitle: string;
+  shortOnly?: boolean;
   initialScript: string;
   readOnly: boolean;
   onClose: () => void;
@@ -168,6 +170,7 @@ export function VoiceBoothModal({
   open,
   filmId,
   filmTitle,
+  shortOnly = false,
   initialScript,
   readOnly,
   onClose,
@@ -197,6 +200,7 @@ export function VoiceBoothModal({
   const [micError, setMicError] = useState<string | null>(null);
 
   const [processing, setProcessing] = useState(false);
+  const [restoring, setRestoring] = useState<number | null>(null);
   const [longTake, setLongTake] = useState<ProcessedTake | null>(null);
   const [shortTake, setShortTake] = useState<ProcessedTake | null>(null);
   const [compareMode, setCompareMode] = useState<"master" | "raw">("master");
@@ -218,6 +222,9 @@ export function VoiceBoothModal({
   const lastScrolledLineRef = useRef<number>(-1);
 
   const filmName = filmTitle || filmId;
+  const primaryFormat = shortOnly ? "Short" : "Full film";
+  const primaryScript = `${filmName} (${primaryFormat})`;
+  const shortScript = `${filmName} (Short)`;
   const activeTakeKind: "long" | "short" = step === "record-short" || step === "preview-short" ? "short" : "long";
   const activeDeck: TeleprompterLine[] = useMemo(
     () => (activeTakeKind === "short" ? (decks?.shortDeck ?? []) : (decks?.longDeck ?? [])),
@@ -460,19 +467,21 @@ export function VoiceBoothModal({
 
   // Sends a recorded or uploaded audio blob to POST /api/voice-booth/process for auto-clean + Studio Polish.
   const uploadAndProcessTake = useCallback(
-    async (blob: Blob, takeKind: "long" | "short") => {
+    async (blob: Blob | { takeId: string; start: number }, takeKind: "long" | "short") => {
       setProcessing(true);
       setCompareMode("master");
       try {
-        const audioBase64 = await blobToBase64(blob);
+        if (!(blob instanceof Blob)) setRestoring(blob.start);
+        const source = blob instanceof Blob
+          ? { audioBase64: await blobToBase64(blob), mimeType: blob.type || "audio/webm", expectedLines: activeDeck.map((line) => line.text) }
+          : { restore: blob };
         const res = await fetch("/api/voice-booth/process", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             filmId,
             takeKind,
-            audioBase64,
-            mimeType: blob.type || "audio/webm",
+            ...source,
             roomNoiseMode,
             useWhisper: true,
           }),
@@ -488,14 +497,15 @@ export function VoiceBoothModal({
           setShortTake(data);
           setStep("preview-short");
         }
-        onNotify("success", `${takeKind === "long" ? "Long" : "Short Reel"} take polished and saved as its own take (${data.metrics.integratedLufs} LUFS). ${filmName} is unchanged.`);
+        onNotify("success", `${takeKind === "long" ? primaryScript : shortScript} take polished and saved as its own take (${data.metrics.integratedLufs} LUFS). ${filmName} is unchanged.`);
       } catch (err) {
         onNotify("danger", err instanceof Error ? err.message : "Could not process recording.");
       } finally {
+        setRestoring(null);
         setProcessing(false);
       }
     },
-    [filmId, filmName, roomNoiseMode, onNotify],
+    [filmId, filmName, roomNoiseMode, onNotify, activeDeck, primaryScript, shortScript],
   );
 
   // Cleans the narration the open film already uses into a new take through POST /api/voice-booth/clean-narration (the film's file is only read).
@@ -717,7 +727,7 @@ export function VoiceBoothModal({
                 Voice Booth - {filmTitle || filmId}
               </h2>
               <p className="truncate text-xs text-ink-soft">
-                Hands-free Long-to-Short teleprompter with Studio Polish
+                {primaryFormat} script and recording
               </p>
             </div>
           </div>
@@ -725,10 +735,10 @@ export function VoiceBoothModal({
           <div className="flex shrink-0 items-center gap-2">
             <div className="hidden shrink-0 items-center gap-1.5 whitespace-nowrap md:flex">
               {[
-                { n: 1, label: "1. Split" },
-                { n: 2, label: "2. Long" },
+                { n: 1, label: "1. Script" },
+                { n: 2, label: "2. Record" },
                 { n: 3, label: "3. Polish" },
-                { n: 4, label: "4. Short Reel" },
+                ...(shortOnly ? [] : [{ n: 4, label: "4. Short" }]),
               ].map((item) => (
                 <Badge
                   key={item.n}
@@ -777,7 +787,7 @@ export function VoiceBoothModal({
                 {processing ? <Spinner /> : <Sparkles className="h-4 w-4" />}
                 <span>Clean current narration</span>
               </Button>
-              <Button
+              {!shortOnly && (<Button
                 size="sm"
                 tone="ghost"
                 disabled={readOnly || processing}
@@ -785,7 +795,7 @@ export function VoiceBoothModal({
                 title="Make a cleaned copy of this film's reel narration (reel/voiceover.wav), same timing"
               >
                 <span>Clean reel narration</span>
-              </Button>
+              </Button>)}
             </span>
           )}
         </div>
@@ -817,7 +827,7 @@ export function VoiceBoothModal({
               <div className="flex flex-col gap-2">
                 <div className="flex items-center justify-between gap-2">
                   <label htmlFor="vb-script-input" className="text-sm font-semibold text-ink">
-                    Project Script
+                    {primaryScript}
                   </label>
                   <Button
                     size="sm"
@@ -826,7 +836,7 @@ export function VoiceBoothModal({
                     disabled={splitting || !scriptText.trim()}
                   >
                     {splitting ? <Spinner /> : <Sparkles className="h-4 w-4" />}
-                    <span>Split into Long + Short Decks</span>
+                    <span>{shortOnly ? "Prepare script" : "Prepare both scripts"}</span>
                   </Button>
                 </div>
                 <textarea
@@ -843,16 +853,16 @@ export function VoiceBoothModal({
               </div>
 
               {decks && decks.longDeck.length > 0 ? (
-                <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+                <div className={shortOnly ? "grid gap-4" : "grid grid-cols-1 gap-4 md:grid-cols-2"}>
                   <div className="flex flex-col gap-3 rounded-lg border border-line bg-paper-2 p-4">
                     <div className="flex items-center justify-between">
                       <div>
-                        <h3 className="text-sm font-semibold text-ink">Take 1: Long Script</h3>
+                        <h3 className="text-sm font-semibold text-ink">{primaryScript}</h3>
                         <p className="text-xs text-ink-soft">
                           {decks.stats.longLineCount} breath lines - ~{formatSec(decks.stats.estimatedLongSec)}
                         </p>
                       </div>
-                      <Badge tone="select">Full Story</Badge>
+                      <Badge tone="select">{primaryFormat}</Badge>
                     </div>
                     <ol className="flex max-h-56 flex-col gap-2 overflow-y-auto pr-1">
                       {decks.longDeck.map((line) => (
@@ -866,15 +876,15 @@ export function VoiceBoothModal({
                     </ol>
                   </div>
 
-                  <div className="flex flex-col gap-3 rounded-lg border border-line bg-paper-2 p-4">
+                  {!shortOnly && (<div className="flex flex-col gap-3 rounded-lg border border-line bg-paper-2 p-4">
                     <div className="flex items-center justify-between">
                       <div>
-                        <h3 className="text-sm font-semibold text-ink">Take 2: Short Reel</h3>
+                        <h3 className="text-sm font-semibold text-ink">{shortScript}</h3>
                         <p className="text-xs text-ink-soft">
                           {decks.stats.shortLineCount} breath lines - ~{formatSec(decks.stats.estimatedShortSec)}
                         </p>
                       </div>
-                      <Badge tone="warn">Punchy Cut</Badge>
+                      <Badge tone="warn">Short</Badge>
                     </div>
                     <ol className="flex max-h-56 flex-col gap-2 overflow-y-auto pr-1">
                       {decks.shortDeck.map((line) => (
@@ -886,11 +896,11 @@ export function VoiceBoothModal({
                         </li>
                       ))}
                     </ol>
-                  </div>
+                  </div>)}
                 </div>
               ) : (
                 <div className="rounded-lg border border-dashed border-line bg-sunken p-6 text-center text-sm text-ink-soft">
-                  Paste your script above to generate continuous teleprompter decks for both Long and Short takes.
+                  Paste the script for {primaryScript} to prepare the teleprompter.
                 </div>
               )}
             </div>
@@ -902,7 +912,7 @@ export function VoiceBoothModal({
               <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-line bg-paper-2 px-4 py-3">
                 <div className="flex flex-wrap items-center gap-2">
                   <Badge tone={activeTakeKind === "long" ? "select" : "warn"}>
-                    {activeTakeKind === "long" ? "Take 1: Long Script" : "Take 2: Short Reel"}
+                    {activeTakeKind === "long" ? primaryScript : shortScript}
                   </Badge>
                   <button
                     type="button"
@@ -1133,7 +1143,7 @@ export function VoiceBoothModal({
                   <h3 className="font-title text-lg font-semibold text-ink">
                     {previewTake.source === "film-narration"
                       ? `Cleaned ${step === "preview-long" ? "Narration" : "Reel Narration"}`
-                      : step === "preview-long" ? "Take 1 (Long) Polished" : "Take 2 (Short Reel) Polished"}
+                      : `${step === "preview-long" ? primaryScript : shortScript} - polished`}
                   </h3>
                   <p className="text-xs text-ink-soft">
                     Compare Raw vs Studio Master before moving on.
@@ -1141,6 +1151,25 @@ export function VoiceBoothModal({
                 </div>
                 <Badge tone="success">Saved as its own take</Badge>
               </div>
+
+              {!!previewTake.metrics.cleanup.retakeCuts?.length && (
+                <section className="rounded-xl border border-line p-4">
+                  <h4 className="text-sm font-semibold">Removed restarts ({previewTake.metrics.cleanup.retakeCuts.length})</h4>
+                  <p className="mt-1 text-xs text-ink-soft">Times refer to the original recording. Restoring a restart saves a new take.</p>
+                  <ul className="mt-2 max-h-48 overflow-y-auto">
+                    {previewTake.metrics.cleanup.retakeCuts.map(({ start, end, text }) => (
+                      <li key={start} className="flex items-center gap-3 border-t border-line py-2 text-xs">
+                        <span className="shrink-0 font-mono">{start.toFixed(1)}s - {end.toFixed(1)}s</span>
+                        <span className="min-w-0 flex-1 break-words">{text}</span>
+                        <Button size="sm" tone="ghost" disabled={processing || readOnly || attachingTakeId !== null}
+                          onClick={() => void uploadAndProcessTake({ takeId: previewTake.takeId, start }, previewTake.takeKind)}>
+                          {restoring === start ? <Spinner /> : "Restore"}
+                        </Button>
+                      </li>
+                    ))}
+                  </ul>
+                </section>
+              )}
 
               <div
                 data-testid="vb-attach"
@@ -1158,7 +1187,7 @@ export function VoiceBoothModal({
                         </p>
                         <Button
                           tone="primary"
-                          disabled={readOnly || attachingTakeId !== null}
+                          disabled={processing || readOnly || attachingTakeId !== null}
                           onClick={() => void attachTake(previewTake)}
                         >
                           {attachingTakeId === previewTake.takeId ? <Spinner /> : <CheckCircle2 className="h-4 w-4" />}
@@ -1315,7 +1344,7 @@ export function VoiceBoothModal({
                     return (
                       <div key={take.takeId} className="flex flex-wrap items-center justify-center gap-2">
                         <Badge tone={takeInUse ? "success" : "quiet"}>
-                          {take.takeKind === "long" ? "Long" : "Short Reel"}: {take.metrics.masterDurationSec}s ({take.metrics.integratedLufs} LUFS)
+                          {take.takeKind === "long" ? primaryScript : shortScript}: {take.metrics.masterDurationSec}s ({take.metrics.integratedLufs} LUFS)
                         </Badge>
                         {takeInUse ? (
                           <Badge tone="success">In use by {filmName}</Badge>
@@ -1325,7 +1354,7 @@ export function VoiceBoothModal({
                             <Button
                               size="sm"
                               tone="ghost"
-                              disabled={readOnly || attachingTakeId !== null}
+                              disabled={processing || readOnly || attachingTakeId !== null}
                               onClick={() => void attachTake(take)}
                             >
                               Use for {filmName}
@@ -1341,11 +1370,11 @@ export function VoiceBoothModal({
         </div>
 
         {/* Footer actions */}
-        <footer className="flex shrink-0 items-center justify-between gap-3 border-t border-line bg-paper-2 px-6 py-4">
+        <footer className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-t border-line bg-paper-2 px-6 py-4">
           {step === "setup" && (
             <>
               <span className="text-xs text-ink-soft">
-                Record both Long and Short takes hands-free in one calm session.
+                Your recording is saved as a separate take.
               </span>
               <Button
                 tone="primary"
@@ -1356,7 +1385,7 @@ export function VoiceBoothModal({
                   setStep("record-long");
                 }}
               >
-                <span>Start Take 1: Long Script</span>
+                <span>Start Take 1 ({primaryFormat})</span>
                 <ArrowRight className="h-4 w-4" />
               </Button>
             </>
@@ -1365,7 +1394,7 @@ export function VoiceBoothModal({
           {step === "record-long" && (
             <>
               <Button tone="ghost" disabled={isRecording || processing} onClick={() => setStep("setup")}>
-                Back to Split
+                Back to script
               </Button>
               <span className="text-xs text-ink-soft">
                 {readOnly ? "Local Studio required to record." : "Recording automatically advances to Studio Polish."}
@@ -1373,7 +1402,8 @@ export function VoiceBoothModal({
             </>
           )}
 
-          {step === "preview-long" && (
+          {restoring !== null && <span role="status" className="text-sm text-ink-soft">Restoring the reading at {restoring.toFixed(1)}s in a new take...</span>}
+          {step === "preview-long" && !processing && (
             <>
               <Button
                 tone="ghost"
@@ -1384,9 +1414,9 @@ export function VoiceBoothModal({
                 }}
               >
                 <RotateCcw className="h-4 w-4" />
-                <span>Re-record Long (keeps this take)</span>
+                <span>{shortOnly ? "Re-record Short" : "Re-record Long film"}</span>
               </Button>
-              <Button
+              {shortOnly ? <Button tone="primary" onClick={() => setStep("done")}>Finish</Button> : (<Button
                 tone="primary"
                 onClick={() => {
                   lastScrolledLineRef.current = -1;
@@ -1394,9 +1424,9 @@ export function VoiceBoothModal({
                   setStep("record-short");
                 }}
               >
-                <span>Continue to Take 2: Short Reel</span>
+                <span>Record Short</span>
                 <ArrowRight className="h-4 w-4" />
-              </Button>
+              </Button>)}
             </>
           )}
 
@@ -1410,12 +1440,12 @@ export function VoiceBoothModal({
                 Back
               </Button>
               <span className="text-xs text-ink-soft">
-                Short Reel deck loaded ({decks?.shortDeck.length ?? 0} lines).
+                {shortScript} ready ({decks?.shortDeck.length ?? 0} lines).
               </span>
             </>
           )}
 
-          {step === "preview-short" && (
+          {step === "preview-short" && !processing && (
             <>
               <Button
                 tone="ghost"
@@ -1426,7 +1456,7 @@ export function VoiceBoothModal({
                 }}
               >
                 <RotateCcw className="h-4 w-4" />
-                <span>Re-record Short Reel (keeps this take)</span>
+                <span>Record Short again</span>
               </Button>
               <Button tone="primary" onClick={() => setStep("done")}>
                 <CheckCircle2 className="h-4 w-4" />

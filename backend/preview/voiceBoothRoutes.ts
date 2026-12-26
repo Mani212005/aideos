@@ -43,8 +43,8 @@ export interface VoiceBoothCleanup {
   ffmpegStrength?: "quiet" | "moderate" | "noisy-room";
   /** Why the neural enhancer did not run on this machine. */
   neuralSkipped?: string;
-  /** Word alignment used for the edit: local whisper-cli, or none (cuts from pauses only). */
-  alignment: "whisper-cli" | "none";
+  /** A new alignment, saved word timings, or pauses only. */
+  alignment: "whisper-cli" | "supplied" | "none";
   /** Why whisper-cli did not run on this machine. */
   alignmentSkipped?: string;
   /** Cuts made in the take; each one is crossfaded. */
@@ -54,6 +54,7 @@ export interface VoiceBoothCleanup {
   /** Fillers and restarts removed (whisper-cli only). */
   removedFillers: number;
   removedRetakes: number;
+  retakeCuts?: TrimReport["retakeCuts"];
   breathsLowered: number;
   maxBreathReductionDb: number;
   /** Digital-silence gaps filled with the take's own room tone. */
@@ -72,7 +73,7 @@ export interface VoiceBoothProcessMetrics {
   trimmedSec: number;
   roomNoiseMode: "quiet" | "busy";
   /** "whisper" only when whisper-cli really aligned the take; "silence" when cuts came from pauses alone. */
-  autoTrimMode: "whisper" | "silence";
+  autoTrimMode: "whisper" | "silence" | "supplied";
   integratedLufs: number;
   truePeakDbtp: number;
   cleanup: VoiceBoothCleanup;
@@ -178,9 +179,11 @@ function cleanupSteps(report: TrimReport): string[] {
   else if (cuts > 0) {
     const fadeMs = Math.round(Math.max(...report.keptSegments.map((segment) => segment.crossfadeSec)) * 1000);
     steps.push(`Shortened pauses with ${cuts} cut(s), each crossfaded (up to ${fadeMs} ms), keeping the take's own room tone in every pause.`);
-  } else steps.push("Made no cuts: there were no long pauses to shorten.");
+  } else if (!report.removedRetakes && !report.removedFillers) steps.push("Made no cuts: there were no long pauses to shorten.");
   if (report.keptTiming) {
     steps.push("Word alignment was not needed: nothing was cut.");
+  } else if (report.transcriptSource === "supplied") {
+    steps.push(`Used the original word timings. Removed ${report.removedFillers} filler(s) and ${report.removedRetakes} restart(s).`);
   } else if (report.transcriptSource === "whisper-cli") {
     steps.push(`Aligned words with whisper-cli; removed ${report.removedFillers} filler(s) and ${report.removedRetakes} restart(s).`);
   } else {
@@ -210,12 +213,13 @@ function cleanupRecord(report: TrimReport): VoiceBoothCleanup {
     ...(neural ? { neuralDevice: report.polishBackend as "mps" | "cpu" } : {}),
     ...(report.polishStrength ? { ffmpegStrength: report.polishStrength } : {}),
     ...(report.neuralSkipped ? { neuralSkipped: report.neuralSkipped } : {}),
-    alignment: report.transcriptSource === "whisper-cli" ? "whisper-cli" : "none",
+    alignment: report.transcriptSource === "supplied" ? "supplied" : report.transcriptSource === "whisper-cli" ? "whisper-cli" : "none",
     ...(report.whisperSkipped ? { alignmentSkipped: report.whisperSkipped } : {}),
     cuts,
     crossfadeMs: cuts ? Math.round(Math.max(...report.keptSegments.map((segment) => segment.crossfadeSec)) * 1000) : 0,
     removedFillers: report.removedFillers,
     removedRetakes: report.removedRetakes,
+    retakeCuts: report.retakeCuts,
     breathsLowered: report.continuity?.breathsLowered ?? 0,
     maxBreathReductionDb: report.continuity?.maxBreathReductionDb ?? 0,
     digitalGapsFilled: report.continuity?.digitalGapsFilled ?? 0,
@@ -247,7 +251,9 @@ async function cleanTake(opts: {
   const rawWavPath = path.join(opts.takeDir, "raw.wav");
   const masterWavPath = path.join(opts.takeDir, "master.wav");
   const child = opts.child ?? cliChild("voice-clean", VOICE_CLEANUP_TIMEOUT_MS);
+  const edits = path.join(opts.takeDir, "edits.json");
   const args = [...child.prefixArgs, rawWavPath, "--out", masterWavPath, "--booth-room", opts.roomNoiseMode,
+    ...(fs.existsSync(edits) ? ["--booth-edits", edits] : []),
     ...(opts.useWhisper ? [] : ["--no-whisper"]), ...(opts.keepTiming ? ["--keep-timing"] : [])];
   let result: BoothChildResult;
   try {
@@ -269,7 +275,7 @@ async function cleanTake(opts: {
     masterDurationSec,
     trimmedSec: Number(Math.max(0, rawDurationSec - masterDurationSec).toFixed(2)),
     roomNoiseMode: opts.roomNoiseMode,
-    autoTrimMode: report.transcriptSource === "whisper-cli" ? "whisper" : "silence",
+    autoTrimMode: report.transcriptSource === "supplied" ? "supplied" : report.transcriptSource === "whisper-cli" ? "whisper" : "silence",
     integratedLufs: loudness.integratedLufs,
     truePeakDbtp: loudness.truePeakDbtp,
     cleanup: cleanupRecord(report),
@@ -295,11 +301,31 @@ async function cleanTake(opts: {
   };
 }
 
+// Rebuild from the original WAV and the same word timings, leaving both earlier versions available.
+async function restoreRestart(filmId: string, takeKind: "long" | "short", takeId: string, start: number): Promise<VoiceBoothProcessResult> {
+  const root = path.join(resolvePackageDir(filmId), "voice-booth", "takes");
+  const source = path.join(root, takeId);
+  const take: VoiceBoothProcessResult = JSON.parse(await fs.promises.readFile(path.join(source, "take.json"), "utf8"));
+  if (take.takeKind !== takeKind || take.source !== "recording" || !take.metrics.cleanup.retakeCuts?.some((cut) => cut.start === start)) {
+    throw new Error("This restart is not in the selected take.");
+  }
+  const edits = JSON.parse(await fs.promises.readFile(path.join(source, "edits.json"), "utf8"));
+  if (!edits.transcript) throw new Error("The original word timings are missing.");
+  const next = createTakeDir(root, takeKind);
+  await fs.promises.copyFile(path.join(source, "raw.wav"), path.join(next.takeDir, "raw.wav"), fs.constants.COPYFILE_EXCL);
+  await fs.promises.writeFile(path.join(next.takeDir, "edits.json"), JSON.stringify({
+    ...edits, restoredStarts: [...edits.restoredStarts, start],
+  }));
+  return cleanTake({ ...next, filmId, takeKind, source: "recording", roomNoiseMode: take.metrics.roomNoiseMode,
+    useWhisper: false, keepTiming: false, extra: { restoredFrom: takeId } });
+}
+
 // Converts an uploaded audio buffer to 48 kHz mono WAV and runs the shared voice cleanup in a child process, keeping the upload and raw.wav as they were, writing the master under its own name and never touching the film's narration.
 export async function processVoiceBoothTake(opts: {
   filmId: string;
   takeKind: "long" | "short";
   audioBuffer: Buffer;
+  expectedLines?: string[];
   mimeType?: string;
   roomNoiseMode?: "quiet" | "busy";
   useWhisper?: boolean;
@@ -329,6 +355,7 @@ export async function processVoiceBoothTake(opts: {
   const rawWavPath = path.join(takeDir, "raw.wav");
 
   await fs.promises.writeFile(uploadPath, opts.audioBuffer);
+  await fs.promises.writeFile(path.join(takeDir, "edits.json"), JSON.stringify({ expectedLines: opts.expectedLines ?? [], restoredStarts: [] }));
 
   // Decode uploaded browser blob (WebM/Opus/M4A/WAV) to standard 48 kHz mono WAV.
   try {
@@ -802,6 +829,8 @@ export function handleVoiceBoothRoute(
           filmId?: unknown;
           takeKind?: unknown;
           audioBase64?: unknown;
+          expectedLines?: unknown;
+          restore?: { takeId?: unknown; start?: unknown };
           mimeType?: unknown;
           roomNoiseMode?: unknown;
           useWhisper?: unknown;
@@ -812,6 +841,14 @@ export function handleVoiceBoothRoute(
         }
         if (payload.takeKind !== "long" && payload.takeKind !== "short") {
           deps.sendJson(res, 400, { error: "Expected takeKind to be 'long' or 'short'." });
+          return;
+        }
+        if (payload.restore) {
+          const { takeId, start } = payload.restore;
+          if (typeof takeId !== "string" || !TAKE_ID.test(takeId) || typeof start !== "number") throw new Error("Invalid restart.");
+          const result = await restoreRestart(payload.filmId, payload.takeKind, takeId, start);
+          deps.sendJson(res, 200, result);
+          recogniseInBackground(takeFolder(result), deps.recogniser);
           return;
         }
         if (typeof payload.audioBase64 !== "string" || !payload.audioBase64.trim()) {
@@ -827,6 +864,8 @@ export function handleVoiceBoothRoute(
           filmId: payload.filmId,
           takeKind: payload.takeKind,
           audioBuffer,
+          expectedLines: Array.isArray(payload.expectedLines) && payload.expectedLines.every((line) => typeof line === "string")
+            ? payload.expectedLines : undefined,
           mimeType: typeof payload.mimeType === "string" ? payload.mimeType : undefined,
           roomNoiseMode: payload.roomNoiseMode === "busy" ? "busy" : "quiet",
           useWhisper: payload.useWhisper !== false,
