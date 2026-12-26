@@ -23,7 +23,6 @@ export interface CreateTaskParams {
   prompt: string;
   context: AgentTaskContext;
   dispatchedChannels: DispatchChannel[];
-  inboxMessagePath?: string;
   timeoutMs: number;
 }
 
@@ -66,7 +65,6 @@ export class TaskQueue {
       updatedAt: now,
       status: "pending",
       dispatchedChannels: params.dispatchedChannels,
-      inboxMessagePath: params.inboxMessagePath,
       timeoutMs: params.timeoutMs,
     };
     this.tasks.set(id, task);
@@ -93,9 +91,8 @@ export class TaskQueue {
   }
 
   /** Lists all registered tasks in reverse chronological order. */
-  listAllTasks(limit?: number): AgentTask[] {
-    const all = Array.from(this.tasks.values()).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
-    return typeof limit === "number" && limit > 0 ? all.slice(0, limit) : all;
+  listAllTasks(): AgentTask[] {
+    return Array.from(this.tasks.values()).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   }
 
   /** Transitions a pending task to claimed status for a specific agent. */
@@ -181,11 +178,6 @@ taskQueue.addListener((event, task) => {
       title: `Task Dispatched: ${task.eventType}`,
       description: `Dispatched task [${task.id}] for film "${task.filmTitle}" across channels: ${task.dispatchedChannels.join(", ")}`,
       status: "pending",
-      details: [
-        `Prompt: ${task.prompt.slice(0, 100)}...`,
-        `Channels: ${task.dispatchedChannels.join(", ")}`,
-        `Timeout: ${(task.timeoutMs / 1000).toFixed(0)}s`,
-      ],
     });
   } else if (event === "claimed") {
     traceBus.recordStep({
@@ -196,10 +188,6 @@ taskQueue.addListener((event, task) => {
       title: `Task Claimed by ${task.claimedBy || "Agent"}`,
       description: `Active coding agent claimed task [${task.id}] (hybrid fallback timer defused)`,
       status: "running",
-      details: [
-        `Agent: ${task.claimedBy || "agent"}`,
-        `Claimed at: ${task.claimedAt || new Date().toISOString()}`,
-      ],
     });
   } else if (event === "completed") {
     traceBus.recordStep({

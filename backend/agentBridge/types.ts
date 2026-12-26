@@ -77,7 +77,6 @@ export interface DispatchOptions {
   filmTitle?: string;
   scriptText?: string;
   voiceoverFile?: string;
-  voiceoverWordsFile?: string;
   durationSec?: number;
   shotCount?: number;
   customInstruction?: string;

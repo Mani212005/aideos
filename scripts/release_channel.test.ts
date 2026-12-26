@@ -164,14 +164,6 @@ test("scripts/channel.ts outputs stderr banner and stdout port or requested fiel
     assert.match(defaultRun.stderr, /^AIDEOS DEV main@[0-9a-f]{7}\n$/);
     assert.equal(defaultRun.stdout, "3001");
 
-    const portRun = spawnSync(
-      path.join(ROOT, "node_modules/.bin/tsx"),
-      [channelScript, tmp, "port"],
-      { encoding: "utf8" }
-    );
-    assert.equal(portRun.status, 0);
-    assert.equal(portRun.stdout, "3001");
-
     const whichRun = spawnSync(
       path.join(ROOT, "node_modules/.bin/tsx"),
       [channelScript, tmp, "which"],

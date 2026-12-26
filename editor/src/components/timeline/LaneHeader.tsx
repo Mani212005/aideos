@@ -110,7 +110,6 @@ export function LaneHeader({
       <div className="flex items-center justify-between gap-1">
         <div className="flex items-center gap-0.5">
           <IconToggle
-            size="xs"
             on={!layer.hidden}
             tone="info"
             onChange={(next) => onToggle({ hidden: !next })}
@@ -119,7 +118,6 @@ export function LaneHeader({
             title={layer.hidden ? `Show ${layer.label}` : `Hide ${layer.label}`}
           />
           <IconToggle
-            size="xs"
             on={!layer.muted}
             tone="primary"
             onChange={(next) => onToggle({ muted: !next })}
@@ -128,7 +126,6 @@ export function LaneHeader({
             title={layer.muted ? `Unmute ${layer.label}` : `Mute ${layer.label}`}
           />
           <IconToggle
-            size="xs"
             on={layer.locked}
             tone="danger"
             onChange={(next) => onToggle({ locked: next })}

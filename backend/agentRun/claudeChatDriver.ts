@@ -1,0 +1,80 @@
+/**
+ * File Description: Runs one chat message on Claude Code and reports what it does while it does it: its words as they come, each tool it uses, and the session id that lets the next message continue the same conversation. It uses the owner's own Claude sign-in, no built-in tools, none of the owner's personal hooks or instructions, and only the aideos tools of this film.
+ * Inputs and outputs: a prompt, the studio MCP url, a folder that stays the same for the conversation and an optional session -> run events and one outcome whose output is the final answer.
+ * Used by: backend/agentRun/runner.ts, backend/agentRun/agentRun.test.ts.
+ */
+
+import { StringDecoder } from "node:string_decoder";
+import { agentCommand } from "./agents";
+import type { AgentDriver, RunEvent, RunOutcome } from "./driver";
+import { execOnce } from "./oneShotDriver";
+
+/** The most of a tool's answer Claude reads at once (tokens): a film's design file is far larger than its default. */
+const TOOL_ANSWER_TOKENS = "60000";
+/** How long one aideos tool may take (ms): a design build of a long film runs for minutes. */
+const TOOL_TIMEOUT_MS = String(10 * 60 * 1000);
+
+/** One line of Claude's stream; only the fields read here are named. */
+interface StreamLine {
+  type?: string;
+  subtype?: string;
+  session_id?: string;
+  is_error?: boolean;
+  result?: string;
+  event?: { type?: string; delta?: { type?: string; text?: string } };
+  message?: { content?: Array<{ type?: string; id?: string; name?: string; input?: Record<string, unknown>; tool_use_id?: string; is_error?: boolean }> };
+}
+
+/** Drives Claude Code for the film chat. */
+export const claudeChatDriver: AgentDriver = {
+  // Starts or continues the conversation and turns Claude's stream into run events.
+  async run(options, onEvent, signal): Promise<RunOutcome> {
+    if (signal.aborted) return { ok: false, stop: "cancelled", exitCode: null, output: "" };
+    const command = agentCommand("claude", options.prompt, { mcpUrl: options.mcpUrl, scratch: options.scratch, model: options.model });
+    const session = options.conversation?.session;
+    command.args.push("--output-format", "stream-json", "--verbose", "--include-partial-messages", "--setting-sources", "", "--disable-slash-commands", ...(session ? ["--resume", session] : []));
+    command.env = { ...command.env, MAX_MCP_OUTPUT_TOKENS: TOOL_ANSWER_TOKENS, MCP_TOOL_TIMEOUT: TOOL_TIMEOUT_MS };
+
+    let final: StreamLine | undefined;
+    const titles = new Map<string, string>();
+    // Reports what one line of the stream says; a line that is not JSON is not part of the stream.
+    const read = (line: string): void => {
+      let said: StreamLine;
+      try {
+        said = JSON.parse(line) as StreamLine;
+      } catch {
+        return;
+      }
+      if (said.type === "system" && said.subtype === "init" && said.session_id) onEvent({ type: "session", id: said.session_id });
+      else if (said.type === "stream_event" && said.event?.type === "message_start") onEvent({ type: "text", text: "\n\n" });
+      else if (said.type === "stream_event" && said.event?.delta?.type === "text_delta") onEvent({ type: "text", text: said.event.delta.text ?? "" });
+      else if (said.type === "result") final = said;
+      else for (const event of toolEvents(said, titles)) onEvent(event);
+    };
+    const decoder = new StringDecoder("utf8");
+    let rest = "";
+    const ran = await execOnce(options, command, signal, (chunk) => {
+      const lines = (rest + decoder.write(chunk)).split("\n");
+      rest = lines.pop() ?? "";
+      for (const line of lines) read(line);
+    });
+    if (rest) read(rest);
+
+    const cancelled = signal.aborted;
+    const ok = ran.code === 0 && final?.is_error !== true && !cancelled;
+    return { ok, stop: cancelled ? "cancelled" : ran.timedOut ? "timeout" : ok ? "end_turn" : "error", exitCode: ran.code, output: final?.result ?? (ok ? "" : ran.output) };
+  },
+};
+
+// The tool calls one stream line starts or ends.
+function toolEvents(line: StreamLine, titles: Map<string, string>): RunEvent[] {
+  return (line.message?.content ?? []).flatMap((block): RunEvent[] => {
+    if (line.type === "assistant" && block.type === "tool_use" && block.id && block.name) {
+      const title = block.name.replace(/^mcp__aideos__/, "");
+      titles.set(block.id, title);
+      return [{ type: "tool", id: block.id, title, status: "in_progress", input: block.input }];
+    }
+    const title = line.type === "user" && block.type === "tool_result" && block.tool_use_id ? titles.get(block.tool_use_id) : undefined;
+    return title ? [{ type: "tool", id: block.tool_use_id!, title, status: block.is_error ? "failed" : "completed" }] : [];
+  });
+}

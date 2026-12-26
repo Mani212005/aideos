@@ -27,8 +27,7 @@ import { SoundtrackPanel } from "../components/SoundtrackPanel";
 import { ReelPanel } from "../components/ReelPanel";
 import { CinemaShotInspector } from "../components/cinema/CinemaShotInspector";
 import { CinemaLookScout } from "../components/cinema/CinemaLookScout";
-import { CaptionObject, type CaptionTargetRect } from "../components/captions/CaptionObject";
-import { OnCanvasAiEditor } from "../components/OnCanvasAiEditor";
+import { CaptionObject } from "../components/captions/CaptionObject";
 import { ClipInspector } from "../components/ClipInspector";
 import { editCaptionWord, type CaptionWordEdit } from "../components/captions/captionWordEdit";
 import { FORMATS, type Format } from "../formats";
@@ -43,7 +42,6 @@ export interface EditStageProps {
   film: Film;
   project: FilmProject;
   api: LayeredTimelineApi;
-  accent: string;
   format: Format;
   onFormatChange: (format: Format) => void;
   /** The open film's playhead, which the native preview draws. */
@@ -56,6 +54,40 @@ export interface EditStageProps {
   onSelectionChange: (ids: string[]) => void;
   onReject: (message: string) => void;
   onGoToScript: () => void;
+  /** Changes when something the film file does not show changed, such as a drawing, so the picture is drawn again. */
+  pictureVersion: string;
+  /** Pointing at a spot for the chat: whether the next click chooses one, and the spot already chosen. */
+  pointing: PointingState;
+}
+
+/** A spot in the picture, chosen for the chat. */
+export interface PointingState {
+  active: boolean;
+  point: { x: number; y: number } | null;
+  onPoint: (point: { x: number; y: number }) => void;
+}
+
+// Lets the owner choose a spot in the picture, and marks the one they chose.
+function PointLayer({ active, point, onPoint }: PointingState) {
+  return (
+    <>
+      {active ? (
+        <button
+          type="button"
+          aria-label="Click the spot you mean"
+          className="absolute inset-0 z-40 cursor-crosshair"
+          onClick={(event) => {
+            event.stopPropagation();
+            const box = event.currentTarget.getBoundingClientRect();
+            onPoint({ x: (event.clientX - box.left) / box.width, y: (event.clientY - box.top) / box.height });
+          }}
+        >
+          <span className="pointer-events-none absolute left-1/2 top-3 -translate-x-1/2 rounded-lg bg-matte px-3 py-1.5 font-sans text-sm text-matte-text">Click the spot you mean</span>
+        </button>
+      ) : null}
+      {point ? <span aria-hidden data-chat-point className="pointer-events-none absolute z-30 h-10 w-10 -translate-x-1/2 -translate-y-1/2 rounded-full border-[3px] border-matte-text outline outline-2 outline-matte" style={{ left: `${point.x * 100}%`, top: `${point.y * 100}%` }} /> : null}
+    </>
+  );
 }
 
 /** Preview plus timeline: the stage where the film is actually cut. */
@@ -63,7 +95,6 @@ export function EditStage({
   film,
   project,
   api,
-  accent,
   format,
   onFormatChange,
   preview,
@@ -75,6 +106,8 @@ export function EditStage({
   onSelectionChange,
   onReject,
   onGoToScript,
+  pictureVersion,
+  pointing,
 }: EditStageProps) {
   const readOnly = useStudioReadOnly();
   const [timelineHeight, setTimelineHeight] = useState(300);
@@ -107,21 +140,13 @@ export function EditStage({
   }, [film.id, format]);
   // The captions are an object in the preview, not a mode: selected by clicking them or the toolbar Captions button.
   const [captionsSelected, setCaptionsSelected] = useState(false);
-  const [captionRect, setCaptionRect] = useState<CaptionTargetRect | null>(null);
-  // The AI panel steps aside while the pointer or focus is on a caption it would otherwise cover.
-  const [captionHot, setCaptionHot] = useState(false);
-  /** Selects or deselects the captions; deselecting also clears the hover state so the panel returns. */
-  const changeCaptionSelection = useCallback((selected: boolean) => {
-    setCaptionsSelected(selected);
-    if (!selected) setCaptionHot(false);
-  }, []);
   const [captionDraft, setCaptionDraft] = useState<Film | null>(null);
   const [previewHost, setPreviewHost] = useState<HTMLDivElement | null>(null);
   const previewFilm = useMemo(() => captionDraft ? { ...api.renderFilm, captionPlacement: captionDraft.captionPlacement, shots: api.renderFilm.shots.map((s) => ({ ...s, captionPlacement: captionDraft.shots.find((draftShot) => draftShot.id === s.id)?.captionPlacement })) } : api.renderFilm, [captionDraft, api.renderFilm]);
   const containerRef = useRef<HTMLDivElement>(null);
 
   // A different film or format has a different caption, so nothing stays selected across the switch.
-  useEffect(() => changeCaptionSelection(false), [film.id, format, changeCaptionSelection]);
+  useEffect(() => setCaptionsSelected(false), [film.id, format]);
 
   // The preview plays exactly what an export would produce, so hidden lanes disappear from it and
   // muted lanes go silent rather than only looking different on the timeline.
@@ -254,7 +279,7 @@ export function EditStage({
             tone={captionsSelected ? "select" : "default"}
             active={captionsSelected}
             aria-pressed={captionsSelected}
-            onClick={() => { preview.pause(); changeCaptionSelection(!captionsSelected); }}
+            onClick={() => { preview.pause(); setCaptionsSelected(!captionsSelected); }}
             title="Drag captions to move them."
           >
             <Subtitles className="h-3.5 w-3.5" />
@@ -350,11 +375,11 @@ export function EditStage({
                   film={previewFilm}
                   format={format}
                   controls
-                  clickToPlay={!captionsSelected}
-                  refreshKey={previewKey}
+                  clickToPlay={!captionsSelected && !pointing.active}
+                  refreshKey={`${previewKey}-${pictureVersion}`}
                   showHudOverlay={hudOverlay}
+                  overlay={<PointLayer {...pointing} />}
                 />
-                {!readOnly ? <OnCanvasAiEditor film={film} onUpdateFilm={(next) => project.commit(next, "On-canvas AI edit")} accent={accent} folded={captionsSelected || hudOverlay || cinemaOpen} avoidRect={captionRect} yieldToCaption={captionHot} /> : null}
               </>
             ) : (
               <p className="p-6 text-center font-mono text-xs text-matte-text">
@@ -363,7 +388,7 @@ export function EditStage({
             )}
           </div>
 
-          {!readOnly && api.hasVisibleVisuals && previewTimeline ? <CaptionObject key={`${film.id}-${format}`} film={film} previewFilm={previewFilm} previewTimeline={previewTimeline} format={format} frame={currentFrame} preview={preview} host={previewHost} selected={captionsSelected} onSelectedChange={changeCaptionSelection} onDraft={setCaptionDraft} onCommit={project.commit} onTargetRect={setCaptionRect} onHotChange={setCaptionHot} /> : null}
+          {!readOnly && !pointing.active && api.hasVisibleVisuals && previewTimeline ? <CaptionObject key={`${film.id}-${format}`} film={film} previewFilm={previewFilm} previewTimeline={previewTimeline} format={format} frame={currentFrame} preview={preview} host={previewHost} selected={captionsSelected} onSelectedChange={setCaptionsSelected} onDraft={setCaptionDraft} onCommit={project.commit} /> : null}
 
           <div
             role="separator"

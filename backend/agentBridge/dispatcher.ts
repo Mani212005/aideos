@@ -114,22 +114,13 @@ export function writeFirstmateInboxMessage(
   }
 
   try {
-    if (!fs.existsSync(inboxDir)) {
-      fs.mkdirSync(inboxDir, { recursive: true });
-    }
+    fs.mkdirSync(inboxDir, { recursive: true });
 
     // Find highest existing numeric sequence in inbox directory
-    const files = fs.readdirSync(inboxDir);
-    let maxSeq = 0;
-    for (const file of files) {
-      const match = file.match(/^(\d+)\.msg$/);
-      if (match) {
-        const num = parseInt(match[1], 10);
-        if (!isNaN(num) && num > maxSeq) {
-          maxSeq = num;
-        }
-      }
-    }
+    const maxSeq = Math.max(
+      0,
+      ...fs.readdirSync(inboxDir).map((file) => Number(file.match(/^(\d+)\.msg$/)?.[1] ?? 0)),
+    );
 
     const nextSeq = maxSeq + 1;
     const msgFileName = `${String(nextSeq).padStart(3, "0")}.msg`;

@@ -1274,7 +1274,7 @@ test("runProduction: server mode plans, validates, designs and completes the aut
     assert.equal(result.stoppedAfter, "assemble", JSON.stringify(result.warnings));
     assert.equal(readFilm(slug)?.design?.source, "server-model");
     assert.equal(systems.length, 2);
-    assert.match(systems[0], /The 6 Look Questions/);
+    assert.match(systems[0], /^# Look Brief: /);
     assert.match(systems[1], /Accepted look plan/);
     assert.match(systems[1], /One carrier changes position/);
   } finally { cleanProbe(slug); }
