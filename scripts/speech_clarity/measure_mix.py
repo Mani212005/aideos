@@ -125,21 +125,27 @@ def stoi(clean, degraded, rate=10000):
     return float(np.mean(scores)) if scores else float("nan")
 
 
-# Measures one delivered mix: separates voice by least squares, then reports levels, band audibility, STOI and swells.
-def measure(mix_path, voice_path, label):
-    rate = 16000
+# Decodes mix and voice, aligns the narration by lag, and separates voice from the remaining bed by least squares.
+def separate_voice(mix_path, voice_path, rate):
     mix = decode(mix_path, rate)
     voice_raw = decode(voice_path, rate)
     lag = find_lag(mix, voice_raw, rate)
     story = min(len(mix), len(voice_raw) + max(lag, 0))
     v = shift(voice_raw, lag, story)
     m = mix[:story]
+    gain = float(np.dot(m, v) / np.dot(v, v))
+    return v, story, gain * v, m - gain * v, lag, gain
+
+
+# Measures one delivered mix: separates voice by least squares, then reports levels, band audibility, STOI and swells.
+def measure(mix_path, voice_path, label):
+    rate = 16000
+    v, story, voice, rest, lag, gain = separate_voice(
+        mix_path, voice_path, rate
+    )  # rest = music + effects + codec error
     frame = rate // 100
     raw_db = np.array([db(np.mean(v[i : i + frame] ** 2)) for i in range(0, story - frame, frame)])
     active = raw_db > -40  # SPEECH_FLOOR_DB on the narration stem, as the mixer defines it
-    gain = float(np.dot(m, v) / np.dot(v, v))
-    voice = gain * v
-    rest = m - voice  # music + effects + codec error
     seconds = []
     for s in range(story // rate):
         a, b = s * rate, (s + 1) * rate

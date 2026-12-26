@@ -297,20 +297,26 @@ test("scripts/release.ts copy-film validates paths, slug, and preserves integrit
   });
 });
 
+function setupUpdatingClone(tmp: string, originDir: string) {
+  const updatingDir = path.join(tmp, "updating");
+  runGit(tmp, ["clone", "--no-hardlinks", "--no-tags", ROOT, updatingDir]);
+  runGit(updatingDir, ["remote", "set-url", "origin", originDir]);
+  fs.symlinkSync(path.join(ROOT, "node_modules"), path.join(updatingDir, "node_modules"));
+  return {
+    updatingDir,
+    releaseScript: path.join(updatingDir, "scripts/release.ts"),
+    targetStable: path.join(tmp, "aideos-stable"),
+    targetBin: path.join(tmp, "bin"),
+  };
+}
+
 test("scripts/release.ts setup prints plan and checks origin prerequisites", () => {
   withTempDir((tmp) => {
     const originDir = path.join(tmp, "origin");
     initGitRepo(originDir, "main");
     runGit(originDir, ["config", "receive.denyCurrentBranch", "ignore"]);
 
-    const updatingDir = path.join(tmp, "updating");
-    runGit(tmp, ["clone", "--no-hardlinks", "--no-tags", ROOT, updatingDir]);
-    runGit(updatingDir, ["remote", "set-url", "origin", originDir]);
-    fs.symlinkSync(path.join(ROOT, "node_modules"), path.join(updatingDir, "node_modules"));
-
-    const releaseScript = path.join(updatingDir, "scripts/release.ts");
-    const targetStable = path.join(tmp, "aideos-stable");
-    const targetBin = path.join(tmp, "bin");
+    const { updatingDir, releaseScript, targetStable, targetBin } = setupUpdatingClone(tmp, originDir);
 
     const planRun = spawnSync(
       path.join(ROOT, "node_modules/.bin/tsx"),
@@ -340,14 +346,7 @@ test("scripts/release.ts setup requires an interactive terminal when origin prer
     runGit(originDir, ["tag", "-a", "v1.0.0", "-m", "release 1.0.0"]);
     runGit(originDir, ["config", "receive.denyCurrentBranch", "ignore"]);
 
-    const updatingDir = path.join(tmp, "updating");
-    runGit(tmp, ["clone", "--no-hardlinks", "--no-tags", ROOT, updatingDir]);
-    runGit(updatingDir, ["remote", "set-url", "origin", originDir]);
-    fs.symlinkSync(path.join(ROOT, "node_modules"), path.join(updatingDir, "node_modules"));
-
-    const releaseScript = path.join(updatingDir, "scripts/release.ts");
-    const targetStable = path.join(tmp, "aideos-stable");
-    const targetBin = path.join(tmp, "bin");
+    const { updatingDir, releaseScript, targetStable, targetBin } = setupUpdatingClone(tmp, originDir);
 
     const applyWithRelease = spawnSync(
       path.join(ROOT, "node_modules/.bin/tsx"),

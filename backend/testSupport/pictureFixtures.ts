@@ -1,12 +1,16 @@
 /**
- * File Description: Tiny synthetic pictures for the illustrated stage's tests and its fixture packages, drawn pixel by pixel in code (never generated art, never an image service): a dark plate with a faint accent grid, an accent orb on a transparent background, a neutral chip, a lens (steel ring, dark glass, glowing core) for the worked example of SVG callouts on a picture, and the cases the picture rules must catch (strong colour off the accent, a busy plate, a flat plate for the ground rule, and the committed word picture for the no-text rule). `writePicturesStageFixture` and `writePictureCalloutsFixture` store each fixture film's pictures in a package through the real picture cache, with a fixed date so the files are byte for byte reproducible; run this file to rewrite test_fixtures/packages/pictures-stage/ and test_fixtures/packages/picture-callouts/ visuals/generated/.
+ * File Description: Tiny synthetic pictures for the illustrated stage's tests and its fixture packages, drawn pixel by pixel in code (never generated art, never an image service): a dark plate with a faint accent grid, an accent orb on a transparent background, a neutral chip, a lens (steel ring, dark glass, glowing core) for the worked example of SVG callouts on a picture, and the cases the picture rules must catch (strong colour off the accent, a busy plate, a flat plate for the ground rule, and the committed word picture for the no-text rule). `writeFixturePictures` stores each fixture film's pictures in a package through the real picture cache, with a fixed date so the files are byte for byte reproducible; run this file to rewrite test_fixtures/packages/pictures-stage/ and test_fixtures/packages/picture-callouts/ visuals/generated/.
  * Inputs and outputs: nothing, or a package directory -> RGBA images, PNG bytes and the stored records of the fixture pictures.
  * Used by: backend/pictures/*.test.ts, backend/designCheck/pictures.test.ts, backend/journeys/pictures_stage.journey.ts, and by hand to refresh the fixture packages.
  */
 
+import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
-import { encodePng, type RgbaImage } from "../pictures/png";
+import type test from "node:test";
+import { encodePng, sha256Hex, type RgbaImage } from "../pictures/png";
 import { storePicture, type PictureRecord, type PictureRequest } from "../pictures/cache";
+import { filmFrom } from "./fixtureFilms";
 
 /** Paints an image from a function of its pixel centre, returning [r, g, b, a] 0 to 255. */
 export function paint(width: number, height: number, at: (x: number, y: number) => [number, number, number, number]): RgbaImage {
@@ -27,7 +31,7 @@ function disc(x: number, y: number, cx: number, cy: number, r: number, soft = 1.
 }
 
 /** The plate: 48 x 48, the dark canvas lit softly in the middle with a faint accent-hued grid every 8 pixels. */
-export function platePicture(): RgbaImage {
+function platePicture(): RgbaImage {
   return paint(48, 48, (x, y) => {
     const glow = Math.max(0, 1 - Math.hypot(x - 24, y - 30) / 30);
     const base = [12 + 10 * glow, 12 + 9 * glow, 16 + 22 * glow];
@@ -128,30 +132,36 @@ export const PICTURE_CALLOUTS = {
 /** The fixed date the fixture pictures are recorded with, so their records are reproducible. */
 export const FIXTURE_DATE = new Date("2026-11-20T00:00:00.000Z");
 
-/** Stores the fixture film's three pictures in a package through the picture cache and returns each record by picture id. */
-export function writePicturesStageFixture(pkgDir: string): Record<string, PictureRecord> {
+/** Stores a fixture film's pictures in a package through the picture cache and returns each record by picture id. */
+function writeFixturePictures(pkgDir: string, fixture: typeof PICTURES_STAGE | typeof PICTURE_CALLOUTS): Record<string, PictureRecord> {
   const out: Record<string, PictureRecord> = {};
-  for (const item of PICTURES_STAGE.items) {
-    const request: PictureRequest = { style: PICTURES_STAGE.style, prompt: item.prompt, aspect: item.aspect, tool: PICTURES_STAGE.tool, cutout: item.cutout };
+  for (const item of fixture.items) {
+    const request: PictureRequest = { style: fixture.style, prompt: item.prompt, aspect: item.aspect, tool: fixture.tool, cutout: item.cutout };
     out[item.id] = storePicture(pkgDir, request, encodePng(item.draw()), { seconds: 0, createdAt: FIXTURE_DATE });
   }
   return out;
 }
 
-/** Stores the picture-callouts example film's pictures in a package through the picture cache and returns each record by picture id. */
-export function writePictureCalloutsFixture(pkgDir: string): Record<string, PictureRecord> {
-  const out: Record<string, PictureRecord> = {};
-  for (const item of PICTURE_CALLOUTS.items) {
-    const request: PictureRequest = { style: PICTURE_CALLOUTS.style, prompt: item.prompt, aspect: item.aspect, tool: PICTURE_CALLOUTS.tool, cutout: item.cutout };
-    out[item.id] = storePicture(pkgDir, request, encodePng(item.draw()), { seconds: 0, createdAt: FIXTURE_DATE });
-  }
-  return out;
+/** A fresh copy of the pictures-stage fixture film with its generated pictures removed so the test starts empty. */
+export function picturesFilm(t: test.TestContext, prefix: string): { id: string; pkg: string; designFile: string } {
+  const copied = filmFrom(t, "pictures-stage", prefix);
+  return { ...copied, designFile: path.join(copied.pkg, "design/design.json") };
+}
+
+/** Writes a synthetic fixture PNG outside the package, as an image tool would hand it over. */
+export function pngFile(t: test.TestContext, draw: "orb" | "chip" | "plate"): { file: string; sha256: string } {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "aideos-picture-file-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const bytes = encodePng(draw === "orb" ? orbPicture() : draw === "chip" ? chipPicture() : platePicture());
+  const file = path.join(dir, `${draw}.png`);
+  fs.writeFileSync(file, bytes);
+  return { file, sha256: sha256Hex(bytes) };
 }
 
 // Rewrites the committed fixture pictures when run directly, printing each pin for design.json.
 if (typeof require !== "undefined" && require.main === module) {
   const fixtures = path.resolve(__dirname, "../../test_fixtures/packages");
-  for (const [slug, write] of [["pictures-stage", writePicturesStageFixture], ["picture-callouts", writePictureCalloutsFixture]] as const) {
-    for (const [id, record] of Object.entries(write(path.join(fixtures, slug)))) console.log(`${slug} ${id}: visuals/generated/${record.fingerprint}.png sha256 ${record.sha256} (${record.width} x ${record.height})`);
+  for (const [slug, fixture] of [["pictures-stage", PICTURES_STAGE], ["picture-callouts", PICTURE_CALLOUTS]] as const) {
+    for (const [id, record] of Object.entries(writeFixturePictures(path.join(fixtures, slug), fixture))) console.log(`${slug} ${id}: visuals/generated/${record.fingerprint}.png sha256 ${record.sha256} (${record.width} x ${record.height})`);
   }
 }

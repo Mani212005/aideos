@@ -14,17 +14,15 @@ import { assessFilmRights } from "../assets/rightsGate";
 import { declareRights, RIGHTS_LOG_FILE } from "../assets/rights";
 import { retireAsset } from "../assets/store";
 import { assetFiles } from "../assets/schema";
-import { getVideosDir } from "../videoPackageLoader";
 import { readFilm } from "../pipeline/filmStore";
 import { makeClip, makeTransparentPng } from "../testSupport/assetFixtures";
+import { filmFrom, insetSources } from "../testSupport/fixtureFilms";
 import { sha256Hex } from "../pictures/png";
 import { addClip, ClipRefusal, clipTakeSchema, listClipTakes, pinClipTake } from "./clips";
 
-const FIXTURE = path.resolve(__dirname, "../../test_fixtures/packages/sample-explainer");
 const SHOT = "hook-1";
 
 let work: string;
-let count = 0;
 
 before(() => {
   work = fs.mkdtempSync(path.join(os.tmpdir(), "aideos-clips-test-"));
@@ -34,26 +32,12 @@ after(() => {
   fs.rmSync(work, { recursive: true, force: true });
 });
 
-// A fresh copy of the fixture film in the throwaway videos directory, removed when the test ends.
-function film(t: test.TestContext): { id: string; pkg: string } {
-  const id = `clips-${process.pid}-${(count += 1)}`;
-  const pkg = path.join(getVideosDir(), id);
-  fs.cpSync(FIXTURE, pkg, { recursive: true });
-  t.after(() => fs.rmSync(pkg, { recursive: true, force: true }));
-  return { id, pkg };
-}
+const film = (t: test.TestContext) => filmFrom(t, "sample-explainer", "clips");
 
 // Makes a distinct synthetic clip (its size sets the bytes) and returns its path and sha256.
 function clip(name: string, size: [number, number]): { file: string; sha256: string } {
   const file = makeClip(work, `${name}.mp4`, { size, seconds: 1 });
   return { file, sha256: sha256Hex(fs.readFileSync(file)) };
-}
-
-// The AnalogyInset sources of a shot in the film as stored.
-function insetSources(id: string, shot: string): string[] {
-  const stored = readFilm(id);
-  assert.ok(stored);
-  return (stored.shots.find((s) => s.id === shot)?.blocks ?? []).flatMap((b) => (b.c === "AnalogyInset" ? [String(b.src)] : []));
 }
 
 // Awaits a call that must be refused and returns the refusal.

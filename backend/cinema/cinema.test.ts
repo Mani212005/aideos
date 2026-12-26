@@ -10,10 +10,10 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { REPO_ROOT } from "../paths";
+import { decodeWav } from "../pcm";
 import { spawnSyncBounded } from "../proc";
 import { resolveCinemaTimeline, shiftWordTimings } from "./cues";
 import { buildCinemaAtlas } from "./craft/atlas";
-import { findWavPeakTimeInWindow } from "./craft/audioSynth";
 import { renderFrames } from "./craft/metalStage";
 import { loadCinemaEvidence } from "../review/cinemaEvidence";
 import {
@@ -27,6 +27,29 @@ import { getCinemaScene } from "./sceneProgram";
 
 const MANIFEST_PATH = path.join(REPO_ROOT, "test_fixtures/cinema/cartridge-swap/manifest.json");
 const WORDS_PATH = path.join(REPO_ROOT, "test_fixtures/cinema/cartridge-swap/words.json");
+
+// Finds the timestamp (in seconds) of the highest-energy sample inside [windowStartSec, windowEndSec] of a 16-bit WAV file.
+function findWavPeakTimeInWindow(wavPath: string, windowStartSec: number, windowEndSec: number): number {
+  const { samples, sampleRate, channels } = decodeWav(fs.readFileSync(wavPath));
+  const totalFrames = Math.floor(samples.length / channels);
+  const lo = Math.max(0, Math.floor(windowStartSec * sampleRate));
+  const hi = Math.min(totalFrames - 1, Math.ceil(windowEndSec * sampleRate));
+  let bestFrame = lo;
+  let bestAmp = 0;
+
+  for (let f = lo; f <= hi; f++) {
+    let amp = 0;
+    for (let ch = 0; ch < channels; ch++) {
+      const v = Math.abs(samples[f * channels + ch]);
+      if (v > amp) amp = v;
+    }
+    if (amp > bestAmp) {
+      bestAmp = amp;
+      bestFrame = f;
+    }
+  }
+  return Number((bestFrame / sampleRate).toFixed(4));
+}
 
 // Computes mean absolute pixel RGB difference between two equal-sized RGBA buffers.
 function meanPixelDelta(a: Buffer, b: Buffer): number {
@@ -167,7 +190,7 @@ test("shifting 'swap' by +0.50 s moves cut, visual contact frame, and latch SFX 
       shiftedSeatCue.timeSec - 0.1,
       shiftedSeatCue.timeSec + 0.2,
     );
-    const sfxShiftSec = shiftedSfxPeak.peakTimeSec - baseSfxPeak.peakTimeSec;
+    const sfxShiftSec = shiftedSfxPeak - baseSfxPeak;
     assert.ok(
       Math.abs(sfxShiftSec - 0.5) <= 1 / 30,
       `expected FX latch shift of +0.50 s (+/- 33 ms), got ${sfxShiftSec.toFixed(4)} s`,

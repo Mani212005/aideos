@@ -173,17 +173,22 @@ test("owner rule 2026-12-24: a Cinema manifest that leaves the approved style's 
   assert.ok(cinemaPresetIssues(manifest, obsidian).length > 0);
 });
 
+// Writes a pre-fix mani-jos style channel profile (miniature-set lens, no defaultRecipe).
+function writeLegacyLabProfile(channelsDir: string): void {
+  const profile = createProfileFromTemplate("legacy-lab", "multi-style-lab");
+  const saved = { ...profile, visual: { ...profile.visual, defaultLens: "miniature-set" } };
+  delete (saved.visual as { defaultRecipe?: string }).defaultRecipe;
+  fs.mkdirSync(path.join(channelsDir, "legacy-lab"), { recursive: true });
+  fs.writeFileSync(path.join(channelsDir, "legacy-lab", "channel.json"), JSON.stringify(saved, null, 2));
+}
+
 test("audit F8: a channel's default lens is never the always-throwing miniature-set stub", async () => {
   assert.notEqual(createProfileFromTemplate("lab", "multi-style-lab").visual.defaultLens, "miniature-set");
   assert.throws(() => createProfileFromTemplate("lab", "multi-style-lab", { defaultLens: "miniature-set" }), /stub that always throws/);
 
   // A profile saved before the fix (like mani-jos) resolves to the live stage and canvas, with a notice.
   await withChannel((_channel, channelsDir) => {
-    const profile = createProfileFromTemplate("legacy-lab", "multi-style-lab");
-    const saved = { ...profile, visual: { ...profile.visual, defaultLens: "miniature-set" } };
-    delete (saved.visual as { defaultRecipe?: string }).defaultRecipe;
-    fs.mkdirSync(path.join(channelsDir, "legacy-lab"), { recursive: true });
-    fs.writeFileSync(path.join(channelsDir, "legacy-lab", "channel.json"), JSON.stringify(saved, null, 2));
+    writeLegacyLabProfile(channelsDir);
     const defaults = resolveChannelDefaults("legacy-lab");
     assert.equal(defaults.lens, "live-stage");
     assert.equal(defaults.direction, undefined, "no Cinema direction from a stub lens");
@@ -233,11 +238,7 @@ test("owner decision 2026-12-25: a channel that allows no tested recipe gets an 
 
 test("owner decision 2026-12-25: a no-recipe proposal on a mani-jos style legacy profile is canvas-smooth-dark", async () => {
   await withChannel((_channel, channelsDir) => withFilm((slug) => {
-    const profile = createProfileFromTemplate("legacy-lab", "multi-style-lab");
-    const saved = { ...profile, visual: { ...profile.visual, defaultLens: "miniature-set" } };
-    delete (saved.visual as { defaultRecipe?: string }).defaultRecipe;
-    fs.mkdirSync(path.join(channelsDir, "legacy-lab"), { recursive: true });
-    fs.writeFileSync(path.join(channelsDir, "legacy-lab", "channel.json"), JSON.stringify(saved, null, 2));
+    writeLegacyLabProfile(channelsDir);
     assert.equal(proposeFilmApproval(slug, "legacy-lab").recipe, "canvas-smooth-dark");
   }));
 });

@@ -7,36 +7,14 @@
 import "../testSupport/fixtureVideosDir";
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { getVideosDir } from "../videoPackageLoader";
 import { addPicture, pictureTakes, pinPictureTake } from "./cli";
 import { pictureFingerprint, pictureFiles, requestFor, type DeclaredPictures, type PictureRecord } from "./cache";
-import { encodePng, sha256Hex } from "./png";
-import { chipPicture, orbPicture, platePicture } from "../testSupport/pictureFixtures";
+import { sha256Hex } from "./png";
+import { picturesFilm, pngFile as png } from "../testSupport/pictureFixtures";
 
-const FIXTURE = path.resolve(__dirname, "../../test_fixtures/packages/pictures-stage");
-
-// A fresh copy of the fixture film with its generated pictures removed, so the test starts empty.
-function film(t: test.TestContext): { id: string; pkg: string; designFile: string } {
-  const id = `pictures-takes-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
-  const pkg = path.join(getVideosDir(), id);
-  fs.cpSync(FIXTURE, pkg, { recursive: true });
-  fs.rmSync(path.join(pkg, "visuals/generated"), { recursive: true, force: true });
-  t.after(() => fs.rmSync(pkg, { recursive: true, force: true }));
-  return { id, pkg, designFile: path.join(pkg, "design/design.json") };
-}
-
-// Writes a PNG outside the package, as the agent's tool would hand it over.
-function png(t: test.TestContext, draw: "orb" | "chip" | "plate"): { file: string; sha256: string } {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "aideos-picture-take-"));
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
-  const bytes = encodePng(draw === "orb" ? orbPicture() : draw === "chip" ? chipPicture() : platePicture());
-  const file = path.join(dir, `${draw}.png`);
-  fs.writeFileSync(file, bytes);
-  return { file, sha256: sha256Hex(bytes) };
-}
+const film = (t: test.TestContext) => picturesFilm(t, "pictures-takes");
 
 // The pinned sha256 of the orb in design.json.
 function pinOf(designFile: string): string | undefined {

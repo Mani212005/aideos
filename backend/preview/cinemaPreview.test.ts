@@ -64,6 +64,12 @@ function seedCinemaPackage(slug: string) {
   return { pkgDir, film, manifest, words };
 }
 
+// Writes a JSON payload directly into a mock HTTP response.
+const sendJson = (r: ServerResponse, st: number, payload: unknown) => {
+  r.statusCode = st;
+  r.end(JSON.stringify(payload));
+};
+
 // Creates a minimal mock HTTP response recorder for testing route handlers without opening sockets.
 function createMockResponse() {
   let status = 200;
@@ -140,10 +146,7 @@ test("warm Cinema preview engine serves live PNG frames, audio stems, single-sho
       "/api/cinema/project",
       {
         readBody: async () => ({}),
-        sendJson: (r, st, payload) => {
-          r.statusCode = st;
-          r.end(JSON.stringify(payload));
-        },
+        sendJson,
         serveFile: () => undefined,
         engine: () => engine,
       },
@@ -191,10 +194,7 @@ test("warm Cinema preview engine serves live PNG frames, audio stems, single-sho
       "/api/preview/session",
       {
         readBody: async () => ({ film, format: "reel" }),
-        sendJson: (r, st, payload) => {
-          r.statusCode = st;
-          r.end(JSON.stringify(payload));
-        },
+        sendJson,
         serveFile: () => undefined,
         cinemaEngine: () => engine,
       },

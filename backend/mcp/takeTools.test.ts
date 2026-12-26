@@ -11,17 +11,14 @@ import os from "node:os";
 import path from "node:path";
 import test, { after, before } from "node:test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { createMcpServer } from "./server";
-import { getVideosDir } from "../videoPackageLoader";
-import { readFilm } from "../pipeline/filmStore";
 import { makeClip } from "../testSupport/assetFixtures";
+import { filmFrom as sharedFilmFrom, insetSources } from "../testSupport/fixtureFilms";
+import { withMcpClient } from "../testSupport/mcpClient";
 import { chipPicture, orbPicture } from "../testSupport/pictureFixtures";
 import { encodePng, sha256Hex } from "../pictures/png";
 import type { DeclaredPictures } from "../pictures/cache";
 
 let work: string;
-let count = 0;
 
 before(() => {
   work = fs.mkdtempSync(path.join(os.tmpdir(), "aideos-take-tools-"));
@@ -31,31 +28,16 @@ after(() => {
   fs.rmSync(work, { recursive: true, force: true });
 });
 
-// Copies a fixture package into the throwaway videos directory under a fresh id, removed when the test ends.
-function filmFrom(t: test.TestContext, fixture: string): { id: string; pkg: string } {
-  const id = `take-tools-${process.pid}-${(count += 1)}`;
-  const pkg = path.join(getVideosDir(), id);
-  fs.cpSync(path.resolve(__dirname, "../../test_fixtures/packages", fixture), pkg, { recursive: true });
-  fs.rmSync(path.join(pkg, "visuals/generated"), { recursive: true, force: true });
-  t.after(() => fs.rmSync(pkg, { recursive: true, force: true }));
-  return { id, pkg };
-}
+const filmFrom = (t: test.TestContext, fixture: string) => sharedFilmFrom(t, fixture, "take-tools");
 
 // Runs a body with a connected MCP client of the confined (remote) toolset.
 async function withClient(body: (call: (name: string, args: Record<string, unknown>) => Promise<{ text: string; isError: boolean }>, client: Client) => Promise<void>): Promise<void> {
-  const server = createMcpServer({ remote: true });
-  const client = new Client({ name: "take-tools-test", version: "1.0.0" });
-  const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
-  try {
-    await Promise.all([server.connect(serverTransport), client.connect(clientTransport)]);
+  await withMcpClient({ remote: true }, async (client) => {
     await body(async (name, args) => {
       const result = (await client.callTool({ name, arguments: args })) as { content: Array<{ text?: string }>; isError?: boolean };
       return { text: String(result.content[0]?.text), isError: result.isError === true };
     }, client);
-  } finally {
-    await client.close();
-    await server.close();
-  }
+  });
 }
 
 // A PNG file outside the package, as an image tool would return it.
@@ -64,11 +46,6 @@ function pngFile(name: string, draw: "orb" | "chip"): { file: string; sha256: st
   const file = path.join(work, name);
   fs.writeFileSync(file, bytes);
   return { file, sha256: sha256Hex(bytes) };
-}
-
-// The AnalogyInset sources of a shot of a film as stored.
-function insetSources(id: string, shot: string): string[] {
-  return (readFilm(id)?.shots.find((s) => s.id === shot)?.blocks ?? []).flatMap((b) => (b.c === "AnalogyInset" ? [String(b.src)] : []));
 }
 
 test("the confined toolset offers the four take tools with the contract an agent needs", async () => {

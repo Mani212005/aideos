@@ -492,14 +492,18 @@ test("a full queue (HTTP 429) retries within the budget and never sleeps past it
   assert.equal(submits, 2, "with the budget spent no third request is even made");
 });
 
-test("a request that hangs forever is aborted by the budget and reported as a timeout", async (t) => {
-  // A real hung socket keeps the event loop alive; this mock has none, so hold the loop open until the abort fires.
+// A real hung socket keeps the event loop alive; this mock has none, so hold the loop open until the abort fires.
+function hangingFetch(t: test.TestContext): typeof fetch {
   const keepAlive = setInterval(() => {}, 1000);
   t.after(() => clearInterval(keepAlive));
-  const hanging = ((_input: string | URL | Request, init?: RequestInit) =>
+  return ((_input: string | URL | Request, init?: RequestInit) =>
     new Promise<Response>((_resolve, reject) => {
       init?.signal?.addEventListener("abort", () => reject(init.signal?.reason ?? new Error("aborted")));
     })) as typeof fetch;
+}
+
+test("a request that hangs forever is aborted by the budget and reported as a timeout", async (t) => {
+  const hanging = hangingFetch(t);
   await assert.rejects(
     () => synthesizeWithVcd({ text: "Hang.", url: VCD, voiceId: "voice_x", timeoutMs: 50 }, { fetch: hanging, sleep: async () => {} }),
     (err: unknown) => err instanceof VcdUnavailableError && err.code === "timeout",
@@ -511,12 +515,7 @@ test("a request that hangs forever is aborted by the budget and reported as a ti
 });
 
 test("a request that hits its own cap reports that cap, not the whole operation budget", async (t) => {
-  const keepAlive = setInterval(() => {}, 1000);
-  t.after(() => clearInterval(keepAlive));
-  const hanging = ((_input: string | URL | Request, init?: RequestInit) =>
-    new Promise<Response>((_resolve, reject) => {
-      init?.signal?.addEventListener("abort", () => reject(init.signal?.reason ?? new Error("aborted")));
-    })) as typeof fetch;
+  const hanging = hangingFetch(t);
   const deadline = startDeadline(300_000);
   await assert.rejects(
     () => fetchWithin(deadline, hanging, `${VCD}/v1/jobs`, undefined, { what: "voice service", capMs: 40 }),
