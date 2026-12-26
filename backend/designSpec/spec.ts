@@ -48,6 +48,7 @@ export const specAssetSchema = z.object({
   opacity: z.number().min(0).max(1).default(1),
 });
 
+const groundReason = z.string().trim().min(1, "a plain ground needs a written one-line reason").max(200).describe("why the ground has no texture; not needed when the owner asked for a plain one");
 const pictureId = z.string().regex(/^[a-z0-9-]+$/, "picture ids are lowercase letters, digits and dashes");
 const sha256 = z.string().regex(/^[0-9a-f]{64}$/, "a pin is the approved image's sha256 (64 lowercase hex digits)");
 
@@ -202,10 +203,10 @@ const legacyDesignSchema = z.object({
    * plain canvas, which the delivery gate refuses to render.
    */
   background: z.union([
-    z.object({ file: specAssetSchema.shape.file, scale: z.number().positive().default(4.8) }),
-    z.strictObject({ picture: pictureId, scale: z.number().positive().default(1) }),
-    z.strictObject({ picture: pictureId, fit: z.literal("cover") }),
-    z.strictObject({ plain: z.string().trim().min(1, "a plain ground needs a written one-line reason").max(200) }),
+    z.object({ file: specAssetSchema.shape.file, scale: z.number().positive().default(4.8), why: groundReason.optional() }),
+    z.strictObject({ picture: pictureId, scale: z.number().positive().default(1), why: groundReason.optional() }),
+    z.strictObject({ picture: pictureId, fit: z.literal("cover"), why: groundReason.optional() }),
+    z.strictObject({ plain: groundReason }),
   ]).optional(),
   assets: z.array(z.union([specPictureAssetSchema, specAssetSchema])).max(40),
   /** The illustrated stage's generated pictures. Omit for an SVG-only film. */
@@ -252,7 +253,7 @@ const stageAsset = z.union([
 export const authoredPerformanceSchema = z.strictObject({ id: specAssetSchema.shape.id, action: z.literal("receive-v1"), actor: z.string().min(1), prop: z.string().min(1), start: cue, decisive: decisiveSchema, targetOffset: vec3Schema.default([0, 0, 0]), limits: z.enum(["fail", "clamp"]).default("fail"), afterState: z.string().min(1) });
 export const stageDesignSchema = legacyDesignSchema.extend({ schema: z.literal("aideos.design/2"), renderer: z.literal("three"), exhibits: z.never().optional(), treatment: stageTreatmentSchema.optional(), shots: z.record(z.string(), z.strictObject({ blocks: z.array(blockSchema).max(4).optional(), stage: z.enum(["frame", "anchor", "none", "inset"]).optional(), stageTreatment: stageTreatmentSchema.optional() })).optional(), assets: z.array(stageAsset).max(40), performances: z.array(authoredPerformanceSchema).min(1) }).strict();
 /** The design of a film drawn in SVG and pictures. */
-export const svgDesignSchema = legacyDesignSchema.extend({ schema: z.literal("aideos.design/1").optional(), renderer: z.literal("svg").optional() });
+const svgDesignSchema = legacyDesignSchema.extend({ schema: z.literal("aideos.design/1").optional(), renderer: z.literal("svg").optional() });
 export const designSpecSchema = z.union([stageDesignSchema, svgDesignSchema]);
 
 export type DesignSpec = z.infer<typeof designSpecSchema>;

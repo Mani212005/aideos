@@ -26,6 +26,8 @@ permissions:
 env:
   CI: "true"
   RUFF_VERSION: "0.17.0"
+  SHELLCHECK_VERSION: "0.12.0"
+  ACTIONLINT_VERSION: "1.7.12"
   # The one switch (scripts/toolchain.ts). bun is the default; put every run back on npm by setting the repository
   # variable AIDEOS_TOOLCHAIN=npm, delete it (or set bun) to return to bun. A manual run's input wins for that run only.
   AIDEOS_TOOLCHAIN: ${{ inputs.toolchain || vars.AIDEOS_TOOLCHAIN || 'bun' }}
@@ -69,6 +71,35 @@ jobs:
             editor/package-lock.json
       - name: Install ruff
         run: pipx install "ruff==${RUFF_VERSION}"
+      - name: Restore static tool cache
+        id: static-tools-cache
+        uses: actions/cache@v4
+        with:
+          path: /home/runner/.local/aideos-static-tools
+          key: static-tools-${{ runner.os }}-${{ runner.arch }}-sc-${{ env.SHELLCHECK_VERSION }}-al-${{ env.ACTIONLINT_VERSION }}
+      - name: Install shellcheck and actionlint
+        if: steps.static-tools-cache.outputs.cache-hit != 'true'
+        env:
+          SHELLCHECK_SHA256: "28827970d4166f58329182a0593f506ea54b40e34f18414ff43392baff9dc754"
+          ACTIONLINT_SHA256: "8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8"
+        run: |
+          set -euo pipefail
+          TOOL_DIR="/home/runner/.local/aideos-static-tools"
+          mkdir -p "$TOOL_DIR"
+          tmp="$(mktemp -d)"
+          trap 'rm -rf "$tmp"' EXIT
+
+          curl -fsSL "https://github.com/koalaman/shellcheck/releases/download/v${SHELLCHECK_VERSION}/shellcheck-v${SHELLCHECK_VERSION}.linux.x86_64.tar.xz" -o "$tmp/shellcheck.tar.xz"
+          printf '%s  %s\n' "$SHELLCHECK_SHA256" "$tmp/shellcheck.tar.xz" | sha256sum -c -
+          tar -xJf "$tmp/shellcheck.tar.xz" -C "$tmp"
+          install -m 0755 "$tmp/shellcheck-v${SHELLCHECK_VERSION}/shellcheck" "$TOOL_DIR/shellcheck"
+
+          curl -fsSL "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz" -o "$tmp/actionlint.tar.gz"
+          printf '%s  %s\n' "$ACTIONLINT_SHA256" "$tmp/actionlint.tar.gz" | sha256sum -c -
+          tar -xzf "$tmp/actionlint.tar.gz" -C "$tmp" actionlint
+          install -m 0755 "$tmp/actionlint" "$TOOL_DIR/actionlint"
+      - name: Add static tools to PATH
+        run: echo "/home/runner/.local/aideos-static-tools" >> "$GITHUB_PATH"
       - name: Install dependencies
         uses: ./.github/actions/install-dependencies
       - name: Static checks
@@ -287,13 +318,12 @@ jobs:
           for pair in "changes:${CHANGES}" "static:${STATIC}" "rust:${RUST}" "unit:${UNIT}" "lavapipe:${LAVAPIPE}"; do
             [ "${pair#*:}" = success ] || { echo "::error::${pair%%:*} is ${pair#*:}, not success"; failed=1; }
           done
-          for triple in "journeys:${JOURNEYS}:${RUN_JOURNEYS}"; do
-            name="${triple%%:*}"; rest="${triple#*:}"; result="${rest%%:*}"; needed="${rest#*:}"
-            if [ "${result}" = success ]; then continue; fi
-            if [ "${result}" = skipped ] && [ "${needed}" = false ] && [ "${CHANGES}" = success ]; then
-              echo "${name} skipped: the changes job found nothing it covers"
-              continue
-            fi
-            echo "::error::${name} is ${result}, not success"; failed=1
-          done
+          if [ "${JOURNEYS}" = success ]; then
+            :
+          elif [ "${JOURNEYS}" = skipped ] && [ "${RUN_JOURNEYS}" = false ] && [ "${CHANGES}" = success ]; then
+            echo "journeys skipped: the changes job found nothing it covers"
+          else
+            echo "::error::journeys is ${JOURNEYS}, not success"
+            failed=1
+          fi
           exit "${failed}"

@@ -28,6 +28,8 @@ environment.AIDEOS_CHANNELS_DIR = channels;
 initChannelProfile("explainers", "tech-explainer");
 updateChannelRules("explainers", () => EXPLAINER_RULES);
 initChannelProfile("horror", "watercolor-horror");
+initChannelProfile("letters", "tech-explainer");
+updateChannelRules("letters", () => ({ ground: { rule: "Our films stand on plain paper.", sets: { background: "plain" } } }));
 
 after(() => {
   for (const dir of [channels, packageDir("rules-old-film"), packageDir("rules-new-film")]) fs.rmSync(dir, { recursive: true, force: true });
@@ -63,6 +65,12 @@ test("only a channel that asks for them gets the closing request, 1.2x speech an
     assert.deepEqual(settleFilm(answers(channel), undefined).controls, { cta: "off", tempo: "free", narrationRate: 1, narrator: "cloned" });
   }
   assert.deepEqual(settleFilm(undefined, { sfx: "off" }).controls, { sfx: "off" }, "a film from before the vision step got new settings");
+});
+
+test("a plain ground is the owner's word when he says so about the film or in its channel", () => {
+  assert.equal(settleFilm(answers("letters"), undefined).controls?.background, "plain");
+  assert.equal(settleFilm({ ...answers("none"), ground: "plain" }, undefined).controls?.background, "plain");
+  assert.equal(settleFilm({ ...answers("none"), ground: "any" }, undefined).controls?.background, undefined);
 });
 
 test("a film started before keeps its settings, also when its owner answers the questions later", () => {

@@ -60,7 +60,7 @@ export const lookCaptionsSchema = z.object({
 });
 
 /** One of the worlds a film takes place in. */
-export const lookWorldSchema = z.object({
+const lookWorldSchema = z.object({
   id: z.string().regex(/^[a-z0-9-]+$/, "world id must be lowercase alphanumeric with hyphens"),
   what: z.string().min(1),
   colours: z.array(hexColor).min(1),

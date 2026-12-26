@@ -1,5 +1,5 @@
 /**
- * File Description: The rights manifest (`<output>.rights-manifest.json`, beside each rendered video). It lists every asset the film used: its id, file hashes, rights class, who cleared it and when, the source record and credit, and each place and in/out it was used.
+ * File Description: The rights manifest (`<output>.rights-manifest.json`, beside each rendered video). It lists every asset the film used: its id, file hashes, rights class, who declared it and when (if anyone did), the source record and credit, and each place and in/out it was used.
  * Inputs and outputs: the gate's assessment of a film -> a manifest object and file.
  * Used by: backend/renderJob.ts (a manifest beside each output), the rights tests.
  */
@@ -29,7 +29,7 @@ export interface ManifestAsset {
   sha256: string;
   masterSha256: string;
   rights: string;
-  /** Who cleared it, when, why, and the source record of a green item; null when nothing was declared. */
+  /** Who declared it, when, why, and the source record of a green item; null when nothing was declared. */
   declaredBy: string | null;
   declaredAt: string | null;
   reason: string | null;
@@ -71,7 +71,7 @@ function manifestAsset(asset: AssessedAsset): ManifestAsset {
   };
 }
 
-/** Builds the manifest of a cleared assessment, or null when the film uses no user asset (then no manifest is written). */
+/** Builds the manifest of a film that may render, or null when the film uses no user asset (then no manifest is written). */
 export function buildRightsManifest(filmId: string, assessment: RightsAssessment): RightsManifest | null {
   if (assessment.assets.length === 0) return null;
   return {

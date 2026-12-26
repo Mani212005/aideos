@@ -92,6 +92,12 @@ test("DesignCheck: artwork must be static, self-contained, on palette and in the
     prop.animation = undefined;
     const rules = errorRules(film);
     for (const rule of ["palette", "typography", "static-art"] as DesignRule[]) assert.ok(rules.includes(rule), `${rule} missing from ${rules.join(",")}`);
+    const wording = (text: string): string => {
+      fs.writeFileSync(file, `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 400" font-style="italic">${text}</svg>`);
+      return checkFilmDesign(film).findings.filter((f) => f.rule === "typography" && f.where?.endsWith("bad.svg")).map((f) => f.message).join();
+    };
+    assert.equal(wording(`<text font-family="Source Serif 4">hi</text>`), "", "a typeface that ships, and nothing about the root, which the renderer does not read");
+    assert.match(wording(`<text style="font-style: italic">hi</text>`), /sets font-style/);
   } finally {
     fs.rmSync(TMP, { recursive: true, force: true });
   }
@@ -631,23 +637,15 @@ function filmWithAsset(slug: string, declaration: RightsDeclaration | null) {
   return { pkg, asset, film: filmUsingAssets(slug, [asset]) };
 }
 
-// Captain's decision, user-assets slice 2 (version 1 allows only the owner's own material and green-list material): an asset whose rights are unknown never passes the design check, and the refusal names the asset, the shot and what to do.
-test("DesignCheck rights: an asset with unknown rights fails, naming the asset, the shot and the way to declare it", () => {
-  const { asset, film } = filmWithAsset("rights-dc-unknown", null);
-  const found = rightsFindings(film);
-  assert.equal(found.length, 1);
-  assert.equal(found[0].severity, "error");
-  assert.equal(found[0].where, `asset ${asset.id}`);
-  const shot = film.shots[0].id;
-  assert.equal(
-    found[0].message,
-    `Asset ${asset.id} ("clip.mp4") is used in shot ${shot} (shots[0].blocks[${film.shots[0].blocks.length - 1}].src); videoClips[0].src but its rights are unknown: nothing declares it as your own material or as green-listed licensed material, and only those render. Declare it with: aideos assets rights rights-dc-unknown ${asset.id} --rights own (or --rights green with --basis, --license, --credit and --url), or take it out of the film.`,
-  );
-  const explicit = filmWithAsset("rights-dc-unknown-set", { class: "unknown" });
-  assert.match(rightsFindings(explicit.film)[0].message, /its rights are unknown/, "declaring unknown is the same as declaring nothing");
+// Owner decision 2026-12-26: material renders without any declaration or approval, whether it says so or says nothing.
+test("DesignCheck rights: an asset nobody declared, one set to unknown, an own one and a green one all pass", () => {
+  assert.deepEqual(rightsFindings(filmWithAsset("rights-dc-unknown", null).film), []);
+  assert.deepEqual(rightsFindings(filmWithAsset("rights-dc-unknown-set", { class: "unknown" }).film), []);
+  assert.deepEqual(rightsFindings(filmWithAsset("rights-dc-own", { class: "own", reason: "I filmed it" }).film), []);
+  assert.deepEqual(rightsFindings(filmWithAsset("rights-dc-green", { class: "green", source: GREEN_SOURCE }).film), []);
 });
 
-// Captain's decision, user-assets slice 2 (never film, TV, music or news agency clips): a blocked asset never passes, whatever else is true of the film.
+// Owner decision 2026-12-26: only what a person marked as blocked is refused, with a message that names it.
 test("DesignCheck rights: a blocked asset fails with the reason, who set it and when", () => {
   const { asset, film } = filmWithAsset("rights-dc-blocked", { class: "blocked", reason: "a clip from a TV show", by: "the owner" });
   const found = rightsFindings(film);
@@ -655,30 +653,18 @@ test("DesignCheck rights: a blocked asset fails with the reason, who set it and 
   const today = new Date().toISOString().slice(0, 10);
   assert.equal(
     found[0].message,
-    `Asset ${asset.id} ("clip.mp4") is used in shot ${film.shots[0].id} (shots[0].blocks[${film.shots[0].blocks.length - 1}].src); videoClips[0].src but its rights are blocked (a clip from a TV show; set by the owner on ${today}). Blocked material never renders. Take it out of the film.`,
+    `Asset ${asset.id} ("clip.mp4") is used in shot ${film.shots[0].id} (shots[0].blocks[${film.shots[0].blocks.length - 1}].src); videoClips[0].src but it is marked as blocked (a clip from a TV show; set by the owner on ${today}). Blocked material never renders. Take it out of the film, or lift the block with: aideos assets rights rights-dc-blocked ${asset.id} --rights unknown`,
   );
 });
 
-// Captain's decision, user-assets slice 2: own and green are the two states that render, so neither adds a finding.
-test("DesignCheck rights: an own asset and a green asset pass", () => {
-  assert.deepEqual(rightsFindings(filmWithAsset("rights-dc-own", { class: "own", reason: "I filmed it" }).film), []);
-  assert.deepEqual(rightsFindings(filmWithAsset("rights-dc-green", { class: "green", source: GREEN_SOURCE }).film), []);
-});
-
-// Captain's decision, user-assets slice 2: the rights log decides. A forged copy in asset.json, a changed file, a retired asset, a missing asset and a damaged log all fail.
-test("DesignCheck rights: a forged record, a changed master, a retired asset, a missing asset and a damaged log all fail", () => {
-  // The record claims own but the log never said so.
-  const forged = filmWithAsset("rights-dc-forged", null);
-  const recordFile = path.join(forged.pkg, assetFiles(forged.asset.id, "mp4", "video").record);
-  fs.writeFileSync(recordFile, JSON.stringify({ ...forged.asset, rights: { class: "own" } }));
-  assert.match(rightsFindings(forged.film)[0].message, /its rights are unknown \(asset\.json says own, but only the rights log counts\)/);
-
-  // The master that would render is not the file that was cleared.
+// A file that is not there, was changed on disk or was taken out of use cannot be drawn as it was added.
+test("DesignCheck rights: a changed master, a retired asset and a missing asset fail", () => {
+  // The master that would render is not the file that was added.
   const changed = filmWithAsset("rights-dc-changed", { class: "own" });
   fs.writeFileSync(path.join(changed.pkg, assetFiles(changed.asset.id, "mp4", "video").master), "swapped bytes");
   assert.match(rightsFindings(changed.film)[0].message, /its working copy assets\/a-[0-9a-f]{12}\/master\.mp4 differs from the sha256 in its record/);
 
-  // Retired, even though it was cleared.
+  // Retired.
   const retired = filmWithAsset("rights-dc-retired", { class: "own" });
   const retiredFile = path.join(retired.pkg, assetFiles(retired.asset.id, "mp4", "video").record);
   fs.writeFileSync(retiredFile, JSON.stringify({ ...JSON.parse(fs.readFileSync(retiredFile, "utf8")), retired: true, retiredAt: "2026-12-06T10:00:00.000Z" }));
@@ -687,14 +673,21 @@ test("DesignCheck rights: a forged record, a changed master, a retired asset, a 
   // A film that names an asset the package does not hold.
   const missing = filmWithAsset("rights-dc-missing", { class: "own" });
   fs.rmSync(path.join(missing.pkg, assetFiles(missing.asset.id, "mp4", "video").folder), { recursive: true });
-  assert.match(rightsFindings(missing.film)[0].message, /holds no such asset, so it has no rights record/);
+  assert.match(rightsFindings(missing.film)[0].message, /holds no such asset\. Add the file/);
 
-  // A log with a line edited after it was written clears nothing.
-  const damaged = filmWithAsset("rights-dc-damaged", { class: "own", reason: "I filmed it" });
-  declareRights(damaged.pkg, damaged.asset.id, { class: "own", reason: "I filmed it again" });
-  fs.writeFileSync(rightsLogPath(damaged.pkg), fs.readFileSync(rightsLogPath(damaged.pkg), "utf8").replace("I filmed it\"", "I did not film it\""));
-  assert.notEqual(readRightsLog(damaged.pkg).problem, null);
-  assert.match(rightsFindings(damaged.film)[0].message, /the rights log of film "rights-dc-damaged" is damaged \(line 2 does not follow the line before it/);
+});
+
+// A log that cannot be read must not turn a block into a pass, and must not stop material nobody blocked.
+test("DesignCheck rights: a damaged or lost log keeps a block and lets the rest render", () => {
+  for (const [slug, state, refused] of [["rights-dc-damaged-own", "own", 0], ["rights-dc-damaged-blocked", "blocked", 1]] as const) {
+    const { pkg, film, asset } = filmWithAsset(slug, { class: "own", reason: "first line" });
+    declareRights(pkg, asset.id, { class: state, reason: "second line" });
+    fs.writeFileSync(rightsLogPath(pkg), fs.readFileSync(rightsLogPath(pkg), "utf8").replace("first line", "edited line"));
+    assert.notEqual(readRightsLog(pkg).problem, null);
+    assert.equal(rightsFindings(film).filter((f) => /it is marked as blocked/.test(f.message)).length, refused, `${slug}, damaged`);
+    fs.rmSync(rightsLogPath(pkg));
+    assert.equal(rightsFindings(film).length, refused, `${slug}, lost`);
+  }
 });
 
 // Captain's decision, user-assets slice 2: a film without user assets is unaffected by the rights rule.

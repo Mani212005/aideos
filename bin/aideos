@@ -149,7 +149,8 @@ if [ "$#" -gt 0 ]; then
       PIDS=$(lsof -tiTCP:"$AIDEOS_PORT" -sTCP:LISTEN 2>/dev/null || true)
       for PID in $PIDS; do
         # Stop only a server whose working directory is this checkout's editor.
-        if lsof -a -p "$PID" -d cwd -Fn 2>/dev/null | grep -Fxq "n$AIDEOS_DIR/editor"; then
+        PID_CWD="$(lsof -a -p "$PID" -d cwd -Fn 2>/dev/null || true)"
+        if grep -Fxq "n$AIDEOS_DIR/editor" <<< "$PID_CWD"; then
           kill "$PID"
         else
           echo "Refusing to stop a different server on port $AIDEOS_PORT." >&2
@@ -452,7 +453,7 @@ if [ "$#" -gt 0 ]; then
       echo "  aideos pictures exhibit <film>     Store a local original PNG and its source record"
       echo "  aideos blocking check|render <scene.json>  Check or render a grey-box blocking scene to reference frames for your own image tool (docs/BLOCKING.md)"
       echo "  aideos clips add|list|pin <film>   Hand over a clip your agent made with its own video tool as a take of a shot, list the takes, pin the one the film plays"
-      echo "  aideos assets add|rights|list|retire <film>  Put your own videos and images into a film (originals kept byte for byte; only own and green-listed rights render)"
+      echo "  aideos assets add|rights|list|retire <film>  Put your own videos and images into a film (originals kept byte for byte; one marked blocked never renders)"
       echo "  aideos mcp                  Serve the production tools over MCP (stdio)"
       echo "  aideos engine-test          Run the backend engine self-test"
       echo "  aideos lint                 Run the lint gate"
@@ -477,8 +478,8 @@ studio_server_root() {
 start_studio() {
   echo "Starting Aideos Studio on http://localhost:$PORT..."
   ( cd "$AIDEOS_DIR/editor" && nohup npm run dev -- --port "$PORT" --strictPort > "/tmp/aideos-editor-$PORT.log" 2>&1 & )
-  local ready=0 i
-  for i in {1..40}; do
+  local ready=0
+  for _ in {1..40}; do
     if curl -fsS "http://localhost:$PORT/api/release-channel" >/dev/null 2>&1; then
       ready=1
       break
@@ -512,7 +513,7 @@ fi
 # Interactive agent selection menu (always prompts, before the server or browser starts)
 SAVED_AGENT=""
 if [ -f "$CONFIG_FILE" ]; then
-  SAVED_AGENT="$(cat "$CONFIG_FILE" | tr -d '[:space:]')"
+  SAVED_AGENT="$(tr -d '[:space:]' < "$CONFIG_FILE")"
 fi
 
 DEFAULT_LABEL="Claude Code [1]"

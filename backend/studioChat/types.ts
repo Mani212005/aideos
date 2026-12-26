@@ -37,7 +37,7 @@ export interface ChatChange {
   undone?: boolean;
 }
 
-export type ChatState = "waiting" | "working" | "answered" | "failed" | "stopped";
+type ChatState = "waiting" | "working" | "answered" | "failed" | "stopped";
 
 /** One message of the owner and what came of it. */
 export interface ChatMessage {
