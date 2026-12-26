@@ -8,6 +8,7 @@
  * Used by: npm test.
  */
 
+import { ffmpegHasFilter } from "../assets/ffmpeg";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
@@ -881,7 +882,7 @@ function synth(name: string, kind: "stable" | "cleared" | "blank", extra: string
   const boxes = (x: number, enable: string) => [0, 1, 2, 3].map((k) => `drawbox=x=${x + k * 260}:y=${180 + (k % 2) * 300}:w=200:h=200:color=white@1:t=fill:enable='${enable}'`).join(",");
   const stage =
     kind !== "cleared"
-      ? `${boxes(300, kind === "blank" ? "not(between(t,9,12))" : "1")},drawbox=x='300+20*t':y=800:w=120:h=120:color=white:t=fill${kind === "blank" ? ":enable='not(between(t,9,12))'" : ""}`
+      ? `${boxes(300, kind === "blank" ? "not(between(t,9,12))" : "1")}[base];color=c=white:s=120x120:r=10:d=24[box];[base][box]overlay=x='300+20*t':y=800${kind === "blank" ? ":enable='not(between(t,9,12))'" : ""}`
       : `${boxes(100, "lt(mod(t,6),3)")},${boxes(900, "between(mod(t,6),3.4,6)")}`;
   const r = spawnSync("ffmpeg", ["-v", "error", "-y", "-f", "lavfi", "-i", "color=c=0x0a0a0b:s=1920x1080:r=10:d=24", "-f", "lavfi", "-i", "sine=frequency=220:duration=24", "-vf", stage, "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", ...extra, out]);
   assert.equal(r.status, 0, r.stderr?.toString());
@@ -966,7 +967,7 @@ function synthLight(name: string, kind: "stable" | "cleared"): string {
   const boxes = (x: number, enable: string) => [0, 1, 2, 3].map((k) => `drawbox=x=${x + k * 260}:y=${180 + (k % 2) * 300}:w=200:h=200:${ink}:enable='${enable}'`).join(",");
   const stage =
     kind === "stable"
-      ? `drawbox=x=300:y=300:w=700:h=24:${ink},drawbox=x=500:y=520:w=600:h=24:${ink},drawbox=x='300+20*t':y=650:w=60:h=60:${ink}`
+      ? `drawbox=x=300:y=300:w=700:h=24:${ink},drawbox=x=500:y=520:w=600:h=24:${ink}[base];color=c=0x5a5a5a:s=60x60:r=10:d=24[box];[base][box]overlay=x='300+20*t':y=650`
       : `${boxes(100, "lt(mod(t,6),3)")},${boxes(900, "between(mod(t,6),3.4,6)")}`;
   const card = "y=860:h=110:color=0x0a0f1d:t=fill";
   const captions = `drawbox=x=200:w=1520:${card}:enable='lt(mod(t,3),2.6)',drawbox=x=880:w=160:${card}:enable='gte(mod(t,3),2.6)'`;
@@ -1028,7 +1029,13 @@ test("review: findSlugVideo checks package renders/ first and falls back to out/
   }
 });
 
-test("review: burned-in captions at the bottom are read by OCR end to end", { skip: !(HAVE_FFMPEG && HAVE_TESSERACT && FONT) }, async () => {
+const skipCaptionFixture = !HAVE_FFMPEG ? "FFmpeg is missing"
+  : !ffmpegHasFilter("drawtext") ? "This FFmpeg lacks drawtext, required to draw the test captions"
+  : !HAVE_TESSERACT ? "Tesseract is missing"
+  : !FONT ? "No test font installed" : false;
+if (process.env.CI === "true" && skipCaptionFixture) throw new Error(skipCaptionFixture);
+
+test("review: burned-in captions at the bottom are read by OCR end to end", { skip: skipCaptionFixture }, async () => {
   const out = path.join(TMP, "captioned.mp4");
   const text = "the quick brown fox jumps over";
   const r = spawnSync("ffmpeg", ["-v", "error", "-y", "-f", "lavfi", "-i", "color=c=0x0a0a0b:s=1920x1080:r=10:d=12", "-vf", `drawtext=fontfile=${FONT}:text='${text}':fontsize=54:fontcolor=white:x=(w-text_w)/2:y=900`, "-c:v", "libx264", "-pix_fmt", "yuv420p", out]);
@@ -1044,7 +1051,7 @@ test("review: burned-in captions at the bottom are read by OCR end to end", { sk
 });
 
 // Light-style decision (2026-11-28, Phase 1B): a dark caption card on a light paper ground is read, and the gate still fails a missing or faint caption.
-test("review: a dark caption card on a light ground passes end to end; a missing or faint caption still fails", { skip: !(HAVE_FFMPEG && HAVE_TESSERACT && FONT) }, async () => {
+test("review: a dark caption card on a light ground passes end to end; a missing or faint caption still fails", { skip: skipCaptionFixture }, async () => {
   const text = "the quick brown fox jumps over";
   const words = path.join(TMP, "light-cap.txt");
   fs.writeFileSync(words, text);
