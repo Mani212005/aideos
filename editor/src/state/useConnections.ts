@@ -63,7 +63,8 @@ export function useConnections(local: boolean, open: boolean, onChange: () => vo
   }, []);
 
   useEffect(() => {
-    if (local) void ask("");
+    // Who does the work is known only after the server has looked at the makers.
+    if (local) void ask("").then((read) => { if (read) changed.current(); });
   }, [local, open, ask]);
 
   // The owner may have installed or signed in somewhere else meanwhile.
