@@ -11,7 +11,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { describe, it } from "node:test";
-import { agentEnvironment } from "./agents";
+import { agentCommand, agentEnvironment } from "./agents";
 import {
   formatRefillTime,
   isOpencodeFreeModel,
@@ -28,6 +28,7 @@ import {
 import { handleConnectionRoute } from "./connectionRoutes";
 import { ConnectionManager } from "./connections";
 import type { AgentId } from "./connectionTypes";
+import { acpDriver } from "./acpDriver";
 import { oneShotDriver } from "./oneShotDriver";
 import { AgentRunner } from "./runner";
 
@@ -1027,6 +1028,156 @@ describe("ConnectionManager and routes", () => {
       assert.equal(ends[0].ok, false);
       assert.match(ends[0].summary, /Probe crashed unexpectedly/i);
       assert.equal(ends[1].ok, true);
+    });
+  });
+
+  it("validates model and effort against the probe, persists effort, and passes official flags/ACP options", async () => {
+    await withTempDir(async (dir) => {
+      // Claude command line flag
+      const cmdWithEffort = agentCommand("claude", "hi", { mcpUrl: "http://127.0.0.1:1/api/mcp", scratch: dir, model: "claude-opus-5", effort: "high" });
+      assert.deepEqual(cmdWithEffort.args.slice(-4), ["--model", "claude-opus-5", "--effort", "high"]);
+      const cmdNoEffort = agentCommand("claude", "hi", { mcpUrl: "http://127.0.0.1:1/api/mcp", scratch: dir });
+      assert.equal(cmdNoEffort.args.includes("--effort"), false);
+
+      // validateChoice checks model and per-model effort list
+      const manager = new ConnectionManager({
+        configFile: path.join(dir, "connections.json"),
+        env: { PATH: dir },
+        probe: async (id) =>
+          id === "claude"
+            ? {
+                state: "connected",
+                models: [
+                  { id: "claude-opus-5", name: "Opus 5", efforts: ["low", "high"] },
+                  { id: "claude-haiku-4-5-20251001", name: "Haiku 4.5", efforts: [] },
+                ],
+              }
+            : { state: "connected", models: [] },
+      });
+      await manager.list();
+      assert.equal(await manager.validateChoice("claude", "claude-opus-5", "high"), null);
+      // Point 1: unknown full model id passes through so typed model names keep working.
+      assert.equal(await manager.validateChoice("claude", "claude-sonnet-4-5-20250929"), null);
+      assert.equal(await manager.validateChoice("claude", "claude-sonnet-4-5-20250929", "high"), null);
+      assert.match((await manager.validateChoice("claude", "claude-haiku-4-5-20251001", "high")) ?? "", /does not offer thinking level/i);
+      assert.equal(await manager.validateChoice("codex", "any-model", "high"), null);
+
+      // Runner persists and restores effort
+      writeExecutable(dir, "claude", "exit 0");
+      const runnerFile = path.join(dir, "agent.json");
+      const r1 = new AgentRunner(runnerFile, { env: { PATH: `${dir}:${process.env.PATH}` }, tmpDir: dir });
+      r1.choose("claude", "claude-opus-5", "high");
+      assert.equal(r1.status().effort, "high");
+      const r2 = new AgentRunner(runnerFile, { env: { PATH: `${dir}:${process.env.PATH}` }, tmpDir: dir });
+      assert.equal(r2.status().model, "claude-opus-5");
+      assert.equal(r2.status().effort, "high");
+
+      // acpDriver sets thought_level using the updated configOptions returned after changing the model (Point 2).
+      const setLog = path.join(dir, "acp-set.log");
+      fs.writeFileSync(
+        path.join(dir, "agy"),
+        `#!/usr/bin/env node
+const fs = require("node:fs");
+if (process.argv[2] === "--version") { console.log("1.6.4"); process.exit(0); }
+const cfgModelA = [
+  { id: "model", category: "model", type: "select", currentValue: "gemini-helium", options: [{ value: "gemini-helium", name: "Gemini Helium" }, { value: "gemini-4-hydrogen", name: "Gemini Hydrogen" }] },
+  { id: "thought_level", category: "thought_level", type: "select", currentValue: "low", options: [{ value: "low", name: "Low" }, { value: "high", name: "High" }] },
+];
+const cfgModelB = [
+  { id: "model", category: "model", type: "select", currentValue: "gemini-4-hydrogen", options: [{ value: "gemini-helium", name: "Gemini Helium" }, { value: "gemini-4-hydrogen", name: "Gemini Hydrogen" }] },
+  { id: "thought_level", category: "thought_level", type: "select", currentValue: "minimal", options: [{ value: "minimal", name: "Minimal" }, { value: "max", name: "Max" }] },
+];
+let buf = "";
+process.stdin.on("data", (d) => {
+  buf += d.toString();
+  const lines = buf.split("\\n"); buf = lines.pop();
+  for (const line of lines) {
+    if (!line.trim()) continue;
+    const msg = JSON.parse(line);
+    if (msg.method === "initialize") console.log(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: { protocolVersion: 1, agentCapabilities: { mcpCapabilities: { http: true } } } }));
+    else if (msg.method === "session/new") console.log(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: { sessionId: "s1", configOptions: cfgModelA } }));
+    else if (msg.method === "session/set_config_option") {
+      fs.appendFileSync(${JSON.stringify(setLog)}, JSON.stringify(msg.params) + "\\n");
+      const next = msg.params.configId === "model" && msg.params.value === "gemini-4-hydrogen" ? cfgModelB : cfgModelA;
+      console.log(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: { configOptions: next } }));
+    } else if (msg.method === "session/prompt") {
+      console.log(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: { stopReason: "end_turn" } }));
+    }
+  }
+});
+`,
+        { mode: 0o755 },
+      );
+      const outcome = await acpDriver.run(
+        {
+          agent: "agy",
+          prompt: "hi",
+          mcpUrl: "http://127.0.0.1:1/api/mcp",
+          scratch: dir,
+          model: "gemini-4-hydrogen",
+          effort: "max",
+          env: { PATH: `${dir}:${process.env.PATH}` },
+          timeoutMs: 5000,
+          killGraceMs: 500,
+          cancelWaitMs: 500,
+          idleTimeoutMs: 5000,
+        },
+        () => {},
+        new AbortController().signal,
+      );
+      assert.equal(outcome.ok, true, outcome.output);
+      const logged = fs.readFileSync(setLog, "utf8");
+      assert.match(logged, /"configId":"model","value":"gemini-4-hydrogen"/);
+      assert.match(logged, /"configId":"thought_level","value":"max"/);
+    });
+  });
+
+  it("reports checking: true in snapshot() while re-checking after sign-in exits", async () => {
+    await withTempDir(async (dir) => {
+      writeExecutable(dir, "codex", "exit 0");
+      let closeHandler: (() => void) | undefined;
+      let releaseRecheck!: (res: ProbeResult) => void;
+      let codexCalls = 0;
+      const manager = new ConnectionManager({
+        configFile: path.join(dir, "connections.json"),
+        env: { PATH: `${dir}:${process.env.PATH}` },
+        spawn: (() => {
+          const fake = {
+            pid: undefined,
+            exitCode: null,
+            signalCode: null,
+            once: (event: string, fn: () => void) => {
+              if (event === "close") closeHandler = fn;
+              return fake;
+            },
+            kill: () => true,
+          };
+          return fake;
+        }) as unknown as typeof import("node:child_process").spawn,
+        probe: (id) => {
+          if (id !== "codex") return Promise.resolve({ state: "not_installed", models: [] });
+          codexCalls += 1;
+          if (codexCalls === 1) return Promise.resolve({ state: "sign_in_needed", message: "Sign in to ChatGPT to continue.", models: [] });
+          return new Promise<ProbeResult>((resolve) => {
+            releaseRecheck = resolve;
+          });
+        },
+      });
+      await manager.list();
+      await manager.startSignIn("codex");
+      assert.ok(closeHandler);
+      closeHandler();
+
+      // Immediately after sign-in closes, snapshot() must show checking: true until the re-check completes.
+      const during = manager.snapshot().find((c) => c.id === "codex")!;
+      assert.equal(during.checking, true);
+      assert.equal(during.signingIn, undefined);
+
+      releaseRecheck({ state: "connected", message: "Signed in.", models: [] });
+      await new Promise((r) => setTimeout(r, 20));
+      const after = manager.snapshot().find((c) => c.id === "codex")!;
+      assert.equal(after.checking, undefined);
+      assert.equal(after.state, "connected");
     });
   });
 });

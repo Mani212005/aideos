@@ -30,7 +30,7 @@ export const claudeChatDriver: AgentDriver = {
   // Starts or continues the conversation and turns Claude's stream into run events.
   async run(options, onEvent, signal): Promise<RunOutcome> {
     if (signal.aborted) return { ok: false, stop: "cancelled", exitCode: null, output: "" };
-    const command = agentCommand("claude", options.prompt, { mcpUrl: options.mcpUrl, scratch: options.scratch, model: options.model });
+    const command = agentCommand("claude", options.prompt, { mcpUrl: options.mcpUrl, scratch: options.scratch, model: options.model, effort: options.effort });
     const session = options.conversation?.session;
     command.args.push("--output-format", "stream-json", "--verbose", "--include-partial-messages", "--setting-sources", "", "--disable-slash-commands", ...(session ? ["--resume", session] : []));
     command.env = { ...command.env, MAX_MCP_OUTPUT_TOKENS: TOOL_ANSWER_TOKENS, MCP_TOOL_TIMEOUT: TOOL_TIMEOUT_MS };

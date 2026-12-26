@@ -86,16 +86,42 @@ function mcpEntry(launch: AcpLaunch, mcpUrl: string, httpAdvertised: boolean): M
 // A new-session reply as agents send it: the stable fields plus the model list some agents add (Antigravity does).
 type SessionWithModels = NewSessionResponse & { models?: { availableModels?: Array<{ modelId?: string }> } | null };
 
-// Applies the owner's saved model when the session offers it, and returns a note when it cannot.
-async function applyModel(ctx: acp.ClientContext, session: SessionWithModels, model: string): Promise<string | null> {
+// Applies the owner's saved model when the session offers it, returning a note (if any) and the latest configOptions.
+async function applyModel(
+  ctx: acp.ClientContext,
+  session: SessionWithModels,
+  model: string,
+): Promise<{ note: string | null; configOptions: SessionWithModels["configOptions"] }> {
   const offered = session.models?.availableModels?.some((entry) => entry.modelId === model) ?? false;
   const option = (session.configOptions ?? []).find((entry) => entry.category === "model" && entry.type === "select" && configValues(entry).includes(model));
   try {
-    if (offered) await ctx.request("session/set_model", { sessionId: session.sessionId, modelId: model });
-    else if (option) await ctx.request("session/set_config_option", { sessionId: session.sessionId, configId: option.id, value: model });
-    else return `the model ${model} is not offered by this agent; its own default was used`;
+    if (offered) {
+      const res = (await ctx.request("session/set_model", { sessionId: session.sessionId, modelId: model })) as { configOptions?: SessionWithModels["configOptions"] } | undefined;
+      return { note: null, configOptions: res?.configOptions ?? session.configOptions };
+    }
+    if (option) {
+      const res = (await ctx.request("session/set_config_option", { sessionId: session.sessionId, configId: option.id, value: model })) as { configOptions?: SessionWithModels["configOptions"] } | undefined;
+      return { note: null, configOptions: res?.configOptions ?? session.configOptions };
+    }
+    return { note: `the model ${model} is not offered by this agent; its own default was used`, configOptions: session.configOptions };
   } catch (error) {
-    return `the model ${model} could not be set (${error instanceof Error ? error.message : String(error)}); the agent's own default was used`;
+    return { note: `the model ${model} could not be set (${error instanceof Error ? error.message : String(error)}); the agent's own default was used`, configOptions: session.configOptions };
+  }
+}
+
+// Applies the owner's saved thinking level via ACP `session/set_config_option` (`thought_level`), using the latest configOptions.
+async function applyEffort(
+  ctx: acp.ClientContext,
+  sessionId: string,
+  configOptions: SessionWithModels["configOptions"],
+  effort: string,
+): Promise<string | null> {
+  const option = (configOptions ?? []).find((entry) => entry.category === "thought_level" && entry.type === "select" && configValues(entry).includes(effort));
+  if (!option) return `the thinking level ${effort} is not offered by this agent; its own default was used`;
+  try {
+    await ctx.request("session/set_config_option", { sessionId, configId: option.id, value: effort });
+  } catch (error) {
+    return `the thinking level ${effort} could not be set (${error instanceof Error ? error.message : String(error)}); the agent's own default was used`;
   }
   return null;
 }
@@ -285,8 +311,14 @@ export const acpDriver: AgentDriver = {
             return { ok: false, stop: "error", exitCode: null, output: `${refused} (${error instanceof Error ? error.message : String(error)})` };
           }
         }
+        let currentOptions = session.configOptions;
         if (options.model) {
-          const note = await applyModel(ctx, session, options.model);
+          const applied = await applyModel(ctx, session, options.model);
+          currentOptions = applied.configOptions;
+          if (applied.note) onEvent({ type: "note", text: applied.note });
+        }
+        if (options.effort) {
+          const note = await applyEffort(ctx, session.sessionId, currentOptions, options.effort);
           if (note) onEvent({ type: "note", text: note });
         }
         // The first prompt is sent unchecked: the agent registers the session's MCP tools on its own and exposes no cheap signal

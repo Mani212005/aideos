@@ -47,6 +47,8 @@ export interface DriverRunOptions {
   /** An empty folder the run works in. */
   scratch: string;
   model?: string;
+  /** Thinking / reasoning effort level (checked against the probe's model.efforts); the agent's own default applies when omitted. */
+  effort?: string;
   /** For Claude: whether to keep API key environment variables ("key") or strip them for plan login ("plan", default). */
   claudeAuthMode?: ClaudeAuthMode;
   /** Set for a chat message: the agent's own session to continue, when it has one. */
