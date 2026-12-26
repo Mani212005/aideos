@@ -1,10 +1,11 @@
 /**
- * File Description: The words the owner reads about a maker: connected or not, what is left, and when an empty allowance is back.
- * Inputs and outputs: a connection -> a short plain text.
- * Used by: editor/src/components/team/Connect.tsx.
+ * File Description: The words the owner reads about a maker: connected or not, what is left, when an empty allowance is back, and which model with which thinking level works.
+ * Inputs and outputs: a connection or a seat -> a short plain text.
+ * Used by: editor/src/components/team/Connect.tsx, editor/src/components/team/SeatPicker.tsx.
  */
 
-import type { Connection } from "../../../../backend/agentRun/connectionTypes";
+import { CONNECTION_LABEL, type Connection } from "../../../../backend/agentRun/connectionTypes";
+import type { Seat } from "./SeatPicker";
 
 // Says when an allowance is back: the time, and the day when it is not today.
 function backAt(iso: string | undefined): string {
@@ -30,4 +31,26 @@ export function stateWords(connection: Connection): string {
     case "allowance_empty": return `Allowance empty, back ${backAt(connection.refillsAt)}`;
     case "problem": return connection.message ?? "Has a problem";
   }
+}
+
+/** Why a maker cannot work now, or null when it can. */
+export function whyNot(connection: Connection): string | null {
+  if (connection.checking) return "Looking...";
+  if (connection.state === "connected") return null;
+  if (connection.state === "allowance_empty") return `Back ${backAt(connection.refillsAt)}`;
+  return connection.state === "problem" ? "Has a problem" : connection.state === "not_installed" ? "Not on this Mac" : "Sign in needed";
+}
+
+/** A thinking level as a word. */
+export function effortWord(effort: string): string {
+  return effort === "xhigh" ? "Extra high" : effort.charAt(0).toUpperCase() + effort.slice(1);
+}
+
+/** Who sits in a seat, as short as it stays clear. */
+export function seatWords(seat: Seat, connections: Connection[]): { name: string; detail: string } {
+  const connection = connections.find(({ id }) => id === seat.agent);
+  const name = connection?.name ?? CONNECTION_LABEL[seat.agent];
+  const model = connection?.models.find(({ id }) => id === seat.model)?.name ?? seat.model;
+  // "Gemini Pro" beside "Gemini" says the maker twice.
+  return { name, detail: [model?.startsWith(`${name} `) ? model.slice(name.length + 1) : model, seat.effort && effortWord(seat.effort)].filter(Boolean).join(", ") };
 }
