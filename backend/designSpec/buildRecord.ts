@@ -12,7 +12,8 @@ import path from "node:path";
 import { resolvePackageDir, resolveRepoAssetPath } from "../videoPackageLoader";
 import { writeJsonAtomic } from "../fsAtomic";
 import { DOT_RESOURCES } from "../../src/dl/scene/rigs/registry";
-import { withoutGenerated } from "../defaultSoundtrack";
+import { withoutGenerated } from "../filmEdits";
+import { filmFilePath } from "../pipeline/filmStore";
 import type { Film } from "../../src/dl/schema";
 import { exhibitIdSchema } from "../../src/dl/scene/schema";
 import { exhibitFiles } from "../pictures/exhibits";
@@ -87,7 +88,7 @@ export function designInputHash(filmId: string): string {
     hash.update(`${file}:${fileDigest(path.join(pkg, file)) ?? "-"}\n`);
   }
   const baseFilm = path.join(pkg, "design/base-film.json");
-  const activeFilm = path.join(pkg, "film.json");
+  const activeFilm = filmFilePath(filmId);
   hash.update(`base-film:${fileDigest(baseFilm) ?? fileDigest(activeFilm) ?? "-"}\n`);
   type FilmInputs = {
     theme?: unknown;
