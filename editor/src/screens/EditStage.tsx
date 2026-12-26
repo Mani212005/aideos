@@ -427,6 +427,7 @@ export function EditStage({
         {!readOnly && selectedClipIds.length > 0 && !mixOpen && !reelOpen && !cinemaOpen ? (
           <aside className="w-[300px] shrink-0 overflow-y-auto border-l border-line bg-paper" aria-label="Clip">
             <ClipInspector
+              film={film}
               api={api}
               clipId={selectedClipIds[0]}
               fps={film.fps || DEFAULT_FPS}
