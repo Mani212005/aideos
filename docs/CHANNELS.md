@@ -35,7 +35,7 @@ A channel allows the tested style recipes whose lens is in its `allowedLenses` (
 `visual.defaultRecipe` names the one a film is proposed with when none is given. Without a saved default, a film is
 proposed the first allowed recipe in the direction of the channel's lens (`live-stage` is canvas, so an older
 `multi-style-lab` profile gets `canvas-smooth-dark`). See
-[Film approval](PRODUCTION_PIPELINE.md#film-approval-channel-style-and-music).
+[Film approval](MAKING_FILMS.md#approval).
 
 A channel that allows none of the tested recipes (for example `watercolor-horror`, whose lenses are `painters-desk` and
 `darkroom`) stays usable: `aideos approval propose <film> --channel <slug>` proposes the **legacy channel default**, a

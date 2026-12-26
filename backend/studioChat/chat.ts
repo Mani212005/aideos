@@ -11,13 +11,13 @@ import path from "node:path";
 import { agentRunner, type AgentRunner, type RunConversation, type RunResult } from "../agentRun/runner";
 import { RUN_AGENT_LABEL, type RunAgent } from "../agentRun/agents";
 import type { RunEvent } from "../agentRun/driver";
-import { readFilm, readStoredFilm, writeFilm } from "../pipeline/filmStore";
+import { readFilm, readStoredFilm, undoFilm, type StoredFilm } from "../pipeline/filmStore";
 import { buildSvgSources } from "../scene/buildSvgSources";
 import { getVideosDir } from "../videoPackageLoader";
 import { describeChange } from "./changes";
 import { chatPrompt } from "./prompt";
-import { changedDrawings, forgetChat, readConversation, readSnapshot, restoreDesign, savePicture, takeSnapshot, writeConversation } from "./store";
-import type { ChatMessage, ChatMoment, ChatPicture, ChatView } from "./types";
+import { changedDrawings, forgetChat, readConversation, readDrawings, readSnapshot, restoreDesign, savePicture, takeSnapshot, writeConversation } from "./store";
+import type { ChatChange, ChatMessage, ChatMoment, ChatPicture, ChatView } from "./types";
 
 /** What the owner sends. */
 export interface NewMessage {
@@ -69,6 +69,10 @@ interface Live {
   /** Revision of the film after the agent's last own write; another one means the owner edited meanwhile. */
   agentRev: string | null;
   ownerEdited: boolean;
+  /** The film and its drawings when the agent's present tool call began. */
+  before?: { stored: StoredFilm; drawings: Map<string, string> };
+  /** What each tool call changed, for when the owner edited the film meanwhile: comparing the whole film would call their edit the agent's. */
+  steps: Array<Omit<ChatChange, "afterRev">>;
 }
 
 let live: Live | null = null;
@@ -100,6 +104,18 @@ function findChange(filmId: string, messageId: string): ChatMessage["change"] {
   return change ? { ...change, afterRev: now.rev } : undefined;
 }
 
+// What the agent's own tool calls changed, as one change that a plain Undo can no longer take back; undefined when they changed nothing.
+function ownChange(steps: Live["steps"]): ChatMessage["change"] {
+  if (steps.length === 0) return undefined;
+  const titles = [...new Set(steps.map((step) => step.title))];
+  return {
+    title: titles.map((title, index) => (index === 0 ? title : title.charAt(0).toLowerCase() + title.slice(1))).join(", "),
+    fromSec: Math.min(...steps.map((step) => step.fromSec)),
+    toSec: Math.max(...steps.map((step) => step.toSec)),
+    afterRev: "",
+  };
+}
+
 // Hands a message to the agent. False when no agent can take it.
 function enqueue(filmId: string, messageId: string, runner: AgentRunner): boolean {
   const conversationRun: RunConversation = {
@@ -111,7 +127,7 @@ function enqueue(filmId: string, messageId: string, runner: AgentRunner): boolea
       if (!message || !stored) throw new Error("the film or the message is gone");
       takeSnapshot(filmId, messageId);
       const session = conversation.session?.agent === agent ? conversation.session.id : undefined;
-      live = { filmId, messageId, doing: "Thinking", said: "", agentRev: stored.rev, ownerEdited: false };
+      live = { filmId, messageId, doing: "Thinking", said: "", agentRev: stored.rev, ownerEdited: false, steps: [] };
       update(filmId, messageId, { state: "working", startedAt: new Date().toISOString(), agentLabel: RUN_AGENT_LABEL[agent] });
       return { prompt: chatPrompt(stored.film, message, conversation.messages.slice(0, index), session !== undefined), folder: agentFolder(filmId), session };
     },
@@ -141,6 +157,8 @@ function finish(filmId: string, messageId: string, runner: AgentRunner, result: 
   const run = live?.messageId === messageId ? live : null;
   live = null;
   try {
+    // An edit made after the last tool call is the owner's too.
+    if (run && readStoredFilm(filmId)?.rev !== run.agentRev) run.ownerEdited = true;
     const conversation = readConversation(filmId);
     const message = conversation.messages.find((one) => one.id === messageId);
     if (!message) return;
@@ -152,14 +170,14 @@ function finish(filmId: string, messageId: string, runner: AgentRunner, result: 
       writeConversation(filmId, conversation);
       if (enqueue(filmId, messageId, runner)) return;
     }
-    const agent = runner.chosen()?.agent;
+    const agent = runner.chatAgent()?.agent;
     if (run?.session && agent) conversation.session = { agent: agent as RunAgent, id: run.session };
-    const change = message.startedAt ? findChange(filmId, messageId) : undefined;
+    const change = run?.ownerEdited ? ownChange(run.steps) : message.startedAt ? findChange(filmId, messageId) : undefined;
     Object.assign(message, {
       state: result.cancelled ? "stopped" : result.ok ? "answered" : "failed",
       endedAt: result.endedAt,
       ...(result.ok ? { answer: (answer || run?.said || "").trim() } : {}),
-      ...(change ? { change: { ...change, ...(run?.ownerEdited ? { afterRev: "" } : {}) } } : {}),
+      ...(change ? { change } : {}),
       ...(!result.ok && !result.cancelled ? { error: result.hint ?? result.summary } : {}),
     } satisfies Partial<ChatMessage>);
     writeConversation(filmId, conversation);
@@ -171,9 +189,18 @@ function finish(filmId: string, messageId: string, runner: AgentRunner, result: 
 /** Notes which film writes are the agent's own: called around each of its tool calls, so an edit the owner made in between is seen. */
 export function watchFilm(filmId: string, moment: "before" | "after"): void {
   if (live?.filmId !== filmId) return;
-  const rev = readStoredFilm(filmId)?.rev ?? null;
-  if (moment === "before" && rev !== live.agentRev) live.ownerEdited = true;
-  live.agentRev = rev;
+  const stored = readStoredFilm(filmId);
+  if (moment === "before") {
+    if (stored?.rev !== live.agentRev) live.ownerEdited = true;
+    live.before = stored ? { stored, drawings: readDrawings(filmId) } : undefined;
+  } else if (stored && live.before) {
+    const { before } = live;
+    const now = readDrawings(filmId);
+    const redrawn = [...new Set([...before.drawings.keys(), ...now.keys()])].filter((name) => before.drawings.get(name) !== now.get(name));
+    const step = stored.rev === before.stored.rev && redrawn.length === 0 ? null : describeChange(before.stored.film, stored.film, redrawn);
+    if (step) live.steps.push(step);
+  }
+  live.agentRev = stored?.rev ?? null;
 }
 
 /** The message being worked on in a film, for the tools that need its pictures or put a question to the owner. */
@@ -238,7 +265,7 @@ export function resendMessage(filmId: string, messageId: string, agent: AgentRun
 
 // The runner, when an agent is there to take a message.
 function ready(runner: AgentRunner): AgentRunner {
-  if (runner.chosen()) return runner;
+  if (runner.chatAgent()) return runner;
   throw new ChatRefusal(409, runner.installed().length ? "No agent is chosen. Choose one at the top of this panel." : "Claude Code is not installed on this Mac. Install it from claude.com/claude-code, sign in once, then send this again.");
 }
 
@@ -265,7 +292,7 @@ export function undoMessage(filmId: string, messageId: string): void {
   // A changed drawing leaves the film's revision as it was, so later messages are asked too.
   const changedLater = messages.slice(at + 1).some((one) => one.change && !one.change.undone);
   if (changedLater || now.rev !== message.change.afterRev) throw new ChatRefusal(409, "The film was changed again after this, and undoing it here would lose that. Undo the later change first, or use the Undo arrow at the top.");
-  if (now.rev !== before.rev) writeFilm(filmId, before.film, { owner: true, baseRev: now.rev });
+  if (now.rev !== before.rev) undoFilm(filmId, before, now.rev);
   restoreDesign(filmId, before);
   buildSvgSources();
   update(filmId, messageId, { change: { ...message.change, undone: true } });

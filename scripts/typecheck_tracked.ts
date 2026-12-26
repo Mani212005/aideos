@@ -4,13 +4,11 @@
  * Used by: npm run lint, npm run typecheck, the "tsc root" step of scripts/ci.ts (so the static CI job and the release), scripts/typecheck_tracked.test.ts.
  */
 
-import { REPO_ROOT as repositoryRoot } from "../backend/paths";
+import { REPO_ROOT } from "../backend/paths";
 
 import { execFileSyncBounded } from "../backend/proc";
 import path from "node:path";
 import ts from "typescript";
-
-const ROOT = repositoryRoot;
 
 /** Normalizes a path to the absolute forward-slash form the TypeScript API reports file names in. */
 function normalize(file: string): string {
@@ -33,7 +31,7 @@ export function onlyTracked(files: readonly string[], tracked: ReadonlySet<strin
 }
 
 /** Type-checks the tracked part of the project at `root` and returns the formatted diagnostics (empty when clean). */
-export function typecheckTracked(root: string = ROOT): { errors: number; output: string; checked: number } {
+export function typecheckTracked(root: string = REPO_ROOT): { errors: number; output: string; checked: number } {
   const configPath = path.join(root, "tsconfig.json");
   const read = ts.readConfigFile(configPath, ts.sys.readFile);
   if (read.error) return { errors: 1, output: ts.formatDiagnostic(read.error, host(root)), checked: 0 };

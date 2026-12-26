@@ -18,16 +18,11 @@ export interface RenderCommand {
   command: string;
   args: string[];
   cwd: string;
-  env?: NodeJS.ProcessEnv;
 }
 
 export interface RenderProcessDeps {
-  spawn?: typeof spawn;
   statfs?: (p: string) => { bavail: number | bigint; bsize: number | bigint };
-  pollIntervalMs?: number;
   killGraceMs?: number;
-  killProcess?: (child: ReturnType<typeof spawn>) => void;
-  forceKillProcess?: (child: ReturnType<typeof spawn>) => void;
 }
 
 /** Signals the entire renderer tree, including browser and encoder descendants. */
@@ -58,7 +53,6 @@ export async function runRenderCommand(
     forceSignal?: AbortSignal;
     onOutput?: (text: string) => void;
     onStdout?: (text: string) => void;
-    requireOutput?: boolean;
   } = {},
   deps: RenderProcessDeps = {},
 ): Promise<void> {
@@ -74,8 +68,7 @@ export async function runRenderCommand(
   /** Stops a running tree once and escalates if graceful cancellation is ignored. */
   const stop = (): void => {
     if (!child || grace || forced) return;
-    if (deps.killProcess) deps.killProcess(child as ReturnType<typeof spawn>);
-    else signalTree(child, "SIGTERM");
+    signalTree(child, "SIGTERM");
     grace = setTimeout(() => {
       if (child) signalTree(child, "SIGKILL");
     }, deps.killGraceMs ?? 5000);
@@ -83,20 +76,16 @@ export async function runRenderCommand(
   /** Immediately kills the process tree for server shutdown. */
   const forceStop = (): void => {
     forced = true;
-    if (!child) return;
-    if (deps.forceKillProcess)
-      deps.forceKillProcess(child as ReturnType<typeof spawn>);
-    else signalTree(child, "SIGKILL");
+    if (child) signalTree(child, "SIGKILL");
   };
 
   try {
-    child = (deps.spawn ?? spawn)(command.command, command.args, {
+    child = spawn(command.command, command.args, {
       cwd: command.cwd,
       stdio: ["ignore", "pipe", "pipe"],
       detached: process.platform !== "win32",
       env: {
         ...environment,
-        ...command.env,
         TMPDIR: temp,
         TMP: temp,
         TEMP: temp,
@@ -125,7 +114,7 @@ export async function runRenderCommand(
         );
         stop();
       }
-    }, deps.pollIntervalMs ?? 3000);
+    }, 3000);
     let tail = "";
     /** Retains diagnostics and forwards real renderer output. */
     const observe = (chunk: Buffer): void => {
@@ -150,7 +139,7 @@ export async function runRenderCommand(
       throw new Error(
         `Render subprocess exited with code ${code}: ${tail.trim()}`,
       );
-    if (options.requireOutput !== false && !fs.existsSync(outPath))
+    if (!fs.existsSync(outPath))
       throw new Error(`Render failed to create output file at ${outPath}`);
   } finally {
     options.signal?.removeEventListener("abort", stop);

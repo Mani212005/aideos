@@ -59,7 +59,7 @@ export function prepareStageFacts(scene: Scene, width: number, height: number, s
     const actorMeshes = Object.values(art.parts.meshes), propMeshes = Object.values(prop.meshes);
     // The numerical critique is only read by facts consumers, so the stage timeline does not pay for it.
     let numerical: ReturnType<typeof critiquePerformance> | undefined;
-    return { p, actor: resolvedActor, character, evaluate, art, prop, placement, actorMeshes, propMeshes, palette: declaredMaterialPalette(resolvedActor, propCast.asset), get numerical() { return (numerical ??= critiquePerformance(rig, p.data, evaluate, p.decisive.frame)); } };
+    return { p, actor: resolvedActor, character, evaluate, art, prop, placement, actorMeshes, propMeshes, palette: declaredMaterialPalette(character, propCast.asset), get numerical() { return (numerical ??= critiquePerformance(rig, p.data, evaluate, p.decisive.frame)); } };
   });
   // Applies every private pose before measuring, so all characters share the same depth query.
   const at = (frame: number, depth: false | "prop" | "all" = false, includeMotionSignature = false) => {

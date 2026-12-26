@@ -348,7 +348,7 @@ function Studio({ stage, setStage }: { stage: View | null; setStage: (view: View
                 }}
                 title={readOnly ? "Agent" : chatHidden ? `Talk to ${name}` : `Hide ${name}`}
               >
-                <span aria-hidden className={cn("h-2 w-2 rounded-full", readOnly || !agent.status?.agent ? "bg-ink-mute" : agent.status.running ? "animate-pulse bg-info" : "bg-success")} />
+                <span aria-hidden className={cn("h-2 w-2 rounded-full", readOnly || !agent.status?.chatAgent ? "bg-ink-mute" : agent.status.running ? "animate-pulse bg-info" : "bg-success")} />
                 <span>{name}</span>
               </Button>
 

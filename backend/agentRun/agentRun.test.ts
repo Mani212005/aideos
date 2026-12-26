@@ -21,6 +21,7 @@ import { resolveFilmFile } from "../mcp/designTools";
 import { agentCommand, installedAgents, runFailureHint } from "./agents";
 import { acpLaunchFor } from "./launchTable";
 import { handleMcpRequest } from "./mcpRoute";
+import { filmGuide } from "../filmGuide";
 import { runTaskPrompt } from "./prompt";
 import { AgentRunner } from "./runner";
 
@@ -379,10 +380,11 @@ test("AgentRun: a free-tier refusal and a spent usage limit are explained, an un
   assert.equal(runFailureHint("opencode", "some unrelated crash", undefined), null);
 });
 
-test("AgentRun: task prompts map shell steps onto the aideos tools", () => {
+test("AgentRun: task prompts map shell steps onto the aideos tools and carry the film guide", () => {
   const p = runTaskPrompt("t-9", "Run `aideos design build demo` until PASS.");
   assert.match(p, /task t-9/);
   assert.match(p, /aideos_design_build/);
+  assert.ok(p.includes(filmGuide()), "studio-run task prompt carries the film guide text");
   assert.match(p, /Run `aideos design build demo` until PASS\.$/);
 });
 

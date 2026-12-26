@@ -10,6 +10,7 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import { narrationCheckStatus } from "../narrationCheckStatus";
 import { checkView, type CheckView } from "./checkView";
 import {
   classifyFilmEdit,
@@ -106,10 +107,11 @@ export function filmEditState(pkgDir: string): FilmEditState {
   return classifyFilmEdit(readAcceptance(pkgDir).toolWrites, hashFileOrNull(path.join(pkgDir, "film.json")));
 }
 
-// The Check lens view (state, six gates, score against the bar) of the film that would be exported in one format.
+// The Check lens view (state, six gates, advisory judge status) of the film that would be exported in one format.
 export function acceptanceCheck(pkgDir: string, format: AcceptanceFormat, currentFilmHash: string | null): CheckView {
   const file = readAcceptance(pkgDir);
-  return checkView(file.formats[format] ?? null, currentFilmHash);
+  const voice = narrationCheckStatus(pkgDir);
+  return { ...checkView(file.formats[format] ?? null, currentFilmHash), ...(voice ? { voice } : {}) };
 }
 
 // The Check lens view of the exact serialized film supplied by the Check lens, independent of film.json on disk.

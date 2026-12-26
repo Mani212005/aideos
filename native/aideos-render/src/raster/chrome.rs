@@ -1,4 +1,4 @@
-//! File Description: Draws the film chrome of the overlay: the chapter rail (Film.tsx `Rail`), the kinetic captions (KineticSubtitles.tsx: a blurred-backdrop card with word karaoke, glow and the active word's spring settle) and the like-and-subscribe end card (EndCard.tsx: the dim, the staggered entrances, the chips and the subscribe press). Geometry comes from the IR's per-format placement and layout; the end card's surface, hairline and muted colours come from the IR when it carries them and are otherwise derived from its colours, as documented in docs/NATIVE_RENDERER.md.
+//! File Description: Draws the film chrome of the overlay: the chapter rail (Film.tsx `Rail`), the kinetic captions (KineticSubtitles.tsx: a blurred-backdrop card with word karaoke, glow and the active word's spring settle) and the like-and-subscribe end card (EndCard.tsx: the dim, the staggered entrances, the chips and the subscribe press). Geometry comes from the IR's per-format placement and layout; the end card's surface, hairline and muted colours come from the IR when it carries them and are otherwise derived from its colours.
 //! Inputs and outputs: a canvas, the overlay context and a rail, captions or end card node -> pixels on the canvas; a captions node at a frame -> its card layout (the drawn card rectangle and phrase) and its words' widths, for the Studio preview.
 //! Used by: crate::raster (overlay drawing, caption cards and caption word widths).
 
@@ -774,7 +774,7 @@ pub fn draw_end_card(canvas: &Canvas, ctx: &OverlayCtx, node: &EndCardNode) {
     let ink = ir_color(&node.ink);
     let accent = ir_color(&node.fill);
     let canvas_rgb = Rgba { a: 1.0, ..dim };
-    // The IR's explicit colours, else derived from the dim and ink: see docs/NATIVE_RENDERER.md.
+    // The IR's explicit colours, else derived from the dim and ink.
     let surface = node.surface.as_deref().map_or_else(|| mix(canvas_rgb, ink, 0.06), ir_color);
     let hairline = node.hairline.as_deref().map_or(Rgba { a: 0.12, ..ink }, ir_color);
     let muted = node.muted.as_deref().map_or(Rgba { a: 0.6, ..ink }, ir_color);

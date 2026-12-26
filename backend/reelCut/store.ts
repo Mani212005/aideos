@@ -1,7 +1,7 @@
 /**
  * File Description: Persists derived reel films and resolves each delivery's film, words, look-plan provenance and source identity.
  * Inputs and outputs: package slug and derived Film -> reel manifest, generated shadow and checked delivery inputs with plan provenance.
- * Used by: reel build, production rendering, deterministic review, Gemini facts and all-check.
+ * Used by: reel build, production rendering, deterministic review and all-check.
  */
 import fs from "node:fs";
 import { prepareSoundtrack } from "../soundtrack";
@@ -9,6 +9,7 @@ import path from "node:path";
 import { parseFilm, type Film } from "../../src/dl/schema";
 import { resolvePackageDir } from "../videoPackageLoader";
 import { DELIVERY_CONFIG, deliveryTimeline, type DeliveryConfig, type DeliveryFormat } from "../../src/dl/delivery";
+import { filmFileRevision, replaceFilmFile } from "../pipeline/filmStore";
 import { FILMS_DIR, filmModule } from "../pipeline/generatedFiles";
 import { ProductionError } from "../pipeline/types";
 import { parseReelBudget, type ReelBudget } from "./schema";
@@ -31,13 +32,19 @@ export function reelSourceFingerprint(slug: string): string {
   return reelSourceFingerprintForDir(resolvePackageDir(slug));
 }
 
-// Writes only the derived reel manifest and shadow, without mutating the long owner record.
-export function writeReelFilm(slug: string, film: Film): Film {
+// Reads the derived reel film with the revision of its file, or null when the package has none.
+export function readStoredReel(slug: string): { film: Film; rev: string } | null {
+  const file = path.join(resolvePackageDir(slug), "reel/film.json"), rev = filmFileRevision(file);
+  return rev === null ? null : { film: parseFilm(JSON.parse(fs.readFileSync(file, "utf8"))), rev };
+}
+
+// Writes only the derived reel manifest and shadow, without mutating the long owner record. With `baseRev`, a Short that has changed since is not overwritten.
+export function writeReelFilm(slug: string, film: Film, baseRev?: string): Film {
   const validated = parseFilm(prepareSoundtrack(parseFilm(film)));
   if (validated.id !== slug) throw new Error(`reel film id must be ${slug}`);
   const dir = path.join(resolvePackageDir(slug), "reel");
-  fs.mkdirSync(dir, { recursive: true });
-  fs.writeFileSync(path.join(dir, "film.json"), JSON.stringify(validated, null, 2) + "\n");
+  const file = path.join(dir, "film.json");
+  replaceFilmFile(file, JSON.stringify(validated, null, 2) + "\n", baseRev ?? filmFileRevision(file), { name: `the Short of ${slug}` });
   fs.mkdirSync(FILMS_DIR, { recursive: true });
   fs.writeFileSync(path.join(FILMS_DIR, `${slug}.reel.ts`), filmModule(validated));
   return validated;
@@ -58,7 +65,7 @@ export function formatInputs(slug: string, format: DeliveryFormat): { film: stri
     };
   }
   const identity = Boolean(long && deliveryTimeline(long, "reel").totalFrames / long.fps <= DELIVERY_CONFIG.reel.maxSec);
-  if (identity && !long?.soundtrack?.defaultScore) {
+  if (identity && !long?.soundtrack?.defaultScore && !long?.beatTiming) {
     return {
       film: longFile,
       words: path.join(pkg, "voiceover_words.json"),
@@ -88,12 +95,12 @@ export function assertReelCap(film: Film, stage: "reel" | "render" = "reel", con
   throw new ProductionError(stage, `reel runs ${totalSec.toFixed(3)} s (story ${storySec.toFixed(3)} s + end card ${(totalSec - storySec).toFixed(3)} s), ${(totalSec - config.reel.maxSec).toFixed(3)} s over the ${config.reel.maxSec.toFixed(1)} s cap; shorten ${longest}`);
 }
 
-// Checks a derived reel is current before any expensive renderer starts; short films reuse the long.
+// Checks a derived reel is current before any expensive renderer starts. Short films reuse the long, except when their score or their cuts on the beat depend on the length of the end card.
 export function reelForRender(slug: string): Film {
   if (cinemaInputs(slug, "reel").independent) throw new ProductionError("render", "Independent Cinema reel requires aideos film --final-export");
   const pkg = resolvePackageDir(slug);
   const long = parseFilm(JSON.parse(fs.readFileSync(path.join(pkg, "film.json"), "utf8")));
-  if (deliveryTimeline(long, "reel").totalFrames / long.fps <= DELIVERY_CONFIG.reel.maxSec && !long.soundtrack?.defaultScore) return long;
+  if (deliveryTimeline(long, "reel").totalFrames / long.fps <= DELIVERY_CONFIG.reel.maxSec && !long.soundtrack?.defaultScore && !long.beatTiming) return long;
   const statusFile = path.join(pkg, "reel/status.json");
   const status: unknown = fs.existsSync(statusFile) ? JSON.parse(fs.readFileSync(statusFile, "utf8")) : null;
   if (!status || typeof status !== "object" || !("state" in status) || status.state !== "passed" ||

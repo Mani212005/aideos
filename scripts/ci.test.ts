@@ -252,16 +252,10 @@ test("every apt install in the workflows goes through the setup-apt action, whic
   const attempts = script.match(/for\s+\w+\s+in\s+([\d\s]+)/)?.[1].trim().split(/\s+/).length ?? 3;
   const backoffMatch = script.match(/(?:attempt\s*\*\s*(\d+)|(\d+)\s*\*\s*attempt)/);
   let maxBackoffSleep = 0;
-  if (backoffMatch) {
-    const multiplier = Number(backoffMatch[1] ?? backoffMatch[2]);
-    for (let attempt = 1; attempt < attempts; attempt++) {
-      maxBackoffSleep += attempt * multiplier;
-    }
-  } else {
-    const fixedSleepMatch = script.match(/sleep\s+(\d+)/);
-    if (fixedSleepMatch) {
-      maxBackoffSleep = (attempts - 1) * Number(fixedSleepMatch[1]);
-    }
+  assert.ok(backoffMatch, "the setup-apt action must back off longer after each attempt");
+  const multiplier = Number(backoffMatch[1] ?? backoffMatch[2]);
+  for (let attempt = 1; attempt < attempts; attempt++) {
+    maxBackoffSleep += attempt * multiplier;
   }
   const sumCommandTimeouts = commandTimeouts.reduce((sum, t) => sum + t, 0);
   // The tightest step timeout among the callers is the budget the worst case has to fit in.

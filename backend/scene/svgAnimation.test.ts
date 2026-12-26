@@ -22,7 +22,6 @@ import {
 } from "../../src/dl/scene/svgAnimation";
 import {
   collectSvgElementIds,
-  findSvgNodeById,
   parseSvgDocument,
   parseViewBox,
 } from "../../src/dl/scene/svgDocument";
@@ -57,8 +56,8 @@ test("A-1: parseSvgDocument builds an addressable tree and rejects malformed mar
     assert.ok(ids.includes(expected), `Document must declare id "${expected}"`);
   }
 
-  const node = findSvgNodeById(doc, "node-model");
-  assert.ok(node, "findSvgNodeById must resolve a declared id");
+  const node = doc.children.find((child) => child.attrs.id === "node-model");
+  assert.ok(node, "the tree must hold the declared id");
   assert.equal(node!.tag, "g");
   assert.equal(node!.children[0].tag, "rect");
   assert.equal(node!.children[1].text, "model");
