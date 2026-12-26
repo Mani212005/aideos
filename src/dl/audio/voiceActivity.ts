@@ -5,7 +5,7 @@
  */
 
 // Narration level at or below which a 10 ms frame is silent; the single speech floor for the mixer and the checker.
-export const SPEECH_FLOOR_DB = -40;
+const SPEECH_FLOOR_DB = -40;
 // Length of one narration activity frame in seconds.
 export const ACTIVITY_FRAME_SEC = 0.01;
 // Silence shorter than this is a pause inside a phrase (music stays down); silence this long or longer is a gap (music may rise).
