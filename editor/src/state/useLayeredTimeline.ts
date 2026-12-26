@@ -51,12 +51,9 @@ export interface LayeredTimelineApi {
   moveClip: (clipId: string, positionSec: number, targetLayerId?: string) => boolean;
   moveClips: (clipIds: string[], deltaSec: number) => boolean;
   trimClip: (clipId: string, edge: "left" | "right", deltaSec: number, ripple?: boolean) => boolean;
-  rippleTrimClip: (clipId: string, edge: "left" | "right", deltaSec: number) => boolean;
   splitClip: (clipId: string, atSec: number) => boolean;
   removeClip: (clipId: string, deleteLinked?: boolean, ripple?: boolean) => boolean;
   removeClips: (clipIds: string[], ripple?: boolean) => boolean;
-  rippleRemoveClip: (clipId: string, deleteLinked?: boolean) => boolean;
-  rippleRemoveClips: (clipIds: string[]) => boolean;
   unlinkClip: (clipId: string) => boolean;
   setClipVolume: (clipId: string, volume: number) => boolean;
   importAsset: (asset: MediaAssetInput, positionSec: number, layerId?: string) => boolean;
@@ -172,13 +169,6 @@ export function useLayeredTimeline({ film, commit, onReject }: UseLayeredTimelin
     [apply, layered],
   );
 
-  // Trims a clip edge in ripple mode to automatically shift adjacent clips.
-  const rippleTrimClip = useCallback(
-    (clipId: string, edge: "left" | "right", deltaSec: number) =>
-      trimClip(clipId, edge, deltaSec, true),
-    [trimClip],
-  );
-
   const splitClip = useCallback(
     (clipId: string, atSec: number) =>
       apply(`Split ${clipId}`, () => splitLayerClipAtTime(layered, clipId, atSec)),
@@ -195,12 +185,6 @@ export function useLayeredTimeline({ film, commit, onReject }: UseLayeredTimelin
             : deleteLayerClip(layered, clipId, { deleteLinked }),
       ),
     [apply, layered],
-  );
-
-  // Removes a clip and ripples following clips to close gaps.
-  const rippleRemoveClip = useCallback(
-    (clipId: string, deleteLinked = true) => removeClip(clipId, deleteLinked, true),
-    [removeClip],
   );
 
   const removeClips = useCallback(
@@ -227,12 +211,6 @@ export function useLayeredTimeline({ film, commit, onReject }: UseLayeredTimelin
       );
     },
     [apply, layered, removeClip],
-  );
-
-  // Removes multiple clips and ripples following clips to close gaps.
-  const rippleRemoveClips = useCallback(
-    (clipIds: string[]) => removeClips(clipIds, true),
-    [removeClips],
   );
 
   const unlinkClip = useCallback(
@@ -300,12 +278,9 @@ export function useLayeredTimeline({ film, commit, onReject }: UseLayeredTimelin
     moveClip,
     moveClips,
     trimClip,
-    rippleTrimClip,
     splitClip,
     removeClip,
     removeClips,
-    rippleRemoveClip,
-    rippleRemoveClips,
     unlinkClip,
     setClipVolume,
     importAsset,

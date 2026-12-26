@@ -46,11 +46,7 @@ export function ToolbarGroup({ className, children, ...rest }: ToolbarGroupProps
   );
 }
 
-export interface ToolbarDividerProps {
-  className?: string;
-}
-
 /** Hairline vertical seam between toolbar clusters. */
-export function ToolbarDivider({ className }: ToolbarDividerProps) {
-  return <div aria-hidden className={cn("h-6 w-px shrink-0 bg-line", className)} />;
+export function ToolbarDivider() {
+  return <div aria-hidden className="h-6 w-px shrink-0 bg-line" />;
 }

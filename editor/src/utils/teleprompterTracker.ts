@@ -10,7 +10,6 @@ import type { TeleprompterLine } from "./voiceBoothSplitter";
 export interface TeleprompterToken {
   globalIndex: number;
   lineIndex: number;
-  wordIndexInLine: number;
   display: string;
   normalized: string;
 }
@@ -41,7 +40,6 @@ export function tokenizeDeck(lines: readonly TeleprompterLine[]): TeleprompterTo
       tokens.push({
         globalIndex,
         lineIndex,
-        wordIndexInLine,
         display,
         normalized: normalizeSpokenWord(display),
       });
