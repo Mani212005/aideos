@@ -21,7 +21,9 @@ import { TimelineTransactionManager } from "./updates";
 import { validateLayeredFilm } from "../../src/dl/validateLayeredFilm";
 import type { LayeredFilm } from "../../src/dl/layeredSchema";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
+import { encodeWav } from "../pcm";
 
 function createMockAudioFilm(): LayeredFilm {
   return {
@@ -187,15 +189,22 @@ test("L4-3 & L4-4: Close-gap shifts following audio AND dependent animation/subt
   assert.doesNotThrow(() => validateLayeredFilm(closedFilm));
 });
 
-test("L4-6: Waveform extraction produces normalized amplitude peaks", () => {
-  const fixtureAudio = path.resolve(__dirname, "../../test_fixtures/test_audio.wav");
-  const sampleAudio = fs.existsSync(fixtureAudio)
-    ? fixtureAudio
-    : path.resolve(__dirname, "../../public/voiceover.wav");
-  const waveData = extractAudioPeaks(sampleAudio, 50);
-  assert.equal(waveData.peaks.length, 50);
-  for (const p of waveData.peaks) {
-    assert.ok(p >= 0 && p <= 1.0, `Peak ${p} must be normalized in [0, 1]`);
+test("L4-6: Waveform extraction reads the real amplitude of a known tone", () => {
+  // One second of a 440 Hz tone at half scale: every peak bucket spans several cycles, so each one reads 0.5.
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "aideos-peaks-tone-"));
+  try {
+    const sampleRate = 48000;
+    const tone = Float32Array.from({ length: sampleRate }, (_, i) => 0.5 * Math.sin((2 * Math.PI * 440 * i) / sampleRate));
+    const file = path.join(dir, "tone.wav");
+    fs.writeFileSync(file, encodeWav(tone, sampleRate));
+    const waveData = extractAudioPeaks(file, 50);
+    assert.equal(waveData.peaks.length, 50);
+    assert.ok(Math.abs(waveData.durationSec - 1) < 0.01, `duration ${waveData.durationSec}`);
+    for (const p of waveData.peaks) {
+      assert.ok(Math.abs(p - 0.5) <= 0.02, `Peak ${p} must read the tone's 0.5 amplitude`);
+    }
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
   }
 });
 

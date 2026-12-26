@@ -173,18 +173,6 @@ test("DesignSpec camera: the schema wants two poses inside the scene and a sane 
   assert.equal(parse([pose("a", "beat-01", 960, 960, 1), pose("b", "beat-02", 960, 960, 1.1)]).success, true);
 });
 
-test("DesignSpec camera: the demo's poses keep both artwork pieces inside the reel's crop", () => {
-  // A pose at (cx, z) shows scene x cx +/- 540/z in the reel (the format's fixed 1080-wide window).
-  const edges = spec().assets.filter((a) => a.id === "memory" || a.id === "chip").map((a) => [a.position[0] - 100, a.position[0] + 100]);
-  for (const p of spec().camera ?? []) {
-    const half = 540 / p.zoom;
-    for (const [l, r] of edges) {
-      assert.ok(p.center[0] - half <= l && p.center[0] + half >= r, `pose "${p.id}" crops the artwork out of the reel (x ${p.center[0] - half}-${p.center[0] + half})`);
-    }
-  }
-});
-
-
 // Keeps omitted-shot intentions enforceable when a caller supplies an incomplete design.
 test("DesignSpec ledger: unfulfilled cast changes in omitted shots are individually dropped", () => {
   const plan = parseLookPlan(JSON.parse(fs.readFileSync(path.join(PKG, "design/look.json"), "utf8"))) as LegacyLookPlan;

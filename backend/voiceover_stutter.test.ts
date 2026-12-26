@@ -290,10 +290,9 @@ test("normalizePeak: reaches the target peak and never exceeds full scale", () =
   let peak = 0;
   for (const s of loud) peak = Math.max(peak, Math.abs(s));
   assert.ok(Math.abs(peak - 0.89) < 1e-6, `Expected a 0.89 peak, got ${peak}`);
-  assert.ok(peak < 1, "Normalized audio must keep headroom below full scale");
 
   const silent = normalizePeak(new Float32Array(10), 0.89);
-  assert.equal(silent.length, 10, "Silence must pass through rather than divide by zero");
+  assert.deepEqual(silent, new Float32Array(10), "Silence must pass through rather than divide by zero");
 });
 
 // Regression test: captions must break into readable phrases rather than one cue per paragraph
