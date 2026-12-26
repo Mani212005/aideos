@@ -8,6 +8,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import type { FilmDirection } from "../../src/dl/productionControls";
+import { writeJsonAtomic } from "../designSpec/buildRecord";
 import { environment } from "../env";
 import type { ProductionFormat } from "../pipeline/types";
 import type { TtsBackendName } from "../tts";
@@ -21,6 +22,7 @@ import {
   type ChannelProfile,
   type ChannelTemplateId,
 } from "./schema";
+import { channelRules, rulesText, type ChannelRules } from "./rules";
 import { createProfileFromTemplate, type ChannelInitOverrides } from "./templates/index";
 
 /** Pipeline, render, and review defaults derived from a ChannelProfile. */
@@ -68,8 +70,8 @@ export function resolveChannelProfilePath(slug: string): string {
   return path.join(resolveChannelDir(slug), "channel.json");
 }
 
-// Loads and validates one channel profile from disk, enforcing slug match.
-export function loadChannelProfile(slug: string): ChannelProfile {
+// Reads one channel file as written and as checked, enforcing slug match.
+function readChannelProfile(slug: string) {
   const valid = assertValidChannelSlug(slug);
   const filePath = resolveChannelProfilePath(valid);
   if (!fs.existsSync(filePath)) {
@@ -77,12 +79,17 @@ export function loadChannelProfile(slug: string): ChannelProfile {
       `Channel "${valid}" not found at ${filePath}. Run "aideos channel list" or "aideos channel init ${valid} --template <template>".`,
     );
   }
-  const raw = JSON.parse(fs.readFileSync(filePath, "utf8")) as unknown;
+  const raw = JSON.parse(fs.readFileSync(filePath, "utf8")) as Record<string, unknown>;
   const profile = parseChannelProfile(raw);
   if (profile.slug !== valid) {
     throw new Error(`Channel profile slug "${profile.slug}" does not match directory "${valid}" (${filePath}).`);
   }
-  return profile;
+  return { filePath, raw, profile };
+}
+
+// Loads one channel profile, with only the fields the schema knows.
+export function loadChannelProfile(slug: string): ChannelProfile {
+  return readChannelProfile(slug).profile;
 }
 
 // Lists all valid channel profiles stored in the local channels directory, sorted by slug.
@@ -99,6 +106,13 @@ export function listChannelProfiles(): ChannelProfile[] {
   }
   profiles.sort((a, b) => a.slug.localeCompare(b.slug));
   return profiles;
+}
+
+// Changes only the rules of a saved channel. The rest of the file stays as written, also settings aideos does not know.
+export function updateChannelRules(slug: string, change: (rules: ChannelRules) => ChannelRules): void {
+  const { filePath, raw, profile } = readChannelProfile(slug);
+  const { rules } = parseChannelProfile({ ...profile, rules: change(channelRules(profile)) });
+  writeJsonAtomic(filePath, { ...raw, rules });
 }
 
 // Creates a new local channel profile and its visual-bible directory outside Git.
@@ -231,6 +245,8 @@ export function formatChannelDetail(profile: ChannelProfile, profilePath: string
     `  visual: lens=${profile.visual.defaultLens} (allowed: ${profile.visual.allowedLenses.join(", ")}), cadence=${profile.visual.cadence}, darkroom=${profile.visual.darkroomPreset}`,
     ...(effectiveChannelLens(profile).notice ? [`  warning: ${effectiveChannelLens(profile).notice}`] : []),
     `  style recipes: default=${channelDefaultRecipe(profile)?.id ?? "legacy channel default"} (allowed: ${channelAllowedRecipes(profile).map((r) => r.id).join(", ") || "none of the tested recipes"})`,
+    "  rules every film follows:",
+    rulesText(channelRules(profile)).replace(/^(?=.)/gm, "    ") || "    none",
     `  audio: ${profile.audio.voiceProvider}:${profile.audio.voiceId}, pacing=${profile.audio.pacingMode}, allowSilencePauses=${profile.audio.allowSilencePauses}, mood=${profile.audio.musicMood}`,
     `  art sourcing: ${profile.artSourcing.mode}${profile.artSourcing.optionalApiProvider ? ` (${profile.artSourcing.optionalApiProvider})` : ""}`,
     `  format: ${profile.format.defaultAspect}, target=${profile.format.targetDurationSec}s`,
