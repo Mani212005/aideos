@@ -101,9 +101,7 @@ export function createPreviewController(initialFrame = 0): PreviewController {
   // Routes the soundtrack through Web Audio (once per element) so its volume and mute live in one gain node.
   const ensureGraph = () => {
     if (!audio || graphFor === audio) return;
-    const Context = window.AudioContext ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-    if (!Context) return;
-    context ??= new Context();
+    context ??= new AudioContext();
     gain ??= context.createGain();
     gain.gain.value = muted ? 0 : 1;
     gain.connect(context.destination);

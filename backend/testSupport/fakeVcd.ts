@@ -29,16 +29,6 @@ const WORDS_PER_MINUTE = 150;
 const MIN_SECONDS = 0.4;
 const LOOPBACK_ALIASES = new Set(["127.0.0.1", "localhost"]);
 
-/** One synthesis job the fake service accepted. */
-interface FakeJob {
-  text: string;
-  language: string;
-  seconds: number;
-}
-
-/** The fetch signature the fake implements, so it can stand in for global fetch or a client dependency. */
-export type FakeFetch = typeof fetch;
-
 // Builds a JSON response.
 function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
@@ -67,8 +57,9 @@ function toneWav(seconds: number): Buffer {
 }
 
 // Creates a fresh fake voice service: a fetch that answers the vcd API and keeps its jobs in memory.
-export function createFakeVcdFetch(): FakeFetch {
-  const jobs = new Map<string, FakeJob>();
+export function createFakeVcdFetch(): typeof fetch {
+  /** The audio length in seconds of each accepted job. */
+  const jobs = new Map<string, number>();
   let counter = 0;
 
   return async (input, init) => {
@@ -81,7 +72,7 @@ export function createFakeVcdFetch(): FakeFetch {
     }
 
     if (method === "POST" && route === "/v1/jobs") {
-      let body: { voice_id?: string; language?: string; text?: string };
+      let body: { voice_id?: string; text?: string };
       try {
         body = JSON.parse(String(init?.body ?? "{}"));
       } catch {
@@ -91,16 +82,16 @@ export function createFakeVcdFetch(): FakeFetch {
       const text = typeof body.text === "string" ? body.text.trim() : "";
       if (!text) return problem(422, "empty_text", "text is empty");
       const id = `job_fake_${(++counter).toString().padStart(6, "0")}`;
-      jobs.set(id, { text, language: body.language === "hi" ? "hi" : "en", seconds: secondsFor(text) });
+      jobs.set(id, secondsFor(text));
       return json({ id, state: "queued" }, 202);
     }
 
     const jobMatch = /^\/v1\/jobs\/([^/]+)(\/audio)?$/.exec(route);
     if (method === "GET" && jobMatch) {
-      const job = jobs.get(decodeURIComponent(jobMatch[1]));
-      if (!job) return problem(404, "job_not_found", "unknown job");
-      if (jobMatch[2]) return new Response(new Uint8Array(toneWav(job.seconds)), { status: 200, headers: { "Content-Type": "audio/wav" } });
-      return json({ id: jobMatch[1], state: "succeeded", error_code: null, audio_seconds: job.seconds });
+      const seconds = jobs.get(decodeURIComponent(jobMatch[1]));
+      if (seconds === undefined) return problem(404, "job_not_found", "unknown job");
+      if (jobMatch[2]) return new Response(new Uint8Array(toneWav(seconds)), { status: 200, headers: { "Content-Type": "audio/wav" } });
+      return json({ id: jobMatch[1], state: "succeeded", error_code: null, audio_seconds: seconds });
     }
 
     return problem(404, "not_found", `the fake voice service has no route ${method} ${route}`);
@@ -119,15 +110,15 @@ function targetsDefaultVcd(input: Parameters<typeof fetch>[0]): boolean {
 }
 
 // Makes the voice of choice the test default: points the voice settings at the fake service and clears any narrator override from the developer's shell.
-export function installVoiceOfChoiceForTests(env: NodeJS.ProcessEnv = process.env): void {
-  env.AIDEOS_VCD_URL = DEFAULT_VCD_URL;
-  env.AIDEOS_VCD_VOICE_ID = FAKE_OWNER_VOICE_ID;
-  env.AIDEOS_VCD_LANGUAGE = "auto";
+export function installVoiceOfChoiceForTests(): void {
+  process.env.AIDEOS_VCD_URL = DEFAULT_VCD_URL;
+  process.env.AIDEOS_VCD_VOICE_ID = FAKE_OWNER_VOICE_ID;
+  process.env.AIDEOS_VCD_LANGUAGE = "auto";
   // Deterministic tests synthesize fake sine tones with no local cleanup weights; dedicated cleanup tests override this explicitly.
-  env.AIDEOS_NARRATION_CLEANUP = "off";
+  process.env.AIDEOS_NARRATION_CLEANUP = "off";
   // The fake service speaks tones, not words, so there is nothing for offline speech recognition to verify; dedicated pronunciation tests inject a transcriber.
-  env.AIDEOS_PRONUNCIATION_CHECK = "off";
-  for (const name of ["AIDEOS_TTS", "AIDEOS_TTS_VOICE", "AIDEOS_ALLOW_OTHER_VOICE"]) delete env[name];
+  process.env.AIDEOS_PRONUNCIATION_CHECK = "off";
+  for (const name of ["AIDEOS_TTS", "AIDEOS_TTS_VOICE", "AIDEOS_ALLOW_OTHER_VOICE"]) delete process.env[name];
   installFakeVoiceService();
 }
 

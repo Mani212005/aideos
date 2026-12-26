@@ -317,6 +317,14 @@ journey("J3 studio: a film is picked by its title and picture, opens as a film w
     await page.waitFor(`document.querySelector('header [title="${AI_SLUG}"]')?.innerText === "Journey studio"`, "the film the address names");
     await page.waitFor(`document.querySelector('[data-film-preview]')?.getAttribute('data-preview-state') === 'ready'`, "the picture");
 
+    // The film that is open already gets its address too when it is picked again.
+    await page.eval(`localStorage.setItem("aideos_active_film_id", "${AI_SLUG}")`);
+    await page.goto(`${url}#films`);
+    await page.waitFor(`document.querySelector('header [title="${AI_SLUG}"]') && ${card}`, "the open film in the list");
+    await page.eval(`${card}.click()`);
+    await page.waitFor(`location.hash === "#cut" && new URLSearchParams(location.search).get("film") === "${AI_SLUG}"`, "the address of the open film");
+    await page.waitFor(`document.querySelector('[data-film-preview]')?.getAttribute('data-preview-state') === 'ready'`, "the picture again");
+
     // Choosing the second scene moves the film to it; the scenes are named by number and first words.
     const second = `document.querySelectorAll('[data-lane-id="layer-animation-main"] [data-clip-id]')[1]`;
     await page.waitFor(second, "the second scene on the timeline");

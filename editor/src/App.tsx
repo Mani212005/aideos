@@ -186,9 +186,6 @@ function Studio({ stage, setStage }: { stage: View | null; setStage: (view: View
     [film, seekFrame],
   );
 
-  /** Toggle preview playback from anywhere in the shell. */
-  const togglePlay = useCallback(() => preview.toggle(), [preview]);
-
   // Keep the shell's frame and playing state in step with the preview's playhead.
   useEffect(() => {
     const offs = [
@@ -317,10 +314,10 @@ function Studio({ stage, setStage }: { stage: View | null; setStage: (view: View
   /** Opens a film from the Films home: the film itself when it has a voice, else its words, where the voice is made. */
   const openFilm = useCallback(
     async (id: string) => {
-      const opened = id === film.id ? film : await project.selectFilm(id);
+      const opened = await project.selectFilm(id);
       if (opened) setStage(opened.voiceover?.src ? "cut" : "script");
     },
-    [film, project, setStage],
+    [project, setStage],
   );
 
   if (!stage) return null;
@@ -482,7 +479,7 @@ function Studio({ stage, setStage }: { stage: View | null; setStage: (view: View
                         currentFrame={currentFrame}
                         isPlaying={isPlaying}
                         onSeekFrame={seekFrame}
-                        onTogglePlay={togglePlay}
+                        onTogglePlay={preview.toggle}
                         selectedClipIds={selectedClipIds}
                         onSelectionChange={setSelectedClipIds}
                         onReject={handleReject}

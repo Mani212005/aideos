@@ -1,7 +1,7 @@
 /**
- * File Description: Small still pictures of a saved film: one of the whole film, so a person knows it by its look and not by its file name, and one of each scene as it really looks. It draws the frame through the preview engine, one picture at a time so a long list never crowds out the film on screen, and keeps the JPEG in the temp directory until the film or its artwork changes.
+ * File Description: Small still pictures of a saved film: one of the whole film, so a person knows it by its look and not by its file name, and one of each scene as it really looks. It draws the frame through the preview engine, one picture at a time so a long list never crowds out the film on screen, and keeps the JPEG in the temp directory until the film or any file it is drawn from changes.
  * Inputs and outputs: a stored film with its revision and an optional scene -> JPEG bytes, or null when it cannot be drawn here (no renderer, something the renderer does not support, or no such scene).
- * Used by: backend/preview/previewRoutes.ts.
+ * Used by: backend/preview/previewRoutes.ts, backend/preview/filmPicture.test.ts.
  */
 
 import { createHash } from "node:crypto";
@@ -42,20 +42,28 @@ function frameOf(film: Film, scene: string | undefined): number | null {
 
 const digest = (text: string) => createHash("sha256").update(text).digest("hex").slice(0, 32);
 
-// A drawing can change while film.json does not, so the artwork files count too.
-function artworkStamp(filmId: string): string {
-  const dir = path.join(resolvePackageDir(filmId), "visuals");
+/** Folders of a package that no picture is drawn from. */
+const NOT_DRAWN = new Set(["renders", "chat"]);
+
+// What a package holds to draw from. A drawing or a clip can change while film.json does not, so the revision alone is not enough.
+function packageStamp(dir: string): string {
   if (!fs.existsSync(dir)) return "";
-  return fs.readdirSync(dir).sort().map((name) => `${name}:${fs.statSync(path.join(dir, name)).mtimeMs}`).join("\n");
+  const stamp = (file: string): string => {
+    const stat = fs.statSync(path.join(dir, file), { throwIfNoEntry: false });
+    if (stat?.isDirectory()) return fs.readdirSync(path.join(dir, file)).sort().map((name) => stamp(path.join(file, name))).join("\n");
+    return stat ? `${file} ${stat.size} ${stat.mtimeMs}` : "";
+  };
+  return fs.readdirSync(dir).filter((name) => !NOT_DRAWN.has(name)).sort().map(stamp).join("\n");
 }
 
-/** The picture of a stored film or of one of its scenes, drawn once for each version of the film. */
+/** The picture of a stored film or of one of its scenes, drawn once for each state of the film and its files. */
 export function filmPicture(film: Film, rev: string, scene: string | undefined, deps: PictureDeps): Promise<Buffer | null> {
   const turn = queue.then(async () => {
     const frame = frameOf(film, scene);
     if (frame === null) return null;
-    const ofFilm = path.join(os.tmpdir(), "aideos-film-pictures", digest(resolvePackageDir(film.id)));
-    const version = digest(`${rev}\n${artworkStamp(film.id)}`);
+    const source = resolvePackageDir(film.id);
+    const ofFilm = path.join(os.tmpdir(), "aideos-film-pictures", digest(source));
+    const version = digest(`${rev}\n${packageStamp(source)}`);
     const file = path.join(ofFilm, version, `${frame}.jpg`);
     if (fs.existsSync(file)) return fs.readFileSync(file);
     if (deps.abandoned?.()) return null;

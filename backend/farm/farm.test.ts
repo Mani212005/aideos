@@ -15,7 +15,7 @@ import { createRenderJobExecutor } from "./renderExecutor";
 import { createSqliteQueue } from "./sqliteQueue";
 import { submitFilmTask } from "./submit";
 import { createWorker, type WorkerOptions } from "./worker";
-import { attemptDirName } from "./janitor";
+import { attemptDirName, createJanitor } from "./janitor";
 import type { TaskQueue } from "./queue";
 import { createStubRendererFactory, stubEmit, stubFilm, stubServices, type StubRendererOptions } from "../testSupport/farmStub";
 import { digestOf, fakeClock, tempDir } from "../testSupport/farmFixtures";
@@ -321,7 +321,7 @@ test("the store keeps one read-only copy per content, rejects bytes that do not 
   fs.writeFileSync(file, "hello farm");
   assert.equal((await store.putFile(file)).digest, first.digest);
   assert.equal(fs.statSync(store.pathOf(first.digest)).mode & 0o222, 0, "stored objects are read-only");
-  await assert.rejects(store.putBytes("other", { expect: first.digest }), DigestMismatchError);
+  await assert.rejects(store.putStream(fs.createReadStream(file), { expect: digestOf("other") }), DigestMismatchError);
   assert.equal(store.tmpBytes(), 0, "a rejected put leaves nothing behind");
   assert.equal(await store.verify(first.digest), true);
   const linked = path.join(tmp.dir, "linked.txt");
@@ -341,20 +341,18 @@ test("the worker cache fetches verified objects, rejects a corrupted source and 
     const put = await source.putBytes(name.repeat(400));
     blobs.push(put.digest);
   }
-  await cache.ensure(source, blobs[0]);
+  assert.equal((await cache.ensure(source, blobs[0])).hit, false);
   clock.advance(1000);
-  await cache.ensure(source, blobs[1]);
+  assert.equal((await cache.ensure(source, blobs[1])).hit, false);
   clock.advance(1000);
-  await cache.ensure(source, blobs[0]);
+  assert.equal((await cache.ensure(source, blobs[0])).hit, true);
   clock.advance(1000);
-  await cache.ensure(source, blobs[2]);
-  assert.deepEqual(cache.stats(), { hits: 1, misses: 3, fetchedBytes: 1200 });
-  const report = cache.evict();
-  assert.equal(report.removed, 1);
+  assert.equal((await cache.ensure(source, blobs[2])).hit, false);
+  cache.evict();
   assert.equal(cache.store.has(blobs[1]), false, "b was the least recently used");
   assert.equal(cache.store.has(blobs[0]) && cache.store.has(blobs[2]), true);
-  const protectedReport = cache.evict(new Set(blobs));
-  assert.equal(protectedReport.removed, 0);
+  cache.evict(new Set(blobs));
+  assert.equal(cache.store.list().length, 2);
   await assert.rejects(cache.ensure(source, digestOf("never stored")), MissingBlobError);
   fs.chmodSync(source.pathOf(blobs[1]), 0o644);
   fs.writeFileSync(source.pathOf(blobs[1]), "corrupted");
@@ -565,7 +563,6 @@ test("a sweep does not fail when a worker directory vanishes during it", async (
       return typeof value === "function" ? value.bind(target) : value;
     },
   });
-  const { createJanitor } = await import("./janitor");
   const report = await createJanitor({ workRoot: f.workRoot, queue, workerStaleMs: 60_000 }).sweep();
   assert.equal(f.tempBytes(), 0);
   assert.ok(report.attemptDirsRemoved <= 1);
