@@ -146,7 +146,7 @@ function condenseToShortDeck(longChunks: string[]): string[] {
       if (line.endsWith("?") || line.endsWith("!")) score += 3;
       if (/\d/.test(line)) score += 2;
       if (/\b(but|instead|prove|secret|actually|wrong|right|not what|because)\b/i.test(line)) score += 2;
-      return { idx, line, words: line.split(/\s+/).filter(Boolean).length, score };
+      return { idx, words: line.split(/\s+/).filter(Boolean).length, score };
     })
     .sort((a, b) => b.score - a.score || a.idx - b.idx);
 
