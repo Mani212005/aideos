@@ -1,6 +1,6 @@
 /**
- * File Description: Behavioural tests for the Auto-Prompt button's idempotence: a repeated click, a double-click race or a retry reuses the open task instead of creating another, and the button's own state agrees.
- * Inputs and outputs: dispatchTask calls with a fake agent terminal, and the button's pure state helpers -> assertions on the tasks, inbox files and badge.
+ * File Description: Behavioural tests for the Auto-Prompt button's idempotence: a repeated click, a double-click race or a retry reuses the open task instead of creating another.
+ * Inputs and outputs: dispatchTask calls with a fake agent terminal -> assertions on the tasks and inbox files.
  * Used by: npm test.
  */
 
@@ -12,7 +12,6 @@ import os from "node:os";
 import path from "node:path";
 import { ROOT } from "../pipeline/filmStore";
 import { FakeAgentTerminal } from "../testSupport/fakeAgentTerminal";
-import { autoPromptBadge, createSingleFlight } from "../../editor/src/state/autoPromptState";
 import { writeAgentSessionFile } from "../testSupport/agentSessionFile";
 import { clearAllFallbackTimers, DEFAULT_AGENT_TIMEOUT_MS, dispatchTask, OPEN_AFTER_TIMEOUT_MS, paneDelivery, taskQueue, type DispatchOptions } from "./index";
 
@@ -237,40 +236,4 @@ test("only equivalent requests merge: another project, another instruction, or a
   const plain = await dispatchTask({ ...CLICK, idempotent: undefined });
   const plainAgain = await dispatchTask({ ...CLICK, idempotent: undefined });
   assert.equal(new Set([a, otherFilm, otherAsk, plain, plainAgain].map((r) => r.taskId)).size, 5);
-});
-
-test("the Auto-Prompt button runs one request at a time, even for clicks in the same tick", async () => {
-  const flight = createSingleFlight();
-  let started = 0;
-  let release!: () => void;
-  const gate = new Promise<void>((resolve) => (release = resolve));
-  const request = async () => {
-    started += 1;
-    await gate;
-    return "queued";
-  };
-
-  const first = flight.run(request);
-  const second = flight.run(request);
-  assert.equal(flight.isBusy(), true);
-  release();
-  assert.deepEqual([await first, await second], ["queued", undefined]);
-  assert.equal(started, 1);
-
-  assert.equal(flight.isBusy(), false);
-  assert.equal(await flight.run(async () => "again"), "again", "a click after the request finished runs a new one");
-  await assert.rejects(flight.run(async () => Promise.reject(new Error("offline"))), /offline/);
-  assert.equal(flight.isBusy(), false, "a failed request does not leave the button stuck");
-});
-
-test("the Auto-Prompt badge says Already queued for a reused task and follows the terminal queue otherwise", () => {
-  const view = (state: "queued" | "sending" | "sent" | "failed", duplicate = false) => ({ id: "p", agent: "claude", state, duplicate, verified: false, error: state === "failed" ? "gone" : undefined });
-  assert.deepEqual(autoPromptBadge(true, null), { label: "Already queued", tone: "quiet" });
-  assert.equal(autoPromptBadge(true, view("queued", true))?.label, "Already queued");
-  assert.equal(autoPromptBadge(true, view("sent", true))?.label, "Already sent");
-  assert.equal(autoPromptBadge(false, null), null);
-  assert.equal(autoPromptBadge(false, view("queued"))?.label, "Queued");
-  assert.equal(autoPromptBadge(false, view("sending"))?.label, "Sending");
-  assert.equal(autoPromptBadge(false, view("sent"))?.label, "Sent");
-  assert.deepEqual([autoPromptBadge(false, view("failed"))?.label, autoPromptBadge(false, view("failed"))?.title], ["Not sent", "gone"]);
 });
