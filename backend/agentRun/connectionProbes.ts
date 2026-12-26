@@ -1,0 +1,534 @@
+/**
+ * File Description: Passive official probes for the four Studio coding agents (Claude, Codex, Antigravity, OpenCode). Each
+ * probe checks whether the maker's program is installed, signed in, what models and thinking levels it offers, and (for Codex,
+ * the only maker that exposes it passively) whether allowance is empty and when it refills. No probe sends a model prompt,
+ * starts an MCP server, opens a login page, or reads any credential file or keychain.
+ * Inputs and outputs: AgentId, process environment, optional cached Claude models -> one ProbeResult.
+ * Used by: backend/agentRun/connections.ts, backend/agentRun/connections.test.ts.
+ */
+
+import { execFile, spawn } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { agentEnvironment, installedAgents, RUN_AGENT_LABEL } from "./agents";
+import type { AgentId, ClaudeAuthMode, ConnectionModel, ConnectionState } from "./connectionTypes";
+import { acpLaunchFor, isOlderThan } from "./launchTable";
+import { signalTree, tail } from "./processGroup";
+
+/** Default timeout for each passive probe so a slow maker never blocks the others. */
+export const PROBE_TIMEOUT_MS = 6000;
+const STDERR_KEEP = 2048;
+const KILL_GRACE_MS = 1000;
+const AUTH_REQUIRED_CODE = -32000;
+const NO_BROWSER_PATTERN = /no browser is available/i;
+const BROWSER_ENV = ["DISPLAY", "WAYLAND_DISPLAY", "BROWSER"];
+const AUTHENTICATE_WITHOUT_BROWSER = process.platform === "linux";
+
+/** Outcome of probing one maker (before caching and sign-in flag merge). */
+export interface ProbeResult {
+  state: ConnectionState;
+  message?: string;
+  refillsAt?: string;
+  authMode?: ClaudeAuthMode;
+  models: ConnectionModel[];
+  /** Detected CLI version, used to know when cached Claude models must be refreshed. */
+  version?: string;
+}
+
+export interface ProbeOptions {
+  env: NodeJS.ProcessEnv;
+  timeoutMs?: number;
+  /** For Claude: open choice between plan login (default) and API key billing. */
+  claudeAuthMode?: ClaudeAuthMode;
+  /** Cached Claude models from an earlier initialize handshake, reused when version matches. */
+  cachedClaude?: { version: string; models: ConnectionModel[] };
+  /** When true, refreshes Claude models even if the version matches the cache. */
+  forceClaudeModels?: boolean;
+}
+
+/** Strips emails and obvious secret strings from any error or status text shown in the Studio. */
+export function redactProbeText(text: string): string {
+  return text
+    .replace(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, "[email]")
+    .replace(/\b(?:sk|pk|rk|key|tok|ghp|gho|xox[a-z])[-_][A-Za-z0-9_-]{12,}\b/gi, "[secret]");
+}
+
+// Removes browser discovery variables so a passive probe can never open a login page.
+function withoutBrowserEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  return Object.fromEntries(Object.entries(env).filter(([name]) => !BROWSER_ENV.includes(name.toUpperCase())));
+}
+
+// Formats a Unix-second reset timestamp as an ISO string when valid.
+function isoFromUnixSeconds(value: unknown): string | undefined {
+  if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) return undefined;
+  return new Date(value * 1000).toISOString();
+}
+
+/** Formats a refill timestamp as "HH:MM" today or "<Weekday> HH:MM" on another day (local time). */
+export function formatRefillTime(iso: string, now: Date = new Date()): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return iso;
+  const clock = `${String(date.getHours()).padStart(2, "0")}:${String(date.getMinutes()).padStart(2, "0")}`;
+  const sameDay =
+    date.getFullYear() === now.getFullYear() &&
+    date.getMonth() === now.getMonth() &&
+    date.getDate() === now.getDate();
+  if (sameDay) return clock;
+  const day = new Intl.DateTimeFormat("en-US", { weekday: "long" }).format(date);
+  return `${day} ${clock}`;
+}
+
+// Runs a short official CLI command with a hard timeout.
+function execCommand(
+  cmd: string,
+  args: readonly string[],
+  env: NodeJS.ProcessEnv,
+  timeoutMs: number,
+): Promise<{ code: number | null; stdout: string; stderr: string; timedOut: boolean }> {
+  return new Promise((resolve) => {
+    execFile(
+      cmd,
+      [...args],
+      { env, timeout: timeoutMs, maxBuffer: 2 * 1024 * 1024, killSignal: "SIGKILL", windowsHide: true },
+      (error, stdout, stderr) => {
+        const timedOut = Boolean((error as { killed?: boolean } | null)?.killed);
+        const code = error && typeof (error as { code?: unknown }).code === "number" ? (error as { code: number }).code : error ? null : 0;
+        resolve({ code, stdout: String(stdout ?? ""), stderr: String(stderr ?? ""), timedOut });
+      },
+    );
+  });
+}
+
+// Reads one line-delimited JSON-RPC session from a short-lived child process, then terminates the group cleanly.
+async function runJsonRpcProbe<T>(
+  cmd: string,
+  args: readonly string[],
+  env: NodeJS.ProcessEnv,
+  cwd: string,
+  timeoutMs: number,
+  drive: (send: (msg: Record<string, unknown>) => void, waitFor: (match: (msg: Record<string, unknown>) => boolean) => Promise<Record<string, unknown>>) => Promise<T>,
+): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    let settled = false;
+    let stderr = "";
+    let buf = "";
+    const waiters: Array<{ match: (msg: Record<string, unknown>) => boolean; resolve: (msg: Record<string, unknown>) => void; reject: (err: Error) => void }> = [];
+
+    const child = spawn(cmd, [...args], {
+      cwd,
+      env,
+      detached: process.platform !== "win32",
+      stdio: ["pipe", "pipe", "pipe"],
+    });
+
+    const stopChild = () => {
+      signalTree(child, "SIGTERM");
+      const killTimer = setTimeout(() => signalTree(child, "SIGKILL"), KILL_GRACE_MS);
+      killTimer.unref?.();
+    };
+
+    const fail = (err: Error) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      stopChild();
+      for (const w of waiters.splice(0)) w.reject(err);
+      reject(err);
+    };
+
+    const timer = setTimeout(() => fail(new Error(`${cmd} did not answer in time.`)), timeoutMs);
+
+    child.stdout?.on("data", (chunk: Buffer) => {
+      buf += chunk.toString("utf8");
+      const lines = buf.split("\n");
+      buf = lines.pop() ?? "";
+      for (const line of lines) {
+        const trimmed = line.trim();
+        if (!trimmed) continue;
+        let msg: Record<string, unknown>;
+        try {
+          msg = JSON.parse(trimmed) as Record<string, unknown>;
+        } catch {
+          continue;
+        }
+        for (let i = waiters.length - 1; i >= 0; i--) {
+          if (waiters[i].match(msg)) {
+            const [w] = waiters.splice(i, 1);
+            w.resolve(msg);
+          }
+        }
+      }
+    });
+    child.stderr?.on("data", (chunk: Buffer) => {
+      stderr = tail(stderr + chunk.toString("utf8"), STDERR_KEEP);
+    });
+    child.once("error", (err) => fail(err));
+    child.once("close", (code) => {
+      if (!settled) fail(new Error(redactProbeText(stderr.trim() || `${cmd} exited with code ${code ?? "unknown"}.`)));
+    });
+
+    const send = (msg: Record<string, unknown>) => {
+      if (settled || !child.stdin?.writable) return;
+      child.stdin.write(`${JSON.stringify(msg)}\n`);
+    };
+    const waitFor = (match: (msg: Record<string, unknown>) => boolean) =>
+      new Promise<Record<string, unknown>>((res, rej) => {
+        if (settled) {
+          rej(new Error(`${cmd} stopped before answering.`));
+          return;
+        }
+        waiters.push({ match, resolve: res, reject: rej });
+      });
+
+    void drive(send, waitFor)
+      .then((value) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        stopChild();
+        resolve(value);
+      })
+      .catch((err) => fail(err instanceof Error ? err : new Error(String(err))));
+  });
+}
+
+// Runs a callback with an empty temp working directory that is removed afterwards.
+async function withScratchDir<T>(prefix: string, body: (dir: string) => Promise<T>): Promise<T> {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+  try {
+    return await body(dir);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+// True when an ACP JSON-RPC error means the agent is signed out.
+function isAcpSignInError(msg: Record<string, unknown>): boolean {
+  const err = msg.error as { code?: unknown; message?: unknown } | undefined;
+  if (!err) return false;
+  if (err.code === AUTH_REQUIRED_CODE) return true;
+  return typeof err.message === "string" && NO_BROWSER_PATTERN.test(err.message);
+}
+
+// Flattens ACP select options (which may be grouped).
+function flattenSelectOptions(options: unknown): Array<{ value: string; name: string }> {
+  const out: Array<{ value: string; name: string }> = [];
+  for (const entry of Array.isArray(options) ? options : []) {
+    const item = entry as { value?: unknown; name?: unknown; options?: unknown };
+    if (typeof item.value === "string") out.push({ value: item.value, name: typeof item.name === "string" ? item.name : item.value });
+    else out.push(...flattenSelectOptions(item.options));
+  }
+  return out;
+}
+
+/** Extracts separate models and thinking levels from an ACP `session/new` `configOptions` array. */
+export function parseAcpConfigOptions(configOptions: unknown): { models: ConnectionModel[]; efforts: string[] } {
+  const entries = Array.isArray(configOptions) ? configOptions : [];
+  const modelOpt = entries.find((entry) => (entry as { category?: unknown; type?: unknown })?.category === "model" && (entry as { type?: unknown })?.type === "select") as { options?: unknown } | undefined;
+  const effortOpt = entries.find((entry) => (entry as { category?: unknown; type?: unknown })?.category === "thought_level" && (entry as { type?: unknown })?.type === "select") as { options?: unknown } | undefined;
+  const efforts = effortOpt ? flattenSelectOptions(effortOpt.options).map((o) => o.value) : [];
+  const models = modelOpt ? flattenSelectOptions(modelOpt.options).map((o) => ({ id: o.value, name: o.name, efforts: [...efforts] })) : [];
+  return { models, efforts };
+}
+
+/** Parses `claude auth status --json` output into a connection state and plain message. */
+export function parseClaudeAuthStatus(
+  stdout: string,
+  authMode: ClaudeAuthMode,
+): { loggedIn: boolean; state: ConnectionState; message: string; reportsKey: boolean } {
+  let parsed: { loggedIn?: unknown; authMethod?: unknown; subscriptionType?: unknown; planTier?: unknown; apiProvider?: unknown };
+  try {
+    parsed = JSON.parse(stdout) as typeof parsed;
+  } catch {
+    return { loggedIn: false, state: "problem", message: "Could not read Claude Code's sign-in status.", reportsKey: false };
+  }
+  const authMethod = typeof parsed.authMethod === "string" ? parsed.authMethod : "";
+  const reportsKey = authMethod === "api_key" || authMethod === "console";
+  if (parsed.loggedIn !== true) {
+    return {
+      loggedIn: false,
+      state: "sign_in_needed",
+      message: authMode === "key" ? "API key mode is selected, but Claude Code reports no key sign-in." : "Sign in to Claude Code to continue.",
+      reportsKey: false,
+    };
+  }
+  if (authMode === "key") {
+    return reportsKey
+      ? { loggedIn: true, state: "connected", message: "Signed in with API key (paid per use).", reportsKey }
+      : { loggedIn: true, state: "problem", message: "API key mode is selected, but Claude Code reports a plan sign-in.", reportsKey };
+  }
+  if (reportsKey) {
+    return { loggedIn: true, state: "connected", message: "Signed in with API key (paid per use).", reportsKey };
+  }
+  const plan = typeof parsed.subscriptionType === "string" && parsed.subscriptionType ? ` (${parsed.subscriptionType})` : "";
+  return { loggedIn: true, state: "connected", message: `Signed in${plan}.`, reportsKey };
+}
+
+/** Parses the `models` array from Claude Code's streaming-input `initialize` control response. */
+export function parseClaudeInitModels(models: unknown): ConnectionModel[] {
+  if (!Array.isArray(models)) return [];
+  const out: ConnectionModel[] = [];
+  for (const entry of models) {
+    const item = entry as { value?: unknown; displayName?: unknown; supportedEffortLevels?: unknown };
+    if (typeof item.value !== "string" || !item.value) continue;
+    const efforts = Array.isArray(item.supportedEffortLevels) ? item.supportedEffortLevels.filter((e): e is string => typeof e === "string") : [];
+    out.push({ id: item.value, name: typeof item.displayName === "string" && item.displayName ? item.displayName : item.value, efforts });
+  }
+  return out;
+}
+
+/** Parses Codex `account/read`, `model/list`, and `account/rateLimits/read` replies. */
+export function parseCodexProbe(
+  accountReply: Record<string, unknown>,
+  modelsReply: Record<string, unknown> | null,
+  rateLimitsReply: Record<string, unknown> | null,
+): ProbeResult {
+  const accountResult = accountReply.result as { account?: { type?: unknown; planType?: unknown } | null } | undefined;
+  const account = accountResult?.account;
+  if (!account) {
+    return { state: "sign_in_needed", message: "Sign in to Codex to continue.", models: [] };
+  }
+  const rawModels = (modelsReply?.result as { data?: unknown } | undefined)?.data;
+  const models: ConnectionModel[] = [];
+  for (const entry of Array.isArray(rawModels) ? rawModels : []) {
+    const m = entry as { id?: unknown; model?: unknown; displayName?: unknown; supportedReasoningEfforts?: unknown };
+    const id = typeof m.id === "string" ? m.id : typeof m.model === "string" ? m.model : "";
+    if (!id) continue;
+    const efforts = Array.isArray(m.supportedReasoningEfforts)
+      ? m.supportedReasoningEfforts
+          .map((e) => (e as { reasoningEffort?: unknown })?.reasoningEffort)
+          .filter((e): e is string => typeof e === "string")
+      : [];
+    models.push({ id, name: typeof m.displayName === "string" && m.displayName ? m.displayName : id, efforts });
+  }
+  const rlErr = rateLimitsReply?.error as { code?: unknown } | undefined;
+  if (rlErr?.code === -32600) {
+    return { state: "sign_in_needed", message: "Sign in to Codex to continue.", models: [] };
+  }
+  const rlResult = rateLimitsReply?.result as {
+    ordinaryUsageAllowed?: unknown;
+    rateLimits?: {
+      primary?: { usedPercent?: unknown; windowDurationMins?: unknown; resetsAt?: unknown };
+      secondary?: { usedPercent?: unknown; windowDurationMins?: unknown; resetsAt?: unknown };
+      rateLimitReachedType?: unknown;
+    };
+  } | undefined;
+  const primary = rlResult?.rateLimits?.primary;
+  const secondary = rlResult?.rateLimits?.secondary;
+  const windows = [primary, secondary].filter((w): w is { usedPercent?: unknown; windowDurationMins?: unknown; resetsAt?: unknown } => Boolean(w));
+  const emptyWindows = windows.filter((w) => typeof w.usedPercent === "number" && w.usedPercent >= 100);
+  const empty =
+    rlResult?.ordinaryUsageAllowed === false ||
+    emptyWindows.length > 0 ||
+    rlResult?.rateLimits?.rateLimitReachedType === "rate_limit_reached";
+  if (empty) {
+    // Pick the reset time of the window that is actually empty (the later one when both are empty).
+    const emptyResets = emptyWindows
+      .map((w) => (typeof w.resetsAt === "number" && Number.isFinite(w.resetsAt) && w.resetsAt > 0 ? w.resetsAt : undefined))
+      .filter((n): n is number => n !== undefined);
+    const chosenReset = emptyResets.length > 0 ? Math.max(...emptyResets) : primary?.resetsAt;
+    const refillsAt = isoFromUnixSeconds(chosenReset);
+    return {
+      state: "allowance_empty",
+      ...(refillsAt ? { refillsAt } : {}),
+      message: refillsAt ? `Allowance empty, back at ${formatRefillTime(refillsAt)}.` : "Allowance empty.",
+      models,
+    };
+  }
+  const plan = typeof account.planType === "string" && account.planType ? ` (ChatGPT ${account.planType})` : "";
+  return { state: "connected", message: `Signed in${plan}.`, models };
+}
+
+/** Parses `opencode auth list` output into plain provider labels (never any key value). */
+export function parseOpencodeAuthList(stdout: string): string[] {
+  const labels: string[] = [];
+  for (const rawLine of stdout.split("\n")) {
+    const line = rawLine.trim();
+    if (!line || /no credentials|none stored/i.test(line)) continue;
+    const match = /^(\S.*?)\s{2,}(API key|OAuth|token|stored)/i.exec(line);
+    if (match) {
+      const kind = /api key/i.test(match[2]) ? "key" : /oauth/i.test(match[2]) ? "account" : "login";
+      labels.push(`${match[1].trim()} ${kind}`);
+    }
+  }
+  return labels;
+}
+
+/** True for OpenCode's own free/app-bound provider models (`opencode/*`, including `opencode/big-pickle` and `opencode/*-free`). */
+export function isOpencodeFreeModel(id: string): boolean {
+  return id.startsWith("opencode/");
+}
+
+// Probes Claude using `claude auth status --json` and (only when missing or version changed) a zero-prompt `initialize` control request.
+async function probeClaude(options: ProbeOptions): Promise<ProbeResult> {
+  const authMode: ClaudeAuthMode = options.claudeAuthMode ?? "plan";
+  const timeoutMs = options.timeoutMs ?? PROBE_TIMEOUT_MS;
+  const env = withoutBrowserEnv(agentEnvironment("claude", options.env, { claudeAuthMode: authMode }));
+  const statusRes = await execCommand("claude", ["auth", "status", "--json"], env, timeoutMs);
+  if (statusRes.timedOut) {
+    return { state: "problem", authMode, message: "Claude Code did not answer in time.", models: [] };
+  }
+  const parsed = parseClaudeAuthStatus(statusRes.stdout, authMode);
+  if (!parsed.loggedIn) {
+    return { state: parsed.state, authMode, message: parsed.message, models: [] };
+  }
+  const versionRes = await execCommand("claude", ["--version"], env, Math.min(timeoutMs, 3000));
+  const version = /\d+(?:\.\d+)+/.exec(versionRes.stdout)?.[0] ?? "";
+  if (
+    !options.forceClaudeModels &&
+    options.cachedClaude &&
+    version &&
+    options.cachedClaude.version === version &&
+    options.cachedClaude.models.length > 0
+  ) {
+    return { state: parsed.state, authMode, message: parsed.message, models: options.cachedClaude.models, version };
+  }
+  try {
+    const models = await withScratchDir("aideos-claude-probe-", (cwd) =>
+      runJsonRpcProbe(
+        "claude",
+        ["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--strict-mcp-config", "--setting-sources", "", "--tools", ""],
+        env,
+        cwd,
+        timeoutMs,
+        async (send, waitFor) => {
+          send({ type: "control_request", request_id: "probe-1", request: { subtype: "initialize", hooks: null } });
+          const reply = await waitFor((msg) => msg.type === "control_response" && (msg.response as { request_id?: unknown } | undefined)?.request_id === "probe-1");
+          const inner = (reply.response as { response?: { models?: unknown } } | undefined)?.response;
+          return parseClaudeInitModels(inner?.models);
+        },
+      ),
+    );
+    return { state: parsed.state, authMode, message: parsed.message, models, ...(version ? { version } : {}) };
+  } catch {
+    return { state: parsed.state, authMode, message: parsed.message, models: options.cachedClaude?.models ?? [], ...(version ? { version } : {}) };
+  }
+}
+
+// Probes Codex through `codex app-server` (account/read, model/list, account/rateLimits/read).
+async function probeCodex(options: ProbeOptions): Promise<ProbeResult> {
+  const timeoutMs = options.timeoutMs ?? PROBE_TIMEOUT_MS;
+  const env = withoutBrowserEnv(agentEnvironment("codex", options.env));
+  try {
+    return await withScratchDir("aideos-codex-probe-", (cwd) =>
+      runJsonRpcProbe("codex", ["app-server", "-c", "thread_unload_delay_secs=0"], env, cwd, timeoutMs, async (send, waitFor) => {
+        send({ jsonrpc: "2.0", id: 1, method: "initialize", params: { clientInfo: { name: "aideos", version: "0.1.0" } } });
+        await waitFor((m) => m.id === 1);
+        send({ jsonrpc: "2.0", method: "initialized", params: {} });
+        send({ jsonrpc: "2.0", id: 2, method: "account/read", params: { refreshToken: false } });
+        const accountReply = await waitFor((m) => m.id === 2);
+        const account = (accountReply.result as { account?: unknown } | undefined)?.account;
+        if (!account) return parseCodexProbe(accountReply, null, null);
+        send({ jsonrpc: "2.0", id: 3, method: "model/list", params: { includeHidden: false } });
+        send({ jsonrpc: "2.0", id: 4, method: "account/rateLimits/read", params: {} });
+        const [modelsReply, rateLimitsReply] = await Promise.all([waitFor((m) => m.id === 3), waitFor((m) => m.id === 4)]);
+        return parseCodexProbe(accountReply, modelsReply, rateLimitsReply);
+      }),
+    );
+  } catch (err) {
+    return { state: "problem", message: redactProbeText(err instanceof Error ? err.message : String(err)), models: [] };
+  }
+}
+
+// Probes Antigravity via `agy --version` and an ACP `session/new` (no prompt, no MCP server, no browser env).
+// Skips `agy login --status` because it adds ~2.5s of latency while `session/new` (and `authenticate` on Linux) reports sign-in errors directly.
+async function probeAgy(options: ProbeOptions): Promise<ProbeResult> {
+  const timeoutMs = options.timeoutMs ?? PROBE_TIMEOUT_MS;
+  const env = withoutBrowserEnv(agentEnvironment("agy", options.env));
+  const launch = acpLaunchFor("agy");
+  const versionPromise = execCommand("agy", ["--version"], env, Math.min(timeoutMs, 3000)).then(
+    (res) => /\d+(?:\.\d+)+/.exec(res.stdout)?.[0] ?? "",
+  );
+  const acpPromise = withScratchDir("aideos-agy-probe-", (cwd) =>
+    // Pass --gemini-dir <scratch> so Antigravity never launches the owner's global MCP servers during a passive probe.
+    runJsonRpcProbe("agy", ["acp", "--sandbox", "--gemini-dir", cwd], env, cwd, timeoutMs, async (send, waitFor) => {
+      send({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: 1, clientCapabilities: {}, clientInfo: { name: "aideos", version: "0.1.0" } } });
+      const init = await waitFor((m) => m.id === 1);
+      const methods = ((init.result as { authMethods?: Array<{ id?: string }> } | undefined)?.authMethods ?? []).map((m) => m.id);
+      if (AUTHENTICATE_WITHOUT_BROWSER && methods.includes("oauth-personal")) {
+        send({ jsonrpc: "2.0", id: 2, method: "authenticate", params: { methodId: "oauth-personal" } });
+        const authReply = await waitFor((m) => m.id === 2);
+        if (isAcpSignInError(authReply)) return { state: "sign_in_needed" as const, message: "Sign in to Antigravity to continue.", models: [] };
+      }
+      send({ jsonrpc: "2.0", id: 3, method: "session/new", params: { cwd, mcpServers: [] } });
+      const sess = await waitFor((m) => m.id === 3);
+      if (isAcpSignInError(sess)) return { state: "sign_in_needed" as const, message: "Sign in to Antigravity to continue.", models: [] };
+      const result = sess.result as { configOptions?: unknown } | undefined;
+      const { models } = parseAcpConfigOptions(result?.configOptions);
+      return { state: "connected" as const, message: "Signed in (Google OAuth).", models };
+    }),
+  ).catch((err): ProbeResult => ({
+    state: "problem",
+    message: redactProbeText(err instanceof Error ? err.message : String(err)),
+    models: [],
+  }));
+
+  const [version, acpResult] = await Promise.all([versionPromise, acpPromise]);
+  if (launch && version && isOlderThan(version, launch.minVersion)) {
+    return { state: "problem", message: `Antigravity is too old (${version}); update it to ${launch.minVersion} or newer.`, models: [], version };
+  }
+  return { ...acpResult, ...(version ? { version } : {}) };
+}
+
+// Probes OpenCode via `opencode auth list` and `opencode acp` `session/new`, filtering out opencode/*-free models.
+async function probeOpencode(options: ProbeOptions): Promise<ProbeResult> {
+  const timeoutMs = options.timeoutMs ?? PROBE_TIMEOUT_MS;
+  const env = withoutBrowserEnv(agentEnvironment("opencode", options.env));
+  const authRes = await execCommand("opencode", ["auth", "list"], env, Math.min(timeoutMs, 4000));
+  if (authRes.timedOut) {
+    return { state: "problem", message: "OpenCode did not answer in time.", models: [] };
+  }
+  const storedLabels = authRes.code === 0 ? parseOpencodeAuthList(authRes.stdout) : [];
+  try {
+    return await withScratchDir("aideos-opencode-probe-", (cwd) => {
+      const configFile = path.join(cwd, "opencode.json");
+      fs.writeFileSync(configFile, JSON.stringify({ permission: { edit: "deny", bash: "deny", webfetch: "deny" } }), { mode: 0o600 });
+      return runJsonRpcProbe("opencode", ["acp"], { ...env, OPENCODE_CONFIG: configFile, OPENCODE_CONFIG_DIR: cwd }, cwd, timeoutMs, async (send, waitFor) => {
+        send({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: 1, clientCapabilities: {}, clientInfo: { name: "aideos", version: "0.1.0" } } });
+        await waitFor((m) => m.id === 1);
+        send({ jsonrpc: "2.0", id: 2, method: "session/new", params: { cwd, mcpServers: [] } });
+        const sess = await waitFor((m) => m.id === 2);
+        if (isAcpSignInError(sess)) {
+          return { state: "sign_in_needed" as const, message: "Sign in to OpenCode to continue.", models: [] };
+        }
+        const result = sess.result as { configOptions?: unknown } | undefined;
+        const { models: allModels } = parseAcpConfigOptions(result?.configOptions);
+        const usable = allModels.filter((m) => !isOpencodeFreeModel(m.id));
+        if (usable.length === 0) {
+          return {
+            state: "sign_in_needed" as const,
+            message: storedLabels.length > 0 ? `${storedLabels.join(", ")} found, but no usable models were returned.` : "Sign in to OpenCode to continue.",
+            models: [],
+          };
+        }
+        const label = storedLabels.length > 0 ? `Connected: ${storedLabels.join(", ")}.` : "Connected.";
+        return { state: "connected" as const, message: label, models: usable };
+      });
+    });
+  } catch (err) {
+    return { state: "problem", message: redactProbeText(err instanceof Error ? err.message : String(err)), models: [] };
+  }
+}
+
+/** Runs the passive official probe for one maker. Never throws. */
+export async function probeAgent(id: AgentId, options: ProbeOptions): Promise<ProbeResult> {
+  if (!installedAgents(options.env.PATH).includes(id)) {
+    return {
+      state: "not_installed",
+      message: `${RUN_AGENT_LABEL[id]} is not on this Mac.`,
+      ...(id === "claude" ? { authMode: options.claudeAuthMode ?? "plan" } : {}),
+      models: [],
+    };
+  }
+  switch (id) {
+    case "claude":
+      return probeClaude(options);
+    case "codex":
+      return probeCodex(options);
+    case "agy":
+      return probeAgy(options);
+    case "opencode":
+      return probeOpencode(options);
+  }
+}

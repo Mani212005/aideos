@@ -287,7 +287,7 @@ export const acpDriver: AgentDriver = {
     } catch (error) {
       const failure = error instanceof Error ? error.message : String(error);
       const detail = spawnError || [failure, stderr.trim().split("\n").slice(-3).join(" ")].filter(Boolean).join(" - ");
-      outcome = endReason ? { ok: false, stop: endReason, exitCode: null, output: message.text } : { ok: false, stop: "error", exitCode: null, output: tail(`${label} stopped: ${detail}`, OUTPUT_KEEP) };
+      outcome = endReason ? { ok: false, stop: endReason, exitCode: null, output: message.text } : { ok: false, stop: "error", exitCode: null, output: tail(`${label} stopped: ${detail}`, OUTPUT_KEEP), errorText: detail };
     } finally {
       clearTimeout(timers.overall);
       clearTimeout(timers.idle);

@@ -2,7 +2,7 @@
  * File Description: Process-group helpers shared by every agent driver: stop a whole agent tree (the program and anything it
  * started), keep a bounded tail of text, and stop every active agent when the studio itself shuts down.
  * Inputs and outputs: a child process, a signal or a stop callback -> a signalled process group, a text tail or a hook release.
- * Used by: backend/agentRun/oneShotDriver.ts, backend/agentRun/acpDriver.ts.
+ * Used by: backend/agentRun/oneShotDriver.ts, backend/agentRun/acpDriver.ts, backend/agentRun/connectionProbes.ts, backend/agentRun/connections.ts.
  */
 
 import type { ChildProcess } from "node:child_process";
