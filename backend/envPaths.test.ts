@@ -84,7 +84,7 @@ test("repository root stays fixed while caller directory follows the process", (
   const temporary = fs.mkdtempSync(path.join(os.tmpdir(), "aideos-env-paths-"));
   try {
     process.chdir(temporary);
-    assert.equal(callerWorkingDirectory(), temporary);
+    assert.equal(fs.realpathSync(callerWorkingDirectory()), fs.realpathSync(temporary));
     assert.ok(fs.existsSync(path.join(REPO_ROOT, "package.json")));
     assert.equal(REPO_ROOT, path.resolve(__dirname, ".."));
   } finally {
