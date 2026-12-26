@@ -180,6 +180,8 @@ export class ConnectionManager {
   /** First ticked and connected maker, used for every Studio task when nobody is chosen. */
   defaultConnectedAgent(): AgentId | null {
     const cached = RUN_AGENTS.map((id) => this.cache.get(id)).filter((c): c is Connection => Boolean(c));
+    // Nobody was looked at yet: begin now, so the next question has an answer also when no page asks for the connections.
+    if (cached.length === 0) this.snapshot();
     const effective = this.withEnabled(cached);
     return effective.find((c) => c.enabled && c.state === "connected")?.id ?? null;
   }
