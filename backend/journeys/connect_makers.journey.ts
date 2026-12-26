@@ -154,9 +154,11 @@ journey("Two makers: an empty one stays named with the reason, and the other tak
   };
   try {
     await page.goto(`${server.url}#cut`);
-    await page.eval(`localStorage.setItem("aideos_active_film_id", "code-cards")`);
+    // Another film than the journey before, whose conversation is still there.
+    await page.eval(`localStorage.setItem("aideos_active_film_id", "attention-arcs")`);
     await page.reload();
     await page.waitFor(says("Claude, ready"), "Claude to be ready");
+    assert.equal(await page.eval(`document.querySelectorAll('[data-chat-state]').length`), 0, "the film has a conversation already");
     await send("first");
     await page.waitFor(says("You said: first"), "Claude's answer");
     assert.deepEqual(await lines(), [], "nobody took over yet");
