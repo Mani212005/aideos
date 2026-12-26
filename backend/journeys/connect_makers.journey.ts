@@ -59,6 +59,8 @@ journey("Connect: the first start asks once, a sign-in shows by itself, and a ti
     await page.waitFor(`document.querySelector('header')?.innerText.includes("Claude")`, "Claude to be the one who works");
     assert.equal(await page.eval(`Boolean(${dialog})`), false, "the first start came a second time");
 
+    // A film of the test's own folder is open, so the chat has a film to work on.
+    await page.eval(`localStorage.setItem("aideos_active_film_id", "code-cards")`);
     // From here the keyboard only.
     await page.goto(`${server.url}#cut`);
     await page.reload();
