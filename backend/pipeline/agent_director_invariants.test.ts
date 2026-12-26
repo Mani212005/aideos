@@ -104,7 +104,7 @@ test("Agent Director: compiles 67-beat script across 16 sections without invaria
       title: "Distributed Consensus Deep Dive",
       slug: "distributed-consensus",
       fps: 30,
-    }, { apiKey: "" });
+    });
   } finally {
     if (origKey) process.env.GEMINI_API_KEY = origKey;
   }
@@ -228,7 +228,7 @@ test("Agent Director: handles boundary case of 1 section (satisfying min 2 nodes
   const { film } = await compileFilmFromScreenplayAsync(scriptText, narration, durations, {
     title: "Single Focus Film",
     slug: "single-focus",
-  }, { apiKey: "" });
+  });
 
   const validated = parseFilm(film);
   assert.ok(validated);
@@ -259,7 +259,7 @@ test("Agent Director: handles boundary case of 32 sections (capping nodes to 24 
   const { film } = await compileFilmFromScreenplayAsync(lines.join("\n"), narration, durations, {
     title: "Large Scale Multi-Section Film",
     slug: "large-scale",
-  }, { apiKey: "" });
+  });
 
   const validated = parseFilm(film);
   assert.ok(validated);

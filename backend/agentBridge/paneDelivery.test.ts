@@ -15,7 +15,7 @@ import { ROOT } from "../pipeline/filmStore";
 import { FakeAgentTerminal, type FakeAgentKind } from "../testSupport/fakeAgentTerminal";
 import { dispatchTask } from "./dispatcher";
 import { writeAgentSessionFile } from "../testSupport/agentSessionFile";
-import { PaneDeliveryQueue } from "./paneDelivery";
+import { PaneDeliveryQueue, paneDelivery } from "./paneDelivery";
 import { readPaneScreen } from "./paneScreen";
 
 const PROMPT = `Auto-Prompter directing mission\n${"- read the screenplay and design the film\n".repeat(30)}`;
@@ -178,7 +178,6 @@ test("dispatchTask queues behind a busy agent, says so, and the queue sends it w
   assert.equal(second.pane?.duplicate, true);
   assert.match(second.message, /already waiting/);
 
-  const { paneDelivery } = await import("./paneDelivery");
   await paneDelivery.drain();
   assert.equal(paneDelivery.get(first.pane!.id)?.state, "sent");
   assert.deepEqual(term.log.submissions.map((s) => s.text), [first.prompt]);

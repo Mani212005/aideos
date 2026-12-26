@@ -13,8 +13,6 @@ import { decodePng, rasterFileProblems, readPngHeader, sha256Hex } from "./png";
 
 import { exhibitRights } from "./exhibitRights";
 
-export { exhibitRights };
-
 const sourceSchema = z.strictObject({
   url: z.url({ protocol: /^https?$/ }),
   owner: z.string().trim().min(1).max(64).refine((value) => !/[\p{Cc}\p{Cf}]/u.test(value), "use a single-line publisher name"),

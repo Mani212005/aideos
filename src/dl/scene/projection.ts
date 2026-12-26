@@ -4,7 +4,7 @@
  * through its centre, so the square in the middle is the only area both formats always see. These
  * numbers are the standard layer's geometry: artwork placement and the design check both use them.
  * Inputs and outputs: aspect ratio or format type -> coordinate conversion helpers and format safe areas.
- * Used by: SceneStage, ThreeStage, stage checks and backend/sceneKit/stage.ts.
+ * Used by: SceneStage, ThreeStage, stage checks and backend/sceneKit/.
  */
 
 import type { OrthographicCamera } from "three";

@@ -12,14 +12,9 @@ import { writeSvgAssets } from "../../backend/sceneKit";
 import { buildAllArtwork } from "./artwork";
 import { getVideosDir } from "../../backend/videoPackageLoader";
 
-/** Absolute path to the film's visuals directory. */
-export function visualsDir(): string {
-  return path.join(getVideosDir(), "still-talking", "visuals");
-}
-
 /** Writes every asset and returns the element ids each document declares, keyed by file name. */
 export function writeAssets(): Record<string, string[]> {
-  return writeSvgAssets(visualsDir(), buildAllArtwork());
+  return writeSvgAssets(path.join(getVideosDir(), "still-talking", "visuals"), buildAllArtwork());
 }
 
 if (require.main === module) {
