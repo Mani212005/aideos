@@ -10,8 +10,6 @@ import fs from "fs/promises";
 import fsSync from "fs";
 import os from "os";
 import path from "path";
-import dotenv from "dotenv";
-dotenv.config({ quiet: true });
 
 import {
   splitScriptIntoSegments,

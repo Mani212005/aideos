@@ -274,10 +274,7 @@ async function acquirePublicationLock(
         // A lost lock must not kill the render server; the publication steps are short renames.
         onCompromised: () => {},
       });
-      let released = false;
       return async () => {
-        if (released) return;
-        released = true;
         try {
           await release();
         } catch (error) {
