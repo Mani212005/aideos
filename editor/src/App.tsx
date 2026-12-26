@@ -127,7 +127,11 @@ function Studio({ stage, setStage }: { stage: View | null; setStage: (view: View
   const project = useFilmProject(PLACEHOLDER_FILM, bundledFilmIds, readOnly);
   const { film, commit, notify } = project;
 
-  const [format, setFormat] = useState<Format>("long");
+  const shortOnly = film.production?.formats?.length === 1
+    ? film.production.formats[0] === "reel"
+    : film.soundtrack?.defaultScore?.format === "reel";
+  const [choice, setChoice] = useState<{ id: string; format: Format }>();
+  const format = choice?.id === film.id ? choice.format : shortOnly ? "reel" : "long";
   const [boothFilm, setBoothFilm] = useState(linkedBoothFilm);
   useEffect(() => {
     const followBooth = () => setBoothFilm(linkedBoothFilm());
@@ -490,7 +494,7 @@ function Studio({ stage, setStage }: { stage: View | null; setStage: (view: View
                         project={project}
                         api={timelineApi}
                         format={format}
-                        onFormatChange={setFormat}
+                        onFormatChange={(format) => setChoice({ id: film.id, format })}
                         preview={preview}
                         currentFrame={currentFrame}
                         isPlaying={isPlaying}
@@ -569,7 +573,7 @@ function Studio({ stage, setStage }: { stage: View | null; setStage: (view: View
           <VoiceBoothModal
             key={film.id}
             open={boothFilm === film.id && !project.isLoading && !readOnly}
-            shortOnly={film.production?.formats?.length === 1 ? film.production.formats[0] === "reel" : film.soundtrack?.defaultScore?.format === "reel"}
+            shortOnly={shortOnly}
             filmId={film.id}
             filmTitle={film.title}
             initialScript=""
