@@ -349,7 +349,6 @@ function buildAtlasSoftware(spec: AtlasBuildSpec, rawPath: string, metaPath: str
     x += s.w + 6;
   }
 
-  fs.mkdirSync(path.dirname(rawPath), { recursive: true });
   fs.writeFileSync(rawPath, sheet);
   const meta: AtlasMeta = { width: atlasW, height: atlasH, entries };
   fs.writeFileSync(metaPath, JSON.stringify(meta, null, 2), "utf8");
