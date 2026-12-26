@@ -238,7 +238,7 @@ async function decodeSixClipsWithFakeFfmpeg(ffprobeBody: string) {
     makeExecutableScript(
       binDir,
       "ffmpeg",
-      `echo start >> "${log}"; sleep 0.2; head -c 8000 /dev/zero | tr '\\000' '\\200'; echo end >> "${log}"`,
+      `echo start >> "${log}"; sleep 0.2; head -c 8000 /dev/zero | LC_ALL=C tr '\\000' '\\200'; echo end >> "${log}"`,
     );
     makeExecutableScript(binDir, "ffprobe", ffprobeBody);
     const clips = Array.from({ length: 6 }, (_, i) => {
