@@ -40,8 +40,6 @@ export interface BackgroundTheme {
   ink: string;
   muted: string;
   hairline: string;
-  description: string;
-  hasNoiseFilter: boolean;
   gridType: "subtle-dots" | "blueprint-grid" | "paper-fibers" | "none";
 }
 
@@ -54,8 +52,6 @@ export const BACKGROUND_THEMES: Record<BackgroundPreset, BackgroundTheme> = {
     ink: "#111827",
     muted: "#64748B",
     hairline: "rgba(17, 24, 39, 0.12)",
-    description: "Tactile textured archival paper with organic fibers & natural lighting",
-    hasNoiseFilter: true,
     gridType: "paper-fibers",
   },
   parchment: {
@@ -66,8 +62,6 @@ export const BACKGROUND_THEMES: Record<BackgroundPreset, BackgroundTheme> = {
     ink: "#292524",
     muted: "#78716C",
     hairline: "rgba(41, 37, 36, 0.12)",
-    description: "Warm academic manila cream paper with subtle aged grain",
-    hasNoiseFilter: true,
     gridType: "paper-fibers",
   },
   blueprint: {
@@ -78,8 +72,6 @@ export const BACKGROUND_THEMES: Record<BackgroundPreset, BackgroundTheme> = {
     ink: "#EEF4F8",
     muted: "#8DA9C4",
     hairline: "rgba(238, 244, 248, 0.16)",
-    description: "Deep cyan engineering grid for architectural & system explainers",
-    hasNoiseFilter: false,
     gridType: "blueprint-grid",
   },
   charcoal: {
@@ -90,8 +82,6 @@ export const BACKGROUND_THEMES: Record<BackgroundPreset, BackgroundTheme> = {
     ink: "#F4F4F5",
     muted: "#A1A1AA",
     hairline: "rgba(244, 244, 245, 0.14)",
-    description: "Dark tactile slate paper with contrasting crisp silver ink",
-    hasNoiseFilter: true,
     gridType: "paper-fibers",
   },
   "dot-grid": {
@@ -102,8 +92,6 @@ export const BACKGROUND_THEMES: Record<BackgroundPreset, BackgroundTheme> = {
     ink: "#18181B",
     muted: "#71717A",
     hairline: "rgba(24, 24, 27, 0.10)",
-    description: "Bullet journal precision dot matrix on crisp clean background",
-    hasNoiseFilter: false,
     gridType: "subtle-dots",
   },
   "smooth-dark": {
@@ -114,8 +102,6 @@ export const BACKGROUND_THEMES: Record<BackgroundPreset, BackgroundTheme> = {
     ink: "#F5F5F5",
     muted: "#8A8A8E",
     hairline: "rgba(245, 245, 245, 0.10)",
-    description: "Ultra-clean high contrast modern dark studio canvas",
-    hasNoiseFilter: false,
     gridType: "none",
   },
 };
@@ -219,7 +205,6 @@ export type DLLayout = {
   grid: number;
   radius: { card: number; inner: number; chip: number };
   type: (token: TypeToken) => {
-    fontFamily: string;
     fontSize: number;
     lineHeight: number;
     letterSpacing: string;
@@ -255,7 +240,6 @@ export function layoutFor(width: number, height: number, theme: BackgroundTheme)
     type: (token) => {
       const s = SCALE[token];
       return {
-        fontFamily: SANS,
         fontSize: s.size * typeScale * k,
         lineHeight: s.lineHeight,
         letterSpacing: s.letterSpacing,

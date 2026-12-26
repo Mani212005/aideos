@@ -38,8 +38,6 @@ export interface CompiledEntity {
   elementStates?: Record<string, SvgElementState>;
 }
 
-export type { CompiledCameraState };
-
 export interface CompiledFrame {
   frame: number;
   camera?: CompiledCameraState;
