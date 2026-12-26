@@ -70,7 +70,8 @@ export interface AudioReport {
   sampleRate: number;
   /** Stretches of near-silence longer than a second, as [startSec, durationSec] pairs. */
   silences: Array<{ startSec: number; durationSec: number }>;
-  clippedSamples: number;
+  /** Null when this FFmpeg build reports peaks without a clipped sample count. */
+  clippedSamples: number | null;
 }
 
 /**
@@ -92,6 +93,8 @@ export function analyseAudio(filePath: string): AudioReport {
     { encoding: "utf8", maxBuffer: 1024 * 1024 * 64 },
   );
   const output = `${probe.stderr ?? ""}${probe.stdout ?? ""}`;
+  if (probe.error) throw probe.error;
+  if (probe.status !== 0) throw new Error(`ffmpeg failed to analyse ${filePath}: ${output.trim().slice(-500)}`);
   if (!output.includes("Peak level dB")) {
     throw new Error(`ffmpeg produced no audio statistics for ${filePath}`);
   }
@@ -128,13 +131,14 @@ export function analyseAudio(filePath: string): AudioReport {
     return Number(value) || 0;
   };
 
+  const clipped = worst("Number of clipped samples");
   return {
     peakDb: worst("Peak level dB"),
     rmsDb: worst("RMS level dB"),
     channels: streamField("channels"),
     sampleRate: streamField("sample_rate"),
     silences,
-    clippedSamples: Math.max(0, worst("Number of clipped samples")),
+    clippedSamples: Number.isFinite(clipped) ? clipped : null,
   };
 }
 

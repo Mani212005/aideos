@@ -14,6 +14,7 @@ import assert from "node:assert/strict";
 import fs from "fs";
 import os from "os";
 import path from "path";
+import { analyseAudio } from "./render";
 import { parseClaudeScript } from "../scriptIntake";
 import { compileFilmFromScreenplayAsync, flattenScreenplay } from "./design";
 import { buildFootagePrompt, deliveredOutputWarnings } from "./run";
@@ -86,6 +87,17 @@ function spine(durations: number[], gapSec = 0.2): { segments: SegmentAudioInfo[
   });
   return { segments, shotDurations };
 }
+
+test("analyseAudio never reports zero for a clipped signal when FFmpeg omits the count", (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "aideos-clipping-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, "clipped.wav");
+  const samples = Float32Array.from({ length: PCM_SAMPLE_RATE }, (_, i) => 4 * Math.sin(i / 10));
+  fs.writeFileSync(file, encodeWav(samples, PCM_SAMPLE_RATE));
+  const audio = analyseAudio(file);
+  assert.ok(audio.peakDb > -0.5);
+  assert.ok(audio.clippedSamples === null || audio.clippedSamples > 0);
+});
 
 test("flattenScreenplay: yields one beat per narration line, in document order", () => {
   const beats = flattenScreenplay(parseClaudeScript(SCRIPT));
