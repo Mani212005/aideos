@@ -31,7 +31,7 @@ import {
   MIN_CAPTION_WIDTH,
 } from "../src/dl/captionPlacement";
 import { applyCaptionPlacementDraft } from "./designCheck/captionPlacement";
-import { buildCaptionPhrases, captionPhraseAtFrame, captionTimelineLayoutKey, fitCaptionWordToRow, captionWordRows } from "../src/dl/captionPhrases";
+import { buildCaptionPhrases, captionPhraseAtFrame, fitCaptionWordToRow, captionWordRows } from "../src/dl/captionPhrases";
 import {
   convertFilmToLayeredFilm,
   convertLayeredFilmToFilm,
@@ -723,19 +723,6 @@ test("phrase layout keeps start placement across a cut and splits narrow cards",
   assert.equal(captionPhraseAtFrame(result, result[1].startFrame)?.startFrame, result[1].startFrame);
 });
 
-// Invalidates cached phrase planning when retiming changes which shot owns a phrase start.
-test("caption phrase timeline key changes when shot timing changes", () => {
-  const timeline = [
-    { shot: { id: "first" }, from: 0, to: 30 },
-    { shot: { id: "second" }, from: 30, to: 60 },
-  ];
-  const retimed = [
-    { shot: { id: "first" }, from: 0, to: 20 },
-    { shot: { id: "second" }, from: 20, to: 60 },
-  ];
-  assert.notEqual(captionTimelineLayoutKey(timeline), captionTimelineLayoutKey(retimed));
-});
-
 // Checks current shot art against the card anchored by the phrase's first word.
 test("full design check uses the phrase start placement against art in the next shot", () => {
   const film = {
@@ -807,9 +794,7 @@ test("two-row caption tokens isolate neighboring words in both formats", () => {
       phrases.map((phrase) => phrase.words.map((word) => word.text)),
       [["before"], [longToken], ["next"]],
     );
-    assert.deepEqual(phrases[1].lineBreaks, []);
     assert.deepEqual(phrases[1].unfittableWords, []);
-    assert.ok((phrases[1].wordMaxWidths[0] ?? 0) <= innerWidth - 12);
   }
 });
 

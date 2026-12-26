@@ -267,7 +267,7 @@ export function CaptionObject({
   const band = captionCardRect(format, width, height, effective);
   const defaultWidth = DEFAULT_CAPTION_PLACEMENT_WIDTH_BY_FORMAT[format];
   const boxW = cardBox?.w ?? (sizeSource && effective.w === undefined ? sizeSource.w : (effective.w ?? defaultWidth) * width);
-  const boxH = cardBox?.h ?? sizeSource?.h ?? band.h;
+  const boxH = sizeSource?.h ?? band.h;
   const box = { x: effective.x * width - boxW / 2, y: effective.y * height, w: boxW, h: boxH };
   const visible = viewport && (cardBox || ghost);
   const shownBox = visible && viewport
@@ -518,7 +518,6 @@ export function CaptionObject({
     onDraft(nextFilm);
   }
 
-  const lockedBadge = selected && wholeVideo.locked;
   const chipBelow = shownBox ? shownBox.top < 26 : false;
   const dragging = dragView !== null;
   const guideLayer =
@@ -622,7 +621,7 @@ export function CaptionObject({
                       data-caption-chip
                       className={`pointer-events-none absolute left-1.5 flex items-center gap-1 whitespace-nowrap bg-select px-1.5 py-0.5 font-mono text-xs font-semibold text-select-ink ${chipBelow ? "top-full mt-2" : "bottom-full mb-2"}`}
                     >
-                      {lockedBadge ? <LockKeyhole role="img" aria-label="Caption placement locked" size={11} /> : null}
+                      {wholeVideo.locked ? <LockKeyhole role="img" aria-label="Caption placement locked" size={11} /> : null}
                       {dragView && dragView.kind === "move"
                         ? `Y ${Math.round(dragView.placement.y * 100)}%${dragView.placement.x !== dragView.startX ? ` / X ${Math.round(dragView.placement.x * 100)}%` : ""}`
                         : dragView

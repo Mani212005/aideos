@@ -4,7 +4,7 @@
  * Used by: editor/src/screens/EditStage.tsx.
  */
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Clapperboard, Film as FilmIcon, Loader2, Play, Sparkles, Volume2, X, Zap } from "lucide-react";
 import type { Film } from "../../../../src/dl/schema";
 import { rgbTupleToCss } from "../../../../src/dl/cinemaPresets";
@@ -243,42 +243,31 @@ export function CinemaShotInspector({
   const manifest = snapshot?.manifest ?? null;
   const timeline = snapshot?.timeline ?? null;
 
-  const selectedResolvedShot = useMemo(
-    () => timeline?.shots.find((s) => s.id === selectedShotId) ?? timeline?.shots[0] ?? null,
-    [timeline, selectedShotId],
-  );
+  const selectedResolvedShot = timeline?.shots.find((s) => s.id === selectedShotId) ?? timeline?.shots[0] ?? null;
 
-  const selectedManifestShot = useMemo(
-    () => manifest?.shots.find((s) => s.id === selectedResolvedShot?.id) ?? null,
-    [manifest, selectedResolvedShot],
-  );
+  const selectedManifestShot = manifest?.shots.find((s) => s.id === selectedResolvedShot?.id) ?? null;
 
   // Finds captions overlapping the selected shot's frame span.
-  const shotCaptions = useMemo(() => {
-    if (!timeline || !selectedResolvedShot) return [];
-    return timeline.captions.filter(
-      (c) => c.endFrame > selectedResolvedShot.startFrame && c.startFrame < selectedResolvedShot.endFrame,
-    );
-  }, [timeline, selectedResolvedShot]);
+  const shotCaptions = timeline && selectedResolvedShot
+    ? timeline.captions.filter(
+        (c) => c.endFrame > selectedResolvedShot.startFrame && c.startFrame < selectedResolvedShot.endFrame,
+      )
+    : [];
 
   // Finds audio cues triggered within the selected shot's frame span.
-  const shotAudioCues = useMemo(() => {
-    if (!timeline || !selectedResolvedShot) return [];
-    return timeline.audioCues.filter(
-      (a) => a.frame >= selectedResolvedShot.startFrame && a.frame < selectedResolvedShot.endFrame,
-    );
-  }, [timeline, selectedResolvedShot]);
+  const shotAudioCues = timeline && selectedResolvedShot
+    ? timeline.audioCues.filter(
+        (a) => a.frame >= selectedResolvedShot.startFrame && a.frame < selectedResolvedShot.endFrame,
+      )
+    : [];
 
   // Applies a pure updater to the Cinema manifest and commits it as one Studio undo step.
-  const mutateManifest = useCallback(
-    (label: string, updater: (draft: BrowserCinemaManifest) => BrowserCinemaManifest) => {
-      if (!manifest || readOnly) return;
-      const cloned = JSON.parse(JSON.stringify(manifest)) as BrowserCinemaManifest;
-      const next = updater(cloned);
-      commitCinemaManifest(film, format, next, label, onCommit);
-    },
-    [manifest, readOnly, film, format, onCommit],
-  );
+  const mutateManifest = (label: string, updater: (draft: BrowserCinemaManifest) => BrowserCinemaManifest) => {
+    if (!manifest || readOnly) return;
+    const cloned = JSON.parse(JSON.stringify(manifest)) as BrowserCinemaManifest;
+    const next = updater(cloned);
+    commitCinemaManifest(film, format, next, label, onCommit);
+  };
 
   // Updates the selected shot's cue offset in seconds.
   const updateShotCueOffset = (nextOffsetSec: number) => {
