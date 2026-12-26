@@ -622,6 +622,7 @@ describe("ConnectionManager and routes", () => {
         },
       });
 
+      await manager.list();
       const firstList = await callRoute(manager, "GET", "/api/connections");
       assert.equal(firstList.status, 200);
       const firstBody = firstList.body as {
@@ -652,6 +653,113 @@ describe("ConnectionManager and routes", () => {
       // Unticking codex moves defaultConnectedAgent to agy
       await callRoute(manager, "PUT", "/api/connections/codex", { body: { enabled: false } });
       assert.equal(manager.defaultConnectedAgent(), "agy");
+    });
+  });
+
+  it("never silently switches a chosen or pinned maker, offers alternatives, and ignores problem timeouts", async () => {
+    await withTempDir(async (dir) => {
+      const states: Record<AgentId, "connected" | "allowance_empty" | "sign_in_needed" | "not_installed" | "problem"> = {
+        claude: "allowance_empty",
+        codex: "connected",
+        agy: "connected",
+        opencode: "not_installed",
+      };
+      const manager = new ConnectionManager({
+        configFile: path.join(dir, "connections.json"),
+        env: { PATH: dir },
+        probe: async (id) => ({
+          state: states[id],
+          message: states[id] === "allowance_empty" ? "Allowance empty, back at 03:47." : `${id} ${states[id]}`,
+          models: [],
+        }),
+      });
+      await manager.list();
+      await manager.setEnabled("claude", true);
+      await manager.setEnabled("codex", true);
+      await manager.setEnabled("agy", false);
+
+      // 1. Explicit chosen maker (claude) is empty -> blocked with alternatives (codex only, since agy is unticked).
+      const blocked = await manager.decideAgent("claude");
+      assert.equal(blocked.agent, undefined);
+      assert.equal(blocked.blocked?.agent, "claude");
+      assert.equal(blocked.blocked?.state, "allowance_empty");
+      assert.deepEqual(blocked.blocked?.alternatives, [{ id: "codex", name: "ChatGPT" }]);
+
+      // 1b. Unticked explicit choice no longer counts -> picks first ticked and connected (codex).
+      await manager.setEnabled("claude", false);
+      assert.equal((await manager.decideAgent("claude")).agent, "codex");
+
+      // 2. Pinned conversation maker (claude) stays pinned even when empty, never switches.
+      await manager.setEnabled("claude", true);
+      const pinnedBlocked = await manager.decideAgent(null, "claude");
+      assert.equal(pinnedBlocked.agent, undefined);
+      assert.equal(pinnedBlocked.blocked?.agent, "claude");
+      assert.deepEqual(pinnedBlocked.blocked?.alternatives, [{ id: "codex", name: "ChatGPT" }]);
+
+      // 4. Probe timeout (state: "problem") must NOT block an explicit choice.
+      states.claude = "problem";
+      await manager.check("claude");
+      assert.equal((await manager.decideAgent("claude")).agent, "claude");
+    });
+  });
+
+  it("handles cold start decideAgent without prior list() and treats saved choice as ticked on first start", async () => {
+    await withTempDir(async (dir) => {
+      let probeCalls = 0;
+      const manager = new ConnectionManager({
+        configFile: path.join(dir, "connections.json"),
+        env: { PATH: dir },
+        defaultTickHint: () => "agy",
+        probe: async (id) => {
+          probeCalls += 1;
+          if (id === "claude" || id === "agy") return { state: "connected", models: [] };
+          return { state: "not_installed", models: [] };
+        },
+      });
+
+      // 3 & 5: fresh manager, NO prior list() -> waits for bounded probe, and saved choice "agy" counts as ticked.
+      const decision = await manager.decideAgent("agy");
+      assert.equal(decision.agent, "agy");
+      assert.ok(probeCalls >= 1);
+
+      // bf97e475 #3: POST /agy/check when claude is connected and agy is connected on first start (without defaultTickHint).
+      const manager2 = new ConnectionManager({
+        configFile: path.join(dir, "connections2.json"),
+        env: { PATH: dir },
+        probe: async (id) => (id === "claude" || id === "agy" ? { state: "connected", models: [] } : { state: "not_installed", models: [] }),
+      });
+      await manager2.list();
+      const agyCheck = await manager2.check("agy");
+      assert.equal(agyCheck.enabled, false);
+    });
+  });
+
+  it("returns checking: true immediately on GET /api/connections while probes run in background (bf97e475 #2 & #4 & #6)", async () => {
+    await withTempDir(async (dir) => {
+      let release!: () => void;
+      const gate = new Promise<void>((r) => {
+        release = r;
+      });
+      const manager = new ConnectionManager({
+        configFile: path.join(dir, "connections.json"),
+        env: { PATH: dir },
+        probe: async (id) => {
+          if (id === "codex") await gate;
+          return { state: "connected", models: [] };
+        },
+      });
+
+      const res = await callRoute(manager, "GET", "/api/connections");
+      assert.equal(res.status, 200);
+      const body = res.body as { connections: Array<{ id: AgentId; name: string; checking?: boolean; signIn?: boolean }> };
+      const codex = body.connections.find((c) => c.id === "codex")!;
+      assert.equal(codex.name, "ChatGPT");
+      assert.equal(codex.checking, true);
+      assert.equal(body.connections.find((c) => c.id === "claude")?.name, "Claude");
+      assert.equal(body.connections.find((c) => c.id === "agy")?.name, "Gemini");
+      assert.equal(body.connections.find((c) => c.id === "opencode")?.signIn, false);
+      release();
+      await new Promise((r) => setTimeout(r, 20));
     });
   });
 
@@ -700,6 +808,34 @@ describe("ConnectionManager and routes", () => {
       assert.equal(runner.status().chatAgentLabel, "Codex");
       assert.equal(runner.enqueue({ id: "t-fallback", eventType: "design_film", filmId: "f1", prompt: "hi" }), true);
       await runner.whenIdle();
+    });
+  });
+
+  it("blocks a runner task without starting when decide returns blocked, exposing alternatives on lastResult", async () => {
+    await withTempDir(async (dir) => {
+      writeExecutable(dir, "claude", "exit 0");
+      writeExecutable(dir, "codex", "exit 0");
+      const runnerFile = path.join(dir, "agent.json");
+      fs.writeFileSync(runnerFile, JSON.stringify({ agent: "claude" }), { mode: 0o600 });
+      const runner = new AgentRunner(runnerFile, {
+        env: { PATH: `${dir}:${process.env.PATH}` },
+        tmpDir: dir,
+        decide: async () => ({
+          blocked: {
+            agent: "claude",
+            state: "allowance_empty",
+            message: "Allowance empty, back at 03:47.",
+            alternatives: [{ id: "codex", name: "ChatGPT" }],
+          },
+        }),
+      });
+      runner.noteStudioAddress({ address: "127.0.0.1", family: "IPv4", port: 4000 });
+      assert.equal(runner.enqueue({ id: "t-blocked", eventType: "design_film", filmId: "f1", prompt: "hi" }), true);
+      await runner.whenIdle();
+      const last = runner.status().lastResult;
+      assert.equal(last?.ok, false);
+      assert.equal(last?.summary, "Allowance empty, back at 03:47.");
+      assert.deepEqual(last?.alternatives, [{ id: "codex", name: "ChatGPT" }]);
     });
   });
 });

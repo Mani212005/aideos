@@ -109,7 +109,14 @@ export const acpDriver: AgentDriver = {
     if (!launch) return { ok: false, stop: "error", exitCode: null, output: `${label} has no ACP launch row` };
     if (signal.aborted) return { ok: false, stop: "cancelled", exitCode: null, output: "" };
 
-    const geminiDir = launch.isolatedGeminiDir ? fs.mkdtempSync(path.join(os.tmpdir(), "aideos-agy-gemini-")) : null;
+    // Keep one --gemini-dir per conversation (beside the chat folder) so sessions survive; use a disposable temp dir for one-off tasks.
+    const persistentGemini = Boolean(launch.isolatedGeminiDir && options.conversation);
+    const geminiDir = launch.isolatedGeminiDir
+      ? persistentGemini
+        ? path.join(options.scratch, ".aideos-gemini")
+        : fs.mkdtempSync(path.join(os.tmpdir(), "aideos-agy-gemini-"))
+      : null;
+    if (geminiDir && persistentGemini) fs.mkdirSync(geminiDir, { recursive: true, mode: 0o700 });
     const args = geminiDir ? [...launch.args, "--gemini-dir", geminiDir] : [...launch.args];
     let child: ChildProcess;
     try {
@@ -120,7 +127,7 @@ export const acpDriver: AgentDriver = {
         stdio: ["pipe", "pipe", "pipe"],
       });
     } catch (error) {
-      if (geminiDir) fs.rmSync(geminiDir, { recursive: true, force: true });
+      if (geminiDir && !persistentGemini) fs.rmSync(geminiDir, { recursive: true, force: true });
       return { ok: false, stop: "error", exitCode: null, output: `${launch.command} could not start: ${error instanceof Error ? error.message : String(error)}` };
     }
 
@@ -308,7 +315,7 @@ export const acpDriver: AgentDriver = {
       forceStop();
       clearTimeout(timers.escalation);
       untrack();
-      if (geminiDir) fs.rmSync(geminiDir, { recursive: true, force: true });
+      if (geminiDir && !persistentGemini) fs.rmSync(geminiDir, { recursive: true, force: true });
     }
     if (outcome.stop === "timeout") outcome = { ...outcome, output: tail(`${outcome.output}\nstopped: the agent ran past its time limit or went silent`, OUTPUT_KEEP) };
     return { ...outcome, exitCode: outcome.exitCode ?? (closed ? exitCode : null) };
