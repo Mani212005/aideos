@@ -65,7 +65,6 @@ ${role}
 3. You never score your own work. Scores, verdicts and pass/fail come only from the commands below.
    Do not write or edit any record file under all-check/ by hand. Do not claim a pass the tools did not report.
 4. Use plain hyphens, never long dashes, in anything you write.
-5. For scene films read src/dl/scene/README.md before editing the scene.
 
 ## This run
 

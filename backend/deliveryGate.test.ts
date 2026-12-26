@@ -15,14 +15,9 @@ import { defaultEffects, hasExplicitEffects, hasExplicitMusic } from "./defaultS
 import { assertDeliverable, deliveryGaps, DeliveryRefusedError } from "./deliveryGate";
 import { checkSoundtrack } from "./designCheck/soundtrack";
 import { soundtrackMixDefault } from "../src/dl/schema";
-import { loadFixtureFilm } from "./testSupport/fixtureFilms";
+import { silentFilm } from "./testSupport/fixtureFilms";
 
 const ROOT = path.resolve(__dirname, "..");
-
-// A fixture film with a 20 s story and no audio of any kind.
-function silentFilm(): Film {
-  return { ...loadFixtureFilm("fixture-canvas-a"), voiceover: { src: "voiceover.wav", volume: 1, durationSec: 20 } };
-}
 
 // The same film carrying owner music and owner effects through the legacy fields.
 function scoredFilm(): Film {

@@ -16,9 +16,9 @@ import type { CameraTrack, EnvironmentAsset, RasterSource, Scene } from "../../s
 import { compileCameraTrack } from "../../src/dl/scene/cameraTrack";
 import { stageViewport } from "../../src/dl/scene/projection";
 import { adjustStageCameraForFormat, INSET_FORMAT_FRAMES } from "../../src/dl/fullScreenHeroLayout";
-import { FPS, SCENE_SIZE, Timeline, createCues, type Cues, type NarrationTiming } from "../sceneKit";
+import { FPS, SCENE_SIZE, Timeline, createCues, narrationTimingForFilm, type Cues } from "../sceneKit";
 import { resolveCue, collapsedCueShot } from "./cues";
-import type { DesignSpec, SpecCamera, SpecClip } from "./spec";
+import { DEFAULT_BACKGROUND_FILE, type DesignSpec, type SpecCamera, type SpecClip } from "./spec";
 import { fitReceiveSpan } from "../performance/bindReceive";
 import { rigFromCharacter } from "../../src/dl/characters/rig";
 import type { CharacterSpec } from "../../src/dl/characters/schema";
@@ -30,30 +30,6 @@ import { resolveSoundtrack } from "./soundtrack";
 import { planSpliceWindow, spacePosesAtCuts, SPLICE_EASING, type SpliceOptions } from "../reelCut/splice";
 import { planStretchedGlides, type GlideShot } from "../reelCut/glide";
 import type { TimedWord } from "../pcm";
-
-/** File the build writes when a spec has no background: the plain canvas colour. */
-export const DEFAULT_BACKGROUND_FILE = "visuals/canvas.svg";
-
-// Builds the kit's narration timing from a film's shots and its voiceover word offsets.
-export function narrationTimingForFilm(film: Film, words: TimedWord[]): NarrationTiming {
-  let cursor = 0;
-  const segments = film.shots.map((shot) => {
-    const startSec = cursor;
-    cursor += shot.dur;
-    // Word timestamps are rounded to milliseconds; give the rounded onset to the nearest shot boundary.
-    const wordTimeRoundingSec = 0.0005;
-    return {
-      shotId: shot.id,
-      text: shot.scriptText ?? "",
-      startSec,
-      durationSec: shot.dur,
-      words: words
-        .filter((w) => w.start >= startSec - wordTimeRoundingSec && w.start < cursor - wordTimeRoundingSec)
-        .map((w) => ({ word: w.punctuated_word ?? w.word, startSec: w.start, endSec: w.end })),
-    };
-  });
-  return { totalDurationSec: cursor, segments };
-}
 
 /** Who produced a design, recorded on the film. */
 export type DesignSource = "agent" | "server-model" | "hand-built";

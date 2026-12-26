@@ -10,16 +10,12 @@
 
 import fs from "node:fs";
 import path from "node:path";
+import { REPO_ROOT } from "../paths";
 import { getExamplesDir, getVideosDir } from "../videoPackageLoader";
-
-/** Repo root, resolved from this file's own location. */
-function projectRoot(): string {
-  return path.resolve(__dirname, "../..");
-}
 
 /** Path of the generated module every scene film's artwork is bundled through. */
 export function generatedModulePath(): string {
-  return path.join(projectRoot(), "src/dl/scene/assets/svgSources.generated.ts");
+  return path.join(REPO_ROOT, "src/dl/scene/assets/svgSources.generated.ts");
 }
 
 /** Adds every svg under <dir>/<slug>/visuals/ to the map, keyed "<prefix>/<slug>/visuals/<file>". */
@@ -83,5 +79,5 @@ export function buildSvgSources(): number {
 // reaches it through the design build), where `require` and `module` do not exist.
 if (typeof require !== "undefined" && typeof module !== "undefined" && require.main === module) {
   const count = buildSvgSources();
-  console.log(`[svg-sources] bundled ${count} assets into ${path.relative(projectRoot(), generatedModulePath())}`);
+  console.log(`[svg-sources] bundled ${count} assets into ${path.relative(REPO_ROOT, generatedModulePath())}`);
 }

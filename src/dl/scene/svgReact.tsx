@@ -76,8 +76,6 @@ export interface SvgNodeRenderOptions {
   instanceId: string;
   /** Compiled animation state for this frame, keyed by the element's authored id. */
   elementStates?: Record<string, SvgElementState>;
-  /** Stroke length assumed for a drawOn reveal when the element declares no pathLength. */
-  defaultPathLength?: number;
 }
 
 /** Builds the React props for one SVG node, namespacing ids and applying animation state. */
@@ -157,7 +155,7 @@ export function renderSvgNode(
   const ownDrawOn = authoredId ? options.elementStates?.[authoredId]?.drawOn : undefined;
   const drawOn = ownDrawOn !== undefined && ownDrawOn !== 1 ? ownDrawOn : inheritedDrawOn;
 
-  const pathLength = options.defaultPathLength ?? 1000;
+  const pathLength = 1000;
   const isStrokeable = STROKEABLE_TAGS.has(node.tag);
   if (drawOn !== undefined && drawOn !== 1 && isStrokeable) {
     applyDrawOn(props, drawOn, pathLength);

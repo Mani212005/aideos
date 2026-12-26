@@ -23,7 +23,7 @@ import { parseTsv, toPgm } from "../review/ocr";
 import { apply, IDENTITY, leafBounds, multiply, NON_DRAWING_TAGS, parseTransform, rotation, scaling, styleValue, translation, type Affine, type Box } from "./svgBounds";
 import type { DesignFinding } from "./types";
 import { sceneToFrame, stateMatrix } from "./insetRegion";
-import { DEFAULT_BACKGROUND_FILE } from "../designSpec/compile";
+import { DEFAULT_BACKGROUND_FILE } from "../designSpec/spec";
 import { rasterizeSvgGround } from "./groundRaster";
 import { spawnSyncBounded } from "../proc";
 import { checkExhibitCredits, checkExhibitSource } from "./exhibits";
@@ -35,7 +35,7 @@ export const PICTURE_THRESHOLDS = {
   /**
    * The ground rule: the plate's fine texture, the median over a `plateTextureTiles` square grid of each tile's standard
    * deviation of grey minus its local mean (a box of `plateTextureRadiusPx` pixels each side), in grey levels, must reach
-   * this floor. Calibrated on the real plates of the Riemann, distillation and loop films (2026-11, docs/decisions/2026-11-28-every-film-has-a-textured-ground.md):
+   * this floor. Calibrated on the real plates of the Riemann, distillation and loop films (2026-11):
    * the smooth plates the owner called a plain black slate measure 0.44 to 1.05, the textured Riemann stone plate 2.21
    * and the synthetic fixture plate 3.88. The median ignores one bright horizon line or a lit corner, so the texture
    * must cover at least half of the plate.

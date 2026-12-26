@@ -442,6 +442,8 @@ export const soundtrackSectionSchema = z.object({
   to: z.number().min(0),
   /** Offset seconds into the source audio track to start playback (used for back-timing outro). */
   offsetSec: z.number().min(0).default(0),
+  /** Frames the track starts later (negative: earlier) than its timing above says, so its beats fall on the cuts. Written by backend/beatTiming/. */
+  beatShiftFrames: z.number().int().optional(),
   /** Equal-power crossfade duration in seconds centered on section boundary (3s long, 1.5s reel). */
   crossfadeSec: z.number().min(0).default(0),
   /** Optional source file path for legacy or direct file media playback. */
@@ -533,6 +535,25 @@ export const soundtrackSchema = z.object({
   /** Description credit text lines for YouTube or public display. */
   credits: z.union([z.array(z.string()), z.string()]).default([]),
 });
+
+/**
+ * What "cut on the beat" did to a film: how every cut sits on its beat, and every value it changed with what it was, so
+ * switching the option off gives back the same film. `at` is the address of the value; `was` is null when it did not exist.
+ */
+export const beatTimingSchema = z.strictObject({
+  format: z.enum(["long", "reel"]),
+  cuts: z.array(z.strictObject({
+    shot: z.string(),
+    /** Distance from the nearest beat in milliseconds (negative: before it), or null where the music plays no steady beat. */
+    offMs: z.number().nullable(),
+    /** Why the cut is not on a beat; absent when it is. */
+    why: z.enum(["voice", "too-far", "no-beat", "check"]).optional(),
+  })),
+  changed: z.array(z.strictObject({ at: z.string(), was: z.number().nullable(), now: z.number() })),
+  /** The caption setting before the captions were tied to the voice (null when it was absent), and the sha256 of what was written, so later caption edits are kept. */
+  captions: z.strictObject({ was: z.string().nullable(), wrote: z.string() }).optional(),
+});
+export type BeatTiming = z.infer<typeof beatTimingSchema>;
 
 export type SpeechInterval = z.infer<typeof speechIntervalSchema>;
 export type SoundtrackSection = z.infer<typeof soundtrackSectionSchema>;
@@ -775,7 +796,7 @@ export const filmBaseSchema = z.object({
   /**
    * A vector stage that replaces the node graph as this film's canvas. Present means the film is
    * drawn from committed SVG assets driven by declarative animation clips; absent is the default
-   * node-graph film. See scene/README.md.
+   * node-graph film.
    */
   scene: sceneSchema.optional(),
   /**
@@ -825,6 +846,8 @@ export const filmBaseSchema = z.object({
     .optional(),
   shots: z.array(shotSchema).min(1),
   production: productionControlsSchema.optional(),
+  /** Record of `production.cutOnBeat` at work; absent when the option is off or has not run yet. */
+  beatTiming: beatTimingSchema.optional(),
   audio: z.object({ src: z.string().min(1), trimBefore: z.number().min(0).default(0) }).optional(),
   voiceover: z
     .object({

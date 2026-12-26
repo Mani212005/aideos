@@ -41,7 +41,7 @@ import {
 } from "../jev";
 import { narrationSupportsVisual, readQuantity } from "../shotVisualCues";
 import { authorDeviceData, AUTHORED_DEVICES, type AuthoredDevices, type DeviceLlmCaller, type DeviceReport } from "./deviceData";
-import { DEFAULT_BACKGROUND_FILE } from "../designSpec/compile";
+import { DEFAULT_BACKGROUND_FILE } from "../designSpec/spec";
 
 /** One narration beat with the visual and on-screen directions that surround it. */
 export interface NarrationBeat {
