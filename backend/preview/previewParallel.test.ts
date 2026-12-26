@@ -2,8 +2,8 @@
  * File Description: Verifies that Studio preview audio mixing runs on a dedicated audio worker
  * (so first-frame draws never wait behind a soundtrack mix, and actively mixing sessions are not
  * evicted mid-mix) and that async waveform peak extraction matches sync extraction byte-for-byte
- * (including sampleRate) without blocking the server event loop.
- * Inputs and outputs: mock workers and synthetic WAV fixtures -> concurrency, lifecycle and byte-parity assertions.
+ * (including sampleRate) without blocking the server event loop, with at most 2 ffmpeg decodes running at once.
+ * Inputs and outputs: mock workers, synthetic WAV fixtures and a fake ffmpeg -> concurrency, lifecycle and byte-parity assertions.
  * Used by: npm test (found by glob under backend/).
  */
 
@@ -222,5 +222,64 @@ test("extractAudioPeaksAsync produces byte-for-byte identical JSON (including sa
     );
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+// Runs extractAudioPeaksAsync on 6 clips at once with a fake ffmpeg that logs its start and end, holds for a
+// moment and prints 8000 bytes of silent u8 PCM, and the given fake ffprobe; returns the answers and the most
+// fake ffmpeg processes that ran together.
+async function decodeSixClipsWithFakeFfmpeg(ffprobeBody: string) {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "aideos-peaks-cap-"));
+  const prevPath = process.env.PATH;
+  try {
+    const binDir = path.join(tmpDir, "bin");
+    fs.mkdirSync(binDir);
+    const log = path.join(tmpDir, "decodes.log");
+    makeExecutableScript(
+      binDir,
+      "ffmpeg",
+      `echo start >> "${log}"; sleep 0.2; head -c 8000 /dev/zero | tr '\\000' '\\200'; echo end >> "${log}"`,
+    );
+    makeExecutableScript(binDir, "ffprobe", ffprobeBody);
+    const clips = Array.from({ length: 6 }, (_, i) => {
+      const clip = path.join(tmpDir, `clip-${i}.wav`);
+      fs.writeFileSync(clip, "");
+      return clip;
+    });
+    process.env.PATH = `${binDir}${path.delimiter}${prevPath ?? ""}`;
+
+    const answers = await Promise.all(clips.map((clip) => extractAudioPeaksAsync(clip, 10)));
+
+    // The last fake ffmpeg may still be writing its end line after its answer; wait until every decode has ended.
+    const ended = () => fs.readFileSync(log, "utf8").split("\n").filter((e) => e === "end").length;
+    for (let waited = 0; ended() < clips.length && waited < 10_000; waited += 20) await new Promise((resolve) => setTimeout(resolve, 20));
+    const events = fs.readFileSync(log, "utf8").trim().split("\n");
+    assert.equal(events.filter((e) => e === "start").length, clips.length, "every clip must be decoded");
+    let running = 0;
+    let maxRunning = 0;
+    for (const event of events) {
+      running += event === "start" ? 1 : -1;
+      maxRunning = Math.max(maxRunning, running);
+    }
+    return { answers, maxRunning, events };
+  } finally {
+    process.env.PATH = prevPath;
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+}
+
+test("extractAudioPeaksAsync runs at most 2 ffmpeg decodes at once and still answers every request", async () => {
+  const { answers, maxRunning, events } = await decodeSixClipsWithFakeFfmpeg("echo 1.0");
+  assert.equal(maxRunning, 2, `expected at most 2 ffmpeg decodes at once, log: ${events.join(",")}`);
+  for (const answer of answers) {
+    assert.deepEqual(answer, { peaks: Array(10).fill(0), durationSec: 1, sampleRate: 44100 });
+  }
+});
+
+test("extractAudioPeaksAsync keeps a slot until ffmpeg exits even when ffprobe fails first", async () => {
+  const { answers, maxRunning, events } = await decodeSixClipsWithFakeFfmpeg("exit 1");
+  assert.equal(maxRunning, 2, `expected at most 2 ffmpeg decodes at once, log: ${events.join(",")}`);
+  for (const answer of answers) {
+    assert.equal(answer.durationSec, 10, "a failed probe answers with the stand-in peaks");
   }
 });

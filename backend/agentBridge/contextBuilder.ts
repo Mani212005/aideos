@@ -16,7 +16,7 @@ import { filmGuide } from "../filmGuide";
 import { STORY_SCRIPT_RULES } from "../scriptIntake";
 import { boundTheme, boundThemeName } from "../../src/projectTheme";
 import { errorMessage, isFileNotFound } from "../fsErrors";
-import { filmContext } from "../filmContext";
+import { filmContextText } from "../filmContext";
 
 /** Reports a package file that exists but could not be used, so the agent prompt does not silently lose it. */
 function warnUnusableFile(what: string, filmId: string, err: unknown): void {
@@ -44,9 +44,9 @@ export function themeDirective(theme: { background: string; accent: string } | n
 }
 
 /** Reads the checked look plan's treatment and cast objects for one shot. */
-export function shotLookContext(filmId: string, shotId: string, rootDir: string = ROOT): { treatment: string; cast: Array<{ id: string; what: string }> } | null {
+export function shotLookContext(filmId: string, shotId: string): { treatment: string; cast: Array<{ id: string; what: string }> } | null {
   try {
-    const file = path.join(rootDir === ROOT ? getVideosDir() : path.join(rootDir, "videos"), filmId, "design", "look.json");
+    const file = path.join(getVideosDir(), filmId, "design", "look.json");
     const plan = parseLookPlan(JSON.parse(fs.readFileSync(file, "utf8")));
     const shot = plan.shots.find((item) => item.id === shotId);
     if (!shot) return null;
@@ -103,16 +103,10 @@ export function buildTaskContext(opts: DispatchOptions, rootDir: string = ROOT):
 
   // Word timings resolution
   const defaultWordsPath = path.join(pkgDir, "voiceover_words.json");
-  const voiceoverWordsPath = opts.voiceoverWordsFile
-    ? path.isAbsolute(opts.voiceoverWordsFile)
-      ? opts.voiceoverWordsFile
-      : path.join(rootDir, opts.voiceoverWordsFile)
-    : fs.existsSync(defaultWordsPath)
-      ? defaultWordsPath
-      : undefined;
+  const voiceoverWordsPath = fs.existsSync(defaultWordsPath) ? defaultWordsPath : undefined;
 
   let voiceoverWords: any[] | undefined;
-  if (voiceoverWordsPath && fs.existsSync(voiceoverWordsPath)) {
+  if (voiceoverWordsPath) {
     try {
       const raw = JSON.parse(fs.readFileSync(voiceoverWordsPath, "utf8"));
       voiceoverWords = Array.isArray(raw) ? raw : raw.words || [];
@@ -155,8 +149,8 @@ export function buildTaskContext(opts: DispatchOptions, rootDir: string = ROOT):
 export function buildDirectingPrompt(opts: DispatchOptions, context?: AgentTaskContext): string {
   const ctx = context || buildTaskContext(opts);
   const title = ctx.filmTitle || ctx.filmId;
-  // What binds every task on this film: the owner's vision and the chosen theme.
-  const bindingContext = [FILM_ID.test(ctx.filmId) && filmContext(ctx.filmId), themeDirective(ctx.theme)].filter(Boolean).join("\n");
+  // What binds every task on this film: the owner's vision, the channel's rules and the chosen theme.
+  const bindingContext = [FILM_ID.test(ctx.filmId) && filmContextText(ctx.filmId), themeDirective(ctx.theme)].filter(Boolean).join("\n");
   if (opts.eventType === "reel_cut") {
     return `Write the separate condensed reel narration for ${ctx.filmId}.\n${opts.customInstruction ?? "Read reel/REEL_BRIEF.md and write reel/cut.json, then run aideos reel check."}\nThe long film and shared picture are authoritative. Approval belongs to the captain after rendering.`;
   }

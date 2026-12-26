@@ -1,5 +1,5 @@
 /**
- * File Description: Guards the studio's AI edit Apply gesture against Node-only imports. The page runs applyEditProgram (and so validateLayeredFilm) in the browser, where `fs`/`path` are externalized stubs that throw on first use; Node tests cannot see that, which is how F1 shipped.
+ * File Description: Guards the edit program and the film conversion against Node-only imports. The page runs the conversion, and so validateLayeredFilm, in the browser, where `fs`/`path` are externalized stubs that throw on first use; Node tests cannot see that, which is how F1 shipped.
  * Test 1 bundles the exact apply path for a browser with esbuild (an unresolvable Node built-in fails the bundle) and runs it in a bare vm context with no `process`, `require` or Node globals. Test 2 builds the real studio bundle with its own Vite config and fails on any "externalized for browser compatibility" warning, so a new Node import anywhere on a browser path is caught too.
  * Inputs and outputs: none -> pass/fail assertions.
  * Used by: npm test.
@@ -17,7 +17,7 @@ import { loadFixtureFilm } from "../testSupport/fixtureFilms";
 
 const ROOT = path.resolve(__dirname, "../..");
 
-// What OnCanvasAiEditor.handleApplyPlan runs in the page, exposed on a global so the sandbox can call it.
+// The edit program from a stored film and back, exposed on a global so the sandbox can call it.
 const APPLY_PATH_ENTRY = `
 import { convertFilmToLayeredFilm, convertLayeredFilmToFilm } from "./src/dl/convertFilm";
 import { applyEditProgram } from "./backend/editPlanner/interpreter";

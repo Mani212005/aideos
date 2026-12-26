@@ -71,7 +71,7 @@ A film is not authored before a person approved its channel, its style and its m
 
 ## Voice of choice
 
-By default films are narrated by your own cloned voice, through a voice service (`vcd`) on `127.0.0.1:8740`. If it runs on another machine, open a tunnel: `ssh -N -L 8740:127.0.0.1:8740 <that machine>`. When the service cannot be reached the run stops with a plain reason. It never changes to another voice by itself.
+The owner names the voice of each new film ([what the film should be](#what-the-film-should-be)), and the design check holds the film to it. A film from before that question is held to your cloned voice. The cloned voice speaks through a voice service (`vcd`) on `127.0.0.1:8740`. If it runs on another machine, open a tunnel: `ssh -N -L 8740:127.0.0.1:8740 <that machine>`. When the service cannot be reached the run stops with a plain reason. It never changes to another voice by itself.
 
 Without a cloned voice, choose the offline Kokoro voice, which needs no key, and say that you mean it:
 
@@ -89,7 +89,7 @@ After narration the final sound is checked. No sentence may hold a gap over 0.35
 
 ## Settings of one film
 
-Music, sound effects, a textured ground and an end card are part of every film. Export refuses a film that lacks one. To leave one out on purpose, pass a settings file with `--production production.json`:
+Music, sound effects and a textured ground are part of every film. Export refuses a film that lacks one. A new film has no closing request, no end card, no faster speech and no forced pace, unless its [channel rules](CHANNELS.md#rules-every-film-follows) or its own settings ask for them. A film started before keeps the end card and the rules of its time. To change a setting, pass a settings file with `--production production.json`:
 
 ```json
 { "captions": "off", "cta": "off", "background": { "plain": "The film is about empty space." }, "formats": ["long"] }
@@ -100,9 +100,13 @@ Music, sound effects, a textured ground and an end card are part of every film. 
 | `direction` | `canvas` (one drawn world, the default) or `cinema` (separate shots) |
 | `formats` | `["long"]`, `["reel"]` or both |
 | `voice`, `captions`, `music`, `sfx`, `cta`, `chapterRail` | `on` or `off` |
+| `tempo` | `quick`: a strong first 3 seconds and a change with a sound every few seconds. `free`: the film sets its own pace |
+| `narrationRate` | how fast the voice plays; 1 is as spoken. `--speed` sets it too |
 | `timeSource` | `{ "kind": "narration" }`, or `{ "kind": "shots", "seconds": [4, 6, 5] }` for a film without a voice |
 | `background` | `"textured"`, `"multi-ground"` or `{ "plain": "<your reason>" }` |
 | `cutOnBeat` | `on` moves cuts to the beat of the music ([how](AUDIO_LIBRARY.md#cutting-on-the-beat)) |
+
+A channel rule wins over a setting here, and the run says so. `narrator` is the owner's answer about the voice and cannot be set here. A Cinema film always plays music and sound effects.
 
 The end card's words and handle are in `aideos.config.json`. Change them before you publish: they name this project's own channel.
 
@@ -149,7 +153,6 @@ Point an agent at `aideos mcp` (stdio). The Studio can also run Claude Code, Cod
 | `aideos_look_brief`, `aideos_look_check` | the look plan |
 | `aideos_design_brief`, `aideos_design_build`, `aideos_design_check` | the design |
 | `aideos_read_file`, `aideos_write_file` | the look, the design and the artwork of a film |
-| `aideos_frame_stills` | see the film as pictures |
 | `aideos_edit_film` | change a film in plain words |
 | `aideos_add_clip`, `aideos_add_picture`, `aideos_pin_take` | hand over media the agent made ([your own material](USER_ASSETS.md)) |
 

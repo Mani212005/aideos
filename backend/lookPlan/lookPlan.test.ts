@@ -8,6 +8,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { TEST_VIDEOS_DIR } from "../testSupport/fixtureVideosDir";
 import assert from "node:assert/strict";
+import { shortToolList } from "../toolbox/catalog";
 import test from "node:test";
 import {
   parseLookPlan,
@@ -24,7 +25,6 @@ import {
 } from "./render";
 import {
   renderLookBrief,
-  EXAMPLE_LOOK_PLAN,
 } from "./brief";
 
 const VALID_LOOK_PLAN: LookPlan = {
@@ -188,11 +188,6 @@ test("context check: reports unavailable inputs in plain language", () => {
   assert.ok(report.findings.some((finding) => finding.message.includes("not checked yet: cast ids need design.json")));
 });
 
-test("schema accept: accepts EXAMPLE_LOOK_PLAN from brief", () => {
-  const parsed = safeParseLookPlan(EXAMPLE_LOOK_PLAN);
-  assert.equal(parsed.success, true);
-});
-
 test("schema reject: rejects invalid schema version or missing fields", () => {
   const invalidVersion = { ...VALID_LOOK_PLAN, schema: "aideos.look/2" };
   const res1 = safeParseLookPlan(invalidVersion);
@@ -208,18 +203,6 @@ test("schema reject: rejects invalid schema version or missing fields", () => {
   const report = checkLookPlan(invalidVersion, "bad-version");
   assert.equal(report.ok, false);
   assert.ok(report.findings.some((f) => f.rule === "schema"));
-});
-
-test("checker rule: treatment footage is reserved and refused", () => {
-  const plan = JSON.parse(JSON.stringify(VALID_LOOK_PLAN));
-  plan.shots[0].treatment = "footage";
-
-  const report = checkLookPlan(plan, "footage-film");
-  assert.equal(report.ok, false);
-  const f = report.findings.find((x) => x.rule === "treatment");
-  assert.ok(f, "should flag treatment rule violation");
-  assert.ok(f?.message.includes("footage"));
-  assert.ok(f?.message.includes("reserved"));
 });
 
 test("checker rule: duplicate cast ids are rejected", () => {
@@ -267,46 +250,6 @@ test("checker rule: carried object must exist in declared cast", () => {
   assert.ok(f?.message.includes("ghost-object"));
 });
 
-test("checker rule: carry-over change must not be minor or too brief", () => {
-  // Test minor magnitude flag
-  const planMinor = JSON.parse(JSON.stringify(VALID_LOOK_PLAN));
-  planMinor.film.cast[0].changes = [
-    {
-      at: "beat-02",
-      how: "a faint pixel shift",
-      state: "disk shifted left in its settled state",
-      magnitude: "minor",
-    },
-  ];
-  const report1 = checkLookPlan(planMinor, "minor-change-film");
-  assert.equal(report1.ok, false);
-  const f1 = report1.findings.find((x) => x.rule === "carry-over");
-  assert.ok(f1, "should flag minor carry-over change");
-  assert.ok(f1?.message.includes("minor"));
-
-  // Test overly brief description without magnitude
-  const planBrief = JSON.parse(JSON.stringify(VALID_LOOK_PLAN));
-  planBrief.film.cast[0].changes = [
-    {
-      at: "beat-02",
-      how: "tiny shift",
-      state: "disk shifted a visible distance left",
-    },
-  ];
-  const report2 = checkLookPlan(planBrief, "brief-change-film");
-  assert.equal(report2.ok, false);
-  const f2 = report2.findings.find((x) => x.rule === "carry-over");
-  assert.ok(f2, "should flag overly brief carry-over description");
-  assert.ok(f2?.message.includes("too brief"));
-});
-
-test("checker rule: each carry-over change names a distinct resulting state", () => {
-  const plan = JSON.parse(JSON.stringify(VALID_LOOK_PLAN));
-  delete plan.film.cast[0].changes[0].state;
-  const report = checkLookPlan(plan, "unnamed-result-state");
-  assert.ok(report.findings.some((f) => f.rule === "carry-over" && /distinct resulting state/.test(f.message)));
-});
-
 test("checker rule: device shot must name a template device", () => {
   const plan = JSON.parse(JSON.stringify(VALID_LOOK_PLAN));
   plan.shots[3].treatment = "device";
@@ -316,148 +259,26 @@ test("checker rule: device shot must name a template device", () => {
   assert.equal(report.ok, false);
   const f = report.findings.find((x) => x.rule === "device");
   assert.ok(f, "should flag unnamed device");
-  assert.ok(f?.message.includes("must name a template device"));
+  assert.ok(f?.message.includes("must name its device"));
 });
 
-test("checker rule: no two device shots in a row", () => {
+test("owner rule 2026-12-25: the look check does not judge how a film should look", () => {
   const plan = JSON.parse(JSON.stringify(VALID_LOOK_PLAN));
-  plan.shots = [
-    {
-      id: "beat-01",
-      treatment: "scene",
-      carries: ["disk"],
-      cue: "spinning",
-      criterion: "1-mechanism",
-      why: "scene",
-    },
-    {
-      id: "beat-02",
-      treatment: "device",
-      device: "StatCounter",
-      carries: ["disk"],
-      cue: "numbers",
-      criterion: "3-precise-number",
-      why: "count",
-    },
-    {
-      id: "beat-03",
-      treatment: "device",
-      device: "Plot",
-      carries: ["disk"],
-      cue: "curve",
-      criterion: "3-precise-number",
-      why: "curve",
-    },
-    {
-      id: "beat-04",
-      treatment: "scene",
-      carries: ["disk"],
-      cue: "scene",
-      criterion: "1-mechanism",
-      why: "scene",
-    },
-    {
-      id: "beat-05",
-      treatment: "scene",
-      carries: ["disk"],
-      cue: "scene",
-      criterion: "1-mechanism",
-      why: "scene",
-    },
-    {
-      id: "beat-06",
-      treatment: "scene",
-      carries: ["disk"],
-      cue: "scene",
-      criterion: "1-mechanism",
-      why: "scene",
-    },
-    {
-      id: "beat-07",
-      treatment: "scene",
-      carries: ["disk"],
-      cue: "scene",
-      criterion: "1-mechanism",
-      why: "scene",
-    },
-    {
-      id: "beat-08",
-      treatment: "scene",
-      carries: ["disk"],
-      cue: "scene",
-      criterion: "1-mechanism",
-      why: "scene",
-    },
-  ];
-
-  const report = checkLookPlan(plan, "consecutive-devices");
-  assert.equal(report.ok, false);
-  const f = report.findings.find((x) => x.rule === "device" && x.message.includes("no two device shots in a row"));
-  assert.ok(f, "should flag consecutive device shots");
+  plan.film.camera = [{ at: "beat-01", pose: "tight closeup on disk", why: "start inside the story" }];
+  plan.film.cast[0].changes = [{ at: "beat-02", how: "a faint shift", magnitude: "minor" }];
+  plan.shots[1] = { ...plan.shots[1], treatment: "device", device: "Plot" };
+  plan.shots[2] = { ...plan.shots[2], treatment: "footage" };
+  assert.deepEqual(checkLookPlan(plan, "free").findings.filter((f) => f.severity === "error"), []);
 });
 
-test("checker rule: device shot frequency limit (at most 1 in 4)", () => {
-  const plan = JSON.parse(JSON.stringify(VALID_LOOK_PLAN));
-  // 4 shots, 2 devices separated by scene -> 2/4 > 1 allowed
-  plan.shots = [
-    {
-      id: "beat-01",
-      treatment: "device",
-      device: "StatCounter",
-      carries: ["disk"],
-      cue: "numbers",
-      criterion: "3-precise-number",
-      why: "count",
-    },
-    {
-      id: "beat-02",
-      treatment: "scene",
-      carries: ["disk"],
-      cue: "scene",
-      criterion: "1-mechanism",
-      why: "scene",
-    },
-    {
-      id: "beat-03",
-      treatment: "device",
-      device: "Plot",
-      carries: ["disk"],
-      cue: "curve",
-      criterion: "3-precise-number",
-      why: "curve",
-    },
-    {
-      id: "beat-04",
-      treatment: "scene",
-      carries: ["disk"],
-      cue: "scene",
-      criterion: "1-mechanism",
-      why: "scene",
-    },
-  ];
-
-  const report = checkLookPlan(plan, "too-many-devices");
-  assert.equal(report.ok, false);
-  const f = report.findings.find((x) => x.rule === "device" && x.message.includes("too many device shots"));
-  assert.ok(f, "should flag device frequency violation");
-});
-
-test("checker rule: camera poses must start wide and end wide", () => {
-  // Initial camera not wide
-  const planNoStartWide = JSON.parse(JSON.stringify(VALID_LOOK_PLAN));
-  planNoStartWide.film.camera[0].pose = "tight closeup on disk";
-  const report1 = checkLookPlan(planNoStartWide, "no-start-wide");
-  assert.equal(report1.ok, false);
-  const f1 = report1.findings.find((x) => x.rule === "camera" && x.message.includes("initial camera pose"));
-  assert.ok(f1, "should require initial wide pose");
-
-  // Final camera not wide
-  const planNoEndWide = JSON.parse(JSON.stringify(VALID_LOOK_PLAN));
-  planNoEndWide.film.camera[planNoEndWide.film.camera.length - 1].pose = "close push to chip";
-  const report2 = checkLookPlan(planNoEndWide, "no-end-wide");
-  assert.equal(report2.ok, false);
-  const f2 = report2.findings.find((x) => x.rule === "camera" && x.message.includes("final camera pose"));
-  assert.ok(f2, "should require final wide payoff pose");
+test("a plan needs neither cast nor camera, and a shot names only a declared world", () => {
+  const { cast: _cast, camera: _camera, headlines: _headlines, ...film } = VALID_LOOK_PLAN.film;
+  const shots = [{ id: "beat-01", sees: "a door opens by itself", why: "the fear starts here", cue: "door", world: "hall" }];
+  const plan = { ...VALID_LOOK_PLAN, film: { ...film, feeling: "dread", worlds: [{ id: "hall", what: "a dark hall", colours: ["#101014"] }] }, shots };
+  const parsed = parseLookPlan(plan);
+  assert.equal(checkLookPlan(plan, "small").ok, true);
+  assert.match(renderLookMd(parsed), /dread[\s\S]*a dark hall[\s\S]*a door opens by itself/);
+  assert.match(formatLookReport(checkLookPlan({ ...plan, shots: [{ ...shots[0], world: "attic" }] }, "small")), /unknown world "attic"/);
 });
 
 test("schema reject: captions position must be bottom", () => {
@@ -470,15 +291,6 @@ test("schema reject: captions position must be bottom", () => {
   };
   const res = safeParseLookPlan(badPos);
   assert.equal(res.success, false);
-});
-
-test("checker rule: captions kineticColumn must be false", () => {
-  const planBadCaps = JSON.parse(JSON.stringify(VALID_LOOK_PLAN));
-  planBadCaps.film.captions.kineticColumn = true;
-  const report = checkLookPlan(planBadCaps, "bad-captions");
-  assert.equal(report.ok, false);
-  const f = report.findings.find((x) => x.rule === "captions");
-  assert.ok(f, "should reject kineticColumn captions");
 });
 
 test("render: renderLookMd produces markdown with stage, cast, camera and shots", () => {
@@ -530,11 +342,9 @@ test("brief: renderLookBrief produces complete briefing markdown", () => {
 
   const briefMd = renderLookBrief(fakeFilm);
   assert.ok(briefMd.includes("# Look Brief: Fake Film (`fake-film`)"));
-  assert.ok(briefMd.includes("The 6 Look Questions to Answer"));
-  assert.ok(briefMd.includes("Shot Treatment Decision Rules"));
-  assert.ok(briefMd.includes("Cast ID Rule"));
   assert.ok(briefMd.includes("SVG element id"));
-  assert.ok(!briefMd.includes("optional labeled semantic colours"));
+  assert.ok(briefMd.includes(shortToolList()), "every tool is in front of the agent while it decides");
+  assert.ok(!briefMd.includes("```json"), "no sample plan to copy");
   assert.ok(briefMd.includes("beat-01"));
   assert.ok(briefMd.includes("This is the first narrated sentence."));
 });

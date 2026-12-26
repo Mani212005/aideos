@@ -8,10 +8,12 @@ import fs from "node:fs";
 import path from "node:path";
 import { parseFilm, type Film } from "../../src/dl/schema";
 import type { DeliveryFormat } from "../../src/dl/delivery";
+import type { ProductionControls } from "../../src/dl/productionControls";
 import type { ResolvedCinemaTimeline } from "../cinema/cues";
 import { probeVideo } from "../media/probe";
 import type { TimedWord } from "../pcm";
 import { readFilm } from "../pipeline/filmStore";
+import { savedProductionControls } from "../pipeline/runState";
 import { cinemaInputs, reelForRender } from "../reelCut/store";
 import { resolvePackageDir } from "../videoPackageLoader";
 import { cinemaDraftFacts, cinemaFacts, filmFacts, type CinemaRender } from "./facts";
@@ -59,8 +61,8 @@ export async function assertCinemaFinished(render: CinemaRender): Promise<GateRe
 }
 
 // Reports what a Cinema draft would be refused for, before the time is spent on rendering it.
-export function gateCinemaDraft(timeline: ResolvedCinemaTimeline, words: readonly TimedWord[], format: DeliveryFormat): GateReport {
-  return evaluateExportGate(cinemaDraftFacts(timeline, words, format));
+export function gateCinemaDraft(timeline: ResolvedCinemaTimeline, words: readonly TimedWord[], format: DeliveryFormat, controls?: ProductionControls): GateReport {
+  return evaluateExportGate(cinemaDraftFacts(timeline, words, format, controls));
 }
 
 /** What to check, with the files a video made outside a package needs. */
@@ -103,7 +105,7 @@ async function gatePackage(slug: string, format: DeliveryFormat, onProgress?: (m
     const mp4 = path.join(dir, `${format}.mp4`);
     if (!fs.existsSync(mp4)) throw new Error(`the ${format} Cinema video of "${slug}" is not rendered yet`);
     const { title } = JSON.parse(fs.readFileSync(inputs.manifestPath, "utf8")) as { title: string };
-    return gateCinemaRender({ mp4, format, title, words: path.join(dir, "rendered-words.json") });
+    return gateCinemaRender({ mp4, format, title, words: path.join(dir, "rendered-words.json"), controls: film?.production ?? savedProductionControls(slug) });
   }
   if (!film) throw new Error(`"${slug}" is neither an mp4 nor a film: no film.json or Cinema manifest in videos/${slug}/`);
   return gateFilm(format === "reel" ? reelForRender(slug) : film, format, { onProgress });

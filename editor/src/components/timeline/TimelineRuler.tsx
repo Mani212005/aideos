@@ -12,11 +12,12 @@ import { formatTimecode } from "../../utils/time";
 
 /** Candidate tick intervals in seconds, chosen so labelled ticks stay about 90 pixels apart. */
 const TICK_STEPS = [0.1, 0.25, 0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600];
+const TARGET_TICK_PX = 90;
 
 /** Pick the tick interval that keeps labels comfortably spaced at the current zoom. */
-export function tickStepForZoom(pxPerSec: number, targetPx = 90): number {
+export function tickStepForZoom(pxPerSec: number): number {
   for (const step of TICK_STEPS) {
-    if (step * pxPerSec >= targetPx) return step;
+    if (step * pxPerSec >= TARGET_TICK_PX) return step;
   }
   return TICK_STEPS[TICK_STEPS.length - 1];
 }
@@ -25,12 +26,10 @@ export interface TimelineRulerProps {
   durationSec: number;
   pxPerSec: number;
   widthPx: number;
-  height?: number;
-  className?: string;
 }
 
 /** Adaptive time ruler drawn above the timeline lanes. */
-export function TimelineRuler({ durationSec, pxPerSec, widthPx, height = 26, className }: TimelineRulerProps) {
+export function TimelineRuler({ durationSec, pxPerSec, widthPx }: TimelineRulerProps) {
   const step = tickStepForZoom(pxPerSec);
   const minorStep = step / 5;
   const ticks: Array<{ sec: number; major: boolean }> = [];
@@ -43,8 +42,8 @@ export function TimelineRuler({ durationSec, pxPerSec, widthPx, height = 26, cla
 
   return (
     <div
-      className={cn("relative shrink-0 border-b border-line bg-sunken-2 select-none", className)}
-      style={{ height, width: widthPx }}
+      className="relative shrink-0 border-b border-line bg-sunken-2 select-none"
+      style={{ height: 26, width: widthPx }}
     >
       {ticks.map(({ sec, major }) => (
         <div

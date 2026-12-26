@@ -27,12 +27,16 @@ Exit code 0: finished. 1: not finished. 2: the gate could not run.
 - A small change may be quiet on purpose (owner decision of 2026-12-25: a sound on every change makes a busy film). The film lists each one with its reason in `soundtrack.quiet` (`design.json`: `{ "at": <cue>, "why": "shares the paper slide before it" }`). The first 3 seconds, scene cuts and the end card always need a sound, and at most two visual events in three may be quiet. The report says how many were.
 - There is no upper limit on how many effects a film uses. The design check still refuses several effects piled on one moment, two effects closer than 0.5 s and more than 4 effect families.
 
+## Which films they hold
+
+The first four checks hold only where they are asked for. A channel asks with a rule (`aideos channel rule <slug> --explainer`, [Channels](CHANNELS.md#rules-every-film-follows)): `cta on` for the spoken request and end card, `tempo quick` for the first 3 seconds, the pace and a sound on every change. A new film on any other channel is free of them. A film started before this choice existed keeps every check, and so does a video checked by its path, because it names no film.
+
 ## Results
 
 - `pass`: measured and good.
 - `FAIL`: each problem is one plain sentence: what is wrong, where in the video, what to change.
 - `NOT CHECKED`: something the check needs is missing (word times, stems, signed evidence, the native mixer). It never counts as a pass, so the film is not finished.
-- `switched off`: the owner turned this part off in the film's [production controls](MAKING_FILMS.md#settings-of-one-film) (`voice`, `cta` or `sfx`). It is shown and does not block.
+- `switched off`: this film is not asked for it, by the film's [production controls](MAKING_FILMS.md#settings-of-one-film) (`voice`, `cta`, `sfx` or `tempo`). It is shown and does not block.
 
 ## Where it runs
 

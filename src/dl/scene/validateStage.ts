@@ -75,13 +75,9 @@ export function validateStage(scene: Scene): string[] {
     if (item.resourceHash !== STAGE_RESOURCE_HASH && !(legacyP0Entry && item.resourceHash === LEGACY_P0_RESOURCE_HASH)) errors.push(`cast ${item.id}: missing or incompatible art/rig/material resource version.`);
     if (parsed.data.kind === "character") {
       const character = resolveCharacterSpec(parsed.data);
-      if (!character) {
-        errors.push(`cast ${item.id}: unsupported legacy character reference.`);
-        continue;
-      }
       const problems = validateCastCharacter(parsed.data);
       errors.push(...problems);
-      if (!problems.length) verified.set(item.id, character);
+      if (character && !problems.length) verified.set(item.id, character);
     }
   }
   for (const prop of scene.props) if (!prop.plane) errors.push(`SVG ${prop.assetId}: three stage requires explicit background/foreground plane.`);
@@ -115,8 +111,7 @@ export function validateStage(scene: Scene): string[] {
     }
     if (p.data.rigId !== characterRigId(character)) { errors.push(`performance ${p.id}: the action was fitted to rig ${p.data.rigId} but ${p.actor} is ${characterRigId(character)}; rebuild the design.`); continue; }
     if (p.retarget) {
-      const targetRigId = characterRigId(character);
-      if (p.retarget.to !== p.data.rigId || p.retarget.to !== targetRigId) errors.push(`performance ${p.id}: retarget record says to ${p.retarget.to} but the action and actor are ${p.data.rigId} and ${targetRigId}; rebuild the design.`);
+      if (p.retarget.to !== p.data.rigId) errors.push(`performance ${p.id}: retarget record says to ${p.retarget.to} but the action and actor are ${p.data.rigId}; rebuild the design.`);
       if (p.retarget.from !== IONA_RIG.id) errors.push(`performance ${p.id}: retarget record says from ${p.retarget.from} but receive-v1 is authored on ${IONA_RIG.id}; rebuild the design.`);
       if (p.retarget.policy === "fail" && p.retarget.warnings.length) errors.push(`performance ${p.id}: retarget policy fail cannot carry warnings; rebuild the design.`);
     }
