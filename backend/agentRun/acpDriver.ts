@@ -13,6 +13,9 @@
  */
 
 import { execFile, spawn, type ChildProcess } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { Readable, Writable } from "node:stream";
 import * as acp from "@agentclientprotocol/sdk";
 import type { McpServer, NewSessionResponse, SessionNotification } from "@agentclientprotocol/sdk";
@@ -106,15 +109,18 @@ export const acpDriver: AgentDriver = {
     if (!launch) return { ok: false, stop: "error", exitCode: null, output: `${label} has no ACP launch row` };
     if (signal.aborted) return { ok: false, stop: "cancelled", exitCode: null, output: "" };
 
+    const geminiDir = launch.isolatedGeminiDir ? fs.mkdtempSync(path.join(os.tmpdir(), "aideos-agy-gemini-")) : null;
+    const args = geminiDir ? [...launch.args, "--gemini-dir", geminiDir] : [...launch.args];
     let child: ChildProcess;
     try {
-      child = spawn(launch.command, [...launch.args], {
+      child = spawn(launch.command, args, {
         cwd: options.scratch,
         detached: process.platform !== "win32",
         env: acpEnvironment(options),
         stdio: ["pipe", "pipe", "pipe"],
       });
     } catch (error) {
+      if (geminiDir) fs.rmSync(geminiDir, { recursive: true, force: true });
       return { ok: false, stop: "error", exitCode: null, output: `${launch.command} could not start: ${error instanceof Error ? error.message : String(error)}` };
     }
 
@@ -302,6 +308,7 @@ export const acpDriver: AgentDriver = {
       forceStop();
       clearTimeout(timers.escalation);
       untrack();
+      if (geminiDir) fs.rmSync(geminiDir, { recursive: true, force: true });
     }
     if (outcome.stop === "timeout") outcome = { ...outcome, output: tail(`${outcome.output}\nstopped: the agent ran past its time limit or went silent`, OUTPUT_KEEP) };
     return { ...outcome, exitCode: outcome.exitCode ?? (closed ? exitCode : null) };

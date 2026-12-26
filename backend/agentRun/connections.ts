@@ -167,6 +167,13 @@ export class ConnectionManager {
     return effective.find((c) => c.enabled && c.state === "connected")?.id ?? null;
   }
 
+  /** True when this maker is currently cached as connected AND ticked by the owner (or first-start default). */
+  isTickedAndConnected(id: AgentId): boolean {
+    const cached = RUN_AGENTS.map((agent) => this.cache.get(agent)).filter((c): c is Connection => Boolean(c));
+    const entry = this.withEnabled(cached).find((c) => c.id === id);
+    return Boolean(entry && entry.enabled && entry.state === "connected");
+  }
+
   /** Claude's saved auth mode choice ("plan" by default). */
   claudeAuthMode(): ClaudeAuthMode {
     return this.config.claudeAuthMode ?? "plan";
