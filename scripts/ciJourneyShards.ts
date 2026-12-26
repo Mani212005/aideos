@@ -1,7 +1,7 @@
 /**
  * File Description: Splits the journeys and unit CI jobs into shards. Holds the committed duration tables, lists the test files on disk, and plans a deterministic, balanced, disjoint partition of every test file and every other step of the job (longest first, greedy). No clock, no randomness, no network.
  * Inputs and outputs: a job, a shard spec such as "2/4", the repo root and the weight tables -> the test files and the steps that one shard runs.
- * Used by: scripts/ci.ts (the journeys and unit jobs), scripts/ciJourneyShards.test.ts, docs/CI.md.
+ * Used by: scripts/ci.ts (the journeys and unit jobs), scripts/ciJourneyShards.test.ts.
  */
 
 import fs from "node:fs";

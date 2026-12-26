@@ -299,7 +299,7 @@ async function copyFilm(slug: string, options: { overwrite?: boolean; dryRun?: b
   if (!options.dryRun) fs.cpSync(source, target, { recursive: true, force: Boolean(options.overwrite), errorOnExist: !options.overwrite });
 }
 
-const program = new Command().description("Local stable release tools; see docs/RELEASES.md");
+const program = new Command().description("Local stable release tools");
 program.command("release <version>").requiredOption("--acceptance <package-dir>", "prepared full narrated and scored film package")
   .option("--stable-path <path>", "existing stable clone override").option("--dry-run", "run all acceptance gates without promotion")
   .option("--resume-gates <evidence-dir>", "reuse gates that PASSED in an earlier attempt of this version (same commit, film bytes and gate configuration); later gates and the approval always run")
