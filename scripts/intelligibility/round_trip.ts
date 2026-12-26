@@ -28,7 +28,7 @@ import { wordsPerMinute } from "../../backend/review/speech";
 /** The committed fixture whose shot lines are the round-trip script (the one the 2026-11-21 evidence measured). */
 const FIXTURE_FILM = path.resolve(__dirname, "../../test_fixtures/packages/sample-explainer/film.json");
 const SCORER = path.resolve(__dirname, "transcribe_wer.py");
-const BACKENDS: readonly TtsBackendName[] = ["vcd", "kokoro", "google", "say", "tone"];
+const BACKENDS: readonly TtsBackendName[] = ["vcd", "kokoro", "say", "tone"];
 
 /**
  * Most the stretched take's misheard rate (word errors left once spelling choices are forgiven) may exceed the

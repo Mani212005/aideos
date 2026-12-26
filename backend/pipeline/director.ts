@@ -15,7 +15,7 @@
 
 import fs from "fs";
 import path from "path";
-import { generateText } from "../modelClient";
+import { screenplayCaller } from "../aideosConfig";
 import { savedProductionControls } from "./runState";
 import { settleFilm, settlingAnswers } from "../filmSettings";
 import type { ProductionControls } from "../../src/dl/productionControls";
@@ -26,6 +26,7 @@ import { filmGuide } from "../filmGuide";
 import { GATE_RULES } from "../exportGate/rules";
 import { HOUSE_PACE } from "../../src/dl/pacingProfile";
 import { runProduction, type ProgressHandler } from "./run";
+import type { DesignLlmCaller } from "./deliveryTypes";
 import type { ProductionRequest, ProductionResult } from "./types";
 import { buildChannelDirectorNote, resolveChannelDefaults } from "../channels/store";
 import { requireFilmApproval } from "../filmApproval/record";
@@ -77,8 +78,9 @@ export function buildDirectorSystemInstruction(controls: ProductionControls = {}
   return `${filmGuide()}\n\nWrite a Markdown title and exactly ${shotCount} sections with headers "## SHOT <number> - <title>". Each section uses [VISUAL] to describe what we see happen and may use [ON SCREEN] for its visible words. Voice is disabled. Use no [NARRATION] beats. The shot lengths are supplied externally. Return only the screenplay.`;
 }
 
-/** The real screenplay generator: asks the configured LLM to write the film from the prompt. */
+/** The real screenplay generator: asks the writer to write the film from the prompt. */
 async function defaultGenerateScreenplay(
+  write: DesignLlmCaller,
   prompt: string,
   rejectionReason?: string,
   shotCount?: number,
@@ -92,7 +94,7 @@ async function defaultGenerateScreenplay(
   const systemInstruction = buildDirectorSystemInstruction(controls, shotCount);
   const direction = cinema ? "\nThis film is cut from shots. A visible change here is a cut, a physical contact or a camera move." : "";
   const ownerBrief = ownerNote ? `\n\n${ownerNote}` : "";
-  return generateText(userPrompt, { systemInstruction: systemInstruction + direction + ownerBrief, temperature: 0.6 });
+  return write(userPrompt, systemInstruction + direction + ownerBrief);
 }
 
 /** Names why a drafted screenplay is unusable, or null when it is fine to produce. */
@@ -123,6 +125,8 @@ export interface DraftScreenplayOptions {
   ownerNote?: string;
   /** The film's settings: the closing request, the pace and the speed the draft is written for. */
   controls?: ProductionControls;
+  /** The text model that writes the drafts. Defaults to Claude Code (screenplayCaller). */
+  writer?: DesignLlmCaller;
   /** Overrides the real LLM call; tests inject a fake here instead of reaching the network. */
   generateScreenplay?: GenerateScreenplayFn;
   /** How many drafts to attempt before giving up. Defaults to 3. */
@@ -136,6 +140,12 @@ export interface DraftedScreenplay {
   attempts: number;
 }
 
+// Finds the writer once, so a missing one stops the run before the first draft.
+function defaultGenerator(options: DraftScreenplayOptions = {}): GenerateScreenplayFn {
+  const write = options.writer ?? screenplayCaller();
+  return (text, reason) => defaultGenerateScreenplay(write, text, reason, options.shotCount, options.cinema, options.ownerNote, options.controls);
+}
+
 /**
  * Drafts a screenplay from a raw prompt, retrying with the specific rejection reason fed back to
  * the model until a usable draft appears or maxAttempts is exhausted.
@@ -146,8 +156,7 @@ export async function draftScreenplay(
 ): Promise<DraftedScreenplay> {
   if (!prompt.trim()) throw new Error("a director prompt cannot be empty");
 
-  const generate = options?.generateScreenplay ??
-    ((text: string, reason?: string) => defaultGenerateScreenplay(text, reason, options?.shotCount, options?.cinema, options?.ownerNote, options?.controls));
+  const generate = options?.generateScreenplay ?? defaultGenerator(options);
   const maxAttempts = Math.max(1, options?.maxAttempts ?? 3);
 
   let rejectionReason: string | undefined;
@@ -170,6 +179,8 @@ export interface DirectorRequest extends Omit<ProductionRequest, "script" | "tit
   /** Overrides the title the screenplay drafts for itself. */
   title?: string;
   generateScreenplay?: GenerateScreenplayFn;
+  /** The text model that writes the drafts. Defaults to Claude Code (screenplayCaller). */
+  writer?: DesignLlmCaller;
   maxAttempts?: number;
 }
 
@@ -188,7 +199,7 @@ export async function runDirector(
   request: DirectorRequest,
   onProgress?: ProgressHandler,
 ): Promise<DirectorResult> {
-  const { prompt, generateScreenplay, maxAttempts, title: titleOverride, ...productionOptions } = request;
+  const { prompt, generateScreenplay, writer, maxAttempts, title: titleOverride, ...productionOptions } = request;
 
   // The approval names the film, so a gated run fixes its slug before drafting: the prompt cannot rename it later.
   const gatedSlug = request.exemptFromOwnerApproval === true ? undefined : request.slug?.trim() || slugify(titleOverride || prompt);
@@ -213,7 +224,7 @@ export async function runDirector(
     screenplayPath && fs.existsSync(screenplayPath) ? fs.readFileSync(screenplayPath, "utf8") : undefined;
   const drafted = saved && !screenplayIssue(saved) ?
     { screenplay: saved, title: titleFromScreenplay(saved, prompt), attempts: 0 } :
-    await draftScreenplay(prompt, { generateScreenplay, maxAttempts, cinema, ownerNote, controls: production,
+    await draftScreenplay(prompt, { generateScreenplay, writer, maxAttempts, cinema, ownerNote, controls: production,
     shotCount: timing?.kind === "shots" ? timing.seconds.length : undefined });
   const title = titleOverride?.trim() || drafted.title;
 

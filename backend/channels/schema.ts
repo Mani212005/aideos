@@ -50,7 +50,7 @@ export const CHANNEL_PACING_MODES = [
 ] as const;
 
 /** Supported speech synthesis providers. */
-export const CHANNEL_VOICE_PROVIDERS = ["vcd", "kokoro", "google", "say", "tone"] as const;
+export const CHANNEL_VOICE_PROVIDERS = ["vcd", "kokoro", "say", "tone"] as const;
 
 /** Supported artwork and clip sourcing strategies. */
 export const CHANNEL_ART_SOURCING_MODES = ["agent-handover", "agent-plus-api"] as const;

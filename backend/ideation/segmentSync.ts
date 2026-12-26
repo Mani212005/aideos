@@ -7,7 +7,6 @@
 import type { Block } from "../../src/dl/schema";
 import type { SegmentAudioInfo } from "../pcm";
 import {
-  selectShotVisualIntent,
   selectVisualIntentFallback,
   extractConciseHeadline,
   type VisualDecisionInput,
@@ -96,7 +95,7 @@ export async function generateSegmentVisualBrief(
   context: Partial<VisualDecisionInput> = {}
 ): Promise<SegmentShotMapping> {
   const trimmed = segmentText.trim();
-  const decision = await selectShotVisualIntent({
+  const decision = selectVisualIntentFallback({
     shotId,
     narration: trimmed,
     ...context,

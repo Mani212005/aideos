@@ -8,7 +8,7 @@
  * browser bundle and Node agree. Node-only, with the file path injectable so tests never read the
  * real config.
  * Inputs and outputs: config file on disk or environment variables -> loaded AideosConfig object.
- * Used by: backend/assets/visionAgy.ts, backend/designSpec/designer.ts, backend/allCheck/agent.ts, backend/reelCut/writer.ts, backend/narrationCleanup.ts, backend/tts.ts, backend/voiceSynthesis.ts, editor/vite.config.ts, scripts/releaseGateInputs.ts.
+ * Used by: backend/assets/visionAgy.ts, backend/pipeline/director.ts, backend/designSpec/designer.ts, backend/allCheck/agent.ts, backend/reelCut/writer.ts, backend/narrationCleanup.ts, backend/tts.ts, backend/voiceSynthesis.ts, editor/vite.config.ts, scripts/releaseGateInputs.ts.
  */
 
 import { environment } from "./env";
@@ -18,7 +18,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { execFile } from "node:child_process";
 import { parseDeliveryConfig, type DeliveryConfig } from "../src/dl/delivery";
-import { readOriginSession } from "./agentSession/originSession";
+import { detectOriginSession, readOriginSession, type OriginSession } from "./agentSession/originSession";
 import { assertLoopbackVcdUrl, DEFAULT_VCD_URL, type VcdLanguagePreference } from "./vcdClient";
 
 /** Local cloned-voice (`vcd`) configuration stored in aideos.config.json. */
@@ -266,18 +266,57 @@ export function generationCaller(file?: string, runner: GenerationRunner = runGe
         `Use the connected-agent design mode, or set videoModels.generation.`,
     );
   }
-  const { agent, model } = chosen;
-  if (agent !== "claude" || (model !== null && (/gemini/i.test(model) || forbiddenGenerationMatch(model, policy)))) {
+  if (!canGenerate(chosen, policy)) {
     throw new NoGenerationModelError(
-      `server design requires an allowed Claude generation model; ${origin ? "the session recorded for this film" : "configured"} is ${agent} ${model ?? "(its own default model)"}, ` +
+      `server design requires an allowed Claude generation model; ${origin ? "the session recorded for this film" : "configured"} is ${chosen.agent} ${chosen.model ?? "(its own default model)"}, ` +
         `so server-side generation is not available for it and the work goes to the session instead`,
     );
   }
+  return claudeText(chosen.model, runner);
+}
+
+// Says whether a session can write text on its own: Claude Code, on a model the policy allows.
+function canGenerate({ agent, model }: { agent: string; model: string | null }, policy: VideoModelPolicy): boolean {
+  return agent === "claude" && (model === null || (!/gemini/i.test(model) && !forbiddenGenerationMatch(model, policy)));
+}
+
+// Asks Claude Code for text only, on the given model or on its own default.
+function claudeText(model: string | null, runner: GenerationRunner): (prompt: string, system: string) => Promise<string> {
   return (prompt, system) => runner("claude", [
     "--print", ...(model ? ["--model", model] : []), "--output-format", "text", "--tools", "",
     "--strict-mcp-config", "--setting-sources", "", "--no-session-persistence",
     "--system-prompt", system, prompt,
   ]);
+}
+
+/**
+ * Creates the text caller that writes a screenplay from a wish, before the film has a package: the session the command
+ * runs in, else the videoModels.generation override, else Claude Code on its own default model.
+ */
+export function screenplayCaller(
+  session: Pick<OriginSession, "agent" | "model"> | null = detectOriginSession(),
+  runner: GenerationRunner = runGeneration,
+): (prompt: string, system: string) => Promise<string> {
+  const policy = loadAideosConfig().videoModels;
+  const chosen = session ?? policy.generation ?? { agent: "claude", model: null };
+  if (!canGenerate(chosen, policy)) {
+    throw new NoGenerationModelError(
+      `aideos direct writes the screenplay with Claude Code, and this is ${chosen.agent} ${chosen.model ?? "(its own default model)"}. ` +
+        `Write the screenplay yourself and run aideos film --script-file <file>.`,
+    );
+  }
+  const write = claudeText(chosen.model, runner);
+  return async (prompt, system) => {
+    try {
+      return await write(prompt, system);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+      throw new NoGenerationModelError(
+        "aideos direct writes the screenplay with Claude Code, and it is not installed here. " +
+          "Install it, or write the screenplay yourself and run aideos film --script-file <file>.",
+      );
+    }
+  };
 }
 
 // Like generationCaller, but a film with no usable server-side generation yields null (after one notice line) so the caller falls back to agent or inline delivery instead of failing.

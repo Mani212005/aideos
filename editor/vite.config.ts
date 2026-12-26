@@ -1775,7 +1775,6 @@ function setupApiMiddlewares(server: { middlewares: any; httpServer?: { address(
                       ...(resolvedVcdVoiceId ? { vcdVoiceId: resolvedVcdVoiceId } : {}),
                       ...(resolvedVcdLanguage ? { language: resolvedVcdLanguage } : {}),
                       deepgramKey,
-                      googleKey: environment.GOOGLE_API_KEY || '',
                       chunk: splitSentencesForTTS,
                       trimSilence,
                     },

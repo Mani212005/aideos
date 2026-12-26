@@ -77,7 +77,7 @@ test("no provider available reports every reason", async () => {
     () => synthesizeVoiceover(request(), deps(), {}),
     (err: unknown) => {
       assert.ok(err instanceof VoiceSynthesisError);
-      assert.deepEqual(err.attempts.map((a) => a.provider), ["kokoro", "deepgram", "google", "say"]);
+      assert.deepEqual(err.attempts.map((a) => a.provider), ["kokoro", "deepgram", "say"]);
       assert.match(err.message, /DEEPGRAM_API_KEY is not set/);
       assert.match(err.message, /host limit is 512 MB/);
       return true;
@@ -85,22 +85,26 @@ test("no provider available reports every reason", async () => {
   );
 });
 
-test("a rejecting Deepgram falls through to Google and long text is chunked", async () => {
+test("long text goes to Deepgram in chunks, and a rejecting Deepgram falls through to the Mac voice", async () => {
   const calls: string[] = [];
-  const wav = pcm16ToWav(Buffer.alloc(100), 24000).toString("base64");
-  const out = await synthesizeVoiceover(
-    request({ deepgramKey: "d", googleKey: "g", chunk: () => ["a", "b"] }),
+  let answer = () => new Response(Buffer.alloc(100));
+  const run = () => synthesizeVoiceover(
+    request({ deepgramKey: "d", chunk: () => ["a", "b"] }),
     deps({
-      fetch: (async (url: string) => {
-        calls.push(url);
-        if (url.includes("deepgram")) return new Response("bad key", { status: 401 });
-        return new Response(JSON.stringify({ audioContent: wav }));
-      }) as unknown as typeof fetch,
+      platform: "darwin",
+      say: async () => pcm16ToWav(Buffer.alloc(200), 24000),
+      fetch: (async (url: string) => { calls.push(url); return answer(); }) as unknown as typeof fetch,
     }),
     {},
   );
-  assert.equal(out.provider, "google");
-  assert.equal(calls.filter((c) => c.includes("deepgram")).length, 1);
+  const chunked = await run();
+  assert.equal(chunked.provider, "deepgram");
+  assert.equal(calls.length, 2);
+  assert.equal(wavDataChunk(chunked.wav).length, 200);
+  answer = () => new Response("bad key", { status: 401 });
+  const out = await run();
+  assert.equal(out.provider, "say");
+  assert.equal(calls.length, 3);
   assert.equal(wavDataChunk(out.wav).length, 200);
 });
 
@@ -111,32 +115,26 @@ test("kokoroFits honours the override and the memory limit", () => {
   assert.equal(kokoroFits(8192 * MB, { AIDEOS_KOKORO: "0" }), false);
 });
 
-test("a stalled Deepgram request is cut off by the time budget and the chain falls through to Google", async (t) => {
+test("a stalled Deepgram request is cut off by the time budget and the chain falls through to the Mac voice", async (t) => {
   // A real hung socket keeps the event loop alive; this mock has none, so hold the loop open until the abort fires.
   const keepAlive = setInterval(() => {}, 1000);
   t.after(() => clearInterval(keepAlive));
-  const googlePcm = Buffer.alloc(200);
-  const fetchImpl = ((input: string | URL | Request, init?: RequestInit) => {
-    if (String(input).includes("deepgram.com")) {
-      return new Promise<Response>((_resolve, reject) => {
-        init?.signal?.addEventListener("abort", () => reject(init.signal?.reason ?? new Error("aborted")));
-      });
-    }
-    const audioContent = pcm16ToWav(googlePcm, 24000).toString("base64");
-    return Promise.resolve(new Response(JSON.stringify({ audioContent })));
-  }) as typeof fetch;
+  const fetchImpl = ((_input: string | URL | Request, init?: RequestInit) =>
+    new Promise<Response>((_resolve, reject) => {
+      init?.signal?.addEventListener("abort", () => reject(init.signal?.reason ?? new Error("aborted")));
+    })) as typeof fetch;
 
   const out = await synthesizeVoiceover(
-    request({ voice: "aura-helios-en", deepgramKey: "dg", googleKey: "g", timeoutMs: 50 }),
-    deps({ fetch: fetchImpl }),
+    request({ voice: "aura-helios-en", deepgramKey: "dg", timeoutMs: 50 }),
+    deps({ fetch: fetchImpl, platform: "darwin", say: async () => pcm16ToWav(Buffer.alloc(200), 24000) }),
     {},
   );
 
-  assert.equal(out.provider, "google");
+  assert.equal(out.provider, "say");
   assert.equal(wavDataChunk(out.wav).length, 200);
 });
 
-test("when every provider stalls the error says each one timed out", async (t) => {
+test("when the network provider stalls the error says it timed out", async (t) => {
   const keepAlive = setInterval(() => {}, 1000);
   t.after(() => clearInterval(keepAlive));
   const hanging = ((_input: string | URL | Request, init?: RequestInit) =>
@@ -145,12 +143,11 @@ test("when every provider stalls the error says each one timed out", async (t) =
     })) as typeof fetch;
 
   await assert.rejects(
-    () => synthesizeVoiceover(request({ voice: "aura-helios-en", deepgramKey: "dg", googleKey: "g", timeoutMs: 50 }), deps({ fetch: hanging }), {}),
+    () => synthesizeVoiceover(request({ voice: "aura-helios-en", deepgramKey: "dg", timeoutMs: 50 }), deps({ fetch: hanging }), {}),
     (err: unknown) => {
       assert.ok(err instanceof VoiceSynthesisError);
       const reasons = Object.fromEntries(err.attempts.map((a) => [a.provider, a.reason]));
       assert.match(reasons.deepgram, /timed out/);
-      assert.match(reasons.google, /timed out/);
       return true;
     },
   );

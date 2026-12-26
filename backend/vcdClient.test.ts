@@ -156,7 +156,6 @@ test("unreachable vcd fails plainly and never silently swaps to another voice in
           voice: "vcd-my-voice",
           vcdUrl: "http://127.0.0.1:8740",
           deepgramKey: "dg-key",
-          googleKey: "g-key",
           chunk: (t) => [t],
           trimSilence: (s) => s,
         },

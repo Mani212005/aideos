@@ -68,7 +68,7 @@ runs:
           editor/node_modules
         key: bun-node-modules-${{ runner.os }}-${{ runner.arch }}-${{ steps.node.outputs.version }}-${{ hashFiles('.bun-version', 'bunfig.toml', 'package.json', 'package-lock.json', 'editor/package.json', 'editor/package-lock.json') }}
     # --ignore-scripts skips the root postinstall (its editor install is not frozen), whose two commands run here instead. Dependency
-    # install scripts are untrusted under bun anyway (onnxruntime-node, protobufjs, @google/genai): none is needed.
+    # install scripts are untrusted under bun anyway (onnxruntime-node, protobufjs): none is needed.
     - name: Install with bun install (cache miss)
       if: env.AIDEOS_TOOLCHAIN != 'npm' && steps.bun-modules.outputs.cache-hit != 'true'
       shell: bash
