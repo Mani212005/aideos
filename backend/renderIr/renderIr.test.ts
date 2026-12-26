@@ -117,3 +117,13 @@ test("the /2 example and every /1 example survive a JSON round trip unchanged, k
 test("the committed /4 JSON Schema is the one the zod source produces", () => {
   assert.equal(fs.readFileSync(RENDER_IR_SCHEMA_V4_PATH, "utf8"), renderIrJsonSchemaV4Text(), "run `npm run render-ir:schema`");
 });
+
+test("a Render IR carrying removed character fields fails with a clear message", () => {
+  const result = parseRenderIr(read("invalid/stage3d-characters-removed.json"));
+  assert.ok(!result.ok && result.error.kind === "invalid_document");
+  assert.ok(result.error.issues.length > 0);
+  for (const issue of result.error.issues) {
+    assert.equal(issue.code, "characters_removed");
+    assert.match(issue.message, /characters were removed/i);
+  }
+});

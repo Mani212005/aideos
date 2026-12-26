@@ -1,7 +1,7 @@
 /**
  * File Description: Turns a Zod error into short field-named issues. A union that fails normally reports one root-level "Invalid input"; this picks the branch the author meant (by the discriminator keys and by how few issues it has) and says which field is wrong and what was expected, in plain words.
  * Inputs and outputs: a Zod error plus the raw input it rejected -> a list of { path, message } where path reads like performances[0].limits.
- * Used by: backend/designSpec/build.ts, backend/lookPlan/check.ts, src/dl/characters/validate.ts. Pure and browser-safe (no Node imports).
+ * Used by: backend/designSpec/build.ts, backend/lookPlan/check.ts. Pure and browser-safe (no Node imports).
  */
 
 import type { z } from "zod";

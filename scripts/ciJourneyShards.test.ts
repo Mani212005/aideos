@@ -46,7 +46,8 @@ for (const job of ["journeys", "unit"] as const) {
   const { files, steps } = SHARDED[job];
 
   test(`${job}: every test file and every other step runs in exactly one shard, for 1 to 8 shards`, () => {
-    assert.ok(files.length >= 50, `expected the real list, found ${files.length}`);
+    const minFiles = job === "journeys" ? 40 : 50;
+    assert.ok(files.length >= minFiles, `expected the real list, found ${files.length}`);
     for (let total = 1; total <= 8; total++) {
       const plans = planAll(job, total);
       assert.deepEqual(plans.flatMap((p) => p.files).sort(), [...files].sort(), `${total} shards must run every file once and only once`);

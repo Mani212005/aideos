@@ -1,6 +1,6 @@
 /**
- * File Description: Writes LOOK_BRIEF.md, what a designer needs to plan a film's look: the film guide, the film's facts and words, every tool there is, the format of look.json and the characters that exist. It shows no sample plan, because agents copy the look of a sample.
- * Inputs and outputs: Film ID and package data (film.json, package and library characters) -> LOOK_BRIEF.md markdown file in package design folder.
+ * File Description: Writes LOOK_BRIEF.md, what a designer needs to plan a film's look: the film guide, the film's facts and words, every tool there is, and the format of look.json. It shows no sample plan, because agents copy the look of a sample.
+ * Inputs and outputs: Film ID and package data (film.json) -> LOOK_BRIEF.md markdown file in package design folder.
  * Used by: backend/cli.ts, backend/designSpec/designer.ts, backend/mcp/designTools.ts.
  */
 
@@ -14,9 +14,8 @@ import { filmGuide } from "../filmGuide";
 import { schemaText } from "../schemaText";
 import { shortToolList } from "../toolbox/catalog";
 import { GATE_RULES } from "../exportGate/rules";
-import { lookPerformanceSchema, lookSchema } from "./schema";
+import { lookPlanSchema } from "./schema";
 import { resolvePackageDir } from "../videoPackageLoader";
-import { availableCharacters, type AvailableCharacter } from "../characters/library";
 import { formatDurationSec } from "../formatDurationSec";
 
 // What the export check holds a quick film to, so nobody hears of it only at the end. A film without a tempo is from before the choice and is held to the same.
@@ -34,32 +33,6 @@ This film is set to a quick pace. The export check refuses it without:
 
 `;
 }
-
-// Renders the character section: what a performance is, which characters exist and how to make a new one.
-export function renderCharacterSection(characters: AvailableCharacter[]): string {
-  const rows = characters.length
-    ? characters.map((c) => `| \`${c.id}\` | ${c.version} | \`${c.hash}\` | ${c.source} | ${c.name}: ${c.description.split(/(?<=\.)\s/)[0] ?? ""} |`).join("\n")
-    : "| (none found) | | | | |";
-  return `## Character films
-
-Only when a character acts on the 3D stage. The one action today is \`receive-v1\`: a character catches a paper glider, and the hand meets the glider exactly on the decisive word. Use \`schema: "aideos.look/2"\` and add to \`film\`: \`renderer: "three"\`, an optional \`treatment\` (\`"cel-v1"\` or \`"dots-v1"\`) and \`performances\`:
-
-\`\`\`text
-${schemaText(lookPerformanceSchema)}
-\`\`\`
-
-- The actor and the prop are cast items with \`renderer: "three"\`. The actor names its \`character\`, the prop has \`asset: "paper-glider-v1"\`. Each plays in one performance only.
-- \`start\` is the cue where the character begins to move, before the decisive word. The decisive phrase is spoken once in its shot. \`carries\` lists the shots that keep both on stage.
-- Every shot that shows the performance lists its id in \`performances\` and both cast ids in \`carries\`.
-- Face appeal, finger contact and final on-screen occlusion are not measured. Look at them yourself.
-
-| id | version | hash | from | who |
-|---|---|---|---|---|
-${rows}
-
-A new character is made before the film: copy the closest spec to \`videos/<slug>/characters/<id>.character.json\`, change it, run \`aideos character check <file> --stamp\` until it passes, then look at every image from \`aideos character sheet <file>\`.`;
-}
-
 // Says which colours are already decided. Only a theme the owner chose fixes one.
 function colourLine(film: Film): string {
   const chosen = boundTheme(film);
@@ -68,7 +41,7 @@ function colourLine(film: Film): string {
 }
 
 /** The look brief of a film: the guide, the film's facts and words, every tool there is, and the format of the plan. */
-export function renderLookBrief(film: Film, characters: AvailableCharacter[] = availableCharacters()): string {
+export function renderLookBrief(film: Film): string {
   let t = 0;
   const beats = film.shots.map((s) => {
     const line = `- \`${s.id}\` (${formatDurationSec(t)}-${formatDurationSec(t + s.dur)}, ${s.dur.toFixed(1)}s, chapter "${s.ch}")\n  - says: ${s.scriptText?.trim() || "(nothing)"}${s.visualDirection ? `\n  - the script shows: ${s.visualDirection}` : ""}`;
@@ -111,12 +84,10 @@ Plan this film beat by beat in \`videos/${film.id}/design/look.json\`. First wri
 Mark the turn, the longest rest and the last image in \`film.energy\`.
 
 \`\`\`text
-${schemaText(lookSchema)}
+${schemaText(lookPlanSchema)}
 \`\`\`
 
 Check it with \`aideos look check ${film.id}\` until it reports PASS. It reports only what cannot be built or read, and writes the readable plan to \`design/LOOK.md\`.
-
-${renderCharacterSection(characters)}
 `;
 }
 
@@ -131,6 +102,6 @@ export function writeLookBrief(filmId: string): string {
   const dir = path.join(pkgDir, "design");
   fs.mkdirSync(dir, { recursive: true });
   const briefFile = path.join(dir, "LOOK_BRIEF.md");
-  fs.writeFileSync(briefFile, withFilmContext(filmId, renderLookBrief(film, availableCharacters(pkgDir))), "utf8");
+  fs.writeFileSync(briefFile, withFilmContext(filmId, renderLookBrief(film)), "utf8");
   return briefFile;
 }

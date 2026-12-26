@@ -1,7 +1,7 @@
 /**
- * File Description: Minimal headless Chrome session over the DevTools protocol for rendering WebGL character pages.
+ * File Description: Minimal headless Chrome session over the DevTools protocol for rendering WebGL blocking pages.
  * Inputs and outputs: local HTML file and a page expression -> the expression's awaited JSON value plus any page errors.
- * Used by: the character sheet renderer and the character pixel tests; skipped by callers when no Chrome is installed.
+ * Used by: backend/blocking/render.ts; skipped by callers when no Chrome is installed.
  */
 import { spawn } from "node:child_process";
 import fs from "node:fs";
@@ -28,15 +28,12 @@ async function waitForChrome(port: number, timeoutMs: number): Promise<void> {
   throw new Error(`headless Chrome did not answer on port ${port} within ${timeoutMs} ms`);
 }
 
-/** Reports whether a Chrome binary is available for browser-backed character checks. */
-export const chromeAvailable = (): boolean => findChromeBinary() !== null;
-
 // Opens a local page, evaluates an expression that resolves to JSON, and returns it with collected page errors.
 export async function evaluatePage<T>(htmlFile: string, expression: string, options: { timeoutMs?: number; flags?: string[] } = {}): Promise<{ value: T; errors: string[] }> {
   const chrome = findChromeBinary();
-  if (!chrome) throw new Error("CHARACTER_BROWSER_UNAVAILABLE: no Chrome or Chromium found; install Chrome or set AIDEOS_CHROME_PATH");
+  if (!chrome) throw new Error("BLOCKING_BROWSER_UNAVAILABLE: no Chrome or Chromium found; install Chrome or set AIDEOS_CHROME_PATH");
   const timeoutMs = options.timeoutMs ?? 120000;
-  const profile = fs.mkdtempSync(path.join(os.tmpdir(), "aideos-character-"));
+  const profile = fs.mkdtempSync(path.join(os.tmpdir(), "aideos-blocking-browser-"));
   const port = await freePort();
   const browser = spawn(chrome, headlessChromeArgs(["--no-first-run", "--no-default-browser-check", "--disable-extensions", "--hide-scrollbars", "--force-device-scale-factor=1",
     ...(options.flags ?? SOFTWARE_GL_FLAGS), `--user-data-dir=${profile}`, `--remote-debugging-port=${port}`, "about:blank"]), { stdio: "ignore" });
@@ -70,13 +67,13 @@ export async function evaluatePage<T>(htmlFile: string, expression: string, opti
     });
     await send("Runtime.enable");
     await send("Page.enable");
-    const timer = new Promise<never>((_, reject) => { deadline = setTimeout(() => reject(new Error(`character page did not finish within ${timeoutMs} ms`)), timeoutMs); });
+    const timer = new Promise<never>((_, reject) => { deadline = setTimeout(() => reject(new Error(`blocking page did not finish within ${timeoutMs} ms`)), timeoutMs); });
     await send("Page.navigate", { url: pathToFileURL(htmlFile).href });
     await Promise.race([loadedEvent, timer]);
     const evaluation = send("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true });
     const result = (await Promise.race([evaluation, timer])) as { result?: { value?: T }; exceptionDetails?: { exception?: { description?: string }; text?: string } };
     ws.close();
-    if (result.exceptionDetails) throw new Error(`character page failed: ${result.exceptionDetails.exception?.description ?? result.exceptionDetails.text}`.split("\n").slice(0, 3).join(" "));
+    if (result.exceptionDetails) throw new Error(`blocking page failed: ${result.exceptionDetails.exception?.description ?? result.exceptionDetails.text}`.split("\n").slice(0, 3).join(" "));
     return { value: result.result?.value as T, errors };
   } finally {
     if (deadline) clearTimeout(deadline);

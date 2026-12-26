@@ -5,8 +5,6 @@
     "src/dl/activeFilm.ts",
     "src/dl/films/**",
     "src/dl/scene/assets/svgSources.generated.ts",
-    "test_fixtures/characters/**",
-    "test_fixtures/performance/iona/**",
     "videos/**",
     "public/**",
     "native/**"
@@ -21,11 +19,8 @@
         "backend/eval/*.ts",
         "backend/kokoroWorker.mjs",
         "backend/blocking/page.ts",
-        "backend/characters/sheetPage.ts",
-        "backend/characters/dotsPage.ts",
         "backend/cinema/craft/math3d.ts",
         "backend/scene/buildSvgSources.ts",
-        "backend/testSupport/pixelPage.ts",
         "backend/testSupport/fixtureVideosDir.ts",
         "backend/testSupport/fakeKokoroPreload.mjs",
         "backend/testSupport/fakeKokoroModel.mjs",
@@ -39,8 +34,7 @@
         "scripts/**/*.{ts,mjs,cjs}",
         "cloudflare/worker.ts",
         "eslint.config.mjs",
-        "test_fixtures/stillTalking/{buildFilm,produceVoiceover,writeAssets}.ts",
-        "test_fixtures/performance/{degraded,preview-entry}.ts"
+        "test_fixtures/stillTalking/{buildFilm,produceVoiceover,writeAssets}.ts"
       ],
       "project": [
         "src/**/*.{ts,tsx,js,mjs,cjs}",

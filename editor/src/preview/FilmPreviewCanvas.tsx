@@ -61,7 +61,7 @@ export interface FilmPreviewCanvasProps {
   /** Changing it stages the film again even when nothing changed (the Refresh preview button). */
   refreshKey?: string | number;
   /** Hides one stage object (journey checks only); each new object redraws the frame, even when equal by value. */
-  visibility?: { character?: string; prop?: string };
+  visibility?: { prop?: string };
   /** Overlays Shorts / Reels platform HUD exclusion zones on top of the active preview frame. */
   showHudOverlay?: boolean;
   /** Drawn over the picture, exactly as large as it. */
