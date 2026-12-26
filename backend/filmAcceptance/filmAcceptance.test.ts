@@ -16,6 +16,7 @@ import { getVideosDir } from "../videoPackageLoader";
 import type { ReviewReport } from "../review/types";
 import { recordFrameCheck, runRound, type RoundDeps } from "../allCheck/round";
 import { allCheckDir, type AllCheckConfig } from "../allCheck/types";
+import { encodeWav } from "../pcm";
 import { buildDesign } from "../designSpec/build";
 import { readFilm } from "../pipeline/filmStore";
 import { writeFixtureFilm as writeFilm } from "../testSupport/writeFixtureFilm";
@@ -350,6 +351,52 @@ test("design build: a hand-edited film.json is not silently dropped by a rebuild
     assert.equal(refused.state, "failed");
     assert.match(refused.errors.join(" "), /edited by hand.*would drop: field "title".*restore film\.json from design\/base-film\.json/);
     assert.equal(JSON.parse(fs.readFileSync(path.join(dir, "film.json"), "utf8")).title, "Approved hand fix", "a refused build leaves the hand fix on disk");
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("design build: in a hand-saved film the way its effects play is not taken for an edit, and it stays", () => {
+  const slug = "acc-effect-rules";
+  const dir = designedPackage(slug);
+  try {
+    // The mixer measures the narration, so a film with effects needs a file of it.
+    fs.writeFileSync(path.join(dir, "voiceover.wav"), encodeWav(new Float32Array(24_000).map((_, i) => 0.2 * Math.sin(i / 20)), 24_000));
+    const base = JSON.parse(fs.readFileSync(path.join(dir, "design/base-film.json"), "utf8"));
+    const start = JSON.stringify({ ...base, voiceover: { ...base.voiceover, src: `videos/${slug}/voiceover.wav` } });
+    for (const file of ["film.json", "design/base-film.json"]) fs.writeFileSync(path.join(dir, file), start);
+    // The design writes the effects, so every build makes them anew by today's rules.
+    const design = JSON.parse(fs.readFileSync(path.join(dir, "design/design.json"), "utf8"));
+    fs.writeFileSync(path.join(dir, "design/design.json"), JSON.stringify({ ...design, soundtrack: { sfx: [{ item: "typewriter-click", at: "beat-02" }] } }));
+    const first = buildDesign(slug);
+    assert.equal(first.state, "passed", JSON.stringify([first.errors, first.findings.filter((finding) => finding.severity === "error")]));
+
+    // A film finished before the effect rules changed plays its effects the old way.
+    const film = JSON.parse(fs.readFileSync(path.join(dir, "film.json"), "utf8"));
+    Object.assign(film.soundtrack.mix, { effectCutsFrom: "request", effectStart: "file" });
+    fs.writeFileSync(path.join(dir, "film.json"), JSON.stringify(film));
+    assert.equal(filmEditState(dir), "hand-edited");
+    const again = buildDesign(slug);
+    assert.equal(again.state, "passed", JSON.stringify(again.errors));
+    assert.equal(readFilm(slug)!.soundtrack!.mix.effectStart, "file", "the finished film keeps its sound");
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// Found while the test above was written: such a film stopped the rebuild.
+test("design build: a film whose soundtrack names no mix is rebuilt, and the usual mix is not taken for a clash", () => {
+  const slug = "acc-no-mix";
+  const dir = designedPackage(slug);
+  try {
+    fs.writeFileSync(path.join(dir, "voiceover.wav"), encodeWav(new Float32Array(24_000).map((_, i) => 0.2 * Math.sin(i / 20)), 24_000));
+    for (const file of ["film.json", "design/base-film.json"]) {
+      const film = JSON.parse(fs.readFileSync(path.join(dir, "design/base-film.json"), "utf8"));
+      fs.writeFileSync(path.join(dir, file), JSON.stringify({ ...film, voiceover: { ...film.voiceover, src: `videos/${slug}/voiceover.wav` }, soundtrack: { sections: [], sfx: [{ item: "typewriter-click", timeSec: 1, gainDb: 0 }] } }));
+    }
+    const status = buildDesign(slug);
+    assert.equal(status.state, "passed", JSON.stringify(status.errors));
+    assert.equal(readFilm(slug)!.soundtrack!.mix.duckDb, -18);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

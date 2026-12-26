@@ -7,7 +7,7 @@
 import { isDeepStrictEqual } from "node:util";
 import { buildTimeline } from "../src/dl/camera";
 import { splitCaptionDescendants } from "../src/dl/captionPlacement";
-import type { Film } from "../src/dl/schema";
+import { soundtrackMixSchema, type Film, type SoundtrackMix } from "../src/dl/schema";
 
 /** One part that an edit and the newly made film changed in different ways. */
 export interface EditClash {
@@ -116,9 +116,11 @@ export function keepEdits(uneditedFilm: Film, currentFilm: Film, remadeFilm: Fil
   for (const film of [unedited, current]) {
     if (!film.soundtrack || !remade.soundtrack) continue;
     for (const key of DERIVED_SOUND_FIELDS) Object.assign(film.soundtrack, { [key]: remade.soundtrack[key] });
+    // A film.json is read as it is: one without a mix plays the usual one (soundtrackSchema), which is no edit.
+    const mix: SoundtrackMix = film.soundtrack.mix ??= soundtrackMixSchema.parse({});
     for (const key of DERIVED_MIX_FIELDS) {
-      delete film.soundtrack.mix[key];
-      if (remade.soundtrack.mix[key]) Object.assign(film.soundtrack.mix, { [key]: remade.soundtrack.mix[key] });
+      delete mix[key];
+      if (remade.soundtrack.mix?.[key]) Object.assign(mix, { [key]: remade.soundtrack.mix[key] });
     }
   }
   const kept: string[] = [], clashes: EditClash[] = [];

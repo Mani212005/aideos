@@ -228,7 +228,7 @@ export function replaceFilmFile(
 }
 
 /** The film as it is stored: checked, with its narration measured for the mixer, and its effects playing as in the film it was made from. */
-function asStored(film: Film, madeFrom: Film | undefined): Film {
+export function asStored(film: Film, madeFrom: Film | undefined): Film {
   return parseFilm(keepEffectRules(prepareSoundtrack(parseFilm(film)), madeFrom));
 }
 

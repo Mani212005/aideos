@@ -14,10 +14,10 @@
 import { carryCaptionPlacement } from "../../src/dl/captionPlacement";
 import fs from "node:fs";
 import path from "node:path";
-import { keepEffectRules, parseFilm, type Film } from "../../src/dl/schema";
+import { parseFilm, type Film } from "../../src/dl/schema";
 import { boundTheme } from "../../src/projectTheme";
 import { collectSvgElementIds, parseSvgDocument } from "../../src/dl/scene/svgDocument";
-import { BEFORE_REBUILD, copyFilmFile, readStoredFilm, StaleFilmError, withEdits, writeFilm, type RemadeFilm } from "../pipeline/filmStore";
+import { asStored, BEFORE_REBUILD, copyFilmFile, readStoredFilm, StaleFilmError, withEdits, writeFilm, type RemadeFilm } from "../pipeline/filmStore";
 import { clashAdvice, describeClashes } from "../filmEdits";
 import { buildTimeline } from "../../src/dl/camera";
 import { buildSvgSources } from "../scene/buildSvgSources";
@@ -348,7 +348,8 @@ export function buildDesign(filmId: string, source: DesignSource = "agent", opti
   if (filmEditState(pkg) === "hand-edited") {
     let lost: string[] = [];
     try {
-      const [before, after] = [stored.film, finalFilm].map((film) => JSON.parse(JSON.stringify(parseFilm(keepEffectRules(film, stored.film)))));
+      // Both as they would be stored: what AIDeos measures in the narration and how the effects play is no edit.
+      const [before, after] = [stored.film, finalFilm].map((film) => JSON.parse(JSON.stringify(asStored(film, stored.film))));
       lost = filmDifferences(before, after);
     } catch {
       lost = ["the film (it could not be compared)"];
