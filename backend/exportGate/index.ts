@@ -12,7 +12,10 @@ import type { ProductionControls } from "../../src/dl/productionControls";
 import type { ResolvedCinemaTimeline } from "../cinema/cues";
 import { probeVideo } from "../media/probe";
 import type { TimedWord } from "../pcm";
-import { readFilm } from "../pipeline/filmStore";
+import { discoverCinemaEvidencePath } from "../review/cinemaEvidence";
+import { hashFile } from "../assets/store";
+import { renderFilmHash } from "../renderFilmHash";
+import { FILM_ID, readPackageFilm, readFilm } from "../pipeline/filmStore";
 import { savedProductionControls } from "../pipeline/runState";
 import { cinemaInputs, reelForRender } from "../reelCut/store";
 import { resolvePackageDir } from "../videoPackageLoader";
@@ -79,7 +82,26 @@ export interface GateRequest {
   onProgress?: (message: string) => void;
 }
 
-// Checks one video file: against its film data when given, else against its signed evidence and stems.
+// A delivered master may be renamed and stored outside the package. Its render record identifies the source.
+async function sceneExport(mp4: string, format: DeliveryFormat): Promise<Film | null> {
+  const sidecar = `${mp4}.render.json`;
+  if (!fs.existsSync(sidecar)) return null;
+  const record = JSON.parse(fs.readFileSync(sidecar, "utf8"));
+  if (record?.renderer !== "native") return null;
+  const slug = record.filmId;
+  if (typeof slug !== "string" || !FILM_ID.test(slug) || record.output?.format !== format || record.frames !== undefined)
+    throw new Error("The scene render record does not match a complete video in this format.");
+  if (record.outputHash !== undefined && record.outputHash !== await hashFile(mp4))
+    throw new Error("The video does not match its render record.");
+  const source = readPackageFilm(slug);
+  if (!source) throw new Error(`No film package for "${slug}". Give --film with the exported film data.`);
+  const film = format === "reel" && renderFilmHash(source) !== record.filmHash ? reelForRender(slug) : source;
+  if (renderFilmHash(film) !== record.filmHash)
+    throw new Error("The current film does not match this export. Give --film with the original film data.");
+  return film;
+}
+
+// Explicit inputs take precedence over automatic detection.
 async function gateVideo(request: GateRequest): Promise<GateReport> {
   const mp4 = path.resolve(request.target);
   if (!fs.existsSync(mp4)) throw new Error(`no video at ${mp4}`);
@@ -89,6 +111,12 @@ async function gateVideo(request: GateRequest): Promise<GateReport> {
     return gateFilm(parseFilm(JSON.parse(fs.readFileSync(request.film, "utf8"))), format, { words: request.words, onProgress: request.onProgress });
   }
   const { voice, music, effects } = request.stems ?? {};
+  if (!request.evidence && !voice && !music && !effects) {
+    const film = await sceneExport(mp4, format);
+    if (film) return gateFilm(film, format, { words: request.words, onProgress: request.onProgress });
+    if (!discoverCinemaEvidencePath(mp4))
+      throw new Error("No scene render record or Cinema evidence found. Give --film with the exported film.json or --evidence with the Cinema evidence.");
+  }
   if ((voice || music || effects) && !(voice && music && effects)) throw new Error("give all three stems: voice, music and effects");
   return gateCinemaRender({
     mp4, format, title: request.title ?? "", evidence: request.evidence, words: request.words,
