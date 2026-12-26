@@ -58,7 +58,7 @@ test("owner rule 2026-12-25: every entry says plainly what the tool does, when i
   for (const card of cards) {
     for (const field of ["name", "does", "goodFor", "notFor", "use"] as const) assert.ok(card[field].trim(), `${card.id} has no ${field}`);
     if (!card.partOf) assert.ok(card.does.length <= 100 && card.does.endsWith("."), `${card.id}: "does" must be one short sentence`);
-    assert.doesNotMatch(JSON.stringify(card), /[–—]/, `${card.id} has a long dash`);
+    assert.doesNotMatch(JSON.stringify(card), /[\u2013\u2014]/, `${card.id} has a long dash`);
     assert.ok(!card.partOf || ids.has(card.partOf), `${card.id} is part of "${card.partOf}", which does not exist`);
   }
   for (const area of Object.keys(CREATIVE_AREAS) as CreativeArea[]) {
