@@ -21,6 +21,7 @@ import { taskQueue } from "../agentBridge/taskQueue";
 import { traceBus, type TraceStatus } from "../agentBridge/traceBus";
 import { acpDriver } from "./acpDriver";
 import { claudeChatDriver } from "./claudeChatDriver";
+import { connectionManager } from "./connections";
 import { removeStaleAgyServerOnce } from "./agyMigration";
 import { installedAgents, isRunAgent, runFailureHint, RUN_AGENT_LABEL, type RunAgent } from "./agents";
 import type { AgentDriver, RunEvent, RunStop } from "./driver";
@@ -117,6 +118,8 @@ export interface RunnerDeps {
   idleTimeoutMs?: number;
   /** The agent that answers in the film chat when it is installed and the owner never chose or removed one. Nothing else starts it: other tasks wait for a choice. */
   chatDefault?: RunAgent;
+  /** Returns the default maker (first ticked and connected) for every task when no agent is explicitly chosen. */
+  defaultAgent?: () => RunAgent | null;
 }
 
 // The host agents reach the studio on: loopback for a wildcard or loopback bind, the bound address itself for a specific interface.
@@ -159,6 +162,7 @@ export class AgentRunner {
   private readonly cancelWaitMs: number;
   private readonly idleTimeoutMs: number;
   private readonly chatDefault: RunAgent | undefined;
+  private readonly defaultAgent: (() => RunAgent | null) | undefined;
 
   // Plain fields rather than parameter properties: the editor build allows only erasable syntax.
   constructor(file: string, deps: RunnerDeps = {}) {
@@ -171,6 +175,7 @@ export class AgentRunner {
     this.idleTimeoutMs = deps.idleTimeoutMs ?? IDLE_TIMEOUT_MS;
     this.choice = this.load();
     this.chatDefault = deps.chatDefault;
+    this.defaultAgent = deps.defaultAgent;
   }
 
   // Reads the saved choice; a missing or unreadable file means no agent is chosen.
@@ -211,15 +216,26 @@ export class AgentRunner {
     return this.choice;
   }
 
-  /** The agent that answers in the film chat: the chosen one, or the default until the owner chooses or removes one. */
+  /** The agent that answers when nobody is chosen: the first ticked and connected maker (or chatDefault when no defaultAgent hook is wired). */
   chatAgent(): Choice | null {
-    if (this.choice || !this.chatDefault || fs.existsSync(this.file)) return this.choice;
+    if (this.choice || fs.existsSync(this.file)) return this.choice;
+    if (this.defaultAgent) {
+      const picked = this.defaultAgent();
+      return picked && this.installed().includes(picked) ? { agent: picked } : null;
+    }
+    if (!this.chatDefault) return null;
     return this.installed().includes(this.chatDefault) ? { agent: this.chatDefault } : null;
   }
 
-  // The agent a task goes to.
+  // The agent a task goes to: the chosen one, or the first ticked and connected maker for every task when nobody is chosen.
   private agentFor(task: RunTask): Choice | null {
-    return task.conversation ? this.chatAgent() : this.choice;
+    if (task.conversation) return this.chatAgent();
+    if (this.choice || fs.existsSync(this.file)) return this.choice;
+    if (this.defaultAgent) {
+      const picked = this.defaultAgent();
+      return picked && this.installed().includes(picked) ? { agent: picked } : null;
+    }
+    return null;
   }
 
   /** Chooses the agent that runs the studio's tasks. Refuses an agent that is not installed. */
@@ -344,10 +360,11 @@ export class AgentRunner {
         const note = await removeStaleAgyServerOnce(this.env, path.join(path.dirname(this.file), "agy-global-mcp-cleaned"));
         if (note) this.record(note);
       }
+      const claudeAuthMode = choice.agent === "claude" ? connectionManager().claudeAuthMode() : undefined;
       const ran = current.cancelled
         ? { ok: false, stop: "cancelled" as const, exitCode: null, output: "", hint: undefined }
         : await driver.run(
-            { agent: choice.agent, prompt: begun?.prompt ?? task.prompt, mcpUrl, scratch: begun?.folder ?? scratch!, model: choice.model, ...(begun ? { conversation: { session: begun.session } } : {}), env: this.env, timeoutMs: this.timeoutMs, killGraceMs: this.killGraceMs, cancelWaitMs: this.cancelWaitMs, idleTimeoutMs: this.idleTimeoutMs },
+            { agent: choice.agent, prompt: begun?.prompt ?? task.prompt, mcpUrl, scratch: begun?.folder ?? scratch!, model: choice.model, ...(claudeAuthMode ? { claudeAuthMode } : {}), ...(begun ? { conversation: { session: begun.session } } : {}), env: this.env, timeoutMs: this.timeoutMs, killGraceMs: this.killGraceMs, cancelWaitMs: this.cancelWaitMs, idleTimeoutMs: this.idleTimeoutMs },
             chat
               ? (event) => {
                   trace.onEvent(event);
@@ -359,6 +376,10 @@ export class AgentRunner {
       trace.finish(ran.stop);
       const cancelled = current.cancelled;
       const ok = ran.ok && !cancelled;
+      if (!cancelled) {
+        if (ok) connectionManager().recordRunSuccess(choice.agent);
+        else connectionManager().recordRunFailure(choice.agent, ran.stop, ran.errorText ?? "");
+      }
       const hint = ok || cancelled ? null : (ran.hint ?? runFailureHint(choice.agent, ran.output, choice.model));
       answer = ran.output.trim();
       const lines = ran.output.trim().split("\n").slice(-8).join("\n");
@@ -425,8 +446,8 @@ export class AgentRunner {
 
 let shared: AgentRunner | null = null;
 
-/** The studio server's agent runner; its choice is kept in .aideos/agent.json at the repo root. Until the owner chooses, Claude Code answers in the film chat and nowhere else. */
+/** The studio server's agent runner; its choice is kept in .aideos/agent.json at the repo root. When nobody is chosen, the first ticked and connected maker runs every Studio task. */
 export function agentRunner(): AgentRunner {
-  if (!shared) shared = new AgentRunner(path.resolve(__dirname, "../../.aideos/agent.json"), { chatDefault: "claude" });
+  if (!shared) shared = new AgentRunner(path.resolve(__dirname, "../../.aideos/agent.json"), { defaultAgent: () => connectionManager().defaultConnectedAgent() });
   return shared;
 }

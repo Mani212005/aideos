@@ -1,0 +1,484 @@
+/**
+ * File Description: Manages the four Studio agent connections (Claude, Codex, Antigravity, OpenCode): runs bounded passive probes
+ * in parallel, caches results and Claude's model list by program version, persists only Claude's open authMode choice ("plan" or
+ * "key", never any key or email), drives the maker's own sign-in command with clean stop/re-check, and updates connection state
+ * when a real run fails for sign-in or allowance reasons or later succeeds.
+ * Inputs and outputs: AgentId, authMode choice, run outcomes -> Connection objects (JSON-ready for the Studio routes).
+ * Used by: backend/agentRun/connectionRoutes.ts, backend/agentRun/runner.ts, backend/agentRun/connections.test.ts.
+ */
+
+import { spawn, type ChildProcess } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { environment } from "../env";
+import { agentEnvironment, installedAgents, RUN_AGENT_LABEL, RUN_AGENTS } from "./agents";
+import { formatRefillTime, PROBE_TIMEOUT_MS, probeAgent, redactProbeText, type ProbeOptions, type ProbeResult } from "./connectionProbes";
+import {
+  AGENT_JOBS,
+  INSTALL_URLS,
+  SIGN_IN_COMMANDS,
+  type AgentId,
+  type ClaudeAuthMode,
+  type Connection,
+  type ConnectionModel,
+} from "./connectionTypes";
+import type { RunStop } from "./driver";
+import { signalTree, trackAgentStop } from "./processGroup";
+
+const CACHE_TTL_MS = 5 * 60 * 1000;
+const SIGN_IN_KILL_GRACE_MS = 1000;
+const PROBE_HARD_MARGIN_MS = 500;
+const SIGN_IN_ERROR_PATTERN = /unauthorized|invalid api key|authentication|not logged in|please run .*login/i;
+const ALLOWANCE_ERROR_PATTERN = /usage limit|rate limit|quota|allowance|resets at/i;
+const ISO_TIMESTAMP_PATTERN = /\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2})?(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})/;
+
+/** Persisted non-secret settings for connections. Never holds any API key, token, or email. */
+interface ConnectionsConfig {
+  claudeAuthMode?: ClaudeAuthMode;
+  /** Owner's saved ticks. Omitted until the owner saves a tick for the first time (`first: true`). */
+  enabled?: Partial<Record<AgentId, boolean>>;
+}
+
+/** Injectable dependencies for ConnectionManager tests. */
+export interface ConnectionManagerDeps {
+  configFile?: string;
+  env?: NodeJS.ProcessEnv;
+  probe?: (id: AgentId, options: ProbeOptions) => Promise<ProbeResult>;
+  timeoutMs?: number;
+  spawn?: typeof spawn;
+  now?: () => string;
+  nowMs?: () => number;
+}
+
+interface ActiveSignIn {
+  child: ChildProcess;
+  untrack: () => void;
+  killTimer?: ReturnType<typeof setTimeout>;
+  stopped: boolean;
+}
+
+/** True for a known Studio connection id. */
+export function isAgentId(value: unknown): value is AgentId {
+  return typeof value === "string" && (RUN_AGENTS as readonly string[]).includes(value);
+}
+
+// True for a valid Claude auth mode choice.
+function isClaudeAuthMode(value: unknown): value is ClaudeAuthMode {
+  return value === "plan" || value === "key";
+}
+
+// Extracts an explicit ISO timestamp from a run's limit message, or undefined when none is stated.
+function extractRefillsAt(output: string): string | undefined {
+  const match = ISO_TIMESTAMP_PATTERN.exec(output);
+  if (!match) return undefined;
+  const ms = Date.parse(match[0]);
+  return Number.isFinite(ms) ? new Date(ms).toISOString() : undefined;
+}
+
+/** Holds cached probe state, Claude auth mode choice, and active sign-in processes for all four makers. */
+export class ConnectionManager {
+  private readonly configFile: string;
+  private readonly env: NodeJS.ProcessEnv;
+  private readonly probeFn: (id: AgentId, options: ProbeOptions) => Promise<ProbeResult>;
+  private readonly timeoutMs: number;
+  private readonly spawnFn: typeof spawn;
+  private readonly now: () => string;
+  private readonly nowMs: () => number;
+
+  private config: ConnectionsConfig;
+  private cache = new Map<AgentId, Connection>();
+  private inFlight = new Map<AgentId, Promise<Connection>>();
+  private lastProbeAt = new Map<AgentId, number>();
+  private refilledCheckedFor = new Map<AgentId, string>();
+  private claudeModelsCache: { version: string; models: ConnectionModel[] } | undefined;
+  private signIns = new Map<AgentId, ActiveSignIn>();
+  private startingSignIns = new Set<AgentId>();
+
+  constructor(deps: ConnectionManagerDeps = {}) {
+    this.configFile = deps.configFile ?? path.join(os.homedir(), ".aideos", "connections.json");
+    this.env = deps.env ?? { ...environment };
+    this.probeFn = deps.probe ?? probeAgent;
+    this.timeoutMs = deps.timeoutMs ?? PROBE_TIMEOUT_MS;
+    this.spawnFn = deps.spawn ?? spawn;
+    this.now = deps.now ?? (() => new Date().toISOString());
+    this.nowMs = deps.nowMs ?? (() => Date.parse(this.now()));
+    this.config = this.loadConfig();
+  }
+
+  // Reads the non-secret config file; missing or malformed files fall back to defaults.
+  private loadConfig(): ConnectionsConfig {
+    try {
+      const raw = JSON.parse(fs.readFileSync(this.configFile, "utf8")) as {
+        claudeAuthMode?: unknown;
+        enabled?: Record<string, unknown>;
+      };
+      const out: ConnectionsConfig = {};
+      if (isClaudeAuthMode(raw?.claudeAuthMode)) {
+        out.claudeAuthMode = raw.claudeAuthMode;
+      }
+      if (raw?.enabled && typeof raw.enabled === "object" && !Array.isArray(raw.enabled)) {
+        const enabled: Partial<Record<AgentId, boolean>> = {};
+        for (const id of RUN_AGENTS) {
+          if (typeof raw.enabled[id] === "boolean") enabled[id] = raw.enabled[id];
+        }
+        out.enabled = enabled;
+      }
+      return out;
+    } catch {
+      return {};
+    }
+  }
+
+  // Saves only the open authMode choice and saved ticks (never any key, token, or email).
+  private saveConfig(): void {
+    fs.mkdirSync(path.dirname(this.configFile), { recursive: true });
+    const payload: ConnectionsConfig = {
+      claudeAuthMode: this.claudeAuthMode(),
+      ...(this.config.enabled !== undefined ? { enabled: this.config.enabled } : {}),
+    };
+    fs.writeFileSync(this.configFile, JSON.stringify(payload, null, 2) + "\n", { mode: 0o600 });
+  }
+
+  /** True until the owner has saved any tick. */
+  isFirstStart(): boolean {
+    return this.config.enabled === undefined;
+  }
+
+  // Returns the first connected maker id from the current cache, used to tick only one maker on first start.
+  private firstConnectedId(list?: Connection[]): AgentId | undefined {
+    const items = list ?? RUN_AGENTS.map((id) => this.cache.get(id)).filter((c): c is Connection => Boolean(c));
+    return items.find((c) => c.state === "connected")?.id;
+  }
+
+  // Applies effective `enabled` (saved ticks, or only the first connected maker on first start).
+  private withEnabled(list: Connection[]): Connection[] {
+    const firstConnected = this.isFirstStart() ? this.firstConnectedId(list) : undefined;
+    return list.map((c) => ({
+      ...c,
+      enabled: this.config.enabled !== undefined ? Boolean(this.config.enabled[c.id]) : c.id === firstConnected,
+    }));
+  }
+
+  /** First ticked and connected maker, used for every Studio task when nobody is chosen. */
+  defaultConnectedAgent(): AgentId | null {
+    const cached = RUN_AGENTS.map((id) => this.cache.get(id)).filter((c): c is Connection => Boolean(c));
+    const effective = this.withEnabled(cached);
+    return effective.find((c) => c.enabled && c.state === "connected")?.id ?? null;
+  }
+
+  /** Claude's saved auth mode choice ("plan" by default). */
+  claudeAuthMode(): ClaudeAuthMode {
+    return this.config.claudeAuthMode ?? "plan";
+  }
+
+  // Builds a Connection object from a ProbeResult and current sign-in flag.
+  private buildConnection(id: AgentId, result: ProbeResult): Connection {
+    const signingIn = this.signIns.has(id);
+    const enabled = this.config.enabled !== undefined ? Boolean(this.config.enabled[id]) : this.firstConnectedId() === id;
+    return {
+      id,
+      name: RUN_AGENT_LABEL[id],
+      state: result.state,
+      ...(result.message ? { message: redactProbeText(result.message) } : {}),
+      ...(result.refillsAt ? { refillsAt: result.refillsAt } : {}),
+      ...(result.allowance ? { allowance: result.allowance } : {}),
+      ...(signingIn ? { signingIn: true } : {}),
+      enabled,
+      installUrl: INSTALL_URLS[id],
+      ...(id === "claude" ? { authMode: result.authMode ?? this.claudeAuthMode() } : {}),
+      models: result.models,
+      can: [...AGENT_JOBS[id]],
+      checkedAt: this.now(),
+    };
+  }
+
+  // Builds a minimal placeholder connection before a first probe finishes.
+  private placeholder(id: AgentId): Connection {
+    return this.buildConnection(id, {
+      state: "problem",
+      message: `Checking ${RUN_AGENT_LABEL[id]}...`,
+      models: [],
+      ...(id === "claude" ? { authMode: this.claudeAuthMode() } : {}),
+    });
+  }
+
+  // Runs one bounded probe and caches its outcome. Never lets a slow maker block the others.
+  private runProbe(id: AgentId, forceClaudeModels: boolean, bypassInFlight = forceClaudeModels): Promise<Connection> {
+    const existing = this.inFlight.get(id);
+    if (existing && !bypassInFlight) return existing;
+    this.lastProbeAt.set(id, this.nowMs());
+
+    const holder: { promise?: Promise<Connection> } = {};
+    const promise = (async (): Promise<Connection> => {
+      const options: ProbeOptions = {
+        env: this.env,
+        timeoutMs: this.timeoutMs,
+        ...(id === "claude"
+          ? {
+              claudeAuthMode: this.claudeAuthMode(),
+              ...(this.claudeModelsCache ? { cachedClaude: this.claudeModelsCache } : {}),
+              forceClaudeModels,
+            }
+          : {}),
+      };
+
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      let result: ProbeResult;
+      try {
+        result = await Promise.race([
+          this.probeFn(id, options),
+          new Promise<ProbeResult>((resolve) => {
+            timer = setTimeout(() => {
+              resolve({
+                state: "problem",
+                message: `${RUN_AGENT_LABEL[id]} did not answer in time.`,
+                ...(id === "claude" ? { authMode: this.claudeAuthMode() } : {}),
+                models: this.cache.get(id)?.models ?? [],
+              });
+            }, this.timeoutMs + PROBE_HARD_MARGIN_MS);
+          }),
+        ]);
+      } catch (err) {
+        result = {
+          state: "problem",
+          message: redactProbeText(err instanceof Error ? err.message : String(err)),
+          ...(id === "claude" ? { authMode: this.claudeAuthMode() } : {}),
+          models: this.cache.get(id)?.models ?? [],
+        };
+      } finally {
+        if (timer) clearTimeout(timer);
+      }
+
+      if (id === "claude" && result.version && result.models.length > 0) {
+        this.claudeModelsCache = { version: result.version, models: result.models };
+      }
+      const connection = this.buildConnection(id, result);
+      if (this.inFlight.get(id) === holder.promise) this.cache.set(id, connection);
+      return connection;
+    })();
+    holder.promise = promise;
+
+    this.inFlight.set(id, promise);
+    void promise.finally(() => {
+      if (this.inFlight.get(id) === promise) this.inFlight.delete(id);
+    });
+    return promise;
+  }
+
+  // Triggers a non-blocking background refresh when an entry is stale (> 5 min) or its refillsAt just passed.
+  private maybeRefreshInBackground(id: AgentId, cached: Connection): void {
+    if (this.inFlight.has(id)) return;
+    const now = this.nowMs();
+    if (cached.refillsAt) {
+      const refillMs = Date.parse(cached.refillsAt);
+      if (Number.isFinite(refillMs) && refillMs <= now && this.refilledCheckedFor.get(id) !== cached.refillsAt) {
+        this.refilledCheckedFor.set(id, cached.refillsAt);
+        void this.runProbe(id, false);
+        return;
+      }
+    }
+    const last = this.lastProbeAt.get(id);
+    if (last === undefined || now - last >= CACHE_TTL_MS) {
+      void this.runProbe(id, false);
+    }
+  }
+
+  /** Returns all four connections, probing uncached makers in parallel and refreshing stale entries in the background. */
+  async list(): Promise<Connection[]> {
+    const tasks = RUN_AGENTS.map((id) => {
+      const cached = this.cache.get(id);
+      if (cached) {
+        this.maybeRefreshInBackground(id, cached);
+        return Promise.resolve(this.signIns.has(id) ? { ...cached, signingIn: true } : cached);
+      }
+      return this.runProbe(id, false);
+    });
+    return this.withEnabled(await Promise.all(tasks));
+  }
+
+  /** Saves the owner's tick for one maker (seeding the other defaults on first save so toggling one never flips another). */
+  async setEnabled(id: AgentId, enabled: boolean): Promise<Connection> {
+    if (this.config.enabled === undefined) {
+      const current = await this.list();
+      const seeded: Partial<Record<AgentId, boolean>> = {};
+      for (const item of current) seeded[item.id] = item.enabled;
+      this.config = { ...this.config, enabled: seeded };
+    }
+    this.config = { ...this.config, enabled: { ...this.config.enabled, [id]: enabled } };
+    this.saveConfig();
+    const base = this.cache.get(id) ?? (await this.runProbe(id, false));
+    const next: Connection = { ...base, enabled };
+    this.cache.set(id, next);
+    return next;
+  }
+
+  /** Re-probes one maker (forcing a fresh Claude model list) and updates the cache. */
+  async check(id: AgentId): Promise<Connection> {
+    const result = await this.runProbe(id, id === "claude", true);
+    return this.withEnabled([result])[0];
+  }
+
+  /** Saves Claude's open authMode choice ("plan" or "key") and always runs a fresh probe with the new mode. */
+  async setClaudeAuthMode(mode: ClaudeAuthMode): Promise<Connection> {
+    if (!isClaudeAuthMode(mode)) {
+      throw new Error('authMode must be "plan" or "key".');
+    }
+    this.config = { ...this.config, claudeAuthMode: mode };
+    this.saveConfig();
+    return this.runProbe("claude", false, true);
+  }
+
+  /** Starts the maker's own official sign-in command and re-checks when it finishes. */
+  async startSignIn(id: AgentId): Promise<Connection> {
+    if (this.signIns.has(id) || this.startingSignIns.has(id)) {
+      const current = this.cache.get(id) ?? this.placeholder(id);
+      return { ...current, signingIn: true };
+    }
+    const command = SIGN_IN_COMMANDS[id];
+    if (!command) {
+      const current = this.cache.get(id) ?? this.placeholder(id);
+      const next: Connection = {
+        ...current,
+        message: "OpenCode sign-in needs a terminal. Run `opencode auth login` once, then click Check again.",
+      };
+      delete next.signingIn;
+      this.cache.set(id, next);
+      return next;
+    }
+    if (!installedAgents(this.env.PATH).includes(id)) {
+      return this.check(id);
+    }
+
+    // Reserve the slot synchronously before any await so rapid double-clicks cannot spawn two sign-in processes.
+    this.startingSignIns.add(id);
+    try {
+      const base = this.cache.get(id) ?? (await this.check(id));
+      if (base.state === "not_installed") return base;
+
+      let child: ChildProcess;
+      try {
+        child = this.spawnFn(command.cmd, [...command.args], {
+          env: agentEnvironment(id, this.env, { claudeAuthMode: this.claudeAuthMode() }),
+          detached: process.platform !== "win32",
+          stdio: "ignore",
+        });
+      } catch (err) {
+        const failed = this.buildConnection(id, {
+          state: "problem",
+          message: redactProbeText(err instanceof Error ? err.message : String(err)),
+          models: base.models,
+          ...(id === "claude" ? { authMode: this.claudeAuthMode() } : {}),
+        });
+        this.cache.set(id, failed);
+        return failed;
+      }
+
+      const active: ActiveSignIn = {
+        child,
+        stopped: false,
+        untrack: () => {},
+      };
+      active.untrack = trackAgentStop(() => {
+        active.stopped = true;
+        signalTree(child, "SIGKILL");
+      });
+      this.signIns.set(id, active);
+
+      const marked: Connection = { ...base, signingIn: true };
+      this.cache.set(id, marked);
+
+      const finish = () => {
+        if (this.signIns.get(id) !== active) return;
+        this.signIns.delete(id);
+        if (active.killTimer) clearTimeout(active.killTimer);
+        active.untrack();
+        const cached = this.cache.get(id);
+        if (cached) {
+          const next = { ...cached };
+          delete next.signingIn;
+          this.cache.set(id, next);
+        }
+        if (!active.stopped) {
+          void this.check(id);
+        }
+      };
+
+      child.once("error", finish);
+      child.once("close", finish);
+
+      return marked;
+    } finally {
+      this.startingSignIns.delete(id);
+    }
+  }
+
+  /** Stops waiting for an active sign-in flow and terminates its process group cleanly. */
+  stopSignIn(id: AgentId): Connection {
+    const active = this.signIns.get(id);
+    if (active) {
+      active.stopped = true;
+      this.signIns.delete(id);
+      active.untrack();
+      signalTree(active.child, "SIGTERM");
+      active.killTimer = setTimeout(() => signalTree(active.child, "SIGKILL"), SIGN_IN_KILL_GRACE_MS);
+      active.killTimer.unref?.();
+    }
+    const current = this.cache.get(id) ?? this.placeholder(id);
+    const next: Connection = { ...current };
+    delete next.signingIn;
+    this.cache.set(id, next);
+    return next;
+  }
+
+  /** Updates cached state when a real run fails for sign-in or allowance limit reasons. */
+  recordRunFailure(id: AgentId, stop: RunStop | undefined, output: string): void {
+    const current = this.cache.get(id) ?? this.placeholder(id);
+    if (stop === "needs_sign_in" || SIGN_IN_ERROR_PATTERN.test(output)) {
+      const next: Connection = {
+        ...current,
+        state: "sign_in_needed",
+        message: `Sign in to ${RUN_AGENT_LABEL[id]} to continue.`,
+        checkedAt: this.now(),
+      };
+      delete next.refillsAt;
+      this.cache.set(id, next);
+      return;
+    }
+    if (ALLOWANCE_ERROR_PATTERN.test(output)) {
+      const refillsAt = extractRefillsAt(output);
+      const next: Connection = {
+        ...current,
+        state: "allowance_empty",
+        ...(refillsAt ? { refillsAt } : {}),
+        message: refillsAt ? `Allowance empty, back at ${formatRefillTime(refillsAt, new Date(this.nowMs()))}.` : "Allowance empty.",
+        checkedAt: this.now(),
+      };
+      if (!refillsAt) delete next.refillsAt;
+      this.cache.set(id, next);
+    }
+  }
+
+  /** Clears allowance_empty or sign_in_needed after a successful run. */
+  recordRunSuccess(id: AgentId): void {
+    const current = this.cache.get(id);
+    if (!current) return;
+    if (current.state !== "allowance_empty" && current.state !== "sign_in_needed") return;
+    const next: Connection = {
+      ...current,
+      state: "connected",
+      message: "Connected.",
+      checkedAt: this.now(),
+    };
+    delete next.refillsAt;
+    this.cache.set(id, next);
+  }
+}
+
+let shared: ConnectionManager | null = null;
+
+/** The studio server's shared connection manager. */
+export function connectionManager(): ConnectionManager {
+  if (!shared) shared = new ConnectionManager();
+  return shared;
+}
