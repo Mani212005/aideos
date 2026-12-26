@@ -1,5 +1,5 @@
 /**
- * File Description: The one place in the Studio where the owner talks to the agent: a panel docked beside the film, never over it. It shows who is there and whether they are ready, the conversation with what each message changed in the film (See it, Undo), what the agent does right now with a Stop, its questions with ready answers, new spoken lines to agree to, and the field to write in.
+ * File Description: The one place in the Studio where the owner talks to the agent: a panel docked beside the film, never over it. It shows who is there and whether they are ready, the conversation with what each message changed in the film (See it, Undo), what the agent does right now with a Stop, its questions with ready answers, new spoken lines to agree to, the comments on the film, and the field to write in.
  * Inputs and outputs: the film's chat, the agent status and the film in view -> messages, stops and undos, and jumps to the changed moment.
  * Used by: editor/src/App.tsx.
  */
@@ -10,16 +10,13 @@ import type { ChatMessage, SpokenProposal } from "../../../../backend/studioChat
 import { agentName, type AgentStatus } from "../../state/useAgentStatus";
 import type { FilmChat as FilmChatState } from "../../state/useFilmChat";
 import { Button, Note, Spinner, cn } from "../ui";
+import type { FilmComments } from "../../state/useFilmComments";
+import { clock } from "./filmWords";
+import { CommentList } from "../comments/CommentList";
 import { Composer, type FilmInView } from "./Composer";
 
 /** Requests that need no typing. */
 const QUICK_REQUESTS = ["Remove filler words", "Trim dead air", "Add a title at the start", "Mute the sound of the footage"];
-
-/** Formats seconds as m:ss. */
-export function clock(sec: number): string {
-  const whole = Math.max(0, Math.floor(sec));
-  return `${Math.floor(whole / 60)}:${String(whole % 60).padStart(2, "0")}`;
-}
 
 /** Seconds since an ISO time, counting while `running`. */
 function useElapsed(since: string | undefined, running: boolean): number {
@@ -160,6 +157,7 @@ export interface FilmChatProps {
   chat: FilmChatState;
   status: AgentStatus | null;
   film: FilmInView;
+  comments: FilmComments;
   /** Shows a moment of the film. */
   onSee: (atSec: number) => void;
   /** Opens the Voice Booth on the line that waits for the owner's voice. */
@@ -169,7 +167,7 @@ export interface FilmChatProps {
 }
 
 /** The chat panel. */
-export function FilmChat({ chat, status, film, onSee, onRecord, onSettings, onClose }: FilmChatProps) {
+export function FilmChat({ chat, status, film, comments, onSee, onRecord, onSettings, onClose }: FilmChatProps) {
   const name = agentName(status);
   const busy = chat.messages.some((message) => message.state === "working" || message.state === "waiting" || message.spoken?.state === "speaking");
   const [problem, setProblem] = useState<string | null>(null);
@@ -253,6 +251,7 @@ export function FilmChat({ chat, status, film, onSee, onRecord, onSettings, onCl
         {problem ?? chat.unreadable ? <p role="alert" className="font-sans text-sm text-danger-text">{problem ?? chat.unreadable}</p> : null}
       </div>
 
+      <CommentList key={`comments-${film.id}`} comments={comments} busy={busy} disabled={!status || missing} />
       <Composer key={film.id} film={film} agentName={name} disabled={!status || missing} onSend={chat.send} />
     </aside>
   );

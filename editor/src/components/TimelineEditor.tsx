@@ -84,6 +84,7 @@ import {
 import { ClipBody, type ClipPointerMode } from "./timeline/ClipBody";
 import { LaneHeader } from "./timeline/LaneHeader";
 import { TimelineRuler } from "./timeline/TimelineRuler";
+import type { FilmComment } from "../../../backend/studioChat/types";
 import { formatFrameTimecode } from "../utils/time";
 
 /** Zoom bounds in pixels per second. */
@@ -126,6 +127,9 @@ export interface TimelineEditorProps {
   onFold: () => void;
   onReject: (message: string) => void;
   onMusicSection?: (index: number) => void;
+  /** The owner's comments, marked on the ruler. */
+  comments?: FilmComment[];
+  onComment?: (comment: FilmComment) => void;
 }
 
 /** Short human label for a clip, used inside its body and in the inspector. */
@@ -184,6 +188,8 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({
   onFold,
   onReject,
   onMusicSection,
+  comments,
+  onComment,
 }) => {
   const readOnly = useStudioReadOnly();
   const fps = film.fps || DEFAULT_FPS;
@@ -1150,6 +1156,8 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({
                 durationSec={timelineSec}
                 pxPerSec={pxPerSec}
                 widthPx={contentWidth}
+                comments={comments}
+                onComment={onComment}
               />
             </div>
 
