@@ -12,6 +12,7 @@ import { emitFilmIr, nativeRendererBinary, stageRenderPackage } from "../nativeR
 import { measureLoudness } from "../review/media";
 import type { NativeFormat } from "../renderIr/emit";
 import type { Film } from "../../src/dl/schema";
+import type { JourneyContext } from "./harness";
 
 /** The parity bar of slice 4: peak, loudness and RMS within 0.5 dB of the reference. */
 const LEVEL_DB_MAX = 0.5;
@@ -29,7 +30,7 @@ export const RATE = 48_000;
 const ENVELOPE_BLOCK = RATE / 50;
 
 /** The committed measures of a reference track: everything the comparison reads from it. */
-export interface AudioReference {
+interface AudioReference {
   /** Which renderer's track the measures were taken from: the last Remotion render, or a reviewed native re-baseline. */
   source: "remotion" | "native";
   /** Interleaved stereo 48 kHz samples in the track. */
@@ -44,7 +45,7 @@ export interface AudioReference {
 }
 
 // Renders the delivered mp4 with the native renderer from the film's emitted Render IR.
-export function renderNative(film: Film, format: NativeFormat, dir: string, out: string): void {
+function renderNative(film: Film, format: NativeFormat, dir: string, out: string): void {
   const irPath = stageRenderPackage(emitFilmIr(film, format), dir);
   execFileSync(nativeRendererBinary(), ["video", irPath, "--package", dir, "--format", format, "--out", out, "--profile", "draft"], { stdio: "pipe", maxBuffer: 16 * 1024 * 1024 });
 }
@@ -109,7 +110,7 @@ export function measureTrack(file: string, source: AudioReference["source"], lim
  * The committed reference of `name` (`<case>/<file>`). In update mode the native track is measured and written as the new
  * reference instead; a missing reference is an error naming how to make it.
  */
-export function audioReference(name: string, nativeFile: string): AudioReference {
+function audioReference(name: string, nativeFile: string): AudioReference {
   const file = goldenFile(name, ".audio.json");
   if (nativeGoldenUpdate()) {
     const reference = measureTrack(nativeFile, "native");
@@ -130,7 +131,7 @@ interface Window {
 }
 
 /** What the journey compares between the reference and the native track: `[reference, native]` pairs, the windows and the envelope correlation. */
-export interface Comparison {
+interface Comparison {
   peakDb: [number, number];
   lufs: [number, number];
   rmsDb: [number, number];
@@ -139,7 +140,7 @@ export interface Comparison {
 }
 
 // Compares the native track with a reference over their common length: sample peak, integrated loudness, RMS, every audible half second and the 10 ms envelope correlation.
-export function compare(reference: AudioReference, nativeFile: string): Comparison {
+function compare(reference: AudioReference, nativeFile: string): Comparison {
   const native = measureTrack(nativeFile, "native", reference.samples);
   const halves = Math.min(reference.halfSecondDb.length, native.halfSecondDb.length);
   const halfA = reference.halfSecondDb.slice(0, halves);
@@ -157,7 +158,7 @@ export function compare(reference: AudioReference, nativeFile: string): Comparis
 }
 
 // Lists every measure of one comparison outside the parity bar.
-export function failures(label: string, c: Comparison): string[] {
+function failures(label: string, c: Comparison): string[] {
   const out: string[] = [];
   const level = (what: string, [reference, native]: [number, number], bar = LEVEL_DB_MAX) => {
     if (!(Math.abs(native - reference) <= bar)) out.push(`${label}: ${what} ${native.toFixed(2)} natively, ${reference.toFixed(2)} in the reference`);
@@ -171,7 +172,17 @@ export function failures(label: string, c: Comparison): string[] {
 }
 
 // The largest level gap among a comparison's steady or ramp half seconds.
-export function worstGap(c: Comparison, steady: boolean): string {
+function worstGap(c: Comparison, steady: boolean): string {
   const gaps = c.windows.filter((w) => w.steady === steady).map((w) => Math.abs(w.nativeDb - w.referenceDb));
   return gaps.length ? Math.max(...gaps).toFixed(2) : "none";
+}
+
+/** Renders one format natively, compares its audio track with its committed reference, logs the summary and returns any parity failures. */
+export function nativeAudioProblems(ctx: JourneyContext, film: Film, format: NativeFormat, label: string, reference: string, dirPrefix: string): string[] {
+  const nativeMp4 = path.join(ctx.workDir, `${dirPrefix}native.mp4`);
+  renderNative(film, format, path.join(ctx.workDir, `${dirPrefix}package`), nativeMp4);
+  ctx.keep(nativeMp4);
+  const c = compare(audioReference(reference, nativeMp4), nativeMp4);
+  console.log(`# ${label}: peak ${c.peakDb.map((v) => v.toFixed(2)).join(" / ")} dBFS, LUFS ${c.lufs.map((v) => v.toFixed(2)).join(" / ")}, RMS ${c.rmsDb.map((v) => v.toFixed(2)).join(" / ")} dBFS (reference / native); worst steady half second ${worstGap(c, true)} dB, worst ramp half second ${worstGap(c, false)} dB; envelope correlation ${c.envelopeCorrelation.toFixed(5)}`);
+  return failures(label, c);
 }

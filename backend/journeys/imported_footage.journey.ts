@@ -8,10 +8,9 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { journey, REPO_ROOT } from "./harness";
-import { nativeJourneyProblem, nativeJourneysRequired, renderNativeFrame, stageNativePackage } from "./nativeFrames";
-import { audioReference, compare, failures, renderNative, worstGap } from "./audioParity";
-import { matchNativeGolden } from "./nativeGoldens";
-import { createNativeRenderer } from "../nativeRenderer";
+import { nativeJourneyProblem, nativeJourneysRequired } from "./nativeFrames";
+import { nativeAudioProblems } from "./audioParity";
+import { assertNativePrepares, goldenFramesChanged } from "./nativeGoldens";
 import { ensureRetimedAudio, retimeAudioSync } from "../audio";
 import { packageDir, readFilm } from "../pipeline/filmStore";
 import { getRetimedAudioRelPath } from "../../src/dl/audio/retime";
@@ -38,8 +37,6 @@ journey("imported footage: a scene film's imported clips, their sound and a foot
   const film = readFilm(SLUG);
   assert.ok(film, `the ${SLUG} fixture package is missing`);
 
-  // The native renderer prepares the film (its emitter and loader accept it): before P2.7b imported clips and footage sound sent the film to Remotion.
-  const never = new AbortController().signal;
   // The retimed copies a render job writes first (`retimeAudio`): the linked clip's own (in the package, as its `retimedSrc`
   // names) and each sped up clip's sound track (beside the repository's other retimed audio).
   const pkg = packageDir(SLUG);
@@ -48,22 +45,8 @@ journey("imported footage: a scene film's imported clips, their sound and a foot
   ensureRetimedAudio(film);
   const retimed = (film.videoClips ?? []).filter((clip) => Math.abs((clip.speed ?? 1) - 1) > 0.001).map((clip) => path.join(REPO_ROOT, getRetimedAudioRelPath(clip.src, clip.speed!)));
   try {
-    for (const format of ["long", "reel"] as const) {
-      const renderer = createNativeRenderer();
-      const out = path.join(ctx.workDir, "renders", `${format}.mp4`);
-      await renderer.prepare!({ film, format, outPath: out, profile: "draft" }, { signal: never, forceSignal: never, onOutput: () => {} });
-      await renderer.cleanup?.();
-    }
-
-    // Every measured frame of both formats is compared; the failures are collected so one run names them all.
-    const changed: string[] = [];
-    for (const format of ["long", "reel"] as const) {
-      const staged = stageNativePackage(film, format, path.join(ctx.workDir, `pkg-${format}`), { pictureOnly: true });
-      for (const frame of FRAMES[format]) {
-        const problem = matchNativeGolden(ctx, `imported-footage/${format}-${frame}`, (out) => renderNativeFrame(staged, format, frame, out));
-        if (problem) changed.push(problem);
-      }
-    }
+    await assertNativePrepares(ctx, film);
+    const changed = goldenFramesChanged(ctx, film, "imported-footage/", FRAMES);
     assert.deepEqual(changed, [], `native frames that no longer match their native goldens:\n${changed.join("\n")}`);
 
     // The delivered audio of each format: the native mp4's track against the frozen measures of the last Remotion mix of the composition.
@@ -72,12 +55,7 @@ journey("imported footage: a scene film's imported clips, their sound and a foot
     // unfrozen one. One tab gave the freeze's own result, every footage sound cut where the end card starts, which the native mixer reproduces.
     const problems: string[] = [];
     for (const format of ["long", "reel"] as const) {
-      const nativeMp4 = path.join(ctx.workDir, `${format}-native.mp4`);
-      renderNative(film, format, path.join(ctx.workDir, `${format}-package`), nativeMp4);
-      ctx.keep(nativeMp4);
-      const c = compare(audioReference(`imported-footage/${format}`, nativeMp4), nativeMp4);
-      console.log(`# ${format}: peak ${c.peakDb.map((v) => v.toFixed(2)).join(" / ")} dBFS, LUFS ${c.lufs.map((v) => v.toFixed(2)).join(" / ")}, RMS ${c.rmsDb.map((v) => v.toFixed(2)).join(" / ")} dBFS (reference / native); worst steady half second ${worstGap(c, true)} dB, worst ramp half second ${worstGap(c, false)} dB; envelope correlation ${c.envelopeCorrelation.toFixed(5)}`);
-      problems.push(...failures(format, c));
+      problems.push(...nativeAudioProblems(ctx, film, format, format, `imported-footage/${format}`, `${format}-`));
     }
     assert.deepEqual(problems, [], `native audio outside the parity bar:\n${problems.join("\n")}`);
   } finally {

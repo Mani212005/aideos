@@ -10,7 +10,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { journey, REPO_ROOT } from "./harness";
 import { nativeJourneyProblem, nativeJourneysRequired } from "./nativeFrames";
-import { audioReference, compare, failures, RATE, renderNative, worstGap } from "./audioParity";
+import { nativeAudioProblems, RATE } from "./audioParity";
 import { ensureGenerated, packageDir } from "../pipeline/filmStore";
 import { writeFixtureFilm as writeFilm } from "../testSupport/writeFixtureFilm";
 import { retimeAudioSync } from "../audio";
@@ -107,12 +107,7 @@ journey("legacy audio: timeline clips, legacy music beds, legacy effects and pat
       for (const format of fixture.formats) {
         const label = `${fixture.name} (${format})`;
         assert.deepEqual(nativeSupport(film, format), [], `${label}: the native renderer must draw the film, audio included`);
-        const nativeMp4 = path.join(ctx.workDir, `${fixture.name}-${format}-native.mp4`);
-        renderNative(film, format, path.join(ctx.workDir, `${fixture.name}-${format}-package`), nativeMp4);
-        ctx.keep(nativeMp4);
-        const c = compare(audioReference(`legacy-audio/${fixture.name}-${format}`, nativeMp4), nativeMp4);
-        console.log(`# ${label}: peak ${c.peakDb.map((v) => v.toFixed(2)).join(" / ")} dBFS, LUFS ${c.lufs.map((v) => v.toFixed(2)).join(" / ")}, RMS ${c.rmsDb.map((v) => v.toFixed(2)).join(" / ")} dBFS (reference / native); worst steady half second ${worstGap(c, true)} dB, worst ramp half second ${worstGap(c, false)} dB; envelope correlation ${c.envelopeCorrelation.toFixed(5)}`);
-        problems.push(...failures(label, c));
+        problems.push(...nativeAudioProblems(ctx, film, format, label, `legacy-audio/${fixture.name}-${format}`, `${fixture.name}-${format}-`));
       }
     }
     assert.deepEqual(problems, [], `native audio outside the parity bar:\n${problems.join("\n")}`);

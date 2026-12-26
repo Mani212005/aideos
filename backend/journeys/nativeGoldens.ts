@@ -8,8 +8,11 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { decodeFrame, frameDiff, type JourneyContext, type Rgb } from "./harness";
-import { boxAverage } from "./nativeFrames";
+import { boxAverage, renderNativeFrame, stageNativePackage } from "./nativeFrames";
 import { initChannelProfile } from "../channels/store";
+import { createNativeRenderer } from "../nativeRenderer";
+import type { NativeFormat } from "../renderIr/emit";
+import type { Film } from "../../src/dl/schema";
 
 // The frozen pictures were drawn with this handle on the end card. In the throwaway channels folder of the tests it is the
 // only channel with a handle, so the fixture films show it and the pictures stay as they were frozen.
@@ -79,4 +82,29 @@ export function matchNativeGolden(ctx: JourneyContext, name: string, draw: (out:
     return `${name}: ${(diff.changedShare * 100).toFixed(3)}% of pixels changed, mean difference ${diff.meanAbs.toFixed(3)}`;
   }
   return null;
+}
+
+/** Prepares a film with the native renderer in both formats so its emitter and loader accept it. */
+export async function assertNativePrepares(ctx: JourneyContext, film: Film, subDir?: string): Promise<void> {
+  const never = new AbortController().signal;
+  for (const format of ["long", "reel"] as const) {
+    const renderer = createNativeRenderer();
+    const out = subDir ? path.join(ctx.workDir, subDir, "renders", `${format}.mp4`) : path.join(ctx.workDir, "renders", `${format}.mp4`);
+    await renderer.prepare!({ film, format, outPath: out, profile: "draft" }, { signal: never, forceSignal: never, onOutput: () => {} });
+    await renderer.cleanup?.();
+  }
+}
+
+/** Stages each format picture-only and returns every golden failure line for the requested frames. */
+export function goldenFramesChanged(ctx: JourneyContext, film: Film, goldenPrefix: string, frames: Record<NativeFormat, number[]>, subDir?: string): string[] {
+  const changed: string[] = [];
+  for (const format of ["long", "reel"] as const) {
+    const pkgDir = subDir ? path.join(ctx.workDir, subDir, `pkg-${format}`) : path.join(ctx.workDir, `pkg-${format}`);
+    const staged = stageNativePackage(film, format, pkgDir, { pictureOnly: true });
+    for (const frame of frames[format]) {
+      const problem = matchNativeGolden(ctx, `${goldenPrefix}${format}-${frame}`, (out) => renderNativeFrame(staged, format, frame, out));
+      if (problem) changed.push(problem);
+    }
+  }
+  return changed;
 }
