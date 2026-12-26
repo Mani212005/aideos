@@ -29,6 +29,27 @@ const HEX_INK = "#14151a";
 const HEX_ORANGE = "#ff5214";
 const HEX_COBALT = "#143bef";
 
+// One adapter cartridge faceplate: the same 960 x 620 card for every adapter, with its own letter, title and colours.
+function adapterCard(key: string, letter: string, title: string, background: string, ink: string): AtlasCardSpec {
+  return {
+    key,
+    width: 960,
+    height: 620,
+    background,
+    ops: [
+      { kind: "text", text: `ADAPTER  ${letter}`, x: 40, y: 42, w: 560, h: 44, color: ink, role: "mono" },
+      { kind: "polygon", points: [[742, 42], [770, 42], [750, 91], [722, 91]], fill: ink },
+      { kind: "polygon", points: [[782, 42], [810, 42], [790, 91], [762, 91]], fill: ink },
+      { kind: "polygon", points: [[822, 42], [850, 42], [830, 91], [802, 91]], fill: ink },
+      { kind: "polygon", points: [[862, 42], [890, 42], [870, 91], [842, 91]], fill: ink },
+      { kind: "rect", x: 40, y: 120, w: 880, h: 10, fill: ink },
+      { kind: "text", text: title, x: 36, y: 162, w: 888, h: 274, color: ink, role: "heavy", align: 0.5 },
+      { kind: "rect", x: 40, y: 470, w: 880, h: 10, fill: ink },
+      { kind: "text", text: "LOW RANK   /   SLOT A", x: 40, y: 516, w: 880, h: 52, color: ink, role: "mono" },
+    ],
+  };
+}
+
 // Builds the printed texture atlas specification (receipts, cartridge faceplates, stamps, eyebrows, and captions).
 function buildCartridgeSwapAtlasSpec(timeline: ResolvedCinemaTimeline): AtlasBuildSpec {
   const cards: AtlasCardSpec[] = [
@@ -50,41 +71,9 @@ function buildCartridgeSwapAtlasSpec(timeline: ResolvedCinemaTimeline): AtlasBui
       ],
     },
     // Orange BILLING adapter cartridge faceplate.
-    {
-      key: "cardBilling",
-      width: 960,
-      height: 620,
-      background: HEX_ORANGE,
-      ops: [
-        { kind: "text", text: "ADAPTER  A", x: 40, y: 42, w: 560, h: 44, color: HEX_INK, role: "mono" },
-        { kind: "polygon", points: [[742, 42], [770, 42], [750, 91], [722, 91]], fill: HEX_INK },
-        { kind: "polygon", points: [[782, 42], [810, 42], [790, 91], [762, 91]], fill: HEX_INK },
-        { kind: "polygon", points: [[822, 42], [850, 42], [830, 91], [802, 91]], fill: HEX_INK },
-        { kind: "polygon", points: [[862, 42], [890, 42], [870, 91], [842, 91]], fill: HEX_INK },
-        { kind: "rect", x: 40, y: 120, w: 880, h: 10, fill: HEX_INK },
-        { kind: "text", text: "BILLING", x: 36, y: 162, w: 888, h: 274, color: HEX_INK, role: "heavy", align: 0.5 },
-        { kind: "rect", x: 40, y: 470, w: 880, h: 10, fill: HEX_INK },
-        { kind: "text", text: "LOW RANK   /   SLOT A", x: 40, y: 516, w: 880, h: 52, color: HEX_INK, role: "mono" },
-      ],
-    },
+    adapterCard("cardBilling", "A", "BILLING", HEX_ORANGE, HEX_INK),
     // Cobalt SUMMARY adapter cartridge faceplate.
-    {
-      key: "cardSummary",
-      width: 960,
-      height: 620,
-      background: HEX_COBALT,
-      ops: [
-        { kind: "text", text: "ADAPTER  B", x: 40, y: 42, w: 560, h: 44, color: HEX_CREAM, role: "mono" },
-        { kind: "polygon", points: [[742, 42], [770, 42], [750, 91], [722, 91]], fill: HEX_CREAM },
-        { kind: "polygon", points: [[782, 42], [810, 42], [790, 91], [762, 91]], fill: HEX_CREAM },
-        { kind: "polygon", points: [[822, 42], [850, 42], [830, 91], [802, 91]], fill: HEX_CREAM },
-        { kind: "polygon", points: [[862, 42], [890, 42], [870, 91], [842, 91]], fill: HEX_CREAM },
-        { kind: "rect", x: 40, y: 120, w: 880, h: 10, fill: HEX_CREAM },
-        { kind: "text", text: "SUMMARY", x: 36, y: 162, w: 888, h: 274, color: HEX_CREAM, role: "heavy", align: 0.5 },
-        { kind: "rect", x: 40, y: 470, w: 880, h: 10, fill: HEX_CREAM },
-        { kind: "text", text: "LOW RANK   /   SLOT A", x: 40, y: 516, w: 880, h: 52, color: HEX_CREAM, role: "mono" },
-      ],
-    },
+    adapterCard("cardSummary", "B", "SUMMARY", HEX_COBALT, HEX_CREAM),
     // Hardware dock nameplate.
     {
       key: "labelBase",
