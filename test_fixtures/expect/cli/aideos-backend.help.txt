@@ -42,7 +42,6 @@ Commands:
   all-check-status <slug>                             Show the state of an all-check run and the rounds measured so far
   all-check-wait [options] <slug>                     Wait for an all-check run to finish, then print its scores and final video paths
   all-check-rollback [options] <slug>                 (all-check agent) Restore film.json from the backup taken at the start of a round
-  character                                           Check, stamp and draw aideos.character/1 specs (characters are data; see characters/README.md)
   audio                                               Manage and verify the shared background music and sound effects library
   beat <film> [state]                                 Put a film's cuts on the beat of its music, take that back, or show how its cuts sit
   voice-clean [options] <input>                       Trim pauses and timed speech mistakes, optionally master the result

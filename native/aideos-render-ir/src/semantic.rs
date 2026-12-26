@@ -488,7 +488,6 @@ impl<'a> Checker<'a> {
                 }
             }
         }
-        let textures: HashSet<&str> = n.face_textures.iter().map(|t| t.id.as_str()).collect();
         let parts: HashMap<&str, MeshPartKind> = mesh.map(|m| m.parts.iter().map(|part| (part.id.as_str(), part.kind())).collect()).unwrap_or_default();
         let mut group_ids: HashSet<&str> = HashSet::new();
         for (i, g) in n.groups.iter().flatten().enumerate() {
@@ -516,11 +515,6 @@ impl<'a> Checker<'a> {
                 self.add("unknown_node", at(&dp, &[&"node"]), format!("no stage3d node {}", d.node));
             }
             self.need_part(mesh, &parts, at(&dp, &[&"part"]), &d.part, MeshPartKind::Triangles);
-            if let StageMaterial::Face(f) = &d.material {
-                if !textures.contains(f.texture.as_str()) {
-                    self.add("unknown_texture", at(&dp, &[&"material", &"texture"]), format!("no face texture {}", f.texture));
-                }
-            }
             if let Some(g) = &d.group {
                 if !group_ids.contains(g.as_str()) {
                     self.add("unknown_group", at(&dp, &[&"group"]), format!("no treatment group {g}"));
@@ -533,30 +527,12 @@ impl<'a> Checker<'a> {
                 if d.group.is_none() {
                     self.add("dots_incomplete", at(&dp, &[&"group"]), "a drawable with a dots-v1 look belongs to a treatment group".into());
                 }
-                if let DotsMaterial::FaceLuma(f) = &look.material {
-                    if !textures.contains(f.texture.as_str()) {
-                        self.add("unknown_texture", at(&dp, &[&"dots", &"material", &"texture"]), format!("no face texture {}", f.texture));
-                    }
-                }
                 if let Some(samples) = &look.samples {
                     self.need_part(mesh, &parts, at(&dp, &[&"dots", &"samples", &"part"]), &samples.part, MeshPartKind::Points);
                 }
                 if let Some(edges) = &look.edges {
                     self.need_part(mesh, &parts, at(&dp, &[&"dots", &"edges", &"part"]), &edges.part, MeshPartKind::Lines);
                 }
-            }
-        }
-        let mut texture_ids: HashSet<&str> = HashSet::new();
-        for (i, t) in n.face_textures.iter().enumerate() {
-            let fp = at(p, &[&"faceTextures", &i]);
-            if !texture_ids.insert(t.id.as_str()) {
-                self.add("duplicate_stage3d_id", at(&fp, &[&"id"]), format!("stage3d faceTextures id {} is already used", t.id));
-            }
-            if t.programs.len() != samples {
-                self.add("sample_count_mismatch", at(&fp, &[&"programs"]), format!("{} program indices, {samples} samples need {samples}", t.programs.len()));
-            }
-            if let Some(bad) = t.programs.iter().position(|index| index.0 as usize >= n.face_programs.len()) {
-                self.add("unknown_program", at(&fp, &[&"programs", &bad]), format!("program {} is not one of the {} face programs", t.programs[bad].0, n.face_programs.len()));
             }
         }
         if n.projection.far <= n.projection.near {

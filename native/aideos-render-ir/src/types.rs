@@ -978,17 +978,6 @@ pub struct ColorMaterial {
     pub polygon_offset: Option<PolygonOffset>,
 }
 
-/// The face material: a face texture times a linear colour, unlit.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields, rename_all = "camelCase")]
-pub struct FaceMaterial {
-    pub texture: String,
-    pub color: [f64; 3],
-    pub side: Side,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub polygon_offset: Option<PolygonOffset>,
-}
-
 /// The ink outline: the part pushed out along its normals by `width` object units, one colour.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
@@ -1006,7 +995,6 @@ pub struct InkMaterial {
 pub enum StageMaterial {
     Toon(ColorMaterial),
     Basic(ColorMaterial),
-    Face(FaceMaterial),
     Ink(InkMaterial),
 }
 
@@ -1042,8 +1030,6 @@ pub struct StageChannel {
 pub enum DotsMaterial {
     /// The flat paper: black paper, or white for a light fill.
     Basic(DotsPaper),
-    /// The face texture times a colour, then the luma ramp (grey, no chroma).
-    FaceLuma(DotsFacePaper),
     /// The ink hull with the dots ink colour.
     Ink(DotsInk),
 }
@@ -1052,15 +1038,6 @@ pub enum DotsMaterial {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct DotsPaper {
-    pub color: [f64; 3],
-    pub side: Side,
-}
-
-/// The face paper.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct DotsFacePaper {
-    pub texture: String,
     pub color: [f64; 3],
     pub side: Side,
 }
@@ -1140,85 +1117,6 @@ pub struct TreatmentSpan {
     pub treatment: Treatment,
 }
 
-/// One stop of a face gradient.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct FaceStop {
-    pub offset: f64,
-    pub color: String,
-    pub alpha: f64,
-}
-
-/// A paint as the face painter sets it.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
-pub enum FacePaint {
-    Color { color: String, alpha: f64 },
-    LinearGradient { x0: f64, y0: f64, x1: f64, y1: f64, stops: Vec<FaceStop> },
-}
-
-/// A canvas line cap.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub enum LineCap {
-    Butt,
-    Round,
-    Square,
-}
-
-/// A canvas line join.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub enum LineJoin {
-    Miter,
-    Round,
-    Bevel,
-}
-
-/// One recorded Canvas 2D call of the face painter.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "op", rename_all = "camelCase", deny_unknown_fields)]
-pub enum FaceOp {
-    SetTransform { args: [f64; 6] },
-    Save,
-    Restore,
-    Scale { args: [f64; 2] },
-    Translate { args: [f64; 2] },
-    FillStyle { paint: FacePaint },
-    StrokeStyle { paint: FacePaint },
-    LineWidth { value: f64 },
-    LineCap { value: LineCap },
-    LineJoin { value: LineJoin },
-    GlobalAlpha { value: f64 },
-    FillRect { args: [f64; 4] },
-    BeginPath,
-    MoveTo { args: [f64; 2] },
-    LineTo { args: [f64; 2] },
-    QuadraticCurveTo { args: [f64; 4] },
-    BezierCurveTo { args: [f64; 6] },
-    /// x, y, radiusX, radiusY, rotation, startAngle, endAngle (clockwise).
-    Ellipse { args: [f64; 7] },
-    /// x, y, radius, startAngle, endAngle (clockwise).
-    Arc { args: [f64; 5] },
-    Fill,
-    Stroke,
-    Clip,
-}
-
-/// A recorded face program.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct FaceProgram {
-    pub ops: Vec<FaceOp>,
-}
-
-/// The only texture filter a face uses.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub enum TextureFilter {
-    Linear,
-}
-
 /// The only colour space the stage uses.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -1269,19 +1167,6 @@ pub enum Treatment {
     CelV1,
     #[serde(rename = "dots-v1")]
     DotsV1,
-}
-
-/// A painted face texture: canvas size, sampling and the program index at each sample frame.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields, rename_all = "camelCase")]
-pub struct FaceTexture {
-    pub id: String,
-    pub size: Whole,
-    pub flip_y: bool,
-    pub filter: TextureFilter,
-    pub mipmaps: bool,
-    pub color_space: ColorSpace,
-    pub programs: Vec<Whole>,
 }
 
 /// The orthographic stage camera's depth constants.
@@ -1352,13 +1237,11 @@ pub struct Stage3dNode {
     pub lighting: Lighting,
     pub ramp: Vec<Whole>,
     pub output: StageOutput,
-    /// Samples every channel and face texture holds; frame f reads sample min(f, sample_frames - 1).
+    /// Samples every channel holds; frame f reads sample min(f, sample_frames - 1).
     pub sample_frames: Whole,
     pub nodes: Vec<StageGraphNode>,
     pub channels: Vec<StageChannel>,
     pub drawables: Vec<StageDrawable>,
-    pub face_textures: Vec<FaceTexture>,
-    pub face_programs: Vec<FaceProgram>,
     /// `aideos.render/13`: the opt-in lit look; absent means the stage draws exactly as before.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lit: Option<StageLit>,

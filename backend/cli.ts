@@ -1,5 +1,5 @@
 /**
- * File Description: Command-line interface for producing, directing, look planning, designing (including the illustrated stage's picture cache), reviewing, rendering Aideos films, adding user assets and checking characters.
+ * File Description: Command-line interface for producing, directing, look planning, designing (including the illustrated stage's picture cache), reviewing, rendering Aideos films and adding user assets.
  * Every authoring command (produce, film, direct) needs the owner's approved channel, style recipe and music first;
  * `aideos approval` proposes and confirms them.
  * Inputs and outputs: CLI arguments and subcommands -> runs production pipeline, review, or inspection commands.
@@ -24,7 +24,6 @@ import { registerVerdictCommands } from "./lessons/cli";
 import { registerVoicePolish } from "./audio/voiceBooth/cli";
 import { registerAudioCommands } from "./audioLibrary/cli";
 import { registerBeatCommand } from "./beatTiming/cli";
-import { registerCharacterCommands } from "./characters/commands";
 import { registerReelCommands } from "./reelCut/cli";
 import { registerCompareCommands } from "./compare/cli";
 import { registerStudyCommands } from "./study/cli";
@@ -844,7 +843,6 @@ program
   });
 
 registerAllCheckCommands(program);
-registerCharacterCommands(program);
 registerAudioCommands(program);
 registerBeatCommand(program);
 registerVoicePolish(program);

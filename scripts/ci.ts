@@ -192,7 +192,6 @@ export function jobsFor(toolchain: Toolchain): CiJob[] {
       name: "eval:look (every committed look plan parses)",
       cmd: cmd(["npx", "tsx", "scripts/check_look_plans.ts"], ["bun", "scripts/check_look_plans.ts"]),
     },
-    { name: "performance:check", cmd: cmd(["npx", "tsx", "scripts/performance_check.ts"], ["bun", "scripts/performance_check.ts"]) },
   ];
 
   return [
@@ -232,7 +231,7 @@ export function jobsFor(toolchain: Toolchain): CiJob[] {
     },
     {
       id: "journeys",
-      title: "Headless user journeys: character and Three-stage checks, real pipeline, real render, real studio",
+      title: "Headless user journeys: stage checks, real pipeline, real render, real studio",
       planShard: (shard) => planJourneyShard(shard, ROOT),
       steps: [
         warmChromeStep,

@@ -211,7 +211,7 @@ jobs:
       # The first run on a new native source builds it and saves the binaries, every later shard and run reuses them.
       - name: Build the native renderer
         uses: ./.github/actions/build-native
-      # Includes the character and Three-stage suites selected by backend/journeys/**/*.journey.ts.
+      # Includes the stage suites selected by backend/journeys/**/*.journey.ts.
       - name: Journeys
         run: |
           if [ "$AIDEOS_TOOLCHAIN" = npm ]; then

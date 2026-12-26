@@ -19,6 +19,7 @@ import { prepareDefaultSoundtrack } from "../defaultSoundtrack";
 import { setBeatCuts, wantsBeatCuts, withoutBeatTiming } from "../beatTiming/apply";
 import { buildDesign, designDir, formatBuildStatus, readCheckedLookPlan } from "../designSpec/build";
 import { designSpecSchema } from "../designSpec/spec";
+import { CEL_TREATMENT } from "../../src/dl/scene/rigs/registry";
 import type { LookPlan } from "../lookPlan/schema";
 import { designAcceptance } from "../lookPlan/contract";
 import { writeLookMd } from "../lookPlan/render";
@@ -119,6 +120,9 @@ function carryExistingSound(existing: Film | null | undefined, rebuilt: Film): v
   if (controls?.sfx !== "off" && existing?.sfx?.length && !rebuilt.sfx?.length) rebuilt.sfx = existing.sfx;
 }
 
+/** The last stage identity that took part in the design key. It stays, or every film already made would be designed and rendered again. */
+const MADE_WITH_STAGE = "b66a7bd7b49ad846c020514cea0ebc749ec85de8a0dddb0b063f690451c13b43";
+
 // Hashes authored design inputs so a valid SVG or spec edit also reopens downstream production.
 export function designFilesFingerprint(slug: string): string | null {
   const specFile = path.join(designDir(slug), "design.json");
@@ -129,7 +133,7 @@ export function designFilesFingerprint(slug: string): string | null {
     if (!parsed.success) return fingerprint(raw);
     // Pictures are pinned by sha256 inside design.json itself, so the raw text already covers them.
     const files = [...parsed.data.assets.flatMap((a) => "file" in a && a.file !== undefined ? [a.file] : []), ...(parsed.data.background && "file" in parsed.data.background ? [parsed.data.background.file] : [])];
-    return fingerprint(raw, files.map((file) => {
+    return fingerprint(raw, null, null, null, MADE_WITH_STAGE, CEL_TREATMENT, files.map((file) => {
       const absolute = path.join(packageDir(slug), file);
       return [file, fs.existsSync(absolute) ? fs.readFileSync(absolute, "utf8") : null];
     }));
@@ -140,7 +144,8 @@ export function designFilesFingerprint(slug: string): string | null {
 export function lookPlanFingerprint(slug: string): string | null {
   const file = path.join(designDir(slug), "look.json");
   if (!fs.existsSync(file)) return null;
-  return fingerprint(fs.readFileSync(file, "utf8"));
+  // The empty list is where a film once named its characters; it keeps the keys of films already made.
+  return fingerprint(fs.readFileSync(file, "utf8"), []);
 }
 
 /**

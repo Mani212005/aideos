@@ -121,8 +121,8 @@ template or fixture used either, and neither is drawn by the native renderer. Th
 the schema only so that an old film fails with a message that names the migration, instead of
 losing the motion silently.
 
-- **`scene.actors`**: put characters in `cast` plus `performances` on a Three stage
-  (`scene.renderer: "three"`, see `docs/CHARACTER_ENGINE.md`). An empty `actors: []` still parses.
+- **`scene.actors`**: draw the figure as SVG artwork with animated parts. An empty `actors: []` still parses.
+- **`scene.cast`** and **`scene.performances`**: characters were removed from aideos in December 2026.
 - **`asset.subGroups`**: spin the element with a clip in the asset's `animation` timeline. A
   sub-group `{ elementId, pivot, degreesPerSecond }` becomes
   `{ clipId, targets: [elementId], property: "rotate", origin: pivot, from: 0, to: degreesPerSecond * durationFrames / fps, startFrame: 0, durationFrames, easing: "linear" }`.
@@ -189,8 +189,7 @@ and keep translation speed below 20% of the scene frame width per second (384 px
 to prevent disorienting camera shifts. It also measures the compiled per-frame curve: zoom may change at
 most 0.8% in a single frame (`MAX_CAMERA_ZOOM_STEP`) and pan may accelerate at most 0.3 scene widths per
 second squared (`MAX_CAMERA_PAN_ACCEL_WIDTHS`, 576 px/s^2 for 1920), so a track that bursts between stops is
-caught the way an over-fast one is. For Three stage scenes, camera pan/zoom/rotation speed and acceleration
-are verified through `projection.ts` in projected output pixels across both wide and reel viewports.
+caught the way an over-fast one is.
 
 **Pacing & focus validation.** Camera motion must follow move-then-hold pacing: the camera must hold
 at rest for at least 30% of the film (`MIN_CAMERA_HOLD_SHARE`), and continuous moves cannot exceed 6 seconds
@@ -264,10 +263,7 @@ frame duration within 50ms of its audio duration.
 
 ### Scene films (a film whose canvas is a scene)
 
-- Characters are data (`aideos.character/1`): author, check and draw them with `characters/README.md` and
-  `aideos character check|sheet`; architecture and the retargeted receive are in `docs/CHARACTER_ENGINE.md`.
-  After any spec edit re-stamp its hash (`--stamp`); after editing an engine file listed in
-  `src/dl/scene/rigs/registry.ts` run `npx tsx scripts/freeze_stage_resources.ts`.
+- After editing an engine file listed in `src/dl/scene/rigs/registry.ts` run `bunx tsx scripts/freeze_stage_resources.ts`.
 - For Three stage contracts, resource freezes, cue binding or stage review evidence, read
   `docs/THREE_STAGE_P0.md`. Rendering and fixture tests must run sequentially because both rewrite
   the generated active-film module.

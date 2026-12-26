@@ -20,9 +20,8 @@ export function validateStageSvgResources(scene: Scene, sources: Record<string, 
 // Validates the 3D stage's treatment, spans, lit look, coordinate square, prop planes and removed-character fields.
 export function validateStage(scene: Scene): string[] {
   const errors: string[] = [];
-  if (scene.cast?.length || scene.performances?.length) {
-    errors.push(REMOVED_CHARACTERS_MESSAGE);
-  }
+  const removed = Boolean(scene.cast?.length || scene.performances?.length);
+  if (removed) errors.push(REMOVED_CHARACTERS_MESSAGE);
   if (scene.renderer !== "three") {
     if (scene.treatment || scene.treatments?.length || scene.treatmentResourceHash) {
       errors.push("Three stage treatment requires renderer three.");
@@ -30,6 +29,8 @@ export function validateStage(scene: Scene): string[] {
     if (scene.lit) errors.push("scene.lit: the lit look lights a Three stage; it requires renderer three.");
     return errors;
   }
+  // Characters were the only thing a film could put on this stage, so a film that asks for it has nothing to show there.
+  if (!removed) errors.push("Three stage has no 3D object to draw; use the svg renderer.");
   if (scene.treatment !== undefined && !stageTreatmentSchema.safeParse(scene.treatment).success) {
     errors.push("scene.treatment: expected cel-v1 or dots-v1.");
   }

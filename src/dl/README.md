@@ -20,7 +20,6 @@ behavior, identity deliveries, and delivered-length limits, see the
 | §06 Camera/continuity | `camera.ts` (the emitter lowers it for scene and node-graph films) |
 | §07 Device library    | drawn by the native emitter, `backend/renderIr/emit*.ts` |
 | Custom SVG animation  | `scene/` - see [scene/README.md](scene/README.md)  |
-| Sparse performances   | `performance/` - see [performance/README.md](performance/README.md) |
 | §08 Runsheet          | `schema.ts` `superRefine` + `scripts/validate_film.ts` |
 | §09 Schema contract   | `schema.ts`                                      |
 
@@ -89,7 +88,7 @@ its drafts and the export use the same composition.
 For CanvasGraph films, the design check reports that owner-positioned cards were not checked against
 graph art because its 3D projection is deliberately out of scope for the collision geometry. Review
 of the placed position (where Review checks the placed card) remains the safety net for CanvasGraph films;
-scene-art and posed-character collision checks remain active.
+scene-art collision checks remain active.
 
 In Edit, choose Wide or Reel and click the captions in the preview (or the toolbar **Captions** button).
 The captions are an object, not a mode: hovering draws a ring, a click selects them (pausing first if the

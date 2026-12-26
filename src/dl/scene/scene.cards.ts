@@ -1,6 +1,6 @@
 /**
- * File Description: Tool cards of the vector scene and the 3D character stage: the two looks, the stage's shading and
- * light, SVG motion, the scene camera, characters and their acting.
+ * File Description: Tool cards of the vector scene and the 3D stage: the drawn look, the stage's shading and
+ * light, SVG motion, the scene camera and the object as hero.
  * Inputs and outputs: none (data) -> tool cards.
  * Used by: backend/toolbox/catalog.ts.
  */
@@ -9,21 +9,21 @@ import type { ToolCard } from "../../toolbox/card";
 import { SVG_EASINGS } from "./animationProperties";
 import type { StageTreatment } from "./materials/treatment";
 
-/** One card per shading of the 3D character stage. */
+/** One card per shading of the 3D stage. No film can put an object on that stage today. */
 export const TREATMENT_CARDS = {
   "cel-v1": {
     id: "light/cel", name: "Cel shading",
-    does: "Flat cartoon light with ink outlines on 3D characters.",
-    goodFor: "friendly characters, comics, children's stories", notFor: "realism or dread",
-    use: 'treatment "cel-v1" in look.json and design.json (aideos.design/2)', reach: "film", direction: "canvas",
-    limits: "3D character stage only.",
+    does: "Flat cartoon light with ink outlines on 3D objects.",
+    goodFor: "friendly objects, comics, children's stories", notFor: "realism or dread",
+    use: "the 3D stage draws it; no design file can put an object there yet", reach: "none", direction: "canvas",
+    limits: "3D stage only.",
   },
   "dots-v1": {
     id: "light/dots", name: "Print dots",
     does: "Draws the 3D stage in halftone dots, like an old comic or newspaper.",
     goodFor: "memories, flashbacks, newsprint, a change of world for one shot", notFor: "small details or full colour",
-    use: 'treatment "dots-v1" in both look.json and design.json, or the same stageTreatment on one shot in both', reach: "film", direction: "canvas",
-    limits: "3D character stage only.",
+    use: "the 3D stage draws it; no design file can put an object there yet", reach: "none", direction: "canvas",
+    limits: "3D stage only.",
   },
 } satisfies Record<StageTreatment, ToolCard>;
 
@@ -36,18 +36,11 @@ export const SCENE_CARDS: readonly ToolCard[] = [
     limits: "You draw every part, in greys and the one accent colour. One stage for the whole film.",
   },
   {
-    id: "look/character-stage", name: "3D character stage",
-    does: "A 3D stage where a character acts and an object really changes hands.",
-    goodFor: "stories about someone, messages, handing over, being chosen or missed", notFor: "data, or films with nobody in them",
-    use: 'look.json schema "aideos.look/2" with renderer "three", then design.json schema "aideos.design/2"', reach: "film", direction: "canvas",
-    limits: "One action exists today: catching a paper glider.",
-  },
-  {
     id: "light/lit-stage", name: "Lit 3D stage",
-    does: "Real soft shadows and film-like light on the 3D character stage.",
+    does: "Real soft shadows and film-like light on the 3D stage.",
     goodFor: "weight, drama, evening light, tenderness", notFor: "flat graphic films",
-    use: "scene.lit { backdropDepth, softness, shadowStrength, exposure } in film.json after the design build", reach: "by-hand", direction: "canvas",
-    limits: "Needs the Vulkan renderer, and cel shading. The design file has no field for it yet, so the next design build refuses the edit.",
+    use: "the 3D stage draws it from scene.lit; no design file can put an object there yet", reach: "none", direction: "canvas",
+    limits: "Needs the Vulkan renderer, and cel shading.",
   },
   {
     id: "light/flat", name: "Drawn light",
@@ -100,7 +93,7 @@ export const SCENE_CARDS: readonly ToolCard[] = [
     id: "camera/fixed", name: "Fixed camera",
     does: "The frame never moves; everything happens inside it.",
     goodFor: "theatre, comedy, one object changing, unease", notFor: "large worlds",
-    use: "two camera poses in design.json with the same center and almost the same zoom (1 to 1.01); on the 3D character stage, leave camera out", reach: "film", direction: "canvas",
+    use: "two camera poses in design.json with the same center and almost the same zoom (1 to 1.01)", reach: "film", direction: "canvas",
     limits: "The checks refuse a camera that is missing on a drawn scene, or that never moves at all.",
   },
   {
@@ -108,20 +101,6 @@ export const SCENE_CARDS: readonly ToolCard[] = [
     does: "The same object stays and becomes the next idea.",
     goodFor: "explanations and stories with one thread", notFor: "a jump in time or place",
     use: "cast and carries in look.json; its clips continue in the next shot", reach: "film", direction: "canvas",
-  },
-  {
-    id: "characters/library", name: "Characters",
-    does: "People drawn from data, who look the same in every shot and film.",
-    goodFor: "a host, a hero, someone to care about", notFor: "abstract topics where a face distracts",
-    use: "name one in look.json performances; aideos character sheet <id> shows them", reach: "film", direction: "canvas",
-    limits: "They live on the 3D character stage.",
-  },
-  {
-    id: "characters/new", name: "A new character",
-    does: "Your own character: body, face, clothes and colours as a data file.",
-    goodFor: "a film whose hero does not exist yet", notFor: "a face seen for two seconds",
-    use: "characters/<id>.character.json in the film's folder, then aideos character check --stamp and aideos character sheet", reach: "film", direction: "canvas",
-    limits: "Guide: characters/README.md. Needs a shell.",
   },
   {
     id: "characters/objects", name: "An object as the hero",

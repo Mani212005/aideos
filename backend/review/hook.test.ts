@@ -195,7 +195,7 @@ test("house pace (2026-11-21): the mean beat may be at most 10 s and shorter is 
     filmId: "beats", kind: "scene", durationSec: shotDurations.reduce((a, b) => a + b, 0), fps: 30,
     shotBoundaries: [], shotDurations,
     camera: { available: false, kind: "none", moves: [], driftOnly: 0, maxSpeed: 0 },
-    boundaries: [], clipStarts: [], performanceContacts: [], nodeOverlaps: [], voiceoverSec: null,
+    boundaries: [], clipStarts: [], nodeOverlaps: [], voiceoverSec: null,
   });
   const pacingOf = (durations: number[]) => byKey(evaluateCriteria(reelInputs(brisk, { film: film(durations) })), "pacing")!;
   assert.equal(pacingOf([4, 7, 9]).status, "pass");

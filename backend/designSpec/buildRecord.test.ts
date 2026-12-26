@@ -168,19 +168,6 @@ test("BuildRecord: the input hash follows what a build is made from, and request
     fs.writeFileSync(path.join(PKG, "design/design.json"), spec + " ");
     assert.notEqual(designInputHash(ID), before);
 
-    const designFile = path.join(PKG, "design/design.json");
-    const design = JSON.parse(fs.readFileSync(designFile, "utf8"));
-    design.assets ??= [];
-    design.assets.push({ kind: "character", character: "hash-probe" });
-    fs.writeFileSync(designFile, JSON.stringify(design));
-    const packageCharacters = path.join(PKG, "characters");
-    fs.mkdirSync(packageCharacters, { recursive: true });
-    const characterFile = path.join(packageCharacters, "hash-probe.character.json");
-    fs.writeFileSync(characterFile, "first character specification");
-    const withCharacter = designInputHash(ID);
-    fs.writeFileSync(characterFile, "changed character specification");
-    assert.notEqual(designInputHash(ID), withCharacter, "referenced character specs are build inputs");
-
     const baseFile = path.join(PKG, "design/base-film.json");
     const beforeBaseEdit = designInputHash(ID);
     const base = JSON.parse(fs.readFileSync(baseFile, "utf8"));

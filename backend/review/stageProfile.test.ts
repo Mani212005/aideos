@@ -41,7 +41,7 @@ function film(kept: number, outgoing: number): FilmFacts {
     filmId: "launch", kind: "scene", durationSec: 50, fps: 30, shotBoundaries: [], shotDurations: [5, 5, 5, 5, 5, 5, 5, 5, 5, 5],
     camera: { available: false, kind: "none", moves: [], driftOnly: 0, maxSpeed: 0 },
     boundaries: Array.from({ length: 5 }, (_, i) => ({ t: 5 * (i + 1), outgoing, kept, transformed: 1 })),
-    clipStarts: [], performanceContacts: [], nodeOverlaps: [], voiceoverSec: null,
+    clipStarts: [], nodeOverlaps: [], voiceoverSec: null,
   };
 }
 // Runs criterion 1 under a profile.

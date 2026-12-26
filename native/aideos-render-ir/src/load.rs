@@ -143,6 +143,43 @@ fn validator(version: &str) -> &'static jsonschema::Validator {
     }
 }
 
+/// Finds the character fields older documents carried on a stage3d node, before the schema check, so such a file is refused with a sentence that says why.
+fn removed_character_issues(doc: &Value) -> Vec<Issue> {
+    let mut issues = Vec::new();
+    for layer in ["underlay", "stage", "overlay"] {
+        visit_removed(doc.get(layer), &format!("/{layer}"), &mut issues);
+    }
+    issues
+}
+
+/// Walks one node list and its groups in document order, adding an issue for every removed character field.
+fn visit_removed(nodes: Option<&Value>, path: &str, issues: &mut Vec<Issue>) {
+    for (i, node) in nodes.and_then(Value::as_array).into_iter().flatten().enumerate() {
+        let p = format!("{path}/{i}");
+        if node.get("kind").and_then(Value::as_str) == Some("stage3d") {
+            for (j, d) in node.get("drawables").and_then(Value::as_array).into_iter().flatten().enumerate() {
+                if d.pointer("/material/kind").and_then(Value::as_str) == Some("face") {
+                    issues.push(removed_issue(format!("{p}/drawables/{j}/material/kind"), "face materials"));
+                }
+                if d.pointer("/dots/material/kind").and_then(Value::as_str) == Some("faceLuma") {
+                    issues.push(removed_issue(format!("{p}/drawables/{j}/dots/material/kind"), "faceLuma materials"));
+                }
+            }
+            for field in ["faceTextures", "facePrograms"] {
+                if node.get(field).is_some() {
+                    issues.push(removed_issue(format!("{p}/{field}"), field));
+                }
+            }
+        }
+        visit_removed(node.get("children"), &format!("{p}/children"), issues);
+    }
+}
+
+/// The issue for one removed character field, worded as the TypeScript twin words it.
+fn removed_issue(path: String, what: &str) -> Issue {
+    Issue { code: "characters_removed".into(), path, message: format!("characters were removed from aideos; stage3d {what} are no longer supported") }
+}
+
 /// Reads and loads a Render IR file.
 pub fn load_from_path(path: impl AsRef<Path>) -> Result<RenderIr, LoadError> {
     let path = path.as_ref();
@@ -150,7 +187,7 @@ pub fn load_from_path(path: impl AsRef<Path>) -> Result<RenderIr, LoadError> {
     load_from_str(&text)
 }
 
-/// Loads a Render IR from JSON text: version first, then the schema, then the typed rules.
+/// Loads a Render IR from JSON text: version first, then the removed character fields, then the schema, then the typed rules.
 pub fn load_from_str(text: &str) -> Result<RenderIr, LoadError> {
     let value: Value = serde_json::from_str(text).map_err(|e| LoadError::NotJson(e.to_string()))?;
     let found = match value.get("schema").and_then(Value::as_str) {
@@ -159,6 +196,10 @@ pub fn load_from_str(text: &str) -> Result<RenderIr, LoadError> {
     };
     if found != VERSION && found != VERSION_2 && found != VERSION_3 && found != VERSION_4 && found != VERSION_5 && found != VERSION_EFFECTS && found != VERSION_7 && found != VERSION_8 && found != VERSION_9 && found != VERSION_10 && found != VERSION_11 && found != VERSION_12 && found != VERSION_13 {
         return Err(LoadError::UnsupportedVersion { found: found.to_string(), supported: SUPPORTED });
+    }
+    let removed = removed_character_issues(&value);
+    if !removed.is_empty() {
+        return Err(LoadError::Invalid(removed));
     }
     // Each version is checked against its own shape, so an older document cannot carry a later version's addition.
     let structural: Vec<Issue> = validator(found)

@@ -231,9 +231,7 @@ export function compileReel(input: {
       !best || Math.abs(candidate.frame - frame) < Math.abs(best.frame - frame) ? candidate : best, undefined);
     return { frame, focus: pose.focus, authoredFocus: closest?.focus };
   });
-  const activeLook = look?.schema === "aideos.look/2"
-    ? { ...look, shots: look.shots.filter((s) => keptIds.has(s.id)) }
-    : look ? { ...look, shots: look.shots.filter((s) => keptIds.has(s.id)) } : undefined;
+  const activeLook = look ? { ...look, shots: look.shots.filter((s) => keptIds.has(s.id)) } : undefined;
   const report = checkFilmDesign(reel, { ...narratorContext(pkg), formats: ["reel"], collapsedClips, cameraTargets, lookPlan: activeLook });
   return { film: report.ok ? reel : undefined, errors: [], findings: report.findings };
 }

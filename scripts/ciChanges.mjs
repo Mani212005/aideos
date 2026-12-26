@@ -18,7 +18,6 @@ export function isJourneysSkippable(file) {
 
   // Runtime-read docs and test assets that must never be skipped
   if (normalized === "docs/DIRECTOR_GUIDE.md") return false;
-  if (normalized === "characters/README.md") return false;
   if (normalized.startsWith("test_fixtures/")) return false;
   if (normalized.startsWith("examples/")) return false;
   if (normalized.startsWith("backend/journeys/")) return false;

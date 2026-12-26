@@ -446,7 +446,6 @@ function checkCamera(scene: Scene, findings: DesignFinding[], targets: DesignChe
       if (target.authoredFocus !== target.focus) {
         findings.push({ rule: "camera", severity: "warning", where: `scene.camera keyframe ${keyframeIndex}`, message: `look plan focuses on "${target.focus}" but the design pose does not name that object as its focus.` });
       }
-      if (scene.renderer === "three" && scene.cast?.some((item) => item.id === target.focus)) continue;
       const subject = scene.props.find((prop) => prop.assetId === target.focus || prop.animation?.clips.some((clip) => clip.targets.includes(target.focus!)));
       if (!subject) {
         findings.push({ rule: "camera", severity: "warning", where: `scene.camera keyframe ${keyframeIndex}`, message: `planned focus "${target.focus}" has no scene object to frame.` });

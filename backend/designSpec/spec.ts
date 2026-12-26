@@ -253,7 +253,7 @@ const legacyDesignSchema = z.object({
 export const designSpecSchema = legacyDesignSchema.extend({
   schema: z.literal("aideos.design/1").optional(),
   renderer: z.literal("svg").optional(),
-}).strict();
+});
 
 export type DesignSpec = z.infer<typeof designSpecSchema>;
 export type LegacyDesignSpec = z.infer<typeof legacyDesignSchema>;

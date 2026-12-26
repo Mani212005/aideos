@@ -131,8 +131,6 @@ test("aideos launcher help exits 0 and the top-level help lists look and design"
       "gemini-review",
       "all-check",
       "review",
-      "character check",
-      "character sheet",
       "look brief|check",
       "design check|brief|build",
       "mcp",
