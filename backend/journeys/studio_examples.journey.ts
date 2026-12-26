@@ -8,6 +8,9 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { journey, REPO_ROOT } from "./harness";
+import { encodeWav } from "../pcm";
+import { readFilm, packageDir } from "../pipeline/filmStore";
+import { writeFixtureFilm } from "../testSupport/writeFixtureFilm";
 import { findChromeBinary } from "../scene/renderStill";
 import { startEditor, StudioPage } from "../testSupport/studioDriver";
 
@@ -88,6 +91,32 @@ journey("Look shows example artwork, single-line shot times and a short invalid 
     await page.eval('document.querySelector("main ol img").src = "/examples/hello-scene/visuals/missing.svg"');
     await page.waitFor('document.querySelector(\'main ol [role="img"]\')?.innerText === "nodes"', "readable missing artwork label");
     assert.deepEqual(page.errors, []);
+  } finally {
+    await page?.close();
+    server.stop();
+  }
+});
+
+journey("Studio opens a portrait-only film in Cut at 9:16", async ({ workDir }) => {
+  const chrome = findChromeBinary();
+  if (!chrome) {
+    if (process.env.AIDEOS_SMOKE_REQUIRED === "1") throw new Error("Chrome required for the portrait journey");
+    return;
+  }
+  const example = readFilm("hello-scene");
+  assert.ok(example);
+  const id = "portrait-only";
+  writeFixtureFilm(id, { ...example, id, voiceover: { src: `videos/${id}/voiceover.wav`, volume: 1 }, production: { formats: ["reel"] } });
+  fs.cpSync(packageDir(id), path.join(workDir, id), { recursive: true });
+  fs.writeFileSync(path.join(workDir, id, "voiceover.wav"), encodeWav(new Float32Array(16000), 16000));
+  const server = await startEditor(workDir);
+  let page: StudioPage | undefined;
+  try {
+    page = await StudioPage.open(chrome);
+    await page.goto(`${server.url}?film=${id}#cut`);
+    const selected = 'document.querySelector(\'[aria-label="Output format"] [aria-selected="true"]\')';
+    await page.waitFor(`document.querySelector('header [title="${id}"]') && ${selected}`, "portrait film in Cut");
+    assert.equal(await page.eval(`${selected}.title`), "1080 by 1920");
   } finally {
     await page?.close();
     server.stop();
