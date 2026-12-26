@@ -12,7 +12,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { agentEnvironment, installedAgents, RUN_AGENT_LABEL } from "./agents";
-import type { AgentId, ClaudeAuthMode, ConnectionModel, ConnectionState } from "./connectionTypes";
+import type { AgentId, ClaudeAuthMode, ConnectionAllowance, ConnectionModel, ConnectionState } from "./connectionTypes";
 import { acpLaunchFor, isOlderThan } from "./launchTable";
 import { signalTree, tail } from "./processGroup";
 
@@ -30,6 +30,7 @@ export interface ProbeResult {
   state: ConnectionState;
   message?: string;
   refillsAt?: string;
+  allowance?: ConnectionAllowance;
   authMode?: ClaudeAuthMode;
   models: ConnectionModel[];
   /** Detected CLI version, used to know when cached Claude models must be refreshed. */
@@ -316,28 +317,50 @@ export function parseCodexProbe(
   } | undefined;
   const primary = rlResult?.rateLimits?.primary;
   const secondary = rlResult?.rateLimits?.secondary;
-  const windows = [primary, secondary].filter((w): w is { usedPercent?: unknown; windowDurationMins?: unknown; resetsAt?: unknown } => Boolean(w));
+  type RateWindow = { usedPercent?: unknown; windowDurationMins?: unknown; resetsAt?: unknown };
+  const windowKind = (w: RateWindow): "hours" | "week" =>
+    typeof w.windowDurationMins === "number" && w.windowDurationMins >= 1440 ? "week" : "hours";
+  const windows = [primary, secondary].filter((w): w is RateWindow => Boolean(w));
   const emptyWindows = windows.filter((w) => typeof w.usedPercent === "number" && w.usedPercent >= 100);
   const empty =
     rlResult?.ordinaryUsageAllowed === false ||
     emptyWindows.length > 0 ||
     rlResult?.rateLimits?.rateLimitReachedType === "rate_limit_reached";
   if (empty) {
-    // Pick the reset time of the window that is actually empty (the later one when both are empty).
-    const emptyResets = emptyWindows
-      .map((w) => (typeof w.resetsAt === "number" && Number.isFinite(w.resetsAt) && w.resetsAt > 0 ? w.resetsAt : undefined))
-      .filter((n): n is number => n !== undefined);
-    const chosenReset = emptyResets.length > 0 ? Math.max(...emptyResets) : primary?.resetsAt;
-    const refillsAt = isoFromUnixSeconds(chosenReset);
+    // Pick the reset time and window of the window that is actually empty (the later one when both are empty).
+    const emptyWithReset = emptyWindows.filter(
+      (w): w is RateWindow & { resetsAt: number } =>
+        typeof w.resetsAt === "number" && Number.isFinite(w.resetsAt) && w.resetsAt > 0,
+    );
+    const chosenWindow =
+      emptyWithReset.length > 0
+        ? emptyWithReset.reduce((best, cur) => (cur.resetsAt > best.resetsAt ? cur : best))
+        : (emptyWindows[0] ?? primary);
+    const refillsAt = isoFromUnixSeconds(chosenWindow?.resetsAt ?? primary?.resetsAt);
+    const allowance: ConnectionAllowance | undefined = chosenWindow
+      ? { leftPercent: 0, window: windowKind(chosenWindow) }
+      : undefined;
     return {
       state: "allowance_empty",
       ...(refillsAt ? { refillsAt } : {}),
+      ...(allowance ? { allowance } : {}),
       message: refillsAt ? `Allowance empty, back at ${formatRefillTime(refillsAt)}.` : "Allowance empty.",
       models,
     };
   }
+  const measured = windows.filter(
+    (w): w is RateWindow & { usedPercent: number } =>
+      typeof w.usedPercent === "number" && Number.isFinite(w.usedPercent),
+  );
+  const tightest =
+    measured.length > 0
+      ? measured.reduce((worst, cur) => (cur.usedPercent > worst.usedPercent ? cur : worst))
+      : undefined;
+  const allowance: ConnectionAllowance | undefined = tightest
+    ? { leftPercent: Math.max(0, Math.min(100, Math.round(100 - tightest.usedPercent))), window: windowKind(tightest) }
+    : undefined;
   const plan = typeof account.planType === "string" && account.planType ? ` (ChatGPT ${account.planType})` : "";
-  return { state: "connected", message: `Signed in${plan}.`, models };
+  return { state: "connected", ...(allowance ? { allowance } : {}), message: `Signed in${plan}.`, models };
 }
 
 /** Parses `opencode auth list` output into plain provider labels (never any key value). */

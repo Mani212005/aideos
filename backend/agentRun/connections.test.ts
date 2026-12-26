@@ -29,6 +29,7 @@ import { handleConnectionRoute } from "./connectionRoutes";
 import { ConnectionManager } from "./connections";
 import type { AgentId } from "./connectionTypes";
 import { oneShotDriver } from "./oneShotDriver";
+import { AgentRunner } from "./runner";
 
 function withTempDir(body: (dir: string) => Promise<void> | void): Promise<void> {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "aideos-conn-test-"));
@@ -185,12 +186,18 @@ describe("connection probe parsers", () => {
     const ok = parseCodexProbe(account, models, {
       result: {
         ordinaryUsageAllowed: true,
-        rateLimits: { primary: { usedPercent: 20, windowDurationMins: 300, resetsAt: primaryReset } },
+        rateLimits: {
+          primary: { usedPercent: 20, windowDurationMins: 300, resetsAt: primaryReset },
+          secondary: { usedPercent: 63, windowDurationMins: 10080, resetsAt: weeklyReset },
+        },
       },
     });
     assert.equal(ok.state, "connected");
     assert.equal(ok.refillsAt, undefined);
+    assert.deepEqual(ok.allowance, { leftPercent: 37, window: "week" });
     assert.match(ok.message ?? "", /ChatGPT plus/);
+    assert.deepEqual(primaryEmpty.allowance, { leftPercent: 0, window: "hours" });
+    assert.deepEqual(weekEmpty.allowance, { leftPercent: 0, window: "week" });
 
     assert.equal(parseCodexProbe({ result: { account: null, requiresOpenaiAuth: true } }, null, null).state, "sign_in_needed");
     assert.equal(parseCodexProbe(account, models, { error: { code: -32600, message: "auth required" } }).state, "sign_in_needed");
@@ -600,6 +607,71 @@ describe("ConnectionManager and routes", () => {
       assert.equal(signInRes.status, 200);
       const stopRes = await callRoute(manager, "DELETE", "/api/connections/claude/sign-in");
       assert.equal(stopRes.status, 200);
+    });
+  });
+
+  it("ticks only the first connected maker on first start, serves first: true and installUrl, and saves PUT { enabled }", async () => {
+    await withTempDir(async (dir) => {
+      const manager = new ConnectionManager({
+        configFile: path.join(dir, "connections.json"),
+        env: { PATH: dir },
+        probe: async (id) => {
+          if (id === "claude") return { state: "sign_in_needed", models: [] };
+          if (id === "codex" || id === "agy") return { state: "connected", models: [] };
+          return { state: "not_installed", models: [] };
+        },
+      });
+
+      const firstList = await callRoute(manager, "GET", "/api/connections");
+      assert.equal(firstList.status, 200);
+      const firstBody = firstList.body as {
+        first?: boolean;
+        connections: Array<{ id: AgentId; enabled: boolean; installUrl: string; state: string }>;
+      };
+      assert.equal(firstBody.first, true);
+      assert.equal(firstBody.connections.find((c) => c.id === "claude")?.enabled, false);
+      assert.equal(firstBody.connections.find((c) => c.id === "codex")?.enabled, true);
+      assert.equal(firstBody.connections.find((c) => c.id === "agy")?.enabled, false);
+      assert.ok(firstBody.connections.every((c) => c.installUrl.startsWith("https://")));
+      assert.equal(manager.defaultConnectedAgent(), "codex");
+
+      // Bad PUT body rejected
+      assert.equal((await callRoute(manager, "PUT", "/api/connections/codex", { body: {} })).status, 400);
+
+      // Saving a tick for agy seeds defaults (codex stays true) and clears first: true
+      const toggle = await callRoute(manager, "PUT", "/api/connections/agy", { body: { enabled: true } });
+      assert.equal(toggle.status, 200);
+      assert.equal((toggle.body as { connection: { enabled: boolean } }).connection.enabled, true);
+
+      const afterSave = await callRoute(manager, "GET", "/api/connections");
+      const afterBody = afterSave.body as { first?: boolean; connections: Array<{ id: AgentId; enabled: boolean }> };
+      assert.equal(afterBody.first, undefined);
+      assert.equal(afterBody.connections.find((c) => c.id === "codex")?.enabled, true);
+      assert.equal(afterBody.connections.find((c) => c.id === "agy")?.enabled, true);
+
+      // Unticking codex moves defaultConnectedAgent to agy
+      await callRoute(manager, "PUT", "/api/connections/codex", { body: { enabled: false } });
+      assert.equal(manager.defaultConnectedAgent(), "agy");
+    });
+  });
+
+  it("uses defaultAgent for every task (including design_film) when nobody is chosen", async () => {
+    await withTempDir(async (dir) => {
+      writeExecutable(dir, "codex", "exit 0");
+      const runnerFile = path.join(dir, "agent.json");
+      let picked: AgentId | null = "codex";
+      const runner = new AgentRunner(runnerFile, {
+        env: { PATH: `${dir}:${process.env.PATH}` },
+        tmpDir: dir,
+        defaultAgent: () => picked,
+      });
+      runner.noteStudioAddress({ address: "127.0.0.1", family: "IPv4", port: 4000 });
+      assert.equal(runner.chatAgent()?.agent, "codex");
+      assert.equal(runner.enqueue({ id: "t-design", eventType: "design_film", filmId: "f1", prompt: "hi" }), true);
+      await runner.whenIdle();
+
+      picked = null;
+      assert.equal(runner.enqueue({ id: "t-design-2", eventType: "design_film", filmId: "f1", prompt: "hi" }), false);
     });
   });
 });
