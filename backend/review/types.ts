@@ -1,6 +1,6 @@
 /**
  * File Description: The data contract of `aideos review`.
- * A ReviewReport is the JSON an agent, a person or the Gemini review loop reads: one entry per
+ * A ReviewReport is the JSON an agent or a person reads: one entry per
  * measurable criterion of the good-video rubric (numbers, a threshold, a status and evidence frame
  * timestamps), the gate failures that make the command exit non-zero, and the raw facts behind them.
  * Criterion ids follow the audit rubric (docs: section 4.2), with supplemental plan adherence as 13,
@@ -77,7 +77,8 @@ export type CriterionKey =
   | "loudness"
   | "reel-length"
   | "hook"
-  | "narration-flow";
+  | "narration-flow"
+  | "narration-script";
 
 /** One rubric criterion's result. */
 export interface CriterionResult {

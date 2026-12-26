@@ -1,5 +1,5 @@
 /**
- * File Description: Client state of the Check lens verdict. It posts the film on screen to the dev server, which reads acceptance.json and answers with the Check view (state, six hard gates, score against the 9.0 bar). It reads again when the film or the format changes and when the window gets focus, so a check an agent just finished shows without a button.
+ * File Description: Client state of the Check lens verdict. It posts the film on screen to the dev server, which reads acceptance.json and answers with the Check view (state, measured safety gates, advisory judge status). It reads again when the film or the format changes and when the window gets focus, so a check an agent just finished shows without a button.
  * Inputs and outputs: the film on screen and the format -> a loading, ready or unavailable result.
  * Used by: editor/src/screens/CheckStage.tsx.
  */

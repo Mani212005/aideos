@@ -1,5 +1,5 @@
 /**
- * File Description: Studio music swaps, cached previews, mix levels and soundtrack credits.
+ * File Description: Studio music swaps, cached previews, cutting on the beat, mix levels and soundtrack credits.
  * Inputs and outputs: Open film and owner commit -> checked soundtrack edits and a compact mix panel.
  * Used by: editor/src/screens/EditStage.tsx.
  */
@@ -10,7 +10,7 @@ import { z } from "zod";
 import library from "../../../audio/library.json";
 import { filmSchema, type Film } from "../../../src/dl/schema";
 import type { SoundtrackEdit } from "../../../backend/designSpec/soundtrackStudio";
-import { Button, Range } from "./ui";
+import { Button, Range, cn } from "./ui";
 import { formatTimecode } from "../utils/time";
 
 interface SoundtrackPanelProps {
@@ -24,6 +24,27 @@ interface SoundtrackPanelProps {
 // Exposes the existing per-item volume controls as a single conservative bed or effects level.
 function channelLevel(entries: Array<{ volume?: number }>): number {
   return Math.min(1, Math.max(0, entries[0]?.volume ?? 1));
+}
+
+// Names an edit for the owner's undo history.
+function editLabel(edit: SoundtrackEdit): string {
+  if (edit.kind === "swap") return "Swap music track";
+  if (edit.kind === "beat") return `Cut on the beat ${edit.on ? "on" : "off"}`;
+  return `Set ${edit.channel === "music" ? "music bed" : "effects"} level`;
+}
+
+// Says in one or two sentences what cutting on the beat did to this film, or what it would do.
+function beatNote(film: Film): string {
+  if (film.production?.cutOnBeat !== "on") return "Off: scenes change exactly where your script puts them.";
+  if (!film.beatTiming) return "On, but the cuts have not moved: this film has no music with a steady beat to cut on.";
+  const cuts = film.beatTiming.cuts, noBeat = cuts.filter((cut) => cut.why === "no-beat").length;
+  const landed = cuts.filter((cut) => cut.why === undefined).length, voice = cuts.length - landed - noBeat;
+  return [
+    `${landed} of ${cuts.length} cuts are on the beat.`,
+    ...(voice ? [voice === 1 ? "One stays where the voice needs it." : `${voice} stay where the voice needs them.`] : []),
+    ...(noBeat ? [`${noBeat === 1 ? "One falls" : `${noBeat} fall`} where the music plays no steady beat.`] : []),
+    ...(landed === cuts.length ? ["The voice and captions did not move."] : []),
+  ].join(" ");
 }
 
 // Shows the soundtrack and applies one checked rebuild per owner gesture.
@@ -44,6 +65,7 @@ export function SoundtrackPanel({ film, selectedSection, onCommit, onClose, onPr
   const sections = soundtrack?.sections ?? [];
   const effects = soundtrack?.sfx ?? [];
   const music = channelLevel(sections);
+  const beatOn = film.production?.cutOnBeat === "on";
   const sfx = channelLevel(effects);
 
   // Opens the section chosen by double-clicking its Music lane clip.
@@ -69,7 +91,7 @@ export function SoundtrackPanel({ film, selectedSection, onCommit, onClose, onPr
       const next = z.object({ film: filmSchema }).parse(payload).film;
       if (!mounted.current) return;
       if (currentFilm.current !== base) throw new Error("The film changed during the rebuild. Try this edit again.");
-      onCommit(next, edit.kind === "swap" ? "Swap music track" : `Set ${edit.channel === "music" ? "music bed" : "effects"} level`);
+      onCommit(next, editLabel(edit));
       setSwapping(null);
       previewRequest.current++;
       audio.current?.pause();
@@ -146,6 +168,16 @@ export function SoundtrackPanel({ film, selectedSection, onCommit, onClose, onPr
         })}
         <section aria-label="Music sections" className="space-y-2">
           <h3 className="text-xs font-semibold">Music</h3>
+          {sections.length ? <div className="border border-line bg-paper-2 p-2">
+            <div className="flex items-center justify-between gap-2 text-xs font-semibold">
+              <span id="cut-on-beat-label">Cut on the beat</span>
+              <button type="button" role="switch" aria-checked={beatOn} aria-labelledby="cut-on-beat-label" disabled={busy} onClick={() => void apply({ kind: "beat", on: !beatOn })}
+                className={cn("relative h-5 w-9 shrink-0 rounded-full border transition-colors duration-nb ease-nb disabled:opacity-50", beatOn ? "border-select bg-select" : "border-ink-mute bg-paper-3")}>
+                <span className={cn("absolute top-0.5 h-3.5 w-3.5 rounded-full transition-[left] duration-nb ease-nb", beatOn ? "left-[1.125rem] bg-select-ink" : "left-0.5 bg-ink-mute")} />
+              </button>
+            </div>
+            <p className="mt-1 text-xs leading-relaxed text-ink-mute">{beatNote(film)}</p>
+          </div> : null}
           {!sections.length ? <p className="text-xs text-ink-mute">No music sections. Ask your agent to add a soundtrack.</p> : sections.map((section, index) => {
             const title = library.items.find((item) => item.id === section.item)?.title ?? section.item;
             const choices = library.items.filter((item) => item.kind === "music" && item.roles.includes(section.role));

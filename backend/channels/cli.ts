@@ -29,7 +29,7 @@ import {
   listChannelProfiles,
   loadChannelProfile,
   resolveChannelProfilePath,
-  updateChannelProfile,
+  updateChannelRules,
 } from "./store";
 import { assertValidTemplateId } from "./templates/index";
 import { CREATIVE_AREAS, type CreativeArea } from "../../src/toolbox/card";
@@ -113,15 +113,14 @@ export function registerChannelCommands(program: Command): void {
     .option("--explainer", "take the three rules of quick explainers: 1.2x speech, a change every few seconds, a closing request with the end card")
     .action(async (slug: string, area: CreativeArea | undefined, sentence: string | undefined, opts: RuleOptions) => {
       if (opts.remove && !area) throw new Error(`Name the area whose rule goes away: aideos channel rule ${slug} <area> --remove.`);
-      if (opts.explainer) updateChannelProfile(slug, (profile) => ({ ...profile, rules: { ...channelRules(profile), ...EXPLAINER_RULES } }));
+      if (opts.explainer) updateChannelRules(slug, (rules) => ({ ...rules, ...EXPLAINER_RULES }));
       else if (area) {
         if (!Object.keys(CREATIVE_AREAS).includes(area)) throw new Error(`"${area}" is not a creative area. Choose one of: ${Object.keys(CREATIVE_AREAS).join(", ")}.`);
         const rule = opts.remove ? undefined : await readRule(area, sentence, opts);
-        updateChannelProfile(slug, (profile) => {
-          const rules = { ...channelRules(profile) };
+        updateChannelRules(slug, (rules) => {
           if (rule) rules[area] = { ...rules[area], ...rule };
           else delete rules[area];
-          return { ...profile, rules };
+          return rules;
         });
       }
       console.log(rulesText(channelRules(loadChannelProfile(slug))) || `Channel "${slug}" fixes nothing: every film chooses for itself.`);

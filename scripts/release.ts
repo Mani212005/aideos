@@ -17,9 +17,8 @@ import { createInterface } from "node:readline/promises";
 import { Command } from "commander";
 import { git, optionalGit, releaseChannel, releaseVersionProblem } from "../backend/releaseChannel";
 import type { AudioItem } from "../backend/audioLibrary/schema";
-import { reviewOutputsWithGemini } from "./releaseReview";
 import { dirEvidence, fileEvidence, GateLedger, loadGateRecord, RECORD_FILE, runReleaseGates } from "./releaseGates";
-import { adoptProduction, ciInputs, geminiInputs, loadGateEnvironment, productionInputs, reviewInputs, SOURCE_EXCLUDED, type GateEnvironment, type ProducedOutput } from "./releaseGateInputs";
+import { adoptProduction, ciInputs, loadGateEnvironment, productionInputs, reviewInputs, SOURCE_EXCLUDED, type GateEnvironment, type ProducedOutput } from "./releaseGateInputs";
 
 const ROOT = repositoryRoot;
 const VERSION = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
@@ -136,7 +135,7 @@ async function fetchAudioForPackage(
 /** What the acceptance gates share with the release: the gate ledger, how to hash gate inputs, and the captain's approval step. */
 interface AcceptanceContext {
   ledger: GateLedger;
-  /** Thresholds, reviewer and policy the gates run against; an Error makes every gate run unkeyed, as before. */
+  /** Thresholds and config the gates run against; an Error makes every gate run unkeyed, as before. */
   environment: GateEnvironment | Error;
   approve: () => Promise<void>;
 }
@@ -206,12 +205,6 @@ async function acceptance(source: string, evidence: string, context: AcceptanceC
       run: () => run(tsx, ["backend/cli.ts", "review", path.basename(pkg)]),
       evidence: () => ["review.json", "review.reel.json"].map((name) => fileEvidence(path.join(pkg, name))),
     },
-    outputs: () => outputs,
-    gemini: (output) => ({
-      inputs: () => geminiInputs(pkg, output, environment()),
-      run: () => reviewOutputsWithGemini([output], (video) => run(tsx, ["backend/cli.ts", "gemini-review", video])),
-      evidence: () => [fileEvidence(output.path)],
-    }),
     approve: context.approve,
   });
 }
@@ -306,7 +299,7 @@ async function copyFilm(slug: string, options: { overwrite?: boolean; dryRun?: b
   if (!options.dryRun) fs.cpSync(source, target, { recursive: true, force: Boolean(options.overwrite), errorOnExist: !options.overwrite });
 }
 
-const program = new Command().description("Local stable release tools; see docs/RELEASES.md");
+const program = new Command().description("Local stable release tools");
 program.command("release <version>").requiredOption("--acceptance <package-dir>", "prepared full narrated and scored film package")
   .option("--stable-path <path>", "existing stable clone override").option("--dry-run", "run all acceptance gates without promotion")
   .option("--resume-gates <evidence-dir>", "reuse gates that PASSED in an earlier attempt of this version (same commit, film bytes and gate configuration); later gates and the approval always run")

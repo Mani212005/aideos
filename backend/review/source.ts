@@ -10,13 +10,14 @@
  * mostly outside the crop is off-frame), the camera is the compiled track projected into that output,
  * and each performance's contact and ownership states are read from its own evaluator, not the recorded cue.
  * Inputs and outputs: Film manifest, the reviewed viewport and optional look plan -> FilmFacts on camera moves, node arrivals, stage persistence, performance ownership and plan adherence.
- * Used by: backend/review/review.ts, backend/review/stageTruth.ts, backend/geminiReview/facts.ts.
+ * Used by: backend/review/review.ts, backend/review/stageTruth.ts.
  */
 
 import { stageTreatmentAt, type StageTreatment, type TreatmentSpan } from "../../src/dl/scene/materials/treatment";
 import fs from "node:fs";
 import path from "node:path";
 import { buildTimeline, lookBox, nodeBox, solveCam } from "../../src/dl/camera";
+import { stagePerformances, type PerformanceFacts } from "../stagePerformances";
 import { stageSegments, stageTimeline, type StageSpan } from "../stageTimeline";
 import { MS } from "../../src/dl/motion";
 import { parseFilm, type DeclaredEdit, type Film } from "../../src/dl/schema";
@@ -25,8 +26,6 @@ import type { Scene } from "../../src/dl/scene/types";
 import { stageEvidence, prepareStageFacts, characterIdentity } from "../../src/dl/scene/stageFacts";
 import { compileCameraTrack } from "../../src/dl/scene/cameraTrack";
 import { projectStagePoint, SAFE_SQUARE } from "../../src/dl/scene/projection";
-import { createPerformanceEvaluator } from "../../src/dl/performance/evaluate";
-import { rigFromCharacter } from "../../src/dl/characters/rig";
 import { resolveStageCharacter } from "../../src/dl/characters/resolve";
 import type { LookPlan } from "../lookPlan/schema";
 import { resolvePackageLookPlan, type FormatPlanSelection } from "../reelCut/keptLook";
@@ -71,30 +70,6 @@ export interface BoundaryCarry {
 export interface ReviewViewport {
   width: number;
   height: number;
-}
-
-/** One stage performance as review measures it. */
-export interface PerformanceFacts {
-  id: string;
-  action: string;
-  actor: string;
-  prop: string;
-  /** The embedded character's identity, or null when the cast does not resolve to a verified spec. */
-  character: ReturnType<typeof characterIdentity> | null;
-  decisive: { shotId: string; phrase: string; edge: "start" | "end"; event: string; recordedFrame: number };
-  /** First film frame the evaluated action holds the prop; null when it never does. */
-  contactFrame: number | null;
-  /** Evaluator attachment and holder at action start, actual contact and settled hold. */
-  ownership: {
-    atStart: { mode: "airborne" | "attached"; holder: string | null } | null;
-    atContact: { mode: "airborne" | "attached"; holder: string | null } | null;
-    afterState: { mode: "airborne" | "attached"; holder: string | null } | null;
-  };
-  startFrame: number;
-  holdFromFrame: number;
-  afterState: string;
-  /** Cast ids projected inside the reviewed output at the contact frame. */
-  presentAtContact: string[];
 }
 
 /** Facts read from film data. */
@@ -195,38 +170,6 @@ function projectedCameraMoves(scene: Scene, fps: number, viewport: ReviewViewpor
   }
   if (runStart >= 0) close(track.length - 1);
   return { available: true, kind: "scene-track", moves, driftOnly, maxSpeed: Math.max(0, ...moves.map((m) => m.speed)) };
-}
-
-// Reads each stage performance's identity and the first frame its own evaluator holds the prop.
-function stagePerformances(scene: Scene): PerformanceFacts[] {
-  return (scene.performances ?? []).map((p) => {
-    const actor = scene.cast?.find((c) => c.id === p.actor);
-    const resolved = actor?.kind === "character" ? resolveStageCharacter(actor) : undefined;
-    let contactFrame: number | null = null;
-    let ownership: PerformanceFacts["ownership"] = { atStart: null, atContact: null, afterState: null };
-    if (resolved) {
-      const evaluate = createPerformanceEvaluator(rigFromCharacter(resolved.spec), p.data);
-      // Returns the evaluator's prop attachment state and holder at one action frame.
-      const ownershipAt = (frame: number) => {
-        const mode = evaluate(frame).contact.mode;
-        return { mode, holder: mode === "attached" ? p.actor : null };
-      };
-      ownership = { atStart: ownershipAt(p.data.fromFrame), atContact: null, afterState: ownershipAt(p.data.holdFromFrame) };
-      for (let f = Math.max(0, Math.floor(p.data.fromFrame)); f <= Math.min(scene.durationFrames - 1, Math.ceil(p.data.toFrame)); f++) {
-        const state = evaluate(f);
-        if (state.contact.mode === "attached") {
-          contactFrame = f;
-          ownership.atContact = { mode: state.contact.mode, holder: p.actor };
-          break;
-        }
-      }
-    }
-    return {
-      id: p.id, action: p.action, actor: p.actor, prop: p.prop, character: resolved ? characterIdentity(resolved.spec) : null,
-      decisive: { shotId: p.decisive.shotId, phrase: p.decisive.phrase, edge: p.decisive.edge, event: p.decisive.event, recordedFrame: p.decisive.frame },
-      contactFrame, ownership, startFrame: p.data.fromFrame, holdFromFrame: p.data.holdFromFrame, afterState: p.afterState, presentAtContact: [],
-    };
-  });
 }
 
 // Share of a projected box's area that lies inside the output.
@@ -375,11 +318,6 @@ function declaredEditsFromFilm(film: Film, shotBoundaries: number[]): DeclaredEd
 export function filmCameraMoves(film: Film, viewport: ReviewViewport): CameraFacts {
   if (!film.scene) return nodeGraphCamera(film, film.voiceover?.durationSec ?? null).camera;
   return film.scene.renderer === "three" ? projectedCameraMoves(film.scene, film.fps, viewport) : sceneCameraMoves(film.scene, film.fps);
-}
-
-// Lists the frames at which a Three stage performer takes hold of its prop.
-export function stageContactFrames(scene: Scene): number[] {
-  return stagePerformances(scene).flatMap((performance) => performance.contactFrame === null ? [] : [performance.contactFrame]);
 }
 
 // Reads every film-data fact the review uses from a parsed film, measuring stage presence and camera in the given output.
