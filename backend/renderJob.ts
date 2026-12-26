@@ -4,7 +4,8 @@
  * Used by: pipeline final renders, studio exports, review renders and the render CLI.
  */
 
-import { createHash } from "node:crypto";
+import { renderFilmHash } from "./renderFilmHash";
+export { renderFilmHash };
 import { hashFile } from "./assets/store";
 import fs from "node:fs";
 import path from "node:path";
@@ -158,23 +159,6 @@ const SERVICES: RenderServices = {
   master: masterAudio,
   probe: describeVideo,
 };
-
-/** Hashes canonical film content so object key order does not change provenance. */
-export function renderFilmHash(film: Film): string {
-  return createHash("sha256")
-    .update(
-      JSON.stringify(film, (_key, value) => {
-        if (value && typeof value === "object" && !Array.isArray(value))
-          return Object.fromEntries(
-            Object.keys(value)
-              .sort()
-              .map((key) => [key, value[key]]),
-          );
-        return value;
-      }),
-    )
-    .digest("hex");
-}
 
 // Verifies that this complete native export came from the film whose controls are being reviewed.
 export async function matchesProductionRender(film: Film, file: string, format: ProductionFormat): Promise<boolean> {

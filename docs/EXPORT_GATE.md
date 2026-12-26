@@ -7,6 +7,8 @@ A film is finished when the export gate says so, and in no other way. The gate c
 ```bash
 aideos gate <slug>                    # every format the film delivers
 aideos gate <slug> --format reel
+aideos gate video.mp4                 # keep video.mp4.render.json beside the scene export
+aideos gate video.mp4 --film film.json  # supply the original film if the record is missing
 aideos gate video.mp4 --words words.json --title "What it is about" --voice voice.wav --music music.wav --effects fx.wav
 ```
 
