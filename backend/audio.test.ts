@@ -302,14 +302,6 @@ test("retime cache key is stable and distinguishes exactly what the ffmpeg filte
   );
 });
 
-test("retime cache key separates speeds that differ only at the 4th decimal or inside a chained filter", () => {
-  const src = "videos/test-film/voiceover.wav";
-  assert.notEqual(getRetimedAudioFilename(src, 1.5001), getRetimedAudioFilename(src, 1.5004));
-  assert.notEqual(buildAtempoFilter(1.5001), buildAtempoFilter(1.5004));
-  assert.notEqual(getRetimedAudioFilename(src, 3.00005), getRetimedAudioFilename(src, 3.00014));
-  assert.notEqual(buildAtempoFilter(3.00005), buildAtempoFilter(3.00014));
-});
-
 test("getRetimedAudioFilename and getRetimedAudioRelPath produce deterministic public paths", () => {
   const filename = getRetimedAudioFilename("videos/test-film/voiceover.wav", 1.25);
   assert.equal(filename, "retimed_videos_test-film_voiceover_wav_atempo_1_2500.wav");

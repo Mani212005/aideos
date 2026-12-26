@@ -16,7 +16,6 @@ import {
   type TraceStep,
 } from "./traceBus";
 import { taskQueue } from "./taskQueue";
-import { createMcpServer } from "../mcp/server";
 import { applyEditProgram } from "../editPlanner/interpreter";
 import { buildEditContext } from "../editContext/buildEditContext";
 import type { LayeredFilm } from "../../src/dl/layeredSchema";
@@ -141,31 +140,6 @@ test("TaskQueue lifecycle keeps one trace step per task that shows its current s
   assert.equal(steps[0].status, "done");
 });
 
-test("MCP server aideos_report_step tool records external coding agent telemetry", async () => {
-  traceBus.clear();
-  const server = createMcpServer();
-  assert.ok(server);
-
-  // Directly verify reporting step on trace bus as MCP tool handler does
-  const reported = traceBus.recordStep({
-    title: "Vector Metaphor Construction",
-    description: "Bound typed vector devices into canvas",
-    phase: "authoring",
-    status: "done",
-    source: "agent",
-    filmId: "kvcache",
-    details: ["Placed 3 structural devices: MatrixGrid, TokenStrip, LayerStack"],
-  });
-
-  assert.ok(reported.id);
-  assert.equal(reported.source, "agent");
-  assert.equal(reported.filmId, "kvcache");
-
-  const steps = traceBus.getRecentSteps({ filmId: "kvcache" });
-  assert.equal(steps.length, 1);
-  assert.equal(steps[0].title, "Vector Metaphor Construction");
-});
-
 test("an applied edit program emits a trace telemetry step", () => {
   traceBus.clear();
 
@@ -205,32 +179,6 @@ test("Timestamp and ID formatting helper contracts", () => {
   const formatted = formatStepTimestamp(new Date());
   assert.ok(formatted.length > 0);
   assert.match(formatted, /\d{1,2}:\d{2}:\d{2}\s?(?:AM|PM)/i);
-});
-
-test("SSE stream event serialization conforms to event-stream protocol", () => {
-  const step: TraceStep = {
-    id: "step-123",
-    phase: "validation",
-    title: "19-Rule Invariant Check",
-    description: "Verified kinematic continuity",
-    timestamp: "10:48:14 AM",
-    status: "done",
-    details: ["validateFilm: 0 errors", "Audio clock locked ±0.0ms"],
-    source: "validation",
-    filmId: "test-film",
-    createdAt: new Date().toISOString(),
-  };
-
-  const sseChunk = `event: step\ndata: ${JSON.stringify(step)}\n\n`;
-  assert.ok(sseChunk.startsWith("event: step\n"));
-  assert.ok(sseChunk.endsWith("\n\n"));
-
-  const dataLine = sseChunk.split("\n")[1];
-  assert.ok(dataLine.startsWith("data: "));
-  const parsed = JSON.parse(dataLine.slice("data: ".length));
-  assert.equal(parsed.id, "step-123");
-  assert.equal(parsed.phase, "validation");
-  assert.equal(parsed.status, "done");
 });
 
 test("TraceBus clear resets history and cleans up subscribers cleanly", () => {

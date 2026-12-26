@@ -60,9 +60,6 @@ function shortId(): string {
   return Math.random().toString(36).slice(2, 7);
 }
 
-/**
- * Ensures a specific layer exists in the film, creating it if absent.
- */
 function ensureLayerExists(
   film: LayeredFilm,
   layerId: string,

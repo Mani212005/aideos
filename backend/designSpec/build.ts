@@ -25,7 +25,8 @@ import { checkFilmDesign, narratorContext, type DesignFinding, type DesignCheckC
 import { compileDesign, type DesignSource } from "./compile";
 import type { TimedWord } from "../pcm";
 import { DEFAULT_BACKGROUND_FILE, designSpecSchema, removedCharacterDesignError, type DesignSpec } from "./spec";
-import { checkLookPlan, parseLookPlan, type LookPlan } from "../lookPlan";
+import { checkLookPlan } from "../lookPlan/check";
+import { parseLookPlan, type LookPlan } from "../lookPlan/schema";
 import { fieldIssues } from "../../src/dl/schemaIssues";
 import { createCues, narrationTimingForFilm } from "../sceneKit";
 import { readVisualChoices } from "../pipeline/visualChoices";

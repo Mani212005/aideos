@@ -250,9 +250,9 @@ test("back-pressure parks batch work when the backlog is old, never parks urgent
   assert.equal((await submit(queue, "batch2", "batch", "batch_final")).outcome, "parked", "order is kept once anything is parked");
   assert.equal((await submit(queue, "draft2", "studio", "draft")).outcome, "enqueued", "urgent work is never parked");
   assert.equal((await queue.metrics()).depth.parked, 2);
-  assert.equal(await queue.releaseParked(), 0, "nothing is released while the backlog is old");
   const first = await queue.claim("w1", 60_000);
   assert.equal(first?.token.taskId, old.id);
+  assert.equal((await queue.metrics()).depth.parked, 2, "nothing is released while the backlog is old");
   const second = await queue.claim("w2", 60_000);
   assert.equal(second?.task.priorityClass, "draft");
   const third = await queue.claim("w3", 60_000);

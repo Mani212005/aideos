@@ -55,7 +55,7 @@ export function groundGaps(film: Film, format: DeliveryFormat): DeliveryGap[] {
   }
   let compiled;
   try {
-    compiled = compileScene(scene, { clockMs: 0, skipContinuityVerification: true });
+    compiled = compileScene(scene, { clockMs: 0 });
   } catch (err) {
     return [gap(`has a scene that does not compile, so its ground cannot be checked (${err instanceof Error ? err.message.slice(0, 200) : String(err)}); run "aideos design check ${film.id}".`)];
   }

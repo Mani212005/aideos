@@ -212,8 +212,6 @@ export interface TaskQueue {
   requeueDead(taskId: Digest): Promise<boolean>;
   /** Sets the number of tasks one owner may have leased at once. */
   setOwnerCap(owner: string, cap: number): Promise<void>;
-  /** Releases parked work that the backlog now has room for; returns how many were released. */
-  releaseParked(): Promise<number>;
   /** Counts and distributions for dashboards and the load test. */
   metrics(): Promise<QueueMetrics>;
   /** Digests the garbage collector must keep. */

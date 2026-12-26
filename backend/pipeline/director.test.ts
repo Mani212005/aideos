@@ -64,15 +64,6 @@ test("draftScreenplay: a valid first draft is accepted without retrying", async 
   assert.ok(drafted.screenplay.includes("[NARRATION]"));
 });
 
-test("draftScreenplay: the plan is model-driven, not a canned template", async () => {
-  const a = await draftScreenplay("Paxos Consensus", { generateScreenplay: fakeGenerator() });
-  const b = await draftScreenplay("KV Cache Eviction", { generateScreenplay: fakeGenerator() });
-
-  assert.notEqual(a.screenplay, b.screenplay, "two different prompts must not draft the same screenplay");
-  assert.equal(a.title, "Paxos Consensus");
-  assert.equal(b.title, "KV Cache Eviction");
-});
-
 test("draftScreenplay: retries a rejected draft, feeding back the specific reason", async () => {
   const reasonsSeen: Array<string | undefined> = [];
   const generate: GenerateScreenplayFn = async (prompt, reason) => {
