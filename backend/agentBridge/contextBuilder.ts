@@ -44,9 +44,9 @@ export function themeDirective(theme: { background: string; accent: string } | n
 }
 
 /** Reads the checked look plan's treatment and cast objects for one shot. */
-export function shotLookContext(filmId: string, shotId: string, rootDir: string = ROOT): { treatment: string; cast: Array<{ id: string; what: string }> } | null {
+export function shotLookContext(filmId: string, shotId: string): { treatment: string; cast: Array<{ id: string; what: string }> } | null {
   try {
-    const file = path.join(rootDir === ROOT ? getVideosDir() : path.join(rootDir, "videos"), filmId, "design", "look.json");
+    const file = path.join(getVideosDir(), filmId, "design", "look.json");
     const plan = parseLookPlan(JSON.parse(fs.readFileSync(file, "utf8")));
     const shot = plan.shots.find((item) => item.id === shotId);
     if (!shot) return null;
@@ -103,16 +103,10 @@ export function buildTaskContext(opts: DispatchOptions, rootDir: string = ROOT):
 
   // Word timings resolution
   const defaultWordsPath = path.join(pkgDir, "voiceover_words.json");
-  const voiceoverWordsPath = opts.voiceoverWordsFile
-    ? path.isAbsolute(opts.voiceoverWordsFile)
-      ? opts.voiceoverWordsFile
-      : path.join(rootDir, opts.voiceoverWordsFile)
-    : fs.existsSync(defaultWordsPath)
-      ? defaultWordsPath
-      : undefined;
+  const voiceoverWordsPath = fs.existsSync(defaultWordsPath) ? defaultWordsPath : undefined;
 
   let voiceoverWords: any[] | undefined;
-  if (voiceoverWordsPath && fs.existsSync(voiceoverWordsPath)) {
+  if (voiceoverWordsPath) {
     try {
       const raw = JSON.parse(fs.readFileSync(voiceoverWordsPath, "utf8"));
       voiceoverWords = Array.isArray(raw) ? raw : raw.words || [];
