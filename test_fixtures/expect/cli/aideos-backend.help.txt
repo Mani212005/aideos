@@ -56,4 +56,5 @@ Commands:
   youtube                                             Link films to their YouTube videos and show views, retention and click rate
   approval                                            Choose and confirm a film's channel, style and music before it is authored
   toolbox [options] [what...]                         Show every creative tool a film can use: looks, light, sound, voices and more
+  vision [options] <film>                             What the owner wants from a film: asked before anything is planned, and saved with the film
   help [command]                                      display help for command
