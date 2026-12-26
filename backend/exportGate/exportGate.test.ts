@@ -11,12 +11,15 @@ import path from "node:path";
 import test from "node:test";
 import { resolveCinemaTimeline } from "../cinema/cues";
 import { loadCinemaManifest, loadTimedWords } from "../cinema/runner";
-import { createRenderJob } from "../renderJob";
+import { hashFile } from "../assets/store";
+import { readPackageFilm } from "../pipeline/filmStore";
+import { resolvePackageDir } from "../videoPackageLoader";
+import { createRenderJob, renderFilmHash } from "../renderJob";
 import { loadFixtureFilm } from "../testSupport/fixtureFilms";
 import type { SpokenSentence } from "./cta";
 import type { VisualEvent } from "./events";
 import { evaluateExportGate, type GateCheckKey, type GateFacts, type GateReport } from "./gate";
-import { ExportGateError, gateCinemaDraft } from "./index";
+import { ExportGateError, gateCinemaDraft, runExportGate } from "./index";
 import type { StemLevels } from "./sound";
 
 const STORY_SEC = 12;
@@ -170,4 +173,27 @@ test("owner rules 2026-12-22: a canvas final export is refused before a frame is
   const draft = gateCinemaDraft(resolveCinemaTimeline(loadCinemaManifest(path.join(fixture, "manifest.json")), words), words, "reel");
   assert.equal(check(draft, "spoken-cta").status, "fail");
   assert.equal(draft.finished, false);
+});
+
+test("gate checks a finished scene MP4 against its film and rejects mismatched bytes", async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "scene-gate-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const target = path.join(dir, "Final.mp4");
+  fs.copyFileSync(path.join(resolvePackageDir("footage-hero"), "footage/broll-16fps.mp4"), target);
+  const film = readPackageFilm("hello-scene");
+  assert.ok(film);
+  const record = {
+    filmId: film.id, filmHash: renderFilmHash(film), renderer: "native", profile: "final",
+    output: { format: "long" }, outputHash: await hashFile(target),
+  };
+  await assert.rejects(runExportGate({ target }), /--film/);
+  fs.writeFileSync(`${target}.render.json`, JSON.stringify({ ...record, filmHash: "stale" }));
+  await assert.rejects(runExportGate({ target }), /current film does not match/);
+  fs.writeFileSync(`${target}.render.json`, JSON.stringify(record));
+  const [report] = await runExportGate({ target });
+  assert.equal(report.direction, "canvas");
+  assert.equal(report.subject, film.title);
+  assert.deepEqual(report, (await runExportGate({ target: film.id, format: "long" }))[0]);
+  fs.appendFileSync(target, "changed");
+  await assert.rejects(runExportGate({ target }), /does not match/);
 });

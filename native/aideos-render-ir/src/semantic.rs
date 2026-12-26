@@ -470,7 +470,12 @@ impl<'a> Checker<'a> {
                     format!("{:?} of {} is driven by two tracks", t.property, t.target),
                 );
             }
-            self.check_color_keyframes(&at(&tp, &[&"keyframes"]), &t.keyframes);
+            let keys: Vec<(u32, bool)> = t
+                .keyframes
+                .iter()
+                .map(|k| (k.frame.0, k.ease.is_some()))
+                .collect();
+            self.check_frame_eases(&at(&tp, &[&"keyframes"]), &keys);
         }
         // A projection (`/10`) is drawn under the stage camera, so it sits on a stage svg node; its keyframes follow the
         // keyframe rules, and each layer names a distinct element the asset declares.
@@ -522,12 +527,6 @@ impl<'a> Checker<'a> {
                 }
             }
         }
-    }
-
-    /// Checks a colour keyframe list with the rules of a numeric one: strictly increasing frames inside the film and an ease on every segment.
-    fn check_color_keyframes(&mut self, path: &str, keys: &[ColorKeyframe]) {
-        let keys: Vec<(u32, bool)> = keys.iter().map(|k| (k.frame.0, k.ease.is_some())).collect();
-        self.check_frame_eases(path, &keys);
     }
 
     /// Checks keyframes given as (frame, names an ease) pairs: strictly increasing frames inside the film and an ease on every segment but none after the last.
