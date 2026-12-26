@@ -59,7 +59,7 @@ function session(agent: string, model: string | null, over: Partial<OriginSessio
 }
 
 // Herdr that answers the preflight and records every call.
-function fakeHerdr(over: { paneAgent?: string | null; promptFails?: boolean } = {}): HerdrRun & { calls: string[][] } {
+function fakeHerdr(over: { paneAgent?: string | null } = {}): HerdrRun & { calls: string[][] } {
   const calls: string[][] = [];
   const run = ((args: string[]) => {
     calls.push(args);
@@ -69,7 +69,7 @@ function fakeHerdr(over: { paneAgent?: string | null; promptFails?: boolean } = 
       return { status: 0, stdout: JSON.stringify({ result: { pane: { pane_id: PANE.paneId, workspace_id: PANE.workspaceId, agent: over.paneAgent ?? "codex", agent_status: "idle" } } }), stderr: "" };
     }
     if (args[0] === "agent" && args[1] === "prompt") {
-      return over.promptFails ? { status: 1, stdout: "", stderr: "boom" } : { status: 0, stdout: JSON.stringify({ result: {} }), stderr: "" };
+      return { status: 0, stdout: JSON.stringify({ result: {} }), stderr: "" };
     }
     return { status: 0, stdout: JSON.stringify({ result: { panes: [] } }), stderr: "" };
   }) as HerdrRun;
@@ -97,9 +97,9 @@ function startDeps(live: OriginSession | null, env: NodeJS.ProcessEnv = {}, lock
 }
 
 // A failing round record for a format, as the measured review left it.
-function reviseRecord(slug: string, format: "long" | "reel" = "long"): FormatRoundRecord {
+function reviseRecord(slug: string): FormatRoundRecord {
   return {
-    schema: "aideos.all-check.round/1", round: 1, format, videoPath: `/v/${slug}/renders/${format}.mp4`, filmHash: "h", createdAt: "2026-11-14T10:00:00.000Z",
+    schema: "aideos.all-check.round/1", round: 1, format: "long", videoPath: `/v/${slug}/renders/long.mp4`, filmHash: "h", createdAt: "2026-11-14T10:00:00.000Z",
     judge: { status: "not-judged", advisory: true },
     measured: { passed: false, gateFailures: ["captions"], softFailures: [], recommendations: [], reportPath: null },
     frameCheck: { status: "pending", issues: [], stillsDir: "x", stills: [] },
