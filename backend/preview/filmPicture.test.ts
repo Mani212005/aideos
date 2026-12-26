@@ -13,7 +13,6 @@ import test from "node:test";
 import { parseFilm } from "../../src/dl/schema";
 import { resolvePackageDir } from "../videoPackageLoader";
 import type { CinemaPreviewEngine } from "./cinemaPreview";
-import type { PreviewEngine } from "./previewEngine";
 import { handlePreviewRoute } from "./previewRoutes";
 
 const SLUG = "film-picture-test";
@@ -34,14 +33,15 @@ function filmWithDrawing(t: { after: (done: () => void) => void }) {
   fs.writeFileSync(path.join(dir, "film.json"), JSON.stringify(film));
   let drawn = 0;
   const engine = {
+    isCinemaFilm: () => true,
     openSession: async () => ({ supported: true, session: "s" }),
     frame: async () => (drawn++, { bytes: fs.readFileSync(drawing) }),
-  } as unknown as PreviewEngine;
+  } as unknown as CinemaPreviewEngine;
   return { dir, drawing, engine, drawings: () => drawn };
 }
 
 // Asks for the picture the way the films list does.
-async function ask(engine: PreviewEngine, headers: Record<string, string>, remoteAddress = "127.0.0.1"): Promise<{ status: number; body: string }> {
+async function ask(engine: CinemaPreviewEngine, headers: Record<string, string>, remoteAddress = "127.0.0.1"): Promise<{ status: number; body: string }> {
   return new Promise((resolve) => {
     const res = {
       statusCode: 200, destroyed: false, setHeader: () => undefined,
@@ -52,8 +52,7 @@ async function ask(engine: PreviewEngine, headers: Record<string, string>, remot
       readBody: async () => ({}),
       sendJson: (r, status, body) => { r.statusCode = status; r.end(JSON.stringify(body)); },
       serveFile: () => undefined,
-      engine: () => engine,
-      cinemaEngine: () => ({ isCinemaFilm: () => false }) as unknown as CinemaPreviewEngine,
+      cinemaEngine: () => engine,
     }), true);
   });
 }
