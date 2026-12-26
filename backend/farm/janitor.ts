@@ -63,7 +63,7 @@ export function createJanitor(options: JanitorOptions) {
       const entries = listDir(options.workRoot);
       const listing = entries.map((entry) => ({ entry, full: path.join(options.workRoot, entry.name), inner: entry.isDirectory() ? listDir(path.join(options.workRoot, entry.name)) : [] }));
       const leases = await options.queue.liveLeases();
-      const alive = new Set((await options.queue.liveWorkers(options.workerStaleMs)).map((w) => w.id));
+      const alive = new Set(await options.queue.liveWorkers(options.workerStaleMs));
       for (const { entry, full, inner } of listing) {
         if (!entry.isDirectory()) {
           report.bytesRemoved += removeTree(full);

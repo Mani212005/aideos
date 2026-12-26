@@ -15,14 +15,14 @@ import { readFilm } from "../pipeline/filmStore";
 import { readVoiceoverTiming } from "./voiceover";
 
 // Renders review stills for a film: the given frames, or the middle of every shot.
-export async function reviewFilmFrames(slug: string, frames: number[] = [], scale = 0.5): Promise<string> {
+export async function reviewFilmFrames(slug: string, frames: number[] = []): Promise<string> {
   const { spans } = shotFrames(readVoiceoverTiming(slug));
   const picks: StillPick[] =
-    frames.length > 0 ? frames.map((frame) => ({ composition: "Long", frame, name: `f${String(frame).padStart(5, "0")}` })) : midShotPicks(spans, "Long");
+    frames.length > 0 ? frames.map((frame) => ({ composition: "Long", frame, name: `f${String(frame).padStart(5, "0")}` })) : midShotPicks(spans);
   const outDir = path.resolve(__dirname, "../../.frames", slug, "review");
   const film = readFilm(slug);
   if (!film) throw new Error(`the film package ${slug} has no film.json`);
-  return renderReviewStills(film, picks, outDir, scale);
+  return renderReviewStills(film, picks, outDir);
 }
 
 if (typeof require !== "undefined" && require.main === module) {
