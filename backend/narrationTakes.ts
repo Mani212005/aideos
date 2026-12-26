@@ -7,7 +7,7 @@
  * has no speech engine, network or scorer of its own: synthesis and scoring are injected, and the owner's voice
  * recordings never enter it (it only ever sees the samples a synthesizer returns for one line).
  * Inputs and outputs: a line's text, a take synthesizer and a selector -> the chosen LineAudio plus a per-take report, and the cache voice key.
- * Used by: backend/audio.ts (produceAudioPipeline), backend/narrationTakes.test.ts, docs/NATURAL_NARRATION.md.
+ * Used by: backend/audio.ts (produceAudioPipeline), backend/narrationTakes.test.ts.
  */
 
 import { createHash } from "node:crypto";

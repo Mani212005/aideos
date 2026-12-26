@@ -8,7 +8,7 @@
  * documents hold only relative audio paths, content hashes and text, never audio, so no recording or synthesized
  * speech can end up in the repo through them.
  * Inputs and outputs: paired takes per sentence and a seed -> manifest, key and results template; a results file and a key -> a summary and an accept, reject or incomplete verdict.
- * Used by: backend/narrationListening.test.ts, docs/NATURAL_NARRATION.md.
+ * Used by: backend/narrationListening.test.ts.
  */
 
 import { createHash } from "node:crypto";

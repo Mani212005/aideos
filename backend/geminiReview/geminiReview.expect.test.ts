@@ -1,7 +1,7 @@
 /**
  * File Description: Input/output corpus for the Gemini review prompt and its model-reply JSON cleanup. The prompt comes
  * from the production rubric builder. The captured case is the reply of a real Gemini 3.8 Flash review (PR #124, run of
- * 2026-10-15) read from the committed docs/evidence/dots/gemini-review.json: only the fields the model wrote, without the
+ * 2026-10-15) read from the committed test_fixtures/expect/gemini-review/reviewer-reply.json: only the fields the model wrote, without the
  * model, evaluatedAt, videoHash, videoPath and facts fields that the review code adds afterwards. The fenced cases are
  * AUTHORED, not captured: no raw fenced reply survives on disk, so a fence is wrapped around the captured body or a
  * one-criterion sample.
@@ -16,7 +16,7 @@ import { cleanModelJsonResponse } from "../modelReply";
 import { expectFile, formatForReview } from "../testSupport/expectFile";
 import { buildSingleVideoReviewPrompt } from "./rubric";
 
-const CAPTURE_PATH = path.resolve(__dirname, "../../docs/evidence/dots/gemini-review.json");
+const CAPTURE_PATH = path.resolve(__dirname, "../../test_fixtures/expect/gemini-review/reviewer-reply.json");
 const REPLY_FIELDS = ["overallScore", "verdict", "summary", "criteria", "feedback"] as const;
 
 interface CapturedCriterion {

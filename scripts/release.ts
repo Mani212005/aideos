@@ -325,7 +325,7 @@ function prepare(version: string): void {
   console.log("Review the diff, commit on a branch and merge through the normal PR process before running `bun run release`.");
 }
 
-const program = new Command().description("Local stable release tools; see docs/RELEASES.md");
+const program = new Command().description("Local stable release tools");
 program.command("prepare <version>").description("update package.json version and generate CHANGELOG.md for a release PR").action(prepare);
 program.command("changelog").description("regenerate CHANGELOG.md from v0.5.0 onward using git-cliff")
   .option("--tag <tag>", "label unreleased commits under this tag (for example v0.6.0)").action(changelog);
