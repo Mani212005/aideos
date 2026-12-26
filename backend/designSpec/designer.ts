@@ -19,7 +19,8 @@ import { closeBuildRequest, fileDigest, openBuildRequest } from "./buildRecord";
 import { renderDesignBrief, writeDesignBrief } from "./brief";
 import type { DesignLlmCaller } from "../pipeline/deliveryTypes";
 import { resolvePackageDir } from "../videoPackageLoader";
-import { availableCharacters, renderLookBrief, writeLookBrief, writeLookMd, type LookPlan } from "../lookPlan";
+import { availableCharacters } from "../characters/library";
+import { renderLookBrief, writeLookBrief, writeLookMd, type LookPlan } from "../lookPlan";
 import type { DesignMode } from "../pipeline/types";
 import { prepareDefaultSoundtrack } from "../defaultSoundtrack";
 import { resolveSoundtrack } from "./soundtrack";
@@ -77,7 +78,7 @@ async function tryAgent<T>(
   // look is recognised as new by its content; neither depends on when a file was last written.
   const lookFile = path.join(designDir(filmId), "look.json");
   const lookBefore = kind === "look" ? fileDigest(lookFile) : null;
-  const request = kind === "design" ? openBuildRequest(filmId, "design") : null;
+  const request = kind === "design" ? openBuildRequest(filmId) : null;
   const answered = (): boolean => {
     if (!request) return fileDigest(lookFile) !== null && fileDigest(lookFile) !== lookBefore;
     const status = readDesignStatus(filmId);

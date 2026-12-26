@@ -94,18 +94,15 @@ export interface ProgressBarProps {
   /** Completion from 0 to 100. Omit for an indeterminate moving stripe. */
   value?: number;
   label?: React.ReactNode;
-  className?: string;
-  /** Height of the track. */
-  size?: "sm" | "md";
 }
 
 /** Determinate or indeterminate progress track for long operations. */
-export function ProgressBar({ value, label, className, size = "md" }: ProgressBarProps) {
+export function ProgressBar({ value, label }: ProgressBarProps) {
   const isDeterminate = typeof value === "number" && Number.isFinite(value);
   const pct = isDeterminate ? Math.max(0, Math.min(100, value as number)) : 100;
 
   return (
-    <div className={cn("flex w-full flex-col gap-1", className)}>
+    <div className="flex w-full flex-col gap-1">
       {label ? (
         <div className="flex items-baseline justify-between font-mono text-xs font-semibold text-ink-soft">
           <span className="truncate">{label}</span>
@@ -117,7 +114,7 @@ export function ProgressBar({ value, label, className, size = "md" }: ProgressBa
         aria-valuenow={isDeterminate ? Math.round(pct) : undefined}
         aria-valuemin={0}
         aria-valuemax={100}
-        className={cn("w-full overflow-hidden rounded-full border border-line bg-paper-3", size === "sm" ? "h-2.5" : "h-4")}
+        className="w-full overflow-hidden rounded-full border border-line bg-paper-3 h-4"
       >
         <div
           className={cn(
@@ -131,17 +128,11 @@ export function ProgressBar({ value, label, className, size = "md" }: ProgressBa
   );
 }
 
-export interface SpinnerProps {
-  className?: string;
-  label?: string;
-}
-
 /** Compact busy indicator for short in-place operations. */
-export function Spinner({ className, label }: SpinnerProps) {
+export function Spinner() {
   return (
     <span className="inline-flex items-center gap-2" role="status" aria-live="polite">
-      <Loader2 className={cn("h-3.5 w-3.5 animate-spin", className)} />
-      {label ? <span className="font-mono text-xs">{label}</span> : null}
+      <Loader2 className="h-3.5 w-3.5 animate-spin" />
     </span>
   );
 }
@@ -155,17 +146,13 @@ export interface IconToggleProps {
   offIcon: React.ReactNode;
   title: string;
   /** Accent used for the on state. */
-  tone?: "primary" | "danger" | "warn" | "info" | "select";
-  size?: "xs" | "sm";
-  className?: string;
+  tone?: "primary" | "danger" | "info";
 }
 
 const TOGGLE_TONE = {
   primary: "border-primary bg-primary text-primary-ink",
   danger: "border-danger bg-danger text-select-ink",
-  warn: "border-warn bg-warn text-select-ink",
   info: "border-info bg-info text-select-ink",
-  select: "border-select bg-select text-select-ink",
 } as const;
 
 /** Small on/off control used for lane visibility, lock and mute. */
@@ -176,8 +163,6 @@ export function IconToggle({
   offIcon,
   title,
   tone = "primary",
-  size = "sm",
-  className,
 }: IconToggleProps) {
   return (
     <button
@@ -191,10 +176,8 @@ export function IconToggle({
         onChange(!on);
       }}
       className={cn(
-        "inline-flex shrink-0 items-center justify-center rounded border border-line nb-interactive",
-        size === "xs" ? "h-[18px] w-[18px]" : "h-5 w-5",
+        "inline-flex shrink-0 items-center justify-center rounded border border-line nb-interactive h-[18px] w-[18px]",
         on ? TOGGLE_TONE[tone] : "bg-paper-3 text-ink-mute hover:bg-sunken hover:text-ink",
-        className,
       )}
     >
       {on ? onIcon : offIcon}
@@ -215,16 +198,15 @@ export interface ToastMessage {
 export interface ToastStackProps {
   toasts: ToastMessage[];
   onDismiss: (id: number) => void;
-  className?: string;
 }
 
 /** Non-blocking stack of status messages anchored to the bottom of the app shell. */
-export function ToastStack({ toasts, onDismiss, className }: ToastStackProps) {
+export function ToastStack({ toasts, onDismiss }: ToastStackProps) {
   if (toasts.length === 0) return null;
   return (
     <div
       aria-live="polite"
-      className={cn("pointer-events-none fixed bottom-3 left-1/2 z-[90] flex w-[min(560px,92vw)] -translate-x-1/2 flex-col gap-2", className)}
+      className="pointer-events-none fixed bottom-3 left-1/2 z-[90] flex w-[min(560px,92vw)] -translate-x-1/2 flex-col gap-2"
     >
       {toasts.map((t) => (
         <Toast key={t.id} toast={t} onDismiss={onDismiss} />
