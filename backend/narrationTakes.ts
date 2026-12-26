@@ -252,7 +252,6 @@ function compareReports(a: TakeReport, b: TakeReport): number {
  * the choice is marked degraded so the line can be reviewed, and it is still used so a film is never blocked.
  */
 export async function selectTake(text: string, synthesize: TakeSynthesizer, selector: TakeSelector): Promise<{ audio: LineAudio; choice: TakeChoice }> {
-  assertValidSelector(selector);
   const made: Array<{ report: TakeReport; audio: LineAudio }> = [];
   for (let index = 0; index < selector.maxTakes; index++) {
     const take = await synthesize(text, index);

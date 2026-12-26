@@ -30,8 +30,8 @@ export function parseSceneCuts(text: string): SceneCut[] {
 }
 
 // Method A: runs ffmpeg's scene detection (frames scaled to 640 px on the long side, score above the stated threshold).
-export function sceneCutsFfmpeg(file: string, threshold: number = STUDY.cuts.sceneThreshold): SceneCut[] {
-  const filter = `scale='if(gt(iw,ih),min(640,iw),-2)':'if(gt(iw,ih),-2,min(640,ih))':flags=area,select='gt(scene,${threshold})',metadata=print:file=-`;
+export function sceneCutsFfmpeg(file: string): SceneCut[] {
+  const filter = `scale='if(gt(iw,ih),min(640,iw),-2)':'if(gt(iw,ih),-2,min(640,ih))':flags=area,select='gt(scene,${STUDY.cuts.sceneThreshold})',metadata=print:file=-`;
   const r = spawnSyncBounded("ffmpeg", ["-v", "error", "-i", file, "-an", "-vf", filter, "-f", "null", "-"], { encoding: "utf8", maxBuffer: 256 * 1024 * 1024 });
   if (r.error) throw new Error(`could not run ffmpeg: ${r.error.message}. Install ffmpeg to use aideos study.`);
   if (r.status !== 0) throw new Error(`ffmpeg scene detection failed on ${file}: ${r.stderr.trim().slice(0, 300)}`);

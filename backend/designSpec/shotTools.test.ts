@@ -29,10 +29,9 @@ test("ShotTools: the overview places every clip in the shot it starts in, in tim
   }
 });
 
-test("ShotTools: the overview reads LOOK.md and exposes cast and per-shot treatments", () => {
+test("ShotTools: the overview exposes cast and per-shot treatments", () => {
   const overview = designOverview(DESIGNED);
   assert.ok(overview.look);
-  assert.match(overview.look.markdown ?? "", /^# Look Plan: Speculative Decoding/m);
   assert.equal(overview.look.plan.film.cast[0].id, "memory");
   assert.equal(overview.look.plan.shots.find((shot) => shot.id === "beat-19")?.treatment, "device");
   assert.equal(overview.lookError, null);

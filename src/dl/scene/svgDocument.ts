@@ -24,12 +24,9 @@ export interface SvgDocument {
   children: SvgNode[];
 }
 
-/** Raised when an SVG source string cannot be parsed into a well-formed element tree. */
-export class SvgParseError extends Error {
-  constructor(message: string) {
-    super(`SVG_PARSE_ERROR: ${message}`);
-    this.name = "SvgParseError";
-  }
+/** The error raised when an SVG source string cannot be parsed into a well-formed element tree. */
+function parseError(message: string): Error {
+  return new Error(`SVG_PARSE_ERROR: ${message}`);
 }
 
 /** Tags whose literal character content is meaningful and must survive the round trip. */
@@ -81,7 +78,7 @@ function parseAttributes(source: string, tagName: string): Record<string, string
   const withoutPairs = source.replace(attrRegex, " ");
   const stray = withoutPairs.match(/[^\s/]+/);
   if (stray) {
-    throw new SvgParseError(
+    throw parseError(
       `Malformed attribute "${stray[0]}" on <${tagName}>: every SVG attribute must be written as name="value".`,
     );
   }
@@ -92,7 +89,7 @@ function parseAttributes(source: string, tagName: string): Record<string, string
 /** Parses an SVG source string into a typed document tree, throwing on malformed markup. */
 export function parseSvgDocument(source: string): SvgDocument {
   if (typeof source !== "string" || source.trim().length === 0) {
-    throw new SvgParseError("Source is empty.");
+    throw parseError("Source is empty.");
   }
 
   // Strip comments, XML declarations, doctypes and CDATA wrappers before tokenising.
@@ -104,7 +101,7 @@ export function parseSvgDocument(source: string): SvgDocument {
 
   const rootStart = cleaned.search(/<svg[\s>]/i);
   if (rootStart === -1) {
-    throw new SvgParseError("No root <svg> element found.");
+    throw parseError("No root <svg> element found.");
   }
 
   const tagRegex = /<\s*(\/)?\s*([A-Za-z_:][-.\w:]*)((?:"[^"]*"|'[^']*'|[^>"'])*?)(\/)?>/g;
@@ -135,10 +132,10 @@ export function parseSvgDocument(source: string): SvgDocument {
     if (isClosing) {
       const open = stack.pop();
       if (!open) {
-        throw new SvgParseError(`Unexpected closing tag </${tagName}> with no matching open tag.`);
+        throw parseError(`Unexpected closing tag </${tagName}> with no matching open tag.`);
       }
       if (open.tag !== tagName) {
-        throw new SvgParseError(
+        throw parseError(
           `Mismatched closing tag: <${open.tag}> is closed by </${tagName}>.`,
         );
       }
@@ -154,7 +151,7 @@ export function parseSvgDocument(source: string): SvgDocument {
 
     if (stack.length === 0) {
       if (tagName !== "svg") {
-        throw new SvgParseError(`Root element must be <svg>, found <${tagName}>.`);
+        throw parseError(`Root element must be <svg>, found <${tagName}>.`);
       }
       root = node;
     } else {
@@ -167,10 +164,10 @@ export function parseSvgDocument(source: string): SvgDocument {
   }
 
   if (!root) {
-    throw new SvgParseError("No root <svg> element found.");
+    throw parseError("No root <svg> element found.");
   }
   if (stack.length > 0) {
-    throw new SvgParseError(
+    throw parseError(
       `Unclosed element(s): ${stack.map((n) => `<${n.tag}>`).join(", ")}.`,
     );
   }

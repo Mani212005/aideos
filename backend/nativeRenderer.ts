@@ -5,7 +5,7 @@
  */
 
 import { environment } from "./env";
-import { REPO_ROOT as repositoryRoot } from "./paths";
+import { REPO_ROOT } from "./paths";
 
 import crypto from "node:crypto";
 import fs from "node:fs";
@@ -27,9 +27,6 @@ import { promisify } from "node:util";
 import { execFileSyncBounded, spawnSyncBounded } from "./proc";
 
 const execFileAsync = promisify(execFile);
-
-/** The repository root (this file lives in backend/). */
-export const REPO_ROOT = repositoryRoot;
 
 /** Where `cargo build --release` puts the renderer binary; `AIDEOS_RENDER_BIN` overrides it. */
 export function nativeRendererBinary(env: NodeJS.ProcessEnv = environment): string {
