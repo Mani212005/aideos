@@ -12,11 +12,15 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { environment } from "../env";
-import { agentEnvironment, installedAgents, RUN_AGENT_LABEL, RUN_AGENTS } from "./agents";
+import { agentEnvironment, installedAgents, RUN_AGENTS } from "./agents";
 import { formatRefillTime, PROBE_TIMEOUT_MS, probeAgent, redactProbeText, type ProbeOptions, type ProbeResult } from "./connectionProbes";
 import {
   AGENT_JOBS,
+  CONNECTION_LABEL,
+  INSTALL_URLS,
   SIGN_IN_COMMANDS,
+  type AgentAlternative,
+  type AgentDecision,
   type AgentId,
   type ClaudeAuthMode,
   type Connection,
@@ -26,6 +30,7 @@ import type { RunStop } from "./driver";
 import { signalTree, trackAgentStop } from "./processGroup";
 
 const CACHE_TTL_MS = 5 * 60 * 1000;
+const BLOCK_STALE_MS = 30 * 1000;
 const SIGN_IN_KILL_GRACE_MS = 1000;
 const PROBE_HARD_MARGIN_MS = 500;
 const SIGN_IN_ERROR_PATTERN = /unauthorized|invalid api key|authentication|not logged in|please run .*login/i;
@@ -35,6 +40,8 @@ const ISO_TIMESTAMP_PATTERN = /\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2})?(?:\.\d+)
 /** Persisted non-secret settings for connections. Never holds any API key, token, or email. */
 interface ConnectionsConfig {
   claudeAuthMode?: ClaudeAuthMode;
+  /** Owner's saved ticks. Omitted until the owner saves a tick for the first time (`first: true`). */
+  enabled?: Partial<Record<AgentId, boolean>>;
 }
 
 /** Injectable dependencies for ConnectionManager tests. */
@@ -46,6 +53,8 @@ export interface ConnectionManagerDeps {
   spawn?: typeof spawn;
   now?: () => string;
   nowMs?: () => number;
+  /** Saved choice from an existing .aideos/agent.json so it counts as ticked on first start. */
+  defaultTickHint?: () => AgentId | null;
 }
 
 interface ActiveSignIn {
@@ -82,6 +91,7 @@ export class ConnectionManager {
   private readonly spawnFn: typeof spawn;
   private readonly now: () => string;
   private readonly nowMs: () => number;
+  private defaultTickHint: (() => AgentId | null) | undefined;
 
   private config: ConnectionsConfig;
   private cache = new Map<AgentId, Connection>();
@@ -100,32 +110,147 @@ export class ConnectionManager {
     this.spawnFn = deps.spawn ?? spawn;
     this.now = deps.now ?? (() => new Date().toISOString());
     this.nowMs = deps.nowMs ?? (() => Date.parse(this.now()));
+    this.defaultTickHint = deps.defaultTickHint;
     this.config = this.loadConfig();
+  }
+
+  /** Wires the saved .aideos/agent.json reader without introducing an import cycle. */
+  setDefaultTickHint(hint: () => AgentId | null): void {
+    this.defaultTickHint = hint;
   }
 
   // Reads the non-secret config file; missing or malformed files fall back to defaults.
   private loadConfig(): ConnectionsConfig {
     try {
-      const raw = JSON.parse(fs.readFileSync(this.configFile, "utf8")) as { claudeAuthMode?: unknown };
+      const raw = JSON.parse(fs.readFileSync(this.configFile, "utf8")) as {
+        claudeAuthMode?: unknown;
+        enabled?: Record<string, unknown>;
+      };
+      const out: ConnectionsConfig = {};
       if (isClaudeAuthMode(raw?.claudeAuthMode)) {
-        return { claudeAuthMode: raw.claudeAuthMode };
+        out.claudeAuthMode = raw.claudeAuthMode;
       }
-      return {};
+      if (raw?.enabled && typeof raw.enabled === "object" && !Array.isArray(raw.enabled)) {
+        const enabled: Partial<Record<AgentId, boolean>> = {};
+        for (const id of RUN_AGENTS) {
+          if (typeof raw.enabled[id] === "boolean") enabled[id] = raw.enabled[id];
+        }
+        out.enabled = enabled;
+      }
+      return out;
     } catch {
       return {};
     }
   }
 
-  // Saves only the open authMode choice (never any key, token, or email).
+  // Saves only the open authMode choice and saved ticks (never any key, token, or email).
   private saveConfig(): void {
     fs.mkdirSync(path.dirname(this.configFile), { recursive: true });
     const payload: ConnectionsConfig = {
       claudeAuthMode: this.claudeAuthMode(),
+      ...(this.config.enabled !== undefined ? { enabled: this.config.enabled } : {}),
     };
     fs.writeFileSync(this.configFile, JSON.stringify(payload, null, 2) + "\n", { mode: 0o600 });
   }
 
-  /** Returns Claude's saved auth mode choice ("plan" by default). */
+  /** True until the owner has saved any tick. */
+  isFirstStart(): boolean {
+    return this.config.enabled === undefined;
+  }
+
+  // Returns the maker ticked by default on first start: the saved .aideos/agent.json choice if any, else the first connected maker.
+  private firstTickId(list?: Connection[]): AgentId | undefined {
+    const hint = this.defaultTickHint?.();
+    if (hint) return hint;
+    const items = list ?? RUN_AGENTS.map((id) => this.cache.get(id)).filter((c): c is Connection => Boolean(c));
+    return items.find((c) => !c.checking && c.state === "connected")?.id;
+  }
+
+  // Applies effective `enabled` (saved ticks, or the saved-choice hint / first connected maker on first start).
+  private withEnabled(list: Connection[]): Connection[] {
+    if (this.config.enabled !== undefined) {
+      return list.map((c) => ({ ...c, enabled: Boolean(this.config.enabled![c.id]) }));
+    }
+    const allCached = RUN_AGENTS.map((id) => list.find((c) => c.id === id) ?? this.cache.get(id)).filter((c): c is Connection => Boolean(c));
+    const defaultId = this.firstTickId(allCached);
+    return list.map((c) => ({ ...c, enabled: c.id === defaultId }));
+  }
+
+  /** First ticked and connected maker, used for every Studio task when nobody is chosen. */
+  defaultConnectedAgent(): AgentId | null {
+    const cached = RUN_AGENTS.map((id) => this.cache.get(id)).filter((c): c is Connection => Boolean(c));
+    // Nobody was looked at yet: begin now, so the next question has an answer also when no page asks for the connections.
+    if (cached.length === 0) this.snapshot();
+    const effective = this.withEnabled(cached);
+    return effective.find((c) => c.enabled && c.state === "connected")?.id ?? null;
+  }
+
+  /** True when this maker is currently cached as connected AND ticked by the owner (or first-start default). */
+  isTickedAndConnected(id: AgentId): boolean {
+    const cached = RUN_AGENTS.map((agent) => this.cache.get(agent)).filter((c): c is Connection => Boolean(c));
+    const entry = this.withEnabled(cached).find((c) => c.id === id);
+    return Boolean(entry && entry.enabled && entry.state === "connected");
+  }
+
+  // Effective ticked & connected makers as plain alternative descriptors.
+  private alternativesFrom(list: Connection[], exclude?: AgentId): AgentAlternative[] {
+    return list
+      .filter((c) => c.id !== exclude && c.enabled && c.state === "connected")
+      .map((c) => ({ id: c.id, name: CONNECTION_LABEL[c.id] }));
+  }
+
+  /**
+   * Decides which maker runs a task (waiting for bounded probes on cold start).
+   * Order: explicit ticked choice first, then pinned conversation maker (only while ticked), then first ticked and connected maker.
+   * Before blocking on an empty, signed-out, or missing state older than 30s (or past refillsAt), probes that one maker freshly.
+   * A probe timeout ("problem") never blocks an explicit or pinned choice.
+   */
+  async decideAgent(savedChoice: AgentId | null, pinnedAgent?: AgentId | null): Promise<AgentDecision> {
+    let all = await this.list();
+    let byId = new Map(all.map((c) => [c.id, c]));
+
+    const savedEntry = savedChoice ? byId.get(savedChoice) : undefined;
+    const pinnedEntry = pinnedAgent ? byId.get(pinnedAgent) : undefined;
+    const target =
+      savedEntry?.enabled ? savedChoice : pinnedEntry?.enabled ? pinnedAgent : null;
+
+    if (target) {
+      let entry = byId.get(target)!;
+      const isBlockingState =
+        entry.state === "allowance_empty" || entry.state === "sign_in_needed" || entry.state === "not_installed";
+      if (isBlockingState) {
+        const now = this.nowMs();
+        const checkedMs = Date.parse(entry.checkedAt);
+        const refillMs = entry.refillsAt ? Date.parse(entry.refillsAt) : NaN;
+        const stale =
+          !Number.isFinite(checkedMs) ||
+          now - checkedMs > BLOCK_STALE_MS ||
+          (Number.isFinite(refillMs) && refillMs <= now);
+        if (stale) {
+          entry = await this.check(target);
+          all = this.withEnabled(RUN_AGENTS.map((id) => (id === target ? entry : this.cache.get(id))).filter((c): c is Connection => Boolean(c)));
+          byId = new Map(all.map((c) => [c.id, c]));
+        }
+        if (entry.state === "allowance_empty" || entry.state === "sign_in_needed" || entry.state === "not_installed") {
+          const alternatives = this.alternativesFrom(all, target);
+          const why =
+            entry.state === "allowance_empty"
+              ? entry.message || `${CONNECTION_LABEL[target]} is out of allowance.`
+              : entry.state === "sign_in_needed"
+                ? `Sign in to ${CONNECTION_LABEL[target]} to continue.`
+                : `${CONNECTION_LABEL[target]} is not on this Mac.`;
+          return { blocked: { agent: target, state: entry.state, message: why, alternatives } };
+        }
+      }
+      // Both "connected" and "problem" (probe timeout) let the run proceed.
+      return { agent: target };
+    }
+
+    const first = all.find((c) => c.enabled && c.state === "connected");
+    return first ? { agent: first.id } : {};
+  }
+
+  /** Claude's saved auth mode choice ("plan" by default). */
   claudeAuthMode(): ClaudeAuthMode {
     return this.config.claudeAuthMode ?? "plan";
   }
@@ -133,13 +258,18 @@ export class ConnectionManager {
   // Builds a Connection object from a ProbeResult and current sign-in flag.
   private buildConnection(id: AgentId, result: ProbeResult): Connection {
     const signingIn = this.signIns.has(id);
+    const enabled = this.config.enabled !== undefined ? Boolean(this.config.enabled[id]) : this.firstTickId() === id;
     return {
       id,
-      name: RUN_AGENT_LABEL[id],
+      name: CONNECTION_LABEL[id],
       state: result.state,
       ...(result.message ? { message: redactProbeText(result.message) } : {}),
       ...(result.refillsAt ? { refillsAt: result.refillsAt } : {}),
+      ...(result.allowance ? { allowance: result.allowance } : {}),
       ...(signingIn ? { signingIn: true } : {}),
+      ...(id === "opencode" ? { signIn: false as const } : {}),
+      enabled,
+      installUrl: INSTALL_URLS[id],
       ...(id === "claude" ? { authMode: result.authMode ?? this.claudeAuthMode() } : {}),
       models: result.models,
       can: [...AGENT_JOBS[id]],
@@ -147,11 +277,24 @@ export class ConnectionManager {
     };
   }
 
+  // Builds a quiet "Looking..." placeholder while an uncached probe runs in the background.
+  private checkingPlaceholder(id: AgentId): Connection {
+    return {
+      ...this.buildConnection(id, {
+        state: "connected",
+        message: `Looking at ${CONNECTION_LABEL[id]}...`,
+        models: [],
+        ...(id === "claude" ? { authMode: this.claudeAuthMode() } : {}),
+      }),
+      checking: true,
+    };
+  }
+
   // Builds a minimal placeholder connection before a first probe finishes.
   private placeholder(id: AgentId): Connection {
     return this.buildConnection(id, {
       state: "problem",
-      message: `Checking ${RUN_AGENT_LABEL[id]}...`,
+      message: `Checking ${CONNECTION_LABEL[id]}...`,
       models: [],
       ...(id === "claude" ? { authMode: this.claudeAuthMode() } : {}),
     });
@@ -186,7 +329,7 @@ export class ConnectionManager {
             timer = setTimeout(() => {
               resolve({
                 state: "problem",
-                message: `${RUN_AGENT_LABEL[id]} did not answer in time.`,
+                message: `${CONNECTION_LABEL[id]} did not answer in time.`,
                 ...(id === "claude" ? { authMode: this.claudeAuthMode() } : {}),
                 models: this.cache.get(id)?.models ?? [],
               });
@@ -238,6 +381,20 @@ export class ConnectionManager {
     }
   }
 
+  /** Non-blocking view for GET /api/connections: starts uncached/stale probes in background and marks uncached ones `checking: true`. */
+  snapshot(): Connection[] {
+    const items = RUN_AGENTS.map((id) => {
+      const cached = this.cache.get(id);
+      if (cached) {
+        this.maybeRefreshInBackground(id, cached);
+        return this.signIns.has(id) ? { ...cached, signingIn: true } : cached;
+      }
+      if (!this.inFlight.has(id)) void this.runProbe(id, false);
+      return this.checkingPlaceholder(id);
+    });
+    return this.withEnabled(items);
+  }
+
   /** Returns all four connections, probing uncached makers in parallel and refreshing stale entries in the background. */
   async list(): Promise<Connection[]> {
     const tasks = RUN_AGENTS.map((id) => {
@@ -248,12 +405,30 @@ export class ConnectionManager {
       }
       return this.runProbe(id, false);
     });
-    return Promise.all(tasks);
+    return this.withEnabled(await Promise.all(tasks));
+  }
+
+  /** Saves the owner's tick for one maker (seeding the other defaults on first save so toggling one never flips another). */
+  async setEnabled(id: AgentId, enabled: boolean): Promise<Connection> {
+    if (this.config.enabled === undefined) {
+      const current = await this.list();
+      const seeded: Partial<Record<AgentId, boolean>> = {};
+      for (const item of current) seeded[item.id] = item.enabled;
+      this.config = { ...this.config, enabled: seeded };
+    }
+    this.config = { ...this.config, enabled: { ...this.config.enabled, [id]: enabled } };
+    this.saveConfig();
+    const base = this.cache.get(id) ?? (await this.runProbe(id, false));
+    const next: Connection = { ...base, enabled };
+    this.cache.set(id, next);
+    return next;
   }
 
   /** Re-probes one maker (forcing a fresh Claude model list) and updates the cache. */
   async check(id: AgentId): Promise<Connection> {
-    return this.runProbe(id, id === "claude", true);
+    const result = await this.runProbe(id, id === "claude", true);
+    const full = RUN_AGENTS.map((agent) => (agent === id ? result : this.cache.get(agent))).filter((c): c is Connection => Boolean(c));
+    return this.withEnabled(full).find((c) => c.id === id)!;
   }
 
   /** Saves Claude's open authMode choice ("plan" or "key") and always runs a fresh probe with the new mode. */
@@ -375,7 +550,7 @@ export class ConnectionManager {
       const next: Connection = {
         ...current,
         state: "sign_in_needed",
-        message: `Sign in to ${RUN_AGENT_LABEL[id]} to continue.`,
+        message: `Sign in to ${CONNECTION_LABEL[id]} to continue.`,
         checkedAt: this.now(),
       };
       delete next.refillsAt;
