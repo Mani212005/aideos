@@ -158,7 +158,6 @@ export function checkLookPlan(plan: unknown, filmId: string = "unnamed", context
     }
   }
 
-  // 1. Check cast uniqueness
   const castIds = new Set<string>();
   for (const item of look.film.cast) {
     if (castIds.has(item.id)) {

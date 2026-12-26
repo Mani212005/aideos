@@ -40,7 +40,6 @@ export interface PreflightDeps {
   run: (command: string, args: string[], timeoutMs: number) => ProcResult;
 }
 
-// Resolves a command on PATH.
 function realWhich(command: string): string | null {
   for (const dir of (environment.PATH ?? "").split(path.delimiter)) {
     if (!dir) continue;
