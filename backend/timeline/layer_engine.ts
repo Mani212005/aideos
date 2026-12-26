@@ -13,6 +13,7 @@
  */
 
 import { DEFAULT_FPS } from "../../src/dl/defaults";
+import { CONVERTED_LAYER_IDS, defaultOnDemandLayer } from "../../src/dl/convertFilm";
 
 import type { LayeredFilm, Layer, Clip } from "../../src/dl/layeredSchema";
 import {
@@ -46,7 +47,7 @@ export interface MediaAssetInput {
 }
 
 /** Round a seconds value to millisecond precision so stored positions stay comparable. */
-function round3(value: number): number {
+export function round3(value: number): number {
   return Number(value.toFixed(3));
 }
 
@@ -202,15 +203,7 @@ export function importMediaAssetToLayeredFilm(
     let videoLayer =
       explicitLayer ?? newLayers.find((l) => l.id === "layer-video" || l.label.toLowerCase().includes("video"));
     if (!videoLayer) {
-      videoLayer = {
-        id: "layer-video",
-        number: 15,
-        label: "Video Footage",
-        locked: false,
-        hidden: false,
-        muted: false,
-        height: 72,
-      };
+      videoLayer = defaultOnDemandLayer(CONVERTED_LAYER_IDS.video);
       appendLayer(videoLayer, "Create video layer");
     }
 
@@ -219,15 +212,7 @@ export function importMediaAssetToLayeredFilm(
     // instead of honoring the position the user dropped it at.
     let audioLayer = newLayers.find((l) => l.id === "layer-audio-footage");
     if (!audioLayer) {
-      audioLayer = {
-        id: "layer-audio-footage",
-        number: 5,
-        label: "Footage Audio",
-        locked: false,
-        hidden: false,
-        muted: false,
-        height: 48,
-      };
+      audioLayer = defaultOnDemandLayer(CONVERTED_LAYER_IDS.footage);
       appendLayer(audioLayer, "Create footage audio layer");
     }
 
