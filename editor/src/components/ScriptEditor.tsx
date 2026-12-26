@@ -512,13 +512,7 @@ export function ScriptEditor({
     if (res.status === 404) return;
     const data = (await readResponseJson(res)) as (NarrationState & { ok?: boolean; error?: string }) | null;
     if (!res.ok || !data) throw new Error(data?.error || `Narration request failed (${res.status})`);
-    setNarration({
-      revision: data.revision,
-      entries: data.entries,
-      lines: data.lines,
-      projectVoice: data.projectVoice ?? null,
-      voiceService: data.voiceService ?? null,
-    });
+    setNarration(data);
     if (
       !userPickedVoiceRef.current &&
       !filmRef.current.voiceover?.voice &&

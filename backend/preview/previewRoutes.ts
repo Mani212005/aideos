@@ -212,13 +212,10 @@ export function handlePreviewRoute(req: IncomingMessage, res: ServerResponse, ur
       deps.sendJson(res, 400, { error: "Expected the audio key of an open session" });
       return true;
     }
-    const cinemaApi = cinema();
-    if (cinemaApi.hasAudio(key)) {
-      const file = cinemaApi.audio(key);
-      if (file) {
-        deps.serveFile(req, res, file);
-        return true;
-      }
+    const file = cinema().audio(key);
+    if (file) {
+      deps.serveFile(req, res, file);
+      return true;
     }
     void engine()
       .audio(key)
