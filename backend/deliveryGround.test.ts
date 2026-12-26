@@ -82,15 +82,9 @@ test("owner decision 2026-11-28: a film on a textured plate has its own ground a
 });
 
 test("owner decision 2026-11-28: a design that names no background builds on the default canvas, and delivery refuses it", (t) => {
-  const file = path.join(resolvePackageDir(SLUG), "design", "design.json");
-  const original = fs.readFileSync(file, "utf8");
-  t.after(() => {
-    fs.writeFileSync(file, original);
-    buildDesign(SLUG, "hand-built");
+  editDesign(t, (design) => {
+    delete design.background;
   });
-  const design = JSON.parse(original);
-  delete design.background;
-  fs.writeFileSync(file, `${JSON.stringify(design, null, 2)}\n`);
   assert.equal(buildDesign(SLUG, "hand-built").state, "passed", "the design build is not where the ground is enforced");
   const film = scored(readFilm(SLUG)!);
   assert.match(sceneOf(film).background.svgSource ?? "", /\/visuals\/canvas\.svg$/);

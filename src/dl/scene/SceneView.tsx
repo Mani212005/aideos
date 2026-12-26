@@ -97,8 +97,9 @@ export const SceneView: React.FC<SceneViewProps> = ({
     const transform = `translate(${tr.x}, ${tr.y}) scale(${tr.scale}) rotate(${tr.rotation})`;
     const rasterUrl = entity.raster ? rasterUrls?.[entity.raster.src] : undefined;
 
-    if (entity.raster && rasterUrl) {
-      // A picture is one image element: the asset transform places it, its clips move, scale, turn and fade it.
+    // A picture is one image element: the asset transform places it, its clips move, scale, turn and fade it.
+    const nodes = rasterUrl ? rasterDocument(entity, rasterUrl) : doc?.children;
+    if (nodes) {
       return (
         <g
           key={entity.entityId}
@@ -106,23 +107,7 @@ export const SceneView: React.FC<SceneViewProps> = ({
           transform={transform}
           opacity={tr.opacity}
         >
-          {renderSvgNodes(rasterDocument(entity, rasterUrl), {
-            instanceId: entity.entityId,
-            elementStates: entity.elementStates ?? {},
-          })}
-        </g>
-      );
-    }
-
-    if (doc) {
-      return (
-        <g
-          key={entity.entityId}
-          id={`entity-${entity.entityId}`}
-          transform={transform}
-          opacity={tr.opacity}
-        >
-          {renderSvgNodes(doc.children, {
+          {renderSvgNodes(nodes, {
             instanceId: entity.entityId,
             elementStates: entity.elementStates ?? {},
           })}

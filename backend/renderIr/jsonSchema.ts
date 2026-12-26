@@ -107,88 +107,58 @@ export function renderIrJsonSchemaEffectsText(): string {
   return `${JSON.stringify(renderIrJsonSchemaEffects(), null, 2)}\n`;
 }
 
+/** The canonical text of one Render IR version's JSON Schema, built from its zod schema with the version's id and title. */
+function versionSchemaText(schema: z.ZodType, version: number, name: string): string {
+  const json = z.toJSONSchema(schema, { target: "draft-2020-12", io: "input", unrepresentable: "throw" }) as Record<string, unknown>;
+  return `${JSON.stringify({ ...json, $id: `urn:aideos:schema:render:${version}`, title: `${name} (Render IR)` }, null, 2)}\n`;
+}
+
 /** The committed `/7` schema file, shared with the Rust crate. */
 export const RENDER_IR_SCHEMA_V7_PATH = path.resolve(__dirname, "../../native/aideos-render-ir/schema/aideos.render.7.schema.json");
 
-/** Builds the JSON Schema of the `/7` Render IR from the zod source of truth. */
-export function renderIrJsonSchemaV7(): Record<string, unknown> {
-  const schema = z.toJSONSchema(renderIrSchemaV7, { target: "draft-2020-12", io: "input", unrepresentable: "throw" }) as Record<string, unknown>;
-  return { ...schema, $id: "urn:aideos:schema:render:7", title: `${RENDER_IR_VERSION_7} (Render IR)` };
-}
-
 /** The canonical text of the `/7` schema file: two-space JSON with a trailing newline. */
 export function renderIrJsonSchemaV7Text(): string {
-  return `${JSON.stringify(renderIrJsonSchemaV7(), null, 2)}\n`;
+  return versionSchemaText(renderIrSchemaV7, 7, RENDER_IR_VERSION_7);
 }
 
 /** The committed `/8` schema file, shared with the Rust crate. */
 export const RENDER_IR_SCHEMA_V8_PATH = path.resolve(__dirname, "../../native/aideos-render-ir/schema/aideos.render.8.schema.json");
 
-/** Builds the JSON Schema of the `/8` Render IR from the zod source of truth. */
-export function renderIrJsonSchemaV8(): Record<string, unknown> {
-  const schema = z.toJSONSchema(renderIrSchemaV8, { target: "draft-2020-12", io: "input", unrepresentable: "throw" }) as Record<string, unknown>;
-  return { ...schema, $id: "urn:aideos:schema:render:8", title: `${RENDER_IR_VERSION_8} (Render IR)` };
-}
-
 /** The canonical text of the `/8` schema file: two-space JSON with a trailing newline. */
 export function renderIrJsonSchemaV8Text(): string {
-  return `${JSON.stringify(renderIrJsonSchemaV8(), null, 2)}\n`;
+  return versionSchemaText(renderIrSchemaV8, 8, RENDER_IR_VERSION_8);
 }
 
 /** The committed `/9` schema file, shared with the Rust crate. */
 export const RENDER_IR_SCHEMA_V9_PATH = path.resolve(__dirname, "../../native/aideos-render-ir/schema/aideos.render.9.schema.json");
 
-/** Builds the JSON Schema of the `/9` Render IR from the zod source of truth. */
-export function renderIrJsonSchemaV9(): Record<string, unknown> {
-  const schema = z.toJSONSchema(renderIrSchemaV9, { target: "draft-2020-12", io: "input", unrepresentable: "throw" }) as Record<string, unknown>;
-  return { ...schema, $id: "urn:aideos:schema:render:9", title: `${RENDER_IR_VERSION_9} (Render IR)` };
-}
-
 /** The canonical text of the `/9` schema file: two-space JSON with a trailing newline. */
 export function renderIrJsonSchemaV9Text(): string {
-  return `${JSON.stringify(renderIrJsonSchemaV9(), null, 2)}\n`;
+  return versionSchemaText(renderIrSchemaV9, 9, RENDER_IR_VERSION_9);
 }
 
 /** The committed `/10` schema file, shared with the Rust crate. */
 export const RENDER_IR_SCHEMA_V10_PATH = path.resolve(__dirname, "../../native/aideos-render-ir/schema/aideos.render.10.schema.json");
 
-/** Builds the JSON Schema of the `/10` Render IR from the zod source of truth. */
-export function renderIrJsonSchemaV10(): Record<string, unknown> {
-  const schema = z.toJSONSchema(renderIrSchemaV10, { target: "draft-2020-12", io: "input", unrepresentable: "throw" }) as Record<string, unknown>;
-  return { ...schema, $id: "urn:aideos:schema:render:10", title: `${RENDER_IR_VERSION_10} (Render IR)` };
-}
-
 /** The canonical text of the `/10` schema file: two-space JSON with a trailing newline. */
 export function renderIrJsonSchemaV10Text(): string {
-  return `${JSON.stringify(renderIrJsonSchemaV10(), null, 2)}\n`;
+  return versionSchemaText(renderIrSchemaV10, 10, RENDER_IR_VERSION_10);
 }
 
 /** The committed `/11` schema file, shared with the Rust crate. */
 export const RENDER_IR_SCHEMA_V11_PATH = path.resolve(__dirname, "../../native/aideos-render-ir/schema/aideos.render.11.schema.json");
 
-/** Builds the JSON Schema of the `/11` Render IR from the zod source of truth. */
-export function renderIrJsonSchemaV11(): Record<string, unknown> {
-  const schema = z.toJSONSchema(renderIrSchemaV11, { target: "draft-2020-12", io: "input", unrepresentable: "throw" }) as Record<string, unknown>;
-  return { ...schema, $id: "urn:aideos:schema:render:11", title: `${RENDER_IR_VERSION_11} (Render IR)` };
-}
-
 /** The canonical text of the `/11` schema file: two-space JSON with a trailing newline. */
 export function renderIrJsonSchemaV11Text(): string {
-  return `${JSON.stringify(renderIrJsonSchemaV11(), null, 2)}\n`;
+  return versionSchemaText(renderIrSchemaV11, 11, RENDER_IR_VERSION_11);
 }
 
 /** The committed `/12` schema file, shared with the Rust crate. */
 export const RENDER_IR_SCHEMA_V12_PATH = path.resolve(__dirname, "../../native/aideos-render-ir/schema/aideos.render.12.schema.json");
 
-/** Builds the JSON Schema of the `/12` Render IR from the zod source of truth. */
-export function renderIrJsonSchemaV12(): Record<string, unknown> {
-  const schema = z.toJSONSchema(renderIrSchemaV12, { target: "draft-2020-12", io: "input", unrepresentable: "throw" }) as Record<string, unknown>;
-  return { ...schema, $id: "urn:aideos:schema:render:12", title: `${RENDER_IR_VERSION_12} (Render IR)` };
-}
-
 /** The canonical text of the `/12` schema file: two-space JSON with a trailing newline. */
 export function renderIrJsonSchemaV12Text(): string {
-  return `${JSON.stringify(renderIrJsonSchemaV12(), null, 2)}\n`;
+  return versionSchemaText(renderIrSchemaV12, 12, RENDER_IR_VERSION_12);
 }
 
 /** The committed `/13` schema file, shared with the Rust crate. */
