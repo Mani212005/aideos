@@ -73,7 +73,7 @@ function withSandbox(channel: Channel, fn: (box: Sandbox) => void): void {
   }
 }
 
-// Runs the launcher to its end. Without a terminal behind it a question would end the run, so none can hide.
+// Runs the launcher to its end.
 function launch(box: Sandbox, args: string[] = [], extraEnv: NodeJS.ProcessEnv = {}) {
   return spawnSync("bash", [path.join(box.project, "bin/aideos"), ...args], { cwd: box.project, encoding: "utf8", env: { ...box.env, ...extraEnv }, input: "", timeout: 30000 });
 }
