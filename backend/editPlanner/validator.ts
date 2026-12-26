@@ -4,7 +4,7 @@
  * referenced entity integrity, and a dry-run simulation against validateLayeredFilm.
  * Enforces the "add the rule to the validator, not just the prompt" principle.
  * Inputs and outputs: EditProgram and LayeredFilm -> semantic validation result and diagnostics.
- * Used by: backend/editPlanner/index.ts.
+ * Used by: backend/mcp/editTools.ts.
  */
 
 import { DEFAULT_FPS } from "../../src/dl/defaults";

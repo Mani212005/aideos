@@ -15,7 +15,7 @@ import "../testSupport/fixtureVideosDir";
 import { VISION_QUESTIONS, YOU_DECIDE } from "../../src/vision";
 import { initChannelProfile } from "../channels/store";
 import { environment } from "../env";
-import { filmContext } from "../filmContext";
+import { filmContextText } from "../filmContext";
 import { runDirector } from "../pipeline/director";
 import { packageDir } from "../pipeline/filmStore";
 import { runProduction } from "../pipeline/run";
@@ -67,7 +67,7 @@ test("the owner may leave a choice to the agent, except the channel and the voic
   saveVision(slug, { ...LEFT_TO_AGENT, channel: "story-lab", voice: "own-recording" }, "an agent");
   saveVision(slug, { music: "slow piano" }, "an agent");
   assert.equal(readVision(slug)?.answers.channel, "story-lab", "changing one answer lost another");
-  assert.match(filmContext(slug), /slow piano/, "agents are not told the answer");
+  assert.match(filmContextText(slug), /slow piano/, "agents are not told the answer");
 });
 
 test("a run cannot use another voice than the one the owner chose", () => {
@@ -96,5 +96,5 @@ test("a film made before the vision step still runs without one", () => {
   fs.mkdirSync(packageDir(slug), { recursive: true });
   fs.writeFileSync(path.join(packageDir(slug), "film.json"), "{}");
   assert.equal(requireVision(slug), undefined);
-  assert.equal(filmContext(slug), "");
+  assert.equal(filmContextText(slug), "");
 });
