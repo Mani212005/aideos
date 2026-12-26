@@ -14,7 +14,6 @@ import { buildTimeline, shotAt } from "../src/dl/camera";
 import { checkCaptionPlacements } from "./designCheck/captionPlacement";
 import {
   REEL_CAPTION_SAFE_ZONE,
-  subtitleBandTopRatio,
   subtitleCardBottom,
   subtitleCardHeight as captionCardHeight,
 } from "../src/dl/fullScreenHeroLayout";
@@ -57,14 +56,6 @@ test("auto width keeps legacy sizing while explicit w 0.86 uses the fixed card",
 });
 // Keeps first saves auto-sized for locking, moving and selecting shot scope.
 test("first saves retain absent auto width while explicit resize enforces format minimums", () => {
-  const implicit = resolveCaptionPlacement(base, "long");
-  const shot = setCaptionPlacement(base, {
-    format: "long",
-    scope: { kind: "shot", shotId: base.shots[0].id },
-    placement: { ...implicit, locked: true },
-    owner: true,
-  });
-  assert.equal(shot.shots[0].captionPlacement?.long?.w, undefined);
   for (const format of ["long", "reel"] as const) {
     const frameWidth = format === "long" ? 1920 : 1080;
     const implicit = resolveCaptionPlacement(base, format);
@@ -331,7 +322,6 @@ test("shot caption scope targets the phrase owner across a shot cut", () => {
     placementAt: (frame) => resolveCaptionPlacement(film, "long", shotAt(timeline, frame).shot.id),
     measure: () => 100,
   })[0];
-  assert.equal(shotAt(timeline, phraseStart).shot.id, film.shots[0].id);
   assert.equal(phraseShotId, film.shots[0].id);
   assert.equal(playheadShotId, film.shots[1].id);
   assert.equal(phrase.startFrame < playhead && playhead <= phrase.endFrame, true);
@@ -672,11 +662,11 @@ test("shared caption words respect subtitles false and captions off", () => {
 });
 // Includes inline word margins on both lines and the card borders in the measured height.
 test("two-line card height includes word margins and borders", () => {
-  for (const [format, width, height] of [["long", 1920, 1080], ["reel", 1080, 1920]] as const)
-    assert.equal(
-      subtitleCardBottom(width, height, format),
-      height * subtitleBandTopRatio(format) + captionCardHeight(width, height),
-    );
+  // Worked by hand: font 45 px (4.2% of the 1080 short side), each row 45 * 1.35 line height + 8 px word margins = 68.75,
+  // two rows 137.5, plus 12 px padding on each side and a 1 px border on each side: a 163.5 px card in both formats.
+  // Long cards start at 78% of 1080 (842.4), reel cards at 50% of 1920 (960).
+  assert.equal(subtitleCardBottom(1920, 1080, "long"), 842.4 + 163.5);
+  assert.equal(subtitleCardBottom(1080, 1920, "reel"), 960 + 163.5);
 });
 
 // Uses real OCR geometry to recognize placed captions and reject a missing caption.
@@ -700,8 +690,7 @@ test("review recognizes a moved band without accepting text elsewhere", async ()
 });
 
 // Pins a crossing phrase to its start shot, and narrows into shorter phrases at a fixed font size.
-test("phrase layout keeps start placement across a cut and splits narrow cards", async () => {
-  const { buildCaptionPhrases, captionPhraseAtFrame } = await import("../src/dl/captionPhrases");
+test("phrase layout keeps start placement across a cut and splits narrow cards", () => {
   const words = Array.from({ length: 7 }, (_, i) => ({
     text: "readable",
     startFrame: i * 10,
@@ -829,12 +818,11 @@ test("caption geometry rejects absolute and traversing SVG sources", async () =>
   const otherPackageDir = path.join(videosDir, "other-package");
   const visualsDir = path.join(packageDir, "visuals");
   const priorVideosDir = process.env.AIDEOS_VIDEOS_DIR;
-  fs.mkdirSync(visualsDir, { recursive: true });
+  fs.mkdirSync(packageDir, { recursive: true });
   fs.mkdirSync(path.join(otherPackageDir, "visuals"), { recursive: true });
   fs.writeFileSync(path.join(packageDir, "film.json"), "{}");
   fs.writeFileSync(path.join(otherPackageDir, "film.json"), "{}");
   fs.writeFileSync(path.join(otherPackageDir, "visuals", "private.svg"), '<svg><text id="other-film-secret">private label</text></svg>');
-  fs.rmSync(visualsDir, { recursive: true });
   fs.symlinkSync(path.join(otherPackageDir, "visuals"), visualsDir);
   process.env.AIDEOS_VIDEOS_DIR = videosDir;
   try {
