@@ -152,6 +152,25 @@ function parseStageStderr(stderrText: string): { shaderCompileMs: number; atlasU
   return { shaderCompileMs, atlasUploadMs, frameMs };
 }
 
+// The metrics of one Metal render: the binary's compile cost, the stage's own timings from its stderr and the render's wall time.
+function metalMetrics(bin: MetalBinaryInfo, stderrText: string, frameCount: number, totalRenderMs: number): RenderStageMetrics {
+  const parsed = parseStageStderr(stderrText);
+  return {
+    backend: "metal",
+    rendererVersion: bin.version,
+    binaryCompiled: bin.compiled,
+    coldCompileMs: Number(bin.compileMs.toFixed(3)),
+    shaderCompileMs: parsed.shaderCompileMs,
+    atlasUploadMs: parsed.atlasUploadMs,
+    frameCount,
+    totalRenderMs: Number(totalRenderMs.toFixed(3)),
+    exportFps: totalRenderMs > 0 ? Number(((frameCount * 1000) / totalRenderMs).toFixed(2)) : 0,
+    frameMs: parsed.frameMs,
+    warmSeekP50Ms: percentile(parsed.frameMs, 0.5),
+    warmSeekP95Ms: percentile(parsed.frameMs, 0.95),
+  };
+}
+
 // Generate only the next requested software frame so long encodes respect FFmpeg backpressure.
 function softwareFrames(frames: readonly PackedFrame[], options: RenderStageOptions) {
   const t0 = performance.now();
@@ -252,25 +271,7 @@ export async function renderFrames(
       for (let i = 0; i < frames.length; i++) {
         rgbaFrames.push(Buffer.from(combined.subarray(i * frameBytes, (i + 1) * frameBytes)));
       }
-      const totalRenderMs = performance.now() - tStart;
-      const parsed = parseStageStderr(stderrText);
-      resolve({
-        rgbaFrames,
-        metrics: {
-          backend: "metal",
-          rendererVersion: bin.version,
-          binaryCompiled: bin.compiled,
-          coldCompileMs: Number(bin.compileMs.toFixed(3)),
-          shaderCompileMs: parsed.shaderCompileMs,
-          atlasUploadMs: parsed.atlasUploadMs,
-          frameCount: frames.length,
-          totalRenderMs: Number(totalRenderMs.toFixed(3)),
-          exportFps: totalRenderMs > 0 ? Number(((frames.length * 1000) / totalRenderMs).toFixed(2)) : 0,
-          frameMs: parsed.frameMs,
-          warmSeekP50Ms: percentile(parsed.frameMs, 0.5),
-          warmSeekP95Ms: percentile(parsed.frameMs, 0.95),
-        },
-      });
+      resolve({ rgbaFrames, metrics: metalMetrics(bin, stderrText, frames.length, performance.now() - tStart) });
     });
 
     for (const f of frames) {
@@ -388,22 +389,7 @@ export async function renderFramesToMp4(
         return;
       }
       settled = true;
-      const totalRenderMs = performance.now() - tStart;
-      const parsed = parseStageStderr(stageStderr);
-      resolve({
-        backend: "metal",
-        rendererVersion: bin.version,
-        binaryCompiled: bin.compiled,
-        coldCompileMs: Number(bin.compileMs.toFixed(3)),
-        shaderCompileMs: parsed.shaderCompileMs,
-        atlasUploadMs: parsed.atlasUploadMs,
-        frameCount: frames.length,
-        totalRenderMs: Number(totalRenderMs.toFixed(3)),
-        exportFps: totalRenderMs > 0 ? Number(((frames.length * 1000) / totalRenderMs).toFixed(2)) : 0,
-        frameMs: parsed.frameMs,
-        warmSeekP50Ms: percentile(parsed.frameMs, 0.5),
-        warmSeekP95Ms: percentile(parsed.frameMs, 0.95),
-      });
+      resolve(metalMetrics(bin, stageStderr, frames.length, performance.now() - tStart));
     };
 
     stageProc.stdout.pipe(ffProc.stdin);
