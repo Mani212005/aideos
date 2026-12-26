@@ -12,6 +12,7 @@ import { resolvePackageDir } from "../videoPackageLoader";
 import { assetFiles, type AssetRecord } from "./schema";
 import { headEntry, readRightsLog, rendersRights, type RightsClass, type RightsEntry, type RightsLog } from "./rights";
 import { readAsset } from "./store";
+import { currentVision, needsFacesConsent } from "./vision";
 
 /** One place in a film that names a user asset. */
 export interface AssetUse {
@@ -190,8 +191,8 @@ function assessAsset(slug: string, assetId: string, uses: AssetUse[], logs: Map<
   if (masterSha !== record.master.sha256) {
     return refuse("changed", `Asset ${name} is used in ${places} but its working copy ${files.master} ${masterSha === null ? "is missing" : "differs from the sha256 in its record"}, so the file that would render is not the file that was cleared. Add the original again or take it out of the film.`, withRights);
   }
-  if (record.vision && record.vision.assetSha256 === record.sha256 && record.vision.faces > 0 && !(record.facesConsent && record.facesConsent.sha256 === record.sha256)) {
-    const faces = record.vision.faces;
+  if (needsFacesConsent(record)) {
+    const faces = currentVision(record)?.faces ?? 0;
     return refuse("faces-consent", `Asset ${name} is used in ${places} but its previews show ${faces} ${faces === 1 ? "face" : "faces"}, and no consent note is recorded. Write one (that the people shown agreed to be in this film, or that the face is your own) with: aideos assets consent ${slug} ${assetId} --note "<note>", or in the Studio under Your clips, or take it out of the film.`, withRights);
   }
   return { assetId, slug, record, state, entry, uses, refusal: null };

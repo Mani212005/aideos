@@ -13,6 +13,7 @@ import { z } from "zod";
 import { AssetRefusal } from "./limits";
 import { assetIdSchema, GREEN_BASES, singleLine, type AssetRecord } from "./schema";
 import { readAsset, updateAssetRecord } from "./store";
+import { currentFacesConsent } from "./vision";
 
 /** The schema tag every rights log line carries. */
 export const RIGHTS_ENTRY_SCHEMA = "aideos.rights-entry/1";
@@ -266,7 +267,7 @@ export function recordFacesConsent(pkg: string, assetId: string, note: string, b
   const who = singleLine(64).safeParse((by ?? defaultDeclarer()).trim());
   if (!who.success) throw new AssetRefusal("bad-rights", "the name of who writes the note must be one line of 1 to 64 characters");
   return updateAssetRecord(pkg, assetId, (record) => {
-    if (record.facesConsent && record.facesConsent.sha256 === record.sha256 && record.facesConsent.note === text.data) return null;
+    if (currentFacesConsent(record)?.note === text.data) return null;
     return { ...record, facesConsent: { note: text.data, by: who.data, at: now().toISOString(), sha256: record.sha256 } };
   });
 }

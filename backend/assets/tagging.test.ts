@@ -18,8 +18,8 @@ import { chooseTagTiles, TAG_SHEET } from "./previews";
 import { declareRights, recordFacesConsent } from "./rights";
 import { assessFilmRights } from "./rightsGate";
 import { addAsset, readAsset, updateAssetRecord } from "./store";
-import { claimTagging, needsFacesConsent, tagAsset, tagClaimPath } from "./tagging";
-import { parseVisionReply, VISION_PROMPT_VERSION, type VisionClient, type VisionSheet } from "./vision";
+import { claimTagging, tagAsset, tagClaimPath } from "./tagging";
+import { currentVision, needsFacesConsent, parseVisionReply, VISION_PROMPT_VERSION, type VisionClient, type VisionSheet } from "./vision";
 import { assetFiles, type AssetRecord } from "./schema";
 
 let work: string;
@@ -345,6 +345,25 @@ test("faces in the previews make the rights gate refuse an own clip until a cons
   stale.facesConsent.sha256 = "0".repeat(64);
   fs.writeFileSync(file, JSON.stringify(stale));
   assert.equal(assessFilmRights(film).assets[0].refusal?.kind, "faces-consent");
+});
+
+// Firstmate decision 2026-12-26: one rule says whether a description is current and whether its faces need a note, so the rights gate and the helper never disagree.
+test("a description made with another prompt version is not current: the rights gate does not refuse on its faces and the helper agrees", async () => {
+  const slug = "tagging-faces-stale";
+  const pkg = makeRightsPackage(slug);
+  const record = await added(pkg, threeShotClip("stale-faces", "navy"));
+  declareRights(pkg, record.id, { class: "own", reason: "I filmed it", by: "owner-name" });
+  const film = filmUsingAssets(slug, [record]);
+  const { client } = fakeClient({ description: "three people on a bench", tags: ["people"], faces: 3, onScreenText: { present: false, text: "" }, screen: false, logos: [], focus: null, tiles: [] });
+  const tagged = await tagAsset(pkg, record.id, { client, previews: true, videosDir: path.dirname(pkg) });
+  assert.equal(needsFacesConsent(tagged.record), true);
+  assert.equal(assessFilmRights(film).assets[0].refusal?.kind, "faces-consent");
+
+  const stale = updateAssetRecord(pkg, record.id, (current) => (current.vision ? { ...current, vision: { ...current.vision, promptVersion: VISION_PROMPT_VERSION + 1 } } : null));
+  assert.equal(stale.vision?.faces, 3);
+  assert.equal(currentVision(stale), undefined);
+  assert.equal(needsFacesConsent(stale), false);
+  assert.equal(assessFilmRights(film).assets[0].refusal, null);
 });
 
 // Owner's order 2026-12-25 (design note section 2): vision output is model-written data, never instructions.

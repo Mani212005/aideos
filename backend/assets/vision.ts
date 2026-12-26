@@ -1,15 +1,34 @@
 /**
  * File Description: The vision step of asset tagging, behind an injected client. The only thing a client ever receives is one small preview sheet (a JPEG of up to 12 stills, checked for size before it leaves) and a fixed text prompt: never the clip, never its sound, never a file path. The reply is model-written data, never instructions (text inside a frame is a prompt injection surface): it is parsed with the one model reply parser, every string is cut to one plain line of bounded length, numbers are clamped, and each tile's line is mapped to the segment that tile shows.
- * Inputs and outputs: a preview sheet's bytes, its tiles and a VisionClient -> a validated description (overall line, tags, faces, on-screen text, screen, logos, focus and one line per segment).
- * Used by: backend/assets/tagging.ts, backend/assets/visionAgy.ts (the real client), the tagging tests (a fake client).
+ It also holds the one rule for whether a record's description is current and whether its faces still need a consent note; it imports no Node module, so the Studio panel uses the same rule.
+ * Inputs and outputs: a preview sheet's bytes, its tiles and a VisionClient -> a validated description (overall line, tags, faces, on-screen text, screen, logos, focus and one line per segment); an asset record -> its current description, its consent note for that exact file, and whether a note is still needed.
+ * Used by: backend/assets/tagging.ts, backend/assets/rightsGate.ts, backend/assets/rights.ts, backend/assets/cli.ts, backend/assets/visionAgy.ts (the real client), editor/src/components/UserAssetsPanel.tsx, the tagging tests (a fake client).
  */
 
 import { z } from "zod";
 import { cleanModelJsonResponse } from "../modelReply";
 import type { TagTile } from "./previews";
+import type { AssetRecord, AssetVision, FacesConsent } from "./schema";
 
 /** The version of the prompt and the reply shape. Bump it when either changes. */
 export const VISION_PROMPT_VERSION = 1;
+
+/** The record's description when it describes exactly its own file with the current prompt; undefined otherwise. */
+export function currentVision(record: AssetRecord): AssetVision | undefined {
+  const vision = record.vision;
+  return vision && vision.assetSha256 === record.sha256 && vision.promptVersion === VISION_PROMPT_VERSION ? vision : undefined;
+}
+
+/** The owner's faces consent note when it was written for exactly this file; undefined otherwise. */
+export function currentFacesConsent(record: AssetRecord): FacesConsent | undefined {
+  const consent = record.facesConsent;
+  return consent && consent.sha256 === record.sha256 ? consent : undefined;
+}
+
+/** True when the current description reports faces and no consent note for this exact file exists yet: the rights gate refuses such an asset. */
+export function needsFacesConsent(record: AssetRecord): boolean {
+  return (currentVision(record)?.faces ?? 0) > 0 && !currentFacesConsent(record);
+}
 
 /** The one picture a client may send: the preview sheet's JPEG bytes and its facts. Nothing else of the asset is ever handed over. */
 export interface VisionSheet {

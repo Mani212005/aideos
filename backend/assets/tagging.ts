@@ -15,7 +15,7 @@ import { readPreviewSetting, type PreviewSetting } from "./previewSetting";
 import { buildImageTagSheet, buildTagSheet, checkTagSheet, chooseTagTiles, type TagSheetFacts, type TagTile } from "./previews";
 import { assetFiles, assetIdSchema, parseAssetRecord, type AssetRecord, type AssetVision } from "./schema";
 import { readAsset, updateAssetRecord } from "./store";
-import { parseVisionReply, VISION_PROMPT_VERSION, visionPrompt, type VisionClient } from "./vision";
+import { currentVision, parseVisionReply, VISION_PROMPT_VERSION, visionPrompt, type VisionClient } from "./vision";
 
 /** What the description step did. */
 export type VisionOutcome = "sent" | "kept" | "reused" | "off" | "failed" | "held";
@@ -63,16 +63,6 @@ async function resolveClient(option: TagOptions["client"]): Promise<VisionClient
   if (option) return option;
   const { agyVisionClient } = await import("./visionAgy.js");
   return agyVisionClient();
-}
-
-/** True when a record already holds a description of exactly its own file made with the current prompt. */
-export function hasCurrentVision(record: AssetRecord): boolean {
-  return record.vision !== undefined && record.vision.assetSha256 === record.sha256 && record.vision.promptVersion === VISION_PROMPT_VERSION;
-}
-
-/** True when the record's previews report faces and no consent note for this exact file exists yet. */
-export function needsFacesConsent(record: AssetRecord): boolean {
-  return hasCurrentVision(record) && (record.vision as AssetVision).faces > 0 && !(record.facesConsent && record.facesConsent.sha256 === record.sha256);
 }
 
 /** True when a record holds a failed send of exactly its own file. */
@@ -162,13 +152,13 @@ async function tagOnce(pkg: string, id: string, options: TagOptions): Promise<Ta
   let record = scanned.record;
   const cuts = scanned.found ? "found" : "kept";
 
-  if (hasCurrentVision(record)) return { record, cuts, vision: "kept", sent: null };
+  if (currentVision(record)) return { record, cuts, vision: "kept", sent: null };
   if (!previewsAllowed(options.previews)) return { record, cuts, vision: "off", sent: null };
 
   const videosDir = options.videosDir ?? getVideosDir();
-  const twin = findTwin(record, pkg, videosDir, hasCurrentVision);
+  const twin = findTwin(record, pkg, videosDir, (candidate) => currentVision(candidate) !== undefined);
   if (twin) {
-    const vision = twin.twin.vision as AssetVision;
+    const vision = currentVision(twin.twin) as AssetVision;
     const sameSegments = twin.twin.segments.length === record.segments.length && twin.twin.segments.every((s, i) => s.in === record.segments[i].in && s.out === record.segments[i].out);
     record = updateAssetRecord(pkg, id, (current) => ({
       ...current,

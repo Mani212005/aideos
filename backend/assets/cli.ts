@@ -11,6 +11,7 @@ import { callerWorkingDirectory } from "../paths";
 import { AssetRefusal, formatBytes } from "./limits";
 import type { RightsDeclaration, RightsEntry } from "./rights";
 import { GREEN_BASES, type AssetRecord } from "./schema";
+import { currentFacesConsent, currentVision } from "./vision";
 
 /** Loads the asset store and rights modules only when an assets command runs, so every other command starts without them. */
 async function loadAssets() {
@@ -30,14 +31,15 @@ export function describeAsset(record: AssetRecord): string {
 export function describeTags(record: AssetRecord): string[] {
   const lines: string[] = [];
   if (record.cutScan) lines.push(`  cuts: ${record.cuts.length === 0 ? "none" : record.cuts.map((cut) => `${cut}s`).join(", ")} (${record.segments.length} segment${record.segments.length === 1 ? "" : "s"})`);
-  if (record.vision) {
-    const v = record.vision;
+  const v = currentVision(record);
+  if (v) {
     lines.push(`  description (model-written${v.reusedFrom ? `, copied from ${v.reusedFrom.film}` : ""}): ${v.description}`);
     if (record.tags.length > 0) lines.push(`  tags: ${record.tags.join(", ")}`);
     const extras = [v.onScreenText.present ? `on-screen text "${v.onScreenText.text}"` : "", v.screen ? "shows a screen" : "", v.logos.length ? `logos ${v.logos.join(", ")}` : ""].filter(Boolean);
     if (extras.length) lines.push(`  ${extras.join("; ")}`);
     if (v.faces > 0) {
-      const consent = record.facesConsent && record.facesConsent.sha256 === record.sha256 ? `consent note by ${record.facesConsent.by}: "${record.facesConsent.note}"` : "NO consent note yet: this clip cannot be used until one is written";
+      const note = currentFacesConsent(record);
+      const consent = note ? `consent note by ${note.by}: "${note.note}"` : "NO consent note yet: this clip cannot be used until one is written";
       lines.push(`  faces: ${v.faces}; ${consent}`);
     } else lines.push("  faces: none seen");
   } else if (record.visionAttempt) lines.push(`  description: the last send failed (${record.visionAttempt.error})`);

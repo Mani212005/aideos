@@ -8,6 +8,7 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import { AlertTriangle, Check, CloudOff, RefreshCw, ScanFace, Scissors, Sparkles, Upload } from "lucide-react";
 import type { AssetRecord } from "../../../backend/assets/schema";
 import type { TagJobState } from "../../../backend/assets/tagJobs";
+import { currentFacesConsent, currentVision } from "../../../backend/assets/vision";
 import { Badge, Button, Card, EmptyState, Note, PanelHeader, Spinner, Switch, Textarea } from "./ui";
 
 interface PreviewsState {
@@ -236,10 +237,10 @@ function AssetCard({ filmId, asset, job, previewsOn, onTag, onSaveConsent }: Ass
   const [note, setNote] = useState("");
   const [saving, setSaving] = useState(false);
   const running = job?.state === "running";
-  const vision = asset.vision && asset.vision.assetSha256 === asset.sha256 ? asset.vision : undefined;
+  const vision = currentVision(asset);
   const jobError = job?.state === "failed" && !vision ? job.error || "tagging stopped with no reason given" : undefined;
   const attemptError = asset.visionAttempt && asset.visionAttempt.assetSha256 === asset.sha256 ? asset.visionAttempt.error : undefined;
-  const consent = asset.facesConsent && asset.facesConsent.sha256 === asset.sha256 ? asset.facesConsent : undefined;
+  const consent = currentFacesConsent(asset);
   const faces = vision?.faces ?? 0;
   const poster = `/videos/${encodeURIComponent(filmId)}/assets/${asset.id}/poster.jpg`;
   const length = asset.kind === "video" ? formatLength(asset.master.durationSec) : "photo";
