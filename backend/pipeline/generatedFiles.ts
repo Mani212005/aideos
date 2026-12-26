@@ -54,10 +54,6 @@ function activeFilmModule(slug: string): string {
 ${hasReel ? `import { ${exportName(slug)} as reelFilm } from "./films/${slug}.reel";` : ""}
 import type { Film } from "./schema";
 
-/**
- * Which film renders. One line, so swapping the subject of the whole pipeline
- * is a one-word change rather than a search through the components.
- */
 export const ACTIVE_FILM: Film = ${exportName(slug)};
 export const ACTIVE_REEL_FILM: Film = ${hasReel ? "reelFilm" : "ACTIVE_FILM"};
 `;

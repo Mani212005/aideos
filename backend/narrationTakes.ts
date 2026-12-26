@@ -186,7 +186,6 @@ export function takesVoiceKey(voiceKey: string, selector: TakeSelector | undefin
   return selector ? `${voiceKey}|takes=${takeSelectorKey(selector)}` : voiceKey;
 }
 
-// Counts the words of a narration line.
 function wordCount(text: string): number {
   return text.split(/\s+/).filter(Boolean).length;
 }

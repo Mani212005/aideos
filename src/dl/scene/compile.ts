@@ -83,7 +83,7 @@ export function compileScene(scene: Scene, options: CompileOptions = {}): Compil
   const pinnedClock = typeof options.clockMs === "number";
   const startTime = pinnedClock ? options.clockMs! : Date.now();
 
-  // 1. Semantic Validation
+  // Semantic Validation
   const validation = validateScene(scene);
   if (!validation.isValid) {
     const errMessages = validation.errors.map((e) => `[Rule ${e.rule}] ${e.message}`).join("; ");
@@ -96,9 +96,6 @@ export function compileScene(scene: Scene, options: CompileOptions = {}): Compil
 
   const maxVelocityDiscontinuity = 0;
 
-  // 3. Pre-compile Asset Transforms
-
-  // assetId -> { x: number[], y: number[], scale: number[], rotation: number[], opacity: number[] }
   const assetCurves: Map<
     string,
     {
@@ -151,7 +148,7 @@ export function compileScene(scene: Scene, options: CompileOptions = {}): Compil
     });
   }
 
-  // 3b. Compile custom element-level SVG animation timelines (one per asset, optional).
+  // Compile custom element-level SVG animation timelines (one per asset, optional).
   const assetElementStates: Map<string, Array<Record<string, SvgElementState>>> = new Map();
   for (const asset of allAssets) {
     if (!asset.animation) continue;
@@ -168,10 +165,7 @@ export function compileScene(scene: Scene, options: CompileOptions = {}): Compil
     }
   }
 
-  // 4. Pre-compile Camera
   const cameraCurves = compileCameraTrack(scene.camera, totalFrames, scene.sceneSize, scene.fps);
-
-  // 5. Assemble Per-Frame Compiled Data & Resolve Layers (D5)
 
   const compiledFrames: CompiledFrame[] = new Array(totalFrames);
 
@@ -230,7 +224,7 @@ export function compileScene(scene: Scene, options: CompileOptions = {}): Compil
       }
     }
 
-    // Step 7: Sort ascending by resolvedLayer (stable tie-breaking)
+    // Sort ascending by resolvedLayer (stable tie-breaking)
     entitiesAtFrame.sort((a, b) => a.resolvedLayer - b.resolvedLayer);
 
     compiledFrames[f] = {

@@ -494,7 +494,6 @@ export function emitNodeGraphCanvas(input: NodeGraphInput): NodeGraphCanvas {
 
   const svg = `<svg xmlns="http://www.w3.org/2000/svg"><defs>${defs.join("")}</defs>${body.join("")}</svg>\n`;
 
-  // The canvas dims under a panel (Film.tsx `canvasOpacity`).
   const opacity = linearKeyframes((g) => canvasOpacityAt(frozen(g)), 0, last);
 
   // The camera: `camAt` maps (cx, cy) to the frame's stage centre at `ppu` pixels per canvas unit. With the scene the size of
