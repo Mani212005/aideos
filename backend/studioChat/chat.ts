@@ -1,7 +1,7 @@
 /**
- * File Description: The Studio's film chat. A message goes to the coding agent the Studio runs, with the moment, the selection and the pictures; its words and steps are kept as they come; when it ends the film is compared with the copy taken before the message, and that comparison is what the panel shows as the change. Undo puts the film and its design back, unless the film was edited since. Follow-up messages continue the agent's own session, or bring the earlier messages along when it has none.
+ * File Description: The Studio's film chat. A message goes to the coding agent the Studio runs, with the moment, the selection and the pictures; its words and steps are kept as they come; when it ends the film is compared with the copy taken before the message, and that comparison is what the panel shows as the change. A new spoken line is only offered, and carried out when the owner agrees. Undo puts the film, its design and its narration back, unless the film was edited since. Follow-up messages continue the agent's own session, or bring the earlier messages along when it has none.
  * Inputs and outputs: a film id and the owner's message, a stop or an undo -> the stored conversation, agent runs, and the film put back.
- * Used by: backend/studioChat/routes.ts, backend/mcp/chatTools.ts, backend/studioChat/chat.test.ts.
+ * Used by: backend/studioChat/routes.ts, backend/mcp/chatTools.ts, backend/preview/voiceBoothRoutes.ts, backend/studioChat/chat.test.ts.
  */
 
 import crypto from "node:crypto";
@@ -11,13 +11,15 @@ import path from "node:path";
 import { agentRunner, type AgentRunner, type RunConversation, type RunResult } from "../agentRun/runner";
 import { RUN_AGENT_LABEL, type RunAgent } from "../agentRun/agents";
 import type { RunEvent } from "../agentRun/driver";
+import { RespeakError } from "../filmRespeak";
 import { readFilm, readStoredFilm, undoFilm, type StoredFilm } from "../pipeline/filmStore";
 import { buildSvgSources } from "../scene/buildSvgSources";
+import { planSpokenLine, respeakFromRecording, speakLine, stopWaiting, waitForRecording, type SpokenAt } from "../spokenLine";
 import { getVideosDir } from "../videoPackageLoader";
 import { describeChange } from "./changes";
 import { chatPrompt } from "./prompt";
 import { changedDrawings, forgetChat, readConversation, readDrawings, readSnapshot, restoreDesign, savePicture, takeSnapshot, writeConversation } from "./store";
-import type { ChatChange, ChatMessage, ChatMoment, ChatPicture, ChatView } from "./types";
+import type { ChatChange, ChatMessage, ChatMoment, ChatPicture, ChatView, SpokenLinePlan, SpokenProposal } from "./types";
 
 /** What the owner sends. */
 export interface NewMessage {
@@ -57,6 +59,7 @@ const DOING: Record<string, string> = {
   aideos_edit_context: "Listening to the film",
   aideos_edit_film: "Editing the film",
   aideos_ask_owner: "Writing a question",
+  aideos_change_spoken_line: "Preparing the new words",
 };
 
 /** What the running message has said and done so far; written to the stored message when it ends. */
@@ -76,6 +79,8 @@ interface Live {
 }
 
 let live: Live | null = null;
+/** The messages whose new line a computer voice is saying now, by film. */
+const speaking = new Map<string, string>();
 
 // Changes one stored message.
 function update(filmId: string, messageId: string, patch: Partial<ChatMessage>): void {
@@ -216,6 +221,106 @@ export function offerChoices(filmId: string, choices: string[]): void {
   if (message) update(filmId, message.id, { choices });
 }
 
+/** Shows the owner the new words the agent prepared; the film stays as it is until they decide. */
+export function offerSpokenLine(filmId: string, plan: SpokenLinePlan): void {
+  const message = currentMessage(filmId);
+  if (message) update(filmId, message.id, { spoken: { ...plan, state: "offered" } });
+}
+
+// The new line of a message, or a refusal when it is not there or something else works on the film.
+function spokenOf(filmId: string, messageId: string): SpokenProposal {
+  const message = readConversation(filmId).messages.find((one) => one.id === messageId);
+  if (!message?.spoken) throw new ChatRefusal(404, "There is no new line here.");
+  if (live?.filmId === filmId) throw new ChatRefusal(409, "Claude is changing the film right now. Decide when it is ready, or stop it first.");
+  if (speaking.has(filmId)) throw new ChatRefusal(409, "A new line is being spoken right now. Wait until it is ready.");
+  return message.spoken;
+}
+
+// Keeps the film as it is before a new line goes in. A change the same message made just before is taken back together with it.
+function keepBefore(filmId: string, messageId: string): void {
+  const change = readConversation(filmId).messages.find((one) => one.id === messageId)?.change;
+  const together = change && !change.undone && change.afterRev === readStoredFilm(filmId)?.rev && readSnapshot(filmId, messageId);
+  if (!together) takeSnapshot(filmId, messageId);
+}
+
+// Notes that a new line is in the film, with the Undo for it.
+function lineIsIn(filmId: string, messageId: string, spoken: SpokenProposal, at: SpokenAt, earlier: ChatChange | undefined): void {
+  const stored = readStoredFilm(filmId);
+  if (!stored) return;
+  const words = `cene ${at.scene}: its words`;
+  update(filmId, messageId, {
+    spoken: { ...spoken, scene: at.scene, atSec: at.fromSec, state: "said", problem: undefined },
+    change: {
+      title: earlier ? `${earlier.title}, s${words}` : `S${words}`,
+      fromSec: Math.min(at.fromSec, earlier?.fromSec ?? Infinity), toSec: Math.max(at.toSec, earlier?.toSec ?? 0), afterRev: stored.rev,
+    },
+  });
+}
+
+// The change of the same message that Undo takes back together with its new line.
+function earlierChange(filmId: string, messageId: string): ChatChange | undefined {
+  const change = readConversation(filmId).messages.find((one) => one.id === messageId)?.change;
+  return change && !change.undone && change.afterRev === readStoredFilm(filmId)?.rev ? change : undefined;
+}
+
+/** Carries out a new line the owner agreed to. A computer voice says it now; with the owner's own recording the script gets it, and the Voice Booth asks for that one line. */
+export function sayLine(filmId: string, messageId: string): void {
+  const spoken = spokenOf(filmId, messageId);
+  if (spoken.state === "recording") return;
+  if (spoken.state !== "offered") throw new ChatRefusal(409, "This line is decided already.");
+  let plan: SpokenLinePlan;
+  try {
+    // The film may have changed since the agent prepared this.
+    plan = planSpokenLine(filmId, spoken.before, spoken.after);
+    if (plan.voice === "own") waitForRecording(filmId, plan);
+  } catch (error) {
+    if (error instanceof RespeakError) throw new ChatRefusal(409, error.message);
+    throw error;
+  }
+  const next: SpokenProposal = { ...plan, state: plan.voice === "own" ? "recording" : "speaking" };
+  update(filmId, messageId, { spoken: next });
+  if (plan.needsRecording) return;
+  const earlier = earlierChange(filmId, messageId);
+  if (plan.voice === "own") {
+    // The recording holds these words already: it is only cut anew.
+    const line = awaitedLine(filmId);
+    try {
+      const done = respeakFromRecording(filmId, undefined, line?.beforeWriting);
+      if (done) line?.done(done.at);
+    } catch (error) {
+      stopWaiting(filmId, plan);
+      update(filmId, messageId, { spoken: { ...plan, state: "offered" } });
+      throw error instanceof RespeakError ? new ChatRefusal(409, error.message) : error;
+    }
+    return;
+  }
+  speaking.set(filmId, messageId);
+  void speakLine(filmId, plan, { beforeWriting: () => keepBefore(filmId, messageId) })
+    .then((at) => lineIsIn(filmId, messageId, next, at, earlier))
+    .catch((error: unknown) => {
+      console.error(`[Studio chat] The new line of ${messageId} could not be spoken`, error);
+      const why = error instanceof Error ? error.message : String(error);
+      update(filmId, messageId, { spoken: { ...next, state: "offered", problem: error instanceof RespeakError ? why : `The voice could not say it, so nothing was changed. ${why}` } });
+    })
+    .finally(() => speaking.delete(filmId));
+}
+
+/** Puts a new line aside. One that waited for the owner's recording leaves the script again. */
+export function leaveLine(filmId: string, messageId: string): void {
+  const spoken = spokenOf(filmId, messageId);
+  if (spoken.state !== "offered" && spoken.state !== "recording") throw new ChatRefusal(409, "This line is in the film already. Undo takes it back.");
+  if (spoken.state === "recording") stopWaiting(filmId, spoken);
+  update(filmId, messageId, { spoken: { ...spoken, state: "left", problem: undefined } });
+}
+
+/** The new line that waits for the owner's recording, with what the Voice Booth calls before it changes the film and after it; null when none waits. */
+export function awaitedLine(filmId: string): { beforeWriting: () => void; done: (at: SpokenAt) => void } | null {
+  const message = readConversation(filmId).messages.find((one) => one.spoken?.state === "recording");
+  if (!message?.spoken) return null;
+  const { id, spoken } = message, earlier = earlierChange(filmId, id);
+  return { beforeWriting: () => keepBefore(filmId, id), done: (at) => lineIsIn(filmId, id, spoken, at, earlier) };
+}
+
 /** A film's chat as the panel shows it, with the running message's words so far. */
 export function viewChat(filmId: string, agent: AgentRunner = agentRunner()): ChatView {
   const { messages } = readConversation(filmId);
@@ -226,6 +331,9 @@ export function viewChat(filmId: string, agent: AgentRunner = agentRunner()): Ch
       if (live?.messageId === message.id) return { ...message, doing: live.doing, answer: live.said.trim() };
       // A run ends with the Studio process: a message still marked as open belongs to one that was closed.
       const open = message.state === "working" || (message.state === "waiting" && status.running === undefined && status.queued === 0);
+      if (message.spoken?.state === "speaking" && speaking.get(filmId) !== message.id) {
+        return { ...message, spoken: { ...message.spoken, state: "offered" as const, problem: "The Studio was closed while the line was being spoken. The film did not change." } };
+      }
       return open ? { ...message, state: "failed" as const, error: "The Studio was closed while this was being done. Send it again." } : message;
     }),
   };
@@ -286,12 +394,14 @@ export function undoMessage(filmId: string, messageId: string): void {
   const message = messages[at];
   if (!message?.change || message.change.undone) throw new ChatRefusal(409, "There is nothing to undo here.");
   if (live?.filmId === filmId) throw new ChatRefusal(409, "Claude is changing the film right now. Undo when it is ready, or stop it first.");
+  if (speaking.has(filmId)) throw new ChatRefusal(409, "A new line is being spoken right now. Undo when it is ready.");
   const before = readSnapshot(filmId, messageId);
   const now = readStoredFilm(filmId);
   if (!before || !now) throw new ChatRefusal(409, "The film from before this change is no longer kept.");
   // A changed drawing leaves the film's revision as it was, so later messages are asked too.
   const changedLater = messages.slice(at + 1).some((one) => one.change && !one.change.undone);
   if (changedLater || now.rev !== message.change.afterRev) throw new ChatRefusal(409, "The film was changed again after this, and undoing it here would lose that. Undo the later change first, or use the Undo arrow at the top.");
+  // A film with other spoken words takes its narration back with it.
   if (now.rev !== before.rev) undoFilm(filmId, before, now.rev);
   restoreDesign(filmId, before);
   buildSvgSources();
@@ -301,5 +411,7 @@ export function undoMessage(filmId: string, messageId: string): void {
 /** Forgets a film's conversation, so the next message starts a new one. */
 export function clearChat(filmId: string): void {
   if (live?.filmId === filmId) throw new ChatRefusal(409, "Stop the running message first.");
+  if (speaking.has(filmId)) throw new ChatRefusal(409, "A new line is being spoken right now. Wait until it is ready.");
+  for (const { spoken } of readConversation(filmId).messages) if (spoken?.state === "recording") stopWaiting(filmId, spoken);
   forgetChat(filmId);
 }

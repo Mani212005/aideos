@@ -110,7 +110,7 @@ import { startTagJob, tagJobsOf } from '../backend/assets/tagJobs.ts'
 import { storeUploadedMedia } from '../backend/media/uploadStore.ts'
 import { probeDuration } from '../backend/media/probe.ts'
 import { bodyLimitFor, declaredBodyTooLarge, isSafeId, readJsonBody, resolveInside, safeDecodeURIComponent, SAFE_ID } from '../backend/studioRequest.ts'
-import { readNarrationLog, readScriptText, syncNarrationLog } from '../backend/narrationLog.ts'
+import { readNarrationLog, readScriptText, syncNarrationLog, writeScriptWithLog } from '../backend/narrationLog.ts'
 import { recordedStatus, synthesizeLines, resampleLinear, voiceLinesDir, pacedVoiceKey, unpacedVoiceKey, lineSpeakerKeys, narratingVoiceKey, studioSpeakersKey, type SpokenLine } from '../backend/voiceLines.ts'
 import { NARRATION_RATE, narrationGapsAt } from '../src/dl/pacingProfile.ts'
 import { DEFAULT_KOKORO_SPEED } from '../backend/tts.ts'
@@ -277,16 +277,6 @@ const sendJson = (res: ServerResponse, status: number, body: unknown) => {
   res.statusCode = status;
   res.setHeader('Content-Type', 'application/json');
   res.end(JSON.stringify(body));
-};
-
-// Writes script.md and records any narration change in the project's visible change list. Narration that
-// changed on disk since the last look (an agent edited the file) is attributed to the agent first, then the
-// studio's own write is attributed to the user.
-const writeScriptWithLog = (pkgDir: string, text: string) => {
-  fs.mkdirSync(pkgDir, { recursive: true });
-  syncNarrationLog(pkgDir, 'agent');
-  fs.writeFileSync(path.join(pkgDir, 'script.md'), text, 'utf8');
-  syncNarrationLog(pkgDir, 'user');
 };
 
 /** Reads the request's JSON body, refusing more than the route's byte cap (see backend/studioRequest.ts). */

@@ -1,5 +1,5 @@
 /**
- * File Description: The tools the Studio's film chat adds for its agent: see the pictures of the message, look at any moment of the film as the Studio draws it, find and change a few lines of a long design file, and put a question with ready answers to the owner. Together with the design and edit tools they are everything a chat agent has, for one film only.
+ * File Description: The tools the Studio's film chat adds for its agent: see the pictures of the message, look at any moment of the film as the Studio draws it, find and change a few lines of a long design file, offer other words for a spoken line, and put a question with ready answers to the owner. Together with the design and edit tools they are everything a chat agent has, for one film only.
  * Inputs and outputs: MCP tool calls naming the film -> pictures, lines of a design file, a changed design file, or a stored question.
  * Used by: backend/agentRun/mcpRoute.ts.
  */
@@ -10,7 +10,8 @@ import { z } from "zod";
 import { readFilm } from "../pipeline/filmStore";
 import { sharedCinemaPreviewEngine } from "../preview/cinemaPreview";
 import { sharedPreviewEngine } from "../preview/previewRoutes";
-import { currentMessage, offerChoices, watchFilm } from "../studioChat/chat";
+import { currentMessage, offerChoices, offerSpokenLine, watchFilm } from "../studioChat/chat";
+import { planSpokenLine } from "../spokenLine";
 import { picturePath, pictureType } from "../studioChat/store";
 import { READABLE, registerDesignTools, resolveFilmFile, WRITABLE, writeDesignFile, type DesignToolOptions } from "./designTools";
 import { registerEditTools } from "./editTools";
@@ -182,6 +183,24 @@ export function createChatMcpServer(film: string): McpServer {
       }
       writeDesignFile(filmId, rel, contents, DESIGN);
       return reply(`Changed ${changes.length} ${changes.length === 1 ? "place" : "places"} in ${rel}.`);
+    }),
+  );
+
+  server.registerTool(
+    "aideos_change_spoken_line",
+    {
+      title: "Offer other words for a spoken line",
+      description: "Prepares a change of one line the voice says. The owner sees the old and the new words and what else moves, and decides with a button; nothing is changed before that. The film's own computer voice then says only this line again. In a film with the owner's own recording the owner records only this line, and no computer voice takes over. Call it, then ask the owner in one sentence to read it and decide, and stop.",
+      inputSchema: {
+        filmId: z.string(),
+        line: z.string().min(1).max(2000).describe("The whole line as the film says it now: the paragraph of script.md, word for word"),
+        newLine: z.string().min(1).max(2000).describe("The whole line as it should be said, in plain sentences"),
+      },
+    },
+    ({ filmId, line, newLine }) => guarded(() => {
+      const plan = planSpokenLine(filmId, line, newLine);
+      offerSpokenLine(filmId, plan);
+      return reply(`The owner now sees the change of scene ${plan.scene} with a button. ${plan.needsRecording ? "Their own recording speaks this film, so they will record this one line themselves." : "Only this line is spoken again."} Nothing is changed yet. Ask them to read it and decide, and stop.`);
     }),
   );
 

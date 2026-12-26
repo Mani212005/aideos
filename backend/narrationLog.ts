@@ -6,7 +6,7 @@
  * the studio is recorded the same way. The first sync only sets the baseline, so the user's own story is never
  * listed as a change.
  * Inputs and outputs: a package directory and a source ("user" or "agent") -> new change entries, persisted.
- * Used by: editor/vite.config.ts (api/scripts, api/narration, api/projects/new), backend/story_script.test.ts.
+ * Used by: editor/vite.config.ts (api/scripts, api/narration, api/projects/new), backend/spokenLine.ts, backend/story_script.test.ts.
  */
 
 import fs from "node:fs";
@@ -80,6 +80,14 @@ export function syncNarrationLog(pkgDir: string, source: NarrationSource, now: D
   const added: NarrationLogEntry[] = changes.map((change) => ({ id: nextId++, at: now.toISOString(), source, ...change }));
   writeLog(pkgDir, { version: 1, current: lines, entries: [...log.entries, ...added] });
   return added;
+}
+
+/** Writes script.md and records what changed in the narration. A line that changed on disk since the last look is an agent's change; what this write changes is the user's. */
+export function writeScriptWithLog(pkgDir: string, text: string): void {
+  fs.mkdirSync(pkgDir, { recursive: true });
+  syncNarrationLog(pkgDir, "agent");
+  fs.writeFileSync(path.join(pkgDir, "script.md"), text, "utf8");
+  syncNarrationLog(pkgDir, "user");
 }
 
 /** Writes the log atomically so a reader never sees half a file. */

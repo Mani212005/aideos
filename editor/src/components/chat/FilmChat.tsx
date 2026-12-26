@@ -1,12 +1,12 @@
 /**
- * File Description: The one place in the Studio where the owner talks to the agent: a panel docked beside the film, never over it. It shows who is there and whether they are ready, the conversation with what each message changed in the film (See it, Undo), what the agent does right now with a Stop, its questions with ready answers, and the field to write in.
+ * File Description: The one place in the Studio where the owner talks to the agent: a panel docked beside the film, never over it. It shows who is there and whether they are ready, the conversation with what each message changed in the film (See it, Undo), what the agent does right now with a Stop, its questions with ready answers, new spoken lines to agree to, and the field to write in.
  * Inputs and outputs: the film's chat, the agent status and the film in view -> messages, stops and undos, and jumps to the changed moment.
  * Used by: editor/src/App.tsx.
  */
 
 import { useEffect, useRef, useState } from "react";
 import { PanelRightClose, Plus, Settings2, Square, Undo2 } from "lucide-react";
-import type { ChatMessage } from "../../../../backend/studioChat/types";
+import type { ChatMessage, SpokenProposal } from "../../../../backend/studioChat/types";
 import { agentName, type AgentStatus } from "../../state/useAgentStatus";
 import type { FilmChat as FilmChatState } from "../../state/useFilmChat";
 import { Button, Note, Spinner, cn } from "../ui";
@@ -33,6 +33,42 @@ function useElapsed(since: string | undefined, running: boolean): number {
   return since ? Math.max(0, (now - Date.parse(since)) / 1000) : 0;
 }
 
+// What the change of a line does to the rest of the film, in one sentence.
+function effectOf({ longerSec, voice, needsRecording }: SpokenProposal): string {
+  const by = Math.abs(longerSec);
+  const length = by < 0.3 ? "The film stays about as long" : `The film gets about ${by < 1.05 && by > 0.95 ? "1 second" : `${by.toFixed(1)} seconds`} ${longerSec > 0 ? "longer" : "shorter"}`;
+  const who = needsRecording ? "Your own voice speaks this film, so you record only this line. The rest of your recording stays."
+    : voice === "own" ? "Your recording already has these words, so there is nothing to record."
+      : "The same voice says only this line again.";
+  return `${who} ${length}; captions and pictures after it move along.`;
+}
+
+// A new spoken line: what the film says now, what it would say, and the owner's decision.
+function SpokenLine({ spoken, busy, onSay, onLeave, onRecord, onSee }: { spoken: SpokenProposal; busy: boolean; onSay: () => void; onLeave: () => void; onRecord: () => void; onSee: (atSec: number) => void }) {
+  if (spoken.state === "said") return null;
+  if (spoken.state === "left") return <p className="font-sans text-xs text-ink-soft">The line stays as it was.</p>;
+  const recording = spoken.state === "recording";
+  return (
+    <div data-testid="chat-spoken" className="flex flex-col gap-3 rounded-lg border border-line p-3 font-sans text-sm">
+      <button type="button" onClick={() => onSee(spoken.atSec)} className="self-start font-semibold text-ink hover:underline" title="Go to this scene">Scene {spoken.scene}, the spoken words</button>
+      <dl className="flex flex-col gap-2">
+        <div><dt className="text-xs text-ink-soft">Now</dt><dd className="break-words text-ink-soft">{spoken.before}</dd></div>
+        <div><dt className="text-xs text-ink-soft">New</dt><dd className="break-words text-ink">{spoken.after}</dd></div>
+      </dl>
+      <p className="text-xs text-ink-soft">{recording ? "This line waits for your recording. Until then the film says the old one." : effectOf(spoken)}{spoken.shortKeepsOld ? " The Short has its own cut and keeps the old words until you make it again." : ""}</p>
+      {spoken.problem ? <p role="alert" className="text-danger-text">{spoken.problem}</p> : null}
+      {spoken.state === "speaking" ? (
+        <p role="status" className="flex items-center gap-2 text-ink-soft"><Spinner /> Speaking the new line</p>
+      ) : (
+        <div className="flex flex-wrap gap-1.5">
+          <Button size="sm" tone="primary" disabled={busy} onClick={recording ? onRecord : onSay}>{spoken.needsRecording ? "Record this line" : "Change it"}</Button>
+          <Button size="sm" disabled={busy} onClick={onLeave}>Leave it</Button>
+        </div>
+      )}
+    </div>
+  );
+}
+
 interface MessageProps {
   message: ChatMessage;
   filmId: string;
@@ -45,15 +81,18 @@ interface MessageProps {
   onSee: (atSec: number) => void;
   onAnswer: (text: string) => void;
   onAgain: () => void;
+  onSay: () => void;
+  onLeave: () => void;
+  onRecord: () => void;
 }
 
 // What the owner wrote, and what came of it.
-function Message({ message, filmId, name, last, busy, onStop, onUndo, onSee, onAnswer, onAgain }: MessageProps) {
+function Message({ message, filmId, name, last, busy, onStop, onUndo, onSee, onAnswer, onAgain, onSay, onLeave, onRecord }: MessageProps) {
   const working = message.state === "working";
   const elapsed = useElapsed(message.startedAt, working);
   const { change, moment } = message;
   const references = message.pictures.filter((picture) => picture.kind === "reference");
-  const quiet = message.state === "answered" && !change && !message.choices?.length;
+  const quiet = message.state === "answered" && !change && !message.choices?.length && !message.spoken;
   return (
     <li className="flex flex-col gap-3" data-chat-state={message.state}>
       <div className="ml-8 self-end rounded-lg bg-select-tint px-3 py-2 font-sans text-sm text-ink">
@@ -81,6 +120,7 @@ function Message({ message, filmId, name, last, busy, onStop, onUndo, onSee, onA
         </div>
       ) : null}
 
+      {message.spoken && !working ? <SpokenLine spoken={message.spoken} busy={busy} onSay={onSay} onLeave={onLeave} onRecord={onRecord} onSee={onSee} /> : null}
       {change ? (
         <div data-testid="chat-change" className="flex flex-wrap items-center gap-2 rounded-lg border border-line p-2 pl-3">
           <div className="min-w-0 flex-1">
@@ -122,14 +162,16 @@ export interface FilmChatProps {
   film: FilmInView;
   /** Shows a moment of the film. */
   onSee: (atSec: number) => void;
+  /** Opens the Voice Booth on the line that waits for the owner's voice. */
+  onRecord: () => void;
   onSettings: () => void;
   onClose: () => void;
 }
 
 /** The chat panel. */
-export function FilmChat({ chat, status, film, onSee, onSettings, onClose }: FilmChatProps) {
+export function FilmChat({ chat, status, film, onSee, onRecord, onSettings, onClose }: FilmChatProps) {
   const name = agentName(status);
-  const busy = chat.messages.some((message) => message.state === "working" || message.state === "waiting");
+  const busy = chat.messages.some((message) => message.state === "working" || message.state === "waiting" || message.spoken?.state === "speaking");
   const [problem, setProblem] = useState<string | null>(null);
   const log = useRef<HTMLDivElement>(null);
   const missing = status !== null && !status.chatAgent;
@@ -140,10 +182,16 @@ export function FilmChat({ chat, status, film, onSee, onSettings, onClose }: Fil
   const pinned = useRef(true);
   useEffect(() => {
     if (pinned.current && log.current) log.current.scrollTop = log.current.scrollHeight;
-  }, [chat.messages.length, latest?.answer, latest?.state, latest?.change]);
+  }, [chat.messages.length, latest?.answer, latest?.state, latest?.change, latest?.spoken]);
 
   /** Runs a request and shows its refusal. */
   const run = async (request: Promise<string | null>) => setProblem(await request);
+  /** Agrees to a new line; one for the owner's own voice goes on in the Voice Booth. */
+  const sayLine = async ({ id, spoken }: ChatMessage) => {
+    const refusal = await chat.sayLine(id);
+    setProblem(refusal);
+    if (!refusal && spoken?.needsRecording) onRecord();
+  };
   /** Sends words without the field: a quick request or a ready answer. */
   const say = (text: string) => void run(chat.send({ text, moment: film.moment, pictures: [] }));
 
@@ -196,6 +244,9 @@ export function FilmChat({ chat, status, film, onSee, onSettings, onClose }: Fil
               onSee={onSee}
               onAnswer={say}
               onAgain={() => void run(chat.again(message.id))}
+              onSay={() => void sayLine(message)}
+              onLeave={() => void run(chat.leaveLine(message.id))}
+              onRecord={onRecord}
             />
           ))}
         </ul>

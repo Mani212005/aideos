@@ -1,5 +1,5 @@
 /**
- * File Description: The open film's chat as the page holds it: the conversation from the Studio server, kept fresh while the agent works, and the requests that send a message, stop it, undo its change or start over.
+ * File Description: The open film's chat as the page holds it: the conversation from the Studio server, kept fresh while the agent works, and the requests that send a message, stop it, undo its change, take or leave a new spoken line or start over.
  * Inputs and outputs: a film id (or null for none) -> the messages, whether the agent works on one, and those requests; each request resolves to null or to the sentence that says why it did not work.
  * Used by: editor/src/App.tsx, editor/src/components/chat/FilmChat.tsx.
  */
@@ -30,7 +30,13 @@ export interface FilmChat {
   undo: (messageId: string) => Promise<string | null>;
   /** Sends a message that failed once more. */
   again: (messageId: string) => Promise<string | null>;
+  /** Agrees to a new spoken line. */
+  sayLine: (messageId: string) => Promise<string | null>;
+  /** Puts a new spoken line aside. */
+  leaveLine: (messageId: string) => Promise<string | null>;
   clear: () => Promise<string | null>;
+  /** Reads the conversation now, when something outside this panel may have moved it on. */
+  refresh: () => void;
 }
 
 /** Keeps a film's chat. */
@@ -57,7 +63,7 @@ export function useFilmChat(filmId: string | null): FilmChat {
 
   const messages = useMemo(() => (view && view.filmId === filmId ? view.messages : []), [view, filmId]);
   const working = messages.find((message) => message.state === "working");
-  const open = messages.some((message) => message.state === "working" || message.state === "waiting");
+  const open = messages.some((message) => message.state === "working" || message.state === "waiting" || message.spoken?.state === "speaking");
 
   useEffect(() => {
     if (!filmId) return;
@@ -86,7 +92,10 @@ export function useFilmChat(filmId: string | null): FilmChat {
   const stop = useCallback((messageId: string) => request(`/${messageId}/stop`, { method: "POST" }), [request]);
   const undo = useCallback((messageId: string) => request(`/${messageId}/undo`, { method: "POST" }), [request]);
   const again = useCallback((messageId: string) => request(`/${messageId}/again`, { method: "POST" }), [request]);
+  const sayLine = useCallback((messageId: string) => request(`/${messageId}/say`, { method: "POST" }), [request]);
+  const leaveLine = useCallback((messageId: string) => request(`/${messageId}/leave`, { method: "POST" }), [request]);
+  const refresh = useCallback(() => void request(""), [request]);
   const clear = useCallback(() => request("", { method: "DELETE" }), [request]);
 
-  return { filmId, messages, working, unreadable, send, stop, undo, again, clear };
+  return { filmId, messages, working, unreadable, send, stop, undo, again, sayLine, leaveLine, clear, refresh };
 }
