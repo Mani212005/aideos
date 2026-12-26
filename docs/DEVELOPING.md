@@ -14,7 +14,7 @@
 | `backend/renderIr/` | turns a film into the document the renderer reads |
 | `src/dl/` | the film format (`schema.ts`), layout, captions, the scene compiler. Also runs in the browser |
 | `native/` | the Rust renderer, encoder and document loader |
-| `editor/` | the Studio, a React app served by Vite with the API as middleware |
+| `editor/` | the Studio, a React app served by Vite with the API as middleware, and the [front page](../editor/front/README.md) in `editor/front/` |
 | `examples/` | small films that open on a fresh clone |
 | `test_fixtures/` | everything tests need. Tests never read `videos/` |
 

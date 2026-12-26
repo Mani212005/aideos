@@ -3,7 +3,7 @@
 # Used by: GitHub Actions.
 name: Hosting
 
-# Only changes that can alter the hosted Studio start a run. backend/ is listed whole because the Studio bundles parts of it.
+# Only changes that can alter the front page or the hosted Studio start a run. backend/ is listed whole because the Studio bundles parts of it.
 on:
   push:
     branches: [main]
