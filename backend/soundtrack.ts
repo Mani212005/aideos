@@ -56,6 +56,22 @@ function measureSpeech(file: string, start: number, end: number): { speech: Spee
   return { speech: windows, peakDb };
 }
 
+/** Returns the 10 ms stretches of a narration file that hold sound, before they are joined into phrases. */
+export function speechWindows(file: string): SpeechInterval[] {
+  return mergeTouching(measureSpeech(file, 0, Infinity).speech);
+}
+
+// Joins stretches that follow each other without a break.
+function mergeTouching(windows: SpeechInterval[]): SpeechInterval[] {
+  const joined: SpeechInterval[] = [];
+  for (const window of windows) {
+    const last = joined[joined.length - 1];
+    if (last && window.startSec - last.endSec < 0.005) last.endSec = window.endSec;
+    else joined.push({ ...window });
+  }
+  return joined;
+}
+
 // Reuses measured phrases on ordinary saves and recomputes them when narration bytes or edits change.
 export function prepareSoundtrack(film: Film): Film {
   if (!usesSectionMixer(film.soundtrack)) return film;

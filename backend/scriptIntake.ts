@@ -462,6 +462,17 @@ function withoutEmptyBeats(segments: ScriptSegment[]): ScriptSegment[] {
   return segments.map((seg) => ({ ...seg, beats: seg.beats.filter((beat) => beat.text.trim()) }));
 }
 
+
+/** Reads the settings a script file may carry on lines of their own ("Cut on the beat: on") and returns the script without them, so they are never narrated. */
+export function readScriptSettings(raw: string): { script: string; cutOnBeat?: "on" | "off" } {
+  let cutOnBeat: "on" | "off" | undefined;
+  const script = raw.replace(/^[ \t]*cut on (?:the )?beat[ \t]*:[ \t]*(on|off)[ \t]*(?:\r?\n|$)/gim, (_line, value: string) => {
+    cutOnBeat = value.toLowerCase() === "on" ? "on" : "off";
+    return "";
+  });
+  return cutOnBeat ? { script, cutOnBeat } : { script: raw };
+}
+
 /**
  * The one entry point from what the user wrote to the internal tagged script. A script that already
  * carries tags (or is blank) comes back byte for byte, so converting twice or converting a tagged

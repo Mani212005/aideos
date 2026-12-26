@@ -596,8 +596,9 @@ export function useFilmProject(initialFilm: Film, knownFilmIds: string[], readOn
 
         // A link to one film wins over the film that was open last.
         let activeId = linkedFilm();
-        if (activeId && !ids.includes(activeId)) {
-          notify("danger", `There is no film "${activeId}" here. The film you had open last is shown.`);
+        const unknown = activeId !== null && !ids.includes(activeId);
+        if (unknown) {
+          notify("warn", `There is no film "${activeId}" here. The film you had open last is shown.`, { sticky: true });
           activeId = null;
         }
         if (!activeId) {
@@ -623,6 +624,7 @@ export function useFilmProject(initialFilm: Film, knownFilmIds: string[], readOn
 
         const loaded = await fetchFilm(activeId);
         if (live && loaded) {
+          if (unknown) linkFilm(activeId);
           // Only a user pick (selectFilm, registerFilm) writes the pointer: a late write here would
           // overwrite a pointer set while this load was in flight.
           opened = openFilmState(loaded.film, loaded.rev, loaded.order, seq);

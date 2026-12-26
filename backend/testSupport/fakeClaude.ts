@@ -46,7 +46,7 @@ const finish = (answer, failed) => {
 (async () => {
   say({ type: "system", subtype: "init", session_id: session });
   say({ type: "stream_event", event: { type: "message_start" } });
-  if (/make it orange/.test(words)) { await accent("#ff5500"); if (/slowly/.test(words)) await wait(1500); return finish("The colour is orange now."); }
+  if (/make it orange/.test(words)) { await accent("#ff5500"); if (/slowly/.test(words)) await wait(1500); if (/then look|then stop/.test(words)) { while (!fs.existsSync(path.join(__dirname, "look-now"))) await wait(20); if (!/then stop/.test(words)) await tool("aideos_edit_context", { slug: film }); } return finish("The colour is orange now."); }
   if (/make it green, then blue/.test(words)) { await accent("#00aa55"); await accent("#1155ff"); return finish("The colour is blue now."); }
   if (/touch another film/.test(words)) { const got = await tool("aideos_edit_context", { slug: "another-film" }); return finish("The tool said: " + JSON.stringify(got.refused)); }
   if (/dots bigger, the other one/.test(words)) { await tool("aideos_change_file", { filmId: film, path: "visuals/nodes.svg", changes: [{ old: 'id="node-b" cx="0" cy="0" r="26"', new: 'id="node-b" cx="0" cy="0" r="40"' }] }); return finish("The middle dot is bigger too."); }

@@ -4,7 +4,7 @@
  * Used by: backend/designSpec/compile.ts, backend/designSpec/build.ts, backend/reelCut/build.ts.
  */
 
-import { stageContactFrames } from "../review/source";
+import { stageContactFrames } from "../stagePerformances";
 import { computeFileSha256, getDefaultLibraryPath, loadAudioLibrary } from "../audioLibrary/library";
 import { buildTimeline } from "../../src/dl/camera";
 import { deliveryTimeline } from "../../src/dl/delivery";

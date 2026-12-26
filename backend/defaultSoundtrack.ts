@@ -18,6 +18,7 @@ import { detectVisualEvent, effectFamily, getVisualEventFrames } from "./designS
 import { generateWordsFromFilm } from "../src/dl/captionsParser";
 import { filmEvents, visualMoments, type VisualEventKind } from "./exportGate/events";
 import { GATE_RULES } from "./exportGate/rules";
+import { applyBeatTiming, wantsBeatCuts, withoutBeatTiming } from "./beatTiming/apply";
 import { pickMusic, rankMusic, type MusicAct, type MusicCandidate } from "./musicSelector";
 
 type Act = Pick<SoundtrackSection, "role" | "from" | "to">;
@@ -226,7 +227,7 @@ export function scoreDefaultSoundtrack(film: Film, format: DeliveryFormat, libra
 }
 
 // Validates the default music and effects and gets them ready for persistence; a missing narration file or audio cache leaves the gap for the delivery gate to refuse.
-export async function prepareDefaultSoundtrack(film: Film, format: DeliveryFormat, onWarning?: (message: string) => void): Promise<Film> {
+async function fillSoundtrack(film: Film, format: DeliveryFormat, onWarning?: (message: string) => void): Promise<Film> {
   const clips = film.audioClips?.filter((clip) => (clip.channel ?? "voiceover") === "voiceover") ?? [];
   const sources = clips.length ? clips.map((clip) => clip.src) : film.voiceover?.src ? [film.voiceover.src] : [];
   const warn = onWarning ?? console.warn;
@@ -251,4 +252,10 @@ export async function prepareDefaultSoundtrack(film: Film, format: DeliveryForma
   checkSoundtrack(scored, findings, { formats: [format], library });
   if (findings.length) throw new Error(findings.map((finding) => finding.message).join("\n"));
   return scored;
+}
+
+// Fills the music and sound effects a film lacks and, when the film asks for it, puts its cuts on the beat of that music. Scoring always starts from the film's own timing, so preparing a film twice gives the same film.
+export async function prepareDefaultSoundtrack(film: Film, format: DeliveryFormat, onWarning?: (message: string) => void): Promise<Film> {
+  const scored = await fillSoundtrack(withoutBeatTiming(film), format, onWarning);
+  return wantsBeatCuts(scored) ? applyBeatTiming(scored, format, onWarning ?? console.warn) : scored;
 }
