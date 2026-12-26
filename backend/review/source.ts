@@ -10,7 +10,7 @@
  * mostly outside the crop is off-frame), the camera is the compiled track projected into that output,
  * and each performance's contact and ownership states are read from its own evaluator, not the recorded cue.
  * Inputs and outputs: Film manifest, the reviewed viewport and optional look plan -> FilmFacts on camera moves, node arrivals, stage persistence, performance ownership and plan adherence.
- * Used by: backend/review/review.ts, backend/review/stageTruth.ts, backend/geminiReview/facts.ts.
+ * Used by: backend/review/review.ts, backend/review/stageTruth.ts.
  */
 
 import { stageTreatmentAt, type StageTreatment, type TreatmentSpan } from "../../src/dl/scene/materials/treatment";

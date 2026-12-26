@@ -62,7 +62,7 @@ test("delivery: absent sections take the defaults, bad values are named errors",
 
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "aideos-delivery-"));
   const file = path.join(tmp, "c.json");
-  const models = { generation: { agent: "claude", model: "m" }, reviewer: { agent: "agy", model: "r" } };
+  const models = { generation: { agent: "claude", model: "m" } };
   fs.writeFileSync(file, JSON.stringify({ videoModels: models, endCard: { enabled: "yes" } }));
   assert.throws(() => loadAideosConfig(file), /endCard.enabled/);
   fs.rmSync(tmp, { recursive: true, force: true });

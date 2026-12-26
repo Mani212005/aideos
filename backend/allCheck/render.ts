@@ -1,6 +1,6 @@
 /**
- * File Description: Renders a film package to videos/<slug>/renders/<format>.mp4 with the review profile, so the
- * review tools (`aideos all-check`) can watch the current cut of a film. The native renderer draws it (hardware encode
+ * File Description: Renders a film package to videos/<slug>/renders/<format>.mp4 with the review profile, so
+ * `aideos all-check` can measure the current cut of a film. The native renderer draws it (hardware encode
  * where the machine has one); a film it cannot draw fails with the reason.
  * Inputs and outputs: video slug, aspect ratio and a log sink -> rendered MP4 video under videos/<slug>/renders/, and one line naming the film being drawn.
  * Used by: backend/allCheck/round.ts.

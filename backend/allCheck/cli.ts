@@ -10,7 +10,6 @@
 
 import { REPO_ROOT as repositoryRoot } from "../paths";
 
-import { formatScore } from "../geminiReview/verdictPolicy";
 import type { Command } from "commander";
 import type { AllCheckResult, CheckFormat, FormatRoundRecord } from "./index";
 
@@ -41,8 +40,9 @@ async function fail(err: unknown, code = 2): Promise<void> {
 
 // Formats one record as the lines the agent reads after a round.
 function describeRecord(rec: FormatRoundRecord): string {
+  const gateText = !rec.exportGate ? "" : `, export gate ${rec.exportGate.error ? "ERROR" : rec.exportGate.finished ? "finished" : "FAIL"}`;
   const lines = [
-    `[${rec.format}] round ${rec.round}: reviewer ${rec.review.error ? "ERROR" : `${rec.review.score === null ? "n/a" : formatScore(rec.review.score)} ${rec.review.verdict}`}, measured ${rec.measured.error ? "ERROR" : rec.measured.passed ? "pass" : "FAIL"}${rec.pairwise ? `, cross-review ${rec.pairwise.error ? "ERROR" : rec.pairwise.winner}` : ""}, frame check ${rec.frameCheck.status} -> ${rec.passed ? "PASSED" : "not passed"}`,
+    `[${rec.format}] round ${rec.round}: measured ${rec.measured.error ? "ERROR" : rec.measured.passed ? "pass" : "FAIL"}${gateText}, judge ${rec.judge?.status ?? "not-judged"}, frame check ${rec.frameCheck.status} -> ${rec.passed ? "PASSED" : "not passed"}`,
   ];
   for (const f of rec.failing) lines.push(`    - ${f}`);
   lines.push(`    details: ${rec.videoPath.replace(/\.mp4$/, ".md")}`, `    stills:  ${rec.frameCheck.stillsDir} (${rec.frameCheck.stills.length} frames)`);
@@ -51,9 +51,9 @@ function describeRecord(rec: FormatRoundRecord): string {
 
 // Formats the final result as the summary the calling agent reports.
 export function describeResult(result: AllCheckResult): string {
-  const part = (name: string, s: AllCheckResult["long"]) => (s ? `${name} ${s.score == null ? "n/a" : formatScore(s.score)}/10 (round ${s.round}, ${s.passed ? "passed" : "not passed"}) ${s.finalPath ?? ""}` : `${name} never measured`);
+  const part = (name: string, s: AllCheckResult["long"]) => (s ? `${name} (round ${s.round}, ${s.passed ? "passed" : "not passed"}) ${s.finalPath ?? ""}` : `${name} never measured`);
   const lines = [
-    `all-check ${result.status === "passed" ? "ALL GOOD" : "NOT ALL GOOD"}: ${result.slug} (target ${result.target.toFixed(1)}, ${result.roundsUsed} of ${result.roundBudget} rounds used)`,
+    `all-check ${result.status === "passed" ? "ALL GOOD" : "NOT ALL GOOD"}: ${result.slug} (${result.roundsUsed} of ${result.roundBudget} rounds used)`,
     ...(result.formats ?? ["long", "reel"] as const).map((format) => `  ${part(format, result[format])}`),
   ];
   for (const f of result.stillFailing) lines.push(`  still failing: ${f}`);
@@ -101,23 +101,21 @@ async function runRoundAndReport(slug: string, o: RoundFlags): Promise<void> {
     console.log(`\nNext: open the stills, record the frame check (aideos all-check frames ${slug} --round ${round} --format <format> --clean | --issue "..."), then read the failures above.`);
     if (round >= config.rounds) console.log(`THIS WAS THE LAST ROUND OF THE BUDGET (${config.rounds}). Record the frame check, then run: aideos all-check finish ${slug}. The run is only over when finish has written result.json: do not stop at a summary.`);
   }
-  if (records.some((r) => r.review.error || r.measured.error || r.pairwise?.error)) process.exitCode = 2;
+  if (records.some((r) => r.measured.error || r.exportGate?.error)) process.exitCode = 2;
 }
 
 // Registers every all-check command.
 export function registerAllCheckCommands(program: Command): void {
   program
     .command("all-check")
-    .description("Run the whole video check (render long and reel, measured review, Gemini review, fix, repeat). The agent session you run it from does the fixing; a replacement agent is started only when no session is running")
+    .description("Run the whole video check (render long and reel, measured review, export gate, frame check, fix, repeat). The agent session you run it from does the fixing; a replacement agent is started only when no session is running")
     .argument("<slug>", "film slug under videos/")
-    .option("--reference <mp4>", "reference video the long cut must win or tie against in the cross-review")
     .option("--rounds <n>", "round budget (default 6)")
-    .option("--target <score>", "reviewer score both formats must reach (default 9.0)")
     .option("--agent <name>", "start a replacement agent of this kind: claude, agy, codex or opencode (default: the session you run this from; else the harness recorded for the film)")
     .option("--model <id>", "model for the replacement agent (default: the model of the session it replaces)")
     .option("--allow-forbidden-model", "allow a generation model the config forbids (gemini-3.1-pro) for this run")
     .option("--wait", "stay and wait for the result, then print it")
-    .action(async (slug: string, flags: { reference?: string; rounds?: string; target?: string; agent?: string; model?: string; allowForbiddenModel?: boolean; wait?: boolean }) => {
+    .action(async (slug: string, flags: { rounds?: string; agent?: string; model?: string; allowForbiddenModel?: boolean; wait?: boolean }) => {
       try {
         const { parseAllCheckOptions, startAllCheck, readConfig, firstCheckFormat } = await loadAllCheck();
         const options = parseAllCheckOptions(slug, flags);
@@ -151,7 +149,7 @@ export function registerAllCheckCommands(program: Command): void {
 
   program
     .command("all-check-round")
-    .description("(all-check agent) Render and measure one round: measured review, Gemini review, cross-review, stills")
+    .description("(all-check agent) Render and measure one round: measured review, export gate, stills")
     .argument("<slug>")
     .option("--format <format>", "long, reel or both (default: long, or the film's one selected format)")
     .option("--round <n>", "round number (default: a new round)")
@@ -219,7 +217,7 @@ export function registerAllCheckCommands(program: Command): void {
 
   program
     .command("all-check-wait")
-    .description("Wait for an all-check run to finish, then print its scores and final video paths")
+    .description("Wait for an all-check run to finish, then print its results and final video paths")
     .argument("<slug>")
     .option("--timeout-min <n>", "give up waiting after this many minutes", "240")
     .option("--poll-sec <n>", "seconds between checks", "20")
