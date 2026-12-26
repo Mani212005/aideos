@@ -22,7 +22,7 @@ export function execOnce(options: DriverRunOptions, command: AgentCommand, signa
       child = spawn(command.cmd, command.args, {
         cwd: options.scratch,
         detached: process.platform !== "win32",
-        env: agentEnvironment(options.agent, { ...options.env, ...command.env }),
+        env: agentEnvironment(options.agent, { ...options.env, ...command.env }, { claudeAuthMode: options.claudeAuthMode }),
         stdio: ["ignore", "pipe", "pipe"],
       });
     } catch (err) {

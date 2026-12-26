@@ -9,6 +9,7 @@
  */
 
 import type { RunAgent } from "./agents";
+import type { ClaudeAuthMode } from "./connectionTypes";
 
 /** Something the agent did while it ran, in the terms the studio shows. */
 export type RunEvent =
@@ -44,6 +45,8 @@ export interface DriverRunOptions {
   /** An empty folder the run works in. */
   scratch: string;
   model?: string;
+  /** For Claude: whether to keep API key environment variables ("key") or strip them for plan login ("plan", default). */
+  claudeAuthMode?: ClaudeAuthMode;
   /** Set for a chat message: the agent's own session to continue, when it has one. */
   conversation?: { session?: string };
   /** The environment the agent starts with (PATH decides which program runs). */

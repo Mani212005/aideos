@@ -21,6 +21,7 @@ import { taskQueue } from "../agentBridge/taskQueue";
 import { traceBus, type TraceStatus } from "../agentBridge/traceBus";
 import { acpDriver } from "./acpDriver";
 import { claudeChatDriver } from "./claudeChatDriver";
+import { connectionManager } from "./connections";
 import { removeStaleAgyServerOnce } from "./agyMigration";
 import { installedAgents, isRunAgent, runFailureHint, RUN_AGENT_LABEL, type RunAgent } from "./agents";
 import type { AgentDriver, RunEvent, RunStop } from "./driver";
@@ -344,10 +345,11 @@ export class AgentRunner {
         const note = await removeStaleAgyServerOnce(this.env, path.join(path.dirname(this.file), "agy-global-mcp-cleaned"));
         if (note) this.record(note);
       }
+      const claudeAuthMode = choice.agent === "claude" ? connectionManager().claudeAuthMode() : undefined;
       const ran = current.cancelled
         ? { ok: false, stop: "cancelled" as const, exitCode: null, output: "", hint: undefined }
         : await driver.run(
-            { agent: choice.agent, prompt: begun?.prompt ?? task.prompt, mcpUrl, scratch: begun?.folder ?? scratch!, model: choice.model, ...(begun ? { conversation: { session: begun.session } } : {}), env: this.env, timeoutMs: this.timeoutMs, killGraceMs: this.killGraceMs, cancelWaitMs: this.cancelWaitMs, idleTimeoutMs: this.idleTimeoutMs },
+            { agent: choice.agent, prompt: begun?.prompt ?? task.prompt, mcpUrl, scratch: begun?.folder ?? scratch!, model: choice.model, ...(claudeAuthMode ? { claudeAuthMode } : {}), ...(begun ? { conversation: { session: begun.session } } : {}), env: this.env, timeoutMs: this.timeoutMs, killGraceMs: this.killGraceMs, cancelWaitMs: this.cancelWaitMs, idleTimeoutMs: this.idleTimeoutMs },
             chat
               ? (event) => {
                   trace.onEvent(event);
@@ -359,6 +361,10 @@ export class AgentRunner {
       trace.finish(ran.stop);
       const cancelled = current.cancelled;
       const ok = ran.ok && !cancelled;
+      if (!cancelled) {
+        if (ok) connectionManager().recordRunSuccess(choice.agent);
+        else connectionManager().recordRunFailure(choice.agent, ran.stop, ran.output);
+      }
       const hint = ok || cancelled ? null : (ran.hint ?? runFailureHint(choice.agent, ran.output, choice.model));
       answer = ran.output.trim();
       const lines = ran.output.trim().split("\n").slice(-8).join("\n");

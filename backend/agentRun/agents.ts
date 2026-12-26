@@ -12,6 +12,7 @@ import { environment } from "../env";
 
 import fs from "node:fs";
 import path from "node:path";
+import type { ClaudeAuthMode } from "./connectionTypes";
 
 /** Agents the studio knows how to run headless. */
 export const RUN_AGENTS = ["claude", "codex", "agy", "opencode"] as const;
@@ -55,8 +56,11 @@ const CREDENTIAL_OVERRIDES: Record<RunAgent, readonly string[]> = {
   opencode: [],
 };
 
-/** Copies the child environment without the chosen agent's credential overrides. */
-export function agentEnvironment(agent: RunAgent, env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+/** Copies the child environment without the chosen agent's credential overrides (unless Claude API key mode is chosen). */
+export function agentEnvironment(agent: RunAgent, env: NodeJS.ProcessEnv, options?: { claudeAuthMode?: ClaudeAuthMode }): NodeJS.ProcessEnv {
+  if (agent === "claude" && options?.claudeAuthMode === "key") {
+    return { ...env };
+  }
   const blocked = CREDENTIAL_OVERRIDES[agent];
   return Object.fromEntries(Object.entries(env).filter(([name]) => !blocked.includes(name.toUpperCase())));
 }
