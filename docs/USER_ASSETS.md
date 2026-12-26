@@ -48,4 +48,4 @@ aideos pictures add my-film <picture> /path/image.png --seconds 20
 
 Over MCP: `aideos_add_clip`, `aideos_add_picture`, `aideos_list_takes`, `aideos_pin_take`. `aideos_prompt_pack` writes, for every shot, prompts for the place, the characters, the first frame and the motion, from the script and the film's style. It writes nothing to disk and calls nothing.
 
-A design rebuild drops a pinned clip; pin it again afterwards.
+A clip you hand over renders without declaring rights unless you mark it as blocked. A pinned clip stays through a design rebuild; a design that changes the same scene is refused and says so.

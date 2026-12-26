@@ -40,7 +40,6 @@ export interface RenderStageOptions {
   atlasMeta: AtlasMeta;
   atlasRawPath: string;
   backend?: CinemaRenderBackend;
-  cacheDir?: string;
 }
 
 /** Result of compiling or reusing the cached macOS Metal renderer binary. */
@@ -73,14 +72,14 @@ function computeRendererVersion(stageSource: string, shaderSource: string): stri
 }
 
 // Compiles stage.mm with clang++ on macOS and caches the executable keyed by source hash.
-export function ensureMetalBinary(cacheDir?: string): MetalBinaryInfo {
+export function ensureMetalBinary(): MetalBinaryInfo {
   const stageSrcPath = path.join(REPO_ROOT, "backend/cinema/craft/native/stage.mm");
   const shaderPath = path.join(REPO_ROOT, "backend/cinema/craft/shaders/lens.metal");
   const stageSrc = fs.readFileSync(stageSrcPath, "utf8");
   const shaderSrc = fs.readFileSync(shaderPath, "utf8");
   const version = computeRendererVersion(stageSrc, shaderSrc);
 
-  const dir = cacheDir ?? path.join(REPO_ROOT, ".aideos/cinema-cache");
+  const dir = path.join(REPO_ROOT, ".aideos/cinema-cache");
   fs.mkdirSync(dir, { recursive: true });
   const binaryPath = path.join(dir, version);
 
@@ -207,7 +206,7 @@ export async function renderFrames(
     return { rgbaFrames: Array.from(stream.buffers), metrics: stream.metrics() };
   }
 
-  const bin = ensureMetalBinary(options.cacheDir);
+  const bin = ensureMetalBinary();
   const tStart = performance.now();
 
   return new Promise((resolve, reject) => {
@@ -286,19 +285,18 @@ export async function renderFramesToMp4(
   frames: readonly PackedFrame[],
   audioWavPath: string,
   outMp4Path: string,
-  options: RenderStageOptions & { fps: number; crf?: number },
+  options: RenderStageOptions & { fps: number },
 ): Promise<RenderStageMetrics> {
   fs.mkdirSync(path.dirname(outMp4Path), { recursive: true });
   const backend = resolveStageBackend(options.backend ?? "auto");
-  const crf = options.crf ?? 18;
 
   if (backend === "software") {
     const stream = softwareFrames(frames, options);
-    await encodeRgbaStreamToMp4(stream.buffers, audioWavPath, outMp4Path, options.width, options.height, options.fps, crf);
+    await encodeRgbaStreamToMp4(stream.buffers, audioWavPath, outMp4Path, options.width, options.height, options.fps);
     return stream.metrics();
   }
 
-  const bin = ensureMetalBinary(options.cacheDir);
+  const bin = ensureMetalBinary();
   const tStart = performance.now();
 
   return new Promise((resolve, reject) => {
@@ -346,7 +344,7 @@ export async function renderFramesToMp4(
         "-preset",
         "medium",
         "-crf",
-        String(crf),
+        "18",
         "-pix_fmt",
         "yuv420p",
         "-c:a",
@@ -448,7 +446,6 @@ function encodeRgbaStreamToMp4(
   width: number,
   height: number,
   fps: number,
-  crf: number,
 ): Promise<void> {
   return new Promise((resolve, reject) => {
     const ff = spawn(
@@ -476,7 +473,7 @@ function encodeRgbaStreamToMp4(
         "-preset",
         "medium",
         "-crf",
-        String(crf),
+        "18",
         "-pix_fmt",
         "yuv420p",
         "-c:a",

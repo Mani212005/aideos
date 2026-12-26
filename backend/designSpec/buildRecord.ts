@@ -10,9 +10,11 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { resolvePackageDir, resolveRepoAssetPath } from "../videoPackageLoader";
+import { writeJsonAtomic } from "../fsAtomic";
 import { DOT_RESOURCES, STAGE_RESOURCES } from "../../src/dl/scene/rigs/registry";
 import { characterCandidates } from "../characters/library";
-import { withoutGenerated } from "../defaultSoundtrack";
+import { withoutGenerated } from "../filmEdits";
+import { filmFilePath } from "../pipeline/filmStore";
 import type { Film } from "../../src/dl/schema";
 import { exhibitIdSchema } from "../../src/dl/scene/schema";
 import { exhibitFiles } from "../pictures/exhibits";
@@ -32,14 +34,6 @@ function designFolder(filmId: string): string {
 // The file holding the film's open request.
 function requestFile(filmId: string): string {
   return path.join(designFolder(filmId), "request.json");
-}
-
-/** Writes JSON through a temp file and a rename, so a reader never sees a torn file. */
-export function writeJsonAtomic(file: string, value: unknown): void {
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  const temp = `${file}.${process.pid}.tmp`;
-  fs.writeFileSync(temp, JSON.stringify(value, null, 2) + "\n");
-  fs.renameSync(temp, file);
 }
 
 /** A new request id. */
@@ -95,7 +89,7 @@ export function designInputHash(filmId: string): string {
     hash.update(`${file}:${fileDigest(path.join(pkg, file)) ?? "-"}\n`);
   }
   const baseFilm = path.join(pkg, "design/base-film.json");
-  const activeFilm = path.join(pkg, "film.json");
+  const activeFilm = filmFilePath(filmId);
   hash.update(`base-film:${fileDigest(baseFilm) ?? fileDigest(activeFilm) ?? "-"}\n`);
   type FilmInputs = {
     theme?: unknown;

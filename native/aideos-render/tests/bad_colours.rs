@@ -9,14 +9,16 @@ use serde_json::Value;
 
 /// The fixture document as JSON.
 fn fixture_json() -> Value {
-    let text = std::fs::read_to_string(common::tiny_scene_path()).expect("the fixture IR is readable");
+    let text =
+        std::fs::read_to_string(common::tiny_scene_path()).expect("the fixture IR is readable");
     serde_json::from_str(&text).expect("the fixture IR is JSON")
 }
 
 /// Replaces the string at `pointer` with `bad`, loads the result and returns the issues the loader gave.
 fn issues_for(pointer: &str, bad: &str) -> Vec<aideos_render_ir::Issue> {
     let mut doc = fixture_json();
-    *doc.pointer_mut(pointer).unwrap_or_else(|| panic!("{pointer} is in the fixture")) = Value::String(bad.to_string());
+    *doc.pointer_mut(pointer)
+        .unwrap_or_else(|| panic!("{pointer} is in the fixture")) = Value::String(bad.to_string());
     match load_from_str(&doc.to_string()) {
         Err(LoadError::Invalid(issues)) => issues,
         Err(other) => panic!("{pointer}={bad}: expected LoadError::Invalid, got {other}"),

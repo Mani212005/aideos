@@ -206,11 +206,7 @@ pub fn sample_at(keyframes: &[Keyframe], frame: f64, duration_frames: u32) -> f6
             return k0.value;
         }
         let span = f64::from(duration_frames.saturating_sub(1));
-        let t = if span > 0.0 {
-            frame / span
-        } else {
-            0.0
-        };
+        let t = if span > 0.0 { frame / span } else { 0.0 };
         return monotone_spline(&spline_knots(keyframes, duration_frames), t);
     }
     let t = (frame - f64::from(k0.frame.0)) / f64::from(k1.frame.0 - k0.frame.0);

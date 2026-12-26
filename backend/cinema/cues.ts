@@ -244,7 +244,6 @@ function computeTimelineEndSec(
 export function resolveCinemaTimeline(
   manifest: CinemaManifest,
   wordsInput: readonly TimedWord[],
-  options?: { totalDurationOverrideSec?: number },
 ): ResolvedCinemaTimeline {
   const fps = manifest.fps;
   const sampleRate = manifest.sampleRate;
@@ -294,10 +293,7 @@ export function resolveCinemaTimeline(
 
   const lastShot = manifest.shots[manifest.shots.length - 1];
   const explicitEnds = [...shotEnds.values(), ...shotStarts.values()];
-  const totalSecRaw =
-    options?.totalDurationOverrideSec !== undefined
-      ? options.totalDurationOverrideSec
-      : computeTimelineEndSec(manifest, words, explicitEnds);
+  const totalSecRaw = computeTimelineEndSec(manifest, words, explicitEnds);
 
   if (!shotEnds.has(lastShot.id)) {
     shotEnds.set(lastShot.id, totalSecRaw);
@@ -523,37 +519,17 @@ export function resolveFrameContext(timeline: ResolvedCinemaTimeline, frame: num
   };
 }
 
-// Shifts one or more occurrences of a spoken word in word timings by deltaSec for retiming tests and edits.
-export function shiftWordTimings(
-  words: readonly TimedWord[],
-  targetWord: string,
-  deltaSec: number,
-  options?: { occurrence?: number; shiftFollowingWords?: boolean },
-): TimedWord[] {
+// Shifts the first occurrence of a spoken word in word timings by deltaSec for retiming tests.
+export function shiftWordTimings(words: readonly TimedWord[], targetWord: string, deltaSec: number): TimedWord[] {
   const normTarget = normalizeCueToken(targetWord);
-  const targetOcc = options?.occurrence ?? 1;
-  const shiftFollowing = options?.shiftFollowingWords ?? false;
-  let seen = 0;
-  let hitIndex = -1;
-
-  for (let i = 0; i < words.length; i++) {
-    const norm = normalizeCueToken(words[i].word || words[i].punctuated_word || "");
-    if (norm === normTarget) {
-      seen += 1;
-      if (seen === targetOcc) {
-        hitIndex = i;
-        break;
-      }
-    }
-  }
+  const hitIndex = words.findIndex((w) => normalizeCueToken(w.word || w.punctuated_word || "") === normTarget);
 
   if (hitIndex < 0) {
-    throw new Error(`shiftWordTimings: word "${targetWord}" (occurrence ${targetOcc}) not found.`);
+    throw new Error(`shiftWordTimings: word "${targetWord}" not found.`);
   }
 
   return words.map((w, idx) => {
-    const shouldShift = idx === hitIndex || (shiftFollowing && idx > hitIndex);
-    if (!shouldShift) return { ...w };
+    if (idx !== hitIndex) return { ...w };
     return {
       ...w,
       start: Number(Math.max(0, w.start + deltaSec).toFixed(4)),

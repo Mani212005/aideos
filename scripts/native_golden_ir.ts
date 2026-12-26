@@ -7,6 +7,7 @@
 import "../backend/testSupport/fixtureVideosDir";
 import fs from "node:fs";
 import path from "node:path";
+import { initChannelProfile } from "../backend/channels/store";
 import { buildDesign } from "../backend/designSpec/build";
 import { buildCharacterFilm, CHARACTER_FILM_SLUGS, type CharacterFilmSlug } from "../backend/testSupport/characterFilms";
 import { readFilm } from "../backend/pipeline/filmStore";
@@ -44,6 +45,8 @@ function buildIonaReceive(): void {
 /** Emits every IR and writes the files plus the case list. */
 function main(): void {
   fs.rmSync(OUT, { recursive: true, force: true });
+  // The end cards of the committed documents carry an invented handle, never the one of whoever runs this.
+  initChannelProfile("golden", "tech-explainer", { youtubeHandle: "@my_channel" });
   const cases: Array<{ film: string; format: NativeFormat; ir: string; frames: number[] }> = [];
   for (const spec of SPECS) {
     spec.build?.();
