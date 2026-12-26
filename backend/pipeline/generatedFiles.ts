@@ -48,7 +48,7 @@ export function filmFromModule(text: string): Film {
 function activeFilmModule(slug: string): string {
   const file = path.join(resolvePackageDir(slug), "film.json");
   const long = JSON.parse(fs.readFileSync(file, "utf8")) as Film;
-  const identity = deliveryTimeline(long, "reel").totalFrames / long.fps <= DELIVERY_CONFIG.reel.maxSec;
+  const identity = deliveryTimeline(long, "reel").totalFrames / long.fps <= DELIVERY_CONFIG.reel.maxSec && !long.beatTiming;
   const hasReel = !identity && fs.existsSync(path.join(resolvePackageDir(slug), "reel/film.json"));
   return `import { ${exportName(slug)} } from "./films/${slug}";
 ${hasReel ? `import { ${exportName(slug)} as reelFilm } from "./films/${slug}.reel";` : ""}

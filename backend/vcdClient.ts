@@ -42,10 +42,6 @@ export type VcdLanguagePreference = "auto" | VcdLanguage;
 export interface VcdVoiceSummary {
   id: string;
   name: string;
-  reference_language?: string;
-  reference_seconds?: number;
-  reference_sha256?: string;
-  created_at?: string;
 }
 
 /** Non-throwing availability summary for Studio UI and status probes. */
@@ -73,7 +69,6 @@ export interface VcdSynthesisResult {
   voiceId: string;
   language: VcdLanguage;
   jobId: string;
-  audioSeconds: number | null;
   sampleRate: number;
 }
 
@@ -92,13 +87,11 @@ export type VcdErrorCode =
 /** Plain-language error raised when the local vcd voice service cannot run; never swaps to another voice. */
 export class VcdUnavailableError extends Error {
   code: VcdErrorCode;
-  url: string;
 
-  constructor(code: VcdErrorCode, url: string, message: string) {
+  constructor(code: VcdErrorCode, message: string) {
     super(message);
     this.name = "VcdUnavailableError";
     this.code = code;
-    this.url = url;
   }
 }
 
@@ -123,7 +116,6 @@ export function resolveVcdLineTimeoutMs(env: NodeJS.ProcessEnv = environment): n
   if (!Number.isFinite(seconds) || seconds <= 0 || seconds > MAX_VCD_LINE_TIMEOUT_SECONDS) {
     throw new VcdUnavailableError(
       "invalid_config",
-      DEFAULT_VCD_URL,
       `${VCD_LINE_TIMEOUT_ENV}="${raw}" is not a valid per-line limit. Use a number of seconds above 0 and up to ${MAX_VCD_LINE_TIMEOUT_SECONDS} (default ${DEFAULT_VCD_LINE_TIMEOUT_MS / 1000}).`,
     );
   }
@@ -144,14 +136,12 @@ export function assertLoopbackVcdUrl(rawUrl: string): string {
   } catch {
     throw new VcdUnavailableError(
       "invalid_url",
-      trimmed,
       `Invalid local voice service URL "${trimmed}". Use a loopback URL such as ${DEFAULT_VCD_URL}.`,
     );
   }
   if (parsed.protocol !== "http:") {
     throw new VcdUnavailableError(
       "invalid_url",
-      trimmed,
       `Local voice service URL "${trimmed}" must use http:// on loopback (for example ${DEFAULT_VCD_URL}).`,
     );
   }
@@ -159,7 +149,6 @@ export function assertLoopbackVcdUrl(rawUrl: string): string {
   if (!LOOPBACK_HOSTS.has(host)) {
     throw new VcdUnavailableError(
       "invalid_url",
-      trimmed,
       `Refusing non-loopback voice service URL "${trimmed}": voice recordings and synthesis must stay on this machine (127.0.0.1, localhost, or [::1]).`,
     );
   }
@@ -200,7 +189,6 @@ function unreachableError(url: string, detail?: string): VcdUnavailableError {
   const why = detail ? ` (${detail})` : "";
   return new VcdUnavailableError(
     "unreachable",
-    url,
     `My voice (local vcd service) is not reachable at ${url}${why}. ${VCD_START_HINT}`,
   );
 }
@@ -242,7 +230,6 @@ function toVcdError(err: unknown, baseUrl: string): VcdUnavailableError {
   if (err instanceof HttpDeadlineError) {
     return new VcdUnavailableError(
       "timeout",
-      baseUrl,
       `Local voice service at ${baseUrl} did not respond within ${Math.round(err.limitMs / 1000)} s.${LINE_TIMEOUT_HINT}`,
     );
   }
@@ -250,32 +237,19 @@ function toVcdError(err: unknown, baseUrl: string): VcdUnavailableError {
 }
 
 // Reads a vcd application/problem+json or text error body into a short plain string.
-async function readProblemDetail(res: Response): Promise<{ code?: string; detail: string }> {
+async function readProblemDetail(res: Response): Promise<string> {
   try {
     const raw = await res.text();
-    if (!raw.trim()) return { detail: `HTTP ${res.status}` };
+    if (!raw.trim()) return `HTTP ${res.status}`;
     try {
-      const parsed = JSON.parse(raw) as { code?: string; detail?: string; title?: string };
-      return {
-        code: typeof parsed.code === "string" ? parsed.code : undefined,
-        detail: parsed.detail || parsed.title || `HTTP ${res.status}`,
-      };
+      const parsed = JSON.parse(raw) as { detail?: string; title?: string };
+      return parsed.detail || parsed.title || `HTTP ${res.status}`;
     } catch {
-      return { detail: raw.slice(0, 200) };
+      return raw.slice(0, 200);
     }
   } catch {
-    return { detail: `HTTP ${res.status}` };
+    return `HTTP ${res.status}`;
   }
-}
-
-// Lists enrolled voices from GET /v1/voices on the local vcd service within the given time budget.
-export async function listVcdVoices(
-  rawUrl: string = DEFAULT_VCD_URL,
-  deps: VcdHttpDeps = {},
-  timeoutMs: number = SHORT_REQUEST_TIMEOUT_MS,
-): Promise<VcdVoiceSummary[]> {
-  const baseUrl = assertLoopbackVcdUrl(rawUrl);
-  return listVoicesWithin(baseUrl, deps.fetch ?? fetch, startDeadline(timeoutMs, deps.now));
 }
 
 // Lists enrolled voices under an already running operation deadline.
@@ -285,8 +259,7 @@ async function listVoicesWithin(baseUrl: string, fetchImpl: typeof fetch, deadli
     const problem = await readProblemDetail(res);
     throw new VcdUnavailableError(
       "bad_response",
-      baseUrl,
-      `Local voice service at ${baseUrl} rejected /v1/voices (${problem.detail}). ${VCD_START_HINT}`,
+      `Local voice service at ${baseUrl} rejected /v1/voices (${problem}). ${VCD_START_HINT}`,
     );
   }
   const payload = await vcdRead(deadline, baseUrl, () => res.json() as Promise<{ voices?: VcdVoiceSummary[] }>, SHORT_REQUEST_TIMEOUT_MS);
@@ -300,11 +273,11 @@ function describeVoices(voices: VcdVoiceSummary[]): string {
 
 // Selects the enrolled voice id from explicit config, or the owner's voice when that is unambiguous.
 export async function resolveVcdVoiceId(
-  options: { url?: string; voiceId?: string; timeoutMs?: number },
+  options: { url?: string; voiceId?: string },
   deps: VcdHttpDeps = {},
 ): Promise<{ voiceId: string; voiceName: string | null; url: string }> {
   const baseUrl = assertLoopbackVcdUrl(options.url || DEFAULT_VCD_URL);
-  const deadline = startDeadline(options.timeoutMs ?? SHORT_REQUEST_TIMEOUT_MS, deps.now);
+  const deadline = startDeadline(SHORT_REQUEST_TIMEOUT_MS, deps.now);
   return resolveWithin(baseUrl, options.voiceId, deps.fetch ?? fetch, deadline);
 }
 
@@ -334,14 +307,12 @@ async function resolveWithin(
     if (byName.length > 1) {
       throw new VcdUnavailableError(
         "ambiguous_voice",
-        baseUrl,
         `Configured voice name "${configured}" matches multiple enrollments at ${baseUrl}: ${describeVoices(byName)}. Set voiceClone.voiceId in aideos.config.json (or AIDEOS_VCD_VOICE_ID) to the exact enrolled id.`,
       );
     }
     const known = voices.length > 0 ? ` Enrolled voice(s): ${describeVoices(voices)}.` : "";
     throw new VcdUnavailableError(
       "voice_not_found",
-      baseUrl,
       `Configured voice "${configured}" is not enrolled in the local voice service at ${baseUrl}.${known} Set voiceClone.voiceId in aideos.config.json (or AIDEOS_VCD_VOICE_ID). Do not switch to another voice without the captain's word.`,
     );
   }
@@ -349,7 +320,6 @@ async function resolveWithin(
   if (voices.length === 0) {
     throw new VcdUnavailableError(
       "no_voice_enrolled",
-      baseUrl,
       `Local voice service at ${baseUrl} is running, but no voice is enrolled yet. Enroll your own voice with POST /v1/consents and POST /v1/voices, or ask the captain before using another voice.`,
     );
   }
@@ -360,7 +330,6 @@ async function resolveWithin(
   }
   throw new VcdUnavailableError(
     "ambiguous_voice",
-    baseUrl,
     `Cannot tell which enrolled voice is yours at ${baseUrl}: ${describeVoices(ownerNamed.length > 0 ? ownerNamed : voices)}. ` +
       `Name your voice "${VCD_OWNER_VOICE_NAMES.join('" or "')}" in the voice service, or set voiceClone.voiceId in aideos.config.json (or AIDEOS_VCD_VOICE_ID).`,
   );
@@ -420,7 +389,7 @@ export async function synthesizeWithVcd(
 
   const trimmedText = req.text.trim();
   if (!trimmedText) {
-    throw new VcdUnavailableError("bad_response", baseUrl, "Cannot synthesize empty text with My voice.");
+    throw new VcdUnavailableError("bad_response", "Cannot synthesize empty text with My voice.");
   }
 
   let voiceId = (req.voiceId ?? "").trim();
@@ -456,7 +425,6 @@ export async function synthesizeWithVcd(
     if (submitRes.status === 404) {
       throw new VcdUnavailableError(
         "voice_not_found",
-        baseUrl,
         `Voice "${voiceId}" was not found in the local voice service at ${baseUrl}. Check voiceClone.voiceId in aideos.config.json (or AIDEOS_VCD_VOICE_ID) and enroll your voice. Do not switch to another voice without the captain's word.`,
       );
     }
@@ -465,8 +433,7 @@ export async function synthesizeWithVcd(
       const problem = await readProblemDetail(submitRes);
       throw new VcdUnavailableError(
         "job_failed",
-        baseUrl,
-        `Local voice service at ${baseUrl} could not start synthesis (${problem.detail}).`,
+        `Local voice service at ${baseUrl} could not start synthesis (${problem}).`,
       );
     }
 
@@ -474,7 +441,6 @@ export async function synthesizeWithVcd(
     if (!created.id) {
       throw new VcdUnavailableError(
         "bad_response",
-        baseUrl,
         `Local voice service at ${baseUrl} returned a job without an id.`,
       );
     }
@@ -485,13 +451,11 @@ export async function synthesizeWithVcd(
   if (!jobId) {
     throw new VcdUnavailableError(
       "job_failed",
-      baseUrl,
       `Local voice service queue at ${baseUrl} stayed full. Wait for running jobs to finish and try again.`,
     );
   }
 
   // Poll until the job completes.
-  let audioSeconds: number | null = null;
   for (;;) {
     if (deadline.expired()) throw jobTimeout(baseUrl, jobId);
     const pollRes = await vcdFetch(`${baseUrl}/v1/jobs/${encodeURIComponent(jobId)}`, baseUrl, { method: "GET" }, fetchImpl, deadline);
@@ -499,8 +463,7 @@ export async function synthesizeWithVcd(
       const problem = await readProblemDetail(pollRes);
       throw new VcdUnavailableError(
         "job_failed",
-        baseUrl,
-        `Local voice service at ${baseUrl} failed while checking job ${jobId} (${problem.detail}).`,
+        `Local voice service at ${baseUrl} failed while checking job ${jobId} (${problem}).`,
       );
     }
     const status = await vcdRead(
@@ -510,18 +473,13 @@ export async function synthesizeWithVcd(
         pollRes.json() as Promise<{
           state?: string;
           error_code?: string | null;
-          audio_seconds?: number | null;
         }>,
     );
-    if (status.state === "succeeded") {
-      audioSeconds = typeof status.audio_seconds === "number" ? status.audio_seconds : null;
-      break;
-    }
+    if (status.state === "succeeded") break;
     if (status.state === "failed" || status.state === "cancelled") {
       const code = status.error_code || status.state;
       throw new VcdUnavailableError(
         "job_failed",
-        baseUrl,
         `Local voice service at ${baseUrl} failed to synthesize this line (${code}).`,
       );
     }
@@ -540,15 +498,13 @@ export async function synthesizeWithVcd(
     const problem = await readProblemDetail(audioRes);
     throw new VcdUnavailableError(
       "bad_response",
-      baseUrl,
-      `Local voice service at ${baseUrl} could not deliver audio for job ${jobId} (${problem.detail}).`,
+      `Local voice service at ${baseUrl} could not deliver audio for job ${jobId} (${problem}).`,
     );
   }
   const wav = Buffer.from(await vcdRead(deadline, baseUrl, () => audioRes.arrayBuffer()));
   if (wav.length < 44 || wav.toString("ascii", 0, 4) !== "RIFF" || wav.toString("ascii", 8, 12) !== "WAVE") {
     throw new VcdUnavailableError(
       "bad_response",
-      baseUrl,
       `Local voice service at ${baseUrl} returned invalid WAV audio for job ${jobId}.`,
     );
   }
@@ -558,7 +514,6 @@ export async function synthesizeWithVcd(
     voiceId,
     language,
     jobId,
-    audioSeconds,
     sampleRate: wavSampleRate(wav),
   };
 }
@@ -567,7 +522,6 @@ export async function synthesizeWithVcd(
 function jobTimeout(baseUrl: string, jobId: string): VcdUnavailableError {
   return new VcdUnavailableError(
     "timeout",
-    baseUrl,
     `Local voice service at ${baseUrl} timed out while synthesizing job ${jobId}.${LINE_TIMEOUT_HINT}`,
   );
 }

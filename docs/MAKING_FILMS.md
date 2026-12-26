@@ -1,0 +1,148 @@
+<!-- File Description: How a film is made with aideos: the steps of a run, approval, the voice, the per-film settings, the reel, review, export and the MCP tools. -->
+
+# Making films
+
+A film is a folder of plain files, `videos/<slug>/`. Aideos turns a script into narration, the narration into exact timing, and a design into a picture for every frame. You can stop, change a file and run again: finished steps are reused.
+
+## Before the first film
+
+```bash
+cargo build --locked --release --manifest-path native/Cargo.toml -p aideos-render -p aideos-encode
+aideos audio fetch
+```
+
+The first command builds the renderer, which draws the preview and the export. The second downloads the music and sound effects a film needs. Both are done once.
+
+## The steps
+
+```bash
+aideos approval propose my-film --channel my-channel   # choose channel, style and music
+aideos approval approve my-film                        # you confirm, in your own terminal
+aideos film --script-file script.md --title "My film" --slug my-film
+aideos film --script-file script.md --title "My film" --slug my-film --final-export
+```
+
+`aideos direct "<topic>"` does the same from a topic: a language model writes the script first, using the [film guide](DIRECTOR_GUIDE.md).
+
+| Step | What it does | What it writes |
+| --- | --- | --- |
+| intake | checks the approval and reads the script | `script.md` |
+| narrate | speaks the script and times every word | `voiceover.wav`, `voiceover_words.json`, `captions.vtt` |
+| look | plans how the film looks | `design/look.json` |
+| design | builds the scenes and checks them | `design/design.json`, `film.json` |
+| reel | makes the vertical cut | `reel/film.json` |
+| broll | makes GPU footage, only when asked | `footage/` |
+| assemble | puts footage into its shots | `film.json` |
+| render | draws and masters each format | the finished videos |
+| verify | probes the result and writes contact sheets | `review/` |
+
+Without `--final-export` a run stops after `assemble` with a draft. Look at it in the Studio first.
+
+**Exit code 3 means it is your turn, not that something broke.** The look, the design and the reel cut are written by you or by the agent that runs the command. The run prints which file to write, which brief explains it and which command checks it. Write it and run the same command again.
+
+`--force <step>` runs one step and everything after it again. `--no-resume` starts over. A changed line of narration is recorded again on its own; the other lines are kept.
+
+## The script
+
+Plain paragraphs are fine. `#Start` and `#Conclusion` may mark the parts. The full form names a time, a picture and the words of each scene:
+
+```markdown
+## 0:00 - 0:12 - The problem
+[VISUAL]
+Two servers send the same message at once.
+[NARRATION]
+What happens when two servers speak at the same time?
+[ON SCREEN]
+Who goes first?
+```
+
+Only the narration is spoken.
+
+## Approval
+
+A film is not authored before a person approved its channel, its style and its music. An agent may propose; only `aideos approval approve` in an interactive terminal confirms. `aideos approval recipes` lists the tested styles. Make a channel with `aideos channel init` ([Channels](CHANNELS.md)).
+
+## Voice of choice
+
+By default films are narrated by your own cloned voice, through a voice service (`vcd`) on `127.0.0.1:8740`. If it runs on another machine, open a tunnel: `ssh -N -L 8740:127.0.0.1:8740 <that machine>`. When the service cannot be reached the run stops with a plain reason. It never changes to another voice by itself.
+
+Without a cloned voice, choose the offline Kokoro voice, which needs no key, and say that you mean it:
+
+```bash
+export AIDEOS_ALLOW_OTHER_VOICE=1
+aideos film --script-file script.md --title "My film" --slug my-film --tts kokoro
+```
+
+`google` and macOS `say` work the same way. `tone` is a silent placeholder for tests.
+
+After narration the final sound is checked. No sentence may hold a gap over 0.35 s. Then the computer listens to it: every line of the script must be said once and in full, and names must be said correctly. A line fails only when a second listen agrees. A clean-up of the voice runs before them. Both outside tools are yours to install or to switch off; a run stops and says so when one is missing:
+
+- Clean-up: `AIDEOS_NARRATION_CLEANUP_CMD` holds a local command with `{in}` and `{out}`, or `AIDEOS_NARRATION_CLEANUP=off`.
+- Listening: `AIDEOS_STT_PYTHON` is a Python with Whisper, or `AIDEOS_PRONUNCIATION_CHECK=off`.
+
+## Settings of one film
+
+Music, sound effects, a textured ground and an end card are part of every film. Export refuses a film that lacks one. To leave one out on purpose, pass a settings file with `--production production.json`:
+
+```json
+{ "captions": "off", "cta": "off", "background": { "plain": "The film is about empty space." }, "formats": ["long"] }
+```
+
+| Setting | Values |
+| --- | --- |
+| `direction` | `canvas` (one drawn world, the default) or `cinema` (separate shots) |
+| `formats` | `["long"]`, `["reel"]` or both |
+| `voice`, `captions`, `music`, `sfx`, `cta`, `chapterRail` | `on` or `off` |
+| `timeSource` | `{ "kind": "narration" }`, or `{ "kind": "shots", "seconds": [4, 6, 5] }` for a film without a voice |
+| `background` | `"textured"`, `"multi-ground"` or `{ "plain": "<your reason>" }` |
+| `cutOnBeat` | `on` moves cuts to the beat of the music ([how](AUDIO_LIBRARY.md#cutting-on-the-beat)) |
+
+The end card's words and handle are in `aideos.config.json`. Change them before you publish: they name this project's own channel.
+
+## Cinema films
+
+With `--direction cinema` the run stops after narration and points to `cinema/BRIEF.md`. Write `cinema/manifest.json`; put your own scene code beside it as `scene.ts` if you need it. That code runs on your machine without a sandbox, so only render packages you trust. `aideos cinema shot <manifest> <shot>` draws one shot again.
+
+## The reel
+
+A film whose full length is at most 179 s is also delivered upright as it is. A longer film needs a shorter narration:
+
+```bash
+aideos reel brief my-film    # writes reel/REEL_BRIEF.md
+aideos reel check my-film    # checks the reel/cut.json you wrote
+aideos reel build my-film
+```
+
+`cut.json` lists every shot in order, with shorter words or a reason to drop it.
+
+## Check, export and publish
+
+```bash
+aideos design check my-film --stills   # problems in the design, and still pictures to look at
+aideos gate my-film                    # is it finished, and if not, why?
+aideos review my-film                  # measures the rendered video, with evidence frames
+aideos all-check my-film               # renders, reviews and has your agent fix it, in rounds
+```
+
+`aideos review` needs FFmpeg and Tesseract. Exit code 0 means every hard check passed, 1 that one failed, 2 that it could not run. A check it could not measure is reported as not checked, never as passed. Every limit is in `backend/review/thresholds.ts`.
+
+Finished videos go to `~/Movies/AIDeos/<Title>/` (`AIDEOS_DELIVERY_DIR` moves it) and are never overwritten: a changed video goes to `Versions/`. `--out <dir>` writes somewhere else.
+
+To learn from a video you like, measure it. `aideos study reference.mp4` and `aideos compare ours.mp4 reference.mp4` read local files and state a number only when two different methods agree. They measure craft, never a person's identity or voice.
+
+## Working with an agent
+
+Point an agent at `aideos mcp` (stdio). The Studio can also run Claude Code, Codex, Antigravity or OpenCode for you: choose one in the Agent sheet. The main tools:
+
+| Tool | Use |
+| --- | --- |
+| `aideos_produce_film`, `aideos_run_status` | start a run and follow it; `finalExport` only when the user asks for the final video |
+| `aideos_propose_film_approval` | propose channel, style and music |
+| `aideos_look_brief`, `aideos_look_check` | the look plan |
+| `aideos_design_brief`, `aideos_design_build`, `aideos_design_check` | the design |
+| `aideos_read_file`, `aideos_write_file` | the look, the design and the artwork of a film |
+| `aideos_frame_stills` | see the film as pictures |
+| `aideos_edit_film` | change a film in plain words |
+| `aideos_add_clip`, `aideos_add_picture`, `aideos_pin_take` | hand over media the agent made ([your own material](USER_ASSETS.md)) |
+
+The Studio, the command line and agents may write the same film at once. A write based on an old version is refused with `stale_revision` instead of erasing the newer one.
