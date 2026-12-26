@@ -101,7 +101,7 @@ export function analyzeCuts(sceneCuts: SceneCut[], blockCuts: Array<{ t: number;
   const scoreAt = (t: number) => sceneCuts.find((c) => c.t === t)?.score ?? null;
   const shareAt = (t: number) => blockCuts.find((c) => c.t === t)?.share ?? null;
   const records: CutRecord[] = [
-    ...match.matched.map((m) => ({ t: round(m.a, 3), sceneScore: scoreAt(m.a) === null ? null : round(scoreAt(m.a) as number, 3), changedBlockShare: shareAt(m.b) === null ? null : round(shareAt(m.b) as number, 3), agreed: true })),
+    ...match.matched.map((m) => ({ t: round(m.a, 3), sceneScore: round(scoreAt(m.a) as number, 3), changedBlockShare: round(shareAt(m.b) as number, 3), agreed: true })),
     ...match.onlyA.map((t) => ({ t: round(t, 3), sceneScore: round(scoreAt(t) as number, 3), changedBlockShare: null, agreed: false })),
     ...match.onlyB.map((t) => ({ t: round(t, 3), sceneScore: null, changedBlockShare: round(shareAt(t) as number, 3), agreed: false })),
   ].sort((x, y) => x.t - y.t);

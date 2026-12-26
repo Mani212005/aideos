@@ -441,8 +441,7 @@ export function moveLayerClip(
 
   const oldPos = targetClip.position;
   const oldLayerId = targetClip.layerId;
-  const nextLayerId =
-    targetLayerId && film.layers.some((l) => l.id === targetLayerId) ? targetLayerId : oldLayerId;
+  const nextLayerId = targetLayerId || oldLayerId;
 
   targetClip.position = round3(clampedPos);
   targetClip.layerId = nextLayerId;
@@ -538,7 +537,6 @@ export function moveMultipleLayerClips(
 
   for (const clip of targetClips) {
     const idx = newClips.findIndex((c) => c.id === clip.id);
-    if (idx === -1) continue;
 
     const oldPos = newClips[idx].position;
     const newPos = Math.max(0, round3(oldPos + effectiveDelta));

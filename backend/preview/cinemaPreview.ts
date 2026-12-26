@@ -932,7 +932,6 @@ export function createCinemaPreviewEngine(options?: { backend?: CinemaRenderBack
   return {
     isCinemaFilm,
     hasSession: (id: string) => sessions.has(id),
-    hasAudio: (key: string) => audioFiles.has(key),
     openSession,
     frame,
     frames,
