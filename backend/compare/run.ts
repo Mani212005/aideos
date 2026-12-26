@@ -72,7 +72,6 @@ export function formatSendMessage(slug: string, report: CompareReport, dir: stri
   ].join("\n");
 }
 
-// Runs the comparison and writes the output folder.
 export async function runCompare(options: CompareRunOptions): Promise<CompareRunResult> {
   const cwd = options.cwd ?? callerWorkingDirectory();
   const say = options.deps?.onProgress ?? (() => undefined);
