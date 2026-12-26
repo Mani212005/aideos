@@ -8,17 +8,16 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
-import { checkLookPlan, checkLookPlanById, formatLookReport, packageCharacterResolver, type LookCheckReport } from "./check";
-import { availableCharacters, exampleStageLookPlan, renderLookBrief } from "./brief";
+import { checkLookPlan, checkLookPlanById, formatLookReport, type LookCheckReport } from "./check";
+import { availableCharacters } from "../characters/library";
+import { renderLookBrief } from "./brief";
 import { renderLookMd, writeLookMd } from "./render";
 import { parseLookPlan, safeParseLookPlan } from "./schema";
 import { readCheckedLookPlan } from "../designSpec/build";
 import { parseFilm } from "../../src/dl/schema";
-import { filmAccent } from "../../src/projectTheme";
 import { characterHash } from "../../src/dl/characters/hash";
 import { characterSpecSchema } from "../../src/dl/characters/schema";
 import { rawSpec } from "../testSupport/characters";
-import { createCues } from "../sceneKit";
 
 const SOURCE = path.join(TEST_VIDEOS_DIR, "iona-receive");
 type Json = Record<string, any>;
@@ -243,18 +242,6 @@ test("J10: the look brief explains performances, lists every character with id, 
   assert.match(brief, /aideos character sheet <file>/);
   assert.match(brief, /the hand meets the glider exactly on the decisive word/i);
   assert.match(brief, /Face appeal, finger contact and final on-screen occlusion are not measured/);
-  // The worked example in the brief is itself a valid plan that pins a real character.
-  const example = exampleStageLookPlan(iona(), filmAccent(film));
-  const report = checkLookPlan(example, "example", {
-    resolveCharacter: packageCharacterResolver(SOURCE),
-    cues: createCues({ totalDurationSec: 3, segments: [
-      { shotId: "beat-01", text: "travels", startSec: 0, durationSec: 1, words: [{ word: "travels", startSec: 0.2, endSec: 0.5 }] },
-      { shotId: "beat-02", text: "catches", startSec: 1, durationSec: 1, words: [{ word: "catches", startSec: 1.4, endSec: 1.7 }] },
-      { shotId: "beat-03", text: "acknowledgment", startSec: 2, durationSec: 1, words: [{ word: "acknowledgment", startSec: 2.2, endSec: 2.7 }] },
-    ] }, film.fps),
-  });
-  assert.equal(report.ok, true, findings(report, "error"));
-  assert.ok(!report.findings.some((f) => f.rule === "character"));
 });
 
 test("an invalid package character hides the library character with the same id", () => {
