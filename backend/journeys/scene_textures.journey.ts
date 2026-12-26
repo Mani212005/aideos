@@ -9,8 +9,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { decodeFrame, frameDiff, journey } from "./harness";
 import { boxAverage, nativeJourneyProblem, nativeJourneysRequired, renderNativeFrame, stageNativePackage } from "./nativeFrames";
-import { TOLERANCE, goldenFile, matchNativeGolden } from "./nativeGoldens";
-import { createNativeRenderer } from "../nativeRenderer";
+import { TOLERANCE, assertNativePrepares, goldenFile, matchNativeGolden } from "./nativeGoldens";
 import { readFilm } from "../pipeline/filmStore";
 import { writeFixtureFilm as writeFilm } from "../testSupport/writeFixtureFilm";
 import { encodePng, sha256Hex } from "../pictures/png";
@@ -110,14 +109,7 @@ journey("scene textures: vector scene films on the textured paper-white and blue
   for (const { film, rasterTheme } of fixtures) {
     const slug = film.id;
 
-    // The native renderer prepares the film (its emitter and loader accept it): before P2.4c a textured theme over a scene sent the film to Remotion.
-    const never = new AbortController().signal;
-    for (const format of ["long", "reel"] as const) {
-      const renderer = createNativeRenderer();
-      const out = path.join(ctx.workDir, slug, "renders", `${format}.mp4`);
-      await renderer.prepare!({ film, format, outPath: out, profile: "draft" }, { signal: never, forceSignal: never, onOutput: () => {} });
-      await renderer.cleanup?.();
-    }
+    await assertNativePrepares(ctx, film, slug);
 
     // Every measured frame of both formats is compared; the failures are collected so one run names them all.
     for (const format of ["long", "reel"] as const) {

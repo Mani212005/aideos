@@ -516,26 +516,16 @@ journey(
         const score = previewSsim(preview, output);
         assert.ok(score >= PREVIEW_SSIM_MIN, `${composition} preview/export SSIM ${score} is under ${PREVIEW_SSIM_MIN}`);
         const previewBounds = brightBounds(decodeFrame(preview), rect);
-        const stillBounds = brightBounds(decodeFrame(output), rect);
-        assert.ok(
-          previewBounds && stillBounds,
-          "caption words must be present in preview and exported PNG",
-        );
-        for (let i = 0; i < previewBounds.length; i++)
-          assert.ok(
-            Math.abs(previewBounds[i] - stillBounds[i]) <= 2,
-            `${composition} caption PNG box differs by more than 2 px: ${previewBounds.join(",")} vs ${stillBounds.join(",")}`,
-          );
-        const videoBounds = brightBounds(decodeFrame(mp4), rect);
-        assert.ok(
-          previewBounds && videoBounds,
-          "caption words must be present in preview and mp4",
-        );
-        for (let i = 0; i < previewBounds.length; i++)
-          assert.ok(
-            Math.abs(previewBounds[i] - videoBounds[i]) <= 2,
-            `${composition} caption mp4 box differs by more than 2 px`,
-          );
+        assert.ok(previewBounds, "caption words must be present in preview");
+        for (const [label, file] of [["PNG", output], ["mp4", mp4]] as const) {
+          const bounds = brightBounds(decodeFrame(file), rect);
+          assert.ok(bounds, `caption words must be present in preview and ${label}`);
+          for (let i = 0; i < previewBounds.length; i++)
+            assert.ok(
+              Math.abs(previewBounds[i] - bounds[i]) <= 2,
+              `${composition} caption ${label} box differs by more than 2 px${label === "PNG" ? `: ${previewBounds.join(",")} vs ${bounds.join(",")}` : ""}`,
+            );
+        }
       }
       assert.deepEqual(comparison.errors, []);
     } finally {

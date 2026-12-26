@@ -5,11 +5,9 @@
  */
 
 import assert from "node:assert/strict";
-import path from "node:path";
 import { journey } from "./harness";
-import { nativeJourneyProblem, nativeJourneysRequired, renderNativeFrame, stageNativePackage } from "./nativeFrames";
-import { matchNativeGolden } from "./nativeGoldens";
-import { createNativeRenderer } from "../nativeRenderer";
+import { nativeJourneyProblem, nativeJourneysRequired } from "./nativeFrames";
+import { assertNativePrepares, goldenFramesChanged } from "./nativeGoldens";
 import { readFilm } from "../pipeline/filmStore";
 import type { NativeFormat } from "../renderIr/emit";
 
@@ -29,23 +27,7 @@ journey("code cards: the simple primitives and the standalone devices on the fra
   const film = readFilm(SLUG);
   assert.ok(film, `the ${SLUG} fixture package is missing`);
 
-  // The native renderer prepares the film (its emitter and loader accept it): before P2.2 a Card, Kicker, Divider, IconLabel, ProgressBar or CodeBlock (and a device on its own) sent the film to Remotion.
-  const never = new AbortController().signal;
-  for (const format of ["long", "reel"] as const) {
-    const renderer = createNativeRenderer();
-    const out = path.join(ctx.workDir, "renders", `${format}.mp4`);
-    await renderer.prepare!({ film, format, outPath: out, profile: "draft" }, { signal: never, forceSignal: never, onOutput: () => {} });
-    await renderer.cleanup?.();
-  }
-
-  // Every measured frame of both formats is compared; the failures are collected so one run names them all.
-  const changed: string[] = [];
-  for (const format of ["long", "reel"] as const) {
-    const staged = stageNativePackage(film, format, path.join(ctx.workDir, `pkg-${format}`), { pictureOnly: true });
-    for (const frame of FRAMES[format]) {
-      const problem = matchNativeGolden(ctx, `code-cards/${format}-${frame}`, (out) => renderNativeFrame(staged, format, frame, out));
-      if (problem) changed.push(problem);
-    }
-  }
+  await assertNativePrepares(ctx, film);
+  const changed = goldenFramesChanged(ctx, film, "code-cards/", FRAMES);
   assert.deepEqual(changed, [], `native code-card frames that no longer match their native goldens:\n${changed.join("\n")}`);
 });
