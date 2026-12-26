@@ -202,7 +202,7 @@ function quietest(samples: Float32Array, rate: number, fromSec: number, toSec: n
 }
 
 /** Times the written words of a line by the words heard for it: a word heard as written keeps its time, and the others share the time between their neighbours. */
-export function timeWrittenWords(text: string, heard: readonly TimedWord[], startSec: number, endSec: number): PunctuatedWord[] {
+function timeWrittenWords(text: string, heard: readonly TimedWord[], startSec: number, endSec: number): PunctuatedWord[] {
   const written = spoken(text).split(" ").filter(Boolean);
   const plain = (word: string) => transcriptWords(word).join("");
   const a = written.map(plain), b = heard.map((word) => plain(word.punctuated_word ?? word.word));
