@@ -6,7 +6,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 
-export type Agent = "claude" | "codex" | "agy" | "opencode";
+type Agent = "claude" | "codex" | "agy" | "opencode";
 
 /** What /api/agent reports. */
 export interface AgentStatus {
