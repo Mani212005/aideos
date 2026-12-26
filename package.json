@@ -39,7 +39,7 @@
     "@types/react-dom": "^19.3.0",
     "@types/three": "0.188.0",
     "esbuild": "0.28.2",
-    "eslint": "9.19.0",
+    "eslint": "10.17.0",
     "eslint-plugin-react-hooks": "5.2.0",
     "git-cliff": "2.14.2",
     "globals": "^14.0.0",
