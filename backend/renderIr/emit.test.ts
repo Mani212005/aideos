@@ -13,8 +13,9 @@ import type { Scene } from "../../src/dl/scene/types";
 import { buildTimeline } from "../../src/dl/camera";
 import { voiceLevel } from "../../src/dl/audio/ducking";
 import { buildVoiceTimeline } from "../../src/dl/audio/voiceActivity";
-import { dbGain, effectDuckGain, effectGain, mixSections, sectionEnvelope, speechGain } from "../../src/dl/audio/sectionMixer";
-import { normalizeFilmSoundtrack } from "../../src/dl/schema";
+import { dbGain, effectDuckGain, effectGain, soundtrackItem, mixSections, sectionEnvelope, speechGain } from "../../src/dl/audio/sectionMixer";
+import { effectHeardAt } from "../exportGate/sound";
+import { keepEffectRules, normalizeFilmSoundtrack } from "../../src/dl/schema";
 import { quantize, SVG_ANIMATABLE_PROPERTIES } from "../../src/dl/scene/svgAnimation";
 import { emitRenderIr, nativeSupport, sampleTrack, NativeUnsupportedError, type NativeFormat } from "./emit";
 import type { Keyframe, Node, RenderIr } from "./schema";
@@ -526,4 +527,33 @@ test("scene art may set words in any typeface that ships, and the export brings 
   assert.deepEqual(fontFiles("Geist, Source Serif 4"), ["fonts/Geist-latin.ttf", "fonts/JetBrainsMono-latin.ttf"], "only the first name of a list counts");
   assert.deepEqual(fontFiles("Geist"), ["fonts/Geist-latin.ttf", "fonts/JetBrainsMono-latin.ttf"]);
   assert.deepEqual(fontFiles("Source Serif 4"), ["fonts/Geist-latin.ttf", "fonts/JetBrainsMono-latin.ttf", "fonts/SourceSerif4-Italic-latin.ttf"]);
+});
+
+test("a new transition stays audible below continuous synthetic speech without remixing saved effects", () => {
+  const film = nativeSceneFilm({
+    voiceover: { src: "synthetic.wav", volume: 1 },
+    soundtrack: {
+      sections: [{ item: "mk-556", from: 0, to: 12.5 }],
+      narrationPeakDb: -4,
+      speech: [{ startSec: 0, endSec: 12 }],
+      sfx: [{ item: "sweep-tech", timeSec: 3, gainDb: 0, event: "chapter-cut" }],
+    },
+  });
+  const toneDb = (peak: number) => {
+    const samples = Array.from({ length: 4800 }, (_, i) => peak * Math.sin(2 * Math.PI * 220 * i / 48000));
+    return 10 * Math.log10(samples.reduce((sum, x) => sum + x * x, 0) / samples.length);
+  };
+  const voice = toneDb(dbGain(-4));
+  const level = (score: Film) => {
+    const clip = emit(score).audio.find((c) => c.id === "sfx-0")!;
+    return toneDb(sampleTrack(clip.gainEnvelope, clip.startFrame) * dbGain(soundtrackItem("sweep-tech").loudness.truePeakDb));
+  };
+  const old = level(film);
+  assert.equal(level(keepEffectRules(film, film)), old);
+  const current = level(keepEffectRules(film, nativeSceneFilm()));
+  assert.ok(current <= voice - 7.99);
+  const windows = (db: number) => Array(500).fill(db);
+  assert.ok(effectHeardAt({ voiceDb: windows(voice), musicDb: windows(voice - 18), effectsDb: windows(current) }, 3),
+    `transition ${current.toFixed(1)} dB, voice ${voice.toFixed(1)} dB`);
+  assert.ok(Math.abs(current - old - 18) < 0.01);
 });

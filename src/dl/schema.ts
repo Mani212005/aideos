@@ -468,6 +468,8 @@ export const soundtrackMixSchema = z.object({
   targetLufs: z.number().default(-16),
   /** Attenuation level in dB while voiceover speech is active (-18 dB under speech). */
   duckDb: z.number().default(-18),
+  /** Extra attenuation after the transition peak cap. Older scores follow the music duck. */
+  transitionDuckDb: z.number().min(-120).max(0).optional(),
   /** Attenuation level in dB during narration breath pauses (-10 dB in pauses). */
   pauseGainDb: z.number().default(-10),
   /** Level in dB during music-only moments such as the end card or pre-roll (-8 dB). */
@@ -614,7 +616,9 @@ export function keepEffectRules(film: Film, madeFrom: Film | undefined): Film {
   const { soundtrack } = film;
   if (!soundtrack || libraryEffects(soundtrack).length === 0) return film;
   const source = madeFrom ?? film;
-  const rules = libraryEffects(source.soundtrack).length > 0 ? knownEffectRules(source.soundtrack) : EFFECT_RULES;
+  const rules = libraryEffects(source.soundtrack).length > 0
+    ? knownEffectRules(source.soundtrack)
+    : { ...EFFECT_RULES, transitionDuckDb: soundtrack.mix?.transitionDuckDb ?? 0 };
   return rules ? { ...film, soundtrack: { ...soundtrack, mix: { ...soundtrack.mix, ...rules } } } : film;
 }
 
@@ -638,6 +642,7 @@ export function normalizeFilmSoundtrack(film: {
       mix: {
         targetLufs: film.soundtrack.mix?.targetLufs ?? -16,
         duckDb: film.soundtrack.mix?.duckDb ?? -18,
+        transitionDuckDb: film.soundtrack?.mix?.transitionDuckDb,
         pauseGainDb: film.soundtrack.mix?.pauseGainDb ?? -10,
         musicOnlyGainDb: film.soundtrack.mix?.musicOnlyGainDb ?? -8,
         maxTruePeakDb: film.soundtrack.mix?.maxTruePeakDb ?? -1,
@@ -683,6 +688,7 @@ export function normalizeFilmSoundtrack(film: {
     mix: {
       targetLufs: film.soundtrack?.mix?.targetLufs ?? -16,
       duckDb: film.soundtrack?.mix?.duckDb ?? -18,
+      transitionDuckDb: film.soundtrack?.mix?.transitionDuckDb,
       pauseGainDb: film.soundtrack?.mix?.pauseGainDb ?? -10,
       musicOnlyGainDb: film.soundtrack?.mix?.musicOnlyGainDb ?? -8,
       maxTruePeakDb: film.soundtrack?.mix?.maxTruePeakDb ?? -1,
