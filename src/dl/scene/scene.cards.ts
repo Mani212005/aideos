@@ -103,7 +103,7 @@ export const SCENE_CARDS: readonly ToolCard[] = [
     use: "cast and carries in look.json; its clips continue in the next shot", reach: "film", direction: "canvas",
   },
   {
-    id: "characters/objects", name: "An object as the hero",
+    id: "imagery/hero-object", name: "An object as the hero",
     does: "One thing we follow all the way: a coin, a letter, a drop of water.",
     goodFor: "processes, money, machines, fables", notFor: "stories that need a face",
     use: "the first cast item in look.json", reach: "film",

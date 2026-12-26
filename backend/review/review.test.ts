@@ -1102,6 +1102,6 @@ test("SVG scene facts do not depend on the reviewed output, apart from stage vis
   assert.ok(longSpans?.length && reelSpans?.length);
   const story = (spans: NonNullable<typeof longSpans>) => spans.filter((span) => span.segment === "story");
   assert.deepEqual(story(longSpans), story(reelSpans));
-  assert.notEqual(longSpans.at(-1)?.to, reelSpans.at(-1)?.to, "each format carries its own end-card duration");
+  assert.notEqual(longSpans[longSpans.length - 1].to, reelSpans[reelSpans.length - 1].to, "each format carries its own end-card duration");
   assert.deepEqual([longCard, reelCard].map((card) => (card ? card.endSec - card.startSec : 0)), [6, 3]);
 });
