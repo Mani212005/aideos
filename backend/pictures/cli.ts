@@ -29,15 +29,15 @@ function readDeclaredPictures(film: string): { pkg: string; designFile: string; 
 export function pictureStatusLines(film: string): string[] {
   const { pkg, pictures, plateId } = readDeclaredPictures(film);
   const lines: string[] = [];
-  for (const problem of promptProblems(pictures.style)) lines.push(`style paragraph ${problem}`);
+  for (const problem of promptProblems(pictures.style, pictures.items.flatMap((item) => item.words ?? []))) lines.push(`style paragraph ${problem}`);
   for (const item of pictures.items) {
     const request = requestFor(pictures, item, plateId);
     const fingerprint = pictureFingerprint(request);
     const cached = readCachedPicture(pkg, request);
     const state = !cached ? "to make" : !item.sha256 ? "cached, not pinned" : item.sha256 === cached.record.sha256 ? "pinned" : "cached, pin differs";
     lines.push(`${item.id.padEnd(16)} ${fingerprint} ${item.aspect.padEnd(5)} ${state}`);
-    for (const problem of promptProblems(item.prompt)) lines.push(`  prompt ${problem}`);
-    if (!cached) lines.push(...composePicturePrompt(pictures.style, item.prompt, request.role ?? "object").split("\n").map((line) => `  | ${line}`));
+    for (const problem of promptProblems(item.prompt, item.words)) lines.push(`  prompt ${problem}`);
+    if (!cached) lines.push(...composePicturePrompt(pictures.style, item.prompt, request.role ?? "object", item.words).split("\n").map((line) => `  | ${line}`));
   }
   return lines;
 }

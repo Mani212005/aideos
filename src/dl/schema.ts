@@ -806,9 +806,7 @@ export const filmBaseSchema = z.object({
    */
   plainGround: z.object({ reason: z.string().trim().min(1).max(200) }).optional(),
   /**
-   * Opts this film into a named persistent-stage window of `aideos review` (criterion 1). Absent is the explainer
-   * default. `kinetic-launch` is for a launch film that restages on every feature on purpose (backend/review/thresholds.ts
-   * `persistenceProfiles`); it changes only the layout-correlation floor and the stage-clear ceiling.
+   * Kept to read films saved before 2026-12-25. `aideos review` no longer judges how much of the stage stays from beat to beat.
    */
   stageProfile: z.enum(["kinetic-launch"]).optional(),
   /**

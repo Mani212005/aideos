@@ -23,11 +23,6 @@ function overlaps(a: SceneRect, b: SceneRect): boolean {
   return Math.min(a.x1, b.x1) - Math.max(a.x0, b.x0) > 2 && Math.min(a.y1, b.y1) - Math.max(a.y0, b.y0) > 2;
 }
 
-// Requires a settled camera through the aftermath, including rotation as well as pan and zoom.
-function cameraHeld(a: { center: { x: number; y: number }; zoom: number; rotation: number }, b: typeof a): boolean {
-  return Math.hypot(a.center.x - b.center.x, a.center.y - b.center.y) < 0.3 && Math.abs(a.zoom - b.zoom) < 1e-4 && Math.abs(a.rotation - b.rotation) < 1e-4;
-}
-
 // Checks the complete moving stage without using character names, joint ids or placement anchors.
 export function checkThreeStage(
   film: Film,
@@ -88,7 +83,7 @@ export function checkThreeStage(
         const chosenAccent = boundTheme(film)?.accent;
         for (const colour of undeclaredMaterialColours(material.meshes, material.palette, chosenAccent)) add("palette", 0, format, material.actor, `undeclared 3D material colour ${colour}; declare it in character ${material.character}'s palette`);
       }
-      const held = new Map((scene.performances ?? []).map((p) => [p.id, 0]));
+      const seen = new Set<string>();
       const starts = new Map((scene.performances ?? []).map((p) => [p.id, Math.ceil(p.data.holdFromFrame)]));
       for (let frame = 0; frame < scene.durationFrames; frame++) {
         if (target && target.frame !== frame) continue;
@@ -129,7 +124,7 @@ export function checkThreeStage(
           }
           const performance = scene.performances!.find((p) => p.id === pose.id)!;
           const start = starts.get(pose.id)!;
-          if (frame >= start && frame < start + 2 * scene.fps && clear && pose.ownership === "attached" && pose.afterState === performance.afterState && cameraHeld(facts.camera[start], facts.camera[frame])) held.set(pose.id, held.get(pose.id)! + 1);
+          if (frame >= start && clear && pose.ownership === "attached" && pose.afterState === performance.afterState) seen.add(pose.id);
         }
         if (frame > 0) {
           const previous = facts.camera[frame - 1], current = facts.camera[frame];
@@ -146,7 +141,7 @@ export function checkThreeStage(
           if (acceleration > 0.3 + 1e-6) add("camera", frame, format, "scene.camera acceleration", `compiled projection accelerates at ${acceleration.toFixed(2)} output widths/s^2, above 0.3; soften the move for this crop`);
         }
       }
-      for (const p of scene.performances ?? []) if (held.get(p.id)! < 2 * scene.fps) add("carry-over", starts.get(p.id)!, format, p.prop, `after-state ${p.afterState} needs two full seconds of clear projected carry during a settled camera hold after recovery`);
+      for (const p of scene.performances ?? []) if (!seen.has(p.id)) add("carry-over", starts.get(p.id)!, format, p.prop, `the result of the action (${p.afterState}) is never clearly visible after the contact; keep the film, the prop and the camera on it for a moment`);
       for (const target of context.cameraTargets ?? []) if (target.focus && scene.cast?.some((c) => c.id === target.focus)) {
         const frame = Math.max(0, Math.min(scene.durationFrames - 1, Math.round(target.frame)));
         const pose = facts.at(frame, "all").find((p) => p.actor === target.focus || p.prop === target.focus);

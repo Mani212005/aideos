@@ -19,7 +19,7 @@ import { describeVideo } from "./pipeline/render";
 import { deliverMaster, fileDigest, prepareDeliveryRoot } from "./deliveredMaster";
 import { assertFilmFinished, type GateReport } from "./exportGate";
 import { assertFilmRights } from "./assets/rightsGate";
-import { buildRightsManifest, deriveHookRights, rightsManifestPath, writeRightsManifest, type RightsManifest } from "./assets/rightsOutputs";
+import { buildRightsManifest, rightsManifestPath, writeRightsManifest, type RightsManifest } from "./assets/rightsOutputs";
 
 export type RenderState =
   | "queued"
@@ -151,13 +151,7 @@ export function assertBrollReady(film: Film): void {
 
 const SERVICES: RenderServices = {
   checkDeliverable: ({ film, format }) => assertVideoDeliverable([{ film, format }]),
-  checkRights: (film) => {
-    const assessment = assertFilmRights(film);
-    const manifest = buildRightsManifest(film.id, assessment);
-    // Criterion 15 reads evidence/hook-rights.json, so it is refreshed from the same rights the gate just cleared.
-    deriveHookRights(film, assessment);
-    return manifest;
-  },
+  checkRights: (film) => buildRightsManifest(film.id, assertFilmRights(film)),
   checkBroll: assertBrollReady,
   retimeAudio: ensureRetimedAudio,
   checkFinished: ({ film, format }, onLog) => assertFilmFinished(film, format, onLog),
