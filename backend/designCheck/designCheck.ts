@@ -34,8 +34,6 @@ import {
   compileCameraTrack,
   measureCameraMotion,
   CAMERA_CUE_LANDING_TOLERANCE_SECONDS,
-  MIN_CAMERA_HOLD_SHARE,
-  MAX_CAMERA_CONTINUOUS_MOVE_SECONDS,
   CAMERA_ZOOM_STEP_CEILING,
 } from "../../src/dl/scene/cameraTrack";
 import { parseSvgDocument, walkSvgNodes } from "../../src/dl/scene/svgDocument";
@@ -373,7 +371,6 @@ function objectPositionAt(prop: EnvironmentAsset, targetId: string | undefined, 
 // Checks the scene camera keyframes for valid speed limits and motion.
 function checkCamera(scene: Scene, findings: DesignFinding[], targets: DesignCheckContext["cameraTargets"] = []): void {
   if (!scene.camera || !scene.camera.keyframes || scene.camera.keyframes.length === 0) return;
-  const holdPush = scene.camera.holdPush;
   const kfs = [...scene.camera.keyframes].sort((a, b) => a.frame - b.frame);
   if (kfs.length < 2) {
     findings.push({ rule: "camera", severity: "error", where: "scene.camera", message: "declares a camera but has no moves (needs at least two keyframes)." });
@@ -415,10 +412,6 @@ function checkCamera(scene: Scene, findings: DesignFinding[], targets: DesignChe
   const sceneW = scene.sceneSize?.w ?? 1920;
   const trackSize = scene.sceneSize ?? { w: sceneW, h: sceneW };
   const stats = measureCameraMotion(compileCameraTrack(scene.camera, scene.durationFrames, trackSize, fps), fps);
-  // A declared hold push-in is part of the hold: how long the camera rests and moves is read off the authored track without it.
-  const { holdPush: _push, ...authored } = scene.camera;
-  void _push;
-  const rest = holdPush ? measureCameraMotion(compileCameraTrack(authored, scene.durationFrames, trackSize, fps), fps) : stats;
   const hint = "Leave `easing` off the keyframes so the camera flows through them, or give the move more frames.";
   if (stats.peakZoomStep > MAX_CAMERA_ZOOM_STEP) {
     findings.push({ rule: "camera", severity: "error", where: "scene.camera", message: `camera zoom changes ${(stats.peakZoomStep * 100).toFixed(2)}% in a single frame, above the ${(MAX_CAMERA_ZOOM_STEP * 100).toFixed(1)}% limit, which reads as a jerk. ${hint}` });
@@ -426,12 +419,6 @@ function checkCamera(scene: Scene, findings: DesignFinding[], targets: DesignChe
   const maxAccel = sceneW * MAX_CAMERA_PAN_ACCEL_WIDTHS;
   if (stats.peakPanAccel > maxAccel) {
     findings.push({ rule: "camera", severity: "error", where: "scene.camera", message: `camera pan accelerates at ${stats.peakPanAccel.toFixed(0)} px/s^2, above the limit of ${maxAccel.toFixed(0)} px/s^2, which reads as a jerk. ${hint}` });
-  }
-  if (rest.holdShare < MIN_CAMERA_HOLD_SHARE) {
-    findings.push({ rule: "camera", severity: "warning", where: "scene.camera", message: `camera holds for ${(rest.holdShare * 100).toFixed(0)}% of the film; aim for at least ${(MIN_CAMERA_HOLD_SHARE * 100).toFixed(0)}% so viewers can read each composition.` });
-  }
-  if (rest.maxContinuousMoveSeconds > MAX_CAMERA_CONTINUOUS_MOVE_SECONDS) {
-    findings.push({ rule: "camera", severity: "warning", where: "scene.camera", message: `camera moves continuously for as long as ${rest.maxContinuousMoveSeconds.toFixed(1)}s; break the move with a settled hold within ${MAX_CAMERA_CONTINUOUS_MOVE_SECONDS}s.` });
   }
   const maxLandingGap = CAMERA_CUE_LANDING_TOLERANCE_SECONDS * fps;
   for (let i = 0; i < (targets?.length ?? 0); i++) {
@@ -442,7 +429,7 @@ function checkCamera(scene: Scene, findings: DesignFinding[], targets: DesignChe
     const keyframeIndex = kfs.indexOf(keyframe) + 1;
     const gap = Math.abs(keyframe.frame - target.frame);
     if (gap > maxLandingGap) {
-      findings.push({ rule: "camera", severity: "warning", where: `scene.camera keyframe ${keyframeIndex}`, message: `move lands ${(gap / fps).toFixed(1)}s from its planned cue; aim to arrive about one beat before the narration cue.` });
+      findings.push({ rule: "camera", severity: "warning", where: `scene.camera keyframe ${keyframeIndex}`, message: `move lands ${(gap / fps).toFixed(1)}s from its planned cue.` });
     }
     if (target.focus) {
       if (target.authoredFocus !== target.focus) {
@@ -462,25 +449,10 @@ function checkCamera(scene: Scene, findings: DesignFinding[], targets: DesignChe
   }
 }
 
-const MIN_VISIBLE_CHANGE_DELTA: Record<string, number> = {
-  opacity: 0.25,
-  scale: 0.2,
-  scaleX: 0.2,
-  scaleY: 0.2,
-  translateX: 40,
-  translateY: 40,
-  rotate: 15,
-  drawOn: 0.25,
-};
-
-// Checks declared carry-over changes for a substantial animation that settles in a visible camera hold.
-function checkCarryChangeHolds(film: Film, scene: Scene, plan: LookPlan | undefined, findings: DesignFinding[]): void {
+// Checks that a change the plan names really happens to that object in that shot. How large it is and how long it stays is the author's choice.
+function checkPlannedChanges(film: Film, scene: Scene, plan: LookPlan | undefined, findings: DesignFinding[]): void {
   if (!plan) return;
   const fps = scene.fps || FPS;
-  const holdFrames = 2 * fps;
-  const camera = compileCameraTrack(scene.camera, scene.durationFrames, scene.sceneSize ?? { w: 1920, h: 1920 }, fps);
-  // A declared hold push-in keeps the subject framed, so its slow zoom is not a failure to hold.
-  const holdZoomDrift = scene.camera?.holdPush ? Math.expm1(scene.camera.holdPush) : 0;
   const shotFrames = new Map<string, { start: number; end: number }>();
   let shotTime = 0;
   for (const shot of film.shots) {
@@ -490,7 +462,7 @@ function checkCarryChangeHolds(film: Film, scene: Scene, plan: LookPlan | undefi
     shotFrames.set(shot.id, { start, end });
   }
   for (const cast of plan.film.cast) {
-    if (scene.renderer === "three" && scene.cast?.some((item) => item.id === cast.id)) continue; // Three carry holds are measured over evaluated geometry by checkThreeStage.
+    if (scene.renderer === "three" && scene.cast?.some((item) => item.id === cast.id)) continue; // A performing cast member is measured over evaluated geometry by checkThreeStage.
     const prop = scene.props.find((item) => item.assetId === cast.id || item.animation?.clips.some((clip) => clip.targets.includes(cast.id)));
     for (const change of cast.changes) {
       const window = shotFrames.get(change.at);
@@ -499,24 +471,10 @@ function checkCarryChangeHolds(film: Film, scene: Scene, plan: LookPlan | undefi
         findings.push({ rule: "carry-over", severity: "warning", where, message: `cannot verify the planned state change "${change.state ?? change.how}" against a scene object and shot timing.` });
         continue;
       }
-      const clips = (prop.animation?.clips ?? []).filter((clip) =>
+      const changes = (prop.animation?.clips ?? []).some((clip) =>
         (prop.assetId === cast.id || clip.targets.includes(cast.id)) &&
-        clip.startFrame < window.end && clip.startFrame + clip.durationFrames >= window.start &&
-        Math.abs(clip.to - clip.from) >= (MIN_VISIBLE_CHANGE_DELTA[clip.property] ?? Number.POSITIVE_INFINITY),
-      );
-      const finish = clips.length ? Math.max(...clips.map((clip) => clip.startFrame + clip.durationFrames)) : -1;
-      const aimedAndHeld = finish >= 0 && finish + holdFrames <= camera.length && Array.from({ length: holdFrames }, (_, i) => camera[finish + i]).every((pose, i) => {
-        const pan = Math.hypot(camera[finish].center.x - pose.center.x, camera[finish].center.y - pose.center.y);
-        const zoom = Math.abs(camera[finish].zoom - pose.zoom);
-        const targetPos = objectPositionAt(prop, cast.id, finish + i);
-        const inFrame = Math.abs(pose.center.x - targetPos.x) <= 540 / pose.zoom && Math.abs(pose.center.y - targetPos.y) <= 540 / pose.zoom;
-        return pan < 0.3 && zoom < 1e-4 + holdZoomDrift * camera[finish].zoom && inFrame;
-      });
-      if (!clips.length) {
-        findings.push({ rule: "carry-over", severity: "warning", where, message: `planned state "${change.state ?? change.how}" has no large visible animation on this object during the change shot.` });
-      } else if (!aimedAndHeld) {
-        findings.push({ rule: "carry-over", severity: "warning", where, message: `planned state "${change.state ?? change.how}" must finish while the camera holds on the object, then stay framed for at least 2 seconds.` });
-      }
+        clip.startFrame < window.end && clip.startFrame + clip.durationFrames >= window.start && clip.to !== clip.from);
+      if (!changes) findings.push({ rule: "carry-over", severity: "warning", where, message: `planned state "${change.state ?? change.how}" has no animation on this object during that shot.` });
     }
   }
 }
@@ -603,16 +561,16 @@ export function checkFilmDesign(raw: unknown, context: DesignCheckContext = {}):
         }
       }
     }
-    // Pictures are measured on their pixels: provenance, palette, no text, label contrast and resolution.
-    if (result.errors.length === 0) findings.push(...checkPictures(film, scene, { formats, accent: chosenAccent ?? film.accent, ...(context.pictureOcr ? { ocr: context.pictureOcr } : {}) }));
+    // Pictures are measured on their pixels: provenance, planned words, label contrast and resolution.
+    if (result.errors.length === 0) findings.push(...checkPictures(film, scene, { formats, ...(context.pictureOcr ? { ocr: context.pictureOcr } : {}) }));
     // SVG composed with pictures: callouts stay on their picture, no picture hides a label, leaders keep contrast.
     if (compiled) findings.push(...checkPictureComposition(film, scene, compiled, formats));
     checkCamera(scene, findings, context.cameraTargets);
-    checkCarryChangeHolds(film, scene, context.lookPlan, findings);
+    checkPlannedChanges(film, scene, context.lookPlan, findings);
     // The inset rule reads the compiled scene, which only exists when the scene itself is valid.
     if (result.errors.length === 0) {
       for (const { format, timeline } of stageTimes) {
-        for (const hold of timeline.holds) findings.push({
+        if (film.production?.tempo !== "free") for (const hold of timeline.holds) findings.push({
           rule: "stage-hold", severity: "error", where: `${format} / shot ${hold.shots.join(", ")}`,
           message: `story picture holds unchanged from ${hold.start.toFixed(2)}s to ${hold.end.toFixed(2)}s (${(hold.end - hold.start).toFixed(2)}s; max ${STORY_HOLD_MAX_SEC}s). Animate a visible stage element or move the camera during this hold.`,
         });

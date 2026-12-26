@@ -4,7 +4,6 @@
  * Used by: backend/cli.ts (registerAssetCommands), bin/aideos (`aideos assets add|list|retire`), backend/clips/commands.ts (callerDirectory).
  */
 
-import fs from "node:fs";
 import path from "node:path";
 import type { Command } from "commander";
 import { environment } from "../env";
@@ -74,18 +73,6 @@ async function declarationFrom(options: RightsOptions): Promise<RightsDeclaratio
   return declaration;
 }
 
-/** Brings evidence/hook-rights.json in line with the asset rights after a change (criterion 15 reads it). A film that cannot be read leaves the file as it is and says so. */
-async function refreshHookRights(pkg: string): Promise<void> {
-  const { deriveHookRights } = await loadAssets();
-  try {
-    const file = path.join(pkg, "film.json");
-    const result = deriveHookRights(JSON.parse(fs.readFileSync(file, "utf8")));
-    if (result.problem) console.error(`note: ${result.problem}`);
-  } catch (error) {
-    console.error(`note: evidence/hook-rights.json was not refreshed (${error instanceof Error ? error.message : String(error)})`);
-  }
-}
-
 /** One line of the rights history: the sequence, state, who, when and why. */
 function describeRightsEntry(entry: RightsEntry): string {
   const source = entry.source ? `  ${entry.source.basis}: ${entry.source.credit}${entry.source.license ? `, ${entry.source.license}` : ""} (${entry.source.url})` : "";
@@ -117,7 +104,6 @@ export function registerAssetCommands(program: Command): void {
             const added = await addAsset(pkg, path.resolve(callerDirectory(), file), { addedBy: "cli" });
             const declared = declaration ? declareRights(pkg, added.record.id, declaration) : null;
             const record = declared?.record ?? added.record;
-            if (declared?.changed) await refreshHookRights(pkg);
             if (options.json) console.log(JSON.stringify({ file, ok: true, created: added.created, asset: record }));
             else console.log(`${added.created ? "added" : "already there"}  ${describeAsset(record)}`);
           } catch (error) {
@@ -148,7 +134,6 @@ export function registerAssetCommands(program: Command): void {
         const declaration = await declarationFrom(options);
         if (declaration) {
           const { entry, changed, record } = declareRights(pkg, assetId, declaration);
-          if (changed) await refreshHookRights(pkg);
           if (options.json) console.log(JSON.stringify({ ok: true, changed, entry }));
           else console.log(`${changed ? "rights set" : "rights unchanged"}  ${describeAsset(record)}\n  ${describeRightsEntry(entry)}`);
           return;

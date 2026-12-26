@@ -10,6 +10,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { resolvePackageDir, resolveRepoAssetPath } from "../videoPackageLoader";
+import { writeJsonAtomic } from "../fsAtomic";
 import { DOT_RESOURCES, STAGE_RESOURCES } from "../../src/dl/scene/rigs/registry";
 import { characterCandidates } from "../characters/library";
 import { withoutGenerated } from "../defaultSoundtrack";
@@ -32,14 +33,6 @@ function designFolder(filmId: string): string {
 // The file holding the film's open request.
 function requestFile(filmId: string): string {
   return path.join(designFolder(filmId), "request.json");
-}
-
-/** Writes JSON through a temp file and a rename, so a reader never sees a torn file. */
-export function writeJsonAtomic(file: string, value: unknown): void {
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  const temp = `${file}.${process.pid}.tmp`;
-  fs.writeFileSync(temp, JSON.stringify(value, null, 2) + "\n");
-  fs.renameSync(temp, file);
 }
 
 /** A new request id. */

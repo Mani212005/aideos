@@ -257,14 +257,9 @@ fn a_caption_frame_highlights_the_spoken_word_and_fades_the_phrase() {
         y: 0.78,
         w: None,
     }];
-    let phrases = build_phrases(
-        &words,
-        &spans,
-        30,
-        1920.0,
-        Format::Long,
-        &|t: &str| t.len() as f64 * 18.0,
-    );
+    let phrases = build_phrases(&words, &spans, 30, 1920.0, Format::Long, &|t: &str| {
+        t.len() as f64 * 18.0
+    });
     let at = |f: u32| caption_frame(&words, &phrases, 30, f).expect("a phrase shows");
     let f12 = at(12);
     assert_eq!(f12.phrase_index, 0);
@@ -415,7 +410,10 @@ fn fractional_sampling_preserves_integer_values_and_linear_bounds() {
         let last = f64::from(seed % 2000) / 10.0 - 100.0;
         let keys = [kf(2, first, Some(Ease::Linear)), kf(18, last, None)];
         for frame in 0..=20 {
-            assert_eq!(sample_at(&keys, f64::from(frame), 21), sample(&keys, frame, 21));
+            assert_eq!(
+                sample_at(&keys, f64::from(frame), 21),
+                sample(&keys, frame, 21)
+            );
             let fractional = sample_at(&keys, f64::from(frame) + 0.375, 21);
             assert!(fractional >= first.min(last) - 1e-10 && fractional <= first.max(last) + 1e-10);
         }
@@ -452,14 +450,41 @@ fn colour_tracks_mix_like_interpolate_colors_and_dash_offset_follows_its_track()
     for (got, want) in group.iter().zip([216.0, 114.0, 116.0]) {
         assert_near(f64::from(*got), want, 0.5, "group fill at frame 5");
     }
-    assert_near(f64::from(group[3]), alpha, 1e-6, "group fill alpha at frame 5");
+    assert_near(
+        f64::from(group[3]),
+        alpha,
+        1e-6,
+        "group fill alpha at frame 5",
+    );
     // A hold keeps the earlier colour up to the next keyframe; before the first and after the last the ends hold.
-    let card = |frame: u32| rgba255(at(frame)["card"].stroke.expect("the card's stroke is driven"));
-    assert_eq!(card(0), card(29), "held from before the first keyframe to the frame before the next");
-    assert_near(f64::from(card(29)[3]), 20.0 / 255.0, 1e-6, "the held alpha is the first keyframe's");
+    let card = |frame: u32| {
+        rgba255(
+            at(frame)["card"]
+                .stroke
+                .expect("the card's stroke is driven"),
+        )
+    };
+    assert_eq!(
+        card(0),
+        card(29),
+        "held from before the first keyframe to the frame before the next"
+    );
+    assert_near(
+        f64::from(card(29)[3]),
+        20.0 / 255.0,
+        1e-6,
+        "the held alpha is the first keyframe's",
+    );
     assert_eq!(card(30), [99.0, 91.0, 255.0, 1.0]);
     assert_eq!(card(89), card(30));
     assert_eq!(at(45)["packets"].dash_offset, Some(-157.5));
-    assert_eq!(at(45)["label"].dash_offset, None, "an element without a dash offset track keeps its authored one");
-    assert!(at(0)["packets"].fill.is_none() && at(0)["packets"].stroke.is_none(), "no colour track, no override");
+    assert_eq!(
+        at(45)["label"].dash_offset,
+        None,
+        "an element without a dash offset track keeps its authored one"
+    );
+    assert!(
+        at(0)["packets"].fill.is_none() && at(0)["packets"].stroke.is_none(),
+        "no colour track, no override"
+    );
 }
