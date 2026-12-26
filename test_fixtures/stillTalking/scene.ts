@@ -12,11 +12,8 @@
 
 import type { Scene, EnvironmentAsset } from "../../src/dl/scene/types";
 import type { SvgEasing } from "../../src/dl/scene/svgAnimation";
-import type { VoiceoverTiming } from "./produceVoiceover";
-import { FPS, SCENE_SIZE, Timeline, createCues, shotFrames } from "../../backend/sceneKit";
-
-export { FPS, SCENE_SIZE, shotFrames };
-export type { ShotFrames } from "../../backend/sceneKit";
+import type { VoiceoverTiming } from "../../backend/sceneKit/voiceover";
+import { FPS, SCENE_SIZE, Timeline, createCues } from "../../backend/sceneKit";
 
 /**
  * Where each asset sits in scene space. The film is composed in two bands: inserts (the planets,

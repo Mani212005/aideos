@@ -6,7 +6,6 @@
 import "../testSupport/fixtureVideosDir";
 import assert from "node:assert/strict";
 import { journey } from "./harness";
-import type { FixtureCharacter } from "../testSupport/characters";
 import { writeCharacterPackage } from "../testSupport/characterFilms";
 import { buildDesign } from "../designSpec/build";
 import { readFilm } from "../pipeline/filmStore";
@@ -16,16 +15,9 @@ import { getStageSafeRegion } from "../../src/dl/fullScreenHeroLayout";
 import { rectInside } from "../../src/dl/scene/projection";
 import type { Scene } from "../../src/dl/scene/types";
 
-let serial = 0;
-
-// Copies the real package fixture and changes only its selected character and fit policy.
-function packageWithCharacter(character: FixtureCharacter): string {
-  return writeCharacterPackage(`journey-j4-${character}-${++serial}`, character);
-}
-
 journey("J4 Iona, Pip and Marlo keep the full moving character and prop inside both caption-safe crops", async () => {
   for (const character of ["iona", "pip", "marlo"] as const) {
-    const slug = packageWithCharacter(character);
+    const slug = writeCharacterPackage(`journey-j4-${character}`, character);
     const built = buildDesign(slug, "hand-built");
     assert.equal(built.state, "passed", `${character}: ${JSON.stringify({ errors: built.errors, findings: built.findings })}`);
     const film = readFilm(slug)!;

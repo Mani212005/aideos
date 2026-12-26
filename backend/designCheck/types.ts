@@ -4,6 +4,7 @@
  * Used by: design checks and their callers.
  */
 
+import type { RecordedNarrator } from "../voiceOfChoice";
 import type { LookPlan } from "../lookPlan/schema";
 import type { AudioLibrary } from "../audioLibrary/schema";
 import type { NarrationCheckStatus } from "../narrationCheckStatus";
@@ -75,7 +76,7 @@ export interface DesignCheckContext {
   /** Reads words in a picture for the no-text rule; tesseract by default. */
   pictureOcr?: PictureOcr;
   /** What the package recorded about its narrator (narration.json), for the voice-of-choice rule; absent when there is no narration yet. */
-  narration?: { ttsBackend?: unknown } | null;
+  narration?: RecordedNarrator | null;
   /** Whether that narration was compared with its script. */
   narrationCheck?: NarrationCheckStatus;
   /** True when the run is explicitly allowed to keep a narrator other than the voice of choice (the captain's word). */

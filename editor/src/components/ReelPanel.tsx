@@ -93,7 +93,6 @@ export function ReelPanel({ filmId, onClose, onPreviewStart }: { filmId: string;
     if (!preview || !timeline) return 1;
     return deliveryTimeline(preview, "reel", { timeline }).totalFrames;
   }, [preview, timeline]);
-  const shotNarration = new Map((data?.sourceShots ?? []).map((shot) => [shot.id, shot.narration]));
   const errors = data?.status?.errors ?? [];
   const designFindings = data?.status?.findings ?? [];
   const report = data?.report;
@@ -157,7 +156,7 @@ export function ReelPanel({ filmId, onClose, onPreviewStart }: { filmId: string;
             </ol>}
             {data.identity ? data.sourceShots.map((shot, index) => <div key={shot.id} className="border border-line bg-paper-2 p-2 text-xs">
               <div className="flex items-center justify-between gap-2"><span className="font-mono font-semibold">{index + 1}. {shot.id}</span><Badge tone="success">Kept</Badge></div>
-              <p className="mt-1 leading-relaxed">{shotNarration.get(shot.id) || "No narration text"}</p>
+              <p className="mt-1 leading-relaxed">{shot.narration || "No narration text"}</p>
             </div>) : null}
           </section>
 

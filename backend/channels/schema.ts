@@ -6,6 +6,7 @@
 
 import { z } from "zod";
 import { STYLE_RECIPE_IDS, findStyleRecipe } from "../../src/styleRecipes";
+import { channelRulesSchema } from "./rules";
 
 /** Version tag stamped on every channel.json profile. */
 export const CHANNEL_SCHEMA_VERSION = "aideos.channel/1" as const;
@@ -80,6 +81,8 @@ export const channelProfileSchema = z
     displayName: z.string().trim().min(1).max(80),
     identityMode: z.enum(CHANNEL_IDENTITY_MODES),
     description: z.string().trim().max(400).default(""),
+    /** What every film on this channel must follow. Every other creative field below is a suggestion. */
+    rules: channelRulesSchema.optional(),
     visual: z.object({
       defaultLens: z.enum(CHANNEL_LENSES),
       allowedLenses: z.array(z.enum(CHANNEL_LENSES)).min(1),

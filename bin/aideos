@@ -212,7 +212,7 @@ if [ "$#" -gt 0 ]; then
       export AIDEOS_CALLER_CWD="${AIDEOS_CALLER_CWD:-$PWD}"; run_backend cinema "$@"
       ;;
     channel)
-      # aideos channel list|show|init ...
+      # aideos channel list|show|rule|init ...
       run_backend channel "$@"
       ;;
     youtube)
@@ -427,7 +427,7 @@ if [ "$#" -gt 0 ]; then
       echo "  aideos gate <slug|mp4>      Is this film finished? Call to action, first 3 seconds, pace, sound effects"
       echo "  aideos all-check <slug>     Full check of long cut and reel (measured review, export gate, frame check)"
       echo "  aideos cinema render|shot|verify-determinism|hud-sheet <manifest>  Render and verify code-first Cinema shot films"
-      echo "  aideos channel list|show|init ...  Manage local private multi-channel brand profiles (~/.aideos/channels/)"
+      echo "  aideos channel list|show|rule|init ...  Manage local private multi-channel brand profiles (~/.aideos/channels/)"
       echo "  aideos youtube connect|link|numbers|refresh  Show views, retention and click rate of published films"
       echo "  aideos vision <film>  What the owner wants from a film: asked before anything is planned, saved with the film"
       echo "  aideos toolbox [area|tool|words]  Every creative tool a film can use, when it fits and how to use it"

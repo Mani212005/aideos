@@ -20,7 +20,8 @@ import { buildCinemaAtlas } from "./craft/atlas";
 import { CAPTION_ENTRANCE_RISE_PX, type PackedFrame, type ScreenRect } from "./craft/math3d";
 import { renderFrames } from "./craft/metalStage";
 import { portraitCaptionPlacement, portraitLayoutBands } from "./portraitLayout";
-import { buildPackedFrames, getCinemaScene, loadCinemaManifest, loadTimedWords } from "./runner";
+import { buildPackedFrames, loadCinemaManifest, loadTimedWords } from "./runner";
+import { getCinemaScene } from "./sceneProgram";
 
 const MANIFEST_PATH = path.join(REPO_ROOT, "test_fixtures/cinema/cartridge-swap/manifest.json");
 const WORDS_PATH = path.join(REPO_ROOT, "test_fixtures/cinema/cartridge-swap/words.json");

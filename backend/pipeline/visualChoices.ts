@@ -1,17 +1,16 @@
 /**
  * File Description: Records why each shot shows what it shows.
- * The design stage writes videos/<id>/design/visual-choices.json: for every shot Jev was asked
- * about, the visual it picked, its confidence and runner-ups, whether the pick survived gating,
- * and whether the chart's data was authored or why it was refused. The studio reads it to explain
- * a shot ("why this visual") and to offer the runner-ups as swaps.
- * Inputs and outputs: shot visual selections and confidence metrics -> persisted visual-choices.json.
+ * The design stage writes videos/<id>/design/visual-choices.json: for every device-eligible shot,
+ * the visual chosen by the heuristic or look plan, what blocks finally appeared, and whether the
+ * chart's data was authored or why it was refused.
+ * Inputs and outputs: shot visual selections and device reports -> persisted visual-choices.json.
  * Used by: backend/designSpec/build.ts, backend/designSpec/shotTools.ts, backend/lookPlan/contract.ts, backend/pipeline/run.ts.
  */
 
 import fs from "node:fs";
 import path from "node:path";
 import type { Film } from "../../src/dl/schema";
-import type { ShotVisualResult } from "../jev";
+import type { ShotVisualResult } from "../shotVisualHeuristic";
 import type { DeviceReport } from "./deviceData";
 import { resolvePackageDir } from "../videoPackageLoader";
 
