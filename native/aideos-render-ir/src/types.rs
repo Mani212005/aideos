@@ -17,7 +17,9 @@ impl<'de> Deserialize<'de> for Whole {
         if v.fract() == 0.0 && (0.0..=f64::from(u32::MAX)).contains(&v) {
             Ok(Whole(v as u32))
         } else {
-            Err(D::Error::custom(format!("expected a whole number, got {v}")))
+            Err(D::Error::custom(format!(
+                "expected a whole number, got {v}"
+            )))
         }
     }
 }
@@ -28,7 +30,9 @@ fn de_whole_i32<'de, D: Deserializer<'de>>(d: D) -> Result<i32, D::Error> {
     if v.fract() == 0.0 && (f64::from(i32::MIN)..=f64::from(i32::MAX)).contains(&v) {
         Ok(v as i32)
     } else {
-        Err(D::Error::custom(format!("expected a whole number, got {v}")))
+        Err(D::Error::custom(format!(
+            "expected a whole number, got {v}"
+        )))
     }
 }
 
@@ -72,12 +76,18 @@ pub struct Transition {
 /// Supported runtime shader transition shapes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
-pub enum TransitionKind { Fade, Wipe }
+pub enum TransitionKind {
+    Fade,
+    Wipe,
+}
 
 /// Whether the stage is revealed or covered.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
-pub enum TransitionDirection { In, Out }
+pub enum TransitionDirection {
+    In,
+    Out,
+}
 
 /// A bounded, deterministic stream of moving circles in scene coordinates.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -648,7 +658,11 @@ pub struct GlyphTrack {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum GlyphProperty {
-    X, Y, Scale, Rotation, Opacity,
+    X,
+    Y,
+    Scale,
+    Rotation,
+    Opacity,
 }
 
 /// Horizontal text alignment.

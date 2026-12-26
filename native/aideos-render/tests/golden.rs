@@ -275,18 +275,34 @@ fn stage3d_prop_package(
     let s = 1.0_f32 / 3.0_f32.sqrt();
     let h = 180.0_f32;
     let cube_pos: [[f32; 3]; 8] = [
-        [-h, -h,  h], [ h, -h,  h], [ h,  h,  h], [-h,  h,  h],
-        [-h, -h, -h], [ h, -h, -h], [ h,  h, -h], [-h,  h, -h],
+        [-h, -h, h],
+        [h, -h, h],
+        [h, h, h],
+        [-h, h, h],
+        [-h, -h, -h],
+        [h, -h, -h],
+        [h, h, -h],
+        [-h, h, -h],
     ];
     let cube_nrm: [[f32; 3]; 8] = [
-        [-s, -s,  s], [ s, -s,  s], [ s,  s,  s], [-s,  s,  s],
-        [-s, -s, -s], [ s, -s, -s], [ s,  s, -s], [-s,  s, -s],
+        [-s, -s, s],
+        [s, -s, s],
+        [s, s, s],
+        [-s, s, s],
+        [-s, -s, -s],
+        [s, -s, -s],
+        [s, s, -s],
+        [-s, s, -s],
     ];
     let cube_idx: [u32; 36] = [
-        0, 1, 2, 0, 2, 3, 5, 4, 7, 5, 7, 6, 4, 0, 3, 4, 3, 7,
-        1, 5, 6, 1, 6, 2, 3, 2, 6, 3, 6, 7, 4, 5, 1, 4, 1, 0,
+        0, 1, 2, 0, 2, 3, 5, 4, 7, 5, 7, 6, 4, 0, 3, 4, 3, 7, 1, 5, 6, 1, 6, 2, 3, 2, 6, 3, 6, 7,
+        4, 5, 1, 4, 1, 0,
     ];
-    let fin_pos: [[f32; 3]; 3] = [[-220.0, -40.0, 200.0], [220.0, -40.0, 200.0], [0.0, 220.0, 200.0]];
+    let fin_pos: [[f32; 3]; 3] = [
+        [-220.0, -40.0, 200.0],
+        [220.0, -40.0, 200.0],
+        [0.0, 220.0, 200.0],
+    ];
     let fin_nrm: [[f32; 3]; 3] = [[0.0, 0.0, 1.0]; 3];
     let fin_idx: [u32; 3] = [0, 1, 2];
 
@@ -296,16 +312,24 @@ fn stage3d_prop_package(
     let mut dot_rank: Vec<f32> = Vec::new();
     for iy in 0..12 {
         for ix in 0..12 {
-            dot_pos.push([-165.0 + ix as f32 * 30.0, -165.0 + iy as f32 * 30.0, h + 1.0]);
+            dot_pos.push([
+                -165.0 + ix as f32 * 30.0,
+                -165.0 + iy as f32 * 30.0,
+                h + 1.0,
+            ]);
             dot_nrm.push([0.0, 0.0, 1.0]);
             dot_rank.push(((ix * 7 + iy * 13) % 20) as f32 / 20.0);
         }
     }
     let edge_ends: [[f32; 3]; 8] = [
-        [-h, -h, h + 2.0], [ h, -h, h + 2.0],
-        [ h, -h, h + 2.0], [ h,  h, h + 2.0],
-        [ h,  h, h + 2.0], [-h,  h, h + 2.0],
-        [-h,  h, h + 2.0], [-h, -h, h + 2.0],
+        [-h, -h, h + 2.0],
+        [h, -h, h + 2.0],
+        [h, -h, h + 2.0],
+        [h, h, h + 2.0],
+        [h, h, h + 2.0],
+        [-h, h, h + 2.0],
+        [-h, h, h + 2.0],
+        [-h, -h, h + 2.0],
     ];
 
     let mut mesh = b"AIDMESH\x01".to_vec();
@@ -328,7 +352,8 @@ fn stage3d_prop_package(
         mesh.extend(0u32.to_le_bytes());
         mesh.extend(32u32.to_le_bytes()); // lines flag
     }
-    let push_f32 = |buf: &mut Vec<u8>, slice: &[f32]| slice.iter().for_each(|f| buf.extend(f.to_le_bytes()));
+    let push_f32 =
+        |buf: &mut Vec<u8>, slice: &[f32]| slice.iter().for_each(|f| buf.extend(f.to_le_bytes()));
     cube_pos.iter().for_each(|v| push_f32(&mut mesh, v));
     cube_nrm.iter().for_each(|v| push_f32(&mut mesh, v));
     cube_idx.iter().for_each(|i| mesh.extend(i.to_le_bytes()));
@@ -528,7 +553,8 @@ fn wgpu_lit_look_only_darkens_the_ground_behind_the_cast() {
     use serde_json::json;
 
     let selection = test_adapter();
-    let gpu = Arc::new(StageGpu::new(selection).expect("the requested Vulkan adapter is available"));
+    let gpu =
+        Arc::new(StageGpu::new(selection).expect("the requested Vulkan adapter is available"));
     let (doc, package) = stage3d_prop_package("prop-stage-lit", false, "#F8F6F0");
     // One document per variant: the stage hidden, the cel look, or the lit look.
     let variant = |lit: bool, hidden: bool, gpu: &Arc<StageGpu>| -> Renderer {
@@ -550,12 +576,20 @@ fn wgpu_lit_look_only_darkens_the_ground_behind_the_cast() {
             .expect("the variant package loads")
             .with_stage_gpu(gpu.clone())
     };
-    let render = |r: &Renderer| r.render_frame(Format::Long, 1).expect("the frame renders").rgba;
+    let render = |r: &Renderer| {
+        r.render_frame(Format::Long, 1)
+            .expect("the frame renders")
+            .rgba
+    };
     let bare = render(&variant(false, true, &gpu));
     let cel = render(&variant(false, false, &gpu));
     let lit = render(&variant(true, false, &gpu));
     let (mut ground, mut shadowed) = (0usize, 0usize);
-    for ((b, c), l) in bare.chunks_exact(4).zip(cel.chunks_exact(4)).zip(lit.chunks_exact(4)) {
+    for ((b, c), l) in bare
+        .chunks_exact(4)
+        .zip(cel.chunks_exact(4))
+        .zip(lit.chunks_exact(4))
+    {
         if b != c {
             continue;
         }
@@ -569,7 +603,10 @@ fn wgpu_lit_look_only_darkens_the_ground_behind_the_cast() {
         }
     }
     eprintln!("lit look: {shadowed} of {ground} ground pixels darkened by 16 levels or more");
-    assert!(shadowed > 2_000, "the backdrop shadow is missing: {shadowed} ground pixels darkened");
+    assert!(
+        shadowed > 2_000,
+        "the backdrop shadow is missing: {shadowed} ground pixels darkened"
+    );
     if matches!(selection, StageAdapter::Lavapipe) {
         let second = Arc::new(StageGpu::new(selection).expect("a second lavapipe device opens"));
         assert!(
@@ -647,7 +684,9 @@ fn native_golden_frames_are_reproduced() {
         return;
     }
     if !cfg!(target_os = "linux") {
-        eprintln!("native goldens are verified on Linux only: macOS glyphs are rasterized by CoreText");
+        eprintln!(
+            "native goldens are verified on Linux only: macOS glyphs are rasterized by CoreText"
+        );
         return;
     }
     let manifest = manifest();

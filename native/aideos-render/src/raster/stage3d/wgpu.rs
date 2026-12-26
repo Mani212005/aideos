@@ -215,8 +215,7 @@ impl StageGpu {
         scene_size: (f64, f64),
         frame_size: (u32, u32),
     ) -> Result<Option<Layer>, String> {
-        let prepared =
-            scene.prepare_frame(frame, camera, scene_size, frame_size.0, frame_size.1);
+        let prepared = scene.prepare_frame(frame, camera, scene_size, frame_size.0, frame_size.1);
         // The lit look's backdrop shadows can fall anywhere in the frame, even when no cast is on screen.
         let crop = if scene.is_lit() {
             Crop {

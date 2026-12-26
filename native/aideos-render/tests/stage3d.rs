@@ -195,12 +195,24 @@ fn triangle(id: &'static str, corners: [[f32; 2]; 3], z: f32, normal: [f32; 3]) 
 fn cube(id: &'static str, h: f32) -> Part {
     let s = 1.0_f32 / 3.0_f32.sqrt();
     let corners = [
-        [-h, -h,  h], [ h, -h,  h], [ h,  h,  h], [-h,  h,  h],
-        [-h, -h, -h], [ h, -h, -h], [ h,  h, -h], [-h,  h, -h],
+        [-h, -h, h],
+        [h, -h, h],
+        [h, h, h],
+        [-h, h, h],
+        [-h, -h, -h],
+        [h, -h, -h],
+        [h, h, -h],
+        [-h, h, -h],
     ];
     let normals = [
-        [-s, -s,  s], [ s, -s,  s], [ s,  s,  s], [-s,  s,  s],
-        [-s, -s, -s], [ s, -s, -s], [ s,  s, -s], [-s,  s, -s],
+        [-s, -s, s],
+        [s, -s, s],
+        [s, s, s],
+        [-s, s, s],
+        [-s, -s, -s],
+        [s, -s, -s],
+        [s, s, -s],
+        [-s, s, -s],
     ];
     let indices = vec![
         0, 1, 2, 0, 2, 3, // +z front
@@ -366,9 +378,21 @@ fn an_ink_outline_extrudes_along_normals_on_back_faces() {
     // Inside the cube, the front toon face sits nearer than the extruded back hull.
     assert_eq!(at(&frame, 0.0, 0.0), [248, 248, 248, 255]);
     // Just outside the cube edge (180 < 198 < 214.6), the extruded back-face ink hull frames the silhouette.
-    assert_eq!(at(&frame, 198.0, 0.0), [255, 0, 0, 255], "right outline border");
-    assert_eq!(at(&frame, -198.0, 0.0), [255, 0, 0, 255], "left outline border");
-    assert_eq!(at(&frame, 0.0, 198.0), [255, 0, 0, 255], "top outline border");
+    assert_eq!(
+        at(&frame, 198.0, 0.0),
+        [255, 0, 0, 255],
+        "right outline border"
+    );
+    assert_eq!(
+        at(&frame, -198.0, 0.0),
+        [255, 0, 0, 255],
+        "left outline border"
+    );
+    assert_eq!(
+        at(&frame, 0.0, 198.0),
+        [255, 0, 0, 255],
+        "top outline border"
+    );
     // Far outside the extruded hull, the background is untouched.
     assert_eq!(at(&frame, 300.0, 0.0), BACKGROUND);
 }
@@ -399,8 +423,15 @@ fn polygon_offset_separates_coplanar_triangles_at_the_same_depth() {
     };
     let a = render(true, "poly-offset-a");
     let b = render(false, "poly-offset-b");
-    assert_eq!(a.rgba, b.rgba, "polygon offset must resolve coplanar depth regardless of draw order");
-    assert_eq!(at(&a, 0.0, -300.0), [255, 0, 0, 255], "the negatively offset red triangle wins");
+    assert_eq!(
+        a.rgba, b.rgba,
+        "polygon offset must resolve coplanar depth regardless of draw order"
+    );
+    assert_eq!(
+        at(&a, 0.0, -300.0),
+        [255, 0, 0, 255],
+        "the negatively offset red triangle wins"
+    );
 }
 
 /// Parent-child node hierarchies compose per-frame position, quaternion and scale channels and hold the last sample.
@@ -408,7 +439,12 @@ fn polygon_offset_separates_coplanar_triangles_at_the_same_depth() {
 fn animated_hierarchy_channels_move_child_drawables_frame_by_frame() {
     let mut scene = Scene::new();
     // An asymmetric triangle extending along +x to +180 so translation, scale and 90-degree rotation are distinct.
-    scene.parts.push(triangle("pointer", [[-60.0, -60.0], [180.0, 0.0], [-60.0, 60.0]], 0.0, [0.0, 0.0, 1.0]));
+    scene.parts.push(triangle(
+        "pointer",
+        [[-60.0, -60.0], [180.0, 0.0], [-60.0, 60.0]],
+        0.0,
+        [0.0, 0.0, 1.0],
+    ));
     scene.nodes = vec![
         json!({"id": "arm", "position": [-300, 0, 0], "quaternion": [0, 0, 0, 1], "scale": 1}),
         json!({"id": "tip", "parent": "arm", "position": [0, 0, 0], "quaternion": [0, 0, 0, 1], "scale": 1}),
@@ -422,18 +458,34 @@ fn animated_hierarchy_channels_move_child_drawables_frame_by_frame() {
     let renderer = scene.renderer("hierarchy-channels");
 
     let f0 = renderer.render_frame(Format::Long, 0).unwrap();
-    assert_ne!(at(&f0, -240.0, -20.0), BACKGROUND, "frame 0: arm at x = -300");
+    assert_ne!(
+        at(&f0, -240.0, -20.0),
+        BACKGROUND,
+        "frame 0: arm at x = -300"
+    );
     assert_eq!(at(&f0, 210.0, 0.0), BACKGROUND);
 
     let f1 = renderer.render_frame(Format::Long, 1).unwrap();
     // At scale 1.5 the +180 tip reaches x = 270; at scale 1 it would stop at 180.
-    assert_ne!(at(&f1, 210.0, 0.0), BACKGROUND, "frame 1: scaled child reaches x = 210");
+    assert_ne!(
+        at(&f1, 210.0, 0.0),
+        BACKGROUND,
+        "frame 1: scaled child reaches x = 210"
+    );
     assert_eq!(at(&f1, -240.0, -20.0), BACKGROUND);
 
     let f2 = renderer.render_frame(Format::Long, 2).unwrap();
     // At frame 2 the parent sits at x = 300 and the child rotates +90 deg CCW so +x points to +y.
-    assert_ne!(at(&f2, 300.0, 120.0), BACKGROUND, "frame 2: rotated tip reaches +y");
-    assert_eq!(at(&f2, 420.0, 0.0), BACKGROUND, "frame 2: unrotated +x tip is now empty");
+    assert_ne!(
+        at(&f2, 300.0, 120.0),
+        BACKGROUND,
+        "frame 2: rotated tip reaches +y"
+    );
+    assert_eq!(
+        at(&f2, 420.0, 0.0),
+        BACKGROUND,
+        "frame 2: unrotated +x tip is now empty"
+    );
 
     // Frames past sampleFrames hold the last sample identically.
     let f5 = renderer.render_frame(Format::Long, 5).unwrap();
@@ -444,7 +496,12 @@ fn animated_hierarchy_channels_move_child_drawables_frame_by_frame() {
 #[test]
 fn stage3d_follows_animated_camera_pan_and_zoom() {
     let mut scene = Scene::new();
-    scene.parts.push(triangle("marker", [[-180.0, -180.0], [180.0, -180.0], [0.0, 180.0]], 0.0, [0.0, 0.0, 1.0]));
+    scene.parts.push(triangle(
+        "marker",
+        [[-180.0, -180.0], [180.0, -180.0], [0.0, 180.0]],
+        0.0,
+        [0.0, 0.0, 1.0],
+    ));
     scene.drawables.push(toon("marker", "marker", "front"));
     scene.camera_override = Some(json!({
         "centerX": [
@@ -462,18 +519,34 @@ fn stage3d_follows_animated_camera_pan_and_zoom() {
     let renderer = scene.renderer("camera-pan-zoom");
 
     let f0 = renderer.render_frame(Format::Long, 0).unwrap();
-    assert_eq!(pixel(&f0, 160, 90), [248, 248, 248, 255], "frame 0: centered at (160, 90)");
+    assert_eq!(
+        pixel(&f0, 160, 90),
+        [248, 248, 248, 255],
+        "frame 0: centered at (160, 90)"
+    );
     assert_eq!(pixel(&f0, 110, 90), BACKGROUND);
-    assert_eq!(pixel(&f0, 160, 50), BACKGROUND, "frame 0: above triangle at zoom 1");
+    assert_eq!(
+        pixel(&f0, 160, 50),
+        BACKGROUND,
+        "frame 0: above triangle at zoom 1"
+    );
 
     // Frame 2: camera centerX = 1260 (+300 scene units = +50 px right) shifts the triangle left to x = 110.
     let f2 = renderer.render_frame(Format::Long, 2).unwrap();
-    assert_eq!(pixel(&f2, 110, 90), [248, 248, 248, 255], "frame 2: panned left by 50 px");
+    assert_eq!(
+        pixel(&f2, 110, 90),
+        [248, 248, 248, 255],
+        "frame 2: panned left by 50 px"
+    );
     assert_eq!(pixel(&f2, 160, 90), BACKGROUND);
 
     // Frame 4: zoom = 2.0 doubles screen extent, bringing y = 180 (now 60 px above center -> row 30) past row 50.
     let f4 = renderer.render_frame(Format::Long, 4).unwrap();
-    assert_eq!(pixel(&f4, 160, 50), [248, 248, 248, 255], "frame 4: zoomed triangle covers row 50");
+    assert_eq!(
+        pixel(&f4, 160, 50),
+        [248, 248, 248, 255],
+        "frame 4: zoomed triangle covers row 50"
+    );
 }
 
 /// A plane before the stage is drawn under it and one after the stage over it, as the document order says.
@@ -590,9 +663,7 @@ fn rendering_is_deterministic_in_any_order_and_on_any_number_of_threads() {
         json!({"id": "box-ink", "parent": "box", "position": [0, 0, 0], "quaternion": [0, 0, 0, 1], "scale": 1}),
         json!({"id": "fin", "position": [100, 0, 0], "quaternion": [0, 0, 0, 1], "scale": 1}),
     ];
-    scene.channels = vec![
-        json!({"node": "box", "position": [-200, 0, 0, -100, 40, 0, 0, 80, 0]}),
-    ];
+    scene.channels = vec![json!({"node": "box", "position": [-200, 0, 0, -100, 40, 0, 0, 80, 0]})];
     scene.drawables.push(toon("box", "box", "front"));
     scene.drawables.push(json!({"id": "box-ink", "node": "box-ink", "part": "box", "material": {"kind": "ink", "color": [0.02, 0.02, 0.04], "width": 30.0, "side": "back"}}));
     scene.drawables.push(json!({"id": "fin", "node": "fin", "part": "fin", "material": {"kind": "toon", "color": [0.8, 0.3, 0.2], "side": "double", "polygonOffset": {"factor": -2, "units": -2}}}));
@@ -627,15 +698,31 @@ fn a_lit_stage_is_refused_by_name_on_the_cpu_stage() {
     let mut scene = Scene::new();
     scene.parts.push(triangle("t", BIG, 0.0, [0.0, 0.0, 1.0]));
     scene.drawables.push(toon("t", "t", "front"));
-    scene.lit = Some(json!({"shadow": {"catcherZ": -40, "softness": 6, "strength": 0.5}, "toneMapping": "aces-filmic", "exposure": 1}));
+    scene.lit = Some(
+        json!({"shadow": {"catcherZ": -40, "softness": 6, "strength": 0.5}, "toneMapping": "aces-filmic", "exposure": 1}),
+    );
     let renderer = scene.renderer("lit-cpu");
     let names_vulkan = |err: RenderError| match err {
-        RenderError::Stage3d(m) => assert!(m.contains("the lit look draws only on the Vulkan stage"), "{m}"),
+        RenderError::Stage3d(m) => assert!(
+            m.contains("the lit look draws only on the Vulkan stage"),
+            "{m}"
+        ),
         other => panic!("expected a stage3d refusal, got {other}"),
     };
-    names_vulkan(renderer.check_stage_backend(StageBackend::Cpu).expect_err("the CPU stage is refused"));
-    names_vulkan(renderer.render_frame(Format::Long, 0).expect_err("the CPU frame is refused"));
-    assert!(renderer.check_stage_backend(StageBackend::Lavapipe).is_ok(), "a Vulkan backend may draw it");
+    names_vulkan(
+        renderer
+            .check_stage_backend(StageBackend::Cpu)
+            .expect_err("the CPU stage is refused"),
+    );
+    names_vulkan(
+        renderer
+            .render_frame(Format::Long, 0)
+            .expect_err("the CPU frame is refused"),
+    );
+    assert!(
+        renderer.check_stage_backend(StageBackend::Lavapipe).is_ok(),
+        "a Vulkan backend may draw it"
+    );
 }
 
 /// A lit stage whose backdrop lies behind the camera's far plane would cast no visible shadow: it is refused when the stage loads.
@@ -645,10 +732,14 @@ fn a_lit_backdrop_outside_the_depth_range_is_refused_at_load() {
     scene.parts.push(triangle("t", BIG, 0.0, [0.0, 0.0, 1.0]));
     scene.drawables.push(toon("t", "t", "front"));
     // The camera sits at z 2000 with its far plane 10000 away, so z -9000 is past it.
-    scene.lit = Some(json!({"shadow": {"catcherZ": -9000, "softness": 6, "strength": 0.5}, "toneMapping": "aces-filmic", "exposure": 1}));
+    scene.lit = Some(
+        json!({"shadow": {"catcherZ": -9000, "softness": 6, "strength": 0.5}, "toneMapping": "aces-filmic", "exposure": 1}),
+    );
     let (ir, dir) = scene.write("lit-far");
     match Renderer::open(&ir, Some(&dir)) {
-        Err(RenderError::Stage3d(m)) => assert!(m.contains("outside the camera's depth range"), "{m}"),
+        Err(RenderError::Stage3d(m)) => {
+            assert!(m.contains("outside the camera's depth range"), "{m}")
+        }
         other => panic!("expected a stage3d refusal, got {:?}", other.map(|_| ())),
     }
 }

@@ -3,7 +3,7 @@
  * near-certain fillers ("um", "uh", ...) is always flagged; a second lexicon of words that are
  * only fillers in a mumbled aside ("like", "you know") is flagged only when the ASR backend's own
  * per-word confidence falls below a threshold, so an intentional "I like this" is never touched.
- * Inputs and outputs: transcribed word array and confidence threshold -> detected FillerSpan array.
+ * Inputs and outputs: transcribed word array -> detected FillerSpan array.
  * Used by: backend/editContext/buildEditContext.ts, backend/editContext/editContext.test.ts.
  */
 
@@ -19,12 +19,8 @@ export interface FillerSpan {
   text: string;
 }
 
-export interface DetectFillersOptions {
-  /** Below this confidence, a context-dependent word ("like", "you know") counts as filler. */
-  confidenceThreshold?: number;
-}
-
-const DEFAULT_CONFIDENCE_THRESHOLD = 0.5;
+/** Below this confidence, a context-dependent word ("like", "you know") counts as filler. */
+const CONFIDENCE_THRESHOLD = 0.5;
 
 /** Always a filler, regardless of confidence. */
 const STRONG_FILLERS = new Set(["um", "umm", "uh", "uhh", "er", "err", "ah", "hmm", "hm", "mhmm"]);
@@ -39,19 +35,18 @@ function normalize(word: string): string {
 }
 
 /** Finds every filler word or phrase in a transcript, in source order. */
-export function detectFillers(words: TranscribedWord[], options: DetectFillersOptions = {}): FillerSpan[] {
-  const threshold = options.confidenceThreshold ?? DEFAULT_CONFIDENCE_THRESHOLD;
+export function detectFillers(words: TranscribedWord[]): FillerSpan[] {
   const spans: FillerSpan[] = [];
   let i = 0;
 
   while (i < words.length) {
     const word = words[i];
     const norm = normalize(word.word);
-    const lowConfidence = word.confidence !== undefined && word.confidence < threshold;
+    const lowConfidence = word.confidence !== undefined && word.confidence < CONFIDENCE_THRESHOLD;
 
     if (i + 1 < words.length) {
       const next = words[i + 1];
-      const nextLowConfidence = next.confidence !== undefined && next.confidence < threshold;
+      const nextLowConfidence = next.confidence !== undefined && next.confidence < CONFIDENCE_THRESHOLD;
       const isWeakBigram = WEAK_FILLER_BIGRAMS.some(([a, b]) => a === norm && b === normalize(next.word));
       if (isWeakBigram && lowConfidence && nextLowConfidence) {
         spans.push({ startIndex: i, endIndex: i + 1, start: word.start, end: next.end, text: `${word.word} ${next.word}` });

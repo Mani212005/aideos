@@ -1,0 +1,35 @@
+# File Description: GitHub issue form template for reporting bugs in Aideos.
+# Inputs and outputs: user-submitted bug report fields -> structured GitHub issue.
+# Used by: GitHub Issues new-issue chooser.
+name: Bug report
+description: Report broken behaviour in the CLI, Studio or renderer
+labels: ["bug"]
+body:
+  - type: textarea
+    id: summary
+    attributes:
+      label: What happened?
+      description: Describe what went wrong and what you expected instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Commands, inputs or Studio actions that trigger the bug.
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Environment
+      description: OS, Bun/Node version and git commit or release tag (output of `aideos version`).
+      placeholder: "macOS 15, Bun 1.4.4, Node 22.x, v0.5.0"
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Error output or logs
+      description: Relevant terminal output (omit secrets or private film data).
+      render: text
