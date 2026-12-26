@@ -350,7 +350,7 @@ export const meshPartSchema = z.strictObject({
   uv: z.boolean(),
 });
 
-/** A binary mesh file (see docs/RENDER_IR.md "The mesh file"): every part's positions, normals, uvs and indices. */
+/** A binary mesh file: every part's positions, normals, uvs and indices. */
 export const meshAssetSchema = z.strictObject({
   kind: z.literal("mesh"),
   ...assetBase,

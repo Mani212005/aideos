@@ -79,7 +79,7 @@ test("kinetic-launch: an explainer review (no profile, or default) keeps the cal
 });
 
 test("kinetic-launch: explainer references stay where they were calibrated under the default window", () => {
-  // A 0.85 / 1.7 per 30 s passes, B 0.69 / 2.6 fails on clears, RAG 0.50 / 5.5 fails (recorded in docs/REVIEW.md Calibration).
+  // A 0.85 / 1.7 per 30 s passes, B 0.69 / 2.6 fails on clears, RAG 0.50 / 5.5 fails.
   assert.equal(stage(inputs(0.85, 1, 18)).status, "pass");
   assert.equal(stage(inputs(0.69, 3, 35)).status, "fail");
   assert.equal(stage(inputs(0.5, 5, 27)).status, "fail");

@@ -1,6 +1,6 @@
 # File Description: Bun settings for the bun toolchain (AIDEOS_TOOLCHAIN=bun, see scripts/toolchain.ts); npm ignores this file.
 # Inputs and outputs: read by bun run, bun test and bun install started from the repo root -> no .env loading, no auto-install, no bun.lock.
-# Used by: bun (every command started at the repo root), docs/CI.md.
+# Used by: bun (every command started at the repo root).
 
 # Never load .env files: Node never does, tests must never read secrets, and the CLI loads its own .env explicitly.
 env = false

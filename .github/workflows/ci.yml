@@ -1,6 +1,6 @@
 # File Description: Pull request and main CI. A first changes job classifies changed files, static, unit and journeys run `bun scripts/ci.ts <job>` (unit as two and journeys as four parallel shards), lavapipe checks the Vulkan stage against the CPU, and all-green provides one required status. AIDEOS_TOOLCHAIN selects bun or npm for the JavaScript jobs.
 # Inputs and outputs: pull requests, pushes to main, manual runs (optional toolchain input), the AIDEOS_TOOLCHAIN repository variable -> changed files analysis, job results, a timing table in each job summary, failing frames and reports as artifacts.
-# Used by: GitHub Actions. Documented in docs/CI.md.
+# Used by: GitHub Actions.
 name: CI
 
 on:

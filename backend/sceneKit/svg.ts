@@ -13,7 +13,7 @@ import { FPS, FORMAT_WINDOWS } from "./stage";
 import type { Face } from "./typeMetrics";
 import { DEFAULT_PROJECT_ACCENT } from "../../src/projectTheme";
 
-/** The locked neutral palette (src/dl/README.md). A film adds exactly one accent of its own. */
+/** The locked neutral palette. A film adds exactly one accent of its own. */
 export const PAL = {
   canvas: "#0A0A0B",
   ink: "#F5F5F5",

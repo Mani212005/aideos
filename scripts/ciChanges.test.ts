@@ -22,7 +22,7 @@ import {
 } from "./ciChanges.mjs";
 
 test("isJourneysSkippable checks specific file types", () => {
-  assert.equal(isJourneysSkippable("docs/CI.md"), true);
+  assert.equal(isJourneysSkippable("docs/DEVELOPING.md"), true);
   assert.equal(isJourneysSkippable("docs/DIRECTOR_GUIDE.md"), false);
   assert.equal(isJourneysSkippable("src/dl/Film.tsx"), false);
 
@@ -41,7 +41,7 @@ test("isJourneysSkippable checks specific file types", () => {
 test("docs-only skips journeys", () => {
   const result = classify({
     event: "pull_request",
-    files: ["docs/CI.md", "README.md", "docs/REVIEW.md"],
+    files: ["docs/DEVELOPING.md", "README.md", "docs/EXPORT_GATE.md"],
   });
   assert.equal(result.journeys, "false");
   assert.ok(result.reasons.some((r: string) => r.includes("documentation")));
@@ -89,14 +89,14 @@ test("a git error, push or dispatch runs everything", () => {
 
   const pushResult = classify({
     event: "push",
-    files: ["docs/CI.md"],
+    files: ["docs/DEVELOPING.md"],
   });
   assert.equal(pushResult.journeys, "true");
   assert.ok(pushResult.reasons.some((r: string) => r.includes("non-pull_request")));
 
   const dispatchResult = classify({
     event: "workflow_dispatch",
-    files: ["docs/CI.md"],
+    files: ["docs/DEVELOPING.md"],
   });
   assert.equal(dispatchResult.journeys, "true");
   assert.ok(dispatchResult.reasons.some((r: string) => r.includes("non-pull_request")));
@@ -164,7 +164,7 @@ test("native changes run journeys", () => {
 test("skills and license skip journeys", () => {
   const result = classify({
     event: "pull_request",
-    files: [".agents/skills/all-check/SKILL.md", "LICENSE"],
+    files: [".agents/skills/verify/SKILL.md", "LICENSE"],
   });
   assert.equal(result.journeys, "false");
 });
@@ -174,7 +174,7 @@ test("groupFilesByArea groups files by top level directory", () => {
     "backend/pipeline/run.ts",
     "backend/sceneKit/canvas.ts",
     "editor/src/App.tsx",
-    "docs/CI.md",
+    "docs/DEVELOPING.md",
     "package.json",
   ];
   const groups = groupFilesByArea(files);
@@ -185,7 +185,7 @@ test("groupFilesByArea groups files by top level directory", () => {
 });
 
 test("formatJobSummary includes area counts and job decisions", () => {
-  const files = ["docs/CI.md", "docs/REVIEW.md"];
+  const files = ["docs/DEVELOPING.md", "docs/EXPORT_GATE.md"];
   const classification = classify({ event: "pull_request", files });
   const summary = formatJobSummary({ files, classification, event: "pull_request", error: null });
 
@@ -260,12 +260,12 @@ test("computeRisk rates Low for docs-only PRs and Medium otherwise", () => {
   const docsResult = computeRisk({
     event: "pull_request",
     files: [
-      "docs/CI.md",
+      "docs/DEVELOPING.md",
       "README.md",
       "LICENSE",
       "LICENSE-MIT",
       "docs/images/diagram.png",
-      ".agents/skills/all-check/SKILL.md",
+      ".agents/skills/verify/SKILL.md",
     ],
   });
   assert.equal(docsResult.risk, "Low");
