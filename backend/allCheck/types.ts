@@ -8,7 +8,6 @@
 
 import path from "node:path";
 import { resolvePackageDir } from "../videoPackageLoader";
-import type { StageProfileName } from "../review/thresholds";
 
 /** The two deliverables of a film: 16:9 long-form and 9:16 reel. */
 export type CheckFormat = "long" | "reel";
@@ -92,8 +91,6 @@ export interface FormatRoundRecord {
     softFailures: string[];
     recommendations: string[];
     reportPath: string | null;
-    /** The persistent-stage window that scored the measured review; absent when criterion 1 was not scored, the review errored, or the record predates it. */
-    stageProfile?: StageProfileName;
     error?: string;
   };
   /** The export gate on this format (docs/EXPORT_GATE.md), one line per rule that failed or was not checked. Absent in records made before the gate. */

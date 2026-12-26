@@ -23,6 +23,8 @@ export interface PictureRequest {
   style: string;
   /** This object's own prompt. */
   prompt: string;
+  /** The words the picture shows on purpose. */
+  words?: string[];
   aspect: PictureAspect;
   /** Which generator made it, e.g. "codex-imagegen" (a label, recorded and fingerprinted, never called). */
   tool: string;
@@ -40,6 +42,8 @@ export interface PictureRecord {
   prompt: string;
   style: string;
   objectPrompt: string;
+  /** The words the picture shows on purpose. */
+  words?: string[];
   aspect: PictureAspect;
   tool: string;
   cutout: string;
@@ -80,7 +84,7 @@ export interface CachedPicture {
 /** The fingerprint of a picture: a hash of style paragraph, object prompt, aspect ratio, tool label and cut-out settings. */
 export function pictureFingerprint(request: PictureRequest): string {
   return createHash("sha256")
-    .update(JSON.stringify([CACHE_VERSION, request.style.trim(), request.prompt.trim(), request.aspect, request.tool.trim(), request.cutout.trim()]))
+    .update(JSON.stringify([CACHE_VERSION, request.style.trim(), request.prompt.trim(), request.aspect, request.tool.trim(), request.cutout.trim(), ...(request.words?.length ? [request.words] : [])]))
     .digest("hex")
     .slice(0, 32);
 }
@@ -258,9 +262,10 @@ export function storePicture(
   const record: PictureRecord & { take: number } = {
     schema: "aideos.picture/1",
     fingerprint,
-    prompt: composePicturePrompt(request.style, request.prompt, request.role ?? "object"),
+    prompt: composePicturePrompt(request.style, request.prompt, request.role ?? "object", request.words),
     style: request.style.trim(),
     objectPrompt: request.prompt.trim(),
+    ...(request.words?.length ? { words: request.words } : {}),
     aspect: request.aspect,
     tool: request.tool.trim(),
     cutout: request.cutout.trim(),
@@ -288,6 +293,8 @@ export type PictureGenerator = (request: { prompt: string; aspect: PictureAspect
 export interface DeclaredPicture {
   id: string;
   prompt: string;
+  /** The words the picture shows on purpose. */
+  words?: string[];
   aspect: PictureAspect;
   cutout: string;
   /** The approved image's sha256: the design pins it once the picture is looked at and approved. */
@@ -317,7 +324,7 @@ export interface PicturePass {
 
 /** The request of one declared picture; `plateId` names the design's plate (its `background.picture`), which gets the ground rules. */
 export function requestFor(pictures: DeclaredPictures, item: DeclaredPicture, plateId?: string): PictureRequest {
-  return { style: pictures.style, prompt: item.prompt, aspect: item.aspect, tool: item.tool ?? pictures.tool, cutout: item.cutout, role: item.id === plateId ? "plate" : "object" };
+  return { style: pictures.style, prompt: item.prompt, ...(item.words?.length ? { words: item.words } : {}), aspect: item.aspect, tool: item.tool ?? pictures.tool, cutout: item.cutout, role: item.id === plateId ? "plate" : "object" };
 }
 
 /**
@@ -335,7 +342,7 @@ export async function ensurePictures(pkgDir: string, pictures: DeclaredPictures,
       pass.reused.push(item.id);
       continue;
     }
-    const prompt = composePicturePrompt(pictures.style, item.prompt, request.role ?? "object");
+    const prompt = composePicturePrompt(pictures.style, item.prompt, request.role ?? "object", item.words);
     if (!generate) {
       pass.missing.push({ id: item.id, fingerprint: pictureFingerprint(request), prompt, aspect: item.aspect });
       continue;
