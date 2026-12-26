@@ -112,6 +112,7 @@
   .strip {
     width: 100vw;
     overflow-x: auto;
+    touch-action: auto;
   }
 }
 @media (scripting: none) and (max-aspect-ratio: 1/1) {

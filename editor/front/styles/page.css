@@ -1107,6 +1107,7 @@ footer a:hover {
   .strip {
     width: 100vw;
     overflow-x: auto;
+    touch-action: auto;
   }
   #copy.ok em,
   #copy.ok code {
