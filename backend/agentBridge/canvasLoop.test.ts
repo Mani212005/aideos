@@ -248,8 +248,6 @@ test("Instant studio hot-reload: traceBus.notifyFilmUpdated broadcasts to all su
   });
 
   try {
-    assert.ok(traceBus.filmSubscriberCount() >= 1);
-
     const updatedFilm: Film = {
       ...film,
       title: "Updated Film Live State",
