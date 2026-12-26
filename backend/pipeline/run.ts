@@ -37,7 +37,8 @@ import { DELIVERY_CONFIG } from "../../src/dl/delivery";
 import { hasOwnSettings, productionCaptionsOff, productionControlsSchema, productionFormatsSchema, type ProductionControls } from "../../src/dl/productionControls";
 import { ensureEndCardVoice, narrationVoiceOf, pacedVoice, synthesizeEndCardLine } from "../endCard/voice";
 import { readRecordedNarration } from "./recordedNarration";
-import { attachedRecording } from "../audio/voiceBooth/attachedTake";
+import { OWN_RECORDING } from "../voiceOfChoice";
+import { ownVoiceState } from "../ownVoice";
 import { deliverReel } from "../reelCut/writer";
 import { cinemaBrief, planCinema, type CinemaPlan } from "./cinema";
 import { cinemaInputs, readReelFilm, reelForRender, reelSourceFingerprint, writeReelFilm } from "../reelCut/store";
@@ -596,10 +597,10 @@ export async function runProduction(
       narrationFingerprint,
       () => readRecordedNarration(pkgDir, script),
       async () => {
-        const take = forced.has("narrate") ? undefined : attachedRecording(pkgDir);
-        if (take) {
-          throw new Error(`the narration of "${slug}" is the owner's own recording (Voice Booth take ${take}), and this step would replace it with a computer voice. ` +
-            "Go on with this film in the Studio. Only if the owner wants the computer voice back, run again with --force narrate; the take is kept.");
+        // Old takes without metadata cannot be safely matched to script lines.
+        const recording = ownVoiceState(pkgDir);
+        if (recording?.state === "untimed" && !fs.existsSync(path.join(pkgDir, "voice-booth", "takes", recording.takeId, "take.json"))) {
+          throw new Error(`The narration of "${slug}" is the owner's own recording (Voice Booth take ${recording.takeId}). Open the Voice Booth to time it before continuing. Your recording was kept.`);
         }
         const result = await produceAudioPipeline(script, pkgDir, {
           intakeSource: settings.script,
@@ -709,7 +710,12 @@ export async function runProduction(
     };
     // Writes a film made anew from the script. Whatever was edited in the film on disk stays, also when it was saved while this run was working; a clash stops the run and says so.
     const remake = (stage: "look" | "design", film: Film): Film => {
-      carryExistingSound(readPackageFilm(slug), film);
+      const existing = readPackageFilm(slug);
+      carryExistingSound(existing, film);
+      // The Booth already versioned this WAV when the owner attached it. Recompiling its script keeps that cache key.
+      if (narrationResult?.ttsBackend === OWN_RECORDING && existing?.voiceover?.version && film.voiceover?.src === existing.voiceover.src) {
+        film.voiceover.version = existing.voiceover.version;
+      }
       const made = remakeFilm(slug, film);
       if (made.kept.length > 0) emit(stage, "running", `kept what was edited in the film: ${made.kept.join(", ")}`);
       if (made.guessed) {

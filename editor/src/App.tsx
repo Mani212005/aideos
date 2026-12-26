@@ -81,6 +81,10 @@ function readView(): View | null {
   return STAGES.find((stage) => stage.id === (LEGACY_STAGE_HASH[hash] ?? hash))?.id ?? "script";
 }
 
+function linkedBoothFilm(): string | null {
+  return window.location.hash === "#voice-booth" ? new URLSearchParams(window.location.search).get("film") : null;
+}
+
 // Delay project loading until first entry. Keep Studio mounted when the logo returns to Signal.
 export default function App() {
   const [stage, setView] = useState(readView);
@@ -124,7 +128,19 @@ function Studio({ stage, setStage }: { stage: View | null; setStage: (view: View
   const { film, commit, notify } = project;
 
   const [format, setFormat] = useState<Format>("long");
-  const [voiceBoothOpen, setVoiceBoothOpen] = useState(false);
+  const [boothFilm, setBoothFilm] = useState(linkedBoothFilm);
+  useEffect(() => {
+    const followBooth = () => setBoothFilm(linkedBoothFilm());
+    window.addEventListener("hashchange", followBooth);
+    return () => window.removeEventListener("hashchange", followBooth);
+  }, []);
+  const openBooth = () => {
+    const url = new URL(window.location.href);
+    url.searchParams.set("film", film.id);
+    url.hash = "voice-booth";
+    window.history.replaceState(null, "", url);
+    setBoothFilm(film.id);
+  };
   // A finished render is announced, never downloaded: the user presses Download in the export dialog.
   const exportJob = useExportJob(
     useCallback(
@@ -199,7 +215,7 @@ function Studio({ stage, setStage }: { stage: View | null; setStage: (view: View
 
   // Global shortcuts that are not timeline-specific.
   useEffect(() => {
-    if (!stage) return;
+    if (!stage || boothFilm === film.id) return;
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
       if (project.isLoading) return;
@@ -243,7 +259,7 @@ function Studio({ stage, setStage }: { stage: View | null; setStage: (view: View
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [project, stage, setStage, readOnly]);
+  }, [project, stage, setStage, readOnly, boothFilm, film.id]);
 
   const [agentSheetOpen, setAgentSheetOpen] = useState(false);
   const agent = useAgentStatus(agentSheetOpen, updateAccess);
@@ -364,9 +380,9 @@ function Studio({ stage, setStage }: { stage: View | null; setStage: (view: View
                 size="md"
                 tone="ghost"
                 className="max-sm:px-2"
-                onClick={() => setVoiceBoothOpen(true)}
-                disabled={readOnly}
-                title={readOnly ? "Voice Booth requires local Studio" : "Open Guided Long-to-Short Voice Booth"}
+                onClick={openBooth}
+                disabled={readOnly || project.isLoading}
+                title={readOnly ? "Voice Booth requires local Studio" : "Open Voice Booth for this film"}
               >
                 <Mic className="h-4 w-4" />
                 <span className="hidden sm:inline">Voice Booth</span>
@@ -550,12 +566,14 @@ function Studio({ stage, setStage }: { stage: View | null; setStage: (view: View
           </div>
 
           <VoiceBoothModal
-            open={voiceBoothOpen}
+            key={film.id}
+            open={boothFilm === film.id && !project.isLoading && !readOnly}
+            shortOnly={film.production?.formats?.length === 1 ? film.production.formats[0] === "reel" : film.soundtrack?.defaultScore?.format === "reel"}
             filmId={film.id}
             filmTitle={film.title}
             initialScript=""
             readOnly={readOnly}
-            onClose={() => setVoiceBoothOpen(false)}
+            onClose={() => { setBoothFilm(null); setStage(stage); }}
             onNotify={notify}
           />
 

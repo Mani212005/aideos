@@ -1,7 +1,7 @@
 /**
  * File Description: Compares what speech recognition heard with the narration script, line by line. Finds lines that are missing, cut off or said twice, and single words that were heard differently. Names, numbers and abbreviations are matched by how they sound when written in several ways; a line that is not English is named as not judged instead of passing silently. Pure: no I/O.
  * Inputs and outputs: written lines, a transcript and the pronunciation lexicon -> per line faults, differently heard words and the part of the transcript that belongs to the line.
- * Used by: backend/narrationPronunciation.ts.
+ * Used by: backend/narrationPronunciation.ts, backend/ownVoice.ts.
  */
 import type { PronunciationEntry } from "./narrationPronunciation";
 
@@ -19,6 +19,8 @@ export interface LineHearing {
   names: Array<{ written: string; heard: string; likeness: number }>;
   /** The part of the transcript that belongs to this line. */
   heard: string;
+  /** The transcript words [from, to) from the first to the last one that was heard for a written word, counted as transcriptWords splits them; null when none was. */
+  span: { from: number; to: number } | null;
 }
 
 /** A written or heard word, with every way it may be spelled when it sounds the same. */
@@ -26,6 +28,9 @@ interface Unit {
   text: string;
   forms: string[];
   line: number;
+  /** The words [from, to) of the list this unit was made from. */
+  from: number;
+  to: number;
   /** True for a name of the pronunciation lexicon. */
   listed?: boolean;
 }
@@ -60,8 +65,8 @@ const HINDI_WORDS = new Set(("hai hain nahi nahin kya kyun kyu aur mein hum aap 
   + "hota hoti hote hua hui gaya gayi kaise kaisa kaun kab kahan jab tab lekin magar agar sirf bahut accha acha theek abhi phir matlab isko usko iska uska iske uske "
   + "mera meri mere tumhara aapka apna apne namaste dekho dekhenge samajh saath liye wala wale wali ek teen chaar paanch").split(" "));
 
-// Lowercases, folds accents and possessives, and splits into words of letters and digits.
-function words(text: string): string[] {
+/** Lowercases, folds accents and possessives, and splits into words of letters and digits: the words a transcript is compared by. */
+export function transcriptWords(text: string): string[] {
   return text.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase()
     .replace(/[‘’]/g, "'").replace(/'s\b/g, "").replace(/(\d)[,.](?=\d)/g, "$1").replace(/'/g, "")
     .replace(/([a-z])(?=\d)|(\d)(?=[a-z])/g, "$1$2 ").split(/[^a-z0-9]+/).filter(Boolean);
@@ -89,18 +94,19 @@ function units(list: string[], line: number): Unit[] {
     const isNumber = /^\d+$/.test(word) || NUMBER_WORDS.has(word) || /^\d+(st|nd|rd|th|s)$/.test(word);
     if (inNumber && (isNumber || (word === "and" && NUMBER_WORDS.has(list[index + 1] ?? "")))) {
       out[out.length - 1].text += ` ${word}`;
+      out[out.length - 1].to = index + 1;
       continue;
     }
     inNumber = isNumber;
-    out.push({ text: word, forms: [isNumber ? "#" : word], line });
+    out.push({ text: word, forms: [isNumber ? "#" : word], line, from: index, to: index + 1 });
   }
   return out;
 }
 
 // The units of one written line; a listed name is one unit that matches every spelling the recogniser may use for it.
 function lineUnits(text: string, line: number, lexicon: readonly PronunciationEntry[]): Unit[] {
-  const plain = words(text);
-  const names = lexicon.flatMap((entry) => [entry.written, ...(entry.aliases ?? [])].map((form) => ({ key: words(form), entry })))
+  const plain = transcriptWords(text);
+  const names = lexicon.flatMap((entry) => [entry.written, ...(entry.aliases ?? [])].map((form) => ({ key: transcriptWords(form), entry })))
     .filter(({ key }) => key.length > 0).sort((a, b) => b.key.length - a.key.length);
   const out: Unit[] = [];
   let from = 0;
@@ -114,7 +120,7 @@ function lineUnits(text: string, line: number, lexicon: readonly PronunciationEn
     flush(i);
     const { entry, key } = name;
     const spellings = [entry.written, entry.spoken, ...entry.acceptedHeard, ...(entry.possessiveAcceptedHeard ?? [])];
-    out.push({ text: entry.written, forms: [...new Set(spellings.map((form) => units(words(form), line).map((u) => u.forms[0]).join("")))], line, listed: true });
+    out.push({ text: entry.written, forms: [...new Set(spellings.map((form) => units(transcriptWords(form), line).map((u) => u.forms[0]).join("")))], line, from: i, to: i + key.length, listed: true });
     i += key.length;
     from = i;
   }
@@ -193,19 +199,19 @@ export function whyLineIsNotJudged(text: string, language?: string): string | nu
   const letters = text.match(/\p{L}/gu) ?? [];
   if (letters.some((letter) => !/\p{Script=Latin}/u.test(letter))) return "it is not written in Latin letters";
   if (language && language !== "en" && language !== "auto") return `it is narrated in "${language}"`;
-  const hindi = words(text).filter((word) => HINDI_WORDS.has(word)).length;
+  const hindi = transcriptWords(text).filter((word) => HINDI_WORDS.has(word)).length;
   return hindi >= 2 ? "it mixes in Hindi" : null;
 }
 
 /** Finds what the transcript says about every written line. */
 export function hearLines(lines: readonly string[], transcript: string, lexicon: readonly PronunciationEntry[]): LineHearing[] {
   const script = lines.flatMap((text, line) => lineUnits(text, line, lexicon));
-  const heard = units(words(transcript), -1);
+  const heard = units(transcriptWords(transcript), -1);
   const steps = align(script, heard);
   const say = (from: number, to: number) => heard.slice(from, to).map((unit) => unit.text).join(" ");
   return lines.map((_, line) => {
     const found = steps.findIndex((step) => step.a1 > step.a0 && script[step.a0].line === line);
-    if (found < 0) return { fault: null, differences: [], unheard: [], names: [], heard: "" };
+    if (found < 0) return { fault: null, differences: [], unheard: [], names: [], heard: "", span: null };
     // Words said before the first written one belong to the first line.
     const first = steps.slice(0, found).every((step) => step.a1 === step.a0) ? 0 : found;
     let last = found;
@@ -215,10 +221,12 @@ export function hearLines(lines: readonly string[], transcript: string, lexicon:
     // Unwritten words right after the line belong to it: its last word may have been heard as several.
     let end = last;
     while (extra(steps[end + 1])) end += 1;
-    const hearing: LineHearing = { fault: null, differences: [], unheard: [], names: [], heard: say(steps[first].b0, steps[end].b1) };
+    const hearing: LineHearing = { fault: null, differences: [], unheard: [], names: [], heard: say(steps[first].b0, steps[end].b1), span: null };
     const written = own.filter((step) => step.a1 > step.a0);
     const text = (part: Step[]) => part.flatMap((step) => script.slice(step.a0, step.a1)).map((unit) => unit.text).join(" ");
     const silent = (step: Step) => step.b1 === step.b0;
+    const spoken = written.filter((step) => !silent(step) && step.likeness >= SAME_WORD);
+    if (spoken.length > 0) hearing.span = { from: heard[spoken[0].b0].from, to: heard[spoken[spoken.length - 1].b1 - 1].to };
     // A word may be heard as several ("OpenAI" as "open sky"), so the unwritten words beside it are part of what was heard for it.
     const inPlaceOf = (step: Step) => {
       let from = steps.indexOf(step), to = from;

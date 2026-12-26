@@ -11,6 +11,7 @@ import fs from "fs";
 import path from "path";
 import { stripSpokenMarkup } from "../../src/dl/spokenMarkup";
 import { splitScriptIntoSegments, type ProduceAudioResult } from "../audio";
+import { ownVoiceState } from "../ownVoice";
 
 /** Files a finished narration leaves in its package; narration.json is written last. */
 const NARRATION_FILES = ["narration.json", "voiceover.wav", "captions.vtt", "voiceover_words.json"];
@@ -23,6 +24,8 @@ function spokenText(parts: string[]): string {
 /** Returns the package's stored narration when it is complete and matches the script, else null. */
 export function readRecordedNarration(pkgDir: string, script: string): ProduceAudioResult | null {
   if (!NARRATION_FILES.every((file) => fs.existsSync(path.join(pkgDir, file)))) return null;
+  // A recording attached without timings (narration.json still tells of the voice before it) is timed by the narrate stage.
+  if (ownVoiceState(pkgDir)?.state === "untimed") return null;
   try {
     const cached = JSON.parse(fs.readFileSync(path.join(pkgDir, "narration.json"), "utf8")) as ProduceAudioResult;
     const words = JSON.parse(fs.readFileSync(path.join(pkgDir, "voiceover_words.json"), "utf8"));

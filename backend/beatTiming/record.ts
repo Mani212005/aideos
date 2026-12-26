@@ -1,7 +1,7 @@
 /**
  * File Description: The "cut on the beat" switch of a film, and the way back from cuts that were moved: every value the beat changed is recorded on the film with what it was. A moved cut is AIDeos's own work and never an edit of the owner.
  * Inputs and outputs: a film -> whether it asks for cuts on the beat, the film with the switch set, or the film as it was before its cuts moved.
- * Used by: backend/beatTiming/{apply,cli,reel}.ts, backend/pipeline/{filmStore,run}.ts, backend/defaultSoundtrack.ts, backend/designSpec/{build,soundtrackStudio}.ts, backend/reelCut/build.ts.
+ * Used by: backend/beatTiming/{apply,cli,reel}.ts, backend/pipeline/{filmStore,run}.ts, backend/filmRetime.ts, backend/defaultSoundtrack.ts, backend/designSpec/{build,soundtrackStudio}.ts, backend/reelCut/build.ts.
  */
 
 import { createHash } from "node:crypto";

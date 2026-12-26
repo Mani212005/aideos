@@ -21,6 +21,8 @@ export { readSamples } from "./sampleFiles";
 export interface TrimOptions {
   transcript?: Transcript;
   expectedLines?: string[];
+  restoredStarts?: number[];
+  onTranscript?: (words: Transcript) => void;
   whisper?: boolean;
   polish?: boolean;
   mode?: PolishMode;
@@ -99,10 +101,11 @@ export function autoTrim(input: string, output: string, options: TrimOptions = {
     const transcript = options.transcript ?? local ?? (options.whisper ? whisperTranscript(decoded) : []);
     const words = transcriptWords(transcript, duration);
     const { samples, channels } = readSamples(decoded);
+    options.onTranscript?.(words);
     const pauses = options.narration ? findPauses(samples, RATE, channels, words) : [];
     // Cuts come from the pauses of the recording as it was; keepTiming makes none at all.
     const report = options.keepTiming ? planTrim(duration, [], [])
-      : planTrim(duration, words, silence, options.expectedLines, pauses.length ? pauses : undefined);
+      : planTrim(duration, words, silence, options.expectedLines, pauses.length ? pauses : undefined, options.restoredStarts);
     if (options.keepTiming) report.keptTiming = true;
     report.transcriptSource = options.transcript !== undefined ? "supplied" : local ? "whisper-cli"
       : options.whisper ? "faster-whisper" : "silence-only";
@@ -158,7 +161,7 @@ export interface BoothCleanResult {
 export function cleanBoothTake(
   input: string,
   output: string,
-  options: { room: "quiet" | "busy"; whisper?: boolean; keepTiming?: boolean },
+  options: Pick<TrimOptions, "whisper" | "keepTiming" | "transcript" | "onTranscript" | "expectedLines" | "restoredStarts"> & { room: "quiet" | "busy" },
 ): BoothCleanResult {
   if (path.extname(output).toLowerCase() !== ".wav") throw new Error("The Booth master must be a .wav file");
   const target = path.resolve(output);
@@ -166,7 +169,7 @@ export function cleanBoothTake(
   try {
     const report = autoTrim(input, cleaned, {
       polish: true, narration: true, engine: "auto", mode: options.room === "busy" ? "max-dry" : "clean",
-      whisper: options.whisper, keepTiming: options.keepTiming,
+      ...options,
     });
     runAudio(["-v", "error", "-y", "-i", cleaned, "-af", "aresample=48000:dither_method=triangular",
       "-ac", "1", "-c:a", "pcm_s16le", target]);

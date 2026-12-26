@@ -152,3 +152,32 @@ journey("Voice Booth keeps every take and never changes the open film's narratio
     server.stop();
   }
 });
+
+journey("A film link opens the Voice Booth on the named Short with its own script", async ({ workDir }) => {
+  const chrome = findChromeBinary();
+  if (!chrome) {
+    if (process.env.AIDEOS_SMOKE_REQUIRED === "1") throw new Error("Chrome required for the Voice Booth journey");
+    return;
+  }
+  const film = path.join(workDir, FILM);
+  fs.cpSync(path.join(REPO_ROOT, "examples/hello-scene"), film, { recursive: true });
+  const file = path.join(film, "film.json");
+  const fixture = JSON.parse(fs.readFileSync(file, "utf8"));
+  fixture.production = { ...fixture.production, formats: ["reel"] };
+  fs.writeFileSync(file, JSON.stringify(fixture));
+  fs.writeFileSync(path.join(film, "script.md"), SCRIPT);
+  const server = await startEditor(workDir);
+  let page: StudioPage | undefined;
+  try {
+    page = await StudioPage.open(chrome);
+    await page.goto(`${server.url}?film=${FILM}#voice-booth`);
+    await page.waitFor(`document.querySelector("#vb-script-input")?.value.includes("A short line")`, "the linked Short's script");
+    const text = await boothText(page);
+    assert.ok(text.includes(`${fixture.title} (Short)`), text);
+    assert.doesNotMatch(text, /Long Script|Long film|Full film|Take 2/i);
+    assert.deepEqual(page.errors, []);
+  } finally {
+    await page?.close();
+    server.stop();
+  }
+});

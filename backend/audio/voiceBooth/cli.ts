@@ -4,6 +4,8 @@
  * Used by: backend/cli.ts and backend/preview/voiceBoothRoutes.ts (spawns `voice-clean --booth-room`) and takeWords.ts (spawns `voice-words`).
  */
 import fs from "node:fs";
+import { z } from "zod";
+import { transcriptSchema } from "./trimPlan";
 import type { VoiceEngine } from "./neuralEnhance";
 import { localWhisper } from "./localWhisper";
 import { autoTrim, cleanBoothTake } from "./autoTrim";
@@ -37,12 +39,21 @@ export function registerVoicePolish(program: Command): void {
     .option("--report", "print the edit map and optional reading decks as JSON")
     // The Studio Voice Booth runs this in a child process so its server never blocks; not a user option.
     .addOption(new Option("--booth-room <room>", "Voice Booth cleanup for this room").choices(["quiet", "busy"]).hideHelp())
-    .action((input: string, options: { out: string; script?: string; words?: string; whisper?: boolean;
+    .addOption(new Option("--booth-edits <file>", "Reading deck and reversible edits for a Booth take").hideHelp())
+    .action((input: string, options: { out: string; boothEdits?: string; script?: string; words?: string; whisper?: boolean;
       polish?: boolean; mode: PolishMode; engine: VoiceEngine; report?: boolean; keepTiming?: boolean; boothRoom?: "quiet" | "busy" }) => {
       const cwd = environment.AIDEOS_CALLER_CWD || callerWorkingDirectory();
       const output = path.resolve(cwd, options.out);
       if (options.boothRoom) {
+        const file = options.boothEdits && path.resolve(cwd, options.boothEdits);
+        const edits = file ? z.object({
+          expectedLines: z.array(z.string()), restoredStarts: z.array(z.number().nonnegative()), transcript: transcriptSchema.optional(),
+        }).parse(JSON.parse(fs.readFileSync(file, "utf8"))) : undefined;
         const booth = cleanBoothTake(path.resolve(cwd, input), output, {
+          ...edits,
+          onTranscript: (transcript) => {
+            if (file && edits && !edits.transcript) fs.writeFileSync(file, JSON.stringify({ ...edits, transcript }));
+          },
           room: options.boothRoom, whisper: options.whisper, keepTiming: options.keepTiming,
         });
         console.log(JSON.stringify(booth));

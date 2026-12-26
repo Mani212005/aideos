@@ -600,3 +600,31 @@ test("teleprompterTracker advances forward-only with fuzzy matching and never st
   cursor = advanceWordCursor(tokens, cursor, "like a clock hand");
   assert.equal(cursor, tokens.length - 1);
 });
+
+test("restoring a removed restart reuses the original timed words and leaves both versions untouched", async () => {
+  const filmId = "booth-restore-restart";
+  const takeId = "long-20261226T101010Z-abcdef";
+  const root = path.join(resolvePackageDir(filmId), "voice-booth", "takes");
+  const dir = path.join(root, takeId);
+  fs.mkdirSync(dir, { recursive: true });
+  const raw = makeTestVoiceWav();
+  const master = makeRoomNoiseTakeWav();
+  fs.writeFileSync(path.join(dir, "raw.wav"), raw);
+  fs.writeFileSync(path.join(dir, "master.wav"), master);
+  const transcript = [0.5, 1.8].flatMap((start) => [
+    { word: "Start", start, end: start + 0.3 }, { word: "here.", start: start + 0.3, end: start + 0.6 },
+  ]);
+  fs.writeFileSync(path.join(dir, "edits.json"), JSON.stringify({ expectedLines: ["Start here."], transcript, restoredStarts: [] }));
+  fs.writeFileSync(path.join(dir, "take.json"), JSON.stringify({
+    takeKind: "long", source: "recording", metrics: { roomNoiseMode: "quiet", cleanup: { retakeCuts: [{ start: 0.5, end: 1.1, text: "Start here." }] } },
+  }));
+  const response = await callRoute("POST", "/api/voice-booth/process", { filmId, takeKind: "long", restore: { takeId, start: 0.5 } });
+  assert.equal(response.status, 200, JSON.stringify(response.body));
+  const restored = response.body as VoiceBoothProcessResult;
+  assert.notEqual(restored.takeId, takeId);
+  assert.equal(restored.metrics.cleanup.alignment, "supplied");
+  assert.equal(restored.metrics.cleanup.removedRetakes, 0);
+  assert.deepEqual(fs.readFileSync(path.join(root, restored.takeId, "raw.wav")), raw);
+  assert.deepEqual(fs.readFileSync(path.join(dir, "raw.wav")), raw);
+  assert.deepEqual(fs.readFileSync(path.join(dir, "master.wav")), master);
+});
