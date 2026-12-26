@@ -13,7 +13,8 @@ import { fetchAudioItem, loadAudioLibrary, verifyAudioItem } from "../audioLibra
 import { checkSoundtrack } from "../designCheck/soundtrack";
 import type { DesignFinding } from "../designCheck/designCheck";
 import { prepareSoundtrack } from "../soundtrack";
-import { applyBeatTiming, setBeatCuts, wantsBeatCuts, withoutBeatTiming } from "../beatTiming/apply";
+import { applyBeatTiming } from "../beatTiming/apply";
+import { setBeatCuts, wantsBeatCuts, withoutBeatTiming } from "../beatTiming/record";
 import { createCues, narrationTimingForFilm } from "../sceneKit";
 import { resolveCue } from "./cues";
 import { designSpecSchema, specSoundtrackSchema, type SpecSoundtrack } from "./spec";

@@ -12,7 +12,8 @@ import { readFilm } from "../pipeline/filmStore";
 import { buildReel, recordReelStatus, type ReelBuildStatus } from "../reelCut/build";
 import { readStoredReel, reelForRender, reelSourceFingerprint, writeReelFilm } from "../reelCut/store";
 import { resolvePackageDir } from "../videoPackageLoader";
-import { applyBeatTiming, setBeatCuts, wantsBeatCuts, withoutBeatTiming } from "./apply";
+import { applyBeatTiming } from "./apply";
+import { setBeatCuts, wantsBeatCuts, withoutBeatTiming } from "./record";
 
 /** Returns the film's Short when it is current, else null. */
 export function readyReel(slug: string): Film | null {
