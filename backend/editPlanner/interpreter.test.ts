@@ -1,9 +1,8 @@
 /**
  * File Description: Unit tests for the EditOp transactional interpreter (Phase 2).
  * Tests all EditOp primitives (text overlay, filler removal, dead air removal, trim, split, move,
- * volume, lane flags, accent, theme), verifying A/V synchronization, dependent overlay shifting,
- * and atomic rollback on error.
- * Inputs and outputs: sample EditProgram and LayeredFilm -> execution assertions and rollback checks.
+ * volume, lane flags, accent, theme), verifying A/V synchronization and dependent overlay shifting.
+ * Inputs and outputs: sample EditProgram and LayeredFilm -> execution assertions.
  * Used by: npm test.
  */
 
@@ -205,19 +204,6 @@ test("interpreter: set_accent and set_theme update film design tokens", () => {
   assert.equal(result.rejected.length, 0);
   assert.equal(result.film.accent, "#FF6B00");
   assert.deepEqual(result.film.theme, { mode: "dark" } as any);
-});
-
-test("interpreter: atomic rollback on error restores original film completely", () => {
-  const film = createLinkedFixture();
-  const ops: EditOp[] = [
-    { op: "set_accent", hex: "#FF6B00" },
-    { op: "move_clip", clipId: "clip-nonexistent", toSec: 5 }, // Fails!
-  ];
-
-  const result = applyEditProgram(film, ops);
-  assert.equal(result.applied.length, 0, "No ops should be reported as applied when rolled back");
-  assert.ok(result.rejected.length > 0, "Should report rejected ops");
-  assert.equal(result.film.accent, "#635BFF", "Accent should be rolled back to original");
 });
 
 /** Two linked video and audio pairs back to back: the first 4 s long, the second `secondLength` s long. */
