@@ -137,7 +137,6 @@ export function writeLookMd(filmId: string): string {
 
   const content = renderLookMd(look, title, timings);
   const outFile = path.join(pkgDir, "design", "LOOK.md");
-  fs.mkdirSync(path.dirname(outFile), { recursive: true });
   fs.writeFileSync(outFile, content, "utf8");
   return outFile;
 }

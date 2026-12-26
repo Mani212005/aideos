@@ -137,9 +137,6 @@ export function validateEditProgram(
         if (op.startSec >= op.endSec) {
           errors.push(`${opPrefix} startSec (${op.startSec}) must be strictly less than endSec (${op.endSec})`);
         }
-        if (op.startSec < 0) {
-          errors.push(`${opPrefix} startSec (${op.startSec}) cannot be negative`);
-        }
         if (op.endSec > filmDuration + 10) {
           warnings.push(`${opPrefix} endSec (${op.endSec}) extends past film duration (${filmDuration.toFixed(1)}s)`);
         }
@@ -153,9 +150,6 @@ export function validateEditProgram(
         if (op.startSec >= op.endSec) {
           errors.push(`${opPrefix} startSec (${op.startSec}) must be strictly less than endSec (${op.endSec})`);
         }
-        if (op.startSec < 0) {
-          errors.push(`${opPrefix} startSec (${op.startSec}) cannot be negative`);
-        }
         if (op.endSec > filmDuration + 10) {
           warnings.push(`${opPrefix} endSec (${op.endSec}) extends past film duration (${filmDuration.toFixed(1)}s)`);
         }
@@ -168,9 +162,6 @@ export function validateEditProgram(
       case "add_slide": {
         if (op.startSec >= op.endSec) {
           errors.push(`${opPrefix} startSec (${op.startSec}) must be strictly less than endSec (${op.endSec})`);
-        }
-        if (op.startSec < 0) {
-          errors.push(`${opPrefix} startSec (${op.startSec}) cannot be negative`);
         }
         break;
       }
@@ -205,9 +196,6 @@ export function validateEditProgram(
         if (op.fromSec >= op.toSec) {
           errors.push(`${opPrefix} fromSec (${op.fromSec}) must be strictly less than toSec (${op.toSec})`);
         }
-        if (op.fromSec < 0) {
-          errors.push(`${opPrefix} fromSec (${op.fromSec}) cannot be negative`);
-        }
         break;
       }
 
@@ -225,18 +213,12 @@ export function validateEditProgram(
         if (!knownClipIds.has(op.clipId)) {
           errors.push(`${opPrefix} referenced clipId "${op.clipId}" does not exist in timeline context`);
         }
-        if (op.toSec < 0) {
-          errors.push(`${opPrefix} toSec (${op.toSec}) cannot be negative`);
-        }
         break;
       }
 
       case "set_clip_speed": {
         if (op.clipId !== "base" && !knownClipIds.has(op.clipId)) {
           errors.push(`${opPrefix} referenced clipId "${op.clipId}" does not exist in timeline context`);
-        }
-        if (op.factor <= 0) {
-          errors.push(`${opPrefix} speed factor must be positive`);
         }
         break;
       }
@@ -247,9 +229,6 @@ export function validateEditProgram(
         }
         if (op.laneId && !knownLaneIds.has(op.laneId)) {
           errors.push(`${opPrefix} referenced laneId "${op.laneId}" does not exist in timeline context`);
-        }
-        if (op.volume < 0 || op.volume > 1) {
-          errors.push(`${opPrefix} volume (${op.volume}) must be in range [0, 1]`);
         }
         break;
       }
@@ -271,20 +250,6 @@ export function validateEditProgram(
         if (entry?.locked) errors.push(`${opPrefix} caption placement is locked; unlock it in the studio first`);
         break;
       }
-      case "set_accent": {
-        if (!/^#[0-9a-fA-F]{6}$/.test(op.hex)) {
-          errors.push(`${opPrefix} accent hex code "${op.hex}" must be a 6-digit hex color (e.g. #635BFF)`);
-        }
-        break;
-      }
-
-      case "set_theme": {
-        if (!op.partialTheme || typeof op.partialTheme !== "object" || Array.isArray(op.partialTheme)) {
-          errors.push(`${opPrefix} partialTheme must be an object`);
-        }
-        break;
-      }
-
       case "reorder_segments": {
         for (const cid of op.order) {
           if (!knownClipIds.has(cid)) {

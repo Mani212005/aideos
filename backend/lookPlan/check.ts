@@ -66,11 +66,6 @@ function countSpokenCue(narration: string, cue: string): number {
   return phrase.length === 0 ? 0 : words.filter((_, index) => phrase.every((word, offset) => words[index + offset] === word)).length;
 }
 
-// Checks whether a cue's normalized word sequence appears in the narration text.
-function containsSpokenCue(narration: string, cue: string): boolean {
-  return countSpokenCue(narration, cue) > 0;
-}
-
 // An unmeasured performance start blocks PASS while remaining a warning.
 function lookCheckPassed(findings: LookCheckFinding[]): boolean {
   return !findings.some((finding) => finding.severity === "error" || finding.rule === "timing");
@@ -146,7 +141,7 @@ export function checkLookPlan(plan: unknown, filmId: string = "unnamed", context
       for (const shot of look.shots) {
         const filmShot = context.film.shots.find((candidate) => candidate.id === shot.id);
         const narration = filmShot?.scriptText?.trim() ?? "";
-        if (!containsSpokenCue(narration, shot.cue)) {
+        if (countSpokenCue(narration, shot.cue) === 0) {
           findings.push({ rule: "shot", severity: "error", where: `shots.${shot.id}.cue`, message: `cue "${shot.cue}" is not found in the narration for shot "${shot.id}".` });
         }
       }

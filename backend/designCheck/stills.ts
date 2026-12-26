@@ -7,15 +7,13 @@
  * Used by: backend/cli.ts.
  */
 
-import { REPO_ROOT as repositoryRoot } from "../paths";
+import { REPO_ROOT } from "../paths";
 
 import path from "node:path";
 import { buildTimeline } from "../../src/dl/camera";
 import { parseFilm, type Film } from "../../src/dl/schema";
 import { readFilm } from "../pipeline/filmStore";
 import { midShotPicks, renderReviewStills, type StillPick } from "../sceneKit/reviewStills";
-
-const REPO_ROOT = repositoryRoot;
 
 // Renders a film's review stills into .frames/<id>/ and returns that directory.
 export async function renderFilmReviewStills(filmId: string): Promise<string> {
