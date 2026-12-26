@@ -79,7 +79,7 @@ export async function openPlayer(slug: string, composition: PreviewComposition, 
         fs.writeFileSync(output, Buffer.from(url.replace(/^data:image\/png;base64,/, ""), "base64"));
       },
       // Hides one named stage object and waits for its replacement frame to draw in the same preview.
-      setVisibility: async (frame: number, visibility: { character?: string; prop?: string }) => {
+      setVisibility: async (frame: number, visibility: { prop?: string }) => {
         await opened.eval(`(() => { document.querySelector("canvas[data-stage-frame]")?.removeAttribute("data-stage-frame"); window.dispatchEvent(new CustomEvent("aideos-test-stage-visibility", { detail: ${JSON.stringify(visibility)} })); })()`);
         await waitFor(drawn(frame), `redrawn frame ${frame} with test visibility override`);
       },

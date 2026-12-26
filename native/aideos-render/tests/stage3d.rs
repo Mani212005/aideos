@@ -407,8 +407,8 @@ fn polygon_offset_separates_coplanar_triangles_at_the_same_depth() {
 #[test]
 fn animated_hierarchy_channels_move_child_drawables_frame_by_frame() {
     let mut scene = Scene::new();
-    // An asymmetric right triangle extending along +x to +180 so translation, scale and 90-degree rotation are distinct.
-    scene.parts.push(triangle("pointer", [[-60.0, -60.0], [180.0, -60.0], [-60.0, 60.0]], 0.0, [0.0, 0.0, 1.0]));
+    // An asymmetric triangle extending along +x to +180 so translation, scale and 90-degree rotation are distinct.
+    scene.parts.push(triangle("pointer", [[-60.0, -60.0], [180.0, 0.0], [-60.0, 60.0]], 0.0, [0.0, 0.0, 1.0]));
     scene.nodes = vec![
         json!({"id": "arm", "position": [-300, 0, 0], "quaternion": [0, 0, 0, 1], "scale": 1}),
         json!({"id": "tip", "parent": "arm", "position": [0, 0, 0], "quaternion": [0, 0, 0, 1], "scale": 1}),
@@ -423,17 +423,17 @@ fn animated_hierarchy_channels_move_child_drawables_frame_by_frame() {
 
     let f0 = renderer.render_frame(Format::Long, 0).unwrap();
     assert_ne!(at(&f0, -240.0, -20.0), BACKGROUND, "frame 0: arm at x = -300");
-    assert_eq!(at(&f0, 210.0, -20.0), BACKGROUND);
+    assert_eq!(at(&f0, 210.0, 0.0), BACKGROUND);
 
     let f1 = renderer.render_frame(Format::Long, 1).unwrap();
     // At scale 1.5 the +180 tip reaches x = 270; at scale 1 it would stop at 180.
-    assert_ne!(at(&f1, 210.0, -20.0), BACKGROUND, "frame 1: scaled child reaches x = 210");
+    assert_ne!(at(&f1, 210.0, 0.0), BACKGROUND, "frame 1: scaled child reaches x = 210");
     assert_eq!(at(&f1, -240.0, -20.0), BACKGROUND);
 
     let f2 = renderer.render_frame(Format::Long, 2).unwrap();
     // At frame 2 the parent sits at x = 300 and the child rotates +90 deg CCW so +x points to +y.
-    assert_ne!(at(&f2, 320.0, 120.0), BACKGROUND, "frame 2: rotated tip reaches +y");
-    assert_eq!(at(&f2, 420.0, -20.0), BACKGROUND, "frame 2: unrotated +x tip is now empty");
+    assert_ne!(at(&f2, 300.0, 120.0), BACKGROUND, "frame 2: rotated tip reaches +y");
+    assert_eq!(at(&f2, 420.0, 0.0), BACKGROUND, "frame 2: unrotated +x tip is now empty");
 
     // Frames past sampleFrames hold the last sample identically.
     let f5 = renderer.render_frame(Format::Long, 5).unwrap();

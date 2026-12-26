@@ -94,7 +94,8 @@ test("cel stage helpers build the three-band ramp, normal-extruded ink outline a
   try {
     assert.equal(ramp.image.width, 3);
     assert.equal(ink.uniforms.w.value, 0.05);
-    assert.equal(lights.children.length, 2);
+    assert.deepEqual(lights.children.map((light) => light.type), ["DirectionalLight", "AmbientLight"]);
+    assert.deepEqual(lights.children[0].position.toArray(), [3, 6, 5]);
   } finally {
     ramp.dispose();
     ink.dispose();

@@ -34,7 +34,7 @@ const sessionRequest = z.object({
   film: z.unknown(),
   format: z.enum(["long", "reel"]),
   refresh: z.string().max(64).optional(),
-  visibility: z.object({ character: z.string().max(200).optional(), prop: z.string().max(200).optional() }).strict().optional(),
+  visibility: z.object({ prop: z.string().max(200).optional() }).strict().optional(),
 });
 const widthsRequest = z.object({ session: z.string().regex(/^[0-9a-f]{32}$/), texts: z.array(z.string().max(500)).max(MAX_WIDTH_TEXTS) });
 const SESSION_ID = /^[0-9a-f]{32}$/;

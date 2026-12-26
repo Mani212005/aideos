@@ -113,7 +113,7 @@ test("themeBinding: a project with no chosen accent gets no theme paragraph rath
 test("themeBinding: the agent briefs hand over the chosen accent and never present purple as the default", () => {
   const film = parseFilm(themedFilm(ORANGE));
   const design = renderDesignBrief(film);
-  const look = renderLookBrief(film, []);
+  const look = renderLookBrief(film);
   for (const brief of [design, look]) {
     assert.ok(brief.includes(ORANGE), "the brief names the chosen accent");
     assert.ok(!brief.includes("#635BFF"), "no purple example is left for the agent to copy");

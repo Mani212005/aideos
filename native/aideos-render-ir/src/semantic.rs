@@ -446,7 +446,7 @@ impl<'a> Checker<'a> {
         }
     }
 
-    /// Checks one stage3d node: its graph (unique ids, parents listed first), channels (one per node, every channel `sampleFrames` samples long, scale above zero), drawables (known node, part and texture) and face textures (programs that exist, one per sample frame).
+    /// Checks one stage3d node: its graph (unique ids, parents listed first), channels (one per node, every channel `sampleFrames` samples long, scale above zero), drawables (known node and mesh part).
     fn check_stage3d(&mut self, p: &str, n: &Stage3dNode, mesh: Option<&MeshAsset>) {
         let samples = n.sample_frames.0 as usize;
         if n.sample_frames.0 > self.duration {
