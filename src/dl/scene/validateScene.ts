@@ -223,8 +223,7 @@ export function validateScene(scene: Scene): ValidationResult {
     }
   }
 
-  // Rule 14
-
+  // Rule 14: scene length matches the audio within 50 ms.
   if (scene.fps > 0 && scene.durationFrames > 0 && typeof scene.audioDurationMs === "number") {
     const computedDurationMs = (scene.durationFrames / scene.fps) * 1000;
     const diffMs = Math.abs(computedDurationMs - scene.audioDurationMs);
