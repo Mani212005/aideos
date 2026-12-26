@@ -14,18 +14,17 @@ export const MAX_FILES_THRESHOLD = 25;
 
 // Determines whether a changed file can safely skip the journeys test suite.
 export function isJourneysSkippable(file) {
-  const normalized = file.trim().replace(/^\.\//, "").replace(/^\/+/, "");
 
   // Runtime-read docs and test assets that must never be skipped
-  if (normalized === "docs/DIRECTOR_GUIDE.md") return false;
-  if (normalized.startsWith("test_fixtures/")) return false;
-  if (normalized.startsWith("examples/")) return false;
-  if (normalized.startsWith("backend/journeys/")) return false;
+  if (file === "docs/DIRECTOR_GUIDE.md") return false;
+  if (file.startsWith("test_fixtures/")) return false;
+  if (file.startsWith("examples/")) return false;
+  if (file.startsWith("backend/journeys/")) return false;
 
   // Safe documentation and skills allowlist
-  if (normalized.endsWith(".md")) return true;
-  if (normalized === "LICENSE") return true;
-  if (normalized.startsWith(".agents/skills/")) return true;
+  if (file.endsWith(".md")) return true;
+  if (file === "LICENSE") return true;
+  if (file.startsWith(".agents/skills/")) return true;
 
   // backend/allCheck/ is NOT skippable.
   return false;
@@ -33,68 +32,61 @@ export function isJourneysSkippable(file) {
 
 // Checks if a changed file is considered render code.
 function isRenderFile(file) {
-  const normalized = file.trim().replace(/^\.\//, "").replace(/^\/+/, "");
-  if (normalized.startsWith("backend/pipeline/render")) return true;
-  if (normalized.startsWith("backend/scene/renderStill")) return true;
-  if (normalized.startsWith("backend/lookPlan/render")) return true;
-  if (normalized.startsWith("backend/allCheck/render")) return true;
-  if (normalized === "scripts/render_active.ts") return true;
-  if (normalized === "render.yaml") return true;
+  if (file.startsWith("backend/pipeline/render")) return true;
+  if (file.startsWith("backend/scene/renderStill")) return true;
+  if (file.startsWith("backend/lookPlan/render")) return true;
+  if (file.startsWith("backend/allCheck/render")) return true;
+  if (file === "scripts/render_active.ts") return true;
+  if (file === "render.yaml") return true;
   // The native renderer and encoder draw and encode every render journey, so a change there is render code.
-  if (normalized.startsWith("native/")) return true;
+  if (file.startsWith("native/")) return true;
   return false;
 }
 
 // Checks if a changed file is considered stage or scene code.
 export function isStageFile(file) {
-  const normalized = file.trim().replace(/^\.\//, "").replace(/^\/+/, "");
-  if (normalized === "src/dl/scene" || normalized.startsWith("src/dl/scene/")) return true;
-  if (normalized.startsWith("src/dl/Scene")) return true;
-  if (normalized === "test_fixtures/stillTalking" || normalized.startsWith("test_fixtures/stillTalking/")) return true;
+  if (file === "src/dl/scene" || file.startsWith("src/dl/scene/")) return true;
+  if (file.startsWith("src/dl/Scene")) return true;
+  if (file === "test_fixtures/stillTalking" || file.startsWith("test_fixtures/stillTalking/")) return true;
   return false;
 }
 
 // Checks if a changed file is considered golden code or baseline.
 function isGoldenFile(file) {
-  const normalized = file.trim().replace(/^\.\//, "").replace(/^\/+/, "");
-  if (normalized.startsWith("backend/journeys/nativeGoldens")) return true;
-  if (normalized.startsWith("backend/journeys/goldens/")) return true;
+  if (file.startsWith("backend/journeys/nativeGoldens")) return true;
+  if (file.startsWith("backend/journeys/goldens/")) return true;
   return false;
 }
 
 // Checks if a changed file is a GitHub Actions workflow or configuration.
 export function isWorkflowFile(file) {
-  const normalized = file.trim().replace(/^\.\//, "").replace(/^\/+/, "");
-  return normalized === ".github" || normalized.startsWith(".github/");
+  return file === ".github" || file.startsWith(".github/");
 }
 
 // Checks if a changed file is a project dependency or lockfile.
 function isDependencyFile(file) {
-  const normalized = file.trim().replace(/^\.\//, "").replace(/^\/+/, "");
   return (
-    normalized === "package.json" ||
-    normalized === "package-lock.json" ||
-    normalized === "editor/package.json" ||
-    normalized === "editor/package-lock.json"
+    file === "package.json" ||
+    file === "package-lock.json" ||
+    file === "editor/package.json" ||
+    file === "editor/package-lock.json"
   );
 }
 
 // Checks if a changed file touches security-sensitive server routes in editor.
 function isSecuritySensitiveFile(file) {
-  const normalized = file.trim().replace(/^\.\//, "").replace(/^\/+/, "");
-  return normalized === "editor/vite.config.ts";
+  return file === "editor/vite.config.ts";
 }
 
 // Checks if a changed file is documentation only.
 export function isDocFile(file) {
-  const normalized = file.trim().replace(/^\.\//, "").replace(/^\/+/, "");
-  if (normalized === "docs" || normalized.startsWith("docs/")) {
+  if (file === "docs" || file.startsWith("docs/")) {
     return true;
   }
-  if (normalized.endsWith(".md")) {
+  if (file.endsWith(".md")) {
     return true;
   }
-  const basename = normalized.split("/").pop() ?? "";
+  const basename = file.split("/").pop() ?? "";
   if (basename.startsWith("LICENSE")) {
     return true;
   }
@@ -250,8 +242,7 @@ export function classify({ event, files, error }) {
 // Groups a list of file paths by top-level area and returns counts and sorted file lists.
 export function groupFilesByArea(files) {
   const groups = new Map();
-  for (const raw of files) {
-    const file = raw.trim().replace(/^\.\//, "").replace(/^\/+/, "");
+  for (const file of files) {
     if (!file) continue;
     const parts = file.split("/");
     const area = parts.length > 1 ? parts[0] : "(root)";
@@ -355,10 +346,7 @@ export async function run() {
   console.log(summaryMarkdown);
 
   if (process.env.GITHUB_OUTPUT) {
-    fs.appendFileSync(
-      process.env.GITHUB_OUTPUT,
-      `journeys=${classification.journeys}\nrisk=${classification.risk}\n`,
-    );
+    fs.appendFileSync(process.env.GITHUB_OUTPUT, `journeys=${classification.journeys}\n`);
   }
 
   if (process.env.GITHUB_STEP_SUMMARY) {
@@ -369,13 +357,6 @@ export async function run() {
 if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.argv[1])) {
   run().catch((err) => {
     console.error(err instanceof Error ? err.message : String(err));
-    if (process.env.GITHUB_OUTPUT) {
-      try {
-        fs.appendFileSync(process.env.GITHUB_OUTPUT, "journeys=true\nrisk=High\n");
-      } catch {
-        // Ignore output write failure on error exit
-      }
-    }
     process.exit(1);
   });
 }

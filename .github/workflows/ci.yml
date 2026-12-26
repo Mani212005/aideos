@@ -39,7 +39,6 @@ jobs:
     timeout-minutes: 5
     outputs:
       journeys: ${{ steps.classify.outputs.journeys }}
-      risk: ${{ steps.classify.outputs.risk }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -167,8 +166,6 @@ jobs:
         with:
           path: /home/runner/.apt-cache
           key: apt-cache-unit-${{ runner.os }}-${{ hashFiles('.github/workflows/ci.yml') }}
-          restore-keys: |
-            apt-cache-${{ runner.os }}-
       - name: Install ffmpeg and tesseract
         timeout-minutes: 10
         uses: ./.github/actions/setup-apt
@@ -262,8 +259,6 @@ jobs:
         with:
           path: /home/runner/.apt-cache
           key: apt-cache-journeys-${{ runner.os }}-${{ hashFiles('.github/workflows/ci.yml') }}
-          restore-keys: |
-            apt-cache-${{ runner.os }}-
       - name: Install ffmpeg, tesseract and browser libraries
         timeout-minutes: 10
         uses: ./.github/actions/setup-apt

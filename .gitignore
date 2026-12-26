@@ -14,9 +14,6 @@ out
 # Proof stills and large frame sequence directories.
 .frames/
 .tmp_audio/
-public/tea1_motion/
-public/graph_motion/
-public/robot_frames/
 public/gpu_robot_arm/
 
 # Personal videos are never committed: whoever forks this repo makes their own. Every package
@@ -39,19 +36,12 @@ public/gpu_robot_arm/
 /public/media/
 /public/*.png
 !/public/favicon.png
-/src/voiceover.wav
 /.lavish/
 
 # Media is kept out of the repository on purpose: it is large, it is not the
 # source of truth for anything, and licensed tracks should not be redistributed
 # with the code. Drop your own files into public/ and name them in the Studio
 # props panel.
-public/*.mp3
-public/*.wav
-public/*.ogg
-public/*.m4a
-public/*.mp4
-public/*.mov
 *.wav
 *.mp3
 *.ogg
@@ -63,11 +53,6 @@ public/*.mov
 # The imported-footage fixture's two synthetic lavfi clips (see its footage/README.md)
 !/test_fixtures/packages/imported-footage/footage/*.mp4
 
-# Shared audio library cache next to personal videos
-/videos/.audio-library/
-
-# Transitions directory
-public/transitions/
 public/footage/
 
 # Runtime and local conversation state
@@ -96,9 +81,6 @@ examples/*/footage/
 # The coding agent the local studio runs for its tasks (backend/agentRun/runner.ts).
 .aideos/
 
-# Gemini video review reports and round state
-videos/*/gemini-review/
-videos/*/review.json
 .ci-artifacts/
 .ci-todo-report-*/
 

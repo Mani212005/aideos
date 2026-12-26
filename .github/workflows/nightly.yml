@@ -43,8 +43,6 @@ jobs:
         with:
           path: /home/runner/.apt-cache
           key: apt-cache-nightly-${{ runner.os }}-${{ hashFiles('.github/workflows/nightly.yml') }}
-          restore-keys: |
-            apt-cache-${{ runner.os }}-
       - name: Install ffmpeg and browser libraries
         timeout-minutes: 10
         uses: ./.github/actions/setup-apt
