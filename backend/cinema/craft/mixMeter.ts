@@ -80,16 +80,9 @@ export function measureSpeech(voiceMono: Float32Array, sampleRate: number): Spee
   const loudDb = sortedDb.length ? sortedDb[Math.min(sortedDb.length - 1, Math.floor(sortedDb.length * 0.95))] : -120;
   const threshold = Math.max(SPEECH_FLOOR_DBFS, loudDb - SPEECH_RANGE_DB);
   const active = Array.from(rms, (value) => toDb(value) > threshold);
-  let sum = 0;
-  let count = 0;
-  for (let w = 0; w < rms.length; w++) {
-    if (!active[w]) continue;
-    sum += rms[w] * rms[w];
-    count += 1;
-  }
   let peak = 0;
   for (let i = 0; i < voiceMono.length; i++) peak = Math.max(peak, Math.abs(voiceMono[i]));
-  return { windowSamples, active, speechRms: count ? Math.sqrt(sum / count) : 0, peak };
+  return { windowSamples, active, speechRms: activeRms(rms, active), peak };
 }
 
 // Builds a per-sample duck envelope in [0, 1]: 1 through speech phrases (short pauses joined, pre-ducked, released after the phrase), ramped smoothly in and out.
@@ -119,30 +112,38 @@ export function speechDuckEnvelope(activity: SpeechActivity, totalSamples: numbe
   }
   const step = new Float32Array(totalSamples);
   for (let i = 0; i < totalSamples; i++) step[i] = ducked[Math.min(ducked.length - 1, Math.floor(i / windowSamples))] ? 1 : 0;
-  // A centered moving average (prefix sums) turns each step into a linear ramp of DUCK_RAMP_SEC.
+  return smoothSteps(step, sampleRate);
+}
+
+// A centered moving average (prefix sums) of a per-sample step, turning each step into a linear ramp of DUCK_RAMP_SEC.
+function smoothSteps(step: Float32Array, sampleRate: number): Float32Array {
   const half = Math.max(1, Math.round((DUCK_RAMP_SEC * sampleRate) / 2));
-  const prefix = new Float64Array(totalSamples + 1);
-  for (let i = 0; i < totalSamples; i++) prefix[i + 1] = prefix[i] + step[i];
-  const out = new Float32Array(totalSamples);
-  for (let i = 0; i < totalSamples; i++) {
+  const prefix = new Float64Array(step.length + 1);
+  for (let i = 0; i < step.length; i++) prefix[i + 1] = prefix[i] + step[i];
+  const out = new Float32Array(step.length);
+  for (let i = 0; i < step.length; i++) {
     const lo = Math.max(0, i - half);
-    const hi = Math.min(totalSamples, i + half + 1);
+    const hi = Math.min(step.length, i + half + 1);
     out[i] = (prefix[hi] - prefix[lo]) / (hi - lo);
   }
   return out;
 }
 
-// Measures the RMS of a mono signal over the speech windows only (0 when there is no speech).
-export function rmsOverSpeech(mono: Float32Array, activity: SpeechActivity): number {
-  const rms = windowRms(mono, activity.windowSamples);
+// The RMS of per-window RMS values over the active windows only (0 when none is active).
+function activeRms(rms: Float32Array, active: readonly boolean[]): number {
   let sum = 0;
   let count = 0;
-  for (let w = 0; w < rms.length && w < activity.active.length; w++) {
-    if (!activity.active[w]) continue;
+  for (let w = 0; w < rms.length && w < active.length; w++) {
+    if (!active[w]) continue;
     sum += rms[w] * rms[w];
     count += 1;
   }
   return count ? Math.sqrt(sum / count) : 0;
+}
+
+// Measures the RMS of a mono signal over the speech windows only (0 when there is no speech).
+export function rmsOverSpeech(mono: Float32Array, activity: SpeechActivity): number {
+  return activeRms(windowRms(mono, activity.windowSamples), activity.active);
 }
 
 // Measures the whole-program RMS of a stereo stem as the mean channel power, in linear amplitude.
@@ -187,14 +188,7 @@ export function musicGuardGain(
   const step = new Float32Array(musicMono.length);
   for (let i = 0; i < step.length; i++) step[i] = cut[Math.min(count - 1, Math.floor(i / windowSamples))] ?? 1;
   // Ramp the reductions like the duck (a centered moving average), taking the lower of ramp and step so no window is left louder.
-  const half = Math.max(1, Math.round((DUCK_RAMP_SEC * sampleRate) / 2));
-  const prefix = new Float64Array(step.length + 1);
-  for (let i = 0; i < step.length; i++) prefix[i + 1] = prefix[i] + step[i];
-  const out = new Float32Array(step.length);
-  for (let i = 0; i < step.length; i++) {
-    const lo = Math.max(0, i - half);
-    const hi = Math.min(step.length, i + half + 1);
-    out[i] = Math.min(step[i], (prefix[hi] - prefix[lo]) / (hi - lo));
-  }
+  const out = smoothSteps(step, sampleRate);
+  for (let i = 0; i < step.length; i++) out[i] = Math.min(step[i], out[i]);
   return out;
 }

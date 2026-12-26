@@ -50,9 +50,8 @@ const GENERIC = new Set((
   "ai bell channel clip comment comments content enjoyed episode follow followed follows friend friends full help helped helpful learn learned liked link likes notification part post posts reel save series share short stories story subscribe subscribed subscriber subscribers support thank thanks tip tips video videos weekly week"
 ).split(" "));
 
-// Lowercases a token, strips its punctuation and folds simple English endings, so "clocks" and "clock" compare equal.
-function stem(token: string): string {
-  const word = token.toLowerCase().replace(/[‘’]/g, "'").replace(/'s$/, "").replace(/[^a-z0-9-]/g, "");
+// Folds simple English endings of a plain word (already lowercased and stripped), so "clocks" and "clock" compare equal.
+function stem(word: string): string {
   return word.length > 4 ? word.replace(/(?:ing|ies|es|ed|s)$/, "") : word;
 }
 
