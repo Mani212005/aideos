@@ -252,7 +252,7 @@ const stageAsset = z.union([
 export const authoredPerformanceSchema = z.strictObject({ id: specAssetSchema.shape.id, action: z.literal("receive-v1"), actor: z.string().min(1), prop: z.string().min(1), start: cue, decisive: decisiveSchema, targetOffset: vec3Schema.default([0, 0, 0]), limits: z.enum(["fail", "clamp"]).default("fail"), afterState: z.string().min(1) });
 export const stageDesignSchema = legacyDesignSchema.extend({ schema: z.literal("aideos.design/2"), renderer: z.literal("three"), exhibits: z.never().optional(), treatment: stageTreatmentSchema.optional(), shots: z.record(z.string(), z.strictObject({ blocks: z.array(blockSchema).max(4).optional(), stage: z.enum(["frame", "anchor", "none", "inset"]).optional(), stageTreatment: stageTreatmentSchema.optional() })).optional(), assets: z.array(stageAsset).max(40), performances: z.array(authoredPerformanceSchema).min(1) }).strict();
 /** The design of a film drawn in SVG and pictures. */
-export const svgDesignSchema = legacyDesignSchema.extend({ schema: z.literal("aideos.design/1").optional(), renderer: z.literal("svg").optional() });
+const svgDesignSchema = legacyDesignSchema.extend({ schema: z.literal("aideos.design/1").optional(), renderer: z.literal("svg").optional() });
 export const designSpecSchema = z.union([stageDesignSchema, svgDesignSchema]);
 
 export type DesignSpec = z.infer<typeof designSpecSchema>;
