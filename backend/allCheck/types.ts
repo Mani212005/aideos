@@ -17,7 +17,6 @@ export type AgentName = "claude" | "agy" | "codex" | "opencode";
 export const AGENT_NAMES: readonly AgentName[] = ["claude", "agy", "codex", "opencode"];
 
 export const DEFAULT_ROUNDS = 6;
-export const DEFAULT_TARGET = 9.0;
 
 // Names the format a run checks first: long for legacy and two-format runs, else the one selected format.
 export function firstCheckFormat(formats: CheckFormat[] | undefined): CheckFormat {
@@ -30,12 +29,8 @@ export class AllCheckError extends Error {}
 /** What a run was asked to do. */
 export interface AllCheckOptions {
   slug: string;
-  /** Absolute path of a reference mp4 the long cut must win or tie against. */
-  reference?: string;
   /** Round budget: the most measure-and-fix rounds the agent may spend. */
   rounds: number;
-  /** Reviewer score each format must reach. */
-  target: number;
   /** Background agent, when named on the command line. */
   agent?: AgentName;
   /** Model for a replacement agent started by this run (default: the originating session's own model). */
@@ -48,11 +43,9 @@ export interface AllCheckOptions {
 export interface AllCheckConfig {
   schema: "aideos.all-check.config/1";
   slug: string;
-  reference?: string;
   /** Omitted for legacy runs, which require both formats. */
   formats?: CheckFormat[];
   rounds: number;
-  target: number;
   /** The agent doing the fixing: the originating session itself (inSession) or a replacement started because that session was gone. */
   agent: string;
   /** The model that agent runs, when known (null: the harness's own default). */
@@ -74,6 +67,13 @@ export interface FrameCheck {
   recordedAt?: string;
 }
 
+/** Advisory visual judge record: a future judge must be from another model family than the maker and never blocks. */
+export interface AdvisoryJudgeRecord {
+  status: "not-judged";
+  advisory: true;
+  note?: string;
+}
+
 /** The result of measuring one format in one round. */
 export interface FormatRoundRecord {
   schema: "aideos.all-check.round/1";
@@ -83,26 +83,8 @@ export interface FormatRoundRecord {
   /** SHA-256 of this format's film.json at render time, checked against its current manifest. */
   filmHash: string;
   createdAt: string;
-  review: {
-    /** The score the verdict was decided on: the mean of the individual criteria scores, combined over both draws when two ran. */
-    score: number | null;
-    /** Every reviewer draw behind the score (one, or two when the first was within 0.5 of the 9.0 bar): the call count of this review. */
-    draws?: Array<{ draw: number; score: number; overallScore: number; gatesPassed: boolean; verdict: "ACCEPT" | "REVISE" }>;
-    /** Plain words on how many draws ran and why. */
-    drawNote?: string;
-    verdict: "ACCEPT" | "REVISE" | null;
-    /** False when a hard gate of the rubric failed, whatever the mean score. */
-    gatesPassed: boolean | null;
-    summary: string;
-    /** Criteria the reviewer scored under 9 or failed, with their reasons. */
-    failedCriteria: string[];
-    /** The hard gates that failed (not passed, or under 6), with their reasons: the part of failedCriteria that blocks a pass. */
-    failedGates?: string[];
-    feedback: Array<{ priority: string; timestamp?: string; issue: string; recommendation: string }>;
-    reportPath: string | null;
-    /** Set when the review could not run at all (not signed in, quota): never read as a pass. */
-    error?: string;
-  };
+  /** Advisory judge slot, explicitly "not-judged" until a cross-family scoring sheet is wired. */
+  judge: AdvisoryJudgeRecord;
   measured: {
     passed: boolean | null;
     gateFailures: string[];
@@ -113,17 +95,8 @@ export interface FormatRoundRecord {
   };
   /** The export gate on this format (docs/EXPORT_GATE.md), one line per rule that failed or was not checked. Absent in records made before the gate. */
   exportGate?: { finished: boolean; problems: string[]; error?: string };
-  pairwise?: {
-    reference: string;
-    winner: string | null;
-    candidateScore: number | null;
-    referenceScore: number | null;
-    passed: boolean | null;
-    reportPath: string | null;
-    error?: string;
-  };
   frameCheck: FrameCheck;
-  /** True only when the reviewer, the measured checks, the export gate, the pairwise check (if any) and the frame check are all clean. */
+  /** True only when the measured checks, the export gate and the frame check are all clean. */
   passed: boolean;
   /** Every reason `passed` is false, in the words the agent should act on. */
   failing: string[];
@@ -134,16 +107,14 @@ export interface AllCheckResult {
   schema: "aideos.all-check.result/1";
   slug: string;
   status: "passed" | "failed";
-  target: number;
   roundBudget: number;
   roundsUsed: number;
   formats?: CheckFormat[];
-  reference?: string;
   agent: string;
   /** The round the verdict is taken from (the passing re-check of both, or the best round). */
   bestRound: number | null;
-  long: { score: number | null; passed: boolean; round: number | null; finalPath: string | null } | null;
-  reel: { score: number | null; passed: boolean; round: number | null; finalPath: string | null } | null;
+  long: { passed: boolean; round: number | null; finalPath: string | null } | null;
+  reel: { passed: boolean; round: number | null; finalPath: string | null } | null;
   stillFailing: string[];
   /** When the run did not pass: the round whose film.json was put back on disk so the package matches the best round (null when nothing was restored). */
   restoredFilmFromRound: number | null;

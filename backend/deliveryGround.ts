@@ -1,7 +1,7 @@
 /**
  * File Description: The ground half of the delivery gate, and the whole list of what a delivery refuses. A film with settings of its own stands on any ground somebody chose; a film started before, or one that asks for texture, stands on a textured one. Node only, because it reads artwork and pixels.
  * Inputs and outputs: a film and its delivery format -> the gaps, or a thrown DeliveryRefusedError that names each gap and its fix.
- * Used by: backend/renderJob.ts, backend/exportGate/facts.ts, backend/cli.ts, backend/pipeline/run.ts, backend/geminiReview/render.ts, scripts/farm.ts
+ * Used by: backend/renderJob.ts, backend/exportGate/facts.ts, backend/cli.ts, backend/pipeline/run.ts, backend/allCheck/render.ts, scripts/farm.ts
  */
 
 import type { Film } from "../src/dl/schema";

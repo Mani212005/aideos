@@ -12,6 +12,7 @@ import { FILM_ID, readFilm, ROOT } from "../pipeline/filmStore";
 import type { AgentTaskContext, DispatchOptions } from "./types";
 import { getVideosDir } from "../videoPackageLoader";
 import { parseLookPlan } from "../lookPlan/schema";
+import { filmGuide } from "../filmGuide";
 import { STORY_SCRIPT_RULES } from "../scriptIntake";
 import { boundTheme, boundThemeName } from "../../src/projectTheme";
 import { errorMessage, isFileNotFound } from "../fsErrors";
@@ -219,7 +220,7 @@ A text-only judge (Jev) then rules on every frame and rates every suggestion, so
 - Audio Spine: ${audioRef} (${durationText}, ${shotsText})
 ${wordTimingInfo}
 
-${bindingContext}
+${bindingContext}${filmGuide()}
 
 🎯 Directing Mission for Agent:
 1. **Look task first:** run \`aideos look brief ${ctx.filmId}\` and read the file it writes, then write \`videos/${ctx.filmId}/design/look.json\`. Run \`aideos look check ${ctx.filmId}\` until PASS.

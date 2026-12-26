@@ -1,14 +1,14 @@
 /**
  * File Description: Loads `aideos.config.json` (repo root), the committed home of the video model
- * policy: which agent and model review a film (gemini-review, all-check, pairwise), which generation
- * models are refused unless a run passes an explicit override, and an optional `generation` override.
+ * policy: which generation models are refused unless a run passes an explicit override, and an
+ * optional `generation` override.
  * Generation and fixing follow the user's own agent session by default (the agent and model recorded
  * in backend/agentSession/originSession.ts); `generation` is used only when no session is recorded. It also validates the delivery settings (the
  * end card and the reel length budget) through `src/dl/delivery.ts`, which owns their shape so the
  * browser bundle and Node agree. Node-only, with the file path injectable so tests never read the
  * real config.
  * Inputs and outputs: config file on disk or environment variables -> loaded AideosConfig object.
- * Used by: backend/geminiReview/geminiReview.ts, backend/designSpec/designer.ts, backend/allCheck/agent.ts, backend/reelCut/writer.ts, backend/narrationCleanup.ts, backend/tts.ts, backend/voiceSynthesis.ts, editor/vite.config.ts, scripts/releaseGateInputs.ts.
+ * Used by: backend/designSpec/designer.ts, backend/allCheck/agent.ts, backend/reelCut/writer.ts, backend/narrationCleanup.ts, backend/tts.ts, backend/voiceSynthesis.ts, editor/vite.config.ts, scripts/releaseGateInputs.ts.
  */
 
 import { environment } from "./env";
@@ -44,7 +44,6 @@ export interface VideoModelPolicy {
    * default: a fix runs in, or inherits, the session the user started the film with, never a model fixed here.
    */
   generation?: AgentModel;
-  reviewer: AgentModel;
   /** Model id fragments refused for generation (case-insensitive, "." and "-" interchangeable). */
   forbiddenGenerationModels: string[];
 }
@@ -111,7 +110,6 @@ export function loadAideosConfig(file: string = configPath()): AideosConfig {
     schema: "aideos.config/1",
     videoModels: {
       ...(models.generation === undefined ? {} : { generation: parseAgentModel(models.generation, "videoModels.generation") }),
-      reviewer: parseAgentModel(models.reviewer, "videoModels.reviewer"),
       forbiddenGenerationModels: forbidden as string[],
     },
     delivery: parseDelivery(raw),
@@ -211,11 +209,6 @@ export function forbiddenGenerationMatch(model: string, policy: VideoModelPolicy
   return policy.forbiddenGenerationModels.find((f) => canon(model).includes(canon(f)));
 }
 
-// The reviewer model: an explicit value, else AIDEOS_GEMINI_REVIEW_MODEL / GEMINI_MODEL, else the config.
-export function reviewerModel(explicit?: string, env: NodeJS.ProcessEnv = environment, file?: string): string {
-  return explicit || env.AIDEOS_GEMINI_REVIEW_MODEL || env.GEMINI_MODEL || loadAideosConfig(file).videoModels.reviewer.model;
-}
-
 /** Executes a text-only model command; injectable without launching a real agent in tests. */
 export type GenerationRunner = (command: string, args: string[]) => Promise<string>;
 
@@ -230,7 +223,7 @@ function runGeneration(command: string, args: string[]): Promise<string> {
 }
 
 // Creates the server text caller for a film: the film's recorded originating session (agent and model) when
-// there is one, else the explicit videoModels.generation override, else a clear refusal. Never the reviewer model.
+// there is one, else the explicit videoModels.generation override, else a clear refusal.
 export function generationCaller(file?: string, runner: GenerationRunner = runGeneration, filmId?: string): (prompt: string, system: string) => Promise<string> {
   const policy = loadAideosConfig(file).videoModels;
   const origin = filmId ? readOriginSession(filmId) : null;
