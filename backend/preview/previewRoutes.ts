@@ -53,8 +53,20 @@ export function sharedPreviewEngine(): PreviewEngine {
   return shared;
 }
 
+/** Serializes JSON for an HTTP header, escaping non-ASCII code units as \uXXXX so Latin-1 headers accept any caption text. */
+function asciiJsonHeader(value: unknown): string {
+  return JSON.stringify(value).replace(/[\u007f-\uffff]/g, (ch) => `\\u${ch.charCodeAt(0).toString(16).padStart(4, "0")}`);
+}
+
 /** Answers an engine failure with the status that tells the editor what to do. */
 function sendFailure(res: ServerResponse, deps: PreviewRouteDeps, error: unknown): void {
+  if (res.headersSent) {
+    res.destroy?.();
+    return;
+  }
+  for (const name of ["Content-Length", "Cache-Control", "X-Aideos-Frame", "Access-Control-Expose-Headers"]) {
+    res.removeHeader?.(name);
+  }
   const message = error instanceof Error ? error.message : String(error);
   if (error instanceof PreviewSessionGone) deps.sendJson(res, 410, { error: message, code: "session_gone" });
   else if (error instanceof PreviewRequestError || error instanceof PreviewWorkerRefusal) deps.sendJson(res, 400, { error: message });
@@ -122,12 +134,13 @@ export function handlePreviewRoute(req: IncomingMessage, res: ServerResponse, ur
       : engine().frame(session, frame, { encoding, width, quality });
     void framePromise
       .then((drawn) => {
+        const frameHeader = asciiJsonHeader({ frame: drawn.frame, width: drawn.width, height: drawn.height, captions: drawn.captions });
         res.statusCode = 200;
         res.setHeader("Content-Type", drawn.contentType);
         res.setHeader("Content-Length", drawn.bytes.length);
         // A session is keyed by its content, so a frame of it never changes.
         res.setHeader("Cache-Control", "private, max-age=3600, immutable");
-        res.setHeader("X-Aideos-Frame", JSON.stringify({ frame: drawn.frame, width: drawn.width, height: drawn.height, captions: drawn.captions }));
+        res.setHeader("X-Aideos-Frame", frameHeader);
         res.setHeader("Access-Control-Expose-Headers", "X-Aideos-Frame");
         res.end(req.method === "HEAD" ? undefined : drawn.bytes);
       })
