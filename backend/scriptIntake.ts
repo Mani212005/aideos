@@ -14,9 +14,9 @@ import { DEFAULT_STUDIO_PORT } from "../src/dl/defaults";
 import { formatDurationSec } from "./formatDurationSec";
 import {
   type AnimatedPrimitive,
-  type JevDecisionState,
+  type PrimitiveSelectionState,
   heuristicPrimitiveSelection,
-} from "./jev";
+} from "./shotVisualHeuristic";
 import {
   type BeatType,
   type ScriptIssue,
@@ -754,7 +754,7 @@ export function buildFilmPartsFromScript(
 
       let blocks: GeneratedBlock[];
       if (options?.usePrimitives) {
-        const state: JevDecisionState = {
+        const state: PrimitiveSelectionState = {
           visual: group.visual,
           narration: group.narration,
           onscreen: group.onscreen,

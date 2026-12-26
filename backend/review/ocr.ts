@@ -13,7 +13,7 @@
 
 import { environment } from "../env";
 
-import type { CaptionRect } from "../../src/dl/captionPlacement";
+import type { CaptionRect } from "../../src/dl/fullScreenHeroLayout";
 import { spawn } from "node:child_process";
 import { THRESHOLDS } from "./thresholds";
 import { normalizeWord, parseCaptionNumericValue, spokenNumericValues } from "./speech";

@@ -57,7 +57,6 @@ function waitFor(ms: number, signal: AbortSignal): Promise<void> {
   return new Promise((resolve) => {
     if (signal.aborted) return resolve();
     const timer = setTimeout(done, ms);
-    /** Ends the wait and removes the abort listener. */
     function done(): void {
       clearTimeout(timer);
       signal.removeEventListener("abort", done);

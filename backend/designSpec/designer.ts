@@ -17,8 +17,6 @@ import { dispatchTask, reachedAgent } from "../agentBridge/dispatcher";
 import { buildDesign, designDir, formatBuildStatus, readDesignStatus, readCheckedLookPlan, type DesignBuildStatus } from "./build";
 import { closeBuildRequest, fileDigest, openBuildRequest } from "./buildRecord";
 import { renderDesignBrief, writeDesignBrief } from "./brief";
-import { judgeAndRepair } from "../visionJudge/judge";
-import type { JudgeOptions, JudgeResult, JudgeRunner } from "../visionJudge/types";
 import type { DesignLlmCaller } from "../pipeline/deliveryTypes";
 import { resolvePackageDir } from "../videoPackageLoader";
 import { availableCharacters } from "../characters/library";
@@ -30,7 +28,7 @@ import { designSpecSchema } from "./spec";
 import type { TimedWord } from "../pcm";
 import { createCues, narrationTimingForFilm } from "../sceneKit/timing";
 import { checkSoundtrack } from "../designCheck/soundtrack";
-import { designAcceptance, judgeBuiltDesign, type JudgeState } from "../lookPlan/contract";
+import { designAcceptance, judgeBuiltDesign, type DesignJudgeResult, type DesignJudgeRunner, type JudgeState } from "../lookPlan/contract";
 import { parseModelJson } from "../modelReply";
 import { withFilmContext } from "../filmContext";
 
@@ -40,9 +38,9 @@ export interface DesignOutcome {
   source: "agent" | "server-model" | "templates" | "needs_design";
   note: string;
   status?: DesignBuildStatus;
-  /** The vision judge's ruling on the finished design, when it ran. */
+  /** The visual judge's ruling on the finished design, or "skipped" when none ran. */
   judge?: JudgeState;
-  judgeDetails?: JudgeResult;
+  judgeDetails?: DesignJudgeResult;
 }
 
 /** Options for designing one film. */
@@ -63,10 +61,8 @@ export interface DesignFilmOptions {
   onProgress?: (message: string) => void;
   /** Sends the agent task; injectable so tests never reach a live agent session. */
   dispatch?: typeof dispatchTask;
-  /** Vision-judge settings, or false to skip it. It is off under the Node test runner unless given here. */
-  judge?: JudgeOptions | false;
-  /** Supplies visual evidence from an alternative renderer or a deterministic test. */
-  judgeRunner?: JudgeRunner;
+  /** Supplies visual evidence from an independent judge or a deterministic test. */
+  judgeRunner?: DesignJudgeRunner;
 }
 
 // Delivers a look or design task through the same channel ladder and waits for validated output.
@@ -138,7 +134,7 @@ export async function planFilmLook(filmId: string, opts: DesignFilmOptions = {})
   }
   if (!checked.plan && opts.mode === "server") {
     try {
-      const caller = opts.llmCaller === undefined ? await defaultCaller(filmId) : opts.llmCaller;
+      const caller = opts.llmCaller === undefined ? await serverDesignCaller(filmId) : opts.llmCaller;
       if (!caller) return { note: "server look caller is disabled", errors: checked.errors };
       const system = withFilmContext(filmId, renderLookBrief(film, availableCharacters(resolvePackageDir(filmId)))) + "\nReply with the complete look.json object and nothing else.";
       let prompt = `Plan the look of "${film.title}".`;
@@ -280,32 +276,24 @@ async function templateFilm(filmId: string, film: Film, note: string): Promise<F
   return { ...scored, design: { source: "templates", note } };
 }
 
-// Runs the vision judge on a finished design and sends failed frames back through the path that made it.
+// Runs an injected visual judge on a finished design, or explicitly records "skipped" (not judged).
 async function judgeDesign(filmId: string, outcome: DesignOutcome, opts: DesignFilmOptions): Promise<DesignOutcome> {
-  // Makes an intentional lack of visual evidence explicit, including unsupported renderer adapters.
-  const skipped = (reason: string): DesignOutcome => ({ ...outcome, judge: judgeBuiltDesign({ state: "built" }, { passed: null, skipped: reason }).judge,
-    note: `${outcome.note}; visual judgment unavailable: ${reason}` });
-  if (!opts.judgeRunner && readFilm(filmId)?.scene?.renderer === "three") return skipped("Three craft unmeasured by SVG-only vision judge. Review the native renders.");
-  if (!opts.judgeRunner && (opts.judge === false || (opts.judge === undefined && environment.NODE_TEST_CONTEXT))) return skipped("vision judge disabled");
-  const judgeOptions: JudgeOptions = { skipAgent: opts.skipAgent, onProgress: opts.onProgress, ...(opts.judge ?? {}) };
-  const repair = async (errors: string): Promise<boolean> => {
-    if (outcome.source === "agent") return (await tryAgent(filmId, opts, "design", () => {
-      const status = readDesignStatus(filmId);
-      return status?.state === "passed" ? status : null;
-    }, errors)) !== null;
-    if (!opts.llmCaller) return false;
-    return (await tryServerModel(filmId, opts.llmCaller, opts, `The vision judge ruled these frames wrong. Fix each one, exactly as reported:\n${errors}`)).state === "passed";
-  };
-  const judge = await (opts.judgeRunner ?? judgeAndRepair)(filmId, { ...judgeOptions, repair });
+  if (!opts.judgeRunner) {
+    const reason = "not judged";
+    return {
+      ...outcome,
+      judge: judgeBuiltDesign({ state: "built" }, { passed: null, skipped: reason }).judge,
+      note: `${outcome.note}; visual judgment unavailable: ${reason}`,
+    };
+  }
+  const judge = await opts.judgeRunner(filmId);
   const judgment = judgeBuiltDesign({ state: "built" }, judge);
   if (judgment.judge === "skipped") {
     const note = `${outcome.note}; visual judgment unavailable: ${judgment.reason}`;
     opts.onProgress?.(note);
     return { ...outcome, note, judge: judgment.judge, judgeDetails: judge };
   }
-  const note = judge.passed
-    ? `${outcome.note}; vision judge: ${judge.samples.length} frames match`
-    : `${outcome.note}; vision judge: ${judge.failures.length} of ${judge.samples.length} frames still fail`;
+  const note = `${outcome.note}; visual judge: ${judgment.judge}`;
   opts.onProgress?.(note);
   return { ...outcome, source: designAcceptance(judgment.judge) === "needs_design" ? "needs_design" : outcome.source, note, judge: judgment.judge, judgeDetails: judge };
 }
@@ -336,7 +324,7 @@ export async function designFilm(filmId: string, opts: DesignFilmOptions = {}): 
     if (status) return judgeDesign(filmId, { source: "agent", note: "designed by the connected coding agent", status }, opts);
   } else {
     try {
-      const caller = opts.llmCaller === undefined ? await defaultCaller(filmId) : opts.llmCaller;
+      const caller = opts.llmCaller === undefined ? await serverDesignCaller(filmId) : opts.llmCaller;
       if (caller) {
         const status = await tryServerModel(filmId, caller, opts);
         if (status.state === "passed") return judgeDesign(filmId, { source: "server-model", note: "designed by the configured generation model", status }, { ...opts, llmCaller: caller });
@@ -349,9 +337,4 @@ export async function designFilm(filmId: string, opts: DesignFilmOptions = {}): 
   const note = "design needs work; read BRIEF.md, write design.json and SVGs, and run design build";
   opts.onProgress?.(note);
   return { source: "needs_design", note, status: readDesignStatus(filmId) ?? undefined };
-}
-
-// Uses the film's own agent session for server mode (else the explicit generation override), with no implicit reviewer fallback.
-async function defaultCaller(filmId: string): Promise<DesignLlmCaller | null> {
-  return serverDesignCaller(filmId);
 }

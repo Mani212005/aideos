@@ -80,7 +80,6 @@ test("the hash changes with any content change and survives reformatting", () =>
   assert.match(issuesFor("iona", (raw) => { delete raw.hash; }, true).join("\n"), /^hash: missing; stamp the spec/m);
 });
 
-// Rejects raw face texture colors that are absent from the character's finite palette.
 test("face texture colors must be declared palette values", () => {
   const raw = rawSpec("iona") as Record<string, any>;
   raw.face.eyes.iris[0] = "#ff00ff";
@@ -173,13 +172,11 @@ test("semantic errors name the field: joints, materials, sockets, ground contact
   for (const [name, mutate, expected] of cases) assert.match(issuesFor(name, mutate).join("\n"), expected);
 });
 
-// Reports an ignored mirror override typo with its field path and nearest declared key.
 test("mirror override typos are rejected with the closest declared part key", () => {
   const errors = issuesFor("iona", (raw) => { raw.parts[5].overrides = { R: { "lapell{side}": { b: [[0, 0], [1, 1]] } } }; });
   assert.match(errors.join("\n"), /^parts\[5\]\.overrides\.R\.lapell\{side\}: unknown mirror override key "lapell\{side\}"; did you mean "lapel\{side\}"\?/m);
 });
 
-// Rejects secondary transform ownership duplicates within one entry and across entries.
 test("a secondary part has only one transform owner", () => {
   const acrossEntries = issuesFor("iona", (raw) => { raw.secondary[1].parts[1].part = "coatTailL"; });
   assert.match(acrossEntries.join("\n"), /^secondary\[1\]\.parts\[1\]\.part: "coatTailL" is already driven by secondary\[0\]\.parts\[0\]\.part/m);
@@ -316,7 +313,6 @@ test("character check stamps only an otherwise valid spec and reports the rig, b
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
-// Reports unbound receive channels as resting while preserving a passing check.
 test("character check reports unbound receive channels as resting", () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "aideos-character-resting-"));
   try {
