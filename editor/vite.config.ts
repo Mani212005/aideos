@@ -20,7 +20,6 @@ import { acceptanceCheck, acceptanceCheckForFilm, hashFileOrNull } from '../back
 import { REEL_MAX_SEC, reelCutSchema } from '../backend/reelCut/schema.ts';
 import { deliveryTimeline, DELIVERY_CONFIG } from '../src/dl/delivery.ts';
 import { rebuildStudioSoundtrack, studioSoundtrackRequestSchema } from '../backend/designSpec/soundtrackStudio.ts';
-import { fetchAudioItem, getAudioItemFilename, loadAudioLibrary, verifyAudioItem } from '../backend/audioLibrary/library.ts';
 import { defineConfig } from 'vite'
 import type { Plugin } from 'vite'
 import react from '@vitejs/plugin-react'
@@ -28,7 +27,6 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import fs from 'node:fs'
 import path from 'node:path'
-import { execFileSyncBounded, isProcTimeout } from '../backend/proc.ts'
 import { applyCaptionPlacementDraft } from '../backend/designCheck/captionPlacement.ts';
 import { checkCaptionPlacementDraftAsync } from '../backend/designCheck/captionPlacementDraft.ts';
 import { filmSchema } from '../src/dl/schema.ts'
@@ -38,7 +36,7 @@ import { decideSave } from '../backend/filmRevision.ts';
 import { shotsAwaitingFootage } from '../backend/footageReady.ts';
 import { StaleFilmError, readFilm, readStoredFilm } from '../backend/pipeline/filmStore.ts';
 import { getVideosDir, getExamplesDir, listVideoPackages, resolvePackageDir } from '../backend/videoPackageLoader.ts'
-import { DEFAULT_PRONUNCIATION_LEXICON, isNarrationDeliveryError, lexiconVoiceKey, narrationLineNotes, verifyAndPublishNarration, splitSentencesForTTS, stripSpokenMarkup, toSpokenForm, trimSilence, resolveAudioSourcePath, writeNarrationTimings, type ProduceAudioResult } from '../backend/audio.ts'
+import { DEFAULT_PRONUNCIATION_LEXICON, isNarrationDeliveryError, lexiconVoiceKey, narrationLineNotes, verifyAndPublishNarration, splitSentencesForTTS, stripSpokenMarkup, toSpokenForm, trimSilence, writeNarrationTimings, type ProduceAudioResult } from '../backend/audio.ts'
 import { setActiveFilm } from '../backend/pipeline/generatedFiles.ts';
 import { heardLines } from '../backend/pipeline/recordedNarration.ts';
 import { handlePreviewRoute } from '../backend/preview/previewRoutes.ts';
@@ -59,6 +57,7 @@ import { handleConnectionRoute } from '../backend/agentRun/connectionRoutes.ts';
 import { ensureEndCardVoice } from '../backend/endCard/voice.ts'
 import { createExportJobs } from '../backend/exportJobs.ts'
 import { startFilmWatcher, warnOnReadFailure, wireStudioFootage, writeFilm } from '../backend/server/studioFilms.ts'
+import { handleMediaRoute } from '../backend/server/routes/media.ts'
 import { readBody, sendFilmReadError, sendJson, sendStaleFilm, serveFileWithRange } from '../backend/server/http.ts'
 import {
   applyStudioCorsHeaders,
@@ -88,7 +87,6 @@ import {
   vcdVoiceCacheKey,
   type VcdLanguagePreference,
 } from '../backend/vcdClient.ts'
-import { extractAudioPeaksAsync } from '../backend/timeline/waveform.ts'
 import { assertFilmWriteAssetsExist } from '../backend/timeline/layerAssetCheck.ts'
 import { readEditProvenanceLog } from '../backend/editPlanner/provenanceLog.ts'
 import {
@@ -109,9 +107,8 @@ import { receiveAssetUpload } from '../backend/assets/upload.ts'
 import { PREVIEWS_NOTICE, readPreviewSetting, writePreviewSetting } from '../backend/assets/previewSetting.ts'
 import { recordFacesConsent } from '../backend/assets/rights.ts'
 import { startTagJob, tagJobsOf } from '../backend/assets/tagJobs.ts'
-import { storeUploadedMedia } from '../backend/media/uploadStore.ts'
 import { probeDuration } from '../backend/media/probe.ts'
-import { bodyLimitFor, declaredBodyTooLarge, isSafeId, resolveInside, safeDecodeURIComponent, SAFE_ID } from '../backend/studioRequest.ts'
+import { bodyLimitFor, declaredBodyTooLarge, isSafeId, safeDecodeURIComponent, SAFE_ID } from '../backend/studioRequest.ts'
 import { readNarrationLog, readScriptText, syncNarrationLog, writeScriptWithLog } from '../backend/narrationLog.ts'
 import { recordedStatus, synthesizeLines, resampleLinear, voiceLinesDir, pacedVoiceKey, unpacedVoiceKey, lineSpeakerKeys, narratingVoiceKey, studioSpeakersKey, type SpokenLine } from '../backend/voiceLines.ts'
 import { NARRATION_RATE, narrationGapsAt } from '../src/dl/pacingProfile.ts'
@@ -405,12 +402,6 @@ async function handleAgentRoutes(req: IncomingMessage, res: ServerResponse, url:
   sendJson(res, 404, { error: `${req.method} ${url} is not an agent route` });
 }
 
-// What a file in public/media is, by its ending: the media list and the upload name it the same way.
-function mediaTypeOf(filename: string): 'video' | 'audio' | 'image' {
-  const ext = path.extname(filename).toLowerCase();
-  return ['.mp4', '.mov', '.webm'].includes(ext) ? 'video' : ['.mp3', '.wav', '.aac'].includes(ext) ? 'audio' : 'image';
-}
-
 /** The HTTP status of an asset intake refusal: too large 413, no room 507, a name or file of the wrong kind 415, a missing film or asset 404, a clash 409, anything else 422. */
 function assetRefusalStatus(code: AssetRefusalCode): number {
   switch (code) {
@@ -603,81 +594,8 @@ function setupApiMiddlewares(server: { middlewares: any; httpServer?: { address(
           res.setHeader('Cache-Control', 'no-cache');
         }
 
-        // Shipped films name artwork under examples/. Never substitute a personal package or the SPA.
-        if (url.startsWith('/examples/') && (req.method === 'GET' || req.method === 'HEAD')) {
-          const rel = safeDecodeURIComponent(url.slice('/examples/'.length));
-          const file = rel && /^[a-z0-9-]+\/visuals\/[\w.-]+\.(svg|png|jpe?g)$/i.test(rel)
-            ? resolveInside(examplesDir, rel) : null;
-          if (file && fs.statSync(file, { throwIfNoEntry: false })?.isFile()) {
-            serveFileWithRange(req, res, file);
-          } else {
-            res.writeHead(404).end();
-          }
-          return;
-        }
-
-        // Serve self-contained video package assets (footage, voiceover, script) directly
-        // from videos/<slug>/ on disk. staticFile('videos/<slug>/...') resolves to this
-        // same URL path under Vite's publicDir, but Vite's own static middleware won't
-        // follow the public/videos symlink, so it's served explicitly here instead.
-        if (url.startsWith('/videos/') && (req.method === 'GET' || req.method === 'HEAD')) {
-          const rel = safeDecodeURIComponent(url.slice('/videos/'.length));
-          const filePath = rel === null ? null : resolveInside(videosDir, rel);
-          if (filePath && fs.existsSync(filePath) && fs.statSync(filePath).isFile()) {
-            serveFileWithRange(req, res, filePath);
-            return;
-          }
-          const exampleFile = rel === null ? null : resolveInside(examplesDir, rel);
-          if (exampleFile && fs.existsSync(exampleFile) && fs.statSync(exampleFile).isFile()) {
-            serveFileWithRange(req, res, exampleFile);
-            return;
-          }
-          const m = rel === null ? null : rel.match(/^([^/]+)\/footage\/([^/]+)$/);
-          if (m && rel && !rel.includes('..')) {
-            const legacyPath = path.resolve(__dirname, '../public/footage', `${m[1]}_${m[2]}`);
-            if (fs.existsSync(legacyPath) && fs.statSync(legacyPath).isFile()) {
-              serveFileWithRange(req, res, legacyPath);
-              return;
-            }
-          }
-        }
-
-        // Serve cached pitch-corrected retimed audio directly from .tmp_audio/
-        if (url.startsWith('/.tmp_audio/') && req.method === 'GET') {
-          const rel = safeDecodeURIComponent(url.slice('/.tmp_audio/'.length));
-          const filePath = rel === null ? null : resolveInside(path.resolve(__dirname, '../.tmp_audio'), rel);
-          if (filePath && fs.existsSync(filePath) && fs.statSync(filePath).isFile()) {
-            serveFileWithRange(req, res, filePath);
-            return;
-          }
-        }
-
-        // Handle /api/audio/peaks (Compute or fetch amplitude envelope peaks for timeline waveforms without blocking the server)
-        if (url.startsWith('/api/audio/peaks') && req.method === 'GET') {
-          const parsedUrl = new URL(req.url ?? '', 'http://localhost');
-          const src = parsedUrl.searchParams.get('src');
-          const points = parseInt(parsedUrl.searchParams.get('points') || '100', 10);
-          if (!src) {
-            sendJson(res, 400, { error: 'src parameter is required' });
-            return;
-          }
-          let resolvedPath: string;
-          try {
-            resolvedPath = resolveAudioSourcePath(src);
-          } catch (err: any) {
-            console.error('[audio/peaks] Error extracting audio peaks:', err);
-            sendJson(res, 500, { error: err?.message || 'Failed to extract audio peaks' });
-            return;
-          }
-          const peakCount = Math.max(10, Math.min(5000, Number.isFinite(points) ? points : 100));
-          void extractAudioPeaksAsync(resolvedPath, peakCount)
-            .then((peaksData) => sendJson(res, 200, peaksData))
-            .catch((err: unknown) => {
-              console.error('[audio/peaks] Error extracting audio peaks:', err);
-              sendJson(res, 500, { error: err instanceof Error ? err.message : 'Failed to extract audio peaks' });
-            });
-          return;
-        }
+        // Example artwork, package files, retimed audio, waveform peaks, public/media and library previews (backend/server/routes/media.ts).
+        if (handleMediaRoute(req, res, url)) return;
 
         // Export jobs: nothing renders until the studio posts the Start click here. Progress is the
         // renderer's own frame counts, cancel kills the render and deletes the partial video, and a
@@ -1226,110 +1144,6 @@ function setupApiMiddlewares(server: { middlewares: any; httpServer?: { address(
           return;
         }
 
-        // Handle /api/media/list (List all uploaded / available media assets)
-        if (url === '/api/media/list' && req.method === 'GET') {
-          const mediaDir = path.resolve(__dirname, '../public/media');
-          if (!fs.existsSync(mediaDir)) fs.mkdirSync(mediaDir, { recursive: true });
-          const files = fs.readdirSync(mediaDir);
-          const assets = files.map((f) => {
-            const type = mediaTypeOf(f);
-            const stats = fs.statSync(path.join(mediaDir, f));
-            return {
-              id: f,
-              filename: f,
-              src: `media/${f}`,
-              type,
-              sizeBytes: stats.size,
-            };
-          });
-          sendJson(res, 200, { ok: true, assets });
-          return;
-        }
-
-        // Handle /api/media/upload (Upload external video/audio/image footage)
-        if (url === '/api/media/upload' && req.method === 'POST') {
-          void readBody(req).then(async (body: any) => {
-            const { filename, base64Data } = body || {};
-            if (!filename || !base64Data) {
-              sendJson(res, 400, { error: 'filename and base64Data are required' });
-              return;
-            }
-            const mediaDir = path.resolve(__dirname, '../public/media');
-            if (!fs.existsSync(mediaDir)) fs.mkdirSync(mediaDir, { recursive: true });
-
-            const safeName = String(filename).replace(/[^a-zA-Z0-9._-]/g, '_');
-            if (/^\.+$/.test(safeName)) {
-              sendJson(res, 400, { error: 'filename must name a file' });
-              return;
-            }
-            // Never overwrite: the same bytes reuse the file, different bytes under a taken name get a versioned name.
-            const stored = storeUploadedMedia(mediaDir, safeName, Buffer.from(base64Data, 'base64'));
-            const storedName = stored.name;
-            const filePath = path.join(mediaDir, storedName);
-
-            let duration = 5.0;
-            let width: number | undefined;
-            let height: number | undefined;
-            let fps: number | undefined;
-            const isVideo = mediaTypeOf(storedName) === 'video';
-            const isAudio = mediaTypeOf(storedName) === 'audio';
-
-            try {
-              if (isVideo || isAudio) {
-                duration = probeDuration(filePath);
-              }
-
-              if (isVideo) {
-                const out = execFileSyncBounded('ffprobe', [
-                  '-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=width,height,r_frame_rate',
-                  '-of', 'csv=s=x:p=0', filePath,
-                ], { encoding: 'utf8', stdio: 'pipe' }).trim();
-                if (out) {
-                  const [w, h, rate] = out.split('x');
-                  width = Number(w);
-                  height = Number(h);
-                  if (!(width > 0 && height > 0)) throw new Error(`no video size could be read from ${filePath}`);
-                  const [num, den] = (rate ?? '').split('/').map(Number);
-                  if (num > 0 && den > 0) fps = num / den;
-                  else console.warn('[Studio] Unknown frame rate for', storedName);
-                }
-              }
-            } catch (err) {
-              console.warn('[Studio] Could not probe uploaded media', storedName, err);
-              if (stored.written) {
-                try {
-                  fs.unlinkSync(filePath);
-                } catch (unlinkErr) {
-                  console.warn('[Studio] Could not remove failed upload', storedName, unlinkErr);
-                }
-              }
-              const code = (err as NodeJS.ErrnoException | null)?.code;
-              if (code === 'ENOENT' || code === 'EACCES' || isProcTimeout(err)) {
-                sendJson(res, 503, { error: 'The server cannot inspect media right now (ffprobe unavailable or timed out). Try the upload again later.' });
-              } else {
-                sendJson(res, 422, { error: `Could not read ${storedName} as ${isVideo ? 'video' : 'audio'}. Export it again and retry the upload.` });
-              }
-              return;
-            }
-
-            sendJson(res, 200, {
-              ok: true,
-              asset: {
-                id: storedName,
-                filename: storedName,
-                src: `media/${storedName}`,
-                type: isVideo ? 'video' : isAudio ? 'audio' : 'image',
-                versioned: stored.versioned,
-                duration,
-                ...(width ? { width } : {}),
-                ...(height ? { height } : {}),
-                ...(fps ? { fps } : {}),
-              },
-            });
-          }).catch((err) => sendJson(res, 500, { error: String(err) }));
-          return;
-        }
-
         // Handle POST /api/assets/upload?film=<slug>&filename=<name> (a streamed upload of one user video or image into the film package's assets/)
         if (url === '/api/assets/upload' && req.method === 'POST') {
           const qs = new URL(req.url ?? '/', 'http://localhost').searchParams;
@@ -1838,21 +1652,6 @@ function setupApiMiddlewares(server: { middlewares: any; httpServer?: { address(
             }).catch(err => sendJson(res, 500, { error: String(err) }));
             return;
           }
-        }
-
-        // Previews use the same verified shared cache as the render, never the remote source URL.
-        const audioPreviewRoute = url.match(/^\/api\/audio-library\/([A-Za-z0-9._-]+)\/preview$/);
-        if (audioPreviewRoute) {
-          if (req.method !== 'POST') return sendJson(res, 405, { error: 'Use POST to prepare a track preview.' });
-          void (async () => {
-            const item = loadAudioLibrary().items.find((candidate) => candidate.id === audioPreviewRoute[1]);
-            if (!item || item.licence.attribution !== null) return sendJson(res, 400, { error: 'Choose a no-credit library item.' });
-            await fetchAudioItem(item);
-            const result = verifyAudioItem(item);
-            if (result.status !== 'valid') return sendJson(res, 400, { error: result.message });
-            sendJson(res, 200, { src: `/videos/.audio-library/${getAudioItemFilename(item)}` });
-          })().catch((error: unknown) => sendJson(res, 400, { error: error instanceof Error ? error.message : String(error) }));
-          return;
         }
 
         // Propose a checked sound-only rebuild; the normal owner commit/autosave persists it.

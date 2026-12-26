@@ -411,11 +411,11 @@ fn a_dot_between_pixels_fades_and_a_high_rank_dot_is_not_drawn() {
 #[test]
 fn dots_are_depth_tested_and_never_write_depth() {
     let c = corner(161, 81);
-    let render = |z: f32, name: &str| {
+    let render = |samples, name: &str| {
         let mut scene = Scene::new("dots-v1");
         scene.parts.push(Part::Points {
             id: "dots",
-            samples: vec![([c[0], c[1], z], 0.0)],
+            samples,
         });
         scene.samples = Some("dots");
         scene
@@ -423,31 +423,26 @@ fn dots_are_depth_tested_and_never_write_depth() {
             .render_frame(Format::Long, 0)
             .expect("renders")
     };
+    let dot = |z| ([c[0], c[1], z], 0.0);
     assert_eq!(
-        pixel(&render(-50.0, "dot-behind"), 160, 80),
+        pixel(&render(vec![dot(-50.0)], "dot-behind"), 160, 80),
         PAPER,
         "a dot behind the paper is hidden"
     );
     assert_eq!(
-        pixel(&render(50.0, "dot-front"), 160, 80),
+        pixel(&render(vec![dot(50.0)], "dot-front"), 160, 80),
         [255, 255, 255, 255]
     );
-    // Two dots at one place, the second farther back (but still in front of the paper): the first writes no depth, so both blend and the result is still white.
-    let mut two = Scene::new("dots-v1");
-    two.parts.push(Part::Points {
-        id: "dots",
-        samples: vec![([c[0], c[1], 50.0], 0.0), ([c[0], c[1], 5.0], 0.0)],
-    });
-    two.samples = Some("dots");
-    assert_eq!(
-        pixel(
-            &two.renderer("dot-two")
-                .render_frame(Format::Long, 0)
-                .expect("renders"),
-            160,
-            80
-        ),
-        [255, 255, 255, 255]
+    // Shift both dots half a pixel so the first leaves room for the farther dot to brighten a covered pixel.
+    let shifted = |z| ([c[0] + 3.0, c[1], z], 0.0);
+    let near = render(vec![shifted(50.0)], "dot-near-shifted");
+    let overlap = render(vec![shifted(50.0), shifted(5.0)], "dots-overlap");
+    assert!(
+        (80..=81).any(|y| (160..=162).any(|x| {
+            let single = pixel(&near, x, y)[0];
+            single > PAPER[0] && single < 255 && pixel(&overlap, x, y)[0] > single
+        })),
+        "the farther dot must brighten a pixel already covered by the nearer dot"
     );
 }
 

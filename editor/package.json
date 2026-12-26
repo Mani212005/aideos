@@ -8,6 +8,8 @@
     "dev": "vite",
     "prebuild": "../node_modules/.bin/tsx ../scripts/ensure_generated.ts",
     "build": "tsc -b && vite build",
+    "front": "vite --config vite.front.config.ts",
+    "build:front": "vite build --config vite.front.config.ts",
     "lint": "oxlint",
     "preview": "vite preview"
   },

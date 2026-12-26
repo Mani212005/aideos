@@ -16,6 +16,6 @@
 **Run and change aideos**
 
 - [Developing](DEVELOPING.md): how the code is laid out, how to test it, the renderer, stable and development copies.
-- [Hosting](HOSTING.md): put a read-only Studio on the web.
+- [Hosting](HOSTING.md): put the front page and a read-only Studio on the web.
 
 `aideos --help` lists every command, and `aideos <command> --help` its options. `aideos toolbox` lists every creative tool a film can use.
