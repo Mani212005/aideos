@@ -3,6 +3,7 @@
  * Inputs and outputs: package slug and explicit budget -> checked package inputs and reel/REEL_BRIEF.md.
  * Used by: aideos reel brief/check, the production reel writer and Studio.
  */
+import { withFilmContext } from "../filmContext";
 import fs from "node:fs";
 import path from "node:path";
 import { parseFilm } from "../../src/dl/schema";
@@ -137,7 +138,7 @@ export function writeReelBrief(slug: string, budget: ReelBudget): string {
   const personalPkg = path.join(getVideosDir(), slug);
   if (path.resolve(pkg) !== path.resolve(personalPkg))
     throw new Error(`cannot write a reel brief for read-only example "${slug}"`);
-  const body = reelBrief(loadReelContext(slug), budget);
+  const body = withFilmContext(slug, reelBrief(loadReelContext(slug), budget));
   const dir = path.join(pkg, "reel");
   fs.mkdirSync(dir, { recursive: true });
   const file = path.join(dir, "REEL_BRIEF.md");

@@ -28,6 +28,7 @@ function buildPropFixture(): { entry: StageObjectEntry; meshes: Mesh[]; dispose:
   root.add(pivot);
 
   const boxGeo = new BoxGeometry(1.4, 1.8, 1.0);
+  boxGeo.clearGroups();
   const bodyMat = new MeshToonMaterial({ color: 0x3b6ea5, gradientMap: ramp });
   const body = new Mesh(boxGeo, bodyMat);
   body.name = "body";
@@ -39,6 +40,7 @@ function buildPropFixture(): { entry: StageObjectEntry; meshes: Mesh[]; dispose:
   body.add(bodyInk);
 
   const finGeo = new BoxGeometry(1.8, 0.3, 0.2);
+  finGeo.clearGroups();
   const finMat = new MeshBasicMaterial({ color: 0xf4f1ea, side: DoubleSide, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
   const fin = new Mesh(finGeo, finMat);
   fin.name = "fin";

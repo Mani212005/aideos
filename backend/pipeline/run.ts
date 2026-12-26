@@ -37,6 +37,7 @@ import { DELIVERY_CONFIG } from "../../src/dl/delivery";
 import { productionCaptionsOff, productionControlsSchema, productionFormatsSchema, type ProductionControls } from "../../src/dl/productionControls";
 import { ensureEndCardVoice, narrationVoiceOf, synthesizeEndCardLine } from "../endCard/voice";
 import { readRecordedNarration } from "./recordedNarration";
+import { attachedRecording } from "../audio/voiceBooth/attachedTake";
 import { deliverReel } from "../reelCut/writer";
 import { cinemaBrief, planCinema, type CinemaPlan } from "./cinema";
 import { cinemaInputs, reelForRender, reelSourceFingerprint, writeReelFilm } from "../reelCut/store";
@@ -66,6 +67,7 @@ import { writeDescriptionCredits } from "../masterAudio";
 import { assertVideoDeliverable } from "../deliveryGround";
 import { resolveChannelDefaults } from "../channels/store";
 import { approvalStyleName, requireFilmApproval } from "../filmApproval/record";
+import { requireVision, voiceForVision } from "../vision/store";
 import { recipeCanvasTheme, recipeCinemaPreset } from "../../src/styleRecipes";
 import { filmEditState } from "../filmAcceptance/store";
 import { boundTheme } from "../../src/projectTheme";
@@ -250,8 +252,9 @@ export async function runProduction(
   // and then blocked polling them.
   const wantsBroll = request.broll === true;
 
-  // No film is authored before the owner approved its channel, style recipe and music; the record then owns them.
+  // No film is authored before the owner said what it should be and approved its channel, style recipe and music.
   // Checked before the run state is touched, so a refused run leaves the package exactly as it was.
+  const vision = request.exemptFromOwnerApproval === true ? undefined : requireVision(slug);
   const approved = request.exemptFromOwnerApproval === true ? undefined : requireFilmApproval(slug, request);
 
   const runId = crypto.randomUUID();
@@ -265,8 +268,6 @@ export async function runProduction(
   const cinemaPreset = approved?.recipe ? recipeCinemaPreset(approved.recipe) : undefined;
   // An approved custom track is the film's music file; otherwise only an unapproved (fixture) run names one.
   const musicFile = approved ? approved.musicFile : request.music;
-  const effectiveTtsBackend = request.ttsBackend ?? channelDefaults?.ttsBackend;
-  const effectiveVoice = request.voice ?? channelDefaults?.voice;
   const settings = readScriptSettings(request.script ?? "");
   const chosenControls = request.production !== undefined
     ? productionControlsSchema.parse(request.production)
@@ -303,6 +304,12 @@ export async function runProduction(
   const { cutOnBeat: _applied, ...designControls } = controls ?? {};
   const stageControls = Object.keys(designControls).length ? { ...designControls, formats } : undefined;
   const authoredTiming = production?.timeSource?.kind === "shots" ? production.timeSource.seconds : undefined;
+  const { backend: effectiveTtsBackend, voice: effectiveVoice, notice: voiceNotice } = voiceForVision(vision, {
+    named: { backend: request.ttsBackend, voice: request.voice },
+    fromChannel: { backend: channelDefaults?.ttsBackend, voice: channelDefaults?.voice },
+    silent: authoredTiming !== undefined,
+  });
+  if (voiceNotice) warnings.push(voiceNotice);
   if (production?.music === "off" && musicFile) {
     throw new ProductionError("intake", "a music source conflicts with music: off");
   }
@@ -573,6 +580,11 @@ export async function runProduction(
       narrationFingerprint,
       () => readRecordedNarration(pkgDir, script),
       async () => {
+        const take = forced.has("narrate") ? undefined : attachedRecording(pkgDir);
+        if (take) {
+          throw new Error(`the narration of "${slug}" is the owner's own recording (Voice Booth take ${take}), and this step would replace it with a computer voice. ` +
+            "Go on with this film in the Studio. Only if the owner wants the computer voice back, run again with --force narrate; the take is kept.");
+        }
         const result = await produceAudioPipeline(script, pkgDir, {
           intakeSource: settings.script,
           backend: effectiveTtsBackend,

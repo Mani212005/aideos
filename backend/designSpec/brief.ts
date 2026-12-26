@@ -25,6 +25,7 @@ import {
   REEL_STAGE_CENTER_Y_RATIO,
 } from "../../src/dl/fullScreenHeroLayout";
 import { loadAudioLibrary } from "../audioLibrary/library";
+import { withFilmContext } from "../filmContext";
 
 
 // Writes the inset region of each format in scene units, the coordinates artwork is placed in.
@@ -230,6 +231,6 @@ export function writeDesignBrief(filmId: string): string {
   const dir = designDir(filmId);
   fs.mkdirSync(dir, { recursive: true });
   const file = path.join(dir, "BRIEF.md");
-  fs.writeFileSync(file, renderDesignBrief(film));
+  fs.writeFileSync(file, withFilmContext(filmId, renderDesignBrief(film)));
   return file;
 }

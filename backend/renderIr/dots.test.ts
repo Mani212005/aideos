@@ -25,6 +25,7 @@ function buildDottedProp(id = "crate", propEdges = true): { entry: StageObjectEn
   root.name = "placement";
 
   const bodyGeo = new BoxGeometry(1.5, 1.5, 1.5);
+  bodyGeo.clearGroups();
   const bodyMat = new MeshToonMaterial({ color: 0x2e4a7d, gradientMap: ramp });
   const body = new Mesh(bodyGeo, bodyMat);
   body.name = "body";
@@ -36,6 +37,7 @@ function buildDottedProp(id = "crate", propEdges = true): { entry: StageObjectEn
   body.add(bodyInk);
 
   const badgeGeo = new BoxGeometry(0.4, 0.4, 0.1);
+  badgeGeo.clearGroups();
   const badgeMat = new MeshBasicMaterial({ color: 0xf4f1ea, side: DoubleSide });
   const badge = new Mesh(badgeGeo, badgeMat);
   badge.name = "badge";
