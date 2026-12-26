@@ -306,7 +306,7 @@ function Studio({ stage, setStage }: { stage: View | null; setStage: (view: View
       const opened = await project.selectFilm(id);
       if (opened) setStage(opened.voiceover?.src ? "cut" : "script");
     },
-    [film, project, setStage],
+    [project, setStage],
   );
 
   if (!stage) return null;

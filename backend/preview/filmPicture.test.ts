@@ -45,7 +45,7 @@ async function ask(engine: PreviewEngine, headers: Record<string, string>, remot
   return new Promise((resolve) => {
     const res = {
       statusCode: 200, destroyed: false, setHeader: () => undefined,
-      end(body?: Buffer | string) { resolve({ status: this.statusCode, body: String(body ?? "") }); },
+      end(this: { statusCode: number }, body?: Buffer | string) { resolve({ status: this.statusCode, body: String(body ?? "") }); },
     } as unknown as ServerResponse;
     const req = { method: "GET", url: `/api/preview/picture?film=${SLUG}`, headers, socket: { remoteAddress } } as unknown as IncomingMessage;
     assert.equal(handlePreviewRoute(req, res, "/api/preview/picture", {
