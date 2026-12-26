@@ -20,6 +20,9 @@ import { answerToolboxQuestion, shortToolList, toolCards } from "./catalog";
 /** The most text the short list may put in front of an agent. */
 const SHORT_LIST_MAX_BYTES = 12_000;
 
+/** The most lines one area may take. Past it, tools that are versions of each other become a family (`partOf`). */
+const AREA_MAX_LINES = 12;
+
 const cards = toolCards();
 const ids = new Set<string>(cards.map((card) => card.id));
 
@@ -71,6 +74,11 @@ test("owner rule 2026-12-25: the short list stays short, and details come on req
   const list = shortToolList(cards);
   assert.ok(Buffer.byteLength(list) <= SHORT_LIST_MAX_BYTES, `the short list is ${Buffer.byteLength(list)} bytes`);
   for (const card of cards.filter((item) => !item.partOf)) assert.ok(list.includes(`- ${card.id}`), `${card.id} is missing`);
+  for (const area of Object.keys(CREATIVE_AREAS) as CreativeArea[]) {
+    const lines = cards.filter((card) => areaOf(card) === area && !card.partOf).length;
+    assert.ok(lines <= AREA_MAX_LINES, `"${area}" takes ${lines} lines: gather tools that are versions of each other into a family with partOf`);
+  }
+  for (const folded of ["parchment", "ranked-chances", "noir-grain"]) assert.ok(list.includes(folded), `${folded} is hidden inside its family`);
   const [music, one, horror] = ["music", "light/dots", "horror"].map((question) => answerToolboxQuestion(question, cards));
   assert.match(music, /music\/mk-615 - Tapis/);
   assert.match(one, /Good for: .*\n {2}Not for: .*\n {2}Use: /);

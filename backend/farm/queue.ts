@@ -235,8 +235,6 @@ export interface TaskQueue {
   requeueDead(taskId: Digest): Promise<boolean>;
   /** Sets the number of tasks one owner may have leased at once. */
   setOwnerCap(owner: string, cap: number): Promise<void>;
-  /** Returns tasks whose lease expired to the queue (or the dead letters); returns how many were reclaimed. */
-  reclaimExpired(): Promise<number>;
   /** Releases parked work that the backlog now has room for; returns how many were released. */
   releaseParked(): Promise<number>;
   /** Counts and distributions for dashboards and the load test. */

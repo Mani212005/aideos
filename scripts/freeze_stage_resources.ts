@@ -55,7 +55,7 @@ function main(): void {
     .replace(/export const APPROVED_REFERENCES = \{[^}]*\} as const;/, `export const APPROVED_REFERENCES = ${block(REFERENCES)} as const;`);
   const dots = crypto.createHash("sha256").update(JSON.stringify(Object.fromEntries(DOT_ENGINE.map((f) => [f, sha(f)])))).digest("hex");
   const dotSource = `export const DOT_RESOURCE_HASH = "${dots}";\nexport const DOT_RESOURCES = ${block(DOT_ENGINE)} as const;`;
-  const updated = source.includes("export const DOT_RESOURCE_HASH") ? source.replace(/export const DOT_RESOURCE_HASH = [\s\S]*$/, `${dotSource}\n`) : `${source}\n${dotSource}\n`;
+  const updated = source.replace(/export const DOT_RESOURCE_HASH = [\s\S]*$/, `${dotSource}\n`);
   fs.writeFileSync(REGISTRY, updated);
   console.log(`stage identity ${identity}`);
 }

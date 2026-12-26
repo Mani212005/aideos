@@ -1,8 +1,8 @@
 /**
  * File Description: First preload of every `bun test` file process started by scripts/bunTest.ts. It gives the
  * process the environment `node --test` gives each test file, so code that asks "am I under test" answers the same
- * on both toolchains: NODE_TEST_CONTEXT is set (production code reads it to keep agents, the vision judge, tmux and
- * the Jev device caller off), and NODE_ENV is put back to the runner's own value (bun test forces "test", Node
+ * on both toolchains: NODE_TEST_CONTEXT is set (production code reads it to keep agents, tmux and
+ * the device data caller off), and NODE_ENV is put back to the runner's own value (bun test forces "test", Node
  * leaves it alone, and child renders and dev servers inherit it).
  * Inputs and outputs: AIDEOS_BUN_TEST_RUNNER and AIDEOS_BUN_TEST_NODE_ENV from scripts/bunTest.ts -> NODE_TEST_CONTEXT
  * and NODE_ENV of this test process (and of every child it spawns); the two marker variables are removed.

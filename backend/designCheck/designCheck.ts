@@ -39,7 +39,7 @@ import {
 import { parseSvgDocument, svgTypefaces, walkSvgNodes } from "../../src/dl/scene/svgDocument";
 import { validateSceneWithNodeAssets } from "../scene/validateSceneNode";
 import { narrationSupportsVisual, numbersIn } from "../shotVisualCues";
-import type { ShotVisual } from "../jev";
+import type { ShotVisual } from "../shotVisualTypes";
 import { resolvePackageDir, resolveRepoAssetPath } from "../videoPackageLoader";
 import { checkInsetRegions, prepareSvgProjection } from "./insetRegion";
 import { safeParseLookPlan, type LookPlan } from "../lookPlan/schema";

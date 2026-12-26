@@ -8,8 +8,17 @@
 import type { ToolCard } from "../toolbox/card";
 import { cameraAngleSchema, INSET_BLOCKS, type BackgroundPreset, type Block } from "./schema";
 import { ACCENT_CHOICES } from "../projectTheme";
+import { STYLE_RECIPES } from "../styleRecipes";
 
-const GROUND_USE = "film.theme.background. The approval step still binds its own ground to a Canvas film, so this one is set in film.json or in the Studio Look lens";
+// Says how a theme gets into a film: by the approval step when a tested style uses it, else by hand.
+function themeUse(theme: BackgroundPreset): Pick<ToolCard, "use" | "reach" | "direction" | "partOf"> {
+  const style = STYLE_RECIPES.find((recipe) => recipe.canvasTheme === theme);
+  return {
+    use: style ? `approve the style "${style.id}", or film.theme.background` : "film.theme.background. No style of the approval step has it, so set it in film.json or in the Studio Look lens",
+    reach: style ? "film" : "by-hand", direction: "canvas", partOf: "ground/themes",
+  };
+}
+
 const PAPER_LIMIT = "Its paper texture draws as a flat tone today.";
 
 /** One card per film.theme.background preset. */
@@ -19,39 +28,39 @@ export const GROUND_CARDS = {
     does: "A near-black matte studio with nothing on it.",
     goodFor: "glowing diagrams, code, night scenes, one bright object in the dark",
     notFor: "warm, daylight, historical or children's stories; most earlier films already look like this",
-    use: "approve the Canvas style, or film.theme.background", reach: "film", direction: "canvas",
+    ...themeUse("smooth-dark"),
     limits: "It draws no texture. A film with drawings in visuals/ still names its own `background` in design.json.",
   },
   "paper-white": {
     id: "ground/paper-white", name: "Paper white",
     does: "Bright warm-white paper with dark ink.",
     goodFor: "daylight explainers, maths, essays, charts, anything that should feel open and calm",
-    notFor: "glowing or night scenes", use: GROUND_USE, reach: "by-hand", direction: "canvas", limits: PAPER_LIMIT,
+    notFor: "glowing or night scenes", ...themeUse("paper-white"), limits: PAPER_LIMIT,
   },
   parchment: {
     id: "ground/parchment", name: "Parchment",
     does: "Aged cream paper with brown-black ink.",
     goodFor: "history, letters, books, philosophy, old maps, folk tales",
-    notFor: "modern product or developer stories", use: GROUND_USE, reach: "by-hand", direction: "canvas", limits: PAPER_LIMIT,
+    notFor: "modern product or developer stories", ...themeUse("parchment"), limits: PAPER_LIMIT,
   },
   blueprint: {
     id: "ground/blueprint", name: "Blueprint",
     does: "Deep navy drafting paper with a fine white grid.",
     goodFor: "machines, buildings, infrastructure, how something is built",
-    notFor: "human or emotional stories", use: GROUND_USE, reach: "by-hand", direction: "canvas",
+    notFor: "human or emotional stories", ...themeUse("blueprint"),
     limits: "The grid is drawn on node-graph films; a scene film draws its own ground.",
   },
   charcoal: {
     id: "ground/charcoal", name: "Charcoal",
     does: "Soft dark slate paper with silver ink.",
     goodFor: "serious or quiet stories that need dark without pure black",
-    notFor: "bright, playful or children's films", use: GROUND_USE, reach: "by-hand", direction: "canvas", limits: PAPER_LIMIT,
+    notFor: "bright, playful or children's films", ...themeUse("charcoal"), limits: PAPER_LIMIT,
   },
   "dot-grid": {
     id: "ground/dot-grid", name: "Dot grid",
     does: "Off-white notebook page with fine dots that show the camera moving.",
     goodFor: "maps of ideas, systems, planning, notebook-style lessons",
-    notFor: "painted or realistic worlds", use: GROUND_USE, reach: "by-hand", direction: "canvas",
+    notFor: "painted or realistic worlds", ...themeUse("dot-grid"),
     limits: "The dots are drawn on node-graph films; a scene film draws its own ground.",
   },
 } satisfies Record<BackgroundPreset, ToolCard>;
@@ -68,6 +77,9 @@ function blockCard(area: "type" | "imagery", name: Block["c"], title: string, do
   return { id: `${area}/${title.toLowerCase().replace(/ /g, "-")}`, name: title, does, goodFor, notFor, use, reach: "film", direction: "canvas", ...more };
 }
 
+/** Marks a block as one of the ready-made figures. */
+const FIGURE = { partOf: "imagery/figures" } as const;
+
 /** One card per block a shot can carry. */
 export const BLOCK_CARDS = {
   Kicker: blockCard("type", "Kicker", "Kicker", "A small label above a headline.", "naming a chapter, place or date", "the main message", { limits: "Up to 48 characters." }),
@@ -76,16 +88,16 @@ export const BLOCK_CARDS = {
   Math: blockCard("type", "Math", "Formula", "A formula in italic serif, with one part in the accent.", "maths the narrator walks through", "decoration", { limits: "Up to 90 characters." }),
   Divider: blockCard("type", "Divider", "Divider", "Leaves a gap between two lines of text; the line itself is not drawn yet.", "breathing room between lines", "a visible rule", { reach: "none" }),
   IconLabel: blockCard("type", "IconLabel", "Icon label", "A short line with a small marker.", "naming one thing in view", "lists", { limits: "Up to 60 characters." }),
-  StatCounter: blockCard("imagery", "StatCounter", "Counter", "One number that counts up and lands on its spoken word.", "a figure the story turns on", "numbers the narrator never says", { limits: "Needs a number that is spoken." }),
-  ProgressBar: blockCard("imagery", "ProgressBar", "Progress bar", "A bar that fills to one percentage.", "how much is done or left", "comparing several things", { limits: "Needs a percentage that is spoken." }),
-  Plot: blockCard("imagery", "Plot", "Line plot", "One curve that draws itself, with a dot at its end.", "growth, decay, a price or a learning curve", "exact values or several lines", { limits: "One line of 2 to 24 points." }),
-  MatrixGrid: blockCard("imagery", "MatrixGrid", "Matrix", "A grid of cells that lights up row by row.", "tables of strength, attention, heat", "words", { limits: "Up to 8 by 10 cells." }),
-  Distribution: blockCard("imagery", "Distribution", "Ranked chances", "A few labelled bars that show how likely each answer is.", "guesses, odds, what a model would say next", "change over time", { limits: "2 to 6 bars." }),
-  TokenStrip: blockCard("imagery", "TokenStrip", "Token strip", "A row of small tiles that light up in turn.", "text being read or written piece by piece", "long sentences", { limits: "3 to 16 tiles." }),
-  AttentionArcs: blockCard("imagery", "AttentionArcs", "Word links", "Arcs from one word back to the words it depends on.", "how meaning connects inside a sentence", "anything that is not text", { limits: "3 to 9 words, up to 4 arcs." }),
-  VectorSpace: blockCard("imagery", "VectorSpace", "Point cloud", "Points in a plane, with one labelled arrow.", "likeness, clusters, moving from one idea to another", "exact data", { limits: "3 to 14 points." }),
-  LayerStack: blockCard("imagery", "LayerStack", "Layer stack", "Stacked slabs a signal passes through.", "networks, geology, software layers", "a flat list"),
-  ScaleBar: blockCard("imagery", "ScaleBar", "Scale bar", "A ruler of huge steps, with a marker on it.", "making a size felt: millions against trillions", "small differences", { limits: "2 to 6 ticks." }),
+  StatCounter: blockCard("imagery", "StatCounter", "Counter", "One number that counts up and lands on its spoken word.", "a figure the story turns on", "numbers the narrator never says", { ...FIGURE, limits: "Needs a number that is spoken." }),
+  ProgressBar: blockCard("imagery", "ProgressBar", "Progress bar", "A bar that fills to one percentage.", "how much is done or left", "comparing several things", { ...FIGURE, limits: "Needs a percentage that is spoken." }),
+  Plot: blockCard("imagery", "Plot", "Line plot", "One curve that draws itself, with a dot at its end.", "growth, decay, a price or a learning curve", "exact values or several lines", { ...FIGURE, limits: "One line of 2 to 24 points." }),
+  MatrixGrid: blockCard("imagery", "MatrixGrid", "Matrix", "A grid of cells that lights up row by row.", "tables of strength, attention, heat", "words", { ...FIGURE, limits: "Up to 8 by 10 cells." }),
+  Distribution: blockCard("imagery", "Distribution", "Ranked chances", "A few labelled bars that show how likely each answer is.", "guesses, odds, what a model would say next", "change over time", { ...FIGURE, limits: "2 to 6 bars." }),
+  TokenStrip: blockCard("imagery", "TokenStrip", "Token strip", "A row of small tiles that light up in turn.", "text being read or written piece by piece", "long sentences", { ...FIGURE, limits: "3 to 16 tiles." }),
+  AttentionArcs: blockCard("imagery", "AttentionArcs", "Word links", "Arcs from one word back to the words it depends on.", "how meaning connects inside a sentence", "anything that is not text", { ...FIGURE, limits: "3 to 9 words, up to 4 arcs." }),
+  VectorSpace: blockCard("imagery", "VectorSpace", "Point cloud", "Points in a plane, with one labelled arrow.", "likeness, clusters, moving from one idea to another", "exact data", { ...FIGURE, limits: "3 to 14 points." }),
+  LayerStack: blockCard("imagery", "LayerStack", "Layer stack", "Stacked slabs a signal passes through.", "networks, geology, software layers", "a flat list", FIGURE),
+  ScaleBar: blockCard("imagery", "ScaleBar", "Scale bar", "A ruler of huge steps, with a marker on it.", "making a size felt: millions against trillions", "small differences", { ...FIGURE, limits: "2 to 6 ticks." }),
   AnalogyInset: blockCard("imagery", "AnalogyInset", "Picture inset", "A picture or clip in a frame, with a caption.", "a real example beside the drawn idea", "any film today", { reach: "none", limits: "The export refuses it unless it is a full-frame clip (imagery/own-clip). For a still picture use imagery/exhibit." }),
   Card: blockCard("imagery", "Card", "Card", "A titled box that can switch on.", "naming a part of a system", "filling space where a drawing belongs", { limits: "Title up to 30 characters. Give it a tag, or the export refuses it." }),
   CodeBlock: blockCard("imagery", "CodeBlock", "Code", "Code that types itself, line by line.", "showing the real lines being discussed", "invented code", { limits: "Up to 300 characters; the narrator must quote code." }),
@@ -93,6 +105,18 @@ export const BLOCK_CARDS = {
 
 /** The remaining choices of the film schema that are one tool with options. */
 export const SCHEMA_CARDS: readonly ToolCard[] = [
+  {
+    id: "ground/themes", name: "Ready grounds",
+    does: "One plain surface with matching ink for the whole film.",
+    goodFor: "a calm stage that leaves the drawing alone", notFor: "a film that needs a place of its own: draw one (ground/drawn)",
+    use: "film.theme.background", reach: "film", direction: "canvas",
+  },
+  {
+    id: "imagery/figures", name: "Ready figures",
+    does: "Small animated figures of numbers, curves, words and structures, timed to the speech.",
+    goodFor: "one spoken number or relation the viewer should see", notFor: "decoration, or facts the narrator never says",
+    use: "one block in design.json shots.<id>.blocks; each figure says how", reach: "film", direction: "canvas",
+  },
   {
     id: "ground/accent", name: "Accent colour",
     does: "The one strong colour that marks what matters.",
