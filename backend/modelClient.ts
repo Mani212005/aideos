@@ -3,7 +3,7 @@
  * Provides authenticated client setup, generateText (with transient-error backoff retries), and
  * generateStructuredJson (fence stripping through backend/modelReply.ts and a 3-attempt parse retry loop without schema validation).
  * Inputs and outputs: prompts and Gemini temperature/system-instruction options -> parsed JSON or plain text from Google Gen AI.
- * Used by: backend/pipeline/director.ts, backend/pipeline/deviceData.ts, backend/editPlanner/planner.ts, backend/ideation/visualSelector.ts.
+ * Used by: backend/pipeline/director.ts, backend/pipeline/deviceData.ts, backend/ideation/visualSelector.ts.
  */
 
 import { environment } from "./env";

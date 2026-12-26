@@ -5,7 +5,7 @@
  * lists join this interface with the Agent sheet work.
  * Inputs and outputs: a prompt, the studio MCP url, a scratch folder, an environment and an abort signal -> streamed run
  * events and one outcome.
- * Used by: backend/agentRun/runner.ts, backend/agentRun/oneShotDriver.ts, backend/agentRun/acpDriver.ts.
+ * Used by: backend/agentRun/runner.ts, backend/agentRun/oneShotDriver.ts, backend/agentRun/claudeChatDriver.ts, backend/agentRun/acpDriver.ts.
  */
 
 import type { RunAgent } from "./agents";
@@ -14,9 +14,11 @@ import type { RunAgent } from "./agents";
 export type RunEvent =
   | { type: "text"; text: string }
   | { type: "thought"; text: string }
-  | { type: "tool"; id: string; title: string; status: "pending" | "in_progress" | "completed" | "failed" }
+  | { type: "tool"; id: string; title: string; status: "pending" | "in_progress" | "completed" | "failed"; input?: Record<string, unknown> }
   | { type: "blocked"; title: string }
-  | { type: "note"; text: string };
+  | { type: "note"; text: string }
+  /** The id the agent gives this conversation, so a later message can continue it. */
+  | { type: "session"; id: string };
 
 /** Why a run ended. */
 export type RunStop = "end_turn" | "cancelled" | "refusal" | "max_tokens" | "max_turn_requests" | "error" | "needs_sign_in" | "timeout";
@@ -42,6 +44,8 @@ export interface DriverRunOptions {
   /** An empty folder the run works in. */
   scratch: string;
   model?: string;
+  /** Set for a chat message: the agent's own session to continue, when it has one. */
+  conversation?: { session?: string };
   /** The environment the agent starts with (PATH decides which program runs). */
   env: NodeJS.ProcessEnv;
   /** Longest the whole run may take. */

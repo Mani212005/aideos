@@ -5,7 +5,7 @@
  * still has its pinned sha256, and that every element id referenced by a custom animation clip is actually declared
  * in that SVG document.
  * Inputs and outputs: Scene data and asset directory -> filesystem existence checks and asset validation.
- * Used by: backend/designCheck/designCheck.ts, test_fixtures/stillTalking/buildFilm.ts, backend/scene/scene.test.ts.
+ * Used by: backend/designCheck/designCheck.ts, backend/mcp/designTools.ts, test_fixtures/stillTalking/buildFilm.ts, backend/scene/scene.test.ts.
  */
 
 import fs from "fs";

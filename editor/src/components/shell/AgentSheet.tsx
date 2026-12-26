@@ -1,6 +1,6 @@
 /**
- * File Description: The Agent sheet. One header button shows who does the agent work (none, ready, working) and opens one sheet that picks the coding agent the studio runs for its tasks, shows the task it is running with a Cancel, the last result and the live work, and removes the agent. The studio starts the agent itself for each task (backend/agentRun/runner.ts), so there is nothing to pair, paste or keep alive.
- * Inputs and outputs: the agent status and the trace stream from the dev server -> a header button and a side sheet; the choice, removal and cancel are sent to /api/agent.
+ * File Description: The Agent sheet, opened from the chat panel: it picks the coding agent the studio runs for its tasks, shows the task it is running with a Cancel, the last result and the live work, and removes the agent. The studio starts the agent itself for each task (backend/agentRun/runner.ts), so there is nothing to pair, paste or keep alive.
+ * Inputs and outputs: the agent status and the trace stream from the dev server -> a side sheet; the choice, removal and cancel are sent to /api/agent.
  * Used by: editor/src/App.tsx.
  */
 
@@ -8,8 +8,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { LocalStudioGuide } from "./LocalStudioGuide";
 import { Bot, Square, Trash2, X } from "lucide-react";
 import { Button, Input, Note, Spinner, cn } from "../ui";
-
-type Agent = "claude" | "codex" | "agy" | "opencode";
+import type { Agent, AgentStatusApi } from "../../state/useAgentStatus";
 
 const AGENTS: Array<{ id: Agent; label: string }> = [
   { id: "claude", label: "Claude Code" },
@@ -17,19 +16,6 @@ const AGENTS: Array<{ id: Agent; label: string }> = [
   { id: "agy", label: "Antigravity" },
   { id: "opencode", label: "OpenCode" },
 ];
-
-/** What /api/agent reports. */
-interface AgentStatus {
-  local: boolean;
-  installed: Agent[];
-  agent?: Agent;
-  agentLabel?: string;
-  model?: string;
-  running?: { taskId: string; eventType: string; filmId: string; startedAt: string };
-  queued: number;
-  lastResult?: { taskId: string; ok: boolean; exitCode: number | null; summary: string; hint?: string; cancelled?: boolean; endedAt: string };
-  activity: Array<{ seq: number; at: string; text: string }>;
-}
 
 /** One step the agent or the pipeline reported on the trace stream. */
 interface TraceStep {
@@ -55,17 +41,6 @@ function ago(iso: string): string {
   if (s < 60) return `${s}s ago`;
   if (s < 3600) return `${Math.round(s / 60)}m ago`;
   return `${Math.round(s / 3600)}h ago`;
-}
-
-// Sends one request to /api/agent and returns the new status, or throws the server's error.
-async function agentRequest(method: "GET" | "PUT" | "DELETE", body?: unknown): Promise<AgentStatus> {
-  const res = await fetch("/api/agent", {
-    method,
-    ...(body ? { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : {}),
-  });
-  const json = await res.json().catch(() => null);
-  if (!res.ok) throw new Error(json?.error || `HTTP ${res.status}`);
-  return json as AgentStatus;
 }
 
 // A radio row of agents; agents that are not installed are shown but cannot be picked.
@@ -142,10 +117,15 @@ function useTrace(open: boolean): { steps: TraceStep[]; clear: () => void } {
   return { steps, clear };
 }
 
-/** The header button and the Agent sheet. */
-export function AgentSheet({ onLocalChange }: { onLocalChange: (local: boolean | null) => void }) {
-  const [status, setStatus] = useState<AgentStatus | null>(null);
-  const [open, setOpen] = useState(false);
+export interface AgentSheetProps {
+  agent: AgentStatusApi;
+  open: boolean;
+  onClose: () => void;
+}
+
+/** The Agent sheet: choose who does the work, and see what it did. */
+export function AgentSheet({ agent, open, onClose }: AgentSheetProps) {
+  const { status, refresh } = agent;
   const [pick, setPick] = useState<Agent | null>(null);
   const [model, setModel] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -153,51 +133,33 @@ export function AgentSheet({ onLocalChange }: { onLocalChange: (local: boolean |
   const sheetRef = useRef<HTMLElement>(null);
   const trace = useTrace(open);
 
-  // Reads the agent status (null when the studio is out of reach).
-  const refresh = useCallback(async () => {
-    try {
-      const next = await agentRequest("GET");
-      setStatus(next);
-      onLocalChange(next.local === true);
-    } catch {
-      setStatus(null);
-      onLocalChange(null);
-    }
-  }, [onLocalChange]);
-
-  // Refresh every 2 s while the sheet is open or a task runs, else every 15 s for the header dot.
-  const running = Boolean(status?.running);
+  // Sets the form to the saved choice when the sheet opens; later polls never overwrite what the owner is typing.
+  const latest = useRef(status);
+  latest.current = status;
   useEffect(() => {
-    void refresh();
-    const t = window.setInterval(() => void refresh(), open || running ? 2000 : 15000);
-    return () => window.clearInterval(t);
-  }, [refresh, open, running]);
-
-  // Opens the sheet with the form set to the saved choice; later polls never overwrite what the owner is typing.
-  const openSheet = () => {
-    setPick(status?.agent ?? status?.installed[0] ?? null);
-    setModel(status?.model ?? "");
+    if (!open) return;
+    setPick(latest.current?.agent ?? latest.current?.installed[0] ?? null);
+    setModel(latest.current?.model ?? "");
     setError(null);
-    setOpen(true);
-  };
+  }, [open]);
 
   // Close on Escape and put the focus in the sheet when it opens.
   useEffect(() => {
     if (!open) return;
     sheetRef.current?.focus();
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setOpen(false);
+      if (e.key === "Escape") onClose();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [open]);
+  }, [open, onClose]);
 
   // Sends a change to the studio and shows the status it returns.
   const send = async (method: "PUT" | "DELETE", body?: unknown) => {
     setBusy(true);
     setError(null);
     try {
-      setStatus(await agentRequest(method, body));
+      await agent.change(method, body);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -224,14 +186,9 @@ export function AgentSheet({ onLocalChange }: { onLocalChange: (local: boolean |
 
   return (
     <>
-      <Button size="sm" onClick={openSheet} title={`Agent: ${status?.agentLabel ? `${status.agentLabel}, ` : ""}${phaseWord}`} aria-label="Agent" aria-expanded={open}>
-        <span className={cn("h-2 w-2 rounded-full", dot)} aria-hidden />
-        <span>Agent</span>
-      </Button>
-
       {open ? (
         <div className="fixed inset-0 z-50 flex justify-end" data-testid="agent-sheet">
-          <button type="button" aria-label="Close" tabIndex={-1} onClick={() => setOpen(false)} className="absolute inset-0 cursor-default bg-ink/20" />
+          <button type="button" aria-label="Close" tabIndex={-1} onClick={onClose} className="absolute inset-0 cursor-default bg-ink/20" />
           <aside ref={sheetRef} tabIndex={-1} role="dialog" aria-modal="true" aria-label="Agent" className="relative flex h-full w-full max-w-[420px] flex-col border-l border-line bg-paper-2 text-ink outline-none">
             <div className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-line px-3">
               <div className="flex items-center gap-2">
@@ -242,7 +199,7 @@ export function AgentSheet({ onLocalChange }: { onLocalChange: (local: boolean |
                   {phaseWord}
                 </span>
               </div>
-              <Button tone="ghost" size="sm" iconOnly onClick={() => setOpen(false)} title="Close" aria-label="Close sheet">
+              <Button tone="ghost" size="sm" iconOnly onClick={onClose} title="Close" aria-label="Close sheet">
                 <X className="h-4 w-4" />
               </Button>
             </div>

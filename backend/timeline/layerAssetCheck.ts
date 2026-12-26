@@ -3,7 +3,7 @@
  * Split out of src/dl/validateLayeredFilm.ts because that module is bundled into the studio, where `fs` and `path` do not exist and importing them broke the AI edit Apply gesture.
  * Also holds the write-time guard the server runs before it persists a film (studio save, AI edit Apply, MCP edit): a write must not introduce a source file that is missing on disk.
  * Inputs and outputs: a layered film (and an optional base directory), or the film about to be written and the film on disk -> the parsed film, or a thrown Rule 6 violation naming the missing source.
- * Used by: editor/vite.config.ts (POST /api/films/:id and /api/ai-edit), backend/mcp/server.ts (edit tool), backend/timeline/imported_footage.test.ts, backend/timeline/layerAssetCheck.test.ts (never import from editor/src).
+ * Used by: editor/vite.config.ts (POST /api/films/:id), backend/mcp/editTools.ts, backend/timeline/imported_footage.test.ts, backend/timeline/layerAssetCheck.test.ts (never import from editor/src).
  */
 
 import { callerWorkingDirectory } from "../paths";
