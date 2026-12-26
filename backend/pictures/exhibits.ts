@@ -18,7 +18,7 @@ const sourceSchema = z.strictObject({
 });
 
 /** The source of a stored record. Records written before 2026-12-26 also carry a rights class and sometimes an approval; they still open, and nothing reads either. */
-const storedSourceSchema = sourceSchema.extend({ rights: z.unknown(), approval: z.unknown() })
+const storedSourceSchema = sourceSchema.extend({ rights: z.unknown().optional(), approval: z.unknown().optional() })
   .transform(({ rights: _rights, approval: _approval, ...source }) => source);
 
 const recordSchema = z.strictObject({
