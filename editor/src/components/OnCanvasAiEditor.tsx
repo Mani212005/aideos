@@ -33,6 +33,12 @@ const PANEL_INSET = 16;
 const CAPTION_CLEARANCE = 8;
 /** Expanded height assumed until the panel has been measured open once. */
 const EXPANDED_HEIGHT_ESTIMATE = 170;
+const SUGGESTION_CHIPS = [
+  "Remove filler words",
+  "Trim dead air",
+  "Add title overlay at start",
+  "Mute footage audio",
+] as const;
 
 interface PlannedState {
   request: string;
@@ -135,14 +141,6 @@ export const OnCanvasAiEditor: React.FC<OnCanvasAiEditorProps> = ({
     setCoversCaption(covers);
   }, [avoidRect, folded, expanded, plannedState, statusMessage]);
 
-  // Suggested prompt chips for quick actions
-  const suggestionChips = useMemo(() => [
-    "Remove filler words",
-    "Trim dead air",
-    "Add title overlay at start",
-    "Mute footage audio",
-  ], []);
-
   /** Requests an edit plan from the server endpoint /api/ai-edit. */
   const handlePlanEdits = async (requestText?: string) => {
     const query = (requestText || promptInput).trim();
@@ -217,7 +215,7 @@ export const OnCanvasAiEditor: React.FC<OnCanvasAiEditorProps> = ({
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             filmId: film.id,
-            request: plannedState.request || promptInput || "Applied AI edit",
+            request: plannedState.request,
             plan: plannedState.plan,
             ops: plannedState.ops,
             attempts: 1,
@@ -284,7 +282,7 @@ export const OnCanvasAiEditor: React.FC<OnCanvasAiEditorProps> = ({
             {/* Suggestion Chips */}
             {!plannedState && (
               <div className="flex flex-wrap gap-1.5">
-                {suggestionChips.map((chip) => (
+                {SUGGESTION_CHIPS.map((chip) => (
                   <button
                     key={chip}
                     type="button"

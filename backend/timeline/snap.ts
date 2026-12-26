@@ -12,6 +12,7 @@
  */
 
 import type { Film } from "../../src/dl/schema";
+import type { Clip } from "../../src/dl/layeredSchema";
 
 export interface SnapTarget {
   timeSec: number;
@@ -72,15 +73,14 @@ export function collectSnapTargets(
   let accumulated = 0;
 
   if (Array.isArray((film as any).clips)) {
-    const clips = (film as any).clips as Array<Record<string, any>>;
+    const clips = (film as any).clips as Clip[];
     // A dragged clip's linked partner is ignored too, otherwise the pair snaps to itself.
     for (const clip of clips) {
       if (ignore.has(clip.id) && clip.linkedClipId) ignore.add(clip.linkedClipId);
     }
     for (const clip of clips) {
-      const dur = clip.end !== undefined && clip.start !== undefined ? clip.end - clip.start : 3;
-      const startSec = clip.position ?? 0;
-      const endSec = startSec + dur;
+      const startSec = clip.position;
+      const endSec = startSec + (clip.end - clip.start);
 
       if (!ignore.has(clip.id)) {
         targets.push({ timeSec: startSec, type: "boundary", sourceId: clip.id, label: `${clip.id} start` });

@@ -50,8 +50,7 @@ const STEP_WORD: Record<TraceStep["status"], string> = {
 };
 
 // Formats how long ago an ISO time was.
-function ago(iso?: string): string {
-  if (!iso) return "never";
+function ago(iso: string): string {
   const s = Math.max(0, Math.round((Date.now() - Date.parse(iso)) / 1000));
   if (s < 60) return `${s}s ago`;
   if (s < 3600) return `${Math.round(s / 60)}m ago`;
