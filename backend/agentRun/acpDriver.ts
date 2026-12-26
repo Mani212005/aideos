@@ -100,6 +100,18 @@ async function applyModel(ctx: acp.ClientContext, session: SessionWithModels, mo
   return null;
 }
 
+// Applies the owner's saved thinking level via ACP `session/set_config_option` (`thought_level`), returning a note when it cannot.
+async function applyEffort(ctx: acp.ClientContext, session: SessionWithModels, effort: string): Promise<string | null> {
+  const option = (session.configOptions ?? []).find((entry) => entry.category === "thought_level" && entry.type === "select" && configValues(entry).includes(effort));
+  if (!option) return `the thinking level ${effort} is not offered by this agent; its own default was used`;
+  try {
+    await ctx.request("session/set_config_option", { sessionId: session.sessionId, configId: option.id, value: effort });
+  } catch (error) {
+    return `the thinking level ${effort} could not be set (${error instanceof Error ? error.message : String(error)}); the agent's own default was used`;
+  }
+  return null;
+}
+
 /** Runs the task over ACP and reports what the agent did. */
 export const acpDriver: AgentDriver = {
   // Starts the agent's ACP server, runs one prompt in one session and always ends with the agent process group stopped.
@@ -287,6 +299,10 @@ export const acpDriver: AgentDriver = {
         }
         if (options.model) {
           const note = await applyModel(ctx, session, options.model);
+          if (note) onEvent({ type: "note", text: note });
+        }
+        if (options.effort) {
+          const note = await applyEffort(ctx, session, options.effort);
           if (note) onEvent({ type: "note", text: note });
         }
         // The first prompt is sent unchecked: the agent registers the session's MCP tools on its own and exposes no cheap signal

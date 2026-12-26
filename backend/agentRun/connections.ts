@@ -248,6 +248,26 @@ export class ConnectionManager {
     return first ? { agent: first.id } : {};
   }
 
+  /** Checks whether a requested model and thinking level match what the maker's probe found. Returns a plain refusal or null when valid. */
+  async validateChoice(agent: AgentId, model?: string, effort?: string): Promise<string | null> {
+    if (!model && !effort) return null;
+    const entry = this.cache.get(agent) ?? (await this.check(agent));
+    if (entry.models.length === 0) return null;
+    if (model) {
+      const found = entry.models.find((m) => m.id === model);
+      if (!found) return `${CONNECTION_LABEL[agent]} does not offer model "${model}".`;
+      if (effort && !found.efforts.includes(effort)) {
+        return `${CONNECTION_LABEL[agent]} does not offer thinking level "${effort}" for ${found.name}.`;
+      }
+      return null;
+    }
+    if (effort) {
+      const offered = new Set(entry.models.flatMap((m) => m.efforts));
+      if (!offered.has(effort)) return `${CONNECTION_LABEL[agent]} does not offer thinking level "${effort}".`;
+    }
+    return null;
+  }
+
   /** Claude's saved auth mode choice ("plan" by default). */
   claudeAuthMode(): ClaudeAuthMode {
     return this.config.claudeAuthMode ?? "plan";
