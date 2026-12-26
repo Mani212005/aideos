@@ -7,11 +7,23 @@
 import fs from "node:fs";
 import path from "node:path";
 
+/** The makers' programs, which a test never starts for real: they would spend the allowance of whoever runs it. */
+const MAKERS = ["claude", "codex", "agy", "opencode"];
+
 const BODY = `
 const fs = require("node:fs");
 const path = require("node:path");
 const args = process.argv.slice(2);
 const after = (flag) => { const at = args.indexOf(flag); return at < 0 ? undefined : args[at + 1]; };
+const signedOut = path.join(__dirname, "signed-out");
+// What the Connect screen asks: is the owner signed in, which version, which models. Its sign-in needs no page here.
+if (args[0] === "--version") { console.log("9.9.9 (Claude Code)"); process.exit(0); }
+if (args[0] === "auth" && args[1] === "login") { setTimeout(() => { fs.rmSync(signedOut, { force: true }); process.exit(0); }, 1500); return; }
+if (args[0] === "auth") { console.log(JSON.stringify(fs.existsSync(signedOut) ? { loggedIn: false } : { loggedIn: true, authMethod: "claude.ai", subscriptionType: "max" })); process.exit(0); }
+if (args.includes("--input-format")) {
+  process.stdin.once("data", (line) => console.log(JSON.stringify({ type: "control_response", response: { request_id: JSON.parse(String(line).split("\\n")[0]).request_id, response: { models: [{ value: "opus", displayName: "Opus", supportedEffortLevels: ["low", "high"] }, { value: "haiku", displayName: "Haiku" }] } } })));
+  return;
+}
 const prompt = after("-p") || "";
 fs.appendFileSync(path.join(__dirname, "calls.jsonl"), JSON.stringify({ args, prompt, cwd: process.cwd() }) + "\\n");
 const say = (line) => process.stdout.write(JSON.stringify(line) + "\\n");
@@ -92,4 +104,19 @@ export function installFakeClaude(bin: string): () => FakeClaudeCall[] {
   fs.writeFileSync(path.join(bin, "claude"), `#!${process.execPath}${BODY}`, { mode: 0o755 });
   const log = path.join(bin, "calls.jsonl");
   return () => (fs.existsSync(log) ? fs.readFileSync(log, "utf8").trim().split("\n").map((line) => JSON.parse(line) as FakeClaudeCall) : []);
+}
+
+/**
+ * Makes the stand-in in `bin` the only maker that programs started from now on find, with an empty home folder, so nothing is
+ * read from or written to the owner's own. Returns the way back.
+ */
+export function onlyFakeClaude(bin: string): () => void {
+  const { PATH, HOME } = process.env;
+  const home = path.join(bin, "home");
+  fs.mkdirSync(home, { recursive: true });
+  // Node may lie in the same folder as a real maker.
+  if (!fs.existsSync(path.join(bin, "node"))) fs.symlinkSync(process.execPath, path.join(bin, "node"));
+  process.env.PATH = [bin, ...(PATH ?? "").split(path.delimiter).filter((dir) => dir && !MAKERS.some((maker) => fs.existsSync(path.join(dir, maker))))].join(path.delimiter);
+  process.env.HOME = home;
+  return () => Object.assign(process.env, { PATH, HOME });
 }
