@@ -108,7 +108,7 @@ Music, sound effects and a textured ground are part of every film. Export refuse
 
 A channel rule wins over a setting here, and the run says so. `narrator` is the owner's answer about the voice and cannot be set here. A Cinema film always plays music and sound effects.
 
-The end card's words and handle are in `aideos.config.json`. Change them before you publish: they name this project's own channel.
+The end card's words are in `aideos.config.json`. Its handle is [the channel's](CHANNELS.md#the-handle-on-the-end-card).
 
 ## Cinema films
 

@@ -476,6 +476,14 @@ export const soundtrackMixSchema = z.object({
   maxTruePeakDb: z.number().default(-1).optional(),
   /** Optional master gain offset in dB applied at mastering. */
   masterGainDb: z.number().default(0).optional(),
+  /**
+   * The level a quieter effect is counted from. "played": the level it is heard at, under the peak ceiling, so -6 dB is 6 dB quieter.
+   * "request": the level before the ceiling, which can swallow the cut. This and `effectStart` changed on 2026-12-25. Scoring a film
+   * records them, so it keeps the sound it was finished with; `knownEffectRules` reads films scored before they were recorded.
+   */
+  effectCutsFrom: z.enum(["request", "played"]).optional(),
+  /** Where a library effect starts to play: "onset", where its recording becomes audible, or "file", at the start of the recording. */
+  effectStart: z.enum(["file", "onset"]).optional(),
 });
 
 /**
@@ -573,6 +581,43 @@ function legacySfxOf(sfx: Array<{ src: string; timeSec: number; volume?: number;
   }));
 }
 
+const libraryEffects = (soundtrack: Soundtrack | undefined): SoundtrackSfx[] =>
+  (soundtrack?.sfx ?? []).filter(({ item, src, sha256 }) => Boolean(sha256) || item !== src);
+
+type EffectRules = Required<Pick<SoundtrackMix, "effectCutsFrom" | "effectStart">>;
+
+const EFFECT_RULES: EffectRules = { effectCutsFrom: "played", effectStart: "onset" };
+
+// Every audio/library.json from before the rules changed, by the hash a scored film records. The change itself edited that file, so a later score names another one.
+const LIBRARIES_OF_OLD_RULES = new Set([
+  "a37ddc389417ed7f6e672c02e4f0557f4aba7876c7be8382384b5053650b7c16",
+  "70d06a6f2eb5f8f0da5762f23bed1270272e64c46b0ce9ee99bba6f83c082325",
+  "e558c9bf568878977b97ce49a2fbea78a7e44a083bf4a81c46ba7f780c0af3e0",
+  "d87a07190cd097eb344ac1e315d92c1c6bedde4e43996b71d8f889c8068ce0c4",
+  "24e2317f008037002253e32f0a894d08d5e6f0d909ad7a263c4e27a08f573cb5",
+  "6a07e2647280e5a0d40c0aad0b4ea515489716544be1d4c1c76ff9d2ad0e85cc",
+]);
+
+/** How a film's library effects play, as the film records it or as the library it was scored from shows; undefined when it has neither. */
+function knownEffectRules(soundtrack: Soundtrack | undefined): EffectRules | undefined {
+  const { effectCutsFrom, effectStart } = soundtrack?.mix ?? {};
+  if (effectCutsFrom && effectStart) return { effectCutsFrom, effectStart };
+  if (!soundtrack?.library) return undefined;
+  if (!LIBRARIES_OF_OLD_RULES.has(soundtrack.library)) return EFFECT_RULES;
+  // Where no effect is made quieter both ways of counting sound the same, so a cut made later counts the new way.
+  const quieter = libraryEffects(soundtrack).some(({ gainDb, volume = 1 }) => volume > 0 && gainDb + 20 * Math.log10(volume) < 0);
+  return { effectCutsFrom: quieter ? "request" : "played", effectStart: "file" };
+}
+
+/** Records how a film's library effects play: as in the film it was made from, by today's rules when that one had none. Nothing is recorded where nothing shows it. */
+export function keepEffectRules(film: Film, madeFrom: Film | undefined): Film {
+  const { soundtrack } = film;
+  if (!soundtrack || libraryEffects(soundtrack).length === 0) return film;
+  const source = madeFrom ?? film;
+  const rules = libraryEffects(source.soundtrack).length > 0 ? knownEffectRules(source.soundtrack) : EFFECT_RULES;
+  return rules ? { ...film, soundtrack: { ...soundtrack, mix: { ...soundtrack.mix, ...rules } } } : film;
+}
+
 // Normalizes legacy music, audio, and sfx fields or existing soundtrack into a unified Soundtrack structure.
 export function normalizeFilmSoundtrack(film: {
   soundtrack?: Soundtrack;
@@ -597,6 +642,7 @@ export function normalizeFilmSoundtrack(film: {
         musicOnlyGainDb: film.soundtrack.mix?.musicOnlyGainDb ?? -8,
         maxTruePeakDb: film.soundtrack.mix?.maxTruePeakDb ?? -1,
         masterGainDb: film.soundtrack.mix?.masterGainDb ?? 0,
+        ...(knownEffectRules(film.soundtrack) ?? EFFECT_RULES),
       },
       // Legacy effects keep playing under authored sections when the soundtrack names none of its own.
       sfx: film.soundtrack.sfx?.length ? film.soundtrack.sfx : legacySfxOf(film.sfx),
@@ -641,6 +687,7 @@ export function normalizeFilmSoundtrack(film: {
       musicOnlyGainDb: film.soundtrack?.mix?.musicOnlyGainDb ?? -8,
       maxTruePeakDb: film.soundtrack?.mix?.maxTruePeakDb ?? -1,
       masterGainDb: film.soundtrack?.mix?.masterGainDb ?? 0,
+      ...(knownEffectRules(film.soundtrack) ?? EFFECT_RULES),
     },
     sfx: film.soundtrack?.sfx && film.soundtrack.sfx.length > 0 ? film.soundtrack.sfx : legacySfx,
     credits: film.soundtrack?.credits ?? [],
@@ -806,9 +853,7 @@ export const filmBaseSchema = z.object({
    */
   plainGround: z.object({ reason: z.string().trim().min(1).max(200) }).optional(),
   /**
-   * Opts this film into a named persistent-stage window of `aideos review` (criterion 1). Absent is the explainer
-   * default. `kinetic-launch` is for a launch film that restages on every feature on purpose (backend/review/thresholds.ts
-   * `persistenceProfiles`); it changes only the layout-correlation floor and the stage-clear ceiling.
+   * Kept to read films saved before 2026-12-25. `aideos review` no longer judges how much of the stage stays from beat to beat.
    */
   stageProfile: z.enum(["kinetic-launch"]).optional(),
   /**

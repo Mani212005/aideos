@@ -37,6 +37,8 @@ const DESIGN_SHOT_FIELDS = new Set(["blocks", "stage"]);
 const DERIVED_FIELDS = new Set(["id", "design", "endCardVoice"]);
 /** What AIDeos writes beside the music itself: what it measures in the narration on every save, and the version of its audio library. Nobody edits it. */
 const DERIVED_SOUND_FIELDS = ["speech", "speechSource", "narrationPeakDb", "library"] as const;
+/** How the effects of a film play, which AIDeos records in the mix when it scores or saves a film (keepEffectRules). Nobody edits it. */
+const DERIVED_MIX_FIELDS = ["effectCutsFrom", "effectStart"] as const;
 /** Fields that say when a scene plays. The Studio restates them on every scene, so scenes are compared by when they play. */
 const TIMING_FIELDS = new Set(["dur", "start", "end", "position", "startSec"]);
 
@@ -112,7 +114,12 @@ export function keepEdits(uneditedFilm: Film, currentFilm: Film, remadeFilm: Fil
   // Compares what the files hold: an absent key and an undefined one are the same.
   const [unedited, current, remade] = [uneditedFilm, currentFilm, remadeFilm].map((film) => JSON.parse(JSON.stringify(film)) as Film);
   for (const film of [unedited, current]) {
-    if (film.soundtrack && remade.soundtrack) for (const key of DERIVED_SOUND_FIELDS) Object.assign(film.soundtrack, { [key]: remade.soundtrack[key] });
+    if (!film.soundtrack || !remade.soundtrack) continue;
+    for (const key of DERIVED_SOUND_FIELDS) Object.assign(film.soundtrack, { [key]: remade.soundtrack[key] });
+    for (const key of DERIVED_MIX_FIELDS) {
+      delete film.soundtrack.mix[key];
+      if (remade.soundtrack.mix[key]) Object.assign(film.soundtrack.mix, { [key]: remade.soundtrack.mix[key] });
+    }
   }
   const kept: string[] = [], clashes: EditClash[] = [];
   // Settles one named part and notes what happened to it.

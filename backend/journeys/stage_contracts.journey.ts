@@ -298,13 +298,18 @@ test("P2 camera speed is measured in each output crop and cast focus resolves ev
   assert.ok(wrong.findings.some((f) => f.rule === "camera" && /focused cast/.test(f.message)));
 });
 
-test("P2 after-state requires two seconds of clear carry and a camera hold", () => {
+// Owner decision of 2026-12-25: the result of an action must be seen; for how long, and whether the camera rests, is the author's choice.
+test("P2 the result of an action must be visible, for any length and under a moving camera", () => {
   const film = compiled(), scene = film.scene as Scene;
+  const unseen = () => checkThreeStage(film, scene, {}).filter((f) => f.rule === "carry-over");
   scene.camera = { keyframes: [{ frame: 0, center: { x: 960, y: 960 }, zoom: 1 }, { frame: 299, center: { x: 970, y: 960 }, zoom: 1 }] };
-  assert.ok(checkFilmDesign(film).findings.some((f) => f.rule === "carry-over" && /glider/.test(f.where)));
+  assert.deepEqual(unseen(), []);
   delete scene.camera;
-  scene.durationFrames = 200;
-  assert.ok(checkThreeStage(film, scene, {}).some((f) => f.rule === "carry-over"));
+  const holdFrom = Math.ceil(scene.performances![0].data.holdFromFrame);
+  scene.durationFrames = holdFrom + 10;
+  assert.deepEqual(unseen(), []);
+  scene.durationFrames = holdFrom;
+  assert.match(unseen()[0]?.message ?? "", /never clearly visible/);
 });
 
 test("P2 duplicate writers and broken contact seams fail without inventing a second prop", () => {

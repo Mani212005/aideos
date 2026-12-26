@@ -28,7 +28,7 @@ const endCardConfigSchema = z
     headline: z.string().min(1).max(40).default("Like and subscribe"),
     like: z.string().min(1).max(16).default("LIKE"),
     subscribe: z.string().min(1).max(16).default("SUBSCRIBE"),
-    /** Channel handle line; empty hides it. */
+    /** The handle of a film whose channel names none (backend/channels/handle.ts); empty leaves the line out. */
     handle: z.string().max(40).default(""),
     /** The spoken call to action, synthesized in the film's own voice; empty keeps the card silent. */
     spokenLine: z.string().max(120).default("If this helped, like and subscribe."),
