@@ -701,5 +701,5 @@ export function convertLayeredFilmToFilm(layeredFilm: LayeredFilm, base?: Film):
     ...(sfx ? { sfx } : {}),
     ...(soundtrack ? { soundtrack } : {}),
   };
-  return keepEffectRules(film, base ?? film);
+  return keepEffectRules(film, base);
 }

@@ -41,8 +41,7 @@ export function readStoredReel(slug: string): { film: Film; rev: string } | null
 // Writes only the derived reel manifest and shadow, without mutating the long owner record. With `baseRev`, a Short that has changed since is not overwritten.
 export function writeReelFilm(slug: string, film: Film, baseRev?: string): Film {
   // The Short is scored from the long film, so its effects play the same way.
-  const checked = parseFilm(film);
-  const validated = parseFilm(keepEffectRules(prepareSoundtrack(checked), readStoredFilm(slug)?.film ?? checked));
+  const validated = parseFilm(keepEffectRules(prepareSoundtrack(parseFilm(film)), readStoredFilm(slug)?.film));
   if (validated.id !== slug) throw new Error(`reel film id must be ${slug}`);
   const dir = path.join(resolvePackageDir(slug), "reel");
   const file = path.join(dir, "film.json");
