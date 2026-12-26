@@ -11,7 +11,7 @@ import { resolvePackageDir } from "../videoPackageLoader";
 import { DELIVERY_CONFIG, deliveryTimeline, type DeliveryConfig, type DeliveryFormat } from "../../src/dl/delivery";
 import { withoutBeatTiming } from "../beatTiming/record";
 import { writeJsonAtomic } from "../designSpec/buildRecord";
-import { describeClashes, keepEdits, uneditedAfterOwnWork, withoutGenerated } from "../filmEdits";
+import { describeClashes, keepEdits, uneditedAfterOwnWork, withoutGenerated, type EditClash } from "../filmEdits";
 import { asStored, filmFileRevision, replaceFilmFile } from "../pipeline/filmStore";
 import { FILMS_DIR, filmModule } from "../pipeline/generatedFiles";
 import { ProductionError } from "../pipeline/types";
@@ -57,6 +57,20 @@ export function readUneditedReel(slug: string): Film | null {
 /** Copy of a Short as it was before the first rebuild that had no record of it. */
 const REEL_BEFORE_REBUILD = "reel/before-rebuild.json";
 
+/** The Short was edited, and the newly made one changes the same thing. The film of the Short stays as it is. */
+export class ShortClashError extends ProductionError {
+  /** Why the Short cannot be exported now and what to do, in one sentence. */
+  readonly stop: string;
+
+  // Says that first, then shows both versions and names the files.
+  constructor(slug: string, clashes: EditClash[]) {
+    const stop = `This Short cannot be exported yet, because ${clashes.map((clash) => clash.part).join(" and ")} was changed both in the Short and in the new cut or design: keep one of the two versions and build the Short again.`;
+    super("reel", `${stop}\nBoth versions: ${describeClashes(clashes).join("; ")}.\nTo keep the edit, put it into reel/cut.json or design/design.json. To take the new version, undo the edit in reel/film.json. Then run aideos reel build ${slug}. Until then the film of the Short stays as it is.`);
+    this.name = "ShortClashError";
+    this.stop = stop;
+  }
+}
+
 /** A newly made Short with the edits of the one on disk in it. */
 export interface RemadeReel {
   film: Film;
@@ -78,10 +92,7 @@ export function withShortEdits(slug: string, made: Film): RemadeReel {
     return { film: made, rev: stored.rev, notes: [`this Short was last built before AIDeos kept a record of edits, so it cannot tell whether these were its own work or an edit: ${replaced.join(", ")}. The new Short replaced them. The Short as it was is in videos/${slug}/${REEL_BEFORE_REBUILD}`] };
   }
   const { film, kept, clashes } = keepEdits(withoutGenerated(recorded), now, next);
-  if (clashes.length > 0) {
-    throw new ProductionError("reel", `the Short was edited since AIDeos last made it, and making it again would change the same thing: ${describeClashes(clashes).join("; ")}. ` +
-      `The film of the Short stays as it is. Put the version you want into reel/cut.json or design/design.json, or take the edit back in reel/film.json, and run aideos reel build ${slug} again.`);
-  }
+  if (clashes.length > 0) throw new ShortClashError(slug, clashes);
   return { film, rev: stored.rev, notes: kept.length > 0 ? [`kept what was edited in the Short: ${kept.join(", ")}`] : [] };
 }
 
@@ -165,6 +176,7 @@ export function reelForRender(slug: string): Film {
   if (deliveryTimeline(long, "reel").totalFrames / long.fps <= DELIVERY_CONFIG.reel.maxSec && !long.soundtrack?.defaultScore && !long.beatTiming) return long;
   const statusFile = path.join(pkg, "reel/status.json");
   const status: unknown = fs.existsSync(statusFile) ? JSON.parse(fs.readFileSync(statusFile, "utf8")) : null;
+  if (status && typeof status === "object" && "stop" in status && typeof status.stop === "string") throw new ProductionError("render", status.stop);
   if (!status || typeof status !== "object" || !("state" in status) || status.state !== "passed" ||
     !("fingerprint" in status) || status.fingerprint !== reelSourceFingerprint(slug)) {
     throw new ProductionError("render", `needs reel cut: run aideos reel build ${slug}; the derived reel is missing, failed or stale`);

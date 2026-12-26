@@ -33,7 +33,7 @@ import { loadReelContext, readReelCut, reelPackageDir } from "./brief";
 import { checkReelCut, formatReelReport } from "./check";
 import { reelCutSchema, type ReelCut } from "./schema";
 import { spliceOptionsFor, type CameraGlideLimits } from "./splice";
-import { assertReelCap, reelBudgetFor, reelSourceFingerprint, withShortEdits, writeReelFilm } from "./store";
+import { assertReelCap, reelBudgetFor, reelSourceFingerprint, ShortClashError, withShortEdits, writeReelFilm } from "./store";
 import { withLongEdits } from "../filmEdits";
 import { readUneditedFilm } from "../pipeline/filmStore";
 
@@ -48,6 +48,8 @@ export interface ReelBuildStatus {
   measuredSec?: number;
   errors: string[];
   findings: DesignFinding[];
+  /** Why the Short cannot be exported until somebody chose between two versions, in one sentence. */
+  stop?: string;
 }
 
 type KeptTimelineInterval = { sourceStart: number; sourceEnd: number; reelStart: number };
@@ -313,7 +315,7 @@ export async function buildReel(slug: string, options: { synthesize?: LineSynthe
     return await finish(unedited ? withLongEdits(unedited, long, made) : made, prepareDefaultSoundtrack);
   } catch (error) {
     status.errors = [error instanceof Error ? error.message : String(error)];
-    recordReelStatus(slug, status);
+    recordReelStatus(slug, { ...status, ...(error instanceof ShortClashError ? { stop: error.stop } : {}) });
     throw error instanceof ProductionError ? error : new ProductionError("reel", status.errors.join("\n"), error);
   }
 }

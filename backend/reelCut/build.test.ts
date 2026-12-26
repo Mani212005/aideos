@@ -216,7 +216,10 @@ test("a new cut that changes the line somebody changed in the Short is refused, 
   const before = fs.readFileSync(desk.shortFile, "utf8");
   await assert.rejects(desk.build(20, "Paper moves and never falls."), (error: unknown) => error instanceof ProductionError && /scene intro \(its line\).*Said differently in the Short\..*Paper moves and never falls\./s.test(error.message));
   assert.equal(fs.readFileSync(desk.shortFile, "utf8"), before);
-  assert.throws(() => reelForRender("reel-short-clash"), /missing, failed or stale/, "a Short that is not settled is not exported");
+  assert.throws(() => reelForRender("reel-short-clash"),
+    /This Short cannot be exported yet, because scene intro \(its line\) was changed both in the Short and in the new cut or design: keep one of the two versions and build the Short again\./, "the refused export says why and what to do");
+  await desk.build(20, "Said differently in the Short.");
+  assert.equal(reelForRender("reel-short-clash").shots[0].scriptText, "Said differently in the Short.", "the chosen version can be exported");
 });
 
 test("a Short from before edits were recorded is made anew, with a copy and the names of what was replaced", async () => {
