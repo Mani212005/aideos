@@ -131,10 +131,10 @@ export function ducksUnderSpeech(effect: SoundtrackSfx): boolean {
   return (soundtrackItem(effect.item, effect.sha256).roles as readonly string[]).includes("transition");
 }
 
-// Ducks a transition effect under speech by the music's own speech duck (duckDb) with the same ramps, so a transition that runs into a spoken line never masks it; outside speech, and for every other effect, the gain is 1.
+// Ducks a transition effect under speech by the score's transition duck (the music duck in older films) with the same ramps, so a transition that runs into a spoken line never masks it; outside speech, and for every other effect, the gain is 1.
 export function effectDuckGain(effect: SoundtrackSfx, timeSec: number, voice: VoiceTimeline, mix: SoundtrackMix): number {
   if (!ducksUnderSpeech(effect)) return 1;
-  return dbGain(rampedDuckDb(voiceContextAt(voice, timeSec), timeSec, 0, mix.duckDb));
+  return dbGain(rampedDuckDb(voiceContextAt(voice, timeSec), timeSec, 0, mix.transitionDuckDb ?? mix.duckDb));
 }
 
 // Compiles frame-aligned overlaps and source trims, back-timing the final track through the card.

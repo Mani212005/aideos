@@ -200,7 +200,7 @@ function soundEffects(facts: GateFacts, moments: VisualMoment[] | null): GateChe
     return settle(key, name, chosen.length === 0 ? `all ${moments.length} visual events have an effect that can be heard`
       : `${moments.length - chosen.length} of ${moments.length} visual events have an effect that can be heard, and ${chosen.length} are quiet on purpose`, [], []);
   }
-  return settle(key, name, "", [`${silent.length} of ${moments.length} visual events have no sound effect a viewer can hear, at ${clocks(silent)}: add an effect there, or raise the one that is buried under the voice and music. A small change may be quiet on purpose: list it with its reason in the soundtrack's quiet list.`], []);
+  return settle(key, name, "", [`${silent.length} of ${moments.length} visual events have no sound effect a viewer can hear, at ${clocks(silent)}: add an effect there or check its level. For a transition under speech, set soundtrack.mix.transitionDuckDb to 0 to remove extra ducking. Raising gain beyond the voice ceiling has no effect. A small change may be quiet on purpose: list it with its reason in the soundtrack's quiet list.`], []);
 }
 
 // The delivery rules every export already had: music, end card and ground on canvas, music and signed evidence on cinema.
