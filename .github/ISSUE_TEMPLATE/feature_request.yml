@@ -1,0 +1,21 @@
+# File Description: GitHub issue form template for proposing new features or improvements in Aideos.
+# Inputs and outputs: user-submitted feature proposal fields -> structured GitHub issue.
+# Used by: GitHub Issues new-issue chooser.
+name: Feature request
+description: Propose a new capability or workflow improvement
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or goal
+      description: What are you trying to accomplish and what is missing today?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed approach
+      description: Describe how you expect this to work in the CLI, Studio or film schema.
+    validations:
+      required: true
