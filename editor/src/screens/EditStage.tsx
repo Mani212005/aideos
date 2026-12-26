@@ -61,7 +61,7 @@ export interface EditStageProps {
 }
 
 /** A spot in the picture, chosen for the chat. */
-export interface PointingState {
+interface PointingState {
   active: boolean;
   point: { x: number; y: number } | null;
   onPoint: (point: { x: number; y: number }) => void;

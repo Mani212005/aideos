@@ -218,7 +218,7 @@ function withMeasurements(current: Film, incoming: Film): Film {
 }
 
 /** A chat message that is changing the film. */
-export interface ChatEdit {
+interface ChatEdit {
   messageId: string;
   label: string;
 }
