@@ -110,6 +110,7 @@
     aspect-ratio: 2 / 3;
   }
   .strip {
+    width: 100vw;
     overflow-x: auto;
   }
 }

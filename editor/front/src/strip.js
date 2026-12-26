@@ -19,24 +19,31 @@ export function strip(cheer) {
   let last = 0;
   let seen = false;
   let fw = 1;
-  // Enough copies to fill any window; only the first set is there for keyboard and screen reader.
-  const copies = [];
-  for (let k = 0; k < 2; k++) {
-    for (const b of own) {
-      const c = b.cloneNode(true);
-      c.tabIndex = -1;
-      c.setAttribute('aria-hidden', 'true');
-      reel.append(c);
-      copies.push(c);
-    }
+  // Enough copies to fill any window; only the middle set is there for keyboard and screen reader.
+  const clone = (b) => {
+    const c = b.cloneNode(true);
+    c.tabIndex = -1;
+    c.setAttribute('aria-hidden', 'true');
+    return c;
+  };
+  const before = calm ? [] : own.map(clone);
+  const after = calm ? [] : own.map(clone);
+  if (!calm) {
+    reel.prepend(...before);
+    reel.append(...after);
   }
-  const all = [...own, ...copies];
+  const all = [...before, ...own, ...after];
   const size = () => {
     fw = own[0].offsetWidth;
     put();
   };
   const put = () => {
-    reel.style.transform = `translate3d(${(mod(x, N * fw) - N * fw).toFixed(2)}px,0,0)`;
+    if (calm) {
+      return;
+    }
+    const L = N * fw;
+    const lo = Math.min(L, innerWidth / 2) - 2 * L;
+    reel.style.transform = `translate3d(${(mod(x - lo, L) + lo).toFixed(2)}px,0,0)`;
   };
   new IntersectionObserver((e) => {
     seen = e[0].isIntersecting;
@@ -92,8 +99,11 @@ export function strip(cheer) {
         return;
       }
       hold = true;
+      if (calm) {
+        return;
+      }
       box.scrollLeft = 0;
-      x = innerWidth / 2 - fw * (i + 0.5);
+      x = innerWidth / 2 - N * fw - fw * (i + 0.5);
       put();
     }),
   );
