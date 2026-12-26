@@ -66,11 +66,11 @@ export interface RunOwner { pid: number; runId: string }
 
 /** One event with the data it carries. */
 export type StageEvent =
-  | { type: "start"; fingerprint: string; owner: RunOwner; at?: string }
-  | { type: "complete"; fingerprint?: string; at?: string }
-  | { type: "fail"; error: string; at?: string }
-  | { type: "need_input"; message: string; at?: string }
-  | { type: "interrupt"; reason: string; at?: string }
+  | { type: "start"; fingerprint: string; owner: RunOwner }
+  | { type: "complete"; fingerprint?: string }
+  | { type: "fail"; error: string }
+  | { type: "need_input"; message: string }
+  | { type: "interrupt"; reason: string }
   | { type: "adopt"; fingerprint: string }
   | { type: "restamp"; fingerprint: string }
   | { type: "reuse" }
@@ -80,7 +80,7 @@ export type StageEvent =
 export function applyStageEvent(record: StageRecord, event: StageEvent): StageRecord {
   const to = nextStageState(record.status, event.type);
   if (!to) throw new IllegalTransitionError(record.stage, record.status, event.type);
-  const at = ("at" in event && event.at) || new Date().toISOString();
+  const at = new Date().toISOString();
   const next: StageRecord = { ...record, status: to };
   switch (event.type) {
     case "start":
@@ -135,7 +135,6 @@ export function applyStageEvent(record: StageRecord, event: StageEvent): StageRe
 
 /** A run's state plus the only operations that may change a stage. */
 export interface RunMachine {
-  readonly state: RunState;
   /** The stage's record, or a pending one when the stage has never been touched (not stored). */
   record(stage: ProductionStage): StageRecord;
   /** Starts a stage: every later stage becomes pending (and render outputs are dropped), then this one runs. */
@@ -169,7 +168,6 @@ export function createRunMachine(state: RunState, persist: (state: RunState) => 
     persist(state);
   };
   return {
-    state,
     record: (stage) => find(stage) ?? pending(stage),
     begin(stage, fingerprint, owner) {
       // Validate every transition before changing anything, so a refusal leaves the state untouched.

@@ -26,7 +26,7 @@ function blockKinds(film: { shots: Array<{ blocks?: Array<{ c: string }> }> }): 
 
 test("legacy blocks: a film that still names CharacterBeat parses with those blocks dropped", () => {
   const raw = loadFixtureFilm("fixture-canvas-a");
-  const before = blockKinds(raw as unknown as { shots: Array<{ blocks?: Array<{ c: string }> }> });
+  const before = blockKinds(raw);
   assert.ok(before.flat().includes("CharacterBeat"), "the fixture must carry a legacy block to test the drop");
 
   const film = parseFilm(raw);

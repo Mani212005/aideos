@@ -87,11 +87,8 @@ export function decodeToPcm(filePath: string): Float32Array {
 }
 
 /** Synthesizes one chunk through a temp file and decodes it to the canonical PCM layout. */
-async function synthesizeViaFile(
-  run: (outPath: string) => void | Promise<void>,
-  extension = ".wav",
-): Promise<Float32Array> {
-  const tmp = path.join(os.tmpdir(), `aideos-tts-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}${extension}`);
+async function synthesizeViaFile(run: (outPath: string) => void | Promise<void>): Promise<Float32Array> {
+  const tmp = path.join(os.tmpdir(), `aideos-tts-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}.wav`);
   try {
     await run(tmp);
     return decodeToPcm(tmp);

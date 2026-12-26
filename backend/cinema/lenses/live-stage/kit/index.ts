@@ -16,5 +16,6 @@ export {
   smoothstep,
   snap,
 } from "../../../craft/math3d";
-export { evaluateHudSafety, PORTRAIT_HUD_ZONES } from "../../../craft/hudOverlay";
+export { evaluateHudSafety } from "../../../craft/hudOverlay";
+export { PORTRAIT_HUD_ZONES } from "../../../../../src/dl/hudZones";
 export { loadCinemaManifest, renderCinemaFilm } from "../../../runner";

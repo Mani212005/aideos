@@ -76,8 +76,6 @@ export interface SvgElementState {
 
 /** Per-frame element state for one asset: frames[f][elementId]. */
 export interface CompiledSvgTimeline {
-  timelineId: string;
-  durationFrames: number;
   frames: Array<Record<string, SvgElementState>>;
 }
 
@@ -418,7 +416,7 @@ export function compileSvgTimeline(
     frames[f] = frameState;
   }
 
-  return { timelineId: timeline.timelineId, durationFrames: totalFrames, frames };
+  return { frames };
 }
 
 /**

@@ -66,7 +66,6 @@ function seedCinemaPackage(slug: string) {
 
 // Creates a minimal mock HTTP response recorder for testing route handlers without opening sockets.
 function createMockResponse() {
-  const headers: Record<string, string | number> = {};
   let status = 200;
   let body: Buffer = Buffer.alloc(0);
   let resolved = false;
@@ -87,9 +86,7 @@ function createMockResponse() {
     get statusCode() {
       return status;
     },
-    setHeader(name: string, val: string | number) {
-      headers[name.toLowerCase()] = val;
-    },
+    setHeader() {},
     end(chunk?: Buffer | string) {
       if (chunk) body = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
       finish();
@@ -100,7 +97,6 @@ function createMockResponse() {
     res,
     done,
     getStatus: () => status,
-    getHeaders: () => headers,
     getBody: () => body,
   };
 }

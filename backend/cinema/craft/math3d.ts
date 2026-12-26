@@ -328,11 +328,7 @@ export class CinemaStageBuilder {
     this.params[17] = this.atlas.height;
     this.params[18] = this.refWidth;
     this.params[19] = this.refHeight;
-    // c[5]: reserved
-    this.params[20] = 0;
-    this.params[21] = 0;
-    this.params[22] = 0;
-    this.params[23] = 0;
+    // c[5]: reserved (stays zero)
   }
 
   // Runs a drawing callback inside a nested local-to-world transform frame and restores the parent transform afterward.

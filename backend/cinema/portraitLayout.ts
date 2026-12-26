@@ -3,7 +3,7 @@
  * reel caption safe zone (entrance rise included) and the focal subject band between the top HUD and the caption, so nothing key sits
  * under the platform UI.
  * Inputs and outputs: reference frame size -> caption placement options and layout bands in reference pixels.
- * Used by: backend/cinema/scenes/cartridgeSwap.ts, backend/cinema/portraitLayout.test.ts (rule documented in docs/PRODUCTION_PIPELINE.md).
+ * Used by: backend/cinema/scenes/cartridgeSwap.ts, backend/cinema/portraitLayout.test.ts.
  */
 
 import { REEL_CAPTION_SAFE_ZONE } from "../../src/dl/fullScreenHeroLayout";
