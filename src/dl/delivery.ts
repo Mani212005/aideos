@@ -3,9 +3,9 @@
  * timeline) plus the configured end card, with the card's span, its spoken
  * line's word timings and the reel length budget. Uses the committed `endCard` and `reel` config
  * defaults and explicit per-film production controls. Pure and browser safe (no Node imports), so the native emitter, the studio
- * preview, the pipeline, review and gemini facts all agree on one number.
+ * preview, the pipeline and review all agree on one number.
  * Inputs and outputs: Film manifest, format and optional prebuilt timeline -> DeliveryTimeline (story frames, card span, total frames, card words).
- * Used by: editor/src/screens/EditStage.tsx, editor/src/App.tsx, backend/aideosConfig.ts, backend/endCard/voice.ts, backend/pipeline/run.ts, backend/review/source.ts, backend/geminiReview/facts.ts, backend/deliveryGate.ts.
+ * Used by: editor/src/screens/EditStage.tsx, editor/src/App.tsx, backend/aideosConfig.ts, backend/endCard/voice.ts, backend/pipeline/run.ts, backend/review/source.ts, backend/deliveryGate.ts.
  */
 
 import { z } from "zod";

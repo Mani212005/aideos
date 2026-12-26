@@ -1,7 +1,7 @@
 /**
  * File Description: The renderer behind the RenderJob `Renderer` interface, the only one every render goes through (R4 of the native renderer plan; Remotion is gone). `prepare` emits the film's Render IR for the requested format, stages a self-contained render package (the IR, its SVG artwork and pictures, the vendored fonts and the narration) beside the job's output and asks `aideos-render check` whether the native loader accepts it (a refusal is a `NativeLoadRefusal`, which fails the job before any frame with the reason, as an unsupported film's `NativeUnsupportedError` does); `render` runs `aideos-render video` on it through the shared subprocess runner, which owns cancellation and the disk reserve.
  * Inputs and outputs: a RenderRequest (and whether the chapter rail shows, the `showRail` switch) -> an encoded mp4 at the request's output path, with the encode policy it actually applied reported through `profileSettingsApplied`.
- * Used by: backend/pipeline/run.ts, backend/exportJobs.ts, backend/geminiReview/render.ts, scripts/render_active.ts, backend/review/captionMeasurements.ts and backend/sceneKit/measureWords.ts (text measurement), backend/review/music.ts, backend/sceneKit/reviewStills.ts, backend/nativeRenderer.test.ts.
+ * Used by: backend/pipeline/run.ts, backend/exportJobs.ts, backend/allCheck/render.ts, scripts/render_active.ts, backend/review/captionMeasurements.ts and backend/sceneKit/measureWords.ts (text measurement), backend/review/music.ts, backend/sceneKit/reviewStills.ts, backend/nativeRenderer.test.ts.
  */
 
 import { environment } from "./env";
