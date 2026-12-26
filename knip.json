@@ -49,17 +49,20 @@
         "src/main.tsx",
         "journeys/player.tsx",
         "vite.config.ts",
+        "vite.front.config.ts",
+        "front/src/opening.js",
         "postcss.config.js",
         "tailwind.config.js"
       ],
       "project": [
+        "front/src/**/*.js",
         "src/**/*.{ts,tsx,js,jsx}",
         "journeys/**/*.{ts,tsx}",
         "vite.config.ts",
         "postcss.config.js",
         "tailwind.config.js"
       ],
-      "ignore": ["dist/**"]
+      "ignore": ["dist/**", "front/dist/**"]
     }
   }
 }
