@@ -14,7 +14,7 @@
 import { DEFAULT_STUDIO_PORT } from "../../src/dl/defaults";
 
 import { environment } from "../env";
-import { REPO_ROOT as repositoryRoot } from "../paths";
+import { REPO_ROOT } from "../paths";
 
 import fs from "node:fs";
 import path from "node:path";
@@ -28,18 +28,16 @@ import { attachCommand, closeIdleWorkspace, herdrSocket, paneInfo, paneLive, rea
 import { acquireLock, attachWorkspaceToLock, readOwnedWorkspace, recordOwnedWorkspace, describeLock, lockIsLive, readLock, realLockDeps, releaseLock, type LockDeps } from "./lock";
 import { formatPreflight, packageProblems, REAL_PREFLIGHT_DEPS, runPreflight, type PreflightDeps } from "./preflight";
 import { finishRun } from "./finish";
-import { latestRound, readConfig, readRecords } from "./round";
+import { readConfig, readRecords } from "./round";
 import { allCheckDir, AllCheckError, type AgentName, type AllCheckConfig, type AllCheckOptions, type AllCheckResult } from "./types";
 import { spawnSyncBounded } from "../proc";
 import { readFilm } from "../pipeline/filmStore";
 
 export * from "./types";
 export { parseAllCheckOptions } from "./options";
-export { rollbackFilm, settleRound, strayFiles, rankRecord } from "./best";
-export { runRound, recordFrameCheck, evaluateRecord, realRoundDeps, readRecords, readConfig } from "./round";
+export { rollbackFilm, settleRound, strayFiles } from "./best";
+export { runRound, recordFrameCheck, realRoundDeps, readRecords, readConfig } from "./round";
 export { finishRun } from "./finish";
-
-const REPO_ROOT = repositoryRoot;
 
 /** The outside world a start touches; the defaults are real. */
 export interface StartDeps {
@@ -196,7 +194,6 @@ export function startAllCheck(options: AllCheckOptions, deps: StartDeps = realSt
 export interface RunStatus {
   state: "idle" | "running" | "finished" | "stopped";
   detail: string;
-  roundsMeasured: number;
   lines: string[];
   result?: AllCheckResult;
 }
@@ -219,7 +216,7 @@ export function runStatus(slug: string, lockDeps: LockDeps = realStartDeps().loc
   const lines = records.map(
     (r) => `round ${r.round} ${r.format}: measured ${r.measured.passed === null ? "n/a" : r.measured.passed ? "pass" : "fail"}, judge ${r.judge?.status ?? "not-judged"}, frame check ${r.frameCheck.status} -> ${r.passed ? "PASSED" : "not passed"}`,
   );
-  const base = { roundsMeasured: latestRound(slug), lines };
+  const base = { lines };
   if (result) return { state: "finished", detail: `${result.status}: see ${result.reportPath}`, result, ...base };
   const lock = readLock(slug);
   if (lock && lockIsLive(lock, lockDeps)) return { state: "running", detail: describeLock(lock), ...base };

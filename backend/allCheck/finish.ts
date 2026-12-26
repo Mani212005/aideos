@@ -10,7 +10,7 @@
 
 import { DEFAULT_STUDIO_PORT } from "../../src/dl/defaults";
 
-import { REPO_ROOT as repositoryRoot } from "../paths";
+import { REPO_ROOT } from "../paths";
 
 import fs from "node:fs";
 import path from "node:path";
@@ -42,8 +42,6 @@ export interface FinishDeps {
   /** Files created outside videos/<slug>/ since the run began; defaults to a git comparison with the start of the run. */
   strays?: (slug: string) => string[];
 }
-
-const REPO_ROOT = repositoryRoot;
 
 // Whether something listens on the studio port.
 function realStudioRunning(): boolean {
@@ -104,10 +102,9 @@ export interface Verdict {
 // Decides the verdict: a passing round holding both formats from the film still on disk, else the best round.
 export function decideVerdict(
   records: FormatRoundRecord[],
-  currentFilmHash: string | null | Record<CheckFormat, string | null>,
+  hashes: Record<CheckFormat, string | null>,
   formats: CheckFormat[] = ["long", "reel"],
 ): Verdict {
-  const hashes = typeof currentFilmHash === "object" && currentFilmHash !== null ? currentFilmHash : { long: currentFilmHash, reel: currentFilmHash };
   const rounds = [...new Set(records.map((r) => r.round))].sort((a, b) => b - a);
   for (const round of rounds) {
     const long = pick(records, round, "long");

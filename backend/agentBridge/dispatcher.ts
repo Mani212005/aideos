@@ -65,11 +65,8 @@ export function getAgentSession(): AgentSessionInfo {
       const data = JSON.parse(fs.readFileSync(SESSION_FILE, "utf8"));
       return {
         agent: data.agent || "claude",
-        sessionType: data.sessionType || "tmux",
         tmuxSession: data.tmuxSession || "aideos",
         tmuxPane: data.tmuxPane,
-        pid: data.pid,
-        updatedAt: data.updatedAt || new Date().toISOString(),
       };
     } catch (err) {
       console.warn(`[AgentBridge] Ignoring unreadable ${path.basename(SESSION_FILE)}, using the default tmux session: ${errorMessage(err)}`);
@@ -78,21 +75,14 @@ export function getAgentSession(): AgentSessionInfo {
 
   return {
     agent: "claude",
-    sessionType: "tmux",
     tmuxSession: "aideos",
-    updatedAt: new Date().toISOString(),
   };
 }
 
 /** Cancels any active fallback timer registered for a specific task. */
-export function cancelFallbackTimer(taskId: string): boolean {
-  const timer = activeFallbackTimers.get(taskId);
-  if (timer) {
-    clearTimeout(timer);
-    activeFallbackTimers.delete(taskId);
-    return true;
-  }
-  return false;
+export function cancelFallbackTimer(taskId: string): void {
+  clearTimeout(activeFallbackTimers.get(taskId));
+  activeFallbackTimers.delete(taskId);
 }
 
 /** Clears all active fallback timers (used for clean resets in test environments). */
@@ -160,7 +150,7 @@ Claim this task via MCP tool \`aideos_claim_task({ taskId: "${task.id}" })\` or 
  */
 export function dispatchLocalAndTmux(
   prompt: string,
-  opts?: { sessionName?: string; pane?: string; taskId?: string; idempotent?: boolean },
+  opts?: { pane?: string; taskId?: string; idempotent?: boolean },
   deps: DispatchDeps = {},
 ): { fileWritten: boolean; pane?: PaneDelivery } {
   let fileWritten = false;
@@ -173,7 +163,7 @@ export function dispatchLocalAndTmux(
     if (!fs.existsSync(stateDir)) fs.mkdirSync(stateDir, { recursive: true });
     const logEntry = JSON.stringify({
       timestamp: new Date().toISOString(),
-      session: opts?.sessionName || "default",
+      session: "default",
       promptSnippet: prompt.slice(0, 100),
     });
     fs.appendFileSync(EVENTS_LOG, `${logEntry}\n`, "utf8");
@@ -183,7 +173,7 @@ export function dispatchLocalAndTmux(
   }
 
   const sessionInfo = getAgentSession();
-  const targetSession = opts?.sessionName || sessionInfo.tmuxSession || "aideos";
+  const targetSession = sessionInfo.tmuxSession || "aideos";
   const targetPane = opts?.pane || sessionInfo.tmuxPane;
   const tmux = deps.tmux ?? (environment.NODE_TEST_CONTEXT || environment.NODE_ENV === "test" ? undefined : runTmux);
   // Only stable pane IDs are safe: tmux also accepts session names as pane targets.
@@ -303,7 +293,6 @@ export async function dispatchTask(opts: DispatchOptions, deps: DispatchDeps = {
 
   // 3. Channel C: Local file & tmux
   const localResult = dispatchLocalAndTmux(prompt, {
-    sessionName: opts.sessionName,
     pane: opts.pane,
     taskId: task.id,
     idempotent: opts.idempotent,

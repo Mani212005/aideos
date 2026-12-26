@@ -6,17 +6,13 @@
  */
 
 import { environment } from "../env";
-import { REPO_ROOT as repositoryRoot } from "../paths";
+import { REPO_ROOT } from "../paths";
 
 import fs from "node:fs";
 import path from "node:path";
 import { buildAgentCommand } from "./agent";
 import { allCheckDir, type AgentName } from "./types";
 import { attachCommand, createWorkspace, herdrSocket, paneInfo, realHerdr, renameAgent, runInPane, shellQuote, type HerdrLocation, type HerdrRun } from "./herdr";
-
-export { shellQuote } from "./herdr";
-
-const REPO_ROOT = repositoryRoot;
 
 /** Variables the agent must see exactly as the caller does (accounts, videos folder, config). */
 const FORWARDED_ENV = [
