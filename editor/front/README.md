@@ -5,7 +5,7 @@
 A scene in three.js that follows the scroll (the opening), then an ordinary page. Plain HTML, CSS and JavaScript; no framework.
 
 ```sh
-npm --prefix editor run front         # work on it at http://localhost:3002/ (Studio links open http://localhost:3001/#films)
+npm --prefix editor run front         # work on it at http://localhost:3004/ (Studio links open http://localhost:3001/#films)
 npm --prefix editor run build         # the Studio, first
 npm --prefix editor run build:front   # editor/front/dist: the front page at /, the Studio at /studio/
 ```

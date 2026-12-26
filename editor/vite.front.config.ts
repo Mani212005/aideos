@@ -43,6 +43,6 @@ export default defineConfig(({ command }) => ({
   // The Studio build already holds the shared icons, so the front page copies no public folder of its own.
   publicDir: command === 'serve' ? path.resolve(EDITOR, '../public') : false,
   plugins: [studioAddress(command === 'serve' ? 'http://localhost:3001/#films' : '/studio/#films'), addStudio()],
-  server: { port: 3002 },
+  server: { port: 3004 },
   build: { outDir: 'dist', emptyOutDir: true, assetsDir: 'assets/front', target: 'es2022' },
 }))
