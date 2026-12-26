@@ -3,7 +3,9 @@
 // Used by: src/main.rs, tests/encode.rs, and the native renderer's final stage (R2 and R4).
 
 use crate::audio::{mix_plan_cancellable, write_wav_f32, AudioError, AudioPlan, SAMPLE_RATE};
-use crate::frames::{FrameSource, FrameSpec, Pattern, PixelFormat, SourceError, SyntheticSource, Fps};
+use crate::frames::{
+    Fps, FrameSource, FrameSpec, Pattern, PixelFormat, SourceError, SyntheticSource,
+};
 use crate::probe::probe_cancellable;
 use crate::profile::{Backend, BackendChoice, Profile, VAAPI_QP};
 use crate::tools::Tools;
@@ -109,7 +111,9 @@ impl fmt::Display for EncodeError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             EncodeError::Policy(m) => write!(f, "{m}"),
-            EncodeError::BackendUnavailable { backend, reason } => write!(f, "the {backend} encoder is not usable here: {reason}"),
+            EncodeError::BackendUnavailable { backend, reason } => {
+                write!(f, "the {backend} encoder is not usable here: {reason}")
+            }
             EncodeError::Tool(m) => write!(f, "{m}"),
             EncodeError::Source(e) => write!(f, "{e}"),
             EncodeError::Audio(e) => write!(f, "{e}"),
@@ -168,7 +172,8 @@ impl Drop for Cleanup {
 }
 
 /// The scale filter that turns RGBA into limited-range BT.709 (accurate rounding and full chroma interpolation keep hairlines and small type clean).
-const RGBA_TO_709: &str = "scale=out_color_matrix=bt709:out_range=tv:flags=accurate_rnd+full_chroma_int";
+const RGBA_TO_709: &str =
+    "scale=out_color_matrix=bt709:out_range=tv:flags=accurate_rnd+full_chroma_int";
 
 /// The filter that tags every frame limited-range BT.709, so the colour tags reach the stream even where ffmpeg 8 no longer copies them from the output options.
 const TAG_709: &str = "setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709:range=tv";
@@ -191,22 +196,43 @@ fn reserve_scratch(dir: &Path, name: &str, suffix: &str) -> io::Result<PathBuf> 
 }
 
 /// Builds the ffmpeg argument list for one encode.
-fn build_args(spec: &FrameSpec, profile: Profile, backend: Backend, audio: Option<&Path>, partial: &Path, threads: Option<u32>) -> Vec<OsString> {
+fn build_args(
+    spec: &FrameSpec,
+    profile: Profile,
+    backend: Backend,
+    audio: Option<&Path>,
+    partial: &Path,
+    threads: Option<u32>,
+) -> Vec<OsString> {
     let mut args: Vec<OsString> = Vec::new();
     let mut push = |items: &[&str]| args.extend(items.iter().map(OsString::from));
     push(&["-hide_banner", "-loglevel", "error", "-y"]);
     if backend == Backend::Vaapi {
-        let device = std::env::var("AIDEOS_VAAPI_DEVICE").unwrap_or_else(|_| "/dev/dri/renderD128".to_string());
+        let device = std::env::var("AIDEOS_VAAPI_DEVICE")
+            .unwrap_or_else(|_| "/dev/dri/renderD128".to_string());
         push(&["-vaapi_device", &device]);
     }
     let size = format!("{}x{}", spec.width, spec.height);
-    push(&["-f", "rawvideo", "-pix_fmt", spec.pixel_format.ffmpeg_name(), "-video_size", &size, "-framerate", &spec.fps.ffmpeg_string(), "-i", "pipe:0"]);
+    push(&[
+        "-f",
+        "rawvideo",
+        "-pix_fmt",
+        spec.pixel_format.ffmpeg_name(),
+        "-video_size",
+        &size,
+        "-framerate",
+        &spec.fps.ffmpeg_string(),
+        "-i",
+        "pipe:0",
+    ]);
     if let Some(wav) = audio {
         push(&["-i", &wav.to_string_lossy()]);
         push(&["-map", "0:v:0", "-map", "1:a:0"]);
     }
     let filter = match (backend, spec.pixel_format) {
-        (Backend::Vaapi, PixelFormat::Rgba8) => format!("{RGBA_TO_709},format=nv12,{TAG_709},hwupload"),
+        (Backend::Vaapi, PixelFormat::Rgba8) => {
+            format!("{RGBA_TO_709},format=nv12,{TAG_709},hwupload")
+        }
         (Backend::Vaapi, PixelFormat::I420) => format!("format=nv12,{TAG_709},hwupload"),
         (_, PixelFormat::Rgba8) => format!("{RGBA_TO_709},format=yuv420p,{TAG_709}"),
         (_, PixelFormat::I420) => TAG_709.to_string(),
@@ -214,24 +240,78 @@ fn build_args(spec: &FrameSpec, profile: Profile, backend: Backend, audio: Optio
     push(&["-vf", &filter]);
     match backend {
         Backend::Software => {
-            push(&["-c:v", "libx264", "-preset", profile.x264_preset(), "-crf", &profile.policy().crf.to_string(), "-pix_fmt", "yuv420p"]);
+            push(&[
+                "-c:v",
+                "libx264",
+                "-preset",
+                profile.x264_preset(),
+                "-crf",
+                &profile.policy().crf.to_string(),
+                "-pix_fmt",
+                "yuv420p",
+            ]);
         }
         Backend::Vaapi => {
-            push(&["-c:v", "h264_vaapi", "-profile:v", "high", "-qp", &VAAPI_QP.to_string()]);
+            push(&[
+                "-c:v",
+                "h264_vaapi",
+                "-profile:v",
+                "high",
+                "-qp",
+                &VAAPI_QP.to_string(),
+            ]);
         }
         Backend::VideoToolbox => {
             let bits = (spec.width as f64 * spec.height as f64 * spec.fps.as_f64() * 0.2) as u64;
-            push(&["-c:v", "h264_videotoolbox", "-profile:v", "high", "-b:v", &bits.to_string(), "-pix_fmt", "yuv420p"]);
+            push(&[
+                "-c:v",
+                "h264_videotoolbox",
+                "-profile:v",
+                "high",
+                "-b:v",
+                &bits.to_string(),
+                "-pix_fmt",
+                "yuv420p",
+            ]);
         }
     }
     if let Some(n) = threads {
         push(&["-threads", &n.to_string()]);
     }
-    push(&["-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-color_range", "tv"]);
+    push(&[
+        "-colorspace",
+        "bt709",
+        "-color_primaries",
+        "bt709",
+        "-color_trc",
+        "bt709",
+        "-color_range",
+        "tv",
+    ]);
     if audio.is_some() {
-        push(&["-c:a", "aac", "-b:a", &profile.policy().audio_bitrate.to_string(), "-ar", &SAMPLE_RATE.to_string(), "-ac", "2"]);
+        push(&[
+            "-c:a",
+            "aac",
+            "-b:a",
+            &profile.policy().audio_bitrate.to_string(),
+            "-ar",
+            &SAMPLE_RATE.to_string(),
+            "-ac",
+            "2",
+        ]);
     }
-    push(&["-fflags", "+bitexact", "-flags:v", "+bitexact", "-flags:a", "+bitexact", "-movflags", "+faststart", "-f", "mp4"]);
+    push(&[
+        "-fflags",
+        "+bitexact",
+        "-flags:v",
+        "+bitexact",
+        "-flags:a",
+        "+bitexact",
+        "-movflags",
+        "+faststart",
+        "-f",
+        "mp4",
+    ]);
     args.push(partial.as_os_str().to_owned());
     args
 }
@@ -250,14 +330,22 @@ fn tail(text: String) -> String {
 }
 
 /// Starts ffmpeg with a piped stdin and returns the child plus a thread that collects its stderr.
-fn spawn_ffmpeg(tools: &Tools, args: &[OsString]) -> Result<(Child, std::thread::JoinHandle<String>), EncodeError> {
+fn spawn_ffmpeg(
+    tools: &Tools,
+    args: &[OsString],
+) -> Result<(Child, std::thread::JoinHandle<String>), EncodeError> {
     let mut child = Command::new(&tools.ffmpeg)
         .args(args)
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
         .spawn()
-        .map_err(|e| EncodeError::Tool(format!("cannot run {}: {e} (install ffmpeg or set AIDEOS_FFMPEG)", tools.ffmpeg.display())))?;
+        .map_err(|e| {
+            EncodeError::Tool(format!(
+                "cannot run {}: {e} (install ffmpeg or set AIDEOS_FFMPEG)",
+                tools.ffmpeg.display()
+            ))
+        })?;
     let mut stderr = child.stderr.take().expect("stderr was piped");
     let reader = std::thread::spawn(move || {
         let mut text = String::new();
@@ -268,20 +356,32 @@ fn spawn_ffmpeg(tools: &Tools, args: &[OsString]) -> Result<(Child, std::thread:
 }
 
 /// Feeds every frame of `source` to ffmpeg and waits for it to finish.
-fn run_ffmpeg(source: &mut dyn FrameSource, spec: &FrameSpec, args: &[OsString], opts: &mut EncodeOptions) -> Result<(), EncodeError> {
+fn run_ffmpeg(
+    source: &mut dyn FrameSource,
+    spec: &FrameSpec,
+    args: &[OsString],
+    opts: &mut EncodeOptions,
+) -> Result<(), EncodeError> {
     let (mut child, stderr_reader) = spawn_ffmpeg(&opts.tools, args)?;
     let mut stdin = child.stdin.take().expect("stdin was piped");
     let mut frame = vec![0u8; spec.frame_bytes()];
     let mut failure: Option<EncodeError> = None;
     for done in 0..spec.frame_count {
-        if opts.cancel.as_ref().is_some_and(|flag| flag.load(Ordering::Relaxed)) {
+        if opts
+            .cancel
+            .as_ref()
+            .is_some_and(|flag| flag.load(Ordering::Relaxed))
+        {
             failure = Some(EncodeError::Cancelled);
             break;
         }
         match source.next_frame(&mut frame) {
             Ok(true) => {}
             Ok(false) => {
-                failure = Some(EncodeError::Source(SourceError::Ended { expected: spec.frame_count, got: done }));
+                failure = Some(EncodeError::Source(SourceError::Ended {
+                    expected: spec.frame_count,
+                    got: done,
+                }));
                 break;
             }
             Err(e) => {
@@ -294,7 +394,10 @@ fn run_ffmpeg(source: &mut dyn FrameSource, spec: &FrameSpec, args: &[OsString],
             break;
         }
         if let Some(callback) = opts.on_progress.as_mut() {
-            callback(Progress { frames_done: done + 1, frames_total: spec.frame_count });
+            callback(Progress {
+                frames_done: done + 1,
+                frames_total: spec.frame_count,
+            });
         }
     }
     drop(stdin);
@@ -302,7 +405,12 @@ fn run_ffmpeg(source: &mut dyn FrameSource, spec: &FrameSpec, args: &[OsString],
         match child.try_wait() {
             Ok(Some(status)) => break status,
             Ok(None) => {
-                if failure.is_some() || opts.cancel.as_ref().is_some_and(|flag| flag.load(Ordering::Relaxed)) {
+                if failure.is_some()
+                    || opts
+                        .cancel
+                        .as_ref()
+                        .is_some_and(|flag| flag.load(Ordering::Relaxed))
+                {
                     if failure.is_none() {
                         failure = Some(EncodeError::Cancelled);
                     }
@@ -323,15 +431,24 @@ fn run_ffmpeg(source: &mut dyn FrameSource, spec: &FrameSpec, args: &[OsString],
         return Err(error);
     }
     if !status.success() {
-        return Err(EncodeError::Ffmpeg { code: status.code(), stderr });
+        return Err(EncodeError::Ffmpeg {
+            code: status.code(),
+            stderr,
+        });
     }
     Ok(())
 }
 
 /// A unique scratch path in the system temp directory.
 fn scratch_path(label: &str) -> PathBuf {
-    let nanos = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
-    std::env::temp_dir().join(format!("aideos-encode-{label}-{}-{nanos}.mp4", std::process::id()))
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    std::env::temp_dir().join(format!(
+        "aideos-encode-{label}-{}-{nanos}.mp4",
+        std::process::id()
+    ))
 }
 
 /// Encodes a few synthetic frames with `backend` and checks the file really is H.264 yuv420p, limited range, tagged BT.709. Returns the reason when it is not.
@@ -340,11 +457,24 @@ pub fn probe_backend(tools: &Tools, backend: Backend) -> Result<(), String> {
 }
 
 /// Encodes a conformance probe while observing the caller's cancellation flag.
-fn probe_backend_cancellable(tools: &Tools, backend: Backend, cancel: Option<Arc<AtomicBool>>) -> Result<(), String> {
-    if cancel.as_ref().is_some_and(|flag| flag.load(Ordering::Relaxed)) {
+fn probe_backend_cancellable(
+    tools: &Tools,
+    backend: Backend,
+    cancel: Option<Arc<AtomicBool>>,
+) -> Result<(), String> {
+    if cancel
+        .as_ref()
+        .is_some_and(|flag| flag.load(Ordering::Relaxed))
+    {
         return Err("the encode was cancelled".to_string());
     }
-    let spec = FrameSpec { width: 256, height: 144, fps: Fps { num: 30, den: 1 }, pixel_format: PixelFormat::Rgba8, frame_count: 3 };
+    let spec = FrameSpec {
+        width: 256,
+        height: 144,
+        fps: Fps { num: 30, den: 1 },
+        pixel_format: PixelFormat::Rgba8,
+        frame_count: 3,
+    };
     let mut source = SyntheticSource::new(spec, Pattern::Moving).map_err(|e| e.to_string())?;
     let out = scratch_path(&format!("probe-{backend}"));
     let _cleanup = Cleanup(vec![out.clone()]);
@@ -352,24 +482,62 @@ fn probe_backend_cancellable(tools: &Tools, backend: Backend, cancel: Option<Arc
     opts.tools = tools.clone();
     opts.cancel = cancel.clone();
     let args = build_args(&spec, Profile::Draft, backend, None, &out, None);
-    run_ffmpeg(&mut source, &spec, &args, &mut opts).map_err(|e| e.to_string().lines().last().unwrap_or("ffmpeg failed").to_string())?;
-    let facts = probe_cancellable(&tools.ffprobe, &out, cancel.as_deref())?.ok_or_else(|| "the encode was cancelled".to_string())?;
+    run_ffmpeg(&mut source, &spec, &args, &mut opts).map_err(|e| {
+        e.to_string()
+            .lines()
+            .last()
+            .unwrap_or("ffmpeg failed")
+            .to_string()
+    })?;
+    let facts = probe_cancellable(&tools.ffprobe, &out, cancel.as_deref())?
+        .ok_or_else(|| "the encode was cancelled".to_string())?;
     let video = facts.video().ok_or("the probe file has no video stream")?;
-    let tags = (video.codec_name.as_str(), video.pix_fmt.as_deref(), video.color_range.as_deref(), video.color_space.as_deref(), video.color_primaries.as_deref(), video.color_transfer.as_deref());
-    if tags != ("h264", Some("yuv420p"), Some("tv"), Some("bt709"), Some("bt709"), Some("bt709")) {
-        return Err(format!("its output is not tagged h264 yuv420p limited-range BT.709 (got {tags:?})"));
+    let tags = (
+        video.codec_name.as_str(),
+        video.pix_fmt.as_deref(),
+        video.color_range.as_deref(),
+        video.color_space.as_deref(),
+        video.color_primaries.as_deref(),
+        video.color_transfer.as_deref(),
+    );
+    if tags
+        != (
+            "h264",
+            Some("yuv420p"),
+            Some("tv"),
+            Some("bt709"),
+            Some("bt709"),
+            Some("bt709"),
+        )
+    {
+        return Err(format!(
+            "its output is not tagged h264 yuv420p limited-range BT.709 (got {tags:?})"
+        ));
     }
     Ok(())
 }
 
 /// Decides which encoder runs: software for a final export, otherwise a hardware encoder that passes the probe, otherwise software with the reason recorded.
-pub fn resolve_backend(tools: &Tools, profile: Profile, choice: BackendChoice) -> Result<(Backend, Option<String>), EncodeError> {
+pub fn resolve_backend(
+    tools: &Tools,
+    profile: Profile,
+    choice: BackendChoice,
+) -> Result<(Backend, Option<String>), EncodeError> {
     resolve_backend_cancellable(tools, profile, choice, None)
 }
 
 /// Resolves a backend while allowing the probe process to be cancelled.
-fn resolve_backend_cancellable(tools: &Tools, profile: Profile, choice: BackendChoice, cancel: Option<Arc<AtomicBool>>) -> Result<(Backend, Option<String>), EncodeError> {
-    let cancelled = || cancel.as_ref().is_some_and(|flag| flag.load(Ordering::Relaxed));
+fn resolve_backend_cancellable(
+    tools: &Tools,
+    profile: Profile,
+    choice: BackendChoice,
+    cancel: Option<Arc<AtomicBool>>,
+) -> Result<(Backend, Option<String>), EncodeError> {
+    let cancelled = || {
+        cancel
+            .as_ref()
+            .is_some_and(|flag| flag.load(Ordering::Relaxed))
+    };
     if cancelled() {
         return Err(EncodeError::Cancelled);
     }
@@ -380,7 +548,14 @@ fn resolve_backend_cancellable(tools: &Tools, profile: Profile, choice: BackendC
                 return Err(EncodeError::Policy(format!("a {profile} export is always encoded with x264; the {hardware} encoder is for draft and review renders")));
             }
             probe_backend_cancellable(tools, hardware, cancel.clone()).map_err(|reason| {
-                if cancelled() { EncodeError::Cancelled } else { EncodeError::BackendUnavailable { backend: hardware, reason } }
+                if cancelled() {
+                    EncodeError::Cancelled
+                } else {
+                    EncodeError::BackendUnavailable {
+                        backend: hardware,
+                        reason,
+                    }
+                }
             })?;
             if cancelled() {
                 return Err(EncodeError::Cancelled);
@@ -392,50 +567,95 @@ fn resolve_backend_cancellable(tools: &Tools, profile: Profile, choice: BackendC
                 return Ok((Backend::Software, None));
             }
             match Backend::native_hardware() {
-                None => Ok((Backend::Software, Some("no hardware encoder is supported on this operating system".to_string()))),
-                Some(hardware) => match probe_backend_cancellable(tools, hardware, cancel.clone()) {
-                    Ok(()) if !cancelled() => Ok((hardware, None)),
-                    Ok(()) => Err(EncodeError::Cancelled),
-                    Err(_) if cancelled() => Err(EncodeError::Cancelled),
-                    Err(reason) => Ok((Backend::Software, Some(format!("{hardware} unavailable: {reason}")))),
-                },
+                None => Ok((
+                    Backend::Software,
+                    Some("no hardware encoder is supported on this operating system".to_string()),
+                )),
+                Some(hardware) => {
+                    match probe_backend_cancellable(tools, hardware, cancel.clone()) {
+                        Ok(()) if !cancelled() => Ok((hardware, None)),
+                        Ok(()) => Err(EncodeError::Cancelled),
+                        Err(_) if cancelled() => Err(EncodeError::Cancelled),
+                        Err(reason) => Ok((
+                            Backend::Software,
+                            Some(format!("{hardware} unavailable: {reason}")),
+                        )),
+                    }
+                }
             }
         }
     }
 }
 
 /// Encodes `source` (and the optional audio plan) into the mp4 at `out`. The file appears only when the encode succeeded.
-pub fn encode(source: &mut dyn FrameSource, audio: Option<&AudioPlan>, out: &Path, opts: &mut EncodeOptions) -> Result<EncodeReport, EncodeError> {
+pub fn encode(
+    source: &mut dyn FrameSource,
+    audio: Option<&AudioPlan>,
+    out: &Path,
+    opts: &mut EncodeOptions,
+) -> Result<EncodeReport, EncodeError> {
     let started = Instant::now();
     let spec = source.spec();
     spec.validate()?;
-    if opts.cancel.as_ref().is_some_and(|flag| flag.load(Ordering::Relaxed)) {
+    if opts
+        .cancel
+        .as_ref()
+        .is_some_and(|flag| flag.load(Ordering::Relaxed))
+    {
         return Err(EncodeError::Cancelled);
     }
-    let (backend, fallback_reason) = resolve_backend_cancellable(&opts.tools, opts.profile, opts.backend, opts.cancel.clone())?;
-    if opts.cancel.as_ref().is_some_and(|flag| flag.load(Ordering::Relaxed)) {
+    let (backend, fallback_reason) =
+        resolve_backend_cancellable(&opts.tools, opts.profile, opts.backend, opts.cancel.clone())?;
+    if opts
+        .cancel
+        .as_ref()
+        .is_some_and(|flag| flag.load(Ordering::Relaxed))
+    {
         return Err(EncodeError::Cancelled);
     }
     if let Some(parent) = out.parent().filter(|p| !p.as_os_str().is_empty()) {
         fs::create_dir_all(parent)?;
     }
-    let name = out.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "out.mp4".to_string());
-    let dir = out.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or_else(|| Path::new("."));
+    let name = out
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "out.mp4".to_string());
+    let dir = out
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
     let partial = reserve_scratch(dir, &name, "partial.mp4")?;
     let mut cleanup = Cleanup(vec![partial.clone()]);
 
     let mut audio_report = None;
     let mut wav_path: Option<PathBuf> = None;
     if let Some(plan) = audio {
-        let mixed = mix_plan_cancellable(&opts.tools, plan, spec.duration_sec(), &opts.audio_base_dir, opts.cancel.as_deref())?;
+        let mixed = mix_plan_cancellable(
+            &opts.tools,
+            plan,
+            spec.duration_sec(),
+            &opts.audio_base_dir,
+            opts.cancel.as_deref(),
+        )?;
         let wav = reserve_scratch(dir, &name, "audio.wav")?;
         cleanup.0.push(wav.clone());
         write_wav_f32(&wav, &mixed.samples)?;
-        audio_report = Some(AudioReport { peak: mixed.peak, clipped_samples: mixed.clipped_samples, speech_intervals: mixed.speech.len() });
+        audio_report = Some(AudioReport {
+            peak: mixed.peak,
+            clipped_samples: mixed.clipped_samples,
+            speech_intervals: mixed.speech.len(),
+        });
         wav_path = Some(wav);
     }
 
-    let args = build_args(&spec, opts.profile, backend, wav_path.as_deref(), &partial, opts.threads);
+    let args = build_args(
+        &spec,
+        opts.profile,
+        backend,
+        wav_path.as_deref(),
+        &partial,
+        opts.threads,
+    );
     run_ffmpeg(source, &spec, &args, opts)?;
     fs::rename(&partial, out)?;
     Ok(EncodeReport {

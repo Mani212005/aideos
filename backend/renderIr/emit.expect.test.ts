@@ -14,7 +14,7 @@ import { validateRenderIr } from "./validate";
 
 // Emits one format of the synthetic film with the fake measurer and repo-rooted path resolution.
 function emit(format: NativeFormat) {
-  return emitRenderIr({ film: nativeSceneFilm(), format, svgSources: NATIVE_SVG_SOURCES, measure: fakeMeasurer(), resolvePath: (p) => `/repo/${p}` }).ir;
+  return emitRenderIr({ film: nativeSceneFilm(), format, svgSources: NATIVE_SVG_SOURCES, measure: fakeMeasurer(), resolvePath: (p) => `/repo/${p}`, endCardHandle: "@my_channel" }).ir;
 }
 
 for (const format of ["long", "reel"] as const) {
