@@ -41,11 +41,14 @@ import { decideSave, filmRevision, revisionOfFilm } from '../backend/filmRevisio
 import { shotsAwaitingFootage } from '../backend/footageReady.ts';
 import { CorruptFilmError, StaleFilmError, readFilm, readStoredFilm, writeFilm as writeStoredFilm, type WriteFilmOptions } from '../backend/pipeline/filmStore.ts';
 import { getVideosDir, getExamplesDir, listVideoPackages, resolvePackageDir } from '../backend/videoPackageLoader.ts'
-import { DEFAULT_PRONUNCIATION_LEXICON, isNarrationDeliveryError, lexiconVoiceKey, narrationLineNotes, verifyAndPublishNarration, splitSentencesForTTS, stripSpokenMarkup, toSpokenForm, trimSilence, resolveAudioSourcePath, buildCaptionsVtt } from '../backend/audio.ts'
+import { DEFAULT_PRONUNCIATION_LEXICON, isNarrationDeliveryError, lexiconVoiceKey, narrationLineNotes, verifyAndPublishNarration, splitSentencesForTTS, stripSpokenMarkup, toSpokenForm, trimSilence, resolveAudioSourcePath, writeNarrationTimings, type ProduceAudioResult } from '../backend/audio.ts'
 import { setActiveFilm } from '../backend/pipeline/generatedFiles.ts';
+import { heardLines } from '../backend/pipeline/recordedNarration.ts';
 import { handlePreviewRoute } from '../backend/preview/previewRoutes.ts';
 import { handleCinemaRoute } from '../backend/preview/cinemaRoutes.ts';
-import { handleVoiceBoothRoute } from '../backend/preview/voiceBoothRoutes.ts';
+import { handleVoiceBoothRoute, keepOwnRecording } from '../backend/preview/voiceBoothRoutes.ts';
+import { retimeFilm } from '../backend/filmRetime.ts';
+import { ownVoiceState } from '../backend/ownVoice.ts';
 import { handleYoutubeRoute } from '../backend/youtube/routes.ts';
 import { checkVision, saveVision } from '../backend/vision/store.ts';
 import { listChannelProfiles } from '../backend/channels/store.ts';
@@ -833,7 +836,7 @@ function setupApiMiddlewares(server: { middlewares: any; httpServer?: { address(
         // from videos/<slug>/ on disk. staticFile('videos/<slug>/...') resolves to this
         // same URL path under Vite's publicDir, but Vite's own static middleware won't
         // follow the public/videos symlink, so it's served explicitly here instead.
-        if (url.startsWith('/videos/') && req.method === 'GET') {
+        if (url.startsWith('/videos/') && (req.method === 'GET' || req.method === 'HEAD')) {
           const rel = safeDecodeURIComponent(url.slice('/videos/'.length));
           const filePath = rel === null ? null : resolveInside(videosDir, rel);
           if (filePath && fs.existsSync(filePath) && fs.statSync(filePath).isFile()) {
@@ -1224,12 +1227,13 @@ function setupApiMiddlewares(server: { middlewares: any; httpServer?: { address(
                 );
               }
             }
+            const heard = heardLines(pkgDir, lines);
             const recorded = recordedStatus(pkgDir, lines, studioLineCacheKey([cacheVoiceKey], isVcdStudioVoice(requestedVoice), filmNarrationRate(narrationId)));
             sendJson(res, 200, {
               ok: true,
               revision: createHash('sha1').update(text).digest('hex').slice(0, 12),
               entries: (readNarrationLog(pkgDir)?.entries ?? []).slice(-100).reverse(),
-              lines: lines.map((line, index) => ({ text: line, recorded: recorded[index] })),
+              lines: lines.map((line, index) => ({ text: line, recorded: recorded[index], heard: heard[index] })),
               projectVoice,
               voiceService,
             });
@@ -1580,7 +1584,7 @@ function setupApiMiddlewares(server: { middlewares: any; httpServer?: { address(
               const pkg = writablePackageDir(qs.get('film') ?? '');
               const declared = Number(req.headers['content-length']);
               const result = await receiveAssetUpload(req, { pkg, filename: qs.get('filename') ?? '', declaredBytes: Number.isFinite(declared) ? declared : undefined });
-              // Tagging starts at once in the background: scene cuts always, the preview description only while the previews switch is on.
+              // Tagging starts in the background: local scene cuts always; Google Gemini descriptions only after the owner turns previews on.
               const job = result.record.retired ? null : startTagJob(pkg, qs.get('film') ?? '', result.record.id);
               sendJson(res, result.created ? 201 : 200, { ok: true, created: result.created, asset: result.record, tagging: job });
             } catch (err) {
@@ -1701,6 +1705,16 @@ function setupApiMiddlewares(server: { middlewares: any; httpServer?: { address(
             const pkgDir = path.join(videosDir, projectId);
             if (!fs.existsSync(pkgDir)) fs.mkdirSync(pkgDir, { recursive: true });
 
+            // Another voice replaces the owner's own recording only on their clear word.
+            const replacesOwnRecording = ownVoiceState(pkgDir) !== null;
+            if (replacesOwnRecording && body.replaceOwnRecording !== true) {
+              sendJson(res, 409, {
+                code: 'own_recording',
+                error: 'This film is spoken by your own recording. To keep it, record only the changed lines in the Voice Booth.',
+              });
+              return;
+            }
+
             const outFilename = 'voiceover.wav';
             const publicPath = path.join(pkgDir, outFilename);
 
@@ -1717,7 +1731,7 @@ function setupApiMiddlewares(server: { middlewares: any; httpServer?: { address(
             let resolvedVcdUrl: string | undefined;
             let resolvedVcdLanguage: VcdLanguagePreference | undefined;
             let cacheVoiceKey = requestedVoiceKey(voice);
-            let assembledShotDurations: number[] | undefined;
+            let narrated: Pick<ProduceAudioResult, 'segments' | 'shotDurations'> | undefined;
             let narrationChecks: Awaited<ReturnType<typeof verifyAndPublishNarration>> | undefined;
             const isClonedVoice = isVcdStudioVoice(voice);
             const narrationRate = filmNarrationRate(projectId);
@@ -1812,6 +1826,8 @@ function setupApiMiddlewares(server: { middlewares: any; httpServer?: { address(
               const normalized = normalizePeak(assembled.samples);
               const stagedPath = path.join(pkgDir, 'voiceover.pending.wav');
               fs.writeFileSync(stagedPath, encodeWav(normalized, rate));
+              // The owner chose to replace their own recording; a copy of it is kept.
+              keepOwnRecording(pkgDir);
               // The same last step the production pipeline runs: cleanup, then the gap and pronunciation checks on the final audio, then publish.
               narrationChecks = await verifyAndPublishNarration({
                 stagedPath,
@@ -1825,39 +1841,25 @@ function setupApiMiddlewares(server: { middlewares: any; httpServer?: { address(
               console.log(`[TTS] pronunciation check (${narrationChecks.pronunciationCheck.status}): ${narrationChecks.pronunciationCheck.reason ?? narrationChecks.pronunciationCheck.method}`);
               for (const note of narrationLineNotes(narrationChecks.pronunciationCheck)) console.log(`[TTS] ${note}`);
 
-              if (isClonedVoice) {
-                // Write word timings, WebVTT captions, and narration metadata so the master clock,
-                // captions, and end card stay in sync with Studio-recorded audio.
-                const shotDurations = deriveShotDurations(assembled.segments, assembled.totalSec);
-                assembledShotDurations = shotDurations;
-                const { words: absoluteWords, segments } = narrationWordTimings(assembled.segments);
-                const vttContent = buildCaptionsVtt(absoluteWords);
-                fs.writeFileSync(path.join(pkgDir, 'captions.vtt'), vttContent, 'utf8');
-                fs.writeFileSync(path.join(pkgDir, 'voiceover_words.json'), JSON.stringify({ words: absoluteWords }, null, 2), 'utf8');
-                fs.writeFileSync(
-                  path.join(pkgDir, 'narration.json'),
-                  JSON.stringify(
-                    {
-                      segments,
-                      shotDurations,
-                      totalAudioDuration: assembled.totalSec,
-                      voiceoverPath: publicPath,
-                      captionsPath: path.join(pkgDir, 'captions.vtt'),
-                      captionsVttContent: vttContent,
-                      words: absoluteWords,
-                      wordsPath: path.join(pkgDir, 'voiceover_words.json'),
-                      // The voice that actually spoke (not the requested one) is the narrator of record.
-                      ttsBackend: narratingVoiceKey(lineResult.lines, cacheVoiceKey),
-                      voice: resolvedVcdVoiceId,
-                      speed: null,
-                      lines: { recorded: lineSummary.recorded, reused: lineSummary.reused },
-                      ...narrationChecks,
-                    },
-                    null,
-                    2,
-                  ),
-                  'utf8',
-                );
+              // The word timings and captions always follow the audio that was just published, whoever speaks it.
+              const { words, segments } = narrationWordTimings(assembled.segments);
+              narrated = { segments, shotDurations: deriveShotDurations(assembled.segments, assembled.totalSec) };
+              const timings = writeNarrationTimings(pkgDir, words);
+              const record: ProduceAudioResult = {
+                ...narrated,
+                totalAudioDuration: assembled.totalSec,
+                voiceoverPath: publicPath,
+                ...timings,
+                // The voice that actually spoke (not the requested one) is the narrator of record.
+                ttsBackend: narratingVoiceKey(lineResult.lines, cacheVoiceKey),
+                voice: resolvedVcdVoiceId ?? null,
+                speed: null,
+                lines: { recorded: lineSummary.recorded, reused: lineSummary.reused },
+                ...narrationChecks,
+              };
+              // A built-in voice leaves the pipeline's narration record as it was, unless that record still names the recording it replaced.
+              if (isClonedVoice || replacesOwnRecording) {
+                fs.writeFileSync(path.join(pkgDir, 'narration.json'), JSON.stringify(record, null, 2), 'utf8');
               }
 
               generated = true;
@@ -1895,42 +1897,12 @@ function setupApiMiddlewares(server: { middlewares: any; httpServer?: { address(
                 const stored = readStoredFilm(projectId);
                 if (stored) {
                   const parsedFilm = stored.film;
-                  const computedShots =
-                    assembledShotDurations && parsedFilm.shots.length === assembledShotDurations.length
-                      ? parsedFilm.shots.map((s: any, idx: number) => ({
-                          ...s,
-                          dur: Number(assembledShotDurations![idx].toFixed(3)),
-                        }))
-                      : (() => {
-                          const currentTotal = parsedFilm.shots.reduce((sum: number, s: any) => sum + (s.dur || 0), 0);
-                          const scale = currentTotal > 0 ? measuredDuration / currentTotal : 1.0;
-                          return parsedFilm.shots.map((s: any) => ({
-                            ...s,
-                            dur: Number(((s.dur || 1) * scale).toFixed(2)),
-                          }));
-                        })();
-
-                  const sumNew = computedShots.reduce((sum: number, s: any) => sum + s.dur, 0);
-                  const diff = measuredDuration - sumNew;
-                  if (Math.abs(diff) > 0.001 && computedShots.length > 0) {
-                    computedShots[computedShots.length - 1].dur = Number((computedShots[computedShots.length - 1].dur + diff).toFixed(assembledShotDurations ? 3 : 2));
-                  }
-
-                  updatedShots = computedShots;
-                  updatedFilm = {
-                    ...parsedFilm,
-                    shots: computedShots,
-                    voiceover: {
-                      src: `videos/${projectId}/${outFilename}`,
-                      volume: 1,
-                      speed: 1,
-                      version: Date.now().toString(),
-                      durationSec: measuredDuration,
-                      voice,
-                      ...(resolvedVcdLanguage ? { language: resolvedVcdLanguage } : {}),
-                    },
-                    audioClips: undefined,
-                  } as Film;
+                  updatedFilm = retimeFilm(
+                    parsedFilm,
+                    { startOffsets: narrated!.segments.map((segment) => segment.startOffset), shotDurations: narrated!.shotDurations, totalSec: measuredDuration },
+                    { src: `videos/${projectId}/${outFilename}`, volume: 1, speed: 1, voice, ...(resolvedVcdLanguage ? { language: resolvedVcdLanguage } : {}) },
+                  );
+                  updatedShots = updatedFilm.shots;
                   // The studio adopts exactly the film written here at its revision, instead of saving it again on a stale one.
                   const written = writeFilm(projectId, updatedFilm, { owner: false, baseRev: stored.rev });
                   updatedFilm = written.film;

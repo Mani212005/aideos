@@ -138,7 +138,11 @@ export interface RepoBaseline {
 // The paths git reports as modified or untracked in the repo, relative to the repo root.
 export function dirtyRepoPaths(repoRoot: string): string[] {
   const r = spawnSyncBounded("git", ["status", "--porcelain", "--untracked-files=all"], { cwd: repoRoot, encoding: "utf8" });
-  if (r.status !== 0) return [];
+  if (r.status !== 0) {
+    const reason = r.error?.message || r.stderr?.trim() || r.signal || "no diagnostic";
+    const exit = r.status === null ? "" : ` (exit ${r.status})`;
+    throw new AllCheckError(`Cannot check repository changes in ${repoRoot}: git status failed${exit}: ${reason}`);
+  }
   return r.stdout
     .split("\n")
     .map((line) => line.slice(3).trim().replace(/^"|"$/g, ""))

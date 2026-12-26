@@ -1,4 +1,4 @@
-# File Description: Nightly heavier render of the Iona fixture film, wide and reel, drawn by the native renderer, with budgets on wall time, peak memory, temp disk and output size; runs on a schedule and on demand, never on pull requests.
+# File Description: Nightly heavier render of the scene fixture film, wide and reel, drawn by the native renderer, with budgets on wall time, peak memory, temp disk and output size; runs on a schedule and on demand, never on pull requests.
 # Inputs and outputs: a cron schedule or a manual run (optional toolchain input), the AIDEOS_TOOLCHAIN repository variable -> a budget table in the job summary and the report as an artifact.
 # Used by: GitHub Actions.
 name: Nightly render budget
@@ -29,8 +29,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
           # The npm download cache serves only the npm path's `npm ci`; the bun path caches node_modules itself.
@@ -39,7 +39,7 @@ jobs:
             package-lock.json
             editor/package-lock.json
       - name: Restore apt cache
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: /home/runner/.apt-cache
           key: apt-cache-nightly-${{ runner.os }}-${{ hashFiles('.github/workflows/nightly.yml') }}
@@ -69,7 +69,7 @@ jobs:
           fi
       - name: Keep the budget report
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: nightly-budget
           path: .ci-artifacts/nightly

@@ -47,7 +47,6 @@ const browserFilmPatterns = [
 const LEGACY_ANY = [
   "backend/**/*.test.ts",
   // Existing test-code exemptions follow the D7 moves; no new code is exempted.
-  "backend/journeys/characters.journey.ts",
   "backend/live/audio.live.ts",
   "backend/agentBridge/{contextBuilder,dispatcher,taskQueue,traceBus,types}.ts",
   "backend/cli.ts",
@@ -78,11 +77,7 @@ const LEGACY_FILM_PATHS = [
   "backend/blocking/render.ts",
   "backend/cli.ts",
   "backend/designCheck/designCheck.ts",
-  "backend/designCheck/stills.ts",
   "backend/designSpec/brief.ts",
-  "backend/designSpec/build.ts",
-  "backend/designSpec/buildRecord.ts",
-  "backend/designSpec/designer.ts",
   "backend/filmAcceptance/store.ts",
   "backend/lessons/cli.ts",
   "backend/lessons/verdict.ts",
@@ -92,7 +87,6 @@ const LEGACY_FILM_PATHS = [
   "backend/mcp/designTools.ts",
   "backend/pictures/commands.ts",
   "backend/pipeline/generatedFiles.ts",
-  "backend/pipeline/run.ts",
   "backend/reelCut/brief.ts",
   "backend/reelCut/build.ts",
   "backend/reelCut/keptLook.ts",

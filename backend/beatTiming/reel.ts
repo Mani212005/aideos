@@ -12,7 +12,8 @@ import { readFilm } from "../pipeline/filmStore";
 import { buildReel, recordReelStatus, type ReelBuildStatus } from "../reelCut/build";
 import { readStoredReel, reelForRender, reelSourceFingerprint, writeReelFilm } from "../reelCut/store";
 import { resolvePackageDir } from "../videoPackageLoader";
-import { applyBeatTiming, setBeatCuts, wantsBeatCuts, withoutBeatTiming } from "./apply";
+import { applyBeatTiming } from "./apply";
+import { setBeatCuts, wantsBeatCuts, withoutBeatTiming } from "./record";
 
 /** Returns the film's Short when it is current, else null. */
 export function readyReel(slug: string): Film | null {
@@ -45,7 +46,7 @@ export function shortAfterSave(slug: string, next: Film): (() => Promise<void>) 
   return inTurn(async () => {
     const now = readStoredReel(slug);
     if (!now || plain(now.film) !== plain(before)) throw new Error("the Short was changed meanwhile and stays as it is");
-    const film = writeReelFilm(slug, await applyBeatTiming(setBeatCuts(withoutBeatTiming(now.film), wantsBeatCuts(next)), "reel"), now.rev);
+    const film = writeReelFilm(slug, await applyBeatTiming(setBeatCuts(withoutBeatTiming(now.film), wantsBeatCuts(next)), "reel"), { baseRev: now.rev });
     recordReelStatus(slug, { ...status, fingerprint: reelSourceFingerprint(slug), at: new Date().toISOString(), measuredSec: deliveryTimeline(film, "reel").totalFrames / film.fps });
   });
 }

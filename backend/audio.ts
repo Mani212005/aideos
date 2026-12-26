@@ -25,6 +25,9 @@ import { buildAtempoFilter, getRetimedAudioFilename } from "../src/dl/audio/reti
 import { assertScriptReadyForSynthesis, detectChapterStartsFromScript, extractSpokenBlocks, hasScreenplayTags, plainTextToTaggedScript } from "./scriptIntake";
 import type { ScriptIssue } from "./screenplayLines";
 import { LEXICON_KEY_MARK, pacedVoiceKey, synthesizeLines } from "./voiceLines";
+import { hearWithBooth, learnTake, linesToRecord, OwnVoiceLinesError, ownNarration, ownVoiceState, type OwnVoicePart } from "./ownVoice";
+import { OWN_RECORDING } from "./voiceOfChoice";
+import { wordsOfTake } from "./audio/voiceBooth/takeWords";
 import { takesVoiceKey, withTakes, type TakeChoice, type TakeSelector, type TakeSynthesizer } from "./narrationTakes";
 import { createTtsBackend, PCM_SAMPLE_RATE, type TtsBackend, type TtsBackendName } from "./tts";
 import type { VcdLanguagePreference } from "./vcdClient";
@@ -531,8 +534,72 @@ export async function verifyAndPublishNarration(
   }
 }
 
+/** Writes the timing files that belong beside a voiceover.wav: the captions and the words. Every narration, whoever speaks it, is written through here. */
+export function writeNarrationTimings(dir: string, words: WordInfo[]): Pick<ProduceAudioResult, "captionsPath" | "captionsVttContent" | "wordsPath" | "words"> {
+  const captionsVttContent = buildCaptionsVtt(words);
+  const captionsPath = path.join(dir, "captions.vtt"), wordsPath = path.join(dir, "voiceover_words.json");
+  fsSync.writeFileSync(captionsPath, captionsVttContent, "utf-8");
+  fsSync.writeFileSync(wordsPath, JSON.stringify({ words }, null, 2), "utf-8");
+  return { captionsPath, captionsVttContent, wordsPath, words };
+}
+
+/**
+ * Makes the owner's recording the narration of a package: voiceover.wav, its word times, captions and narration.json. Throws
+ * OwnVoiceLinesError, with nothing written, when a line of the script is not recorded. The Short's narration goes into reel/. `beforeReplacing` runs once it is certain
+ * that voiceover.wav will change.
+ */
+export function publishOwnNarration(pkgDir: string, texts: readonly string[], beforeReplacing: () => void = () => {}, part: OwnVoicePart = "film"): ProduceAudioResult {
+  const own = ownNarration(pkgDir, texts, part);
+  const dir = part === "short" ? path.join(pkgDir, "reel") : pkgDir;
+  fsSync.mkdirSync(dir, { recursive: true });
+  const voiceoverPath = path.join(dir, "voiceover.wav");
+  const wav = own.wholeTake ? fsSync.readFileSync(path.join(pkgDir, "voice-booth", "takes", own.wholeTake, "master.wav")) : own.wav();
+  if (!fsSync.existsSync(voiceoverPath) || !fsSync.readFileSync(voiceoverPath).equals(wav)) {
+    beforeReplacing();
+    fsSync.writeFileSync(`${voiceoverPath}.own.tmp`, wav);
+    fsSync.renameSync(`${voiceoverPath}.own.tmp`, voiceoverPath);
+  }
+  const result: ProduceAudioResult = {
+    segments: own.segments,
+    shotDurations: own.shotDurations,
+    totalAudioDuration: own.totalSec,
+    voiceoverPath,
+    ...writeNarrationTimings(dir, own.words),
+    ttsBackend: OWN_RECORDING,
+    voice: null,
+    speed: null,
+    pronunciationCheck: {
+      status: "passed", method: "the words recognised in the owner's recording, compared line by line", transcript: null, terms: [], failures: [], lines: own.lines,
+    },
+  };
+  fsSync.writeFileSync(path.join(dir, "narration.json"), JSON.stringify(result, null, 2), "utf8");
+  return result;
+}
+
+/** The narration of a film, or of its Short, that the owner recorded, for these lines; null when another voice speaks it. It never lets another voice take over. */
+export async function keptOwnNarration(pkgDir: string, texts: readonly string[], part: OwnVoicePart = "film"): Promise<ProduceAudioResult | null> {
+  // A Short is spoken by whoever speaks its film, unless the owner recorded it separately.
+  const state = ownVoiceState(pkgDir, part) ?? (part === "short" ? ownVoiceState(pkgDir) : null);
+  if (!state) return null;
+  if (state.state === "untimed") {
+    const heard = await wordsOfTake(path.join(pkgDir, "voice-booth", "takes", state.takeId)).catch((err: unknown) => { throw new Error(untimedOwnVoice(err instanceof Error ? err.message : String(err))); });
+    if (!heard) throw new Error(untimedOwnVoice("no speech recognizer (whisper-cli with a model) was found on this computer"));
+    const { refused } = await learnTake({ pkgDir, takeId: state.takeId, texts, words: heard.words, hearAgain: hearWithBooth() });
+    const missing = linesToRecord(pkgDir, texts);
+    if (missing.length > 0) throw new OwnVoiceLinesError(missing.map((entry) => refused.find(({ line }) => line === entry.line) ?? entry), part);
+  }
+  return publishOwnNarration(pkgDir, texts, undefined, part);
+}
+
+// Says that the owner's recording stays although the film cannot be timed to it.
+function untimedOwnVoice(reason: string): string {
+  return `This film is spoken by your own recording, but its words could not be timed: ${reason}. Your recording was kept and no other voice was used.`;
+}
+
 /**
  * Audio-first synthesis: script in, narration track plus the exact timing spine out.
+ *
+ * A package whose voice is the owner's own recording keeps it: nothing is synthesized, and a line it does not say stops the run.
  *
  * Each narration line is cached under voiceover_lines/ by content fingerprint (backend/voiceLines.ts),
  * so only changed lines are re-recorded.
@@ -561,6 +628,12 @@ export async function produceAudioPipeline(
   }
 
   await fs.mkdir(outDir, { recursive: true });
+
+  const own = await keptOwnNarration(outDir, segmentTexts);
+  if (own) {
+    console.error(`[narration] keeping the owner's recording (${own.totalAudioDuration.toFixed(2)} s, ${own.segments.length} segment(s))`);
+    return own;
+  }
 
   const backend =
     options?.ttsBackendInstance ??
@@ -663,22 +736,12 @@ export async function produceAudioPipeline(
   const shotDurations = deriveShotDurations(assembled.segments, assembled.totalSec);
   const { words: absoluteWords, segments } = narrationWordTimings(assembled.segments);
 
-  const vttContent = buildCaptionsVtt(absoluteWords);
-  const captionsPath = path.join(outDir, "captions.vtt");
-  await fs.writeFile(captionsPath, vttContent, "utf-8");
-
-  const wordsPath = path.join(outDir, "voiceover_words.json");
-  await fs.writeFile(wordsPath, JSON.stringify({ words: absoluteWords }, null, 2), "utf-8");
-
   return {
     segments,
     shotDurations,
     totalAudioDuration: assembled.totalSec,
     voiceoverPath,
-    captionsPath,
-    captionsVttContent: vttContent,
-    words: absoluteWords,
-    wordsPath,
+    ...writeNarrationTimings(outDir, absoluteWords),
     ttsBackend: backend.name,
     voice: backend.voice ?? null,
     speed: backend.speed ?? null,

@@ -8,13 +8,14 @@
  * Used by: npm test.
  */
 
+import { ffmpegHasFilter } from "../assets/ffmpeg";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { getVideosDir } from "../videoPackageLoader";
+import { getVideosDir, resolvePackageDir } from "../videoPackageLoader";
 import { expectFile, formatForReview } from "../testSupport/expectFile";
 import { parseFilm, type Film } from "../../src/dl/schema";
 import { evaluateCriteria, type ReviewInputs } from "./criteria";
@@ -535,7 +536,6 @@ test("source: scene elements that stay and transform across a boundary count as 
   const cleared = readFilmFacts(sceneFilm(false));
   assert.equal(cleared.boundaries[0].kept, 0);
   assert.ok(kept.clipStarts.includes(5), "a clip starting at frame 150 is a cue at 5 s");
-  assert.deepEqual(kept.performanceContacts, [], "SVG-only scene facts have no performance contacts");
 });
 
 test("source: scene camera detects constant-zoom pans from canonical and loose keyframes", () => {
@@ -725,7 +725,7 @@ test("criteria: look plan adherence passes matching scene data and fails measure
   const filmFacts: FilmFacts = {
     filmId: "plan-fixture", kind: "scene", durationSec: 10, fps: 30, shotBoundaries: [5], shotDurations: [5, 5],
     camera: { available: true, kind: "scene-track", moves: [], driftOnly: 0, maxSpeed: 0 },
-    boundaries: [], clipStarts: [], performanceContacts: [], nodeOverlaps: [], voiceoverSec: 10, lookPlan,
+    boundaries: [], clipStarts: [], nodeOverlaps: [], voiceoverSec: 10, lookPlan,
     cameraKeyframes: [1, 6],
     planShots: [
       { id: "shot-1", startSec: 0, endSec: 5, stage: "none", visibleAtStart: ["object"], visibleAtEnd: ["object"], motions: [{ castId: "object", startSec: 1 }] },
@@ -862,15 +862,8 @@ test("criteria: cue timing needs word timings and a lift over chance", () => {
   const aimedResult = byKey(evaluateCriteria(inputs({ film: aimed, narration })), "cue-timing");
   assert.equal(aimedResult.status, "pass");
   assert.equal(aimedResult.metrics.clipStarts, 20);
-  assert.equal(aimedResult.metrics.performanceContacts, 0);
-  assert.match(aimedResult.summary, /20 SVG clip starts and 0 performance contacts/);
+  assert.match(aimedResult.summary, /of 20 SVG clip starts sit within/);
   assert.equal(byKey(evaluateCriteria(inputs({ film: loose, narration })), "cue-timing").status, "fail");
-  const twoPairs = { ...aimed, performanceContacts: [words[20].start, words[20].start] };
-  const twoPairsResult = byKey(evaluateCriteria(inputs({ film: twoPairs, narration })), "cue-timing");
-  assert.equal(twoPairsResult.metrics.clipStarts, 20);
-  assert.equal(twoPairsResult.metrics.performanceContacts, 2);
-  assert.equal(twoPairsResult.metrics.cueEvents, 22);
-  assert.match(twoPairsResult.summary, /20 SVG clip starts and 2 performance contacts/);
 });
 
 // ---- end to end ------------------------------------------------------------------------------------
@@ -881,7 +874,7 @@ function synth(name: string, kind: "stable" | "cleared" | "blank", extra: string
   const boxes = (x: number, enable: string) => [0, 1, 2, 3].map((k) => `drawbox=x=${x + k * 260}:y=${180 + (k % 2) * 300}:w=200:h=200:color=white@1:t=fill:enable='${enable}'`).join(",");
   const stage =
     kind !== "cleared"
-      ? `${boxes(300, kind === "blank" ? "not(between(t,9,12))" : "1")},drawbox=x='300+20*t':y=800:w=120:h=120:color=white:t=fill${kind === "blank" ? ":enable='not(between(t,9,12))'" : ""}`
+      ? `${boxes(300, kind === "blank" ? "not(between(t,9,12))" : "1")}[base];color=c=white:s=120x120:r=10:d=24[box];[base][box]overlay=x='300+20*t':y=800${kind === "blank" ? ":enable='not(between(t,9,12))'" : ""}`
       : `${boxes(100, "lt(mod(t,6),3)")},${boxes(900, "between(mod(t,6),3.4,6)")}`;
   const r = spawnSync("ffmpeg", ["-v", "error", "-y", "-f", "lavfi", "-i", "color=c=0x0a0a0b:s=1920x1080:r=10:d=24", "-f", "lavfi", "-i", "sine=frequency=220:duration=24", "-vf", stage, "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", ...extra, out]);
   assert.equal(r.status, 0, r.stderr?.toString());
@@ -966,7 +959,7 @@ function synthLight(name: string, kind: "stable" | "cleared"): string {
   const boxes = (x: number, enable: string) => [0, 1, 2, 3].map((k) => `drawbox=x=${x + k * 260}:y=${180 + (k % 2) * 300}:w=200:h=200:${ink}:enable='${enable}'`).join(",");
   const stage =
     kind === "stable"
-      ? `drawbox=x=300:y=300:w=700:h=24:${ink},drawbox=x=500:y=520:w=600:h=24:${ink},drawbox=x='300+20*t':y=650:w=60:h=60:${ink}`
+      ? `drawbox=x=300:y=300:w=700:h=24:${ink},drawbox=x=500:y=520:w=600:h=24:${ink}[base];color=c=0x5a5a5a:s=60x60:r=10:d=24[box];[base][box]overlay=x='300+20*t':y=650`
       : `${boxes(100, "lt(mod(t,6),3)")},${boxes(900, "between(mod(t,6),3.4,6)")}`;
   const card = "y=860:h=110:color=0x0a0f1d:t=fill";
   const captions = `drawbox=x=200:w=1520:${card}:enable='lt(mod(t,3),2.6)',drawbox=x=880:w=160:${card}:enable='gte(mod(t,3),2.6)'`;
@@ -1028,7 +1021,13 @@ test("review: findSlugVideo checks package renders/ first and falls back to out/
   }
 });
 
-test("review: burned-in captions at the bottom are read by OCR end to end", { skip: !(HAVE_FFMPEG && HAVE_TESSERACT && FONT) }, async () => {
+const skipCaptionFixture = !HAVE_FFMPEG ? "FFmpeg is missing"
+  : !ffmpegHasFilter("drawtext") ? "This FFmpeg lacks drawtext, required to draw the test captions"
+  : !HAVE_TESSERACT ? "Tesseract is missing"
+  : !FONT ? "No test font installed" : false;
+if (process.env.CI === "true" && skipCaptionFixture) throw new Error(skipCaptionFixture);
+
+test("review: burned-in captions at the bottom are read by OCR end to end", { skip: skipCaptionFixture }, async () => {
   const out = path.join(TMP, "captioned.mp4");
   const text = "the quick brown fox jumps over";
   const r = spawnSync("ffmpeg", ["-v", "error", "-y", "-f", "lavfi", "-i", "color=c=0x0a0a0b:s=1920x1080:r=10:d=12", "-vf", `drawtext=fontfile=${FONT}:text='${text}':fontsize=54:fontcolor=white:x=(w-text_w)/2:y=900`, "-c:v", "libx264", "-pix_fmt", "yuv420p", out]);
@@ -1044,7 +1043,7 @@ test("review: burned-in captions at the bottom are read by OCR end to end", { sk
 });
 
 // Light-style decision (2026-11-28, Phase 1B): a dark caption card on a light paper ground is read, and the gate still fails a missing or faint caption.
-test("review: a dark caption card on a light ground passes end to end; a missing or faint caption still fails", { skip: !(HAVE_FFMPEG && HAVE_TESSERACT && FONT) }, async () => {
+test("review: a dark caption card on a light ground passes end to end; a missing or faint caption still fails", { skip: skipCaptionFixture }, async () => {
   const text = "the quick brown fox jumps over";
   const words = path.join(TMP, "light-cap.txt");
   fs.writeFileSync(words, text);
@@ -1086,4 +1085,37 @@ test("review: a synthetic held end card is excluded from story freezes", async (
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+// The facts of a committed scene film without characters, drawn on the Three stage with one authored camera track.
+function stageCameraMoves(keyframes: Array<[frame: number, x: number]>, viewport: { width: number; height: number }) {
+  const film = parseFilm(JSON.parse(fs.readFileSync(path.join(resolvePackageDir("inset-stage"), "film.json"), "utf8")));
+  const scene = { ...film.scene!, renderer: "three", camera: { keyframes: keyframes.map(([frame, x]) => ({ frame, center: { x, y: 960 }, zoom: 1 })) } } as typeof film.scene;
+  return readFilmFacts({ ...film, scene }, viewport).camera.moves;
+}
+
+test("the stage camera is measured in each output; the same pan is a move in the reel but drift in the long cut", () => {
+  const pan: Array<[number, number]> = [[0, 960], [30, 960], [90, 1020]];
+  assert.equal(stageCameraMoves(pan, { width: 1920, height: 1080 }).length, 0);
+  const reel = stageCameraMoves(pan, { width: 1080, height: 1920 });
+  assert.equal(reel.length, 1);
+  assert.match(reel[0].note, /1080x1920/);
+});
+
+test("a there-and-back stage pan remains one projected camera move in the reel", () => {
+  const reel = stageCameraMoves([[0, 960], [45, 1080], [90, 960]], { width: 1080, height: 1920 });
+  assert.equal(reel.length, 1);
+  assert.ok(reel[0].shiftWidth >= 0.04, `projected excursion was ${reel[0].shiftWidth}`);
+});
+
+test("SVG scene facts do not depend on the reviewed output, apart from stage visibility and the end card", () => {
+  const film = parseFilm(JSON.parse(fs.readFileSync(path.join(resolvePackageDir("inset-stage"), "film.json"), "utf8")));
+  const { endCard: longCard, stageSpans: longSpans, ...long } = readFilmFacts(film, { width: 1920, height: 1080 });
+  const { endCard: reelCard, stageSpans: reelSpans, ...reel } = readFilmFacts(film, { width: 1080, height: 1920 });
+  assert.deepEqual(long, reel);
+  assert.ok(longSpans?.length && reelSpans?.length);
+  const story = (spans: NonNullable<typeof longSpans>) => spans.filter((span) => span.segment === "story");
+  assert.deepEqual(story(longSpans), story(reelSpans));
+  assert.notEqual(longSpans[longSpans.length - 1].to, reelSpans[reelSpans.length - 1].to, "each format carries its own end-card duration");
+  assert.deepEqual([longCard, reelCard].map((card) => (card ? card.endSec - card.startSec : 0)), [6, 3]);
 });

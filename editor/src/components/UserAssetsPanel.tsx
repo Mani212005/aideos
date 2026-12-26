@@ -1,5 +1,5 @@
 /**
- * File Description: The "Your clips" panel of the Edit stage: the owner's own videos and photos stored in this film's package (backend/assets). It shows the switch for sending clip previews to Google with a plain line saying what goes and where, adds a clip by a streamed upload, and shows each clip's card: poster, length, scene cuts, the model-written description and tags, faces seen and the consent note those faces require before the clip can be used. Tagging starts by itself after an upload; the panel polls while any clip is being tagged.
+ * File Description: The "Your clips" panel of the Edit stage: the owner's own videos and photos stored in this film's package (backend/assets). It shows the switch (off by default) for sending a sheet of small stills from each clip to Google Gemini in plain words, adds a clip by a streamed upload, and shows each clip's card: poster, length, scene cuts, the model-written description and tags, faces seen and the consent note those faces require before the clip can be used. Local scene cuts run after an upload; preview descriptions run only after the owner turns the switch on. The panel polls while any clip is being tagged.
  * Inputs and outputs: the film id -> /api/assets/list, /api/assets/previews, /api/assets/upload, /api/assets/tag and /api/assets/consent calls, and the panel UI.
  * Used by: editor/src/screens/EditStage.tsx.
  */
@@ -164,17 +164,17 @@ export function UserAssetsPanel({ filmId }: UserAssetsPanelProps) {
           disabled={!previews || savingSwitch}
           onChange={(next) => void setPreviews(next)}
           label="Gemini previews"
-          title={previews?.allowed ? "Click to stop sending clip previews to Google" : "Click to let aideos send small clip previews to Google"}
+          title={previews?.allowed ? "Click to stop sending a sheet of small stills to Google Gemini" : "Click to let aideos send a sheet of small stills from each clip to Google Gemini"}
           data-testid="previews-switch"
         />
         <p className="mt-1.5 font-sans text-xs leading-snug text-ink-mute" data-testid="previews-line">
           {!previews ? null : previews.allowed ? (
             <>
-              <span className="font-semibold text-ink">Previews go to Google.</span> Up to 12 small stills of each clip (never the video or its sound) go to Google Gemini to describe it. Results stay on this computer; no clip is sent twice.
+              <span className="font-semibold text-ink">On: previews go to Google Gemini.</span> A sheet of small stills from each clip (up to 12 frames, never the video or its sound) is sent to Google Gemini to describe it. Turn this off to stop sending. Results stay on this computer; no clip is sent twice.
             </>
           ) : (
             <>
-              <span className="font-semibold text-ink">Off: nothing is sent to Google.</span> Clips get scene cuts only{previews.source === "unreadable" ? " (the saved setting could not be read, so it counts as off)" : ""}.
+              <span className="font-semibold text-ink">Off: nothing leaves this computer.</span> Clips get scene cuts only. Turn this on to send a sheet of small stills from each clip (up to 12 frames, never the video or its sound) to Google Gemini to describe it{previews.source === "unreadable" ? " (the saved setting could not be read, so it counts as off)" : ""}.
             </>
           )}
         </p>
@@ -256,7 +256,7 @@ function AssetCard({ filmId, asset, job, previewsOn, onTag, onSaveConsent }: Ass
           <span className="min-w-0 flex-1 truncate font-sans text-xs font-semibold text-ink" title={asset.originalName}>
             {asset.originalName}
           </span>
-          <Badge tone={asset.rights.class === "own" || asset.rights.class === "green" ? "success" : asset.rights.class === "blocked" ? "danger" : "quiet"} className="px-1 py-0" title="Rights: only own and green clips can be used">
+          <Badge tone={asset.rights.class === "own" || asset.rights.class === "green" ? "success" : asset.rights.class === "blocked" ? "danger" : "quiet"} className="px-1 py-0" title="Rights: only blocked clips are kept out">
             {asset.rights.class}
           </Badge>
         </div>

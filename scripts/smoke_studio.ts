@@ -136,7 +136,7 @@ async function scrubSaveReload(page: StudioPage, url: string, filmFile: string):
   await page.goto(`${url}#cut`);
   await page.reload();
   await page.waitFor(`document.querySelector('[data-film-preview]')`, "the preview player");
-  await page.waitFor(`document.body.innerText.includes(${JSON.stringify(SLUG)}) || document.querySelector('select, [role=combobox]')`, "the project switcher");
+  await page.waitFor(`document.querySelector('header [title=${JSON.stringify(SLUG)}]')`, "the opened film in the header");
   const { total } = await readFrames(page, fps);
   if (total < fps * 5) problems.push(`the opened film is only ${total} frames; the narrated fixture should be longer`);
   await expectFrame(page, fps, 0, "a freshly opened film starts at frame 0");
@@ -240,7 +240,7 @@ async function main(): Promise<void> {
     await page.waitFor(`location.hash === "#films" && document.querySelector('[data-testid="films-home"]')`, "Films after Explore more");
     // Films reads each film's Check state on open; leaving mid-read logs "Failed to fetch", which the server-error gate flags.
     await page.waitFor(
-      `!!document.querySelector('[data-testid="films-home"] [aria-label=${JSON.stringify(SLUG)}]') && document.querySelector('[data-testid="films-home"] [role="status"]')?.textContent === ""`,
+      `!!document.querySelector('[data-testid="films-home"] [data-film=${JSON.stringify(SLUG)}]') && document.querySelector('[data-testid="films-home"] [role="status"]')?.textContent === ""`,
       "Films to list the smoke film and finish loading film statuses",
     );
     if (!(await page.eval<boolean>(`!!document.querySelector('${RENDERED_SELECTOR}')`))) problems.push("the studio shell did not render (blank page)");

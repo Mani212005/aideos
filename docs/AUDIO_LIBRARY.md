@@ -50,6 +50,10 @@ An option, off by default. With it on, scene cuts and picture changes move to th
 
 ## The Voice Booth: where your voice goes
 
+Open the Booth for a specific film at `?film=<slug>#voice-booth`. Opening it from the Studio puts that link in the address bar. The script shows the film title and format. A Short made on its own uses the full script without a second reading deck.
+
+When word timings are available, Studio Polish keeps the last complete reading of a repeated sentence. Repetitions written in the script stay. The preview lists removed restarts with their original times and words. Choose **Restore** beside a cut to make another take from the raw WAV and saved word timings. The original and the earlier polished take stay unchanged.
+
 The recording step has three ways to move the script, and the page says what each one does with the voice:
 
 - **Follow on this computer** (the default when `whisper-server` and a cached whisper model are installed): the Studio's own machine hears the last 4 seconds of speech. Nothing is saved or sent to the internet for this. The recognizer uses about 740 MB with the small model while the recording step is open, and stops when the take ends or after 60 seconds without use.
@@ -73,4 +77,11 @@ Every Voice Booth take, and "Clean current narration" on a film, runs one chain 
 Install the denoiser once with `aideos voice-setup`. It needs `uv` and 3 GB of free disk, and puts pinned packages and
 checksummed weights in `~/.aideos/voice-enhancer`. Without it the Booth uses FFmpeg for step 4 and says so in the take report.
 
-When you choose "Use for <film>", the captions get the word times heard in the cleaned recording. The film changes only when they are ready.
+When you choose "Use for <film>", the film is timed to your recording at once: captions, scene lengths, and the artwork that follows spoken words. The film changes only when the words of the recording are ready.
+
+Your recording then stays the film's voice. No other voice replaces it, whatever setting a later run has, until you choose that yourself: the Studio's voice button asks first and keeps a copy.
+
+- **You change a line:** the run stops and names it. Record only that line with "Record this line" in the Voice Booth; it is joined into your old recording at the pauses. Leaving out whole sentences needs no new recording.
+- **A line is missing, cut off or said twice:** the film keeps its earlier voice, and the Booth names the lines that still need yours.
+- **You make a Short:** it is cut from the same recording.
+- **A line is not in English:** it cannot be compared with the script, so it is placed by its length and shown as not checked.

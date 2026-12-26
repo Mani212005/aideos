@@ -1,5 +1,5 @@
 /**
- * File Description: The executable contract of slice 2 of the user-assets feature (the rights record and gate): the append-only log chains every change and finds an edit in the middle, only own and green declarations render, declarations that lack what their class needs are refused, the render job refuses a film that uses an asset that is not cleared before any renderer starts and leaves a rights manifest beside the output of one that is, and `aideos assets add --rights` works as a user runs it. The design check cases are in backend/designCheck/designCheck.test.ts. Media is synthetic.
+ * File Description: The executable contract of slice 2 of the user-assets feature (the rights record and gate): the append-only log chains every change and finds an edit in the middle, declarations that lack what their class needs are refused, the render job refuses a film that uses an asset marked as blocked before any renderer starts and leaves a rights manifest beside the output of any other, and `aideos assets add --rights` works as a user runs it. The design check cases are in backend/designCheck/designCheck.test.ts. Media is synthetic.
  * Inputs and outputs: generated packages under the test videos directory, the real CLI -> assertions on log lines, refusals, sidecar files and exit codes.
  * Used by: npm test (found by glob), the CI unit job.
  */
@@ -78,7 +78,7 @@ test("the rights log chains each change, the head line is the state, and an edit
   );
 });
 
-// Captain's decision, user-assets slice 2: green needs its source record, amber is never an asset state, and a bad declaration leaves nothing in the log.
+// Captain's decision, user-assets slice 2: green needs its source record, and a bad declaration leaves nothing in the log.
 test("declarations that lack what their class needs are refused and write nothing", () => {
   const pkg = makeRightsPackage("rights-refusals");
   const asset = addFakeAsset(pkg, "clip");
@@ -87,7 +87,6 @@ test("declarations that lack what their class needs are refused and write nothin
     [{ class: "green", source: { ...GREEN_SOURCE, license: undefined } }, /license: an open-license source needs the licence name/],
     [{ class: "green", source: { ...GREEN_SOURCE, url: "ftp://example.com/x" } }, /green needs the source record/],
     [{ class: "own", source: GREEN_SOURCE }, /a source record belongs only to green material, not to own/],
-    [{ class: "amber" as never }, /"amber" is not a rights class for user assets: amber material needs the owner's yes each time and is never allowed in version 1/],
     [{ class: "public" as never }, /"public" is not a rights class\. Use one of: own, green, unknown, blocked/],
     [{ class: "own", reason: "two\nlines" }, /the reason must be one line/],
   ];
@@ -139,10 +138,11 @@ function stubs(): { calls: string[]; renderer: Renderer; services: Partial<Rende
   };
 }
 
-// Captain's decision, user-assets slice 2: anything that is not own or green never renders, a refused film starts no renderer, a cleared one leaves a rights manifest beside the output.
-test("the render job refuses a film with an uncleared asset before any renderer starts, and writes the manifest for a cleared one", async () => {
+// Owner decision 2026-12-26: material renders without any declaration, only what a person marked as blocked is refused, by name. A refused film starts no renderer, any other leaves a rights manifest beside the output.
+test("the render job refuses a film with a blocked asset before any renderer starts, and writes the manifest for undeclared and declared ones", async () => {
   const pkg = makeRightsPackage("rights-render");
-  const assets = [addFakeAsset(pkg, "own-clip"), addFakeAsset(pkg, "green-clip")];
+  const assets = [addFakeAsset(pkg, "plain-clip"), addFakeAsset(pkg, "green-clip")];
+  declareRights(pkg, assets[1].id, DECLARATIONS.blocked);
   const film = filmUsingAssets("rights-render", assets) as unknown as Film;
   const out = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "aideos-rights-render-")), "film.mp4");
   try {
@@ -150,15 +150,14 @@ test("the render job refuses a film with an uncleared asset before any renderer 
     await assert.rejects(
       createRenderJob({ film, format: "long", outPath: out, profile: "draft" }, refused.renderer, { services: refused.services }).run(),
       (error: Error) => {
-        assert.match(error.message, /^Cannot render video: 2 user assets are not cleared for use/);
-        assert.match(error.message, new RegExp(`Asset ${assets[0].id} \\("own-clip.mp4"\\) is used in shot [a-z0-9-]+ \\(shots\\[0\\]\\.blocks\\[\\d+\\]\\.src\\); videoClips\\[0\\]\\.src but its rights are unknown`));
+        assert.match(error.message, /^Cannot render video: 1 user asset cannot be used\.\n- [^\n]*$/);
+        assert.match(error.message, new RegExp(`Asset ${assets[1].id} \\("green-clip.mp4"\\) is used in videoClips\\[1\\]\\.src but it is marked as blocked \\(a clip from a TV show; set by owner-name on `));
         return true;
       },
     );
     assert.deepEqual(refused.calls, [], "no renderer ran");
     assert.equal(fs.existsSync(out), false);
 
-    declareRights(pkg, assets[0].id, DECLARATIONS.own);
     declareRights(pkg, assets[1].id, DECLARATIONS.green);
     const cleared = stubs();
     await createRenderJob({ film, format: "long", outPath: out, profile: "draft" }, cleared.renderer, { services: cleared.services }).run();
@@ -166,7 +165,7 @@ test("the render job refuses a film with an uncleared asset before any renderer 
     const manifest = JSON.parse(fs.readFileSync(rightsManifestPath(out), "utf8"));
     assert.equal(manifest.schema, "aideos.rights-manifest/1");
     assert.equal(manifest.filmId, "rights-render");
-    assert.deepEqual(manifest.assets.map((a: { id: string; rights: string }) => [a.id, a.rights]).sort(), [[assets[0].id, "own"], [assets[1].id, "green"]].sort());
+    assert.deepEqual(manifest.assets.map((a: { id: string; rights: string }) => [a.id, a.rights]).sort(), [[assets[0].id, "unknown"], [assets[1].id, "green"]].sort());
     const green = manifest.assets.find((a: { id: string }) => a.id === assets[1].id);
     assert.equal(green.credit, "Jane Doe");
     assert.equal(green.sha256, assets[1].sha256);
@@ -241,7 +240,7 @@ test("aideos assets add --rights and aideos assets rights work end to end", () =
     };
     const amber = cli(["assets-add", "demo", clip, "--rights", "amber"]);
     assert.equal(amber.status, 1);
-    assert.match(amber.stderr, /refused: "amber" is not a rights class/);
+    assert.match(amber.stderr, /refused: "amber" is not a rights class\. Use one of: own, green, unknown, blocked/);
     assert.equal(fs.existsSync(path.join(work, "videos", "demo", "assets")), false, "a refused flag adds nothing");
 
     const added = cli(["assets-add", "demo", clip]);

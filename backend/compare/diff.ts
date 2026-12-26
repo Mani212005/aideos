@@ -46,7 +46,6 @@ export const ROW_SPECS: RowSpec[] = [
   { id: "audio.wpm", group: "audio", sameWithin: { abs: 0 } },
 ];
 
-// Finds a metric of a bible by id.
 function findMetric(bible: StudyBible, id: string): Metric | null {
   return bible.metrics.find((m) => m.id === id) ?? null;
 }

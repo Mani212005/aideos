@@ -1,5 +1,5 @@
 /**
- * File Description: The rights gate for user assets. It finds every user asset a film uses (a string that names `assets/<assetId>/...` in the film data, or an id of an asset the film's package holds), looks up each one's rights in the verified rights log, and refuses the film when any asset is not `own` or `green`: unknown, blocked, retired, missing, changed since it was declared, or covered by a damaged log; it also refuses an asset whose previews show faces until the owner's consent note for that exact file is recorded. The refusal names the asset, the shots that use it and the exact reason. A film that uses no user asset is not touched: no package folder is read.
+ * File Description: The rights gate for user assets. It finds every user asset a film uses (a string that names `assets/<assetId>/...` in the film data, or an id of an asset the film's package holds), looks up each one's rights in the rights log, and refuses the film when a person marked an asset `blocked`, when its file cannot be used (missing, retired or changed on disk), or when its previews show faces without the owner's consent note for that exact file. An asset nobody declared anything about renders. The refusal names the asset, the shots that use it and the exact reason. A film that uses no user asset is not touched: no package folder is read.
  * Inputs and outputs: a film (parsed or raw JSON) -> the assets it uses, each with its rights, and the refusals (empty when the film may render).
  * Used by: backend/designCheck/designCheck.ts (the `rights` rule), backend/renderJob.ts (before any renderer starts), backend/assets/rightsOutputs.ts, the rights tests.
  */
@@ -10,7 +10,7 @@ import path from "node:path";
 import { isSafeId } from "../studioRequest";
 import { resolvePackageDir } from "../videoPackageLoader";
 import { assetFiles, type AssetRecord } from "./schema";
-import { headEntry, readRightsLog, rendersRights, type RightsClass, type RightsEntry, type RightsLog } from "./rights";
+import { headEntry, readRightsLog, type RightsClass, type RightsEntry, type RightsLog } from "./rights";
 import { readAsset } from "./store";
 import { currentVision, needsFacesConsent } from "./vision";
 
@@ -31,7 +31,7 @@ export interface AssetUse {
 }
 
 /** Why a film may not use an asset. */
-export type RightsRefusalKind = "unknown" | "blocked" | "retired" | "missing" | "changed" | "log-damaged" | "faces-consent";
+export type RightsRefusalKind = "blocked" | "retired" | "missing" | "changed" | "faces-consent";
 
 /** One asset a film uses, with what the rights log says about it. */
 export interface AssessedAsset {
@@ -39,9 +39,9 @@ export interface AssessedAsset {
   slug: string;
   /** Null when the package has no such asset. */
   record: AssetRecord | null;
-  /** The rights state the log gives it (`unknown` when nothing was declared). */
+  /** The rights state it has (`unknown` when nothing was declared). */
   state: RightsClass;
-  /** The log line that gave it that state, or null. */
+  /** The log line that gave it that state, or null when nothing was declared or the log cannot be read. */
   entry: RightsEntry | null;
   uses: AssetUse[];
   /** The reason it may not render, or null when it may. */
@@ -141,7 +141,7 @@ function placesOf(uses: readonly AssetUse[]): string {
   return [...new Set(places)].join("; ");
 }
 
-/** Decides whether one asset may render, from its record and the verified log. */
+/** Decides whether one asset may render, from its record, its file and the rights log. */
 function assessAsset(slug: string, assetId: string, uses: AssetUse[], logs: Map<string, RightsLog>): AssessedAsset {
   const places = placesOf(uses);
   const refuse = (kind: RightsRefusalKind, message: string, base: Partial<AssessedAsset> = {}): AssessedAsset => ({
@@ -151,7 +151,7 @@ function assessAsset(slug: string, assetId: string, uses: AssetUse[], logs: Map<
   try {
     pkg = resolvePackageDir(slug);
   } catch {
-    return refuse("missing", `Asset ${assetId} is used in ${places} but "${slug}" is not a film package, so it has no rights record. Take the asset out of the film.`);
+    return refuse("missing", `Asset ${assetId} is used in ${places} but "${slug}" is not a film package. Take the asset out of the film.`);
   }
   let record: AssetRecord | null;
   try {
@@ -159,27 +159,19 @@ function assessAsset(slug: string, assetId: string, uses: AssetUse[], logs: Map<
   } catch (error) {
     return refuse("missing", `Asset ${assetId} is used in ${places} but its record cannot be read (${error instanceof Error ? error.message : String(error)}). Take the asset out of the film or restore its asset.json.`);
   }
-  if (!record) return refuse("missing", `Asset ${assetId} is used in ${places} but film "${slug}" holds no such asset, so it has no rights record. Add the file with aideos assets add ${slug} <file> or take it out of the film.`);
+  if (!record) return refuse("missing", `Asset ${assetId} is used in ${places} but film "${slug}" holds no such asset. Add the file with aideos assets add ${slug} <file> or take it out of the film.`);
   const name = `${assetId} ("${record.originalName}")`;
   if (!logs.has(slug)) logs.set(slug, readRightsLog(pkg));
   const log = logs.get(slug) as RightsLog;
-  const base = { record };
-  if (log.problem) return refuse("log-damaged", `Asset ${name} is used in ${places} but the rights log of film "${slug}" is damaged (${log.problem}), so no asset of this film can be cleared. Restore assets/rights-log.jsonl from a copy.`, base);
-  const entry = headEntry(log.entries, assetId);
-  const state: RightsClass = entry?.class ?? "unknown";
-  const withRights = { ...base, state, entry };
-  // The log decides. A copy in asset.json that claims more than the log gives is named, so it is not mistaken for a clearance.
-  const claim = record.rights.class !== state && rendersRights(record.rights.class) ? ` (asset.json says ${record.rights.class}, but only the rights log counts)` : "";
-  if (record.retired) return refuse("retired", `Asset ${name} is used in ${places} but it is retired (taken out of use). Take it out of the film.`, withRights);
-  if (!entry || state === "unknown") {
-    return refuse("unknown", `Asset ${name} is used in ${places} but its rights are unknown${claim}: nothing declares it as your own material or as green-listed licensed material, and only those render. Declare it with: aideos assets rights ${slug} ${assetId} --rights own (or --rights green with --basis, --license, --credit and --url), or take it out of the film.`, withRights);
-  }
+  // The log decides. The copy in asset.json is read only when the log cannot answer, so a damaged or lost log never turns a block into a pass.
+  const entry = log.problem ? null : headEntry(log.entries, assetId);
+  const state: RightsClass = entry?.class ?? (record.rights.class === "blocked" ? "blocked" : "unknown");
+  const withRights = { record, state, entry };
   if (state === "blocked") {
-    return refuse("blocked", `Asset ${name} is used in ${places} but its rights are blocked${claim} (${entry.reason}; set by ${entry.by} on ${entry.at.slice(0, 10)}). Blocked material never renders. Take it out of the film.`, withRights);
+    const who = entry ? ` (${entry.reason}; set by ${entry.by} on ${entry.at.slice(0, 10)})` : "";
+    return refuse("blocked", `Asset ${name} is used in ${places} but it is marked as blocked${who}. Blocked material never renders. Take it out of the film, or lift the block with: aideos assets rights ${slug} ${assetId} --rights unknown`, withRights);
   }
-  if (entry.sha256 !== record.sha256) {
-    return refuse("changed", `Asset ${name} is used in ${places} but its rights were declared for a different file (sha256 ${entry.sha256.slice(0, 12)}, the asset is ${record.sha256.slice(0, 12)}). Declare the rights again with aideos assets rights ${slug} ${assetId}.`, withRights);
-  }
+  if (record.retired) return refuse("retired", `Asset ${name} is used in ${places} but it is retired (taken out of use). Take it out of the film.`, withRights);
   const files = assetFiles(assetId, record.extension, record.kind);
   const master = path.join(pkg, files.master);
   let masterSha: string | null = null;
@@ -189,7 +181,7 @@ function assessAsset(slug: string, assetId: string, uses: AssetUse[], logs: Map<
     masterSha = null;
   }
   if (masterSha !== record.master.sha256) {
-    return refuse("changed", `Asset ${name} is used in ${places} but its working copy ${files.master} ${masterSha === null ? "is missing" : "differs from the sha256 in its record"}, so the file that would render is not the file that was cleared. Add the original again or take it out of the film.`, withRights);
+    return refuse("changed", `Asset ${name} is used in ${places} but its working copy ${files.master} ${masterSha === null ? "is missing" : "differs from the sha256 in its record"}, so the file that would render is not the one that was added. Add the original again or take it out of the film.`, withRights);
   }
   if (needsFacesConsent(record)) {
     const faces = currentVision(record)?.faces ?? 0;
@@ -224,7 +216,7 @@ export function assertFilmRights(film: unknown): RightsAssessment {
   const assessment = assessFilmRights(film);
   if (assessment.refusals.length > 0) {
     const many = assessment.refusals.length;
-    throw new Error(`Cannot render video: ${many} user asset${many === 1 ? " is" : "s are"} not cleared for use (only own and green-listed material renders).\n${assessment.refusals.map((line) => `- ${line}`).join("\n")}`);
+    throw new Error(`Cannot render video: ${many} user asset${many === 1 ? "" : "s"} cannot be used.\n${assessment.refusals.map((line) => `- ${line}`).join("\n")}`);
   }
   return assessment;
 }

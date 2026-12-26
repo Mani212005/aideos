@@ -14,6 +14,7 @@ import assert from "node:assert/strict";
 import fs from "fs";
 import os from "os";
 import path from "path";
+import { analyseAudio } from "./render";
 import { parseClaudeScript } from "../scriptIntake";
 import { compileFilmFromScreenplayAsync, flattenScreenplay } from "./design";
 import { buildFootagePrompt, deliveredOutputWarnings } from "./run";
@@ -28,6 +29,7 @@ import {
   restoreActiveFilmSource,
   VIDEOS_DIR,
   FILMS_DIR,
+  undoFilm,
 } from "./filmStore";
 import { writeFixtureFilm as writeFilm } from "../testSupport/writeFixtureFilm";
 import { buildTimeline, totalFrames } from "../../src/dl/camera";
@@ -35,6 +37,9 @@ import { parseFilm } from "../../src/dl/schema";
 import { buildCaptionsVtt, splitScriptIntoSegments, type ProduceAudioResult, type SegmentAudioInfo, type WordInfo } from "../audio";
 import { deriveShotDurations, distributeWordTimings, encodeWav, type AssembledSegment } from "../pcm";
 import { PCM_SAMPLE_RATE } from "../tts";
+import { applyEditProgram } from "../editPlanner/interpreter";
+import { editProgramSchema } from "../editPlanner/schema";
+import { convertFilmToLayeredFilm, convertLayeredFilmToFilm } from "../../src/dl/convertFilm";
 import type { LookPlan } from "../lookPlan/schema";
 import { buildDesign, readCheckedLookPlan } from "../designSpec/build";
 import { generationCaller } from "../aideosConfig";
@@ -86,6 +91,17 @@ function spine(durations: number[], gapSec = 0.2): { segments: SegmentAudioInfo[
   });
   return { segments, shotDurations };
 }
+
+test("analyseAudio never reports zero for a clipped signal when FFmpeg omits the count", (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "aideos-clipping-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, "clipped.wav");
+  const samples = Float32Array.from({ length: PCM_SAMPLE_RATE }, (_, i) => 4 * Math.sin(i / 10));
+  fs.writeFileSync(file, encodeWav(samples, PCM_SAMPLE_RATE));
+  const audio = analyseAudio(file);
+  assert.ok(audio.peakDb > -0.5);
+  assert.ok(audio.clippedSamples === null || audio.clippedSamples > 0);
+});
 
 test("flattenScreenplay: yields one beat per narration line, in document order", () => {
   const beats = flattenScreenplay(parseClaudeScript(SCRIPT));
@@ -765,6 +781,128 @@ test("runProduction: default needs_look has exact next steps and resumes an exte
     for (const stage of ["intake", "narrate", "look", "design", "broll", "assemble"]) {
       assert.ok(unchanged.some((e) => e.stage === stage && e.status === "skipped"), `${stage} should be cached`);
     }
+  } finally { cleanProbe(slug); }
+});
+
+test("runProduction: a rerun keeps an edit the owner saved before it started and one saved while it works", async () => {
+  const slug = `probe-rerun-edit-${Date.now().toString(36)}`;
+  try {
+    const request = inlineRequest(slug);
+    await runProduction(request);
+    writeProbeDesign(slug);
+    await runProduction(request);
+    const lastShot = readFilm(slug)!.shots.length - 1;
+    writeFilm(slug, { ...readFilm(slug)!, title: "Saved before the rerun" }, { owner: true });
+
+    let saved = false;
+    // The save lands after the stage has begun and before the new film is written.
+    const rerun = await runProduction({ ...request, force: ["design"] }, (event) => {
+      if (saved || event.stage !== "design" || event.message !== "design started") return;
+      saved = true;
+      queueMicrotask(() => {
+        const film = readFilm(slug)!;
+        writeFilm(slug, { ...film, shots: film.shots.map((shot, i) => (i === lastShot ? { ...shot, scriptText: "Saved during the rerun." } : shot)) }, { owner: true });
+      });
+    });
+    assert.ok(saved, "the design stage must really run again");
+    assert.equal(rerun.stoppedAfter, "assemble", JSON.stringify(rerun.warnings));
+    const film = readFilm(slug)!;
+    assert.equal(film.title, "Saved before the rerun");
+    assert.equal(film.shots[lastShot].scriptText, "Saved during the rerun.");
+    assert.ok(film.scene, "the design is in the film as well");
+  } finally { cleanProbe(slug); }
+});
+
+test("runProduction: a rerun of a film with chosen music that was cut in the Studio keeps the cut and does not take its own measurements for an edit", async () => {
+  const slug = `probe-rerun-music-${Date.now().toString(36)}`;
+  try {
+    const request = inlineRequest(slug);
+    await runProduction(request);
+    writeProbeDesign(slug);
+    await runProduction(request);
+    // Chosen music, and no record of edits, as in a film made before AIDeos kept one.
+    const { defaultScore: _generated, ...chosen } = readFilm(slug)!.soundtrack!;
+    writeFilm(slug, { ...readFilm(slug)!, soundtrack: { ...chosen, mix: { ...chosen.mix, duckDb: -26 } } }, { owner: true });
+    fs.rmSync(path.join(VIDEOS_DIR, slug, "design/unedited-film.json"));
+    const film = readFilm(slug)!;
+    const cut = applyEditProgram(convertFilmToLayeredFilm(film), editProgramSchema.parse([{ op: "trim_range", fromSec: 0.5, toSec: 1 }]));
+    assert.deepEqual(cut.rejected, []);
+    const owners = writeFilm(slug, convertLayeredFilmToFilm(cut.film, film), { owner: true });
+    assert.notEqual(owners.soundtrack!.speechSource, film.soundtrack!.speechSource, "the cut must change what is measured");
+
+    await runProduction({ ...request, force: ["look"], stopAfter: "look" });
+    const after = readFilm(slug)!;
+    assert.deepEqual(after.shots.map(({ id, dur }) => ({ id, dur })), owners.shots.map(({ id, dur }) => ({ id, dur })));
+    assert.deepEqual(after.soundtrack!.sections, owners.soundtrack!.sections);
+    assert.equal(after.soundtrack!.mix.duckDb, -26);
+  } finally { cleanProbe(slug); }
+});
+
+// The repair of #530 and the one of #500 meet in one write: how the effects of a finished film play is not an edit, and it stays like one.
+test("Design build: a finished film keeps its edited title and the way its effects play through a Studio save and a rebuild", async () => {
+  const slug = `probe-rebuild-effects-${Date.now().toString(36)}`;
+  try {
+    const request = inlineRequest(slug);
+    await runProduction(request);
+    writeProbeDesign(slug);
+    await runProduction(request);
+    // The film as it was finished in November: a quieter effect, the library of that time, and nothing recorded about how effects play.
+    const { defaultScore: _generated, ...soundtrack } = readFilm(slug)!.soundtrack!;
+    const { effectCutsFrom: _cuts, effectStart: _start, ...mix } = soundtrack.mix;
+    assert.ok(soundtrack.sfx.length > 0);
+    const finished = { ...readFilm(slug)!, soundtrack: { ...soundtrack, mix, library: "a37ddc389417ed7f6e672c02e4f0557f4aba7876c7be8382384b5053650b7c16",
+      sfx: soundtrack.sfx.map(({ generated: _mark, ...effect }) => ({ ...effect, gainDb: -20 })) } };
+    undoFilm(slug, { text: JSON.stringify(finished, null, 2), handEdited: false }, readStoredFilm(slug)!.rev);
+    // Reads how the effects of the film on disk play.
+    const rules = () => { const now = readFilm(slug)!.soundtrack!.mix; return [now.effectCutsFrom, now.effectStart]; };
+    assert.deepEqual(rules(), [undefined, undefined]);
+
+    writeFilm(slug, { ...readFilm(slug)!, title: "The owner's title" }, { owner: true });
+    assert.deepEqual(rules(), ["request", "file"], "a save must keep the sound the film was finished with");
+
+    const status = buildDesign(slug);
+    assert.equal(status.state, "passed", JSON.stringify(status.errors));
+    const after = readFilm(slug)!;
+    assert.equal(after.title, "The owner's title");
+    assert.ok(after.soundtrack!.sfx.every(({ gainDb }) => gainDb === -20));
+    assert.deepEqual(rules(), ["request", "file"], "a rebuild must keep the sound the film was finished with");
+  } finally { cleanProbe(slug); }
+});
+
+test("runProduction: a film whose folder was deleted is made anew under the same name", async () => {
+  const slug = `probe-rerun-deleted-${Date.now().toString(36)}`;
+  try {
+    const request = inlineRequest(slug);
+    await runProduction(request);
+    writeProbeDesign(slug);
+    await runProduction(request);
+    writeFilm(slug, { ...readFilm(slug)!, title: "The title of the deleted film" }, { owner: true });
+    // The generated copy of a film lies outside its folder, so it outlives the film.
+    fs.rmSync(path.join(VIDEOS_DIR, slug), { recursive: true });
+    assert.ok(fs.existsSync(path.join(FILMS_DIR, `${slug}.ts`)));
+
+    const again = await runProduction(request);
+    assert.equal(again.status, "needs_look", JSON.stringify(again.warnings));
+    const film = JSON.parse(fs.readFileSync(path.join(VIDEOS_DIR, slug, "film.json"), "utf8")) as { title: string };
+    assert.notEqual(film.title, "The title of the deleted film", "a deleted film is gone, with what was edited in it");
+    assert.doesNotMatch(JSON.stringify(again.warnings), /before AIDeos kept a record/);
+  } finally { cleanProbe(slug); }
+});
+
+test("runProduction: a new script that changes the line the owner edited stops the run and leaves the film alone", async () => {
+  const slug = `probe-rerun-clash-${Date.now().toString(36)}`;
+  try {
+    const request = inlineRequest(slug);
+    await runProduction(request);
+    writeProbeDesign(slug);
+    await runProduction(request);
+    const film = readFilm(slug)!, line = film.shots[0].scriptText!;
+    writeFilm(slug, { ...film, shots: film.shots.map((shot, i) => (i === 0 ? { ...shot, scriptText: "The owner's line." } : shot)) }, { owner: true });
+    const file = path.join(VIDEOS_DIR, slug, "film.json"), before = fs.readFileSync(file, "utf8");
+    const script = request.script!.replace(line, `${line} And one more sentence.`);
+    assert.notEqual(script, request.script);
+    await assert.rejects(runProduction({ ...request, script }), /edited since.*\n.*The owner's line/);
+    assert.equal(fs.readFileSync(file, "utf8"), before);
   } finally { cleanProbe(slug); }
 });
 

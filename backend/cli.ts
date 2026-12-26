@@ -1,5 +1,5 @@
 /**
- * File Description: Command-line interface for producing, directing, look planning, designing (including the illustrated stage's picture cache), reviewing, rendering Aideos films, adding user assets and checking characters.
+ * File Description: Command-line interface for producing, directing, look planning, designing (including the illustrated stage's picture cache), reviewing, rendering Aideos films and adding user assets.
  * Every authoring command (produce, film, direct) needs the owner's approved channel, style recipe and music first;
  * `aideos approval` proposes and confirms them.
  * Inputs and outputs: CLI arguments and subcommands -> runs production pipeline, review, or inspection commands.
@@ -693,10 +693,10 @@ target
       const { prepareDefaultSoundtrack } = await import("./defaultSoundtrack");
       const { changeFilm, readFilm } = await import("./pipeline/filmStore");
       if (readFilm(film)) {
-        const scored = await changeFilm(film, (current) => prepareDefaultSoundtrack(current, "long"), { owner: false });
-        // Music, sound effects and the end card are compulsory: say now, not at render time, when the film is not deliverable.
-        const { deliveryGaps } = await import("./deliveryGate");
-        const gaps = deliveryGaps(scored, "long");
+        const scored = await changeFilm(film, (current) => prepareDefaultSoundtrack(current, "long"), { owner: false, generated: true });
+        // Say now, not at render time, what delivery would refuse the film for.
+        const { undeliverable } = await import("./deliveryGround");
+        const gaps = (scored.production?.formats ?? (["long", "reel"] as const)).flatMap((format) => undeliverable(scored, format));
         if (gaps.length > 0) {
           console.error(`Warning: the film was written but is not deliverable yet, and delivery will refuse it:\n${gaps.map((gap) => `  - ${gap.message}`).join("\n")}`);
         }
@@ -815,7 +815,6 @@ export const COMMAND_GROUPS: readonly CommandGroupEntry[] = [
     commands: ["all-check", ...ALL_CHECK_SUBCOMMANDS.map((sub) => `all-check-${sub}`)],
     load: async () => (await import("./allCheck/cli")).registerAllCheckCommands,
   },
-  { id: "character", commands: ["character"], load: async () => (await import("./characters/commands")).registerCharacterCommands },
   { id: "audio", commands: ["audio"], load: async () => (await import("./audioLibrary/cli")).registerAudioCommands },
   { id: "beat", commands: ["beat"], load: async () => (await import("./beatTiming/cli")).registerBeatCommand },
   { id: "voice", commands: ["voice-clean", "voice-words", "voice-setup", "voice-polish"], load: async () => (await import("./audio/voiceBooth/cli")).registerVoicePolish },

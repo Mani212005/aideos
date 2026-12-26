@@ -4,7 +4,8 @@
  * Used by: backend/cinema/runner.ts, backend/cinema/cli.ts, backend/cinema/cinema.test.ts.
  */
 
-import { spawn } from "node:child_process";
+import { spawn, type ChildProcessByStdio } from "node:child_process";
+import type { Readable, Writable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import crypto from "node:crypto";
 import fs from "node:fs";
@@ -152,6 +153,72 @@ function parseStageStderr(stderrText: string): { shaderCompileMs: number; atlasU
   return { shaderCompileMs, atlasUploadMs, frameMs };
 }
 
+// The metrics of one Metal render: the binary's compile cost, the stage's own timings from its stderr and the render's wall time.
+function metalMetrics(bin: MetalBinaryInfo, stderrText: string, frameCount: number, totalRenderMs: number): RenderStageMetrics {
+  const parsed = parseStageStderr(stderrText);
+  return {
+    backend: "metal",
+    rendererVersion: bin.version,
+    binaryCompiled: bin.compiled,
+    coldCompileMs: Number(bin.compileMs.toFixed(3)),
+    shaderCompileMs: parsed.shaderCompileMs,
+    atlasUploadMs: parsed.atlasUploadMs,
+    frameCount,
+    totalRenderMs: Number(totalRenderMs.toFixed(3)),
+    exportFps: totalRenderMs > 0 ? Number(((frameCount * 1000) / totalRenderMs).toFixed(2)) : 0,
+    frameMs: parsed.frameMs,
+    warmSeekP50Ms: percentile(parsed.frameMs, 0.5),
+    warmSeekP95Ms: percentile(parsed.frameMs, 0.95),
+  };
+}
+
+// Starts ffmpeg reading raw RGBA frames on stdin plus the WAV, encoding an H.264/AAC MP4; the caller wires its events.
+function spawnMp4Encoder(width: number, height: number, fps: number, audioWavPath: string, outMp4Path: string): ChildProcessByStdio<Writable, null, Readable> {
+  return spawn(
+    "ffmpeg",
+    [
+      "-y",
+      "-f",
+      "rawvideo",
+      "-pix_fmt",
+      "rgba",
+      "-s",
+      `${width}x${height}`,
+      "-r",
+      String(fps),
+      "-i",
+      "pipe:0",
+      "-i",
+      audioWavPath,
+      "-map",
+      "0:v:0",
+      "-map",
+      "1:a:0",
+      "-c:v",
+      "libx264",
+      "-preset",
+      "medium",
+      "-crf",
+      "18",
+      "-pix_fmt",
+      "yuv420p",
+      "-c:a",
+      "aac",
+      "-b:a",
+      "192k",
+      "-ar",
+      "48000",
+      "-ac",
+      "2",
+      "-shortest",
+      "-movflags",
+      "+faststart",
+      outMp4Path,
+    ],
+    { stdio: ["pipe", "ignore", "pipe"] },
+  );
+}
+
 // Generate only the next requested software frame so long encodes respect FFmpeg backpressure.
 function softwareFrames(frames: readonly PackedFrame[], options: RenderStageOptions) {
   const t0 = performance.now();
@@ -252,25 +319,7 @@ export async function renderFrames(
       for (let i = 0; i < frames.length; i++) {
         rgbaFrames.push(Buffer.from(combined.subarray(i * frameBytes, (i + 1) * frameBytes)));
       }
-      const totalRenderMs = performance.now() - tStart;
-      const parsed = parseStageStderr(stderrText);
-      resolve({
-        rgbaFrames,
-        metrics: {
-          backend: "metal",
-          rendererVersion: bin.version,
-          binaryCompiled: bin.compiled,
-          coldCompileMs: Number(bin.compileMs.toFixed(3)),
-          shaderCompileMs: parsed.shaderCompileMs,
-          atlasUploadMs: parsed.atlasUploadMs,
-          frameCount: frames.length,
-          totalRenderMs: Number(totalRenderMs.toFixed(3)),
-          exportFps: totalRenderMs > 0 ? Number(((frames.length * 1000) / totalRenderMs).toFixed(2)) : 0,
-          frameMs: parsed.frameMs,
-          warmSeekP50Ms: percentile(parsed.frameMs, 0.5),
-          warmSeekP95Ms: percentile(parsed.frameMs, 0.95),
-        },
-      });
+      resolve({ rgbaFrames, metrics: metalMetrics(bin, stderrText, frames.length, performance.now() - tStart) });
     });
 
     for (const f of frames) {
@@ -319,49 +368,7 @@ export async function renderFramesToMp4(
       { stdio: ["pipe", "pipe", "pipe"] },
     );
 
-    const ffProc = spawn(
-      "ffmpeg",
-      [
-        "-y",
-        "-f",
-        "rawvideo",
-        "-pix_fmt",
-        "rgba",
-        "-s",
-        `${options.width}x${options.height}`,
-        "-r",
-        String(options.fps),
-        "-i",
-        "pipe:0",
-        "-i",
-        audioWavPath,
-        "-map",
-        "0:v:0",
-        "-map",
-        "1:a:0",
-        "-c:v",
-        "libx264",
-        "-preset",
-        "medium",
-        "-crf",
-        "18",
-        "-pix_fmt",
-        "yuv420p",
-        "-c:a",
-        "aac",
-        "-b:a",
-        "192k",
-        "-ar",
-        "48000",
-        "-ac",
-        "2",
-        "-shortest",
-        "-movflags",
-        "+faststart",
-        outMp4Path,
-      ],
-      { stdio: ["pipe", "ignore", "pipe"] },
-    );
+    const ffProc = spawnMp4Encoder(options.width, options.height, options.fps, audioWavPath, outMp4Path);
 
     let stageStderr = "";
     let ffStderr = "";
@@ -388,22 +395,7 @@ export async function renderFramesToMp4(
         return;
       }
       settled = true;
-      const totalRenderMs = performance.now() - tStart;
-      const parsed = parseStageStderr(stageStderr);
-      resolve({
-        backend: "metal",
-        rendererVersion: bin.version,
-        binaryCompiled: bin.compiled,
-        coldCompileMs: Number(bin.compileMs.toFixed(3)),
-        shaderCompileMs: parsed.shaderCompileMs,
-        atlasUploadMs: parsed.atlasUploadMs,
-        frameCount: frames.length,
-        totalRenderMs: Number(totalRenderMs.toFixed(3)),
-        exportFps: totalRenderMs > 0 ? Number(((frames.length * 1000) / totalRenderMs).toFixed(2)) : 0,
-        frameMs: parsed.frameMs,
-        warmSeekP50Ms: percentile(parsed.frameMs, 0.5),
-        warmSeekP95Ms: percentile(parsed.frameMs, 0.95),
-      });
+      resolve(metalMetrics(bin, stageStderr, frames.length, performance.now() - tStart));
     };
 
     stageProc.stdout.pipe(ffProc.stdin);
@@ -448,49 +440,7 @@ function encodeRgbaStreamToMp4(
   fps: number,
 ): Promise<void> {
   return new Promise((resolve, reject) => {
-    const ff = spawn(
-      "ffmpeg",
-      [
-        "-y",
-        "-f",
-        "rawvideo",
-        "-pix_fmt",
-        "rgba",
-        "-s",
-        `${width}x${height}`,
-        "-r",
-        String(fps),
-        "-i",
-        "pipe:0",
-        "-i",
-        audioWavPath,
-        "-map",
-        "0:v:0",
-        "-map",
-        "1:a:0",
-        "-c:v",
-        "libx264",
-        "-preset",
-        "medium",
-        "-crf",
-        "18",
-        "-pix_fmt",
-        "yuv420p",
-        "-c:a",
-        "aac",
-        "-b:a",
-        "192k",
-        "-ar",
-        "48000",
-        "-ac",
-        "2",
-        "-shortest",
-        "-movflags",
-        "+faststart",
-        outMp4Path,
-      ],
-      { stdio: ["pipe", "ignore", "pipe"] },
-    );
+    const ff = spawnMp4Encoder(width, height, fps, audioWavPath, outMp4Path);
 
     let stderr = "";
     ff.stderr.on("data", (c: Buffer) => {

@@ -1,7 +1,7 @@
 /**
  * File Description: The editor's film preview, drawn by the native renderer. It opens a native preview session of the film as the editor shows it (re-opened, debounced, after every edit), draws the controller's current frame on a canvas (the exact lossless frame when paused or scrubbed, the export's own pixels; parallel JPEG frames prefetched ahead of the clock while playing), plays the session's mixed soundtrack through the controller's Web Audio graph, and lays the drawn caption cards out as invisible composition-pixel boxes for the caption object. A film the native renderer cannot draw yet shows a clear "cannot be previewed natively yet" state with the reasons, never another renderer.
  * Inputs and outputs: a PreviewController, a film and a format (plus loop range, controls and test visibility) -> the whole picture as large as the space allows, play controls under it and as wide as it, the soundtrack element and status messages.
- * Used by: editor/src/screens/EditStage.tsx, editor/src/components/LookAsk.tsx, editor/src/components/ReelPanel.tsx, editor/journeys/player.tsx.
+ * Used by: editor/src/screens/EditStage.tsx, editor/src/components/LookScene.tsx, editor/src/components/ReelPanel.tsx, editor/journeys/player.tsx.
  */
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
@@ -61,7 +61,7 @@ export interface FilmPreviewCanvasProps {
   /** Changing it stages the film again even when nothing changed (the Refresh preview button). */
   refreshKey?: string | number;
   /** Hides one stage object (journey checks only); each new object redraws the frame, even when equal by value. */
-  visibility?: { character?: string; prop?: string };
+  visibility?: { prop?: string };
   /** Overlays Shorts / Reels platform HUD exclusion zones on top of the active preview frame. */
   showHudOverlay?: boolean;
   /** Drawn over the picture, exactly as large as it. */

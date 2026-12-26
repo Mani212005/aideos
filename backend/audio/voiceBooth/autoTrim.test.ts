@@ -179,3 +179,24 @@ test("immediate one to four word restarts drop earlier takes and keep the final 
   assert.equal(report.removedRetakes, 2);
   assert.equal(report.keptSegments[0].start, 2.75);
 });
+
+test("Booth polish keeps the last complete sentence after five restarts without changing the recording", (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "booth-restarts-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const input = path.join(dir, "raw.wav");
+  const sentence = "We can see the entire sky.";
+  const transcript = Array.from({ length: 6 }, (_, take) => sentence.split(" ").map((word, i) => ({
+    word, start: take * 2 + i / 3, end: take * 2 + (i + 1) / 3,
+  }))).flat();
+  const voice = Float32Array.from({ length: 12 * RATE }, (_, i) =>
+    0.2 * Math.sin(2 * Math.PI * (180 + 10 * Math.floor(i / (2 * RATE))) * i / RATE));
+  const original = encodeWav(voice, RATE);
+  fs.writeFileSync(input, original);
+  const report = autoTrim(input, path.join(dir, "master.wav"), { transcript, expectedLines: [sentence] });
+  assert.equal(report.removedRetakes, 5);
+  assert.equal(report.keptSegments[0].start, 10);
+  assert.equal(report.retakeCuts?.[2].text, sentence);
+  const restored = autoTrim(input, path.join(dir, "restored.wav"), { transcript, expectedLines: [sentence], restoredStarts: [4] });
+  assert.deepEqual(restored.keptSegments.map(({ start, end }) => [start, end]), [[4, 6], [10, 12]]);
+  assert.deepEqual(fs.readFileSync(input), original);
+});

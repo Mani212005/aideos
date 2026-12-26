@@ -5,7 +5,7 @@
  * such as "vcd:voice_abc:auto", "kokoro:af_heart" or "aura-asteria-en") to say whether it is the voice
  * of choice. It stays pure (no Node imports) so the design check and any test can use it.
  * Inputs and outputs: a recorded ttsBackend string and an environment -> a narrator kind, a yes or no, or a design finding message.
- * Used by: backend/designCheck/designCheck.ts, backend/voiceOfChoice.test.ts.
+ * Used by: backend/designCheck/designCheck.ts, backend/ownVoice.ts, backend/voiceOfChoice.test.ts.
  */
 
 import type { Narrator } from "../src/dl/productionControls";
@@ -13,6 +13,9 @@ import { environment } from "./env";
 
 /** The one speech backend that speaks with the owner's cloned voice. */
 export const VOICE_OF_CHOICE_BACKEND = "vcd";
+
+/** The narrator a narration.json records when the owner recorded the voice in the Voice Booth. */
+export const OWN_RECORDING = "own-recording";
 
 /** Environment switch that lets a run keep another narrator; only the captain may say to set it. */
 export const OTHER_VOICE_OVERRIDE_ENV = "AIDEOS_ALLOW_OTHER_VOICE";
@@ -29,9 +32,9 @@ export function narratorKind(ttsBackend: unknown): string {
   return ttsBackend.trim().toLowerCase().split(/[:|-]/)[0];
 }
 
-// True when a recorded narrator is the owner's cloned voice.
+// True when a recorded narrator is the owner: the cloned voice or an own recording.
 export function isVoiceOfChoiceNarrator(ttsBackend: unknown): boolean {
-  return narratorKind(ttsBackend) === VOICE_OF_CHOICE_BACKEND;
+  return narratorKind(ttsBackend) === VOICE_OF_CHOICE_BACKEND || ttsBackend === OWN_RECORDING;
 }
 
 // True when the environment explicitly lets this run keep a narrator other than the voice of choice.
@@ -50,12 +53,13 @@ export interface RecordedNarrator {
 // Judges the recorded narrator against the voice the owner chose for this film.
 export function chosenVoiceFinding(narrator: RecordedNarrator, chosen: Narrator): VoiceOfChoiceFinding | null {
   const kind = narratorKind(narrator.ttsBackend);
+  const ownRecording = narrator.ownRecording || narrator.ttsBackend === OWN_RECORDING;
   const fits = chosen === "cloned" ? kind === VOICE_OF_CHOICE_BACKEND : !["", "tone", VOICE_OF_CHOICE_BACKEND].includes(kind);
   const recorded = typeof narrator.ttsBackend === "string" && narrator.ttsBackend.trim() ? `"${narrator.ttsBackend.trim()}"` : "no named voice";
   if (chosen === "owner") {
-    return narrator.ownRecording ? null : { severity: "warning", message: `the owner speaks this film themselves, and a stand-in (${recorded}) plays here. Ask the owner to record it in the Studio's Voice Booth.` };
+    return ownRecording ? null : { severity: "warning", message: `the owner speaks this film themselves, and a stand-in (${recorded}) plays here. Ask the owner to record it in the Studio's Voice Booth.` };
   }
-  if (narrator.ownRecording || fits) return null;
+  if (ownRecording || fits) return null;
   const wanted = chosen === "cloned" ? "their cloned voice" : "another computer voice than their own";
   return { severity: "error", message: `narrated by ${recorded}, but the owner chose ${wanted} for this film. Narrate it again with that voice. If the owner changed their mind, save the new answer (aideos vision <film> --voice <answer>) and run the film again.` };
 }

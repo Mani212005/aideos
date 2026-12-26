@@ -95,7 +95,7 @@ journey("Voice Booth keeps every take and never changes the open film's narratio
     await page.eval(`localStorage.setItem("aideos_active_film_id", ${JSON.stringify(FILM)})`);
     await page.goto(`${server.url}#look`);
     await page.reload();
-    await page.waitFor(`document.body.innerText.includes("beat-01") && [...document.querySelectorAll("button")].some((b) => b.innerText.includes("Voice Booth") && !b.disabled)`, "the opened film and its Voice Booth button");
+    await page.waitFor(`document.body.innerText.includes("Scene 1") && [...document.querySelectorAll("button")].some((b) => b.innerText.includes("Voice Booth") && !b.disabled)`, "the opened film and its Voice Booth button");
     await page.clickButton("Voice Booth");
     await page.waitFor(`document.querySelector('[role="dialog"][aria-label="Guided Voice Booth"]')`, "the Voice Booth");
 
@@ -146,6 +146,35 @@ journey("Voice Booth keeps every take and never changes the open film's narratio
     assert.match(text, /re-timed or rebuilt/i, "the Booth did not say the film still needs re-timing");
     assert.doesNotMatch(text, /Captions updated/i, "the Booth claimed captions were updated");
     assert.equal(fs.readFileSync(path.join(film, "captions.vtt"), "utf8"), OLD_CAPTIONS, "stale captions were rewritten without word timings");
+    assert.deepEqual(page.errors, []);
+  } finally {
+    await page?.close();
+    server.stop();
+  }
+});
+
+journey("A film link opens the Voice Booth on the named Short with its own script", async ({ workDir }) => {
+  const chrome = findChromeBinary();
+  if (!chrome) {
+    if (process.env.AIDEOS_SMOKE_REQUIRED === "1") throw new Error("Chrome required for the Voice Booth journey");
+    return;
+  }
+  const film = path.join(workDir, FILM);
+  fs.cpSync(path.join(REPO_ROOT, "examples/hello-scene"), film, { recursive: true });
+  const file = path.join(film, "film.json");
+  const fixture = JSON.parse(fs.readFileSync(file, "utf8"));
+  fixture.production = { ...fixture.production, formats: ["reel"] };
+  fs.writeFileSync(file, JSON.stringify(fixture));
+  fs.writeFileSync(path.join(film, "script.md"), SCRIPT);
+  const server = await startEditor(workDir);
+  let page: StudioPage | undefined;
+  try {
+    page = await StudioPage.open(chrome);
+    await page.goto(`${server.url}?film=${FILM}#voice-booth`);
+    await page.waitFor(`document.querySelector("#vb-script-input")?.value.includes("A short line")`, "the linked Short's script");
+    const text = await boothText(page);
+    assert.ok(text.includes(`${fixture.title} (Short)`), text);
+    assert.doesNotMatch(text, /Long Script|Long film|Full film|Take 2/i);
     assert.deepEqual(page.errors, []);
   } finally {
     await page?.close();

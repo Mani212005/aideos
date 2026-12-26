@@ -1,13 +1,10 @@
 //! File Description: The vertex and triangle-setup stage of the stage3d rasterizer. For one frame it poses every drawable's vertices (world matrix, three's `applyMatrix4` rounding to f32, the ink outline's push along the normals), projects them through the document camera and the cover fit exactly as `stagePointProjector` does (so the 3D layer lines up with the SVG planes), snaps them to the 1/16-pixel grid GL rasterizes on, culls faces by the material's side, and turns each surviving triangle into integer edge equations (exact in i64, so coverage and the top-left fill rule are exact), a depth interpolation and a polygon-offset bias. Output triangles keep the IR's drawable order.
 //! The dots-v1 treatment (P4.4) is set up here too: each drawable's treatment is resolved for the frame (spans, group, default), the opaque draws (paper or cel triangles and the prop edge lines, which become two triangles each) are put in three's opaque order (ascending material creation id of the look in use), and the dot sample fields become point sprites (dots.rs) sorted far first as three sorts its transparent objects.
 //! For a lit stage (`/13`) drawn by the Vulkan stage it also keeps every cel drawable's world vertex positions (the shadow casters and the lit shader's receivers) and where the frame's corners meet the backdrop plane.
-//! Inputs and outputs: the loaded `Stage3dScene`, the frame's world matrices and a `View` -> `Prepared`: triangles in draw order, point sprites in draw order, per-drawable world normals for the toon shader, the painted face textures the frame needs and, for a lit stage, its lit inputs.
+//! Inputs and outputs: the loaded `Stage3dScene`, the frame's world matrices and a `View` -> `Prepared`: triangles in draw order, point sprites in draw order, per-drawable world normals for the toon shader and, for a lit stage, its lit inputs.
 //! Used by: crate::raster::stage3d (`render_layer`) and the tile rasterizer in tiles.rs.
 
-use std::sync::Arc;
-
 use super::dots::{line_rect, push_sprites, window_depth, DotsCamera, SampleField, Sprite};
-use super::face::Texture;
 use super::pose::{determinant3, normal_matrix, world_vertex, Matrix};
 use super::{Shading, Stage3dScene, SUBPIXEL};
 use aideos_render_ir::types::{Side, Treatment};
@@ -151,8 +148,6 @@ pub(crate) struct Prepared {
     pub sprites: Vec<Sprite>,
     /// Unit world-space vertex normals per drawable (empty unless the drawable is toon shaded).
     pub normals: Vec<Vec<f32>>,
-    /// The painted face texture of each texture slot a drawable uses.
-    pub textures: Vec<Option<Arc<Texture>>>,
     /// The lit look's inputs, for a lit stage.
     #[cfg(feature = "wgpu-stage")]
     pub lit: Option<LitInputs>,
@@ -192,13 +187,7 @@ struct Draw {
 }
 
 /// Poses and projects every drawable's vertices for the frame and sets its triangles, edge lines and point sprites up.
-pub(crate) fn prepare(
-    scene: &Stage3dScene,
-    world: &[Matrix],
-    view: &View,
-    frame: u32,
-) -> Result<Prepared, String> {
-    let mut textures: Vec<Option<Arc<Texture>>> = vec![None; scene.textures.len()];
+pub(crate) fn prepare(scene: &Stage3dScene, world: &[Matrix], view: &View, frame: u32) -> Prepared {
     let mut tris: Vec<Tri> = Vec::new();
     let mut normals: Vec<Vec<f32>> = vec![Vec::new(); scene.drawables.len()];
     let mut projected: Vec<Projected> = Vec::new();
@@ -249,15 +238,10 @@ pub(crate) fn prepare(
             continue;
         }
         let dots = d.dots.as_ref().filter(|_| draw.look == Look::Dots);
-        let (shading, side, offset, ink_width) = match dots {
-            Some(look) => (&look.shading, look.side, None, look.ink_width),
-            None => (&d.shading, d.side, d.offset, d.ink_width),
+        let (side, offset, ink_width) = match dots {
+            Some(look) => (look.side, None, look.ink_width),
+            None => (d.side, d.offset, d.ink_width),
         };
-        if let Shading::Face { texture, .. } | Shading::FaceLuma { texture, .. } = shading {
-            if textures[*texture].is_none() {
-                textures[*texture] = Some(scene.face_texture(*texture, frame)?);
-            }
-        }
         let part = &scene.parts[d.part];
         let count = part.positions.len() / 3;
         // Vertex stage: local position (pushed along the normal for ink), world position, screen position.
@@ -355,14 +339,13 @@ pub(crate) fn prepare(
             ],
         }
     });
-    Ok(Prepared {
+    Prepared {
         tris,
         sprites,
         normals,
-        textures,
         #[cfg(feature = "wgpu-stage")]
         lit,
-    })
+    }
 }
 
 /// Fixes a projected vertex to the 1/16-pixel grid, or None when it cannot be drawn.

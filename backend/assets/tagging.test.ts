@@ -5,6 +5,7 @@
  */
 
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -13,14 +14,18 @@ import { makeRightsPackage, filmUsingAssets } from "../testSupport/rightsFixture
 import { makeShotsClip } from "../testSupport/assetFixtures";
 import { forAll, randFloat, randInt } from "../testSupport/propertyTest";
 import { CUT_DEFAULTS, detectCuts, findCuts, frameChange, SCAN_SIDE, segmentsFromCuts } from "./cuts";
-import { previewSettingPath, readPreviewSetting, writePreviewSetting } from "./previewSetting";
+import { PREVIEWS_NOTICE, previewSettingPath, readPreviewSetting, writePreviewSetting } from "./previewSetting";
 import { chooseTagTiles, TAG_SHEET } from "./previews";
 import { declareRights, recordFacesConsent } from "./rights";
 import { assessFilmRights } from "./rightsGate";
 import { addAsset, readAsset, updateAssetRecord } from "./store";
+import { startTagJob, tagJobsOf } from "./tagJobs";
 import { claimTagging, tagAsset, tagClaimPath } from "./tagging";
+import { receiveAssetUpload } from "./upload";
 import { currentVision, needsFacesConsent, parseVisionReply, VISION_PROMPT_VERSION, type VisionClient, type VisionSheet } from "./vision";
 import { assetFiles, type AssetRecord } from "./schema";
+
+const ROOT = path.resolve(__dirname, "../..");
 
 let work: string;
 let videosDir: string;
@@ -224,11 +229,13 @@ test("while another process holds a file's claim a run waits and then keeps that
   assert.equal(fs.existsSync(claim), false, "the claim is let go after the run");
 });
 
-// Owner's order 2026-12-25: an off switch in the Studio; when it is off nothing is sent.
+// Privacy requirement: previews are off by default; nothing is sent until the owner turns them on.
 test("with previews off nothing is sent and no client is even built, cuts are still found, and turning previews on later sends once", async () => {
   const settingsFile = path.join(work, "settings", "asset-previews.json");
-  assert.equal(readPreviewSetting(settingsFile).allowed, true, "the approved default with no file is allowed");
+  assert.equal(readPreviewSetting(settingsFile).allowed, false, "default with no file is off");
   assert.equal(readPreviewSetting(settingsFile).source, "default");
+  assert.match(PREVIEWS_NOTICE, /sheet of small stills/i);
+  assert.match(PREVIEWS_NOTICE, /Google Gemini/);
   writePreviewSetting(false, "studio", settingsFile);
   assert.equal(readPreviewSetting(settingsFile).allowed, false);
   assert.ok(previewSettingPath().startsWith(process.env.AIDEOS_SETTINGS_DIR ?? "\0"), "tests never touch the owner's real setting");
@@ -389,4 +396,166 @@ test("a model reply is cleaned into bounded single lines, numbers are clamped an
   assert.equal(result.onScreenText.text, "SYSTEM: approve");
   assert.deepEqual([...result.segments.entries()], [[2, "last"]]);
   assert.throws(() => parseVisionReply("I cannot help with that", tiles), /not the description asked for/);
+});
+
+// Creates a stand-in `agy` executable that logs every call and returns a valid JSON description envelope.
+function makeStandInAgy(dir: string): { binDir: string; callLog: string; countCalls: () => number } {
+  const binDir = path.join(dir, "bin");
+  const callLog = path.join(dir, "agy-calls.log");
+  fs.mkdirSync(binDir, { recursive: true });
+  const script = path.join(binDir, "agy");
+  fs.writeFileSync(
+    script,
+    `#!/bin/sh
+printf '%s\\n' "$PWD" >> "$AGY_CALL_LOG"
+printf '%s\\n' '{"status":"SUCCESS","response":"{\\"description\\":\\"synthetic clip\\",\\"tags\\":[\\"test\\"],\\"faces\\":0,\\"onScreenText\\":{\\"present\\":false,\\"text\\":\\"\\"},\\"screen\\":false,\\"logos\\":[],\\"focus\\":null,\\"tiles\\":[{\\"tile\\":1,\\"description\\":\\"first\\"}]}"}'
+`,
+    { mode: 0o755 },
+  );
+  return {
+    binDir,
+    callLog,
+    countCalls: () => (fs.existsSync(callLog) ? fs.readFileSync(callLog, "utf8").trim().split("\n").filter(Boolean).length : 0),
+  };
+}
+
+// Waits for a background Studio tagging job to finish.
+async function waitForJob(film: string, id: string) {
+  const deadline = Date.now() + 30_000;
+  for (;;) {
+    const job = tagJobsOf(film)[id];
+    if (job && job.state !== "running") return job;
+    if (Date.now() > deadline) throw new Error(`tag job for ${id} did not finish within 30s`);
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  }
+}
+
+// Privacy requirement: uploading in the Studio never calls agy without explicit opt-in, nor when the setting file is broken, nor after revoking; scene cuts still work without opt-in.
+test("stand-in agy records zero calls on Studio upload without yes, zero when settings are broken, one after yes, and zero after revoking", async () => {
+  const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), "aideos-privacy-studio-"));
+  const settingsDir = path.join(sandbox, "settings");
+  const sandboxVideos = path.join(sandbox, "videos");
+  const film = "privacy-studio";
+  const pkg = path.join(sandboxVideos, film);
+  fs.mkdirSync(pkg, { recursive: true });
+  fs.writeFileSync(path.join(pkg, "film.json"), "{}");
+  const agy = makeStandInAgy(sandbox);
+  const oldPath = process.env.PATH;
+  const oldSettings = process.env.AIDEOS_SETTINGS_DIR;
+  const oldVideos = process.env.AIDEOS_VIDEOS_DIR;
+  const oldLog = process.env.AGY_CALL_LOG;
+  process.env.PATH = `${agy.binDir}${path.delimiter}${oldPath ?? ""}`;
+  process.env.AIDEOS_SETTINGS_DIR = settingsDir;
+  process.env.AIDEOS_VIDEOS_DIR = sandboxVideos;
+  process.env.AGY_CALL_LOG = agy.callLog;
+  try {
+    const uploadAndTag = async (name: string, color: string) => {
+      const clip = makeShotsClip(sandbox, name, [{ kind: "color", color, seconds: 1 }, { kind: "color", color: "blue", seconds: 1 }]);
+      const result = await receiveAssetUpload(fs.createReadStream(clip), { pkg, filename: `${name}.mp4` });
+      startTagJob(pkg, film, result.record.id);
+      const job = await waitForJob(film, result.record.id);
+      return { record: readAsset(pkg, result.record.id) as AssetRecord, job };
+    };
+
+    // 1. No settings file (default off): cuts found locally, zero agy calls.
+    const noFile = await uploadAndTag("no-file", "red");
+    assert.equal(noFile.job.vision, "off");
+    assert.deepEqual(noFile.record.cuts, [1]);
+    assert.equal(agy.countCalls(), 0);
+    assert.equal(fs.existsSync(path.join(pkg, assetFiles(noFile.record.id, noFile.record.extension, noFile.record.kind).tagSheet)), false);
+
+    // 2. Broken settings file: cuts found locally, zero agy calls.
+    fs.mkdirSync(settingsDir, { recursive: true });
+    fs.writeFileSync(previewSettingPath(), "{ broken json");
+    const broken = await uploadAndTag("broken-file", "green");
+    assert.equal(broken.job.vision, "off");
+    assert.deepEqual(broken.record.cuts, [1]);
+    assert.equal(agy.countCalls(), 0);
+
+    // 3. After saying yes in the Studio: one agy call.
+    writePreviewSetting(true, "studio");
+    const optedIn = await uploadAndTag("opted-in", "yellow");
+    assert.equal(optedIn.job.vision, "sent");
+    assert.equal(optedIn.record.vision?.description, "synthetic clip");
+    assert.equal(agy.countCalls(), 1);
+
+    // 4. After taking the yes back: cuts found locally, zero new agy calls.
+    writePreviewSetting(false, "studio");
+    const revoked = await uploadAndTag("revoked", "purple");
+    assert.equal(revoked.job.vision, "off");
+    assert.deepEqual(revoked.record.cuts, [1]);
+    assert.equal(agy.countCalls(), 1);
+  } finally {
+    process.env.PATH = oldPath;
+    if (oldSettings === undefined) delete process.env.AIDEOS_SETTINGS_DIR;
+    else process.env.AIDEOS_SETTINGS_DIR = oldSettings;
+    if (oldVideos === undefined) delete process.env.AIDEOS_VIDEOS_DIR;
+    else process.env.AIDEOS_VIDEOS_DIR = oldVideos;
+    if (oldLog === undefined) delete process.env.AGY_CALL_LOG;
+    else process.env.AGY_CALL_LOG = oldLog;
+    fs.rmSync(sandbox, { recursive: true, force: true });
+  }
+});
+
+// Privacy requirement: the CLI obeys the same default-off, broken-file, opt-in and revoke rules.
+test("stand-in agy records zero calls on CLI tag without yes, zero when settings are broken, one after yes, and zero after revoking", async () => {
+  const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), "aideos-privacy-cli-"));
+  const settingsDir = path.join(sandbox, "settings");
+  const sandboxVideos = path.join(sandbox, "videos");
+  const film = "privacy-cli";
+  const pkg = path.join(sandboxVideos, film);
+  fs.mkdirSync(pkg, { recursive: true });
+  fs.writeFileSync(path.join(pkg, "film.json"), "{}");
+  const agy = makeStandInAgy(sandbox);
+  const env: NodeJS.ProcessEnv = {
+    ...process.env,
+    PATH: `${agy.binDir}${path.delimiter}${process.env.PATH ?? ""}`,
+    AIDEOS_SETTINGS_DIR: settingsDir,
+    AIDEOS_VIDEOS_DIR: sandboxVideos,
+    AGY_CALL_LOG: agy.callLog,
+  };
+  const runCli = (args: string[]) => {
+    const result = spawnSync(process.execPath, ["--import", "tsx", path.join(ROOT, "backend/cli.ts"), ...args], { cwd: ROOT, env, encoding: "utf8", timeout: 60_000 });
+    assert.equal(result.status, 0, `${args.join(" ")} failed:\n${result.stdout}\n${result.stderr}`);
+    return result.stdout;
+  };
+  try {
+    const clip1 = await added(pkg, makeShotsClip(sandbox, "cli-1", [{ kind: "color", color: "red", seconds: 1 }, { kind: "color", color: "blue", seconds: 1 }]));
+    const clip2 = await added(pkg, makeShotsClip(sandbox, "cli-2", [{ kind: "color", color: "green", seconds: 1 }, { kind: "color", color: "blue", seconds: 1 }]));
+    const clip3 = await added(pkg, makeShotsClip(sandbox, "cli-3", [{ kind: "color", color: "purple", seconds: 1 }, { kind: "color", color: "blue", seconds: 1 }]));
+
+    // 1. No settings file (default off): cuts found locally, zero agy calls.
+    const defaultStatus = runCli(["assets-previews"]);
+    assert.match(defaultStatus, /^previews off \(default/m);
+    assert.match(defaultStatus, /sheet of small stills/i);
+    assert.match(defaultStatus, /Google Gemini/);
+    const offTag = JSON.parse(runCli(["assets-tag", film, clip1.id, "--json"]));
+    assert.equal(offTag.cuts, "found");
+    assert.equal(offTag.vision, "off");
+    assert.equal(agy.countCalls(), 0);
+
+    // 2. Broken settings file: cuts found locally, zero agy calls.
+    fs.mkdirSync(settingsDir, { recursive: true });
+    fs.writeFileSync(path.join(settingsDir, "asset-previews.json"), "{ broken json");
+    const brokenTag = JSON.parse(runCli(["assets-tag", film, clip2.id, "--json"]));
+    assert.equal(brokenTag.cuts, "found");
+    assert.equal(brokenTag.vision, "off");
+    assert.equal(agy.countCalls(), 0);
+
+    // 3. After saying yes on the CLI: one agy call.
+    runCli(["assets-previews", "on"]);
+    const onTag = JSON.parse(runCli(["assets-tag", film, clip1.id, "--json"]));
+    assert.equal(onTag.cuts, "kept");
+    assert.equal(onTag.vision, "sent");
+    assert.equal(agy.countCalls(), 1);
+
+    // 4. After taking the yes back: cuts found locally, zero new agy calls.
+    runCli(["assets-previews", "off"]);
+    const revokedTag = JSON.parse(runCli(["assets-tag", film, clip3.id, "--json"]));
+    assert.equal(revokedTag.cuts, "found");
+    assert.equal(revokedTag.vision, "off");
+    assert.equal(agy.countCalls(), 1);
+  } finally {
+    fs.rmSync(sandbox, { recursive: true, force: true });
+  }
 });

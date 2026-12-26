@@ -1,5 +1,5 @@
 /**
- * File Description: The `aideos assets` commands. `add` takes video and image files into a film package as assets (original, master, sound, poster, contact sheet, proxy and record; `--rights <class>` declares their rights, default unknown which never renders), `rights` declares or shows the rights of one asset (the rights log), `list` prints the asset cards, `retire` takes an asset out of use without deleting any file, `tag` finds scene cuts and (only with previews on) has the preview sheet described, `consent` records the faces consent note, and `previews` shows or sets the switch for sending preview sheets to Google. A refusal prints its reason and the command exits 1 when any file was refused.
+ * File Description: The `aideos assets` commands. `add` takes video and image files into a film package as assets (original, master, sound, poster, contact sheet, proxy and record; `--rights <class>` notes their rights, and `blocked` keeps them out of every film), `rights` declares or shows the rights of one asset (the rights log), `list` prints the asset cards, `retire` takes an asset out of use without deleting any file, `tag` finds scene cuts and (only after previews are turned on) has the preview sheet described, `consent` records the faces consent note, and `previews` shows or sets the switch for sending preview sheets to Google Gemini. A refusal prints its reason and the command exits 1 when any file was refused.
  * Inputs and outputs: a film id, file paths or an asset id -> assets under videos/<film>/assets/, lines on stdout (or JSON with --json).
  * Used by: backend/cli.ts (registerAssetCommands), bin/aideos (`aideos assets add|list|retire|rights|tag|consent|previews`), backend/clips/commands.ts (callerDirectory).
  */
@@ -61,7 +61,7 @@ interface RightsOptions {
 /** Adds the rights flags to a command (shared by `assets add` and `assets rights`). */
 function withRightsFlags(command: Command): Command {
   return command
-    .option("--rights <class>", "rights of the asset: own (you made it), green (licensed on the green list), blocked (not usable) or unknown (default, never renders)")
+    .option("--rights <class>", "rights of the asset: blocked (never renders), own (you made it), green (licensed, with its source and credit) or unknown (default)")
     .option("--why <text>", "why: one line kept in the rights log")
     .option("--by <name>", "who declares it (default: the operating system user)")
     .option("--basis <basis>", `green only: ${GREEN_BASES.join(" or ")}`)
@@ -108,7 +108,7 @@ export function callerDirectory(): string {
 export function registerAssetCommands(program: Command): void {
   withRightsFlags(program
     .command("assets-add")
-    .description("Add video and image files to a film as assets: the original is kept byte for byte, with a clean master, sound, poster, contact sheet, proxy and record. Rights are unknown (never rendered) unless --rights says otherwise")
+    .description("Add video and image files to a film as assets: the original is kept byte for byte, with a clean master, sound, poster, contact sheet, proxy and record. They need no rights declaration to render; --rights blocked keeps one out")
     .argument("<film>", "film id under videos/")
     .argument("<files...>", "video (mp4, mov, m4v, webm, mkv) or image (png, jpg, webp, heic) files"))
     .option("--json", "print one JSON result per file")
@@ -143,7 +143,7 @@ export function registerAssetCommands(program: Command): void {
 
   withRightsFlags(program
     .command("assets-rights")
-    .description("Declare or show the rights of one asset. With --rights it appends a line to the rights log (who, when, why); without it, it prints the asset's rights history. Only own and green material renders")
+    .description("Declare or show the rights of one asset. With --rights it appends a line to the rights log (who, when, why); without it, it prints the asset's rights history. Only an asset marked blocked is kept out of a film")
     .argument("<film>", "film id under videos/")
     .argument("<assetId>", "the asset id, a- and 12 hex digits"))
     .option("--json", "print the history as JSON")
@@ -166,7 +166,7 @@ export function registerAssetCommands(program: Command): void {
         else {
           console.log(describeAsset(record));
           for (const entry of history) console.log(`  ${describeRightsEntry(entry)}`);
-          if (history.length === 0) console.log("  no rights declared: unknown, never renders");
+          if (history.length === 0) console.log("  no rights declared");
           if (log.problem) console.error(`problem: the rights log is damaged (${log.problem})`);
         }
         if (log.problem) process.exitCode = 1;
@@ -220,7 +220,7 @@ export function registerAssetCommands(program: Command): void {
         const ids = assetIds.length > 0 ? assetIds : listAssets(pkg).assets.map((asset) => asset.id);
         if (ids.length === 0) console.log(`no assets in ${film}`);
         const setting = readPreviewSetting();
-        if (options.previews !== false && setting.allowed && !options.json) console.log("Previews go to Google: a small contact sheet of each clip not yet described is sent to Google Gemini (never the video or its sound). Turn this off with: aideos assets previews off");
+        if (options.previews !== false && setting.allowed && !options.json) console.log("Previews are on: a sheet of small stills from each clip not yet described is sent to Google Gemini (never the video or its sound). Turn this off with: aideos assets previews off");
         for (const id of ids) {
           try {
             const outcome = await tagAsset(pkg, id, { previews: options.previews === false ? false : undefined, retry: options.retry, onWait: options.json ? undefined : () => console.log(`${id}  waiting: another run (the Studio or another command) is tagging this file`) });
@@ -269,7 +269,7 @@ export function registerAssetCommands(program: Command): void {
 
   program
     .command("assets-previews")
-    .description("Show or set the switch for sending preview sheets of your clips to Google Gemini (on by default, as approved). Off sends nothing")
+    .description("Show or set the switch for sending a sheet of small stills from each clip to Google Gemini (off by default). Off sends nothing")
     .argument("[state]", "on or off (omit to show the current state)")
     .action(async (state: string | undefined) => {
       const { PREVIEWS_NOTICE, previewSettingPath, readPreviewSetting, writePreviewSetting } = await loadAssets();
@@ -279,7 +279,7 @@ export function registerAssetCommands(program: Command): void {
         return;
       }
       const setting = state === undefined ? readPreviewSetting() : writePreviewSetting(state === "on", "cli");
-      const how = setting.source === "default" ? "the approved default" : setting.source === "unreadable" ? `the setting file ${previewSettingPath()} cannot be read, so previews are off` : `set by ${setting.changedBy} on ${setting.changedAt}`;
+      const how = setting.source === "default" ? "default, off until you turn it on" : setting.source === "unreadable" ? `the setting file ${previewSettingPath()} cannot be read, so previews are off` : `set by ${setting.changedBy} on ${setting.changedAt}`;
       console.log(`previews ${setting.allowed ? "on" : "off"} (${how})`);
       console.log(PREVIEWS_NOTICE);
     });

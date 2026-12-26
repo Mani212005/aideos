@@ -13,7 +13,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { parseSvgDocument, collectSvgElementIds } from "../../src/dl/scene/svgDocument";
-import { Canvas, PAL, DEFAULT_ACCENT, W, H, OY, FORMAT_WINDOWS, rng, text, measureText, tokenWidth, wrapBalanced, backdropSvg, corners, hudTag, readoutSeries, type NarrationTiming } from "./index";
+import { Canvas, PAL, DEFAULT_ACCENT, W, H, OY, rng, text, measureText, tokenWidth, wrapBalanced, backdropSvg, corners, hudTag, readoutSeries, type NarrationTiming } from "./index";
 import { displayWords, unmeasuredWords } from "./measureWords";
 import { alignWords, readVoiceoverTiming, timingPath } from "./voiceover";
 
@@ -50,7 +50,7 @@ const SPELLED: NarrationTiming = {
 };
 
 test("window geometry is the wide cut's strip through the square scene", () => {
-  assert.equal(W, FORMAT_WINDOWS.wide.x1 - FORMAT_WINDOWS.wide.x0);
+  assert.equal(W, 1920);
   assert.equal(H, 1080);
   assert.equal(OY, 420);
 });

@@ -218,8 +218,8 @@ test("every brief a film is written, planned, designed or shot from holds the fi
       script: buildDirectorSystemInstruction(),
       "script without a spoken ask": buildDirectorSystemInstruction({ cta: "off" }),
       "script for fixed shot times": buildDirectorSystemInstruction({}, 4),
-      "canvas look": renderLookBrief(film, []),
-      "cinema look": renderLookBrief({ ...film, direction: "cinema" }, []),
+      "canvas look": renderLookBrief(film),
+      "cinema look": renderLookBrief({ ...film, direction: "cinema" }),
       design: renderDesignBrief(film),
       cinema: fs.readFileSync(cinemaBrief(pkg, ["long"]), "utf8"),
     };

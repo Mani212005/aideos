@@ -395,10 +395,10 @@ test("separate render processes publish matching artifacts with a stale lock fil
   const stale = new Date(Date.now() - 5000);
   fs.utimesSync(lockPath, stale, stale);
   const worker = `
-    import fs from "node:fs";
-    import { once } from "node:events";
-    import { createRenderJob } from "./backend/renderJob.ts";
-    import { loadFixtureFilm } from "./backend/testSupport/fixtureFilms.ts";
+    const fs = require("node:fs");
+    const { once } = require("node:events");
+    const { createRenderJob } = require("./backend/renderJob.ts");
+    const { loadFixtureFilm } = require("./backend/testSupport/fixtureFilms.ts");
     const [outPath, name] = process.argv.slice(1);
     const film = loadFixtureFilm("fixture-canvas-a");
     film.title = name;
@@ -421,13 +421,13 @@ test("separate render processes publish matching artifacts with a stale lock fil
       },
       probe: (format, file) => ({ format, path: file, width: 16, height: 16, fps: 30, durationSec: 1, sizeBytes: fs.statSync(file).size }),
     };
-    await createRenderJob({ film, format: "long", outPath, profile: "final" }, renderer, { services }).run();
+    createRenderJob({ film, format: "long", outPath, profile: "final" }, renderer, { services }).run().catch((error) => { console.error(error); process.exit(1); });
   `;
   t.after(() => fs.rmSync(path.dirname(f.outPath), { recursive: true, force: true }));
   const children = (["alpha", "beta"] as const).map((name) =>
     spawn(
       process.execPath,
-      ["--import", "tsx", "--input-type=module", "-e", worker, f.outPath, name],
+      ["--import", "tsx", "--input-type=commonjs", "-e", worker, f.outPath, name],
       { cwd: process.cwd(), stdio: ["ignore", "ignore", "inherit", "ipc"] },
     ),
   );

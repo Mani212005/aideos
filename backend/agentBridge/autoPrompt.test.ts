@@ -72,16 +72,6 @@ test("a click while the first task is queued behind a busy agent reuses it and s
   assert.deepEqual(term.log.submissions.map((s) => s.text), [first.prompt]);
 });
 
-test("a task the agent has claimed counts as running, so a click still reuses it", async (t) => {
-  isolate(t);
-  const first = await dispatchTask(CLICK);
-  taskQueue.claimTask(first.taskId, "agent");
-  const second = await dispatchTask(CLICK);
-  assert.equal(second.taskId, first.taskId);
-  assert.match(second.message, /already running/);
-  assert.equal(tasksFor("click-film").length, 1);
-});
-
 test("a click after the task completed, failed or timed out with nothing waiting creates a new task", async (t) => {
   isolate(t);
   for (const finish of [

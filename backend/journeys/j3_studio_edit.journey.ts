@@ -13,6 +13,14 @@ import { findChromeBinary } from "../scene/renderStill";
 import { installFakeClaude } from "../testSupport/fakeClaude";
 import { startEditor, StudioPage } from "../testSupport/studioDriver";
 import { installVoiceOfChoiceForTests } from "../testSupport/fakeVcd";
+import { loadAudioLibrary } from "../audioLibrary/library";
+import { checkSoundtrack } from "../designCheck/soundtrack";
+import type { DesignFinding } from "../designCheck/types";
+import { readFilm } from "../pipeline/filmStore";
+import { writeFixtureFilm } from "../testSupport/writeFixtureFilm";
+import { buildTimeline } from "../../src/dl/camera";
+import { deliveryTimeline } from "../../src/dl/delivery";
+import { parseFilm, type Film } from "../../src/dl/schema";
 import { captureStudioCanvas, openNativeExport, previewSsim, PREVIEW_SSIM_MIN } from "./playerFrames";
 
 // Narrate in the voice of choice (the owner voice) through the deterministic fake voice service, even when this file runs alone.
@@ -251,6 +259,80 @@ journey("J3 studio: the film is always whole, as large as the space allows, with
     await holds("just watch", 16 / 9);
     await page.key("Escape");
     await page.waitFor(`document.querySelector('[data-film-host]').getBoundingClientRect().width < innerWidth`, "the editor to come back");
+    assertNoErrors(page, serverLog());
+  });
+});
+
+journey("J3 studio: deleting a scene of a film with sound effects saves, and so does every edit after it", async () => {
+  await withStudio([AI_SLUG], async ({ page, url }) => {
+    // The owner's film had an effect on its end card; the first scene's place stays empty after the delete, so the end card does not move.
+    const stored = readFilm(AI_SLUG)!;
+    // The first scene in two halves: the film stays long enough without one of them, and as long as its voice before that.
+    const [first, ...rest] = stored.shots;
+    const half = { ...first, dur: first.dur / 2, start: undefined, end: undefined };
+    const film: Film = { ...stored, shots: [half, { ...half, id: "second-half" }, ...rest] };
+    const lock = loadAudioLibrary().items.find((item) => item.id === "shut-lock")!;
+    const endCard = deliveryTimeline(film, "long").storyFrames / film.fps;
+    writeFixtureFilm(AI_SLUG, parseFilm({ ...film, soundtrack: { sections: [], sfx: [{ item: lock.id, sha256: lock.sha256, timeSec: endCard, gainDb: -20, event: "end-card", volume: 1 }] } }));
+    const onDisk = () => readFilm(AI_SLUG)!;
+    const scenes = onDisk().shots.length;
+    assert.ok(scenes > 1, "the fixture film needs a scene to lose");
+
+    await openProject(page, url, AI_SLUG, "cut");
+    await page.waitFor(`document.querySelector('[data-lane-id="layer-animation-main"] [data-clip-id]')`, "the scenes on the timeline");
+    await waitForSaved(page);
+    const at = await page.eval<{ x: number; y: number }>(`(({ left, top }) => ({ x: left + 12, y: top + 8 }))(document.querySelector('[data-lane-id="layer-animation-main"] [data-clip-id]').getBoundingClientRect())`);
+    for (const type of ["mousePressed", "mouseReleased"]) await page.send("Input.dispatchMouseEvent", { type, ...at, button: "left", clickCount: 1 });
+    await page.waitFor(`document.querySelector('[data-testid="cut-footer"]').innerText.includes('1 selected')`, "the scene to be selected");
+    await page.key("Backspace");
+    const refusal = `(/Autosave failed[^\\n]*/.exec(document.body.innerText) ?? [""])[0]`;
+    const deadline = Date.now() + 15000;
+    while (onDisk().shots.length === scenes && !(await page.eval<string>(refusal)) && Date.now() < deadline) await new Promise((done) => setTimeout(done, 100));
+    assert.equal(await page.eval<string>(refusal), "", "the save was refused");
+    assert.equal(onDisk().shots.length, scenes - 1, "the deleted scene is still in film.json");
+    await waitForSaved(page);
+
+    // The end card stands where it stood, so its effect still belongs to it.
+    const findings: DesignFinding[] = [];
+    checkSoundtrack(onDisk(), findings, { formats: ["long"] });
+    assert.deepEqual(findings.filter((finding) => finding.where === "soundtrack.sfx.shut-lock"), []);
+  });
+});
+
+journey("J3 studio: a film is picked by its title and picture, opens as a film with its own address, and shows the scene that is chosen", async () => {
+  await withStudio([AI_SLUG], async ({ page, url, serverLog }) => {
+    await page.goto(`${url}#films`);
+    const card = `document.querySelector('[data-testid="films-home"] [data-film="${AI_SLUG}"]')`;
+    await page.waitFor(`${card}?.innerText.includes("Journey studio")`, "the film by its title");
+    await page.waitFor(`${card}.querySelector("img")?.naturalWidth > 0`, "the picture of the film", 60000);
+    await page.waitFor(`document.querySelector('[data-testid="films-home"] [role="status"]').textContent === ""`, "the states of the films");
+    await page.eval(`${card}.click()`);
+    await page.waitFor(`location.hash === "#cut" && new URLSearchParams(location.search).get("film") === "${AI_SLUG}"`, "the film itself, at its own address");
+
+    // The address alone opens this film, whatever was open last.
+    const address = await page.eval<string>("location.href");
+    await page.eval(`localStorage.setItem("aideos_active_film_id", "hello-scene")`);
+    await page.goto(address);
+    await page.reload();
+    await page.waitFor(`document.querySelector('header [title="${AI_SLUG}"]')?.innerText === "Journey studio"`, "the film the address names");
+    await page.waitFor(`document.querySelector('[data-film-preview]')?.getAttribute('data-preview-state') === 'ready'`, "the picture");
+
+    // The film that is open already gets its address too when it is picked again.
+    await page.eval(`localStorage.setItem("aideos_active_film_id", "${AI_SLUG}")`);
+    await page.goto(`${url}#films`);
+    await page.waitFor(`document.querySelector('header [title="${AI_SLUG}"]') && ${card}`, "the open film in the list");
+    await page.eval(`${card}.click()`);
+    await page.waitFor(`location.hash === "#cut" && new URLSearchParams(location.search).get("film") === "${AI_SLUG}"`, "the address of the open film");
+    await page.waitFor(`document.querySelector('[data-film-preview]')?.getAttribute('data-preview-state') === 'ready'`, "the picture again");
+
+    // Choosing the second scene moves the film to it; the scenes are named by number and first words.
+    const second = `document.querySelectorAll('[data-lane-id="layer-animation-main"] [data-clip-id]')[1]`;
+    await page.waitFor(second, "the second scene on the timeline");
+    assert.match(await page.eval<string>(`${second}.getAttribute("aria-label")`), /^2\. \w/);
+    const at = await page.eval<{ x: number; y: number }>(`(({ left, top }) => ({ x: left + 12, y: top + 8 }))(${second}.getBoundingClientRect())`);
+    for (const type of ["mousePressed", "mouseReleased"]) await page.send("Input.dispatchMouseEvent", { type, ...at, button: "left", clickCount: 1 });
+    const starts = buildTimeline(readFilm(AI_SLUG)!, readFilm(AI_SLUG)!.voiceover?.durationSec)[1].from;
+    await page.waitFor(`document.querySelector('[data-film-controls] input[type="range"]').value === "${starts}"`, "the film to stand on the second scene");
     assertNoErrors(page, serverLog());
   });
 });

@@ -63,7 +63,7 @@ async function failure(response: Response, what: string): Promise<Error> {
 export async function openPreviewSession(
   film: Film,
   format: PreviewFormat,
-  options: { refresh?: string; visibility?: { character?: string; prop?: string }; signal?: AbortSignal } = {},
+  options: { refresh?: string; visibility?: { prop?: string }; signal?: AbortSignal } = {},
 ): Promise<PreviewSession> {
   const response = await fetch("/api/preview/session", {
     method: "POST",

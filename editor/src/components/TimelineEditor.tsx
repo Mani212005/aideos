@@ -71,6 +71,7 @@ import {
   clipEndSec,
 } from "../../../backend/timeline/layer_engine";
 import type { LayeredTimelineApi } from "../state/useLayeredTimeline";
+import { sceneName } from "../utils/sceneName";
 import {
   Badge,
   Button,
@@ -128,10 +129,12 @@ export interface TimelineEditorProps {
 }
 
 /** Short human label for a clip, used inside its body and in the inspector. */
-export function clipLabel(clip: Clip): string {
+export function clipLabel(film: Film, clip: Clip): string {
   switch (clip.kind) {
-    case "animation":
-      return (clip.payload as AnimationPayload).shotId ?? clip.id;
+    case "animation": {
+      const shotId = (clip.payload as AnimationPayload).shotId;
+      return shotId ? sceneName(film, shotId) : clip.id;
+    }
     case "audio": {
       const payload = clip.payload as AudioPayload;
       const title = library.items.find((item) => item.id === payload.itemId)?.title ?? payload.itemId;
@@ -370,6 +373,10 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({
         nextSelection = partner ? [clip.id, partner.id] : [clip.id];
       }
       onSelectionChange(nextSelection);
+      // Choosing a scene shows it; a playhead that is already inside it stays where it is.
+      if (clip.kind === "animation" && !additive && (playheadSec < clip.position || playheadSec >= clipEndSec(clip))) {
+        onSeekFrame(Math.round(clip.position * fps));
+      }
 
       const participants =
         mode === "move"
@@ -412,6 +419,7 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({
       onReject,
       onSeekFrame,
       onSelectionChange,
+      playheadSec,
       readOnly,
       runAutoScroll,
       selectedClipIds,
@@ -1172,8 +1180,7 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({
                     onPointerDown={handleSurfacePointerDown}
                     className={cn(
                       "relative border-b border-line",
-                      lane.hidden ? "nb-hatch bg-sunken-3" : "bg-sunken",
-                      lane.locked && "nb-hatch",
+                      lane.hidden ? "bg-sunken-3" : "bg-sunken",
                       isDropTarget && "bg-primary/25",
                       dropHintLaneId === lane.id && "bg-primary/25",
                     )}
@@ -1192,14 +1199,13 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({
                         <ClipBody
                           key={clip.id}
                           clip={clip}
-                          label={clipLabel(clip)}
+                          label={clipLabel(film, clip)}
                           pxPerSec={pxPerSec}
                           laneHeight={lane.height}
                           positionSec={clip.position}
                           durationSec={dur}
                           selected={selection.has(clip.id)}
                           locked={lane.locked || !isDraggable(clip)}
-                          muted={lane.muted}
                           dimmed={isBeingDragged}
                           waveformSrc={waveformSourceFor(clip)}
                           eventRow={clipIndex % 2}
@@ -1217,14 +1223,13 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({
                     {dragGhost && dragGhost.laneId === lane.id ? (
                       <ClipBody
                         clip={dragGhost.clip}
-                        label={clipLabel(dragGhost.clip)}
+                        label={clipLabel(film, dragGhost.clip)}
                         pxPerSec={pxPerSec}
                         laneHeight={lane.height}
                         positionSec={dragGhost.positionSec}
                         durationSec={clipDuration(dragGhost.clip)}
                         selected
                         locked={false}
-                        muted={false}
                         ghost
                       />
                     ) : null}
@@ -1259,7 +1264,7 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({
             {endCard && endCard.endSec > endCard.startSec ? (
               <div
                 data-testid="timeline-end-card"
-                className="nb-hatch pointer-events-none absolute bottom-0 top-[26px] z-20 overflow-hidden border-l border-line bg-sunken-2"
+                className="pointer-events-none absolute bottom-0 top-[26px] z-20 overflow-hidden border-l border-line bg-sunken-2"
                 style={{ left: endCard.startSec * pxPerSec, width: (endCard.endSec - endCard.startSec) * pxPerSec }}
                 title={`End card ${(endCard.endSec - endCard.startSec).toFixed(1)}s: added to every video, not editable here`}
               >

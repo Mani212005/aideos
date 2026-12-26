@@ -13,7 +13,7 @@ export { Field, Input, Textarea, Select, Range, NumberStepper } from "./Field";
 export { Badge, Stat, KeyHint, type BadgeTone } from "./Badge";
 export { SegmentedTabs } from "./Tabs";
 export { EmptyState, Note, ProgressBar, Spinner, IconToggle, ToastStack, type NoteTone, type ToastMessage } from "./Feedback";
-export { Toolbar, ToolbarGroup, ToolbarDivider, ToolbarLabel } from "./Toolbar";
+export { Toolbar, ToolbarGroup, ToolbarDivider } from "./Toolbar";
 export { Waveform } from "./Waveform";
 export { ThemeToggle } from "./ThemeToggle";
 export { Switch, type SwitchProps } from "./Switch";

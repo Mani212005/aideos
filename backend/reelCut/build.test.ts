@@ -21,6 +21,7 @@ import { resolveCue } from "../designSpec/cues";
 import { createReelContext } from "./constraints";
 import type { ReelCut } from "./schema";
 import { buildReel, compileReel } from "./build";
+import { readFilm, readStoredFilm, remakeFilm, writeFilm } from "../pipeline/filmStore";
 import { deliverReel } from "./writer";
 import { assertReelCap, reelForRender, reelSourceFingerprint } from "./store";
 import { ProductionError } from "../pipeline/types";
@@ -173,6 +174,74 @@ test("captain decision 2026-10-22: measured over-cap reels fail with exact overa
   if (result.status === "needs_reel_cut") assert.match(result.note, /4\.000 s over/);
   assert.throws(() => assertReelCap(long, "render"), /\[render\].*over the 179.0 s cap/);
   assert.throws(() => reelForRender(long.id), /needs reel cut/);
+});
+
+// Writes one heading into a scene of a film.
+const withHeading = (film: Film, id: string, text: string): Film => ({ ...film, shots: film.shots.map((shot) => shot.id === id ? { ...shot, blocks: [{ c: "TextReveal", text, size: "headline" }] } : shot) });
+
+// Prepares a film that AIDeos made and recorded, with a cut for its Short, and a narrator that speaks every line for as long as asked.
+function filmWithShort(slug: string) {
+  const long = remakeFilm(slug, packageFilm(slug)).film, dir = path.join(TEST_VIDEOS_DIR, slug);
+  fs.mkdirSync(path.join(dir, "design"), { recursive: true });
+  fs.writeFileSync(path.join(dir, "design/base-film.json"), JSON.stringify(long));
+  const shortFile = path.join(dir, "reel/film.json");
+  return {
+    shortFile, long,
+    // Builds the Short from the long film as it is now, with these words for the first scene.
+    build: async (seconds: number, words = "Paper moves and stays.", onProgress?: (note: string) => void) => {
+      const cut = cutFor(readFilm(slug)!);
+      cut.shots = cut.shots.map((entry, i) => (i === 0 ? { id: entry.id, narration: words } : entry));
+      fs.writeFileSync(path.join(dir, "reel/cut.json"), JSON.stringify(cut));
+      return buildReel(slug, { synthesize: async (script, to) => { const lines = splitScriptIntoSegments(script); return narration(lines, lines.map(() => seconds), to); }, onProgress });
+    },
+    // Changes the Short's own film file, as somebody does who wants something different in the Short alone.
+    editShort: (change: (film: Film) => Film) => fs.writeFileSync(shortFile, JSON.stringify(change(JSON.parse(fs.readFileSync(shortFile, "utf8")) as Film), null, 2)),
+  };
+}
+
+test("a Short that is built again keeps what was changed in the Short alone", async () => {
+  const desk = filmWithShort("reel-keeps-short-edit");
+  await desk.build(20);
+  desk.editShort((film) => withHeading(film, "intro", "Only in the Short"));
+  const again = await desk.build(24);
+  assert.deepEqual(again.shots.map((shot) => shot.dur), [24, 24, 24], "the new narration times the Short");
+  assert.equal(JSON.stringify(again.shots[0].blocks), JSON.stringify([{ c: "TextReveal", text: "Only in the Short", size: "headline" }]));
+});
+
+test("a new cut that changes the line somebody changed in the Short is refused, and the Short stays", async () => {
+  const desk = filmWithShort("reel-short-clash");
+  await desk.build(20);
+  desk.editShort((film) => ({ ...film, shots: film.shots.map((shot) => (shot.id === "intro" ? { ...shot, scriptText: "Said differently in the Short." } : shot)) }));
+  const before = fs.readFileSync(desk.shortFile, "utf8");
+  await assert.rejects(desk.build(20, "Paper moves and never falls."), (error: unknown) => error instanceof ProductionError && /scene intro \(its line\).*Said differently in the Short\..*Paper moves and never falls\./s.test(error.message));
+  assert.equal(fs.readFileSync(desk.shortFile, "utf8"), before);
+  assert.throws(() => reelForRender("reel-short-clash"),
+    /This Short cannot be exported yet, because scene intro \(its line\) was changed both in the Short and in the new cut or design: keep one of the two versions and build the Short again\./, "the refused export says why and what to do");
+  await desk.build(20, "Said differently in the Short.");
+  assert.equal(reelForRender("reel-short-clash").shots[0].scriptText, "Said differently in the Short.", "the chosen version can be exported");
+});
+
+test("a Short from before edits were recorded is made anew, with a copy and the names of what was replaced", async () => {
+  const desk = filmWithShort("reel-short-old");
+  await desk.build(20);
+  fs.rmSync(path.join(path.dirname(desk.shortFile), "unedited-film.json"));
+  desk.editShort((film) => withHeading(film, "intro", "Only in the Short"));
+  const before = fs.readFileSync(desk.shortFile, "utf8");
+  const notes: string[] = [];
+  const again = await desk.build(20, undefined, (note) => notes.push(note));
+  assert.doesNotMatch(JSON.stringify(again.shots[0].blocks), /Only in the Short/);
+  assert.match(notes.join("\n"), /cannot tell.*scene intro \(what it shows\)/);
+  assert.equal(fs.readFileSync(path.join(path.dirname(desk.shortFile), "before-rebuild.json"), "utf8"), before);
+});
+
+test("a Short shows the heading and the title the owner changed in the long film", async () => {
+  const desk = filmWithShort("reel-follows-long-edit");
+  await desk.build(20);
+  const { film, rev } = readStoredFilm("reel-follows-long-edit")!;
+  writeFilm("reel-follows-long-edit", { ...withHeading(film, "intro", "The owner's heading"), title: "The owner's title" }, { owner: true, baseRev: rev });
+  const again = await desk.build(20);
+  assert.match(JSON.stringify(again.shots[0].blocks), /The owner's heading/);
+  assert.equal(again.title, "The owner's title");
 });
 
 test("reel delivery: server validates and retries measured cap failures using the long's own voice and speed", async () => {

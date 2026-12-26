@@ -156,28 +156,6 @@ function look() {
   });
 }
 
-// Adds one decisive performance to an otherwise static shared design.
-function performanceDesign() {
-  return designSpecSchema.parse({
-    schema: "aideos.design/2",
-    renderer: "three",
-    brief: { concept: "Catch the paper" },
-    assets: [],
-    clips: [],
-    performances: [
-      {
-        id: "catch",
-        action: "receive-v1",
-        actor: "hands",
-        prop: "paper",
-        start: 'middle:"Fold the paper"',
-        decisive: { shotId: "middle", phrase: "catch it", event: "contact" },
-        afterState: "held",
-      },
-    ],
-  });
-}
-
 // Adds a camera-only scene with the same measured timing as the test narration.
 function sceneFilm(): Film {
   return parseFilm({
@@ -290,7 +268,7 @@ test("all shots must appear once in order, including drops", () => {
   );
 });
 
-test("hook, payoff and decisive performances cannot be dropped", () => {
+test("hook and payoff cannot be dropped", () => {
   for (const id of ["intro", "outro"]) {
     const value = cut();
     value.shots = value.shots.map((s) =>
@@ -300,19 +278,9 @@ test("hook, payoff and decisive performances cannot be dropped", () => {
       check(value).findings.some((f) => f.rule === "drop" && f.shotId === id),
     );
   }
-  const context = createReelContext({
-    film: film(),
-    design: performanceDesign(),
-  });
-  const value = cut(context);
-  value.shots[1] = { id: "middle", drop: true, reason: "shorter" };
-  assert.match(
-    formatReelReport(check(value, context)),
-    /decisive performance cannot be dropped/,
-  );
 });
 
-test("lock extraction covers design clips, camera, look shots, cast changes and performance starts", () => {
+test("lock extraction covers design clips, camera, look shots and cast changes", () => {
   const context = createReelContext({
     film: film(),
     design: design(),
@@ -325,18 +293,6 @@ test("lock extraction covers design clips, camera, look shots, cast changes and 
   );
   assert.ok(context.shots[0].locks.some((l) => l.phrase === "paper moves"));
   assert.ok(context.shots[2].locks.some((l) => l.phrase === "your hands"));
-  const performance = createReelContext({
-    film: film(),
-    design: performanceDesign(),
-  });
-  assert.equal(performance.shots[1].decisive, true);
-  assert.ok(
-    performance.shots[1].locks.some((l) => l.phrase === "Fold the paper"),
-  );
-  assert.equal(
-    performance.shots[1].locks.find((l) => l.phrase === "catch it")?.unique,
-    true,
-  );
 });
 
 test("locked phrases use the real cue normalization and never accept a paraphrase", () => {
@@ -369,32 +325,6 @@ test("locked phrases use the real cue normalization and never accept a paraphras
   assert.ok(
     check(value, context).findings.some(
       (f) => f.rule === "phrase" && /Fold the paper/.test(f.message),
-    ),
-  );
-});
-
-test("decisive phrases must be spoken exactly once", () => {
-  const context = createReelContext({
-    film: film(),
-    design: performanceDesign(),
-  });
-  const value = cut(context);
-  value.shots[1] = {
-    id: "middle",
-    narration: "Fold the paper and catch it, catch it with two hands.",
-  };
-  assert.ok(
-    check(value, context).findings.some(
-      (f) => f.rule === "phrase" && /spoken 2 times/.test(f.message),
-    ),
-  );
-  value.shots[1] = {
-    id: "middle",
-    narration: "Fold the paper with two hands.",
-  };
-  assert.ok(
-    check(value, context).findings.some(
-      (f) => f.rule === "phrase" && /not spoken/.test(f.message),
     ),
   );
 });
@@ -946,7 +876,7 @@ test("motion minima use compiled curve speed, acceleration and zoom, plus the ti
 test("brief contains the delivered word budget, per-shot locks, motion floors, source hashes and valid scaffold", () => {
   const context = createReelContext({
     film: film(),
-    design: performanceDesign(),
+    design: design(),
   });
   const brief = reelBrief(context, BUDGET);
   assert.match(brief, /179.0 s, including 3.0 s of end card/);

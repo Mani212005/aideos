@@ -1,5 +1,5 @@
 /**
- * File Description: The owner's switch for sending preview sheets of their clips to Google Gemini. It is one small file on this computer (`~/.aideos/settings/asset-previews.json`, or under AIDEOS_SETTINGS_DIR), shared by every checkout and film so turning it off anywhere stops every send. The owner approved the default: allowed, shown in the Studio and one click off. A file that cannot be read counts as off, so a broken setting never sends anything.
+ * File Description: The owner's switch for sending preview sheets of their clips to Google Gemini. It is one small file on this computer (`~/.aideos/settings/asset-previews.json`, or under AIDEOS_SETTINGS_DIR), shared by every checkout and film so turning it off anywhere stops every send. It is off by default: nothing leaves this computer until the owner turns it on once in the Studio (or with `aideos assets previews on`). A missing or unreadable file counts as off, so a broken setting never sends anything.
  * Inputs and outputs: nothing or a new on/off value -> the current setting ({ allowed, changedAt, changedBy, source }).
  * Used by: backend/assets/tagging.ts, backend/assets/cli.ts (`aideos assets previews`), the studio asset routes in editor/vite.config.ts, the tagging tests.
  */
@@ -11,8 +11,8 @@ import path from "node:path";
 import { z } from "zod";
 import { environment } from "../env";
 
-/** What the Studio says next to the switch: where previews go and what is sent. */
-export const PREVIEWS_NOTICE = "Previews go to Google: when this is on, a small contact sheet of each clip (up to 12 still frames, never the video or its sound) is sent to Google Gemini to describe it. Results stay on this computer, so a clip is never sent twice.";
+/** What the Studio and CLI say next to the switch: what is sent, to whom, and that it is off until turned on. */
+export const PREVIEWS_NOTICE = "Off until you turn it on. When on, a sheet of small stills from each clip (up to 12 frames, never the video or its sound) is sent to Google Gemini to describe it. You can turn this off any time, and results stay on this computer so a clip is never sent twice.";
 
 const settingSchema = z.strictObject({
   schema: z.literal("aideos.asset-previews/1"),
@@ -39,9 +39,9 @@ export function previewSettingPath(env: NodeJS.ProcessEnv = environment): string
   return path.join(settingsDir(env), "asset-previews.json");
 }
 
-/** Reads the switch. No file means the approved default (allowed); a file that does not parse means off. */
+/** Reads the switch. No file or a file that does not parse means off. */
 export function readPreviewSetting(file: string = previewSettingPath()): PreviewSetting {
-  if (!fs.existsSync(file)) return { allowed: true, changedAt: null, changedBy: null, source: "default" };
+  if (!fs.existsSync(file)) return { allowed: false, changedAt: null, changedBy: null, source: "default" };
   try {
     const parsed = settingSchema.parse(JSON.parse(fs.readFileSync(file, "utf8")));
     return { allowed: parsed.allowed, changedAt: parsed.changedAt, changedBy: parsed.changedBy, source: "file" };
