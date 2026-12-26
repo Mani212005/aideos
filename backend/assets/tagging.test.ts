@@ -262,12 +262,23 @@ test("with previews off nothing is sent and no client is even built, cuts are st
   assert.equal(flips.vision, "off");
   assert.equal(calls.length, 0);
 
+  // A setting file written by the old build (v1) or without a schema means "not asked yet" = off, even with allowed: true.
+  for (const old of [
+    { schema: "aideos.asset-previews/1", allowed: true, changedAt: "2026-12-25T00:00:00.000Z", changedBy: "studio" },
+    { allowed: true, changedAt: "2026-12-25T00:00:00.000Z", changedBy: "studio" },
+  ]) {
+    fs.writeFileSync(settingsFile, JSON.stringify(old));
+    assert.equal(readPreviewSetting(settingsFile).allowed, false);
+    assert.equal(readPreviewSetting(settingsFile).source, "default");
+  }
+
   // A setting file that cannot be read counts as off.
   fs.writeFileSync(settingsFile, "{ not json");
   assert.equal(readPreviewSetting(settingsFile).allowed, false);
   assert.equal(readPreviewSetting(settingsFile).source, "unreadable");
 
   writePreviewSetting(true, "studio", settingsFile);
+  assert.equal(JSON.parse(fs.readFileSync(settingsFile, "utf8")).schema, "aideos.asset-previews/2");
   const on = await tagAsset(pkg, record.id, { client: factory, previews: () => readPreviewSetting(settingsFile), videosDir });
   assert.equal(on.vision, "sent");
   assert.equal(on.cuts, "kept");
@@ -450,7 +461,8 @@ test("stand-in agy records zero calls on Studio upload without yes, zero when se
   process.env.AGY_CALL_LOG = agy.callLog;
   try {
     const uploadAndTag = async (name: string, color: string) => {
-      const clip = makeShotsClip(sandbox, name, [{ kind: "color", color, seconds: 1 }, { kind: "color", color: "blue", seconds: 1 }]);
+      // Pair a solid colour with the test pattern so every FFmpeg build sees a clear luminance cut at 1s.
+      const clip = makeShotsClip(sandbox, name, [{ kind: "color", color, seconds: 1 }, { kind: "pattern", seconds: 1 }]);
       const result = await receiveAssetUpload(fs.createReadStream(clip), { pkg, filename: `${name}.mp4` });
       startTagJob(pkg, film, result.record.id);
       const job = await waitForJob(film, result.record.id);
@@ -464,22 +476,29 @@ test("stand-in agy records zero calls on Studio upload without yes, zero when se
     assert.equal(agy.countCalls(), 0);
     assert.equal(fs.existsSync(path.join(pkg, assetFiles(noFile.record.id, noFile.record.extension, noFile.record.kind).tagSheet)), false);
 
-    // 2. Broken settings file: cuts found locally, zero agy calls.
+    // 2. Old settings file (aideos.asset-previews/1) with allowed: true means not asked yet: cuts found, zero agy calls.
     fs.mkdirSync(settingsDir, { recursive: true });
+    fs.writeFileSync(previewSettingPath(), JSON.stringify({ schema: "aideos.asset-previews/1", allowed: true, changedAt: "2026-12-25T00:00:00.000Z", changedBy: "studio" }));
+    const oldFile = await uploadAndTag("old-file", "cyan");
+    assert.equal(oldFile.job.vision, "off");
+    assert.deepEqual(oldFile.record.cuts, [1]);
+    assert.equal(agy.countCalls(), 0);
+
+    // 3. Broken settings file: cuts found locally, zero agy calls.
     fs.writeFileSync(previewSettingPath(), "{ broken json");
     const broken = await uploadAndTag("broken-file", "green");
     assert.equal(broken.job.vision, "off");
     assert.deepEqual(broken.record.cuts, [1]);
     assert.equal(agy.countCalls(), 0);
 
-    // 3. After saying yes in the Studio: one agy call.
+    // 4. After saying yes in the Studio (writes schema v2): one agy call.
     writePreviewSetting(true, "studio");
     const optedIn = await uploadAndTag("opted-in", "yellow");
     assert.equal(optedIn.job.vision, "sent");
     assert.equal(optedIn.record.vision?.description, "synthetic clip");
     assert.equal(agy.countCalls(), 1);
 
-    // 4. After taking the yes back: cuts found locally, zero new agy calls.
+    // 5. After taking the yes back: cuts found locally, zero new agy calls.
     writePreviewSetting(false, "studio");
     const revoked = await uploadAndTag("revoked", "purple");
     assert.equal(revoked.job.vision, "off");
@@ -520,9 +539,10 @@ test("stand-in agy records zero calls on CLI tag without yes, zero when settings
     return result.stdout;
   };
   try {
-    const clip1 = await added(pkg, makeShotsClip(sandbox, "cli-1", [{ kind: "color", color: "red", seconds: 1 }, { kind: "color", color: "blue", seconds: 1 }]));
-    const clip2 = await added(pkg, makeShotsClip(sandbox, "cli-2", [{ kind: "color", color: "green", seconds: 1 }, { kind: "color", color: "blue", seconds: 1 }]));
-    const clip3 = await added(pkg, makeShotsClip(sandbox, "cli-3", [{ kind: "color", color: "purple", seconds: 1 }, { kind: "color", color: "blue", seconds: 1 }]));
+    const clip1 = await added(pkg, makeShotsClip(sandbox, "cli-1", [{ kind: "color", color: "red", seconds: 1 }, { kind: "pattern", seconds: 1 }]));
+    const clip2 = await added(pkg, makeShotsClip(sandbox, "cli-2", [{ kind: "color", color: "green", seconds: 1 }, { kind: "pattern", seconds: 1 }]));
+    const clip3 = await added(pkg, makeShotsClip(sandbox, "cli-3", [{ kind: "color", color: "purple", seconds: 1 }, { kind: "pattern", seconds: 1 }]));
+    const clip4 = await added(pkg, makeShotsClip(sandbox, "cli-4", [{ kind: "color", color: "cyan", seconds: 1 }, { kind: "pattern", seconds: 1 }]));
 
     // 1. No settings file (default off): cuts found locally, zero agy calls.
     const defaultStatus = runCli(["assets-previews"]);
@@ -531,28 +551,39 @@ test("stand-in agy records zero calls on CLI tag without yes, zero when settings
     assert.match(defaultStatus, /Google Gemini/);
     const offTag = JSON.parse(runCli(["assets-tag", film, clip1.id, "--json"]));
     assert.equal(offTag.cuts, "found");
+    assert.deepEqual(offTag.record.cuts, [1]);
     assert.equal(offTag.vision, "off");
     assert.equal(agy.countCalls(), 0);
 
-    // 2. Broken settings file: cuts found locally, zero agy calls.
+    // 2. Old settings file (aideos.asset-previews/1) with allowed: true means not asked yet: zero agy calls.
     fs.mkdirSync(settingsDir, { recursive: true });
+    fs.writeFileSync(path.join(settingsDir, "asset-previews.json"), JSON.stringify({ schema: "aideos.asset-previews/1", allowed: true, changedAt: "2026-12-25T00:00:00.000Z", changedBy: "cli" }));
+    const oldTag = JSON.parse(runCli(["assets-tag", film, clip4.id, "--json"]));
+    assert.equal(oldTag.cuts, "found");
+    assert.deepEqual(oldTag.record.cuts, [1]);
+    assert.equal(oldTag.vision, "off");
+    assert.equal(agy.countCalls(), 0);
+
+    // 3. Broken settings file: cuts found locally, zero agy calls.
     fs.writeFileSync(path.join(settingsDir, "asset-previews.json"), "{ broken json");
     const brokenTag = JSON.parse(runCli(["assets-tag", film, clip2.id, "--json"]));
     assert.equal(brokenTag.cuts, "found");
+    assert.deepEqual(brokenTag.record.cuts, [1]);
     assert.equal(brokenTag.vision, "off");
     assert.equal(agy.countCalls(), 0);
 
-    // 3. After saying yes on the CLI: one agy call.
+    // 4. After saying yes on the CLI (writes schema v2): one agy call.
     runCli(["assets-previews", "on"]);
     const onTag = JSON.parse(runCli(["assets-tag", film, clip1.id, "--json"]));
     assert.equal(onTag.cuts, "kept");
     assert.equal(onTag.vision, "sent");
     assert.equal(agy.countCalls(), 1);
 
-    // 4. After taking the yes back: cuts found locally, zero new agy calls.
+    // 5. After taking the yes back: cuts found locally, zero new agy calls.
     runCli(["assets-previews", "off"]);
     const revokedTag = JSON.parse(runCli(["assets-tag", film, clip3.id, "--json"]));
     assert.equal(revokedTag.cuts, "found");
+    assert.deepEqual(revokedTag.record.cuts, [1]);
     assert.equal(revokedTag.vision, "off");
     assert.equal(agy.countCalls(), 1);
   } finally {
