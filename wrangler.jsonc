@@ -1,6 +1,6 @@
 // File Description: Cloudflare configuration of the hosted Studio: the built editor plus the pass-through Worker.
 // Inputs and outputs: editor/dist, cloudflare/worker.ts -> one Worker on the free workers.dev address, with a preview per pull request.
-// Used by: wrangler deploy and wrangler preview, by hand or from .github/workflows/hosting.yml. Documented in docs/DEPLOY_HOSTING.md.
+// Used by: wrangler deploy and wrangler preview, by hand or from .github/workflows/hosting.yml.
 {
   "name": "aideos",
   "main": "cloudflare/worker.ts",

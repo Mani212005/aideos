@@ -1,6 +1,6 @@
 //! File Description: Runs the Rust loader over the same fixture files and expectations as backend/renderIr/renderIr.test.ts, so the two implementations are held to one set of verdicts, plus the round trips of the `/1` golden example and the `/2` stage3d example, and the file-level error path.
 //! Inputs and outputs: native/aideos-render-ir/fixtures/** -> pass or fail.
-//! Used by: cargo test in native/ (the native CI job and docs/RENDER_IR.md).
+//! Used by: cargo test in native/ (the native CI job).
 
 use std::collections::BTreeSet;
 use std::fs;

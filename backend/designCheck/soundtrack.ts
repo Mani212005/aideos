@@ -77,7 +77,7 @@ export function checkSoundtrack(film: Film, findings: DesignFinding[], context: 
     const trackFrames = Math.floor(item.durationSec * fps);
     const src = section.src || soundtrackItemSrc(item);
     const headroomFrames = last ? lastSectionHeadroomFrames(fps, src) : 0;
-    const trimBefore = last ? lastSectionTrimFrames(trackFrames, spanFrames, fps, src) : Math.round(section.offsetSec * fps);
+    const trimBefore = Math.max(0, (last ? lastSectionTrimFrames(trackFrames, spanFrames, fps, src) : Math.round(section.offsetSec * fps)) + (section.beatShiftFrames ?? 0));
     // The mixer back-times the final section from the source ending and ignores its stored offset.
     const offsetSec = last ? 0 : section.offsetSec;
     const totalRun = Math.max((spanFrames + trimBefore) / fps, duration + offsetSec);

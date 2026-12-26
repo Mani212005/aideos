@@ -1,5 +1,5 @@
 /**
- * File Description: The ground half of the delivery gate, and the whole list of what a delivery refuses. A film with settings of its own stands on any ground somebody chose (docs/decisions/2026-12-25-a-ground-is-chosen-not-textured.md); a film started before, or one that asks for texture, stands on a textured one. Node only, because it reads artwork and pixels.
+ * File Description: The ground half of the delivery gate, and the whole list of what a delivery refuses. A film with settings of its own stands on any ground somebody chose; a film started before, or one that asks for texture, stands on a textured one. Node only, because it reads artwork and pixels.
  * Inputs and outputs: a film and its delivery format -> the gaps, or a thrown DeliveryRefusedError that names each gap and its fix.
  * Used by: backend/renderJob.ts, backend/exportGate/facts.ts, backend/cli.ts, backend/pipeline/run.ts, backend/geminiReview/render.ts, scripts/farm.ts
  */
@@ -13,7 +13,7 @@ import { BACKGROUND_THEMES } from "../src/dl/tokens";
 import { checkGround } from "./designCheck/pictures";
 import { deliveryGaps, DeliveryRefusedError, type DeliveryGap } from "./deliveryGate";
 
-/** The theme textures that draw a visible texture under a node-graph film (`paper-fibers` renders as one flat darkening, docs/NATIVE_RENDERER.md P2.4b). */
+/** The theme textures that draw a visible texture under a node-graph film (`paper-fibers` renders as one flat darkening). */
 const TEXTURED_THEME_GRIDS = new Set(["blueprint-grid", "subtle-dots"]);
 
 // The written reason of a plain ground declared on purpose, or null when the film declares none (or an empty one).

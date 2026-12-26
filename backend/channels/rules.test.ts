@@ -11,28 +11,45 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test, { after } from "node:test";
+import { Command } from "commander";
 import { YOU_DECIDE, type VisionAnswers } from "../../src/vision";
 import { environment } from "../env";
 import { evaluateExportGate, type GateFacts } from "../exportGate/gate";
 import { settleFilm, startedBefore } from "../filmSettings";
 import { packageDir } from "../pipeline/filmStore";
 import { chosenVoiceFinding } from "../voiceOfChoice";
+import { registerChannelCommands } from "./cli";
 import { EXPLAINER_RULES } from "./rules";
-import { initChannelProfile, updateChannelProfile } from "./store";
+import { initChannelProfile, resolveChannelProfilePath, updateChannelRules } from "./store";
 
 const channels = fs.mkdtempSync(path.join(os.tmpdir(), "aideos-rules-test-"));
 const previous = environment.AIDEOS_CHANNELS_DIR;
 environment.AIDEOS_CHANNELS_DIR = channels;
 initChannelProfile("explainers", "tech-explainer");
-updateChannelProfile("explainers", (profile) => ({ ...profile, rules: EXPLAINER_RULES }));
+updateChannelRules("explainers", () => EXPLAINER_RULES);
 initChannelProfile("horror", "watercolor-horror");
 initChannelProfile("letters", "tech-explainer");
-updateChannelProfile("letters", (profile) => ({ ...profile, rules: { ground: { rule: "Our films stand on plain paper.", sets: { background: "plain" } } } }));
+updateChannelRules("letters", () => ({ ground: { rule: "Our films stand on plain paper.", sets: { background: "plain" } } }));
 
 after(() => {
   for (const dir of [channels, packageDir("rules-old-film"), packageDir("rules-new-film")]) fs.rmSync(dir, { recursive: true, force: true });
   if (previous === undefined) delete environment.AIDEOS_CHANNELS_DIR;
   else environment.AIDEOS_CHANNELS_DIR = previous;
+});
+
+test("channel rule changes only rules, including when another tool saved extra settings", async () => {
+  initChannelProfile("custom", "tech-explainer");
+  const file = resolveChannelProfilePath("custom");
+  const original = JSON.parse(fs.readFileSync(file, "utf8"));
+  original.custom = { tags: ["one", "two"] };
+  original.audio.custom = false;
+  delete original.audio.voiceProvider;
+  fs.writeFileSync(file, JSON.stringify(original));
+
+  const program = new Command();
+  registerChannelCommands(program);
+  await program.parseAsync(["channel", "rule", "custom", "--explainer"], { from: "user" });
+  assert.deepEqual(JSON.parse(fs.readFileSync(file, "utf8")), { ...original, rules: EXPLAINER_RULES });
 });
 
 // Answers for a film on one channel.

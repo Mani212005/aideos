@@ -35,7 +35,7 @@ A channel allows the tested style recipes whose lens is in its `allowedLenses` (
 `visual.defaultRecipe` names the one a film is proposed with when none is given. Without a saved default, a film is
 proposed the first allowed recipe in the direction of the channel's lens (`live-stage` is canvas, so an older
 `multi-style-lab` profile gets `canvas-smooth-dark`). See
-[Film approval](PRODUCTION_PIPELINE.md#film-approval-channel-style-and-music).
+[Film approval](MAKING_FILMS.md#approval).
 
 A channel that allows none of the tested recipes (for example `watercolor-horror`, whose lenses are `painters-desk` and
 `darkroom`) stays usable: `aideos approval propose <film> --channel <slug>` proposes the **legacy channel default**, a
@@ -102,7 +102,7 @@ Changing the sentence of a rule keeps its settings and tools. Two rules cannot f
 Settings a rule can fix: `cta` (on, off), `tempo` (quick, free), `narrationRate` (0.7 to 1.5), `music` and `sfx` (on, off).
 A rule wins over what a run asks for (`--speed`, `--production`), and the run says so. A film on a channel without a rule, or on no channel, has no
 closing request, no end card, speech at the speed it was spoken and a pace of its own. Films started before this keep theirs, also when
-their owner answers the [vision questions](PRODUCTION_PIPELINE.md) later.
+their owner answers the [vision questions](MAKING_FILMS.md#what-the-film-should-be) later.
 
 ## Using `--channel <slug>` in Production, Render, and Review
 

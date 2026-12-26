@@ -15,7 +15,7 @@ import { parseSvgDocument, type SvgNode } from "../../src/dl/scene/svgDocument";
 import { elementOpacity, VISIBLE_OPACITY_MIN } from "../../src/dl/scene/visibility";
 import { resolveRepoAssetPath } from "../videoPackageLoader";
 import { pictureLocalBox } from "../pictures/bounds";
-import { apply, IDENTITY, leafBounds, multiply, NON_DRAWING_TAGS, numbers, parseTransform, pathPoints, styleValue, type Affine, type Box } from "./svgBounds";
+import { apply, IDENTITY, leafBounds, multiply, NON_DRAWING_TAGS, num, numbers, parseTransform, pathPoints, styleValue, type Affine, type Box } from "./svgBounds";
 import { sceneToFrame, stateMatrix } from "./insetRegion";
 import { canvasChannels, channels, composite, contrastRatio, drawnPictures, invert, placement, PICTURE_THRESHOLDS, relativeLuminance, type DrawnPicture } from "./pictures";
 import type { DesignFinding } from "./types";
@@ -60,12 +60,6 @@ interface AssetComposition {
 /** Composition data per SVG file version. */
 const COMPOSITION_CACHE = new Map<string, AssetComposition>();
 
-/** Reads an element's authored opacity attribute, 1 when absent. */
-function authoredOpacity(node: SvgNode): number {
-  const v = Number.parseFloat(node.attrs.opacity ?? "");
-  return Number.isFinite(v) ? v : 1;
-}
-
 /** A leader's points: a line's two ends, a polyline's points or a path's points. */
 function leaderPoints(node: SvgNode): Array<[number, number]> {
   if (node.tag === "line") {
@@ -98,7 +92,7 @@ export function assetComposition(svgSource: string): AssetComposition {
   }
   const visit = (node: SvgNode, chain: ChainLink[], paint: { fill: string; stroke: string }, nearestId: string | undefined, callout: { group: CalloutGroup } | undefined) => {
     if (NON_DRAWING_TAGS.has(node.tag) || node.attrs.display === "none" || node.attrs.visibility === "hidden") return;
-    const here = [...chain, { id: node.attrs.id, transform: parseTransform(node.attrs.transform), opacity: authoredOpacity(node) }];
+    const here = [...chain, { id: node.attrs.id, transform: parseTransform(node.attrs.transform), opacity: num(node, "opacity", 1) }];
     const own = { fill: node.tag === "line" ? "none" : styleValue(node, "fill") ?? paint.fill, stroke: styleValue(node, "stroke") ?? paint.stroke };
     const name = node.attrs.id ?? nearestId;
     let inCallout = callout;

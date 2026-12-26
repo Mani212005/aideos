@@ -44,8 +44,7 @@ import { resolvePackageDir, resolveRepoAssetPath } from "../videoPackageLoader";
 import { checkInsetRegions, prepareSvgProjection } from "./insetRegion";
 import { safeParseLookPlan, type LookPlan } from "../lookPlan/schema";
 import { matchCameraPose } from "../lookPlan/contract";
-import { createCues, FPS, CAPTION_SAFE_SQUARE } from "../sceneKit";
-import { narrationTimingForFilm } from "../designSpec/compile";
+import { createCues, narrationTimingForFilm, FPS, CAPTION_SAFE_SQUARE } from "../sceneKit";
 import type { TimedWord } from "../pcm";
 import { resolveCue } from "../designSpec/cues";
 import { checkThreeStage } from "./threeStage";
@@ -57,13 +56,14 @@ import { styleValue } from "./svgBounds";
 import { checkPictureComposition } from "./pictureComposition";
 import { chosenVoiceFinding, otherVoiceOverrideActive, voiceOfChoiceFinding } from "../voiceOfChoice";
 import { attachedRecording } from "../audio/voiceBooth/attachedTake";
+import { narrationCheckStatus } from "../narrationCheckStatus";
 import { assessFilmRights } from "../assets/rightsGate";
 
 /** The standard layer rules a finding can belong to. */
 import type { DesignFinding, DesignReport, DesignCheckContext } from "./types";
 export type { DesignRule, DesignFinding, DesignReport, DesignCheckContext } from "./types";
 
-/** The locked design-system palette (src/dl/README.md); a film may add its own accent. */
+/** The locked design-system palette; a film may add its own accent. */
 export const LOCKED_PALETTE = ["#0A0A0B", "#F5F5F5", "#8A8A8E", "#635BFF", "#101013"] as const;
 
 /** The design system's default accent, which is only allowed in a scene when it is the film's own accent. */
@@ -591,6 +591,12 @@ export function checkFilmDesign(raw: unknown, context: DesignCheckContext = {}):
     const voice = chosen ? chosenVoiceFinding(context.narration, chosen) : voiceOfChoiceFinding(context.narration.ttsBackend, context.allowOtherVoice === true);
     if (voice) findings.push({ rule: "voice-of-choice", where: "narration.json", ...voice });
   }
+  if (context.narrationCheck?.checked === false) {
+    findings.push({ rule: "narration-check", severity: "warning", where: "narration.json", message: `NOT CHECKED: ${context.narrationCheck.detail}` });
+  }
+  if (context.narrationCheck?.listenTo) {
+    findings.push({ rule: "narration-check", severity: "warning", where: "narration.json", message: `Check this word in the voice: ${context.narrationCheck.listenTo}` });
+  }
 
   return {
     filmId: film.id,
@@ -601,12 +607,12 @@ export function checkFilmDesign(raw: unknown, context: DesignCheckContext = {}):
 }
 
 // Reads the narrator a package recorded (narration.json) for the voice-of-choice rule; empty when there is none or it is unreadable.
-export function narratorContext(pkg: string): Pick<DesignCheckContext, "narration" | "allowOtherVoice"> {
+export function narratorContext(pkg: string): Pick<DesignCheckContext, "narration" | "allowOtherVoice" | "narrationCheck"> {
   const file = path.join(pkg, "narration.json");
   if (!fs.existsSync(file)) return {};
   try {
     const raw = JSON.parse(fs.readFileSync(file, "utf8")) as { ttsBackend?: unknown };
-    return { narration: { ttsBackend: raw?.ttsBackend, ownRecording: attachedRecording(pkg) !== undefined }, allowOtherVoice: otherVoiceOverrideActive() };
+    return { narration: { ttsBackend: raw?.ttsBackend, ownRecording: attachedRecording(pkg) !== undefined }, allowOtherVoice: otherVoiceOverrideActive(), narrationCheck: narrationCheckStatus(pkg) ?? undefined };
   } catch {
     return {};
   }

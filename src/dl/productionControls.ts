@@ -61,6 +61,8 @@ export const productionControlsSchema = z.strictObject({
   voice: component.optional(),
   captions: component.optional(),
   narrator: narratorSchema.optional(),
+  /** Moves cuts onto the beat of the library music, inside the silences between words (backend/beatTiming/). Absent means off. */
+  cutOnBeat: component.optional(),
   background: z.union([
     z.enum(["plain", "textured", "multi-ground"]),
     z.strictObject({ plain: z.string().trim().min(1).max(200) }),
