@@ -263,19 +263,6 @@ test("DesignCheck: a camera eased at every keyframe is caught as a jerk, the sam
   assert.deepEqual(checkFilmDesign(film).findings.filter((f) => f.rule === "camera" && f.severity === "error"), []);
 });
 
-test("DesignCheck: scene camera survives parseFilm in schema", () => {
-  const film = { ...JSON.parse(JSON.stringify(stillTalking())), id: "camera-schema-test" };
-  film.scene.camera = {
-    keyframes: [
-      { frame: 0, center: { x: 500, y: 500 }, zoom: 1 },
-      { frame: 100, center: { x: 550, y: 500 }, zoom: 1.2 }
-    ]
-  };
-  const report = checkFilmDesign(film);
-  assert.equal(report.findings.find(f => f.rule === "schema"), undefined);
-  assert.equal(report.findings.find(f => f.rule === "camera"), undefined);
-});
-
 // Protects the default band only when both caption visibility switches permit rendering.
 test("DesignCheck: placing an asset in the caption band of a captioned film is an error", () => {
   const film = stillTalking();

@@ -60,6 +60,7 @@ test("the emitted document validates and spans the story plus the end card", () 
     assert.equal(rail.kind === "rail" && rail.progressFrames, delivery.storyFrames, "the reel bar fills over the story");
     const endCard = byId(ir, "end-card");
     assert.deepEqual(endCard.visible, { fromFrame: delivery.card!.from, toFrame: delivery.totalFrames });
+    assert.equal(endCard.kind, "endCard");
     if (endCard.kind === "endCard") {
       assert.deepEqual([endCard.monoFont, endCard.chipFont, endCard.surface, endCard.hairline, endCard.muted], ["mono-400", "mono-700", "#141416", "#F5F5F51A", "#8A8A8E"], "the theme's own end card faces and colours");
     }

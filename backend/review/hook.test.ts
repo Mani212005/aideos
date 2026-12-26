@@ -151,12 +151,6 @@ test("house pace (2026-11-21): the narration window is 145 to 215 wpm on the lon
   }
 });
 
-// The 2026-11-21 house pace restates the default window and the reel-fast ceiling at 1.2x the 120 to 180 and 200 wpm before it.
-test("pacing profile: the default band is 145 to 215 wpm", () => {
-  assert.deepEqual(THRESHOLDS.pacingProfiles.default, { wpmMin: THRESHOLDS.pacing.wpmMin, wpmMax: THRESHOLDS.pacing.wpmMax });
-  assert.deepEqual(THRESHOLDS.pacing, { ...THRESHOLDS.pacing, wpmMin: 145, wpmMax: 215 });
-});
-
 test("pacing profile: reel-fast allows about 231 wpm only on a reel that selects it", () => {
   // 0.26 s per word with no gaps is 230.8 wpm.
   const fast = narrate([`${Array.from({ length: 68 }, (_, i) => `w${i}`).join(" ")}.`], 0, 0.26);

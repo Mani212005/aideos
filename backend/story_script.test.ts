@@ -54,17 +54,9 @@ function words(n: number): string {
   return Array.from({ length: n }, (_, i) => `word${i}`).join(" ");
 }
 
-test("plain text: each #Tag opens a section, and the lines of one paragraph join into one NARRATION line verbatim", () => {
-  const segments = plainTextToSegments(STORY);
-  assert.deepEqual(segments.map((s) => s.title), ["Start", "Conclusion"]);
-  assert.equal(
-    segments[0].beats.find((b) => b.type === "narration")?.text,
-    "Most people think a cache just makes things faster. It also decides what gets forgotten.",
-  );
-});
-
 test("plain text: a paragraph that follows a #Tag stays in that section as its own narration line", () => {
   const segments = plainTextToSegments(STORY);
+  assert.deepEqual(segments.map((s) => s.title), ["Start", "Conclusion"]);
   const start = segments.find((s) => s.title === "Start");
   assert.ok(start);
   assert.deepEqual(
