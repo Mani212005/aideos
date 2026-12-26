@@ -20,6 +20,7 @@ import test from "node:test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import "../testSupport/fixtureVideosDir";
+import { answerFixtureVision } from "../testSupport/fixtureProduction";
 import { environment } from "../env";
 import { initChannelProfile, resolveChannelDefaults } from "../channels/store";
 import { createProfileFromTemplate } from "../channels/templates/index";
@@ -53,10 +54,11 @@ async function withChannel<T>(fn: (channel: string, channelsDir: string) => Prom
   }
 }
 
-// Returns a fresh fixture film slug and removes its package afterwards.
+// Returns a fresh fixture film slug whose owner was asked for the vision, and removes its package afterwards.
 async function withFilm<T>(fn: (slug: string) => Promise<T> | T): Promise<T> {
   const slug = `approval-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
   try {
+    answerFixtureVision(slug);
     return await fn(slug);
   } finally {
     fs.rmSync(packageDir(slug), { recursive: true, force: true });
