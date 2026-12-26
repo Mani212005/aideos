@@ -16,6 +16,7 @@ The first command builds the renderer, which draws the preview and the export. T
 ## The steps
 
 ```bash
+aideos vision my-film                                   # say what the film should be
 aideos approval propose my-film --channel my-channel   # choose channel, style and music
 aideos approval approve my-film                        # you confirm, in your own terminal
 aideos film --script-file script.md --title "My film" --slug my-film
@@ -26,7 +27,7 @@ aideos film --script-file script.md --title "My film" --slug my-film --final-exp
 
 | Step | What it does | What it writes |
 | --- | --- | --- |
-| intake | checks the approval and reads the script | `script.md` |
+| intake | checks your answers and the approval, and reads the script | `script.md` |
 | narrate | speaks the script and times every word | `voiceover.wav`, `voiceover_words.json`, `captions.vtt` |
 | look | plans how the film looks | `design/look.json` |
 | design | builds the scenes and checks them | `design/design.json`, `film.json` |
@@ -41,6 +42,12 @@ Without `--final-export` a run stops after `assemble` with a draft. Look at it i
 **Exit code 3 means it is your turn, not that something broke.** The look, the design and the reel cut are written by you or by the agent that runs the command. The run prints which file to write, which brief explains it and which command checks it. Write it and run the same command again.
 
 `--force <step>` runs one step and everything after it again. `--no-resume` starts over. A changed line of narration is recorded again on its own; the other lines are kept.
+
+## What the film should be
+
+A new film does not start before its owner was asked what it should be. All questions fit in one message: the channel, the voice, the feeling, the audience, the style, the music, the length and shape, and anything else. The Studio asks them under the story, `aideos vision <film>` asks them in a terminal or saves them from flags, and an agent uses `aideos_save_vision`. "You decide" is a fine answer, except for the channel and the voice.
+
+A run without answers stops with `needs_vision` and the questions. It cannot use another voice than the one the owner chose. Every brief an agent reads opens with the answers. A film started before this step existed runs without them.
 
 ## The script
 
@@ -137,6 +144,7 @@ Point an agent at `aideos mcp` (stdio). The Studio can also run Claude Code, Cod
 | Tool | Use |
 | --- | --- |
 | `aideos_produce_film`, `aideos_run_status` | start a run and follow it; `finalExport` only when the user asks for the final video |
+| `aideos_save_vision` | save what the owner wants, before anything is planned |
 | `aideos_propose_film_approval` | propose channel, style and music |
 | `aideos_look_brief`, `aideos_look_check` | the look plan |
 | `aideos_design_brief`, `aideos_design_build`, `aideos_design_check` | the design |
