@@ -73,6 +73,23 @@ test("a message reaches Claude without a choice or a key, changes the film, and 
   assert.equal(call.args[call.args.indexOf("--setting-sources") + 1], "", "the owner's own hooks and instructions stay out");
 });
 
+test("a message waits, and has not failed, while it is still decided who answers it", async (t) => {
+  const { film } = await desk(t);
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "studio-chat-decide-"));
+  installFakeClaude(path.join(root, "bin"));
+  let decided = (): void => {};
+  const decision = new Promise<{ agent: "claude" }>((resolve) => (decided = () => resolve({ agent: "claude" })));
+  const runner = new AgentRunner(path.join(root, "agent.json"), { env: { PATH: path.join(root, "bin") }, tmpDir: root, decide: () => decision });
+  runner.noteStudioAddress({ address: "127.0.0.1", family: "IPv4", port: 1 });
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  sendMessage(film, { id: "m-test-decide", text: "hello", pictures: [] }, runner);
+  const seen = viewChat(film, runner).messages.slice(-1)[0];
+  decided();
+  await runner.whenIdle();
+  assert.equal(seen.state, "waiting", String(seen.error));
+  assert.equal(viewChat(film, runner).messages.slice(-1)[0].state, "answered");
+});
+
 test("an answer without a change never claims one", async (t) => {
   const { say } = await desk(t);
   const message = await say("Did you change anything?");
