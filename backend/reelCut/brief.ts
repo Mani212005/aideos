@@ -101,7 +101,7 @@ Rules:
 - Condense evenly first. Drop the least load-bearing shots only when condensing cannot meet the budget. Every drop needs a reason.
 - Keep the first-shot hook and last-shot payoff. A dropped shot must later pass the reel design check without a visible snap. To drop a shot that holds a camera move or a visible change, add "splice": {} to the cut (optional "frames", 6 to 45, default 18): the build then eases the camera and carried state across each cut instead of collapsing it.
 - Keep the opening curiosity loop and the payoff that answers it (condensed to fit the reel budget). Drop smaller middle reveals before dropping either, and never keep a tease whose payoff shot you dropped.
-- Keep the closing call to action, spoken and naming this video's subject. The export gate refuses a reel whose narration ends without one (docs/EXPORT_GATE.md).
+- When the long film ends by asking the viewer to do something, keep that request, spoken and naming this video's subject.
 - Keep every locked phrase verbatim under the cue matcher's case and punctuation normalization.
 - Condense, never add a fact or number. New content words will be flagged by \`aideos reel check\` for the captain's review. Every on-screen number in a kept shot must still be spoken there. The on-screen text below tells you which picture the narration must explain.
 - Keep more narration when the estimate falls below a shot's motion floor. Floors come from the compiled long camera curve under uniform retiming; the compiled reel design check is the final authority at shot boundaries and phrase cues.

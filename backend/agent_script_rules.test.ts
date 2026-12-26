@@ -13,7 +13,7 @@ import assert from "node:assert/strict";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 
-import { buildDirectingPrompt, DESIGN_INVARIANTS } from "./agentBridge/contextBuilder";
+import { buildDirectingPrompt } from "./agentBridge/contextBuilder";
 import type { AgentEventType } from "./agentBridge/types";
 import { runTaskPrompt } from "./agentRun/prompt";
 import { createMcpServer } from "./mcp/server";
@@ -58,21 +58,19 @@ test("every Auto-Prompt event carries no ask to reformat the user's narration, a
   }
 });
 
-test("the copy-paste prompt, the director task document, the studio-run agent preamble and the invariants never ask for a reformat", () => {
+test("the copy-paste prompt, the director task document, and the studio-run agent preamble never ask for a reformat", () => {
   const texts = [
     generateAgentPrompt({ projectId: "demo", filmTitle: "Demo", shotCount: 3, durationSec: 20 }),
     generateDirectorTaskDocument({ projectId: "demo", filmTitle: "Demo", shotCount: 3, durationSec: 20, spokenWordCount: 40 }),
     runTaskPrompt("task-1", "design the picture"),
-    DESIGN_INVARIANTS.join("\n"),
   ];
   for (const text of texts) {
     for (const pattern of ASKS_FOR_REFORMAT) assert.doesNotMatch(withoutRules(text), pattern);
   }
-  for (const text of texts.slice(0, 3)) {
+  for (const text of texts) {
     assert.match(text, /Fill only the VISUAL and ON SCREEN slots/);
     assert.match(text, /no reformatting, restructuring or retagging/);
   }
-  assert.ok(DESIGN_INVARIANTS.some((line) => /Fill only the VISUAL and ON SCREEN slots/.test(line)));
 });
 
 test("the MCP script description tells an agent plain text works as written", async () => {

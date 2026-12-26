@@ -13,10 +13,26 @@ import { boundTheme, boundThemeName } from "../../src/projectTheme";
 import { filmGuide } from "../filmGuide";
 import { schemaText } from "../schemaText";
 import { shortToolList } from "../toolbox/catalog";
+import { GATE_RULES } from "../exportGate/rules";
 import { lookSchema } from "./schema";
 import { resolvePackageDir } from "../videoPackageLoader";
 import { formatDurationSec } from "../formatDurationSec";
 
+// What the export check holds a quick film to, so nobody hears of it only at the end. A film without a tempo is from before the choice and is held to the same.
+export function tempoSection(film: Film): string {
+  if (film.production?.tempo === "free") return "";
+  const { opening, pace } = GATE_RULES;
+  const sound = film.production?.sfx !== "off";
+  return `## The pace of this film
+
+This film is set to a quick pace. The export check refuses it without:
+
+- ${opening.minEvents} visible changes in the first ${opening.windowSec} seconds, after the opening frame${sound ? ", the first with a strong recorded hit" : ""}.
+- a visible change at least every ${pace.maxGapSec.long} seconds in the wide film and every ${pace.maxGapSec.reel} seconds in the tall one: a cut, a camera move, a card, or something that enters, leaves, travels, grows or turns. A slow drift does not count.${sound ? `
+- a sound on each of these changes. A small change may stay quiet when \`soundtrack.quiet\` in design.json names it and says why.` : ""}
+
+`;
+}
 // Says which colours are already decided. Only a theme the owner chose fixes one.
 function colourLine(film: Film): string {
   const chosen = boundTheme(film);
@@ -48,7 +64,7 @@ ${cinema ? "- It is cut from shots: set `film.direction` to `\"cinema\"`.\n" : "
 
 ${beats}
 
-## Every tool there is
+${tempoSection(film)}## Every tool there is
 
 ${shortToolList()}
 

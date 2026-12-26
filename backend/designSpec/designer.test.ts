@@ -52,7 +52,7 @@ test("Designer: the server model's design is built, checked and written", async 
     const prompts: string[] = [];
     const caller: DesignLlmCaller = async (prompt, system) => {
       prompts.push(prompt);
-      assert.match(system, /## What the film says/);
+      assert.match(system, /## The format of design\.json/);
       return "```json\n" + JSON.stringify(demoReply()) + "\n```";
     };
     const outcome = await designFilm(ID, { mode: "server", skipAgent: true, llmCaller: caller });
