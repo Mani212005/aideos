@@ -88,7 +88,7 @@ pub(crate) fn push_sprites(
     };
     let scale_y = (m[4] * m[4] + m[5] * m[5] + m[6] * m[6]).sqrt();
     // Pixels per object unit: viewportHeight * projectionMatrix[1][1] * length(modelMatrix[1].xyz) * 0.5.
-    let ppu = view.zoom_fit() * scale_y;
+    let ppu = view.zoom_fit * scale_y;
     let lod = (ppu / 100.0).clamp(0.18, 1.0);
     let base_size = (ppu * 0.024).clamp(2.0, 4.6);
     let height = f64::from(view.height);

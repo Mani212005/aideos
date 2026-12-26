@@ -22,7 +22,8 @@ pub(crate) struct View {
     half_height: f64,
     scene_half: (f64, f64),
     center: (f64, f64),
-    zoom_fit: f64,
+    /// The cover fit and zoom together: frame pixels per stage unit.
+    pub zoom_fit: f64,
     cos: f64,
     sin: f64,
     pub width: u32,
@@ -47,34 +48,25 @@ impl View {
         }
     }
 
-    /// The cover fit and zoom together: frame pixels per stage unit.
-    pub fn zoom_fit(&self) -> f64 {
-        self.zoom_fit
-    }
-
     /// A world point in the camera's view space (three's `modelViewMatrix` applied to a world position): the camera sits at (centre, `camera_z`) and rolls about z.
     pub fn to_view_space(&self, x: f64, y: f64, z: f64, camera_z: f64) -> [f64; 3] {
         let (dx, dy) = (
             x - (self.center.0 - self.scene_half.0),
             y - (self.scene_half.1 - self.center.1),
         );
-        let (vx, vy, _) = self.rotate_xy(dx, dy);
+        let (vx, vy) = self.rotate_xy(dx, dy);
         [vx, vy, z - camera_z]
     }
 
     /// Rotates a world direction into view space (the inverse of the camera's roll about z).
     pub fn rotate_to_view(&self, v: [f64; 3]) -> [f64; 3] {
-        let (x, y, _) = self.rotate_xy(v[0], v[1]);
+        let (x, y) = self.rotate_xy(v[0], v[1]);
         [x, y, v[2]]
     }
 
     /// Applies the inverse of the camera roll to an (x, y) pair.
-    fn rotate_xy(&self, x: f64, y: f64) -> (f64, f64, ()) {
-        (
-            x * self.cos + y * self.sin,
-            -x * self.sin + y * self.cos,
-            (),
-        )
+    fn rotate_xy(&self, x: f64, y: f64) -> (f64, f64) {
+        (x * self.cos + y * self.sin, -x * self.sin + y * self.cos)
     }
 
     /// The world (x, y) a frame pixel position shows: the inverse of `project`.

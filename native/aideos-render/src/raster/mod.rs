@@ -276,7 +276,7 @@ fn draw_frame_at(
         draw_stage_node(canvas, l, node, time, frame, &view)?;
     }
     if let Some(emitters) = &l.ir.particles {
-        effects::draw_particles(canvas, emitters, time)?;
+        effects::draw_particles(canvas, emitters, time);
     }
     canvas.restore();
     if let Some(transition) = &l.ir.transition {
@@ -332,10 +332,10 @@ pub(crate) fn exact_colour(colour: skia_safe::Color) -> Option<skia_safe::Shader
 thread_local! {
     /// The Bayer dither wrapper `chrome_dither` builds from (compiled once per thread).
     static CHROME_DITHER: Option<skia_safe::RuntimeEffect> = skia_safe::RuntimeEffect::make_for_shader(
-        "uniform shader g; uniform float3x3 m; uniform float2 o;\n\
+        "uniform shader g; uniform float3x3 m;\n\
          half4 main(float2 p) {\n\
              half4 c = g.eval(p);\n\
-             float2 d = floor((m * float3(p, 1.0)).xy) - o;\n\
+             float2 d = floor((m * float3(p, 1.0)).xy);\n\
              float xa = mod(d.x, 2.0); float xb = mod(floor(d.x / 2.0), 2.0); float xc = mod(floor(d.x / 4.0), 2.0);\n\
              float ya = mod(d.y, 2.0); float yb = mod(floor(d.y / 2.0), 2.0); float yc = mod(floor(d.y / 4.0), 2.0);\n\
              float v = ya * 32.0 + xa * 16.0 + yb * 8.0 + xb * 4.0 + yc * 2.0 + xc;\n\
@@ -348,20 +348,18 @@ thread_local! {
 /// the row bit taken from the device row alone (Chrome's output measured on a gradient: odd rows high, even rows low), not
 /// Skia's CPU matrix, which takes it from `x ^ y` and makes a checkerboard. The noise (-63/128 to +63/128 of one level)
 /// is added to the premultiplied colour before the blend, as Skia's own dither stage does. `ctm` is the canvas matrix
-/// the shader is drawn under (the matrix follows device pixels) and `origin` the device pixel the matrix starts at (Chrome
-/// dithers in its raster layer's own pixels; every caller so far is in the root layer, origin (0, 0)). Returns the shader
-/// unchanged when the effect is missing.
+/// the shader is drawn under (the matrix follows device pixels, starting at the device origin: Chrome dithers in its
+/// raster layer's own pixels, and every caller is in the root layer). Returns the shader unchanged when the effect is
+/// missing.
 pub(crate) fn chrome_dither(
     shader: skia_safe::Shader,
     ctm: &skia_safe::Matrix,
-    origin: (f32, f32),
 ) -> skia_safe::Shader {
     let mut m = [0.0f32; 9];
     ctm.get_9(&mut m);
     // Skia's 3x3 is row-major (scaleX, skewX, transX / skewY, scaleY, transY / persp); SkSL float3x3 is column-major.
     let column_major = [m[0], m[3], m[6], m[1], m[4], m[7], m[2], m[5], m[8]];
-    let mut uniform: Vec<u8> = column_major.iter().flat_map(|v| v.to_le_bytes()).collect();
-    uniform.extend([origin.0, origin.1].iter().flat_map(|v| v.to_le_bytes()));
+    let uniform: Vec<u8> = column_major.iter().flat_map(|v| v.to_le_bytes()).collect();
     CHROME_DITHER
         .with(|e| {
             e.as_ref().and_then(|e| {
@@ -951,11 +949,7 @@ fn draw_gradient(
     if let Some(shader) = shaders::linear_gradient(ends, &gradient, None) {
         let mut p = Paint::default();
         p.set_anti_alias(true);
-        p.set_shader(chrome_dither(
-            shader,
-            &canvas.local_to_device_as_3x3(),
-            (0.0, 0.0),
-        ));
+        p.set_shader(chrome_dither(shader, &canvas.local_to_device_as_3x3()));
         canvas.draw_rrect(rr, &p);
     }
 }
@@ -1052,10 +1046,7 @@ mod tests {
         );
         let flat = shaders::linear_gradient(((0.0, 0.0), (8.0, 0.0)), &gradient, None)
             .expect("a gradient shader");
-        let rows = red_rows(
-            chrome_dither(flat, &Matrix::new_identity(), (0.0, 0.0)),
-            Color::BLACK,
-        );
+        let rows = red_rows(chrome_dither(flat, &Matrix::new_identity()), Color::BLACK);
         for (y, row) in rows.iter().enumerate() {
             let expected = if y % 2 == 1 { 101 } else { 100 };
             assert!(

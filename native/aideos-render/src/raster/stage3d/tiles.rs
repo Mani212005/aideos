@@ -15,16 +15,14 @@ fn shade(scene: &Stage3dScene, prep: &Prepared, t: &Tri, lam: [f32; 3]) -> u32 {
     let d = &scene.drawables[t.drawable as usize];
     let shading = match t.look {
         Look::Cel => &d.shading,
-        Look::Dots => match &d.dots {
-            Some(dots) => &dots.shading,
-            None => return 0xff00_0000,
-        },
+        Look::Dots => &d.dots.as_ref().expect("prepared dots material").shading,
         Look::Edge => {
             return d
                 .dots
                 .as_ref()
                 .and_then(|l| l.edges.as_ref())
-                .map_or(0xff00_0000, |e| e.rgba)
+                .expect("prepared edge lines")
+                .rgba
         }
     };
     match shading {

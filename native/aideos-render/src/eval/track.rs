@@ -178,12 +178,7 @@ fn spline_knots(keyframes: &[Keyframe], duration_frames: u32) -> Vec<Knot> {
     knots
 }
 
-/// The value of a track at a frame: hold the first value before it, the last after it, and ease each segment by its first keyframe.
-pub fn sample(keyframes: &[Keyframe], frame: u32, duration_frames: u32) -> f64 {
-    sample_at(keyframes, f64::from(frame), duration_frames)
-}
-
-/// Evaluates the same track at fractional frame time for shutter samples.
+/// The value of a track at a fractional frame: hold the first value before it, the last after it, and ease each segment by its first keyframe.
 pub fn sample_at(keyframes: &[Keyframe], frame: f64, duration_frames: u32) -> f64 {
     let (Some(first), Some(last)) = (keyframes.first(), keyframes.last()) else {
         return 0.0;
