@@ -8,12 +8,11 @@ import fs from "node:fs";
 import path from "node:path";
 import type { Film } from "../../src/dl/schema";
 import { normalizeFilmSoundtrack } from "../../src/dl/schema";
-import { filmDirection, type ProductionControls } from "../../src/dl/productionControls";
+import { filmDirection, hasOwnSettings, type ProductionControls } from "../../src/dl/productionControls";
 import { deliveryTimeline, type DeliveryFormat } from "../../src/dl/delivery";
 import { resolveAudioSourcePath } from "../audio";
 import type { ResolvedCinemaTimeline } from "../cinema/cues";
-import { deliveryGaps } from "../deliveryGate";
-import { groundGaps } from "../deliveryGround";
+import { undeliverable } from "../deliveryGround";
 import { probeVideo } from "../media/probe";
 import type { TimedWord } from "../pcm";
 import { loadCinemaEvidence } from "../review/cinemaEvidence";
@@ -84,14 +83,14 @@ export async function filmFacts(film: Film, format: DeliveryFormat, options: { w
     sound: "unavailable" in measured ? { missing: `the sound mix could not be measured (${measured.unavailable})` } : { value: measured },
     declaredEffects: effects,
     ...(film.soundtrack?.quiet ? { quiet: film.soundtrack.quiet } : {}),
-    delivery: { value: [...deliveryGaps(film, format), ...groundGaps(film, format)].map((gap) => gap.message) },
+    delivery: { value: undeliverable(film, format).map((gap) => gap.message) },
     switchedOff: switchedOff(film.production),
   };
 }
 
 // Reads the same for Cinema, which held every rule until films had settings of their own: an older film is still held to all.
 export function cinemaSwitchedOff(controls: ProductionControls | undefined): GateFacts["switchedOff"] {
-  return controls?.tempo === undefined ? {} : switchedOff(controls);
+  return hasOwnSettings(controls) ? switchedOff(controls) : {};
 }
 
 /** The files of one rendered Cinema video. */

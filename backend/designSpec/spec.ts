@@ -48,6 +48,7 @@ export const specAssetSchema = z.object({
   opacity: z.number().min(0).max(1).default(1),
 });
 
+const groundReason = z.string().trim().min(1, "a plain ground needs a written one-line reason").max(200).describe("why the ground has no texture; not needed when the owner asked for a plain one");
 const pictureId = z.string().regex(/^[a-z0-9-]+$/, "picture ids are lowercase letters, digits and dashes");
 const sha256 = z.string().regex(/^[0-9a-f]{64}$/, "a pin is the approved image's sha256 (64 lowercase hex digits)");
 
@@ -202,10 +203,10 @@ const legacyDesignSchema = z.object({
    * plain canvas, which the delivery gate refuses to render.
    */
   background: z.union([
-    z.object({ file: specAssetSchema.shape.file, scale: z.number().positive().default(4.8) }),
-    z.strictObject({ picture: pictureId, scale: z.number().positive().default(1) }),
-    z.strictObject({ picture: pictureId, fit: z.literal("cover") }),
-    z.strictObject({ plain: z.string().trim().min(1, "a plain ground needs a written one-line reason").max(200) }),
+    z.object({ file: specAssetSchema.shape.file, scale: z.number().positive().default(4.8), why: groundReason.optional() }),
+    z.strictObject({ picture: pictureId, scale: z.number().positive().default(1), why: groundReason.optional() }),
+    z.strictObject({ picture: pictureId, fit: z.literal("cover"), why: groundReason.optional() }),
+    z.strictObject({ plain: groundReason }),
   ]).optional(),
   assets: z.array(z.union([specPictureAssetSchema, specAssetSchema])).max(40),
   /** The illustrated stage's generated pictures. Omit for an SVG-only film. */
