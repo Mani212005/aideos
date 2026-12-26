@@ -10,9 +10,10 @@ import { z } from "zod";
 import { readFilm } from "../pipeline/filmStore";
 import { sharedCinemaPreviewEngine } from "../preview/cinemaPreview";
 import { sharedPreviewEngine } from "../preview/previewRoutes";
-import { currentMessage, offerChoices, offerSpokenLine, watchFilm } from "../studioChat/chat";
+import { currentMessage, noteCarriedOut, offerChoices, offerSpokenLine, watchFilm } from "../studioChat/chat";
 import { planSpokenLine } from "../spokenLine";
 import { picturePath, pictureType } from "../studioChat/store";
+import { MAX_COMMENTS_SENT } from "../studioChat/types";
 import { READABLE, registerDesignTools, resolveFilmFile, WRITABLE, writeDesignFile, type DesignToolOptions } from "./designTools";
 import { registerEditTools } from "./editTools";
 
@@ -81,7 +82,7 @@ export function createChatMcpServer(film: string): McpServer {
     "aideos_get_pictures",
     {
       title: "See the pictures of this message",
-      description: "The pictures the owner sent with the message you are answering: first the film exactly as they saw it (a ring marks the spot they pointed at), then the reference pictures they added.",
+      description: "The pictures the owner sent with the message you are answering: first the film exactly as they saw it (a ring marks the spot they pointed at, a numbered pin the spot of a comment), then the reference pictures they added.",
       inputSchema: { filmId: z.string() },
     },
     ({ filmId }) => guarded(() => {
@@ -90,7 +91,7 @@ export function createChatMcpServer(film: string): McpServer {
       return reply(pictures.flatMap((picture): Content[] => {
         const file = picturePath(filmId, picture.file);
         if (!file) return [];
-        return [{ type: "text", text: picture.kind === "moment" ? "The film as the owner sees it:" : "A reference picture from the owner:" }, { type: "image", data: fs.readFileSync(file).toString("base64"), mimeType: pictureType(file) }];
+        return [{ type: "text", text: picture.comment !== undefined ? `The film as the owner saw it at comment ${picture.comment}:` : picture.kind === "moment" ? "The film as the owner sees it:" : "A reference picture from the owner:" }, { type: "image", data: fs.readFileSync(file).toString("base64"), mimeType: pictureType(file) }];
       }));
     }),
   );
@@ -201,6 +202,19 @@ export function createChatMcpServer(film: string): McpServer {
       const plan = planSpokenLine(filmId, line, newLine);
       offerSpokenLine(filmId, plan);
       return reply(`The owner now sees the change of scene ${plan.scene} with a button. ${plan.needsRecording ? "Their own recording speaks this film, so they will record this one line themselves." : "Only this line is spoken again."} Nothing is changed yet. Ask them to read it and decide, and stop.`);
+    }),
+  );
+
+  server.registerTool(
+    "aideos_comments_done",
+    {
+      title: "Name the comments you carried out",
+      description: "When the message carries comments on the film: the numbers of those you really carried out. The ones you leave out stay open for the owner.",
+      inputSchema: { filmId: z.string(), numbers: z.array(z.number().int().min(1)).max(MAX_COMMENTS_SENT) },
+    },
+    ({ filmId, numbers }) => guarded(() => {
+      noteCarriedOut(filmId, numbers);
+      return reply("Noted. Now tell the owner in one sentence per comment what is different or why not.");
     }),
   );
 

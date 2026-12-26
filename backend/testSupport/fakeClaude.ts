@@ -1,7 +1,7 @@
 /**
  * File Description: A stand-in for the claude command line in the film chat's tests: it speaks Claude Code's stream format, keeps a session in its folder, and does what the owner's message says through the real aideos tools of the chat's endpoint.
  * Inputs and outputs: a folder -> an executable named claude in it, and the command lines it was started with.
- * Used by: backend/studioChat/chat.test.ts, backend/journeys/j3_studio_edit.journey.ts, backend/journeys/chat_spoken_words.journey.ts.
+ * Used by: backend/studioChat/chat.test.ts, backend/journeys/j3_studio_edit.journey.ts, backend/journeys/chat_spoken_words.journey.ts, backend/journeys/film_comments.journey.ts.
  */
 
 import fs from "node:fs";
@@ -46,11 +46,21 @@ const finish = (answer, failed) => {
 (async () => {
   say({ type: "system", subtype: "init", session_id: session });
   say({ type: "stream_event", event: { type: "message_start" } });
-  if (/make it orange/.test(words)) { await accent("#ff5500"); if (/slowly/.test(words)) await wait(1500); if (/then look|then stop/.test(words)) { while (!fs.existsSync(path.join(__dirname, "look-now"))) await wait(20); if (!/then stop/.test(words)) await tool("aideos_edit_context", { slug: film }); } return finish("The colour is orange now."); }
+  if (/make it orange/.test(words)) { await accent("#ff5500"); if (/slowly/.test(words)) await wait(1500); if (/then look|then stop/.test(words)) { while (!fs.existsSync(path.join(__dirname, "look-now"))) await wait(20); if (!/then stop/.test(words)) await tool("aideos_edit_context", { slug: film }); } const named = [...words.matchAll(/Comment (\\d+) at [^:]+:\\d+: make it orange/g)].map((one) => Number(one[1])); if (named.length) await tool("aideos_comments_done", { filmId: film, numbers: named }); return finish("The colour is orange now."); }
   if (/make it green, then blue/.test(words)) { await accent("#00aa55"); await accent("#1155ff"); return finish("The colour is blue now."); }
+  const wish = /Comment (\\d+) at [^:]+:\\d+: write "(.+?)" here/.exec(words);
+  if (wish) {
+    // Reads the moment and the spot from the prompt, as Claude does.
+    const at = new RegExp("COMMENT " + wish[1] + " is at .*?second ([\\\\d.]+)[^]*?(\\\\d+)% from the left and (\\\\d+)% from the top").exec(prompt);
+    const [startSec, x, y] = [Number(at[1]), Number(at[2]) / 100, Number(at[3]) / 100];
+    const { rev } = await tool("aideos_edit_context", { slug: film });
+    await tool("aideos_edit_film", { slug: film, rev, request: words, plan: "Write a title.", ops: [{ op: "add_text_overlay", text: wish[2], startSec, endSec: startSec + 1, x, y }] });
+    await tool("aideos_comments_done", { filmId: film, numbers: [Number(wish[1])] });
+    return finish("The title is there now.");
+  }
   if (/touch another film/.test(words)) { const got = await tool("aideos_edit_context", { slug: "another-film" }); return finish("The tool said: " + JSON.stringify(got.refused)); }
   if (/dots bigger, the other one/.test(words)) { await tool("aideos_change_file", { filmId: film, path: "visuals/nodes.svg", changes: [{ old: 'id="node-b" cx="0" cy="0" r="26"', new: 'id="node-b" cx="0" cy="0" r="40"' }] }); return finish("The middle dot is bigger too."); }
-  if (/make the dots bigger/.test(words)) { await tool("aideos_change_file", { filmId: film, path: "visuals/nodes.svg", changes: [{ old: 'id="node-a" cx="-180" cy="0" r="26"', new: 'id="node-a" cx="-180" cy="0" r="40"' }] }); return finish("The left dot is bigger."); }
+  if (/make the dots bigger/.test(words)) { await tool("aideos_change_file", { filmId: film, path: "visuals/nodes.svg", changes: [{ old: 'id="node-a" cx="-180" cy="0" r="26"', new: 'id="node-a" cx="-180" cy="0" r="40"' }] }); const mine = /Comment (\\d+) at [^:]+:\\d+: make the dots/.exec(words); if (mine) await tool("aideos_comments_done", { filmId: film, numbers: [Number(mine[1])] }); return finish("The left dot is bigger."); }
   if (/break the drawing/.test(words)) { const got = await tool("aideos_change_file", { filmId: film, path: "visuals/nodes.svg", changes: [{ old: '<g id="nodes">', new: "<g>" }] }); return finish("The tool said: " + JSON.stringify(got.refused)); }
   if (/build it again/.test(words)) {
     const answers = [

@@ -1,13 +1,46 @@
 /**
  * File Description: The shapes of the Studio's film chat: one message is what the owner wrote together with what came of it (the answer, a question back, the change to the film). Free of Node so the editor shares it.
  * Inputs and outputs: none -> TypeScript types and the browser-safe limits of one message.
- * Used by: backend/studioChat/store.ts, backend/studioChat/chat.ts, backend/studioChat/changes.ts, backend/studioChat/routes.ts, editor/src/state/useFilmChat.ts, editor/src/components/chat/FilmChat.tsx.
+ * Used by: backend/studioChat/store.ts, backend/studioChat/chat.ts, backend/studioChat/comments.ts, backend/studioChat/changes.ts, backend/studioChat/routes.ts, editor/src/state/useFilmChat.ts, editor/src/components/chat/FilmChat.tsx.
  */
 
 /** The most pictures one message carries, the moment's own picture included. */
 export const MAX_CHAT_PICTURES = 7;
 /** The most characters one message holds: far more than anyone types, small enough to hand to an agent. */
 export const MAX_CHAT_TEXT = 40_000;
+
+/** The most characters one comment holds. */
+export const MAX_COMMENT_TEXT = 2_000;
+/** The most comments one message carries, so the agent can look at the picture of each. */
+export const MAX_COMMENTS_SENT = 20;
+
+/** Where in the picture a comment is, in shares of its width and height, so it holds at every size. More kinds, such as an area, stand beside the point. */
+export type CommentSpot = { kind: "point"; x: number; y: number };
+
+/** One comment of the owner on the film. */
+export interface FilmComment {
+  id: string;
+  /** The number on its pin; it stays when others are deleted. */
+  number: number;
+  at: string;
+  text: string;
+  atSec: number;
+  format: "long" | "reel";
+  spot: CommentSpot;
+  /** The scene it was placed in, as counted then, and the second inside that scene. */
+  scene?: { id: string; number: number; atSec: number };
+  /** The still the owner saw, with the pin drawn on it. */
+  picture?: string;
+  /** "open": to be sent; "sent": the agent works on it, or its new words wait for the owner; "done": the film was changed for it. */
+  state: "open" | "sent" | "done";
+  /** The message that carried it. */
+  messageId?: string;
+  /** True when the scenes up to its moment play at other times since it was placed, so the film may show something else there now. */
+  filmChanged?: true;
+}
+
+/** A comment as a message carries it: a copy, so a later edit does not change what was asked. */
+export type SentComment = Pick<FilmComment, "id" | "number" | "text" | "atSec" | "format" | "spot" | "scene" | "picture" | "filmChanged">;
 
 /** Where the owner was in the film when they wrote. */
 export interface ChatMoment {
@@ -23,6 +56,8 @@ export interface ChatMoment {
 export interface ChatPicture {
   file: string;
   kind: "moment" | "reference";
+  /** The number of the comment this still belongs to. */
+  comment?: number;
 }
 
 /** What a message changed in the film, read from the film itself and never from what the agent says. */
@@ -32,6 +67,8 @@ export interface ChatChange {
   /** Where to look for it. */
   fromSec: number;
   toSec: number;
+  /** Each changed scene, clip or drawing on its own, in seconds of the film as it was before; what has no moment, such as a colour, is not among them. */
+  stretches?: Array<{ fromSec: number; toSec: number }>;
   /** The revision the film had when the agent was done; a later edit makes a plain undo unsafe. */
   afterRev: string;
   undone?: boolean;
@@ -74,6 +111,10 @@ export interface ChatMessage {
   at: string;
   text: string;
   moment?: ChatMoment;
+  /** The comments on the film this message carries; its text lists them too. */
+  comments?: SentComment[];
+  /** The numbers of the comments the agent says it carried out. Only its word: a comment is done only when the film changed at its moment too. */
+  carriedOut?: number[];
   pictures: ChatPicture[];
   state: ChatState;
   /** Who took the message, once it started. */
@@ -96,4 +137,7 @@ export interface ChatMessage {
 export interface ChatView {
   filmId: string;
   messages: ChatMessage[];
+  comments: FilmComment[];
+  /** Why the comments cannot be read, when they cannot. */
+  commentsUnreadable?: string;
 }

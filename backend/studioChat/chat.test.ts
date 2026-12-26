@@ -17,7 +17,9 @@ import { FILMS_DIR, readStoredFilm, writeFilm } from "../pipeline/filmStore";
 import { REPO_ROOT } from "../paths";
 import { installFakeClaude } from "../testSupport/fakeClaude";
 import { getVideosDir } from "../videoPackageLoader";
-import { resendMessage, sendMessage, undoMessage, viewChat } from "./chat";
+import { clearChat, resendMessage, sendComments, sendMessage, undoMessage, viewChat } from "./chat";
+import { describeChange } from "./changes";
+import { addComment, closeComment, deleteComment, editComment, reopenComment } from "./comments";
 import type { ChatMessage } from "./types";
 
 let made = 0;
@@ -251,4 +253,152 @@ test("a failed message says what to do, keeps the words, and can be sent again; 
   assert.equal(runner.cancel("m-test-wait-1"), true);
   await runner.whenIdle();
   assert.deepEqual(viewChat(film, runner).messages.slice(1).map((message) => message.state), ["stopped", "stopped"]);
+});
+
+const PIXEL = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+
+test("comments on the film go to Claude with their moment, spot and still, are done when the film changed, and open again after Undo", async (t) => {
+  const { film, pkg, runner, calls } = await desk(t);
+  const comments = () => viewChat(film, runner).comments;
+  const states = () => comments().map(({ number, state }) => [number, state]);
+  addComment(film, { id: "c-second", text: "This one too", atSec: 4, format: "reel", spot: { kind: "point", x: 0.75, y: 0.2 } });
+  addComment(film, { id: "c-first1", text: "make the dots bigger", atSec: 1, format: "long", spot: { kind: "point", x: 0.25, y: 0.5 }, picture: PIXEL });
+  addComment(film, { id: "c-first1", text: "make the dots bigger", atSec: 1, format: "long", spot: { kind: "point", x: 0.25, y: 0.5 }, picture: PIXEL });
+  assert.deepEqual(states(), [[1, "open"], [2, "open"]], "a repeated request places a comment once");
+  assert.deepEqual(comments()[1].scene, { id: readStoredFilm(film)!.film.shots[0].id, number: 1, atSec: 1 });
+
+  sendComments(film, "m-comments-1", ["c-second", "c-first1"], runner);
+  assert.deepEqual(states(), [[1, "sent"], [2, "sent"]]);
+  assert.throws(() => sendComments(film, "m-comments-2", ["c-first1"], runner), /not open/);
+  assert.throws(() => deleteComment(film, "c-first1", viewChat(film, runner).messages), /with Claude/);
+  await runner.whenIdle();
+  const { prompt } = calls()[0];
+  assert.match(prompt, /COMMENT 2 is at 0:01 \(second 1\.00, frame \d+\) of the wide \(16:9\) film, in scene 1[^]*25% from the left and 50% from the top[^]*COMMENT 1 is at 0:04 [^]*tall \(9:16\)[^]*75% from the left and 20% from the top/);
+  assert.match(prompt, /THE OWNER WRITES\nComment 2 at 0:01: make the dots bigger\nComment 1 at 0:04: This one too$/);
+  const [message] = viewChat(film, runner).messages;
+  assert.equal(message.state, "answered", String(message.error));
+  assert.deepEqual(message.pictures.map(({ kind, comment }) => [kind, comment]), [["moment", 2]]);
+  assert.deepEqual(states(), [[1, "open"], [2, "done"]], "the dots are in the first scene only, so the comment on the second one is not done");
+  undoMessage(film, message.id);
+  assert.deepEqual(states(), [[1, "open"], [2, "open"]], "the film is as before, so nothing is done");
+
+  // The still stays with the message that was sent when its comment goes.
+  deleteComment(film, "c-first1", viewChat(film, runner).messages);
+  assert.deepEqual(fs.readdirSync(path.join(pkg, "comments/pictures")), []);
+  assert.ok(fs.existsSync(path.join(pkg, "chat/pictures", message.pictures[0].file)));
+});
+
+test("a comment between two changed scenes stays open, and one change without a moment closes none of several", async (t) => {
+  const { film, runner } = await desk(t);
+  const stored = readStoredFilm(film)!.film;
+  const ends = { ...stored, shots: stored.shots.map((shot, i) => (i === 1 ? shot : { ...shot, scriptText: `${shot.scriptText ?? ""} now` })) };
+  assert.deepEqual(describeChange(stored, ends, [])?.stretches, [{ fromSec: 0, toSec: 3 }, { fromSec: 6.5, toSec: 10 }]);
+  const longer = { ...stored, shots: stored.shots.map((shot, i) => (i === 0 ? { ...shot, dur: shot.dur + 1 } : shot)) };
+  assert.deepEqual(describeChange(stored, longer, [])?.stretches, [{ fromSec: 0, toSec: 3 }], "scenes that only moved along did not change");
+  for (const [id, atSec] of [["c-orange1", 1], ["c-orange2", 4]] as const) addComment(film, { id, text: "make it orange", atSec, format: "long", spot: { kind: "point", x: 0.5, y: 0.5 } });
+  sendComments(film, "m-orange-both", ["c-orange1", "c-orange2"], runner);
+  await runner.whenIdle();
+  assert.deepEqual(viewChat(film, runner).comments.map(({ state }) => state), ["open", "open"]);
+  closeComment(film, "c-orange1", viewChat(film, runner).messages);
+  assert.deepEqual(viewChat(film, runner).comments.map(({ state }) => state), ["done", "open"]);
+});
+
+test("of two comments at the same moment only the one Claude says it carried out is done", async (t) => {
+  const { film, runner } = await desk(t);
+  for (const [id, text] of [["c-dots-01", "make the dots bigger"], ["c-beside1", "Something else here"]] as const) addComment(film, { id, text, atSec: 1, format: "long", spot: { kind: "point", x: 0.5, y: 0.5 } });
+  sendComments(film, "m-same-moment", ["c-dots-01", "c-beside1"], runner);
+  await runner.whenIdle();
+  assert.deepEqual(viewChat(film, runner).comments.map(({ state }) => state), ["done", "open"]);
+});
+
+test("a comment without a change stays open, a done one can be opened again, and a new conversation keeps them all", async (t) => {
+  const { film, runner } = await desk(t);
+  const states = () => viewChat(film, runner).comments.map(({ state }) => state);
+  const place = (id: string, text: string) => addComment(film, { id, text, atSec: 1, format: "long", spot: { kind: "point", x: 0.5, y: 0.5 } });
+  place("c-orange", "make the dots bigger");
+  place("c-nothing", "just saying");
+  sendComments(film, "m-nothing-1", ["c-nothing"], runner);
+  await runner.whenIdle();
+  sendComments(film, "m-orange-1", ["c-orange"], runner);
+  await runner.whenIdle();
+  assert.deepEqual(states(), ["done", "open"]);
+  clearChat(film);
+  assert.deepEqual([viewChat(film, runner).messages.length, states()], [0, ["done", "open"]]);
+  reopenComment(film, "c-orange", []);
+  assert.deepEqual(states(), ["open", "open"]);
+  editComment(film, "c-nothing", "just saying more", []);
+  assert.equal(viewChat(film, runner).comments[1].text, "just saying more");
+});
+
+test("a comment sent alone stays open when only the colour of the whole film changed", async (t) => {
+  const { film, runner } = await desk(t);
+  addComment(film, { id: "c-alone-1", text: "make it orange", atSec: 2, format: "long", spot: { kind: "point", x: 0.5, y: 0.5 } });
+  sendComments(film, "m-alone-1", ["c-alone-1"], runner);
+  await runner.whenIdle();
+  const { messages: [message], comments } = viewChat(film, runner);
+  assert.deepEqual([message.change?.stretches, message.carriedOut, comments[0].state], [[], [1], "open"]);
+});
+
+test("a comment sent alone stays open when the film had changed before it was sent", async (t) => {
+  const { film, runner } = await desk(t);
+  addComment(film, { id: "c-moved-1", text: "make the dots bigger", atSec: 1, format: "long", spot: { kind: "point", x: 0.5, y: 0.5 } });
+  const { film: now, rev } = readStoredFilm(film)!;
+  writeFilm(film, { ...now, shots: now.shots.map((shot, i) => (i === 0 ? { ...shot, dur: shot.dur + 10 / now.fps } : shot)) }, { owner: true, baseRev: rev });
+  sendComments(film, "m-moved-1", ["c-moved-1"], runner);
+  await runner.whenIdle();
+  const after = viewChat(film, runner);
+  assert.ok(after.messages[0].change?.stretches?.length);
+  assert.deepEqual([after.messages[0].comments?.[0].filmChanged, after.messages[0].carriedOut, after.comments[0].state], [true, [1], "open"]);
+});
+
+test("comments that cannot be read leave the chat open and their file as it is", async (t) => {
+  const { film, pkg, runner, say } = await desk(t);
+  addComment(film, { id: "c-kept-01", text: "bigger", atSec: 1, format: "long", spot: { kind: "point", x: 0.5, y: 0.5 }, picture: PIXEL });
+  const file = path.join(pkg, "comments/comments.json"), stills = fs.readdirSync(path.join(pkg, "comments/pictures"));
+  const good = JSON.parse(fs.readFileSync(file, "utf8"));
+  const newer = { ...good, comments: [{ ...good.comments[0], spot: { kind: "area", points: [] } }] };
+  for (const broken of ["{ not json", JSON.stringify({ ...good, version: 2 }), JSON.stringify({ version: 1, comments: [null] }), JSON.stringify(newer)]) {
+    fs.writeFileSync(file, broken);
+    const view = viewChat(film, runner);
+    assert.deepEqual(view.comments, []);
+    assert.match(view.commentsUnreadable ?? "", /comments cannot be read/);
+    const refused = { name: "Error", status: 409, message: /comments cannot be read/ };
+    assert.throws(() => addComment(film, { id: "c-other-1", text: "more", atSec: 1, format: "long", spot: { kind: "point", x: 0.5, y: 0.5 }, picture: PIXEL }), refused);
+    assert.throws(() => deleteComment(film, "c-kept-01", []), refused);
+    assert.throws(() => sendComments(film, "m-broken-1", ["c-kept-01"], runner), refused);
+    assert.equal((await say("just saying")).state, "answered");
+    clearChat(film);
+    assert.equal(viewChat(film, runner).messages.length, 0);
+    assert.equal(fs.readFileSync(file, "utf8"), broken);
+    assert.deepEqual(fs.readdirSync(path.join(pkg, "comments/pictures")), stills);
+  }
+});
+
+test("a still that is empty, not the picture it claims to be, or over 10 MB is refused and nothing is kept", async (t) => {
+  const { film, pkg, runner } = await desk(t);
+  const png = Buffer.from(PIXEL.split(",")[1], "base64");
+  const asUrl = (type: string, bytes: Buffer) => `data:image/${type};base64,${bytes.toString("base64")}`;
+  const place = (picture: string) => addComment(film, { id: "c-still-1", text: "bigger", atSec: 1, format: "long", spot: { kind: "point", x: 0.5, y: 0.5 }, picture });
+  for (const picture of ["", "data:image/png;base64,", "data:image/png;base64,=", asUrl("jpeg", png), asUrl("webp", png), asUrl("png", Buffer.from("just some words"))]) {
+    assert.throws(() => place(picture), { status: 400, message: /not a picture/ }, picture.slice(0, 40));
+  }
+  assert.throws(() => place(asUrl("png", Buffer.concat([png, Buffer.alloc(10 * 1024 * 1024)]))), { status: 413, message: /10 MB/ });
+  assert.deepEqual([viewChat(film, runner).comments, fs.existsSync(path.join(pkg, "comments"))], [[], false]);
+  place(PIXEL);
+  assert.equal(viewChat(film, runner).comments.length, 1);
+});
+
+test("a comment says so when the film was cut before its moment, and Claude is told", async (t) => {
+  const { film, runner, calls } = await desk(t);
+  const { film: before, rev } = readStoredFilm(film)!;
+  const fps = before.fps, first = before.shots[0];
+  addComment(film, { id: "c-early1", text: "bigger", atSec: 1, format: "long", spot: { kind: "point", x: 0.5, y: 0.5 } });
+  writeFilm(film, { ...before, accent: "#123456" }, { owner: true, baseRev: rev });
+  assert.equal(viewChat(film, runner).comments[0].filmChanged, undefined, "another colour moves no moment");
+  const stored = readStoredFilm(film)!;
+  writeFilm(film, { ...stored.film, shots: [{ ...first, dur: first.dur + 10 / fps }, ...stored.film.shots.slice(1)] }, { owner: true, baseRev: stored.rev });
+  assert.equal(viewChat(film, runner).comments[0].filmChanged, true);
+  sendComments(film, "m-changed-1", ["c-early1"], runner);
+  await runner.whenIdle();
+  assert.match(calls()[0].prompt, /The film has changed since this comment was placed[^]*1\.00 seconds into what was scene 1/);
 });

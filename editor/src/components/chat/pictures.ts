@@ -1,7 +1,7 @@
 /**
- * File Description: Makes the pictures a chat message carries: the film as it is on screen, with a ring where the owner pointed, and the pictures they add, made small enough to send.
+ * File Description: Makes the pictures a chat message carries: the film as it is on screen, with a ring where the owner pointed or the numbered pin of a comment, and the pictures they add, made small enough to send.
  * Inputs and outputs: the preview's canvas or a picture file -> a JPEG or PNG data URL.
- * Used by: editor/src/components/chat/Composer.tsx.
+ * Used by: editor/src/components/chat/Composer.tsx, editor/src/state/useFilmComments.ts.
  */
 
 /** The longest side of a picture that is sent (px): what an agent can use, and no more. */
@@ -20,8 +20,8 @@ function toDataUrl(source: CanvasImageSource, width: number, height: number, typ
   return canvas.toDataURL(type, 0.88);
 }
 
-/** The film picture on screen now, with a ring around the spot the owner pointed at; null when none is drawn yet. */
-export function filmPicture(container: HTMLElement | null, point?: { x: number; y: number }): string | null {
+/** The film picture on screen now, with a ring around the spot the owner pointed at, or a comment's pin when it has a number; null when none is drawn yet. */
+export function filmPicture(container: HTMLElement | null, point?: { x: number; y: number }, number?: number): string | null {
   const canvas = container?.querySelector("canvas");
   if (!canvas || container?.closest<HTMLElement>("[data-film-preview]")?.dataset.previewState === "staging") return null;
   return toDataUrl(canvas, canvas.width, canvas.height, "image/jpeg", (context, width, height) => {
@@ -35,6 +35,18 @@ export function filmPicture(container: HTMLElement | null, point?: { x: number; 
       context.strokeStyle = color;
       context.stroke();
     }
+    if (number === undefined) return;
+    // The number hangs above or below the ring, so what lies at the spot stays visible.
+    const [x, y] = [point.x * width, point.y * height + (point.y < 0.15 ? 1.6 : -1.6) * radius];
+    context.beginPath();
+    context.arc(x, y, radius * 0.6, 0, Math.PI * 2);
+    context.fillStyle = "black";
+    context.fill();
+    context.fillStyle = "white";
+    context.font = `600 ${Math.round(radius * 0.75)}px sans-serif`;
+    context.textAlign = "center";
+    context.textBaseline = "middle";
+    context.fillText(String(number), x, y);
   });
 }
 

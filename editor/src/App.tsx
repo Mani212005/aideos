@@ -30,7 +30,8 @@ import { Brand } from "./components/shell/Brand";
 import { LensBar } from "./components/shell/LensBar";
 import { FilmsHome } from "./components/shell/FilmsHome";
 import { AgentSheet } from "./components/shell/AgentSheet";
-import { clock, FilmChat } from "./components/chat/FilmChat";
+import { FilmChat } from "./components/chat/FilmChat";
+import { clock } from "./components/chat/filmWords";
 import { describeSelection, sceneAt, sceneStart } from "./components/chat/filmWords";
 import { VoiceBoothModal } from "./components/VoiceBoothModal";
 import { Signal } from "./screens/Signal";
@@ -40,6 +41,7 @@ import { EditStage } from "./screens/EditStage";
 import { CheckStage } from "./screens/CheckStage";
 import { useExportJob } from "./state/useExportJob";
 import { agentName, useAgentStatus } from "./state/useAgentStatus";
+import { useFilmComments } from "./state/useFilmComments";
 import { useFilmChat } from "./state/useFilmChat";
 import type { ExportJobSnapshot } from "../../backend/exportJobTypes";
 import type { Format } from "./formats";
@@ -298,6 +300,19 @@ function Studio({ stage, setStage }: { stage: View | null; setStage: (view: View
     setPointing(on);
   }, [preview, setStage, stage]);
 
+  /** Puts a moment of the film on screen, standing still. */
+  const lookAt = useCallback((second?: number) => {
+    preview.pause();
+    if (stage !== "cut") setStage("cut");
+    if (second !== undefined) seekFrame(second * film.fps);
+  }, [preview, stage, setStage, seekFrame, film.fps]);
+  const comments = useFilmComments({
+    filmId: film.id, chat, atSec: currentFrame / film.fps, format, picture: preview.getContainerNode,
+    look: useCallback(() => { setPointing(false); lookAt(); }, [lookAt]),
+    goTo: (second, shown) => { setChoice({ id: film.id, format: shown }); lookAt(second); },
+    onSend: () => showChat(true),
+  });
+
   // Everything the agent writes for one message is one step in Undo.
   const { setChatEdit } = project;
   const workingId = chat.working?.id;
@@ -505,6 +520,7 @@ function Studio({ stage, setStage }: { stage: View | null; setStage: (view: View
                         onReject={handleReject}
                         onGoToScript={() => setStage("script")}
                         pictureVersion={pictureVersion}
+                        comments={chatFilmId ? comments : null}
                         pointing={{
                           active: pointing,
                           point,
@@ -547,6 +563,7 @@ function Studio({ stage, setStage }: { stage: View | null; setStage: (view: View
             {chatFilmId && !chatHidden && stage !== "films" ? (
               <FilmChat
                 chat={chat}
+                comments={comments}
                 status={agent.status}
                 film={{
                   id: film.id,
@@ -558,11 +575,7 @@ function Studio({ stage, setStage }: { stage: View | null; setStage: (view: View
                   onPointingChange: startPointing,
                   onPointClear: clearPoint,
                 }}
-                onSee={(second) => {
-                  setStage("cut");
-                  preview.pause();
-                  seekFrame(second * film.fps);
-                }}
+                onSee={lookAt}
                 onRecord={openBooth}
                 onSettings={() => setAgentSheetOpen(true)}
                 onClose={() => showChat(false)}

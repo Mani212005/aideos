@@ -7,13 +7,13 @@
 import type { Film } from "../../src/dl/schema";
 import { buildTimeline } from "../../src/dl/camera";
 import { NEEDS_REBUILD } from "../mcp/designTools";
-import type { ChatMessage, ChatMoment, SpokenProposal } from "./types";
+import type { ChatMessage, ChatMoment, SentComment, SpokenProposal } from "./types";
 
 /** How many earlier messages an agent without a session of its own is told about. */
 const HISTORY_KEPT = 12;
 
-// Formats seconds as m:ss.
-function clock(sec: number): string {
+/** Formats seconds as m:ss. */
+export function clock(sec: number): string {
   const whole = Math.max(0, Math.floor(sec));
   return `${Math.floor(whole / 60)}:${String(whole % 60).padStart(2, "0")}`;
 }
@@ -37,18 +37,38 @@ HOW TO WORK
 - The film cannot be built again right now. So you cannot change design/design.json: how things move, when they appear, the camera, new pictures, or which scene shows what. When a wish needs that, change nothing, and answer with exactly this sentence: "${NEEDS_REBUILD}" You may add one sentence with what you can do instead.
 - Cuts, pauses, filler words, titles over the picture, volume, muting, the accent colour and the place of the captions are edit steps: call aideos_edit_context, then aideos_edit_film with the steps. That is one change for the owner and one undo.
 - Keep everything they did not ask about as it is.
+- They can pin comments to a spot of the picture at a moment. A message with comments lists the place of each one, and aideos_get_pictures shows each with its pin. Do every comment, each at its own moment and spot only, and say in one sentence per comment what is different or why not. Before that answer, call aideos_comments_done with the numbers of the ones you really carried out; the others stay open for the owner. A comment you prepared new spoken words for counts as carried out. The Studio decides from the change in the film which are done, so never write that you marked or closed one.
 - Other spoken words: aideos_change_spoken_line, one line for each message. It changes nothing by itself. It shows the owner the old and the new words with a button, and only that button changes the film. So never say the line is changed; ask them to read it and decide. When they gave you the exact words, use exactly those. When a picture in that scene shows a word or a number of the old line, say so and offer to change it too.`;
 }
 
+// Whether something that starts at a second and lasts so long is on at a moment.
+function plays(atSec: number, from: number, lasts: number): boolean {
+  return atSec >= from && atSec < from + lasts;
+}
+
+// Where a comment is and what is there.
+function describeComment(film: Film, { number, atSec, format, spot, scene, picture, filmChanged }: SentComment): string {
+  return [
+    describeMoment(film, { atSec, format, point: { x: spot.x, y: spot.y } }, `COMMENT ${number} is at`),
+    ...(filmChanged ? [`The film has changed since this comment was placed, so that second may show something else now. ${scene ? `It was placed ${scene.atSec.toFixed(2)} seconds into what was scene ${scene.number} (id "${scene.id}"). ` : ""}${picture ? "Its picture shows what they saw then: find that in the film as it is now." : "If it is not clear what they meant, ask."}`] : []),
+  ].join("\n");
+}
+
 // Where the owner was and what they had selected.
-function describeMoment(film: Film, moment: ChatMoment): string {
+function describeMoment(film: Film, moment: ChatMoment, lead = "They are at"): string {
   const timeline = buildTimeline(film, film.voiceover?.durationSec);
   const frame = Math.round(moment.atSec * film.fps);
   const index = timeline.findIndex((shot) => frame >= shot.from && frame < shot.to);
   const shot = timeline[index]?.shot;
-  const lines = [`They are at ${clock(moment.atSec)} (second ${moment.atSec.toFixed(2)}, frame ${frame}) of the ${moment.format === "reel" ? "tall (9:16)" : "wide (16:9)"} film${shot ? `, in scene ${index + 1} (id "${shot.id}")` : ""}.`];
+  const lines = [`${lead} ${clock(moment.atSec)} (second ${moment.atSec.toFixed(2)}, frame ${frame}) of the ${moment.format === "reel" ? "tall (9:16)" : "wide (16:9)"} film${shot ? `, in scene ${index + 1} (id "${shot.id}")` : ""}.`];
   if (shot?.scriptText) lines.push(`The voice says there: "${shot.scriptText}"`);
   if (moment.point) lines.push(`They pointed at a spot in the picture: ${Math.round(moment.point.x * 100)}% from the left and ${Math.round(moment.point.y * 100)}% from the top. "This" means what is there.`);
+  const there = [
+    ...(film.overlayClips ?? []).flatMap(({ id, kind, position, start, end, payload }) => (plays(moment.atSec, position, end - start) && kind !== "subtitle" ? [`${kind === "text" ? `the title "${payload.text}"` : "a picture"} laid over the film (clip "${id}")`] : [])),
+    ...(film.videoClips ?? []).flatMap(({ id, position, start, end, speed }) => (plays(moment.atSec, position, (end - start) / (speed ?? 1)) ? [`a video (clip "${id}")`] : [])),
+    ...(film.scene?.props ?? []).flatMap(({ assetId, svgSource, animation }) => (animation?.clips.some(({ startFrame, durationFrames }) => frame >= startFrame && frame < startFrame + durationFrames) ? [`the drawing "${assetId}"${svgSource ? ` (${svgSource})` : ""}, which moves right then`] : [])),
+  ];
+  if (there.length) lines.push(`On screen at that moment, not all of it at the spot: ${there.join("; ")}.`);
   if (moment.selected?.length) lines.push(`Selected on the timeline: ${moment.selected.join("; ")}.`);
   return lines.join("\n");
 }
@@ -82,8 +102,9 @@ export function chatPrompt(film: Film, message: ChatMessage, earlier: ChatMessag
     ...(continued && last?.change?.undone ? ["The owner undid your last change: the film and its files are as they were before it."] : []),
     ...(continued && last?.spoken ? [spokenOutcome(last.spoken)] : []),
     ...(message.moment ? [`WHERE THEY ARE\n${describeMoment(film, message.moment)}`] : []),
+    ...(message.comments ? [`THEIR COMMENTS ON THE FILM\n${message.comments.map((comment) => describeComment(film, comment)).join("\n\n")}`] : []),
     ...(message.pictures.length ? [`Pictures with this message, to see with aideos_get_pictures: ${[
-      ...(message.pictures.length > references ? [`the film as they see it${message.moment?.point ? ", with a ring around the spot" : ""}`] : []),
+      ...(message.comments ? ["the film as they saw it at each comment, with its pin"] : message.pictures.length > references ? [`the film as they see it${message.moment?.point ? ", with a ring around the spot" : ""}`] : []),
       ...(references ? [`${references} they added as a reference`] : []),
     ].join(", and ")}.`] : []),
     `THE OWNER WRITES\n${message.text}`,

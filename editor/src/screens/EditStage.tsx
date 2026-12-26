@@ -12,7 +12,7 @@ import { useStudioReadOnly } from "../state/studioAccess";
 import { DEFAULT_FPS } from "../../../src/dl/defaults";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Clapperboard, Expand, EyeOff, FileText, GripHorizontal, LayoutGrid, Maximize, Mic, Minimize, PanelBottomOpen, RefreshCw, Shrink, Sparkles, Subtitles } from "lucide-react";
+import { Clapperboard, Expand, EyeOff, FileText, GripHorizontal, LayoutGrid, Maximize, MessageSquarePlus, Mic, Minimize, PanelBottomOpen, RefreshCw, Shrink, Sparkles, Subtitles } from "lucide-react";
 import type { Film } from "../../../src/dl/schema";
 import { buildTimeline } from "../../../src/dl/camera";
 import { deliveryTimeline } from "../../../src/dl/delivery";
@@ -27,6 +27,8 @@ import { SoundtrackPanel } from "../components/SoundtrackPanel";
 import { ReelPanel } from "../components/ReelPanel";
 import { CinemaShotInspector } from "../components/cinema/CinemaShotInspector";
 import { CinemaLookScout } from "../components/cinema/CinemaLookScout";
+import { CommentPins } from "../components/comments/CommentPins";
+import type { FilmComments } from "../state/useFilmComments";
 import { CaptionObject } from "../components/captions/CaptionObject";
 import { ClipInspector } from "../components/ClipInspector";
 import { editCaptionWord, type CaptionWordEdit } from "../components/captions/captionWordEdit";
@@ -57,6 +59,8 @@ export interface EditStageProps {
   pictureVersion: string;
   /** Pointing at a spot for the chat: whether the next click chooses one, and the spot already chosen. */
   pointing: PointingState;
+  /** The owner's comments on the film, or null where none can be kept. */
+  comments: FilmComments | null;
 }
 
 /** A spot in the picture, chosen for the chat. */
@@ -107,6 +111,7 @@ export function EditStage({
   onGoToScript,
   pictureVersion,
   pointing,
+  comments,
 }: EditStageProps) {
   const readOnly = useStudioReadOnly();
   const areaRef = useRef<HTMLDivElement>(null);
@@ -229,6 +234,20 @@ export function EditStage({
         <ToolbarDivider />
 
         <ToolbarGroup>
+          {comments ? (
+            <Button
+              size="sm"
+              tone={comments.placing ? "select" : "default"}
+              active={comments.placing}
+              aria-pressed={comments.placing}
+              data-testid="comment-button"
+              onClick={() => { setCaptionsSelected(false); comments.setPlacing(!comments.placing); }}
+              title="Click a spot in the film and write what should be different there"
+            >
+              <MessageSquarePlus className="h-3.5 w-3.5" />
+              Comment
+            </Button>
+          ) : null}
           <Button
             size="sm"
             disabled={readOnly}
@@ -356,10 +375,10 @@ export function EditStage({
                       </Button>
                     </>
                   }
-                  clickToPlay={!captionsSelected && !pointing.active}
+                  clickToPlay={!captionsSelected && !pointing.active && !comments?.placing && !comments?.draft && !comments?.opened}
                   refreshKey={`${previewKey}-${pictureVersion}`}
                   showHudOverlay={hudOverlay}
-                  overlay={<PointLayer {...pointing} />}
+                  overlay={<><PointLayer {...pointing} />{comments && !watching && !isPlaying ? <CommentPins comments={comments} /> : null}</>}
                 />
               </>
             ) : (
@@ -384,7 +403,7 @@ export function EditStage({
           )}
 
           <div style={pane.folded ? undefined : { height: pane.height }} className="relative min-h-0 shrink-0" data-testid="timeline-pane">
-            {!readOnly && !pointing.active && !watching && api.hasVisibleVisuals && previewTimeline ? <CaptionObject key={`${film.id}-${format}`} film={film} previewFilm={previewFilm} previewTimeline={previewTimeline} format={format} frame={currentFrame} preview={preview} host={previewHost} selected={captionsSelected} onSelectedChange={setCaptionsSelected} onDraft={setCaptionDraft} onCommit={project.commit} /> : null}
+            {!readOnly && !pointing.active && !comments?.placing && !watching && api.hasVisibleVisuals && previewTimeline ? <CaptionObject key={`${film.id}-${format}`} film={film} previewFilm={previewFilm} previewTimeline={previewTimeline} format={format} frame={currentFrame} preview={preview} host={previewHost} selected={captionsSelected} onSelectedChange={setCaptionsSelected} onDraft={setCaptionDraft} onCommit={project.commit} /> : null}
             {pane.folded ? (
               <div className="flex h-12 items-center gap-3 border-t border-line bg-paper-2 px-4 font-sans text-sm">
                 <strong className="font-semibold">Timeline</strong>
@@ -409,6 +428,8 @@ export function EditStage({
               onTogglePlay={onTogglePlay}
               onFold={() => pane.setFolded(true)}
               onReject={onReject}
+              comments={comments?.all}
+              onComment={comments?.show}
               onMusicSection={(index) => { preview.pause(); setReelOpen(false); setMixSection({ index }); setMixOpen(true); }}
             />
           </div>

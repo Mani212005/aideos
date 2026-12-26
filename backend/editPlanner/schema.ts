@@ -18,6 +18,8 @@ export const addTextOverlayOpSchema = z.object({
   endSec: z.number().min(0).describe("Timeline end second for the overlay"),
   size: z.enum(["headline", "body", "kicker"]).optional().describe("Typography scale for the text"),
   position: z.enum(["top", "center", "bottom"]).optional().describe("Vertical positioning of the text on screen"),
+  x: z.number().min(0).max(1).optional().describe("Centre of the text as a share of the picture's width; kept off the edges. Use it with y to put a title at a spot the owner pointed at"),
+  y: z.number().min(0).max(1).optional().describe("Centre of the text as a share of the picture's height"),
   accentWord: z.string().optional().describe("Optional word within text to highlight with the theme accent color"),
   laneHint: z.string().optional().describe("Optional target layer ID or name"),
   label: z.string().optional().describe("Human-readable label for this edit operation"),
