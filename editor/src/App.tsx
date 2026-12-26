@@ -574,6 +574,8 @@ function Studio({ stage, setStage }: { stage: View | null; setStage: (view: View
                 chat={chat}
                 comments={comments}
                 status={looking ? null : agent.status}
+                connections={makers.connections ?? []}
+                onSeat={agent.choose}
                 film={{
                   id: film.id,
                   label: `At ${clock(atSec)}${scene ? `, scene ${scene}` : ""}`,

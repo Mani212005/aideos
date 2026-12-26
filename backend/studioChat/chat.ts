@@ -9,7 +9,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { agentRunner, type AgentRunner, type RunConversation, type RunResult } from "../agentRun/runner";
-import { RUN_AGENT_LABEL, type RunAgent } from "../agentRun/agents";
+import type { RunAgent } from "../agentRun/agents";
+import { CONNECTION_LABEL } from "../agentRun/connectionTypes";
 import type { RunEvent } from "../agentRun/driver";
 import { RespeakError } from "../filmRespeak";
 import { readFilm, readStoredFilm, undoFilm, type StoredFilm } from "../pipeline/filmStore";
@@ -128,7 +129,7 @@ function enqueue(filmId: string, messageId: string, runner: AgentRunner): boolea
       takeSnapshot(filmId, messageId);
       const session = conversation.session?.agent === agent ? conversation.session.id : undefined;
       live = { filmId, messageId, doing: "Thinking", said: "", agent, agentRev: stored.rev, ownerEdited: false, steps: [] };
-      update(filmId, messageId, { state: "working", startedAt: new Date().toISOString(), agentLabel: RUN_AGENT_LABEL[agent] });
+      update(filmId, messageId, { state: "working", startedAt: new Date().toISOString(), agentLabel: CONNECTION_LABEL[agent] });
       return { prompt: chatPrompt(stored.film, message, conversation.messages.slice(0, index), session !== undefined), folder: agentFolder(filmId), session };
     },
     onEvent: (event) => hear(event),

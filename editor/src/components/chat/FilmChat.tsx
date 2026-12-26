@@ -7,7 +7,9 @@
 import { useEffect, useRef, useState } from "react";
 import { PanelRightClose, Plus, Settings2, Square, Undo2 } from "lucide-react";
 import type { ChatMessage, SpokenProposal } from "../../../../backend/studioChat/types";
+import type { Connection } from "../../../../backend/agentRun/connectionTypes";
 import { agentName, type AgentStatus } from "../../state/useAgentStatus";
+import { SeatPicker, type Seat } from "../team/SeatPicker";
 import type { FilmChat as FilmChatState } from "../../state/useFilmChat";
 import { Button, Note, Spinner, cn } from "../ui";
 import type { FilmComments } from "../../state/useFilmComments";
@@ -67,6 +69,8 @@ function SpokenLine({ spoken, busy, onSay, onLeave, onRecord, onSee }: { spoken:
 }
 
 interface MessageProps {
+  /** The name of who answers from here on, when somebody else answered before. */
+  takesOver: string | null;
   message: ChatMessage;
   filmId: string;
   name: string;
@@ -83,8 +87,17 @@ interface MessageProps {
   onRecord: () => void;
 }
 
+// Older conversations hold the name of the program.
+const nameOf = ({ agentLabel }: ChatMessage) => (agentLabel === "Claude Code" ? "Claude" : agentLabel);
+
+// The name of who answers a message, when another one answered the message before it.
+function takesOver(messages: ChatMessage[], index: number): string | null {
+  const now = nameOf(messages[index]), before = messages.slice(0, index).map(nameOf).filter(Boolean).pop();
+  return now && before && now !== before ? now : null;
+}
+
 // What the owner wrote, and what came of it.
-function Message({ message, filmId, name, last, busy, onStop, onUndo, onSee, onAnswer, onAgain, onSay, onLeave, onRecord }: MessageProps) {
+function Message({ takesOver: newcomer, message, filmId, name, last, busy, onStop, onUndo, onSee, onAnswer, onAgain, onSay, onLeave, onRecord }: MessageProps) {
   const working = message.state === "working";
   const elapsed = useElapsed(message.startedAt, working);
   const { change, moment } = message;
@@ -92,6 +105,7 @@ function Message({ message, filmId, name, last, busy, onStop, onUndo, onSee, onA
   const quiet = message.state === "answered" && !change && !message.choices?.length && !message.spoken;
   return (
     <li className="flex flex-col gap-3" data-chat-state={message.state}>
+      {newcomer ? <p data-testid="chat-takes-over" className="text-center font-sans text-xs text-ink-soft">{newcomer} answers from here</p> : null}
       <div className="ml-8 self-end rounded-lg bg-select-tint px-3 py-2 font-sans text-sm text-ink">
         <p className="whitespace-pre-wrap break-words">{message.text}</p>
         {references.length > 0 ? (
@@ -156,6 +170,10 @@ function Message({ message, filmId, name, last, busy, onStop, onUndo, onSee, onA
 export interface FilmChatProps {
   chat: FilmChatState;
   status: AgentStatus | null;
+  /** The makers the owner can give the work to. */
+  connections: Connection[];
+  /** Gives the work to somebody else from the next message on; answers with why not. */
+  onSeat: (seat: Seat) => Promise<string | null>;
   film: FilmInView;
   comments: FilmComments;
   /** Shows a moment of the film. */
@@ -167,12 +185,14 @@ export interface FilmChatProps {
 }
 
 /** The chat panel. */
-export function FilmChat({ chat, status, film, comments, onSee, onRecord, onSettings, onClose }: FilmChatProps) {
+export function FilmChat({ chat, status, connections, onSeat, film, comments, onSee, onRecord, onSettings, onClose }: FilmChatProps) {
   const name = agentName(status);
   const busy = chat.messages.some((message) => message.state === "working" || message.state === "waiting" || message.spoken?.state === "speaking");
   const [problem, setProblem] = useState<string | null>(null);
   const log = useRef<HTMLDivElement>(null);
   const missing = status !== null && !status.chatAgent;
+  // The model and the thinking level belong to the maker they were chosen for.
+  const seat: Seat | null = status?.chatAgent ? { agent: status.chatAgent, ...(status.agent === status.chatAgent ? { model: status.model, effort: status.effort } : {}) } : null;
   const word = !status ? "Connecting" : missing ? "Not connected" : busy ? "working" : "ready";
 
   // Follows the conversation down, unless the owner scrolled up to read.
@@ -228,9 +248,10 @@ export function FilmChat({ chat, status, film, comments, onSee, onRecord, onSett
           </div>
         ) : null}
         <ul className="flex flex-col gap-6">
-          {chat.messages.map((message) => (
+          {chat.messages.map((message, index) => (
             <Message
               key={message.id}
+              takesOver={takesOver(chat.messages, index)}
               message={message}
               filmId={film.id}
               name={name}
@@ -251,7 +272,9 @@ export function FilmChat({ chat, status, film, comments, onSee, onRecord, onSett
       </div>
 
       <CommentList key={`comments-${film.id}`} comments={comments} busy={busy} disabled={!status || missing} />
-      <Composer key={film.id} film={film} agentName={name} disabled={!status || missing} onSend={chat.send} />
+      <Composer key={film.id} film={film} agentName={name} disabled={!status || missing} onSend={chat.send}
+        picker={seat ? <SeatPicker seat={seat} connections={connections} onChange={(next) => void run(onSeat(next))} onConnect={onSettings} /> : null}
+      />
     </aside>
   );
 }

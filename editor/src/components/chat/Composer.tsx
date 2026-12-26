@@ -33,6 +33,8 @@ interface ComposerProps {
   film: FilmInView;
   agentName: string;
   disabled: boolean;
+  /** Who works on the message, and the way to change it. */
+  picker: React.ReactNode;
   onSend: (draft: DraftMessage) => Promise<string | null>;
 }
 
@@ -60,7 +62,7 @@ function Chip({ children, onRemove, removeLabel }: { children: React.ReactNode; 
 }
 
 /** The message field with everything that goes along. */
-export function Composer({ film, agentName, disabled, onSend }: ComposerProps) {
+export function Composer({ film, agentName, disabled, picker, onSend }: ComposerProps) {
   const [text, setText] = useState(() => storedDraft(film.id));
   const [references, setReferences] = useState<string[]>([]);
   const [withMoment, setWithMoment] = useState(true);
@@ -189,16 +191,17 @@ export function Composer({ film, agentName, disabled, onSend }: ComposerProps) {
             ))}
           </ul>
         ) : null}
-        <div className="flex items-end gap-1">
-          <div className="flex min-w-0 flex-1 flex-wrap gap-1">
-            {withMoment ? (
-              <Chip onRemove={() => { setWithMoment(false); film.onPointClear(); }} removeLabel="Leave out this moment">
-                {film.label}{point ? ", this spot" : ""}{selected.length === 1 ? `, ${selected[0]}` : selected.length > 1 ? `, ${selected.length} selected` : ""}
-              </Chip>
-            ) : (
-              <button type="button" onClick={() => setWithMoment(true)} className="h-6 rounded-lg px-2 font-sans text-xs text-ink-soft hover:bg-sunken">Add this moment</button>
-            )}
-          </div>
+        <div className="flex min-w-0 flex-wrap gap-1">
+          {withMoment ? (
+            <Chip onRemove={() => { setWithMoment(false); film.onPointClear(); }} removeLabel="Leave out this moment">
+              {film.label}{point ? ", this spot" : ""}{selected.length === 1 ? `, ${selected[0]}` : selected.length > 1 ? `, ${selected.length} selected` : ""}
+            </Chip>
+          ) : (
+            <button type="button" onClick={() => setWithMoment(true)} className="h-6 rounded-lg px-2 font-sans text-xs text-ink-soft hover:bg-sunken">Add this moment</button>
+          )}
+        </div>
+        <div className="flex items-center gap-1">
+          <div className="min-w-0 flex-1">{picker}</div>
           <Button tone={film.pointing ? "select" : "ghost"} size="sm" iconOnly aria-pressed={film.pointing} onClick={() => film.onPointingChange(!film.pointing)} title="Point at something in the film" aria-label="Point at something in the film">
             <Crosshair className="h-4 w-4" aria-hidden />
           </Button>
