@@ -48,23 +48,20 @@ export function Badge({ tone = "neutral", icon, className, children, ...rest }: 
 export interface StatProps {
   label: React.ReactNode;
   value: React.ReactNode;
-  tone?: "ink" | "select" | "success" | "warn" | "danger";
-  className?: string;
+  tone?: "ink" | "select" | "danger";
 }
 
 /** Value colours use the text-safe accent variants so a small mono number still passes AA. */
 const STAT_VALUE_TONE: Record<NonNullable<StatProps["tone"]>, string> = {
   ink: "text-ink",
   select: "text-select-text",
-  success: "text-ink",
-  warn: "text-ink",
   danger: "text-danger-text",
 };
 
 /** Label and value row used inside metric blocks, with the value locked to mono. */
-export function Stat({ label, value, tone = "ink", className }: StatProps) {
+export function Stat({ label, value, tone = "ink" }: StatProps) {
   return (
-    <div className={cn("flex items-baseline justify-between gap-3 py-1", className)}>
+    <div className="flex items-baseline justify-between gap-3 py-1">
       <span className="font-sans text-xs font-semibold uppercase text-ink-soft">{label}</span>
       <span className={cn("font-mono text-xs font-semibold tabular-nums", STAT_VALUE_TONE[tone])}>{value}</span>
     </div>
@@ -74,13 +71,12 @@ export function Stat({ label, value, tone = "ink", className }: StatProps) {
 export interface KeyHintProps {
   /** Keys of the shortcut, for example ["Cmd", "Z"]. */
   keys: string[];
-  className?: string;
 }
 
 /** Renders a keyboard shortcut as a row of small keys. */
-export function KeyHint({ keys, className }: KeyHintProps) {
+export function KeyHint({ keys }: KeyHintProps) {
   return (
-    <span className={cn("inline-flex items-center gap-1", className)}>
+    <span className="inline-flex items-center gap-1">
       {keys.map((k) => (
         <kbd
           key={k}
