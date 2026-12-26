@@ -14,8 +14,6 @@ import { converter, formatCss } from "culori";
 import { deliveryTimeline } from "../../src/dl/delivery";
 import { TEST_VIDEOS_DIR } from "../testSupport/fixtureVideosDir";
 import { checkFilmDesign, checkFilmDesignById, foreignAccentColours, offPaletteColours, type DesignRule } from "./designCheck";
-import { Mesh, MeshBasicMaterial, BoxGeometry, Color } from "three";
-import { undeclaredMaterialColours } from "../../src/dl/scene/stageGeometry";
 import { assetFiles } from "../assets/schema";
 import { declareRights, readRightsLog, rightsLogPath, type RightsDeclaration } from "../assets/rights";
 import { addFakeAsset, filmUsingAssets, GREEN_SOURCE, makeRightsPackage } from "../testSupport/rightsFixtures";
@@ -117,18 +115,12 @@ test("DesignCheck: palette allows neutrals and the film accent, and flags other 
   assert.deepEqual(offPaletteColours(`<rect fill="#00C2A8"/>`, "#00C2A8"), []);
 });
 
-test("DesignCheck: bound accents reject foreign named SVG and palette-declared Three colours", () => {
+test("DesignCheck: bound accents reject foreign named SVG colours", () => {
   assert.deepEqual(foreignAccentColours('<path fill="purple"/>', "#FF6B00"), ["purple"]);
   assert.deepEqual(foreignAccentColours('<path style="fill: purple"/>', "#FF6B00"), ["purple"]);
   assert.deepEqual(foreignAccentColours('<path fill="purple"/>', "#635BFF"), []);
   assert.deepEqual(offPaletteColours('<path fill="blue"/>', "#FF6B00", "#FF6B00"), ["blue"]);
   assert.deepEqual(offPaletteColours('<path fill="hsl(240, 100%, 50%)"/>', "#FF6B00", "#FF6B00"), ["hsl(240, 100%, 50%)"]);
-  const blue = new Mesh(new BoxGeometry(), new MeshBasicMaterial({ color: new Color("blue") }));
-  const purple = new Mesh(new BoxGeometry(), new MeshBasicMaterial({ color: new Color("#635BFF") }));
-  assert.deepEqual(undeclaredMaterialColours([blue], ["blue"], "#FF6B00"), [": #0000ff"]);
-  assert.deepEqual(undeclaredMaterialColours([purple], ["#635BFF"], "#FF6B00"), [": #635bff"]);
-  assert.deepEqual(undeclaredMaterialColours([purple], ["#635BFF"], "#635BFF"), []);
-  assert.deepEqual(undeclaredMaterialColours([purple], ["#635BFF"]), []);
 });
 
 test("DesignCheck: CSS Color 4 forms share bound-accent normalization in attributes and styles", () => {

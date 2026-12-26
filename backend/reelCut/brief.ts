@@ -99,10 +99,10 @@ This long take measures ${context.wordsPerSec.toFixed(3)} words/s. Aim for at mo
 Rules:
 - Include every long shot id exactly once, in order, with narration or {"id":"...","drop":true,"reason":"..."}.
 - Condense evenly first. Drop the least load-bearing shots only when condensing cannot meet the budget. Every drop needs a reason.
-- Keep the first-shot hook, last-shot payoff and every decisive performance. A dropped shot must later pass the reel design check without a visible snap. To drop a shot that holds a camera move or a visible change, add "splice": {} to the cut (optional "frames", 6 to 45, default 18): the build then eases the camera and carried state across each cut instead of collapsing it.
+- Keep the first-shot hook and last-shot payoff. A dropped shot must later pass the reel design check without a visible snap. To drop a shot that holds a camera move or a visible change, add "splice": {} to the cut (optional "frames", 6 to 45, default 18): the build then eases the camera and carried state across each cut instead of collapsing it.
 - Keep the opening curiosity loop and the payoff that answers it (condensed to fit the reel budget). Drop smaller middle reveals before dropping either, and never keep a tease whose payoff shot you dropped.
 - When the long film ends by asking the viewer to do something, keep that request, spoken and naming this video's subject.
-- Keep every locked phrase verbatim under the cue matcher's case and punctuation normalization. Decisive phrases must occur exactly once in their shot.
+- Keep every locked phrase verbatim under the cue matcher's case and punctuation normalization.
 - Condense, never add a fact or number. New content words will be flagged by \`aideos reel check\` for the captain's review. Every on-screen number in a kept shot must still be spoken there. The on-screen text below tells you which picture the narration must explain.
 - Keep more narration when the estimate falls below a shot's motion floor. Floors come from the compiled long camera curve under uniform retiming; the compiled reel design check is the final authority at shot boundaries and phrase cues.
 - Same voice and speed as the long. Nothing is automatically trimmed, accelerated or removed to fit.
@@ -113,9 +113,9 @@ ${context.shots
   .map(
     (s, i) => `## ${i + 1}. ${s.id}
 
-Long measured shot: ${s.longSec.toFixed(2)} s. Minimum motion time: ${s.minSec.toFixed(2)} s.${i === 0 ? " Keep the hook." : ""}${i === context.shots.length - 1 ? " Keep the payoff." : ""}${s.decisive ? " Decisive performance: keep this shot." : ""}
+Long measured shot: ${s.longSec.toFixed(2)} s. Minimum motion time: ${s.minSec.toFixed(2)} s.${i === 0 ? " Keep the hook." : ""}${i === context.shots.length - 1 ? " Keep the payoff." : ""}
 Long narration: ${s.narration}
-Locked phrases: ${s.locks.length ? s.locks.map((l) => `${JSON.stringify(l.phrase)}${l.unique ? " (exactly once)" : ""} [${l.source}]`).join("; ") : "none"}
+Locked phrases: ${s.locks.length ? s.locks.map((l) => `${JSON.stringify(l.phrase)} [${l.source}]`).join("; ") : "none"}
 On-screen text: ${s.onScreenText.length ? s.onScreenText.map((t) => JSON.stringify(t)).join("; ") : "none"}
 On-screen numbers to speak: ${s.onScreenNumbers.join(", ") || "none"}
 ${s.hasUninspectedMedia ? `Imported media caveat: shot ${s.id} shows imported media; numbers inside it are not checked, review them at approval.` : ""}

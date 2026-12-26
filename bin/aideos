@@ -88,7 +88,6 @@ case "${1:-}" in
   blocking) case "${2:-}" in check|render) ;; *) load_channel ;; esac ;;
   assets) case "${2:-}" in add|list|retire|rights) ;; *) load_channel ;; esac ;;
   clips) case "${2:-}" in add|list|pin) ;; *) load_channel ;; esac ;;
-  character) case "${2:-}" in check|sheet) ;; *) load_channel ;; esac ;;
   look) case "${2:-}" in brief|check) ;; *) load_channel ;; esac ;;
   audio) case "${2:-}" in fetch|verify|import|profile) ;; *) load_channel ;; esac ;;
   *) load_channel ;;
@@ -97,11 +96,11 @@ esac
 # Reject unknown commands before resolving a checkout or touching Studio state.
 if [ "$#" -gt 0 ]; then
   case "$1" in
-    version|--version|which|exit|stop|down|kill|validate|review|gate|study|compare|verdict|all-check|cinema|channel|youtube|approval|vision|toolbox|design|look|pictures|blocking|assets|clips|character|render|render:reel|reel|studio|test|lint|produce|engine-test|film|direct|mcp|audio|voice-clean|voice-polish|voice-setup|beat|end-card|help|--help|-h)
+    version|--version|which|exit|stop|down|kill|validate|review|gate|study|compare|verdict|all-check|cinema|channel|youtube|approval|vision|toolbox|design|look|pictures|blocking|assets|clips|render|render:reel|reel|studio|test|lint|produce|engine-test|film|direct|mcp|audio|voice-clean|voice-polish|voice-setup|beat|end-card|help|--help|-h)
       ;;
     *)
       echo "Error: unknown aideos command '$1'." >&2
-      echo "Commands: exit (stop/down/kill), validate, review, gate, study, compare, verdict, all-check, cinema, channel, youtube, approval, vision, toolbox, design, look, pictures, blocking, assets, clips, character, render, reel, studio, test, lint, produce, engine-test, film, direct, mcp, audio, voice-clean, voice-polish, voice-setup, beat, help" >&2
+      echo "Commands: exit (stop/down/kill), validate, review, gate, study, compare, verdict, all-check, cinema, channel, youtube, approval, vision, toolbox, design, look, pictures, blocking, assets, clips, render, reel, studio, test, lint, produce, engine-test, film, direct, mcp, audio, voice-clean, voice-polish, voice-setup, beat, help" >&2
       echo "Run 'aideos help' for usage." >&2
       exit 2
       ;;
@@ -316,21 +315,6 @@ if [ "$#" -gt 0 ]; then
           ;;
       esac
       ;;
-    character)
-      # aideos character check|sheet <spec...>
-      SUB="${1:-}"
-      shift || true
-      case "$SUB" in
-        check|sheet)
-          run_backend character "$SUB" "$@"
-          ;;
-        *)
-          echo "Usage: aideos character check <spec-or-id...> [--stamp] [--json]" >&2
-          echo "       aideos character sheet <spec-or-id> [--out dir] [--placement x,y,units] [--clamp]" >&2
-          exit 1
-          ;;
-      esac
-      ;;
     look)
       # aideos look brief|check <film>
       SUB="${1:-}"
@@ -437,8 +421,6 @@ if [ "$#" -gt 0 ]; then
       echo "  aideos study <mp4...>       Measure local reference videos as numbers only (craft, never identity); writes a style bible and a look seed"
       echo "  aideos compare <ours.mp4> <ref.mp4>  Compare our video with a local reference as numbers only: contact sheet plus metric diff"
       echo "  aideos verdict <slug> [publish|fix|reject] [--note \"...\"]  Record or show the owner's watch verdict for a film"
-      echo "  aideos character check <spec>  Validate a character spec, naming bad fields (--stamp writes its hash)"
-      echo "  aideos character sheet <spec>  Render its model sheet, expression sheet and receive stills"
       echo "  aideos voice-clean <input> --out <output>   Trim pauses and timed fillers or retakes"
       echo "  aideos voice-polish <input> --out <output>  Clean and master speech to WAV or MP3"
       echo "  aideos voice-setup              Install the local voice enhancer the Voice Booth uses (about 1.7 GB)"

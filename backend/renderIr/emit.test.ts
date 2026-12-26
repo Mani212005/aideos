@@ -19,7 +19,6 @@ import { quantize, SVG_ANIMATABLE_PROPERTIES } from "../../src/dl/scene/svgAnima
 import { emitRenderIr, nativeSupport, sampleTrack, NativeUnsupportedError, type NativeFormat } from "./emit";
 import type { Keyframe, Node, RenderIr } from "./schema";
 import { fakeMeasurer, nativeSceneFilm, NATIVE_SVG_SOURCES } from "../testSupport/nativeSceneFilm";
-import { readFilm } from "../pipeline/filmStore";
 import type { Film } from "../../src/dl/schema";
 import { captionWordsForFilm } from "../../src/dl/captionsParser";
 import { deliveryTimeline } from "../../src/dl/delivery";
@@ -317,20 +316,15 @@ test("a film the native renderer cannot draw is refused with every reason", () =
   assert.deepEqual(nativeSupport(nodeGraph, "reel"), []);
   const perspective = { ...nodeGraph, theme: { ...nodeGraph.theme, cameraAngle: "isometric" } } as typeof nodeGraph;
   assert.deepEqual(nativeSupport(perspective, "reel"), []);
-  // The textures are measured over node-graph films (P2.4a, P2.4b), vector scene films (P2.4c) and Three stages (P2.4d, whose
-  // ground plane covers the texture: the anchor_inset journey): the same film on the blueprint theme is drawn with each canvas.
+  // The textures are measured over node-graph films (P2.4a, P2.4b) and vector scene films (P2.4c): the same film on the blueprint theme is drawn with each canvas.
   const blueprintScene = nativeSceneFilm({ theme: { ...base.theme, background: "blueprint" } });
   assert.deepEqual(nativeSupport(blueprintScene, "long"), []);
-  const threeFilm = readFilm("legacy-iona-p0");
-  assert.ok(threeFilm && threeFilm.scene?.renderer === "three", "the legacy-iona-p0 fixture is a Three-stage film");
-  const blueprintThree = nativeSupport({ ...threeFilm, theme: { ...threeFilm.theme, background: "blueprint" } }, "long");
-  assert.deepEqual(blueprintThree, []);
   const blueprintGraph = nativeSceneFilm({ theme: { ...base.theme, background: "blueprint" } });
   delete (blueprintGraph as { scene?: unknown }).scene;
   assert.deepEqual(nativeSupport(blueprintGraph, "long"), []);
   const three = nativeSceneFilm();
   (three.scene as { renderer?: string }).renderer = "three";
-  assert.ok(nativeSupport(three, "long").some((r) => r.includes("Three stage with no performances")));
+  assert.ok(nativeSupport(three, "long").some((r) => r.includes("Three stage with no 3D prop objects")));
 });
 
 // Builds the measured inset form (scene film, counter shot 2 as an inset on a cut) and applies one change to the inset shot.

@@ -11,8 +11,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { resolvePackageDir, resolveRepoAssetPath } from "../videoPackageLoader";
 import { writeJsonAtomic } from "../fsAtomic";
-import { DOT_RESOURCES, STAGE_RESOURCES } from "../../src/dl/scene/rigs/registry";
-import { characterCandidates } from "../characters/library";
+import { DOT_RESOURCES } from "../../src/dl/scene/rigs/registry";
 import { withoutGenerated } from "../filmEdits";
 import { filmFilePath } from "../pipeline/filmStore";
 import type { Film } from "../../src/dl/schema";
@@ -80,7 +79,7 @@ export function designInputHash(filmId: string): string {
   const readJson = (file: string): unknown => {
     try { return JSON.parse(fs.readFileSync(file, "utf8")); } catch { return null; }
   };
-  const design = readJson(path.join(pkg, "design/design.json")) as { assets?: Array<{ kind?: string; character?: string; file?: string }>; background?: { file?: string }; soundtrack?: unknown; exhibits?: Array<{ id?: unknown }> } | null;
+  const design = readJson(path.join(pkg, "design/design.json")) as { assets?: Array<{ file?: string }>; background?: { file?: string }; soundtrack?: unknown; exhibits?: Array<{ id?: unknown }> } | null;
   const assetFiles = new Set([
     ...(design?.assets ?? []).flatMap((asset) => asset.file ? [asset.file] : []),
     ...(design?.background?.file ? [design.background.file] : []),
@@ -114,25 +113,13 @@ export function designInputHash(filmId: string): string {
     ? fs.readdirSync(visuals).filter((f) => f.endsWith(".svg") && ((!EXHIBIT_SVG_NAME.test(f) && f !== "canvas.svg") || assetFiles.has(`visuals/${f}`))).sort()
     : [];
   for (const svg of svgs) hash.update(`visuals/${svg}:${fileDigest(path.join(visuals, svg))}\n`);
-  const look = readJson(path.join(pkg, "design/look.json")) as {
-    film?: { cast?: Array<{ character?: string; asset?: string }>; performances?: Array<{ character?: { id?: string } }> };
-  } | null;
-  const characterIds = new Set([
-    ...(design?.assets ?? []).flatMap((asset) => asset.kind === "character" && asset.character ? [asset.character] : []),
-    ...(look?.film?.cast ?? []).flatMap((item) => item.character ?? (item.asset === "iona-art-v1" ? "iona" : undefined) ? [item.character ?? "iona"] : []),
-    ...(look?.film?.performances ?? []).flatMap((item) => item.character?.id ? [item.character.id] : []),
-  ]);
-  for (const id of [...characterIds].sort()) {
-    const file = characterCandidates(id, pkg).find((candidate) => fs.existsSync(candidate));
-    hash.update(`character:${id}:${file ? fileDigest(file) : "-"}\n`);
-  }
   for (const file of [...assetFiles].sort()) hash.update(`asset:${file}:${fileDigest(path.join(pkg, file)) ?? "-"}\n`);
   for (const entry of Array.isArray(design?.exhibits) ? design.exhibits : []) {
     const id = exhibitIdSchema.safeParse(entry?.id);
     if (!id.success) continue;
     for (const file of Object.values(exhibitFiles(id.data))) hash.update(`exhibit:${file}:${fileDigest(path.join(pkg, file)) ?? "-"}\n`);
   }
-  for (const file of Object.keys({ ...STAGE_RESOURCES, ...DOT_RESOURCES }).sort()) {
+  for (const file of Object.keys(DOT_RESOURCES).sort()) {
     hash.update(`resource:${file}:${fileDigest(resolveRepoAssetPath(file)) ?? "-"}\n`);
   }
   return hash.digest("hex").slice(0, 16);

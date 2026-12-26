@@ -12,7 +12,7 @@ import { deliveryTimeline, DELIVERY_CONFIG } from "../../src/dl/delivery";
 import { produceAudioPipeline, type ProduceAudioResult } from "../audio";
 import { pacedVoice, readNarrationVoice, voiceOptions, type LineSynthesizer } from "../endCard/voice";
 import { checkFilmDesign, narratorContext, MAX_CAMERA_PAN_ACCEL_WIDTHS, MAX_CAMERA_PAN_WIDTHS, MAX_CAMERA_ZOOM_STEP, type DesignFinding } from "../designCheck/designCheck";
-import { checkDesignAgainstLook, resolveDesignCharacters } from "../designSpec/build";
+import { checkDesignAgainstLook } from "../designSpec/build";
 import { compileDesign } from "../designSpec/compile";
 import type { TimedWord } from "../pcm";
 import { resolveCue } from "../designSpec/cues";
@@ -196,8 +196,6 @@ export function compileReel(input: {
   let collapsedClips: NonNullable<ReturnType<typeof compileDesign>["collapsedClips"]> = [];
   if (long.scene) {
     if (!spec) return { errors: ["scene reel needs the shared design/design.json to re-resolve its narration cues"], findings: [] };
-    const resolved = resolveDesignCharacters(spec, pkg);
-    if (resolved.errors.length) return { errors: resolved.errors, findings: [] };
     // The reel draws the same pinned pictures as the long: same cache, same pin check, same refusals (never generated here).
     const pictures = "pictures" in spec && spec.pictures ? resolvePinnedPictures(pkg, spec.pictures, `videos/${long.id}`) : { sources: {}, errors: [] };
     if (pictures.errors.length) return { errors: pictures.errors, findings: [] };
@@ -208,7 +206,7 @@ export function compileReel(input: {
       return { errors: [error instanceof Error ? error.message : String(error)], findings: [] };
     }
     const compiled = compileDesign(reel, prepared.spec, words, long.design?.source === "server-model" ? "server-model" : "agent", {
-      characters: resolved.characters, pictures: { ...pictures.sources, ...prepared.sources }, collapsed, format: "reel", splice: spliceOptionsFor(cut.splice, GLIDE_LIMITS),
+      pictures: { ...pictures.sources, ...prepared.sources }, collapsed, format: "reel", splice: spliceOptionsFor(cut.splice, GLIDE_LIMITS),
     });
     if (!compiled.film) return { errors: compiled.errors, findings: [] };
     reel = compiled.film;
@@ -236,9 +234,7 @@ export function compileReel(input: {
       !best || Math.abs(candidate.frame - frame) < Math.abs(best.frame - frame) ? candidate : best, undefined);
     return { frame, focus: pose.focus, authoredFocus: closest?.focus };
   });
-  const activeLook = look?.schema === "aideos.look/2"
-    ? { ...look, shots: look.shots.filter((s) => keptIds.has(s.id)) }
-    : look ? { ...look, shots: look.shots.filter((s) => keptIds.has(s.id)) } : undefined;
+  const activeLook = look ? { ...look, shots: look.shots.filter((s) => keptIds.has(s.id)) } : undefined;
   // A cut reel is always spoken again by the synthesizer, also when the owner recorded the long film.
   const { narration: narrator, allowOtherVoice } = narratorContext(pkg);
   const report = checkFilmDesign(reel, { ...(narrator ? { narration: { ...narrator, ownRecording: false }, allowOtherVoice } : {}), formats: ["reel"], collapsedClips, cameraTargets, lookPlan: activeLook });

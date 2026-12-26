@@ -5,7 +5,7 @@
  * drawn as plain rectangles (no pattern, filter or turbulence, so the native renderer draws it exactly as Remotion does).
  * It covers the same box as the default canvas at the same scale, so it sits behind the whole stage square.
  * Inputs and outputs: a package directory (and its design.json) -> visuals/ground.svg written and the design's background pointed at it.
- * Used by: backend/testSupport/characterFilms.ts, backend/journeys/ionaFilm.ts.
+ * Used by: backend/journeys/sceneFilm.ts, backend/deliveryGround.test.ts.
  */
 
 import fs from "node:fs";
@@ -82,14 +82,4 @@ export function texturedGroundBackground(): { file: string; scale: number } {
 export function writeTexturedGround(packageDir: string): void {
   fs.mkdirSync(path.join(packageDir, "visuals"), { recursive: true });
   fs.writeFileSync(path.join(packageDir, TEXTURED_GROUND_FILE), texturedGroundSvg());
-}
-
-/** Writes the textured ground into a package and points its design.json background at it (the design's other fields are kept). */
-export function giveTexturedGround(packageDir: string): void {
-  writeTexturedGround(packageDir);
-  const designFile = path.join(packageDir, "design", "design.json");
-  if (!fs.existsSync(designFile)) return;
-  const design = JSON.parse(fs.readFileSync(designFile, "utf8")) as Record<string, unknown>;
-  design.background = texturedGroundBackground();
-  fs.writeFileSync(designFile, JSON.stringify(design, null, 2));
 }

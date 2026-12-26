@@ -87,8 +87,8 @@ change it. `manifest.json` records the scene hash, an **output hash** (sha256 ov
 sha256, in path order), the sha256 of each reference frame and of each shot's sequence, the camera of each reference frame
 and the mannequin colour code. Rendering the same scene again draws byte-identical pictures on the same machine and browser
 (software WebGL), and writes the same folder: the new render is staged beside it and renamed into place, replacing the
-earlier one, and a render of the same scene that lands first in between is kept. A changed scene writes a new folder beside it. The renderer is the one the
-character sheets use (esbuild-bundled page, headless Chrome, swiftshader), so it needs the same Chrome
+earlier one, and a render of the same scene that lands first in between is kept. A changed scene writes a new folder beside it. The renderer is
+`backend/blocking/browser.ts` (esbuild-bundled page, headless Chrome, swiftshader), so it needs Chrome
 (`AIDEOS_CHROME_PATH` or a standard install).
 
 ## Worked example
@@ -98,6 +98,6 @@ Draw it with `aideos blocking render examples/blocking/palace-hall.json --film <
 
 ## What this is not
 
-It is not the Three stage (an orthographic cel stage for data-driven characters) and does not touch the native renderer.
+It is not the Three stage (an orthographic cel stage) and does not touch the native renderer.
 It generates no image and no video; styling the reference frame and turning it into motion is the connected agent's own
 tool's job, and the result comes back through `aideos pictures add` or `aideos assets add`.

@@ -1,6 +1,6 @@
 /**
- * File Description: Journey for Phase 2 step P2.4 of the native renderer (slice 6 of the Remotion removal): an anchored panel (`stage: "anchor"`, the panel Film.tsx grows out of the node a shot looks at) over a scene film and over a node-graph canvas, and a Three stage on a textured theme, are drawn natively instead of falling back to Remotion, and look the same. The anchored panels are measured still (on a cut and on the first shot) and moving (growing out of their seed over a camera move with their content fading in, standing, and shrinking back over the shot's last 420 ms, their content clipped), and under the end card. For each fixture the native renderer must prepare it in both formats (its emitter and loader accept it), and its native frames must match their committed native goldens (frozen from the last Remotion parity run, where every one met the 0.995 SSIM stage bar of the native parity reports) at the strict golden tolerance on every measured frame, none left out.
- * Inputs and outputs: test_fixtures/packages/anchor-panels, node-graph-anchors and three-blueprint, the release binary and the committed goldens in backend/journeys/goldens/ -> pass, or a failure naming every film, format and frame that changed, with the frame and its golden saved under .ci-artifacts/.
+ * File Description: Journey for Phase 2 step P2.4 of the native renderer (slice 6 of the Remotion removal): an anchored panel (`stage: "anchor"`, the panel Film.tsx grows out of the node a shot looks at) over a scene film and over a node-graph canvas is drawn natively and looks the same. The anchored panels are measured still (on a cut and on the first shot) and moving (growing out of their seed over a camera move with their content fading in, standing, and shrinking back over the shot's last 420 ms, their content clipped), and under the end card. For each fixture the native renderer must prepare it in both formats (its emitter and loader accept it), and its native frames must match their committed native goldens (frozen from the last Remotion parity run, where every one met the 0.995 SSIM stage bar of the native parity reports) at the strict golden tolerance on every measured frame, none left out.
+ * Inputs and outputs: test_fixtures/packages/anchor-panels and node-graph-anchors, the release binary and the committed goldens in backend/journeys/goldens/ -> pass, or a failure naming every film, format and frame that changed, with the frame and its golden saved under .ci-artifacts/.
  * Used by: npm run test:journeys and the CI journeys job (which builds the binary first). Skips when the binary is not built unless CI or AIDEOS_NATIVE_TESTS_REQUIRED=1.
  */
 
@@ -22,21 +22,19 @@ const FIXTURES: { slug: string; frames: Record<NativeFormat, number[]> }[] = [
   // to 209), the anchor on a cut (300 to 389), and the last shot's anchor that grows on a zoom-out (480 to 507), shrinks (557 to
   // 569) and holds its last frame under the end card.
   { slug: "node-graph-anchors", frames: { long: [20, 90, 92, 96, 100, 106, 110, 116, 130, 150, 197, 198, 200, 204, 208, 209, 255, 300, 345, 435, 480, 484, 490, 500, 506, 525, 557, 560, 565, 569, 570, 660, 749], reel: [20, 90, 92, 96, 100, 106, 110, 116, 130, 150, 197, 198, 200, 204, 208, 209, 255, 300, 345, 435, 480, 484, 490, 500, 506, 525, 557, 560, 565, 569, 570, 659] } },
-  // A Three stage on the blueprint theme: its ground plane covers the texture Film.tsx draws under it, through the story and the end card.
-  { slug: "three-blueprint", frames: { long: [0, 45, 90, 150, 220, 299, 300, 479], reel: [0, 45, 90, 150, 220, 299, 300, 389] } },
 ];
 
 const problem = nativeJourneyProblem();
 const skip = problem && !nativeJourneysRequired() ? problem : false;
 
-journey("anchor panels and Three textures: anchored panels over a scene and a node graph (still, growing, standing, shrinking and under the end card) and a Three stage on a textured theme are drawn natively and match their native goldens at every measured frame", async (ctx) => {
+journey("anchor panels: anchored panels over a scene and a node graph (still, growing, standing, shrinking and under the end card) are drawn natively and match their native goldens at every measured frame", async (ctx) => {
   if (skip) return;
   const changed: string[] = [];
   for (const { slug, frames } of FIXTURES) {
     const film = readFilm(slug);
     assert.ok(film, `the ${slug} fixture package is missing`);
 
-    // The native renderer prepares the film (its emitter and loader accept it): before P2.4 an anchored panel or a textured Three stage sent the film to Remotion.
+    // The native renderer prepares the film (its emitter and loader accept it).
     const never = new AbortController().signal;
     for (const format of ["long", "reel"] as const) {
       const renderer = createNativeRenderer();
@@ -54,5 +52,5 @@ journey("anchor panels and Three textures: anchored panels over a scene and a no
       }
     }
   }
-  assert.deepEqual(changed, [], `native anchor-panel and Three-texture frames that no longer match their native goldens:\n${changed.join("\n")}`);
+  assert.deepEqual(changed, [], `native anchor-panel frames that no longer match their native goldens:\n${changed.join("\n")}`);
 });

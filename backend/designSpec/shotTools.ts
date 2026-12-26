@@ -54,8 +54,7 @@ function readLookOverview(filmId: string): { look: DesignOverview["look"]; lookE
     if (!parsed.success) {
       const [issue] = fieldIssues(parsed.error, raw);
       if (issue?.path === "schema") {
-        const versions = lookPlanSchema.options.map((option) => `"${option.shape.schema.value}"`);
-        return { look: null, lookError: `Set schema to ${versions.join(" or ")}.` };
+        return { look: null, lookError: `Set schema to "${lookPlanSchema.shape.schema.value}".` };
       }
       return { look: null, lookError: issue ? `${issue.path} ${issue.message}` : "Check the plan fields." };
     }
