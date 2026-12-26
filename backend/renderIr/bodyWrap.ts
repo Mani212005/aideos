@@ -77,11 +77,11 @@ function optimalLines(positions: WordPosition[], first: number, available: numbe
     candidates.push(i === positions.length - 1 ? { noBreak: p.end, ifBreak: p.end, penalty: 0 } : { noBreak: p.next, ifBreak: p.end, penalty: 0 });
   }
   if (candidates.length < MIN_CANDIDATES + 2) return null;
-  if (candidates.length >= 4) candidates[candidates.length - 2].penalty = f32(candidates[candidates.length - 2].penalty + ORPHANS_PENALTY);
+  candidates[candidates.length - 2].penalty = f32(ORPHANS_PENALTY);
   const width = layoutUnit(available);
   const linePenalty = f32(f32(f32(width * fontSize) * 2) * 2);
   const fit = width + LAYOUT_EPSILON;
-  const scores = [{ score: 0, prev: 0, line: 0 }];
+  const scores = [{ score: 0, prev: 0 }];
   let active = 0;
   for (let end = 1; end < candidates.length; end++) {
     const endCandidate = candidates[end];
@@ -108,7 +108,7 @@ function optimalLines(positions: WordPosition[], first: number, available: numbe
         bestPrev = start;
       }
     }
-    scores.push({ score: f32(f32(best + endCandidate.penalty) + linePenalty), prev: bestPrev, line: scores[bestPrev].line + 1 });
+    scores.push({ score: f32(f32(best + endCandidate.penalty) + linePenalty), prev: bestPrev });
   }
   // Walk back from the end; candidate i ends the window's word i - 1, so the next line starts at word `first + i`.
   const breaks: number[] = [];

@@ -4,7 +4,7 @@
  * Used by: scripts/farm.ts (load-test command) and backend/farm/loadTest.test.ts.
  */
 
-import { REPO_ROOT as repositoryRoot } from "../paths";
+import { REPO_ROOT } from "../paths";
 
 import { createHash } from "node:crypto";
 import { spawn, type ChildProcess } from "node:child_process";
@@ -21,27 +21,16 @@ import type { PriorityClass } from "./taskSpec";
 import { stubBytes, stubEmit, stubFilm } from "../testSupport/farmStub";
 import { freeDiskBytes } from "./resources";
 
-const REPO_ROOT = repositoryRoot;
-
 export interface LoadTestOptions {
   /** Farm root; the test creates its queue, store, cache, work root and logs here. */
   root: string;
   films: number;
   workers: number;
-  formats?: Array<"long" | "reel">;
   /** Time the stand-in renderer takes per task. */
   renderMs?: number;
-  outputBytes?: number;
-  junkBytes?: number;
   /** How many waves of kills (each wave kills ceil(killFraction x workers) workers in the middle of a render). */
   killWaves?: number;
   killFraction?: number;
-  /** Submit every film twice. */
-  submitTwice?: boolean;
-  leaseMs?: number;
-  /** p95 completion must be within this many times the ideal makespan. */
-  p95Factor?: number;
-  timeoutMs?: number;
 }
 
 export interface Check {
@@ -78,7 +67,6 @@ export interface LoadTestReport {
   tempBytesAfterStop: number;
   tempBytesAfterSweep: number;
   storeTmpBytesAfterSweep: number;
-  sweepRemovedBytes: number;
   peakDiskBytesPerWorker: number;
   peakMemoryBytesPerWorker: number;
   costPerFilmUsd: number;
@@ -112,17 +100,17 @@ function exited(child: ChildProcess): Promise<void> {
 
 /** Runs the load test and returns its report; never throws for a failed check, only for a broken harness. */
 export async function runLoadTest(options: LoadTestOptions): Promise<LoadTestReport> {
-  const formats = options.formats ?? ["long", "reel"];
+  const formats: Array<"long" | "reel"> = ["long", "reel"];
   const renderMs = options.renderMs ?? 200;
-  const outputBytes = options.outputBytes ?? 8192;
+  const outputBytes = 8192;
   /** Bytes the stand-in writes next to its output while rendering, so a kill leaves something to sweep. */
-  const junkBytes = options.junkBytes ?? 256 * 1024;
-  const leaseMs = options.leaseMs ?? 2_000;
+  const junkBytes = 256 * 1024;
+  const leaseMs = 2_000;
   const killWaves = options.killWaves ?? 3;
   const killFraction = options.killFraction ?? 0.1;
-  const submitTwice = options.submitTwice ?? true;
-  const p95Factor = options.p95Factor ?? 1.5;
-  const timeoutMs = options.timeoutMs ?? 240_000;
+  /** p95 completion must be within this many times the ideal makespan. */
+  const p95Factor = 1.5;
+  const timeoutMs = 240_000;
   const paths = farmPaths(options.root);
   for (const dir of [paths.root, paths.logsDir, paths.workRoot]) fs.mkdirSync(dir, { recursive: true });
   const ledger = path.join(paths.root, "renders.ledger");
@@ -169,7 +157,7 @@ export async function runLoadTest(options: LoadTestOptions): Promise<LoadTestRep
     }
   };
   await submitPass();
-  let secondPass = !submitTwice;
+  let secondPass = false;
 
   // Kill waves: when a share of the tasks is done, SIGKILL workers that are in the middle of a render (the stand-in already logged the start) and start replacements.
   let killed = 0;
@@ -268,7 +256,7 @@ export async function runLoadTest(options: LoadTestOptions): Promise<LoadTestRep
   }
   const killedTasks = tasks.filter((t: TaskRecord) => t.attempts >= 2).length;
   const dedupRate = metrics.submissions === 0 ? 0 : (metrics.cacheHits + metrics.coalesced) / metrics.submissions;
-  const expectedDuplicates = submitTwice ? totalTasks : 0;
+  const expectedDuplicates = totalTasks;
 
   const checks: Check[] = [
     { name: "every task ends done or dead-lettered with a reason", ok: finished && done.length + tasks.filter((t) => t.state === "dead" && dead.some((d) => d.taskId === t.id && d.reason)).length === totalTasks, detail: `${done.length} done, ${tasks.filter((t) => t.state === "dead").length} dead of ${totalTasks}` },
@@ -308,7 +296,6 @@ export async function runLoadTest(options: LoadTestOptions): Promise<LoadTestRep
     tempBytesAfterStop,
     tempBytesAfterSweep,
     storeTmpBytesAfterSweep,
-    sweepRemovedBytes: sweep.bytesRemoved + sweep.storeTmpBytes,
     peakDiskBytesPerWorker: Math.max(0, ...[...perWorker.values()].map((w) => w.disk)),
     peakMemoryBytesPerWorker: Math.max(0, ...[...perWorker.values()].map((w) => w.memory)),
     costPerFilmUsd: options.films ? metrics.totalCostUsd / options.films : 0,

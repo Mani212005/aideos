@@ -14,8 +14,6 @@ import { buildDesign } from "../designSpec/build";
 import { checkLookPlanById } from "../lookPlan/check";
 import { getVideosDir } from "../videoPackageLoader";
 
-type Design = Loose;
-
 /** Narrates the fixture beats and stops at the look, leaving a package ready for a design to be written. */
 async function preparedPackage(slug: string): Promise<string> {
   await runProduction({ ...journeyRequest(slug), stopAfter: "look" });
@@ -23,7 +21,7 @@ async function preparedPackage(slug: string): Promise<string> {
 }
 
 /** Writes a design edited by `edit`, builds it and returns the status plus proof film.json did not change. */
-function buildBroken(slug: string, pkg: string, edit: (d: Design) => void, editLook?: (l: Design) => void) {
+function buildBroken(slug: string, pkg: string, edit: (d: Loose) => void, editLook?: (l: Loose) => void) {
   writeSceneDesign(slug, edit, editLook);
   const before = fs.readFileSync(path.join(pkg, "film.json"), "utf8");
   const status = buildDesign(slug, "hand-built");

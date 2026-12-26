@@ -281,11 +281,7 @@ export function assembleSegments(
   const chapterGap = Math.round(((chapterGapMs ?? segmentGapMs) / 1000) * sampleRate);
   const chunkGap = Math.round((chunkGapMs / 1000) * sampleRate);
 
-  const getGapForSegment = (segIdx: number): number => {
-    if (segIdx <= 0) return 0;
-    if (!isChapterStart) return standardGap;
-    return isChapterStart[segIdx] ? chapterGap : standardGap;
-  };
+  const gapBefore = (segIdx: number): number => (isChapterStart?.[segIdx] ? chapterGap : standardGap);
 
   const prepared: Array<Array<{ text: string; buf: Float32Array }>> = segmentChunks.map((chunks) =>
     chunks
@@ -305,7 +301,7 @@ export function assembleSegments(
 
   let total = 0;
   prepared.forEach((chunks, segIdx) => {
-    if (segIdx > 0) total += getGapForSegment(segIdx);
+    if (segIdx > 0) total += gapBefore(segIdx);
     chunks.forEach((item, chunkIdx) => {
       if (chunkIdx > 0) total += chunkGap;
       total += item.buf.length;
@@ -317,7 +313,7 @@ export function assembleSegments(
   let cursor = 0;
 
   prepared.forEach((chunks, segIdx) => {
-    if (segIdx > 0) cursor += getGapForSegment(segIdx);
+    if (segIdx > 0) cursor += gapBefore(segIdx);
     const startSample = cursor;
     const placedChunks: AssembledChunk[] = [];
     chunks.forEach((item, chunkIdx) => {
@@ -423,7 +419,7 @@ export function distributeWordTimings(
   if (tokens.length === 0 || durationSec <= 0) return [];
 
   const weights = tokens.map((t) => syllableCount(t) + punctuationWeight(t));
-  const totalWeight = weights.reduce((a, b) => a + b, 0) || tokens.length;
+  const totalWeight = weights.reduce((a, b) => a + b, 0);
 
   const words: PunctuatedWord[] = [];
   let cursor = 0;
