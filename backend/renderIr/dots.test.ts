@@ -169,7 +169,9 @@ test("a dotted prop emits paper, inverted ink, frozen Poisson sample field, edge
     assert.ok(bodyDrawable.dots);
     assert.equal(bodyDrawable.dots.material.kind, "basic");
     assert.deepEqual(bodyDrawable.dots.material.color, paper.toArray());
-    assert.ok(bodyDrawable.dots.samples && bodyDrawable.dots.samples.tone >= 0 && bodyDrawable.dots.samples.tone <= 1);
+    // The tone is one minus the mean of the lightest and darkest linear channel of the body colour 0x2e4a7d: a dark fill gets dense dots.
+    const linear = (byte: number) => ((byte / 255 + 0.055) / 1.055) ** 2.4;
+    assert.ok(Math.abs(bodyDrawable.dots.samples!.tone - (1 - (linear(0x7d) + linear(0x2e)) / 2)) < 1e-6, String(bodyDrawable.dots.samples!.tone));
     assert.ok(bodyDrawable.dots.edges && bodyDrawable.dots.edges.color.join() === "1,1,1");
 
     // Sample positions and ranks match the deterministic surface sampler bit for bit.
@@ -177,6 +179,11 @@ test("a dotted prop emits paper, inverted ink, frozen Poisson sample field, edge
     const sampleData = parts.find((p) => p.id === bodyDrawable.dots!.samples!.part)!;
     assert.deepEqual(sampleData.positions, expected.getAttribute("position").array);
     assert.deepEqual(sampleData.ranks, expected.getAttribute("rank").array);
+
+    // The edge lines are the box's twelve edges, each between two corners.
+    const edges = parts.find((p) => p.id === bodyDrawable.dots!.edges!.part)!.positions;
+    assert.equal(edges.length, 12 * 2 * 3);
+    assert.ok(edges.every((v) => Math.abs(v) === 0.75), "every end point is a corner of the box");
 
     const badgeDrawable = stage.drawables.find((d) => d.id === "crate.mesh.badge")!;
     assert.equal(badgeDrawable.dots?.material.kind, "basic");

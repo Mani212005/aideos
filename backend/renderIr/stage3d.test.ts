@@ -6,7 +6,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { BoxGeometry, DoubleSide, Group, Mesh, MeshBasicMaterial, MeshToonMaterial, Vector3 } from "three";
+import { BoxGeometry, DoubleSide, Group, type Light, Mesh, MeshBasicMaterial, MeshToonMaterial, Vector3 } from "three";
 import { addCelLights, celRamp, inkMaterial } from "../../src/dl/scene/stageMaterials";
 import { emitStage3dObjects, stage3dCarryReasons, type StageObjectEntry } from "./emitStage3d";
 import { decodeMesh } from "./mesh";
@@ -95,9 +95,11 @@ test("cel stage helpers build the three-band ramp, normal-extruded ink outline a
   addCelLights(lights);
   try {
     assert.equal(ramp.image.width, 3);
+    assert.deepEqual([...ramp.image.data as Uint8Array], [90, 90, 90, 255, 175, 175, 175, 255, 255, 255, 255, 255]);
     assert.equal(ink.uniforms.w.value, 0.05);
     assert.deepEqual(lights.children.map((light) => light.type), ["DirectionalLight", "AmbientLight"]);
     assert.deepEqual(lights.children[0].position.toArray(), [3, 6, 5]);
+    assert.deepEqual(lights.children.map((light) => (light as Light).intensity), [2, Math.PI * 0.3]);
   } finally {
     ramp.dispose();
     ink.dispose();
@@ -113,6 +115,8 @@ test("a 3D prop stage emits a valid aideos.render/2 document with toon, ink, bas
     assert.ok(parsed.ok, JSON.stringify(parsed.ok ? "" : parsed.error));
     assert.deepEqual(parsed.ir, doc);
     assert.deepEqual(emitted.node.drawables.map((d) => d.material.kind).sort(), ["basic", "ink", "toon"]);
+    assert.deepEqual(emitted.node.ramp, [90, 175, 255]);
+    assert.deepEqual(emitted.node.lighting.directional.position, [3, 6, 5]);
     const fin = emitted.node.drawables.find((d) => d.id === "beacon.mesh.fin")!;
     assert.deepEqual(fin.material.polygonOffset, { factor: -2, units: -2 });
     const ink = emitted.node.drawables.find((d) => d.id === "beacon.mesh.bodyInk")!;
