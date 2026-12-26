@@ -135,15 +135,13 @@ export const lookApprovalSchema = z.object({
 });
 
 /** The authoritative look plan schema (aideos.look/1). */
-const lookSchema = z.object({
+export const lookPlanSchema = z.object({
   schema: z.literal("aideos.look/1"),
   decidedBy: lookDecidedBySchema,
   film: lookFilmSchema,
   shots: z.array(lookShotSchema).min(1).describe("every beat of the film, by its id"),
   approval: lookApprovalSchema.optional().meta(oldField),
 });
-
-export const lookPlanSchema = lookSchema;
 
 export type LookPlan = z.infer<typeof lookPlanSchema>;
 export type LegacyLookPlan = LookPlan;

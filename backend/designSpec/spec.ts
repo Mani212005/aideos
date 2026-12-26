@@ -254,11 +254,10 @@ const legacyDesignSchema = z.object({
 });
 
 /** The design of a film drawn in SVG and pictures. */
-const svgDesignSchema = legacyDesignSchema.extend({
+export const designSpecSchema = legacyDesignSchema.extend({
   schema: z.literal("aideos.design/1").optional(),
   renderer: z.literal("svg").optional(),
 });
-export const designSpecSchema = svgDesignSchema;
 
 export type DesignSpec = z.infer<typeof designSpecSchema>;
 export type LegacyDesignSpec = z.infer<typeof legacyDesignSchema>;
