@@ -10,6 +10,7 @@ import fs from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import path from "node:path";
 import { buildCaptionsVtt } from "../audio";
+import { sameBytes } from "../audio/voiceBooth/attachedTake";
 import { cliChild, probeAudioDurationSecAsync, runAsync, type BoothChild } from "../audio/voiceBooth/childRun";
 import { followVoiceStatus, getReadyToFollow, hearVoice, stopFollowing } from "../audio/voiceBooth/followVoice";
 import { recogniseInBackground, setRecognitionAside, sha256File, wordsOfTake } from "../audio/voiceBooth/takeWords";
@@ -409,11 +410,6 @@ const TIMING_WRITE_TOLERANCE_MS = 60_000;
 
 /** Timing files a film carries beside one narration; the earlier ones are kept with it before they are replaced. */
 const NARRATION_COMPANIONS = ["voiceover_words.json", "captions.vtt"] as const;
-
-// True when two files hold exactly the same bytes.
-function sameBytes(a: string, b: string): boolean {
-  return fs.statSync(a).size === fs.statSync(b).size && fs.readFileSync(a).equals(fs.readFileSync(b));
-}
 
 // True when the take was cleaned without cuts from exactly the narration now at dest and is just as long, so timings made for dest still fit it.
 async function cleanedFromCurrentNarration(takeDir: string, dest: string, master: string): Promise<boolean> {
