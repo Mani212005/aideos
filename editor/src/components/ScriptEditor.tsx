@@ -44,6 +44,7 @@ import { readResponseJson } from "../state/readResponseJson";
 import { narrationLines, scriptToStory, storyToScript } from "../../../backend/storyScript";
 import type { StoryParagraph, StorySection } from "../../../backend/storyScript";
 import { formatTimecode } from "../utils/time";
+import { editWritten, spokenPairs, stripSpokenMarkup } from "../../../src/dl/spokenMarkup";
 
 interface ScriptEditorProps {
   film: Film;
@@ -191,7 +192,8 @@ interface VoiceServiceStatus {
 interface NarrationState {
   revision: string;
   entries: NarrationEntry[];
-  lines: Array<{ text: string; recorded: boolean }>;
+  /** `recorded`: the chosen voice has this line stored. `heard`: the film says it now, in whichever voice. */
+  lines: Array<{ text: string; recorded: boolean; heard: boolean }>;
   projectVoice?: string | null;
   voiceService?: VoiceServiceStatus | null;
 }
@@ -224,24 +226,29 @@ function StoryParagraphRow({
   const readOnly = useStudioReadOnly();
   const noteCount = [...paragraph.visual, ...paragraph.onScreen].filter((note) => note.trim()).length;
   const [open, setOpen] = useState<boolean>(noteCount > 0);
-  const words = paragraph.narration.split(/\s+/).filter(Boolean).length;
+  const written = stripSpokenMarkup(paragraph.narration);
+  const words = written.split(/\s+/).filter(Boolean).length;
+  const pairs = [...new Map(spokenPairs(paragraph.narration).map((pair) => [`${pair.written}|${pair.spoken}`, pair])).values()];
 
   return (
     <div className="grid grid-cols-1 md:grid-cols-[minmax(0,1fr)_minmax(0,260px)] gap-3 items-start" data-testid="story-paragraph">
       <div className="flex flex-col gap-1">
         <textarea
           readOnly={readOnly}
-          value={paragraph.narration}
-          onChange={(e) => onChange({ narration: e.target.value.replace(/\s*\n+\s*/g, " ") })}
+          value={written}
+          onChange={(e) => onChange({ narration: editWritten(paragraph.narration, e.target.value.replace(/\s*\n+\s*/g, " ")) })}
           placeholder="Write what the narrator says..."
           aria-label="Narration paragraph"
-          rows={Math.max(2, Math.ceil(paragraph.narration.length / 90))}
+          rows={Math.max(2, Math.ceil(written.length / 90))}
           className="w-full bg-paper border border-line p-3 text-sm leading-relaxed text-ink outline-none resize-none focus:border-select placeholder:text-ink-mute font-sans"
         />
-        <div className="flex items-center gap-3 text-xs text-ink-soft">
+        <div className="flex flex-wrap items-center gap-3 text-xs text-ink-soft">
           <span className="font-mono">{words} words</span>
           {needsRecording && paragraph.narration.trim() && (
             <span className="font-mono font-semibold text-ink bg-warn/10 border border-warn/40 px-2">needs recording</span>
+          )}
+          {pairs.length > 0 && (
+            <span>The voice says {pairs.map((pair) => `"${pair.spoken}" for ${pair.written}`).join(", ")}</span>
           )}
           <button disabled={readOnly} onClick={onAddBelow} className="disabled:opacity-40 inline-flex items-center gap-1 hover:text-ink" title="Add a paragraph below">
             <Plus size={11} /> paragraph
@@ -405,6 +412,7 @@ export function ScriptEditor({
   const [isPlaying, setIsPlaying] = useState<boolean>(false);
   const [currentTime, setCurrentTime] = useState<number>(0);
   const [duration, setDuration] = useState<number>(0);
+  const voiceSec = duration || film.voiceover?.durationSec || 0;
   const [playbackRate, setPlaybackRate] = useState<number>(1.0);
 
   // Keep the latest film available to the film-switch effect without forcing it to re-run on every edit
@@ -463,7 +471,7 @@ export function ScriptEditor({
 
   // Narration lines, in order: exactly what the voiceover will speak.
   const spokenBlocks = narrationLines(script);
-  const spokenWords = spokenBlocks.join(" ").split(/\s+/).filter(Boolean);
+  const spokenWords = stripSpokenMarkup(spokenBlocks.join(" ")).split(/\s+/).filter(Boolean);
   const paragraphCount = story.reduce((sum, section) => sum + section.paragraphs.length, 0);
   const unrecordedCount = narration ? narration.lines.filter((line) => !line.recorded).length : 0;
   // What the voiceover would actually say for each paragraph (quotes and markup removed), to tell whether it is recorded.
@@ -479,7 +487,8 @@ export function ScriptEditor({
       ),
     [story],
   );
-  const recordedLines = new Set(narration ? narration.lines.filter((line) => line.recorded).map((line) => line.text) : []);
+  const silentCount = narration ? narration.lines.filter((line) => !line.recorded && !line.heard).length : 0;
+  const recordedLines = new Set(narration ? narration.lines.filter((line) => line.recorded || line.heard).map((line) => line.text) : []);
 
   const revisionRef = useRef<string>("");
   const dirtyRef = useRef<boolean>(false);
@@ -1096,10 +1105,10 @@ export function ScriptEditor({
                   </span>
                   <span className="whitespace-nowrap">
                     <strong>Duration:</strong>{" "}
-                    {duration > 0 ? (
-                      <span className="text-ink font-mono font-semibold">{formatTimecode(duration)}</span>
+                    {voiceSec > 0 ? (
+                      <span className="text-ink font-mono font-semibold">{formatTimecode(voiceSec)}</span>
                     ) : (
-                      <span className="text-ink-soft font-mono italic">--:-- (Pending VO)</span>
+                      <span className="text-ink-soft">no voice yet</span>
                     )}
                   </span>
                 </>
@@ -1422,9 +1431,9 @@ export function ScriptEditor({
             </h3>
             <p className="text-xs text-ink-soft">
               {narration
-                ? unrecordedCount === 0
+                ? silentCount === 0
                   ? "Every narration line has a recording."
-                  : `${unrecordedCount} of ${narration.lines.length} line${narration.lines.length === 1 ? "" : "s"} need recording. Only those are recorded next time.`
+                  : `${silentCount} of ${narration.lines.length} line${narration.lines.length === 1 ? "" : "s"} need recording.`
                 : "Loading..."}
             </p>
             {narration && narration.entries.length === 0 && (
@@ -1443,8 +1452,8 @@ export function ScriptEditor({
                       <span className="font-semibold">{entry.kind}</span>
                       <span className="ml-auto font-mono text-ink-soft">{new Date(entry.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</span>
                     </div>
-                    {entry.before !== undefined && <div className="text-ink-soft line-through break-words">{entry.before}</div>}
-                    {entry.after !== undefined && <div className="break-words">{entry.after}</div>}
+                    {entry.before !== undefined && <div className="text-ink-soft line-through break-words">{stripSpokenMarkup(entry.before)}</div>}
+                    {entry.after !== undefined && <div className="break-words">{stripSpokenMarkup(entry.after)}</div>}
                   </li>
                 ))}
               </ul>
