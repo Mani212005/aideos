@@ -11,6 +11,7 @@
  */
 
 import { blockSchema, type Block } from "../../src/dl/schema";
+import { parseModelJson } from "../modelReply";
 import { SHOT_COMPLEX_VISUALS, type ShotVisual } from "../shotVisualHeuristic";
 import { numbersIn } from "../shotVisualCues";
 
@@ -150,12 +151,9 @@ function tidy(raw: Record<string, unknown>): Record<string, unknown> {
 
 // Pulls the first JSON object out of a model reply.
 function parseReply(raw: string): Record<string, Record<string, unknown>> | null {
-  const start = raw.indexOf("{");
-  const end = raw.lastIndexOf("}");
-  if (start < 0 || end <= start) return null;
   try {
-    const parsed = JSON.parse(raw.slice(start, end + 1));
-    return parsed && typeof parsed === "object" ? parsed : null;
+    const parsed = parseModelJson<unknown>(raw);
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed as Record<string, Record<string, unknown>> : null;
   } catch {
     return null;
   }

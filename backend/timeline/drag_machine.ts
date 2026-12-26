@@ -187,11 +187,9 @@ export function updateDrag(state: DragState, input: UpdateDragInput): DragState 
 
   const candidate = Math.max(0, input.snapped?.timeSec ?? rawCandidate);
   const reference =
-    state.mode === "move"
-      ? (origin?.position ?? 0)
-      : state.mode === "trim-end"
-        ? (origin ? origin.position + (origin.end - origin.start) : 0)
-        : (origin?.position ?? 0);
+    state.mode === "trim-end"
+      ? (origin ? origin.position + (origin.end - origin.start) : 0)
+      : (origin?.position ?? 0);
 
   return {
     ...state,

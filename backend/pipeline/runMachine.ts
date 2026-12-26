@@ -69,8 +69,8 @@ export type StageEvent =
   | { type: "start"; fingerprint: string; owner: RunOwner }
   | { type: "complete"; fingerprint?: string }
   | { type: "fail"; error: string }
-  | { type: "need_input"; message: string }
-  | { type: "interrupt"; reason: string }
+  | { type: "need_input"; error: string }
+  | { type: "interrupt"; error: string }
   | { type: "adopt"; fingerprint: string }
   | { type: "restamp"; fingerprint: string }
   | { type: "reuse" }
@@ -98,18 +98,10 @@ export function applyStageEvent(record: StageRecord, event: StageEvent): StageRe
       delete next.owner;
       break;
     case "fail":
-      next.finishedAt = at;
-      next.error = event.error;
-      delete next.owner;
-      break;
     case "interrupt":
-      next.finishedAt = at;
-      next.error = event.reason;
-      delete next.owner;
-      break;
     case "need_input":
       next.finishedAt = at;
-      next.error = event.message;
+      next.error = event.error;
       delete next.owner;
       break;
     case "adopt":
@@ -189,14 +181,14 @@ export function createRunMachine(state: RunState, persist: (state: RunState) => 
       persist(state);
     },
     fail: (stage, error) => apply(stage, { type: "fail", error }),
-    needInput: (stage, message) => apply(stage, { type: "need_input", message }),
+    needInput: (stage, message) => apply(stage, { type: "need_input", error: message }),
     reuse: (stage) => apply(stage, { type: "reuse" }),
     adopt: (stage, fingerprint) => apply(stage, { type: "adopt", fingerprint }),
     release(runId, reason) {
       let changed = false;
       for (const record of state.stages) {
         if (record.status === "running" && record.owner?.runId === runId) {
-          put(applyStageEvent(record, { type: "interrupt", reason }));
+          put(applyStageEvent(record, { type: "interrupt", error: reason }));
           changed = true;
         }
       }

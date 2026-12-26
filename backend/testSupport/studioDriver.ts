@@ -91,6 +91,16 @@ export async function startEditor(videosDir?: string, cwd = EDITOR_DIR): Promise
   };
   child.once("exit", onExit);
   child.once("error", onError);
+  // Stop the server and its child processes together.
+  const stop = () => {
+    if (child.pid) {
+      try {
+        process.kill(-child.pid, "SIGTERM");
+      } catch {
+        child.kill("SIGTERM");
+      }
+    }
+  };
   try {
     await waitForHttp(
       url,
@@ -107,13 +117,7 @@ export async function startEditor(videosDir?: string, cwd = EDITOR_DIR): Promise
       },
     );
   } catch (err) {
-    if (child.pid) {
-      try {
-        process.kill(-child.pid, "SIGTERM");
-      } catch {
-        child.kill("SIGTERM");
-      }
-    }
+    stop();
     const msg = err instanceof Error ? err.message : String(err);
     throw new Error(`${msg}${log ? `\nServer log:\n${log}` : ""}`);
   } finally {
@@ -123,16 +127,7 @@ export async function startEditor(videosDir?: string, cwd = EDITOR_DIR): Promise
   return {
     url,
     log: () => log,
-    stop: () => {
-      // Stop the server and its child processes together.
-      if (child.pid) {
-        try {
-          process.kill(-child.pid, "SIGTERM");
-        } catch {
-          child.kill("SIGTERM");
-        }
-      }
-    },
+    stop,
   };
 }
 

@@ -187,34 +187,14 @@ export function computeRisk({ event, files, error, threshold = MAX_FILES_THRESHO
 
 // Pure classifier that determines whether the journeys suite would run or skip, and computes risk rating.
 export function classify({ event, files, error }) {
-  // Fail-safe 1: Git diff error
-  if (error) {
-    const errorMsg = error instanceof Error ? error.message : String(error);
+  // Fail-safe 1-3: git diff error, non-pull_request event, or empty/invalid file list.
+  if (error || event !== "pull_request" || !files || !Array.isArray(files) || files.length === 0) {
+    const { risk, reasons } = computeRisk({ event, files, error });
     return {
       journeys: "true",
-      risk: "High",
-      riskReasons: [`git error: ${errorMsg}`],
-      reasons: [`git error: ${errorMsg}`],
-    };
-  }
-
-  // Fail-safe 2: Non-pull_request events (push, workflow_dispatch, schedule, etc.)
-  if (event !== "pull_request") {
-    return {
-      journeys: "true",
-      risk: "High",
-      riskReasons: [`non-pull_request event: ${event || "unknown"}`],
-      reasons: [`non-pull_request event: ${event || "unknown"}`],
-    };
-  }
-
-  // Fail-safe 3: Empty or invalid file list
-  if (!files || !Array.isArray(files) || files.length === 0) {
-    return {
-      journeys: "true",
-      risk: "High",
-      riskReasons: ["empty or missing changed files list"],
-      reasons: ["empty or missing changed files list"],
+      risk,
+      riskReasons: reasons,
+      reasons,
     };
   }
 
