@@ -9,9 +9,8 @@
 
 import type { TtsBackendName } from "../tts";
 import type { VcdLanguagePreference } from "../vcdClient";
-import type { JudgeState } from "../lookPlan/contract";
+import type { DesignJudgeRunner, JudgeState } from "../lookPlan/contract";
 import type { DesignLlmCaller, ReelDeliveryMode } from "./deliveryTypes";
-import type { JudgeRunner } from "../visionJudge/types";
 import type { ProductionControls } from "../../src/dl/productionControls";
 
 /** The ordered stages a production run moves through. */
@@ -121,7 +120,7 @@ export interface ProductionRequest {
   /** Caller for server-mode look and design; null disables it. Defaults to the film's own agent session (else the videoModels.generation override). */
   designLlmCaller?: DesignLlmCaller | null;
   /** Renderer-independent visual judgment injection. */
-  designJudgeRunner?: JudgeRunner;
+  designJudgeRunner?: DesignJudgeRunner;
   /** Writes chart contents from the narration; defaults to Gemini when configured, null for none. */
   deviceCaller?: import("./deviceData").DeviceLlmCaller | null;
 }

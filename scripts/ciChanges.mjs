@@ -28,17 +28,17 @@ export function isJourneysSkippable(file) {
   if (normalized === "LICENSE") return true;
   if (normalized.startsWith(".agents/skills/")) return true;
 
-  // backend/allCheck/ and backend/geminiReview/ are NOT skippable: the journeys import backend/geminiReview/facts.
+  // backend/allCheck/ is NOT skippable.
   return false;
 }
 
 // Checks if a changed file is considered render code.
-export function isRenderFile(file) {
+function isRenderFile(file) {
   const normalized = file.trim().replace(/^\.\//, "").replace(/^\/+/, "");
   if (normalized.startsWith("backend/pipeline/render")) return true;
   if (normalized.startsWith("backend/scene/renderStill")) return true;
   if (normalized.startsWith("backend/lookPlan/render")) return true;
-  if (normalized.startsWith("backend/geminiReview/render")) return true;
+  if (normalized.startsWith("backend/allCheck/render")) return true;
   if (normalized === "scripts/render_active.ts") return true;
   if (normalized === "render.yaml") return true;
   // The native renderer and encoder draw and encode every render journey, so a change there is render code.
@@ -56,7 +56,7 @@ export function isStageFile(file) {
 }
 
 // Checks if a changed file is considered golden code or baseline.
-export function isGoldenFile(file) {
+function isGoldenFile(file) {
   const normalized = file.trim().replace(/^\.\//, "").replace(/^\/+/, "");
   if (normalized.startsWith("backend/journeys/nativeGoldens")) return true;
   if (normalized.startsWith("backend/journeys/goldens/")) return true;
@@ -70,7 +70,7 @@ export function isWorkflowFile(file) {
 }
 
 // Checks if a changed file is a project dependency or lockfile.
-export function isDependencyFile(file) {
+function isDependencyFile(file) {
   const normalized = file.trim().replace(/^\.\//, "").replace(/^\/+/, "");
   return (
     normalized === "package.json" ||
@@ -81,7 +81,7 @@ export function isDependencyFile(file) {
 }
 
 // Checks if a changed file touches security-sensitive server routes in editor.
-export function isSecuritySensitiveFile(file) {
+function isSecuritySensitiveFile(file) {
   const normalized = file.trim().replace(/^\.\//, "").replace(/^\/+/, "");
   return normalized === "editor/vite.config.ts";
 }

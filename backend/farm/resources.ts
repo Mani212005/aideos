@@ -1,11 +1,10 @@
 /**
- * File Description: Host resource probes for the farm worker: free bytes on the disk that holds a directory, the resident memory of a process and all its children, and free memory. Each probe can be replaced in tests.
+ * File Description: Host resource probes for the farm worker: free bytes on the disk that holds a directory and the resident memory of a process and all its children. Each probe can be replaced in tests.
  * Inputs and outputs: a directory or a process id -> bytes.
  * Used by: backend/farm/worker.ts, backend/farm/metrics.ts, backend/farm/loadTest.ts.
  */
 
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 
 /** The part of fs.statfsSync the probes read. */
@@ -17,11 +16,6 @@ export function freeDiskBytes(dir: string, statfs: StatFs = fs.statfsSync): numb
   while (!fs.existsSync(probe) && path.dirname(probe) !== probe) probe = path.dirname(probe);
   const stat = statfs(probe);
   return Number(stat.bavail) * Number(stat.bsize);
-}
-
-/** Memory the host can give a new process right now. */
-export function freeMemoryBytes(): number {
-  return os.freemem();
 }
 
 /** Reads one /proc entry's parent id and resident pages, or null when the process is gone or unreadable. */

@@ -16,7 +16,6 @@ import { DEFAULT_STUDIO_PORT } from "../../src/dl/defaults";
 import { environment } from "../env";
 import { REPO_ROOT as repositoryRoot } from "../paths";
 
-import { formatScore } from "../geminiReview/verdictPolicy";
 import fs from "node:fs";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
@@ -147,9 +146,6 @@ export function startAllCheck(options: AllCheckOptions, deps: StartDeps = realSt
   const missingPackage = packageProblems(slug);
   if (missingPackage.length) throw new AllCheckError(formatPreflight(slug, missingPackage));
   const formats = readFilm(slug)?.production?.formats;
-  if (options.reference && formats && !formats.includes("long")) {
-    throw new AllCheckError("the comparison reference requires the long format in the film's production controls");
-  }
   const previousWorkspace = readOwnedWorkspace(slug);
   // The session that holds the lock asking again is a restart, not a second run.
   if (live && isSameSession(readLock(slug), live)) releaseLock(slug);
@@ -167,10 +163,8 @@ export function startAllCheck(options: AllCheckOptions, deps: StartDeps = realSt
     const config: AllCheckConfig = {
       schema: "aideos.all-check.config/1",
       slug,
-      reference: options.reference,
       ...(formats ? { formats } : {}),
       rounds: options.rounds,
-      target: options.target,
       agent: agent.agent,
       model: agent.model,
       inSession: owner !== null,
@@ -224,7 +218,7 @@ export function runStatus(slug: string, lockDeps: LockDeps = realStartDeps().loc
   const result = readResult(slug);
   const records = fs.existsSync(allCheckDir(slug)) ? readRecords(slug) : [];
   const lines = records.map(
-    (r) => `round ${r.round} ${r.format}: ${r.review.error ? "review error" : `${r.review.score === null ? "n/a" : formatScore(r.review.score)} ${r.review.verdict}`}, measured ${r.measured.passed === null ? "n/a" : r.measured.passed ? "pass" : "fail"}, frame check ${r.frameCheck.status} -> ${r.passed ? "PASSED" : "not passed"}`,
+    (r) => `round ${r.round} ${r.format}: measured ${r.measured.passed === null ? "n/a" : r.measured.passed ? "pass" : "fail"}, judge ${r.judge?.status ?? "not-judged"}, frame check ${r.frameCheck.status} -> ${r.passed ? "PASSED" : "not passed"}`,
   );
   const base = { roundsMeasured: latestRound(slug), lines };
   if (result) return { state: "finished", detail: `${result.status}: see ${result.reportPath}`, result, ...base };

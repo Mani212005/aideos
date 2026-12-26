@@ -12,7 +12,12 @@ import type { Scene } from "../src/dl/scene/types";
 import { captionWordsForFilm } from "../src/dl/captionsParser";
 import { buildTimeline, shotAt } from "../src/dl/camera";
 import { checkCaptionPlacements } from "./designCheck/captionPlacement";
-import { REEL_CAPTION_SAFE_ZONE, subtitleBandTopRatio, subtitleCardBottom } from "../src/dl/fullScreenHeroLayout";
+import {
+  REEL_CAPTION_SAFE_ZONE,
+  subtitleBandTopRatio,
+  subtitleCardBottom,
+  subtitleCardHeight as captionCardHeight,
+} from "../src/dl/fullScreenHeroLayout";
 import {
   DEFAULT_CAPTION_PLACEMENT_BY_FORMAT,
   resolveCaptionPlacement,
@@ -21,7 +26,6 @@ import {
   carryCaptionPlacement,
   setCaptionPlacement,
   captionCardRect,
-  captionCardHeight,
   CAPTION_FRAMES,
   resolveCaptionCardWidth,
   MIN_CAPTION_WIDTH,
@@ -868,7 +872,6 @@ test("caption geometry rejects absolute and traversing SVG sources", async () =>
 test("caption review omits placement geometry when rendering is disabled", async () => {
   const { prepareCaptionReview } = await import("./review/captionRegion");
   const { analyzeSample } = await import("./review/ocr");
-  const { measureBottomCaptions } = await import("./geminiReview/facts");
   const placed = { ...base, captionPlacement: { long: top } };
   const captionsOff = prepareCaptionReview({ ...placed, captions: "off" }, 1920, 1080);
   const subtitlesOff = prepareCaptionReview({ ...placed, subtitles: false }, 1920, 1080);
@@ -876,9 +879,6 @@ test("caption review omits placement geometry when rendering is disabled", async
   assert.equal(subtitlesOff, null);
   const words = ["one", "two", "three"].map((text, index) => ({ text, left: 100 + index * 100, top: 900, width: 70, height: 45, conf: 95 }));
   assert.equal(analyzeSample(words, null, 1920, 1080, 1, captionsOff).hasCaption, false);
-  const measured = await measureBottomCaptions("unused.mp4", 4, 12, captionsOff);
-  assert.equal(measured.hasCaptions, false);
-  assert.match(measured.summary, /disabled/);
 });
 
 test("caption review reports measurement unavailability instead of a default region", async () => {

@@ -9,10 +9,7 @@ import { rng } from "../sceneKit/svg";
 /** A uniform random source in [0, 1). */
 export type Rand = () => number;
 
-// Returns a deterministic uniform random source (the kit's mulberry32) so a failing property case is reproducible by seed.
-export function seeded(seed: number): Rand {
-  return rng(seed);
-}
+export { rng as seeded };
 
 // Draws an integer in [lo, hi] inclusive.
 export function randInt(rand: Rand, lo: number, hi: number): number {
@@ -53,7 +50,7 @@ export function forAll<T>(name: string, generate: (rand: Rand) => T, check: (inp
   const first = replay ?? options.seed ?? 1;
   for (let i = 0; i < cases; i++) {
     const seed = first + i;
-    const input = generate(seeded(seed));
+    const input = generate(rng(seed));
     try {
       check(input);
     } catch (error) {

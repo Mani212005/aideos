@@ -20,5 +20,3 @@ export function createEngine(name: string): VideoEngine {
       throw new Error(`unknown engine "${name}"; valid engines: null, ssh-wangp`);
   }
 }
-
-export type { VideoEngine, VideoJobSpec, VideoJobHandle, VideoJobStatus } from "./types";

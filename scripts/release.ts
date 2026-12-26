@@ -18,9 +18,8 @@ import { createInterface } from "node:readline/promises";
 import { Command } from "commander";
 import { git, optionalGit, releaseChannel, releaseVersionProblem } from "../backend/releaseChannel";
 import type { AudioItem } from "../backend/audioLibrary/schema";
-import { reviewOutputsWithGemini } from "./releaseReview";
 import { dirEvidence, fileEvidence, GateLedger, loadGateRecord, RECORD_FILE, runReleaseGates } from "./releaseGates";
-import { adoptProduction, ciInputs, geminiInputs, loadGateEnvironment, productionInputs, reviewInputs, SOURCE_EXCLUDED, type GateEnvironment, type ProducedOutput } from "./releaseGateInputs";
+import { adoptProduction, ciInputs, loadGateEnvironment, productionInputs, reviewInputs, SOURCE_EXCLUDED, type GateEnvironment, type ProducedOutput } from "./releaseGateInputs";
 
 const ROOT = repositoryRoot;
 const VERSION = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
@@ -137,7 +136,7 @@ async function fetchAudioForPackage(
 /** What the acceptance gates share with the release: the gate ledger, how to hash gate inputs, and the captain's approval step. */
 interface AcceptanceContext {
   ledger: GateLedger;
-  /** Thresholds, reviewer and policy the gates run against; an Error makes every gate run unkeyed, as before. */
+  /** Thresholds and config the gates run against; an Error makes every gate run unkeyed, as before. */
   environment: GateEnvironment | Error;
   approve: () => Promise<void>;
 }
@@ -207,12 +206,6 @@ async function acceptance(source: string, evidence: string, context: AcceptanceC
       run: () => run(tsx, ["backend/cli.ts", "review", path.basename(pkg)]),
       evidence: () => ["review.json", "review.reel.json"].map((name) => fileEvidence(path.join(pkg, name))),
     },
-    outputs: () => outputs,
-    gemini: (output) => ({
-      inputs: () => geminiInputs(pkg, output, environment()),
-      run: () => reviewOutputsWithGemini([output], (video) => run(tsx, ["backend/cli.ts", "gemini-review", video])),
-      evidence: () => [fileEvidence(output.path)],
-    }),
     approve: context.approve,
   });
 }

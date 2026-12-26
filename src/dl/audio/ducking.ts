@@ -7,9 +7,6 @@
 import { buildVoiceTimeline, voiceContextAt, type VoiceTimeline } from "./voiceActivity";
 import type { SpeechInterval } from "../schema";
 
-/** A stretch of narration speech in seconds (one definition: the soundtrack schema's). */
-export type { SpeechInterval };
-
 // Calculates the narration volume at a frame: the level, ramped in over the first 6 frames and out over the last 12 of the story.
 export const voiceLevel = (frame: number, level: number, total: number) =>
   level *
