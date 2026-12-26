@@ -176,9 +176,16 @@ journey("J3 studio: a new project's script saves to disk and is still there afte
     await page.waitFor(`document.querySelector('#start-story')`, "the Start box");
     await page.focus("#start-story");
     await page.typeText("Journey new project");
+    // The owner says what the film should be first: Start waits for a channel and a voice.
+    await page.waitFor(`document.querySelector('#vision-voice')`, "the questions about the film");
+    await assert.rejects(page.clickButton("Start", { exact: true }), /no enabled button/, "Start was open before the channel and the voice were picked");
+    await page.choose("#vision-channel", "No channel");
+    await page.choose("#vision-voice", "I will record it myself");
     await page.clickButton("Start", { exact: true });
     await page.waitFor(`document.querySelector('textarea[aria-label="Narration paragraph"]')`, "the story of the new project in Words");
     assert.ok(fs.existsSync(path.join(videosDir, NEW_SLUG, "script.md")), "creating the project did not write script.md");
+    const { answers } = JSON.parse(fs.readFileSync(path.join(videosDir, NEW_SLUG, "vision.json"), "utf8"));
+    assert.deepEqual([answers.channel, answers.voice, answers.music], ["none", "own-recording", "You decide"], "the owner's answers were not saved with the film");
 
     // Write the story over the first paragraph and save it with the Save Script button.
     const written = "A cache keeps recent answers close so that repeated questions skip the slow database.";

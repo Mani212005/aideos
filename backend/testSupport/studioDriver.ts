@@ -348,6 +348,19 @@ export class StudioPage {
     if (!clicked) throw new Error(`no enabled button matching "${label}" is on the page`);
   }
 
+  /** Picks the option labelled `label` in the pick list matching `selector`. */
+  async choose(selector: string, label: string): Promise<void> {
+    const chosen = await this.eval<boolean>(`(() => {
+      const list = document.querySelector(${JSON.stringify(selector)});
+      const option = [...(list?.options ?? [])].find((o) => o.textContent.trim() === ${JSON.stringify(label)});
+      if (!option || list.disabled) return false;
+      list.value = option.value;
+      list.dispatchEvent(new Event('change', { bubbles: true }));
+      return true;
+    })()`);
+    if (!chosen) throw new Error(`"${label}" cannot be picked in ${selector}`);
+  }
+
   /** PNG bytes of the element matching `selector` (the whole element rectangle). */
   async screenshot(selector: string): Promise<Buffer> {
     const rect = await this.eval<{ x: number; y: number; width: number; height: number } | null>(

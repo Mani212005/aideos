@@ -76,6 +76,11 @@ export interface StoredFilm {
   text?: string;
 }
 
+/** True when a package has a film, readable or not. */
+export function hasFilm(slug: string): boolean {
+  return fs.existsSync(path.join(resolvePackageDir(slug), "film.json"));
+}
+
 /**
  * Loads a film and its revision: the authoritative film.json when the package has one, else the generated shadow module.
  * Returns null when neither exists, and throws CorruptFilmError when film.json exists but does not parse.
