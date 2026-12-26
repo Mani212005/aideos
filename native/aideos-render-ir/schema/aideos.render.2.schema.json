@@ -2097,7 +2097,10 @@
                         {
                           "type": "number"
                         }
-                      ]
+                      ],
+                      "items": false,
+                      "minItems": 3,
+                      "maxItems": 3
                     },
                     "target": {
                       "type": "array",
@@ -2111,7 +2114,10 @@
                         {
                           "type": "number"
                         }
-                      ]
+                      ],
+                      "items": false,
+                      "minItems": 3,
+                      "maxItems": 3
                     },
                     "color": {
                       "type": "array",
@@ -2131,7 +2137,10 @@
                           "minimum": 0,
                           "maximum": 1
                         }
-                      ]
+                      ],
+                      "items": false,
+                      "minItems": 3,
+                      "maxItems": 3
                     },
                     "intensity": {
                       "type": "number",
@@ -2167,7 +2176,10 @@
                           "minimum": 0,
                           "maximum": 1
                         }
-                      ]
+                      ],
+                      "items": false,
+                      "minItems": 3,
+                      "maxItems": 3
                     },
                     "intensity": {
                       "type": "number",
@@ -2259,7 +2271,10 @@
                       {
                         "type": "number"
                       }
-                    ]
+                    ],
+                    "items": false,
+                    "minItems": 3,
+                    "maxItems": 3
                   },
                   "quaternion": {
                     "type": "array",
@@ -2276,7 +2291,10 @@
                       {
                         "type": "number"
                       }
-                    ]
+                    ],
+                    "items": false,
+                    "minItems": 4,
+                    "maxItems": 4
                   },
                   "scale": {
                     "type": "number",
@@ -2371,7 +2389,10 @@
                                 "minimum": 0,
                                 "maximum": 1
                               }
-                            ]
+                            ],
+                            "items": false,
+                            "minItems": 3,
+                            "maxItems": 3
                           },
                           "side": {
                             "type": "string",
@@ -2430,7 +2451,10 @@
                                 "minimum": 0,
                                 "maximum": 1
                               }
-                            ]
+                            ],
+                            "items": false,
+                            "minItems": 3,
+                            "maxItems": 3
                           },
                           "side": {
                             "type": "string",
@@ -2489,7 +2513,10 @@
                                 "minimum": 0,
                                 "maximum": 1
                               }
-                            ]
+                            ],
+                            "items": false,
+                            "minItems": 3,
+                            "maxItems": 3
                           },
                           "width": {
                             "type": "number",
@@ -2569,7 +2596,10 @@
                                     "minimum": 0,
                                     "maximum": 1
                                   }
-                                ]
+                                ],
+                                "items": false,
+                                "minItems": 3,
+                                "maxItems": 3
                               },
                               "side": {
                                 "type": "string",
@@ -2612,7 +2642,10 @@
                                     "minimum": 0,
                                     "maximum": 1
                                   }
-                                ]
+                                ],
+                                "items": false,
+                                "minItems": 3,
+                                "maxItems": 3
                               },
                               "width": {
                                 "type": "number",
@@ -2686,7 +2719,10 @@
                                 "minimum": 0,
                                 "maximum": 1
                               }
-                            ]
+                            ],
+                            "items": false,
+                            "minItems": 3,
+                            "maxItems": 3
                           },
                           "order": {
                             "type": "integer",
