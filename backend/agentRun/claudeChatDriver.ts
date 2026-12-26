@@ -62,7 +62,8 @@ export const claudeChatDriver: AgentDriver = {
 
     const cancelled = signal.aborted;
     const ok = ran.code === 0 && final?.is_error !== true && !cancelled;
-    return { ok, stop: cancelled ? "cancelled" : ran.timedOut ? "timeout" : ok ? "end_turn" : "error", exitCode: ran.code, output: final?.result ?? (ok ? "" : ran.output) };
+    const errorText = ok || cancelled ? undefined : final?.is_error ? (final.result ?? ran.stderr) : ran.stderr;
+    return { ok, stop: cancelled ? "cancelled" : ran.timedOut ? "timeout" : ok ? "end_turn" : "error", exitCode: ran.code, output: final?.result ?? (ok ? "" : ran.output), ...(errorText ? { errorText } : {}) };
   },
 };
 

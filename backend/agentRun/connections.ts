@@ -13,7 +13,7 @@ import os from "node:os";
 import path from "node:path";
 import { environment } from "../env";
 import { agentEnvironment, installedAgents, RUN_AGENT_LABEL, RUN_AGENTS } from "./agents";
-import { PROBE_TIMEOUT_MS, probeAgent, redactProbeText, type ProbeOptions, type ProbeResult } from "./connectionProbes";
+import { formatRefillTime, PROBE_TIMEOUT_MS, probeAgent, redactProbeText, type ProbeOptions, type ProbeResult } from "./connectionProbes";
 import {
   AGENT_JOBS,
   SIGN_IN_COMMANDS,
@@ -25,6 +25,7 @@ import {
 import type { RunStop } from "./driver";
 import { signalTree, trackAgentStop } from "./processGroup";
 
+const CACHE_TTL_MS = 5 * 60 * 1000;
 const SIGN_IN_KILL_GRACE_MS = 1000;
 const PROBE_HARD_MARGIN_MS = 500;
 const SIGN_IN_ERROR_PATTERN = /unauthorized|invalid api key|authentication|not logged in|please run .*login/i;
@@ -44,6 +45,7 @@ export interface ConnectionManagerDeps {
   timeoutMs?: number;
   spawn?: typeof spawn;
   now?: () => string;
+  nowMs?: () => number;
 }
 
 interface ActiveSignIn {
@@ -71,13 +73,6 @@ function extractRefillsAt(output: string): string | undefined {
   return Number.isFinite(ms) ? new Date(ms).toISOString() : undefined;
 }
 
-// Formats a clock time for an allowance message when an explicit refill timestamp is known.
-function shortClock(iso: string): string {
-  const date = new Date(iso);
-  if (Number.isNaN(date.getTime())) return iso;
-  return `${String(date.getHours()).padStart(2, "0")}:${String(date.getMinutes()).padStart(2, "0")}`;
-}
-
 /** Holds cached probe state, Claude auth mode choice, and active sign-in processes for all four makers. */
 export class ConnectionManager {
   private readonly configFile: string;
@@ -86,12 +81,16 @@ export class ConnectionManager {
   private readonly timeoutMs: number;
   private readonly spawnFn: typeof spawn;
   private readonly now: () => string;
+  private readonly nowMs: () => number;
 
   private config: ConnectionsConfig;
   private cache = new Map<AgentId, Connection>();
   private inFlight = new Map<AgentId, Promise<Connection>>();
+  private lastProbeAt = new Map<AgentId, number>();
+  private refilledCheckedFor = new Map<AgentId, string>();
   private claudeModelsCache: { version: string; models: ConnectionModel[] } | undefined;
   private signIns = new Map<AgentId, ActiveSignIn>();
+  private startingSignIns = new Set<AgentId>();
 
   constructor(deps: ConnectionManagerDeps = {}) {
     this.configFile = deps.configFile ?? path.join(os.homedir(), ".aideos", "connections.json");
@@ -100,6 +99,7 @@ export class ConnectionManager {
     this.timeoutMs = deps.timeoutMs ?? PROBE_TIMEOUT_MS;
     this.spawnFn = deps.spawn ?? spawn;
     this.now = deps.now ?? (() => new Date().toISOString());
+    this.nowMs = deps.nowMs ?? (() => Date.parse(this.now()));
     this.config = this.loadConfig();
   }
 
@@ -158,9 +158,10 @@ export class ConnectionManager {
   }
 
   // Runs one bounded probe and caches its outcome. Never lets a slow maker block the others.
-  private runProbe(id: AgentId, forceClaudeModels: boolean): Promise<Connection> {
+  private runProbe(id: AgentId, forceClaudeModels: boolean, bypassInFlight = forceClaudeModels): Promise<Connection> {
     const existing = this.inFlight.get(id);
-    if (existing && !forceClaudeModels) return existing;
+    if (existing && !bypassInFlight) return existing;
+    this.lastProbeAt.set(id, this.nowMs());
 
     const holder: { promise?: Promise<Connection> } = {};
     const promise = (async (): Promise<Connection> => {
@@ -219,11 +220,30 @@ export class ConnectionManager {
     return promise;
   }
 
-  /** Returns all four connections, probing any uncached maker in parallel within the timeout. */
+  // Triggers a non-blocking background refresh when an entry is stale (> 5 min) or its refillsAt just passed.
+  private maybeRefreshInBackground(id: AgentId, cached: Connection): void {
+    if (this.inFlight.has(id)) return;
+    const now = this.nowMs();
+    if (cached.refillsAt) {
+      const refillMs = Date.parse(cached.refillsAt);
+      if (Number.isFinite(refillMs) && refillMs <= now && this.refilledCheckedFor.get(id) !== cached.refillsAt) {
+        this.refilledCheckedFor.set(id, cached.refillsAt);
+        void this.runProbe(id, false);
+        return;
+      }
+    }
+    const last = this.lastProbeAt.get(id);
+    if (last === undefined || now - last >= CACHE_TTL_MS) {
+      void this.runProbe(id, false);
+    }
+  }
+
+  /** Returns all four connections, probing uncached makers in parallel and refreshing stale entries in the background. */
   async list(): Promise<Connection[]> {
     const tasks = RUN_AGENTS.map((id) => {
       const cached = this.cache.get(id);
       if (cached) {
+        this.maybeRefreshInBackground(id, cached);
         return Promise.resolve(this.signIns.has(id) ? { ...cached, signingIn: true } : cached);
       }
       return this.runProbe(id, false);
@@ -233,85 +253,101 @@ export class ConnectionManager {
 
   /** Re-probes one maker (forcing a fresh Claude model list) and updates the cache. */
   async check(id: AgentId): Promise<Connection> {
-    return this.runProbe(id, id === "claude");
+    return this.runProbe(id, id === "claude", true);
   }
 
-  /** Saves Claude's open authMode choice ("plan" or "key") and re-checks Claude's sign-in status. */
+  /** Saves Claude's open authMode choice ("plan" or "key") and always runs a fresh probe with the new mode. */
   async setClaudeAuthMode(mode: ClaudeAuthMode): Promise<Connection> {
     if (!isClaudeAuthMode(mode)) {
       throw new Error('authMode must be "plan" or "key".');
     }
     this.config = { ...this.config, claudeAuthMode: mode };
     this.saveConfig();
-    return this.runProbe("claude", false);
+    return this.runProbe("claude", false, true);
   }
 
   /** Starts the maker's own official sign-in command and re-checks when it finishes. */
   async startSignIn(id: AgentId): Promise<Connection> {
-    if (this.signIns.has(id)) {
+    if (this.signIns.has(id) || this.startingSignIns.has(id)) {
       const current = this.cache.get(id) ?? this.placeholder(id);
       return { ...current, signingIn: true };
+    }
+    const command = SIGN_IN_COMMANDS[id];
+    if (!command) {
+      const current = this.cache.get(id) ?? this.placeholder(id);
+      const next: Connection = {
+        ...current,
+        message: "OpenCode sign-in needs a terminal. Run `opencode auth login` once, then click Check again.",
+      };
+      delete next.signingIn;
+      this.cache.set(id, next);
+      return next;
     }
     if (!installedAgents(this.env.PATH).includes(id)) {
       return this.check(id);
     }
 
-    const command = SIGN_IN_COMMANDS[id];
-    const base = this.cache.get(id) ?? (await this.check(id));
-    if (base.state === "not_installed") return base;
-
-    let child: ChildProcess;
+    // Reserve the slot synchronously before any await so rapid double-clicks cannot spawn two sign-in processes.
+    this.startingSignIns.add(id);
     try {
-      child = this.spawnFn(command.cmd, [...command.args], {
-        env: agentEnvironment(id, this.env, { claudeAuthMode: this.claudeAuthMode() }),
-        detached: process.platform !== "win32",
-        stdio: "ignore",
+      const base = this.cache.get(id) ?? (await this.check(id));
+      if (base.state === "not_installed") return base;
+
+      let child: ChildProcess;
+      try {
+        child = this.spawnFn(command.cmd, [...command.args], {
+          env: agentEnvironment(id, this.env, { claudeAuthMode: this.claudeAuthMode() }),
+          detached: process.platform !== "win32",
+          stdio: "ignore",
+        });
+      } catch (err) {
+        const failed = this.buildConnection(id, {
+          state: "problem",
+          message: redactProbeText(err instanceof Error ? err.message : String(err)),
+          models: base.models,
+          ...(id === "claude" ? { authMode: this.claudeAuthMode() } : {}),
+        });
+        this.cache.set(id, failed);
+        return failed;
+      }
+
+      const active: ActiveSignIn = {
+        child,
+        stopped: false,
+        untrack: () => {},
+      };
+      active.untrack = trackAgentStop(() => {
+        active.stopped = true;
+        signalTree(child, "SIGKILL");
       });
-    } catch (err) {
-      const failed = this.buildConnection(id, {
-        state: "problem",
-        message: redactProbeText(err instanceof Error ? err.message : String(err)),
-        models: base.models,
-        ...(id === "claude" ? { authMode: this.claudeAuthMode() } : {}),
-      });
-      this.cache.set(id, failed);
-      return failed;
+      this.signIns.set(id, active);
+
+      const marked: Connection = { ...base, signingIn: true };
+      this.cache.set(id, marked);
+
+      const finish = () => {
+        if (this.signIns.get(id) !== active) return;
+        this.signIns.delete(id);
+        if (active.killTimer) clearTimeout(active.killTimer);
+        active.untrack();
+        const cached = this.cache.get(id);
+        if (cached) {
+          const next = { ...cached };
+          delete next.signingIn;
+          this.cache.set(id, next);
+        }
+        if (!active.stopped) {
+          void this.check(id);
+        }
+      };
+
+      child.once("error", finish);
+      child.once("close", finish);
+
+      return marked;
+    } finally {
+      this.startingSignIns.delete(id);
     }
-
-    const active: ActiveSignIn = {
-      child,
-      stopped: false,
-      untrack: () => {},
-    };
-    active.untrack = trackAgentStop(() => {
-      active.stopped = true;
-      signalTree(child, "SIGKILL");
-    });
-    this.signIns.set(id, active);
-
-    const marked: Connection = { ...base, signingIn: true };
-    this.cache.set(id, marked);
-
-    const finish = () => {
-      if (this.signIns.get(id) !== active) return;
-      this.signIns.delete(id);
-      if (active.killTimer) clearTimeout(active.killTimer);
-      active.untrack();
-      const cached = this.cache.get(id);
-      if (cached) {
-        const next = { ...cached };
-        delete next.signingIn;
-        this.cache.set(id, next);
-      }
-      if (!active.stopped) {
-        void this.check(id);
-      }
-    };
-
-    child.once("error", finish);
-    child.once("close", finish);
-
-    return marked;
   }
 
   /** Stops waiting for an active sign-in flow and terminates its process group cleanly. */
@@ -352,7 +388,7 @@ export class ConnectionManager {
         ...current,
         state: "allowance_empty",
         ...(refillsAt ? { refillsAt } : {}),
-        message: refillsAt ? `Allowance empty, back at ${shortClock(refillsAt)}.` : "Allowance empty.",
+        message: refillsAt ? `Allowance empty, back at ${formatRefillTime(refillsAt, new Date(this.nowMs()))}.` : "Allowance empty.",
         checkedAt: this.now(),
       };
       if (!refillsAt) delete next.refillsAt;

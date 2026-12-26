@@ -13,6 +13,7 @@ import path from "node:path";
 import { describe, it } from "node:test";
 import { agentEnvironment } from "./agents";
 import {
+  formatRefillTime,
   isOpencodeFreeModel,
   parseAcpConfigOptions,
   parseClaudeAuthStatus,
@@ -27,6 +28,7 @@ import {
 import { handleConnectionRoute } from "./connectionRoutes";
 import { ConnectionManager } from "./connections";
 import type { AgentId } from "./connectionTypes";
+import { oneShotDriver } from "./oneShotDriver";
 
 function withTempDir(body: (dir: string) => Promise<void> | void): Promise<void> {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "aideos-conn-test-"));
@@ -41,22 +43,8 @@ function writeExecutable(dir: string, name: string, script: string): string {
   return file;
 }
 
-function mockRes(): { status: number; body: unknown; res: ServerResponse } {
-  const out = { status: 0, body: undefined as unknown };
-  const res = {} as ServerResponse;
-  return {
-    get status() {
-      return out.status;
-    },
-    get body() {
-      return out.body;
-    },
-    res,
-    _set(status: number, body: unknown) {
-      out.status = status;
-      out.body = body;
-    },
-  } as unknown as { status: number; body: unknown; res: ServerResponse };
+function mockRes(): { res: ServerResponse } {
+  return { res: {} as ServerResponse };
 }
 
 async function callRoute(
@@ -68,8 +56,7 @@ async function callRoute(
   let status = 0;
   let body: unknown;
   const req = { method } as IncomingMessage;
-  const res = mockRes().res;
-  const handled = handleConnectionRoute(req, res, url, {
+  const handled = handleConnectionRoute(req, mockRes().res, url, {
     manager,
     isLocal: () => options.local ?? true,
     readBody: async () => options.body ?? {},
@@ -83,7 +70,7 @@ async function callRoute(
 }
 
 describe("connection probe parsers", () => {
-  it("parses recorded Claude auth status for plan, signed-out, and key modes", () => {
+  it("parses recorded Claude auth status honestly for plan, signed-out, and key modes", () => {
     const signedIn = JSON.stringify({
       loggedIn: true,
       authMethod: "claude.ai",
@@ -98,8 +85,9 @@ describe("connection probe parsers", () => {
       reportsKey: false,
     });
 
+    // Item 6: key mode with a plan sign-in must be state: "problem", never "connected".
     const planWhileKeySelected = parseClaudeAuthStatus(signedIn, "key");
-    assert.equal(planWhileKeySelected.state, "connected");
+    assert.equal(planWhileKeySelected.state, "problem");
     assert.equal(planWhileKeySelected.reportsKey, false);
     assert.match(planWhileKeySelected.message, /plan sign-in/i);
 
@@ -107,7 +95,13 @@ describe("connection probe parsers", () => {
     const keyRes = parseClaudeAuthStatus(apiKeySignedIn, "key");
     assert.equal(keyRes.state, "connected");
     assert.equal(keyRes.reportsKey, true);
-    assert.match(keyRes.message, /API key/i);
+    assert.match(keyRes.message, /paid per use/i);
+
+    // Item 6: plan mode reporting an API key sign-in must say it is paid per use.
+    const keyWhilePlanSelected = parseClaudeAuthStatus(apiKeySignedIn, "plan");
+    assert.equal(keyWhilePlanSelected.state, "connected");
+    assert.equal(keyWhilePlanSelected.reportsKey, true);
+    assert.match(keyWhilePlanSelected.message, /paid per use/i);
 
     const signedOut = JSON.stringify({ loggedIn: false, authMethod: "none" });
     assert.equal(parseClaudeAuthStatus(signedOut, "plan").state, "sign_in_needed");
@@ -130,7 +124,7 @@ describe("connection probe parsers", () => {
     ]);
   });
 
-  it("parses recorded Codex account, model list, and live allowance_empty rate limit", () => {
+  it("picks the reset of the Codex window that is really empty (later one when both are)", () => {
     const account = { result: { account: { type: "chatgpt", planType: "plus" }, requiresOpenaiAuth: false } };
     const models = {
       result: {
@@ -143,28 +137,57 @@ describe("connection probe parsers", () => {
         ],
       },
     };
-    const emptyLimits = {
+    const primaryReset = 1798323452;
+    const weeklyReset = 1798855973;
+
+    // Only primary (5h) is empty
+    const primaryEmpty = parseCodexProbe(account, models, {
       result: {
         ordinaryUsageAllowed: false,
         rateLimits: {
-          primary: { usedPercent: 100, windowDurationMins: 300, resetsAt: 1798323452 },
-          secondary: { usedPercent: 63, windowDurationMins: 10080, resetsAt: 1798855973 },
+          primary: { usedPercent: 100, windowDurationMins: 300, resetsAt: primaryReset },
+          secondary: { usedPercent: 63, windowDurationMins: 10080, resetsAt: weeklyReset },
           rateLimitReachedType: "rate_limit_reached",
         },
       },
-    };
-    const empty = parseCodexProbe(account, models, emptyLimits);
-    assert.equal(empty.state, "allowance_empty");
-    assert.equal(empty.refillsAt, new Date(1798323452 * 1000).toISOString());
-    assert.deepEqual(empty.models, [{ id: "gpt-6.3-astra", name: "GPT-6.3 Astra", efforts: ["low", "high"] }]);
+    });
+    assert.equal(primaryEmpty.state, "allowance_empty");
+    assert.equal(primaryEmpty.refillsAt, new Date(primaryReset * 1000).toISOString());
 
-    const okLimits = {
+    // Item 3: only weekly (secondary) is empty -> must report weekly reset, not primary!
+    const weekEmpty = parseCodexProbe(account, models, {
+      result: {
+        ordinaryUsageAllowed: false,
+        rateLimits: {
+          primary: { usedPercent: 20, windowDurationMins: 300, resetsAt: primaryReset },
+          secondary: { usedPercent: 100, windowDurationMins: 10080, resetsAt: weeklyReset },
+          rateLimitReachedType: "rate_limit_reached",
+        },
+      },
+    });
+    assert.equal(weekEmpty.state, "allowance_empty");
+    assert.equal(weekEmpty.refillsAt, new Date(weeklyReset * 1000).toISOString());
+
+    // Item 3: both windows empty -> must report the later reset!
+    const bothEmpty = parseCodexProbe(account, models, {
+      result: {
+        ordinaryUsageAllowed: false,
+        rateLimits: {
+          primary: { usedPercent: 100, windowDurationMins: 300, resetsAt: primaryReset },
+          secondary: { usedPercent: 100, windowDurationMins: 10080, resetsAt: weeklyReset },
+          rateLimitReachedType: "rate_limit_reached",
+        },
+      },
+    });
+    assert.equal(bothEmpty.state, "allowance_empty");
+    assert.equal(bothEmpty.refillsAt, new Date(weeklyReset * 1000).toISOString());
+
+    const ok = parseCodexProbe(account, models, {
       result: {
         ordinaryUsageAllowed: true,
-        rateLimits: { primary: { usedPercent: 20, windowDurationMins: 300, resetsAt: 1798323452 } },
+        rateLimits: { primary: { usedPercent: 20, windowDurationMins: 300, resetsAt: primaryReset } },
       },
-    };
-    const ok = parseCodexProbe(account, models, okLimits);
+    });
     assert.equal(ok.state, "connected");
     assert.equal(ok.refillsAt, undefined);
     assert.match(ok.message ?? "", /ChatGPT plus/);
@@ -173,7 +196,15 @@ describe("connection probe parsers", () => {
     assert.equal(parseCodexProbe(account, models, { error: { code: -32600, message: "auth required" } }).state, "sign_in_needed");
   });
 
-  it("parses separate Antigravity configOptions and filters OpenCode free models", () => {
+  it("formats refill times with the day when not today", () => {
+    const now = new Date(2026, 11, 27, 1, 45); // Sunday Dec 27, 2026 01:45 local
+    const sameDay = new Date(2026, 11, 27, 5, 30);
+    const otherDay = new Date(2026, 11, 29, 5, 30); // Tuesday
+    assert.equal(formatRefillTime(sameDay.toISOString(), now), "05:30");
+    assert.equal(formatRefillTime(otherDay.toISOString(), now), "Tuesday 05:30");
+  });
+
+  it("parses separate Antigravity configOptions and drops all opencode/* provider models", () => {
     const agyConfig = [
       {
         id: "model",
@@ -181,7 +212,7 @@ describe("connection probe parsers", () => {
         type: "select",
         options: [
           { value: "gemini-helium", name: "Gemini Helium" },
-          { value: "gemini-4-hydrogen", name: "Gemini 4 Hydrogen" },
+          { value: "gemini-4-hydrogen", name: "Gemini Hydrogen" },
         ],
       },
       {
@@ -201,7 +232,9 @@ describe("connection probe parsers", () => {
     assert.deepEqual(parsedAgy.efforts, ["low", "medium", "high", "xhigh"]);
     assert.deepEqual(parsedAgy.models[0].efforts, ["low", "medium", "high", "xhigh"]);
 
+    // Item 10: opencode/big-pickle and opencode/*-free are all filtered out.
     assert.equal(isOpencodeFreeModel("opencode/glm-4.5-free"), true);
+    assert.equal(isOpencodeFreeModel("opencode/big-pickle"), true);
     assert.equal(isOpencodeFreeModel("deepseek/deepseek-v4-pro"), false);
     assert.deepEqual(parseOpencodeAuthList("DeepSeek  API key                     stored\n"), ["DeepSeek key"]);
   });
@@ -214,13 +247,14 @@ describe("connection probe parsers", () => {
     assert.equal(agentEnvironment("claude", env, { claudeAuthMode: "key" }).ANTHROPIC_API_KEY, "test-key");
   });
 
-  it("treats recorded PR 426 Antigravity ACP errors as sign_in_needed", async () => {
+  it("passes --gemini-dir scratch to agy and treats recorded PR 426 errors as sign_in_needed", async () => {
     await withTempDir(async (dir) => {
+      const argsLog = path.join(dir, "agy-args.txt");
       writeExecutable(
         dir,
         "agy",
         `if [[ "$1" == "--version" ]]; then echo "1.6.4"; exit 0; fi
-if [[ "$1" == "login" ]]; then echo "Signed in"; exit 0; fi
+printf "%s\\n" "$*" >> "${argsLog}"
 while IFS= read -r line; do
   if [[ "$line" == *'"method":"initialize"'* ]]; then
     echo '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"authMethods":[]}}'
@@ -231,6 +265,8 @@ done`,
       );
       const res = await probeAgent("agy", { env: { PATH: `${dir}:${process.env.PATH}` }, timeoutMs: 3000 });
       assert.equal(res.state, "sign_in_needed");
+      // Item 9: must pass --gemini-dir so global MCP servers never launch during passive probe.
+      assert.match(fs.readFileSync(argsLog, "utf8"), /--gemini-dir /);
     });
 
     await withTempDir(async (dir) => {
@@ -238,7 +274,6 @@ done`,
         dir,
         "agy",
         `if [[ "$1" == "--version" ]]; then echo "1.6.4"; exit 0; fi
-if [[ "$1" == "login" ]]; then echo "Signed in"; exit 0; fi
 while IFS= read -r line; do
   if [[ "$line" == *'"method":"initialize"'* ]]; then
     echo '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"authMethods":[]}}'
@@ -249,6 +284,26 @@ done`,
       );
       const res = await probeAgent("agy", { env: { PATH: `${dir}:${process.env.PATH}` }, timeoutMs: 3000 });
       assert.equal(res.state, "sign_in_needed");
+    });
+  });
+
+  it("drops opencode/big-pickle when probing OpenCode ACP", async () => {
+    await withTempDir(async (dir) => {
+      writeExecutable(
+        dir,
+        "opencode",
+        `if [[ "$1" == "auth" ]]; then echo "DeepSeek  API key                     stored"; exit 0; fi
+while IFS= read -r line; do
+  if [[ "$line" == *'"method":"initialize"'* ]]; then
+    echo '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1}}'
+  elif [[ "$line" == *'"method":"session/new"'* ]]; then
+    echo '{"jsonrpc":"2.0","id":2,"result":{"sessionId":"s1","configOptions":[{"id":"model","category":"model","type":"select","options":[{"value":"deepseek/deepseek-v4-pro","name":"DeepSeek V4 Pro"},{"value":"opencode/big-pickle","name":"Big Pickle"},{"value":"opencode/glm-free","name":"GLM Free"}]}]}}'
+  fi
+done`,
+      );
+      const res = await probeAgent("opencode", { env: { PATH: `${dir}:${process.env.PATH}` }, timeoutMs: 3000 });
+      assert.equal(res.state, "connected");
+      assert.deepEqual(res.models.map((m) => m.id), ["deepseek/deepseek-v4-pro"]);
     });
   });
 });
@@ -280,7 +335,6 @@ describe("ConnectionManager and routes", () => {
       assert.equal(first.models[0].id, "model-1");
       assert.equal(calls[0].forceClaudeModels, true);
 
-      // setClaudeAuthMode re-probes without forcing a fresh model fetch when version matches
       const switched = await manager.setClaudeAuthMode("key");
       assert.equal(switched.authMode, "key");
       assert.equal(switched.models[0].id, "model-1");
@@ -289,10 +343,100 @@ describe("ConnectionManager and routes", () => {
       const raw = fs.readFileSync(path.join(dir, "connections.json"), "utf8");
       assert.deepEqual(JSON.parse(raw), { claudeAuthMode: "key" });
 
-      // Version bump causes a fresh model fetch even without force
       version = "2.1.342";
       const afterUpgrade = await manager.setClaudeAuthMode("plan");
       assert.equal(afterUpgrade.models[0].id, "model-3");
+    });
+  });
+
+  it("starts a fresh probe when setClaudeAuthMode runs during an in-flight probe (Item 5)", async () => {
+    await withTempDir(async (dir) => {
+      let resolveFirst!: (res: ProbeResult) => void;
+      let calls = 0;
+      const manager = new ConnectionManager({
+        configFile: path.join(dir, "connections.json"),
+        env: { PATH: dir },
+        probe: (id, options) => {
+          if (id !== "claude") return Promise.resolve({ state: "not_installed", models: [] });
+          calls += 1;
+          if (calls === 1) {
+            return new Promise<ProbeResult>((resolve) => {
+              resolveFirst = resolve;
+            });
+          }
+          return Promise.resolve({ state: "connected", authMode: options.claudeAuthMode, message: `mode=${options.claudeAuthMode}`, models: [] });
+        },
+      });
+
+      const listPromise = manager.list();
+      const switched = await manager.setClaudeAuthMode("key");
+      assert.equal(calls, 2);
+      assert.equal(switched.authMode, "key");
+      assert.equal(switched.message, "mode=key");
+
+      // Stale in-flight probe resolves after setClaudeAuthMode: must NOT overwrite cache.
+      resolveFirst({ state: "connected", authMode: "plan", message: "mode=plan", models: [] });
+      await listPromise;
+      const after = (await manager.list()).find((c) => c.id === "claude")!;
+      assert.equal(after.authMode, "key");
+      assert.equal(after.message, "mode=key");
+    });
+  });
+
+  it("refreshes stale cache in the background after 5 min and once refillsAt passes (Item 2)", async () => {
+    await withTempDir(async (dir) => {
+      let nowMs = Date.parse("2026-12-27T00:00:00.000Z");
+      let claudeCalls = 0;
+      let codexCalls = 0;
+      const refillsAt = "2026-12-27T00:02:00.000Z";
+      const manager = new ConnectionManager({
+        configFile: path.join(dir, "connections.json"),
+        env: { PATH: dir },
+        now: () => new Date(nowMs).toISOString(),
+        nowMs: () => nowMs,
+        probe: async (id) => {
+          if (id === "claude") {
+            claudeCalls += 1;
+            return { state: "connected", message: `claude-${claudeCalls}`, models: [] };
+          }
+          if (id === "codex") {
+            codexCalls += 1;
+            if (codexCalls === 1) return { state: "allowance_empty", refillsAt, message: "empty", models: [] };
+            return { state: "connected", message: "codex-back", models: [] };
+          }
+          return { state: "not_installed", models: [] };
+        },
+      });
+
+      await manager.list();
+      assert.equal(claudeCalls, 1);
+      assert.equal(codexCalls, 1);
+
+      // Before 5 min and before refillsAt -> no background probe.
+      nowMs = Date.parse("2026-12-27T00:01:00.000Z");
+      await manager.list();
+      await new Promise((r) => setImmediate(r));
+      assert.equal(claudeCalls, 1);
+      assert.equal(codexCalls, 1);
+
+      // After refillsAt has passed -> answers immediately with old entry, refreshes Codex in background.
+      nowMs = Date.parse("2026-12-27T00:02:05.000Z");
+      const immediate = await manager.list();
+      assert.equal(immediate.find((c) => c.id === "codex")?.state, "allowance_empty");
+      await new Promise((r) => setImmediate(r));
+      assert.equal(codexCalls, 2);
+      assert.equal(claudeCalls, 1);
+      assert.equal((await manager.list()).find((c) => c.id === "codex")?.state, "connected");
+
+      // After 5 min -> background refresh fires for Claude at most once in 5 min.
+      nowMs = Date.parse("2026-12-27T00:05:01.000Z");
+      const stale = await manager.list();
+      assert.equal(stale.find((c) => c.id === "claude")?.message, "claude-1");
+      await new Promise((r) => setImmediate(r));
+      assert.equal(claudeCalls, 2);
+      await manager.list();
+      await new Promise((r) => setImmediate(r));
+      assert.equal(claudeCalls, 2);
     });
   });
 
@@ -317,23 +461,74 @@ describe("ConnectionManager and routes", () => {
     });
   });
 
-  it("tracks sign-in start/stop with a fake CLI on PATH", async () => {
+  it("tracks sign-in start/stop, guards double-clicks, and refuses terminal-only OpenCode login (Items 7 & 8)", async () => {
     await withTempDir(async (dir) => {
+      let spawnCount = 0;
+      const children: Array<{ kill: () => boolean; once: () => void }> = [];
       writeExecutable(dir, "codex", "sleep 30");
+      writeExecutable(dir, "opencode", "sleep 30");
+      let resolveCheck!: (res: ProbeResult) => void;
       const manager = new ConnectionManager({
         configFile: path.join(dir, "connections.json"),
         env: { PATH: `${dir}:${process.env.PATH}` },
-        probe: async () => ({ state: "sign_in_needed", message: "Sign in to Codex to continue.", models: [] }),
+        spawn: ((_cmd: string, _args: readonly string[]) => {
+          spawnCount += 1;
+          const fake = { pid: undefined, exitCode: null, signalCode: null, once: () => fake, kill: () => true };
+          children.push(fake);
+          return fake;
+        }) as unknown as typeof import("node:child_process").spawn,
+        probe: (id) =>
+          id === "codex"
+            ? new Promise<ProbeResult>((resolve) => {
+                resolveCheck = resolve;
+              })
+            : Promise.resolve({ state: "sign_in_needed", message: "Sign in to OpenCode to continue.", models: [] }),
       });
 
-      const started = await manager.startSignIn("codex");
-      assert.equal(started.signingIn, true);
+      const p1 = manager.startSignIn("codex");
+      const p2 = manager.startSignIn("codex");
+      resolveCheck({ state: "sign_in_needed", message: "Sign in to Codex to continue.", models: [] });
+      const [s1, s2] = await Promise.all([p1, p2]);
+      assert.equal(s1.signingIn, true);
+      assert.equal(s2.signingIn, true);
+      assert.equal(spawnCount, 1);
+
       const stopped = manager.stopSignIn("codex");
       assert.equal(stopped.signingIn, undefined);
+
+      const oc = await manager.startSignIn("opencode");
+      assert.equal(oc.signingIn, undefined);
+      assert.match(oc.message ?? "", /opencode auth login/i);
+      assert.equal(spawnCount, 1);
     });
   });
 
-  it("records run sign-in and allowance failures and clears them on success", async () => {
+  it("keeps agent stdout out of errorText in oneShotDriver so film prose cannot poison state (Item 1)", async () => {
+    await withTempDir(async (dir) => {
+      writeExecutable(dir, "codex", `echo "This script explains authentication, quota, allowance, and rate limit."; exit 1`);
+      const controller = new AbortController();
+      const outcome = await oneShotDriver.run(
+        {
+          agent: "codex",
+          prompt: "test",
+          mcpUrl: "http://127.0.0.1:1/api/mcp",
+          scratch: dir,
+          env: { PATH: `${dir}:${process.env.PATH}` },
+          timeoutMs: 5000,
+          killGraceMs: 500,
+          cancelWaitMs: 500,
+          idleTimeoutMs: 5000,
+        },
+        () => {},
+        controller.signal,
+      );
+      assert.equal(outcome.ok, false);
+      assert.match(outcome.output, /authentication/i);
+      assert.equal(outcome.errorText, undefined);
+    });
+  });
+
+  it("ignores agent prose words in run output and only judges maker errors (Item 1)", async () => {
     await withTempDir(async (dir) => {
       const manager = new ConnectionManager({
         configFile: path.join(dir, "connections.json"),
@@ -342,12 +537,18 @@ describe("ConnectionManager and routes", () => {
       });
 
       await manager.check("claude");
-      manager.recordRunFailure("claude", undefined, "Rate limit hit. Resets at 2026-12-27T12:30:00Z");
+      // Film prose mentioning authentication, quota, rate limit, allowance must NOT mark a healthy maker bad.
+      manager.recordRunFailure("claude", "error", "");
       let claude = (await manager.list()).find((c) => c.id === "claude")!;
+      assert.equal(claude.state, "connected");
+
+      // Actual maker error with ISO timestamp sets allowance_empty + refillsAt.
+      manager.recordRunFailure("claude", "error", "Rate limit hit. Resets at 2026-12-27T12:30:00Z");
+      claude = (await manager.list()).find((c) => c.id === "claude")!;
       assert.equal(claude.state, "allowance_empty");
       assert.equal(claude.refillsAt, "2026-12-27T12:30:00.000Z");
 
-      manager.recordRunFailure("claude", undefined, "Usage limit exceeded.");
+      manager.recordRunFailure("claude", "error", "Usage limit exceeded.");
       claude = (await manager.list()).find((c) => c.id === "claude")!;
       assert.equal(claude.state, "allowance_empty");
       assert.equal(claude.refillsAt, undefined);

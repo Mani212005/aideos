@@ -32,6 +32,8 @@ export interface RunOutcome {
   exitCode: number | null;
   /** What the agent said or printed last; the runner shows its last lines. */
   output: string;
+  /** The maker's own error text (stderr or structured error reply), never the agent's prose or tool results. */
+  errorText?: string;
   /** What to do about it, when the driver knows (a sign-in command, a version to install). */
   hint?: string;
 }

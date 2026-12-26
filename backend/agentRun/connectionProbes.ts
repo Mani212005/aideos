@@ -65,11 +65,18 @@ function isoFromUnixSeconds(value: unknown): string | undefined {
   return new Date(value * 1000).toISOString();
 }
 
-// Formats a human clock time in local time for an allowance message.
-function shortTime(iso: string): string {
+/** Formats a refill timestamp as "HH:MM" today or "<Weekday> HH:MM" on another day (local time). */
+export function formatRefillTime(iso: string, now: Date = new Date()): string {
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return iso;
-  return `${String(date.getHours()).padStart(2, "0")}:${String(date.getMinutes()).padStart(2, "0")}`;
+  const clock = `${String(date.getHours()).padStart(2, "0")}:${String(date.getMinutes()).padStart(2, "0")}`;
+  const sameDay =
+    date.getFullYear() === now.getFullYear() &&
+    date.getMonth() === now.getMonth() &&
+    date.getDate() === now.getDate();
+  if (sameDay) return clock;
+  const day = new Intl.DateTimeFormat("en-US", { weekday: "long" }).format(date);
+  return `${day} ${clock}`;
 }
 
 // Runs a short official CLI command with a hard timeout.
@@ -247,12 +254,12 @@ export function parseClaudeAuthStatus(
     };
   }
   if (authMode === "key") {
-    return {
-      loggedIn: true,
-      state: "connected",
-      message: reportsKey ? "Signed in with API key." : "API key mode is selected, but Claude Code reports a plan sign-in.",
-      reportsKey,
-    };
+    return reportsKey
+      ? { loggedIn: true, state: "connected", message: "Signed in with API key (paid per use).", reportsKey }
+      : { loggedIn: true, state: "problem", message: "API key mode is selected, but Claude Code reports a plan sign-in.", reportsKey };
+  }
+  if (reportsKey) {
+    return { loggedIn: true, state: "connected", message: "Signed in with API key (paid per use).", reportsKey };
   }
   const plan = typeof parsed.subscriptionType === "string" && parsed.subscriptionType ? ` (${parsed.subscriptionType})` : "";
   return { loggedIn: true, state: "connected", message: `Signed in${plan}.`, reportsKey };
@@ -301,19 +308,31 @@ export function parseCodexProbe(
   }
   const rlResult = rateLimitsReply?.result as {
     ordinaryUsageAllowed?: unknown;
-    rateLimits?: { primary?: { usedPercent?: unknown; resetsAt?: unknown }; rateLimitReachedType?: unknown };
+    rateLimits?: {
+      primary?: { usedPercent?: unknown; windowDurationMins?: unknown; resetsAt?: unknown };
+      secondary?: { usedPercent?: unknown; windowDurationMins?: unknown; resetsAt?: unknown };
+      rateLimitReachedType?: unknown;
+    };
   } | undefined;
   const primary = rlResult?.rateLimits?.primary;
+  const secondary = rlResult?.rateLimits?.secondary;
+  const windows = [primary, secondary].filter((w): w is { usedPercent?: unknown; windowDurationMins?: unknown; resetsAt?: unknown } => Boolean(w));
+  const emptyWindows = windows.filter((w) => typeof w.usedPercent === "number" && w.usedPercent >= 100);
   const empty =
     rlResult?.ordinaryUsageAllowed === false ||
-    (typeof primary?.usedPercent === "number" && primary.usedPercent >= 100) ||
+    emptyWindows.length > 0 ||
     rlResult?.rateLimits?.rateLimitReachedType === "rate_limit_reached";
   if (empty) {
-    const refillsAt = isoFromUnixSeconds(primary?.resetsAt);
+    // Pick the reset time of the window that is actually empty (the later one when both are empty).
+    const emptyResets = emptyWindows
+      .map((w) => (typeof w.resetsAt === "number" && Number.isFinite(w.resetsAt) && w.resetsAt > 0 ? w.resetsAt : undefined))
+      .filter((n): n is number => n !== undefined);
+    const chosenReset = emptyResets.length > 0 ? Math.max(...emptyResets) : primary?.resetsAt;
+    const refillsAt = isoFromUnixSeconds(chosenReset);
     return {
       state: "allowance_empty",
       ...(refillsAt ? { refillsAt } : {}),
-      message: refillsAt ? `Allowance empty, back at ${shortTime(refillsAt)}.` : "Allowance empty.",
+      message: refillsAt ? `Allowance empty, back at ${formatRefillTime(refillsAt)}.` : "Allowance empty.",
       models,
     };
   }
@@ -336,9 +355,9 @@ export function parseOpencodeAuthList(stdout: string): string[] {
   return labels;
 }
 
-/** True for OpenCode free-tier models that refuse headless runs outside OpenCode's own app. */
+/** True for OpenCode's own free/app-bound provider models (`opencode/*`, including `opencode/big-pickle` and `opencode/*-free`). */
 export function isOpencodeFreeModel(id: string): boolean {
-  return id.startsWith("opencode/") && id.endsWith("-free");
+  return id.startsWith("opencode/");
 }
 
 // Probes Claude using `claude auth status --json` and (only when missing or version changed) a zero-prompt `initialize` control request.
@@ -422,7 +441,8 @@ async function probeAgy(options: ProbeOptions): Promise<ProbeResult> {
     (res) => /\d+(?:\.\d+)+/.exec(res.stdout)?.[0] ?? "",
   );
   const acpPromise = withScratchDir("aideos-agy-probe-", (cwd) =>
-    runJsonRpcProbe("agy", ["acp", "--sandbox"], env, cwd, timeoutMs, async (send, waitFor) => {
+    // Pass --gemini-dir <scratch> so Antigravity never launches the owner's global MCP servers during a passive probe.
+    runJsonRpcProbe("agy", ["acp", "--sandbox", "--gemini-dir", cwd], env, cwd, timeoutMs, async (send, waitFor) => {
       send({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: 1, clientCapabilities: {}, clientInfo: { name: "aideos", version: "0.1.0" } } });
       const init = await waitFor((m) => m.id === 1);
       const methods = ((init.result as { authMethods?: Array<{ id?: string }> } | undefined)?.authMethods ?? []).map((m) => m.id);
@@ -464,7 +484,7 @@ async function probeOpencode(options: ProbeOptions): Promise<ProbeResult> {
     return await withScratchDir("aideos-opencode-probe-", (cwd) => {
       const configFile = path.join(cwd, "opencode.json");
       fs.writeFileSync(configFile, JSON.stringify({ permission: { edit: "deny", bash: "deny", webfetch: "deny" } }), { mode: 0o600 });
-      return runJsonRpcProbe("opencode", ["acp"], { ...env, OPENCODE_CONFIG: configFile }, cwd, timeoutMs, async (send, waitFor) => {
+      return runJsonRpcProbe("opencode", ["acp"], { ...env, OPENCODE_CONFIG: configFile, OPENCODE_CONFIG_DIR: cwd }, cwd, timeoutMs, async (send, waitFor) => {
         send({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: 1, clientCapabilities: {}, clientInfo: { name: "aideos", version: "0.1.0" } } });
         await waitFor((m) => m.id === 1);
         send({ jsonrpc: "2.0", id: 2, method: "session/new", params: { cwd, mcpServers: [] } });

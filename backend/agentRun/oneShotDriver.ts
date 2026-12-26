@@ -14,9 +14,10 @@ import { signalGroup, signalTree, tail, trackAgentStop } from "./processGroup";
 const OUTPUT_KEEP = 4000;
 
 /** Runs one agent process group to the end, keeping the tail of its output; `onStdout` also sees its standard output as it comes. */
-export function execOnce(options: DriverRunOptions, command: AgentCommand, signal: AbortSignal, onStdout?: (chunk: Buffer) => void): Promise<{ code: number | null; output: string; timedOut: boolean }> {
+export function execOnce(options: DriverRunOptions, command: AgentCommand, signal: AbortSignal, onStdout?: (chunk: Buffer) => void): Promise<{ code: number | null; output: string; stderr: string; timedOut: boolean }> {
   return new Promise((resolve) => {
     let output = "";
+    let stderr = "";
     let child: ChildProcess;
     try {
       child = spawn(command.cmd, command.args, {
@@ -26,7 +27,8 @@ export function execOnce(options: DriverRunOptions, command: AgentCommand, signa
         stdio: ["ignore", "pipe", "pipe"],
       });
     } catch (err) {
-      resolve({ code: null, output: `${command.cmd} could not start: ${err instanceof Error ? err.message : String(err)}`, timedOut: false });
+      const msg = `${command.cmd} could not start: ${err instanceof Error ? err.message : String(err)}`;
+      resolve({ code: null, output: msg, stderr: msg, timedOut: false });
       return;
     }
     let escalation: ReturnType<typeof setTimeout> | undefined;
@@ -36,12 +38,12 @@ export function execOnce(options: DriverRunOptions, command: AgentCommand, signa
     let timedOut = false;
 
     // Releases timers and the Studio shutdown hook before the next task starts.
-    const finish = (code: number | null, summary = output) => {
+    const finish = (code: number | null, summary = output, errText = stderr) => {
       clearTimeout(deadline);
       clearTimeout(escalation);
       signal.removeEventListener("abort", stop);
       untrack();
-      resolve({ code: timedOut ? null : code, output: summary, timedOut });
+      resolve({ code: timedOut ? null : code, output: summary, stderr: errText, timedOut });
     };
     // Kills surviving descendants and releases their pipes so they cannot hold the Studio open.
     const forceStop = () => {
@@ -68,13 +70,18 @@ export function execOnce(options: DriverRunOptions, command: AgentCommand, signa
       forceStop();
     });
 
-    // Retains a bounded tail across stdout and stderr.
+    // Retains a bounded tail across stdout and stderr (and keeps stderr separately for error classification).
     const keep = (chunk: Buffer) => {
       output = tail(output + chunk.toString("utf8"), OUTPUT_KEEP);
     };
+    const keepStderr = (chunk: Buffer) => {
+      const text = chunk.toString("utf8");
+      output = tail(output + text, OUTPUT_KEEP);
+      stderr = tail(stderr + text, OUTPUT_KEEP);
+    };
     child.stdout?.on("data", keep);
     if (onStdout) child.stdout?.on("data", onStdout);
-    child.stderr?.on("data", keep);
+    child.stderr?.on("data", keepStderr);
     const deadline = setTimeout(() => {
       timedOut = true;
       output = tail(`${output}\nstopped after ${Math.round(options.timeoutMs / 60000)} min`, OUTPUT_KEEP);
@@ -106,6 +113,6 @@ export const oneShotDriver: AgentDriver = {
     const ran = await execOnce(options, command, signal, options.conversation ? (chunk) => onEvent({ type: "text", text: chunk.toString("utf8") }) : undefined);
     const cancelled = signal.aborted;
     const ok = ran.code === 0 && !cancelled;
-    return { ok, stop: cancelled ? "cancelled" : ran.timedOut ? "timeout" : ok ? "end_turn" : "error", exitCode: ran.code, output: ran.output };
+    return { ok, stop: cancelled ? "cancelled" : ran.timedOut ? "timeout" : ok ? "end_turn" : "error", exitCode: ran.code, output: ran.output, ...(!ok && !cancelled && ran.stderr ? { errorText: ran.stderr } : {}) };
   },
 };

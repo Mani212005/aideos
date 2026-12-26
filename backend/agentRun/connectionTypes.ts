@@ -37,10 +37,9 @@ export const AGENT_JOBS: Record<AgentId, Job[]> = {
   opencode: ["orchestrator", "script", "flow", "review"],
 };
 
-/** Official command that opens the maker's own sign-in flow. */
-export const SIGN_IN_COMMANDS: Record<AgentId, { cmd: string; args: readonly string[] }> = {
+/** Official command that opens the maker's own browser sign-in flow without a terminal. OpenCode needs a terminal (`opencode auth login`). */
+export const SIGN_IN_COMMANDS: Partial<Record<AgentId, { cmd: string; args: readonly string[] }>> = {
   claude: { cmd: "claude", args: ["auth", "login"] },
   codex: { cmd: "codex", args: ["login"] },
   agy: { cmd: "agy", args: ["login"] },
-  opencode: { cmd: "opencode", args: ["auth", "login"] },
 };

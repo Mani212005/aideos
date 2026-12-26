@@ -363,7 +363,7 @@ export class AgentRunner {
       const ok = ran.ok && !cancelled;
       if (!cancelled) {
         if (ok) connectionManager().recordRunSuccess(choice.agent);
-        else connectionManager().recordRunFailure(choice.agent, ran.stop, ran.output);
+        else connectionManager().recordRunFailure(choice.agent, ran.stop, ran.errorText ?? "");
       }
       const hint = ok || cancelled ? null : (ran.hint ?? runFailureHint(choice.agent, ran.output, choice.model));
       answer = ran.output.trim();
