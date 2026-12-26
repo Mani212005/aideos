@@ -10,7 +10,7 @@
 
 import type { Film } from "../../src/dl/schema";
 import type { TimedWord } from "../pcm";
-import { FPS } from "./stage";
+import { FPS } from "../../src/dl/scene/projection";
 
 /** Measured narration for a film: one segment per shot, with word-level offsets. */
 export interface NarrationTiming {

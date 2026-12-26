@@ -12,7 +12,7 @@
  * Used by: test_fixtures/stillTalking/buildFilm.ts, examples/diagram-parts/build.ts.
  */
 
-export { FPS, SCENE_SIZE, FORMAT_WINDOWS, SAFE_SQUARE, CAPTION_SAFE_SQUARE, rectInside, type SceneRect } from "./stage";
+export { FPS, SCENE_SIZE, FORMAT_WINDOWS, SAFE_SQUARE, CAPTION_SAFE_SQUARE, rectInside, type SceneRect } from "../../src/dl/scene/projection";
 export { Timeline, type ClipSpec } from "./timeline";
 export { shotFrames, createCues, narrationTimingForFilm, type NarrationTiming, type ShotFrames, type Cues } from "./timing";
 export { writeSvgAssets } from "./assets";

@@ -11,7 +11,7 @@ import path from "node:path";
 import lockfile from "proper-lockfile";
 import type { Film } from "../src/dl/schema";
 import type { ProductionFormat, RenderedOutput } from "./pipeline/types";
-import { resolvePackageDir } from "./videoPackageLoader";
+import { shotsAwaitingFootage } from "./footageReady";
 import { ensureRetimedAudio } from "./audio";
 import { assertVideoDeliverable, declaredPlainGround } from "./deliveryGround";
 import { masterAudio, type MasterResult } from "./masterAudio";
@@ -142,13 +142,7 @@ export interface RenderServices {
 
 /** Refuses missing requested footage before invoking any renderer. */
 export function assertBrollReady(film: Film): void {
-  const pending = film.shots.filter(
-    (shot) =>
-      shot.needsFootage &&
-      !fs.existsSync(
-        path.join(resolvePackageDir(film.id), "footage", `${shot.id}.mp4`),
-      ),
-  );
+  const pending = shotsAwaitingFootage(film);
   if (pending.length)
     throw new Error(
       `Cannot render video: GPU B-Roll footage is still pending for ${pending.length} shot(s) (${pending.map((shot) => shot.id).join(", ")}). Please complete B-roll generation first.`,

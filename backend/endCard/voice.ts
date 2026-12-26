@@ -18,6 +18,8 @@ import type { TimedWord } from "../pcm";
 import type { TtsBackendName } from "../tts";
 import type { VcdLanguagePreference } from "../vcdClient";
 import { DELIVERY_CONFIG, endCardEnabledFor, type DeliveryConfig } from "../../src/dl/delivery";
+import { narrationAt } from "../../src/dl/pacingProfile";
+import type { ProductionControls } from "../../src/dl/productionControls";
 import type { Film } from "../../src/dl/schema";
 import { resolvePackageDir } from "../videoPackageLoader";
 import { changeFilm, readFilm } from "../pipeline/filmStore";
@@ -37,6 +39,8 @@ export interface NarrationVoice {
   speed: number | null;
   /** Language preference of the cloned voice (vcd only), so the line is spoken in the same language as the story. */
   language?: VcdLanguagePreference;
+  /** How fast this film's narration plays, for a film that carries its own rate. */
+  narrationRate?: number;
 }
 
 /** What line.json records about a synthesized line. */
@@ -66,6 +70,21 @@ export function narrationVoiceOf(result: Pick<ProduceAudioResult, "ttsBackend" |
   };
 }
 
+// Adds a film's own narration rate to its voice, so another line of the film plays as fast.
+export function pacedVoice(voice: NarrationVoice, production: ProductionControls | undefined): NarrationVoice {
+  return production?.narrationRate === undefined ? voice : { ...voice, narrationRate: production.narrationRate };
+}
+
+// Turns a voice into the options that make the narration pipeline speak with it.
+export function voiceOptions(voice: NarrationVoice): ProduceAudioOptions {
+  return {
+    backend: voice.backend,
+    ...(voice.voice ? { voice: voice.voice } : {}),
+    ...(voice.narrationRate === undefined ? {} : narrationAt(voice.narrationRate)),
+    ...(voice.speed ? { speed: voice.speed } : {}),
+  };
+}
+
 // Reads the narration voice recorded in a package's narration.json; null when it was never recorded.
 export function readNarrationVoice(pkgDir: string): NarrationVoice | null {
   const file = path.join(pkgDir, "narration.json");
@@ -82,7 +101,7 @@ export function readNarrationVoice(pkgDir: string): NarrationVoice | null {
 
 // Short stable hash of the line, its voice and the mastering version.
 export function endCardLineFingerprint(text: string, voice: NarrationVoice): string {
-  const fields = [END_CARD_MASTER_VERSION, text, voice.backend, voice.voice, voice.speed, ...(voice.language ? [voice.language] : [])];
+  const fields = [END_CARD_MASTER_VERSION, text, voice.backend, voice.voice, voice.speed, ...(voice.language ? [voice.language] : []), ...(voice.narrationRate === undefined ? [] : [`rate:${voice.narrationRate}`])];
   return crypto.createHash("sha256").update(JSON.stringify(fields)).digest("hex").slice(0, 16);
 }
 
@@ -115,9 +134,7 @@ export async function synthesizeEndCardLine(
   if (cached) return cached;
 
   const result = await synthesize(text, dir, {
-    backend: voice.backend,
-    ...(voice.voice ? { voice: voice.voice } : {}),
-    ...(voice.speed ? { speed: voice.speed } : {}),
+    ...voiceOptions(voice),
     ...(voice.language ? { language: voice.language } : {}),
   });
   const record: EndCardLineRecord = {
@@ -174,7 +191,8 @@ export async function ensureEndCardVoice(
     outcome = silent(film, "the film has no narration, so its end card has no spoken line");
   } else {
     const pkgDir = resolvePackageDir(slug);
-    const voice = readNarrationVoice(pkgDir);
+    const recorded = readNarrationVoice(pkgDir);
+    const voice = recorded && pacedVoice(recorded, film.production);
     if (ownVoiceState(pkgDir)) {
       outcome = silent(film, "The film is spoken by your own recording, so its end card stays silent instead of speaking in another voice.");
     } else if (!voice) {

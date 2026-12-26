@@ -10,7 +10,7 @@ import { buildTimeline } from "../../src/dl/camera";
 import { carryCaptionPlacement } from "../../src/dl/captionPlacement";
 import { deliveryTimeline, DELIVERY_CONFIG } from "../../src/dl/delivery";
 import { keptOwnNarration, produceAudioPipeline, type ProduceAudioResult } from "../audio";
-import { readNarrationVoice, type LineSynthesizer } from "../endCard/voice";
+import { pacedVoice, readNarrationVoice, voiceOptions, type LineSynthesizer } from "../endCard/voice";
 import { checkFilmDesign, narratorContext, MAX_CAMERA_PAN_ACCEL_WIDTHS, MAX_CAMERA_PAN_WIDTHS, MAX_CAMERA_ZOOM_STEP, type DesignFinding } from "../designCheck/designCheck";
 import { checkDesignAgainstLook, resolveDesignCharacters } from "../designSpec/build";
 import { compileDesign } from "../designSpec/compile";
@@ -235,7 +235,9 @@ export function compileReel(input: {
   const activeLook = look?.schema === "aideos.look/2"
     ? { ...look, shots: look.shots.filter((s) => keptIds.has(s.id)) }
     : look ? { ...look, shots: look.shots.filter((s) => keptIds.has(s.id)) } : undefined;
-  const report = checkFilmDesign(reel, { ...narratorContext(pkg), formats: ["reel"], collapsedClips, cameraTargets, lookPlan: activeLook });
+  // The long film's attached take is not the voice of a cut reel; a reel joined from the owner's recordings names that itself.
+  const { narration: narrator, allowOtherVoice } = narratorContext(pkg);
+  const report = checkFilmDesign(reel, { ...(narrator ? { narration: { ...narrator, ownRecording: false }, allowOtherVoice } : {}), formats: ["reel"], collapsedClips, cameraTargets, lookPlan: activeLook });
   return { film: report.ok ? reel : undefined, errors: [], findings: report.findings };
 }
 
@@ -279,15 +281,14 @@ export async function buildReel(slug: string, options: { synthesize?: LineSynthe
     if (!report.ok) throw new Error(formatReelReport(report));
     const cut = reelCutSchema.parse(raw);
     const own = await keptOwnNarration(pkg, cut.shots.flatMap((entry) => ("drop" in entry ? [] : [entry.narration])), "short");
-    const voice = readNarrationVoice(pkg);
+    const recorded = readNarrationVoice(pkg);
+    const voice = recorded && pacedVoice(recorded, long.production);
     if (!own && !voice) throw new Error("the long narration's voice and speed are unknown; regenerate the long narration before building its reel");
     const script = cut.shots.flatMap((entry) => "drop" in entry ? [] : [`## ${entry.id}\n[NARRATION]\n${entry.narration}\n`]).join("\n");
     options.onProgress?.(own ? "cutting the reel's narration from the owner's recording" : "narrating the reel in the long cut's voice and speed");
     const dir = path.join(pkg, "reel");
     fs.mkdirSync(dir, { recursive: true });
-    const narration = own ?? await (options.synthesize ?? produceAudioPipeline)(script, dir, {
-      backend: voice!.backend, ...(voice!.voice ? { voice: voice!.voice } : {}), ...(voice!.speed ? { speed: voice!.speed } : {}),
-    });
+    const narration = own ?? await (options.synthesize ?? produceAudioPipeline)(script, dir, voiceOptions(voice!));
     fs.writeFileSync(path.join(dir, "narration.json"), JSON.stringify(narration, null, 2) + "\n");
     const measuredShots = cut.shots.flatMap((entry) => "drop" in entry ? [] : [entry]);
     assertReelCap({ ...long, scene: undefined, shots: measuredShots.map((entry, index) => ({
