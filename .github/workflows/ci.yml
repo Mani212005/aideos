@@ -95,6 +95,11 @@ jobs:
             editor/package-lock.json
       - name: Install dependencies
         uses: ./.github/actions/install-dependencies
+      - name: Install pinned rustfmt and clippy
+        run: |
+          version="$(cat native/.rust-version)"
+          rustup toolchain install "$version" --profile minimal --component rustfmt,clippy
+          echo "RUSTUP_TOOLCHAIN=$version" >> "$GITHUB_ENV"
       - name: Restore the Rust build cache
         uses: ./.github/actions/restore-rust-cache
         with:
