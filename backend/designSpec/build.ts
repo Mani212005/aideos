@@ -4,19 +4,22 @@
  * cache (never generating one), compiles the scene, runs the design check, and only
  * writes film.json (through filmStore, so its shadow module lands with it) when the check passes,
  * so a broken design never replaces a working film. The first build saves the undesigned film as
- * design/base-film.json and every build starts from it. Every outcome is recorded in
+ * design/base-film.json and every build starts from it. Edits made to the film since the last build are put back into
+ * the new one; a build that changes the same thing as such an edit is refused and says so. Every outcome is recorded in
  * videos/<id>/design/status.json, with the hash of its inputs and the id of the request that asked for it.
  * Inputs and outputs: film slug and design specification -> built video package with assets and film.json.
  * Used by: backend/designSpec/designer.ts.
  */
 
-import { carryCaptionPlacement, splitCaptionDescendants } from "../../src/dl/captionPlacement";
+import { carryCaptionPlacement } from "../../src/dl/captionPlacement";
 import fs from "node:fs";
 import path from "node:path";
 import { parseFilm, type Film } from "../../src/dl/schema";
 import { boundTheme } from "../../src/projectTheme";
 import { collectSvgElementIds, parseSvgDocument } from "../../src/dl/scene/svgDocument";
-import { filmFileRevision, StaleFilmError, writeFilm } from "../pipeline/filmStore";
+import { asStored, BEFORE_REBUILD, copyFilmFile, readStoredFilm, StaleFilmError, withEdits, writeFilm, type RemadeFilm } from "../pipeline/filmStore";
+import { clashAdvice, describeClashes } from "../filmEdits";
+import { buildTimeline } from "../../src/dl/camera";
 import { buildSvgSources } from "../scene/buildSvgSources";
 import { checkFilmDesign, narratorContext, type DesignFinding, type DesignCheckContext } from "../designCheck/designCheck";
 import { compileDesign, type DesignSource } from "./compile";
@@ -32,13 +35,14 @@ import { formatIssues } from "../../src/dl/characters/validate";
 import type { CharacterSpec } from "../../src/dl/characters/schema";
 import { loadCharacter } from "../characters/library";
 import { resolveSoundtrack } from "./soundtrack";
-import { setBeatCuts, wantsBeatCuts, withoutBeatTiming } from "../beatTiming/apply";
+import { setBeatCuts, wantsBeatCuts, withoutBeatTiming } from "../beatTiming/record";
 import { filmDifferences } from "../filmAcceptance/machine";
 import { filmEditState } from "../filmAcceptance/store";
-import { writeReelFilm } from "../reelCut/store";
+import { readReelFilm, writeReelFilm } from "../reelCut/store";
 import { bindLookContract, contractErrors, matchCameraPose, realizeLookContract, type PlanItem } from "../lookPlan/contract";
 import { CAMERA_CUE_LANDING_TOLERANCE_SECONDS } from "../../src/dl/scene/cameraTrack";
-import { designInputHash, readOpenBuildRequest, writeJsonAtomic } from "./buildRecord";
+import { designInputHash, readOpenBuildRequest } from "./buildRecord";
+import { writeJsonAtomic } from "../fsAtomic";
 import { resolvePinnedPictures } from "../pictures/cache";
 import { prepareExhibitDesign } from "./exhibits";
 
@@ -55,6 +59,12 @@ export interface DesignBuildStatus {
   inputHash?: string;
   /** The request this build answers, or null when nothing asked for it (a pipeline rebuild, a hand build). */
   requestId?: string | null;
+  /** Edits made to the film since the last build that this one kept, by name. */
+  kept?: string[];
+  /** What this build and an edit to the film both changed; the build was refused and the film stays as it is. */
+  clashes?: string[];
+  /** What the person who asked for the build should know although it passed. */
+  notes?: string[];
 }
 
 /** Who a build is attributed to: the film's open request ("open-request", for a build run on an agent's behalf) or nobody. */
@@ -157,6 +167,26 @@ function record(filmId: string, status: DesignBuildStatus): DesignBuildStatus {
   return status;
 }
 
+// Moves the film a design starts from onto a narration that was recorded again in the Studio, so the design is timed to the voice the film has now.
+function onCurrentNarration(base: Film, current: Film): Film {
+  const recordedAgain = current.voiceover !== undefined && (current.voiceover.src !== base.voiceover?.src || current.voiceover.version !== base.voiceover?.version);
+  const sameScenes = base.shots.length === current.shots.length && base.shots.every((shot, i) => shot.id === current.shots[i].id);
+  const whole = !current.audioClips?.some((clip) => (clip.channel ?? "voiceover") === "voiceover");
+  if (!recordedAgain || !sameScenes || !whole) return base;
+  const playing = buildTimeline(current, current.voiceover?.durationSec);
+  return {
+    ...base,
+    voiceover: current.voiceover,
+    shots: base.shots.map((shot, i) => ({ ...shot, dur: (playing[i].to - playing[i].from) / current.fps, scriptText: current.shots[i].scriptText })),
+  };
+}
+
+// Says what a build without a record of the last one replaced, because the old version may have been an edit.
+function unsureNotes(filmId: string, { replaced }: RemadeFilm): string[] {
+  if (replaced.length === 0) return [];
+  return [`This film was last built before AIDeos kept a record of edits, so it cannot tell whether these were the old design or an edit: ${replaced.join(", ")}. The new design replaced them. The film as it was is in videos/${filmId}/${BEFORE_REBUILD}.`];
+}
+
 // Builds a film's design from its spec and writes the film only when the design check passes.
 export function buildDesign(filmId: string, source: DesignSource = "agent", options: BuildDesignOptions = {}): DesignBuildStatus {
   const at = new Date().toISOString();
@@ -175,9 +205,8 @@ export function buildDesign(filmId: string, source: DesignSource = "agent", opti
 
   const specFile = path.join(pkg, "design", "design.json");
   if (!fs.existsSync(specFile)) return fail([`no design spec at videos/${filmId}/design/design.json`]);
-  const filmFile = path.join(pkg, "film.json");
-  if (!fs.existsSync(filmFile)) return fail([`no film at videos/${filmId}/film.json; run the pipeline through narrate and design first`]);
-  const startedFrom = filmFileRevision(filmFile);
+  const stored = readStoredFilm(filmId);
+  if (stored?.source !== "package") return fail([`no film at videos/${filmId}/film.json; run the pipeline through narrate and design first`]);
 
   let rawSpec: unknown;
   try {
@@ -203,12 +232,12 @@ export function buildDesign(filmId: string, source: DesignSource = "agent", opti
   // Every build starts from the film as it was before its first design, so rebuilding is
   // repeatable and removing an override from design.json really restores the original shot.
   const baseFile = path.join(pkg, "design", "base-film.json");
-  if (!fs.existsSync(baseFile)) fs.copyFileSync(filmFile, baseFile);
+  if (!fs.existsSync(baseFile)) copyFilmFile(filmId, baseFile);
   let film: Film;
   let buildFilm: Film;
   try {
-    const activeFilm = withoutBeatTiming(parseFilm(JSON.parse(fs.readFileSync(filmFile, "utf8"))));
-    const baseFilm = parseFilm(JSON.parse(fs.readFileSync(baseFile, "utf8")));
+    const activeFilm = withoutBeatTiming(parseFilm(stored.film));
+    const baseFilm = onCurrentNarration(parseFilm(JSON.parse(fs.readFileSync(baseFile, "utf8"))), activeFilm);
     film = carryCaptionPlacement(activeFilm, baseFilm, { owner: false });
     const chosen = boundTheme(activeFilm);
     buildFilm = {
@@ -275,15 +304,8 @@ export function buildDesign(filmId: string, source: DesignSource = "agent", opti
       return fail([`look/design check: ${err instanceof Error ? err.message : String(err)}`]);
     }
   }
-  const builtFilm: Film = {
-    ...compiled.film,
-    shots: compiled.film.shots.flatMap((shot) => {
-      const descendants = splitCaptionDescendants(film.shots, shot.id);
-      return descendants.some((descendant) => descendant.captionPlacement)
-        ? descendants.map((descendant) => ({ ...descendant, stage: shot.stage, blocks: shot.blocks }))
-        : [shot];
-    }),
-  };
+  // Scenes that were split in the Studio come back with the other edits (withEdits below).
+  const builtFilm = compiled.film;
 
   let cameraTargets: DesignCheckContext["cameraTargets"] = [];
   try {
@@ -296,11 +318,12 @@ export function buildDesign(filmId: string, source: DesignSource = "agent", opti
   } catch (err) {
     return fail([`camera cue resolution: ${err instanceof Error ? err.message : String(err)}`]);
   }
-  const report = checkFilmDesign(builtFilm, {
+  const checkContext: DesignCheckContext = {
     ...(builtFilm.production?.voice === "off" ? {} : narratorContext(pkg)),
     ...(cameraTargets.length ? { cameraTargets } : {}),
     ...(lookPlan ? { lookPlan } : {}),
-  });
+  };
+  const report = checkFilmDesign(builtFilm, checkContext);
   if (!report.ok) return fail([], report.findings);
   if (ledger) {
     const failures = new Map<string, string>();
@@ -316,7 +339,7 @@ export function buildDesign(filmId: string, source: DesignSource = "agent", opti
 
   // The end card's spoken line comes from the narration, not the design (base-film.json may predate
   // it), so a rebuild keeps the line the current film carries.
-  const endCardVoice = (JSON.parse(fs.readFileSync(filmFile, "utf8")) as { endCardVoice?: unknown }).endCardVoice;
+  const endCardVoice = stored.film.endCardVoice;
   const finalFilm = endCardVoice && builtFilm.production?.cta !== "off" && builtFilm.production?.voice !== "off"
     ? { ...builtFilm, endCardVoice } as typeof builtFilm : builtFilm;
 
@@ -325,7 +348,9 @@ export function buildDesign(filmId: string, source: DesignSource = "agent", opti
   if (filmEditState(pkg) === "hand-edited") {
     let lost: string[] = [];
     try {
-      lost = filmDifferences(JSON.parse(JSON.stringify(parseFilm(JSON.parse(fs.readFileSync(filmFile, "utf8"))))), JSON.parse(JSON.stringify(parseFilm(finalFilm))));
+      // Both as they would be stored: what AIDeos measures in the narration and how the effects play is no edit.
+      const [before, after] = [stored.film, finalFilm].map((film) => JSON.parse(JSON.stringify(asStored(film, stored.film))));
+      lost = filmDifferences(before, after);
     } catch {
       lost = ["the film (it could not be compared)"];
     }
@@ -336,8 +361,30 @@ export function buildDesign(filmId: string, source: DesignSource = "agent", opti
       ]);
     }
   }
+
+  // The rebuild made the film from its script and design alone. Whatever anybody changed in it since the last build goes back in.
+  const remade = withEdits(filmId, stored.film, finalFilm, { sameInputs: previous?.state === "passed" && previous.inputHash === inputHash });
+  if (remade.clashes.length > 0) {
+    const clashes = describeClashes(remade.clashes);
+    const status = fail([
+      `the film was edited since the last design build, and this build changes the same thing: ${clashes.join("; ")}. ` +
+        `Nothing was written, so the edit is safe. ${clashAdvice(remade.clashes, "Put the film's version into design/design.json, or put that part of the design back as it was, and build again.")}`,
+    ], report.findings);
+    return record(filmId, { ...status, clashes });
+  }
+  const notes = unsureNotes(filmId, remade);
+  if (remade.kept.length > 0) {
+    // An edit may break a rule on its own, and that is its maker's choice. Only a fault that the edits and this design make together stops the build.
+    const faults = (film: Film) => checkFilmDesign(film, checkContext).findings.filter((finding) => finding.severity === "error");
+    const known = new Set(faults(stored.film).map((finding) => `${finding.rule}|${finding.where}`));
+    const together = faults(remade.film).filter((finding) => !known.has(`${finding.rule}|${finding.where}`));
+    if (together.length > 0) {
+      return fail([`the design passes its check, but not together with what was edited in the film since the last build (${remade.kept.join(", ")}). Nothing was written.`], together);
+    }
+  }
+  if (notes.length > 0) copyFilmFile(filmId, path.join(pkg, BEFORE_REBUILD));
   try {
-    writeFilm(filmId, finalFilm, { owner: false, protectHandEdits: true, baseRev: startedFrom });
+    writeFilm(filmId, remade.film, { owner: false, protectHandEdits: true, baseRev: stored.rev, uneditedFilm: finalFilm });
   } catch (error) {
     if (error instanceof StaleFilmError) return fail([error.message]);
     throw error;
@@ -353,23 +400,24 @@ export function buildDesign(filmId: string, source: DesignSource = "agent", opti
   fs.writeFileSync(path.join(rendersDir, "description-credits.txt"), creditsText ? `${creditsText}\n` : "");
 
   // If a derived reel film exists, resolve the soundtrack separately for reel format
-  const reelFile = path.join(pkg, "reel/film.json");
-  if (spec.soundtrack && fs.existsSync(reelFile)) {
+  if (spec.soundtrack) {
     try {
-      const reelFilm = parseFilm(JSON.parse(fs.readFileSync(reelFile, "utf8")));
-      const isCut = reelFilm.voiceover?.src === `videos/${filmId}/reel/voiceover.wav`;
-      const reelWordsFile = path.join(pkg, isCut ? "reel/voiceover_words.json" : "voiceover_words.json");
-      const reelWords: TimedWord[] = fs.existsSync(reelWordsFile) ? (JSON.parse(fs.readFileSync(reelWordsFile, "utf8")).words ?? []) : [];
-      const reelCues = createCues(narrationTimingForFilm(reelFilm, reelWords), reelFilm.fps);
-      const reelSoundtrack = resolveSoundtrack(spec.soundtrack, reelCues, reelFilm, "reel");
-      // Cuts on the beat fit the music they were moved to, so such a reel is left alone; a changed design makes it stale and the reel stage builds it again.
-      if (!reelFilm.beatTiming) writeReelFilm(filmId, { ...reelFilm, soundtrack: reelSoundtrack });
+      const reelFilm = readReelFilm(filmId);
+      if (reelFilm) {
+        const isCut = reelFilm.voiceover?.src === `videos/${filmId}/reel/voiceover.wav`;
+        const reelWordsFile = path.join(pkg, isCut ? "reel/voiceover_words.json" : "voiceover_words.json");
+        const reelWords: TimedWord[] = fs.existsSync(reelWordsFile) ? (JSON.parse(fs.readFileSync(reelWordsFile, "utf8")).words ?? []) : [];
+        const reelCues = createCues(narrationTimingForFilm(reelFilm, reelWords), reelFilm.fps);
+        const reelSoundtrack = resolveSoundtrack(spec.soundtrack, reelCues, reelFilm, "reel");
+        // Cuts on the beat fit the music they were moved to, so such a reel is left alone; a changed design makes it stale and the reel stage builds it again.
+        if (!reelFilm.beatTiming) writeReelFilm(filmId, { ...reelFilm, soundtrack: reelSoundtrack });
+      }
     } catch {
       // Don't fail the long design build if reel is mid-edit
     }
   }
 
-  return record(filmId, { state: "passed", source, at, errors: [], findings: [...lookFindings, ...report.findings], ...(ledger ? { ledger } : {}), inputHash, requestId });
+  return record(filmId, { state: "passed", source, at, errors: [], findings: [...lookFindings, ...report.findings], ...(ledger ? { ledger } : {}), inputHash, requestId, ...(remade.kept.length ? { kept: remade.kept } : {}), ...(notes.length ? { notes } : {}) });
 }
 
 // Formats a build status for the terminal (and for an agent to read and act on).
@@ -377,6 +425,8 @@ export function formatBuildStatus(filmId: string, status: DesignBuildStatus): st
   const lines = [`${status.state === "passed" ? "PASS" : "FAIL"} design build ${filmId} (${status.source})`];
   for (const e of status.errors) lines.push(`  error ${e}`);
   for (const f of status.findings) lines.push(`  ${f.severity === "error" ? "error" : "warn "} [${f.rule}] ${f.where}: ${f.message}`);
-  if (status.state === "passed") lines.push(`  wrote videos/${filmId}/film.json`);
+  if (status.kept?.length) lines.push(`  kept  what was edited in the film since the last build: ${status.kept.join(", ")}`);
+  for (const note of status.notes ?? []) lines.push(`  note  ${note}`);
+  if (status.state === "passed") lines.push(`  wrote film.json in videos/${filmId}`);
   return lines.join("\n");
 }

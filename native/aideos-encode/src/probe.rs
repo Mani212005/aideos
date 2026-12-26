@@ -71,12 +71,20 @@ pub fn probe(ffprobe: &Path, path: &Path) -> Result<MediaFacts, String> {
 }
 
 /// Runs a subprocess while allowing its caller to stop waiting and terminate the child.
-pub(crate) fn command_output(command: &mut Command, cancel: Option<&AtomicBool>) -> io::Result<Option<Output>> {
-    let Some(cancel) = cancel else { return command.output().map(Some) };
+pub(crate) fn command_output(
+    command: &mut Command,
+    cancel: Option<&AtomicBool>,
+) -> io::Result<Option<Output>> {
+    let Some(cancel) = cancel else {
+        return command.output().map(Some);
+    };
     if cancel.load(Ordering::Relaxed) {
         return Ok(None);
     }
-    let mut child = command.stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()?;
+    let mut child = command
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()?;
     let mut stdout = child.stdout.take().expect("stdout was piped");
     let mut stderr = child.stderr.take().expect("stderr was piped");
     let stdout_reader = thread::spawn(move || {
@@ -109,26 +117,52 @@ pub(crate) fn command_output(command: &mut Command, cancel: Option<&AtomicBool>)
             }
         }
     };
-    let (stdout_result, stdout) = stdout_reader.join().map_err(|_| io::Error::other("reading subprocess output panicked"))?;
-    let (stderr_result, stderr) = stderr_reader.join().map_err(|_| io::Error::other("reading subprocess errors panicked"))?;
+    let (stdout_result, stdout) = stdout_reader
+        .join()
+        .map_err(|_| io::Error::other("reading subprocess output panicked"))?;
+    let (stderr_result, stderr) = stderr_reader
+        .join()
+        .map_err(|_| io::Error::other("reading subprocess errors panicked"))?;
     stdout_result?;
     stderr_result?;
-    Ok(Some(Output { status, stdout, stderr }))
+    Ok(Some(Output {
+        status,
+        stdout,
+        stderr,
+    }))
 }
 
 /// Runs `ffprobe` (the given binary) on `path` and parses its JSON unless cancellation is requested.
-pub(crate) fn probe_cancellable(ffprobe: &Path, path: &Path, cancel: Option<&AtomicBool>) -> Result<Option<MediaFacts>, String> {
+pub(crate) fn probe_cancellable(
+    ffprobe: &Path,
+    path: &Path,
+    cancel: Option<&AtomicBool>,
+) -> Result<Option<MediaFacts>, String> {
     let mut command = Command::new(ffprobe);
     command
-        .args(["-v", "error", "-show_streams", "-show_format", "-of", "json"])
+        .args([
+            "-v",
+            "error",
+            "-show_streams",
+            "-show_format",
+            "-of",
+            "json",
+        ])
         .arg(path);
-    let Some(output) = command_output(&mut command, cancel).map_err(|e| format!("cannot run {}: {e}", ffprobe.display()))? else {
+    let Some(output) = command_output(&mut command, cancel)
+        .map_err(|e| format!("cannot run {}: {e}", ffprobe.display()))?
+    else {
         return Ok(None);
     };
     if !output.status.success() {
-        return Err(format!("ffprobe failed on {}: {}", path.display(), String::from_utf8_lossy(&output.stderr).trim()));
+        return Err(format!(
+            "ffprobe failed on {}: {}",
+            path.display(),
+            String::from_utf8_lossy(&output.stderr).trim()
+        ));
     }
-    let doc: Value = serde_json::from_slice(&output.stdout).map_err(|e| format!("ffprobe printed invalid JSON: {e}"))?;
+    let doc: Value = serde_json::from_slice(&output.stdout)
+        .map_err(|e| format!("ffprobe printed invalid JSON: {e}"))?;
     let streams = doc["streams"]
         .as_array()
         .map(|list| {

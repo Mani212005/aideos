@@ -33,7 +33,8 @@ fn staged(name: &str) -> (PathBuf, PathBuf) {
     let fonts = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../fonts");
     std::fs::create_dir_all(package.join("fonts")).expect("fonts directory");
     for font in ["Geist-latin.ttf", "JetBrainsMono-latin.ttf"] {
-        std::fs::copy(fonts.join(font), package.join("fonts").join(font)).expect("copy a vendored font");
+        std::fs::copy(fonts.join(font), package.join("fonts").join(font))
+            .expect("copy a vendored font");
     }
     let ir = package.join("render.json");
     std::fs::copy(fixture().join("render.long.json"), &ir).expect("copy the IR");
@@ -58,7 +59,9 @@ fn an_accepted_picture_is_drawn_with_its_alpha_over_the_plate() {
     let (package, ir) = staged("image-accepted");
     let renderer = Renderer::open(&ir, Some(&package)).expect("the pinned pictures load");
     assert_eq!(renderer.ir().schema, "aideos.render/3");
-    let frame = renderer.render_frame(Format::Long, 225).expect("a frame renders");
+    let frame = renderer
+        .render_frame(Format::Long, 225)
+        .expect("a frame renders");
     let plate_corner = common::pixel(&frame, 40, 40);
     // The orb's centre is accent violet: blue well above red and green.
     let orb = (0..frame.width)
@@ -66,7 +69,10 @@ fn an_accepted_picture_is_drawn_with_its_alpha_over_the_plate() {
         .map(|(x, y)| common::pixel(&frame, x, y))
         .find(|p| p[2] > 200 && p[0] < 150 && p[1] < 150);
     assert!(orb.is_some(), "the orb picture is drawn");
-    assert!(plate_corner[2] > plate_corner[0], "the plate keeps its cool tone where nothing covers it: {plate_corner:?}");
+    assert!(
+        plate_corner[2] > plate_corner[0],
+        "the plate keeps its cool tone where nothing covers it: {plate_corner:?}"
+    );
 }
 
 /// A picture whose bytes are not the pinned ones is refused at load, naming both hashes.
@@ -78,7 +84,9 @@ fn a_picture_that_is_not_the_pinned_file_is_refused_at_load() {
     let last = bytes.len() - 1;
     bytes[last] ^= 0xff;
     std::fs::write(&path, bytes).expect("write the changed picture");
-    let err = Renderer::open(&ir, Some(&package)).err().expect("a changed picture is refused");
+    let err = Renderer::open(&ir, Some(&package))
+        .err()
+        .expect("a changed picture is refused");
     assert!(matches!(err, RenderError::Asset { .. }), "{err}");
     assert!(err.to_string().contains("not the pinned"), "{err}");
 }
@@ -88,9 +96,15 @@ fn a_picture_that_is_not_the_pinned_file_is_refused_at_load() {
 fn a_picture_of_another_size_is_refused_at_load() {
     let (package, ir) = staged("image-wrong-size");
     let text = std::fs::read_to_string(&ir).expect("read the IR");
-    let wrong = text.replacen("\"width\":32,\"height\":32", "\"width\":33,\"height\":32", 1);
+    let wrong = text.replacen(
+        "\"width\":32,\"height\":32",
+        "\"width\":33,\"height\":32",
+        1,
+    );
     assert_ne!(wrong, text, "the fixture declares the 32 x 32 orb");
     std::fs::write(&ir, wrong).expect("write the IR");
-    let err = Renderer::open(&ir, Some(&package)).err().expect("a picture of another size is refused");
+    let err = Renderer::open(&ir, Some(&package))
+        .err()
+        .expect("a picture of another size is refused");
     assert!(err.to_string().contains("33 x 32"), "{err}");
 }

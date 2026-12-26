@@ -17,7 +17,9 @@ impl<'de> Deserialize<'de> for Whole {
         if v.fract() == 0.0 && (0.0..=f64::from(u32::MAX)).contains(&v) {
             Ok(Whole(v as u32))
         } else {
-            Err(D::Error::custom(format!("expected a whole number, got {v}")))
+            Err(D::Error::custom(format!(
+                "expected a whole number, got {v}"
+            )))
         }
     }
 }
@@ -28,7 +30,9 @@ fn de_whole_i32<'de, D: Deserializer<'de>>(d: D) -> Result<i32, D::Error> {
     if v.fract() == 0.0 && (f64::from(i32::MIN)..=f64::from(i32::MAX)).contains(&v) {
         Ok(v as i32)
     } else {
-        Err(D::Error::custom(format!("expected a whole number, got {v}")))
+        Err(D::Error::custom(format!(
+            "expected a whole number, got {v}"
+        )))
     }
 }
 
@@ -72,12 +76,18 @@ pub struct Transition {
 /// Supported runtime shader transition shapes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
-pub enum TransitionKind { Fade, Wipe }
+pub enum TransitionKind {
+    Fade,
+    Wipe,
+}
 
 /// Whether the stage is revealed or covered.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
-pub enum TransitionDirection { In, Out }
+pub enum TransitionDirection {
+    In,
+    Out,
+}
 
 /// A bounded, deterministic stream of moving circles in scene coordinates.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -648,7 +658,11 @@ pub struct GlyphTrack {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum GlyphProperty {
-    X, Y, Scale, Rotation, Opacity,
+    X,
+    Y,
+    Scale,
+    Rotation,
+    Opacity,
 }
 
 /// Horizontal text alignment.
@@ -1153,8 +1167,17 @@ pub struct FaceStop {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
 pub enum FacePaint {
-    Color { color: String, alpha: f64 },
-    LinearGradient { x0: f64, y0: f64, x1: f64, y1: f64, stops: Vec<FaceStop> },
+    Color {
+        color: String,
+        alpha: f64,
+    },
+    LinearGradient {
+        x0: f64,
+        y0: f64,
+        x1: f64,
+        y1: f64,
+        stops: Vec<FaceStop>,
+    },
 }
 
 /// A canvas line cap.
@@ -1179,27 +1202,59 @@ pub enum LineJoin {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "camelCase", deny_unknown_fields)]
 pub enum FaceOp {
-    SetTransform { args: [f64; 6] },
+    SetTransform {
+        args: [f64; 6],
+    },
     Save,
     Restore,
-    Scale { args: [f64; 2] },
-    Translate { args: [f64; 2] },
-    FillStyle { paint: FacePaint },
-    StrokeStyle { paint: FacePaint },
-    LineWidth { value: f64 },
-    LineCap { value: LineCap },
-    LineJoin { value: LineJoin },
-    GlobalAlpha { value: f64 },
-    FillRect { args: [f64; 4] },
+    Scale {
+        args: [f64; 2],
+    },
+    Translate {
+        args: [f64; 2],
+    },
+    FillStyle {
+        paint: FacePaint,
+    },
+    StrokeStyle {
+        paint: FacePaint,
+    },
+    LineWidth {
+        value: f64,
+    },
+    LineCap {
+        value: LineCap,
+    },
+    LineJoin {
+        value: LineJoin,
+    },
+    GlobalAlpha {
+        value: f64,
+    },
+    FillRect {
+        args: [f64; 4],
+    },
     BeginPath,
-    MoveTo { args: [f64; 2] },
-    LineTo { args: [f64; 2] },
-    QuadraticCurveTo { args: [f64; 4] },
-    BezierCurveTo { args: [f64; 6] },
+    MoveTo {
+        args: [f64; 2],
+    },
+    LineTo {
+        args: [f64; 2],
+    },
+    QuadraticCurveTo {
+        args: [f64; 4],
+    },
+    BezierCurveTo {
+        args: [f64; 6],
+    },
     /// x, y, radiusX, radiusY, rotation, startAngle, endAngle (clockwise).
-    Ellipse { args: [f64; 7] },
+    Ellipse {
+        args: [f64; 7],
+    },
     /// x, y, radius, startAngle, endAngle (clockwise).
-    Arc { args: [f64; 5] },
+    Arc {
+        args: [f64; 5],
+    },
     Fill,
     Stroke,
     Clip,

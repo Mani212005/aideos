@@ -86,7 +86,12 @@ pub struct MixSettings {
 impl Default for MixSettings {
     /// -18 dB under speech, -10 dB in pauses, -8 dB music only, no end card.
     fn default() -> MixSettings {
-        MixSettings { duck_db: -18.0, pause_gain_db: -10.0, music_only_gain_db: -8.0, story_end_sec: None }
+        MixSettings {
+            duck_db: -18.0,
+            pause_gain_db: -10.0,
+            music_only_gain_db: -8.0,
+            story_end_sec: None,
+        }
     }
 }
 
@@ -193,7 +198,9 @@ impl fmt::Display for AudioError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             AudioError::Plan(m) => write!(f, "audio plan: {m}"),
-            AudioError::Source { path, message } => write!(f, "audio source {}: {message}", path.display()),
+            AudioError::Source { path, message } => {
+                write!(f, "audio source {}: {message}", path.display())
+            }
             AudioError::Cancelled => write!(f, "audio mix cancelled"),
             AudioError::Io(e) => write!(f, "writing the audio mix failed: {e}"),
         }
@@ -221,12 +228,18 @@ fn progress(value: f64) -> f64 {
 
 /// Sorts narration spans and joins those separated by less than 0.6 s, dropping empty ones.
 pub fn merge_speech(intervals: &[SpeechInterval]) -> Vec<SpeechInterval> {
-    let mut sorted: Vec<SpeechInterval> = intervals.iter().copied().filter(|i| i.end_sec > i.start_sec).collect();
+    let mut sorted: Vec<SpeechInterval> = intervals
+        .iter()
+        .copied()
+        .filter(|i| i.end_sec > i.start_sec)
+        .collect();
     sorted.sort_by(|a, b| a.start_sec.total_cmp(&b.start_sec));
     let mut merged: Vec<SpeechInterval> = Vec::new();
     for interval in sorted {
         match merged.last_mut() {
-            Some(previous) if interval.start_sec - previous.end_sec < SPEECH_MERGE_GAP_SEC - 1e-9 => {
+            Some(previous)
+                if interval.start_sec - previous.end_sec < SPEECH_MERGE_GAP_SEC - 1e-9 =>
+            {
                 previous.end_sec = previous.end_sec.max(interval.end_sec);
             }
             _ => merged.push(interval),
@@ -243,13 +256,25 @@ pub fn speech_gain(time_sec: f64, speech: &[SpeechInterval], mix: &MixSettings) 
             return db_gain(mix.duck_db);
         }
     }
-    let previous_end = if first_not_ended > 0 { speech[first_not_ended - 1].end_sec } else { f64::NEG_INFINITY };
-    let next_start = speech.get(first_not_ended).map(|i| i.start_sec).unwrap_or(f64::INFINITY);
+    let previous_end = if first_not_ended > 0 {
+        speech[first_not_ended - 1].end_sec
+    } else {
+        f64::NEG_INFINITY
+    };
+    let next_start = speech
+        .get(first_not_ended)
+        .map(|i| i.start_sec)
+        .unwrap_or(f64::INFINITY);
     let music_only = previous_end == f64::NEG_INFINITY || next_start == f64::INFINITY;
     let story = mix.story_end_sec.unwrap_or(f64::INFINITY);
     let card_rise = progress((time_sec - story + 0.25) / 0.25);
-    let open_db = if music_only { mix.music_only_gain_db } else { mix.pause_gain_db + (mix.music_only_gain_db - mix.pause_gain_db) * card_rise };
-    let release = mix.duck_db + (open_db - mix.duck_db) * progress((time_sec - previous_end) / SPEECH_MERGE_GAP_SEC);
+    let open_db = if music_only {
+        mix.music_only_gain_db
+    } else {
+        mix.pause_gain_db + (mix.music_only_gain_db - mix.pause_gain_db) * card_rise
+    };
+    let release = mix.duck_db
+        + (open_db - mix.duck_db) * progress((time_sec - previous_end) / SPEECH_MERGE_GAP_SEC);
     let attack = mix.duck_db + (open_db - mix.duck_db) * progress((next_start - time_sec) / 0.25);
     db_gain(open_db.min(release).min(attack))
 }
@@ -258,11 +283,18 @@ pub fn speech_gain(time_sec: f64, speech: &[SpeechInterval], mix: &MixSettings) 
 pub fn measure_speech(stereo: &[f32], start_sec: f64) -> Vec<SpeechInterval> {
     let mut windows = Vec::new();
     for (index, window) in stereo.chunks_exact(SPEECH_WINDOW_SAMPLES * 2).enumerate() {
-        let power = window.iter().map(|s| (*s as f64) * (*s as f64)).sum::<f64>() / window.len() as f64;
+        let power = window
+            .iter()
+            .map(|s| (*s as f64) * (*s as f64))
+            .sum::<f64>()
+            / window.len() as f64;
         let db = 10.0 * power.max(1e-20).log10();
         if db > SPEECH_THRESHOLD_DB {
             let at = start_sec + (index * SPEECH_WINDOW_SAMPLES) as f64 / SAMPLE_RATE as f64;
-            windows.push(SpeechInterval { start_sec: at, end_sec: at + 0.01 });
+            windows.push(SpeechInterval {
+                start_sec: at,
+                end_sec: at + 0.01,
+            });
         }
     }
     merge_speech(&windows)
@@ -276,7 +308,12 @@ fn validate_plan(plan: &AudioPlan, total_sec: f64) -> Result<(), AudioError> {
         if !(0.0..=4.0).contains(&clip.gain) {
             return bad(format!("{name}: gain {} is outside 0 to 4", clip.gain));
         }
-        for (field, value) in [("startSec", clip.start_sec), ("sourceStartSec", clip.source_start_sec), ("fadeInSec", clip.fade_in_sec), ("fadeOutSec", clip.fade_out_sec)] {
+        for (field, value) in [
+            ("startSec", clip.start_sec),
+            ("sourceStartSec", clip.source_start_sec),
+            ("fadeInSec", clip.fade_in_sec),
+            ("fadeOutSec", clip.fade_out_sec),
+        ] {
             if !value.is_finite() || value < 0.0 {
                 return bad(format!("{name}: {field} must be a number of at least 0"));
             }
@@ -289,27 +326,46 @@ fn validate_plan(plan: &AudioPlan, total_sec: f64) -> Result<(), AudioError> {
         let mut last = f64::NEG_INFINITY;
         for point in &clip.gain_envelope {
             if !point.time_sec.is_finite() || point.time_sec <= last {
-                return bad(format!("{name}: gainEnvelope times must be finite and strictly increasing"));
+                return bad(format!(
+                    "{name}: gainEnvelope times must be finite and strictly increasing"
+                ));
             }
             if !(0.0..=4.0).contains(&point.gain) {
-                return bad(format!("{name}: gainEnvelope gain {} is outside 0 to 4", point.gain));
+                return bad(format!(
+                    "{name}: gainEnvelope gain {} is outside 0 to 4",
+                    point.gain
+                ));
             }
             last = point.time_sec;
         }
     }
-    for (what, value) in [("duckDb", plan.mix.duck_db), ("pauseGainDb", plan.mix.pause_gain_db), ("musicOnlyGainDb", plan.mix.music_only_gain_db)] {
+    for (what, value) in [
+        ("duckDb", plan.mix.duck_db),
+        ("pauseGainDb", plan.mix.pause_gain_db),
+        ("musicOnlyGainDb", plan.mix.music_only_gain_db),
+    ] {
         if !value.is_finite() || value > 12.0 {
-            return bad(format!("mix.{what} must be a finite level of at most 12 dB"));
+            return bad(format!(
+                "mix.{what} must be a finite level of at most 12 dB"
+            ));
         }
     }
     if let Some(story_end) = plan.mix.story_end_sec {
         if !story_end.is_finite() || !(0.0..=total_sec).contains(&story_end) {
-            return bad(format!("mix.storyEndSec must be between 0 and the film duration ({total_sec})"));
+            return bad(format!(
+                "mix.storyEndSec must be between 0 and the film duration ({total_sec})"
+            ));
         }
     }
     if let Some(speech) = &plan.speech {
         for (n, interval) in speech.iter().enumerate() {
-            if !interval.start_sec.is_finite() || !interval.end_sec.is_finite() || interval.start_sec < 0.0 || interval.start_sec > total_sec || interval.end_sec <= interval.start_sec || interval.end_sec > total_sec {
+            if !interval.start_sec.is_finite()
+                || !interval.end_sec.is_finite()
+                || interval.start_sec < 0.0
+                || interval.start_sec > total_sec
+                || interval.end_sec <= interval.start_sec
+                || interval.end_sec > total_sec
+            {
                 return bad(format!("speech[{}] must have positive duration within 0 to the film duration ({total_sec})", n));
             }
         }
@@ -324,37 +380,81 @@ struct Decoded {
 }
 
 /// Decodes one clip to interleaved stereo f32 at 48 kHz. Mono sources are copied to both channels at unity here (the clip's `mono_upmix` gain is applied when mixing, after speech is measured); more than two channels are downmixed by ffmpeg.
-fn decode_clip(tools: &Tools, clip: &AudioClip, path: &Path, duration_sec: f64, cancel: Option<&AtomicBool>) -> Result<Decoded, AudioError> {
-    let fail = |message: String| AudioError::Source { path: path.to_path_buf(), message };
+fn decode_clip(
+    tools: &Tools,
+    clip: &AudioClip,
+    path: &Path,
+    duration_sec: f64,
+    cancel: Option<&AtomicBool>,
+) -> Result<Decoded, AudioError> {
+    let fail = |message: String| AudioError::Source {
+        path: path.to_path_buf(),
+        message,
+    };
     if cancel.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
         return Err(AudioError::Cancelled);
     }
-    let facts = probe_cancellable(&tools.ffprobe, path, cancel).map_err(&fail)?.ok_or(AudioError::Cancelled)?;
+    let facts = probe_cancellable(&tools.ffprobe, path, cancel)
+        .map_err(&fail)?
+        .ok_or(AudioError::Cancelled)?;
     if cancel.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
         return Err(AudioError::Cancelled);
     }
-    let channels = facts.audio().ok_or_else(|| fail("has no audio stream".to_string()))?.channels.unwrap_or(2);
+    let channels = facts
+        .audio()
+        .ok_or_else(|| fail("has no audio stream".to_string()))?
+        .channels
+        .unwrap_or(2);
     let mut command = Command::new(&tools.ffmpeg);
-    command.args(["-v", "error", "-nostdin", "-ss"]).arg(format!("{:.6}", clip.source_start_sec)).arg("-i").arg(path);
+    command
+        .args(["-v", "error", "-nostdin", "-ss"])
+        .arg(format!("{:.6}", clip.source_start_sec))
+        .arg("-i")
+        .arg(path);
     command.arg("-t").arg(format!("{duration_sec:.6}"));
-    command.args(["-vn", "-map", "0:a:0", "-ar"]).arg(SAMPLE_RATE.to_string());
-    command.args(["-ac", if channels == 1 { "1" } else { "2" }, "-f", "f32le", "pipe:1"]);
+    command
+        .args(["-vn", "-map", "0:a:0", "-ar"])
+        .arg(SAMPLE_RATE.to_string());
+    command.args([
+        "-ac",
+        if channels == 1 { "1" } else { "2" },
+        "-f",
+        "f32le",
+        "pipe:1",
+    ]);
     command.stdin(Stdio::null());
-    let output = command_output(&mut command, cancel).map_err(|e| fail(format!("cannot run {}: {e}", tools.ffmpeg.display())))?.ok_or(AudioError::Cancelled)?;
+    let output = command_output(&mut command, cancel)
+        .map_err(|e| fail(format!("cannot run {}: {e}", tools.ffmpeg.display())))?
+        .ok_or(AudioError::Cancelled)?;
     if !output.status.success() {
-        return Err(fail(format!("ffmpeg could not decode it: {}", String::from_utf8_lossy(&output.stderr).trim())));
+        return Err(fail(format!(
+            "ffmpeg could not decode it: {}",
+            String::from_utf8_lossy(&output.stderr).trim()
+        )));
     }
-    let mono_or_stereo: Vec<f32> = output.stdout.chunks_exact(4).map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]])).collect();
+    let mono_or_stereo: Vec<f32> = output
+        .stdout
+        .chunks_exact(4)
+        .map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+        .collect();
     if channels == 1 {
-        Ok(Decoded { samples: mono_or_stereo.iter().flat_map(|s| [*s, *s]).collect(), mono: true })
+        Ok(Decoded {
+            samples: mono_or_stereo.iter().flat_map(|s| [*s, *s]).collect(),
+            mono: true,
+        })
     } else {
-        Ok(Decoded { samples: mono_or_stereo, mono: false })
+        Ok(Decoded {
+            samples: mono_or_stereo,
+            mono: false,
+        })
     }
 }
 
 /// The envelope gain at `time_sec`: linear between keyframes, held outside them, 1 when there are none. `cursor` only moves forward, so a pass over increasing times is linear.
 fn envelope_at(points: &[EnvelopePoint], time_sec: f64, cursor: &mut usize) -> f64 {
-    let (Some(first), Some(last)) = (points.first(), points.last()) else { return 1.0 };
+    let (Some(first), Some(last)) = (points.first(), points.last()) else {
+        return 1.0;
+    };
     if time_sec <= first.time_sec {
         return first.gain;
     }
@@ -369,14 +469,27 @@ fn envelope_at(points: &[EnvelopePoint], time_sec: f64, cursor: &mut usize) -> f
 }
 
 /// Mixes the whole plan into a stereo bed exactly `total_sec` long. Relative clip paths resolve against `base_dir`.
-pub fn mix_plan(tools: &Tools, plan: &AudioPlan, total_sec: f64, base_dir: &Path) -> Result<MixedAudio, AudioError> {
+pub fn mix_plan(
+    tools: &Tools,
+    plan: &AudioPlan,
+    total_sec: f64,
+    base_dir: &Path,
+) -> Result<MixedAudio, AudioError> {
     mix_plan_cancellable(tools, plan, total_sec, base_dir, None)
 }
 
 /// Mixes an audio plan while honoring an optional cancellation flag.
-pub(crate) fn mix_plan_cancellable(tools: &Tools, plan: &AudioPlan, total_sec: f64, base_dir: &Path, cancel: Option<&AtomicBool>) -> Result<MixedAudio, AudioError> {
+pub(crate) fn mix_plan_cancellable(
+    tools: &Tools,
+    plan: &AudioPlan,
+    total_sec: f64,
+    base_dir: &Path,
+    cancel: Option<&AtomicBool>,
+) -> Result<MixedAudio, AudioError> {
     if !total_sec.is_finite() || total_sec <= 0.0 {
-        return Err(AudioError::Plan("the film duration must be above 0".to_string()));
+        return Err(AudioError::Plan(
+            "the film duration must be above 0".to_string(),
+        ));
     }
     if cancel.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
         return Err(AudioError::Cancelled);
@@ -390,12 +503,29 @@ pub(crate) fn mix_plan_cancellable(tools: &Tools, plan: &AudioPlan, total_sec: f
         }
         let start = (clip.start_sec * SAMPLE_RATE as f64).round() as usize;
         if clip.start_sec >= total_sec {
-            decoded.push((start, Decoded { samples: Vec::new(), mono: false }));
+            decoded.push((
+                start,
+                Decoded {
+                    samples: Vec::new(),
+                    mono: false,
+                },
+            ));
             continue;
         }
-        let path = if clip.path.is_absolute() { clip.path.clone() } else { base_dir.join(&clip.path) };
-        let duration_sec = clip.duration_sec.map_or(total_sec - clip.start_sec, |duration| duration.min(total_sec - clip.start_sec));
-        decoded.push((start, decode_clip(tools, clip, &path, duration_sec, cancel)?));
+        let path = if clip.path.is_absolute() {
+            clip.path.clone()
+        } else {
+            base_dir.join(&clip.path)
+        };
+        let duration_sec = clip
+            .duration_sec
+            .map_or(total_sec - clip.start_sec, |duration| {
+                duration.min(total_sec - clip.start_sec)
+            });
+        decoded.push((
+            start,
+            decode_clip(tools, clip, &path, duration_sec, cancel)?,
+        ));
     }
     if cancel.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
         return Err(AudioError::Cancelled);
@@ -417,16 +547,26 @@ pub(crate) fn mix_plan_cancellable(tools: &Tools, plan: &AudioPlan, total_sec: f
             merge_speech(&found)
         }
     };
-    let duck_grid: Vec<f32> = if plan.clips.iter().any(|c| c.role == Role::Music && c.duck_under_voice) {
+    let duck_grid: Vec<f32> = if plan
+        .clips
+        .iter()
+        .any(|c| c.role == Role::Music && c.duck_under_voice)
+    {
         let points = (total_sec / DUCK_GRID_SEC).ceil() as usize + 2;
-        (0..points).map(|k| speech_gain(k as f64 * DUCK_GRID_SEC, &speech, &plan.mix) as f32).collect()
+        (0..points)
+            .map(|k| speech_gain(k as f64 * DUCK_GRID_SEC, &speech, &plan.mix) as f32)
+            .collect()
     } else {
         Vec::new()
     };
     let mut bed = vec![0f32; total_samples * 2];
     for (clip, (start, source)) in plan.clips.iter().zip(&decoded) {
         let samples = &source.samples;
-        let upmix = if source.mono { clip.mono_upmix.channel_gain() } else { 1.0 };
+        let upmix = if source.mono {
+            clip.mono_upmix.channel_gain()
+        } else {
+            1.0
+        };
         let frames = (samples.len() / 2).min(total_samples.saturating_sub(*start));
         let fade_in = (clip.fade_in_sec * SAMPLE_RATE as f64).round() as usize;
         let fade_out = (clip.fade_out_sec * SAMPLE_RATE as f64).round() as usize;
@@ -439,13 +579,16 @@ pub(crate) fn mix_plan_cancellable(tools: &Tools, plan: &AudioPlan, total_sec: f
                 gain *= (progress(i as f64 / fade_in as f64) * std::f64::consts::FRAC_PI_2).sin();
             }
             if fade_out > 0 && frames - i < fade_out {
-                gain *= (progress((frames - i) as f64 / fade_out as f64) * std::f64::consts::FRAC_PI_2).sin();
+                gain *= (progress((frames - i) as f64 / fade_out as f64)
+                    * std::f64::consts::FRAC_PI_2)
+                    .sin();
             }
             if clip.role == Role::Music && clip.duck_under_voice {
                 let position = time / DUCK_GRID_SEC;
                 let lower = position.floor() as usize;
                 let t = position - lower as f64;
-                gain *= duck_grid[lower] as f64 * (1.0 - t) + duck_grid[(lower + 1).min(duck_grid.len() - 1)] as f64 * t;
+                gain *= duck_grid[lower] as f64 * (1.0 - t)
+                    + duck_grid[(lower + 1).min(duck_grid.len() - 1)] as f64 * t;
             }
             let g = gain as f32;
             bed[at * 2] += samples[i * 2] * g;
@@ -461,7 +604,12 @@ pub(crate) fn mix_plan_cancellable(tools: &Tools, plan: &AudioPlan, total_sec: f
             *sample = sample.clamp(-1.0, 1.0);
         }
     }
-    Ok(MixedAudio { samples: bed, peak, clipped_samples: clipped, speech })
+    Ok(MixedAudio {
+        samples: bed,
+        peak,
+        clipped_samples: clipped,
+        speech,
+    })
 }
 
 /// Writes stereo f32 samples as an IEEE-float WAV file.

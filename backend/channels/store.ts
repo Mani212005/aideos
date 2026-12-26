@@ -8,7 +8,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import type { FilmDirection } from "../../src/dl/productionControls";
-import { writeJsonAtomic } from "../designSpec/buildRecord";
+import { writeJsonAtomic } from "../fsAtomic";
 import { environment } from "../env";
 import type { ProductionFormat } from "../pipeline/types";
 import type { TtsBackendName } from "../tts";

@@ -3,8 +3,8 @@
 //! Used by: crate::renderer (CPU raster and the optional GPU surface).
 
 pub mod chrome;
-pub mod filter;
 pub mod effects;
+pub mod filter;
 mod hold;
 pub mod projection;
 pub mod stage3d;
@@ -15,10 +15,11 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use aideos_render_ir::types::{
-    Align, GroupNode, ImageNode, Node, RectNode, RenderIr, Stage3dNode, SvgNode, TextNode, VideoNode,
+    Align, GroupNode, ImageNode, Node, RectNode, RenderIr, Stage3dNode, SvgNode, TextNode,
+    VideoNode,
 };
-use skia_safe::textlayout::TextAlign;
 use skia_safe::gradient::{shaders, Colors, Gradient, Interpolation};
+use skia_safe::textlayout::TextAlign;
 use skia_safe::{
     images, paint, surfaces, AlphaType, Canvas, Color4f, ColorType, Data, FilterMode, Image,
     ImageInfo, Matrix, MipmapMode, Paint, RRect, Rect, SamplingOptions, TileMode,
@@ -87,10 +88,22 @@ pub struct CaptionCard {
 }
 
 /// Lays out the caption cards a frame of one format draws (one per visible captions node) without drawing anything, through the same layout code as the pixels.
-pub fn caption_cards(l: &Loaded, format: Format, frame: u32, width: u32, height: u32) -> Vec<CaptionCard> {
-    let ctx = OverlayCtx { l, format, frame, time: f64::from(frame), width, height };
-    l.ir
-        .overlay
+pub fn caption_cards(
+    l: &Loaded,
+    format: Format,
+    frame: u32,
+    width: u32,
+    height: u32,
+) -> Vec<CaptionCard> {
+    let ctx = OverlayCtx {
+        l,
+        format,
+        frame,
+        time: f64::from(frame),
+        width,
+        height,
+    };
+    l.ir.overlay
         .iter()
         .filter_map(|node| match node {
             Node::Captions(c) => chrome::caption_layout(&ctx, c),
@@ -98,7 +111,11 @@ pub fn caption_cards(l: &Loaded, format: Format, frame: u32, width: u32, height:
         })
         .map(|layout| {
             let (left, top, right, bottom) = layout.card_rect();
-            let words = layout.word_boxes().into_iter().zip(layout.word_texts.iter().cloned()).collect();
+            let words = layout
+                .word_boxes()
+                .into_iter()
+                .zip(layout.word_texts.iter().cloned())
+                .collect();
             CaptionCard {
                 words,
                 opacity: layout.opacity,
@@ -132,39 +149,88 @@ pub fn draw_frame(
     height: u32,
 ) -> Result<(), RenderError> {
     let Some(shutter) = &l.ir.shutter else {
-        return draw_frame_at(canvas, l, format, frame, f64::from(frame), width, height, true);
+        return draw_frame_at(
+            canvas,
+            l,
+            format,
+            frame,
+            f64::from(frame),
+            width,
+            height,
+            true,
+        );
     };
-    if !((2..=16).contains(&shutter.samples.0) && shutter.angle.is_finite() && 0.0 < shutter.angle && shutter.angle <= 360.0) {
-        return Err(RenderError::Unsupported("shutter needs 2 to 16 samples and an angle in (0, 360]".into()));
+    if !((2..=16).contains(&shutter.samples.0)
+        && shutter.angle.is_finite()
+        && 0.0 < shutter.angle
+        && shutter.angle <= 360.0)
+    {
+        return Err(RenderError::Unsupported(
+            "shutter needs 2 to 16 samples and an angle in (0, 360]".into(),
+        ));
     }
     let surface_info = ImageInfo::new_n32_premul((width as i32, height as i32), None);
-    let mut surface = surfaces::raster(&surface_info, None, Some(&crate::renderer::frame_surface_props()))
-        .ok_or_else(|| RenderError::Skia("cannot create shutter surface".into()))?;
+    let mut surface = surfaces::raster(
+        &surface_info,
+        None,
+        Some(&crate::renderer::frame_surface_props()),
+    )
+    .ok_or_else(|| RenderError::Skia("cannot create shutter surface".into()))?;
     let mut sum = vec![0u16; width as usize * height as usize * 4];
     let count = shutter.samples.0;
     for i in 0..count {
         let offset = ((f64::from(i) + 0.5) / f64::from(count) - 0.5) * shutter.angle / 360.0;
-        let time = (f64::from(frame) + offset).clamp(0.0, f64::from(l.ir.film.duration_frames.0) - 1e-9);
-        draw_frame_at(surface.canvas(), l, format, frame, time, width, height, false)?;
-        let pixmap = surface.peek_pixels().ok_or_else(|| RenderError::Skia("cannot access shutter sample".into()))?;
+        let time =
+            (f64::from(frame) + offset).clamp(0.0, f64::from(l.ir.film.duration_frames.0) - 1e-9);
+        draw_frame_at(
+            surface.canvas(),
+            l,
+            format,
+            frame,
+            time,
+            width,
+            height,
+            false,
+        )?;
+        let pixmap = surface
+            .peek_pixels()
+            .ok_or_else(|| RenderError::Skia("cannot access shutter sample".into()))?;
         let stride = pixmap.row_bytes();
-        let bytes = pixmap.bytes().ok_or_else(|| RenderError::Skia("cannot read shutter sample".into()))?;
+        let bytes = pixmap
+            .bytes()
+            .ok_or_else(|| RenderError::Skia("cannot read shutter sample".into()))?;
         let row_len = width as usize * 4;
         for row in 0..height as usize {
-            for (total, pixel) in sum[row * row_len..(row + 1) * row_len].iter_mut().zip(&bytes[row * stride..row * stride + row_len]) {
+            for (total, pixel) in sum[row * row_len..(row + 1) * row_len]
+                .iter_mut()
+                .zip(&bytes[row * stride..row * stride + row_len])
+            {
                 *total += u16::from(*pixel);
             }
         }
     }
     let divisor = count as u16;
-    let averaged: Vec<u8> = sum.iter().map(|total| ((*total + divisor / 2) / divisor) as u8).collect();
-    let image = images::raster_from_data(&surface_info, Data::new_copy(&averaged), width as usize * 4)
-        .ok_or_else(|| RenderError::Skia("cannot wrap shutter image".into()))?;
+    let averaged: Vec<u8> = sum
+        .iter()
+        .map(|total| ((*total + divisor / 2) / divisor) as u8)
+        .collect();
+    let image =
+        images::raster_from_data(&surface_info, Data::new_copy(&averaged), width as usize * 4)
+            .ok_or_else(|| RenderError::Skia("cannot wrap shutter image".into()))?;
     canvas.clear(skia_safe::Color::TRANSPARENT);
     canvas.draw_image(&image, (0.0, 0.0), None);
-    let ctx = OverlayCtx { l, format, frame, time: f64::from(frame), width, height };
+    let ctx = OverlayCtx {
+        l,
+        format,
+        frame,
+        time: f64::from(frame),
+        width,
+        height,
+    };
     for node in &l.ir.overlay {
-        if is_chrome(node) { draw_overlay_node(canvas, &ctx, node)?; }
+        if is_chrome(node) {
+            draw_overlay_node(canvas, &ctx, node)?;
+        }
     }
     Ok(())
 }
@@ -172,11 +238,23 @@ pub fn draw_frame(
 /// Draws a single fractional 2D sample while keeping chrome on the delivered frame.
 #[allow(clippy::too_many_arguments)]
 fn draw_frame_at(
-    canvas: &Canvas, l: &Loaded, format: Format, frame: u32, time: f64, width: u32, height: u32, include_chrome: bool,
+    canvas: &Canvas,
+    l: &Loaded,
+    format: Format,
+    frame: u32,
+    time: f64,
+    width: u32,
+    height: u32,
+    include_chrome: bool,
 ) -> Result<(), RenderError> {
     canvas.clear(to_color(ir_color(&l.ir.background)));
     let pose = eval::camera_at(&l.ir, time);
-    let view = StageView { format, width, height, pose };
+    let view = StageView {
+        format,
+        width,
+        height,
+        pose,
+    };
     let fit = eval::cover_fit(&l.ir, width, height) as f32;
     // `/7`: the underlay is drawn in frame pixels, with no camera, between the background and the stage.
     if let Some(underlay) = &l.ir.underlay {
@@ -197,9 +275,13 @@ fn draw_frame_at(
     for node in stage_order(&l.ir.stage) {
         draw_stage_node(canvas, l, node, time, frame, &view)?;
     }
-    if let Some(emitters) = &l.ir.particles { effects::draw_particles(canvas, emitters, time)?; }
+    if let Some(emitters) = &l.ir.particles {
+        effects::draw_particles(canvas, emitters, time)?;
+    }
     canvas.restore();
-    if let Some(transition) = &l.ir.transition { effects::draw_transition(canvas, transition, time, width, height)?; }
+    if let Some(transition) = &l.ir.transition {
+        effects::draw_transition(canvas, transition, time, width, height)?;
+    }
     let ctx = OverlayCtx {
         l,
         format,
@@ -209,7 +291,9 @@ fn draw_frame_at(
         height,
     };
     for node in &l.ir.overlay {
-        if include_chrome || !is_chrome(node) { draw_overlay_node(canvas, &ctx, node)?; }
+        if include_chrome || !is_chrome(node) {
+            draw_overlay_node(canvas, &ctx, node)?;
+        }
     }
     Ok(())
 }
@@ -238,7 +322,11 @@ pub(crate) fn exact_colour(colour: skia_safe::Color) -> Option<skia_safe::Shader
     let q = |c: u8| (f32::from(c) * f32::from(colour.a()) / 255.0 + 0.5).floor() / 255.0;
     let premul = [q(colour.r()), q(colour.g()), q(colour.b()), a];
     let uniform: Vec<u8> = premul.iter().flat_map(|v| v.to_le_bytes()).collect();
-    SOLID_COLOUR.with(|effect| effect.as_ref().and_then(|e| e.make_shader(skia_safe::Data::new_copy(&uniform), &[], None)))
+    SOLID_COLOUR.with(|effect| {
+        effect
+            .as_ref()
+            .and_then(|e| e.make_shader(skia_safe::Data::new_copy(&uniform), &[], None))
+    })
 }
 
 thread_local! {
@@ -263,7 +351,11 @@ thread_local! {
 /// the shader is drawn under (the matrix follows device pixels) and `origin` the device pixel the matrix starts at (Chrome
 /// dithers in its raster layer's own pixels; every caller so far is in the root layer, origin (0, 0)). Returns the shader
 /// unchanged when the effect is missing.
-pub(crate) fn chrome_dither(shader: skia_safe::Shader, ctm: &skia_safe::Matrix, origin: (f32, f32)) -> skia_safe::Shader {
+pub(crate) fn chrome_dither(
+    shader: skia_safe::Shader,
+    ctm: &skia_safe::Matrix,
+    origin: (f32, f32),
+) -> skia_safe::Shader {
     let mut m = [0.0f32; 9];
     ctm.get_9(&mut m);
     // Skia's 3x3 is row-major (scaleX, skewX, transX / skewY, scaleY, transY / persp); SkSL float3x3 is column-major.
@@ -271,7 +363,15 @@ pub(crate) fn chrome_dither(shader: skia_safe::Shader, ctm: &skia_safe::Matrix, 
     let mut uniform: Vec<u8> = column_major.iter().flat_map(|v| v.to_le_bytes()).collect();
     uniform.extend([origin.0, origin.1].iter().flat_map(|v| v.to_le_bytes()));
     CHROME_DITHER
-        .with(|e| e.as_ref().and_then(|e| e.make_shader(skia_safe::Data::new_copy(&uniform), &[skia_safe::runtime_effect::ChildPtr::Shader(shader.clone())], None)))
+        .with(|e| {
+            e.as_ref().and_then(|e| {
+                e.make_shader(
+                    skia_safe::Data::new_copy(&uniform),
+                    &[skia_safe::runtime_effect::ChildPtr::Shader(shader.clone())],
+                    None,
+                )
+            })
+        })
         .unwrap_or(shader)
 }
 
@@ -286,7 +386,10 @@ thread_local! {
 pub(crate) fn rounding_layer_paint(alpha: f32) -> skia_safe::Paint {
     let mut paint = skia_safe::Paint::default();
     paint.set_alpha_f(alpha);
-    if let Some(filter) = IDENTITY_FILTER.with(|e| e.as_ref().and_then(|e| e.make_color_filter(skia_safe::Data::new_empty(), None))) {
+    if let Some(filter) = IDENTITY_FILTER.with(|e| {
+        e.as_ref()
+            .and_then(|e| e.make_color_filter(skia_safe::Data::new_empty(), None))
+    }) {
         paint.set_color_filter(filter);
     }
     paint
@@ -316,7 +419,10 @@ pub(crate) fn with_opacity(canvas: &Canvas, opacity: f64, body: impl FnOnce()) {
         return;
     }
     if opacity < 1.0 {
-        canvas.save_layer(&skia_safe::canvas::SaveLayerRec::default().paint(&rounding_layer_paint(opacity as f32)));
+        canvas.save_layer(
+            &skia_safe::canvas::SaveLayerRec::default()
+                .paint(&rounding_layer_paint(opacity as f32)),
+        );
         body();
         canvas.restore();
     } else {
@@ -336,7 +442,15 @@ fn draw_stage_node(
     let dur = l.ir.film.duration_frames.0;
     match node {
         // `/10`: an svg node seen through a 3D camera angle.
-        Node::Svg(n) if n.projection.is_some() => return projection::draw_projected_svg_node(canvas, l, n, time, (view.width, view.height)),
+        Node::Svg(n) if n.projection.is_some() => {
+            return projection::draw_projected_svg_node(
+                canvas,
+                l,
+                n,
+                time,
+                (view.width, view.height),
+            )
+        }
         Node::Svg(n) => draw_svg_node(canvas, l, n, time),
         Node::Image(n) => draw_image_node(canvas, l, n, time),
         // A video node is drawn in frame pixels; the loader allows it only in the underlay (and the overlay), never the stage.
@@ -387,7 +501,11 @@ fn draw_underlay_layer(
     if t.opacity <= 0.0 {
         return Ok(());
     }
-    let identity = t.x == 0.0 && t.y == 0.0 && t.scale * t.scale_x == 1.0 && t.scale * t.scale_y == 1.0 && t.rotation == 0.0;
+    let identity = t.x == 0.0
+        && t.y == 0.0
+        && t.scale * t.scale_x == 1.0
+        && t.scale * t.scale_y == 1.0
+        && t.rotation == 0.0;
     if identity {
         let mut result = Ok(());
         with_opacity(canvas, t.opacity, || {
@@ -411,8 +529,14 @@ fn draw_underlay_layer(
     let image = layer.image_snapshot();
     canvas.save();
     apply_placement(canvas, &t);
-    let sampling = skia_safe::SamplingOptions::new(skia_safe::FilterMode::Linear, skia_safe::MipmapMode::None);
-    canvas.draw_image_with_sampling_options(&image, (0.0, 0.0), sampling, Some(&rounding_layer_paint(t.opacity as f32)));
+    let sampling =
+        skia_safe::SamplingOptions::new(skia_safe::FilterMode::Linear, skia_safe::MipmapMode::None);
+    canvas.draw_image_with_sampling_options(
+        &image,
+        (0.0, 0.0),
+        sampling,
+        Some(&rounding_layer_paint(t.opacity as f32)),
+    );
     canvas.restore();
     Ok(())
 }
@@ -438,7 +562,10 @@ fn draw_stage3d_node(
             n.id
         )));
     };
-    let size = (f64::from(l.ir.scene.width.0), f64::from(l.ir.scene.height.0));
+    let size = (
+        f64::from(l.ir.scene.width.0),
+        f64::from(l.ir.scene.height.0),
+    );
     let cpu = || scene.render_layer(frame, &view.pose, size, view.width, view.height);
     #[cfg(feature = "wgpu-stage")]
     let layer = match &l.stage_gpu {
@@ -452,15 +579,20 @@ fn draw_stage3d_node(
         return Ok(());
     };
     // Past the end card's first frame Chrome draws the held stage canvas through the push's scale transform, which resamples it.
-    let layer = if end_card_resamples_stage(l, frame) { hold::resample_held_stage(layer) } else { layer };
+    let layer = if end_card_resamples_stage(l, frame) {
+        hold::resample_held_stage(layer)
+    } else {
+        layer
+    };
     let info = ImageInfo::new(
         (layer.width as i32, layer.height as i32),
         ColorType::RGBA8888,
         AlphaType::Premul,
         None,
     );
-    let image = images::raster_from_data(&info, Data::new_copy(&layer.rgba), layer.width as usize * 4)
-        .ok_or_else(|| RenderError::Skia("cannot wrap the Three stage layer".into()))?;
+    let image =
+        images::raster_from_data(&info, Data::new_copy(&layer.rgba), layer.width as usize * 4)
+            .ok_or_else(|| RenderError::Skia("cannot wrap the Three stage layer".into()))?;
     canvas.save();
     canvas.reset_matrix();
     let mut paint = Paint::default();
@@ -597,7 +729,13 @@ fn draw_image_node(canvas: &Canvas, l: &Loaded, n: &ImageNode, time: f64) {
         let mut paint = Paint::default();
         paint.set_anti_alias(true);
         paint.set_alpha_f(element_opacity as f32);
-        canvas.draw_image_rect_with_sampling_options(image, None, dst, image_sampling(device_scale), &paint);
+        canvas.draw_image_rect_with_sampling_options(
+            image,
+            None,
+            dst,
+            image_sampling(device_scale),
+            &paint,
+        );
         canvas.restore();
     });
     canvas.restore();
@@ -648,7 +786,11 @@ fn draw_overlay_node(canvas: &Canvas, ctx: &OverlayCtx, node: &Node) -> Result<(
             // From `/12` a group may clip its children to a box in its own coordinates (a footage hero's inset or anchored
             // panel, Film.tsx's `overflow: hidden`).
             if let Some(b) = g.clip.as_ref().and_then(|c| ctx.format.pick(c)) {
-                canvas.clip_rect(Rect::from_xywh(b.x as f32, b.y as f32, b.w as f32, b.h as f32), skia_safe::ClipOp::Intersect, true);
+                canvas.clip_rect(
+                    Rect::from_xywh(b.x as f32, b.y as f32, b.w as f32, b.h as f32),
+                    skia_safe::ClipOp::Intersect,
+                    true,
+                );
             }
             let mut result = Ok(());
             with_opacity(canvas, t.opacity, || {
@@ -683,7 +825,13 @@ fn draw_overlay_node(canvas: &Canvas, ctx: &OverlayCtx, node: &Node) -> Result<(
 /// frame, held inside the clip) stretched over its placement box, under its tracks (offset, then scale and rotation about
 /// the box centre, as a rect) and its opacity. The decoded frame is opaque and sampled bilinearly, as Chrome draws the frame
 /// image `<OffthreadVideo>` gives it.
-fn draw_video_node(canvas: &Canvas, l: &Loaded, n: &VideoNode, format: Format, time: f64) -> Result<(), RenderError> {
+fn draw_video_node(
+    canvas: &Canvas,
+    l: &Loaded,
+    n: &VideoNode,
+    format: Format,
+    time: f64,
+) -> Result<(), RenderError> {
     if !eval::is_visible_at(n.visible.as_ref(), time) {
         return Ok(());
     }
@@ -691,15 +839,24 @@ fn draw_video_node(canvas: &Canvas, l: &Loaded, n: &VideoNode, format: Format, t
         return Ok(());
     };
     let Some(footage) = l.videos.get(&n.asset) else {
-        return Err(RenderError::Unsupported(format!("video node {:?}: its footage {:?} was not opened", n.id, n.asset)));
+        return Err(RenderError::Unsupported(format!(
+            "video node {:?}: its footage {:?} was not opened",
+            n.id, n.asset
+        )));
     };
     let t = eval::boxed_transform_at(n.opacity, &n.tracks, time, l.ir.film.duration_frames.0);
     if t.opacity <= 0.0 {
         return Ok(());
     }
     let value = eval::track::sample_at(&n.frames, time, l.ir.film.duration_frames.0);
-    let index = value.round().clamp(0.0, f64::from(footage.frame_count() - 1)) as u32;
-    let image = footage.frame(index).map_err(|reason| RenderError::Asset { id: n.asset.clone(), path: footage.ir_path().to_string(), reason })?;
+    let index = value
+        .round()
+        .clamp(0.0, f64::from(footage.frame_count() - 1)) as u32;
+    let image = footage.frame(index).map_err(|reason| RenderError::Asset {
+        id: n.asset.clone(),
+        path: footage.ir_path().to_string(),
+        reason,
+    })?;
     canvas.save();
     apply_boxed(canvas, &t, b.x, b.y, b.w, b.h);
     let dst = Rect::from_xywh(b.x as f32, b.y as f32, b.w as f32, b.h as f32);
@@ -709,7 +866,13 @@ fn draw_video_node(canvas: &Canvas, l: &Loaded, n: &VideoNode, format: Format, t
         paint.set_alpha_f(t.opacity as f32);
     }
     // Bilinear, as Chrome samples the enlarged frame image (Mitchell and Catmull-Rom cubics measured further from it).
-    canvas.draw_image_rect_with_sampling_options(&image, None, dst, SamplingOptions::new(FilterMode::Linear, MipmapMode::None), &paint);
+    canvas.draw_image_rect_with_sampling_options(
+        &image,
+        None,
+        dst,
+        SamplingOptions::new(FilterMode::Linear, MipmapMode::None),
+        &paint,
+    );
     canvas.restore();
     Ok(())
 }
@@ -720,7 +883,10 @@ fn apply_boxed(canvas: &Canvas, t: &NodeTransform, x: f64, y: f64, w: f64, h: f6
     let mut m = Matrix::translate((t.x as f32, t.y as f32));
     m.pre_translate((cx, cy));
     m.pre_rotate(t.rotation as f32, None);
-    m.pre_scale(((t.scale * t.scale_x) as f32, (t.scale * t.scale_y) as f32), None);
+    m.pre_scale(
+        ((t.scale * t.scale_x) as f32, (t.scale * t.scale_y) as f32),
+        None,
+    );
     m.pre_translate((-cx, -cy));
     canvas.concat(&m);
 }
@@ -761,7 +927,13 @@ fn draw_rect_node(canvas: &Canvas, ctx: &OverlayCtx, r: &RectNode) {
 }
 
 /// Paints a vertical gradient (offset 0 at the box top, 1 at its bottom) into a rounded rectangle, dithered.
-fn draw_gradient(canvas: &Canvas, rr: RRect, top: f64, height: f64, g: &aideos_render_ir::types::Gradient) {
+fn draw_gradient(
+    canvas: &Canvas,
+    rr: RRect,
+    top: f64,
+    height: f64,
+    g: &aideos_render_ir::types::Gradient,
+) {
     let colors: Vec<Color4f> = g
         .stops
         .iter()
@@ -779,7 +951,11 @@ fn draw_gradient(canvas: &Canvas, rr: RRect, top: f64, height: f64, g: &aideos_r
     if let Some(shader) = shaders::linear_gradient(ends, &gradient, None) {
         let mut p = Paint::default();
         p.set_anti_alias(true);
-        p.set_shader(chrome_dither(shader, &canvas.local_to_device_as_3x3(), (0.0, 0.0)));
+        p.set_shader(chrome_dither(
+            shader,
+            &canvas.local_to_device_as_3x3(),
+            (0.0, 0.0),
+        ));
         canvas.draw_rrect(rr, &p);
     }
 }
@@ -804,7 +980,11 @@ pub(crate) fn text_spec(t: &TextNode, font_size: f64) -> TextSpec<'_> {
         line_height: Some(t.line_height),
         align: text_align(t.align),
         // `/9`: the node's CSS text-shadow, if any.
-        shadows: t.shadow.iter().map(|s| (ir_color(&s.color), s.dx, s.dy, s.blur)).collect(),
+        shadows: t
+            .shadow
+            .iter()
+            .map(|s| (ir_color(&s.color), s.dx, s.dy, s.blur))
+            .collect(),
     }
 }
 
@@ -820,9 +1000,18 @@ fn draw_text_node(canvas: &Canvas, ctx: &OverlayCtx, t: &TextNode) {
     canvas.save();
     apply_boxed(canvas, &tr, b.x, b.y, b.w, b.h);
     with_opacity(canvas, tr.opacity, || {
-        let paragraph = ctx.l.fonts.paragraph(&text_spec(t, b.font_size), b.w as f32);
+        let paragraph = ctx
+            .l
+            .fonts
+            .paragraph(&text_spec(t, b.font_size), b.w as f32);
         if let Some(tracks) = t.glyph_tracks.as_ref().filter(|tracks| !tracks.is_empty()) {
-            paragraph.paint_glyph_tracks(canvas, (b.x as f32, b.y as f32).into(), tracks, ctx.time, ctx.dur());
+            paragraph.paint_glyph_tracks(
+                canvas,
+                (b.x as f32, b.y as f32).into(),
+                tracks,
+                ctx.time,
+                ctx.dur(),
+            );
         } else {
             paragraph.paint(canvas, (b.x as f32, b.y as f32));
         }
@@ -845,7 +1034,10 @@ mod tests {
         let info = ImageInfo::new((8, 8), ColorType::RGBA8888, AlphaType::Premul, None);
         let mut bytes = vec![0u8; 8 * 8 * 4];
         assert!(surface.read_pixels(&info, &mut bytes, 8 * 4, (0, 0)));
-        bytes.chunks(8 * 4).map(|row| row.chunks(4).map(|p| p[0]).collect()).collect()
+        bytes
+            .chunks(8 * 4)
+            .map(|row| row.chunks(4).map(|p| p[0]).collect())
+            .collect()
     }
 
     /// An opaque grey half a level above 100 dithers by device row alone, as Chrome's gradients do (odd rows high, even rows low),
@@ -854,12 +1046,22 @@ mod tests {
     fn a_flat_half_level_dithers_by_row_like_chrome() {
         let level = Color4f::new(100.5 / 255.0, 100.5 / 255.0, 100.5 / 255.0, 1.0);
         let stops = [level, level];
-        let gradient = Gradient::new(Colors::new(&stops, None, TileMode::Clamp, None), Interpolation::default());
-        let flat = shaders::linear_gradient(((0.0, 0.0), (8.0, 0.0)), &gradient, None).expect("a gradient shader");
-        let rows = red_rows(chrome_dither(flat, &Matrix::new_identity(), (0.0, 0.0)), Color::BLACK);
+        let gradient = Gradient::new(
+            Colors::new(&stops, None, TileMode::Clamp, None),
+            Interpolation::default(),
+        );
+        let flat = shaders::linear_gradient(((0.0, 0.0), (8.0, 0.0)), &gradient, None)
+            .expect("a gradient shader");
+        let rows = red_rows(
+            chrome_dither(flat, &Matrix::new_identity(), (0.0, 0.0)),
+            Color::BLACK,
+        );
         for (y, row) in rows.iter().enumerate() {
             let expected = if y % 2 == 1 { 101 } else { 100 };
-            assert!(row.iter().all(|v| *v == expected), "row {y} was {row:?}, expected all {expected}");
+            assert!(
+                row.iter().all(|v| *v == expected),
+                "row {y} was {row:?}, expected all {expected}"
+            );
         }
     }
 
@@ -867,7 +1069,8 @@ mod tests {
     /// #0A0A0B at alpha 128 adds 5 to red and 6 to blue (11 * 128 / 255 = 5.52), over a grey 16 it gives 13 and 14.
     #[test]
     fn a_translucent_solid_adds_its_premultiplied_colour_rounded_to_8_bits() {
-        let shader = exact_colour(Color::from_argb(128, 10, 10, 11)).expect("a translucent colour has a shader");
+        let shader = exact_colour(Color::from_argb(128, 10, 10, 11))
+            .expect("a translucent colour has a shader");
         let mut surface = surfaces::raster_n32_premul((1, 1)).expect("a 1 x 1 surface");
         surface.canvas().clear(Color::from_rgb(16, 16, 16));
         let mut paint = Paint::default();

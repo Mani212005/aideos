@@ -23,7 +23,7 @@ function toDataUrl(source: CanvasImageSource, width: number, height: number, typ
 /** The film picture on screen now, with a ring around the spot the owner pointed at; null when none is drawn yet. */
 export function filmPicture(container: HTMLElement | null, point?: { x: number; y: number }): string | null {
   const canvas = container?.querySelector("canvas");
-  if (!canvas || container?.dataset.previewState === "staging") return null;
+  if (!canvas || container?.closest<HTMLElement>("[data-film-preview]")?.dataset.previewState === "staging") return null;
   return toDataUrl(canvas, canvas.width, canvas.height, "image/jpeg", (context, width, height) => {
     if (!point) return;
     const radius = Math.max(width, height) * 0.035;

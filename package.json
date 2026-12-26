@@ -1,6 +1,6 @@
 {
   "name": "aideos",
-  "version": "1.0.0",
+  "version": "0.5.0",
   "description": "Explainer video as data - one canvas, one camera, two aspect ratios.",
   "repository": {
     "type": "git",
@@ -41,6 +41,7 @@
     "esbuild": "0.28.1",
     "eslint": "9.19.0",
     "eslint-plugin-react-hooks": "5.2.0",
+    "git-cliff": "2.14.2",
     "globals": "^14.0.0",
     "tsx": "^4.23.1",
     "typescript": "~6.0.2",
@@ -77,7 +78,6 @@
     "typecheck": "node scripts/run.mjs scripts/typecheck_tracked.ts",
     "lint": "node scripts/run.mjs scripts/ci.ts static",
     "pretest": "node scripts/run.mjs scripts/ensure_generated.ts",
-    "prelint": "node scripts/run.mjs scripts/ensure_generated.ts",
     "prerender": "tsx scripts/ensure_generated.ts",
     "posttest": "node scripts/run.mjs scripts/ensure_generated.ts",
     "prerender:reel": "tsx scripts/ensure_generated.ts",
