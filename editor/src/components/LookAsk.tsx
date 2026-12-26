@@ -12,6 +12,7 @@ import { buildTimeline } from "../../../src/dl/camera";
 import { Badge, Button, Input, Panel, PanelBody, Select, Spinner, type NoteTone } from "./ui";
 import { CONTROLS_PX, FilmPreviewCanvas } from "../preview/FilmPreviewCanvas";
 import { usePreviewController } from "../preview/previewController";
+import { sceneName } from "../utils/sceneName";
 
 interface AskRequest {
   id: string;
@@ -154,7 +155,7 @@ export function LookAsk({ film, shotId, onShotChange, notify }: LookAskProps) {
           >
             {(timeline ?? []).map((t) => (
               <option key={t.shot.id} value={t.shot.id}>
-                {t.shot.id}
+                {sceneName(film, t.shot.id)}
               </option>
             ))}
           </Select>

@@ -13,10 +13,10 @@ import { startEditor, StudioPage } from "../testSupport/studioDriver";
 
 // Opens a listed film through the same Films card and Look tab a viewer uses.
 async function openLook(page: StudioPage, slug: string): Promise<void> {
-  const card = `[role="button"][aria-label="${slug}"]`;
+  const card = `[role="button"][data-film="${slug}"]`;
   await page.waitFor(`document.querySelector('${card}') && !document.querySelector('${card}').closest('[inert]')`, `${slug} in Films`);
   await page.eval(`document.querySelector('${card}').click()`);
-  await page.waitFor(`document.querySelector("header")?.innerText.includes("${slug}") && location.hash === "#script"`, `${slug} to open`);
+  await page.waitFor(`document.querySelector('header [title="${slug}"]') && location.hash === "#script"`, `${slug} to open`);
   await page.clickButton("Look", { exact: true });
 }
 

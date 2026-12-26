@@ -71,6 +71,7 @@ import {
   clipEndSec,
 } from "../../../backend/timeline/layer_engine";
 import type { LayeredTimelineApi } from "../state/useLayeredTimeline";
+import { sceneName } from "../utils/sceneName";
 import {
   Badge,
   Button,
@@ -128,10 +129,12 @@ export interface TimelineEditorProps {
 }
 
 /** Short human label for a clip, used inside its body and in the inspector. */
-export function clipLabel(clip: Clip): string {
+export function clipLabel(film: Film, clip: Clip): string {
   switch (clip.kind) {
-    case "animation":
-      return (clip.payload as AnimationPayload).shotId ?? clip.id;
+    case "animation": {
+      const shotId = (clip.payload as AnimationPayload).shotId;
+      return shotId ? sceneName(film, shotId) : clip.id;
+    }
     case "audio": {
       const payload = clip.payload as AudioPayload;
       const title = library.items.find((item) => item.id === payload.itemId)?.title ?? payload.itemId;
@@ -370,6 +373,10 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({
         nextSelection = partner ? [clip.id, partner.id] : [clip.id];
       }
       onSelectionChange(nextSelection);
+      // Choosing a scene shows it; a playhead that is already inside it stays where it is.
+      if (clip.kind === "animation" && !additive && (playheadSec < clip.position || playheadSec >= clipEndSec(clip))) {
+        onSeekFrame(Math.round(clip.position * fps));
+      }
 
       const participants =
         mode === "move"
@@ -412,6 +419,7 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({
       onReject,
       onSeekFrame,
       onSelectionChange,
+      playheadSec,
       readOnly,
       runAutoScroll,
       selectedClipIds,
@@ -1192,7 +1200,7 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({
                         <ClipBody
                           key={clip.id}
                           clip={clip}
-                          label={clipLabel(clip)}
+                          label={clipLabel(film, clip)}
                           pxPerSec={pxPerSec}
                           laneHeight={lane.height}
                           positionSec={clip.position}
@@ -1217,7 +1225,7 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({
                     {dragGhost && dragGhost.laneId === lane.id ? (
                       <ClipBody
                         clip={dragGhost.clip}
-                        label={clipLabel(dragGhost.clip)}
+                        label={clipLabel(film, dragGhost.clip)}
                         pxPerSec={pxPerSec}
                         laneHeight={lane.height}
                         positionSec={dragGhost.positionSec}

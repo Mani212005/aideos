@@ -18,6 +18,7 @@ import { checkSoundtrack } from "../designCheck/soundtrack";
 import type { DesignFinding } from "../designCheck/types";
 import { readFilm } from "../pipeline/filmStore";
 import { writeFixtureFilm } from "../testSupport/writeFixtureFilm";
+import { buildTimeline } from "../../src/dl/camera";
 import { deliveryTimeline } from "../../src/dl/delivery";
 import { parseFilm, type Film } from "../../src/dl/schema";
 import { captureStudioCanvas, openNativeExport, previewSsim, PREVIEW_SSIM_MIN } from "./playerFrames";
@@ -295,6 +296,44 @@ journey("J3 studio: deleting a scene of a film with sound effects saves, and so 
     const findings: DesignFinding[] = [];
     checkSoundtrack(onDisk(), findings, { formats: ["long"] });
     assert.deepEqual(findings.filter((finding) => finding.where === "soundtrack.sfx.shut-lock"), []);
+  });
+});
+
+journey("J3 studio: a film is picked by its title and picture, opens as a film with its own address, and shows the scene that is chosen", async () => {
+  await withStudio([AI_SLUG], async ({ page, url, serverLog }) => {
+    await page.goto(`${url}#films`);
+    const card = `document.querySelector('[data-testid="films-home"] [data-film="${AI_SLUG}"]')`;
+    await page.waitFor(`${card}?.innerText.includes("Journey studio")`, "the film by its title");
+    await page.waitFor(`${card}.querySelector("img")?.naturalWidth > 0`, "the picture of the film", 60000);
+    await page.waitFor(`document.querySelector('[data-testid="films-home"] [role="status"]').textContent === ""`, "the states of the films");
+    await page.eval(`${card}.click()`);
+    await page.waitFor(`location.hash === "#cut" && new URLSearchParams(location.search).get("film") === "${AI_SLUG}"`, "the film itself, at its own address");
+
+    // The address alone opens this film, whatever was open last.
+    const address = await page.eval<string>("location.href");
+    await page.eval(`localStorage.setItem("aideos_active_film_id", "hello-scene")`);
+    await page.goto(address);
+    await page.reload();
+    await page.waitFor(`document.querySelector('header [title="${AI_SLUG}"]')?.innerText === "Journey studio"`, "the film the address names");
+    await page.waitFor(`document.querySelector('[data-film-preview]')?.getAttribute('data-preview-state') === 'ready'`, "the picture");
+
+    // The film that is open already gets its address too when it is picked again.
+    await page.eval(`localStorage.setItem("aideos_active_film_id", "${AI_SLUG}")`);
+    await page.goto(`${url}#films`);
+    await page.waitFor(`document.querySelector('header [title="${AI_SLUG}"]') && ${card}`, "the open film in the list");
+    await page.eval(`${card}.click()`);
+    await page.waitFor(`location.hash === "#cut" && new URLSearchParams(location.search).get("film") === "${AI_SLUG}"`, "the address of the open film");
+    await page.waitFor(`document.querySelector('[data-film-preview]')?.getAttribute('data-preview-state') === 'ready'`, "the picture again");
+
+    // Choosing the second scene moves the film to it; the scenes are named by number and first words.
+    const second = `document.querySelectorAll('[data-lane-id="layer-animation-main"] [data-clip-id]')[1]`;
+    await page.waitFor(second, "the second scene on the timeline");
+    assert.match(await page.eval<string>(`${second}.getAttribute("aria-label")`), /^2\. \w/);
+    const at = await page.eval<{ x: number; y: number }>(`(({ left, top }) => ({ x: left + 12, y: top + 8 }))(${second}.getBoundingClientRect())`);
+    for (const type of ["mousePressed", "mouseReleased"]) await page.send("Input.dispatchMouseEvent", { type, ...at, button: "left", clickCount: 1 });
+    const starts = buildTimeline(readFilm(AI_SLUG)!, readFilm(AI_SLUG)!.voiceover?.durationSec)[1].from;
+    await page.waitFor(`document.querySelector('[data-film-controls] input[type="range"]').value === "${starts}"`, "the film to stand on the second scene");
+    assertNoErrors(page, serverLog());
   });
 });
 
