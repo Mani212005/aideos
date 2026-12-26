@@ -6,7 +6,6 @@
 
 import type { TimedWord } from "../pcm";
 
-/** Options controlling musical-grid pause quantization. */
 export interface RhythmQuantizeOptions {
   /** Tempo in beats per minute (e.g. 128). */
   bpm: number;
