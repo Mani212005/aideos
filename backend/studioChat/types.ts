@@ -67,6 +67,8 @@ export interface ChatChange {
   /** Where to look for it. */
   fromSec: number;
   toSec: number;
+  /** Each changed scene, clip or drawing on its own, in seconds of the film as it was before; what has no moment, such as a colour, is not among them. */
+  stretches?: Array<{ fromSec: number; toSec: number }>;
   /** The revision the film had when the agent was done; a later edit makes a plain undo unsafe. */
   afterRev: string;
   undone?: boolean;

@@ -108,6 +108,7 @@ function ownChange(steps: Live["steps"]): ChatMessage["change"] {
     title: titles.map((title, index) => (index === 0 ? title : title.charAt(0).toLowerCase() + title.slice(1))).join(", "),
     fromSec: Math.min(...steps.map((step) => step.fromSec)),
     toSec: Math.max(...steps.map((step) => step.toSec)),
+    stretches: steps.flatMap((step) => step.stretches ?? []),
     afterRev: "",
   };
 }
@@ -243,7 +244,8 @@ function lineIsIn(filmId: string, messageId: string, spoken: SpokenProposal, at:
     spoken: { ...spoken, scene: at.scene, atSec: at.fromSec, state: "said", problem: undefined },
     change: {
       title: earlier ? `${earlier.title}, s${words}` : `S${words}`,
-      fromSec: Math.min(at.fromSec, earlier?.fromSec ?? Infinity), toSec: Math.max(at.toSec, earlier?.toSec ?? 0), afterRev: stored.rev,
+      fromSec: Math.min(at.fromSec, earlier?.fromSec ?? Infinity), toSec: Math.max(at.toSec, earlier?.toSec ?? 0),
+      stretches: findChange(filmId, messageId)?.stretches, afterRev: stored.rev,
     },
   });
 }

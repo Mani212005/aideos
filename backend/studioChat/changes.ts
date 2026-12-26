@@ -100,6 +100,40 @@ function withoutMeasurements(film: Film): Film {
   return { ...film, soundtrack: { ...soundtrack, sections } as Film["soundtrack"], design: undefined };
 }
 
+/**
+ * The stretches that changed, each scene, clip and drawing on its own, in seconds of the film before. What cannot be placed is
+ * left out: a colour or the music has no moment, and once scenes play at other times a clip that only moved may just have followed.
+ */
+function changedStretches(before: Film, after: Film, drawings: string[]): NonNullable<ChatChange["stretches"]> {
+  const [was, is] = [before, after].map((film) => buildTimeline(film, film.voiceover?.durationSec));
+  const times = (timeline: typeof was) => timeline.map(({ shot, from, to }) => [shot.id, from, to]);
+  const sameTimes = isDeepStrictEqual(times(was), times(is));
+  const spans: Span[] = [];
+  const scenesNow = new Map(withoutPlaces(after.shots).map((shot) => [shot.id, shot]));
+  withoutPlaces(before.shots).forEach((shot, i) => { if (!isDeepStrictEqual(shot, scenesNow.get(shot.id))) spans.push(was[i]); });
+
+  // Adds the clips of one list that are not in the other film as they were.
+  const compare = <T extends object>(old: readonly T[], now: readonly T[], place: keyof T, span: (clip: T) => Span) => {
+    const bare = (clips: readonly T[]) => clips.map((clip) => (sameTimes ? clip : { ...clip, [place]: 0 }));
+    const [a, b] = [bare(old), bare(now)];
+    old.forEach((clip, i) => { if (onlyIn([a[i]], b).length) spans.push(span(clip)); });
+    if (sameTimes) now.forEach((clip, i) => { if (onlyIn([b[i]], a).length) spans.push(span(clip)); });
+  };
+  const inFrames = (from: number, sec: number): Span => ({ from: from * before.fps, to: (from + sec) * before.fps });
+  compare(before.overlayClips ?? [], after.overlayClips ?? [], "position", ({ position, start, end }) => inFrames(position, end - start));
+  compare(before.videoClips ?? [], after.videoClips ?? [], "position", ({ position, start, end, speed }) => inFrames(position, (end - start) / (speed ?? 1)));
+
+  const now = new Map((after.scene?.props ?? []).map((prop) => [prop.assetId, prop]));
+  for (const prop of before.scene?.props ?? []) {
+    const next = now.get(prop.assetId), clips = prop.animation?.clips ?? [];
+    compare(clips, next?.animation?.clips ?? [], "startFrame", ({ startFrame, durationFrames }) => ({ from: startFrame, to: startFrame + durationFrames }));
+    const redrawn = drawings.some((name) => prop.svgSource?.endsWith(`/${name}`)) || !next || !isDeepStrictEqual({ ...prop, animation: undefined }, { ...next, animation: undefined });
+    // Another look of a drawing shows in every scene it moves in.
+    if (redrawn) spans.push(...was.filter(({ from, to }) => clips.some(({ startFrame, durationFrames }) => startFrame < to && startFrame + durationFrames > from)));
+  }
+  return spans.map(({ from, to }) => ({ fromSec: from / before.fps, toSec: to / before.fps }));
+}
+
 /** What differs between two versions of a film in plain words, or null when they are the same film. */
 export function describeChange(earlier: Film, later: Film, drawings: string[]): Omit<ChatChange, "afterRev"> | null {
   const [before, after] = [withoutMeasurements(withDefaults(earlier)), withoutMeasurements(withDefaults(later))];
@@ -127,5 +161,6 @@ export function describeChange(earlier: Film, later: Film, drawings: string[]): 
     title: titles.map((title, index) => (index === 0 ? title : title.charAt(0).toLowerCase() + title.slice(1))).join(", "),
     fromSec: (first?.from ?? 0) / after.fps,
     toSec: (last?.to ?? end) / after.fps,
+    stretches: changedStretches(before, after, drawings),
   };
 }

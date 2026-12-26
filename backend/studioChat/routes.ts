@@ -8,7 +8,7 @@ import fs from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { z } from "zod";
 import { clearChat, leaveLine, resendMessage, sayLine, sendComments, sendMessage, stopMessage, undoMessage, viewChat } from "./chat";
-import { addComment, deleteComment, editComment, reopenComment } from "./comments";
+import { addComment, closeComment, deleteComment, editComment, reopenComment } from "./comments";
 import { ChatRefusal } from "./refusal";
 import { picturePath, pictureType } from "./store";
 import { MAX_CHAT_PICTURES, MAX_CHAT_TEXT, MAX_COMMENT_TEXT, MAX_COMMENTS_SENT } from "./types";
@@ -49,8 +49,8 @@ const newMessage = z.object({
 // /api/chat/<film>, /api/chat/<film>/<message>/stop, undo, again, say or leave, /api/chat/<film>/picture/<file>.
 const ROUTE = /^\/api\/chat\/([a-z0-9-]+)(?:\/picture\/([a-z0-9.]+)|\/(m-[a-z0-9-]+)\/(stop|undo|again|say|leave))?$/;
 
-// /api/chat/<film>/comments, /api/chat/<film>/comments/send, /api/chat/<film>/comments/<comment> and its /reopen.
-const COMMENT_ROUTE = /^\/api\/chat\/([a-z0-9-]+)\/comments(?:\/(send)|\/(c-[a-z0-9-]+)(\/reopen)?)?$/;
+// /api/chat/<film>/comments, /api/chat/<film>/comments/send, /api/chat/<film>/comments/<comment> and its /reopen and /done.
+const COMMENT_ROUTE = /^\/api\/chat\/([a-z0-9-]+)\/comments(?:\/(send)|\/(c-[a-z0-9-]+)(?:\/(reopen|done))?)?$/;
 
 /** Handles a film chat request; returns false for any other URL so the server keeps routing. */
 export function handleChatRoute(req: IncomingMessage, res: ServerResponse, url: string, deps: ChatRouteDeps): boolean {
@@ -99,16 +99,16 @@ async function bodyOf<T extends z.ZodType>(req: IncomingMessage, deps: ChatRoute
 }
 
 // Carries out one request about the comments on a film and answers with the conversation and the comments.
-async function answerComments(req: IncomingMessage, res: ServerResponse, [, filmId, send, comment, reopen]: RegExpExecArray, deps: ChatRouteDeps): Promise<void> {
+async function answerComments(req: IncomingMessage, res: ServerResponse, [, filmId, send, comment, action]: RegExpExecArray, deps: ChatRouteDeps): Promise<void> {
   if (send && req.method === "POST") {
     const { id, comments } = await bodyOf(req, deps, sentComments, "These comments cannot be sent");
     sendComments(filmId, id, comments);
   } else if (!comment && !send && req.method === "POST") addComment(filmId, await bodyOf(req, deps, newComment, "This comment cannot be saved"));
-  else if (comment && reopen && req.method === "POST") reopenComment(filmId, comment, viewChat(filmId).messages);
-  else if (comment && !reopen && req.method === "PUT") {
+  else if (comment && action && req.method === "POST") (action === "done" ? closeComment : reopenComment)(filmId, comment, viewChat(filmId).messages);
+  else if (comment && !action && req.method === "PUT") {
     const { text } = await bodyOf(req, deps, editedComment, "This comment cannot be saved");
     editComment(filmId, comment, text, viewChat(filmId).messages);
-  } else if (comment && !reopen && req.method === "DELETE") deleteComment(filmId, comment, viewChat(filmId).messages);
+  } else if (comment && !action && req.method === "DELETE") deleteComment(filmId, comment, viewChat(filmId).messages);
   else throw new ChatRefusal(405, "This cannot be done with a comment.");
   deps.sendJson(res, 200, viewChat(filmId));
 }

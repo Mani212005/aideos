@@ -49,9 +49,10 @@ function stateOf(comment: StoredComment, messages: readonly ChatMessage[]): Film
   if (!message) return "open";
   if (message.state === "waiting" || message.state === "working") return "sent";
   if (message.change && !message.change.undone) {
-    // One message may answer several comments: only the ones whose moment lies in what changed are done.
-    const { fromSec, toSec } = message.change;
-    return (message.comments?.length ?? 1) === 1 || (comment.atSec >= fromSec - 0.05 && comment.atSec <= toSec + 0.05) ? "done" : "open";
+    if (message.comments?.length === 1) return "done";
+    // One message may answer several comments: only the ones whose own moment changed are done, and an unclear one stays open.
+    const sent = message.comments?.find((one) => one.id === comment.id);
+    return sent && !sent.filmChanged && message.change.stretches?.some(({ fromSec, toSec }) => sent.atSec >= fromSec && sent.atSec < toSec) ? "done" : "open";
   }
   // New spoken words wait for the owner's own decision.
   return message.spoken && message.spoken.state !== "left" && message.spoken.state !== "said" ? "sent" : "open";
@@ -105,6 +106,11 @@ export function editComment(filmId: string, commentId: string, text: string, mes
 /** Opens a comment again. */
 export function reopenComment(filmId: string, commentId: string, messages: readonly ChatMessage[]): void {
   change(filmId, commentId, messages, ({ messageId: _sent, ...comment }) => [{ ...comment, state: "open" }]);
+}
+
+/** Marks a comment as done by the owner's own word. */
+export function closeComment(filmId: string, commentId: string, messages: readonly ChatMessage[]): void {
+  change(filmId, commentId, messages, ({ messageId: _sent, ...comment }) => [{ ...comment, state: "done" }]);
 }
 
 /** Deletes a comment. The numbers of the others stay. */
