@@ -10,6 +10,7 @@
 
 import fs from "node:fs";
 import path from "node:path";
+import { rng as seeded } from "../sceneKit/svg";
 
 /** Where the ground is written in a package, relative to the package. */
 export const TEXTURED_GROUND_FILE = "visuals/ground.svg";
@@ -25,18 +26,6 @@ const FIBRE = "#121215";
 /** Counts of each mark: enough to read as fine grain at low contrast, few enough to draw quickly. */
 const FIBRES = 2200;
 const SPECKS = 2400;
-
-// A small seeded generator (mulberry32), so the ground is the same bytes on every run.
-function seeded(seed: number): () => number {
-  let state = seed >>> 0;
-  return () => {
-    state = (state + 0x6d2b79f5) >>> 0;
-    let t = state;
-    t = Math.imul(t ^ (t >>> 15), t | 1);
-    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
 
 // Formats a coordinate with two decimals, so the text is stable.
 const n = (value: number) => value.toFixed(2);

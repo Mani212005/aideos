@@ -14,7 +14,6 @@ import type { AtlasMeta, AtlasRect } from "./math3d";
 /** Typography role mapped to portable bundled repo fonts or optional macOS system faces. */
 export type AtlasFontRole = "display" | "mono" | "caption" | "heavy";
 
-/** Resolved font face descriptor. */
 export interface ResolvedFont {
   path: string;
   index: number;

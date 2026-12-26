@@ -4,6 +4,9 @@
  * Used by: backend/cinema/runner.ts, backend/preview/cinemaPreview.ts, backend/cinema/craft/metalStage.ts, backend/cinema/craft/softwareStage.ts, backend/cinema/scenes/cartridgeSwap.ts.
  */
 
+// Type only: scene modules bundle with this file alone, and esbuild drops a type import before resolving it.
+import type { CameraMoveState } from "../camera";
+
 /** 3D vector tuple [x, y, z]. */
 export type Vec3 = readonly [number, number, number];
 
@@ -126,16 +129,6 @@ export interface PackedFrame {
   focalRect: ScreenRect | null;
 }
 
-/**
- * Manifest camera move applied on top of the scene's own camera at pack time (structurally equal to
- * CameraMoveState in backend/cinema/camera.ts; kept local so scene modules bundle with this file alone).
- */
-export interface StageCameraMove {
-  zoom: number;
-  panX: number;
-  panY: number;
-}
-
 /** 3x3 identity matrix. */
 export const IDENTITY_MAT3: Mat3 = [1, 0, 0, 0, 1, 0, 0, 0, 1];
 
@@ -217,14 +210,7 @@ export function scaleRgb(rgb: Rgb, k: number): [number, number, number] {
 export function computeCaptionRect(
   atlas: AtlasMeta,
   key: string,
-  options: {
-    x?: number;
-    y?: number;
-    maxHeight?: number;
-    maxWidth?: number;
-    padX?: number;
-    padY?: number;
-  } = {},
+  options: Partial<CaptionOptions> = {},
 ): ScreenRect {
   const entry = atlas.entries[key];
   if (!entry) {
@@ -262,7 +248,7 @@ export class CinemaStageBuilder {
   private readonly overlays: number[];
   private captionRect: ScreenRect | null;
   private focalRect: ScreenRect | null;
-  private cameraMove: StageCameraMove;
+  private cameraMove: CameraMoveState;
 
   // Initializes a clean frame stage bound to an atlas and virtual resolution (default 1080x1920).
   constructor(atlas: AtlasMeta, frameIndex: number, refWidth = 1080, refHeight = 1920) {
@@ -371,28 +357,13 @@ export class CinemaStageBuilder {
     const zAxis1 = basis[5] * hz;
     const zAxis2 = basis[8] * hz;
 
-    let uvx = 0;
-    let uvy = 0;
-    let uvw = 0;
-    let uvh = 0;
-    if (opts.tex) {
-      const entry = this.atlas.entries[opts.tex];
-      if (!entry) {
-        throw new Error(`Box texture key "${opts.tex}" not found in atlas.`);
-      }
-      uvx = entry.x;
-      uvy = entry.y;
-      uvw = entry.w;
-      uvh = entry.h;
-    }
-
     this.boxes.push(
       px, py, pz, 0,
       xAxis0, xAxis1, xAxis2, 0,
       yAxis0, yAxis1, yAxis2, 0,
       zAxis0, zAxis1, zAxis2, 0,
       color[0], color[1], color[2], shine,
-      uvx, uvy, uvw, uvh,
+      ...this.uvOf(opts.tex, "Box texture key"),
     );
   }
 
@@ -400,6 +371,14 @@ export class CinemaStageBuilder {
   screw(x: number, y: number, z: number, size = 0.11, silver: Rgb = [0.65, 0.71, 0.78], ink: Rgb = [0.052, 0.055, 0.068]): void {
     this.box([x, y, z], [size, size, 0.034], silver, { rot: rotXYZ(0, 0, 0.78), shine: 0.9 });
     this.box([x, y, z + 0.019], [size * 0.84, size * 0.17, 0.01], ink, { rot: rotXYZ(0, 0, 0.39), shine: 0.3 });
+  }
+
+  // The atlas rectangle [x, y, w, h] of `key` (zeros without a key); `what` names the key in the not-found error.
+  private uvOf(key: string | undefined, what: string): [number, number, number, number] {
+    if (!key) return [0, 0, 0, 0];
+    const entry = this.atlas.entries[key];
+    if (!entry) throw new Error(`${what} "${key}" not found in atlas.`);
+    return [entry.x, entry.y, entry.w, entry.h];
   }
 
   // Emits a crisp unblurred 2D screen-space quad or atlas print.
@@ -410,28 +389,13 @@ export class CinemaStageBuilder {
     const ca = Math.cos(angle);
     const sa = Math.sin(angle);
 
-    let uvx = 0;
-    let uvy = 0;
-    let uvw = 0;
-    let uvh = 0;
-    if (opts.key) {
-      const entry = this.atlas.entries[opts.key];
-      if (!entry) {
-        throw new Error(`Overlay atlas key "${opts.key}" not found in atlas.`);
-      }
-      uvx = entry.x;
-      uvy = entry.y;
-      uvw = entry.w;
-      uvh = entry.h;
-    }
-
     this.overlays.push(
       opts.x, opts.y, opts.w, opts.h,
       ca, sa, 0, 0,
       -sa, ca, 0, 0,
       0, 0, 0, 0,
       opts.color[0], opts.color[1], opts.color[2], alpha,
-      uvx, uvy, uvw, uvh,
+      ...this.uvOf(opts.key, "Overlay atlas key"),
     );
   }
 
@@ -492,14 +456,7 @@ export class CinemaStageBuilder {
 
   // Places a HUD-safe phrase caption with dark pill matte and records its exact bounding rect.
   caption(key: string, opts: CaptionOptions): ScreenRect {
-    const rect = computeCaptionRect(this.atlas, key, {
-      x: opts.x,
-      y: opts.y,
-      maxHeight: opts.maxHeight,
-      maxWidth: opts.maxWidth,
-      padX: opts.padX,
-      padY: opts.padY,
-    });
+    const rect = computeCaptionRect(this.atlas, key, opts);
     const rise = CAPTION_ENTRANCE_RISE_PX * (Math.min(this.refWidth, this.refHeight) / 1080) * (1 - snap(opts.age / 0.22));
     const cx = rect.x + rect.width * 0.5;
     const cy = rect.y + rect.height * 0.5 + rise;
@@ -532,7 +489,7 @@ export class CinemaStageBuilder {
   }
 
   // Sets the manifest camera move (push, pull or pan) the renderer applies over the scene's camera for this frame.
-  setCameraMove(move: StageCameraMove): void {
+  setCameraMove(move: CameraMoveState): void {
     if (!Number.isFinite(move.zoom) || move.zoom <= 0 || !Number.isFinite(move.panX) || !Number.isFinite(move.panY)) {
       throw new Error(`Invalid camera move state zoom=${move.zoom} panX=${move.panX} panY=${move.panY}`);
     }

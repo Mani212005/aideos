@@ -58,7 +58,6 @@ import { attachedRecording } from "../audio/voiceBooth/attachedTake";
 import { narrationCheckStatus } from "../narrationCheckStatus";
 import { assessFilmRights } from "../assets/rightsGate";
 
-/** The standard layer rules a finding can belong to. */
 import type { DesignFinding, DesignReport, DesignCheckContext } from "./types";
 export type { DesignRule, DesignFinding, DesignReport, DesignCheckContext } from "./types";
 

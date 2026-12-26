@@ -8,6 +8,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import type { AudioItem } from "./audioLibrary/schema";
 import { hasVocals, pickMusic, rankMusic, targetEnergy, type MusicAct, type MusicCandidate } from "./musicSelector";
+import { rng } from "./sceneKit/svg";
 
 // Builds a hash-shaped music item; every field the selector does not read stays fixed.
 function bed(id: string, extra: Partial<AudioItem> = {}): AudioItem {
@@ -99,21 +100,11 @@ test("the seed never lifts a clearly worse bed above the best one", () => {
   assert.throws(() => pickMusic([], 0), /at least one/);
 });
 
-// Deterministic generator (mulberry32) so a failing case reproduces from its index.
-function random(seed: number): () => number {
-  let state = seed;
-  return () => {
-    state = (state + 0x6d2b79f5) | 0;
-    let t = Math.imul(state ^ (state >>> 15), 1 | state);
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
-
 test("property: over 300 generated libraries the ranking ignores input order, the pick is never costlier than the best plus the tie width, and a swell never makes a bed cheaper", () => {
   const roles = ["hook", "explain", "payoff", "reel"];
   for (let c = 0; c < 300; c++) {
-    const next = random(1000 + c);
+    // The scene kit's seeded generator, so a failing case reproduces from its index.
+    const next = rng(1000 + c);
     const act: MusicAct = { role: roles[Math.floor(next() * roles.length)], meanShotSec: next() < 0.2 ? null : 3 + next() * 20 };
     const used = new Set(next() < 0.5 ? ["bed-0"] : []);
     const candidates = Array.from({ length: 1 + Math.floor(next() * 8) }, (_, i) => from(bed(`bed-${i}`, {
