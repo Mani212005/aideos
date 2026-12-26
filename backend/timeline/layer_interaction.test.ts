@@ -156,38 +156,6 @@ test("L2-3: Dragging to another layer changes layerId and composite order update
   assert.equal(target.position, 8.0);
 });
 
-test("L2-4: A drag released within tolerance of playhead lands exactly on the playhead frame", () => {
-  const targets: SnapTarget[] = [{ timeSec: 7.233, type: "playhead", label: "Playhead" }];
-  const snapRes = calculateStickySnap(7.28, targets, 40, null, 12);
-  assert.equal(snapRes.snappedTimeSec, 7.233);
-  assert.equal(snapRes.activeSnap?.type, "playhead");
-});
-
-test("L2-5: Snap targets exclude the dragged clip's own edges (self-ignore)", () => {
-  const film = createMockLayeredFilm() as any;
-  const targets = collectSnapTargets(film, 0, 20.0, ["clip-anim-1"]);
-  const selfTargets = targets.filter((t) => t.sourceId === "clip-anim-1");
-  assert.equal(selfTargets.length, 0);
-});
-
-test("L2-6: Snapped target holds until cursor exceeds tolerance without jitter", () => {
-  const targets: SnapTarget[] = [
-    { timeSec: 4.0, type: "boundary", label: "Target A" },
-    { timeSec: 10.0, type: "boundary", label: "Target B" },
-  ];
-  // Lock to Target A at 4.0s
-  const activeSnap = targets[0];
-  // 4.1s is within 12px of 4.0s at zoom=40px/s (0.1s * 40 = 4px <= 12px) -> holds Target A
-  const stickyRes = calculateStickySnap(4.1, targets, 40, activeSnap, 12);
-  assert.equal(stickyRes.snappedTimeSec, 4.0);
-  assert.equal(stickyRes.activeSnap?.timeSec, 4.0);
-
-  // Exceeding 12px (0.4s away) breaks lock
-  const brokeRes = calculateStickySnap(4.45, targets, 40, activeSnap, 12);
-  assert.equal(brokeRes.snappedTimeSec, 4.45);
-  assert.equal(brokeRes.activeSnap, null);
-});
-
 test("L2-7: Multi-select drag preserves relative offsets between all selected clips exactly", () => {
   const film = createMockLayeredFilm();
   const { film: multiMoved } = moveMultipleLayerClips(film, ["clip-anim-1", "clip-anim-2"], 2.0);

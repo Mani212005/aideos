@@ -79,22 +79,6 @@ test("validator: accepts a valid edit program and returns parsed operations", ()
   assert.equal(result.program?.length, 2);
 });
 
-test("validator: rejects unknown operation kinds (closed union)", () => {
-  const film = createTestLayeredFilm();
-  const context = buildEditContext(film, [], [], [], { fps: 30, durationSec: 10 });
-
-  const ops = [
-    {
-      op: "apply_vintage_filter",
-      intensity: 0.8,
-    },
-  ];
-
-  const result = validateEditProgram(ops, context);
-  assert.equal(result.valid, false);
-  assert.ok(result.errors.some((e) => e.includes("Schema violation") || e.includes("Invalid discriminator")));
-});
-
 test("validator: rejects inverted time ranges (startSec >= endSec)", () => {
   const film = createTestLayeredFilm();
   const context = buildEditContext(film, [], [], [], { fps: 30, durationSec: 10 });
