@@ -95,6 +95,7 @@ export interface CinemaEvidence {
   durationSec: number;
   rendererVersion: string;
   rendererBackend: "metal" | "software";
+  atlasBackend?: "pillow" | "software";
   edits: EvidenceEditRecord[];
   captions: EvidenceCaptionRecord[];
   cues: EvidenceCueRecord[];
@@ -189,21 +190,19 @@ export function measureVisualPacing(timeline: ResolvedCinemaTimeline): EvidenceP
 // Builds and writes cinema-evidence.json beside a rendered Cinema MP4.
 export function writeCinemaEvidence(params: {
   mp4Path: string;
-  width?: number;
-  height?: number;
-  evidencePath?: string;
+  width: number;
+  height: number;
+  evidencePath: string;
   timeline: ResolvedCinemaTimeline;
   captionRects: Record<string, ScreenRect>;
   hudCheck: HudCheckSummary;
   audioMetrics: AudioMasterMetrics;
   renderMetrics: RenderStageMetrics;
-}): { evidence: CinemaEvidence; evidencePath: string } {
-  const { mp4Path, timeline, captionRects, hudCheck, audioMetrics, renderMetrics } = params;
-  const evidencePath = params.evidencePath ?? path.join(path.dirname(mp4Path), "cinema-evidence.json");
+  atlasBackend?: "pillow" | "software";
+}): CinemaEvidence {
+  const { mp4Path, width, height, evidencePath, timeline, captionRects, hudCheck, audioMetrics, renderMetrics, atlasBackend } = params;
   const mp4Sha256 = computeFileSha256(mp4Path);
 
-  const width = params.width ?? timeline.manifest.width;
-  const height = params.height ?? timeline.manifest.height;
   const sx = width / timeline.manifest.width;
   const sy = height / timeline.manifest.height;
   const edits: EvidenceEditRecord[] = timeline.edits.map((e) => ({
@@ -291,6 +290,7 @@ export function writeCinemaEvidence(params: {
     durationSec: Number(timeline.durationSec.toFixed(4)),
     rendererVersion: renderMetrics.rendererVersion,
     rendererBackend: renderMetrics.backend,
+    ...(atlasBackend ? { atlasBackend } : {}),
     edits,
     captions,
     cues,
@@ -322,5 +322,5 @@ export function writeCinemaEvidence(params: {
 
   fs.mkdirSync(path.dirname(evidencePath), { recursive: true });
   fs.writeFileSync(evidencePath, JSON.stringify(evidence, null, 2), "utf8");
-  return { evidence, evidencePath };
+  return evidence;
 }

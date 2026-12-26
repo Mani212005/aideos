@@ -349,7 +349,6 @@ function buildAtlasSoftware(spec: AtlasBuildSpec, rawPath: string, metaPath: str
     x += s.w + 6;
   }
 
-  fs.mkdirSync(path.dirname(rawPath), { recursive: true });
   fs.writeFileSync(rawPath, sheet);
   const meta: AtlasMeta = { width: atlasW, height: atlasH, entries };
   fs.writeFileSync(metaPath, JSON.stringify(meta, null, 2), "utf8");
@@ -393,6 +392,18 @@ export function buildCinemaAtlas(
       if (res.status === 0 && fs.existsSync(metaPath) && fs.existsSync(rawPath)) {
         const meta = JSON.parse(fs.readFileSync(metaPath, "utf8")) as AtlasMeta;
         return { meta, rawPath, metaPath, backend: "pillow" };
+      }
+      const errCode = (res.error as NodeJS.ErrnoException | undefined)?.code;
+      const stderr = (res.stderr ?? "").trim();
+      const missingPython = errCode === "ENOENT";
+      const missingPillow = /ModuleNotFoundError: No module named ['"]PIL['"]|ImportError:.*(?:PIL|Pillow)/.test(stderr);
+      if (missingPython || missingPillow) {
+        const reason = missingPython ? "python3 is not installed" : "Python Pillow (PIL) is not installed";
+        console.warn(`[cinema] ${reason}; falling back to software bitmap lettering.`);
+      } else {
+        const detail = res.error?.message || stderr || (res.stdout ?? "").trim() || res.signal || "no output files written";
+        const exit = res.status === null ? "" : ` (exit ${res.status})`;
+        throw new Error(`Cinema atlas rasterizer failed${exit}: ${detail}`);
       }
     } finally {
       if (fs.existsSync(tmpSpec)) {

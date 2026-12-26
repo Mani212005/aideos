@@ -1,5 +1,5 @@
 /**
- * File Description: Command-line interface for producing, directing, look planning, designing (including the illustrated stage's picture cache), reviewing, rendering Aideos films, adding user assets and checking characters.
+ * File Description: Command-line interface for producing, directing, look planning, designing (including the illustrated stage's picture cache), reviewing, rendering Aideos films and adding user assets.
  * Every authoring command (produce, film, direct) needs the owner's approved channel, style recipe and music first;
  * `aideos approval` proposes and confirms them.
  * Inputs and outputs: CLI arguments and subcommands -> runs production pipeline, review, or inspection commands.
@@ -9,66 +9,32 @@
 import { REPO_ROOT as repositoryRoot } from "./paths";
 
 import { Command, Option } from "commander";
+import dotenv from "dotenv";
 import fs from "fs/promises";
 import path from "path";
-import { execFileSyncBounded } from "./proc";
-import dotenv from "dotenv";
 import type { Film } from "../src/dl/schema";
-import { productionControlsSchema } from "../src/dl/productionControls";
 import { draftStopAfter, type DesignMode, type ProductionFormat, type ProductionProgress, type ProductionStage, type ProductionRequest, type RenderedOutput } from "./pipeline/types";
 import type { DirectorRequest } from "./pipeline/director";
 import type { TtsBackendName } from "./tts";
 import type { VcdLanguagePreference } from "./vcdClient";
-import { registerAllCheckCommands, rewriteAllCheckArgv } from "./allCheck/cli";
-import { registerVerdictCommands } from "./lessons/cli";
-import { registerVoicePolish } from "./audio/voiceBooth/cli";
-import { registerAudioCommands } from "./audioLibrary/cli";
-import { registerBeatCommand } from "./beatTiming/cli";
-import { registerCharacterCommands } from "./characters/commands";
-import { registerReelCommands } from "./reelCut/cli";
-import { registerCompareCommands } from "./compare/cli";
-import { registerStudyCommands } from "./study/cli";
-import { registerPictureCommands } from "./pictures/commands";
-import { registerBlockingCommands } from "./blocking/commands";
-import { registerAssetCommands } from "./assets/cli";
-import { registerClipCommands } from "./clips/commands";
-import { registerCinemaCommands } from "./cinema/cli";
-import { registerGateCommand } from "./exportGate/cli";
-import { registerChannelCommands } from "./channels/cli";
-import { registerYoutubeCommands } from "./youtube/cli";
-import { registerFilmApprovalCommands } from "./filmApproval/cli";
-import { registerToolboxCommand } from "./toolbox/cli";
-import { registerVisionCommand } from "./vision/cli";
+import { ALL_CHECK_SUBCOMMANDS, rewriteAllCheckArgv } from "./allCheck/cli";
 import { environment } from "./env";
-import { channelBanner, releaseChannel } from "./releaseChannel";
-
-// bin/aideos leaves the channel banner of a backend command to this process, so a call starts one Node process instead
-// of two. It names the checkout in AIDEOS_CHANNEL_BANNER, which is cleared here so no child process prints it again.
-const channelBannerRoot = environment.AIDEOS_CHANNEL_BANNER;
-if (channelBannerRoot) {
-  delete environment.AIDEOS_CHANNEL_BANNER;
-  console.error(channelBanner(releaseChannel(channelBannerRoot), environment.NO_COLOR !== undefined));
-}
-
-dotenv.config({ quiet: true });
+import { AIDEOS_VERSION } from "./version";
 
 /** Resolved from the module, not the shell, so the CLI works from any cwd. */
 const ROOT = repositoryRoot;
 const GENERATED_PATH = path.join(ROOT, "src/dl/films/generated.ts");
 const ACTIVE_FILM_PATH = path.join(ROOT, "src/dl/activeFilm.ts");
 
-const program = new Command();
-registerReelCommands(program);
-registerPictureCommands(program);
-registerBlockingCommands(program);
-registerAssetCommands(program);
-registerClipCommands(program);
-program
-  .name("aideos-backend")
-  .description("Generate and render Aideos films from natural language")
-  .version("1.0.0");
+// Builds the root Commander program with its name, description and version, before any subcommands are registered.
+function createBaseProgram(): Command {
+  return new Command()
+    .name("aideos-backend")
+    .description("Generate and render Aideos films from natural language")
+    .version(AIDEOS_VERSION);
+}
 
-
+const program = createBaseProgram();
 
 /** The npm launcher for this platform (Windows installs it as npm.cmd, which a direct spawn needs spelled out). */
 const NPM = process.platform === "win32" ? "npm.cmd" : "npm";
@@ -110,7 +76,9 @@ const generatedModule = (film: Film) =>
 export const generatedFilm: Film = ${JSON.stringify(film, null, 2)};
 `;
 
-program
+// Registers the `produce` command on the given CLI program.
+function registerProduceCommand(target: Command): void {
+target
   .command("produce")
   .description("Produce an audio-first Aideos film from a narration script")
   .addOption(new Option("--direction <mode>", "creative direction (default canvas)").choices(["canvas", "cinema"]))
@@ -254,6 +222,7 @@ program
       console.log(`Updated activeFilm.ts to use generatedFilm.`);
 
       console.log(`Validating...`);
+      const { execFileSyncBounded } = await import("./proc");
       try {
         execFileSyncBounded(NPM, ["run", "validate"], { stdio: "inherit", cwd: ROOT, shell: process.platform === "win32" });
         console.log(`Validation successful.`);
@@ -280,6 +249,7 @@ program
       }
     },
   );
+}
 
 /** Renders a progress event as one readable CLI line. */
 function formatProgress(event: ProductionProgress): string {
@@ -291,6 +261,7 @@ function formatProgress(event: ProductionProgress): string {
 // Reads the optional per-film controls before starting production.
 async function readProductionControlsFile(file: string | undefined) {
   if (!file) return undefined;
+  const { productionControlsSchema } = await import("../src/dl/productionControls");
   return productionControlsSchema.parse(JSON.parse(await fs.readFile(path.resolve(ROOT, file), "utf8")));
 }
 
@@ -376,7 +347,9 @@ function printProductionOutput(output: RenderedOutput): void {
   );
 }
 
-program
+// Registers `film` and `end-card` commands on the given CLI program.
+function registerFilmAndEndCardCommands(target: Command): void {
+target
   .command("film")
   .description(
     "One call from a script to a draft film (narration, design, GPU b-roll); --final-export also renders and verifies the mp4s",
@@ -450,7 +423,7 @@ program
     },
   );
 
-program
+target
   .command("end-card")
   .description("Re-stamp the legacy end-card setting. Use production controls for a per-film CTA choice.")
   .argument("<slug>", "film package slug")
@@ -469,6 +442,7 @@ program
     writeFilm(slug, { ...stored.film, endCard: { ...stored.film.endCard, enabled: true } }, { owner: true, baseRev: stored.rev });
     console.log(`End card on for ${slug}`);
   });
+}
 
 export interface DirectCliOptions {
   title?: string;
@@ -534,7 +508,9 @@ export function buildDirectorRequest(
   };
 }
 
-program
+// Registers `direct`, `mcp`, `engine-test`, look, design and review commands on the given CLI program.
+function registerRemainingInlineCommands(target: Command): void {
+target
   .command("direct")
   .description(
     "Auto-prompt: an LLM director drafts a screenplay from your prompt, then produces a draft film; --final-export also renders the mp4s",
@@ -607,7 +583,7 @@ program
     },
   );
 
-program
+target
   .command("mcp")
   .description("Serve the production pipeline as an MCP server over stdio")
   .action(async () => {
@@ -615,7 +591,7 @@ program
     await startMcpServer();
   });
 
-program
+target
   .command("engine-test")
   .description("Render one clip through a VideoEngine (smoke test for the GPU render loop)")
   .argument("<prompt>", "Text-to-video prompt for the clip")
@@ -655,7 +631,7 @@ program
     },
   );
 
-program
+target
   .command("look-brief")
   .description("Write videos/<film>/design/LOOK_BRIEF.md: everything a designer needs to plan the film look")
   .argument("<film>", "film id under videos/")
@@ -664,7 +640,7 @@ program
     console.log(writeLookBrief(film));
   });
 
-program
+target
   .command("look-check")
   .description("Check videos/<film>/design/look.json against the look plan schema and semantic rules")
   .argument("<film>", "film id under videos/")
@@ -693,7 +669,7 @@ program
     }
   });
 
-program
+target
   .command("design-brief")
   .description("Write videos/<film>/design/BRIEF.md: everything a designer needs to design the film")
   .argument("<film>", "film id under videos/")
@@ -702,7 +678,7 @@ program
     console.log(writeDesignBrief(film));
   });
 
-program
+target
   .command("design-build")
   .description("Compile videos/<film>/design/design.json into the film; writes it only when the design check passes, then completes the compulsory music and sound effects with the default soundtrack")
   .argument("<film>", "film id under videos/")
@@ -718,9 +694,9 @@ program
       const { changeFilm, readFilm } = await import("./pipeline/filmStore");
       if (readFilm(film)) {
         const scored = await changeFilm(film, (current) => prepareDefaultSoundtrack(current, "long"), { owner: false, generated: true });
-        // Music, sound effects and the end card are compulsory: say now, not at render time, when the film is not deliverable.
-        const { deliveryGaps } = await import("./deliveryGate");
-        const gaps = deliveryGaps(scored, "long");
+        // Say now, not at render time, what delivery would refuse the film for.
+        const { undeliverable } = await import("./deliveryGround");
+        const gaps = (scored.production?.formats ?? (["long", "reel"] as const)).flatMap((format) => undeliverable(scored, format));
         if (gaps.length > 0) {
           console.error(`Warning: the film was written but is not deliverable yet, and delivery will refuse it:\n${gaps.map((gap) => `  - ${gap.message}`).join("\n")}`);
         }
@@ -730,7 +706,7 @@ program
     if (status.state !== "passed") process.exitCode = 1;
   });
 
-program
+target
   .command("design-check")
   .description("Check films against the design standard layer (schema, scene, art, palette, continuity, audio lock, honest data)")
   .argument("[films...]", "film ids under videos/; omit with --all to check every film")
@@ -756,7 +732,7 @@ program
     if (reports.some((r) => !r.ok)) process.exitCode = 1;
   });
 
-program
+target
   .command("review")
   .description("Review a rendered video: measurable checks on the mp4 (and film data), evidence frames, exit 1 when a gate fails")
   .argument("<target>", "a film slug under videos/ or the path of an mp4")
@@ -796,32 +772,132 @@ program
       process.exitCode = 2;
     }
   });
+}
 
-registerAllCheckCommands(program);
-registerCharacterCommands(program);
-registerAudioCommands(program);
-registerBeatCommand(program);
-registerVoicePolish(program);
-registerStudyCommands(program);
-registerCompareCommands(program);
-registerVerdictCommands(program);
-registerCinemaCommands(program);
-registerGateCommand(program);
-registerChannelCommands(program);
-registerYoutubeCommands(program);
-registerFilmApprovalCommands(program);
-registerToolboxCommand(program);
-registerVisionCommand(program);
+// Registers all inline commands defined directly in this file.
+function registerInlineCommands(target: Command): void {
+  registerProduceCommand(target);
+  registerFilmAndEndCardCommands(target);
+  registerRemainingInlineCommands(target);
+}
+
+interface CommandGroupEntry {
+  readonly id: string;
+  readonly commands: readonly string[];
+  readonly load: () => Promise<(target: Command) => void>;
+}
+
+/**
+ * Command groups in exact Commander registration order, so top-level --help keeps the exact same listing
+ * while single-command invocations import only the module that owns the requested command.
+ */
+export const COMMAND_GROUPS: readonly CommandGroupEntry[] = [
+  { id: "reel", commands: ["reel"], load: async () => (await import("./reelCut/cli")).registerReelCommands },
+  {
+    id: "pictures",
+    commands: ["pictures-exhibit", "pictures-status", "pictures-add", "pictures-takes", "pictures-pin-take"],
+    load: async () => (await import("./pictures/commands")).registerPictureCommands,
+  },
+  { id: "blocking", commands: ["blocking-check", "blocking-render"], load: async () => (await import("./blocking/commands")).registerBlockingCommands },
+  { id: "assets", commands: ["assets-add", "assets-rights", "assets-list", "assets-retire"], load: async () => (await import("./assets/cli")).registerAssetCommands },
+  { id: "clips", commands: ["clips-add", "clips-list", "clips-pin"], load: async () => (await import("./clips/commands")).registerClipCommands },
+  {
+    id: "inline",
+    commands: [
+      "produce", "film", "end-card", "direct", "mcp", "engine-test",
+      "look-brief", "look-check", "design-brief", "design-build", "design-check",
+      "review",
+    ],
+    load: async () => registerInlineCommands,
+  },
+  {
+    id: "all-check",
+    commands: ["all-check", ...ALL_CHECK_SUBCOMMANDS.map((sub) => `all-check-${sub}`)],
+    load: async () => (await import("./allCheck/cli")).registerAllCheckCommands,
+  },
+  { id: "audio", commands: ["audio"], load: async () => (await import("./audioLibrary/cli")).registerAudioCommands },
+  { id: "beat", commands: ["beat"], load: async () => (await import("./beatTiming/cli")).registerBeatCommand },
+  { id: "voice", commands: ["voice-clean", "voice-words", "voice-setup", "voice-polish"], load: async () => (await import("./audio/voiceBooth/cli")).registerVoicePolish },
+  { id: "study", commands: ["study"], load: async () => (await import("./study/cli")).registerStudyCommands },
+  { id: "compare", commands: ["compare"], load: async () => (await import("./compare/cli")).registerCompareCommands },
+  { id: "verdict", commands: ["verdict"], load: async () => (await import("./lessons/cli")).registerVerdictCommands },
+  { id: "cinema", commands: ["cinema"], load: async () => (await import("./cinema/cli")).registerCinemaCommands },
+  { id: "gate", commands: ["gate"], load: async () => (await import("./exportGate/cli")).registerGateCommand },
+  { id: "channel", commands: ["channel"], load: async () => (await import("./channels/cli")).registerChannelCommands },
+  { id: "youtube", commands: ["youtube"], load: async () => (await import("./youtube/cli")).registerYoutubeCommands },
+  { id: "approval", commands: ["approval"], load: async () => (await import("./filmApproval/cli")).registerFilmApprovalCommands },
+  { id: "toolbox", commands: ["toolbox"], load: async () => (await import("./toolbox/cli")).registerToolboxCommand },
+  { id: "vision", commands: ["vision"], load: async () => (await import("./vision/cli")).registerVisionCommand },
+];
+
+const COMMAND_TO_GROUP = new Map<string, CommandGroupEntry>();
+for (const entry of COMMAND_GROUPS) {
+  for (const name of entry.commands) {
+    COMMAND_TO_GROUP.set(name, entry);
+  }
+}
+
+// Determines which command groups must be loaded for a CLI invocation.
+export function resolveCommandGroupsForArgv(rawArgv: string[]): { argv: string[]; groups: readonly CommandGroupEntry[] } {
+  const argv = rewriteAllCheckArgv(rawArgv);
+  const first = argv[2];
+  if (first === "--version" || first === "-V") {
+    return { argv, groups: [] };
+  }
+  if (first === "help") {
+    const topic = argv[3];
+    const matched = topic ? COMMAND_TO_GROUP.get(topic) : undefined;
+    if (matched) return { argv, groups: [matched] };
+    return { argv, groups: COMMAND_GROUPS };
+  }
+  if (first) {
+    const matched = COMMAND_TO_GROUP.get(first);
+    if (matched) return { argv, groups: [matched] };
+  }
+  return { argv, groups: COMMAND_GROUPS };
+}
+
+// Loads and registers the selected command groups in their canonical order.
+async function registerSelectedGroups(target: Command, groups: readonly CommandGroupEntry[]): Promise<void> {
+  const registrars = await Promise.all(groups.map((group) => group.load()));
+  for (const register of registrars) {
+    register(target);
+  }
+}
+
+const isMainEntry = Boolean(
+  process.argv[1] &&
+  path.resolve(process.argv[1]) === path.resolve(__filename),
+);
+
+if (!isMainEntry) {
+  registerInlineCommands(program);
+}
 
 export { program };
 
-if (
-  process.argv[1] &&
-  path.resolve(process.argv[1]) === path.resolve(__filename)
-) {
+// Runs the CLI entry point, loading only the command group requested by argv.
+async function runCli(rawArgv: string[]): Promise<void> {
+  // bin/aideos leaves the channel banner of a backend command to this process, so a call starts one Node process
+  // instead of two. It names the checkout in AIDEOS_CHANNEL_BANNER, which is cleared here so no child prints it again.
+  const channelBannerRoot = environment.AIDEOS_CHANNEL_BANNER;
+  if (channelBannerRoot) {
+    delete environment.AIDEOS_CHANNEL_BANNER;
+    const { channelBanner, releaseChannel } = await import("./releaseChannel");
+    console.error(channelBanner(releaseChannel(channelBannerRoot), environment.NO_COLOR !== undefined));
+  }
+
+  dotenv.config({ quiet: true });
+  const { argv, groups } = resolveCommandGroupsForArgv(rawArgv);
+  const activeProgram = createBaseProgram();
+  await registerSelectedGroups(activeProgram, groups);
+  await activeProgram.parseAsync(argv);
+}
+
+if (isMainEntry) {
   // parseAsync, so a rejected action surfaces as a one-line CLI error rather than
   // an unhandled rejection with a raw stack trace, and exits non-zero.
-  program.parseAsync(rewriteAllCheckArgv(process.argv)).catch((err: unknown) => {
+  runCli(process.argv).catch((err: unknown) => {
     console.error(err instanceof Error ? err.message : String(err));
     process.exit(1);
   });

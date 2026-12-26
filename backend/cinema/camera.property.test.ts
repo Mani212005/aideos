@@ -41,8 +41,8 @@ function generate(rand: () => number): Case {
         resolveCameraMove({ move, shotId: "s", index: i, startSec: start / FPS, endSec: end / FPS, shotStartFrame: shotStart, shotEndFrame: shotEnd, fps: FPS, refWidth: WIDTH }),
       );
       cursor = end;
-    } catch {
-      // A move the resolver refuses (too fast) is not part of the film; the property only covers accepted moves.
+    } catch (error) {
+      if (!(error instanceof Error && /frame widths per second/.test(error.message))) throw error;
     }
   }
   return { shotStart, shotEnd, moves };

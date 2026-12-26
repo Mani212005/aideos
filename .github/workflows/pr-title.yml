@@ -1,0 +1,26 @@
+# File Description: Checks that every pull request title follows the repository's Conventional Commit format (feat, fix, perf, ...) used to build CHANGELOG.md.
+# Inputs and outputs: pull_request title on opened, edited, synchronize or reopened -> pass or fail check status.
+# Used by: GitHub Actions on every pull request.
+name: PR title
+
+on:
+  pull_request:
+    types: [opened, edited, synchronize, reopened]
+
+permissions:
+  contents: read
+
+jobs:
+  pr-title:
+    name: pr-title
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+      - name: Check PR title format
+        env:
+          PR_TITLE: ${{ github.event.pull_request.title }}
+        run: node scripts/check_pr_title.mjs

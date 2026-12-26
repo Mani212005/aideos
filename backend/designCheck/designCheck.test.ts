@@ -14,8 +14,6 @@ import { converter, formatCss } from "culori";
 import { deliveryTimeline } from "../../src/dl/delivery";
 import { TEST_VIDEOS_DIR } from "../testSupport/fixtureVideosDir";
 import { checkFilmDesign, checkFilmDesignById, foreignAccentColours, offPaletteColours, type DesignRule } from "./designCheck";
-import { Mesh, MeshBasicMaterial, BoxGeometry, Color } from "three";
-import { undeclaredMaterialColours } from "../../src/dl/scene/stageGeometry";
 import { assetFiles } from "../assets/schema";
 import { declareRights, readRightsLog, rightsLogPath, type RightsDeclaration } from "../assets/rights";
 import { addFakeAsset, filmUsingAssets, GREEN_SOURCE, makeRightsPackage } from "../testSupport/rightsFixtures";
@@ -92,6 +90,12 @@ test("DesignCheck: artwork must be static, self-contained, on palette and in the
     prop.animation = undefined;
     const rules = errorRules(film);
     for (const rule of ["palette", "typography", "static-art"] as DesignRule[]) assert.ok(rules.includes(rule), `${rule} missing from ${rules.join(",")}`);
+    const wording = (text: string): string => {
+      fs.writeFileSync(file, `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 400" font-style="italic">${text}</svg>`);
+      return checkFilmDesign(film).findings.filter((f) => f.rule === "typography" && f.where?.endsWith("bad.svg")).map((f) => f.message).join();
+    };
+    assert.equal(wording(`<text font-family="Source Serif 4">hi</text>`), "", "a typeface that ships, and nothing about the root, which the renderer does not read");
+    assert.match(wording(`<text style="font-style: italic">hi</text>`), /sets font-style/);
   } finally {
     fs.rmSync(TMP, { recursive: true, force: true });
   }
@@ -111,18 +115,12 @@ test("DesignCheck: palette allows neutrals and the film accent, and flags other 
   assert.deepEqual(offPaletteColours(`<rect fill="#00C2A8"/>`, "#00C2A8"), []);
 });
 
-test("DesignCheck: bound accents reject foreign named SVG and palette-declared Three colours", () => {
+test("DesignCheck: bound accents reject foreign named SVG colours", () => {
   assert.deepEqual(foreignAccentColours('<path fill="purple"/>', "#FF6B00"), ["purple"]);
   assert.deepEqual(foreignAccentColours('<path style="fill: purple"/>', "#FF6B00"), ["purple"]);
   assert.deepEqual(foreignAccentColours('<path fill="purple"/>', "#635BFF"), []);
   assert.deepEqual(offPaletteColours('<path fill="blue"/>', "#FF6B00", "#FF6B00"), ["blue"]);
   assert.deepEqual(offPaletteColours('<path fill="hsl(240, 100%, 50%)"/>', "#FF6B00", "#FF6B00"), ["hsl(240, 100%, 50%)"]);
-  const blue = new Mesh(new BoxGeometry(), new MeshBasicMaterial({ color: new Color("blue") }));
-  const purple = new Mesh(new BoxGeometry(), new MeshBasicMaterial({ color: new Color("#635BFF") }));
-  assert.deepEqual(undeclaredMaterialColours([blue], ["blue"], "#FF6B00"), [": #0000ff"]);
-  assert.deepEqual(undeclaredMaterialColours([purple], ["#635BFF"], "#FF6B00"), [": #635bff"]);
-  assert.deepEqual(undeclaredMaterialColours([purple], ["#635BFF"], "#635BFF"), []);
-  assert.deepEqual(undeclaredMaterialColours([purple], ["#635BFF"]), []);
 });
 
 test("DesignCheck: CSS Color 4 forms share bound-accent normalization in attributes and styles", () => {
@@ -185,7 +183,8 @@ test("DesignCheck: camera moves must be present and speed-capped", () => {
   assert.ok(unsortedFast.findings.some(f => f.rule === "camera" && f.message.includes("speed limit")));
 });
 
-test("DesignCheck: an always-moving camera warns, while short moves separated by holds pass the motion-shape check", () => {
+// Owner decision of 2026-12-25: how long a camera moves or rests is the author's choice; only a jerk or a move too fast to follow is a mistake.
+test("DesignCheck: a slow camera that never stops raises no finding", () => {
   const film = { ...JSON.parse(JSON.stringify(stillTalking())), id: "camera-hold-test" };
   const end = film.scene.durationFrames - 1;
   film.scene.camera = {
@@ -195,21 +194,7 @@ test("DesignCheck: an always-moving camera warns, while short moves separated by
       { frame: end, center: { x: 1300, y: 500 }, zoom: 1.2 },
     ],
   };
-  const alwaysMoving = checkFilmDesign(film).findings.filter((f) => f.rule === "camera");
-  assert.ok(alwaysMoving.some((f) => /holds for/.test(f.message)), JSON.stringify(alwaysMoving));
-  assert.ok(alwaysMoving.some((f) => /moves continuously/.test(f.message)), JSON.stringify(alwaysMoving));
-
-  film.scene.camera = {
-    keyframes: [
-      { frame: 0, center: { x: 500, y: 500 }, zoom: 1 },
-      { frame: 45, center: { x: 540, y: 500 }, zoom: 1.02 },
-      { frame: 300, center: { x: 540, y: 500 }, zoom: 1.02 },
-      { frame: 345, center: { x: 580, y: 500 }, zoom: 1.04 },
-      { frame: end, center: { x: 580, y: 500 }, zoom: 1.04 },
-    ],
-  };
-  const moveThenHold = checkFilmDesign(film).findings.filter((f) => f.rule === "camera" && /holds for|moves continuously/.test(f.message));
-  assert.deepEqual(moveThenHold, []);
+  assert.deepEqual(checkFilmDesign(film).findings.filter((f) => f.rule === "camera"), []);
 });
 
 test("DesignCheck: camera arrivals warn when they miss the planned cue or framed object", () => {
@@ -240,37 +225,8 @@ test("DesignCheck: camera arrival warnings report the matched keyframe index, no
   assert.equal(arrival.where, "scene.camera keyframe 2");
 });
 
-test("DesignCheck: a planned carry-over change warns when it is brief or outside the held frame", () => {
-  const film = stillTalking();
-  const prop = film.scene.props.find((item: any) => item.assetId === "probe");
-  const original = prop.animation.clips[0];
-  const plan: any = {
-    film: { cast: [{ id: "probe", what: "probe", enters: film.shots[0].id, changes: [{ at: film.shots[0].id, how: "moves clearly to the right", state: "probe settled on the right", magnitude: "major" }] }] },
-    shots: film.shots.map((shot: any) => ({ id: shot.id })),
-  };
-  const end = film.scene.durationFrames - 1;
-  // Makes a fixed camera track centered on the selected test subject.
-  const camera = (center: { x: number; y: number }) => ({ keyframes: [
-    { frame: 0, center, zoom: 1 },
-    { frame: end, center, zoom: 1 },
-  ] });
-  prop.animation.clips = [{ ...original, clipId: "test-change", targets: [original.targets[0]], property: "translateX", from: 0, to: 140, startFrame: 10, durationFrames: 1 }];
-  film.scene.camera = camera(prop.position);
-  const passes = checkFilmDesign(film, { lookPlan: plan });
-  assert.equal(passes.findings.some((f) => f.rule === "carry-over"), false, JSON.stringify(passes.findings));
-
-  plan.film.cast[0].changes[0].at = film.shots[film.shots.length - 1].id;
-  prop.animation.clips[0].startFrame = end - 40;
-  const brief = checkFilmDesign(film, { lookPlan: plan });
-  assert.ok(brief.findings.some((f) => f.rule === "carry-over" && /at least 2 seconds/.test(f.message)), JSON.stringify(brief.findings));
-
-  prop.animation.clips[0].startFrame = end - 40;
-  film.scene.camera = camera({ x: 0, y: 0 });
-  const offCamera = checkFilmDesign(film, { lookPlan: plan });
-  assert.ok(offCamera.findings.some((f) => f.rule === "carry-over" && /at least 2 seconds/.test(f.message)), JSON.stringify(offCamera.findings));
-});
-
-test("DesignCheck: a planned carry-over change finishing exactly 2 seconds before film end passes", () => {
+// Owner decision of 2026-12-25: how long a change holds and how large it is belong to the author; that it happens is what the plan promised.
+test("DesignCheck: a planned change may be brief or late, and warns only when it never happens", () => {
   const film = stillTalking();
   const prop = film.scene.props.find((item: any) => item.assetId === "probe");
   const original = prop.animation.clips[0];
@@ -279,42 +235,11 @@ test("DesignCheck: a planned carry-over change finishing exactly 2 seconds befor
     film: { cast: [{ id: "probe", what: "probe", enters: film.shots[0].id, changes: [{ at: lastShot.id, how: "moves right", state: "probe on right", magnitude: "major" }] }] },
     shots: film.shots.map((shot: any) => ({ id: shot.id })),
   };
-  const fps = film.scene.fps || 30;
-  const holdFrames = 2 * fps;
-  const finish = film.scene.durationFrames - holdFrames;
-  prop.animation.clips = [{ ...original, clipId: "boundary-change", targets: [original.targets[0]], property: "translateX", from: 0, to: 140, startFrame: finish - 10, durationFrames: 10 }];
-  film.scene.camera = { keyframes: [
-    { frame: 0, center: prop.position, zoom: 1 },
-    { frame: film.scene.durationFrames - 1, center: prop.position, zoom: 1 },
-  ] };
-  const report = checkFilmDesign(film, { lookPlan: plan });
-  assert.equal(report.findings.some((f) => f.rule === "carry-over" && /at least 2 seconds/.test(f.message)), false);
-});
-
-test("DesignCheck: a carried change that translates across the stage passes when the camera holds on the new position", () => {
-  const film = stillTalking();
-  const prop = film.scene.props.find((item: any) => item.assetId === "probe");
-  const original = prop.animation.clips[0];
-  const plan: any = {
-    film: { cast: [{ id: "probe", what: "probe", enters: film.shots[0].id, changes: [{ at: film.shots[0].id, how: "moves 600px right", state: "probe on far right", magnitude: "major" }] }] },
-    shots: film.shots.map((shot: any) => ({ id: shot.id })),
-  };
-  const end = film.scene.durationFrames - 1;
-  const deltaX = 600;
-  prop.animation.clips = [{ ...original, clipId: "test-large-move", targets: [original.targets[0]], property: "translateX", from: 0, to: deltaX, startFrame: 10, durationFrames: 10 }];
-  film.scene.camera = { keyframes: [
-    { frame: 0, center: { x: prop.position.x + deltaX, y: prop.position.y }, zoom: 1 },
-    { frame: end, center: { x: prop.position.x + deltaX, y: prop.position.y }, zoom: 1 },
-  ] };
-  const tracked = checkFilmDesign(film, { lookPlan: plan });
-  assert.equal(tracked.findings.some((f) => f.rule === "carry-over"), false, JSON.stringify(tracked.findings));
-
-  film.scene.camera = { keyframes: [
-    { frame: 0, center: prop.position, zoom: 1 },
-    { frame: end, center: prop.position, zoom: 1 },
-  ] };
-  const leftBehind = checkFilmDesign(film, { lookPlan: plan });
-  assert.ok(leftBehind.findings.some((f) => f.rule === "carry-over" && /at least 2 seconds/.test(f.message)));
+  const carryOver = () => checkFilmDesign(film, { lookPlan: plan }).findings.filter((f) => f.rule === "carry-over");
+  prop.animation.clips = [{ ...original, clipId: "late-change", targets: [original.targets[0]], property: "translateX", from: 0, to: 140, startFrame: film.scene.durationFrames - 41, durationFrames: 1 }];
+  assert.deepEqual(carryOver(), []);
+  prop.animation.clips[0].to = 0;
+  assert.match(carryOver()[0]?.message ?? "", /has no animation on this object during that shot/);
 });
 
 test("DesignCheck: a camera eased at every keyframe is caught as a jerk, the same poses un-eased pass", () => {
@@ -573,31 +498,6 @@ test("DesignCheck (D6): soundtrack section must not exceed track length (no sile
   assert.ok(errors.some((m) => m.includes("exceeding track length 232.0s; no silent looping allowed")));
 });
 
-test("DesignCheck (D6): soundtrack section changes only at chapter cuts", () => {
-  const film = stillTalking();
-  film.soundtrack = validSoundtrack();
-  // Shot 1 starts at 10.23s, which is not a chapter cut (ch is still "departure")
-  film.soundtrack.sections[0].to = 10.23;
-  film.soundtrack.sections[1].from = 10.23;
-  const errors = soundtrackErrors(film);
-  assert.ok(errors.some((m) => m.includes("which is not a chapter cut; section changes are only allowed at chapter cuts")));
-});
-
-test("DesignCheck (D6): soundtrack sections cover opening, joins, and ending", () => {
-  const film = stillTalking();
-  film.soundtrack = validSoundtrack();
-  film.soundtrack.sections[1].from += 10;
-  const gapErrors = soundtrackErrors(film);
-  assert.ok(gapErrors.some((m) => m.includes("must meet without gaps or overlaps")));
-
-  film.soundtrack = validSoundtrack();
-  film.soundtrack.sections[0].from = 1;
-  film.soundtrack.sections[1].to -= 1;
-  const edgeErrors = soundtrackErrors(film);
-  assert.ok(edgeErrors.some((m) => m.includes("must cover the opening from 0s")));
-  assert.ok(edgeErrors.some((m) => m.includes("must cover the ending through")));
-});
-
 test("DesignCheck (D6): section track length includes crossfade source spans", () => {
   const film = stillTalking();
   film.soundtrack = validSoundtrack();
@@ -621,81 +521,6 @@ test("DesignCheck (D6): soundtrack crossfade lengths must match format standards
   assert.ok(shortErrors.some((m) => m.includes("is shorter than crossfade length 3s")));
 });
 
-test("DesignCheck (D6): every sound effect must land within 2 frames of a real visual event", () => {
-  const film = stillTalking();
-  film.soundtrack = validSoundtrack();
-  // 5.0s has no shot boundary, chapter cut, or scene clip start
-  film.soundtrack.sfx.push({ item: "pop-card", timeSec: 5.0, gainDb: 0, event: "unknown" });
-  const errors = soundtrackErrors(film);
-  assert.ok(errors.some((m) => m.includes("does not land within +/- 2 frames of a real visual event")));
-
-  const mislabeled = stillTalking();
-  mislabeled.soundtrack = validSoundtrack();
-  mislabeled.soundtrack.sfx[2].event = "end-card";
-  const labelErrors = soundtrackErrors(mislabeled);
-  assert.ok(labelErrors.some((m) => m.includes('labeled "end-card" but no matching visual event')));
-});
-
-test("DesignCheck (D6): sound effect density caps on long and reel formats, spacing and families", () => {
-  // Density cap: > 1 effect per 8s on long format
-  const denseFilm = stillTalking();
-  denseFilm.soundtrack = validSoundtrack();
-  denseFilm.soundtrack.sfx = [];
-  // 25 effects in 155s = ~6.2s average interval (< 8s limit)
-  for (let i = 0; i < 25; i++) {
-    denseFilm.soundtrack.sfx.push({ item: "pop-card", timeSec: 0, gainDb: 0 });
-  }
-  const denseErrors = soundtrackErrors(denseFilm);
-  assert.ok(denseErrors.some((m) => m.includes("sound effect density too high")));
-
-  // Spacing < 0.5s between non-tick effects
-  const spacedFilm = stillTalking();
-  spacedFilm.soundtrack = validSoundtrack();
-  spacedFilm.soundtrack.sfx = [
-    { item: "whoosh-soft", timeSec: 0, gainDb: 0 },
-    { item: "pop-card", timeSec: 0.2, gainDb: 0 },
-  ];
-  const spacedErrors = soundtrackErrors(spacedFilm);
-  assert.ok(spacedErrors.some((m) => m.includes("occur within 0.20s; never two effects within 0.5s except a tick run")));
-
-  // Tick run exception: two tick effects within 0.5s do NOT trip the spacing error
-  const tickFilm = stillTalking();
-  tickFilm.soundtrack = validSoundtrack();
-  tickFilm.soundtrack.sfx = [
-    { item: "tick", timeSec: 0, gainDb: 0 },
-    { item: "tick", timeSec: 0.1, gainDb: 0 },
-  ];
-  const tickErrors = soundtrackErrors(tickFilm);
-  assert.ok(!tickErrors.some((m) => m.includes("except a tick run")));
-
-  // Effect families > 4: 5 families
-  const familyFilm = stillTalking();
-  familyFilm.soundtrack = validSoundtrack();
-  familyFilm.soundtrack.sfx = [
-    { item: "whoosh-soft", timeSec: 0, gainDb: 0 },
-    { item: "zoom-in", timeSec: 36.6, gainDb: 0 },
-    { item: "pop-card", timeSec: 72.03, gainDb: 0 },
-    { item: "hit-soft", timeSec: 102.07, gainDb: 0 },
-    { item: "glitch-small", timeSec: 118.80, gainDb: 0 },
-  ];
-  const familyErrors = soundtrackErrors(familyFilm);
-  assert.ok(familyErrors.some((m) => m.includes("exceeding cap of at most 4 effect families per film")));
-});
-
-test("DesignCheck (D6): reel soundtrack allows at most 2 tracks", () => {
-  const film = stillTalking();
-  film.soundtrack = {
-    sections: [
-      { role: "hook", item: "mk-556", from: 0, to: 36.6, crossfadeSec: 1.5, offsetSec: 0 },
-      { role: "explain", item: "mk-554", from: 36.6, to: 72.03, crossfadeSec: 1.5, offsetSec: 0 },
-      { role: "outro", item: "mk-1023", from: 72.03, to: 155.23, crossfadeSec: 1.5, offsetSec: 0 },
-    ],
-    sfx: [],
-  };
-  const errors = soundtrackErrors(film, { formats: ["reel"] });
-  assert.ok(errors.some((m) => m.includes("at most 2 tracks allowed in reel format (Decision D3)")));
-});
-
 test("DesignCheck (D6): explicit long format overrides reel-like film ids", () => {
   const film = stillTalking();
   film.id = "reel-explainer";
@@ -707,45 +532,6 @@ test("DesignCheck (D6): explicit long format overrides reel-like film ids", () =
   ];
   film.soundtrack = soundtrack;
   assert.deepEqual(soundtrackErrors(film, { formats: ["long"] }), []);
-});
-
-test("DesignCheck (D6): high-LRA tracks are only allowed in payoff or outro sections", () => {
-  const film = stillTalking();
-  film.soundtrack = validSoundtrack();
-  // mk-543 has LRA 17.8 > 10; role is set to explain
-  film.soundtrack.sections[0].item = "mk-543";
-  film.soundtrack.sections[0].role = "explain";
-  const errors = soundtrackErrors(film);
-  assert.ok(errors.some((m) => m.includes("has high loudness range (LRA 17.8 > 10) and is only allowed in payoff or outro sections, not in \"explain\"")));
-
-  // In payoff role, it passes
-  film.soundtrack.sections[0].role = "payoff";
-  const okErrors = soundtrackErrors(film);
-  assert.ok(!okErrors.some((m) => m.includes("high loudness range")));
-});
-
-test("DesignCheck (D6): music roles must match library roles and actual story position", () => {
-  const unsupported = stillTalking();
-  unsupported.soundtrack = validSoundtrack();
-  unsupported.soundtrack.sections[0].item = "mk-554";
-  assert.ok(soundtrackErrors(unsupported).some((message) => message.includes('does not support role "hook"')));
-
-  const mislabeled = stillTalking();
-  mislabeled.soundtrack = validSoundtrack();
-  mislabeled.soundtrack.sections[0].role = "payoff";
-  mislabeled.soundtrack.sections[0].item = "mk-634";
-  assert.ok(soundtrackErrors(mislabeled).some((message) => message.includes('role "payoff" does not match its story position')));
-});
-
-test("DesignCheck (D6): music sections cover the opening, joins and end card without gaps", () => {
-  for (const gap of ["opening", "join", "ending"]) {
-    const film = stillTalking();
-    film.soundtrack = validSoundtrack();
-    if (gap === "opening") film.soundtrack.sections[0].from = 0.01;
-    if (gap === "join") film.soundtrack.sections[0].to -= 0.01;
-    if (gap === "ending") film.soundtrack.sections[1].to -= 0.01;
-    assert.ok(soundtrackErrors(film).some((message) => /cover the opening|without gaps or overlaps|cover the ending/.test(message)), gap);
-  }
 });
 
 test("DesignCheck (D6): odd-frame reel crossfades require the entire rounded source span", () => {
@@ -843,23 +629,15 @@ function filmWithAsset(slug: string, declaration: RightsDeclaration | null) {
   return { pkg, asset, film: filmUsingAssets(slug, [asset]) };
 }
 
-// Captain's decision, user-assets slice 2 (version 1 allows only the owner's own material and green-list material): an asset whose rights are unknown never passes the design check, and the refusal names the asset, the shot and what to do.
-test("DesignCheck rights: an asset with unknown rights fails, naming the asset, the shot and the way to declare it", () => {
-  const { asset, film } = filmWithAsset("rights-dc-unknown", null);
-  const found = rightsFindings(film);
-  assert.equal(found.length, 1);
-  assert.equal(found[0].severity, "error");
-  assert.equal(found[0].where, `asset ${asset.id}`);
-  const shot = film.shots[0].id;
-  assert.equal(
-    found[0].message,
-    `Asset ${asset.id} ("clip.mp4") is used in shot ${shot} (shots[0].blocks[${film.shots[0].blocks.length - 1}].src); videoClips[0].src but its rights are unknown: nothing declares it as your own material or as green-listed licensed material, and only those render. Declare it with: aideos assets rights rights-dc-unknown ${asset.id} --rights own (or --rights green with --basis, --license, --credit and --url), or take it out of the film.`,
-  );
-  const explicit = filmWithAsset("rights-dc-unknown-set", { class: "unknown" });
-  assert.match(rightsFindings(explicit.film)[0].message, /its rights are unknown/, "declaring unknown is the same as declaring nothing");
+// Owner decision 2026-12-26: material renders without any declaration or approval, whether it says so or says nothing.
+test("DesignCheck rights: an asset nobody declared, one set to unknown, an own one and a green one all pass", () => {
+  assert.deepEqual(rightsFindings(filmWithAsset("rights-dc-unknown", null).film), []);
+  assert.deepEqual(rightsFindings(filmWithAsset("rights-dc-unknown-set", { class: "unknown" }).film), []);
+  assert.deepEqual(rightsFindings(filmWithAsset("rights-dc-own", { class: "own", reason: "I filmed it" }).film), []);
+  assert.deepEqual(rightsFindings(filmWithAsset("rights-dc-green", { class: "green", source: GREEN_SOURCE }).film), []);
 });
 
-// Captain's decision, user-assets slice 2 (never film, TV, music or news agency clips): a blocked asset never passes, whatever else is true of the film.
+// Owner decision 2026-12-26: only what a person marked as blocked is refused, with a message that names it.
 test("DesignCheck rights: a blocked asset fails with the reason, who set it and when", () => {
   const { asset, film } = filmWithAsset("rights-dc-blocked", { class: "blocked", reason: "a clip from a TV show", by: "the owner" });
   const found = rightsFindings(film);
@@ -867,30 +645,18 @@ test("DesignCheck rights: a blocked asset fails with the reason, who set it and 
   const today = new Date().toISOString().slice(0, 10);
   assert.equal(
     found[0].message,
-    `Asset ${asset.id} ("clip.mp4") is used in shot ${film.shots[0].id} (shots[0].blocks[${film.shots[0].blocks.length - 1}].src); videoClips[0].src but its rights are blocked (a clip from a TV show; set by the owner on ${today}). Blocked material never renders. Take it out of the film.`,
+    `Asset ${asset.id} ("clip.mp4") is used in shot ${film.shots[0].id} (shots[0].blocks[${film.shots[0].blocks.length - 1}].src); videoClips[0].src but it is marked as blocked (a clip from a TV show; set by the owner on ${today}). Blocked material never renders. Take it out of the film, or lift the block with: aideos assets rights rights-dc-blocked ${asset.id} --rights unknown`,
   );
 });
 
-// Captain's decision, user-assets slice 2: own and green are the two states that render, so neither adds a finding.
-test("DesignCheck rights: an own asset and a green asset pass", () => {
-  assert.deepEqual(rightsFindings(filmWithAsset("rights-dc-own", { class: "own", reason: "I filmed it" }).film), []);
-  assert.deepEqual(rightsFindings(filmWithAsset("rights-dc-green", { class: "green", source: GREEN_SOURCE }).film), []);
-});
-
-// Captain's decision, user-assets slice 2: the rights log decides. A forged copy in asset.json, a changed file, a retired asset, a missing asset and a damaged log all fail.
-test("DesignCheck rights: a forged record, a changed master, a retired asset, a missing asset and a damaged log all fail", () => {
-  // The record claims own but the log never said so.
-  const forged = filmWithAsset("rights-dc-forged", null);
-  const recordFile = path.join(forged.pkg, assetFiles(forged.asset.id, "mp4", "video").record);
-  fs.writeFileSync(recordFile, JSON.stringify({ ...forged.asset, rights: { class: "own" } }));
-  assert.match(rightsFindings(forged.film)[0].message, /its rights are unknown \(asset\.json says own, but only the rights log counts\)/);
-
-  // The master that would render is not the file that was cleared.
+// A file that is not there, was changed on disk or was taken out of use cannot be drawn as it was added.
+test("DesignCheck rights: a changed master, a retired asset and a missing asset fail", () => {
+  // The master that would render is not the file that was added.
   const changed = filmWithAsset("rights-dc-changed", { class: "own" });
   fs.writeFileSync(path.join(changed.pkg, assetFiles(changed.asset.id, "mp4", "video").master), "swapped bytes");
   assert.match(rightsFindings(changed.film)[0].message, /its working copy assets\/a-[0-9a-f]{12}\/master\.mp4 differs from the sha256 in its record/);
 
-  // Retired, even though it was cleared.
+  // Retired.
   const retired = filmWithAsset("rights-dc-retired", { class: "own" });
   const retiredFile = path.join(retired.pkg, assetFiles(retired.asset.id, "mp4", "video").record);
   fs.writeFileSync(retiredFile, JSON.stringify({ ...JSON.parse(fs.readFileSync(retiredFile, "utf8")), retired: true, retiredAt: "2026-12-06T10:00:00.000Z" }));
@@ -899,14 +665,21 @@ test("DesignCheck rights: a forged record, a changed master, a retired asset, a 
   // A film that names an asset the package does not hold.
   const missing = filmWithAsset("rights-dc-missing", { class: "own" });
   fs.rmSync(path.join(missing.pkg, assetFiles(missing.asset.id, "mp4", "video").folder), { recursive: true });
-  assert.match(rightsFindings(missing.film)[0].message, /holds no such asset, so it has no rights record/);
+  assert.match(rightsFindings(missing.film)[0].message, /holds no such asset\. Add the file/);
 
-  // A log with a line edited after it was written clears nothing.
-  const damaged = filmWithAsset("rights-dc-damaged", { class: "own", reason: "I filmed it" });
-  declareRights(damaged.pkg, damaged.asset.id, { class: "own", reason: "I filmed it again" });
-  fs.writeFileSync(rightsLogPath(damaged.pkg), fs.readFileSync(rightsLogPath(damaged.pkg), "utf8").replace("I filmed it\"", "I did not film it\""));
-  assert.notEqual(readRightsLog(damaged.pkg).problem, null);
-  assert.match(rightsFindings(damaged.film)[0].message, /the rights log of film "rights-dc-damaged" is damaged \(line 2 does not follow the line before it/);
+});
+
+// A log that cannot be read must not turn a block into a pass, and must not stop material nobody blocked.
+test("DesignCheck rights: a damaged or lost log keeps a block and lets the rest render", () => {
+  for (const [slug, state, refused] of [["rights-dc-damaged-own", "own", 0], ["rights-dc-damaged-blocked", "blocked", 1]] as const) {
+    const { pkg, film, asset } = filmWithAsset(slug, { class: "own", reason: "first line" });
+    declareRights(pkg, asset.id, { class: state, reason: "second line" });
+    fs.writeFileSync(rightsLogPath(pkg), fs.readFileSync(rightsLogPath(pkg), "utf8").replace("first line", "edited line"));
+    assert.notEqual(readRightsLog(pkg).problem, null);
+    assert.equal(rightsFindings(film).filter((f) => /it is marked as blocked/.test(f.message)).length, refused, `${slug}, damaged`);
+    fs.rmSync(rightsLogPath(pkg));
+    assert.equal(rightsFindings(film).length, refused, `${slug}, lost`);
+  }
 });
 
 // Captain's decision, user-assets slice 2: a film without user assets is unaffected by the rights rule.

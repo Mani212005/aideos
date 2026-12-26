@@ -265,7 +265,7 @@ export async function renderCinemaFilm(options: CinemaRenderOptions): Promise<Ci
   }
 
   const evidencePath = path.join(outDir, options.evidenceName ?? (mp4Name.replace(/\.mp4$/i, "") === manifest.id ? "cinema-evidence.json" : `${mp4Name.replace(/\.mp4$/i, "")}.cinema-evidence.json`));
-  const { evidence } = writeCinemaEvidence({
+  const evidence = writeCinemaEvidence({
     mp4Path,
     width,
     height,
@@ -275,6 +275,7 @@ export async function renderCinemaFilm(options: CinemaRenderOptions): Promise<Ci
     hudCheck,
     audioMetrics,
     renderMetrics,
+    atlasBackend: atlas.backend,
   });
 
   return {

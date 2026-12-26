@@ -3,7 +3,8 @@
  * serves the confined toolset statelessly, one server and transport per request, and needs no token: it answers only a
  * process on this machine (a loopback peer, or the studio's own address when it binds a network interface) that sends no
  * browser Origin and no proxy forwarding headers. That is the trust boundary the local studio's other writes already have,
- * and its URL never changes, so an agent's MCP config never goes stale. A hosted deployment refuses it.
+ * and its URL never changes, so an agent's MCP config never goes stale. A hosted deployment refuses it. With ?film=<id> it
+ * is the endpoint of that film's chat: the chat's tools, and no call that names another film.
  * Inputs and outputs: an HTTP request with an MCP JSON-RPC body -> the MCP response, and one activity line per tool call
  * for the running task.
  * Used by: editor/vite.config.ts, backend/agentRun/agentRun.test.ts.
@@ -11,6 +12,7 @@
 
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
+import { createChatMcpServer, FILM_ARGUMENTS } from "../mcp/chatTools";
 import { createMcpServer } from "../mcp/server";
 import { hasProxyForwardingHeaders, isLoopbackIp } from "../studioApiGuard";
 import type { AgentRunner } from "./runner";
@@ -33,6 +35,18 @@ export function describeToolCall(body: unknown): string | null {
   const args = b.params.arguments ?? {};
   const target = [args.path, args.filmId, args.film, args.slug, args.title].find((v) => typeof v === "string");
   return `${b.params.name.replace(/^aideos_/, "")}${target ? ` ${String(target).slice(0, 120)}` : ""}`;
+}
+
+// The film a tool call names when it is not the one its chat is about, or null.
+function otherFilm(body: unknown, film: string): string | null {
+  const call = body as { method?: string; params?: { arguments?: Record<string, unknown> } } | null;
+  if (call?.method !== "tools/call") return null;
+  const args = call.params?.arguments ?? {};
+  // Every one of them, also those the tool does not know: a tool reads the one it wants.
+  const named = FILM_ARGUMENTS.filter((name) => args[name] !== undefined).map((name) => args[name]);
+  if (named.length === 0) return "no film";
+  const other = named.find((one) => one !== film);
+  return other === undefined ? null : String(other);
 }
 
 // Writes a JSON error reply.
@@ -81,7 +95,12 @@ export async function handleMcpRequest(req: IncomingMessage, res: ServerResponse
   }
   const call = describeToolCall(body);
   if (call) runner.recordToolCall(call);
-  const server = createMcpServer({ remote: true });
+  const film = new URL(req.url ?? "", "http://localhost").searchParams.get("film");
+  // Several calls in one request would hide the later ones from the check below.
+  if (film && Array.isArray(body)) return refuse(res, 400, "send one call per request");
+  const other = film ? otherFilm(body, film) : null;
+  if (other) return refuse(res, 403, `this chat is about the film "${film}" and may not touch "${other}"`);
+  const server = film ? createChatMcpServer(film) : createMcpServer({ remote: true });
   const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
   res.on("close", () => {
     void transport.close();

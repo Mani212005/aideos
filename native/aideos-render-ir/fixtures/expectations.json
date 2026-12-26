@@ -277,6 +277,27 @@
         }
       ]
     },
+    "invalid/stage3d-characters-removed.json": {
+      "kind": "invalid_document",
+      "issues": [
+        {
+          "code": "characters_removed",
+          "path": "/stage/1/drawables/0/material/kind"
+        },
+        {
+          "code": "characters_removed",
+          "path": "/stage/1/drawables/0/dots/material/kind"
+        },
+        {
+          "code": "characters_removed",
+          "path": "/stage/1/faceTextures"
+        },
+        {
+          "code": "characters_removed",
+          "path": "/stage/1/facePrograms"
+        }
+      ]
+    },
     "invalid/stage3d-dots.json": {
       "kind": "invalid_document",
       "issues": [
@@ -379,20 +400,12 @@
           "path": "/stage/1/channels/2"
         },
         {
-          "code": "unknown_texture",
-          "path": "/stage/1/drawables/0/material/texture"
-        },
-        {
           "code": "unknown_part",
           "path": "/stage/1/drawables/1/part"
         },
         {
           "code": "duplicate_stage3d_id",
           "path": "/stage/1/drawables/2/id"
-        },
-        {
-          "code": "unknown_program",
-          "path": "/stage/1/faceTextures/0/programs/2"
         }
       ]
     },
@@ -410,10 +423,6 @@
         {
           "code": "value_out_of_range",
           "path": "/stage/1/channels/0/scale/2"
-        },
-        {
-          "code": "sample_count_mismatch",
-          "path": "/stage/1/faceTextures/0/programs"
         },
         {
           "code": "value_out_of_range",

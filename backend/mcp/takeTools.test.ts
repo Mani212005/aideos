@@ -91,9 +91,8 @@ test("an agent hands over two tries of a clip with prompt, tool, model and seed,
   await withClient(async (call) => {
     const first = await call("aideos_add_clip", { filmId: id, shot: "hook-1", file: one, prompt: "try one prompt", tool: "codex-video", model: "vm-1", seed: 9, sha256: oneSha });
     assert.equal(first.isError, false, first.text);
-    const firstBody = JSON.parse(first.text) as { created: boolean; pinned: boolean; take: { take: number; sha256: string; prompt: string; tool: string; model: string; seed: string; assetId: string }; rights: string; rightsNotice: string | null };
+    const firstBody = JSON.parse(first.text) as { created: boolean; pinned: boolean; take: { take: number; sha256: string; prompt: string; tool: string; model: string; seed: string; assetId: string }; rights: string };
     assert.deepEqual([firstBody.created, firstBody.pinned, firstBody.take.take, firstBody.take.sha256, firstBody.take.prompt, firstBody.take.tool, firstBody.take.model, firstBody.take.seed, firstBody.rights], [true, false, 1, oneSha, "try one prompt", "codex-video", "vm-1", "9", "unknown"]);
-    assert.match(firstBody.rightsNotice ?? "", new RegExp(`aideos assets rights ${id} ${firstBody.take.assetId} --rights own`), "the agent is told the owner still has to declare rights");
 
     const second = JSON.parse((await call("aideos_add_clip", { filmId: id, shot: "hook-1", file: two, prompt: "try two prompt", tool: "codex-video" })).text) as { take: { take: number } };
     assert.equal(second.take.take, 2, "a second try is take 2");
@@ -105,7 +104,6 @@ test("an agent hands over two tries of a clip with prompt, tool, model and seed,
 
     const pinned = await call("aideos_pin_take", { filmId: id, shot: "hook-1", take: 2 });
     assert.equal(pinned.isError, false, pinned.text);
-    assert.match((JSON.parse(pinned.text) as { rightsNotice: string | null }).rightsNotice ?? "", /--rights own/, "pinning still tells the agent rights are undeclared");
     const after = JSON.parse((await call("aideos_list_takes", { filmId: id })).text) as { shots: Array<{ pinnedTake: number | null; takes: Array<{ assetId: string }> }> };
     assert.equal(after.shots[0].pinnedTake, 2);
     assert.deepEqual(insetSources(id, "hook-1"), [`videos/${id}/assets/${after.shots[0].takes[1].assetId}/master.mp4`]);

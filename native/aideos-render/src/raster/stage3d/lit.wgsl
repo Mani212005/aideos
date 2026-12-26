@@ -1,4 +1,4 @@
-// File Description: The lit look's shaders (Render IR `/13`), compiled appended to stage.wgsl so they reuse its bindings 0 to 2 (materials, shader data, the light direction) and its texel, face and sRGB helpers: a depth-only shadow pass from the directional light, the lit cel triangles (the toon ramp with soft shadowed direct light, ACES filmic tone mapping) and the backdrop shadow catcher.
+// File Description: The lit look's shaders (Render IR `/13`), compiled appended to stage.wgsl so they reuse its bindings 0 to 2 (materials, shader data, the light direction) and its sRGB helper: a depth-only shadow pass from the directional light, the lit cel triangles (the toon ramp with soft shadowed direct light, ACES filmic tone mapping) and the backdrop shadow catcher.
 // Inputs and outputs: world-positioned triangles, the light frame uniform and the shadow map -> shadow depths; lit premultiplied RGBA8 stage fragments; translucent black backdrop shadow fragments.
 // Used by: the stage3d wgpu backend's lit passes (lit.rs).
 
@@ -92,7 +92,7 @@ struct LitOut {
     @location(2) @interpolate(linear, center) world: vec3<f32>,
 }
 
-// Forwards snapped clip coordinates, the normal or UV and the world position.
+// Forwards snapped clip coordinates, the normal and the world position.
 @vertex
 fn lit_vertex(
     @location(0) position: vec3<f32>,
@@ -103,14 +103,14 @@ fn lit_vertex(
     return LitOut(vec4<f32>(position, 1.0), surface_value, material, world);
 }
 
-// Shades flat and ink, the toon ramp under the soft shadowed light, or a painted face, then tone maps and encodes.
+// Shades flat and ink or the toon ramp under the soft shadowed light, then tone maps and encodes.
 @fragment
 fn lit_fragment(input: LitOut) -> @location(0) vec4<f32> {
     let material = materials[input.material];
     var color: vec3<f32>;
     if material.kind == 0u {
         color = decode_rgba(material.data);
-    } else if material.kind == 1u {
+    } else {
         let length_n = max(length(input.surface_value), 1e-12);
         let normal = input.surface_value / length_n;
         let cosine = dot(normal, light_dir.xyz);
@@ -120,8 +120,6 @@ fn lit_fragment(input: LitOut) -> @location(0) vec4<f32> {
         let shade = 1.0 - lit.direct.w * (1.0 - visibility(input.world, normal));
         // BRDF_Lambert as the cel look: diffuse / PI times the ramp-lit directional light, now shadowed, plus the ambient light.
         color = material.tint.rgb * (ramp * shade * lit.direct.rgb + lit.ambient.rgb) / PI;
-    } else {
-        color = face_rgb(material, input.surface_value.xy);
     }
     return vec4(encode_srgb(aces_filmic(color)), 1.0);
 }

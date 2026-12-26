@@ -9,7 +9,6 @@
  */
 
 import { storyRanges } from "../stageTimeline";
-import { HOUSE_PACE } from "../../src/dl/pacingProfile";
 import type { Loudness, Silence } from "./media";
 import type { RenderFacts } from "./renderFacts";
 import type { FilmFacts } from "./source";
@@ -24,7 +23,6 @@ import {
   isSentenceEndingWord,
   normalizeWord,
   pauses,
-  phraseFrame,
   sentenceSpansFromWords,
   shareNearWordStarts,
   spokenNumbers,
@@ -34,7 +32,7 @@ import {
 } from "./speech";
 import type { MusicUnderVoice } from "./music";
 import type { NarrationCheckStatus } from "../narrationCheckStatus";
-import { THRESHOLDS as T, type PacingProfileName, type StageProfileName } from "./thresholds";
+import { THRESHOLDS as T, type PacingProfileName } from "./thresholds";
 import { DELIVERY_CONFIG } from "../../src/dl/delivery";
 import { productionCaptionsOff, type FilmDirection, type ProductionControls } from "../../src/dl/productionControls";
 import type { CriterionKey, CriterionResult, Evidence, VideoFacts } from "./types";
@@ -61,8 +59,6 @@ export interface ReviewInputs {
   productionVerified?: boolean;
   /** Opt-in narration pace window; honoured on reel reviews only, the default window applies otherwise. */
   pacingProfile?: PacingProfileName;
-  /** Persistent-stage window: `default` (explainers) or the opt-in `kinetic-launch`; absent means `default`. */
-  stageProfile?: StageProfileName;
   /** Optional local channel profile slug applied to this review. */
   channel?: string;
   /** When true (for atmospheric/horror channel pacing), intentional pauses up to silenceToleranceSec do not fail silence gates. */
@@ -91,7 +87,8 @@ function spread(times: number[], n: number): number[] {
   return Array.from({ length: n }, (_, i) => times[Math.floor((i * (times.length - 1)) / (n - 1))]);
 }
 
-// Criterion 1: persistent stage (canvas default) or intra-shot continuity and transition integrity (cinema direction).
+// Criterion 1: an unbroken picture. Blank or corrupt frames fail every film; cinema also checks its shots and declared transitions.
+// How much of the stage stays from beat to beat is the author's choice, so on canvas it is measured and never judged.
 function persistentStage(i: ReviewInputs): CriterionResult {
   const { render, film, video } = i;
   const direction = i.direction ?? "canvas";
@@ -175,66 +172,42 @@ function persistentStage(i: ReviewInputs): CriterionResult {
     };
   }
 
-  const profile = i.stageProfile ?? "default";
-  const band = T.persistenceProfiles[profile];
   const p = render.persistence;
   // Clears are counted over the seconds the stage was measured: the story on a light ground, the whole video on a dark one.
   const per30 = (render.stageClearTimes.length / Math.max(1, stageSec)) * 30;
   const informative = film?.boundaries.filter((b) => film.kind === "node-graph" || b.outgoing > 0) ?? [];
   const cleared = informative.filter((b) => b.outgoing === 0 || b.kept / b.outgoing < 0.5);
   const keptShare = informative.length ? 1 - cleared.length / informative.length : null;
-  const metrics: CriterionResult["metrics"] = {
-    layoutCorrelationMedian: p ? round(p.median, 3) : null,
-    layoutCorrelationP10: p ? round(p.p10, 3) : null,
-    stageClearEvents: render.stageClearTimes.length,
-    stageClearsPer30s: round(per30),
-    boundaryKeptShare: keptShare === null ? null : round(keptShare),
-    ...(render.stage
-      ? {
-          stageMeasuredSec: round(stageSec, 1),
-          groundLevel: Number.isFinite(render.stage.groundLevel) ? Math.round(render.stage.groundLevel) : null,
-          captionCardExcluded: render.stage.captionCardExcluded,
-        }
-      : {}),
-    ...(profile === "default" ? {} : { stageProfile: profile }),
-  };
-  const threshold = { layoutCorrelationMedianMin: band.medianMin, stageClearsPer30sMax: band.clearsPer30sMax, boundaryKeptShareMin: T.persistence.boundaryCarryMin, lightGroundMin: T.persistence.lightGroundMin, lightInkFloor: T.persistence.lightInkFloor };
-  if (!p && keptShare === null) return skipped(1, "persistent-stage", "One persistent stage", true, "video too short or flat to correlate layouts, and no film data");
-  const failures: string[] = [];
-  if (p && p.median < band.medianMin) failures.push(`layout correlates ${round(p.median, 2)} with two seconds earlier (needs ${band.medianMin})`);
-  if (p && per30 > band.clearsPer30sMax) failures.push(`${render.stageClearTimes.length} stage clears (${round(per30, 1)} per 30 s, max ${band.clearsPer30sMax})`);
-  if (keptShare !== null && keptShare < T.persistence.boundaryCarryMin) failures.push(`only ${Math.round(keptShare * 100)}% of beat boundaries keep the previous beat's elements on stage (needs ${Math.round(T.persistence.boundaryCarryMin * 100)}%)`);
-  const evidence: Evidence[] = [
-    ...spread(render.stageClearTimes, 3).map((t) => ({ t: t + 1, note: `stage cleared around ${round(t, 1)} s: ink coverage collapsed` })),
-    ...cleared.slice(0, 2).map((b) => ({ t: b.t + 0.5, note: `film data: this beat boundary leaves ${b.kept} of ${b.outgoing} previous elements on stage` })),
-    ...(p ? p.weakest.slice(0, 1).map((w) => ({ t: w.t, note: `layout least like two seconds earlier (correlation ${round(w.corr, 2)})` })) : []),
-  ];
-  const s = p ? Math.min(score(p.median, 0.3, 0.9), score(per30, 6, 1)) : score(keptShare ?? 0, 0, 1);
+  const name = "No blank or broken frames";
+  if (!render.blankRuns) return skipped(1, "persistent-stage", name, true, "the frames were not read for blank moments");
+  // A film with a free tempo may go dark on purpose, so its blank moments are listed and not judged.
+  const free = i.production?.tempo === "free";
+  const blankRuns = render.blankRuns.filter((run) => run.end - run.start >= T.persistence.blankRunMaxSec);
+  const broken = !free && blankRuns.length > 0;
   return {
-    id: 1, key: "persistent-stage", name: "One persistent stage", gate: true,
-    status: failures.length ? "fail" : "pass", score: s,
-    summary: failures.length ? failures.join("; ") : "the stage persists and transforms across beats",
-    metrics, threshold, evidence,
-    fix: failures.length ? "Keep one stage up for the whole film: each beat should transform what is already on screen (move, scale, retag, shrink into a card) instead of clearing it and drawing a new panel." : undefined,
-  };
-}
-
-// Criterion 2: carry-over with transformation, from film data only (never pixel overlap in place).
-function carryOver(i: ReviewInputs): CriterionResult {
-  const { film, video } = i;
-  if (!film) return skipped(2, "carry-over", "Carry-over with transformation", false, "needs aideos film data; pixel overlap in place measures stillness, not continuity");
-  const hits = film.boundaries.filter((b) => b.transformed > 0);
-  const every = HOUSE_PACE.carryOverPerSec;
-  const perWindow = (hits.length / Math.max(1, video.durationSec)) * every;
-  const ok = perWindow >= 1;
-  return {
-    id: 2, key: "carry-over", name: "Carry-over with transformation", gate: false,
-    status: ok ? "pass" : "fail", score: score(perWindow, 0, 1.5),
-    summary: `${hits.length} beat boundaries carry an element across while changing it (${round(perWindow, 2)} per ${every} s, needs at least 1)`,
-    metrics: { transformedBoundaries: hits.length, perWindow: round(perWindow), windowSec: every },
-    threshold: { perWindowMin: 1, windowSec: every },
-    evidence: spread(hits.map((b) => b.t), 3).map((t) => ({ t: t + 0.5, note: "an element persists across this boundary and is transformed" })),
-    fix: ok ? undefined : "At each beat boundary keep at least one named element and change its position, scale, shape or role (a graph that slides aside and shrinks into a flowchart card).",
+    id: 1, key: "persistent-stage", name, gate: true,
+    status: broken ? "fail" : "pass", score: broken ? 0 : 4,
+    summary: blankRuns.length
+      ? `${blankRuns.length} blank or corrupt frame run(s) (longest ${round(Math.max(...blankRuns.map((run) => run.end - run.start)), 2)} s)${free ? ", allowed by the free tempo of the plan" : ""}`
+      : "every moment has a picture",
+    metrics: {
+      blankFrameRuns: blankRuns.length,
+      layoutCorrelationMedian: p ? round(p.median, 3) : null,
+      layoutCorrelationP10: p ? round(p.p10, 3) : null,
+      stageClearEvents: render.stageClearTimes.length,
+      stageClearsPer30s: round(per30),
+      boundaryKeptShare: keptShare === null ? null : round(keptShare),
+      ...(render.stage
+        ? {
+            stageMeasuredSec: round(stageSec, 1),
+            groundLevel: Number.isFinite(render.stage.groundLevel) ? Math.round(render.stage.groundLevel) : null,
+            captionCardExcluded: render.stage.captionCardExcluded,
+          }
+        : {}),
+    },
+    threshold: { blankRunMaxSec: T.persistence.blankRunMaxSec },
+    evidence: blankRuns.slice(0, 3).map((run) => ({ t: (run.start + run.end) / 2, note: `blank or corrupt frames from ${round(run.start, 1)} s to ${round(run.end, 1)} s` })),
+    fix: broken ? "Find what should be on screen in the blank moments and draw it." : undefined,
   };
 }
 
@@ -265,53 +238,6 @@ function cueStartSec(
   if (nearRange.length > 0) return nearRange[0];
   const mid = max === Infinity ? min : (min + max) / 2;
   return matches.reduce((best, t) => (Math.abs(t - mid) < Math.abs(best - mid) ? t : best), matches[0]);
-}
-
-// Checks one planned stage performance against the measured film in this output: identity, contact on its decisive word, and presence.
-function performanceAdherence(
-  planned: Extract<NonNullable<FilmFacts["lookPlan"]>, { schema: "aideos.look/2" }>["film"]["performances"][number],
-  film: FilmFacts,
-  narration: Narration | null,
-  shot: { id: string; startSec: number; endSec: number; visibleAtStart: string[]; visibleAtEnd: string[] },
-): { failures: string[]; evidence: Evidence[] } {
-  const failures: string[] = [], evidence: Evidence[] = [];
-  const where = film.format ? ` in the ${film.format} output` : "";
-  const measured = film.performances?.find((p) => p.id === planned.id);
-  if (!measured) return { failures: [`planned performance "${planned.id}" is missing from the film`], evidence: [{ t: shot.startSec, note: `planned performance ${planned.id}` }] };
-  if (measured.action !== planned.action || measured.actor !== planned.actor || measured.prop !== planned.prop) {
-    failures.push(`performance "${planned.id}" is ${measured.actor} doing ${measured.action} with ${measured.prop}, but the plan says ${planned.actor} doing ${planned.action} with ${planned.prop}`);
-  }
-  if (!measured.character || measured.character.id !== planned.character.id || measured.character.version !== planned.character.version) {
-    failures.push(`performance "${planned.id}" draws ${measured.character ? `${measured.character.id} v${measured.character.version}` : "an unverified character"}, but the plan names ${planned.character.id} v${planned.character.version}`);
-  }
-  if (planned.decisive.shotId === shot.id) {
-    const cue = phraseFrame(narration, planned.decisive.phrase, planned.decisive.edge, shot, film.fps);
-    if (cue === null) {
-      failures.push(`performance "${planned.id}": decisive phrase "${planned.decisive.phrase}" was not found in the word timings of shot "${shot.id}"`);
-      evidence.push({ t: shot.startSec, note: `decisive cue of ${planned.id}: ${planned.decisive.phrase}` });
-    } else if (measured.contactFrame === null) {
-      failures.push(`performance "${planned.id}" never makes contact; its decisive word "${planned.decisive.phrase}" is at ${round(cue / film.fps)} s`);
-      evidence.push({ t: cue / film.fps, note: `${planned.id} should make contact on "${planned.decisive.phrase}"` });
-    } else {
-      const offset = measured.contactFrame - cue;
-      if (Math.abs(offset) > T.planAdherence.contactCueToleranceFrames) {
-        failures.push(`performance "${planned.id}" makes contact at frame ${measured.contactFrame}, ${Math.abs(offset)} frames ${offset > 0 ? "after" : "before"} its decisive word "${planned.decisive.phrase}" at frame ${cue}`);
-        evidence.push({ t: measured.contactFrame / film.fps, note: `${planned.id} contact, ${offset} frames from "${planned.decisive.phrase}"` });
-      }
-      const unseen = [planned.actor, planned.prop].filter((id) => !measured.presentAtContact.includes(id));
-      if (unseen.length) {
-        failures.push(`at the contact of "${planned.id}" ${unseen.join(" and ")} ${unseen.length > 1 ? "are" : "is"} not on stage${where} (hidden or mostly outside the frame)`);
-        evidence.push({ t: measured.contactFrame / film.fps, note: `${unseen.join(", ")} not in frame at ${planned.id} contact` });
-      }
-    }
-  } else {
-    const missing = [planned.actor, planned.prop].filter((id) => !shot.visibleAtStart.includes(id) && !shot.visibleAtEnd.includes(id));
-    if (missing.length) {
-      failures.push(`shot "${shot.id}" carries performance "${planned.id}" but ${missing.join(" and ")} ${missing.length > 1 ? "are" : "is"} not on stage${where} at its start or end`);
-      evidence.push({ t: shot.startSec, note: `${missing.join(", ")} absent from ${shot.id}` });
-    }
-  }
-  return { failures, evidence };
 }
 
 // Compares measured scene facts with the authored look plan without making it a review gate.
@@ -350,7 +276,6 @@ function planAdherence(i: ReviewInputs): CriterionResult {
   const lookPlan = film?.lookPlan;
   if (!film || !lookPlan) return skipped(13, "plan-adherence", "Look plan adherence", false, "needs film data with a valid design/look.json");
   if (!narration?.timed) return skipped(13, "plan-adherence", "Look plan adherence", false, "needs word timings to verify plan cues");
-  const stagePlan = lookPlan.schema === "aideos.look/2" ? lookPlan : null;
 
   const failures: string[] = [];
   const evidence: Evidence[] = [];
@@ -362,12 +287,10 @@ function planAdherence(i: ReviewInputs): CriterionResult {
   let visibleCarriedObjects = 0;
   let cameraPoses = 0;
   let deviceShots = 0;
-  let performanceShots = 0;
 
   if (film.kind !== "scene" || measuredShots.length === 0) {
     failures.push("the look plan requires a measurable scene film");
   }
-  if (stagePlan && !film.performances) failures.push("the look plans a Three stage film but the film has no stage performances");
 
   for (const shot of planShots) {
     const measured = measuredById.get(shot.id);
@@ -387,17 +310,7 @@ function planAdherence(i: ReviewInputs): CriterionResult {
       }
     }
 
-    const shotPerformances = stagePlan && "performances" in shot ? stagePlan.film.performances.filter((p) => shot.performances.includes(p.id)) : [];
-    if (shotPerformances.length) {
-      // A performance shot is judged by its action: contact on the decisive word, actor and prop on stage. Anticipation may start before the cue.
-      const before = failures.length;
-      for (const planned of shotPerformances) {
-        const result = performanceAdherence(planned, film, narration, measured);
-        failures.push(...result.failures);
-        evidence.push(...result.evidence);
-      }
-      if (failures.length === before) performanceShots++;
-    } else if (shot.treatment === "scene") {
+    if (shot.treatment === "scene") {
       const cue = cueStartSec(narration, shot.cue, { startSec: measured.startSec, endSec: measured.endSec });
       const candidates = measured.motions.filter((motion) => shot.carries.includes(motion.castId));
       const timely = cue === null ? [] : candidates.filter((motion) => Math.abs(motion.startSec - cue) <= T.planAdherence.cueToleranceSec);
@@ -430,10 +343,7 @@ function planAdherence(i: ReviewInputs): CriterionResult {
   const poses = lookPlan.film.camera;
   const cameraFrames = film.cameraKeyframes ?? [];
   let previousFrame = -1;
-  // A stage film without camera keyframes holds the centred wide camera; that fixed camera is the plan's wide pose.
-  const fixedWideStage = Boolean(stagePlan) && cameraFrames.length === 0 && film.camera.moves.length === 0;
   for (const pose of poses) {
-    if (fixedWideStage && /\bwide\b/i.test(pose.pose)) { cameraPoses++; continue; }
     const shot = planShots.find((candidate) => candidate.id === pose.at || candidate.cue === pose.at);
     const measuredShot = shot ? measuredById.get(shot.id) : undefined;
     const shotRange = measuredShot ? { startSec: measuredShot.startSec, endSec: measuredShot.endSec } : undefined;
@@ -452,49 +362,42 @@ function planAdherence(i: ReviewInputs): CriterionResult {
     }
   }
 
-  const deviceIndexes = planShots.map((shot, index) => shot.treatment === "device" ? index : -1).filter((index) => index >= 0);
-  const maxDevices = Math.max(1, Math.ceil(planShots.length / 4));
-  if (deviceIndexes.some((index, position) => position > 0 && index === deviceIndexes[position - 1] + 1)) failures.push("device shots are adjacent; at least one scene shot must separate them");
-  if (deviceShots > maxDevices) failures.push(`device count ${deviceShots} exceeds the one-in-four limit of ${maxDevices}`);
-
-  const checks = planShots.length + carriedObjects + poses.length + 2;
+  const checks = planShots.length + carriedObjects + poses.length;
   const passedChecks = Math.max(0, checks - failures.length);
   const adherence = checks ? passedChecks / checks : 0;
   return {
     id: 13, key: "plan-adherence", name: "Look plan adherence", gate: false,
     status: failures.length ? "fail" : "pass", score: score(adherence, 0, 1),
-    summary: failures.length ? failures.join("; ") : `all ${planShots.length} planned shots, ${carriedObjects} carried objects and ${poses.length} camera poses match the plan${stagePlan ? ` in the ${film.format ?? "reviewed"} output (presence from projected geometry; raster visibility unmeasured)` : ""}`,
+    summary: failures.length ? failures.join("; ") : `all ${planShots.length} planned shots, ${carriedObjects} carried objects and ${poses.length} camera poses match the plan`,
     metrics: {
       planSource: selection?.kind ?? "long",
       expectedShots: planShots.length,
       ...(selection?.lookHash ? { lookHash: selection.lookHash.slice(0, 12) } : {}),
       ...(selection?.cutHash ? { cutHash: selection.cutHash.slice(0, 12) } : {}),
-      plannedShots: planShots.length, sceneMotionShots: motionShots, ...(stagePlan ? { performanceShots, performancesPlanned: stagePlan.film.performances.length } : {}), carriedObjects, visibleCarriedObjects, cameraPoses, cameraPosesPlanned: poses.length, deviceShots, devicesAllowed: maxDevices, stageClears: failures.filter((failure) => failure.includes("clears the scene")).length, adherence: round(adherence), durationSec: round(video.durationSec),
+      plannedShots: planShots.length, sceneMotionShots: motionShots, carriedObjects, visibleCarriedObjects, cameraPoses, cameraPosesPlanned: poses.length, deviceShots, stageClears: failures.filter((failure) => failure.includes("clears the scene")).length, adherence: round(adherence), durationSec: round(video.durationSec),
     },
-    threshold: { cueToleranceSec: T.planAdherence.cueToleranceSec, visibleOpacityMin: T.planAdherence.visibleOpacityMin, ...(stagePlan ? { contactCueToleranceFrames: T.planAdherence.contactCueToleranceFrames, stagePresentShareMin: T.planAdherence.stagePresentShareMin } : {}), gate: "non-gate until calibrated on proof and two or three more films" },
+    threshold: { cueToleranceSec: T.planAdherence.cueToleranceSec, visibleOpacityMin: T.planAdherence.visibleOpacityMin, gate: "non-gate until calibrated on proof and two or three more films" },
     evidence: evidence.slice(0, 6),
-    fix: failures.length ? "Bring scene motion, performance contacts, carry-over, camera poses, device spacing and stage treatment back into line with design/look.json." : undefined,
+    fix: failures.length ? "Bring scene motion, carry-over, camera poses and stage treatment back into line with design/look.json." : undefined,
   };
 }
 
 // Criterion 3: animation cues land on spoken words more often than chance.
 function cueTiming(i: ReviewInputs): CriterionResult {
   const { film, narration } = i;
-  if (!film || (film.clipStarts.length === 0 && film.performanceContacts.length === 0)) return skipped(3, "cue-timing", "Cues aimed at spoken words", false, "needs a scene film with animation clips or evaluated performances");
+  if (!film || film.clipStarts.length === 0) return skipped(3, "cue-timing", "Cues aimed at spoken words", false, "needs a scene film with animation clips");
   if (!narration?.timed) return skipped(3, "cue-timing", "Cues aimed at spoken words", false, "needs word timings");
   const tol = T.audioSync.cueToleranceSec;
   const clipStarts = [...new Set(film.clipStarts.map((t) => Math.round(t * 1000) / 1000))];
-  const performanceContacts = film.performanceContacts.map((t) => Math.round(t * 1000) / 1000);
-  const cueEvents = [...clipStarts, ...performanceContacts];
-  const share = shareNearWordStarts(narration.words, cueEvents, tol);
+  const share = shareNearWordStarts(narration.words, clipStarts, tol);
   const chance = chanceNearWordStarts(narration.words, tol);
   const lift = share - chance;
   const ok = lift >= 0.15;
   return {
     id: 3, key: "cue-timing", name: "Cues aimed at spoken words", gate: false,
     status: ok ? "pass" : "fail", score: score(lift, 0, 0.4),
-    summary: `${Math.round(share * 100)}% of ${cueEvents.length} cue events (${clipStarts.length} SVG clip starts and ${performanceContacts.length} performance contacts) sit within ${Math.round(tol * 1000)} ms of a word start; chance alone gives ${Math.round(chance * 100)}%`,
-    metrics: { clipStarts: clipStarts.length, performanceContacts: performanceContacts.length, cueEvents: cueEvents.length, shareNearWordStart: round(share), chanceShare: round(chance), lift: round(lift) },
+    summary: `${Math.round(share * 100)}% of ${clipStarts.length} SVG clip starts sit within ${Math.round(tol * 1000)} ms of a word start; chance alone gives ${Math.round(chance * 100)}%`,
+    metrics: { clipStarts: clipStarts.length, shareNearWordStart: round(share), chanceShare: round(chance), lift: round(lift) },
     threshold: { liftMin: 0.15, toleranceSec: tol },
     evidence: [],
     fix: ok ? undefined : "Aim each cue at the spoken word it depicts (createCues(timing).word(shot, phrase)) instead of at a fraction of the shot.",
@@ -506,26 +409,23 @@ function endCardSec(film: ReviewInputs["film"]): number {
   return film?.endCard ? film.endCard.endSec - film.endCard.startSec : 0;
 }
 
-// Criterion 4: a camera that moves, from film data (gate).
+// Criterion 4: a camera the eye can follow, from film data (gate). How often it moves is the author's choice.
 function camera(i: ReviewInputs): CriterionResult {
-  const { film, video } = i;
-  if (!film) return skipped(4, "camera", "Camera that does something", true, "camera is read from film data, not pixels; pass --film or review an aideos film");
+  const { film } = i;
+  const name = "Camera the eye can follow";
+  if (!film) return skipped(4, "camera", name, true, "camera is read from film data, not pixels; pass --film or review an aideos film");
   const cam = film.camera;
-  // The end card holds the final stage on purpose, so only the story owes camera moves.
-  const need = Math.max(1, Math.floor((video.durationSec - endCardSec(film)) / T.camera.movePerSec));
-  const metrics = { cameraKind: cam.kind, moves: cam.moves.length, movesNeeded: need, subThresholdMoves: cam.driftOnly, maxSpeedWidthPerSec: round(cam.maxSpeed, 3) };
-  const threshold = { movePerSec: T.camera.movePerSec, maxSpeedWidthPerSec: T.camera.maxSpeedWidthPerSec };
-  const failures: string[] = [];
-  if (!cam.available) failures.push("the film has no camera track");
-  else if (cam.moves.length < need) failures.push(`${cam.moves.length} camera moves, needs at least ${need} (one per ${T.camera.movePerSec} s)`);
-  if (cam.maxSpeed > T.camera.maxSpeedWidthPerSec) failures.push(`fastest move travels ${round(cam.maxSpeed, 2)} frame widths per second (max ${T.camera.maxSpeedWidthPerSec})`);
+  const tooFast = cam.maxSpeed > T.camera.maxSpeedWidthPerSec;
   return {
-    id: 4, key: "camera", name: "Camera that does something", gate: true,
-    status: failures.length ? "fail" : "pass", score: cam.available ? score(cam.moves.length / need, 0, 1.5) : 0,
-    summary: failures.length ? failures.join("; ") : `${cam.moves.length} purposeful camera moves`,
-    metrics, threshold,
-    evidence: spread(cam.moves.map((m) => m.t), 3).map((t) => ({ t: t + 0.5, note: "camera move" })),
-    fix: failures.length ? `Add a slow camera move that changes what is framed at least once every ${T.camera.movePerSec} s (push in on the detail being explained, pull back for the payoff), none faster than 20% of the frame width per second.` : undefined,
+    id: 4, key: "camera", name, gate: true,
+    status: tooFast ? "fail" : "pass", score: tooFast ? 1 : 4,
+    summary: tooFast
+      ? `fastest move travels ${round(cam.maxSpeed, 2)} frame widths per second (max ${T.camera.maxSpeedWidthPerSec})`
+      : `${cam.moves.length} camera moves, none too fast to follow`,
+    metrics: { cameraKind: cam.kind, moves: cam.moves.length, subThresholdMoves: cam.driftOnly, maxSpeedWidthPerSec: round(cam.maxSpeed, 3) },
+    threshold: { maxSpeedWidthPerSec: T.camera.maxSpeedWidthPerSec },
+    evidence: spread(cam.moves.filter((m) => !tooFast || m.speed > T.camera.maxSpeedWidthPerSec).map((m) => m.t), 3).map((t) => ({ t: t + 0.5, note: "camera move" })),
+    fix: tooFast ? "Give the fast move more time, or let it travel less far." : undefined,
   };
 }
 
@@ -711,12 +611,14 @@ function audioSync(i: ReviewInputs): CriterionResult {
   };
 }
 
-// Criterion 9: pacing (stillness, cuts, dead air, speaking rate, beat length) at the house pace; `profile` picks the narration pace window.
+// Criterion 9: pacing (stillness, unplanned cuts, dead air, speaking rate, beat length) at the house pace; `profile` picks the narration pace window.
+// A film whose plan sets a free tempo is measured the same way and held only to its unplanned cuts.
 function pacing(i: ReviewInputs, profile: PacingProfileName): CriterionResult {
   const { render, video, narration, film, silences } = i;
   const direction = i.direction ?? "canvas";
   const isCinema = direction === "cinema";
   const declared = render.declaredEdits;
+  const free = i.production?.tempo === "free";
   const failures: string[] = [];
   const storyEnd = film?.endCard?.startSec ?? video.durationSec;
   const staticRuns = storyRanges([
@@ -725,11 +627,16 @@ function pacing(i: ReviewInputs, profile: PacingProfileName): CriterionResult {
       .map((span) => ({ start: span.from / film!.fps, end: span.to / film!.fps })),
   ], storyEnd).filter((run) => run.end - run.start > T.pacing.staticRunMaxSec);
   const longest = staticRuns.reduce((m, r) => Math.max(m, r.end - r.start), 0);
-  if (staticRuns.length) failures.push(`the picture holds unchanged for ${round(longest, 1)} s (max ${T.pacing.staticRunMaxSec} s)`);
+  if (!free && staticRuns.length) failures.push(`the picture holds unchanged for ${round(longest, 1)} s (max ${T.pacing.staticRunMaxSec} s)`);
   const authoredCutCount = declared ? declared.declaredCount : render.hardCutTimes.length;
   const cutsPerMin = (authoredCutCount / Math.max(1, video.durationSec)) * 60;
-  if (!isCinema && cutsPerMin > T.pacing.hardCutsPerMinMax) {
-    failures.push(`${authoredCutCount} hard cuts (${round(cutsPerMin, 1)} per minute, max ${T.pacing.hardCutsPerMinMax}): the film plays as separate panels`);
+  // A cut where a beat starts, or one the film declares, is planned. Any other jump looks like a mistake.
+  const planned = [...(film?.shotBoundaries ?? []), ...(film?.endCard ? [film.endCard.startSec] : [])];
+  const unplannedCuts = (declared ? declared.unexplainedSpikeTimes : render.hardCutTimes)
+    .filter((t) => !planned.some((at) => Math.abs(at - t) <= T.cinema.declaredEditToleranceSec));
+  const unplannedPerMin = (unplannedCuts.length / Math.max(1, video.durationSec)) * 60;
+  if (!isCinema && unplannedPerMin > T.pacing.hardCutsPerMinMax) {
+    failures.push(`${unplannedCuts.length} hard cuts away from any beat (${round(unplannedPerMin, 1)} per minute, max ${T.pacing.hardCutsPerMinMax})`);
   }
   const deadAirMaxSec = i.allowSilencePauses
     ? Math.max(T.pacing.deadAirMaxSec, i.silenceToleranceSec ?? T.pacing.deadAirMaxSec)
@@ -737,17 +644,19 @@ function pacing(i: ReviewInputs, profile: PacingProfileName): CriterionResult {
   let deadAir = 0;
   if (narration?.timed) deadAir = pauses(narration.words, deadAirMaxSec).length;
   else if (video.audioDurationSec !== null) deadAir = storyRanges(silences, storyEnd).filter((s) => s.start > 1 && s.end < storyEnd - 1 && s.end - s.start > deadAirMaxSec).length;
-  if (deadAir > 0) failures.push(`${deadAir} stretches of dead air longer than ${deadAirMaxSec} s inside the narration`);
+  if (!free && deadAir > 0) failures.push(`${deadAir} stretches of dead air longer than ${deadAirMaxSec} s inside the narration`);
   const wpm = narration?.timed ? wordsPerMinute(narration.words) : narration ? (narration.text.split(/\s+/).filter(Boolean).length / video.durationSec) * 60 : null;
   const band = T.pacingProfiles[profile];
-  if (wpm !== null && (wpm < band.wpmMin || wpm > band.wpmMax) && narration?.timed) failures.push(`narration runs at ${Math.round(wpm)} words per minute (window ${band.wpmMin} to ${band.wpmMax})`);
+  if (!free && wpm !== null && (wpm < band.wpmMin || wpm > band.wpmMax) && narration?.timed) failures.push(`narration runs at ${Math.round(wpm)} words per minute (window ${band.wpmMin} to ${band.wpmMax})`);
   const meanBeat = film && film.shotDurations.length ? film.shotDurations.reduce((a, b) => a + b, 0) / film.shotDurations.length : null;
   const beatMax = T.pacing.meanBeatMaxSec;
-  if (meanBeat !== null && meanBeat > beatMax) failures.push(`the mean beat lasts ${round(meanBeat, 1)} s (max ${beatMax} s)`);
+  if (!free && meanBeat !== null && meanBeat > beatMax) failures.push(`the mean beat lasts ${round(meanBeat, 1)} s (max ${beatMax} s)`);
   const unexplainedSpikes = declared ? declared.unexplainedSpikeTimes : [];
   const summaryParts: string[] = [];
   if (failures.length) {
     summaryParts.push(failures.join("; "));
+  } else if (free) {
+    summaryParts.push("the plan sets a free tempo: holds, silences and speaking rate are measured, not judged");
   } else if (isCinema) {
     summaryParts.push(
       declared
@@ -755,7 +664,7 @@ function pacing(i: ReviewInputs, profile: PacingProfileName): CriterionResult {
         : "cinema pacing in range: no static holds or dead air; narration pace is in range",
     );
   } else {
-    summaryParts.push("no static holds, cuts or dead air; narration pace is in range");
+    summaryParts.push("no static holds, unplanned cuts or dead air; narration pace is in range");
   }
   if (!isCinema && declared && unexplainedSpikes.length > 0) {
     summaryParts.push(`${unexplainedSpikes.length} unexplained pixel spike(s) outside declared transitions`);
@@ -768,6 +677,8 @@ function pacing(i: ReviewInputs, profile: PacingProfileName): CriterionResult {
       longestStaticSec: round(longest, 1),
       hardCuts: authoredCutCount,
       hardCutsPerMin: round(cutsPerMin, 1),
+      unplannedCuts: unplannedCuts.length,
+      ...(free ? { tempo: "free" } : {}),
       ...(declared
         ? {
             declaredTransitions: declared.declaredCount,
@@ -796,12 +707,12 @@ function pacing(i: ReviewInputs, profile: PacingProfileName): CriterionResult {
       ...staticRuns.slice(0, 2).map((r) => ({ t: (r.start + r.end) / 2, note: "picture unchanged here" })),
       ...(declared
         ? spread(unexplainedSpikes, 3).map((t) => ({ t, note: "unexplained pixel disruption (no declared transition within tolerance)" }))
-        : spread(render.hardCutTimes, 3).map((t) => ({ t, note: "hard cut" }))),
+        : spread(unplannedCuts, 3).map((t) => ({ t, note: "hard cut away from any beat" }))),
     ],
     fix: failures.length
       ? isCinema
         ? `Keep every shot in motion, trim pauses over ${T.pacing.deadAirMaxSec} s, and keep narration pace within ${band.wpmMin} to ${band.wpmMax} wpm.`
-        : `Replace cuts with continuous transforms of the same stage, give every beat something that moves, trim pauses over ${T.pacing.deadAirMaxSec} s, and split or merge narration lines so beats average at most ${beatMax} s.`
+        : `Move stray cuts onto a beat or declare them, give every beat something that moves, trim pauses over ${T.pacing.deadAirMaxSec} s, and split or merge narration lines so beats average at most ${beatMax} s.`
       : undefined,
   };
 }
@@ -873,10 +784,10 @@ function loudness(i: ReviewInputs): CriterionResult {
 // Computes every criterion's verdict from the measured inputs, in rubric order.
 export function evaluateCriteria(i: ReviewInputs): CriterionResult[] {
   const reel = (i.format ?? (i.video.width < i.video.height ? "reel" : "long")) === "reel";
-  const criteria = [persistentStage(i), carryOver(i), planAdherence(i), cueTiming(i), camera(i), captions(i), readability(i), overlap(i), audioSync(i), pacing(i, reel ? i.pacingProfile ?? "default" : "default"), grounding(i), loudness(i)];
+  const criteria = [persistentStage(i), planAdherence(i), cueTiming(i), camera(i), captions(i), readability(i), overlap(i), audioSync(i), pacing(i, reel ? i.pacingProfile ?? "default" : "default"), grounding(i), loudness(i)];
   if (i.narration?.timed) criteria.push(narrationFlow(i));
   if (i.narrationCheck) criteria.push(narrationScript(i.narrationCheck));
-  if (reel) criteria.push(reelLength(Math.max(i.video.durationSec, i.video.containerDurationSec ?? 0, i.video.audioDurationSec ?? 0)), reelHook(i.narration, i.film));
+  if (reel) criteria.push(reelLength(Math.max(i.video.durationSec, i.video.containerDurationSec ?? 0, i.video.audioDurationSec ?? 0)), reelHook(i.narration, i.production?.tempo === "free"));
   return criteria;
 }
 
@@ -956,56 +867,8 @@ function endsSentence(word: string): boolean {
   return isSentenceEndingWord(word);
 }
 
-/** The fallback line for a reel whose opening has no real picture: it passes, and says what is missing and what to do. */
-const HOOK_IMAGE_FALLBACK =
-  "no real image in the first seconds, so the plain fact hook stands (not a failure). "
-  + "To use the real-image hook, add a green-list picture (own screen recording, public chart or release post with credit, openly licensed) in the first seconds and record it in evidence/hook-rights.json; "
-  + "a picture that is not on the green list needs the owner's yes through the main firstmate";
-
-/** What the real-image part of the hook check found in the opening seconds. */
-interface HookImageVerdict {
-  /** Why the hook fails on its picture; empty when it passes. */
-  failures: string[];
-  /** The line added to a passing summary: the picture used, or the fallback line. */
-  note: string;
-  metrics: CriterionResult["metrics"];
-  evidence: Evidence[];
-}
-
-// Checks the real picture in the hook window against the owner's green list: none passes with a fallback line, a non-green one fails naming the owner's yes.
-function hookImage(film: FilmFacts | null): HookImageVerdict {
-  const windowSec = T.hook.imageWindowSec;
-  if (!film?.pictures) return { failures: [], note: "real image not checked: no film data", metrics: { hookImage: "not measured", hookImageWindowSec: windowSec }, evidence: [] };
-  const inWindow = film.pictures.filter((p) => p.startSec < windowSec && p.endSec > 0).sort((a, b) => a.startSec - b.startSec);
-  if (inWindow.length === 0) return { failures: [], note: HOOK_IMAGE_FALLBACK, metrics: { hookImage: "none", hookImageWindowSec: windowSec }, evidence: [] };
-  const failures: string[] = [];
-  const evidence: Evidence[] = [];
-  const greens: string[] = [];
-  for (const p of inWindow) {
-    const record = film.pictureRights?.[p.src];
-    const what = `${p.kind === "video" ? "footage clip" : "image"} "${p.src}"`;
-    if (record?.rights === "green") {
-      greens.push(p.src);
-      continue;
-    }
-    const why = !record
-      ? "rights unclear (no green-list record in evidence/hook-rights.json)"
-      : record.rights === "amber"
-        ? "amber (news photos of named people, social screenshots or a lab's launch clip)"
-        : "red list (film, TV, sports, music or news agency material)";
-    failures.push(`the opening ${what} is ${why}: it needs the owner's yes before this reel ships`);
-    evidence.push({ t: Math.max(0, p.startSec), note: `${what} shows from ${round(p.startSec, 2)} s and is not on the green list` });
-  }
-  return {
-    failures,
-    note: failures.length ? "" : `real image in the hook: ${greens.join(", ")} (green list)`,
-    metrics: { hookImage: failures.length ? "needs owner yes" : "green", hookImageWindowSec: windowSec, hookImageCount: inWindow.length, hookImageNotGreen: failures.length },
-    evidence,
-  };
-}
-
-// Criterion 15: the reel opens on a hook (gating): first word and no greeting on the narration, plus a real green-list picture when the opening has one.
-export function reelHook(narration: Narration | null, film: FilmFacts | null = null): CriterionResult {
+// Criterion 15: how the reel opens (gating): no greeting, and a voice that starts at once unless the plan sets a free tempo.
+export function reelHook(narration: Narration | null, free = false): CriterionResult {
   const name = "Reel hook";
   if (!narration?.timed || narration.words.length === 0) return skipped(15, "hook", name, true, "needs timed narration words");
   const words = narration.words;
@@ -1017,22 +880,17 @@ export function reelHook(narration: Narration | null, film: FilmFacts | null = n
   const text = sentence.map((w) => w.word).join(" ").toLowerCase().replace(/[\u2018\u2019]/g, "'").trim();
   const greeting = GREETING_OPENERS.some((re) => re.test(text));
   const firstStart = words[0].start;
-  const voiceFailures: string[] = [];
-  if (firstStart >= T.hook.firstWordMaxSec) voiceFailures.push(`the voice starts at ${round(firstStart, 2)} s (must start before ${T.hook.firstWordMaxSec} s)`);
-  if (greeting) voiceFailures.push("the first sentence is a greeting or an intro instead of a statement of fact");
-  const image = hookImage(film);
-  const failures = [...voiceFailures, ...image.failures];
-  const fixes: string[] = [];
-  if (voiceFailures.length) fixes.push("Open the reel inside the story with no greeting or intro, and start the voice at the very start of the film.");
-  if (image.failures.length) fixes.push("Get the owner's yes for the named picture through the main firstmate, or replace it with a green-list picture (own screen recording, public chart or release post with credit, openly licensed) recorded in evidence/hook-rights.json, or take it out of the opening seconds so the plain fact hook stands. Never use it silently.");
+  const failures: string[] = [];
+  if (!free && firstStart >= T.hook.firstWordMaxSec) failures.push(`the voice starts at ${round(firstStart, 2)} s (must start before ${T.hook.firstWordMaxSec} s)`);
+  if (greeting) failures.push("the first sentence is a greeting or an intro");
   return {
     id: 15, key: "hook", name, gate: true,
     status: failures.length ? "fail" : "pass", score: Math.round(clamp(4 - failures.length * 1.5, 0, 4) * 10) / 10,
-    summary: failures.length ? failures.join("; ") : `the voice starts at ${round(firstStart, 2)} s on a ${count} word opening sentence; ${image.note}`,
-    metrics: { firstWordStartSec: round(firstStart, 2), firstSentenceWords: count, greetingOpener: greeting, ...image.metrics },
-    threshold: { firstWordMaxSec: T.hook.firstWordMaxSec },
-    evidence: [{ t: firstStart, note: `first word "${words[0].word}" starts here` }, ...image.evidence],
-    fix: fixes.length ? fixes.join(" ") : undefined,
+    summary: failures.length ? failures.join("; ") : `the voice starts at ${round(firstStart, 2)} s on a ${count} word opening sentence`,
+    metrics: { firstWordStartSec: round(firstStart, 2), firstSentenceWords: count, greetingOpener: greeting },
+    threshold: { ...(free ? {} : { firstWordMaxSec: T.hook.firstWordMaxSec }) },
+    evidence: [{ t: firstStart, note: `first word "${words[0].word}" starts here` }],
+    fix: failures.length ? "Open inside the story, with no greeting or intro, and start the voice at once." : undefined,
   };
 }
 

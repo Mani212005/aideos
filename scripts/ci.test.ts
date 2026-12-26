@@ -11,7 +11,7 @@ import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import YAML from "yaml";
-import { JOBS, PR_JOBS, TOOLCHAIN, forbiddenSkips, jobsFor, knownGapNotices, notCoveredNotices, resolveRuff, runJobs, runStep, summaryTable } from "./ci";
+import { ACTIONLINT_VERSION, JOBS, PR_JOBS, RUFF_VERSION, SHELLCHECK_VERSION, TOOLCHAIN, forbiddenSkips, jobsFor, knownGapNotices, notCoveredNotices, resolveActionlint, resolveRuff, resolveShellcheck, runJobs, runParallelBatch, runStep, summaryTable } from "./ci";
 import { testCommand, withTapReporter } from "./toolchain";
 
 const ROOT = path.resolve(__dirname, "..");
@@ -189,8 +189,8 @@ test("ci.yml changes job is pinned by full SHA, has no if condition, and all-gre
   assert.equal(allGreen.if, "always()", "all-green must have if: always()");
   assert.deepEqual(
     allGreen.needs,
-    ["changes", "static", "unit", "lavapipe", "journeys"],
-    "all-green must need changes, static, unit, lavapipe and journeys",
+    ["changes", "static", "rust", "unit", "lavapipe", "journeys"],
+    "all-green must need changes, static, rust, unit, lavapipe and journeys",
   );
   const requireStep = allGreen.steps?.find((s) => s.name === "Require every job to have passed");
   assert.ok(requireStep?.run, "all-green must have step to require every job");
@@ -207,7 +207,7 @@ test("all-green accepts a skipped journeys only when changes said it is not need
       env: { PATH: process.env.PATH ?? "", ...env },
       encoding: "utf8",
     }).status;
-  const green = { CHANGES: "success", STATIC: "success", UNIT: "success", LAVAPIPE: "success", JOURNEYS: "success", RUN_JOURNEYS: "true" };
+  const green = { CHANGES: "success", STATIC: "success", RUST: "success", UNIT: "success", LAVAPIPE: "success", JOURNEYS: "success", RUN_JOURNEYS: "true" };
   assert.equal(exitCode(green), 0, "every job green passes");
   assert.equal(exitCode({ ...green, JOURNEYS: "skipped", RUN_JOURNEYS: "false" }), 0, "journeys skipped as not needed passes");
   assert.notEqual(exitCode({ ...green, JOURNEYS: "skipped", RUN_JOURNEYS: "true" }), 0, "journeys skipped although needed fails");
@@ -215,7 +215,7 @@ test("all-green accepts a skipped journeys only when changes said it is not need
   assert.notEqual(exitCode({ ...green, CHANGES: "failure", JOURNEYS: "skipped", RUN_JOURNEYS: "" }), 0, "a failed changes job fails");
   assert.notEqual(exitCode({ ...green, JOURNEYS: "failure" }), 0, "a failed journeys shard fails");
   assert.notEqual(exitCode({ ...green, JOURNEYS: "cancelled", RUN_JOURNEYS: "false" }), 0, "cancelled is never a pass");
-  for (const job of ["STATIC", "UNIT", "LAVAPIPE"]) {
+  for (const job of ["STATIC", "RUST", "UNIT", "LAVAPIPE"]) {
     assert.notEqual(exitCode({ ...green, [job]: "skipped" }), 0, `${job} is never allowed to skip`);
     assert.notEqual(exitCode({ ...green, [job]: "failure" }), 0, `${job} failing fails`);
   }
@@ -411,6 +411,41 @@ test("unfinished journey TODO events fail CI and reach the summary", async () =>
 test("resolveRuff picks the first launcher that answers and returns null when none does", () => {
   assert.deepEqual(resolveRuff((cmd) => cmd[0] === "python3"), ["python3", "-m", "ruff"]);
   assert.equal(resolveRuff(() => false), null);
+});
+
+test("resolveShellcheck and resolveActionlint detect available binaries and return null when absent", () => {
+  assert.deepEqual(resolveShellcheck((cmd) => cmd[0] === "shellcheck"), ["shellcheck"]);
+  assert.equal(resolveShellcheck(() => false), null);
+  assert.deepEqual(resolveActionlint((cmd) => cmd[0] === "actionlint"), ["actionlint"]);
+  assert.equal(resolveActionlint(() => false), null);
+});
+
+test("ci.yml pins the exact ruff, shellcheck and actionlint versions declared in scripts/ci.ts", () => {
+  const ci = YAML.parse(fs.readFileSync(path.join(workflowDir, "ci.yml"), "utf8")) as WorkflowDocument;
+  assert.equal(ci.env?.RUFF_VERSION, RUFF_VERSION);
+  assert.equal(ci.env?.SHELLCHECK_VERSION, SHELLCHECK_VERSION);
+  assert.equal(ci.env?.ACTIONLINT_VERSION, ACTIONLINT_VERSION);
+});
+
+test("runParallelBatch preserves step order and reports both passing and failing steps", async () => {
+  const job = { id: "t", title: "t", steps: [] };
+  const results = await runParallelBatch(
+    job,
+    [
+      { name: "first", cmd: ["node", "-e", "setTimeout(() => process.exit(0), 50)"] },
+      { name: "second", cmd: ["node", "-e", "process.exit(2)"] },
+      { name: "third", cmd: ["node", "-e", "process.exit(0)"] },
+    ],
+    3,
+  );
+  assert.deepEqual(
+    results.map((r) => [r.step, r.status]),
+    [
+      ["first", "passed"],
+      ["second", "failed"],
+      ["third", "passed"],
+    ],
+  );
 });
 
 test("decision D0: ci.yml evidence uploads specify include-hidden-files: true", () => {

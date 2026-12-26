@@ -1,7 +1,7 @@
 /**
  * File Description: The committed native golden frames of the journeys that once compared the native renderer with a live Remotion render. They were frozen from the last Remotion parity run (every frame then scored at least 0.995 SSIM against Remotion on the stage, the bar of the native parity reports) and are now the reference: a frame drawn by the release binary is box-averaged 4 x 4 to the golden scale and held to its golden at the strict golden tolerance, native against native, never loosened. With AIDEOS_NATIVE_GOLDEN_UPDATE=1 (the switch of the cargo golden test) the frame is drawn twice, the two must be identical, and the golden is rewritten; each case folder is cleared once per run so no golden outlives its frame.
  * Inputs and outputs: a golden name (`<case>/<file>`, one case folder per journey) and a callback that draws the frame to a PNG -> null or one failure line; golden PNGs (and the audio references of backend/journeys/audioParity.ts) under backend/journeys/goldens/.
- * Used by: the native parity journeys in backend/journeys/, backend/journeys/audioParity.ts and backend/journeys/native_character_goldens.journey.ts (the tolerance).
+ * Used by: the native parity journeys in backend/journeys/ and backend/journeys/audioParity.ts.
  */
 
 import { execFileSync } from "node:child_process";
@@ -9,6 +9,11 @@ import fs from "node:fs";
 import path from "node:path";
 import { decodeFrame, frameDiff, type JourneyContext, type Rgb } from "./harness";
 import { boxAverage } from "./nativeFrames";
+import { initChannelProfile } from "../channels/store";
+
+// The frozen pictures were drawn with this handle on the end card. In the throwaway channels folder of the tests it is the
+// only channel with a handle, so the fixture films show it and the pictures stay as they were frozen.
+initChannelProfile("golden-pictures", "tech-explainer", { youtubeHandle: "@Mani_Jos" });
 
 /** The strict golden tolerance (the same in native/aideos-render/tests/golden.rs): a changed layout moves far more than this. Never loosen it. */
 export const TOLERANCE = { meanAbs: 0.05, changedShare: 0.001 };

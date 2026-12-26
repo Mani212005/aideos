@@ -46,7 +46,6 @@ export interface AgentTaskContext {
   voiceoverWords?: any[];
   durationSec?: number;
   shotCount?: number;
-  designInvariants?: string[];
   customInstruction?: string;
   metadata?: Record<string, any>;
 }
@@ -77,7 +76,6 @@ export interface DispatchOptions {
   filmTitle?: string;
   scriptText?: string;
   voiceoverFile?: string;
-  voiceoverWordsFile?: string;
   durationSec?: number;
   shotCount?: number;
   customInstruction?: string;

@@ -9,7 +9,7 @@
  * Used by: editor/vite.config.ts,
  * backend/agentBridge/contextBuilder.ts, backend/designSpec/brief.ts, backend/lookPlan/brief.ts,
  * backend/designCheck/designCheck.ts, backend/pipeline/design.ts, backend/designSpec/build.ts,
- * editor/src/components/LookChoices.tsx, editor/src/App.tsx, editor/src/components/LookAsk.tsx and
+ * editor/src/components/LookChoices.tsx, editor/src/App.tsx and
  * editor/src/components/ReelPanel.tsx (filmAccent, the one accent every preview draws with), and (for
  * DEFAULT_PROJECT_ACCENT, the fallback when a film names no accent) backend/designSpec/shotTools.ts,
  * backend/editPlanner/validator.ts, backend/sceneKit/svg.ts, src/dl/convertFilm.ts,
@@ -92,6 +92,11 @@ export function boundTheme(film: { theme?: { background?: string; accent?: strin
   const accent = film?.theme?.accent;
   if (film?.theme?.accentChosen !== true || !accent || !HEX.test(accent)) return null;
   return { background: film?.theme?.background ?? DEFAULT_PROJECT_THEME_ID, accent };
+}
+
+/** True when somebody chose the film's theme. Every film is given the default one, so that one counts only when it is bound. */
+export function themeWasChosen(film: { theme?: { background?: string; accent?: string; accentChosen?: boolean } }): boolean {
+  return boundTheme(film) !== null || (film.theme?.background ?? DEFAULT_PROJECT_THEME_ID) !== DEFAULT_PROJECT_THEME_ID;
 }
 
 /** Compares two #rrggbb colours ignoring case. */

@@ -1,6 +1,6 @@
 /**
  * File Description: Regression tests for field-named schema diagnostics at authored union boundaries.
- * Inputs and outputs: malformed design, look and character data -> exact paths and short expected-value messages.
+ * Inputs and outputs: malformed design and look data -> exact paths and short expected-value messages.
  * Used by: npm test and the CI unit job.
  */
 import test from "node:test";
@@ -11,12 +11,9 @@ import { z } from "zod";
 import { fieldIssues } from "../src/dl/schemaIssues";
 import { designSpecSchema } from "./designSpec/spec";
 import { lookPlanSchema } from "./lookPlan/schema";
-import { parseCharacter } from "../src/dl/characters/validate";
-import { rawSpec } from "./testSupport/characters";
-
 // Reads a small committed authoring fixture; no personal package or generated file is used.
 function fixture(file: string): Record<string, any> {
-  return JSON.parse(fs.readFileSync(path.resolve(__dirname, "../test_fixtures/packages/iona-receive/design", file), "utf8"));
+  return JSON.parse(fs.readFileSync(path.resolve(__dirname, "../test_fixtures/packages/speculative-decoding-designed/design", file), "utf8"));
 }
 
 // Formats the actual schema failure without allowing a successful parse to masquerade as a diagnostic test.
@@ -26,48 +23,28 @@ function errors(schema: z.ZodType, raw: unknown) {
   return fieldIssues(parsed.error, raw);
 }
 
-test("design union errors keep the three branch and name nested unknown fields and expected values", () => {
+test("design errors name nested values and their expected types", () => {
   const raw = fixture("design.json");
-  raw.performances[0].bogusField = 1;
-  raw.performances[0].limits = "stretch";
-  raw.assets[0].unitsToStage = "huge";
+  raw.assets[0].scale = "huge";
+  raw.clips[0].property = "spin";
   const issues = errors(designSpecSchema, raw);
-  assert.ok(issues.some((i) => i.path === "performances[0].bogusField" && /not a known field/.test(i.message)), JSON.stringify(issues));
-  assert.ok(issues.some((i) => i.path === "performances[0].limits" && /"fail", "clamp"/.test(i.message)), JSON.stringify(issues));
-  assert.ok(issues.some((i) => i.path === "assets[0].unitsToStage" && /expected number/.test(i.message)), JSON.stringify(issues));
+  assert.ok(issues.some((i) => i.path === "assets[0].scale" && /expected number/.test(i.message)));
+  assert.ok(issues.some((i) => i.path === "clips[0].property" && /translateX.*rotate/.test(i.message)));
   assert.ok(issues.every((i) => i.path !== "(root)" && !/Invalid input/.test(i.message)));
 });
 
-test("look union errors keep the author's branch even when several nested values are wrong", () => {
+test("look errors name nested fields and their allowed values", () => {
   const raw = fixture("look.json");
-  raw.film.performances[0].actor = 12;
-  raw.film.performances[0].decisive.edge = "middle";
+  raw.film.captions = { position: 12 };
   const issues = errors(lookPlanSchema, raw);
-  assert.ok(issues.some((i) => i.path === "film.performances[0].actor" && /expected string/.test(i.message)), JSON.stringify(issues));
-  assert.ok(issues.some((i) => i.path === "film.performances[0].decisive.edge" && /"start", "end"/.test(i.message)), JSON.stringify(issues));
-});
-
-test("character errors name missing required and unknown fields without losing array indices", () => {
-  const raw = rawSpec("iona") as Record<string, any>;
-  delete raw.skeleton.proportions.elbow;
-  raw.parts[0].bogus = true;
-  const issues = parseCharacter(raw).errors;
-  assert.ok(issues.some((i) => i.path === "skeleton.proportions.elbow" && /required.*array/.test(i.message)), JSON.stringify(issues));
-  assert.ok(issues.some((i) => i.path === "parts[0].bogus" && /not a known field/.test(i.message)), JSON.stringify(issues));
+  assert.ok(issues.some((i) => i.path === "film.captions.position" && /"bottom", "off"/.test(i.message)));
 });
 
 test("an unsupported file schema lists accepted versions once at the schema field", () => {
   const raw = fixture("design.json");
   raw.schema = "aideos.design/99";
   const issues = errors(designSpecSchema, raw);
-  assert.ok(issues.some((i) => i.path === "schema" && /aideos.design\/2/.test(i.message) && /aideos.design\/1/.test(i.message)), JSON.stringify(issues));
-});
-
-test("an unknown character part type names the tag and allowed shapes", () => {
-  const raw = rawSpec("iona") as Record<string, any>;
-  raw.parts[0].type = "spaceship";
-  const issues = parseCharacter(raw).errors;
-  assert.ok(issues.some((i) => i.path === "parts[0].type" && /tube.*head.*panel/.test(i.message)), JSON.stringify(issues));
+  assert.ok(issues.some((i) => i.path === "schema" && /aideos.design\/1/.test(i.message)), JSON.stringify(issues));
 });
 
 test("many invalid values cannot make diagnostics choose a different file version", () => {

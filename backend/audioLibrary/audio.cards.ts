@@ -51,7 +51,7 @@ const MUSIC_CHOICE_CARDS = {
   "custom-track": {
     id: "music/own-track", name: "The owner's own track",
     does: "A music file the owner supplies.",
-    goodFor: "a channel theme, a licensed or composed piece", notFor: "music without rights",
+    goodFor: "a channel theme, a licensed or composed piece", notFor: "a track the owner blocked",
     use: 'music "custom-track" and musicFile in aideos_propose_film_approval; in a shell, aideos approval propose ... --music custom-track --music-file <file in public/>', reach: "film", direction: "canvas",
   },
   off: {

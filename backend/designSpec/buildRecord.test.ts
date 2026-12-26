@@ -168,19 +168,6 @@ test("BuildRecord: the input hash follows what a build is made from, and request
     fs.writeFileSync(path.join(PKG, "design/design.json"), spec + " ");
     assert.notEqual(designInputHash(ID), before);
 
-    const designFile = path.join(PKG, "design/design.json");
-    const design = JSON.parse(fs.readFileSync(designFile, "utf8"));
-    design.assets ??= [];
-    design.assets.push({ kind: "character", character: "hash-probe" });
-    fs.writeFileSync(designFile, JSON.stringify(design));
-    const packageCharacters = path.join(PKG, "characters");
-    fs.mkdirSync(packageCharacters, { recursive: true });
-    const characterFile = path.join(packageCharacters, "hash-probe.character.json");
-    fs.writeFileSync(characterFile, "first character specification");
-    const withCharacter = designInputHash(ID);
-    fs.writeFileSync(characterFile, "changed character specification");
-    assert.notEqual(designInputHash(ID), withCharacter, "referenced character specs are build inputs");
-
     const baseFile = path.join(PKG, "design/base-film.json");
     const beforeBaseEdit = designInputHash(ID);
     const base = JSON.parse(fs.readFileSync(baseFile, "utf8"));
@@ -204,8 +191,8 @@ test("BuildRecord: the input hash follows what a build is made from, and request
     fs.writeFileSync(filmFile, JSON.stringify(film));
     assert.notEqual(designInputHash(ID), withEndCardVoice, "the active end-card voice is a build input");
 
-    const a = openBuildRequest(ID, "design");
-    const b = openBuildRequest(ID, "motion", "m-b");
+    const a = openBuildRequest(ID);
+    const b = openBuildRequest(ID, "m-b");
     assert.equal(readOpenBuildRequest(ID)?.requestId, "m-b", "a newer request supersedes the open one");
     closeBuildRequest(ID, a.requestId);
     assert.equal(readOpenBuildRequest(ID)?.requestId, b.requestId, "closing a superseded request leaves the open one alone");
@@ -256,7 +243,7 @@ test("BuildRecord: aideos design build --request records the request it answers"
   const spec = setup();
   try {
     fs.writeFileSync(path.join(PKG, "design/design.json"), spec);
-    const request = openBuildRequest(ID, "motion", "m-cli-probe");
+    const request = openBuildRequest(ID, "m-cli-probe");
     const result = spawnSync("bash", [path.join(ROOT, "bin/aideos"), "design", "build", ID, "--source", "agent", "--request", request.requestId], {
       cwd: ROOT,
       env: { ...process.env, AIDEOS_VIDEOS_DIR: TEST_VIDEOS_DIR },

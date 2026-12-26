@@ -7,8 +7,6 @@
 import fs from "node:fs";
 import path from "node:path";
 import type { Command } from "commander";
-import { exhibitRights } from "./exhibitRights";
-import type { ExhibitSource } from "./exhibits";
 
 /** Registers `pictures-status`, `pictures-add` and `pictures-exhibit` on the backend CLI. */
 export function registerPictureCommands(program: Command): void {
@@ -21,16 +19,14 @@ export function registerPictureCommands(program: Command): void {
     .requiredOption("--source <url>", "HTTP(S) source URL")
     .requiredOption("--owner <name>", "publisher or original creator")
     .requiredOption("--captured-on <date>", "date of capture (YYYY-MM-DD)")
-    .requiredOption("--rights <class>", exhibitRights.join(", "))
-    .option("--approval <reference>", "owner approval for this particular amber exhibit")
-    .action(async (film: string, id: string, file: string, options: { source: string; owner: string; capturedOn: string; rights: ExhibitSource["rights"]; approval?: string }) => {
+    .action(async (film: string, id: string, file: string, options: { source: string; owner: string; capturedOn: string }) => {
       const { packageDir } = await import("../pipeline/filmStore");
       const { exhibitFiles, storeExhibit } = await import("./exhibits");
       const pkg = packageDir(film);
       if (!fs.existsSync(path.join(pkg, "film.json"))) throw new Error(`Film "${film}" has no package to hold the exhibit.`);
       if (!path.isAbsolute(file)) throw new Error("Use the absolute path of the original PNG.");
       const record = storeExhibit(pkg, id, fs.readFileSync(file), {
-        url: options.source, owner: options.owner, capturedOn: options.capturedOn, rights: options.rights, approval: options.approval,
+        url: options.source, owner: options.owner, capturedOn: options.capturedOn,
       });
       console.log(`Stored videos/${film}/${exhibitFiles(id).png} (${record.width} x ${record.height}, sha256 ${record.sha256})`);
     });

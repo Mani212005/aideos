@@ -7,17 +7,18 @@ use std::collections::BTreeMap;
 
 use aideos_render_ir::types::{GlyphProperty, GlyphTrack};
 
+use skia_safe::canvas::GlyphPositions;
+use skia_safe::font_arguments::{variation_position::Coordinate, VariationPosition};
 use skia_safe::font_style::{Slant, Weight, Width};
 use skia_safe::textlayout::{
-    FontCollection, Paragraph, ParagraphBuilder, ParagraphStyle, TextAlign, TextStyle, TypefaceFontProvider,
-};
-use skia_safe::font_arguments::{variation_position::Coordinate, VariationPosition};
-use skia_safe::canvas::GlyphPositions;
-use skia_safe::{
-    Canvas, Color, FontArguments, FontHinting, FontMgr, FontStyle, FourByteTag, MaskFilter, Paint, Point,
-    Typeface,
+    FontCollection, Paragraph, ParagraphBuilder, ParagraphStyle, TextAlign, TextStyle,
+    TypefaceFontProvider,
 };
 use skia_safe::BlurStyle;
+use skia_safe::{
+    Canvas, Color, FontArguments, FontHinting, FontMgr, FontStyle, FourByteTag, MaskFilter, Paint,
+    Point, Typeface,
+};
 
 use crate::svg::color::Rgba;
 
@@ -216,7 +217,9 @@ pub struct Text {
 /// centred line is narrower than the layout width, which drops the half.
 fn keeps_half_letter_spacing(align: TextAlign, layout_width: f32, line_width: f64) -> bool {
     match align {
-        TextAlign::Right | TextAlign::End | TextAlign::Center => f64::from(layout_width) - line_width <= 0.0,
+        TextAlign::Right | TextAlign::End | TextAlign::Center => {
+            f64::from(layout_width) - line_width <= 0.0
+        }
         _ => true,
     }
 }
@@ -255,7 +258,9 @@ impl Text {
     pub fn first_line(&self) -> Option<(f64, f64, f64, f64)> {
         let paragraph = self.paragraph.borrow();
         let lines = paragraph.get_line_metrics();
-        lines.first().map(|l| (l.baseline, l.height, l.ascent, l.descent))
+        lines
+            .first()
+            .map(|l| (l.baseline, l.height, l.ascent, l.descent))
     }
 
     /// Reads the shaped runs back from the paragraph, each with its font set to no hinting.
@@ -264,7 +269,14 @@ impl Text {
         let line_height = self.line_height_px;
         let (layout_width, line_widths) = {
             let paragraph = self.paragraph.borrow();
-            (paragraph.max_width(), paragraph.get_line_metrics().iter().map(|l| l.width).collect::<Vec<f64>>())
+            (
+                paragraph.max_width(),
+                paragraph
+                    .get_line_metrics()
+                    .iter()
+                    .map(|l| l.width)
+                    .collect::<Vec<f64>>(),
+            )
         };
         let (align, half) = (self.align, self.letter_spacing / 2.0);
         self.paragraph.borrow_mut().visit(|line, info| {
@@ -275,12 +287,21 @@ impl Text {
             // Blink rounds the font's ascent, descent and gap to whole pixels, puts half of the leading above the line
             // (rounded down) and rounds the baseline to a whole pixel when it paints, so the glyphs sit on the pixel grid.
             let (_, metrics) = font.metrics();
-            let (ascent, descent) = (f64::from(-metrics.ascent).round(), f64::from(metrics.descent).round());
-            let height = line_height.unwrap_or(ascent + descent + f64::from(metrics.leading).round());
-            let baseline = ascent + ((height - (ascent + descent)) / 2.0).floor() + line as f64 * height;
+            let (ascent, descent) = (
+                f64::from(-metrics.ascent).round(),
+                f64::from(metrics.descent).round(),
+            );
+            let height =
+                line_height.unwrap_or(ascent + descent + f64::from(metrics.leading).round());
+            let baseline =
+                ascent + ((height - (ascent + descent)) / 2.0).floor() + line as f64 * height;
             // CSS puts all of the letter spacing after each glyph; take back the half Skia puts before the line.
             let line_width = line_widths.get(line).copied().unwrap_or(0.0);
-            let dx = if keeps_half_letter_spacing(align, layout_width, line_width) { -half as f32 } else { 0.0 };
+            let dx = if keeps_half_letter_spacing(align, layout_width, line_width) {
+                -half as f32
+            } else {
+                0.0
+            };
             runs.push(GlyphRun {
                 baseline,
                 dx,
@@ -304,10 +325,19 @@ impl Text {
     }
 
     /// Paints individually tracked glyphs at their shaped positions, without changing layout or advances.
-    pub fn paint_glyph_tracks(&self, canvas: &Canvas, at: Point, tracks: &[GlyphTrack], time: f64, duration: u32) {
+    pub fn paint_glyph_tracks(
+        &self,
+        canvas: &Canvas,
+        at: Point,
+        tracks: &[GlyphTrack],
+        time: f64,
+        duration: u32,
+    ) {
         let mut poses: BTreeMap<u32, (f64, f64, f64, f64, f64)> = BTreeMap::new();
         for track in tracks {
-            let pose = poses.entry(track.glyph.0).or_insert((0.0, 0.0, 1.0, 0.0, 1.0));
+            let pose = poses
+                .entry(track.glyph.0)
+                .or_insert((0.0, 0.0, 1.0, 0.0, 1.0));
             let value = crate::eval::track::sample_at(&track.keyframes, time, duration);
             match track.property {
                 GlyphProperty::X => pose.0 = value,
@@ -323,16 +353,28 @@ impl Text {
         for run in self.runs() {
             let baseline = (f64::from(at.y) + run.baseline).round() as f32;
             for (&glyph, position) in run.glyphs.iter().zip(&run.positions) {
-                let &(x, y, scale, rotation, opacity) = poses.get(&index).unwrap_or(&(0.0, 0.0, 1.0, 0.0, 1.0));
+                let &(x, y, scale, rotation, opacity) =
+                    poses.get(&index).unwrap_or(&(0.0, 0.0, 1.0, 0.0, 1.0));
                 index += 1;
-                if opacity <= 0.0 { continue; }
+                if opacity <= 0.0 {
+                    continue;
+                }
                 paint.set_color(self.color);
                 paint.set_alpha_f(self.color.a() as f32 / 255.0 * opacity as f32);
                 canvas.save();
-                canvas.translate((run.origin.x + at.x + run.dx + position.x + x as f32, baseline + position.y + y as f32));
+                canvas.translate((
+                    run.origin.x + at.x + run.dx + position.x + x as f32,
+                    baseline + position.y + y as f32,
+                ));
                 canvas.rotate(rotation as f32, None);
                 canvas.scale((scale as f32, scale as f32));
-                canvas.draw_glyphs_at(&[glyph], GlyphPositions::Points(&[Point::new(0.0, 0.0)]), Point::new(0.0, 0.0), &run.font, &paint);
+                canvas.draw_glyphs_at(
+                    &[glyph],
+                    GlyphPositions::Points(&[Point::new(0.0, 0.0)]),
+                    Point::new(0.0, 0.0),
+                    &run.font,
+                    &paint,
+                );
                 canvas.restore();
             }
         }
@@ -357,7 +399,13 @@ impl Text {
                     at.y + run.origin.y - first_baseline
                 };
                 let origin = Point::new(run.origin.x + at.x + offset.x + run.dx, y + offset.y);
-                canvas.draw_glyphs_at(&run.glyphs, GlyphPositions::Points(&run.positions), origin, &run.font, paint);
+                canvas.draw_glyphs_at(
+                    &run.glyphs,
+                    GlyphPositions::Points(&run.positions),
+                    origin,
+                    &run.font,
+                    paint,
+                );
             }
         };
         for (color, dx, dy, blur) in self.shadows.iter().rev() {
@@ -370,7 +418,11 @@ impl Text {
             paint.set_color(color);
             if *blur > 0.0 {
                 // A CSS shadow blur radius is twice the Gaussian standard deviation.
-                paint.set_mask_filter(MaskFilter::blur(BlurStyle::Normal, (*blur / 2.0) as f32, false));
+                paint.set_mask_filter(MaskFilter::blur(
+                    BlurStyle::Normal,
+                    (*blur / 2.0) as f32,
+                    false,
+                ));
             }
             draw(&paint, Point::new(*dx as f32, *dy as f32));
         }

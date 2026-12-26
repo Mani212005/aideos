@@ -1,7 +1,7 @@
 /**
  * File Description: Holds the toolbox to the owner's rule of 2026-12-25: no creative tool exists without its entry in the
  * list. The compiler already refuses a theme, block, treatment, transition or voice without a card; this covers what it
- * cannot see: lens folders, card files, library sounds and characters. It also keeps the list short and plain.
+ * cannot see: lens folders, card files and library sounds. It also keeps the list short and plain.
  * Inputs and outputs: the source tree and the gathered cards -> assertions.
  * Used by: npm test.
  */
@@ -12,7 +12,6 @@ import path from "node:path";
 import test from "node:test";
 import { areaOf, CREATIVE_AREAS, type CreativeArea, type ToolCard } from "../../src/toolbox/card";
 import { loadAudioLibrary } from "../audioLibrary/library";
-import { CHARACTER_LIBRARY } from "../characters/library";
 import { isLensRegistered } from "../cinema/lenses/registry";
 import { REPO_ROOT } from "../paths";
 import { answerToolboxQuestion, shortToolList, toolCards } from "./catalog";
@@ -37,7 +36,7 @@ function cardsIn(value: unknown): ToolCard[] {
   return Object.values(value).flatMap(cardsIn);
 }
 
-test("owner rule 2026-12-25: every lens, card table, library sound and character is in the toolbox", async () => {
+test("owner rule 2026-12-25: every lens, card table and library sound is in the toolbox", async () => {
   const lensDir = path.join(REPO_ROOT, "backend/cinema/lenses");
   for (const entry of fs.readdirSync(lensDir, { withFileTypes: true }).filter((item) => item.isDirectory())) {
     assert.ok(isLensRegistered(entry.name), `the lens "${entry.name}" is not registered, so the toolbox does not list it`);
@@ -50,10 +49,6 @@ test("owner rule 2026-12-25: every lens, card table, library sound and character
   for (const item of loadAudioLibrary().items) {
     assert.ok(ids.has(`${item.kind === "music" ? "music" : "effects"}/${item.id}`), `the sound "${item.id}" has no entry`);
   }
-  for (const file of filesEndingIn(CHARACTER_LIBRARY, ".character.json")) {
-    const id = path.basename(file, ".character.json");
-    assert.ok(ids.has(`characters/${id}`), `the character "${id}" has no entry: does "aideos character check ${id}" pass?`);
-  }
 });
 
 test("owner rule 2026-12-25: every entry says plainly what the tool does, when it fits, when not and how to use it", () => {
@@ -61,7 +56,7 @@ test("owner rule 2026-12-25: every entry says plainly what the tool does, when i
   for (const card of cards) {
     for (const field of ["name", "does", "goodFor", "notFor", "use"] as const) assert.ok(card[field].trim(), `${card.id} has no ${field}`);
     if (!card.partOf) assert.ok(card.does.length <= 100 && card.does.endsWith("."), `${card.id}: "does" must be one short sentence`);
-    assert.doesNotMatch(JSON.stringify(card), /[–—]/, `${card.id} has a long dash`);
+    assert.doesNotMatch(JSON.stringify(card), /[\u2013\u2014]/, `${card.id} has a long dash`);
     assert.ok(!card.partOf || ids.has(card.partOf), `${card.id} is part of "${card.partOf}", which does not exist`);
   }
   for (const area of Object.keys(CREATIVE_AREAS) as CreativeArea[]) {

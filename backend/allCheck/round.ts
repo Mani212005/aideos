@@ -15,7 +15,7 @@ import { renderVideoForSlug, assertSlugDeliverable } from "./render";
 import { gateProblems, runExportGate, type GateReport } from "../exportGate";
 import { extractStill } from "../review/media";
 import { probeVideo } from "../media/probe";
-import { findSlugVideo, reportStageProfile, reviewVideo as measuredReview } from "../review/review";
+import { findSlugVideo, reviewVideo as measuredReview } from "../review/review";
 import { formatInputs, reelForRender } from "../reelCut/store";
 import { applyEvents, hashBytes, hashFileOrNull, readRecord } from "../filmAcceptance/store";
 import type { AcceptanceEvent } from "../filmAcceptance/machine";
@@ -144,11 +144,11 @@ export function evaluateRecord(
 }
 
 // Renders a record as the markdown the agent and the report read.
-export function recordMarkdown(rec: FormatRoundRecord): string {
+function recordMarkdown(rec: FormatRoundRecord): string {
   const lines = [
     `# Round ${rec.round} - ${rec.format} - ${rec.passed ? "PASSED" : "NOT PASSED"}`,
     ``,
-    `- Measured checks: ${rec.measured.error ? `error: ${rec.measured.error}` : rec.measured.passed ? "pass" : `FAIL (${rec.measured.gateFailures.join(", ")})`}${rec.measured.softFailures.length ? `; soft failures: ${rec.measured.softFailures.join(", ")}` : ""}${!rec.measured.error && rec.measured.stageProfile ? `; stage profile: ${rec.measured.stageProfile}` : ""}`,
+    `- Measured checks: ${rec.measured.error ? `error: ${rec.measured.error}` : rec.measured.passed ? "pass" : `FAIL (${rec.measured.gateFailures.join(", ")})`}${rec.measured.softFailures.length ? `; soft failures: ${rec.measured.softFailures.join(", ")}` : ""}`,
   ];
   if (rec.exportGate) lines.push(`- Export gate: ${rec.exportGate.error ? `error: ${rec.exportGate.error}` : rec.exportGate.finished ? "finished" : "NOT FINISHED"}`);
   lines.push(`- Judge: ${rec.judge?.status ?? "not-judged"} (advisory only)`);
@@ -236,7 +236,6 @@ export async function runFormatRound(req: RoundRequest, round: number, _config: 
     measured.gateFailures = report.gateFailures;
     measured.softFailures = report.softFailures;
     measured.recommendations = report.recommendations;
-    measured.stageProfile = reportStageProfile(report) ?? undefined;
     measured.reportPath = path.join(measuredDir, report.format === "reel" ? "review.reel.json" : "review.json");
   } catch (err) {
     measured.error = err instanceof Error ? err.message : String(err);

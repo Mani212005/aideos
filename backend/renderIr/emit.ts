@@ -10,11 +10,11 @@ import { validateSvgTimeline, applySvgEasing, type SvgAnimationClip, type SvgEas
 import { compileCameraTrack } from "../../src/dl/scene/cameraTrack";
 import { compileScene } from "../../src/dl/scene/compile";
 import { parseHeadline } from "../../src/dl/headline";
-import { parseSvgDocument, collectSvgElementIds } from "../../src/dl/scene/svgDocument";
+import { parseSvgDocument, collectSvgElementIds, svgTypefaces } from "../../src/dl/scene/svgDocument";
 import { buildTimeline, shotAt, type TimedShot } from "../../src/dl/camera";
 import { deliveryTimeline, DELIVERY_CONFIG, type CardWord } from "../../src/dl/delivery";
 import { getEndCardLayout, subscribePressFrame } from "../../src/dl/endCardLayout";
-import { BACKGROUND_THEMES, PALETTE, layoutFor, tokensFor, type DLLayout } from "../../src/dl/tokens";
+import { BACKGROUND_THEMES, PALETTE, SERIF, layoutFor, tokensFor, type DLLayout } from "../../src/dl/tokens";
 import { DRIFT, EXPO, MS, frames } from "../../src/dl/motion";
 import { compactNumber } from "../../src/dl/numberFormat";
 import { captionWordsForFilm } from "../../src/dl/captionsParser";
@@ -121,6 +121,8 @@ export interface EmitInput {
    * False leaves the rail node out, so the stage shows through where it would be, as Film.tsx does.
    */
   showRail?: boolean;
+  /** The channel handle on the end card; empty leaves the line out. Default: the committed config's. */
+  endCardHandle?: string;
   /** Reads a footage clip (a full-screen AnalogyInset's `src`, an imported video clip's) from disk; required only by a film that plays footage (P2.7). */
   probeFootage?: FootageProber;
   /** Reads an image overlay clip's file from disk; required only by a film with an image overlay (P2.7b). */
@@ -414,9 +416,10 @@ const MONO_WEIGHTS = [400, 500, 700];
 
 /** Block kinds whose text is set in the italic serif. */
 const SERIF_BLOCKS = new Set(["Math", "Distribution", "MatrixGrid", "VectorSpace"]);
-/** Whether any shot of the film sets text in the italic serif, so its font asset is declared (and measured). */
-function usesSerif(film: Film): boolean {
-  return film.shots.some((shot) => shot.blocks.some((block) => SERIF_BLOCKS.has(block.c)));
+/** Whether a card or the scene art of the film sets text in the italic serif, so its font asset is declared (and measured). */
+function usesSerif({ film, svgSources }: Pick<EmitInput, "film" | "svgSources">): boolean {
+  return film.shots.some((shot) => shot.blocks.some((block) => SERIF_BLOCKS.has(block.c))) ||
+    Object.values(svgSources).some((source) => /font-family/i.test(source) && [...svgTypefaces(parseSvgDocument(source))].some((name) => name.toLowerCase() === SERIF.toLowerCase()));
 }
 
 /** Ease-out-expo progress through `[from, from + duration]` at a frame (motionHooks.ts `useProgress`). */
@@ -690,7 +693,7 @@ function vectorSpaceNodes(ctx: LayoutCtx, id: string, block: VectorSpaceBlock, s
   const sweepFrom = start + frames(MS.enter, ctx.fps);
   const sweepSpan = Math.max(1, duration - frames(MS.enter + MS.move, ctx.fps));
   const sweep = (f: number) => Math.max(0, Math.min(1, (f - sweepFrom) / sweepSpan));
-  const colours = { axes: ctx.tokens.rule(2), point: ctx.tokens.rule(2.8), muted: rgbHex(ctx.tokens.muted), faint: ctx.tokens.faint, accent: ctx.accent, mono: "JetBrains Mono", serif: "Source Serif 4" };
+  const colours = { axes: ctx.tokens.rule(2), point: ctx.tokens.rule(2.8), muted: rgbHex(ctx.tokens.muted), faint: ctx.tokens.faint, accent: ctx.accent, mono: "JetBrains Mono", serif: SERIF };
   return svgDeviceNode(ctx, id, from, fit, vectorSpaceAsset(block, colours, sweep, span.from, span.to, fit.viewport));
 }
 
@@ -1648,7 +1651,7 @@ function build(input: EmitInput, width_: LayoutCtx["width_"], metrics: LayoutCtx
   const fonts: Asset[] = [
     ...SANS_WEIGHTS.map((w): Asset => ({ kind: "font", id: sansId(w), path: "fonts/Geist-latin.ttf", family: "Geist", weight: w })),
     ...MONO_WEIGHTS.map((w): Asset => ({ kind: "font", id: monoId(w), path: "fonts/JetBrainsMono-latin.ttf", family: "JetBrains Mono", weight: w })),
-    ...(usesSerif(film) ? [{ kind: "font", id: SERIF_FONT_ID, path: "fonts/SourceSerif4-Italic-latin.ttf", family: "Source Serif 4", weight: 400 } as Asset] : []),
+    ...(usesSerif(input) ? [{ kind: "font", id: SERIF_FONT_ID, path: "fonts/SourceSerif4-Italic-latin.ttf", family: SERIF, weight: 400 } as Asset] : []),
   ];
   const stagePart = scene
     ? sceneStagePart(input, scene, frozen, storyLast, last, frameScale, fonts, stage3d)
@@ -1713,7 +1716,8 @@ function build(input: EmitInput, width_: LayoutCtx["width_"], metrics: LayoutCtx
   // The compulsory end card over the held stage.
   if (card) {
     const copy = DELIVERY_CONFIG.endCard;
-    const geo = getEndCardLayout({ format, width, height, hasHandle: copy.handle.trim().length > 0, headline: copy.headline });
+    const handle = (input.endCardHandle ?? copy.handle).trim();
+    const geo = getEndCardLayout({ format, width, height, hasHandle: handle.length > 0, headline: copy.headline });
     overlay.push({
       kind: "endCard",
       id: "end-card",
@@ -1727,7 +1731,7 @@ function build(input: EmitInput, width_: LayoutCtx["width_"], metrics: LayoutCtx
       surface: rgbHex(theme.surface),
       hairline: cssColor(theme.hairline),
       muted: ctx.tokens.muted,
-      copy: { label: copy.label, headline: copy.headline, likeLabel: copy.like, subscribeLabel: copy.subscribe, handle: copy.handle.trim() || " " },
+      copy: { label: copy.label, headline: copy.headline, likeLabel: copy.like, subscribeLabel: copy.subscribe, handle: handle || " " },
       pressFrame: subscribePressFrame(card, delivery.cardWords, copy.subscribe, fps),
       layout: { [format]: { card: geo.card, scale: geo.scale, padX: geo.padX, padY: geo.padY, gap: geo.gap, radius: geo.radius, type: geo.type, chip: geo.chip } },
     });
@@ -2088,8 +2092,8 @@ export function resolveAudio(film: Film, delivery: ReturnType<typeof deliveryTim
       return;
     }
     const item = soundtrackItem(sfx.item, sfx.sha256);
-    // A library recording plays from where it becomes audible, so it is heard on its change; a film's own file plays from its start.
-    const onsetSec = sfx.src ? 0 : item.onsetSec ?? 0;
+    // A library recording plays from where it becomes audible, so it is heard on its change; a film's own file, and every effect of a film finished before that rule, plays from its start.
+    const onsetSec = sfx.src || soundtrack.mix.effectStart === "file" ? 0 : item.onsetSec ?? 0;
     const frames = Math.min(Math.max(1, Math.ceil((item.durationSec - onsetSec) * fps)), total - startFrame);
     const g = effectGain(sfx, soundtrack.mix, narrationPeakDb);
     const gain = (f: number) => g * effectDuckGain(sfx, f / fps, measuredVoice, soundtrack.mix);
@@ -2132,7 +2136,7 @@ export function emitRenderIr(input: EmitInput): EmitResult {
   const fonts: MeasureFont[] = [
     ...SANS_WEIGHTS.map((w) => ({ id: sansId(w), path: input.resolvePath(NATIVE_FONT_FILES.sans), family: "Geist", weight: w })),
     ...MONO_WEIGHTS.map((w) => ({ id: monoId(w), path: input.resolvePath(NATIVE_FONT_FILES.mono), family: "JetBrains Mono", weight: w })),
-    ...(usesSerif(input.film) ? [{ id: SERIF_FONT_ID, path: input.resolvePath(NATIVE_FONT_FILES.serif), family: "Source Serif 4", weight: 400 }] : []),
+    ...(usesSerif(input) ? [{ id: SERIF_FONT_ID, path: input.resolvePath(NATIVE_FONT_FILES.serif), family: SERIF, weight: 400 }] : []),
   ];
   // Layout is pure, so it runs once to collect what it measures, then again with the answers.
   const runs = new Map<string, MeasureRun>();
@@ -2164,7 +2168,7 @@ export function emitRenderIr(input: EmitInput): EmitResult {
   const files: PackageFile[] = [
     { path: "fonts/Geist-latin.ttf", from: input.resolvePath(NATIVE_FONT_FILES.sans) },
     { path: "fonts/JetBrainsMono-latin.ttf", from: input.resolvePath(NATIVE_FONT_FILES.mono) },
-    ...(usesSerif(input.film) ? [{ path: "fonts/SourceSerif4-Italic-latin.ttf", from: input.resolvePath(NATIVE_FONT_FILES.serif) }] : []),
+    ...(usesSerif(input) ? [{ path: "fonts/SourceSerif4-Italic-latin.ttf", from: input.resolvePath(NATIVE_FONT_FILES.serif) }] : []),
     ...built.files,
   ];
   for (const a of scene ? [scene.background, ...scene.props].filter(Boolean) as EnvironmentAsset[] : []) {

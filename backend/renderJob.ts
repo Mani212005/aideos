@@ -19,7 +19,7 @@ import { describeVideo } from "./pipeline/render";
 import { deliverMaster, fileDigest, prepareDeliveryRoot } from "./deliveredMaster";
 import { assertFilmFinished, type GateReport } from "./exportGate";
 import { assertFilmRights } from "./assets/rightsGate";
-import { buildRightsManifest, deriveHookRights, rightsManifestPath, writeRightsManifest, type RightsManifest } from "./assets/rightsOutputs";
+import { buildRightsManifest, rightsManifestPath, writeRightsManifest, type RightsManifest } from "./assets/rightsOutputs";
 
 export type RenderState =
   | "queued"
@@ -124,7 +124,7 @@ export interface Renderer {
 
 export interface RenderServices {
   checkDeliverable: (request: RenderRequest) => void;
-  /** Refuses a film that uses a user asset whose rights are not own or green; returns the rights manifest to write beside the output, or null when the film uses no user asset. */
+  /** Refuses a film that uses a user asset marked as blocked, or one whose file cannot be used; returns the rights manifest to write beside the output, or null when the film uses no user asset. */
   checkRights?: (film: Film) => RightsManifest | null;
   checkBroll: (film: Film) => void;
   retimeAudio: (film: Film) => void;
@@ -151,13 +151,7 @@ export function assertBrollReady(film: Film): void {
 
 const SERVICES: RenderServices = {
   checkDeliverable: ({ film, format }) => assertVideoDeliverable([{ film, format }]),
-  checkRights: (film) => {
-    const assessment = assertFilmRights(film);
-    const manifest = buildRightsManifest(film.id, assessment);
-    // Criterion 15 reads evidence/hook-rights.json, so it is refreshed from the same rights the gate just cleared.
-    deriveHookRights(film, assessment);
-    return manifest;
-  },
+  checkRights: (film) => buildRightsManifest(film.id, assertFilmRights(film)),
   checkBroll: assertBrollReady,
   retimeAudio: ensureRetimedAudio,
   checkFinished: ({ film, format }, onLog) => assertFilmFinished(film, format, onLog),

@@ -36,7 +36,7 @@ export type ClipPointerMode = "move" | "trim-start" | "trim-end";
 
 export interface ClipBodyProps {
   clip: Clip;
-  /** Clip label shown inside the body, usually the shot id or file name. */
+  /** Clip label shown inside the body, usually the scene or file name. */
   label: string;
   pxPerSec: number;
   laneHeight: number;
@@ -45,7 +45,6 @@ export interface ClipBodyProps {
   durationSec: number;
   selected: boolean;
   locked: boolean;
-  muted: boolean;
   /** Render as the translucent original while its ghost is being dragged elsewhere. */
   dimmed?: boolean;
   /** Render as the drag ghost: dashed outline, no pointer events. */
@@ -68,7 +67,6 @@ export function ClipBody({
   durationSec,
   selected,
   locked,
-  muted,
   dimmed = false,
   ghost = false,
   waveformSrc,
@@ -108,7 +106,6 @@ export function ClipBody({
             : "cursor-grab active:cursor-grabbing",
         dimmed && "opacity-30",
         selected && !ghost && "z-20 ring-2 ring-select ring-offset-0",
-        muted && "nb-hatch",
       )}
       style={{ left: positionSec * pxPerSec, width, height: bodyHeight }}
       title={`${label}\n${positionSec.toFixed(2)}s to ${(positionSec + durationSec).toFixed(2)}s (${durationSec.toFixed(2)}s)`}
@@ -123,7 +120,7 @@ export function ClipBody({
         <span className="h-2 w-2 shrink-0 rotate-45 border border-line bg-primary" />
         <span className="max-w-40 truncate border border-line bg-paper px-1 py-0.5 font-sans text-xs font-semibold leading-none">{label}</span>
       </div> : showLabel ? (
-        <div className="pointer-events-none relative flex h-full items-center justify-between gap-1 px-1.5">
+        <div className="pointer-events-none relative flex h-full items-center justify-between gap-1 px-3">
           <span className="flex min-w-0 items-center gap-1">
             {clip.linkedClipId ? <Link2 className="h-3 w-3 shrink-0 text-ink" /> : null}
             {locked ? <Lock className="h-3 w-3 shrink-0 text-ink" /> : null}

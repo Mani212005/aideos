@@ -61,8 +61,6 @@ export interface VoiceoverConfig {
   alignment?: "synthesizer" | "whisper";
   /** File the spine is written to inside the package. */
   spineFile?: string;
-  /** Override the package root (tests). */
-  rootDir?: string;
 }
 
 /** A word as whisper heard it (the shared TimedWord). */
@@ -224,7 +222,7 @@ export async function produceVoiceover(config: VoiceoverConfig): Promise<Voiceov
   const tailMs = config.tailMs ?? DEFAULTS.tailMs;
   const targetLufs = config.targetLufs ?? DEFAULTS.targetLufs;
   const truePeakDb = config.truePeakDb ?? DEFAULTS.truePeakDb;
-  const outDir = packageDir(config.slug, config.rootDir);
+  const outDir = packageDir(config.slug);
   fs.mkdirSync(outDir, { recursive: true });
   const { beats } = config;
   const segments = beats.map((b) => b.narration);

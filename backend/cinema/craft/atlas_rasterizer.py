@@ -9,6 +9,9 @@ from functools import lru_cache
 
 from PIL import Image, ImageDraw, ImageFont
 
+# Pillow 9.1 moved resampling constants to Image.Resampling, and Pillow 10 removed Image.LANCZOS.
+LANCZOS = Image.Resampling.LANCZOS if hasattr(Image, "Resampling") else Image.LANCZOS
+
 
 # Loads and caches a TrueType font face at the requested point size and collection index.
 @lru_cache(maxsize=64)
@@ -81,7 +84,7 @@ def place_text(
     scale = min(w / max(1, glyph.width), h / max(1, glyph.height))
     tw = max(1, round(glyph.width * scale))
     th = max(1, round(glyph.height * scale))
-    resized = glyph.resize((tw, th), Image.Resampling.LANCZOS)
+    resized = glyph.resize((tw, th), LANCZOS)
     px = round(x + (w - tw) * align)
     py = round(y + (h - th) * 0.5)
     canvas.paste(color, (px, py, px + tw, py + th), resized)
@@ -168,7 +171,7 @@ def build_atlas(spec: dict) -> None:
         if max_w and im.width > int(max_w):
             nw = int(max_w)
             nh = max(1, round(nw * im.height / im.width))
-            im = im.resize((nw, nh), Image.Resampling.LANCZOS)
+            im = im.resize((nw, nh), LANCZOS)
         art[item["key"]] = im
 
     for card in spec.get("cards", []):

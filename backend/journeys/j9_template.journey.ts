@@ -7,7 +7,7 @@
 import assert from "node:assert/strict";
 import { journey, decodeFrame, frameStats, probeVideo } from "./harness";
 import { runFixtureProduction as runProduction } from "../testSupport/fixtureProduction";
-import { createThemedProject, journeyRequest } from "./ionaFilm";
+import { createThemedProject, journeyRequest } from "./sceneFilm";
 
 const SCRIPT = [
   "## 0:00 - Idea",

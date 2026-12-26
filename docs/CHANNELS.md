@@ -93,6 +93,7 @@ aideos channel rule <slug>                                   # show the rules
 aideos channel rule <slug> --explainer                       # 1.2x speech, a change every few seconds, a closing request with the end card
 aideos channel rule <slug> music "Only calm piano." --allow music/library
 aideos channel rule <slug> ending "Every film asks for one thing." --set cta=on
+aideos channel rule <slug> ground "Our films stand on plain paper." --set background=plain   # the owner's word, so no film needs a reason
 aideos channel rule <slug> ending --remove
 ```
 
@@ -102,6 +103,14 @@ Settings a rule can fix: `cta` (on, off), `tempo` (quick, free), `narrationRate`
 A rule wins over what a run asks for (`--speed`, `--production`), and the run says so. A film on a channel without a rule, or on no channel, has no
 closing request, no end card, speech at the speed it was spoken and a pace of its own. Films started before this keep theirs, also when
 their owner answers the [vision questions](MAKING_FILMS.md#what-the-film-should-be) later.
+
+## The handle on the end card
+
+The end card shows the handle of the film's channel: the `--handle` of the channel the film was approved on. A film that
+names no channel shows the handle of the only channel on this machine that has one. Without a handle, or with several and
+no way to tell, the card leaves the line out. `AIDEOS_CHANNELS_DIR` or a different computer can therefore change the card
+of a film, so keep the profile with the films. `endCard.handle` in `aideos.config.json` stays empty in this public
+repository; a private copy may set it for films no channel answers for.
 
 ## Using `--channel <slug>` in Production, Render, and Review
 

@@ -2,7 +2,7 @@
  * File Description: Real studio journeys for caption click-select, drag, edge resize, lock, undo, reset and reload in both formats.
  * Captain decision 6 (movable captions as a direct object: click selects, drag moves for the whole video): the old
  * Move-captions mode, scope-tab, wide-outline and locked-drag steps are replaced by click-select-drag steps. The save, undo,
- * reload, lock-persistence, AI-panel and preview-equals-export (2 px) checks are unchanged. Owner feedback on V10 (caption box hugs its text): every caption phrase of the film is measured in both formats, no row overflows the card and an auto-width card keeps the fixed 29 px inset on both sides within 1 px. Slice 8: the Studio preview is drawn by the native
+ * reload, lock-persistence and preview-equals-export (2 px) checks are unchanged. Owner decision (one place to talk to Claude): the AI box over the film is gone, so its fold-away checks became one: the chat panel is beside the film and never over it. Owner feedback on V10 (caption box hugs its text): every caption phrase of the film is measured in both formats, no row overflows the card and an auto-width card keeps the fixed 29 px inset on both sides within 1 px. Slice 8: the Studio preview is drawn by the native
  * renderer, so the export side of preview-equals-export is the native export (a cold `aideos-render` still and an `aideos-render video` mp4),
  * the preview must also match the native still at the SSIM parity bar, and the caption-hug check measures the word boxes the native renderer painted,
  * reading each sampled frame only once the preview has drawn that exact frame (the native preview draws asynchronously).
@@ -287,12 +287,11 @@ journey(
         `/no voiceover yet/i.test(document.body.innerText)`,
         "empty Edit stage",
       );
-      // Open the film with a voice from the Films home, then go to Cut.
+      // Open the film with a voice from the Films home: the film itself opens, with its own address.
       await page.clickButton("Films", { exact: true });
       await page.waitFor(`document.querySelector('[data-testid="films-home"]')`, "the Films home");
-      await page.eval(`document.querySelector('[aria-label="${SLUG}"]').click()`);
-      await page.waitFor(`document.querySelector('[data-testid="story-editor"]')`, "the film opened in Words");
-      await page.clickButton("Cut", { exact: true });
+      await page.eval(`document.querySelector('[data-film="${SLUG}"]').click()`);
+      await page.waitFor(`location.hash === "#cut" && new URLSearchParams(location.search).get("film") === "${SLUG}"`, "the film opened with its own address");
       await page.waitFor(
         `document.querySelector('[data-film-preview]')`,
         "late mounted player",
@@ -315,14 +314,15 @@ journey(
       );
       await page.clickButton("Pause video");
       await page.clickButton("Go to start");
-      await page.waitFor(
-        `document.querySelector('input[placeholder^="Ask AI to edit"]')`,
-        "AI editor expanded before caption placement",
-      );
-      const aiPanelPosition = await page.eval<{ position: string; bottom: string; right: string }>(
-        `(() => { const style = getComputedStyle(document.querySelector('[data-ai-editor-panel]')); return { position: style.position, bottom: style.bottom, right: style.right }; })()`,
-      );
-      assert.deepEqual(aiPanelPosition, { position: "absolute", bottom: "16px", right: "16px" });
+      // The owner's rule for the one place he talks to Claude: beside the film, never over it, and it stays while he works on the film.
+      const chatBesideTheFilm = async (when: string) => {
+        await page.waitFor(`document.querySelector('[data-testid="film-chat"]')`, `the chat panel ${when}`);
+        const over = await page.eval<boolean>(
+          `(() => { const [a, b] = ['[data-testid="film-chat"]', '[data-film-preview]'].map((s) => document.querySelector(s).getBoundingClientRect()); return a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top; })()`,
+        );
+        assert.equal(over, false, `the chat panel covers the film ${when}`);
+      };
+      await chatBesideTheFilm("before caption placement");
       for (const format of ["long", "reel"] as const) {
         console.info("[caption-journey] controls", format);
         await page.clickButton(format === "long" ? "Wide" : "Reel", {
@@ -343,18 +343,7 @@ journey(
           true,
           "clicking the captions selects them and does not start playback",
         );
-        assert.equal(
-          await page.eval(
-            `!!document.querySelector('input[placeholder^="Ask AI to edit"]')`,
-          ),
-          false,
-          "AI panel folds away",
-        );
-        assert.equal(
-          await page.eval(`getComputedStyle(document.querySelector('[data-ai-editor-panel]')).display`),
-          "none",
-          "AI panel folds away only while the captions are selected",
-        );
+        await chatBesideTheFilm("while the captions are selected");
         const before = resolveCaptionPlacement(film(), format);
         await page.waitFor(
           `${previewSelector("[data-caption-card]")}`,
@@ -440,10 +429,7 @@ journey(
         await page.clickButton("Lock", { exact: true });
         await saved(page);
         await page.clickButton("Captions", { exact: true });
-        await page.waitFor(
-          `document.querySelector('input[placeholder^="Ask AI to edit"]')`,
-          "AI editor expansion restored after caption placement",
-        );
+        await chatBesideTheFilm("after caption placement");
         console.info("[caption-journey] controls passed", format);
       }
       assert.deepEqual(page.errors, []);

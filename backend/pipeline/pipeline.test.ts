@@ -14,6 +14,7 @@ import assert from "node:assert/strict";
 import fs from "fs";
 import os from "os";
 import path from "path";
+import { analyseAudio } from "./render";
 import { parseClaudeScript } from "../scriptIntake";
 import { compileFilmFromScreenplayAsync, flattenScreenplay } from "./design";
 import { buildFootagePrompt, deliveredOutputWarnings } from "./run";
@@ -28,6 +29,7 @@ import {
   restoreActiveFilmSource,
   VIDEOS_DIR,
   FILMS_DIR,
+  undoFilm,
 } from "./filmStore";
 import { writeFixtureFilm as writeFilm } from "../testSupport/writeFixtureFilm";
 import { buildTimeline, totalFrames } from "../../src/dl/camera";
@@ -89,6 +91,17 @@ function spine(durations: number[], gapSec = 0.2): { segments: SegmentAudioInfo[
   });
   return { segments, shotDurations };
 }
+
+test("analyseAudio never reports zero for a clipped signal when FFmpeg omits the count", (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "aideos-clipping-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, "clipped.wav");
+  const samples = Float32Array.from({ length: PCM_SAMPLE_RATE }, (_, i) => 4 * Math.sin(i / 10));
+  fs.writeFileSync(file, encodeWav(samples, PCM_SAMPLE_RATE));
+  const audio = analyseAudio(file);
+  assert.ok(audio.peakDb > -0.5);
+  assert.ok(audio.clippedSamples === null || audio.clippedSamples > 0);
+});
 
 test("flattenScreenplay: yields one beat per narration line, in document order", () => {
   const beats = flattenScreenplay(parseClaudeScript(SCRIPT));
@@ -825,6 +838,37 @@ test("runProduction: a rerun of a film with chosen music that was cut in the Stu
   } finally { cleanProbe(slug); }
 });
 
+// The repair of #530 and the one of #500 meet in one write: how the effects of a finished film play is not an edit, and it stays like one.
+test("Design build: a finished film keeps its edited title and the way its effects play through a Studio save and a rebuild", async () => {
+  const slug = `probe-rebuild-effects-${Date.now().toString(36)}`;
+  try {
+    const request = inlineRequest(slug);
+    await runProduction(request);
+    writeProbeDesign(slug);
+    await runProduction(request);
+    // The film as it was finished in November: a quieter effect, the library of that time, and nothing recorded about how effects play.
+    const { defaultScore: _generated, ...soundtrack } = readFilm(slug)!.soundtrack!;
+    const { effectCutsFrom: _cuts, effectStart: _start, ...mix } = soundtrack.mix;
+    assert.ok(soundtrack.sfx.length > 0);
+    const finished = { ...readFilm(slug)!, soundtrack: { ...soundtrack, mix, library: "a37ddc389417ed7f6e672c02e4f0557f4aba7876c7be8382384b5053650b7c16",
+      sfx: soundtrack.sfx.map(({ generated: _mark, ...effect }) => ({ ...effect, gainDb: -20 })) } };
+    undoFilm(slug, { text: JSON.stringify(finished, null, 2), handEdited: false }, readStoredFilm(slug)!.rev);
+    // Reads how the effects of the film on disk play.
+    const rules = () => { const now = readFilm(slug)!.soundtrack!.mix; return [now.effectCutsFrom, now.effectStart]; };
+    assert.deepEqual(rules(), [undefined, undefined]);
+
+    writeFilm(slug, { ...readFilm(slug)!, title: "The owner's title" }, { owner: true });
+    assert.deepEqual(rules(), ["request", "file"], "a save must keep the sound the film was finished with");
+
+    const status = buildDesign(slug);
+    assert.equal(status.state, "passed", JSON.stringify(status.errors));
+    const after = readFilm(slug)!;
+    assert.equal(after.title, "The owner's title");
+    assert.ok(after.soundtrack!.sfx.every(({ gainDb }) => gainDb === -20));
+    assert.deepEqual(rules(), ["request", "file"], "a rebuild must keep the sound the film was finished with");
+  } finally { cleanProbe(slug); }
+});
+
 test("runProduction: a film whose folder was deleted is made anew under the same name", async () => {
   const slug = `probe-rerun-deleted-${Date.now().toString(36)}`;
   try {
@@ -1274,7 +1318,7 @@ test("runProduction: server mode plans, validates, designs and completes the aut
     assert.equal(result.stoppedAfter, "assemble", JSON.stringify(result.warnings));
     assert.equal(readFilm(slug)?.design?.source, "server-model");
     assert.equal(systems.length, 2);
-    assert.match(systems[0], /The 6 Look Questions/);
+    assert.match(systems[0], /^# Look Brief: /);
     assert.match(systems[1], /Accepted look plan/);
     assert.match(systems[1], /One carrier changes position/);
   } finally { cleanProbe(slug); }

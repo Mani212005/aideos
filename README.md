@@ -33,7 +33,7 @@ Open <http://localhost:3001>. The Studio shows the example films in `examples/`:
 ```bash
 ./scripts/install_aideos.sh      # puts the `aideos` command in ~/.local/bin
 aideos audio fetch               # music and sound effects, once
-aideos channel init my-channel --template tech-explainer --name "My channel"
+aideos channel init my-channel --template tech-explainer --name "My channel" --handle @my_channel
 aideos approval propose my-film --channel my-channel
 aideos approval approve my-film
 ```
@@ -49,7 +49,7 @@ The run speaks the script, then stops and names the next file to write: the look
 
 Aideos works well with an agent. Connect one to `aideos mcp`, or choose Claude Code, Codex, Antigravity or OpenCode in the Studio.
 
-Before you publish, put your own channel's words in the `endCard` part of `aideos.config.json`.
+The end card's words are in the `endCard` part of `aideos.config.json`. Its handle is [your channel's](docs/CHANNELS.md#the-handle-on-the-end-card).
 
 ## Read more
 

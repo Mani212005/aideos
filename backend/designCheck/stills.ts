@@ -10,32 +10,30 @@
 import { REPO_ROOT as repositoryRoot } from "../paths";
 
 import path from "node:path";
-import fs from "node:fs";
-import { parseFilm } from "../../src/dl/schema";
-import { FPS } from "../sceneKit";
+import { buildTimeline } from "../../src/dl/camera";
+import { parseFilm, type Film } from "../../src/dl/schema";
+import { readFilm } from "../pipeline/filmStore";
 import { midShotPicks, renderReviewStills, type StillPick } from "../sceneKit/reviewStills";
-import { resolvePackageDir } from "../videoPackageLoader";
 
 const REPO_ROOT = repositoryRoot;
 
 // Renders a film's review stills into .frames/<id>/ and returns that directory.
-export async function renderFilmReviewStills(filmId: string, scale = 0.5): Promise<string> {
-  const film = parseFilm(JSON.parse(fs.readFileSync(path.join(resolvePackageDir(filmId), "film.json"), "utf8")));
-  const fps = film.fps ?? FPS;
-  const spans = new Map<string, { from: number; to: number }>();
-  let cursor = 0;
-  for (const shot of film.shots) {
-    const to = Math.round(cursor + shot.dur * fps);
-    spans.set(shot.id, { from: cursor, to });
-    cursor = to;
-  }
-  const picks: StillPick[] = midShotPicks(spans, "Long");
+export async function renderFilmReviewStills(filmId: string): Promise<string> {
+  const stored = readFilm(filmId);
+  if (!stored) throw new Error(`No film found for ${filmId}`);
+  const film = parseFilm(stored);
+  return renderReviewStills(film, reviewStillPicks(film), path.join(REPO_ROOT, ".frames", filmId));
+}
+
+// Select the wide and reel frames before starting the native renderer.
+export function reviewStillPicks(film: Film): StillPick[] {
+  const spans = new Map(buildTimeline(film).map(({ shot, from, to }) => [shot.id, { from, to }]));
+  const picks: StillPick[] = midShotPicks(spans);
   const ids = [...spans.keys()];
   const reelIds = [...new Set([ids[0], ids[Math.floor(ids.length / 2)], ids[ids.length - 1]])];
   reelIds.forEach((id, i) => {
     const span = spans.get(id)!;
     picks.push({ composition: "Reel", frame: Math.round(span.from + (span.to - span.from) * 0.55), name: `reel-${i + 1}-${id}` });
   });
-
-  return renderReviewStills(film, picks, path.join(REPO_ROOT, ".frames", filmId), scale);
+  return picks;
 }

@@ -43,6 +43,8 @@ export interface HistoryEntry {
   film: Film;
   label: string;
   at: number;
+  /** The chat message this step came from; all its film updates are one step. */
+  chatMessage?: string;
 }
 
 export interface ProjectValidation {
@@ -94,12 +96,15 @@ export interface FilmProject {
   redo: () => void;
   jumpTo: (index: number) => void;
   save: () => Promise<void>;
-  selectFilm: (id: string) => Promise<boolean>;
+  /** Opens another film and answers with it, or null when the open film could not be left or the other not read. */
+  selectFilm: (id: string) => Promise<Film | null>;
   registerFilm: (film: Film) => Promise<boolean>;
   /** Conflict resolution: keep the studio's film and let the next save replace the disk version. */
   keepMine: () => void;
   /** Conflict resolution: take the film from disk as a new undoable step. */
   takeTheirs: () => void;
+  /** Says which chat message the film updates that arrive now belong to; null when they are nobody's. */
+  setChatEdit: (edit: ChatEdit | null) => void;
   notify: (tone: NoteTone, text: string, options?: { sticky?: boolean; progress?: number }) => number;
   updateToast: (id: number, patch: Partial<Omit<ToastMessage, "id">>) => void;
   dismissToast: (id: number) => void;
@@ -145,8 +150,21 @@ async function persistFilm(film: Film, baseRev: string | null, closing: boolean)
   }
 }
 
+/** The film a link names (`?film=<id>`), or null. */
+function linkedFilm(): string | null {
+  return new URLSearchParams(window.location.search).get("film");
+}
+
+/** Puts the open film in the address, so the address can be kept, reloaded or sent. The lens after the # stays. */
+function linkFilm(id: string): void {
+  const url = new URL(window.location.href);
+  url.searchParams.set("film", id);
+  window.history.replaceState(null, "", url);
+}
+
 // The pointer is a convenience. A failed update must not discard a successfully opened project.
 async function rememberActiveFilm(id: string, readOnly: boolean): Promise<void> {
+  linkFilm(id);
   try {
     localStorage.setItem("aideos_active_film_id", id);
   } catch (error) {
@@ -213,8 +231,16 @@ function withMeasurements(current: Film, incoming: Film): Film {
   };
 }
 
+/** A chat message that is changing the film. */
+interface ChatEdit {
+  messageId: string;
+  label: string;
+}
+
 /** Project-wide editor state: the open film, its history, persistence and status messages. */
 export function useFilmProject(initialFilm: Film, knownFilmIds: string[], readOnly: boolean): FilmProject {
+  // The chat message whose changes arrive now, and what Undo calls them.
+  const chatEdit = useRef<ChatEdit | null>(null);
   const [history, setHistory] = useState<HistoryEntry[]>([
     { film: initialFilm, label: "Opened project", at: Date.now() },
   ]);
@@ -307,6 +333,14 @@ export function useFilmProject(initialFilm: Film, knownFilmIds: string[], readOn
           historyRef.current.map((entry) => (entry.film === current ? { ...entry, film: incoming } : entry)),
           indexRef.current,
         );
+        return;
+      }
+      if (chatEdit.current) {
+        // The agent may write the film several times for one message; for the owner that is one change and one Undo.
+        const { messageId, label } = chatEdit.current;
+        const steps = historyRef.current.slice(0, indexRef.current + 1);
+        const kept = steps[steps.length - 1]?.chatMessage === messageId ? steps.slice(0, -1) : steps.slice(-(HISTORY_LIMIT - 1));
+        writeHistory([...kept, { film: incoming, label, at: Date.now(), chatMessage: messageId }], kept.length);
         return;
       }
       pushHistory(incoming, "Live sync update");
@@ -481,6 +515,10 @@ export function useFilmProject(initialFilm: Film, knownFilmIds: string[], readOn
     dispatchSync({ type: "keep_mine" });
   }, [dispatchSync]);
 
+  const setChatEdit = useCallback((edit: ChatEdit | null) => {
+    chatEdit.current = edit;
+  }, []);
+
   /** Load a project from the server into the open film, with the revision it has on disk. */
   const loadFilm = useCallback(
     async (id: string, fallback: Film | null): Promise<boolean> => {
@@ -519,12 +557,17 @@ export function useFilmProject(initialFilm: Film, knownFilmIds: string[], readOn
 
   /** Load another project, replacing the open film and its history; unsaved edits are saved first, never dropped. */
   const selectFilm = useCallback(
-    async (id: string): Promise<boolean> => {
-      if (!(await settleBeforeLeaving())) return false;
-      if (!(await loadFilm(id, null))) return false;
+    async (id: string): Promise<Film | null> => {
+      if (id === filmRef.current.id) {
+        linkFilm(id);
+        return filmRef.current;
+      }
+      if (!(await settleBeforeLeaving())) return null;
+      if (!(await loadFilm(id, null))) return null;
       await rememberActiveFilm(id, readOnly);
-      notify("info", `Opened ${id}`);
-      return true;
+      const opened = filmRef.current;
+      notify("info", `Opened ${opened.title || id}`);
+      return opened;
     },
     [loadFilm, notify, readOnly, settleBeforeLeaving],
   );
@@ -555,11 +598,19 @@ export function useFilmProject(initialFilm: Film, knownFilmIds: string[], readOn
         if (!live || !Array.isArray(ids) || ids.length === 0) return;
         setFilmIds(ids);
 
-        let activeId: string | null = null;
-        try {
-          activeId = localStorage.getItem("aideos_active_film_id");
-        } catch (error) {
-          console.warn("[Studio] Could not read the last film from this browser", error);
+        // A link to one film wins over the film that was open last.
+        let activeId = linkedFilm();
+        const unknown = activeId !== null && !ids.includes(activeId);
+        if (unknown) {
+          notify("warn", `There is no film "${activeId}" here. The film you had open last is shown.`, { sticky: true });
+          activeId = null;
+        }
+        if (!activeId) {
+          try {
+            activeId = localStorage.getItem("aideos_active_film_id");
+          } catch (error) {
+            console.warn("[Studio] Could not read the last film from this browser", error);
+          }
         }
         if (!activeId || !ids.includes(activeId)) {
           try {
@@ -577,6 +628,7 @@ export function useFilmProject(initialFilm: Film, knownFilmIds: string[], readOn
 
         const loaded = await fetchFilm(activeId);
         if (live && loaded) {
+          if (unknown) linkFilm(activeId);
           // Only a user pick (selectFilm, registerFilm) writes the pointer: a late write here would
           // overwrite a pointer set while this load was in flight.
           opened = openFilmState(loaded.film, loaded.rev, loaded.order, seq);
@@ -758,6 +810,7 @@ export function useFilmProject(initialFilm: Film, knownFilmIds: string[], readOn
     registerFilm,
     keepMine,
     takeTheirs,
+    setChatEdit,
     notify,
     updateToast,
     dismissToast,

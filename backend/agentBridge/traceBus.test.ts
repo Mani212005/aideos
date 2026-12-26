@@ -17,7 +17,6 @@ import {
 } from "./traceBus";
 import { taskQueue } from "./taskQueue";
 import { createMcpServer } from "../mcp/server";
-import { planEdits } from "../editPlanner/planner";
 import { applyEditProgram } from "../editPlanner/interpreter";
 import { buildEditContext } from "../editContext/buildEditContext";
 import type { LayeredFilm } from "../../src/dl/layeredSchema";
@@ -184,8 +183,8 @@ test("MCP server aideos_report_step tool records external coding agent telemetry
   assert.equal(steps[0].title, "Vector Metaphor Construction");
 });
 
-// Test 7: AI Edit Planner emits trace telemetry during plan and apply
-test("AI Edit Planner emits trace telemetry steps during planning and execution", async () => {
+// Test 7: an applied edit program emits trace telemetry
+test("an applied edit program emits a trace telemetry step", () => {
   traceBus.clear();
 
   const dummyFilm: LayeredFilm = {
@@ -207,29 +206,7 @@ test("AI Edit Planner emits trace telemetry steps during planning and execution"
     accent: dummyFilm.accent,
   });
 
-  const mockPlanOutput = JSON.stringify({
-    plan: "Add a title overlay at the start",
-    ops: [
-      {
-        op: "add_text_overlay",
-        text: "Hello World",
-        startSec: 0,
-        endSec: 3,
-        position: "center",
-      },
-    ],
-  });
-
-  const result = await planEdits("add a title", context, async () => mockPlanOutput);
-  assert.ok(result.ops.length > 0);
-
-  const planSteps = traceBus.getRecentSteps({ phase: "ai_edit" });
-  assert.ok(planSteps.length >= 2, "Expected planning and validation steps to be emitted");
-  assert.ok(planSteps.some((s) => s.title.includes("Planning Operations")));
-  assert.ok(planSteps.some((s) => s.title.includes("Plan Validated")));
-
-  // Apply program
-  const appliedResult = applyEditProgram(dummyFilm, result.ops, context);
+  const appliedResult = applyEditProgram(dummyFilm, [{ op: "add_text_overlay", text: "Hello World", startSec: 0, endSec: 3, position: "center" }], context);
   assert.equal(appliedResult.rejected.length, 0);
 
   const applySteps = traceBus.getRecentSteps({ phase: "ai_edit" });

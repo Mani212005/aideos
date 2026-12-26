@@ -7,7 +7,8 @@
 import { isDeepStrictEqual } from "node:util";
 import { buildTimeline } from "../src/dl/camera";
 import { splitCaptionDescendants } from "../src/dl/captionPlacement";
-import type { Film } from "../src/dl/schema";
+import { soundtrackMixSchema, type Film, type SoundtrackMix } from "../src/dl/schema";
+import { withoutBeatTiming } from "./beatTiming/record";
 
 /** One part that an edit and the newly made film changed in different ways. */
 export interface EditClash {
@@ -37,6 +38,8 @@ const DESIGN_SHOT_FIELDS = new Set(["blocks", "stage"]);
 const DERIVED_FIELDS = new Set(["id", "design", "endCardVoice"]);
 /** What AIDeos writes beside the music itself: what it measures in the narration on every save, and the version of its audio library. Nobody edits it. */
 const DERIVED_SOUND_FIELDS = ["speech", "speechSource", "narrationPeakDb", "library"] as const;
+/** How the effects of a film play, which AIDeos records in the mix when it scores or saves a film (keepEffectRules). Nobody edits it. */
+const DERIVED_MIX_FIELDS = ["effectCutsFrom", "effectStart"] as const;
 /** Fields that say when a scene plays. The Studio restates them on every scene, so scenes are compared by when they play. */
 const TIMING_FIELDS = new Set(["dur", "start", "end", "position", "startSec"]);
 
@@ -112,7 +115,14 @@ export function keepEdits(uneditedFilm: Film, currentFilm: Film, remadeFilm: Fil
   // Compares what the files hold: an absent key and an undefined one are the same.
   const [unedited, current, remade] = [uneditedFilm, currentFilm, remadeFilm].map((film) => JSON.parse(JSON.stringify(film)) as Film);
   for (const film of [unedited, current]) {
-    if (film.soundtrack && remade.soundtrack) for (const key of DERIVED_SOUND_FIELDS) Object.assign(film.soundtrack, { [key]: remade.soundtrack[key] });
+    if (!film.soundtrack || !remade.soundtrack) continue;
+    for (const key of DERIVED_SOUND_FIELDS) Object.assign(film.soundtrack, { [key]: remade.soundtrack[key] });
+    // A film.json is read as it is: one without a mix plays the usual one (soundtrackSchema), which is no edit.
+    const mix: SoundtrackMix = film.soundtrack.mix ??= soundtrackMixSchema.parse({});
+    for (const key of DERIVED_MIX_FIELDS) {
+      delete mix[key];
+      if (remade.soundtrack.mix?.[key]) Object.assign(mix, { [key]: remade.soundtrack.mix[key] });
+    }
   }
   const kept: string[] = [], clashes: EditClash[] = [];
   // Settles one named part and notes what happened to it.
@@ -263,6 +273,35 @@ export function asDesigned(current: Film, base: Film, design: WrittenDesign): Fi
       return from ? { ...shot, blocks: wrote?.blocks ?? from.blocks, stage: wrote?.stage ?? from.stage } : shot;
     }),
   } as Film;
+}
+
+/** The film without edits after AIDeos changed something in the film itself: what it changed goes into the record, an edit does not. */
+export function uneditedAfterOwnWork(unedited: Film, before: Film, written: Film): Film {
+  return keepEdits(withoutBeatTiming(before), unedited, withoutBeatTiming(written)).film;
+}
+
+/** What a Short takes over from an edited long film. Times, spoken lines, captions, music and artwork are the Short's own. */
+const SHARED_FIELDS = ["title", "accent", "theme", "endCard"] as const;
+
+/** Puts what was edited in the long film into the Short made from the same script and design. */
+export function withLongEdits(unedited: Film, long: Film, short: Film): Film {
+  const next = structuredClone(short);
+  // Copies one value of the long film when it was edited there.
+  const carry = (key: string, from: object, edited: object, to: object) => {
+    const [before, now] = [from, edited].map((holder) => (holder as Bag)[key]);
+    if (JSON.stringify(before) === JSON.stringify(now)) return;
+    if (now === undefined) delete (to as Bag)[key];
+    else (to as Bag)[key] = structuredClone(now);
+  };
+  for (const key of SHARED_FIELDS) carry(key, unedited, long, next);
+  for (const shot of next.shots) {
+    const before = unedited.shots.find((one) => one.id === shot.id), now = long.shots.find((one) => one.id === shot.id);
+    if (!before || !now) continue;
+    for (const key of new Set([...Object.keys(before), ...Object.keys(now)])) {
+      if (key !== "scriptText" && key !== "captionPlacement" && !TIMING_FIELDS.has(key)) carry(key, before, now, shot);
+    }
+  }
+  return next;
 }
 
 // Shows a value in a message, cut to a readable length.
