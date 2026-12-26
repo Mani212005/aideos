@@ -7,8 +7,8 @@
 import { useStudioReadOnly } from "../state/studioAccess";
 import { useEffect, useState } from "react";
 import { Sparkles } from "lucide-react";
-import { filmDirection } from "../../../src/dl/productionControls";
 import type { BackgroundPreset, Film } from "../../../src/dl/schema";
+import { useIsCinemaFilm } from "../state/useIsCinemaFilm";
 import { CinemaLookScout } from "../components/cinema/CinemaLookScout";
 import { DesignView } from "../components/DesignView";
 import { LookScene } from "../components/LookScene";
@@ -35,22 +35,7 @@ export function LookStage({ film, commit, accent, onAccentChange, firstScene, on
   // The scene that plays. It follows the scene list and the select.
   const [shotId, setShotId] = useState(film.shots[(firstScene ?? 1) - 1]?.id ?? "");
   const [scoutOpen, setScoutOpen] = useState(false);
-  const [cinemaAvailable, setCinemaAvailable] = useState(false);
-  const isCinema = cinemaAvailable || filmDirection(film) === "cinema" || Boolean(film.cinema?.manifest || film.cinema?.reelManifest);
-
-  // Checks if this film has a Cinema manifest so Style Scout is available directly inside the Look lens.
-  useEffect(() => {
-    const abort = new AbortController();
-    fetch(`/api/cinema/project?slug=${encodeURIComponent(film.id)}&format=reel`, { signal: abort.signal })
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data: { available?: boolean } | null) => {
-        if (!abort.signal.aborted) setCinemaAvailable(Boolean(data?.available));
-      })
-      .catch(() => {
-        if (!abort.signal.aborted) setCinemaAvailable(false);
-      });
-    return () => abort.abort();
-  }, [film.id]);
+  const isCinema = useIsCinemaFilm(film, "reel");
   // Keep the chosen shot valid when the film changes under it.
   useEffect(() => {
     if (!film.shots.some((s) => s.id === shotId)) setShotId(film.shots[0]?.id ?? "");

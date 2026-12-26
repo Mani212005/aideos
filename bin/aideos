@@ -195,11 +195,8 @@ if [ "$#" -gt 0 ]; then
       # session it is run from does the fixing (a replacement agent only when no session is running). Also: all-check status|wait|round|frames|rollback|finish <slug>.
       run_backend all-check "$@"
       ;;
-    voice-clean)
-      export AIDEOS_CALLER_CWD="$PWD"; run_backend voice-clean "$@"
-      ;;
-    voice-polish)
-      export AIDEOS_CALLER_CWD="$PWD"; run_backend voice-polish "$@"
+    voice-clean|voice-polish)
+      export AIDEOS_CALLER_CWD="$PWD"; run_backend "$CMD" "$@"
       ;;
     voice-setup)
       run_backend voice-setup "$@"
@@ -323,11 +320,8 @@ if [ "$#" -gt 0 ]; then
       SUB="${1:-}"
       shift || true
       case "$SUB" in
-        brief)
-          run_backend "look-brief" "$@"
-          ;;
-        check)
-          run_backend "look-check" "$@"
+        brief|check)
+          run_backend "look-$SUB" "$@"
           ;;
         --help|-h|help)
           look_usage
@@ -403,7 +397,6 @@ if [ "$#" -gt 0 ]; then
       echo "Usage:"
       echo "  aideos               Pick a coding agent, then launch Studio (localhost:3001) and connect it"
       echo "  aideos version / which  Show channel, release, commit and checkout"
-      echo "  aideos exit          Stop this channel editor dev server"
       echo "  aideos validate      Validate active film schema and print runsheet"
       echo "  aideos render        Render long-form video (videos/<slug>/renders/long.mp4)"
       echo "  aideos reel          Render vertical reel (videos/<slug>/renders/reel.mp4)"
@@ -442,7 +435,7 @@ if [ "$#" -gt 0 ]; then
       echo "  aideos mcp                  Serve the production tools over MCP (stdio)"
       echo "  aideos engine-test          Run the backend engine self-test"
       echo "  aideos lint                 Run the lint gate"
-      echo "  aideos exit                 Stop the local editor dev server (also: stop, down, kill)"
+      echo "  aideos exit                 Stop this channel editor dev server (also: stop, down, kill)"
       echo ""
       exit 0
       ;;
@@ -517,7 +510,6 @@ elif [ "$SAVED_AGENT" = "none" ]; then
   DEFAULT_VAL="none"
 elif [ "$SAVED_AGENT" = "claude" ]; then
   DEFAULT_LABEL="Claude Code [1] (Locked Default)"
-  DEFAULT_VAL="claude"
 fi
 
 TARGET_AGENT=""
@@ -575,7 +567,6 @@ elif [ -t 0 ]; then
         echo "  4) Codex CLI (codex)"
         echo "  5) Web Studio only"
         read -rp "Hard-lock choice [1-5]: " PCHOICE < /dev/tty || cancel_launch
-        PAGENT="claude"
         case "$PCHOICE" in
           2) PAGENT="agy" ;;
           3) PAGENT="pi" ;;

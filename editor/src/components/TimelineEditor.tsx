@@ -912,7 +912,7 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({
 
   return (
     <div className="flex h-full min-h-0 flex-col bg-sunken">
-      <Toolbar seam="bottom" className="gap-x-2 gap-y-1.5">
+      <Toolbar className="gap-x-2 gap-y-1.5">
         <ToolbarGroup>
           <Button
             tone={isPlaying ? "warn" : "success"}

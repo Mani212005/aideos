@@ -14,10 +14,10 @@ import { DEFAULT_FPS } from "../../../src/dl/defaults";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Clapperboard, Expand, EyeOff, FileText, GripHorizontal, LayoutGrid, Maximize, Mic, Minimize, PanelBottomOpen, RefreshCw, Shrink, Sparkles, Subtitles } from "lucide-react";
 import type { Film } from "../../../src/dl/schema";
-import { filmDirection } from "../../../src/dl/productionControls";
 import { buildTimeline } from "../../../src/dl/camera";
 import { deliveryTimeline } from "../../../src/dl/delivery";
 import type { FilmProject } from "../state/useFilmProject";
+import { useIsCinemaFilm } from "../state/useIsCinemaFilm";
 import type { LayeredTimelineApi } from "../state/useLayeredTimeline";
 import { Button, EmptyState, SegmentedTabs, Toolbar, ToolbarDivider, ToolbarGroup, cn } from "../components/ui";
 import { TimelineEditor } from "../components/TimelineEditor";
@@ -117,26 +117,11 @@ export function EditStage({
   const [mixOpen, setMixOpen] = useState(false);
   const [reelOpen, setReelOpen] = useState(false);
   const [hudOverlay, setHudOverlay] = useState(false);
-  const [cinemaAvailable, setCinemaAvailable] = useState(false);
   const [cinemaOpen, setCinemaOpen] = useState(false);
   const [lookScoutOpen, setLookScoutOpen] = useState(false);
   const [mixSection, setMixSection] = useState<{ index: number } | null>(null);
   const [previewKey, setPreviewKey] = useState(0);
-  const isCinemaProject = cinemaAvailable || filmDirection(film) === "cinema" || Boolean(film.cinema?.manifest || film.cinema?.reelManifest);
-
-  // Probes whether this film/format has a Cinema manifest on disk so Cinema controls appear automatically.
-  useEffect(() => {
-    const abort = new AbortController();
-    fetch(`/api/cinema/project?slug=${encodeURIComponent(film.id)}&format=${format}`, { signal: abort.signal })
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data: { available?: boolean } | null) => {
-        if (!abort.signal.aborted) setCinemaAvailable(Boolean(data?.available));
-      })
-      .catch(() => {
-        if (!abort.signal.aborted) setCinemaAvailable(false);
-      });
-    return () => abort.abort();
-  }, [film.id, format]);
+  const isCinemaProject = useIsCinemaFilm(film, format);
   // The captions are an object in the preview, not a mode: selected by clicking them or the toolbar Captions button.
   const [captionsSelected, setCaptionsSelected] = useState(false);
   const [captionDraft, setCaptionDraft] = useState<Film | null>(null);
@@ -173,17 +158,12 @@ export function EditStage({
   /** Add a media asset from the bin at the playhead on its natural lane. */
   const insertAsset = useCallback(
     (asset: MediaAsset) => {
-      const kind: "video" | "audio" | "image" =
-        asset.type === "audio" ? "audio" : asset.type === "image" ? "image" : "video";
-      const targetLaneId =
-        kind === "audio"
-          ? film.layers?.find((l) => l.id === "layer-audio-music")?.id ?? "layer-audio-music"
-          : undefined;
+      const targetLaneId = asset.type === "audio" ? "layer-audio-music" : undefined;
       api.importAsset(
         {
           filename: asset.filename,
           src: asset.src,
-          type: kind,
+          type: asset.type,
           duration: asset.duration && asset.duration > 0 ? asset.duration : 5,
           width: asset.width,
           height: asset.height,
@@ -192,7 +172,7 @@ export function EditStage({
         targetLaneId,
       );
     },
-    [api, currentFrame, film.fps, film.layers],
+    [api, currentFrame, film.fps],
   );
 
   /** Edits one caption word of the film as one undo step; returns an error message, or null when it is saved. */
@@ -230,7 +210,7 @@ export function EditStage({
 
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-      <Toolbar seam="bottom">
+      <Toolbar>
         <ToolbarGroup>
           <SegmentedTabs
             size="sm"

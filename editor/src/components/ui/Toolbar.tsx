@@ -10,22 +10,14 @@
 import React from "react";
 import { cn } from "./cn";
 
-export interface ToolbarProps extends React.HTMLAttributes<HTMLDivElement> {
-  /** Where the hairline seam sits relative to the strip. */
-  seam?: "top" | "bottom" | "both" | "none";
-  /** Use the recessed ground instead of the standard paper ground. */
-  sunken?: boolean;
-}
+export type ToolbarProps = React.HTMLAttributes<HTMLDivElement>;
 
-/** Control strip with a hairline seam against the surface it sits on. */
-export function Toolbar({ seam = "bottom", sunken = false, className, children, ...rest }: ToolbarProps) {
+/** Control strip with a bottom hairline seam against the surface it sits on. */
+export function Toolbar({ className, children, ...rest }: ToolbarProps) {
   return (
     <div
       className={cn(
-        "flex shrink-0 flex-wrap items-center gap-2 px-panel py-2 text-ink",
-        sunken ? "bg-sunken" : "bg-paper",
-        (seam === "bottom" || seam === "both") && "border-b border-line",
-        (seam === "top" || seam === "both") && "border-t border-line",
+        "flex shrink-0 flex-wrap items-center gap-2 border-b border-line bg-paper px-panel py-2 text-ink",
         className,
       )}
       {...rest}

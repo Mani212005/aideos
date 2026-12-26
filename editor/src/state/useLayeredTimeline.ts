@@ -12,7 +12,6 @@ import type { Film } from "../../../src/dl/schema";
 import type { Clip, Layer, LayeredFilm } from "../../../src/dl/layeredSchema";
 import { convertFilmToLayeredFilm, convertLayeredFilmToFilm } from "../../../src/dl/convertFilm";
 import {
-  TimelineEditError,
   importMediaAssetToLayeredFilm,
   moveLayerClip,
   moveMultipleLayerClips,
@@ -131,11 +130,7 @@ export function useLayeredTimeline({ film, commit, onReject }: UseLayeredTimelin
         commit(convertLayeredFilmToFilm(nextLayered, film), label);
         return true;
       } catch (err) {
-        if (err instanceof TimelineEditError) {
-          onReject(err.message);
-        } else {
-          onReject(err instanceof Error ? err.message : String(err));
-        }
+        onReject(err instanceof Error ? err.message : String(err));
         return false;
       }
     },
