@@ -312,7 +312,6 @@ export function createNativeRenderer(options: NativeRendererOptions = {}, deps: 
         throw new Error(`aideos-render finished without its JSON report: ${stdout.slice(-400)}`);
       }
     },
-    /** Removes the staged package. */
     cleanup() {
       if (stageDir) fs.rmSync(stageDir, { recursive: true, force: true });
       stageDir = undefined;

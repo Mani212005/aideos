@@ -245,7 +245,6 @@ function activeRunsFromSamples(
   return activeRunsFromLevels(frameLevelsDb(samples, sampleRate));
 }
 
-// Applies a short fade-out on the tail of a segment and a fade-in on the head of the next segment around a splice.
 function applySpliceFadeOut(buf: Float32Array, fadeSamples: number): Float32Array {
   const out = Float32Array.from(buf);
   const fade = Math.min(fadeSamples, out.length);
