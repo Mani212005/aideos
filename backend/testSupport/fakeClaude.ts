@@ -26,6 +26,9 @@ if (args.includes("--input-format")) {
 }
 const prompt = after("-p") || "";
 fs.appendFileSync(path.join(__dirname, "calls.jsonl"), JSON.stringify({ args, prompt, cwd: process.cwd() }) + "\\n");
+// A file named "empty" holds when the allowance is back.
+const empty = path.join(__dirname, "empty");
+if (fs.existsSync(empty)) { console.error("You've hit your usage limit, it resets at " + fs.readFileSync(empty, "utf8")); process.exit(1); }
 const say = (line) => process.stdout.write(JSON.stringify(line) + "\\n");
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const sessions = path.join(process.cwd(), "sessions.txt");
@@ -91,6 +94,21 @@ const finish = (answer, failed) => {
 })().catch((error) => { console.error(String(error)); process.exit(2); });
 `;
 
+// The second maker: what the Connect screen asks of codex, and an answer that repeats the message.
+const CODEX = `
+const fs = require("node:fs");
+const path = require("node:path");
+const args = process.argv.slice(2);
+if (args[0] === "app-server") {
+  const answers = { initialize: {}, "account/read": { account: { type: "chatgpt", planType: "plus" } }, "model/list": { data: [{ id: "gpt", displayName: "GPT" }] }, "account/rateLimits/read": {} };
+  require("node:readline").createInterface({ input: process.stdin }).on("line", (line) => { const { id, method } = JSON.parse(line); if (id) console.log(JSON.stringify({ jsonrpc: "2.0", id, result: answers[method] })); });
+} else {
+  const prompt = args[args.length - 1];
+  fs.appendFileSync(path.join(__dirname, "codex-calls.jsonl"), JSON.stringify({ args, prompt, cwd: process.cwd() }) + "\\n");
+  console.log("ChatGPT heard: " + prompt.split("THE OWNER WRITES\\n").pop());
+}
+`;
+
 /** One start of the stand-in. */
 export interface FakeClaudeCall {
   args: string[];
@@ -102,12 +120,23 @@ export interface FakeClaudeCall {
 export function installFakeClaude(bin: string): () => FakeClaudeCall[] {
   fs.mkdirSync(bin, { recursive: true });
   fs.writeFileSync(path.join(bin, "claude"), `#!${process.execPath}${BODY}`, { mode: 0o755 });
-  const log = path.join(bin, "calls.jsonl");
+  return readerOf(path.join(bin, "calls.jsonl"));
+}
+
+/** Puts a stand-in for codex, the program of ChatGPT, beside it and returns a reader of its runs. */
+export function installFakeCodex(bin: string): () => FakeClaudeCall[] {
+  fs.mkdirSync(bin, { recursive: true });
+  fs.writeFileSync(path.join(bin, "codex"), `#!${process.execPath}${CODEX}`, { mode: 0o755 });
+  return readerOf(path.join(bin, "codex-calls.jsonl"));
+}
+
+// Reads the runs a stand-in wrote down.
+function readerOf(log: string): () => FakeClaudeCall[] {
   return () => (fs.existsSync(log) ? fs.readFileSync(log, "utf8").trim().split("\n").map((line) => JSON.parse(line) as FakeClaudeCall) : []);
 }
 
 /**
- * Makes the stand-in in `bin` the only maker that programs started from now on find, with an empty home folder, so nothing is
+ * Makes the stand-ins in `bin` the only makers that programs started from now on find, with an empty home folder, so nothing is
  * read from or written to the owner's own. Returns the way back.
  */
 export function onlyFakeClaude(bin: string): () => void {

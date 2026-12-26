@@ -180,6 +180,7 @@ function finish(filmId: string, messageId: string, runner: AgentRunner, result: 
       ...(result.ok ? { answer: (answer || run?.said || "").trim() } : {}),
       ...(change ? { change } : {}),
       ...(!result.ok && !result.cancelled ? { error: result.hint ?? result.summary } : {}),
+      ...(result.alternatives?.length ? { alternatives: result.alternatives.slice(0, 2) } : {}),
     } satisfies Partial<ChatMessage>);
     writeConversation(filmId, conversation);
   } catch (error) {
@@ -326,7 +327,7 @@ export function awaitedLine(filmId: string): { beforeWriting: () => void; done: 
 
 /** A film's chat as the panel shows it, with the running message's words so far. */
 export function viewChat(filmId: string, agent: AgentRunner = agentRunner()): ChatView {
-  const { messages } = readConversation(filmId);
+  const { messages, session } = readConversation(filmId);
   const status = agent.status();
   const shown = messages.map((message) => {
       if (live?.messageId === message.id) return { ...message, doing: live.doing, answer: live.said.trim() };
@@ -337,7 +338,7 @@ export function viewChat(filmId: string, agent: AgentRunner = agentRunner()): Ch
       }
       return open ? { ...message, state: "failed" as const, error: "The Studio was closed while this was being done. Send it again." } : message;
   });
-  return { filmId, messages: shown, ...showComments(filmId, shown) };
+  return { filmId, answers: agent.seated(session?.agent), messages: shown, ...showComments(filmId, shown) };
 }
 
 /** Takes a message and hands it to the agent. A message that came before is not taken twice. */

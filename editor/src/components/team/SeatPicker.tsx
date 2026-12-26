@@ -8,7 +8,7 @@ import { useId, type ReactNode } from "react";
 import { Check, ChevronDown, Plus } from "lucide-react";
 import { cn } from "../ui";
 import type { AgentId, Connection } from "../../../../backend/agentRun/connectionTypes";
-import { effortWord, seatWords, whyNot } from "./teamWords";
+import { effortWord, inSentence, seatWords, whyNot } from "./teamWords";
 import { onArrows, usePopover } from "./usePopover";
 
 /** The model id some makers list for their own choice; the first row says that already. */
@@ -63,6 +63,8 @@ export interface Seat {
 
 interface SeatPickerProps {
   seat: Seat;
+  /** Why the maker in the seat cannot work now, such as "Back at 09:30". */
+  trouble: string | null;
   connections: Connection[];
   onChange: (seat: Seat) => void;
   /** Opens the screen where makers are connected. */
@@ -70,7 +72,7 @@ interface SeatPickerProps {
 }
 
 /** Shows who works and lets the owner change it. */
-export function SeatPicker({ seat, connections, onChange, onConnect }: SeatPickerProps) {
+export function SeatPicker({ seat, trouble, connections, onChange, onConnect }: SeatPickerProps) {
   const { open, setOpen, root, button, pane, onKeyDown, onBlur } = usePopover();
   const id = useId();
   const { name, detail } = seatWords(seat, connections);
@@ -90,11 +92,11 @@ export function SeatPicker({ seat, connections, onChange, onConnect }: SeatPicke
         aria-haspopup="dialog"
         aria-expanded={open}
         aria-controls={open ? id : undefined}
-        title={detail ? `${name} ${detail}. Change who does this` : "Change who does this"}
+        title={`${[name, detail].filter(Boolean).join(" ")}${trouble ? `, ${inSentence(trouble)}` : ""}. Change who does this`}
         onClick={() => setOpen(!open)}
         className={cn("inline-flex h-8 min-w-0 items-center gap-1.5 rounded-lg px-2 font-sans text-xs text-ink-soft nb-interactive hover:bg-sunken hover:text-ink", open && "bg-sunken text-ink")}
       >
-        <span className="min-w-0 truncate">{name}{detail ? <span className="text-ink-soft"> {detail}</span> : null}</span>
+        <span className="min-w-0 truncate">{name}{trouble ? <span className="text-warn">, {inSentence(trouble)}</span> : detail ? <span className="text-ink-soft"> {detail}</span> : null}</span>
         <ChevronDown aria-hidden className="h-3.5 w-3.5 shrink-0 text-ink-soft" />
       </button>
       {open ? (

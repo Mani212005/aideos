@@ -20,6 +20,8 @@ export interface DraftMessage {
 
 export interface FilmChat {
   filmId: string | null;
+  /** Who takes the next message, null when nobody can, undefined until the first answer. */
+  answers: ChatView["answers"] | undefined;
   messages: ChatMessage[];
   /** The message the agent works on now. */
   working: ChatMessage | undefined;
@@ -76,6 +78,7 @@ export function useFilmChat(filmId: string | null): FilmChat {
   }, [filmId]);
 
   const messages = useMemo(() => (view && view.filmId === filmId ? view.messages : []), [view, filmId]);
+  const answers = view && view.filmId === filmId ? view.answers : undefined;
   const comments = useMemo(() => (view && view.filmId === filmId ? view.comments : []), [view, filmId]);
   const commentsUnreadable = (view?.filmId === filmId && view?.commentsUnreadable) || null;
   const working = messages.find((message) => message.state === "working");
@@ -115,5 +118,5 @@ export function useFilmChat(filmId: string | null): FilmChat {
   const setCommentDone = useCallback((id: string, done: boolean) => request(`/comments/${id}/${done ? "done" : "reopen"}`, { method: "POST" }), [request]);
   const sendComments = useCallback((ids: string[]) => request("/comments/send", json("POST", { id: newId("m"), comments: ids })), [request]);
 
-  return { filmId, messages, comments, commentsUnreadable, addComment, editComment, deleteComment, setCommentDone, sendComments, working, unreadable, send, stop, undo, again, sayLine, leaveLine, clear, refresh };
+  return { filmId, answers, messages, comments, commentsUnreadable, addComment, editComment, deleteComment, setCommentDone, sendComments, working, unreadable, send, stop, undo, again, sayLine, leaveLine, clear, refresh };
 }

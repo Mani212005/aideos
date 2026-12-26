@@ -7,9 +7,10 @@
 import { useEffect, useRef, useState } from "react";
 import { PanelRightClose, Plus, Settings2, Square, Undo2 } from "lucide-react";
 import type { ChatMessage, SpokenProposal } from "../../../../backend/studioChat/types";
-import type { Connection } from "../../../../backend/agentRun/connectionTypes";
+import type { AgentId, Connection } from "../../../../backend/agentRun/connectionTypes";
 import { agentName, type AgentStatus } from "../../state/useAgentStatus";
 import { SeatPicker, type Seat } from "../team/SeatPicker";
+import { inSentence, whyNot } from "../team/teamWords";
 import type { FilmChat as FilmChatState } from "../../state/useFilmChat";
 import { Button, Note, Spinner, cn } from "../ui";
 import type { FilmComments } from "../../state/useFilmComments";
@@ -82,6 +83,8 @@ interface MessageProps {
   onSee: (atSec: number) => void;
   onAnswer: (text: string) => void;
   onAgain: () => void;
+  /** Gives the work to another maker and sends the message to it. */
+  onInstead: (agent: AgentId) => void;
   onSay: () => void;
   onLeave: () => void;
   onRecord: () => void;
@@ -97,7 +100,7 @@ function takesOver(messages: ChatMessage[], index: number): string | null {
 }
 
 // What the owner wrote, and what came of it.
-function Message({ takesOver: newcomer, message, filmId, name, last, busy, onStop, onUndo, onSee, onAnswer, onAgain, onSay, onLeave, onRecord }: MessageProps) {
+function Message({ takesOver: newcomer, message, filmId, name, last, busy, onStop, onUndo, onSee, onAnswer, onAgain, onInstead, onSay, onLeave, onRecord }: MessageProps) {
   const working = message.state === "working";
   const elapsed = useElapsed(message.startedAt, working);
   const { change, moment } = message;
@@ -152,7 +155,10 @@ function Message({ takesOver: newcomer, message, filmId, name, last, busy, onSto
         <Note tone="danger">
           <span className="flex flex-col items-start gap-2">
             <span>{message.error}</span>
-            <Button size="xs" onClick={onAgain} disabled={busy}>Send again</Button>
+            <span className="flex flex-wrap gap-1.5">
+              {change ? null : message.alternatives?.map((other) => <Button key={other.id} size="xs" tone="primary" onClick={() => onInstead(other.id)} disabled={busy}>Use {other.name} instead</Button>)}
+              <Button size="xs" onClick={onAgain} disabled={busy}>Send again</Button>
+            </span>
           </span>
         </Note>
       ) : null}
@@ -193,7 +199,8 @@ export function FilmChat({ chat, status, connections, onSeat, film, comments, on
   const missing = status !== null && !status.chatAgent;
   // The model and the thinking level belong to the maker they were chosen for.
   const seat: Seat | null = status?.chatAgent ? { agent: status.chatAgent, ...(status.agent === status.chatAgent ? { model: status.model, effort: status.effort } : {}) } : null;
-  const word = !status ? "Connecting" : missing ? "Not connected" : busy ? "working" : "ready";
+  const trouble = chat.answers && !chat.answers.checking ? whyNot(chat.answers) : null;
+  const word = !status ? "Connecting" : missing ? "Not connected" : busy ? "working" : trouble ? inSentence(trouble) : "ready";
 
   // Follows the conversation down, unless the owner scrolled up to read.
   const latest = chat.messages[chat.messages.length - 1];
@@ -216,7 +223,7 @@ export function FilmChat({ chat, status, connections, onSeat, film, comments, on
   return (
     <aside aria-label={`Talk to ${name}`} data-testid="film-chat" className="flex min-h-0 w-full shrink-0 flex-col border-l border-line bg-paper-2 max-md:h-[45vh] max-md:border-l-0 max-md:border-t md:w-[320px] min-[1400px]:w-[360px]">
       <div className="flex h-12 shrink-0 items-center gap-2 border-b border-line pl-4 pr-2">
-        <span aria-hidden className={cn("h-2 w-2 shrink-0 rounded-full", !status || missing ? "bg-ink-mute" : busy ? "animate-pulse bg-info" : "bg-success")} />
+        <span aria-hidden className={cn("h-2 w-2 shrink-0 rounded-full", !status || missing ? "bg-ink-mute" : busy ? "animate-pulse bg-info" : trouble ? "bg-warn" : "bg-success")} />
         <h2 className="min-w-0 flex-1 truncate font-sans text-sm text-ink-soft"><strong className="font-semibold text-ink">{name}</strong>, {word}</h2>
         {chat.messages.length > 0 ? (
           <Button tone="ghost" size="sm" iconOnly disabled={busy} onClick={() => void run(chat.clear())} title="Start a new conversation" aria-label="Start a new conversation"><Plus className="h-4 w-4" aria-hidden /></Button>
@@ -262,6 +269,7 @@ export function FilmChat({ chat, status, connections, onSeat, film, comments, on
               onSee={onSee}
               onAnswer={say}
               onAgain={() => void run(chat.again(message.id))}
+              onInstead={(agent) => void run(onSeat({ agent }).then((refusal) => refusal ?? chat.again(message.id)))}
               onSay={() => void sayLine(message)}
               onLeave={() => void run(chat.leaveLine(message.id))}
               onRecord={onRecord}
@@ -273,7 +281,7 @@ export function FilmChat({ chat, status, connections, onSeat, film, comments, on
 
       <CommentList key={`comments-${film.id}`} comments={comments} busy={busy} disabled={!status || missing} />
       <Composer key={film.id} film={film} agentName={name} disabled={!status || missing} onSend={chat.send}
-        picker={seat ? <SeatPicker seat={seat} connections={connections} onChange={(next) => void run(onSeat(next))} onConnect={onSettings} /> : null}
+        picker={seat ? <SeatPicker seat={seat} trouble={trouble} connections={connections} onChange={(next) => void run(onSeat(next))} onConnect={onSettings} /> : null}
       />
     </aside>
   );

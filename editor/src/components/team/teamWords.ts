@@ -4,7 +4,7 @@
  * Used by: editor/src/components/team/Connect.tsx, editor/src/components/team/SeatPicker.tsx.
  */
 
-import { CONNECTION_LABEL, type Connection } from "../../../../backend/agentRun/connectionTypes";
+import { CONNECTION_LABEL, type Connection, type SeatedMaker } from "../../../../backend/agentRun/connectionTypes";
 import type { Seat } from "./SeatPicker";
 
 // Says when an allowance is back: the time, and the day when it is not today.
@@ -34,11 +34,16 @@ export function stateWords(connection: Connection): string {
 }
 
 /** Why a maker cannot work now, or null when it can. */
-export function whyNot(connection: Connection): string | null {
+export function whyNot(connection: SeatedMaker): string | null {
   if (connection.checking) return "Looking...";
   if (connection.state === "connected") return null;
   if (connection.state === "allowance_empty") return `Back ${backAt(connection.refillsAt)}`;
   return connection.state === "problem" ? "Has a problem" : connection.state === "not_installed" ? "Not on this Mac" : "Sign in needed";
+}
+
+/** The words as they stand after a comma. */
+export function inSentence(words: string): string {
+  return words.charAt(0).toLowerCase() + words.slice(1);
 }
 
 /** A thinking level as a word. */

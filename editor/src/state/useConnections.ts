@@ -36,6 +36,8 @@ interface ConnectionsApi {
   check: (id: AgentId) => Promise<void>;
   /** Saves the ticks as they stand, so the first start does not come again. It stays when they could not be saved. */
   start: () => Promise<void>;
+  /** Reads what the server knows now. */
+  refresh: () => void;
 }
 
 /** Reads and changes the makers. `local` is true once the page is known to be the owner's own Studio. */
@@ -113,7 +115,9 @@ export function useConnections(local: boolean, open: boolean, onChange: () => vo
   const change = async (id: AgentId, body: { enabled: boolean } | { authMode: "plan" | "key" }) => {
     await ask(`/${id}`, "PUT", body);
   };
+  const refresh = useCallback(() => void ask(""), [ask]);
   return {
+    refresh,
     connections, problem: problem?.text ?? null, first,
     enable: (id, enabled) => change(id, { enabled }),
     payWith: (id, authMode) => change(id, { authMode }),

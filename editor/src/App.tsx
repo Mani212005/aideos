@@ -45,6 +45,7 @@ import { agentName, useAgentStatus } from "./state/useAgentStatus";
 import { useConnections } from "./state/useConnections";
 import { useFilmComments } from "./state/useFilmComments";
 import { useFilmChat } from "./state/useFilmChat";
+import { whyNot } from "./components/team/teamWords";
 import type { ExportJobSnapshot } from "../../backend/exportJobTypes";
 import type { Format } from "./formats";
 import { previewAccent } from "../../src/projectTheme";
@@ -273,8 +274,6 @@ function Studio({ stage, setStage }: { stage: View | null; setStage: (view: View
   const agent = useAgentStatus(agentSheetOpen, updateAccess);
   const [connecting, setConnecting] = useState(false);
   const makers = useConnections(!readOnly, connecting, () => void agent.refresh());
-  // Until the server has looked at the makers nobody can say that none is connected.
-  const looking = !agent.status?.chatAgent && !makers.problem && (makers.connections === null || makers.connections.some(({ checking }) => checking));
   // A new owner meets the makers once, on the page where films begin; later says no without choosing.
   const [later, setLater] = useState(false);
   const firstStart = makers.first && !later && stage === "films" && !readOnly;
@@ -287,6 +286,19 @@ function Studio({ stage, setStage }: { stage: View | null; setStage: (view: View
   // The temporary film shown before one is loaded has no chat.
   const chatFilmId = readOnly || project.isLoading || film === PLACEHOLDER_FILM ? null : film.id;
   const chat = useFilmChat(chatFilmId);
+  const { answers, refresh: refreshChat } = chat;
+  // A conversation may belong to another maker than the one that works elsewhere, so in a film its own answer counts.
+  const status = agent.status && answers !== undefined ? { ...agent.status, chatAgent: answers?.id } : agent.status;
+  // Until the server has looked at the makers nobody can say that none is connected.
+  const looking = !status?.chatAgent && !makers.problem && (makers.connections === null || makers.connections.some(({ checking }) => checking));
+  const trouble = answers && !answers.checking ? whyNot(answers) : null;
+  // A choice or a tick moves the chat to another maker, and a run may show that a maker is out of allowance.
+  const { refresh: refreshMakers } = makers;
+  useEffect(() => refreshChat(), [agent.status?.agent, agent.status?.chatAgent, refreshChat]);
+  const seated = answers && `${answers.id} ${answers.state}`;
+  useEffect(() => {
+    if (seated) refreshMakers();
+  }, [seated, refreshMakers]);
   const [pointing, setPointing] = useState(false);
   const [point, setPoint] = useState<{ x: number; y: number } | null>(null);
   const clearPoint = useCallback(() => setPoint(null), []);
@@ -339,7 +351,7 @@ function Studio({ stage, setStage }: { stage: View | null; setStage: (view: View
   const scene = useMemo(() => sceneAt(film, currentFrame), [film, currentFrame]);
   const selection = useMemo(() => describeSelection(film, timelineApi.layered.clips, selectedClipIds), [film, timelineApi.layered.clips, selectedClipIds]);
   const atSec = currentFrame / film.fps;
-  const name = agentName(readOnly ? null : agent.status);
+  const name = agentName(readOnly ? null : status);
 
   /** Opens the Check lens, where Export, Start, Cancel and Download live. Nothing renders until the user presses Start there. */
   const handleExport = useCallback(() => setStage("review"), [setStage]);
@@ -400,7 +412,7 @@ function Studio({ stage, setStage }: { stage: View | null; setStage: (view: View
                 }}
                 title={readOnly ? "Agent" : chatHidden ? `Talk to ${name}` : `Hide ${name}`}
               >
-                <span aria-hidden className={cn("h-2 w-2 rounded-full", readOnly || !agent.status?.chatAgent ? "bg-ink-mute" : agent.status.running ? "animate-pulse bg-info" : "bg-success")} />
+                <span aria-hidden className={cn("h-2 w-2 rounded-full", readOnly || !status?.chatAgent ? "bg-ink-mute" : status.running ? "animate-pulse bg-info" : trouble ? "bg-warn" : "bg-success")} />
                 <span>{name}</span>
               </Button>
 
@@ -573,7 +585,7 @@ function Studio({ stage, setStage }: { stage: View | null; setStage: (view: View
               <FilmChat
                 chat={chat}
                 comments={comments}
-                status={looking ? null : agent.status}
+                status={looking ? null : status}
                 connections={makers.connections ?? []}
                 onSeat={agent.choose}
                 film={{
