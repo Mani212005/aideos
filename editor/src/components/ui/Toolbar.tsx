@@ -1,9 +1,8 @@
 /**
  * File Description: Toolbar primitives for the Aideos editor chrome.
  * Toolbar is the seam-bounded control strip above working surfaces, ToolbarGroup clusters related
- * controls, ToolbarDivider draws the hairline seam between clusters, and ToolbarLabel is the plain
- * caption used inside a cluster. Keeping these here means every toolbar in the editor has the same
- * height, padding and separator weight.
+ * controls, and ToolbarDivider draws the hairline seam between clusters. Keeping these here means
+ * every toolbar in the editor has the same height, padding and separator weight.
  * Inputs and outputs: toolbar actions and children -> horizontal action toolbar.
  * Used by: editor/src/components/ui/index.ts, editor header and panels.
  */
@@ -54,21 +53,4 @@ export interface ToolbarDividerProps {
 /** Hairline vertical seam between toolbar clusters. */
 export function ToolbarDivider({ className }: ToolbarDividerProps) {
   return <div aria-hidden className={cn("h-6 w-px shrink-0 bg-line", className)} />;
-}
-
-export type ToolbarLabelProps = React.HTMLAttributes<HTMLSpanElement>;
-
-/** Plain caption used to name a toolbar cluster. */
-export function ToolbarLabel({ className, children, ...rest }: ToolbarLabelProps) {
-  return (
-    <span
-      className={cn(
-        "shrink-0 font-sans text-xs font-semibold leading-none text-ink-mute",
-        className,
-      )}
-      {...rest}
-    >
-      {children}
-    </span>
-  );
 }

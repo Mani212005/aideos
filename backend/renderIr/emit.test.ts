@@ -507,3 +507,13 @@ test("captions off or subtitles false emit no captions node", () => {
   assert.equal(nodes(emit(nativeSceneFilm({ captions: "off", subtitles: true })).overlay).some((n) => n.kind === "captions"), false);
   assert.equal(nodes(emit(nativeSceneFilm({ captions: "auto", subtitles: false })).overlay).some((n) => n.kind === "captions"), false);
 });
+
+test("scene art may set words in any typeface that ships, and the export brings that font along", () => {
+  const fontFiles = (family: string): string[] => {
+    const svgSources = Object.fromEntries(Object.entries(NATIVE_SVG_SOURCES).map(([file, svg]) => [file, svg.replace("</svg>", `<text id="set-words" font-family="${family}">well</text></svg>`)]));
+    return emitRenderIr({ film: nativeSceneFilm(), format: "long", svgSources, measure: fakeMeasurer(), resolvePath: (p) => p }).files.map((file) => file.path).filter((file) => file.startsWith("fonts/"));
+  };
+  assert.deepEqual(fontFiles("Geist, Source Serif 4"), ["fonts/Geist-latin.ttf", "fonts/JetBrainsMono-latin.ttf"], "only the first name of a list counts");
+  assert.deepEqual(fontFiles("Geist"), ["fonts/Geist-latin.ttf", "fonts/JetBrainsMono-latin.ttf"]);
+  assert.deepEqual(fontFiles("Source Serif 4"), ["fonts/Geist-latin.ttf", "fonts/JetBrainsMono-latin.ttf", "fonts/SourceSerif4-Italic-latin.ttf"]);
+});

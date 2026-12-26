@@ -31,7 +31,7 @@ import { traceBus } from "../agentBridge/traceBus";
 import { filmEditState, noteFilmWrite } from "../filmAcceptance/store";
 import { filmDifferences } from "../filmAcceptance/machine";
 import { withoutBeatTiming } from "../beatTiming/record";
-import { asDesigned, EditClashError, guessUnedited, keepEdits, replacedByDesign, uneditedAfterScript, withoutGenerated, type KeptEdits, type WrittenDesign } from "../filmEdits";
+import { asDesigned, EditClashError, guessUnedited, keepEdits, replacedByDesign, uneditedAfterOwnWork, uneditedAfterScript, withoutGenerated, type KeptEdits, type WrittenDesign } from "../filmEdits";
 import { getVideosDir, resolvePackageDir } from "../videoPackageLoader";
 import { ROOT, FILMS_DIR, FILM_ID, filmFromModule, filmModule, ensureGenerated, setActiveFilm } from "./generatedFiles";
 
@@ -249,7 +249,7 @@ export function readUneditedFilm(slug: string): Film | null {
 // Brings the record of the film without edits up to date after a write: a remade film replaces it, a part AIDeos made goes into it, and an edit leaves it alone.
 function recordUnedited(slug: string, before: Film | null, written: Film, { generated, uneditedFilm }: WriteFilmOptions): void {
   const known = uneditedFilm || !generated ? null : readUneditedFilm(slug);
-  const next = uneditedFilm ? asStored(uneditedFilm, written) : known && before ? keepEdits(withoutBeatTiming(before), known, withoutBeatTiming(written)).film : null;
+  const next = uneditedFilm ? asStored(uneditedFilm, written) : known && before ? uneditedAfterOwnWork(known, before, written) : null;
   if (!next) return;
   const file = uneditedFilmPath(slug), temp = `${file}.${process.pid}.tmp`;
   fs.mkdirSync(path.dirname(file), { recursive: true });
@@ -389,7 +389,7 @@ export async function changeFilm(slug: string, change: (film: Film) => Film | Pr
 }
 
 /** Reads the film a package's design started from, or null when it has none. */
-export function readBaseFilm(slug: string): Film | null {
+function readBaseFilm(slug: string): Film | null {
   try {
     return parseFilm(JSON.parse(fs.readFileSync(path.join(resolvePackageDir(slug), "design/base-film.json"), "utf8")));
   } catch (error) {

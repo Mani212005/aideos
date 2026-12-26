@@ -34,7 +34,7 @@ import { narrationCleanupFingerprint } from "../narrationCleanup";
 import { DEFAULT_KOKORO_SPEED } from "../tts";
 import { HOUSE_PACE, narrationAt } from "../../src/dl/pacingProfile";
 import { DELIVERY_CONFIG } from "../../src/dl/delivery";
-import { productionCaptionsOff, productionControlsSchema, productionFormatsSchema, type ProductionControls } from "../../src/dl/productionControls";
+import { hasOwnSettings, productionCaptionsOff, productionControlsSchema, productionFormatsSchema, type ProductionControls } from "../../src/dl/productionControls";
 import { ensureEndCardVoice, narrationVoiceOf, pacedVoice, synthesizeEndCardLine } from "../endCard/voice";
 import { readRecordedNarration } from "./recordedNarration";
 import { attachedRecording } from "../audio/voiceBooth/attachedTake";
@@ -310,7 +310,7 @@ export async function runProduction(
   const independent = formats.includes("reel") && cinemaInputs(slug, "reel").independent;
   if ((cinema || independent) && request.renderFrames) throw new ProductionError("intake", "Cinema requires a complete timeline");
   if (cinema && controls?.voice === "off") throw new ProductionError("intake", "Cinema requires narrated word timings");
-  if ((cinema || independent) && controls?.tempo && (controls.music === "off" || controls.sfx === "off")) {
+  if ((cinema || independent) && hasOwnSettings(controls) && (controls?.music === "off" || controls?.sfx === "off")) {
     throw new ProductionError("intake", "Cinema always plays music and sound effects, and this film asks to leave them out. Make it a canvas film, or keep them on.");
   }
   const production = controls && { ...controls, formats };

@@ -37,7 +37,7 @@ export function registerClipCommands(program: Command): void {
     .option("--pin", "also make this take the one the film plays")
     .action(async (film: string, shot: string, file: string, options: { prompt: string; tool: string; model?: string; seed?: string; take?: string; sha256?: string; pin?: boolean }) => {
       await refusing(async () => {
-        const [{ addClip, describeTakes, listClipTakes, rightsReminder }, { writablePackageDir }] = await Promise.all([import("./clips"), import("../assets/package")]);
+        const [{ addClip, describeTakes, listClipTakes }, { writablePackageDir }] = await Promise.all([import("./clips"), import("../assets/package")]);
         const pkg = writablePackageDir(film);
         const take = options.take === undefined ? undefined : Number(options.take);
         const result = await addClip(pkg, film, {
@@ -50,8 +50,6 @@ export function registerClipCommands(program: Command): void {
           process.exitCode = 1;
         }
         console.log(result.pinned ? `pinned take ${result.take.take}: the film plays it in shot ${shot}` : `not pinned: run \`aideos clips pin ${film} ${shot} ${result.take.take}\` to make the film play it`);
-        const reminder = rightsReminder(pkg, film, result.take.assetId);
-        if (reminder) console.log(reminder);
         for (const line of describeTakes(listClipTakes(pkg, shot)[0])) console.log(`  ${line}`);
       });
     });
@@ -80,14 +78,12 @@ export function registerClipCommands(program: Command): void {
     .argument("<take>", "the take number from `aideos clips list`")
     .action(async (film: string, shot: string, take: string) => {
       await refusing(async () => {
-        const [{ ClipRefusal, pinClipTake, rightsReminder }, { writablePackageDir }] = await Promise.all([import("./clips"), import("../assets/package")]);
+        const [{ ClipRefusal, pinClipTake }, { writablePackageDir }] = await Promise.all([import("./clips"), import("../assets/package")]);
         const number = Number(take);
         if (!Number.isInteger(number)) throw new ClipRefusal("bad-input", `take must be a whole number, got ${take}`);
         const pkg = writablePackageDir(film);
         const pin = await pinClipTake(pkg, film, shot, number);
         console.log(`pinned take ${pin.take} of shot ${shot} (asset ${pin.assetId}, sha256 ${pin.sha256}); the film plays it`);
-        const reminder = rightsReminder(pkg, film, pin.assetId);
-        if (reminder) console.log(reminder);
       });
     });
 }

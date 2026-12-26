@@ -5,7 +5,7 @@
  * interface other tools read. The process exit code
  * is non-zero when any gate criterion fails. Deterministic: same video, same report.
  * Inputs and outputs: video path, optional film data, and voiceover -> ReviewReport JSON.
- * Used by: backend/cli.ts, backend/allCheck/round.ts, scripts/calibrate_review.ts (measureReview).
+ * Used by: backend/cli.ts, backend/allCheck/round.ts.
  */
 
 import { REPO_ROOT as repositoryRoot } from "../paths";
@@ -194,7 +194,7 @@ function recommend(criteria: CriterionResult[]): string[] {
 }
 
 /** One review's measured inputs, before any criterion is scored. */
-export interface MeasuredReview {
+interface MeasuredReview {
   target: ResolvedTarget;
   format: "long" | "reel";
   inputs: ReviewInputs;
@@ -202,7 +202,7 @@ export interface MeasuredReview {
 }
 
 // Measures the video, film data and narration of one review into the inputs the criteria score.
-export async function measureReview(req: ReviewRequest): Promise<MeasuredReview> {
+async function measureReview(req: ReviewRequest): Promise<MeasuredReview> {
   const target = resolveTarget(req);
   const video = probeVideo(target.mp4);
   const format = target.format ?? (video.width < video.height ? "reel" : "long");

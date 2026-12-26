@@ -11,7 +11,7 @@
  * (the illustrated stage) provenance, palette on pixels, no text (OCR), label contrast and resolution (pictures.ts), and SVG
  * composed with pictures: callout anchors on the picture, no label hidden under a picture, leader contrast (pictureComposition.ts),
  * the voice of choice (a package narrated by another voice than the owner's cloned voice fails unless overridden), and the rights of user assets
- * (a film that uses an asset whose rights are not own or green fails, naming the asset, its shots and the reason).
+ * (a film that uses an asset marked as blocked, or one whose file is missing, retired or changed, fails, naming the asset, its shots and the reason).
  * Inputs and outputs: Film or Scene data -> standard-layer design rule violations and warnings.
  * Used by: backend/cli.ts, backend/designSpec/build.ts, backend/designSpec/brief.ts, backend/designSpec/soundtrackStudio.ts, backend/designCheck/captionPlacementDraft.ts, backend/mcp/designTools.ts, backend/reelCut/build.ts, backend/reelCut/motion.ts, editor/src/components/ReelPanel.tsx.
  */
@@ -36,7 +36,7 @@ import {
   CAMERA_CUE_LANDING_TOLERANCE_SECONDS,
   CAMERA_ZOOM_STEP_CEILING,
 } from "../../src/dl/scene/cameraTrack";
-import { parseSvgDocument, walkSvgNodes } from "../../src/dl/scene/svgDocument";
+import { parseSvgDocument, svgTypefaces, walkSvgNodes } from "../../src/dl/scene/svgDocument";
 import { validateSceneWithNodeAssets } from "../scene/validateSceneNode";
 import { narrationSupportsVisual, numbersIn } from "../shotVisualCues";
 import type { ShotVisual } from "../shotVisualTypes";
@@ -48,7 +48,10 @@ import { createCues, narrationTimingForFilm, FPS, CAPTION_SAFE_SQUARE } from "..
 import type { TimedWord } from "../pcm";
 import { resolveCue } from "../designSpec/cues";
 import { checkSoundtrack } from "./soundtrack";
-import { checkPictures } from "./pictures";
+import { SERIF, TYPEFACES } from "../../src/dl/tokens";
+import { checkGround, checkPictures } from "./pictures";
+import { filmDirection, flatGroundAllowed } from "../../src/dl/productionControls";
+import { styleValue } from "./svgBounds";
 import { checkPictureComposition } from "./pictureComposition";
 import { chosenVoiceFinding, otherVoiceOverrideActive, voiceOfChoiceFinding } from "../voiceOfChoice";
 import { attachedRecording } from "../audio/voiceBooth/attachedTake";
@@ -64,9 +67,6 @@ export const LOCKED_PALETTE = ["#0A0A0B", "#F5F5F5", "#8A8A8E", "#635BFF", "#101
 
 /** The design system's default accent, which is only allowed in a scene when it is the film's own accent. */
 const DEFAULT_SYSTEM_ACCENT = "#635BFF";
-
-/** Typefaces the design system allows. */
-const ALLOWED_FONTS = /^(geist|jetbrains mono)$/i;
 
 /** Elements that would make an asset animate itself or reach outside the package. */
 const FORBIDDEN_TAGS = new Set(["script", "animate", "animateTransform", "animateMotion", "foreignObject", "set"]);
@@ -149,7 +149,9 @@ function checkAsset(asset: EnvironmentAsset, accent: string | undefined, chosenA
   }
   const forbidden = new Set<string>();
   let embeddedRaster = false;
+  let fontStyle = false;
   walkSvgNodes(doc, (node) => {
+    if (styleValue(node, "font-style") !== undefined) fontStyle = true;
     if (FORBIDDEN_TAGS.has(node.tag)) forbidden.add(node.tag);
     // A raster hidden inside SVG artwork slips past the palette rule and the native renderer refuses it.
     if (node.tag === "image" || Object.entries(node.attrs).some(([name, value]) => /^(href|xlink:href|src|style)$/.test(name) && /data:image\//i.test(value))) embeddedRaster = true;
@@ -160,14 +162,15 @@ function checkAsset(asset: EnvironmentAsset, accent: string | undefined, chosenA
       if (name === "style" && /(transition|animation)\s*:/i.test(value)) {
         findings.push({ rule: "static-art", severity: "error", where, message: `<${node.tag}> declares CSS motion; move it into an animation clip.` });
       }
-      if (name === "font-family" || (name === "style" && /font-family/i.test(value))) {
-        const family = (name === "style" ? value.replace(/.*font-family\s*:\s*([^;]+).*/i, "$1") : value).split(",")[0].replace(/["']/g, "").trim();
-        if (family && !ALLOWED_FONTS.test(family)) {
-          findings.push({ rule: "typography", severity: "error", where, message: `uses the typeface "${family}"; only Geist and JetBrains Mono are allowed.` });
-        }
-      }
     }
   });
+  for (const family of svgTypefaces(doc)) {
+    if (TYPEFACES.some((face) => face.toLowerCase() === family.toLowerCase())) continue;
+    findings.push({ rule: "typography", severity: "error", where, message: `uses the typeface "${family}", which aideos does not ship, so it cannot be drawn. Use one of ${TYPEFACES.join(", ")}, or draw the words as shapes.` });
+  }
+  if (fontStyle) {
+    findings.push({ rule: "typography", severity: "error", where, message: `sets font-style, which the renderer refuses. Leave it out: ${SERIF} is italic by itself, and the other typefaces are upright.` });
+  }
   for (const tag of forbidden) {
     findings.push({ rule: "static-art", severity: "error", where, message: `contains <${tag}>; assets are static and motion is authored as clips.` });
   }
@@ -504,7 +507,7 @@ export function checkFilmDesign(raw: unknown, context: DesignCheckContext = {}):
   }
 
   findings.push(...checkChosenAccent(film, context.lookPlan));
-  // Rights gate: a film may use only user assets that are the owner's own or green-listed (backend/assets/rightsGate.ts).
+  // Rights gate: a film may use any user asset nobody marked as blocked (backend/assets/rightsGate.ts).
   for (const asset of assessFilmRights(film).assets) {
     if (asset.refusal) findings.push({ rule: "rights", severity: "error", where: `asset ${asset.assetId}`, message: asset.refusal.message });
   }
@@ -554,6 +557,8 @@ export function checkFilmDesign(raw: unknown, context: DesignCheckContext = {}):
     }
     // Pictures are measured on their pixels: provenance, planned words, label contrast and resolution.
     if (result.errors.length === 0) findings.push(...checkPictures(film, scene, { formats, ...(context.pictureOcr ? { ocr: context.pictureOcr } : {}) }));
+    // Advice about a flat ground. What a delivery refuses is the ground half of the delivery gate (backend/deliveryGround.ts).
+    if (flatGroundAllowed(film.production) && filmDirection(film) !== "cinema") findings.push(...checkGround(film, scene, undefined, formats).filter((f) => f.severity === "warning"));
     // SVG composed with pictures: callouts stay on their picture, no picture hides a label, leaders keep contrast.
     if (compiled) findings.push(...checkPictureComposition(film, scene, compiled, formats));
     checkCamera(scene, findings, context.cameraTargets);

@@ -7,7 +7,7 @@
 
 import { z } from "zod";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { VISION_QUESTIONS, VISION_QUESTION_IDS, YOU_DECIDE, questionList, visionText, type VisionQuestionId } from "../../src/vision";
+import { GROUND_WISH, GROUND_WISHES, VISION_QUESTIONS, VISION_QUESTION_IDS, YOU_DECIDE, questionList, visionText, type VisionQuestionId } from "../../src/vision";
 import { errorMessage } from "../fsErrors";
 import { saveVision } from "../vision/store";
 
@@ -24,7 +24,7 @@ export function registerVisionTools(server: McpServer): void {
         `Call this first for every new film. Ask the owner in one message:\n${questionList()}\n` +
         `Then save the answers in the owner's own words. Write "${YOU_DECIDE}" where the owner says so, and never answer for the owner. ` +
         "Call it again with one answer to change that answer.",
-      inputSchema: { slug: z.string().describe("Package slug under videos/, the same one you give aideos_produce_film."), ...answers },
+      inputSchema: { slug: z.string().describe("Package slug under videos/, the same one you give aideos_produce_film."), ...answers, ground: z.enum(GROUND_WISHES).optional().describe(GROUND_WISH) },
     },
     async ({ slug, ...given }) => {
       try {

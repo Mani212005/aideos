@@ -8,6 +8,7 @@ import { isDeepStrictEqual } from "node:util";
 import { buildTimeline } from "../src/dl/camera";
 import { splitCaptionDescendants } from "../src/dl/captionPlacement";
 import { soundtrackMixSchema, type Film, type SoundtrackMix } from "../src/dl/schema";
+import { withoutBeatTiming } from "./beatTiming/record";
 
 /** One part that an edit and the newly made film changed in different ways. */
 export interface EditClash {
@@ -272,6 +273,35 @@ export function asDesigned(current: Film, base: Film, design: WrittenDesign): Fi
       return from ? { ...shot, blocks: wrote?.blocks ?? from.blocks, stage: wrote?.stage ?? from.stage } : shot;
     }),
   } as Film;
+}
+
+/** The film without edits after AIDeos changed something in the film itself: what it changed goes into the record, an edit does not. */
+export function uneditedAfterOwnWork(unedited: Film, before: Film, written: Film): Film {
+  return keepEdits(withoutBeatTiming(before), unedited, withoutBeatTiming(written)).film;
+}
+
+/** What a Short takes over from an edited long film. Times, spoken lines, captions, music and artwork are the Short's own. */
+const SHARED_FIELDS = ["title", "accent", "theme", "endCard"] as const;
+
+/** Puts what was edited in the long film into the Short made from the same script and design. */
+export function withLongEdits(unedited: Film, long: Film, short: Film): Film {
+  const next = structuredClone(short);
+  // Copies one value of the long film when it was edited there.
+  const carry = (key: string, from: object, edited: object, to: object) => {
+    const [before, now] = [from, edited].map((holder) => (holder as Bag)[key]);
+    if (JSON.stringify(before) === JSON.stringify(now)) return;
+    if (now === undefined) delete (to as Bag)[key];
+    else (to as Bag)[key] = structuredClone(now);
+  };
+  for (const key of SHARED_FIELDS) carry(key, unedited, long, next);
+  for (const shot of next.shots) {
+    const before = unedited.shots.find((one) => one.id === shot.id), now = long.shots.find((one) => one.id === shot.id);
+    if (!before || !now) continue;
+    for (const key of new Set([...Object.keys(before), ...Object.keys(now)])) {
+      if (key !== "scriptText" && key !== "captionPlacement" && !TIMING_FIELDS.has(key)) carry(key, before, now, shot);
+    }
+  }
+  return next;
 }
 
 // Shows a value in a message, cut to a readable length.

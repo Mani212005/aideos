@@ -1,5 +1,5 @@
 /**
- * File Description: Behavioural tests of supplied-picture exhibits, encoding the owner's decisions of 2026-11-28 (T4: an exhibit that becomes a scene picture with its real pixels untouched; T5: other people's footage only on the green list, an amber item needs the owner's yes each time). Slice 1 covers the stored original with its source record, the pin that both engines refuse to see changed, the 1.5 times enlargement limit and the scene picture the design build produces. Slice 2 covers the zoom to a region of the original. Slice 3 covers highlight boxes in the original's pixels. Slice 4 covers the credit line, on by default.
+ * File Description: Behavioural tests of supplied-picture exhibits, encoding the owner's decisions of 2026-11-28 (T4: an exhibit that becomes a scene picture with its real pixels untouched; and of 2026-12-26: no rights class and no approval). Slice 1 covers the stored original with its source record, the pin that both engines refuse to see changed, the 1.5 times enlargement limit and the scene picture the design build produces. Slice 2 covers the zoom to a region of the original. Slice 3 covers highlight boxes in the original's pixels. Slice 4 covers the credit line, on by default.
  * Inputs and outputs: a synthetic chart PNG and the pictures-stage fixture package in the throwaway videos directory -> asserted stored files, records, build results and design findings.
  * Used by: npm test (found by glob).
  */
@@ -16,12 +16,12 @@ import { resolvePackageDir } from "../videoPackageLoader";
 import type { Scene } from "../../src/dl/scene/types";
 import { compileScene } from "../../src/dl/scene/compile";
 import { stateMatrix } from "../designCheck/insetRegion";
-import { exhibitFiles, storeExhibit, type ExhibitSource } from "./exhibits";
+import { exhibitFiles, resolveExhibit, storeExhibit, type ExhibitSource } from "./exhibits";
 import { encodePng, sha256Hex } from "./png";
 import { paint } from "../testSupport/pictureFixtures";
 
 const SLUG = "pictures-stage";
-const SOURCE: ExhibitSource = { url: "https://example.com/release", owner: "Example Lab", capturedOn: "2026-12-01", rights: "public-release-chart" };
+const SOURCE: ExhibitSource = { url: "https://example.com/release", owner: "Example Lab", capturedOn: "2026-12-01" };
 
 /** A flat-coloured chart-like picture (wide, with bars), saved as a PNG the way a screenshot would be. */
 function chart(): Buffer {
@@ -57,13 +57,17 @@ test("owner decision T4 (2026-11-28): an exhibit is stored byte for byte with a 
   assert.deepEqual(fs.readFileSync(path.join(pkg, files.png)), png, "a refused store leaves the first original untouched");
 });
 
-test("owner decision T5 (2026-11-28): an amber exhibit needs the owner's approval recorded, and a source without a web address is refused", (t) => {
+test("owner decision (2026-12-26): an exhibit needs no rights or approval, a record that has them still opens, and a source without a web address is refused", (t) => {
   const pkg = resolvePackageDir(SLUG);
   t.after(() => fs.rmSync(path.join(pkg, "evidence"), { recursive: true, force: true }));
-  assert.throws(() => storeExhibit(pkg, "amber-shot", chart(), { ...SOURCE, rights: "owner-approved-amber" }), /approval/);
   assert.throws(() => storeExhibit(pkg, "no-link", chart(), { ...SOURCE, url: "not a link" }), /url/i);
-  assert.ok(!fs.existsSync(path.join(pkg, exhibitFiles("amber-shot").png)), "a refused exhibit leaves no files");
-  storeExhibit(pkg, "approved-amber", chart(), { ...SOURCE, rights: "owner-approved-amber", approval: "Owner said yes on 2026-12-01 in the terminal" });
+  assert.ok(!fs.existsSync(path.join(pkg, exhibitFiles("no-link").png)), "a refused exhibit leaves no files");
+
+  const stored = storeExhibit(pkg, "old-amber", chart(), SOURCE);
+  const file = path.join(pkg, exhibitFiles("old-amber").record);
+  fs.writeFileSync(file, JSON.stringify({ ...stored, source: { ...SOURCE, rights: "owner-approved-amber", approval: "Owner said yes on 2026-12-01" } }));
+  assert.deepEqual(resolveExhibit(pkg, SLUG, "old-amber", stored.sha256).record, stored, "an old film opens, and the old fields are not read");
+  assert.deepEqual(storeExhibit(pkg, "old-amber", chart(), SOURCE), stored, "the same picture stored again is accepted");
 });
 
 test("owner decision T4 (2026-11-28): the design build lowers an exhibit to a pinned scene picture drawn from the untouched original", (t) => {
