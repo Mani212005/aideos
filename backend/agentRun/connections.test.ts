@@ -674,4 +674,32 @@ describe("ConnectionManager and routes", () => {
       assert.equal(runner.enqueue({ id: "t-design-2", eventType: "design_film", filmId: "f1", prompt: "hi" }), false);
     });
   });
+
+  it("uses a saved agent.json choice only while ticked and connected, otherwise falls back to defaultAgent", async () => {
+    await withTempDir(async (dir) => {
+      writeExecutable(dir, "claude", "exit 0");
+      writeExecutable(dir, "codex", "exit 0");
+      const runnerFile = path.join(dir, "agent.json");
+      fs.writeFileSync(runnerFile, JSON.stringify({ agent: "claude" }), { mode: 0o600 });
+      const usable = new Set<AgentId>(["claude", "codex"]);
+      const runner = new AgentRunner(runnerFile, {
+        env: { PATH: `${dir}:${process.env.PATH}` },
+        tmpDir: dir,
+        isUsable: (id) => usable.has(id),
+        defaultAgent: () => (usable.has("codex") ? "codex" : null),
+      });
+      runner.noteStudioAddress({ address: "127.0.0.1", family: "IPv4", port: 4000 });
+      assert.equal(runner.chatAgent()?.agent, "claude");
+      assert.equal(runner.status().chatAgent, "claude");
+      assert.equal(runner.status().chatAgentLabel, "Claude Code");
+
+      // Untick/disconnect Claude -> falls back to Codex for status, chatAgent, and every task.
+      usable.delete("claude");
+      assert.equal(runner.chatAgent()?.agent, "codex");
+      assert.equal(runner.status().chatAgent, "codex");
+      assert.equal(runner.status().chatAgentLabel, "Codex");
+      assert.equal(runner.enqueue({ id: "t-fallback", eventType: "design_film", filmId: "f1", prompt: "hi" }), true);
+      await runner.whenIdle();
+    });
+  });
 });

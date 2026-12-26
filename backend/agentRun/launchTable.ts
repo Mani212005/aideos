@@ -26,6 +26,8 @@ export interface AcpLaunch {
   authMethodId: string;
   /** The one command the owner runs to sign in, shown when a run finds the agent signed out. */
   signInHint: string;
+  /** True when the driver should pass an empty temp folder as `--gemini-dir` so global MCP servers never launch. */
+  isolatedGeminiDir?: boolean;
   /** The session mode to run in; the driver switches a session that opened in another mode to it and never to a more permissive one. */
   sessionMode: string;
 }
@@ -40,6 +42,7 @@ const ACP_LAUNCH: Partial<Record<RunAgent, AcpLaunch>> = {
     aideosServerName: /^aideos(_[0-9a-f]{8})?$/,
     authMethodId: "oauth-personal",
     signInHint: "agy login",
+    isolatedGeminiDir: true,
     sessionMode: "default",
   },
 };
