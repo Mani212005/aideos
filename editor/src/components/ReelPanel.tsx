@@ -157,7 +157,7 @@ export function ReelPanel({ filmId, onClose, onPreviewStart }: { filmId: string;
             </ol>}
             {data.identity ? data.sourceShots.map((shot, index) => <div key={shot.id} className="border border-line bg-paper-2 p-2 text-xs">
               <div className="flex items-center justify-between gap-2"><span className="font-mono font-semibold">{index + 1}. {shot.id}</span><Badge tone="success">Kept</Badge></div>
-              <p className="mt-1 leading-relaxed">{stripSpokenMarkup(shot.narration ?? "") || "No narration text"}</p>
+              <p className="mt-1 leading-relaxed">{stripSpokenMarkup(shot.narration) || "No narration text"}</p>
             </div>) : null}
           </section>
 
