@@ -15,7 +15,6 @@ on:
       - "!backend/journeys/**"
       - "audio/library.json"
       - "aideos.config.json"
-      - "characters/**"
       - "examples/**"
       - "public/**"
       - "native/fonts/Geist-latin.ttf"

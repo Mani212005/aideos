@@ -20,7 +20,7 @@ Exit code 0: finished. 1: not finished. 2: the gate could not run.
 | First 3 seconds | At least 2 visual events after the opening frame, and one impact sound within 10 dB of the narration | the same |
 | Pace | No stretch over about 5 s without a cut, camera move or major object change | About 3 s; and half of all changes on screen, captions and card swaps included, come within 1.5 s of the last one |
 | Sound effects | Every visual event has an effect that can be heard beside the voice and music, or is listed as quiet on purpose | the same |
-| Delivery rules | Canvas: music, effects, end card and textured ground. Cinema: signed evidence and music that sounds | the same |
+| Delivery rules | Canvas: music, effects, end card and a chosen ground. Cinema: signed evidence and music that sounds | the same |
 
 - The 1.5 s number comes from the four readable reference reels (study of 2026-12-24): something on screen changes every 1.3 to 1.5 s there. The study covers reels only, so a long film has no such limit. The reels use no camera pushes and no separate effects; for those the craft playbook rule holds.
 - Visual events less than 0.5 s apart are one moment, and one effect covers them.

@@ -697,7 +697,7 @@ impl<'a> Checker<'a> {
         }
     }
 
-    /// Checks one stage3d node: its graph (unique ids, parents listed first), channels (one per node, every channel `sampleFrames` samples long, scale above zero), drawables (known node, part and texture) and face textures (programs that exist, one per sample frame).
+    /// Checks one stage3d node: its graph (unique ids, parents listed first), channels (one per node, every channel `sampleFrames` samples long, scale above zero), drawables (known node and mesh part).
     fn check_stage3d(&mut self, p: &str, n: &Stage3dNode, mesh: Option<&MeshAsset>) {
         let samples = n.sample_frames.0 as usize;
         if n.sample_frames.0 > self.duration {
@@ -777,7 +777,6 @@ impl<'a> Checker<'a> {
                 }
             }
         }
-        let textures: HashSet<&str> = n.face_textures.iter().map(|t| t.id.as_str()).collect();
         let parts: HashMap<&str, MeshPartKind> = mesh
             .map(|m| {
                 m.parts
@@ -834,15 +833,6 @@ impl<'a> Checker<'a> {
                 &d.part,
                 MeshPartKind::Triangles,
             );
-            if let StageMaterial::Face(f) = &d.material {
-                if !textures.contains(f.texture.as_str()) {
-                    self.add(
-                        "unknown_texture",
-                        at(&dp, &[&"material", &"texture"]),
-                        format!("no face texture {}", f.texture),
-                    );
-                }
-            }
             if let Some(g) = &d.group {
                 if !group_ids.contains(g.as_str()) {
                     self.add(
@@ -867,15 +857,6 @@ impl<'a> Checker<'a> {
                         "a drawable with a dots-v1 look belongs to a treatment group".into(),
                     );
                 }
-                if let DotsMaterial::FaceLuma(f) = &look.material {
-                    if !textures.contains(f.texture.as_str()) {
-                        self.add(
-                            "unknown_texture",
-                            at(&dp, &[&"dots", &"material", &"texture"]),
-                            format!("no face texture {}", f.texture),
-                        );
-                    }
-                }
                 if let Some(samples) = &look.samples {
                     self.need_part(
                         mesh,
@@ -894,42 +875,6 @@ impl<'a> Checker<'a> {
                         MeshPartKind::Lines,
                     );
                 }
-            }
-        }
-        let mut texture_ids: HashSet<&str> = HashSet::new();
-        for (i, t) in n.face_textures.iter().enumerate() {
-            let fp = at(p, &[&"faceTextures", &i]);
-            if !texture_ids.insert(t.id.as_str()) {
-                self.add(
-                    "duplicate_stage3d_id",
-                    at(&fp, &[&"id"]),
-                    format!("stage3d faceTextures id {} is already used", t.id),
-                );
-            }
-            if t.programs.len() != samples {
-                self.add(
-                    "sample_count_mismatch",
-                    at(&fp, &[&"programs"]),
-                    format!(
-                        "{} program indices, {samples} samples need {samples}",
-                        t.programs.len()
-                    ),
-                );
-            }
-            if let Some(bad) = t
-                .programs
-                .iter()
-                .position(|index| index.0 as usize >= n.face_programs.len())
-            {
-                self.add(
-                    "unknown_program",
-                    at(&fp, &[&"programs", &bad]),
-                    format!(
-                        "program {} is not one of the {} face programs",
-                        t.programs[bad].0,
-                        n.face_programs.len()
-                    ),
-                );
             }
         }
         if n.projection.far <= n.projection.near {

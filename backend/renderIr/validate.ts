@@ -1,5 +1,5 @@
 /**
- * File Description: Loads and checks a Render IR document (`aideos.render/1`, its supersets through `aideos.render/13`): rejects bad JSON, an unknown version or a structurally invalid document (each version against its own schema), then runs the cross-reference and range rules a schema cannot express (known assets, ordered keyframes, one origin per element, per-format placement, spans inside the film, for the Three stage its graph, tracks, parts, textures and face programs, for a picture its image asset, its one element and the properties that element may animate, for colour tracks their elements, one track per paint and their keyframes, for a video node its frame space, its video asset and source frames inside the clip, for a `/10` projection its place on the stage, its keyframes and its layers' elements and bounds, and for a `/12` group clip its formats and its place in the overlay). The Rust loader in native/aideos-render-ir implements the same rules with the same issue codes and is tested against the same fixture files.
+ * File Description: Loads and checks a Render IR document (`aideos.render/1`, its supersets through `aideos.render/13`): rejects bad JSON, an unknown version, removed character stage3d fields (`faceTextures`, `facePrograms`, `face` / `faceLuma` materials), or a structurally invalid document (each version against its own schema), then runs the cross-reference and range rules a schema cannot express (known assets, ordered keyframes, one origin per element, per-format placement, spans inside the film, for the Three stage its graph, tracks and parts, for a picture its image asset, its one element and the properties that element may animate, for colour tracks their elements, one track per paint and their keyframes, for a video node its frame space, its video asset and source frames inside the clip, for a `/10` projection its place on the stage, its keyframes and its layers' elements and bounds, and for a `/12` group clip its formats and its place in the overlay). The Rust loader in native/aideos-render-ir implements the same rules with the same issue codes and is tested against the same fixture files.
  * Inputs and outputs: JSON text or an already parsed value -> a typed RenderIr, or a failure of kind not_json, unsupported_version or invalid_document with every issue found.
  * Used by: backend/renderIr/emit.ts (checks every emitted document), backend/renderIr/renderIr.test.ts, backend/renderIr/stage3d.test.ts.
  */
@@ -58,6 +58,8 @@ export function validateRenderIr(value: unknown): LoadResult {
   if (!(RENDER_IR_VERSIONS as readonly string[]).includes(found)) {
     return { ok: false, error: { kind: "unsupported_version", found, supported: SUPPORTED_VERSIONS_TEXT } };
   }
+  const removed = findRemovedCharacterIssues(value as Record<string, unknown>);
+  if (removed.length) return invalid(removed);
   // Each version is checked against its own shape, so an older document cannot carry a later version's addition.
   const parsed = (found === RENDER_IR_VERSION ? renderIrSchema : found === RENDER_IR_VERSION_2 ? renderIrSchemaV2 : found === RENDER_IR_VERSION_3 ? renderIrSchemaV3 : found === RENDER_IR_VERSION_4 ? renderIrSchemaV4 : found === RENDER_IR_VERSION_5 ? renderIrSchemaV5 : found === RENDER_IR_VERSION_7 ? renderIrSchemaV7 : found === RENDER_IR_VERSION_8 ? renderIrSchemaV8 : found === RENDER_IR_VERSION_9 ? renderIrSchemaV9 : found === RENDER_IR_VERSION_10 ? renderIrSchemaV10 : found === RENDER_IR_VERSION_11 ? renderIrSchemaV11 : found === RENDER_IR_VERSION_12 ? renderIrSchemaV12 : found === RENDER_IR_VERSION_13 ? renderIrSchemaV13 : renderIrSchemaEffects).safeParse(value);
   if (!parsed.success) {
@@ -75,6 +77,64 @@ export function validateRenderIr(value: unknown): LoadResult {
 // Wraps issues as an invalid_document failure.
 function invalid(issues: Issue[]): LoadResult {
   return { ok: false, error: { kind: "invalid_document", issues } };
+}
+
+// Detects removed character fields on any stage3d node before structural validation so old character IR files fail with a clear message.
+function findRemovedCharacterIssues(doc: Record<string, unknown>): Issue[] {
+  const issues: Issue[] = [];
+  const visitList = (nodes: unknown, path: string) => {
+    if (!Array.isArray(nodes)) return;
+    nodes.forEach((raw, i) => {
+      if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return;
+      const node = raw as Record<string, unknown>;
+      const p = at(path, i);
+      if (node.kind === "stage3d") {
+        if (Array.isArray(node.drawables)) {
+          node.drawables.forEach((dRaw, j) => {
+            if (typeof dRaw !== "object" || dRaw === null || Array.isArray(dRaw)) return;
+            const d = dRaw as Record<string, unknown>;
+            const dp = at(p, "drawables", j);
+            const mat = d.material as Record<string, unknown> | undefined;
+            if (mat && typeof mat === "object" && mat.kind === "face") {
+              issues.push({
+                code: "characters_removed",
+                path: at(dp, "material", "kind"),
+                message: "characters were removed from aideos; stage3d face materials are no longer supported",
+              });
+            }
+            const dots = d.dots as Record<string, unknown> | undefined;
+            const dotsMat = dots && typeof dots === "object" ? (dots.material as Record<string, unknown> | undefined) : undefined;
+            if (dotsMat && typeof dotsMat === "object" && dotsMat.kind === "faceLuma") {
+              issues.push({
+                code: "characters_removed",
+                path: at(dp, "dots", "material", "kind"),
+                message: "characters were removed from aideos; stage3d faceLuma materials are no longer supported",
+              });
+            }
+          });
+        }
+        if ("faceTextures" in node) {
+          issues.push({
+            code: "characters_removed",
+            path: at(p, "faceTextures"),
+            message: "characters were removed from aideos; stage3d faceTextures are no longer supported",
+          });
+        }
+        if ("facePrograms" in node) {
+          issues.push({
+            code: "characters_removed",
+            path: at(p, "facePrograms"),
+            message: "characters were removed from aideos; stage3d facePrograms are no longer supported",
+          });
+        }
+      }
+      if ("children" in node) visitList(node.children, at(p, "children"));
+    });
+  };
+  visitList(doc.underlay, "/underlay");
+  visitList(doc.stage, "/stage");
+  visitList(doc.overlay, "/overlay");
+  return issues;
 }
 
 /** Runs the rules the structural schema cannot express and returns every issue, in document order. */
@@ -370,12 +430,12 @@ export function checkSemantics(ir: RenderIr): Issue[] {
 /** Channel widths of a stage track: numbers per sample. */
 const TRACK_WIDTH = { position: 3, quaternion: 4, scale: 1 } as const;
 
-// Checks one stage3d node: its graph (unique ids, parents listed first), tracks (one per node, every channel `sampleFrames` samples long, scale above zero), drawables (known node, part and texture) and face textures (programs that exist, one per sample frame).
+// Checks one stage3d node: its graph (unique ids, parents listed first), tracks (one per node, every channel `sampleFrames` samples long, scale above zero) and drawables (known node and part).
 function checkStage3d(node: Stage3dNode, p: string, mesh: Extract<Asset, { kind: "mesh" }> | undefined, duration: number, add: (code: string, path: string, message: string) => void): void {
   const n = node.sampleFrames;
   if (n > duration) add("frame_out_of_range", at(p, "sampleFrames"), `sampleFrames ${n} is past the film's ${duration} frames`);
-  // Graph nodes, drawables and face textures each have their own id space inside the stage (a drawable usually shares its node's id).
-  const spaces = { nodes: new Set<string>(), drawables: new Set<string>(), faceTextures: new Set<string>(), groups: new Set<string>() };
+  // Graph nodes, drawables and groups each have their own id space inside the stage (a drawable usually shares its node's id).
+  const spaces = { nodes: new Set<string>(), drawables: new Set<string>(), groups: new Set<string>() };
   const claim = (space: keyof typeof spaces, path: string, id: string) => {
     if (spaces[space].has(id)) add("duplicate_stage3d_id", path, `stage3d ${space} id ${id} is already used`);
     spaces[space].add(id);
@@ -404,7 +464,6 @@ function checkStage3d(node: Stage3dNode, p: string, mesh: Extract<Asset, { kind:
       }
     }
   });
-  const textures = new Map(node.faceTextures.map((t) => [t.id, t]));
   const parts = new Map(mesh?.parts.map((part) => [part.id, part.kind ?? "triangles"]) ?? []);
   // Checks that a part exists in the mesh and is of the wanted kind.
   const needPart = (path: string, id: string, want: "triangles" | "points" | "lines") => {
@@ -425,22 +484,13 @@ function checkStage3d(node: Stage3dNode, p: string, mesh: Extract<Asset, { kind:
     claim("drawables", at(dp, "id"), d.id);
     if (!graph.has(d.node)) add("unknown_node", at(dp, "node"), `no stage3d node ${d.node}`);
     needPart(at(dp, "part"), d.part, "triangles");
-    if (d.material.kind === "face" && !textures.has(d.material.texture)) add("unknown_texture", at(dp, "material", "texture"), `no face texture ${d.material.texture}`);
     if (d.group !== undefined && !spaces.groups.has(d.group)) add("unknown_group", at(dp, "group"), `no treatment group ${d.group}`);
     if (usesDots && d.order === undefined) add("dots_incomplete", at(dp, "order"), "every drawable of a document that uses dots-v1 carries its draw order");
     if (d.dots) {
       if (d.group === undefined) add("dots_incomplete", at(dp, "group"), "a drawable with a dots-v1 look belongs to a treatment group");
-      if (d.dots.material.kind === "faceLuma" && !textures.has(d.dots.material.texture)) add("unknown_texture", at(dp, "dots", "material", "texture"), `no face texture ${d.dots.material.texture}`);
       if (d.dots.samples) needPart(at(dp, "dots", "samples", "part"), d.dots.samples.part, "points");
       if (d.dots.edges) needPart(at(dp, "dots", "edges", "part"), d.dots.edges.part, "lines");
     }
-  });
-  node.faceTextures.forEach((t, i) => {
-    const fp = at(p, "faceTextures", i);
-    claim("faceTextures", at(fp, "id"), t.id);
-    if (t.programs.length !== n) add("sample_count_mismatch", at(fp, "programs"), `${t.programs.length} program indices, ${n} samples need ${n}`);
-    const bad = t.programs.findIndex((index) => index >= node.facePrograms.length);
-    if (bad >= 0) add("unknown_program", at(fp, "programs", bad), `program ${t.programs[bad]} is not one of the ${node.facePrograms.length} face programs`);
   });
   if (node.projection.far <= node.projection.near) add("value_out_of_range", at(p, "projection", "far"), "the far plane must be beyond the near plane");
 }

@@ -24,7 +24,6 @@ import {
 test("isJourneysSkippable checks specific file types", () => {
   assert.equal(isJourneysSkippable("docs/DEVELOPING.md"), true);
   assert.equal(isJourneysSkippable("docs/DIRECTOR_GUIDE.md"), false);
-  assert.equal(isJourneysSkippable("characters/README.md"), false);
   assert.equal(isJourneysSkippable("src/dl/Film.tsx"), false);
 
   assert.equal(isStageFile("src/dl/scene/compile.ts"), true);
@@ -63,12 +62,6 @@ test("a runtime doc runs journeys", () => {
     files: ["docs/DIRECTOR_GUIDE.md"],
   });
   assert.equal(directorResult.journeys, "true");
-
-  const characterResult = classify({
-    event: "pull_request",
-    files: ["characters/README.md"],
-  });
-  assert.equal(characterResult.journeys, "true");
 
   const fixtureResult = classify({
     event: "pull_request",

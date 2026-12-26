@@ -93,6 +93,7 @@ aideos channel rule <slug>                                   # show the rules
 aideos channel rule <slug> --explainer                       # 1.2x speech, a change every few seconds, a closing request with the end card
 aideos channel rule <slug> music "Only calm piano." --allow music/library
 aideos channel rule <slug> ending "Every film asks for one thing." --set cta=on
+aideos channel rule <slug> ground "Our films stand on plain paper." --set background=plain   # the owner's word, so no film needs a reason
 aideos channel rule <slug> ending --remove
 ```
 

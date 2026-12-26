@@ -1,20 +1,16 @@
 /**
- * File Description: Parity journey for slice 1c of the Remotion removal (native Phase 2 step P2.7c): the footage forms slice 1b left on Remotion are drawn natively. (1) A footage hero on an `anchor` stage: test_fixtures/packages/footage-hero-stages (a 2D scene film) and footage-hero-stages-graph (the same shots over a node-graph canvas) each hold an anchored hero that grows from its seed over a camera move and shrinks over its close (Film.tsx's anchored panel, clipped by the `/12` group clip), one on a cut (the whole frame) and one as the last shot, held under the end card; the clips are footage-hero's synthetic 832 x 480 16 fps B-roll and 1280 x 720 24 fps BT.709 clip. (2) Imported video clips under a Three stage: test_fixtures/packages/three-stage-clips is the legacy-iona-p0 Three film with two imported clips with sound (imported-footage's 24 fps stereo clip trimmed and sped up 1.5 times, its 16 fps mono clip slowed to 0.75 at 70% opacity), which the stage's ground plane hides in both renderers, so only their sound is mixed. For every film the native renderer must prepare it in both formats (its emitter and loader accept it) and the native frames must match their committed native goldens (frozen from the last Remotion parity run, where every one met the 0.995 SSIM stage bar of the native parity reports) at the strict golden tolerance on every measured frame; for the Three film the delivered audio of each format must also agree, within the slice 4 bars of backend/journeys/audioParity.ts, with the committed measures of the last Remotion mix. A footage hero on an `inset` stage is not a valid film (the film schema keeps the inset region for one device or counter) and imported clips under a node-graph canvas need native backdrop blur, so both stay refused and are not measured here.
- * Inputs and outputs: the three fixture packages, the release binaries, ffmpeg and the committed goldens and audio references in backend/journeys/goldens/footage-stages/ -> pass, or a failure naming every film, format, frame and audio measure that changed, with the frames, goldens and tracks saved under .ci-artifacts/.
+ * File Description: Parity journey for slice 1c of the Remotion removal (native Phase 2 step P2.7c): the footage forms slice 1b left on Remotion are drawn natively: a footage hero on an `anchor` stage: test_fixtures/packages/footage-hero-stages (a 2D scene film) and footage-hero-stages-graph (the same shots over a node-graph canvas) each hold an anchored hero that grows from its seed over a camera move and shrinks over its close (Film.tsx's anchored panel, clipped by the `/12` group clip), one on a cut (the whole frame) and one as the last shot, held under the end card; the clips are footage-hero's synthetic 832 x 480 16 fps B-roll and 1280 x 720 24 fps BT.709 clip. For every film the native renderer must prepare it in both formats (its emitter and loader accept it) and the native frames must match their committed native goldens (frozen from the last Remotion parity run, where every one met the 0.995 SSIM stage bar of the native parity reports) at the strict golden tolerance on every measured frame. A footage hero on an `inset` stage is not a valid film (the film schema keeps the inset region for one device or counter) and imported clips under a node-graph canvas need native backdrop blur, so both stay refused and are not measured here.
+ * Inputs and outputs: the two fixture packages, the release binaries, ffmpeg and the committed goldens in backend/journeys/goldens/footage-stages/ -> pass, or a failure naming every film, format, frame that changed, with the frames and goldens saved under .ci-artifacts/.
  * Used by: npm run test:journeys and the CI journeys job (which builds the binaries first). Skips when the binary is not built unless CI or AIDEOS_NATIVE_TESTS_REQUIRED=1.
  */
 
 import assert from "node:assert/strict";
-import fs from "node:fs";
 import path from "node:path";
-import { journey, REPO_ROOT, type JourneyContext } from "./harness";
+import { journey, type JourneyContext } from "./harness";
 import { nativeJourneyProblem, nativeJourneysRequired, renderNativeFrame, stageNativePackage } from "./nativeFrames";
-import { audioReference, compare, failures, renderNative, worstGap } from "./audioParity";
 import { matchNativeGolden } from "./nativeGoldens";
 import { createNativeRenderer } from "../nativeRenderer";
-import { ensureRetimedAudio } from "../audio";
 import { readFilm } from "../pipeline/filmStore";
-import { getRetimedAudioRelPath } from "../../src/dl/audio/retime";
 import type { Film } from "../../src/dl/schema";
 import type { NativeFormat } from "../renderIr/emit";
 
@@ -27,12 +23,6 @@ import type { NativeFormat } from "../renderIr/emit";
 const ANCHOR_FRAMES: Record<NativeFormat, number[]> = {
   long: [30, 46, 48, 50, 100, 125, 131, 134, 150, 230, 316, 320, 385, 400, 569],
   reel: [30, 46, 48, 50, 100, 125, 131, 134, 150, 230, 316, 320, 385, 400, 479],
-};
-
-/** The measured frames of the Three film: before the first clip (0), the sped-up clip (30, 60), the slowed clip (160, 200), the story's last frame (299) and the end card (330). */
-const THREE_FRAMES: Record<NativeFormat, number[]> = {
-  long: [0, 30, 60, 140, 160, 200, 299, 330],
-  reel: [0, 30, 60, 140, 160, 200, 299, 330],
 };
 
 const problem = nativeJourneyProblem();
@@ -73,36 +63,4 @@ journey("footage stages: a footage hero on an anchored panel is drawn natively o
     changed.push(...framesChanged(ctx, film, slug, ANCHOR_FRAMES));
   }
   assert.deepEqual(changed, [], `native frames that no longer match their native goldens:\n${changed.join("\n")}`);
-});
-
-journey("footage stages: imported video clips under a Three stage are hidden and mixed natively and match their native goldens", async (ctx) => {
-  if (skip) return;
-  const slug = "three-stage-clips";
-  const film = readFilm(slug);
-  assert.ok(film, `the ${slug} fixture package is missing`);
-  // The retimed copies a render job writes first (`retimeAudio`): each sped up or slowed clip's sound track, beside the repository's other retimed audio.
-  ensureRetimedAudio(film);
-  const retimed = (film.videoClips ?? []).filter((clip) => Math.abs((clip.speed ?? 1) - 1) > 0.001).map((clip) => path.join(REPO_ROOT, getRetimedAudioRelPath(clip.src, clip.speed!)));
-  try {
-    // The native renderer prepares the film (its emitter and loader accept it): before P2.7c imported clips under a Three stage sent the film to Remotion.
-    await assertNativePrepares(ctx, film, slug);
-    // The stage's ground plane covers the clip lane in both renderers, so every frame matches with no clip drawn.
-    const changed = framesChanged(ctx, film, slug, THREE_FRAMES);
-    assert.deepEqual(changed, [], `native frames that no longer match their native goldens:\n${changed.join("\n")}`);
-
-    // The delivered audio of each format: the native mp4's track against the frozen measures of the last Remotion mix of the composition
-    // (rendered in one tab, as imported_footage.journey.ts explains: the end card's freeze drops footage sound only when a tab reaches it from an unfrozen frame).
-    const problems: string[] = [];
-    for (const format of ["long", "reel"] as const) {
-      const nativeMp4 = path.join(ctx.workDir, slug, `${format}-native.mp4`);
-      renderNative(film, format, path.join(ctx.workDir, slug, `${format}-package`), nativeMp4);
-      ctx.keep(nativeMp4);
-      const c = compare(audioReference(`footage-stages/${slug}-${format}`, nativeMp4), nativeMp4);
-      console.log(`# ${slug} ${format}: peak ${c.peakDb.map((v) => v.toFixed(2)).join(" / ")} dBFS, LUFS ${c.lufs.map((v) => v.toFixed(2)).join(" / ")}, RMS ${c.rmsDb.map((v) => v.toFixed(2)).join(" / ")} dBFS (reference / native); worst steady half second ${worstGap(c, true)} dB, worst ramp half second ${worstGap(c, false)} dB; envelope correlation ${c.envelopeCorrelation.toFixed(5)}`);
-      problems.push(...failures(format, c));
-    }
-    assert.deepEqual(problems, [], `native audio outside the parity bar:\n${problems.join("\n")}`);
-  } finally {
-    for (const file of retimed) fs.rmSync(file, { force: true });
-  }
 });

@@ -5,7 +5,7 @@
  * interface other tools read. The process exit code
  * is non-zero when any gate criterion fails. Deterministic: same video, same report.
  * Inputs and outputs: video path, optional film data, and voiceover -> ReviewReport JSON.
- * Used by: backend/cli.ts, backend/allCheck/round.ts, scripts/calibrate_review.ts (measureReview).
+ * Used by: backend/cli.ts, backend/allCheck/round.ts.
  */
 
 import { REPO_ROOT as repositoryRoot } from "../paths";
@@ -25,7 +25,6 @@ import { matchesProductionRender } from "../renderJob";
 import { measureRender, type RenderOptions } from "./renderFacts";
 import { loadFilmFacts, type FilmFacts } from "./source";
 import { loadNarration, type Narration } from "./speech";
-import { stageTruth } from "./stageTruth";
 import { captionLookupFromEvidence, loadCinemaEvidence, type CinemaEvidenceLoadResult } from "./cinemaEvidence";
 import type { CriterionResult, ReviewReport } from "./types";
 import { cinemaInputs, formatInputs, type FormatPlanSelection } from "../reelCut/store";
@@ -195,7 +194,7 @@ function recommend(criteria: CriterionResult[]): string[] {
 }
 
 /** One review's measured inputs, before any criterion is scored. */
-export interface MeasuredReview {
+interface MeasuredReview {
   target: ResolvedTarget;
   format: "long" | "reel";
   inputs: ReviewInputs;
@@ -203,7 +202,7 @@ export interface MeasuredReview {
 }
 
 // Measures the video, film data and narration of one review into the inputs the criteria score.
-export async function measureReview(req: ReviewRequest): Promise<MeasuredReview> {
+async function measureReview(req: ReviewRequest): Promise<MeasuredReview> {
   const target = resolveTarget(req);
   const video = probeVideo(target.mp4);
   const format = target.format ?? (video.width < video.height ? "reel" : "long");
@@ -304,7 +303,6 @@ export async function measureReview(req: ReviewRequest): Promise<MeasuredReview>
 export async function reviewVideo(req: ReviewRequest): Promise<ReviewReport> {
   const { target, format, inputs, cinemaEvidence } = await measureReview(req);
   const { video, film, narration, production, direction } = inputs;
-  const truth = film ? stageTruth(film, narration) : undefined;
   const criteria = evaluateCriteria(inputs);
 
   if (!req.noWrite) attachEvidenceFrames(target.mp4, criteria, target.outDir, video.durationSec, format);
@@ -318,8 +316,6 @@ export async function reviewVideo(req: ReviewRequest): Promise<ReviewReport> {
     subject: target.subject,
     createdAt: new Date().toISOString(),
     video,
-    ...(film?.stage ? { stage: film.stage } : {}),
-    ...(truth ? { stageTruth: truth } : {}),
     sources: {
       film: target.film,
       words: production?.voice === "off" ? null : target.words,
@@ -376,12 +372,6 @@ export function formatReview(report: ReviewReport): string {
     ...(report.sources.planSource ? [`  plan source: ${report.sources.planSource}${report.sources.expectedShots !== null && report.sources.expectedShots !== undefined ? ` (${report.sources.expectedShots} expected shots)` : ""}${report.sources.planReason ? ` - ${report.sources.planReason}` : ""}`] : []),
     ...(report.sources.cinemaEvidenceStatus && report.sources.cinemaEvidenceStatus !== "absent" ? [`  cinema evidence: ${report.sources.cinemaEvidenceStatus}${report.sources.cinemaEvidenceReason ? ` - ${report.sources.cinemaEvidenceReason}` : ""}`] : []),
   ];
-  const truth = report.stageTruth;
-  if (truth) {
-    lines.push(`  stage (${truth.format}): ${truth.characters.length} character(s) drawn, ${truth.hidden.length} hidden; camera ${truth.camera.summary}`);
-    for (const p of truth.performances) lines.push(`    ${p.id}: contact frame ${p.contactFrame ?? "none"}, cue "${p.decisive.phrase}" frame ${p.cueFrame ?? "not found"}${p.offsetFrames === null ? "" : ` (${p.offsetFrames >= 0 ? "+" : ""}${p.offsetFrames})`}`);
-    lines.push(`    unmeasured: ${truth.unmeasured.join("; ")}`);
-  }
   for (const c of report.criteria) {
     const mark = c.status === "pass" ? "pass" : c.status === "fail" ? "FAIL" : "not checked";
     lines.push(`  ${mark} ${String(c.id).padStart(2)} ${c.gate ? "[gate] " : "       "}${c.name}${c.score === null ? "" : ` (${c.score}/4)`}: ${c.summary}`);

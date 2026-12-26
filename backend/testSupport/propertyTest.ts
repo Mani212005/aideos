@@ -1,15 +1,13 @@
 /**
  * File Description: A small property-test runner with no outside dependency: a seeded random source (the scene kit's mulberry32 `rng`), a few generators, and forAll, which runs a check over many generated inputs and, on a failure, reports the property name, the seed and the input so the exact case replays. AIDEOS_PROPERTY_SEED=<n> replays one seed and AIDEOS_PROPERTY_CASES=<n> changes the case count.
  * Inputs and outputs: a generator and a check function -> returns on success, throws an Error naming the failing seed and input on failure.
- * Used by: backend/testSupport/characters.ts (seeded), backend/timeFrameArithmetic.property.test.ts, backend/timeline/layerIds.property.test.ts.
+ * Used by: backend/timeFrameArithmetic.property.test.ts, backend/timeline/layerIds.property.test.ts.
  */
 
 import { rng } from "../sceneKit/svg";
 
 /** A uniform random source in [0, 1). */
 export type Rand = () => number;
-
-export { rng as seeded };
 
 // Draws an integer in [lo, hi] inclusive.
 export function randInt(rand: Rand, lo: number, hi: number): number {
