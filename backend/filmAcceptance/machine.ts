@@ -37,8 +37,7 @@ export interface JudgeDraw {
   verdict: "ACCEPT" | "REVISE";
   gatesPassed: boolean;
   /**
-   * Whether the caller's own bar (target score and hard gates) was met. On the last draw of a review that ran two
-   * draws this is the decision over both (see backend/geminiReview/verdictPolicy.ts), so the newest draw still decides.
+   * Whether the caller's own bar was met, recorded for an advisory judge draw.
    */
   passed: boolean;
   /** Names the review this draw belongs to (for example "round-3"), set when a review may hold more than one draw. */
@@ -117,24 +116,12 @@ export function drawsDisagree(draws: readonly JudgeDraw[]): boolean {
   return new Set(decidingDraws(draws).map((draw) => draw.verdict)).size > 1;
 }
 
-/**
- * The judged verdict rule over recorded draws: the newest draw of the current bytes decides. When a review ran two
- * draws (the first within 0.5 of the 9.0 bar), both are recorded together and the second carries the combined
- * decision (`passed`, `verdict`, `combinedScore`), so "the newest draw decides" is still the whole rule here.
- */
-export function judgedPasses(draws: JudgeDraw[]): boolean | null {
-  return draws.length === 0 ? null : draws[draws.length - 1].passed;
-}
-
-// The state the evidence of the current bytes puts a record in; measured gates decide first, then the judge.
 function settle(record: AcceptanceRecord): AcceptanceState {
   if (record.mp4Hash === null) return "unreviewed";
   if (record.measured === null) return "rendered";
   if (!record.measured.passed) return "measured-failed";
-  const judged = judgedPasses(currentDraws(record));
-  if (judged === null) return "measured-passed";
-  if (!judged) return "revise";
-  return record.approved ? "accepted" : "judged";
+  if (record.approved) return "accepted";
+  return currentDraws(record).length ? "judged" : "measured-passed";
 }
 
 // Rejects an event that names different bytes than the record holds.
@@ -163,14 +150,14 @@ export function transition(record: AcceptanceRecord, event: AcceptanceEvent): Ac
       requireBytes(record, event, event.draw.mp4Hash);
       if (record.judged.some((draw) => draw.key === event.draw.key && draw.mp4Hash === event.draw.mp4Hash)) return record;
       const judged = [...record.judged, event.draw];
-      next = { ...record, judged, drawsDisagree: drawsDisagree(judged.filter((draw) => draw.mp4Hash === record.mp4Hash)), approved: false };
+      next = { ...record, judged, drawsDisagree: drawsDisagree(judged.filter((draw) => draw.mp4Hash === record.mp4Hash)) };
       break;
     }
     case "approved": {
       requireBytes(record, event, event.mp4Hash);
       if (record.approved) return record;
-      if (record.state !== "judged") {
-        throw new ImpossibleTransitionError(record.state, event.type, "approval needs passed measured gates and a passing review of these exact bytes");
+      if (record.measured?.passed !== true || record.measured.mp4Hash !== event.mp4Hash) {
+        throw new ImpossibleTransitionError(record.state, event.type, "approval needs passed measured gates for these exact bytes");
       }
       next = { ...record, approved: true };
       break;

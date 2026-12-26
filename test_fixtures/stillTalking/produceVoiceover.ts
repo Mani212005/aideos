@@ -11,8 +11,6 @@
 import { BEATS, spokenWordCount } from "./beats";
 import { produceVoiceover as produceKitVoiceover, readVoiceoverTiming as readKitTiming, type VoiceoverTiming } from "../../backend/sceneKit/voiceover";
 
-export type { VoiceoverTiming };
-
 /** The video package this film lives in (videos/<slug>). */
 export const SLUG = "still-talking";
 

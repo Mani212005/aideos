@@ -15,22 +15,22 @@ const CLI = "npx tsx backend/cli.ts";
 
 // Builds the brief text for a run.
 export function buildBrief(config: AllCheckConfig, repoRoot: string): string {
-  const { slug, rounds, target, reference } = config;
+  const { slug, rounds } = config;
   const dir = allCheckDir(slug);
   const cuts = config.formats?.join(", ") ?? "long and reel";
   const single = config.formats?.length === 1 ? firstCheckFormat(config.formats) : null;
   const protocolSteps = single
     ? `Only the ${single === "long" ? "long cut (16:9)" : "reel (9:16)"} is selected for this film, so every round checks just that format.
 
-1. **${single === "long" ? "Long" : "Reel"}.** Run \`round ${slug} --format ${single}\`. Read the printed failures, \`round-N/${single}.md\`, the measured
-   report and the reviewer feedback with its timestamps. Do the frame check (below). If it did not pass, edit the
+1. **${single === "long" ? "Long" : "Reel"}.** Run \`round ${slug} --format ${single}\`. Read the printed failures, \`round-N/${single}.md\`, and the measured
+   and export-gate reports. Do the frame check (below). If it did not pass, edit the
    film, then run \`round ${slug} --format ${single}\` again (a new round). Repeat until it passes.
 2. **Final check.** Run \`finish\` only on a passing round whose film is still the one on disk. If you edited the film
    after the passing round, run \`round ${slug} --format ${single}\` once more first. Never edit the film after that round.`
     : `Order matters: long first, then reel, then one final re-check of both.
 
-1. **Long.** Run \`round ${slug} --format long\`. Read the printed failures, \`round-N/long.md\`, the measured
-   report and the reviewer feedback with its timestamps. Do the frame check (below). If it did not pass, edit the
+1. **Long.** Run \`round ${slug} --format long\`. Read the printed failures, \`round-N/long.md\`, and the measured
+   and export-gate reports. Do the frame check (below). If it did not pass, edit the
    film, then run \`round ${slug} --format long\` again (a new round). Repeat until the long cut passes.
 2. **Reel.** Same loop with \`--format reel\`. The reel has its own condensed narration over the shared picture: framing, safe areas,
    caption band and text size are what usually fail. Take care that a fix for the reel does not break the long cut.
@@ -41,7 +41,7 @@ export function buildBrief(config: AllCheckConfig, repoRoot: string): string {
     ? `You are the agent session that started this film, and you now run its all-check yourself: no other
 agent was started, so every fix below is made by you, with your own model. Your job: take the film "${slug}"
 to a state where every selected format (${cuts}) passes all checks, as judged by tools, and report that
-honestly. The reviewer's feedback comes back to you as the output of each \`round\` command (and as a message
+honestly. The check output comes back to you from each \`round\` command (and as a message
 in your session if a round was run elsewhere). Work through it round by round.`
     : `You are the all-check replacement agent: the session that started this film is gone, so you carry on
 with its agent and model. Your job: take the film "${slug}" to a state where every selected format (${cuts})
@@ -69,15 +69,13 @@ ${role}
 ## This run
 
 - Video package: \`videos/${slug}/\` (repo root: ${repoRoot}). Run every command from the repo root.
-- Target: reviewer score ${target.toFixed(1)} or more on each format, all hard gates passing.
 - Round budget: ${rounds} rounds in total across selected formats (${cuts}) and their final re-check.
-${reference ? `- Reference video: ${reference}. The long cut must also win or tie the cross-review against it.` : "- No reference video: there is no cross-review."}
 - Files you write go in \`${dir}/\`. The run ends when \`finish\` has written \`${dir}/result.json\`${config.inSession ? "" : " (the person who started the film is waiting for it)"}.
 
 ## Commands (all from the repo root)
 
 \`\`\`
-${CLI} all-check round ${slug} --format long|reel|both [--round N]   render, measured review, Gemini review${reference ? ", cross-review (long)" : ""}, stills
+${CLI} all-check round ${slug} --format long|reel|both [--round N]   render, measured review, export gate, stills
 ${CLI} all-check frames ${slug} --round N --format long|reel --clean   record a clean frame check
 ${CLI} all-check frames ${slug} --round N --format long|reel --issue "12s: caption clipped" [--issue ...]
 ${CLI} all-check rollback ${slug} --round N   restore film.json as it was at the start of round N
@@ -85,9 +83,9 @@ ${CLI} all-check status ${slug}               rounds so far and what still fails
 ${CLI} all-check finish ${slug}               write report.md and result.json, notify, open the videos
 \`\`\`
 
-(\`aideos all-check ...\` is the same command.) A round takes several minutes: render, then two model reviews.
-Run each command in the foreground and read its output; a command that exits 2 means a tool could not run
-(for example agy signed out or out of quota): stop and finish, reporting that, instead of guessing.
+(\`aideos all-check ...\` is the same command.) A round renders and runs the measured checks and export gate.
+Run each command in the foreground and read its output; a command that exits 2 means a tool could not run:
+stop and finish, reporting that, instead of guessing.
 
 ## Protocol
 
@@ -104,10 +102,11 @@ ${lastStep + 2}. **You are not done until \`finish\` has written result.json.** 
 
 A format passes when all of these hold in one record:
 - it satisfies the delivery gate for its components, ground and format,
-- the score the tool computes from the Gemini review (the mean of the criteria scores, over both draws when a second draw ran) reaches ${target.toFixed(1)} with every hard gate passing,
 - the measured checks (\`aideos review\`) pass,
 - the export gate (\`aideos gate\`) calls the film finished,
-${reference ? "- (long) it wins or ties the cross-review against the reference,\n" : ""}- your own frame check is clean.
+- your own frame check is clean.
+
+Each round also records an advisory \`judge\` status (\`not-judged\`). A judge advises and never blocks.
 
 All good = one round contains a pass for every selected format at its own current film hash when you run \`finish\`. A selected reel must fit the configured delivered cap.
 
@@ -117,7 +116,7 @@ Each round saves stills every few seconds in \`round-N/<format>-frames/\`. Open 
 text clipped by an edge or by the caption band, text or shapes overlapping each other, content off-frame, unreadable
 small text, empty or broken frames, a caption that covers the picture. For a reel also check the top and bottom bands.
 Record the result with the \`frames\` command: \`--clean\` only if you found nothing, otherwise one \`--issue\` per problem
-with the time. Issues are work for the next round. Be strict; the reviewer will see what you let through.
+with the time. Issues are work for the next round. Be strict; look at every still like a stranger.
 
 ## Fixing
 

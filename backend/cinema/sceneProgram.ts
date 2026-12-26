@@ -19,12 +19,7 @@ export interface CinemaSceneProgram {
 
 const registered = new Map([[cartridgeSwapScene.id, cartridgeSwapScene]]);
 
-// Registers a process-wide program explicitly, never as a side effect of loading a package.
-export function registerCinemaScene(program: CinemaSceneProgram): void {
-  registered.set(program.id, program);
-}
-
-// Looks up a built-in or explicitly registered program by its exact ID.
+// Looks up a built-in scene program by its exact ID.
 export function getCinemaScene(id: string): CinemaSceneProgram {
   const scene = registered.get(id);
   if (!scene) throw new Error(`Unknown Cinema scene "${id}". Supply scene.ts or scene.mjs beside the manifest. Registered scenes: ${[...registered.keys()].join(", ")}`);

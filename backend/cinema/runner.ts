@@ -24,7 +24,6 @@ import { writeCinemaEvidence, type CinemaEvidence } from "./evidence";
 import { quantizeNarrationPauses } from "./rhythm";
 import { parseCinemaManifest, type CinemaManifest } from "./schema";
 import { loadCinemaScene, type CinemaSceneProgram } from "./sceneProgram";
-export { getCinemaScene, registerCinemaScene } from "./sceneProgram";
 
 // Reads word timings from a JSON file accepting either `{ words: [...] }` or a bare TimedWord[].
 export function loadTimedWords(wordsPath: string): TimedWord[] {

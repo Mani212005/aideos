@@ -1,11 +1,11 @@
 /**
  * File Description: The single definition of which narration grounds which shot-level device.
  * A device asserts data on screen, so it may only appear where the narration carries that data.
- * Both the Jev heuristic fallback (backend/jev.ts) and the design stage's block authoring
- * (backend/pipeline/design.ts) read these cues, so a visual the heuristic picks is always one the
- * design stage can ground, and a model-picked visual the narration does not support is refused.
+ * Both the shot-visual heuristic (backend/shotVisualHeuristic.ts) and the design stage's block
+ * authoring (backend/pipeline/design.ts) read these cues, so a visual the heuristic picks is
+ * always one the design stage can ground, and an unsupported visual is refused.
  * Inputs and outputs: narration text -> grounded shot visual device match.
- * Used by: backend/jev.ts, backend/pipeline/design.ts.
+ * Used by: backend/shotVisualHeuristic.ts, backend/pipeline/design.ts.
  */
 
 import type { ShotVisual } from "./shotVisualTypes";

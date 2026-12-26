@@ -79,8 +79,6 @@ export const audioLibrarySchema = z.object({
   items: z.array(audioItemSchema),
 });
 
-export type AudioLicence = z.infer<typeof audioLicenceSchema>;
-export type AudioLoudness = z.infer<typeof audioLoudnessSchema>;
 export type MusicSwell = z.infer<typeof musicSwellSchema>;
 export type MusicProfile = z.infer<typeof musicProfileSchema>;
 export type AudioItem = z.infer<typeof audioItemSchema>;
