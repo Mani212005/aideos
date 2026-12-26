@@ -5,6 +5,7 @@
  */
 
 import { existsSync, readFileSync } from "node:fs";
+import { builtinModules } from "node:module";
 import js from "@eslint/js";
 import reactHooks from "eslint-plugin-react-hooks";
 import globals from "globals";
@@ -25,6 +26,22 @@ const base = [
       "@typescript-eslint/no-empty-object-type": "off",
     },
   },
+];
+
+/** Code that runs in the browser: Node modules are refused with and without the node: prefix. */
+const NO_NODE = "This file also runs in the browser, where Node modules do not exist.";
+const NODE_PATHS = builtinModules.map((name) => ({ name, message: NO_NODE }));
+const NODE_PATTERN = { group: ["node:*"], message: NO_NODE };
+const BROWSER_LAYERS = { group: ["**/backend/**", "**/scripts/**", "**/test_fixtures/**"], message: "Keep browser film code independent of Node and test layers." };
+const BACKEND_LAYERS = { group: ["**/scripts/**", "**/test_fixtures/**"], message: "Keep production backend code independent of scripts and fixtures." };
+
+/** Backend files that the Studio page loads as well. */
+const SHARED_WITH_BROWSER = [
+  "backend/scriptIntake.ts",
+  "backend/storyScript.ts",
+  "backend/editContext/**/*.ts",
+  "backend/editPlanner/interpreter.ts",
+  "backend/timeline/{drag_machine,layer_engine,layer_manager,snap,voiceover_engine}.ts",
 ];
 
 /**
@@ -157,13 +174,30 @@ export default [
   {
     // Browser film code cannot depend on Node tools or test-only sources.
     files: ["src/**/*.{ts,tsx}"],
-    rules: { "no-restricted-imports": ["error", { patterns: [{ group: ["**/backend/**", "**/scripts/**", "**/test_fixtures/**"], message: "Keep browser film code independent of Node and test layers." }] }] },
+    rules: { "no-restricted-imports": ["error", { paths: NODE_PATHS, patterns: [NODE_PATTERN, BROWSER_LAYERS] }] },
   },
   {
     // Production backend modules cannot depend on scripts or fixture data.
     files: ["backend/**/*.{ts,tsx}"],
     ignores: TEST_CODE,
-    rules: { "no-restricted-imports": ["error", { patterns: [{ group: ["**/scripts/**", "**/test_fixtures/**"], message: "Keep production backend code independent of scripts and fixtures." }] }] },
+    rules: { "no-restricted-imports": ["error", { patterns: [BACKEND_LAYERS] }] },
+  },
+  {
+    files: SHARED_WITH_BROWSER,
+    ignores: TEST_CODE,
+    rules: { "no-restricted-imports": ["error", { paths: NODE_PATHS, patterns: [NODE_PATTERN, BACKEND_LAYERS] }] },
+  },
+  {
+    // The Studio shows the film that is open, never the generated copy of one.
+    files: ["editor/**/*.{ts,tsx}"],
+    rules: {
+      "no-restricted-imports": ["error", {
+        patterns: [{
+          regex: "(?:^|/)src/dl/(?:films(?:/|$)|activeFilm(?:\\.ts)?$)",
+          message: "Load the film through the Studio project instead of importing a generated film shadow.",
+        }],
+      }],
+    },
   },
   {
     files: LEGACY_ANY,

@@ -32,7 +32,6 @@ Checks and types enforce most rules, and their messages explain them. This file 
 Do not copy `editor/vite.config.ts` or `backend/cli.ts`. They are too long, and they write films past the store.
 
 ## Traps
-- Code in `src/dl/`, `backend/scriptIntake.ts`, `backend/editContext/`, `backend/editPlanner/interpreter.ts` and `backend/timeline/voiceover_engine.ts` also runs in the browser. Import no Node modules there.
 - The editor build compiles backend code with stricter rules. It refuses enums, namespaces, constructor parameter properties and dynamic imports without a file extension. The root type check does not notice.
 - `backend/` files that the dev server loads run as ES modules. A bare `require.main === module` breaks them.
 - `src/dl/films/`, `src/dl/activeFilm.ts` and `svgSources.generated.ts` are generated. Run `bun run ensure:generated` instead of editing them.
