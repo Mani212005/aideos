@@ -49,7 +49,6 @@ export type Executor = (context: ExecutionContext) => Promise<ExecutionResult>;
 
 /** Raised into the executor when the queue no longer honours the lease. */
 export class LeaseLostError extends Error {
-  /** Names the task whose lease was lost. */
   constructor(taskId: Digest) {
     super(`LEASE_LOST: the lease on task ${taskId.slice(0, 12)} is gone`);
     this.name = "LeaseLostError";
@@ -67,7 +66,6 @@ export class BudgetExceededError extends Error {
 
 /** Raised into the executor when the worker is told to stop now. */
 export class WorkerStoppedError extends Error {
-  /** Marks a deliberate stop. */
   constructor() {
     super("WORKER_STOPPED: the worker is shutting down");
     this.name = "WorkerStoppedError";

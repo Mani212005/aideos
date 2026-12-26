@@ -188,7 +188,6 @@ fn render_gpu(_: &Renderer, _: Format, _: u32) -> Result<aideos_render::Rendered
     Err("this build has no GPU path; rebuild with --features gpu".into())
 }
 
-/// Parsed `video` arguments.
 struct VideoArgs {
     ir: PathBuf,
     package: Option<PathBuf>,
@@ -208,7 +207,6 @@ fn whole(name: &str, v: &str) -> Result<u32, String> {
         .map_err(|_| format!("{name}: {v:?} is not a whole number"))
 }
 
-/// Parses the `video` subcommand's arguments.
 fn parse_video_args(raw: Vec<String>) -> Result<VideoArgs, String> {
     let mut ir = None;
     let mut package = None;

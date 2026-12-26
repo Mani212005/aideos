@@ -43,7 +43,6 @@ export async function stageFilmTask(store: ObjectStore, request: FilmTaskRequest
 export async function submitFilmTask(deps: { queue: TaskQueue; store: ObjectStore }, request: FilmTaskRequest): Promise<SubmitResult> {
   // The rights gate: a film that uses a user asset marked as blocked never reaches a worker, which has no package to check it against.
   assertFilmRights(request.film);
-  /** Stages the inputs and enqueues the task. */
   const submitOnce = async (): Promise<SubmitResult> => {
     const staged = await stageFilmTask(deps.store, request);
     return deps.queue.submit({

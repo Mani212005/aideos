@@ -19,9 +19,6 @@ export interface VideoPackage {
   film: Film;
 }
 
-/**
- * Resolves the absolute path to the project root directory.
- */
 export function getProjectRoot(): string {
   if (environment.AIDEOS_PROJECT_ROOT) {
     return path.resolve(environment.AIDEOS_PROJECT_ROOT);
@@ -127,9 +124,6 @@ export function resolveRepoAssetPath(rel: string): string {
   return candidates.find((c) => fs.existsSync(c)) ?? candidates[candidates.length - 1];
 }
 
-/**
- * Loads a complete Film manifest from a video package directory.
- */
 export function loadVideoPackage(slug: string): VideoPackage | null {
   const pkgDir = resolvePackageDir(slug);
   const filmJsonPath = path.join(pkgDir, "film.json");

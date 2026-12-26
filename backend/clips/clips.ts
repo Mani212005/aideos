@@ -43,7 +43,6 @@ export type ClipRefusalCode =
 export class ClipRefusal extends Error {
   readonly code: ClipRefusalCode;
 
-  // Builds a refusal with its stable code and a message a person can act on.
   constructor(code: ClipRefusalCode, reason: string) {
     super(reason);
     this.name = "ClipRefusal";

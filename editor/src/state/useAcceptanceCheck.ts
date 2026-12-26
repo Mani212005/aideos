@@ -19,7 +19,6 @@ export function useAcceptanceCheck(film: Film, format: "long" | "reel"): CheckLo
 
   // Reads again when the window gets focus, because an agent may have finished a check meanwhile.
   useEffect(() => {
-    // Counts a focus event so the read below runs again.
     const onFocus = () => setFocusTick((n) => n + 1);
     window.addEventListener("focus", onFocus);
     return () => window.removeEventListener("focus", onFocus);
