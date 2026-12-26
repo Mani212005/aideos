@@ -1,6 +1,6 @@
 # File Description: Manifest of the native encode and audio mux crate: a frame-source interface, the ffmpeg subprocess encoder (x264 final, VAAPI or VideoToolbox drafts), the sample-domain audio mixer and the aideos-encode CLI.
 # Inputs and outputs: none -> the aideos_encode library and the aideos-encode binary.
-# Used by: the native renderer (R2 evaluator plugs in through FrameSource, R4 acceptance), native/Cargo.toml, docs/NATIVE_ENCODE.md.
+# Used by: the native renderer (R2 evaluator plugs in through FrameSource, R4 acceptance), native/Cargo.toml.
 [package]
 name = "aideos-encode"
 description = "Raw frames plus audio in, a BT.709 limited-range mp4 out: ffmpeg encode and audio mux for the native renderer"

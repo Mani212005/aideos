@@ -18,15 +18,12 @@ export { shellQuote } from "./herdr";
 
 const REPO_ROOT = repositoryRoot;
 
-/** Variables the agent must see exactly as the caller does (accounts, videos folder, review model). */
+/** Variables the agent must see exactly as the caller does (accounts, videos folder, config). */
 const FORWARDED_ENV = [
   "HOME",
   "PATH",
   "AIDEOS_VIDEOS_DIR",
   "AIDEOS_CONFIG",
-  "AIDEOS_GEMINI_REVIEW_MODEL",
-  "GEMINI_MODEL",
-  "AIDEOS_AGY_TIMEOUT",
   "CLAUDE_CONFIG_DIR",
   "XDG_CONFIG_HOME",
 ];

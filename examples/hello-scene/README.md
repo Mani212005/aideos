@@ -4,8 +4,7 @@ File Description: Explains the hello-scene example package, the tiny committed s
 
 # hello-scene
 
-A 10 second, silent, three-shot scene film (about 12 KB). It is the only video package that ships
-in git: your own videos live in `videos/` (gitignored) or wherever `AIDEOS_VIDEOS_DIR` points.
+A 10 second, silent, three-shot scene film (about 12 KB). It ships with the code; your own videos live in `videos/` (gitignored) or wherever `AIDEOS_VIDEOS_DIR` points.
 
 - `film.json`: the manifest, a scene film on a square 1920 x 1920 scene space with three text shots.
 - `visuals/`: three static SVGs (backdrop, three nodes, a query dot) that the scene's clips animate by id.

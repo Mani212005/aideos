@@ -3,9 +3,10 @@
  * known pronunciation issues in the narration pipeline. Converts written script text to spoken-form text for TTS
  * (leaving captions, word timings and film script text in their original written spelling) and verifies
  * produced narration audio against the lexicon using offline local speech recognition (Whisper), because
- * headless build machines have no audio output for manual listening.
- * Inputs and outputs: written narration text, optional custom lexicon, WAV path or injected transcriber ->
- * spoken-form text, cache key digest, and PronunciationCheckReport pass/fail/skipped verdict.
+ * headless build machines have no audio output for manual listening. The same transcript is compared with the
+ * script line by line (narrationLines.ts); a line that looks wrong is heard once more on its own before it is rejected.
+ * Inputs and outputs: written narration text and where each line sits, optional custom lexicon, WAV path or injected
+ * transcriber -> spoken-form text, cache key digest, and PronunciationCheckReport pass/fail/skipped verdict.
  * Used by: backend/audio.ts, backend/pipeline/run.ts, backend/narrationPronunciation.test.ts.
  */
 
@@ -15,6 +16,8 @@ import os from "node:os";
 import path from "node:path";
 import { INLINE_SPOKEN_RE, stripSpokenMarkup } from "../src/dl/spokenMarkup";
 import { environment, whisperEnvironment } from "./env";
+import { hearLines, whyLineIsNotJudged, type LineHearing } from "./narrationLines";
+import { decodeWav, encodeWav } from "./pcm";
 import { isProcTimeout, spawnSyncBounded } from "./proc";
 
 /** One entry in the narration pronunciation lexicon. */
@@ -47,15 +50,37 @@ export interface PronunciationTermResult {
 
 /** Result of checking produced narration against the pronunciation lexicon. */
 export interface PronunciationCheckReport {
-  status: "passed" | "failed" | "disabled" | "not_applicable";
+  status: "passed" | "failed" | "disabled" | "not_applicable" | "not_checked";
   /** Plain description of how the check ran (speech recognition because no audio output exists on headless hosts). */
   method: string;
   /** Transcript returned by speech recognition, or null when the check did not run or no lexicon terms appeared. */
   transcript: string | null;
   terms: PronunciationTermResult[];
   failures: string[];
-  /** Present when status is "disabled" or "not_applicable", plainly naming why no speech recognition ran. */
+  /** Present when status is "disabled", "not_applicable" or "not_checked", plainly naming why no speech recognition ran. */
   reason?: string;
+  /** How the narration compares with the script, when the placement of its lines was given. */
+  lines?: NarrationLineReport;
+}
+
+/** One written line and where it sits in the narration. */
+export interface NarrationLine {
+  text: string;
+  startSec: number;
+  durationSec: number;
+}
+
+/** What the line comparison found. Line numbers start at 1. */
+export interface NarrationLineReport {
+  checked: number;
+  /** Lines English speech recognition cannot judge. Only complete silence is caught there. */
+  notJudged: Array<{ line: number; reason: string }>;
+  /** Lines that were heard a second time on their own, because the first hearing found something wrong. */
+  heardAgain: number[];
+  /** Single words heard differently. They do not block. */
+  differences: Array<{ line: number; written: string; heard: string }>;
+  /** Listed names for the owner to listen to, and about when they are said: heard as another word both times, or in a form listed as wrong the first time only. They do not block. */
+  namesToCheck: Array<{ line: number; written: string; heard: string; atSec: number }>;
 }
 
 /** Result returned by an offline ASR transcriber (or a test double). */
@@ -74,7 +99,7 @@ export class PronunciationCheckError extends Error {
 
   // Attaches the structured pronunciation report to the thrown error for callers and logs.
   constructor(report: PronunciationCheckReport) {
-    super(`Pronunciation check failed: ${report.failures.join("; ")}`);
+    super(`Narration check failed: ${report.failures.join("; ")}`);
     this.name = "PronunciationCheckError";
     this.report = report;
   }
@@ -556,6 +581,8 @@ function countHeardByEntry(
     const forms = [
       ...entry.acceptedHeard.map((variant) => ({ variant, possessiveOnly: false })),
       ...(entry.possessiveAcceptedHeard ?? []).map((variant) => ({ variant, possessiveOnly: true })),
+      // Whisper often leaves the apostrophe out: "Anthropics new system" for "Anthropic's new system".
+      ...entry.acceptedHeard.map((variant) => ({ variant: `${variant}s`, possessiveOnly: true })),
     ];
     for (const { variant, possessiveOnly } of forms) {
       const norm = normalizeForPronunciation(variant);
@@ -696,6 +723,145 @@ export interface CheckPronunciationOptions {
   env?: NodeJS.ProcessEnv;
   /** True when the synthesizer carries no speech (the tone placeholder), so there is nothing to recognise. */
   speechless?: boolean;
+  /** Where each written line sits in the narration. With them, missing, cut-off and repeated lines are found too. */
+  lines?: readonly NarrationLine[];
+  /** The narration language when it is known ("en", "hi" or "auto"). */
+  language?: string;
+}
+
+/** Loudness (RMS of 50 ms) below which a stretch holds no speech, about -50 dBFS. */
+const SILENCE_RMS = 0.003;
+/** After this many lines that are wrong both times the narration is rejected without hearing the rest again. */
+const ENOUGH_WRONG_LINES = 5;
+/** Sound kept around a line that is heard again, short enough to stay inside the pause between two lines. */
+const LINE_MARGIN_SEC = 0.08;
+
+// The samples of one line of a mono narration.
+function lineSamples(wav: { samples: Float32Array; sampleRate: number }, line: NarrationLine, marginSec: number): Float32Array {
+  const from = Math.max(0, Math.round((line.startSec - marginSec) * wav.sampleRate));
+  return wav.samples.slice(from, Math.round((line.startSec + line.durationSec + marginSec) * wav.sampleRate));
+}
+
+// Whether no part of the samples is loud enough to be speech.
+function isSilent(samples: Float32Array, sampleRate: number): boolean {
+  const size = Math.max(1, Math.round(sampleRate * 0.05));
+  for (let from = 0; from < samples.length; from += size) {
+    const frame = samples.subarray(from, from + size);
+    if (Math.sqrt(frame.reduce((sum, value) => sum + value * value, 0) / frame.length) >= SILENCE_RMS) return false;
+  }
+  return true;
+}
+
+// Compares the transcript with every written line. A line or listed name that looks wrong is heard again on its own, by the same recogniser. A line fails only when it is wrong both times.
+async function checkLines(
+  names: PronunciationCheckReport,
+  wavPath: string,
+  lines: readonly NarrationLine[],
+  lexicon: readonly PronunciationEntry[],
+  language: string | undefined,
+  transcribe: PronunciationTranscriber,
+): Promise<PronunciationCheckReport> {
+  const hearings = hearLines(lines.map((line) => line.text), names.transcript ?? "", lexicon);
+  const script = lines.map((line) => line.text).join(" ");
+  const normalizedScript = normalizeForPronunciation(stripSpokenMarkup(script));
+  const report: NarrationLineReport = { checked: 0, notJudged: [], heardAgain: [], differences: [], namesToCheck: [] };
+  const wrongNames = new Set(names.terms.filter((term) => !term.passed).map((term) => term.written));
+  const failures: string[] = [];
+  let wav: ReturnType<typeof decodeWav> | undefined;
+  const audio = () => (wav ??= decodeWav(fs.readFileSync(wavPath)));
+
+  // The lines behind each wrong name: where it was not heard as written, and every line that has it when that does not explain them all.
+  const failsNames = (index: number, heard: string) => verifyPronunciationTranscript(lines[index].text, heard, lexicon).terms.filter((term) => !term.passed).map((term) => term.written);
+  const localNames = hearings.map((hearing, index) => failsNames(index, hearing.heard));
+  const wrongForms = (heard: string) => new Map(lexicon.filter((entry) => wrongNames.has(entry.written))
+    .map((entry) => [entry.written, findRejectedHits(normalizeForPronunciation(heard), normalizedScript, entry.rejectedHeard)] as const)
+    .filter(([, forms]) => forms.length > 0));
+  const wrongSounds = (heard: string) => [...wrongForms(heard).keys()];
+  const placedForms = new Set(hearings.flatMap((hearing) => wrongSounds(hearing.heard)));
+  // The form listed as wrong that the first listen heard in a line; one that fell between two lines counts for every line suspected of that name.
+  const firstWrongForm = (index: number, name: string) => wrongForms(hearings[index].heard).get(name)?.[0]
+    ?? (placedForms.has(name) ? undefined : names.terms.find((term) => term.written === name)?.rejectedHits[0]);
+  const nameSuspects = new Map<number, Set<string>>();
+  const suspect = (index: number, name: string) => nameSuspects.set(index, (nameSuspects.get(index) ?? new Set()).add(name));
+  hearings.forEach((hearing, index) => [...localNames[index], ...wrongSounds(hearing.heard)].forEach((name) => suspect(index, name)));
+  for (const { written: name, passed, expectedCount, heardCount } of names.terms) {
+    if (passed || [...nameSuspects.values()].filter((found) => found.has(name)).length >= Math.max(1, expectedCount - heardCount)) continue;
+    lines.forEach((line, index) => {
+      if (countLexiconTermsInScript(line.text, lexicon).some(({ entry }) => entry.written === name)) suspect(index, name);
+    });
+  }
+
+  const title = (index: number) => {
+    const text = stripSpokenMarkup(lines[index].text);
+    return `Line ${index + 1} ("${text.length > 60 ? `${text.slice(0, 57).trimEnd()}...` : text}")`;
+  };
+  const wrongAgain = new Set<string>();
+  const wrongLines = new Set<number>();
+  let notHeardAgain = 0;
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), "aideos-line-check-"));
+  try {
+    for (const [index, line] of lines.entries()) {
+      const reason = whyLineIsNotJudged(line.text, language);
+      const first: LineHearing = hearings[index];
+      if (reason) {
+        report.notJudged.push({ line: index + 1, reason });
+        if (isSilent(lineSamples(audio(), line, 0), audio().sampleRate)) failures.push(`${title(index)} is missing: there is no sound where it should be`);
+      } else report.checked += 1;
+      const lineIsSuspect = !reason && first.fault !== null;
+      const namesHere = nameSuspects.get(index);
+      if (!reason && !first.fault) first.differences.forEach((difference) => report.differences.push({ line: index + 1, ...difference }));
+      if (!lineIsSuspect && !namesHere) continue;
+      if (wrongLines.size >= ENOUGH_WRONG_LINES) {
+        notHeardAgain += 1;
+        continue;
+      }
+
+      const file = path.join(folder, `line-${index + 1}.wav`);
+      fs.writeFileSync(file, encodeWav(lineSamples(audio(), line, LINE_MARGIN_SEC), audio().sampleRate));
+      const again = (await transcribe(file)).transcript;
+      report.heardAgain.push(index + 1);
+      const second = hearLines([line.text], again, lexicon)[0];
+      if (lineIsSuspect && first.fault && second.fault) {
+        wrongLines.add(index);
+        failures.push(`${title(index)} is ${first.fault.kind}: "${first.fault.words}"${first.fault.kind === "repeated" ? " was heard twice" : " was not heard"}`);
+      }
+      if (namesHere) {
+        const verdict = verifyPronunciationTranscript(line.text, again, lexicon);
+        const stillWrong = [...verdict.terms.filter((term) => !term.passed).map((term) => term.written), ...wrongSounds(again)].filter((name) => namesHere.has(name));
+        const listenTo = (name: string, heard: string) => {
+          const at = findLexiconMatches(line.text, lexicon).find(({ entry }) => entry.written === name)?.start ?? 0;
+          report.namesToCheck.push({ line: index + 1, written: name, heard, atSec: line.startSec + line.durationSec * (at / line.text.length) });
+        };
+        // Said in a way known to be wrong according to the first listen only: the listens disagree, so the owner decides.
+        for (const name of namesHere) {
+          const form = stillWrong.includes(name) ? undefined : firstWrongForm(index, name);
+          if (form) listenTo(name, form);
+        }
+        for (const name of new Set(stillWrong)) {
+          wrongAgain.add(name);
+          // Left out, or said in a way known to be wrong, in either listen is a fault. Heard as another word both times may be the recogniser's mistake, so the owner listens.
+          const [least] = second.names.filter((heard) => heard.written === name).sort((a, b) => a.likeness - b.likeness);
+          // "Anthropic says" may come back as "Anthropics says": that listen did hear the name.
+          const heardWithS = lexicon.find((entry) => entry.written === name)!.acceptedHeard.some((form) => least?.heard === `${normalizeForPronunciation(form)}s`);
+          const leftOut = second.unheard.includes(name) || (first.unheard.includes(name) && !heardWithS);
+          const knownWrong = firstWrongForm(index, name) !== undefined || wrongSounds(again).includes(name);
+          if (!leftOut && !knownWrong && !(lineIsSuspect && second.fault)) {
+            listenTo(name, least?.heard ?? "");
+            continue;
+          }
+          wrongLines.add(index);
+          const failure = [...verdict.failures, ...names.failures].find((text) => text.startsWith(`"${name}"`)) ?? `"${name}" was heard wrong`;
+          failures.push(`${title(index)}: ${failure}`);
+        }
+      }
+    }
+  } finally {
+    fs.rmSync(folder, { recursive: true, force: true });
+  }
+
+  const terms = names.terms.map((term) => ({ ...term, passed: !wrongAgain.has(term.written) }));
+  if (notHeardAgain > 0) failures.push(`${notHeardAgain} more line(s) also look wrong; this may be the wrong recording`);
+  return { ...names, status: failures.length === 0 ? "passed" : "failed", terms, failures, lines: report };
 }
 
 // Reads the AIDEOS_PRONUNCIATION_CHECK toggle: true when the check is turned off, throwing on an unrecognised value.
@@ -706,6 +872,25 @@ function pronunciationCheckIsOff(env: NodeJS.ProcessEnv): boolean {
   if (norm === "off" || norm === "0" || norm === "false" || norm === "no") return true;
   if (norm === "on" || norm === "1" || norm === "true" || norm === "yes") return false;
   throw new Error(`${PRONUNCIATION_CHECK_ENV}="${raw}" is not valid. Use "on" or "off" (default "on").`);
+}
+
+/** Names each listed name to listen to and about when it is said, in one plain sentence; empty when there is none. */
+export function namesToCheckText(names: NarrationLineReport["namesToCheck"]): string {
+  return names.map(({ line, written, heard, atSec }) =>
+    `"${written}" near ${Math.floor(atSec / 60)}:${String(Math.floor(atSec % 60)).padStart(2, "0")} (line ${line}), heard as ${heard ? `"${heard}"` : "nothing"}`).join("; ");
+}
+
+/** What the owner should know about the line comparison beside pass or fail, in plain sentences. */
+export function narrationLineNotes(check: PronunciationCheckReport): string[] {
+  if (!check.lines) return [];
+  const { checked, notJudged, heardAgain, differences, namesToCheck } = check.lines;
+  const notes = [`${checked} line(s) compared with the script${heardAgain.length ? `, line(s) ${heardAgain.join(", ")} heard a second time` : ""}`];
+  for (const reason of new Set(notJudged.map((entry) => entry.reason))) {
+    notes.push(`NOT CHECKED: line(s) ${notJudged.filter((entry) => entry.reason === reason).map((entry) => entry.line).join(", ")}, because ${reason}; listen to them yourself`);
+  }
+  if (namesToCheck.length) notes.push(`CHECK THIS WORD: ${namesToCheckText(namesToCheck)}`);
+  if (differences.length) notes.push(`heard differently, please listen: ${differences.map((d) => `line ${d.line} "${d.written}" as "${d.heard}"`).join("; ")}`);
+  return notes;
 }
 
 // Runs the standing pronunciation verification check on produced narration audio and returns its structured report.
@@ -737,8 +922,8 @@ export async function checkNarrationPronunciation(
       reason: `pronunciation check disabled (${PRONUNCIATION_CHECK_ENV}=off): no lexicon word was verified`,
     };
   }
-  const expected = countLexiconTermsInScript(scriptText, lexicon);
-  if (expected.length === 0) {
+  const hasNames = countLexiconTermsInScript(scriptText, lexicon).length > 0;
+  if (!hasNames && !options.lines?.length) {
     return {
       status: "passed",
       method: "lexicon scan (no lexicon terms present in script)",
@@ -754,9 +939,20 @@ export async function checkNarrationPronunciation(
   try {
     const heard = await runTranscriber(wavPath);
     const method = `${heard.engine} (${heard.model}) offline transcription (no audio output on headless host)`;
-    return verifyPronunciationTranscript(scriptText, heard.transcript, lexicon, method);
+    const names = verifyPronunciationTranscript(scriptText, heard.transcript, lexicon, method);
+    return options.lines?.length ? await checkLines(names, wavPath, options.lines, lexicon, options.language, runTranscriber) : names;
   } catch (err) {
     if (err instanceof PronunciationAsrUnavailableError) {
+      if (!hasNames) {
+        return {
+          status: "not_checked",
+          method: "no local speech recognition",
+          transcript: null,
+          terms: [],
+          failures: [],
+          reason: `missing, cut-off and repeated lines were not looked for, because no local speech-to-text engine is available (${err.message}); point AIDEOS_STT_PYTHON at a Python with openai-whisper or faster-whisper`,
+        };
+      }
       throw new PronunciationAsrUnavailableError(
         `Pronunciation check needs a local speech-to-text engine but none is available (${err.message}). ` +
           `Point AIDEOS_STT_PYTHON at a Python with openai-whisper or faster-whisper, or turn the check off explicitly with ${PRONUNCIATION_CHECK_ENV}=off.`,

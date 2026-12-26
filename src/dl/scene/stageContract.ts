@@ -44,7 +44,5 @@ export const performanceSchema = z.strictObject({
   afterState: z.string().min(1), data: receiveSchema, retarget: retargetRecordSchema.optional(),
 });
 export type StageCast = z.infer<typeof castSchema>;
-export type LegacyCharacterCast = z.infer<typeof legacyCharacterCastSchema>;
-export type StagePerformance = z.infer<typeof performanceSchema>;
 
 export const LEGACY_P0_RESOURCE_HASH = "675cb9030633a2350ad9da0dbf18cb1055a06c81178ad02946b63e302dbb98c0";

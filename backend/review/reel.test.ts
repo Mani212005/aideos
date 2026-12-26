@@ -13,14 +13,13 @@ import { loadFixtureFilm } from "../testSupport/fixtureFilms";
 import { parseFilm } from "../../src/dl/schema";
 import { resolveTarget, reviewFormats } from "./review";
 import { reelLength } from "./criteria";
-import { extractDeterministicFacts } from "../geminiReview/facts";
 import { decideVerdict } from "../allCheck/finish";
 import type { FormatRoundRecord } from "../allCheck/types";
 
 // Makes a measured passing record whose identity belongs to exactly one delivery.
 function record(format: "long" | "reel", filmHash: string): FormatRoundRecord {
   return { schema: "aideos.all-check.round/1", format, filmHash, round: 1, videoPath: `${format}.mp4`, createdAt: "now",
-    passed: true, failing: [], review: { score: 9.5, verdict: "ACCEPT", gatesPassed: true, summary: "pass", failedCriteria: [], feedback: [], reportPath: null },
+    passed: true, failing: [], judge: { status: "not-judged", advisory: true },
     measured: { passed: true, gateFailures: [], softFailures: [], recommendations: [], reportPath: null },
     frameCheck: { status: "clean", issues: [], stillsDir: "frames", stills: [] } };
 }
@@ -64,10 +63,4 @@ test("review --format reel selects reel inputs; default reviews both and preserv
   assert.equal(reports[1].sources.words, path.join(pkg, "reel/voiceover_words.json"));
   assert.equal(JSON.parse(fs.readFileSync(path.join(pkg, "review.json"), "utf8")).format, "long");
   assert.equal(JSON.parse(fs.readFileSync(path.join(pkg, "review.reel.json"), "utf8")).format, "reel");
-  const facts = await extractDeterministicFacts(path.join(pkg, "renders/reel.mp4"), { skipOcr: true });
-  assert.equal(facts.reelLength?.capSec, 179);
-  assert.ok(facts.endCard);
-  assert.equal(facts.endCard.endSec - facts.endCard.startSec, 3);
-  assert.match(facts.rawSummaryText, /179 s hard cap/);
-  assert.equal(facts.endCard.startSec, 10);
 });

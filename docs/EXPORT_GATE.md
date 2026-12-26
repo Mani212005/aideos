@@ -32,7 +32,7 @@ Exit code 0: finished. 1: not finished. 2: the gate could not run.
 - `pass`: measured and good.
 - `FAIL`: each problem is one plain sentence: what is wrong, where in the video, what to change.
 - `NOT CHECKED`: something the check needs is missing (word times, stems, signed evidence, the native mixer). It never counts as a pass, so the film is not finished.
-- `switched off`: the owner turned this part off in the film's [production controls](PRODUCTION_PIPELINE.md#opt-in-production-controls) (`voice`, `cta` or `sfx`). It is shown and does not block.
+- `switched off`: the owner turned this part off in the film's [production controls](MAKING_FILMS.md#settings-of-one-film) (`voice`, `cta` or `sfx`). It is shown and does not block.
 
 ## Where it runs
 

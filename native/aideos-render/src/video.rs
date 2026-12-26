@@ -159,7 +159,7 @@ pub fn audio_plan(ir: &RenderIr, package: &Path, first: u32, last: u32) -> Resul
             continue;
         }
         let mut c = AudioClip::new(real, Role::Voice);
-        // An IR clip is played as Remotion's Audio tag plays it: a mono source at -3.01 dB on each channel (docs/RENDER_IR.md).
+        // An IR clip is played as Remotion's Audio tag plays it: a mono source at -3.01 dB on each channel.
         c.mono_upmix = MonoUpmix::PanLaw;
         c.start_sec = start;
         c.duration_sec = Some(duration);

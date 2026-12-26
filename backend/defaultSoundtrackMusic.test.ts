@@ -6,16 +6,10 @@
 
 import assert from "node:assert/strict";
 import test from "node:test";
-import type { Film } from "../src/dl/schema";
 import { loadAudioLibrary } from "./audioLibrary/library";
 import type { AudioLibrary } from "./audioLibrary/schema";
 import { scoreDefaultSoundtrack } from "./defaultSoundtrack";
-import { loadFixtureFilm } from "./testSupport/fixtureFilms";
-
-// A fixture film with a 20 s story, a voiceover and no audio of its own.
-function silentFilm(): Film {
-  return { ...loadFixtureFilm("fixture-canvas-a"), voiceover: { src: "voiceover.wav", volume: 1, durationSec: 20 } };
-}
+import { silentFilm } from "./testSupport/fixtureFilms";
 
 // The cached synthetic beds with measurements: a roomy one, a middling one and a crowded one with a swell (the seeded hash alone would pick b for the long hook and the reel).
 function measuredLibrary(): AudioLibrary {

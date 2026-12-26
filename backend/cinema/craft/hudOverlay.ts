@@ -10,8 +10,6 @@ import { PORTRAIT_HUD_ZONES, type HudExclusionZone } from "../../../src/dl/hudZo
 import { spawnSyncBounded } from "../../proc";
 import type { ScreenRect } from "./math3d";
 
-export { PORTRAIT_HUD_ZONES, type HudExclusionZone };
-
 // Uses playback controls instead of the Shorts action rail for widescreen masters.
 function hudZones(width: number, height: number): readonly HudExclusionZone[] {
   return width <= height ? PORTRAIT_HUD_ZONES : [
@@ -238,7 +236,6 @@ export interface SheetPanel {
   rgba: Buffer;
   width: number;
   height: number;
-  label?: string;
 }
 
 // Downscales an RGBA frame cleanly using box-area averaging to a target thumbnail size.

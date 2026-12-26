@@ -5,8 +5,8 @@
  * decisive word resolved from the timed narration, the camera as it moves in this crop, and things no tool
  * measured (pixel visibility and final occlusion, face appeal, finger contact). Presence is posed geometry
  * projected into the output, never a claim that pixels show it.
- * Inputs and outputs: FilmFacts measured for one viewport plus timed narration -> StageTruth (for review.json) and plain words (for the Gemini prompt).
- * Used by: backend/review/review.ts, backend/geminiReview/facts.ts.
+ * Inputs and outputs: FilmFacts measured for one viewport plus timed narration -> StageTruth (for review.json) and plain words.
+ * Used by: backend/review/review.ts.
  */
 
 import type { FilmFacts } from "./source";
