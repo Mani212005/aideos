@@ -24,7 +24,7 @@ import {
 } from "../../src/styleRecipes";
 import { channelAllowedRecipes, resolveChannelDefaults } from "../channels/store";
 import { prepareDefaultSoundtrack } from "../defaultSoundtrack";
-import { writeJsonAtomic } from "../designSpec/buildRecord";
+import { writeJsonAtomic } from "../fsAtomic";
 import { packageDir } from "../pipeline/filmStore";
 import { LEGACY_CHANNEL_DEFAULT } from "./constants";
 import { ProductionError, type ProductionRequest } from "../pipeline/types";

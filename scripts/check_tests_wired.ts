@@ -46,7 +46,7 @@ export function patternsFromScripts(scripts: Record<string, string>): string[] {
     if (!line) continue;
     for (const token of line.match(/"[^"]+"|'[^']+'|\S+/g) ?? []) {
       const bare = token.replace(/^["']|["']$/g, "");
-      if (TEST_FILE.test(bare) || /\*.*\.(test|journey|live)\.(ts|tsx|mjs)$/.test(bare)) patterns.push(bare);
+      if (TEST_FILE.test(bare)) patterns.push(bare);
     }
   }
   return patterns;

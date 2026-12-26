@@ -4,13 +4,10 @@
  * Used by: backend/promptPack/load.ts, backend/mcp/promptPackTools.ts, backend/promptPack/promptPack.test.ts.
  */
 
-import { NO_LOGO_RULE, NO_TEXT_RULE, promptProblems, type PromptRuleKey } from "../pictures/policy";
+import { NO_LOGO_RULE, NO_TEXT_RULE, promptProblems } from "../pictures/policy";
 
 /** The schema tag of a prompt pack. */
 export const PROMPT_PACK_SCHEMA = "aideos.promptpack/1";
-
-/** The prompt rules a shot prompt is held to: no logos or brand marks, no named brands, studios or artists, no text in a picture. People are allowed (a shot film has characters). */
-const SHOT_PROMPT_RULES: readonly PromptRuleKey[] = ["logos", "named", "text"];
 
 /** The sound rule used when the film names none: foley and room tone only, because AIDeos lays the narration and the music itself. */
 export const DEFAULT_SOUND_RULE =
@@ -301,7 +298,7 @@ function buildShotPack(input: PromptPackInput, shot: PromptPackShot, index: numb
 
   const checkText = (field: string, text: string | undefined): void => {
     if (!text) return;
-    for (const problem of promptProblems(text, SHOT_PROMPT_RULES)) problems.push({ shot: shot.id, field, problem });
+    for (const problem of promptProblems(text)) problems.push({ shot: shot.id, field, problem });
   };
   checkText("visual", shot.visual);
   for (const beat of given ?? []) checkText("audio", beat.sound);
@@ -413,13 +410,13 @@ export function buildPromptPack(input: PromptPackInput): PromptPack {
   if (!style) warnings.push("the film has no style paragraph: pass `style` (or set pictures.style in design/design.json) so every prompt shares one look");
   for (const [field, text] of [["style", input.style], ["setting", input.setting], ["soundRule", input.soundRule]] as const) {
     if (!text) continue;
-    for (const problem of promptProblems(text, SHOT_PROMPT_RULES)) problems.push({ shot: null, field, problem });
+    for (const problem of promptProblems(text)) problems.push({ shot: null, field, problem });
   }
   const characters = (input.characters ?? []).map((c) => ({ ...c }));
   for (const c of characters) {
     for (const [key, text] of [["label", c.label], ["description", c.description]] as const) {
       if (!text) continue;
-      for (const problem of promptProblems(text, SHOT_PROMPT_RULES)) problems.push({ shot: null, field: `character ${c.id} ${key}`, problem });
+      for (const problem of promptProblems(text)) problems.push({ shot: null, field: `character ${c.id} ${key}`, problem });
     }
   }
   for (const id of Object.keys(input.audio ?? {})) {

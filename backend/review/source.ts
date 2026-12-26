@@ -66,22 +66,6 @@ export interface BoundaryCarry {
   transformed: number;
 }
 
-/** One real picture (an imported image overlay or a footage clip) placed on screen by the film data. */
-export interface PictureSpan {
-  id: string;
-  kind: "image" | "video";
-  src: string;
-  startSec: number;
-  endSec: number;
-}
-
-/** The owner's rights colours for a real picture: green is usable, amber and red need the owner's yes. */
-export const PICTURE_RIGHTS = ["green", "amber", "red"] as const;
-export type PictureRight = (typeof PICTURE_RIGHTS)[number];
-
-/** Rights records keyed by the picture's `src`, as written in `evidence/hook-rights.json`. */
-export type PictureRights = Record<string, { rights: PictureRight; note?: string }>;
-
 /** The output a film's facts were measured for. */
 export interface ReviewViewport {
   width: number;
@@ -129,10 +113,6 @@ export interface FilmFacts {
   direction?: FilmDirection;
   /** Authored editorial transitions declared in film data (or cut shot boundaries in cinema direction). */
   declaredEdits?: DeclaredEdit[];
-  /** Real pictures the film data places on screen (imported image overlays and footage clips), with their spans in video seconds. */
-  pictures?: PictureSpan[];
-  /** Rights records read from `evidence/hook-rights.json` beside the package, keyed by picture source; null when the file is absent or unreadable. */
-  pictureRights?: PictureRights | null;
   /** Per-shot stage and scene motion facts used to compare the rendered design with its plan. */
   planShots?: Array<{
     id: string;
@@ -350,61 +330,7 @@ export function readFilmFacts(film: Film, viewport: ReviewViewport = FRAME): Fil
     direction,
     ...(declaredEdits ? { declaredEdits } : {}),
     endCard: endCardFacts(film, formatOfViewport(viewport)),
-    pictures: readPictureSpans(film),
   };
-}
-
-// The first frame a scene picture can show: frame 0 when it starts visible, else the first opacity key or opacity clip that raises it; null when it never shows.
-function scenePictureFirstFrame(asset: Scene["props"][number]): number | null {
-  const frames: number[] = [];
-  const track = asset.tracks?.find((t) => t.trackId === "opacity");
-  if (track && track.keyframes.length > 0) {
-    const sorted = [...track.keyframes].sort((a, b) => a.frame - b.frame);
-    if (sorted[0].value > 0) return 0;
-    const lit = sorted.findIndex((k) => k.value > 0);
-    if (lit > 0) frames.push(sorted[lit - 1].frame);
-  } else if (asset.opacity > 0) return 0;
-  for (const clip of asset.animation?.clips ?? []) {
-    if (clip.property === "opacity" && clip.targets.includes(asset.assetId)) frames.push(clip.startFrame);
-  }
-  return frames.length ? Math.min(...frames) : null;
-}
-
-// Lists the real pictures the film places on screen: image overlays, imported footage clips and scene-film pictures, with their spans in seconds.
-export function readPictureSpans(film: Film): PictureSpan[] {
-  const spans: PictureSpan[] = [];
-  const scene = film.scene;
-  if (scene) {
-    for (const asset of [...(scene.background ? [scene.background] : []), ...(scene.props ?? [])]) {
-      if (!asset.raster) continue;
-      const first = scenePictureFirstFrame(asset);
-      if (first === null) continue;
-      spans.push({ id: asset.assetId, kind: "image", src: asset.raster.src, startSec: first / scene.fps, endSec: scene.durationFrames / scene.fps });
-    }
-  }
-  for (const oc of film.overlayClips ?? []) {
-    if (oc.kind === "image") spans.push({ id: oc.id, kind: "image", src: oc.payload.src, startSec: oc.position, endSec: oc.position + Math.max(0, oc.end - oc.start) });
-  }
-  for (const vc of film.videoClips ?? []) {
-    spans.push({ id: vc.id, kind: "video", src: vc.src, startSec: vc.position, endSec: vc.position + Math.max(0, vc.end - vc.start) / (vc.speed ?? 1) });
-  }
-  return spans;
-}
-
-// Reads the optional rights records beside the package; any missing or malformed file reads as null, so a picture then counts as rights unclear.
-export function readPictureRights(packageDir: string): PictureRights | null {
-  const file = path.join(packageDir, "evidence", "hook-rights.json");
-  if (!fs.existsSync(file)) return null;
-  try {
-    const raw = JSON.parse(fs.readFileSync(file, "utf8")) as { pictures?: Record<string, { rights?: unknown; note?: unknown }> };
-    const out: PictureRights = {};
-    for (const [src, rec] of Object.entries(raw.pictures ?? {})) {
-      if ((PICTURE_RIGHTS as readonly unknown[]).includes(rec?.rights)) out[src] = { rights: rec.rights as PictureRight, ...(typeof rec.note === "string" ? { note: rec.note } : {}) };
-    }
-    return out;
-  } catch {
-    return null;
-  }
 }
 
 // The end card span and its spoken words in one output, in seconds of the delivered video.
@@ -551,7 +477,6 @@ export function loadFilmFacts(filmJson: string, viewport?: ReviewViewport, optio
   const filmDir = path.dirname(filmJson);
   const isReelSubdir = path.basename(filmDir) === "reel";
   const packageDir = isReelSubdir ? path.dirname(filmDir) : filmDir;
-  facts.pictureRights = readPictureRights(packageDir);
   const planSelection = options?.planSelection ?? resolvePackageLookPlan({
     packageDir,
     format: isReelSubdir ? "reel" : "long",

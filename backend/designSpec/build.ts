@@ -13,7 +13,7 @@
 import { carryCaptionPlacement, splitCaptionDescendants } from "../../src/dl/captionPlacement";
 import fs from "node:fs";
 import path from "node:path";
-import { parseFilm, type Film } from "../../src/dl/schema";
+import { keepEffectRules, parseFilm, type Film } from "../../src/dl/schema";
 import { boundTheme } from "../../src/projectTheme";
 import { collectSvgElementIds, parseSvgDocument } from "../../src/dl/scene/svgDocument";
 import { filmFileRevision, StaleFilmError, writeFilm } from "../pipeline/filmStore";
@@ -38,7 +38,8 @@ import { filmEditState } from "../filmAcceptance/store";
 import { writeReelFilm } from "../reelCut/store";
 import { bindLookContract, contractErrors, matchCameraPose, realizeLookContract, type PlanItem } from "../lookPlan/contract";
 import { CAMERA_CUE_LANDING_TOLERANCE_SECONDS } from "../../src/dl/scene/cameraTrack";
-import { designInputHash, readOpenBuildRequest, writeJsonAtomic } from "./buildRecord";
+import { designInputHash, readOpenBuildRequest } from "./buildRecord";
+import { writeJsonAtomic } from "../fsAtomic";
 import { resolvePinnedPictures } from "../pictures/cache";
 import { prepareExhibitDesign } from "./exhibits";
 
@@ -325,7 +326,9 @@ export function buildDesign(filmId: string, source: DesignSource = "agent", opti
   if (filmEditState(pkg) === "hand-edited") {
     let lost: string[] = [];
     try {
-      lost = filmDifferences(JSON.parse(JSON.stringify(parseFilm(JSON.parse(fs.readFileSync(filmFile, "utf8"))))), JSON.parse(JSON.stringify(parseFilm(finalFilm))));
+      const onDisk = parseFilm(JSON.parse(fs.readFileSync(filmFile, "utf8")));
+      const [before, after] = [onDisk, finalFilm].map((film) => JSON.parse(JSON.stringify(parseFilm(keepEffectRules(film, onDisk)))));
+      lost = filmDifferences(before, after);
     } catch {
       lost = ["the film (it could not be compared)"];
     }

@@ -1,7 +1,7 @@
 /**
  * File Description: Reads a captured terminal agent screen (claude, codex or any prompt-glyph UI) and says whether the agent is busy,
  * idle at an empty prompt, or has text sitting in its input. Placeholders (dim text) and the cursor (reverse video) do not count as input.
- * Inputs and outputs: tmux capture-pane text (with or without escape sequences) -> {state, composer}.
+ * Inputs and outputs: tmux capture-pane text (with or without escape sequences) -> {state}.
  * Used by: backend/agentBridge/paneDelivery.ts.
  */
 
@@ -9,8 +9,6 @@ export type PaneScreenState = "busy" | "idle" | "typing" | "unknown";
 
 export interface PaneScreenReading {
   state: PaneScreenState;
-  /** The visible text the person (or a paste) put in the input row. Empty when idle. */
-  composer: string;
 }
 
 // An input row starts with a prompt glyph, optionally inside a box border: "> ", "❯ ", "› ".
@@ -68,7 +66,7 @@ export function readPaneScreen(raw: string | undefined): PaneScreenReading {
       break;
     }
   }
-  if (at < 0) return { state: "unknown", composer: "" };
+  if (at < 0) return { state: "unknown" };
 
   const afterGlyph = solidText(rows[at]).replace(/^[\s│|]*[>❯›]/, "");
   let composer = afterGlyph.replace(/[\s│|]+$/g, "").trim();
@@ -76,5 +74,5 @@ export function readPaneScreen(raw: string | undefined): PaneScreenReading {
 
   const window = plain.slice(Math.max(0, at - BUSY_WINDOW_ROWS), at + 1);
   const busy = window.some((row) => BUSY_LINES.some((re) => re.test(row)));
-  return { state: busy ? "busy" : composer ? "typing" : "idle", composer };
+  return { state: busy ? "busy" : composer ? "typing" : "idle" };
 }

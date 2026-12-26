@@ -20,8 +20,8 @@ function withUnit(value: number, unit: string): string {
 
 // The sentence for one agreed row that differs: both numbers and the size and direction of the delta.
 export function bulletFor(row: CompareRow): string {
-  const o = (row.ours?.value ?? 0) as number;
-  const r = (row.ref?.value ?? 0) as number;
+  const o = row.ours?.value ?? 0;
+  const r = row.ref?.value ?? 0;
   const delta = row.delta ?? 0;
   const direction = delta > 0 ? "higher" : "lower";
   const size = r === 0 ? "" : ` (${Math.round((Math.abs(delta) / Math.abs(r)) * 100)}% of the reference)`;

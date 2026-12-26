@@ -17,7 +17,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { loadVideoPackage, resolvePackageDir } from "../videoPackageLoader";
 import { evaluateCriteria, type ReviewInputs } from "./criteria";
-import { THRESHOLDS, type PacingProfileName, type StageProfileName } from "./thresholds";
+import { type PacingProfileName } from "./thresholds";
 import { detectSilences, extractStill, measureLoudness } from "./media";
 import { probeVideo } from "../media/probe";
 import { prepareCaptionReview } from "./captionRegion";
@@ -194,7 +194,7 @@ function recommend(criteria: CriterionResult[]): string[] {
   return [...failed.filter((c) => c.gate), ...failed.filter((c) => !c.gate)].map((c) => `${c.gate ? "[gate] " : ""}${c.name}: ${c.fix}`);
 }
 
-/** One review's measured inputs, before any criterion is scored; `inputs.stageProfile` is the film's own declaration. */
+/** One review's measured inputs, before any criterion is scored. */
 export interface MeasuredReview {
   target: ResolvedTarget;
   format: "long" | "reel";
@@ -293,7 +293,6 @@ export async function measureReview(req: ReviewRequest): Promise<MeasuredReview>
       production,
       productionVerified,
       pacingProfile: req.pacingProfile,
-      stageProfile: audioFilm?.stageProfile,
       ...(req.channel ? { channel: req.channel } : {}),
       ...(allowSilencePauses !== undefined ? { allowSilencePauses } : {}),
       ...(silenceToleranceSec !== undefined ? { silenceToleranceSec } : {}),
@@ -355,14 +354,6 @@ export async function reviewVideo(req: ReviewRequest): Promise<ReviewReport> {
   return report;
 }
 
-// Names the persistent-stage window that scored a report (the profile criterion 1 recorded, else the explainer default), or null when criterion 1 was not scored.
-export function reportStageProfile(report: ReviewReport): StageProfileName | null {
-  const stage = report.criteria.find((c) => c.key === "persistent-stage");
-  if (!stage || stage.status === "skipped") return null;
-  const recorded = stage.metrics.stageProfile;
-  return typeof recorded === "string" && Object.prototype.hasOwnProperty.call(THRESHOLDS.persistenceProfiles, recorded) ? (recorded as StageProfileName) : "default";
-}
-
 // Names the gate criteria that could not be measured. They are not passes, so every place that says a review passed names them.
 export function uncheckedGates(report: ReviewReport): string[] {
   return report.criteria.filter((c) => c.gate && c.status === "skipped").map((c) => c.key);
@@ -382,7 +373,6 @@ export function formatReview(report: ReviewReport): string {
   const lines = [
     `${verdict} ${report.subject}: ${report.video.width}x${report.video.height}, ${report.video.durationSec.toFixed(1)} s, mean score ${report.meanScore ?? "n/a"}/4`,
     ...(report.direction === "cinema" ? ["  direction: cinema"] : []),
-    `  stage profile: ${reportStageProfile(report) ?? "not scored"}`,
     ...(report.sources.planSource ? [`  plan source: ${report.sources.planSource}${report.sources.expectedShots !== null && report.sources.expectedShots !== undefined ? ` (${report.sources.expectedShots} expected shots)` : ""}${report.sources.planReason ? ` - ${report.sources.planReason}` : ""}`] : []),
     ...(report.sources.cinemaEvidenceStatus && report.sources.cinemaEvidenceStatus !== "absent" ? [`  cinema evidence: ${report.sources.cinemaEvidenceStatus}${report.sources.cinemaEvidenceReason ? ` - ${report.sources.cinemaEvidenceReason}` : ""}`] : []),
   ];

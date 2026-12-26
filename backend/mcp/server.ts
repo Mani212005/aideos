@@ -17,25 +17,17 @@ import fs from "fs";
 import path from "path";
 import { z } from "zod";
 import { productionControlsSchema } from "../../src/dl/productionControls";
+import { AIDEOS_VERSION } from "../version";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { runProduction } from "../pipeline/run";
 import { LEGACY_CHANNEL_DEFAULT, proposeFilmApproval } from "../filmApproval/record";
 import { MUSIC_CHOICES, STYLE_RECIPE_IDS } from "../../src/styleRecipes";
-import { FILM_ID, StaleFilmError, changeFilm, readFilm, readStoredFilm, ROOT, VIDEOS_DIR } from "../pipeline/filmStore";
+import { FILM_ID, readFilm, ROOT, VIDEOS_DIR } from "../pipeline/filmStore";
 import { DESIGN_MODES, PRODUCTION_STAGES, draftStopAfter, type ProductionProgress, type ProductionRequest, type ProductionResult } from "../pipeline/types";
-import type { Film } from "../../src/dl/schema";
-import { convertFilmToLayeredFilm, convertLayeredFilmToFilm } from "../../src/dl/convertFilm";
-import { assertLayeredAssetsExist, layeredMediaSources } from "../timeline/layerAssetCheck";
-import { buildEditContext } from "../editContext/buildEditContext";
-import { detectFillers } from "../editContext/detectFillers";
-import { detectSilences } from "../editContext/detectSilences";
-import { planEdits } from "../editPlanner/planner";
-import { applyEditProgram } from "../editPlanner/interpreter";
-import { appendEditProvenanceRecord, readEditProvenanceLog } from "../editPlanner/provenanceLog";
-import { readTranscriptWords } from "../transcribe";
 import { taskQueue, traceBus } from "../agentBridge";
 import { registerDesignTools } from "./designTools";
+import { registerEditTools } from "./editTools";
 import { registerBlockingTools } from "./blockingTools";
 import { registerTakeTools } from "./takeTools";
 import { registerPromptPackTools } from "./promptPackTools";
@@ -148,19 +140,13 @@ function describeRun(record: RunRecord, eventLimit: number) {
 }
 
 /** The few task fields an agent needs back after claiming or completing (the full context is large). */
-function taskSummary(task: { id: string; status: string; eventType: string; filmId: string; claimedAt?: string; completedAt?: string } | null | undefined) {
-  if (!task) return task;
+function taskSummary(task: { id: string; status: string; eventType: string; filmId: string; claimedAt?: string; completedAt?: string }) {
   return { id: task.id, status: task.status, eventType: task.eventType, filmId: task.filmId, claimedAt: task.claimedAt, completedAt: task.completedAt };
 }
 
 /** Wraps a JSON payload in the content shape MCP tool results use. */
 function jsonResult(payload: unknown) {
   return { content: [{ type: "text" as const, text: JSON.stringify(payload, null, 2) }] };
-}
-
-/** Prepends a transcript-read warning (when there is one) to the planner's own warnings. */
-function withTranscriptWarning(planWarnings: string[], transcriptWarning: string | undefined): string[] {
-  return transcriptWarning ? [transcriptWarning, ...planWarnings] : planWarnings;
 }
 
 /** Options for building the server. */
@@ -171,8 +157,6 @@ export interface McpServerOptions {
    * design and task tools.
    */
   remote?: boolean;
-  /** Injected LLM caller for testing and offline execution in the edit planner. */
-  llmCaller?: (prompt: string) => Promise<string>;
   /** Injected production runner for testing; defaults to the real pipeline. */
   runProduction?: typeof runProduction;
 }
@@ -191,7 +175,7 @@ const REMOTE_INSTRUCTIONS =
 export function createMcpServer(options: McpServerOptions = {}): McpServer {
   const remote = options.remote === true;
   const server = new McpServer(
-    { name: "aideos", version: "1.0.0" },
+    { name: "aideos", version: AIDEOS_VERSION },
     {
       instructions: remote ? REMOTE_INSTRUCTIONS :
         "Aideos turns a narration script into a finished film. " +
@@ -406,169 +390,17 @@ export function createMcpServer(options: McpServerOptions = {}): McpServer {
       title: "Read a film manifest",
       description: "Return the validated film manifest for a package: chapters, canvas nodes, and every shot with its narration.",
       inputSchema: {
-        slug: z.string().regex(/^[a-z0-9-]+$/).describe("The package slug under videos/."),
+        slug: z.string().regex(FILM_ID).describe("The package slug under videos/."),
       },
     },
     async ({ slug }) => {
-      const film = FILM_ID.test(slug) ? readFilm(slug) : null;
+      const film = readFilm(slug);
       if (!film) return jsonResult({ error: `no film found for "${slug}"`, videosDir: path.relative(ROOT, VIDEOS_DIR) });
       return jsonResult(film);
     },
   );
 
-  server.registerTool(
-    "aideos_edit_film",
-    {
-      title: "Edit an Aideos film",
-      description:
-        "Edit an Aideos film using natural language instructions. Plans and executes editing operations " +
-        "(text overlays, filler removal, dead air trimming, range trimming, volume/mute/hide, accent/theme) " +
-        "with atomic rollback guarantees and saves the updated film.",
-      inputSchema: {
-        slug: z.string().regex(/^[a-z0-9-]+$/).describe("The package slug under videos/."),
-        request: z.string().min(1).describe("Natural language edit request (e.g. 'remove filler words and add a title card')."),
-        hints: z.string().optional().describe("Optional context, project knowledge, or instruction hints from the coding agent."),
-        dryRun: z.boolean().optional().describe("When true, only plans the edits without writing changes to disk. Defaults to false."),
-      },
-    },
-    async ({ slug, request, hints, dryRun }) => {
-      const stored = FILM_ID.test(slug) ? readStoredFilm(slug) : null;
-      if (!stored) {
-        return jsonResult({ error: `no film found for "${slug}"`, videosDir: path.relative(ROOT, VIDEOS_DIR) });
-      }
-      const { film } = stored;
-
-      const layered = convertFilmToLayeredFilm(film);
-
-      // Load transcript if available; a corrupt one is reported in the result instead of silently planning without it.
-      const { words: transcript, warning: transcriptWarning } = readTranscriptWords(slug);
-
-      const fillers = detectFillers(transcript);
-      const silences = detectSilences(transcript);
-      const clipsDuration = layered.clips.reduce(
-        (max: number, c: any) => Math.max(max, c.position + (c.end - c.start)),
-        0,
-      );
-      const shotsDuration = film.shots.reduce((acc, s) => acc + (s.dur || 3), 0);
-      const durationSec = clipsDuration > 0 ? clipsDuration : shotsDuration > 0 ? shotsDuration : 30;
-
-      const context = buildEditContext(layered, transcript, fillers, silences, {
-        fps: film.fps,
-        durationSec,
-        accent: film.accent,
-        theme: film.theme,
-      });
-
-      const planResult = await planEdits(request, context, options.llmCaller, { agentHints: hints });
-
-      if (dryRun) {
-        appendEditProvenanceRecord(VIDEOS_DIR, slug, {
-          request,
-          plan: planResult.plan,
-          ops: planResult.ops,
-          attempts: planResult.attempts,
-          dryRun: true,
-          source: "mcp",
-          warnings: withTranscriptWarning(planResult.warnings, transcriptWarning),
-        });
-
-        return jsonResult({
-          slug,
-          applied: false,
-          dryRun: true,
-          plan: planResult.plan,
-          ops: planResult.ops,
-          attempts: planResult.attempts,
-          warnings: withTranscriptWarning(planResult.warnings, transcriptWarning),
-        });
-      }
-
-      let rejected: ReturnType<typeof applyEditProgram>["rejected"] = [];
-      // Makes the planned edit on the film as it is now; the owner may have saved it since the plan was made.
-      const applyPlan = (current: Film): Film => {
-        const currentLayers = convertFilmToLayeredFilm(current);
-        const appliedResult = applyEditProgram(currentLayers, planResult.ops, context);
-        rejected = appliedResult.rejected;
-        if (rejected.length > 0) throw new Error("Failed to apply planned operations");
-        assertLayeredAssetsExist(appliedResult.film, { baseDir: path.join(ROOT, "public"), knownSources: layeredMediaSources(currentLayers) });
-        return convertLayeredFilmToFilm(appliedResult.film, current);
-      };
-      const warnings = [...withTranscriptWarning(planResult.warnings, transcriptWarning)];
-      let savedFilm: Film;
-      try {
-        savedFilm = await changeFilm(slug, applyPlan, {
-          from: stored,
-          owner: false,
-          agentEdit: planResult.ops.some((op) => op.op === "set_caption_placement"),
-          planned: true,
-          unedited: (current) => convertLayeredFilmToFilm(convertFilmToLayeredFilm(current), current),
-          onOthersKept: (parts) => warnings.push(`Someone else changed ${parts.join(", ")} while this edit was being planned. That change is kept, and this edit was made on top of it.`),
-        });
-      } catch (error) {
-        return jsonResult({
-          slug,
-          applied: false,
-          error: error instanceof Error ? error.message : String(error),
-          ...(error instanceof StaleFilmError ? { code: error.code } : {}),
-          ...(rejected.length > 0 ? { rejected } : {}),
-          plan: planResult.plan,
-          ops: planResult.ops,
-        });
-      }
-
-      appendEditProvenanceRecord(VIDEOS_DIR, slug, {
-        request,
-        plan: planResult.plan,
-        ops: planResult.ops,
-        attempts: planResult.attempts,
-        dryRun: false,
-        source: "mcp",
-        warnings,
-      });
-
-      return jsonResult({
-        slug,
-        applied: true,
-        dryRun: false,
-        plan: planResult.plan,
-        ops: planResult.ops,
-        attempts: planResult.attempts,
-        warnings,
-        filmSummary: {
-          id: savedFilm.id,
-          title: savedFilm.title,
-          shots: savedFilm.shots.length,
-          accent: savedFilm.accent,
-          durationSec: Number(savedFilm.shots.reduce((sum, s) => sum + s.dur, 0).toFixed(2)),
-        },
-      });
-    },
-  );
-
-  server.registerTool(
-    "aideos_list_edit_log",
-    {
-      title: "List AI edit provenance log",
-      description:
-        "Return the full provenance audit trail for a film's AI edit operations. " +
-        "Each record includes the edit request, the generated plan, the resolved EditOp[], " +
-        "the number of LLM repair attempts, and whether it was a dry-run preview or an applied commit.",
-      inputSchema: {
-        slug: z.string().regex(/^[a-z0-9-]+$/).describe("The package slug under videos/."),
-        limit: z.number().int().min(1).max(200).optional().describe("Maximum number of records to return (newest first). Defaults to 50."),
-      },
-    },
-    async ({ slug, limit }) => {
-      const records = readEditProvenanceLog(VIDEOS_DIR, slug);
-      const capped = records.slice(0, limit ?? 50);
-      return jsonResult({
-        slug,
-        total: records.length,
-        returned: capped.length,
-        records: capped,
-      });
-    },
-  );
+  registerEditTools(server);
 
   server.registerTool(
     "aideos_get_pending_tasks",

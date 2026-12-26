@@ -10,7 +10,7 @@ import { deliveryTimeline } from "../../src/dl/delivery";
 import { FPS, type Cues } from "../sceneKit";
 import { resolveCue } from "./cues";
 import type { SpecSoundtrack } from "./spec";
-import { soundtrackMixDefault, type Film, type Soundtrack, type SoundtrackSection, type SoundtrackSfx } from "../../src/dl/schema";
+import { keepEffectRules, soundtrackMixDefault, type Film, type Soundtrack, type SoundtrackSection, type SoundtrackSfx } from "../../src/dl/schema";
 
 export interface VisualEvent {
   frame: number;
@@ -53,19 +53,9 @@ export function getVisualEventFrames(film: Film): VisualEvent[] {
   if (film.production?.cta !== "off") events.push({ frame: storyFrames, type: "end-card" });
 
   if (film.scene) {
-    if (film.scene.camera?.keyframes) {
-      for (const kf of film.scene.camera.keyframes) {
-        events.push({ frame: kf.frame, type: "camera-pose" });
-      }
-    }
-    if (film.scene.props) {
-      for (const prop of film.scene.props) {
-        if (prop.animation?.clips) {
-          for (const clip of prop.animation.clips) {
-            events.push({ frame: clip.startFrame, type: "scene-clip" });
-          }
-        }
-      }
+    for (const kf of film.scene.camera?.keyframes ?? []) events.push({ frame: kf.frame, type: "camera-pose" });
+    for (const prop of film.scene.props) {
+      for (const clip of prop.animation?.clips ?? []) events.push({ frame: clip.startFrame, type: "scene-clip" });
     }
     for (const frame of stageContactFrames(film.scene)) events.push({ frame, type: "contact" });
   }
@@ -119,12 +109,7 @@ export function resolveSoundtrack(
   const defaultCrossfadeSec = format === "reel" ? 1.5 : 3;
 
   const library = loadAudioLibrary();
-  let libraryHash: string | undefined;
-  try {
-    libraryHash = computeFileSha256(getDefaultLibraryPath());
-  } catch {
-    libraryHash = undefined;
-  }
+  const libraryHash = computeFileSha256(getDefaultLibraryPath());
 
   const sections: SoundtrackSection[] = specSoundtrack.sections.map((section, index) => {
     const item = library.items.find((candidate) => candidate.id === section.item);
@@ -186,8 +171,8 @@ export function resolveSoundtrack(
     }
   }
 
-  return {
-    ...(libraryHash ? { library: libraryHash } : {}),
+  const soundtrack: Soundtrack = {
+    library: libraryHash,
     sections,
     speech: film.soundtrack?.speech ?? [],
     speechSource: film.soundtrack?.speechSource,
@@ -197,4 +182,5 @@ export function resolveSoundtrack(
     ...(specSoundtrack.quiet ? { quiet: specSoundtrack.quiet.map((moment) => ({ timeSec: Number((resolveCue(moment.at, cues) / fps).toFixed(3)), why: moment.why })) } : {}),
     credits,
   };
+  return keepEffectRules({ ...film, soundtrack }, film).soundtrack!;
 }

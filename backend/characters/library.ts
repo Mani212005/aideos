@@ -1,7 +1,7 @@
 /**
  * File Description: Resolves character ids to verified aideos.character/1 specs from a film package or the committed library.
  * Inputs and outputs: character id (and optional package dir) or a spec file -> parsed, hash-verified spec and its file, or errors naming file and field.
- * Used by: design build (before compile), pipeline resume fingerprints, the character CLI and character tests.
+ * Used by: design build (before compile), pipeline resume fingerprints, the character CLI, the look brief, the toolbox and character tests.
  */
 
 import { callerWorkingDirectory } from "../paths";
@@ -58,4 +58,35 @@ export function requireCharacter(id: string, packageDir?: string): { spec: Chara
 /** The rig the receive reference was authored on: the approved Iona spec in the library. */
 export function receiveSourceRig(): CharacterRig {
   return requireCharacter("iona").rig;
+}
+
+/** A character an author can name in a performance, as the brief lists it. */
+export interface AvailableCharacter {
+  id: string;
+  version: number;
+  hash: string;
+  name: string;
+  description: string;
+  /** "package" for videos/<slug>/characters, "library" for the committed characters/ folder. */
+  source: "package" | "library";
+}
+
+// Lists every character a film can resolve (package first, so a package spec hides a library spec of the same id), skipping specs that fail their checks.
+export function availableCharacters(pkgDir?: string): AvailableCharacter[] {
+  const found = new Map<string, AvailableCharacter>();
+  const claimed = new Set<string>();
+  const dirs: Array<[string, AvailableCharacter["source"]]> = [...(pkgDir ? [[path.join(pkgDir, "characters"), "package"] as [string, AvailableCharacter["source"]]] : []), [resolveRepoAssetPath(CHARACTER_LIBRARY), "library"]];
+  for (const [dir, source] of dirs) {
+    if (!fs.existsSync(dir)) continue;
+    for (const file of fs.readdirSync(dir).filter((name) => name.endsWith(".character.json")).sort()) {
+      const id = file.slice(0, -".character.json".length);
+      if (claimed.has(id)) continue;
+      claimed.add(id);
+      const loaded = loadCharacterFile(path.join(dir, file));
+      const spec = loaded.spec;
+      if (!spec?.hash || loaded.errors.length || spec.id !== id) continue;
+      found.set(spec.id, { id: spec.id, version: spec.version, hash: spec.hash, name: spec.name, description: spec.description ?? "", source });
+    }
+  }
+  return [...found.values()];
 }

@@ -56,7 +56,8 @@ export class BodyTooLargeError extends Error {
 export function bodyLimitFor(requestUrl: string | undefined): number {
   const pathname = (requestUrl ?? "").split("?")[0];
   if (pathname === "/api/assets/upload") return ASSET_UPLOAD_BODY_LIMIT_BYTES;
-  return pathname === "/api/media/upload" ? UPLOAD_BODY_LIMIT_BYTES : DEFAULT_BODY_LIMIT_BYTES;
+  // A chat message carries its pictures in the request itself.
+  return pathname === "/api/media/upload" || pathname.startsWith("/api/chat/") ? UPLOAD_BODY_LIMIT_BYTES : DEFAULT_BODY_LIMIT_BYTES;
 }
 
 /** True when the request announces (by Content-Length) a body larger than its route allows, so it can be refused before a byte is read. */
