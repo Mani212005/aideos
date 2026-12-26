@@ -1,6 +1,6 @@
 // File Description: The encode policy: draft, review and final profiles, plus software and hardware backends and how each is chosen.
 // Inputs and outputs: a profile name and a backend preference -> the settings the encoder passes to ffmpeg.
-// Used by: src/encode.rs, src/main.rs, tests/encode.rs, docs/NATIVE_ENCODE.md.
+// Used by: src/encode.rs, src/main.rs, tests/encode.rs.
 
 use serde::Serialize;
 use std::fmt;

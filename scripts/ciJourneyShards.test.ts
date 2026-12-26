@@ -193,12 +193,10 @@ test("ci.yml runs each sharded job as matrix shards 1..N derived from the matrix
 });
 
 test("all-green is still the one required check and fails unless the aggregate journeys result is success", () => {
-  const ci = YAML.parse(fs.readFileSync(path.join(ROOT, ".github/workflows/ci.yml"), "utf8")) as { jobs: Record<string, WorkflowJob & { if?: string }> };
+  const ci = YAML.parse(fs.readFileSync(path.join(ROOT, ".github/workflows/ci.yml"), "utf8")) as { jobs: Record<string, WorkflowJob> };
   const allGreen = ci.jobs["all-green"];
-  assert.deepEqual(allGreen.needs, ["changes", "static", "rust", "unit", "lavapipe", "journeys"]);
-  assert.equal(allGreen.if, "always()");
   const text = JSON.stringify(allGreen);
   assert.match(text, /needs\.journeys\.result/);
-  // The exact pass and skip rules of the all-green script are run in scripts/ci.test.ts.
+  // The needs list, the always() condition and the pass and skip rules of all-green are checked in scripts/ci.test.ts.
   assert.ok(!Object.keys(ci.jobs).some((k) => /^journeys-/.test(k)), "no second journeys job name that branch protection would have to learn");
 });
