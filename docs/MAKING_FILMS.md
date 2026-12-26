@@ -149,7 +149,6 @@ Point an agent at `aideos mcp` (stdio). The Studio can also run Claude Code, Cod
 | `aideos_look_brief`, `aideos_look_check` | the look plan |
 | `aideos_design_brief`, `aideos_design_build`, `aideos_design_check` | the design |
 | `aideos_read_file`, `aideos_write_file` | the look, the design and the artwork of a film |
-| `aideos_frame_stills` | see the film as pictures |
 | `aideos_edit_film` | change a film in plain words |
 | `aideos_add_clip`, `aideos_add_picture`, `aideos_pin_take` | hand over media the agent made ([your own material](USER_ASSETS.md)) |
 
