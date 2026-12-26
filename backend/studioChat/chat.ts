@@ -50,6 +50,7 @@ const DOING: Record<string, string> = {
   aideos_edit_context: "Listening to the film",
   aideos_edit_film: "Editing the film",
   aideos_ask_owner: "Writing a question",
+  aideos_comments_done: "Going through your comments",
   aideos_change_spoken_line: "Preparing the new words",
 };
 
@@ -211,6 +212,12 @@ export function currentMessage(filmId: string): ChatMessage | null {
 export function offerChoices(filmId: string, choices: string[]): void {
   const message = currentMessage(filmId);
   if (message) update(filmId, message.id, { choices });
+}
+
+/** Notes which comments of its message the agent says it carried out. */
+export function noteCarriedOut(filmId: string, numbers: number[]): void {
+  const message = currentMessage(filmId);
+  if (message) update(filmId, message.id, { carriedOut: numbers });
 }
 
 /** Shows the owner the new words the agent prepared; the film stays as it is until they decide. */

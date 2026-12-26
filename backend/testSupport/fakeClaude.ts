@@ -55,11 +55,12 @@ const finish = (answer, failed) => {
     const [startSec, x, y] = [Number(at[1]), Number(at[2]) / 100, Number(at[3]) / 100];
     const { rev } = await tool("aideos_edit_context", { slug: film });
     await tool("aideos_edit_film", { slug: film, rev, request: words, plan: "Write a title.", ops: [{ op: "add_text_overlay", text: wish[2], startSec, endSec: startSec + 1, x, y }] });
+    await tool("aideos_comments_done", { filmId: film, numbers: [Number(wish[1])] });
     return finish("The title is there now.");
   }
   if (/touch another film/.test(words)) { const got = await tool("aideos_edit_context", { slug: "another-film" }); return finish("The tool said: " + JSON.stringify(got.refused)); }
   if (/dots bigger, the other one/.test(words)) { await tool("aideos_change_file", { filmId: film, path: "visuals/nodes.svg", changes: [{ old: 'id="node-b" cx="0" cy="0" r="26"', new: 'id="node-b" cx="0" cy="0" r="40"' }] }); return finish("The middle dot is bigger too."); }
-  if (/make the dots bigger/.test(words)) { await tool("aideos_change_file", { filmId: film, path: "visuals/nodes.svg", changes: [{ old: 'id="node-a" cx="-180" cy="0" r="26"', new: 'id="node-a" cx="-180" cy="0" r="40"' }] }); return finish("The left dot is bigger."); }
+  if (/make the dots bigger/.test(words)) { await tool("aideos_change_file", { filmId: film, path: "visuals/nodes.svg", changes: [{ old: 'id="node-a" cx="-180" cy="0" r="26"', new: 'id="node-a" cx="-180" cy="0" r="40"' }] }); const mine = /Comment (\\d+) at [^:]+:\\d+: make the dots/.exec(words); if (mine) await tool("aideos_comments_done", { filmId: film, numbers: [Number(mine[1])] }); return finish("The left dot is bigger."); }
   if (/break the drawing/.test(words)) { const got = await tool("aideos_change_file", { filmId: film, path: "visuals/nodes.svg", changes: [{ old: '<g id="nodes">', new: "<g>" }] }); return finish("The tool said: " + JSON.stringify(got.refused)); }
   if (/build it again/.test(words)) {
     const answers = [

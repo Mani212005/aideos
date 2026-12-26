@@ -1,5 +1,5 @@
 /**
- * File Description: The owner's comments on the film: a text pinned to a spot of the picture at a moment, with the still they saw. A comment is open, sent or done. Done is read from what the message really changed in the film, never from what the agent says, so an Undo or an answer without a change opens the comment again.
+ * File Description: The owner's comments on the film: a text pinned to a spot of the picture at a moment, with the still they saw. A comment is open, sent or done. Done needs a real change of the film at its moment, never the agent's word alone, so an Undo or an answer without a change opens the comment again.
  * Inputs and outputs: a film id and a new, edited, reopened or deleted comment -> the stored comments; the comments and the conversation -> what the page shows and what one message to the agent carries.
  * Used by: backend/studioChat/chat.ts, backend/studioChat/routes.ts.
  */
@@ -50,9 +50,9 @@ function stateOf(comment: StoredComment, messages: readonly ChatMessage[]): Film
   if (message.state === "waiting" || message.state === "working") return "sent";
   if (message.change && !message.change.undone) {
     if (message.comments?.length === 1) return "done";
-    // One message may answer several comments: only the ones whose own moment changed are done, and an unclear one stays open.
+    // One message may answer several comments: only the ones the agent names and whose own moment changed are done, and an unclear one stays open.
     const sent = message.comments?.find((one) => one.id === comment.id);
-    return sent && !sent.filmChanged && message.change.stretches?.some(({ fromSec, toSec }) => sent.atSec >= fromSec && sent.atSec < toSec) ? "done" : "open";
+    return sent && !sent.filmChanged && message.carriedOut?.includes(sent.number) && message.change.stretches?.some(({ fromSec, toSec }) => sent.atSec >= fromSec && sent.atSec < toSec) ? "done" : "open";
   }
   // New spoken words wait for the owner's own decision.
   return message.spoken && message.spoken.state !== "left" && message.spoken.state !== "said" ? "sent" : "open";

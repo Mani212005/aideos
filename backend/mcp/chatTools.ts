@@ -10,9 +10,10 @@ import { z } from "zod";
 import { readFilm } from "../pipeline/filmStore";
 import { sharedCinemaPreviewEngine } from "../preview/cinemaPreview";
 import { sharedPreviewEngine } from "../preview/previewRoutes";
-import { currentMessage, offerChoices, offerSpokenLine, watchFilm } from "../studioChat/chat";
+import { currentMessage, noteCarriedOut, offerChoices, offerSpokenLine, watchFilm } from "../studioChat/chat";
 import { planSpokenLine } from "../spokenLine";
 import { picturePath, pictureType } from "../studioChat/store";
+import { MAX_COMMENTS_SENT } from "../studioChat/types";
 import { READABLE, registerDesignTools, resolveFilmFile, WRITABLE, writeDesignFile, type DesignToolOptions } from "./designTools";
 import { registerEditTools } from "./editTools";
 
@@ -201,6 +202,19 @@ export function createChatMcpServer(film: string): McpServer {
       const plan = planSpokenLine(filmId, line, newLine);
       offerSpokenLine(filmId, plan);
       return reply(`The owner now sees the change of scene ${plan.scene} with a button. ${plan.needsRecording ? "Their own recording speaks this film, so they will record this one line themselves." : "Only this line is spoken again."} Nothing is changed yet. Ask them to read it and decide, and stop.`);
+    }),
+  );
+
+  server.registerTool(
+    "aideos_comments_done",
+    {
+      title: "Name the comments you carried out",
+      description: "When the message carries comments on the film: the numbers of those you really carried out. The ones you leave out stay open for the owner.",
+      inputSchema: { filmId: z.string(), numbers: z.array(z.number().int().min(1)).max(MAX_COMMENTS_SENT) },
+    },
+    ({ filmId, numbers }) => guarded(() => {
+      noteCarriedOut(filmId, numbers);
+      return reply("Noted. Now tell the owner in one sentence per comment what is different or why not.");
     }),
   );
 

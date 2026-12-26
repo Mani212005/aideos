@@ -303,6 +303,14 @@ test("a comment between two changed scenes stays open, and one change without a 
   assert.deepEqual(viewChat(film, runner).comments.map(({ state }) => state), ["done", "open"]);
 });
 
+test("of two comments at the same moment only the one Claude says it carried out is done", async (t) => {
+  const { film, runner } = await desk(t);
+  for (const [id, text] of [["c-dots-01", "make the dots bigger"], ["c-beside1", "Something else here"]] as const) addComment(film, { id, text, atSec: 1, format: "long", spot: { kind: "point", x: 0.5, y: 0.5 } });
+  sendComments(film, "m-same-moment", ["c-dots-01", "c-beside1"], runner);
+  await runner.whenIdle();
+  assert.deepEqual(viewChat(film, runner).comments.map(({ state }) => state), ["done", "open"]);
+});
+
 test("a comment without a change stays open, a done one can be opened again, and a new conversation keeps them all", async (t) => {
   const { film, runner } = await desk(t);
   const states = () => viewChat(film, runner).comments.map(({ state }) => state);
