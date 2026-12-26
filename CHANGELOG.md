@@ -9,6 +9,8 @@ This file is generated from Conventional Commit titles by `git-cliff`; do not ed
 
 ### Features
 
+- **channels**: The closing request, the speed and the quick pace only where a channel asks for them (#503)
+- **toolbox**: Tie styles, music and effects to their cards, and gather look-alikes into families (#511)
 - **vision**: Ask the owner what a new film should be before anything is planned (#495)
 - **studio**: Cut on the beat of the music, off by default (#482)
 - **toolbox**: List every creative tool from the code that defines it (#492)
@@ -130,6 +132,7 @@ This file is generated from Conventional Commit titles by `git-cliff`; do not ed
 
 ### Bug Fixes
 
+- **export**: A film that plays your own pinned clip can be exported (#518)
 - **narration**: Reject a narration with a missing, cut-off or repeated line (#501)
 - **store**: Never let one writer silently erase another's edit of a film (#497)
 - **tests**: Give the caption width parity test a fresh module on every Node (#486)
@@ -306,6 +309,9 @@ This file is generated from Conventional Commit titles by `git-cliff`; do not ed
 
 ### Maintenance
 
+- **cleanup**: Remove verified dead code, barrel re-exports, and pass-through wrappers (#489)
+- Remove Jev client, vision judge, and eval:visuals (#499)
+- Remove unused options, unread values and checks that cannot fire (#510)
 - Remove dead code, unused options and values nobody reads (#504)
 - Remove dead code and unused barrel re-exports (#480)
 - Remove restating comments verified as junk (#478)
@@ -323,6 +329,7 @@ This file is generated from Conventional Commit titles by `git-cliff`; do not ed
 
 ### Other Changes
 
+- Remove the retired Gemini 3.8 reviewer and its score requirements (#506)
 - One export gate every canvas and Cinema film must pass (#437)
 - Add Voice Booth script decks and automatic speech trimming (#432)
 - Add opt-in Cinema direction, package-local scenes and independent reels (#427)
