@@ -63,9 +63,6 @@ export interface VoiceoverConfig {
   spineFile?: string;
 }
 
-/** A word as whisper heard it (the shared TimedWord). */
-export type HeardWord = TimedWord;
-
 /**
  * Scene-film narration defaults. Pace and line gap are the house pace (src/dl/pacingProfile.ts): Kokoro spoke
  * scene films at speed 1 and left 420 ms between lines before the 2026-11-21 decision, and both scale by the
@@ -138,7 +135,7 @@ function appendTailHandle(wavPath: string, tailMs: number): void {
 const WHISPER_TIMEOUT_MS = 4 * 60 * 60_000;
 
 // Transcribes each [start, end] range of a wav with local whisper, one word list per range.
-function whisperWords(wavPath: string, ranges: Array<[number, number]>): HeardWord[][] {
+function whisperWords(wavPath: string, ranges: Array<[number, number]>): TimedWord[][] {
   const rangesFile = `${wavPath}.ranges.json`;
   const out = `${wavPath}.words.json`;
   fs.writeFileSync(rangesFile, JSON.stringify(ranges));
@@ -157,7 +154,7 @@ function whisperWords(wavPath: string, ranges: Array<[number, number]>): HeardWo
       const errorMsg = run.error ? ` Spawn error: ${run.error.message}` : "";
       throw new Error(`whisper failed: ${run.stderr || ""}${errorMsg}`);
     }
-    return JSON.parse(fs.readFileSync(out, "utf8")) as HeardWord[][];
+    return JSON.parse(fs.readFileSync(out, "utf8")) as TimedWord[][];
   } finally {
     fs.rmSync(out, { force: true });
     fs.rmSync(rangesFile, { force: true });
@@ -170,7 +167,7 @@ function whisperWords(wavPath: string, ranges: Array<[number, number]>): HeardWo
  */
 export function alignWords(
   scripted: string[],
-  heard: HeardWord[],
+  heard: TimedWord[],
   fallbackStart: number,
   fallbackEnd: number,
 ): Array<{ startSec: number; endSec: number }> {
@@ -257,7 +254,7 @@ export async function produceVoiceover(config: VoiceoverConfig): Promise<Voiceov
   // spans sum to the length of the wav.
   const shotDurations = result.shotDurations.map((d, i) => (i === result.shotDurations.length - 1 ? d + tailSec : d));
 
-  let heardByLine: HeardWord[][] | null = null;
+  let heardByLine: TimedWord[][] | null = null;
   if (alignment === "whisper") {
     // Each line is transcribed on its own clip, padded a little either side.
     let probe = 0;
