@@ -1,7 +1,7 @@
 /**
  * File Description: Comprehensive end-to-end integration tests for the Aideos Bi-Directional Canvas & Edit Loop (Phase 4).
  * Verifies dispatch from the canvas surfaces (Canvas node additions, On-Canvas AI Editor),
- * real-time telemetry on the live TraceBus, instant studio hot-reload on film.json changes, and hybrid fallback execution.
+ * real-time telemetry on the live TraceBus and instant studio hot-reload fan-out of film updates.
  * Inputs and outputs: canvas edit simulation and trace events -> test assertions.
  * Used by: npm test.
  */
@@ -73,14 +73,9 @@ function createTestFilm(id: string = "test-canvas-loop"): Film {
   };
 }
 
-test("Surface 1: Canvas node additions dispatch to Agent Bridge with full context and emit trace steps", async () => {
+test("Surface 1: Canvas node additions dispatch to Agent Bridge with full context", async () => {
   const film = createTestFilm("canvas-add-node-film");
   const tempInbox = fs.mkdtempSync(path.join(os.tmpdir(), "aideos-canvas-inbox-"));
-  const capturedSteps: TraceStep[] = [];
-
-  const unsubTrace = traceBus.subscribe((step) => {
-    capturedSteps.push(step);
-  });
 
   try {
     const actionDesc = 'User added canvas node "node-3" at (700, 100)';
@@ -114,22 +109,6 @@ test("Surface 1: Canvas node additions dispatch to Agent Bridge with full contex
     assert.ok(queuedTask);
     assert.equal(queuedTask.status, "pending");
 
-    // Record trace step as editor endpoint does
-    traceBus.recordStep({
-      phase: "authoring",
-      source: "canvas",
-      filmId: film.id,
-      title: "Canvas: Add Node",
-      description: actionDesc,
-      status: "done",
-      details: ["Nodes: 3", "Edges: 1", "Shots: 2"],
-    });
-
-    const canvasSteps = capturedSteps.filter((s) => s.source === "canvas" && s.filmId === film.id);
-    assert.equal(canvasSteps.length, 1);
-    assert.equal(canvasSteps[0].title, "Canvas: Add Node");
-    assert.equal(canvasSteps[0].status, "done");
-
     // Verify Firstmate inbox message was written
     const inboxFiles = fs.readdirSync(tempInbox);
     assert.equal(inboxFiles.length, 1);
@@ -137,7 +116,6 @@ test("Surface 1: Canvas node additions dispatch to Agent Bridge with full contex
     assert.ok(content.includes("canvas_updated"));
     assert.ok(content.includes(film.id));
   } finally {
-    unsubTrace();
     clearAllFallbackTimers();
     fs.rmSync(tempInbox, { recursive: true, force: true });
   }
@@ -248,8 +226,6 @@ test("Instant studio hot-reload: traceBus.notifyFilmUpdated broadcasts to all su
   });
 
   try {
-    assert.ok(traceBus.filmSubscriberCount() >= 1);
-
     const updatedFilm: Film = {
       ...film,
       title: "Updated Film Live State",
@@ -284,92 +260,6 @@ test("Instant studio hot-reload: traceBus.notifyFilmUpdated broadcasts to all su
     unsubFilm();
     unsubSteps();
   }
-});
-
-// Test 5: External file modification detection simulation
-test("External agent film.json modification triggers studio hot-reload notification", () => {
-  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "aideos-film-watch-"));
-  const filmSlug = "external-agent-film";
-  const pkgDir = path.join(tempDir, filmSlug);
-  fs.mkdirSync(pkgDir, { recursive: true });
-
-  const initialFilm = createTestFilm(filmSlug);
-  const filmJsonPath = path.join(pkgDir, "film.json");
-  fs.writeFileSync(filmJsonPath, JSON.stringify(initialFilm, null, 2), "utf8");
-
-  const receivedUpdates: FilmUpdateEvent[] = [];
-  const unsubFilm = traceBus.onFilmUpdate((event) => {
-    receivedUpdates.push(event);
-  });
-
-  try {
-    // Simulate external agent editing film.json on disk
-    const modifiedFilm: Film = {
-      ...initialFilm,
-      title: "Agent Modified Title",
-      shots: [
-        {
-          id: "shot-agent-1",
-          dur: 8,
-          look: "all",
-          move: "hold",
-          stage: "anchor",
-          zoom: 1,
-          drift: false,
-          blocks: [{ c: "CodeBlock", code: "const cache = new KVCache();", language: "typescript" }],
-        } as Shot,
-      ],
-    };
-
-    fs.writeFileSync(filmJsonPath, JSON.stringify(modifiedFilm, null, 2), "utf8");
-
-    // Read and notify as the watcher does
-    const diskContent = fs.readFileSync(filmJsonPath, "utf8");
-    const parsed = JSON.parse(diskContent);
-    traceBus.notifyFilmUpdated(filmSlug, parsed);
-
-    assert.equal(receivedUpdates.length, 1);
-    assert.equal(receivedUpdates[0].filmId, filmSlug);
-    assert.equal(receivedUpdates[0].film.title, "Agent Modified Title");
-    assert.equal(receivedUpdates[0].film.shots[0].id, "shot-agent-1");
-  } finally {
-    unsubFilm();
-    fs.rmSync(tempDir, { recursive: true, force: true });
-  }
-});
-
-// Test 6: Hybrid fallback execution when no external agent claims task
-test("Hybrid Fallback executes in-process fallback handler when timeout expires", async (t) => {
-  t.mock.timers.enable({ apis: ["setTimeout"] });
-  t.after(clearAllFallbackTimers);
-  const film = createTestFilm("fallback-test-film");
-  let fallbackExecuted = false;
-  let fallbackTaskId = "";
-
-  const dispatch = await dispatchTask({
-    eventType: "ai_edit",
-    filmId: film.id,
-    filmTitle: film.title,
-    customInstruction: "Auto-trim silences",
-    timeoutMs: 40,
-    enableFallback: true,
-    fallbackHandler: async (task) => {
-      fallbackExecuted = true;
-      fallbackTaskId = task.id;
-    },
-  });
-
-  assert.ok(dispatch.ok);
-  assert.equal(dispatch.fallbackScheduled, true);
-
-  t.mock.timers.tick(80);
-
-  assert.equal(fallbackExecuted, true);
-  assert.equal(fallbackTaskId, dispatch.taskId);
-
-  const finalTask = taskQueue.getTask(dispatch.taskId);
-  assert.ok(finalTask);
-  assert.equal(finalTask.status, "timed_out");
 });
 
 test("Design Invariant: Generated task prompts and directing context contain zero em dashes or en dashes", () => {

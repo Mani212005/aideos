@@ -247,7 +247,6 @@ fn make_paint(
                 paint.set_shader(super::chrome_dither(
                     shader,
                     &canvas.local_to_device_as_3x3(),
-                    (0.0, 0.0),
                 ));
             } else {
                 paint.set_shader(shader);

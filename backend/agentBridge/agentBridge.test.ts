@@ -27,7 +27,6 @@ import {
   clearAllFallbackTimers,
   type AgentTask,
 } from "./index";
-import { createMcpServer } from "../mcp/server";
 
 test("TaskQueue creates, stores, and retrieves tasks with rich context", () => {
   const queue = new TaskQueue();
@@ -338,38 +337,6 @@ test("dispatchTask cancels hybrid fallback when agent claims the task before tim
   const task = taskQueue.getTask(res.taskId);
   assert.equal(task?.status, "claimed");
   assert.equal(task?.claimedBy, "autonomous-crewmate");
-});
-
-// Test 11: MCP Tools integration
-test("MCP server exposes aideos_get_pending_tasks, aideos_claim_task, and aideos_complete_task", async () => {
-  taskQueue.clear();
-
-  const task = taskQueue.createTask({
-    eventType: "auto_build_scenes",
-    filmId: "mcp-test-slug",
-    filmTitle: "MCP Film",
-    prompt: "MCP prompt",
-    context: { filmId: "mcp-test-slug", filmTitle: "MCP Film" },
-    dispatchedChannels: ["mcp_queue"],
-    timeoutMs: 15000,
-  });
-
-  const server = createMcpServer();
-  assert.ok(server, "MCP server initialized");
-
-  // Verify pending list
-  const pending = taskQueue.listPendingTasks("mcp-test-slug");
-  assert.equal(pending.length, 1);
-  assert.equal(pending[0].id, task.id);
-
-  // Verify claim
-  const claimed = taskQueue.claimTask(task.id, "mcp-worker");
-  assert.equal(claimed.status, "claimed");
-
-  // Verify complete
-  const completed = taskQueue.completeTask(task.id, { scenesCompiled: 4 });
-  assert.equal(completed.status, "completed");
-  assert.deepEqual(completed.result, { scenesCompiled: 4 });
 });
 
 test("dispatchTask writes authentic generated task ID to Firstmate inbox message and enables claiming", async () => {

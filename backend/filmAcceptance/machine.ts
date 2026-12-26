@@ -42,8 +42,6 @@ export interface JudgeDraw {
   passed: boolean;
   /** Names the review this draw belongs to (for example "round-3"), set when a review may hold more than one draw. */
   reviewKey?: string;
-  /** 1 for the first draw of a review, 2 for the one extra draw the verdict policy allows. */
-  drawNumber?: number;
   /** Set on the last draw of a two-draw review: the combined score (the mean of its draw scores) that `passed` and `verdict` were decided on. */
   combinedScore?: number;
   at: string;

@@ -140,13 +140,12 @@ export function probeFrameTimes(file: string): FrameTimes {
   if (timeBase.length !== 2 || !(timeBase[0] > 0) || !(timeBase[1] > 0)) throw new Error(`${file} has no time base`);
   const packets = run(["-show_entries", "packet=pts"]).packets ?? [];
   if (packets.length === 0 || packets.some((p) => typeof p.pts !== "number")) throw new Error(`${file} has frames with no presentation time`);
-  const tag = (key: string) => (typeof stream[key] === "string" ? (stream[key] as string) : "unknown");
   return {
     width: Number(stream.width),
     height: Number(stream.height),
-    pixFmt: tag("pix_fmt"),
-    colorRange: tag("color_range"),
-    colorSpace: tag("color_space"),
+    pixFmt: tagOf(stream, "pix_fmt"),
+    colorRange: tagOf(stream, "color_range"),
+    colorSpace: tagOf(stream, "color_space"),
     timeBase: [timeBase[0], timeBase[1]],
     pts: packets.map((p) => p.pts as number).sort((a, b) => a - b),
     sound: (run(["-show_entries", "stream=index"], "a").streams ?? []).length > 0,

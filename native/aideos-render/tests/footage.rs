@@ -281,7 +281,7 @@ fn a_clip_the_renderer_does_not_draw_exactly_is_refused_with_the_reason() {
         refused(&plain, &wrong_count).contains("frames"),
         "a frame count other than the file's is refused"
     );
-    let mut wrong_color = asset.clone();
+    let mut wrong_color = asset;
     wrong_color.color = MODES[1];
     assert!(
         refused(&plain, &wrong_color).contains("colour conversion"),

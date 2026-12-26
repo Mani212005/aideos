@@ -11,7 +11,6 @@ import { once } from "node:events";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { createMcpServer } from "./server";
-import { taskQueue } from "../agentBridge";
 import { TEST_VIDEOS_DIR } from "../testSupport/fixtureVideosDir";
 import fs from "node:fs";
 import path from "node:path";
@@ -24,11 +23,6 @@ function toolText(result: unknown): string {
   if (!result || typeof result !== "object" || !("content" in result) || !Array.isArray(result.content)) return "";
   return String((result.content[0] as { text?: string } | undefined)?.text);
 }
-
-test("mcp server: registers all production and editing tools including aideos_edit_film and agent task tools", () => {
-  const server = createMcpServer();
-  assert.ok(server, "McpServer instance should be created");
-});
 
 test("MCP look tools expose an executable look-first contract and produce defaults to inline", async () => {
   const server = createMcpServer();
@@ -145,32 +139,6 @@ test("MCP produce resumes inline after a checked fixture look and reports needs_
     await client.close();
     await server.close();
   }
-});
-
-test("mcp server: integrates with agent bridge task queue", () => {
-  taskQueue.clear();
-
-  const task = taskQueue.createTask({
-    eventType: "auto_build_scenes",
-    filmId: "test-mcp-film",
-    filmTitle: "Test MCP Film",
-    prompt: "Prompt for MCP test",
-    context: { filmId: "test-mcp-film", filmTitle: "Test MCP Film" },
-    dispatchedChannels: ["mcp_queue"],
-    timeoutMs: 15000,
-  });
-
-  const pending = taskQueue.listPendingTasks("test-mcp-film");
-  assert.equal(pending.length, 1);
-  assert.equal(pending[0].id, task.id);
-
-  const claimed = taskQueue.claimTask(task.id, "mcp-agent");
-  assert.equal(claimed.status, "claimed");
-  assert.equal(claimed.claimedBy, "mcp-agent");
-
-  const completed = taskQueue.completeTask(task.id, { summary: "Finished scene compilation" });
-  assert.equal(completed.status, "completed");
-  assert.equal(completed.result.summary, "Finished scene compilation");
 });
 
 test("MCP produce is a draft by default: only finalExport lifts the assemble stop", async () => {

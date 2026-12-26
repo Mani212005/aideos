@@ -37,19 +37,7 @@ export function addLayer(
   targetNumber?: number
 ): { film: LayeredFilm; actions: UpdateAction[]; transactionId: string; newLayerId: string } {
   const newLayers = JSON.parse(JSON.stringify(film.layers)) as Layer[];
-  const existingNumbers = new Set(newLayers.map((l) => l.number));
-
-  let layerNum = Math.min(100, targetNumber ?? Math.max(0, ...newLayers.map((l) => l.number)) + 10);
-  while (existingNumbers.has(layerNum) && layerNum < 100) {
-    layerNum += 1;
-  }
-  // When the top of the range is taken, fall back to the first free slot from the bottom.
-  while (existingNumbers.has(layerNum) && layerNum > 0) {
-    layerNum -= 1;
-  }
-  if (existingNumbers.has(layerNum)) {
-    throw new Error("Cannot add another layer: all 101 z-order slots are in use");
-  }
+  const layerNum = freeLayerNumber(newLayers, Math.min(100, targetNumber ?? Math.max(0, ...newLayers.map((l) => l.number)) + 10));
 
   const slug = label.toLowerCase().replace(/[^a-z0-9-]/g, "-").slice(0, 16);
   const newLayerId = uniqueSuffixedId(`layer-${slug}`, newLayers.map((l) => l.id));

@@ -65,7 +65,7 @@ export interface TtsBackend {
 }
 
 /** Names the pipeline understands for AIDEOS_TTS and --tts. */
-export type TtsBackendName = "vcd" | "kokoro" | "google" | "say" | "tone";
+export type TtsBackendName = "vcd" | "kokoro" | "say" | "tone";
 
 /**
  * Decodes any audio file ffmpeg understands into mono Float32 PCM at PCM_SAMPLE_RATE.
@@ -257,32 +257,6 @@ async function createKokoroBackend(voice: string, speed: number): Promise<TtsBac
   };
 }
 
-/** Google Cloud Text-to-Speech, used only when credentials are configured and requested. */
-async function createGoogleBackend(voiceName: string): Promise<TtsBackend> {
-  const { TextToSpeechClient } = await import("@google-cloud/text-to-speech");
-  const apiKey = environment.GOOGLE_API_KEY;
-  const client = new TextToSpeechClient(apiKey ? { apiKey } : undefined);
-
-  return {
-    name: `google:${voiceName}`,
-    voice: voiceName,
-    maxChars: 800,
-    async synthesize(text: string): Promise<Float32Array> {
-      const [response] = await client.synthesizeSpeech({
-        input: { text },
-        voice: { languageCode: "en-US", name: voiceName },
-        audioConfig: { audioEncoding: "LINEAR16", sampleRateHertz: PCM_SAMPLE_RATE },
-      });
-      if (!response.audioContent) {
-        throw new Error("Google Cloud TTS returned no audio content");
-      }
-      return synthesizeViaFile(async (out) => {
-        await fs.writeFile(out, response.audioContent as Buffer);
-      });
-    },
-  };
-}
-
 /** macOS `say`, the offline fallback when Kokoro's model cannot be fetched. */
 function createSayBackend(voice: string): TtsBackend {
   return {
@@ -373,7 +347,7 @@ export async function createVcdBackend(options?: {
 /**
  * Picks a synthesis backend. Defaults to "vcd" (My voice, the owner's local cloned voice).
  * When the owner's voice is requested or selected by default and vcd is not reachable, it fails
- * plainly rather than silently swapping to another voice. Pass --tts kokoro, google, say, or tone
+ * plainly rather than silently swapping to another voice. Pass --tts kokoro, say, or tone
  * (or set AIDEOS_TTS) to explicitly pick another voice.
  */
 export async function createTtsBackend(options?: {
@@ -397,7 +371,6 @@ export async function createTtsBackend(options?: {
 
   if (requested === "tone") return createToneBackend();
   if (requested === "say") return createSayBackend(voice === "af_heart" ? "Samantha" : voice);
-  if (requested === "google") return createGoogleBackend(voice === "af_heart" ? "en-US-Journey-F" : voice);
   if (requested === "kokoro") return createKokoroBackend(voice, speed);
 
   const studioVoice = explicitVoice && isVcdStudioVoice(explicitVoice) ? explicitVoice : undefined;
@@ -416,6 +389,6 @@ export async function createTtsBackend(options?: {
   }
 
   throw new Error(
-    `[tts] Unknown speech backend "${String(requested)}". Use vcd (My voice), kokoro, google, say, or tone.`,
+    `[tts] Unknown speech backend "${String(requested)}". Use vcd (My voice), kokoro, say, or tone.`,
   );
 }

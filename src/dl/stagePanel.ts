@@ -47,10 +47,6 @@ export interface StagePanel {
   contentIn: number;
   /** The frame the panel's blocks start their own entrances on. */
   contentStart: number;
-  /** A cut (a `cut` move, the film's first shot or a `frame` stage): the panel is drawn still, at its target box. */
-  isCut: boolean;
-  /** The shot holds a full-screen hero, so the panel is the whole frame with no chrome. */
-  hasHero: boolean;
 }
 
 /** Whether a shot holds a full-screen hero plate (an AnalogyInset with `fullScreenHero`), which makes its panel the whole frame. */
@@ -112,5 +108,5 @@ export function stagePanelAt(film: Film, timeline: TimedShot[], t: TimedShot, fr
   const fadeTo = t.from + openFrames;
   const contentIn = still ? 1 : Math.max(0, Math.min(1, (frame - fadeFrom) / (fadeTo - fadeFrom)));
   const contentStart = still ? t.from : t.from + Math.round(openFrames * CONTENT_FADE_START);
-  return { rect, opacity, contentIn, contentStart, isCut, hasHero };
+  return { rect, opacity, contentIn, contentStart };
 }

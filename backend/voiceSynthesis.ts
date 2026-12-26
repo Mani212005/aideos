@@ -5,7 +5,7 @@
  *
  * A vcd studio voice (My voice) goes only to the local vcd service and never falls through to
  * another provider. Other voices try providers in order: local Kokoro (for kokoro-* voices when
- * host memory fits), Deepgram Aura and Google Cloud TTS (for non-macos-* voices), and macOS `say`
+ * host memory fits), Deepgram Aura (for non-macos-* voices), and macOS `say`
  * on darwin. Returns one mono 16-bit WAV, or throws a VoiceSynthesisError naming why every
  * attempted or skipped provider did not produce audio.
  *
@@ -50,12 +50,9 @@ export const STUDIO_KOKORO_SPEED = 1;
 /** The Deepgram Aura model used when the requested voice is not an Aura voice. */
 const DEEPGRAM_FALLBACK_MODEL = "aura-helios-en";
 
-/** The Google Cloud TTS voice every Google request speaks with. */
-const GOOGLE_VOICE_NAME = "en-US-Journey-D";
-
 /** One provider's outcome when it did not produce audio. */
 export interface ProviderAttempt {
-  provider: "vcd" | "kokoro" | "deepgram" | "google" | "say";
+  provider: "vcd" | "kokoro" | "deepgram" | "say";
   reason: string;
 }
 
@@ -105,8 +102,7 @@ export interface SynthesisRequest {
   /** Kokoro pace multiplier; defaults to STUDIO_KOKORO_SPEED. */
   kokoroSpeed?: number;
   deepgramKey?: string;
-  googleKey?: string;
-  /** Time budget (ms) for each network provider attempt (vcd, Deepgram, Google); a stalled one fails over instead of hanging. */
+  /** Time budget (ms) for each network provider attempt (vcd, Deepgram); a stalled one fails over instead of hanging. */
   timeoutMs?: number;
   /** Splits text into provider-sized chunks. */
   chunk: (text: string, maxChars: number) => string[];
@@ -199,8 +195,6 @@ export function spokenVoiceKey(
       return `kokoro-${voice.replace(/^kokoro-/, "")}|speed=${kokoroSpeed}|chars=${KOKORO_MAX_CHARS}`;
     case "deepgram":
       return deepgramModel(voice);
-    case "google":
-      return `google-${GOOGLE_VOICE_NAME}`;
     case "say":
       return `macos-${macVoiceFor(voice).toLowerCase()}`;
   }
@@ -268,37 +262,6 @@ async function synthesizeDeepgram(req: SynthesisRequest, deps: SynthesisDeps): P
     );
     if (!res.ok) throw new Error(`HTTP ${res.status} ${(await readWithin(deadline, "Deepgram speech request", () => res.text(), HTTP_DEADLINES.speechRequestMs)).slice(0, 200)}`);
     parts.push(Buffer.from(await readWithin(deadline, "Deepgram speech request", () => res.arrayBuffer(), HTTP_DEADLINES.speechRequestMs)));
-  }
-  if (parts.length === 0) throw new Error("no text to synthesize");
-  return { pcm: Buffer.concat(parts), sampleRate: 24000 };
-}
-
-/** Google Cloud TTS over REST with an API key, one request per chunk (limit 5000 bytes). */
-async function synthesizeGoogle(req: SynthesisRequest, deps: SynthesisDeps): Promise<PcmAudio> {
-  const url = `https://texttospeech.googleapis.com/v1/text:synthesize?key=${encodeURIComponent(req.googleKey ?? "")}`;
-  const deadline = startDeadline(req.timeoutMs ?? HTTP_DEADLINES.speechProviderMs, deps.now);
-  const parts: Buffer[] = [];
-  for (const piece of req.chunk(req.text, 800)) {
-    if (!piece.trim()) continue;
-    const res = await fetchWithin(
-      deadline,
-      deps.fetch,
-      url,
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          input: { text: piece },
-          voice: { languageCode: "en-US", name: GOOGLE_VOICE_NAME },
-          audioConfig: { audioEncoding: "LINEAR16", sampleRateHertz: 24000 },
-        }),
-      },
-      { what: "Google speech request", capMs: HTTP_DEADLINES.speechRequestMs },
-    );
-    if (!res.ok) throw new Error(`HTTP ${res.status} ${(await readWithin(deadline, "Google speech request", () => res.text(), HTTP_DEADLINES.speechRequestMs)).slice(0, 200)}`);
-    const json = await readWithin(deadline, "Google speech request", () => res.json() as Promise<{ audioContent?: string }>, HTTP_DEADLINES.speechRequestMs);
-    if (!json.audioContent) throw new Error("response had no audioContent");
-    parts.push(wavDataChunk(Buffer.from(json.audioContent, "base64")));
   }
   if (parts.length === 0) throw new Error("no text to synthesize");
   return { pcm: Buffer.concat(parts), sampleRate: 24000 };
@@ -437,12 +400,6 @@ export async function synthesizeVoiceover(
       if (done) return done;
     } else {
       attempts.push({ provider: "deepgram", reason: "skipped: DEEPGRAM_API_KEY is not set" });
-    }
-    if (req.googleKey) {
-      const done = await tryPcm("google", () => synthesizeGoogle(req, deps));
-      if (done) return done;
-    } else {
-      attempts.push({ provider: "google", reason: "skipped: GOOGLE_API_KEY is not set" });
     }
   }
 

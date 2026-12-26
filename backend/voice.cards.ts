@@ -24,12 +24,6 @@ export const VOICE_CARDS = {
     goodFor: "a second character, a neutral narrator, drafts", notFor: "the owner's personal channel",
     use: "--tts kokoro --voice <id>", reach: "by-hand", limits: OTHER_VOICE,
   },
-  google: {
-    id: "voice/google", name: "Google voices",
-    does: "Warm commercial narrator voices from Google's service.",
-    goodFor: "a distinct narrator for one channel", notFor: "offline work",
-    use: "--tts google --voice <id>", reach: "by-hand", limits: `Needs a Google key. ${OTHER_VOICE}`,
-  },
   say: {
     id: "voice/robot", name: "Computer voice",
     does: "The Mac's plain robotic voice.",

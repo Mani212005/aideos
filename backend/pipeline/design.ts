@@ -196,14 +196,10 @@ export interface FootageRequest {
   seconds: number;
 }
 
-/** What the design stage produces: the film plus the footage jobs it asks for. */
+/** What the design compile produces: the film, its footage jobs, and each visual choice. */
 export interface DesignResult {
   film: Film;
   footage: FootageRequest[];
-}
-
-/** What the async design compile produces: the film, its footage jobs, and each visual choice. */
-export interface AsyncDesignResult extends DesignResult {
   shotVisuals: Map<string, ShotVisualResult>;
   /** For every beat given a chart, whether its data was authored or why it was refused. */
   deviceReports: Map<string, DeviceReport>;
@@ -371,7 +367,7 @@ export async function compileFilmFromScreenplayAsync(
   narration: SegmentAudioInfo[],
   shotDurations: number[],
   options: DesignOptions,
-): Promise<AsyncDesignResult> {
+): Promise<DesignResult> {
   const sections = parseClaudeScript(script);
   const voiceOff = options.production?.voice === "off";
   const beats = flattenScreenplay(sections, voiceOff);
@@ -441,8 +437,6 @@ export async function compileFilmFromScreenplayAsync(
         id: section.id || `section-${i + 1}`,
         label: fitText(section.title || `Part ${i + 1}`, 28),
         sub: firstBeat?.onscreen[0] ? fitText(firstBeat.onscreen[0], 34) : undefined,
-        chapterIndex: chapterIndexBySection.get(sectionIndex) ?? 0,
-        relationship: "sequential" as const,
       };
     });
     if (concepts.length === 1) {
@@ -450,8 +444,6 @@ export async function compileFilmFromScreenplayAsync(
         id: "summary-node",
         label: "Summary",
         sub: "Key Takeaways",
-        chapterIndex: 0,
-        relationship: "sequential" as const,
       });
     }
     usedSections.forEach((sIdx, i) => nodeIdBySection.set(sIdx, concepts[i].id));
@@ -466,8 +458,6 @@ export async function compileFilmFromScreenplayAsync(
         id: `node-${n + 1}`,
         label: fitText(section?.title || `Node ${n + 1}`, 28),
         sub: firstBeat?.onscreen[0] ? fitText(firstBeat.onscreen[0], 34) : undefined,
-        chapterIndex: chapterIndexBySection.get(sIdx) ?? 0,
-        relationship: "sequential" as const,
       });
     }
     usedSections.forEach((sIdx, i) => {

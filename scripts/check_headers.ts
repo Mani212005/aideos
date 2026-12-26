@@ -41,55 +41,22 @@ export function extractFirstComment(content: string): FirstCommentResult {
     return { ok: false, reason: "file is empty" };
   }
   const first = lines[idx].trim();
-  if (first.startsWith("/**") || first.startsWith("/*")) {
+  // A delimited comment runs to the line holding its closing token, or to the end of the file when it never closes.
+  const delimited = ([["/*", "*/"], ["<!--", "-->"]] as const).find(([open]) => first.startsWith(open));
+  if (delimited) {
     const commentLines: string[] = [];
     while (idx < lines.length) {
       commentLines.push(lines[idx]);
-      if (lines[idx].includes("*/")) break;
+      if (lines[idx].includes(delimited[1])) break;
       idx++;
     }
     return { ok: true, comment: commentLines.join("\n") };
   }
-  if (first.startsWith("<!--")) {
+  // A run of line comments, blank lines between them included, ends at the first line of code.
+  const prefix = ["//", "#"].find((start) => first.startsWith(start));
+  if (prefix) {
     const commentLines: string[] = [];
-    while (idx < lines.length) {
-      commentLines.push(lines[idx]);
-      if (lines[idx].includes("-->")) break;
-      idx++;
-    }
-    return { ok: true, comment: commentLines.join("\n") };
-  }
-  if (first.startsWith("//")) {
-    const commentLines: string[] = [];
-    while (
-      idx < lines.length &&
-      (lines[idx].trim().startsWith("//") || lines[idx].trim() === "")
-    ) {
-      if (
-        lines[idx].trim() === "" &&
-        commentLines.length > 0 &&
-        !lines.slice(idx).some((l) => l.trim().startsWith("//"))
-      ) {
-        break;
-      }
-      commentLines.push(lines[idx]);
-      idx++;
-    }
-    return { ok: true, comment: commentLines.join("\n") };
-  }
-  if (first.startsWith("#")) {
-    const commentLines: string[] = [];
-    while (
-      idx < lines.length &&
-      (lines[idx].trim().startsWith("#") || lines[idx].trim() === "")
-    ) {
-      if (
-        lines[idx].trim() === "" &&
-        commentLines.length > 0 &&
-        !lines.slice(idx).some((l) => l.trim().startsWith("#"))
-      ) {
-        break;
-      }
+    while (idx < lines.length && (lines[idx].trim().startsWith(prefix) || lines[idx].trim() === "")) {
       commentLines.push(lines[idx]);
       idx++;
     }

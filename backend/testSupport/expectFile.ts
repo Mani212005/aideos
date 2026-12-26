@@ -11,12 +11,15 @@ import path from "node:path";
 /** Root folder of the committed expected outputs. */
 export const EXPECT_DIR = path.resolve(__dirname, "../../test_fixtures/expect");
 
-// Renders a JSON value with two-space indent, keeping any object or array whose compact form fits `width` on one line.
-export function formatForReview(value: unknown, width = 130): string {
+/** Line width the committed expected files are wrapped at; another width would rewrite all of them. */
+const REVIEW_WIDTH = 130;
+
+// Renders a JSON value with two-space indent, keeping any object or array whose compact form fits REVIEW_WIDTH on one line.
+export function formatForReview(value: unknown): string {
   const render = (node: unknown, indent: string): string => {
     const compact = JSON.stringify(node);
     if (compact === undefined) throw new Error("formatForReview cannot render undefined");
-    if (node === null || typeof node !== "object" || compact.length + indent.length <= width) return compact;
+    if (node === null || typeof node !== "object" || compact.length + indent.length <= REVIEW_WIDTH) return compact;
     const inner = `${indent}  `;
     if (Array.isArray(node)) return `[\n${node.map((item) => `${inner}${render(item, inner)}`).join(",\n")}\n${indent}]`;
     const entries = Object.entries(node as Record<string, unknown>).filter(([, v]) => v !== undefined);

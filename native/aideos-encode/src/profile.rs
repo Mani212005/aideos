@@ -28,14 +28,6 @@ impl Profile {
         }
     }
 
-    /// The policy values, identical for every profile today.
-    pub fn policy(self) -> Policy {
-        Policy {
-            crf: 16,
-            audio_bitrate: 320_000,
-        }
-    }
-
     /// True when the profile allows a hardware encoder (the plan's decision: x264 for final export, hardware for drafts and review renders).
     pub fn allows_hardware(self) -> bool {
         !matches!(self, Profile::Final)
@@ -60,14 +52,13 @@ impl fmt::Display for Profile {
     }
 }
 
-/// The shared output policy: H.264, yuv420p, limited range, BT.709 tags, AAC.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
-pub struct Policy {
-    /// x264 constant rate factor.
-    pub crf: u32,
-    /// AAC bit rate in bits per second.
-    pub audio_bitrate: u32,
-}
+// The shared output policy, the same for every profile: H.264, yuv420p, limited range, BT.709 tags, AAC.
+
+/// x264 constant rate factor.
+pub const X264_CRF: u32 = 16;
+
+/// AAC bit rate in bits per second.
+pub const AUDIO_BITRATE: u32 = 320_000;
 
 /// Constant quantizer the VAAPI encoder uses (the value the plan measured: SSIM 0.9977 against 0.9987 for x264).
 pub const VAAPI_QP: u32 = 18;
@@ -92,11 +83,6 @@ impl Backend {
             Backend::Vaapi => "h264_vaapi",
             Backend::VideoToolbox => "h264_videotoolbox",
         }
-    }
-
-    /// True for the hardware encoders.
-    pub fn is_hardware(self) -> bool {
-        !matches!(self, Backend::Software)
     }
 
     /// The hardware encoder worth trying on this operating system, if any.

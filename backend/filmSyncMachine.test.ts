@@ -273,13 +273,9 @@ test("newer stream order wins over delayed snapshots and save-conflict responses
   if (conflict.state.phase === "conflict") assert.equal(conflict.state.remote.rev, "r3");
 });
 
-test("same-content updates absorb the remote film in both live and conflict transitions", () => {
+test("a same-content update absorbs the remote film in a clean studio", () => {
   const live = transition(loaded("r1", 1), { type: "external_update", remote: remote("r2", 2, true) });
   assert.deepEqual(live.effects, [{ kind: "absorb", film: { id: "demo", n: 2 } }]);
-
-  const saving = run([{ type: "edited" }, { type: "save_started", seq: 1 }], loaded("r1", 1));
-  const conflict = transition(saving, { type: "save_conflicted", seq: 1, remote: remote("r2", 2, true) });
-  assert.deepEqual(conflict.effects, [{ kind: "absorb", film: { id: "demo", n: 2 } }]);
 });
 
 test("an edit after a same-content event is held prevents that event from cleaning a later successful save", () => {

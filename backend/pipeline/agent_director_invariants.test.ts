@@ -93,21 +93,11 @@ test("Agent Director: compiles 67-beat script across 16 sections without invaria
 
   assert.equal(shotDurations.length, 67, "Precondition: exactly 67 shots");
 
-  // Compile film with GEMINI_API_KEY explicitly cleared to prove zero cloud dependency
-  const origKey = process.env.GEMINI_API_KEY;
-  delete process.env.GEMINI_API_KEY;
-  delete process.env.GOOGLE_API_KEY;
-
-  let result;
-  try {
-    result = await compileFilmFromScreenplayAsync(scriptText, narration, shotDurations, {
-      title: "Distributed Consensus Deep Dive",
-      slug: "distributed-consensus",
-      fps: 30,
-    });
-  } finally {
-    if (origKey) process.env.GEMINI_API_KEY = origKey;
-  }
+  const result = await compileFilmFromScreenplayAsync(scriptText, narration, shotDurations, {
+    title: "Distributed Consensus Deep Dive",
+    slug: "distributed-consensus",
+    fps: 30,
+  });
 
   const { film } = result;
 

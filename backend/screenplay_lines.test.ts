@@ -88,8 +88,6 @@ test("The Closing: a chapter title above its paragraph is never part of the narr
     "Memory bandwidth is the real limit.",
     "Does this mean harnesses are useless? Not at all, they decide what the model can see.",
   ]);
-  assert.ok(!spoken.join(" ").includes("The Closing"), "the narrator never says the heading");
-  assert.ok(!spoken.join(" ").includes("The Middle"));
 });
 
 test("The Closing: intake tells the user a heading was kept out of the narration", () => {

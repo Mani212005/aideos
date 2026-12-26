@@ -91,18 +91,11 @@ export function HudSafeOverlay({ format, width, height, captions }: HudSafeOverl
               </span>
             ) : (
               <div className="flex h-full flex-col items-center justify-evenly py-2 text-matte-text">
-                <span className="flex h-6 w-6 items-center justify-center rounded-full" style={{ backgroundColor: "var(--nb-hud-scrim)" }}>
-                  <Heart className="h-3.5 w-3.5" />
-                </span>
-                <span className="flex h-6 w-6 items-center justify-center rounded-full" style={{ backgroundColor: "var(--nb-hud-scrim)" }}>
-                  <MessageCircle className="h-3.5 w-3.5" />
-                </span>
-                <span className="flex h-6 w-6 items-center justify-center rounded-full" style={{ backgroundColor: "var(--nb-hud-scrim)" }}>
-                  <Share2 className="h-3.5 w-3.5" />
-                </span>
-                <span className="flex h-6 w-6 items-center justify-center rounded-full" style={{ backgroundColor: "var(--nb-hud-scrim)" }}>
-                  <Repeat2 className="h-3.5 w-3.5" />
-                </span>
+                {[Heart, MessageCircle, Share2, Repeat2].map((Icon, i) => (
+                  <span key={i} className="flex h-6 w-6 items-center justify-center rounded-full" style={{ backgroundColor: "var(--nb-hud-scrim)" }}>
+                    <Icon className="h-3.5 w-3.5" />
+                  </span>
+                ))}
               </div>
             )}
           </div>

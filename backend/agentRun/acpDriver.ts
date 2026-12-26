@@ -203,9 +203,6 @@ export const acpDriver: AgentDriver = {
           onEvent({ type: "text", text: update.content.text });
           return;
         }
-        case "agent_thought_chunk":
-          if (update.content.type === "text") onEvent({ type: "thought", text: update.content.text });
-          return;
         case "tool_call":
         case "tool_call_update": {
           const title = update.title ?? toolTitles.get(update.toolCallId) ?? update.name ?? "a tool";

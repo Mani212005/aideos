@@ -24,36 +24,10 @@ fn random(seed: u32, index: u32) -> f64 {
     f64::from(x) / f64::from(u32::MAX)
 }
 
-/// Draws each particle directly from its seed and age, so seeks and shutter samples are reproducible.
-pub fn draw_particles(
-    canvas: &Canvas,
-    emitters: &[ParticleEmitter],
-    time: f64,
-) -> Result<(), RenderError> {
-    if emitters.len() > 16 {
-        return Err(RenderError::Unsupported(
-            "at most 16 particle emitters are supported".into(),
-        ));
-    }
+/// Draws each particle directly from its seed and age, so seeks and shutter samples are reproducible. The loader's
+/// schema already bounds the emitters (at most 16, count 1 to 1000, a positive lifetime and radius, finite numbers).
+pub fn draw_particles(canvas: &Canvas, emitters: &[ParticleEmitter], time: f64) {
     for e in emitters {
-        if !(1..=1000).contains(&e.count.0)
-            || !(1..=26_000_000).contains(&e.lifetime_frames.0)
-            || ![
-                e.x,
-                e.y,
-                e.velocity_x,
-                e.velocity_y,
-                e.spread,
-                e.gravity,
-                e.radius,
-            ]
-            .iter()
-            .all(|v| v.is_finite())
-            || e.spread < 0.0
-            || e.radius <= 0.0
-        {
-            return Err(RenderError::Unsupported("invalid particle emitter".into()));
-        }
         let elapsed = time - f64::from(e.start_frame.0);
         if elapsed < 0.0 {
             continue;
@@ -76,7 +50,6 @@ pub fn draw_particles(
             canvas.draw_circle((x as f32, y as f32), e.radius as f32, &paint);
         }
     }
-    Ok(())
 }
 
 /// Paints a fade or left-to-right wipe over the stage using a compiled SkSL runtime effect.
@@ -87,11 +60,6 @@ pub fn draw_transition(
     width: u32,
     height: u32,
 ) -> Result<(), RenderError> {
-    if transition.duration_frames.0 == 0 {
-        return Err(RenderError::Unsupported(
-            "transition duration must be positive".into(),
-        ));
-    }
     let mut progress = ((time - f64::from(transition.start_frame.0))
         / f64::from(transition.duration_frames.0))
     .clamp(0.0, 1.0) as f32;

@@ -76,7 +76,7 @@ Optional overrides on `aideos channel init`:
 - `--recipe <swiss-poster|obsidian-blueprint|canvas-smooth-dark>` (the default tested style recipe; it needs its lens in `allowedLenses`)
 - `--cadence <smooth-60|cinema-30|on-2s|on-3s>`
 - `--darkroom <clean|35mm-warm|watercolor-paper|noir-grain|chalk-board>`
-- `--voice-provider <vcd|kokoro|google|say|tone>`, `--voice <voiceId>`
+- `--voice-provider <vcd|kokoro|say|tone>`, `--voice <voiceId>`
 - `--pacing <kinetic-narration|multi-voice-dialogue|atmospheric-silence|music-driven>`
 - `--allow-silence-pauses`
 - `--aspect <9:16|16:9>`

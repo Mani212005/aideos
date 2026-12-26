@@ -20,7 +20,6 @@ import { readVisualChoices, type VisualChoice } from "../pipeline/visualChoices"
 import { dispatchTask } from "../agentBridge/dispatcher";
 import { readDesignStatus, type DesignBuildStatus } from "./build";
 import { writeDesignBrief } from "./brief";
-import { DEFAULT_PROJECT_ACCENT } from "../../src/projectTheme";
 
 /** One animated change, placed in the shot where it starts. */
 export interface MotionBeat {
@@ -35,15 +34,14 @@ export interface MotionBeat {
 /** Everything the studio shows about one film's design. */
 export interface DesignOverview {
   design: Film["design"] | null;
-  accent: string;
   artwork: Array<{ id: string; src: string }>;
-  look: { plan: LookPlan; markdown: string | null } | null;
+  look: { plan: LookPlan } | null;
   lookError: string | null;
   shots: Array<{ id: string; startSec: number; endSec: number; says: string; shown: string[]; motion: MotionBeat[]; choice?: VisualChoice }>;
   status: DesignBuildStatus | null;
 }
 
-// Loads the checked look plan and its human-readable companion from the film package.
+// Loads the checked look plan from the film package.
 function readLookOverview(filmId: string): { look: DesignOverview["look"]; lookError: string | null } {
   const designDir = path.join(resolvePackageDir(filmId), "design");
   const planFile = path.join(designDir, "look.json");
@@ -58,11 +56,7 @@ function readLookOverview(filmId: string): { look: DesignOverview["look"]; lookE
       }
       return { look: null, lookError: issue ? `${issue.path} ${issue.message}` : "Check the plan fields." };
     }
-    const markdownFile = path.join(designDir, "LOOK.md");
-    return {
-      look: { plan: parsed.data, markdown: fs.existsSync(markdownFile) ? fs.readFileSync(markdownFile, "utf8") : null },
-      lookError: null,
-    };
+    return { look: { plan: parsed.data }, lookError: null };
   } catch (err) {
     const cause = errorMessage(err);
     return { look: null, lookError: err instanceof SyntaxError ? `Check the JSON syntax: ${cause}` : `Could not read the plan files: ${cause}` };
@@ -113,7 +107,6 @@ export function designOverview(film: Film): DesignOverview {
   });
   return {
     design: film.design ?? null,
-    accent: film.accent ?? DEFAULT_PROJECT_ACCENT,
     artwork: (film.scene?.props ?? []).map((p) => ({ id: p.assetId, src: p.svgSource ?? p.raster?.src ?? "" })),
     ...lookResult,
     shots,

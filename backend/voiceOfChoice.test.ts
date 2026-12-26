@@ -168,11 +168,14 @@ test("Studio /api/generate-voiceover writes the voice that spoke as narration.js
   let server: Awaited<ReturnType<typeof startEditor>> | undefined;
   try {
     server = await startEditor(videosDir);
-    const response = await fetch(new URL("/api/generate-voiceover", server.url), {
-      method: "POST",
-      headers: { "content-type": "application/json", origin: new URL(server.url).origin },
-      body: JSON.stringify({ projectId: "m6-narrator", voice: "vcd-my-voice", spokenTextOverride: "First line of the story.\n\nSecond line of the story." }),
-    });
+    // Both requests send the same two lines, so the second one proves that both recordings are reused.
+    const narrate = (url: string) =>
+      fetch(new URL("/api/generate-voiceover", url), {
+        method: "POST",
+        headers: { "content-type": "application/json", origin: new URL(url).origin },
+        body: JSON.stringify({ projectId: "m6-narrator", voice: "vcd-my-voice", spokenTextOverride: "First line of the story.\n\nSecond line of the story." }),
+      });
+    const response = await narrate(server.url);
     assert.equal(response.status, 200);
     const narration = JSON.parse(fs.readFileSync(path.join(videosDir, "m6-narrator", "narration.json"), "utf8")) as { ttsBackend?: string };
     assert.equal(narration.ttsBackend, FAKE_OWNER_BACKEND_NAME, "every line was spoken by the owner voice, so it is the narrator of record");
@@ -189,11 +192,7 @@ test("Studio /api/generate-voiceover writes the voice that spoke as narration.js
     assert.equal(persisted.cleanup?.status, "disabled");
 
     // A second request reuses both recordings: the lexicon-tagged line key is stable between runs.
-    const again = await fetch(new URL("/api/generate-voiceover", server.url), {
-      method: "POST",
-      headers: { "content-type": "application/json", origin: new URL(server.url).origin },
-      body: JSON.stringify({ projectId: "m6-narrator", voice: "vcd-my-voice", spokenTextOverride: "First line of the story.\n\nSecond line of the story." }),
-    });
+    const again = await narrate(server.url);
     assert.equal(again.status, 200);
     assert.deepEqual(((await again.json()) as { lines: { recorded: number; reused: number } }).lines, { total: 2, recorded: 0, reused: 2 });
   } finally {
