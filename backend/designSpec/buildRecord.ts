@@ -2,7 +2,7 @@
  * File Description: Tracks open design requests, hashes design inputs and records request attribution.
  * Design waiters accept a passing build that carries their request id; the input hash is recorded as
  * information, hashed from authored inputs only. A build on identical inputs can retain the previous request attribution. Look-plan delivery uses content digests for detection.
- * Inputs and outputs: film id and request kind -> request pointer, input hash, content digest.
+ * Inputs and outputs: film id -> request pointer, input hash, content digest.
  * Used by: backend/designSpec/build.ts, backend/designSpec/designer.ts, backend/designSpec/motionRequests.ts, backend/reelCut/build.ts.
  */
 
@@ -17,13 +17,9 @@ import { exhibitIdSchema } from "../../src/dl/scene/schema";
 import { exhibitFiles } from "../pictures/exhibits";
 import { EXHIBIT_SVG_NAME } from "./exhibits";
 
-/** What asked for a build. */
-export type BuildRequestKind = "design" | "motion";
-
 /** The request an agent is currently working on for a film. */
 export interface OpenBuildRequest {
   requestId: string;
-  kind: BuildRequestKind;
   openedAt: string;
 }
 
@@ -51,8 +47,8 @@ export function newRequestId(prefix = "r"): string {
 }
 
 /** Opens a request for a film; a request already open is superseded by it. */
-export function openBuildRequest(filmId: string, kind: BuildRequestKind, requestId: string = newRequestId()): OpenBuildRequest {
-  const request: OpenBuildRequest = { requestId, kind, openedAt: new Date().toISOString() };
+export function openBuildRequest(filmId: string, requestId: string = newRequestId()): OpenBuildRequest {
+  const request: OpenBuildRequest = { requestId, openedAt: new Date().toISOString() };
   writeJsonAtomic(requestFile(filmId), request);
   return request;
 }
@@ -61,8 +57,8 @@ export function openBuildRequest(filmId: string, kind: BuildRequestKind, request
 export function readOpenBuildRequest(filmId: string): OpenBuildRequest | null {
   try {
     const value = JSON.parse(fs.readFileSync(requestFile(filmId), "utf8")) as Partial<OpenBuildRequest>;
-    return typeof value.requestId === "string" && (value.kind === "design" || value.kind === "motion") && typeof value.openedAt === "string"
-      ? { requestId: value.requestId, kind: value.kind, openedAt: value.openedAt } : null;
+    return typeof value.requestId === "string" && typeof value.openedAt === "string"
+      ? { requestId: value.requestId, openedAt: value.openedAt } : null;
   } catch {
     return null;
   }

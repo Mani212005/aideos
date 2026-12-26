@@ -53,7 +53,7 @@ function withRightsFlags(command: Command): Command {
 }
 
 /** Builds the declaration the rights flags describe, or null when `--rights` was not given. The source flags are read only for green so a stray flag is refused, not ignored. */
-async function declarationFrom(options: RightsOptions, via: "cli"): Promise<RightsDeclaration | null> {
+async function declarationFrom(options: RightsOptions): Promise<RightsDeclaration | null> {
   const { parseDeclaration, parseRightsClass } = await loadAssets();
   const sourceFlags = [options.basis, options.license, options.credit, options.url, options.capturedOn];
   if (options.rights === undefined) {
@@ -69,7 +69,7 @@ async function declarationFrom(options: RightsOptions, via: "cli"): Promise<Righ
   const source = state === "green"
     ? { basis: options.basis, url: options.url, credit: options.credit, ...(options.license !== undefined ? { license: options.license } : {}), capturedOn: options.capturedOn ?? new Date().toISOString().slice(0, 10) }
     : undefined;
-  const declaration: RightsDeclaration = { class: state, via, ...(options.why !== undefined ? { reason: options.why } : {}), ...(options.by !== undefined ? { by: options.by } : {}), ...(source !== undefined ? { source } : {}) };
+  const declaration: RightsDeclaration = { class: state, ...(options.why !== undefined ? { reason: options.why } : {}), ...(options.by !== undefined ? { by: options.by } : {}), ...(source !== undefined ? { source } : {}) };
   parseDeclaration(declaration);
   return declaration;
 }
@@ -111,7 +111,7 @@ export function registerAssetCommands(program: Command): void {
       try {
         const pkg = writablePackageDir(film);
         // The rights flags are checked before any file is taken in, so a bad flag leaves nothing behind.
-        const declaration = await declarationFrom(options, "cli");
+        const declaration = await declarationFrom(options);
         for (const file of files) {
           try {
             const added = await addAsset(pkg, path.resolve(callerDirectory(), file), { addedBy: "cli" });
@@ -145,7 +145,7 @@ export function registerAssetCommands(program: Command): void {
       const { declareRights, historyOf, readAsset, readRightsLog, writablePackageDir } = await loadAssets();
       try {
         const pkg = writablePackageDir(film);
-        const declaration = await declarationFrom(options, "cli");
+        const declaration = await declarationFrom(options);
         if (declaration) {
           const { entry, changed, record } = declareRights(pkg, assetId, declaration);
           if (changed) await refreshHookRights(pkg);

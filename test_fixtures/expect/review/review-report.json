@@ -74,7 +74,7 @@
       "gate": false,
       "status": "skipped",
       "score": null,
-      "summary": "not measured: needs a scene film with animation clips or evaluated performances",
+      "summary": "not measured: needs a scene film with animation clips",
       "metrics": {},
       "threshold": {},
       "evidence": []

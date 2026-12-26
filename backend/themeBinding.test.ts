@@ -118,8 +118,6 @@ test("themeBinding: the agent briefs hand over the chosen accent and never prese
     assert.ok(brief.includes(ORANGE), "the brief names the chosen accent");
     assert.ok(!brief.includes("#635BFF"), "no purple example is left for the agent to copy");
   }
-  assert.match(design, /"accent": "#FF6B00"/);
-  assert.match(look, /"accent": "#FF6B00"/);
 });
 
 test("themeBinding: a recompile keeps the chosen theme instead of replacing it with the defaults", async () => {

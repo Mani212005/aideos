@@ -17,8 +17,6 @@ export interface PreviewRouteDeps {
   sendJson: (res: ServerResponse, status: number, body: unknown) => void;
   /** Serves a file with byte-range support (the server's own helper for package media). */
   serveFile: (req: IncomingMessage, res: ServerResponse, filePath: string) => void;
-  /** The engine; default the process-wide one. */
-  engine?: () => PreviewEngine;
   /** Optional Cinema preview engine override for testing. */
   cinemaEngine?: () => CinemaPreviewEngine;
 }
@@ -69,7 +67,7 @@ function wholeParam(params: URLSearchParams, name: string): number | null {
 /** Handles a /api/preview/* request; returns false for any other URL so the server keeps routing. */
 export function handlePreviewRoute(req: IncomingMessage, res: ServerResponse, url: string, deps: PreviewRouteDeps): boolean {
   if (!url.startsWith("/api/preview/")) return false;
-  const engine = deps.engine ?? sharedPreviewEngine;
+  const engine = sharedPreviewEngine;
   const cinema = deps.cinemaEngine ?? sharedCinemaPreviewEngine;
   const params = new URL(req.url ?? "", "http://localhost").searchParams;
 
@@ -175,13 +173,10 @@ export function handlePreviewRoute(req: IncomingMessage, res: ServerResponse, ur
       deps.sendJson(res, 400, { error: "Expected the audio key of an open session" });
       return true;
     }
-    const cinemaApi = cinema();
-    if (cinemaApi.hasAudio(key)) {
-      const file = cinemaApi.audio(key);
-      if (file) {
-        deps.serveFile(req, res, file);
-        return true;
-      }
+    const file = cinema().audio(key);
+    if (file) {
+      deps.serveFile(req, res, file);
+      return true;
     }
     void engine()
       .audio(key)

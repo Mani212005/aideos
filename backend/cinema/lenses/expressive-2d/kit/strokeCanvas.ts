@@ -55,7 +55,7 @@ export class StrokeCanvas {
   }
 
   // Stamps a soft anti-aliased brush dab at (cx, cy), adding subtle chalk grain when on chalkboard.
-  private stampDab(cx: number, cy: number, radius: number, rgb: readonly [number, number, number], alpha: number, boilStep: number): void {
+  private stampDab(cx: number, cy: number, radius: number, rgb: readonly [number, number, number], boilStep: number): void {
     const r = Math.max(0.8, radius);
     const x0 = Math.max(0, Math.floor(cx - r - 1));
     const x1 = Math.min(this.width - 1, Math.ceil(cx + r + 1));
@@ -75,13 +75,12 @@ export class StrokeCanvas {
         if (isChalk) {
           cov *= 0.62 + 0.38 * detRand(x + boilStep * 1.7, y * 1.3);
         }
-        const sa = cov * alpha;
-        if (sa <= 0.004) continue;
+        if (cov <= 0.004) continue;
         const idx = (y * w + x) * 4;
-        const inv = 1 - sa;
-        d[idx] = (rgb[0] * sa + d[idx] * inv) | 0;
-        d[idx + 1] = (rgb[1] * sa + d[idx + 1] * inv) | 0;
-        d[idx + 2] = (rgb[2] * sa + d[idx + 2] * inv) | 0;
+        const inv = 1 - cov;
+        d[idx] = (rgb[0] * cov + d[idx] * inv) | 0;
+        d[idx + 1] = (rgb[1] * cov + d[idx + 1] * inv) | 0;
+        d[idx + 2] = (rgb[2] * cov + d[idx + 2] * inv) | 0;
       }
     }
   }
@@ -90,17 +89,16 @@ export class StrokeCanvas {
   drawSegment(
     a: Point2,
     b: Point2,
-    opts: { color: string; width: number; alpha?: number; boilStep: number; boilAmp?: number; seed?: number },
+    opts: { color: string; width: number; boilStep: number; boilAmp?: number; seed?: number },
   ): void {
     const rgb = parseHexRgb(opts.color, [24, 28, 36]);
-    const alpha = opts.alpha ?? 1;
     const boilAmp = opts.boilAmp ?? 1.8;
     const seed = opts.seed ?? 1;
     const dx = b[0] - a[0];
     const dy = b[1] - a[1];
     const len = Math.hypot(dx, dy);
     if (len < 0.5) {
-      this.stampDab(a[0], a[1], opts.width * 0.5, rgb, alpha, opts.boilStep);
+      this.stampDab(a[0], a[1], opts.width * 0.5, rgb, opts.boilStep);
       return;
     }
 
@@ -119,14 +117,14 @@ export class StrokeCanvas {
       const px = a[0] + dx * t + nx * wobble;
       const py = a[1] + dy * t + ny * wobble;
       const radius = opts.width * (0.46 + 0.08 * Math.sin(t * Math.PI));
-      this.stampDab(px, py, radius, rgb, alpha, opts.boilStep);
+      this.stampDab(px, py, radius, rgb, opts.boilStep);
     }
   }
 
   // Progressively draws a polyline from 0..progress (in [0, 1]) with hand-drawn line boil.
   drawPolyline(
     points: readonly Point2[],
-    opts: { color: string; width: number; progress: number; boilStep: number; boilAmp?: number; alpha?: number; seed?: number },
+    opts: { color: string; width: number; progress: number; boilStep: number; boilAmp?: number; seed?: number },
   ): void {
     if (points.length < 2 || opts.progress <= 0.001) return;
     const segLengths: number[] = [];
@@ -147,7 +145,6 @@ export class StrokeCanvas {
         this.drawSegment(a, b, {
           color: opts.color,
           width: opts.width,
-          alpha: opts.alpha,
           boilStep: opts.boilStep,
           boilAmp: opts.boilAmp,
           seed: (opts.seed ?? 1) + i * 3,
@@ -159,7 +156,6 @@ export class StrokeCanvas {
         this.drawSegment(a, mid, {
           color: opts.color,
           width: opts.width,
-          alpha: opts.alpha,
           boilStep: opts.boilStep,
           boilAmp: opts.boilAmp,
           seed: (opts.seed ?? 1) + i * 3,
@@ -174,7 +170,7 @@ export class StrokeCanvas {
     cx: number,
     cy: number,
     radius: number,
-    opts: { color: string; width: number; progress: number; boilStep: number; boilAmp?: number; alpha?: number; seed?: number },
+    opts: { color: string; width: number; progress: number; boilStep: number; boilAmp?: number; seed?: number },
   ): void {
     const segs = 28;
     const pts: Point2[] = [];
@@ -191,7 +187,7 @@ export class StrokeCanvas {
     cy: number,
     w: number,
     h: number,
-    opts: { color: string; width: number; progress: number; boilStep: number; boilAmp?: number; alpha?: number; seed?: number },
+    opts: { color: string; width: number; progress: number; boilStep: number; boilAmp?: number; seed?: number },
   ): void {
     const hw = w * 0.5;
     const hh = h * 0.5;
@@ -209,7 +205,7 @@ export class StrokeCanvas {
   drawArrow(
     a: Point2,
     b: Point2,
-    opts: { color: string; width: number; progress: number; boilStep: number; boilAmp?: number; alpha?: number; seed?: number },
+    opts: { color: string; width: number; progress: number; boilStep: number; boilAmp?: number; seed?: number },
   ): void {
     if (opts.progress <= 0.001) return;
     const shaftP = Math.min(1, opts.progress / 0.78);
@@ -230,7 +226,7 @@ export class StrokeCanvas {
     cx: number,
     cy: number,
     height: number,
-    opts: { color: string; width: number; progress: number; boilStep: number; boilAmp?: number; alpha?: number; seed?: number },
+    opts: { color: string; width: number; progress: number; boilStep: number; boilAmp?: number; seed?: number },
   ): void {
     const strokes = layoutHandText(text, cx, cy, height);
     if (strokes.length === 0 || opts.progress <= 0.001) return;

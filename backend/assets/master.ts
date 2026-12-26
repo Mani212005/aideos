@@ -34,10 +34,6 @@ export type ColorConversion = "none" | "swscale" | "zscale" | "tonemap";
 export interface VideoMasterPlan {
   width: number;
   height: number;
-  /** Clockwise degrees baked into the picture. */
-  rotation: 0 | 90 | 180 | 270;
-  interlaced: boolean;
-  hdr: boolean;
   color: ColorConversion;
   /** The ffmpeg video filter chain, in order; `LUT_SLOT` stands for the path of the tone-mapping table. */
   filter: string;
@@ -152,7 +148,7 @@ export function planVideoMaster(video: MediaVideoStream, limits: AssetLimits, ho
   steps.push("setsar=1");
   const color = colorStep(video, host);
   steps.push(...color.steps, "format=yuv420p", TAG_BT709, "setpts=PTS-STARTPTS");
-  return { width: size.width, height: size.height, rotation: video.rotation, interlaced, hdr: video.hdr, color: color.conversion, filter: steps.join(","), ...(color.lut ? { lut: color.lut } : {}) };
+  return { width: size.width, height: size.height, color: color.conversion, filter: steps.join(","), ...(color.lut ? { lut: color.lut } : {}) };
 }
 
 /** Makes master.mp4 from an original in one ffmpeg pass (video only, every frame kept at its own time, colour tags written as BT.709 limited range). */

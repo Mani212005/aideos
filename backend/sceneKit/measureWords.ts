@@ -39,12 +39,15 @@ export function displayWords(lines: string[], extra: string[] = []): string[] {
 
 /** Reads the current table, or an empty one when the file is missing. */
 function readTable(file: string): Record<"500" | "800", Record<string, number>> {
+  let raw: string;
   try {
-    const parsed = JSON.parse(fs.readFileSync(file, "utf8"));
-    return { "500": parsed["500"] ?? {}, "800": parsed["800"] ?? {} };
-  } catch {
-    return { "500": {}, "800": {} };
+    raw = fs.readFileSync(file, "utf8");
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === "ENOENT") return { "500": {}, "800": {} };
+    throw err;
   }
+  const parsed = JSON.parse(raw);
+  return { "500": parsed["500"] ?? {}, "800": parsed["800"] ?? {} };
 }
 
 /** The words a table does not have yet at both weights. */

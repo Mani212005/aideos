@@ -30,6 +30,33 @@ function buildBroken(slug: string, pkg: string, edit: (d: Design) => void, editL
   return { status, filmUnchanged: fs.readFileSync(path.join(pkg, "film.json"), "utf8") === before };
 }
 
+/** The build's own record and the two inputs the author edits; a failed build may change only these. */
+const BUILD_RECORD_AND_INPUTS = new Set(["design/status.json", "design/plan-ledger.json", "design/design.json", "design/look.json"]);
+
+/** Maps every other file in the package to its bytes, so a failed build that writes anything else is caught. */
+function packageFiles(pkg: string): Map<string, Buffer> {
+  const files = new Map<string, Buffer>();
+  for (const entry of fs.readdirSync(pkg, { recursive: true, withFileTypes: true })) {
+    if (!entry.isFile()) continue;
+    const relative = path.relative(pkg, path.join(entry.parentPath, entry.name)).split(path.sep).join("/");
+    if (!BUILD_RECORD_AND_INPUTS.has(relative)) files.set(relative, fs.readFileSync(path.join(pkg, relative)));
+  }
+  return files;
+}
+
+journey("J8 a failed rebuild leaves every file of the last passing film byte for byte as it was", async () => {
+  const slug = "j8-failed-rebuild";
+  const pkg = await preparedPackage(slug);
+  writeSceneDesign(slug);
+  assert.equal(buildDesign(slug, "hand-built").state, "passed");
+  const before = packageFiles(pkg);
+  writeSceneDesign(slug, (d) => { d.clips[1].start = 'beat-02:"never spoken here"'; });
+  assert.equal(buildDesign(slug, "hand-built").state, "failed");
+  const after = packageFiles(pkg);
+  assert.deepEqual([...after.keys()].sort(), [...before.keys()].sort(), "a failed build must add or remove no package file");
+  for (const [file, bytes] of before) assert.ok(after.get(file)!.equals(bytes), `a failed build must not rewrite ${file}`);
+});
+
 journey("J8 a cue phrase that is not spoken names the phrase and the shot, and writes no film", async () => {
   const pkg = await preparedPackage("j8-bad-phrase");
   const { status, filmUnchanged } = buildBroken("j8-bad-phrase", pkg, (d) => {

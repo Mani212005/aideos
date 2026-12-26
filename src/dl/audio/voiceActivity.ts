@@ -196,14 +196,7 @@ export function speechWindowFlags(
     const start = i * windowSec;
     const end = start + windowSec;
     while (first < speech.length && speech[first].endSec <= start) first++;
-    let overlapsSpeech = false;
-    for (let j = first; j < speech.length && speech[j].startSec < end; j++) {
-      if (Math.min(end, speech[j].endSec) > Math.max(start, speech[j].startSec)) {
-        overlapsSpeech = true;
-        break;
-      }
-    }
-    flags.push(overlapsSpeech);
+    flags.push(first < speech.length && speech[first].startSec < end);
   }
   return flags;
 }
