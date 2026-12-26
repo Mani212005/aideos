@@ -25,7 +25,12 @@ const ENVELOPE_CORRELATION_MIN = 0.98;
 /** Half-second windows quieter than this in the reference track are not compared (silence). */
 const WINDOW_FLOOR_DB = -60;
 /** The sample rate both tracks are compared at. */
-export const RATE = 48_000;
+const RATE = 48_000;
+
+/** Writes a mono 16-bit PCM sine tone WAV at 48 kHz (lavfi default amplitude 1/8). */
+export function sineTone(file: string, frequency: number, seconds = 20): void {
+  execFileSync("ffmpeg", ["-v", "error", "-y", "-f", "lavfi", "-i", `sine=frequency=${frequency}:sample_rate=${RATE}:duration=${seconds}`, "-c:a", "pcm_s16le", file]);
+}
 /** Interleaved stereo samples in one 10 ms envelope block. */
 const ENVELOPE_BLOCK = RATE / 50;
 
