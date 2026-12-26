@@ -147,7 +147,6 @@ export function decideVerdict(
   return { passed: false, round: best.round, long, reel, stillFailing };
 }
 
-// Builds the report.md of a run.
 export function reportMarkdown(slug: string, config: AllCheckConfig, records: FormatRoundRecord[], verdict: Verdict, result: AllCheckResult): string {
   const lines = [
     `# all-check report: ${slug}`,

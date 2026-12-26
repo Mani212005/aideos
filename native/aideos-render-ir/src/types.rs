@@ -921,10 +921,6 @@ pub struct Camera {
     pub rotation: Vec<Keyframe>,
 }
 
-// ---------------------------------------------------------------------------------------------
-// aideos.render/2: the Three stage. Everything above is `/1`; `/2` adds the stage3d node and the mesh asset.
-// ---------------------------------------------------------------------------------------------
-
 /// One part of a mesh asset: its vertex and index counts and whether it carries texture coordinates.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

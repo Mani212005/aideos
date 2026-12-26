@@ -21,7 +21,6 @@ import { applyEditProgram } from "../editPlanner/interpreter";
 import { buildEditContext } from "../editContext/buildEditContext";
 import type { LayeredFilm } from "../../src/dl/layeredSchema";
 
-// Test 1: TraceBus records steps and defaults fields correctly
 test("TraceBus records steps and defaults required fields", () => {
   const bus = new TraceBus();
   const step = bus.recordStep({
@@ -49,7 +48,6 @@ test("TraceBus records steps and defaults required fields", () => {
   assert.deepEqual(recent[0], step);
 });
 
-// Test 2: TraceBus fan-out to active subscribers
 test("TraceBus broadcasts recorded and updated steps to subscribers in real time", () => {
   const bus = new TraceBus();
   const received: TraceStep[] = [];
@@ -90,7 +88,6 @@ test("TraceBus broadcasts recorded and updated steps to subscribers in real time
   assert.equal(received.length, 2); // No new events after unsubscribe
 });
 
-// Test 3: TraceBus ring buffer bounds
 test("TraceBus enforces max history buffer limit", () => {
   const bus = new TraceBus(5);
   for (let i = 1; i <= 10; i++) {
@@ -103,7 +100,6 @@ test("TraceBus enforces max history buffer limit", () => {
   assert.equal(recent[4].title, "Step 10");
 });
 
-// Test 4: TraceBus filtering by filmId, phase, source, and limit
 test("TraceBus filters steps by filmId, phase, source, and limit", () => {
   const bus = new TraceBus();
   bus.recordStep({ title: "A1", filmId: "film-a", phase: "authoring", source: "pipeline" });
@@ -183,7 +179,6 @@ test("MCP server aideos_report_step tool records external coding agent telemetry
   assert.equal(steps[0].title, "Vector Metaphor Construction");
 });
 
-// Test 7: an applied edit program emits trace telemetry
 test("an applied edit program emits a trace telemetry step", () => {
   traceBus.clear();
 
@@ -213,7 +208,6 @@ test("an applied edit program emits a trace telemetry step", () => {
   assert.ok(applySteps.some((s) => s.title.includes("Program Applied")));
 });
 
-// Test 8: Timestamp and ID generators
 test("Timestamp and ID formatting helper contracts", () => {
   const id1 = generateStepId();
   const id2 = generateStepId();
@@ -226,7 +220,6 @@ test("Timestamp and ID formatting helper contracts", () => {
   assert.match(formatted, /\d{1,2}:\d{2}:\d{2}\s?(?:AM|PM)/i);
 });
 
-// Test 9: SSE event serialization format contract
 test("SSE stream event serialization conforms to event-stream protocol", () => {
   const step: TraceStep = {
     id: "step-123",
@@ -253,7 +246,6 @@ test("SSE stream event serialization conforms to event-stream protocol", () => {
   assert.equal(parsed.status, "done");
 });
 
-// Test 10: TraceBus clear resets history and handles multiple subscribers
 test("TraceBus clear resets history and cleans up subscribers cleanly", () => {
   const bus = new TraceBus();
   const sub1Steps: TraceStep[] = [];

@@ -41,7 +41,6 @@ export interface RoundDeps {
   onProgress: (message: string) => void;
 }
 
-// The real tools.
 export function realRoundDeps(onProgress: (message: string) => void): RoundDeps {
   return {
     render: (slug, format) => {
