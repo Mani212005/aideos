@@ -38,36 +38,19 @@ function errors(film: Film, library = reelLibrary(), format: "long" | "reel" = "
   return findings.map((finding) => finding.message);
 }
 
-test("D6: two reel beds cover multiple chapters when no eligible single bed fits", () => {
-  assert.deepEqual(errors(reelPair()), []);
-  const ineligible = reelLibrary();
-  ineligible.items.push({ ...ineligible.items[0], id: "too-dynamic", durationSec: 60,
-    loudness: { ...ineligible.items[0].loudness, lra: 11 } });
-  assert.deepEqual(errors(reelPair(), ineligible), []);
-});
-
-test("D6: a full-span eligible reel bed precludes the two-bed exception", () => {
-  const library = reelLibrary();
-  library.items.push({ ...library.items[0], id: "full-reel", durationSec: 33 });
-  assert.ok(errors(reelPair(), library).some((message) => message.includes('role "reel"')));
-});
-
-test("D6: the two-reel-bed exception requires exact chapter joins and full contiguous reel coverage", () => {
-  for (const change of ["off-cut", "gap", "overlap", "opening", "ending", "mixed-role", "third-bed"]) {
+test("owner rule 2026-12-25: music may start late, stop, change anywhere and use any track; only an overlap fails", () => {
+  for (const change of ["none", "off-cut", "gap", "opening", "ending", "other-role", "overlap"]) {
     const film = reelPair();
     assert.ok(film.soundtrack);
-    const sections = film.soundtrack.sections;
-    if (change === "off-cut") sections[0].to = sections[1].from = 10 + 1 / film.fps;
-    if (change === "gap") sections[0].to -= 1 / film.fps;
-    if (change === "overlap") sections[0].to += 1 / film.fps;
-    if (change === "opening") sections[0].from += 1 / film.fps;
-    if (change === "ending") sections[1].to -= 1 / film.fps;
-    if (change === "mixed-role") sections[0].role = "hook";
-    if (change === "third-bed") {
-      sections[1].to = 20;
-      sections.push({ ...sections[1], from: 20, to: 33 });
-    }
-    assert.ok(errors(film).some((message) => message.includes('role "reel"')), change);
+    const [first, second] = film.soundtrack.sections;
+    if (change === "off-cut") first.to = second.from = 11;
+    if (change === "gap") first.to = 7;
+    if (change === "opening") first.from = 3;
+    if (change === "ending") second.to = 25;
+    if (change === "other-role") first.role = "hook";
+    if (change === "overlap") first.to = 12;
+    const found = errors(film);
+    if (change === "overlap") assert.match(found.join("\n"), /overlap/);
+    else assert.deepEqual(found, [], change);
   }
-  assert.ok(errors(reelPair(), reelLibrary(), "long").some((message) => message.includes('role "reel"')));
 });

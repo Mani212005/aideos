@@ -189,12 +189,23 @@ pub fn boxed_transform_at(
 }
 
 /// Resolves a placed node at an integer frame.
-pub fn placed_transform(base: NodeTransform, opacity: Option<f64>, tracks: &[NodeTrack], frame: u32, dur: u32) -> NodeTransform {
+pub fn placed_transform(
+    base: NodeTransform,
+    opacity: Option<f64>,
+    tracks: &[NodeTrack],
+    frame: u32,
+    dur: u32,
+) -> NodeTransform {
     placed_transform_at(base, opacity, tracks, f64::from(frame), dur)
 }
 
 /// Resolves a boxed node at an integer frame.
-pub fn boxed_transform(opacity: Option<f64>, tracks: &[NodeTrack], frame: u32, dur: u32) -> NodeTransform {
+pub fn boxed_transform(
+    opacity: Option<f64>,
+    tracks: &[NodeTrack],
+    frame: u32,
+    dur: u32,
+) -> NodeTransform {
     boxed_transform_at(opacity, tracks, f64::from(frame), dur)
 }
 
@@ -274,9 +285,21 @@ pub fn element_states_at(node: &SvgNode, frame: f64, dur: u32) -> BTreeMap<Strin
 /// last keyframe; between two, held or each straight-alpha channel moved linearly (Remotion's `interpolateColors` mix,
 /// unrounded).
 pub fn sample_color(keyframes: &[ColorKeyframe], frame: f64) -> Rgba {
-    let colour = |k: &ColorKeyframe| parse_color(&k.color).unwrap_or(Rgba { r: 0.0, g: 0.0, b: 0.0, a: 1.0 });
+    let colour = |k: &ColorKeyframe| {
+        parse_color(&k.color).unwrap_or(Rgba {
+            r: 0.0,
+            g: 0.0,
+            b: 0.0,
+            a: 1.0,
+        })
+    };
     let (Some(first), Some(last)) = (keyframes.first(), keyframes.last()) else {
-        return Rgba { r: 0.0, g: 0.0, b: 0.0, a: 1.0 };
+        return Rgba {
+            r: 0.0,
+            g: 0.0,
+            b: 0.0,
+            a: 1.0,
+        };
     };
     if keyframes.len() == 1 || frame <= f64::from(first.frame.0) {
         return colour(first);
@@ -284,7 +307,10 @@ pub fn sample_color(keyframes: &[ColorKeyframe], frame: f64) -> Rgba {
     if frame >= f64::from(last.frame.0) {
         return colour(last);
     }
-    let next = keyframes.iter().position(|k| f64::from(k.frame.0) > frame).unwrap_or(keyframes.len() - 1);
+    let next = keyframes
+        .iter()
+        .position(|k| f64::from(k.frame.0) > frame)
+        .unwrap_or(keyframes.len() - 1);
     let (k0, k1) = (&keyframes[next - 1], &keyframes[next]);
     let (c0, c1) = (colour(k0), colour(k1));
     if k0.ease != Some(ColorEase::Linear) {
@@ -292,7 +318,12 @@ pub fn sample_color(keyframes: &[ColorKeyframe], frame: f64) -> Rgba {
     }
     let t = ((frame - f64::from(k0.frame.0)) / f64::from(k1.frame.0 - k0.frame.0)) as f32;
     let mix = |a: f32, b: f32| a + (b - a) * t;
-    Rgba { r: mix(c0.r, c1.r), g: mix(c0.g, c1.g), b: mix(c0.b, c1.b), a: mix(c0.a, c1.a) }
+    Rgba {
+        r: mix(c0.r, c1.r),
+        g: mix(c0.g, c1.g),
+        b: mix(c0.b, c1.b),
+        a: mix(c0.a, c1.a),
+    }
 }
 
 /// A stage svg node's 3D projection at one time (`aideos.render/10`): the CSS perspective distance in frame pixels (0: none)
@@ -305,13 +336,19 @@ pub struct ProjectionPose {
 
 /// Samples a projection at an integer or fractional frame time: held before the first and after the last keyframe; between
 /// two, held or each number (the perspective and the sixteen matrix entries) moved linearly.
-pub fn projection_at(keyframes: &[aideos_render_ir::types::ProjectionKeyframe], frame: f64) -> Option<ProjectionPose> {
+pub fn projection_at(
+    keyframes: &[aideos_render_ir::types::ProjectionKeyframe],
+    frame: f64,
+) -> Option<ProjectionPose> {
     let pose = |k: &aideos_render_ir::types::ProjectionKeyframe| {
         let mut matrix = [0.0; 16];
         for (m, v) in matrix.iter_mut().zip(&k.matrix) {
             *m = *v;
         }
-        ProjectionPose { perspective: k.perspective, matrix }
+        ProjectionPose {
+            perspective: k.perspective,
+            matrix,
+        }
     };
     let (first, last) = (keyframes.first()?, keyframes.last()?);
     if keyframes.len() == 1 || frame <= f64::from(first.frame.0) {
@@ -320,17 +357,24 @@ pub fn projection_at(keyframes: &[aideos_render_ir::types::ProjectionKeyframe], 
     if frame >= f64::from(last.frame.0) {
         return Some(pose(last));
     }
-    let next = keyframes.iter().position(|k| f64::from(k.frame.0) > frame).unwrap_or(keyframes.len() - 1);
+    let next = keyframes
+        .iter()
+        .position(|k| f64::from(k.frame.0) > frame)
+        .unwrap_or(keyframes.len() - 1);
     let (k0, k1) = (pose(&keyframes[next - 1]), pose(&keyframes[next]));
     if keyframes[next - 1].ease != Some(ColorEase::Linear) {
         return Some(k0);
     }
-    let t = (frame - f64::from(keyframes[next - 1].frame.0)) / f64::from(keyframes[next].frame.0 - keyframes[next - 1].frame.0);
+    let t = (frame - f64::from(keyframes[next - 1].frame.0))
+        / f64::from(keyframes[next].frame.0 - keyframes[next - 1].frame.0);
     let mut matrix = [0.0; 16];
     for (i, m) in matrix.iter_mut().enumerate() {
         *m = k0.matrix[i] + (k1.matrix[i] - k0.matrix[i]) * t;
     }
-    Some(ProjectionPose { perspective: k0.perspective + (k1.perspective - k0.perspective) * t, matrix })
+    Some(ProjectionPose {
+        perspective: k0.perspective + (k1.perspective - k0.perspective) * t,
+        matrix,
+    })
 }
 
 /// Evaluates a list of element tracks (an svg node's, or an image node's tracks on its one element) at a frame, keyed by element id.
@@ -381,7 +425,11 @@ pub fn element_states(node: &SvgNode, frame: u32, dur: u32) -> BTreeMap<String, 
 }
 
 /// Resolves element tracks at an integer frame.
-pub fn element_states_of(tracks: &[ElementTrack], frame: u32, dur: u32) -> BTreeMap<String, ElementState> {
+pub fn element_states_of(
+    tracks: &[ElementTrack],
+    frame: u32,
+    dur: u32,
+) -> BTreeMap<String, ElementState> {
     element_states_of_at(tracks, f64::from(frame), dur)
 }
 
