@@ -23,7 +23,8 @@ import { SMOKE_ITEM, UNIT_TESTS, UNIT_TEST_GLOBS, parseShardSpec, planJourneySha
 import { activeToolchain, pick, testCommand, withTestReport, type Toolchain } from "./toolchain";
 
 const ROOT = repositoryRoot;
-const rustToolchain = "+" + fs.readFileSync(path.join(ROOT, "native/.rust-version"), "utf8").trim();
+/** Pins rustfmt and clippy for a rustup cargo; a cargo installed another way ignores it and uses its own version. */
+const rustLintEnv = { RUSTUP_TOOLCHAIN: fs.readFileSync(path.join(ROOT, "native/.rust-version"), "utf8").trim() };
 
 /** One command of a job. `skip` returns a reason to leave the step out on this machine. */
 export interface CiStep {
@@ -227,12 +228,14 @@ export function jobsFor(toolchain: Toolchain): CiJob[] {
       steps: [
         {
           name: "native rustfmt (cargo fmt --check)",
-          cmd: ["cargo", rustToolchain, "fmt", "--manifest-path", "native/Cargo.toml", "--check"],
+          cmd: ["cargo", "fmt", "--manifest-path", "native/Cargo.toml", "--check"],
+          env: rustLintEnv,
           skip: cargoMissing,
         },
         {
           name: "native clippy (cargo clippy --locked --all-targets -- -D warnings)",
-          cmd: ["cargo", rustToolchain, "clippy", "--locked", "--manifest-path", "native/Cargo.toml", "--all-targets", "--", "-D", "warnings"],
+          cmd: ["cargo", "clippy", "--locked", "--manifest-path", "native/Cargo.toml", "--all-targets", "--", "-D", "warnings"],
+          env: rustLintEnv,
           skip: cargoMissing,
         },
       ],

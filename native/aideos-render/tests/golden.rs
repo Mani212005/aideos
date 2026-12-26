@@ -469,7 +469,9 @@ fn native_golden_frames_are_reproduced() {
         return;
     }
     if !cfg!(target_os = "linux") {
-        eprintln!("native goldens are verified on Linux only: macOS glyphs are rasterized by CoreText");
+        eprintln!(
+            "native goldens are verified on Linux only: macOS glyphs are rasterized by CoreText"
+        );
         return;
     }
     let manifest = manifest();
