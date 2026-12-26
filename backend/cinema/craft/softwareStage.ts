@@ -4,18 +4,13 @@
  * Used by: backend/cinema/craft/metalStage.ts (non-macOS CI fallback or explicit software backend).
  */
 
-import type { PackedFrame } from "./math3d";
+import { sat, type PackedFrame } from "./math3d";
 
 /** Atlas pixel buffer and dimensions for software sampling. */
 export interface SoftwareAtlas {
   width: number;
   height: number;
   rgba: Uint8Array;
-}
-
-// Clamps a float to [0, 1].
-function clamp01(v: number): number {
-  return v < 0 ? 0 : v > 1 ? 1 : v;
 }
 
 /** The last atlas sample (r, g, b, a): one reused buffer, because this runs once per textured pixel. */
@@ -28,8 +23,8 @@ function sampleAtlas(atlas: SoftwareAtlas, uPx: number, vPx: number): void {
   const y0 = Math.max(0, Math.min(atlas.height - 1, Math.floor(vPx)));
   const x1 = Math.min(atlas.width - 1, x0 + 1);
   const y1 = Math.min(atlas.height - 1, y0 + 1);
-  const fx = clamp01(uPx - x0);
-  const fy = clamp01(vPx - y0);
+  const fx = sat(uPx - x0);
+  const fy = sat(vPx - y0);
 
   const i00 = (y0 * atlas.width + x0) * 4;
   const i10 = (y0 * atlas.width + x1) * 4;
@@ -157,9 +152,9 @@ function rasterTriangle(
       }
 
       const o = idx * 3;
-      outRgb[o] = clamp01(r * shadeFactor + specAdd);
-      outRgb[o + 1] = clamp01(g * shadeFactor + specAdd);
-      outRgb[o + 2] = clamp01(b * shadeFactor + specAdd);
+      outRgb[o] = sat(r * shadeFactor + specAdd);
+      outRgb[o + 1] = sat(g * shadeFactor + specAdd);
+      outRgb[o + 2] = sat(b * shadeFactor + specAdd);
     }
   }
 }
@@ -186,15 +181,15 @@ function backdrop(params: Float32Array, outW: number, outH: number, invAspect: n
     for (let x = 0; x < outW; x++) {
       const uNorm = (x + 0.5) / outW;
       const vx = uNorm - 0.5;
-      const grad = clamp01(0.49 + vy * 0.62 + vx * 0.34);
+      const grad = sat(0.49 + vy * 0.62 + vx * 0.34);
       const gx = vx + 0.26;
       const gy = vy + 0.24;
       const gAdd = glow * Math.exp(-3 * (gx * gx + gy * gy));
       const vig = 1 - 0.19 * (vx * vx + vy * vy);
       const o = (y * outW + x) * 3;
-      rgb[o] = clamp01((bgTopR + (bgBotR - bgTopR) * grad + gAdd) * vig);
-      rgb[o + 1] = clamp01((bgTopG + (bgBotG - bgTopG) * grad + gAdd) * vig);
-      rgb[o + 2] = clamp01((bgTopB + (bgBotB - bgTopB) * grad + gAdd) * vig);
+      rgb[o] = sat((bgTopR + (bgBotR - bgTopR) * grad + gAdd) * vig);
+      rgb[o + 1] = sat((bgTopG + (bgBotG - bgTopG) * grad + gAdd) * vig);
+      rgb[o + 2] = sat((bgTopB + (bgBotB - bgTopB) * grad + gAdd) * vig);
     }
   }
   lastBackdrop = { key, rgb };
@@ -393,9 +388,9 @@ export function renderFrameSoftware(
       const dot = grainX[x] + grainY;
       const v = 52.982 * (dot - Math.floor(dot));
       const n = (v - Math.floor(v) - 0.5) * 0.025;
-      out[o4] = (clamp01(r + n) * 255 + 0.5) | 0;
-      out[o4 + 1] = (clamp01(g + n) * 255 + 0.5) | 0;
-      out[o4 + 2] = (clamp01(b + n) * 255 + 0.5) | 0;
+      out[o4] = (sat(r + n) * 255 + 0.5) | 0;
+      out[o4 + 1] = (sat(g + n) * 255 + 0.5) | 0;
+      out[o4 + 2] = (sat(b + n) * 255 + 0.5) | 0;
       out[o4 + 3] = 255;
     }
   }
