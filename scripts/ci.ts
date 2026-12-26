@@ -198,8 +198,9 @@ export function jobsFor(toolchain: Toolchain): CiJob[] {
   return [
     {
       id: "static",
-      title: "Static checks: headers, wiring, eslint, type-checks, editor build, ruff",
+      title: "Static checks: tracked sources, headers, wiring, eslint, type-checks, editor build, ruff",
       steps: [
+        { name: "tracked sources", cmd: cmd(["npx", "tsx", "scripts/check_tracked_sources.ts"], ["bun", "scripts/check_tracked_sources.ts"]) },
         { name: "ensure generated files", cmd: ensureGeneratedCmd },
         { name: "file headers", cmd: cmd(["npx", "tsx", "scripts/check_headers.ts"], ["bun", "scripts/check_headers.ts"]) },
         { name: "no import circles", cmd: cmd(["npx", "tsx", "scripts/check_import_circles.ts"], ["bun", "scripts/check_import_circles.ts"]) },
