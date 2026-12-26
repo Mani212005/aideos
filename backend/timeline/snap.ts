@@ -27,11 +27,6 @@ export interface SnapResult {
   hasSnapped: boolean;
 }
 
-export interface ClipSnapResult extends SnapResult {
-  /** Which edge of the dragged clip landed on the target. */
-  snappedEdge: "start" | "end" | null;
-}
-
 /** Specificity used to break ties: an explicit boundary always beats a background grid line. */
 const TARGET_PRIORITY: Record<SnapTarget["type"], number> = {
   playhead: 0,
@@ -166,7 +161,7 @@ export function calculateClipSnap(
   pxPerSec: number,
   activeTarget: SnapTarget | null = null,
   tolerancePx = 10,
-): ClipSnapResult {
+): SnapResult {
   const startResult = calculateStickySnap(candidateStartSec, snapTargets, pxPerSec, activeTarget, tolerancePx);
   const endResult = calculateStickySnap(
     candidateStartSec + clipDurationSec,
@@ -182,7 +177,7 @@ export function calculateClipSnap(
     : Infinity;
 
   if (!startResult.hasSnapped && !endResult.hasSnapped) {
-    return { snappedTimeSec: candidateStartSec, activeSnap: null, hasSnapped: false, snappedEdge: null };
+    return { snappedTimeSec: candidateStartSec, activeSnap: null, hasSnapped: false };
   }
 
   if (startDist <= endDist) {
@@ -190,7 +185,6 @@ export function calculateClipSnap(
       snappedTimeSec: Math.max(0, startResult.snappedTimeSec),
       activeSnap: startResult.activeSnap,
       hasSnapped: true,
-      snappedEdge: "start",
     };
   }
 
@@ -198,6 +192,5 @@ export function calculateClipSnap(
     snappedTimeSec: Math.max(0, endResult.snappedTimeSec - clipDurationSec),
     activeSnap: endResult.activeSnap,
     hasSnapped: true,
-    snappedEdge: "end",
   };
 }

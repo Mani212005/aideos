@@ -44,10 +44,7 @@ export interface RecordStepInput {
 }
 
 export interface GetStepsFilter {
-  limit?: number;
   filmId?: string;
-  phase?: string;
-  source?: string;
 }
 
 export type TraceStepListener = (step: TraceStep) => void;
@@ -146,41 +143,12 @@ export class TraceBus {
     return step;
   }
 
-  /** Updates an existing recorded step with partial changes and re-broadcasts it. */
-  updateStep(id: string, updates: Partial<RecordStepInput>): TraceStep | undefined {
-    const existing = this.steps.find((s) => s.id === id);
-    if (!existing) return undefined;
-
-    const updated: TraceStep = {
-      ...existing,
-      ...updates,
-      id: existing.id,
-      details: updates.details !== undefined ? updates.details : existing.details,
-      createdAt: existing.createdAt,
-    };
-
-    const index = this.steps.findIndex((s) => s.id === id);
-    this.steps[index] = updated;
-    this.broadcast(updated);
-    return updated;
-  }
-
-  /** Returns recent trace steps matching optional filters in reverse chronological order. */
+  /** Returns the recorded trace steps, oldest first; with a film id, only that film's steps and those of no film. */
   getRecentSteps(filter?: GetStepsFilter): TraceStep[] {
     let filtered = [...this.steps];
 
     if (filter?.filmId) {
       filtered = filtered.filter((s) => !s.filmId || s.filmId === filter.filmId);
-    }
-    if (filter?.phase) {
-      filtered = filtered.filter((s) => s.phase === filter.phase);
-    }
-    if (filter?.source) {
-      filtered = filtered.filter((s) => s.source === filter.source);
-    }
-
-    if (typeof filter?.limit === "number" && filter.limit > 0) {
-      filtered = filtered.slice(-filter.limit);
     }
 
     return filtered;
@@ -215,12 +183,6 @@ export class TraceBus {
       title: "Studio Film Updated",
       description: `Live update for "${film.title || filmId}" (${film.shots?.length || 0} shots, ${film.canvas?.nodes?.length || 0} nodes)`,
       status: "done",
-      details: [
-        `Film ID: ${filmId}`,
-        `Shots: ${film.shots?.length || 0}`,
-        `Nodes: ${film.canvas?.nodes?.length || 0}`,
-        `Edges: ${film.canvas?.edges?.length || 0}`,
-      ],
     });
     return order;
   }
@@ -230,19 +192,9 @@ export class TraceBus {
     return this.filmOrders.get(filmId) ?? 0;
   }
 
-  /** Returns the current count of active film update subscribers. */
-  filmSubscriberCount(): number {
-    return this.filmListeners.size;
-  }
-
   /** Clears all recorded trace steps and resets the event bus history. */
   clear(): void {
     this.steps = [];
-  }
-
-  /** Returns the current count of active subscribers listening to the trace bus. */
-  subscriberCount(): number {
-    return this.listeners.size;
   }
 }
 
