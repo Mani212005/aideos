@@ -93,9 +93,8 @@ character sheets use (esbuild-bundled page, headless Chrome, swiftshader), so it
 
 ## Worked example
 
-`docs/evidence/blocking/palace-hall.json` is a three-shot scene (a dolly push, an over-the-shoulder drift and a held close-up) and
-`docs/evidence/blocking/contact-sheet.png` is what `aideos blocking render` drew from it: the three reference frames on top and
-the push's frames below, which show ease-out-expo covering most of the move in the first half second.
+`examples/blocking/palace-hall.json` is a three-shot scene: a dolly push, an over-the-shoulder drift and a held close-up.
+Draw it with `aideos blocking render examples/blocking/palace-hall.json --film <a film of yours>` and look at the contact sheet.
 
 ## What this is not
 

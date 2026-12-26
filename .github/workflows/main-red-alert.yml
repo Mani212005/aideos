@@ -1,6 +1,6 @@
 # File Description: Alerts on failed, timed out, or cancelled CI runs on the main branch by opening or updating a GitHub issue, and automatically closes open alert issues when main goes green again.
 # Inputs and outputs: workflow_run completion event for CI on main -> open/updated GitHub issue on failure, or closed issue with recovery comment on green head commit.
-# Used by: GitHub Actions. Documented in docs/CI.md.
+# Used by: GitHub Actions.
 name: Main red alert
 
 on:

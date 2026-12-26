@@ -48,7 +48,7 @@ test("narration cleanup: ON by default fails plainly when unconfigured; off swit
     emptyConfig,
     JSON.stringify({
       schema: "aideos.config/1",
-      videoModels: { reviewer: { agent: "agy", model: "gemini-3.8-flash-low" }, forbiddenGenerationModels: [] },
+      videoModels: { forbiddenGenerationModels: [] },
     }),
   );
 
@@ -94,7 +94,7 @@ test("narration cleanup: ON by default fails plainly when unconfigured; off swit
       customConfig,
       JSON.stringify({
         schema: "aideos.config/1",
-        videoModels: { reviewer: { agent: "agy", model: "gemini-3.8-flash-low" }, forbiddenGenerationModels: [] },
+        videoModels: { forbiddenGenerationModels: [] },
         narrationCleanup: { enabled: false, command: "clean {in} {out}", timeoutSec: 120 },
       }),
     );

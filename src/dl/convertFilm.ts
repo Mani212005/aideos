@@ -654,6 +654,7 @@ export function convertLayeredFilmToFilm(layeredFilm: LayeredFilm, base?: Film):
             from: c.position,
             to: c.position + dur,
             offsetSec: c.start,
+            ...(origSec?.beatShiftFrames === undefined ? {} : { beatShiftFrames: origSec.beatShiftFrames }),
             crossfadeSec: p?.crossfadeSec ?? origSec?.crossfadeSec ?? 0,
             src: p?.src,
             volume: c.volume ?? 1,

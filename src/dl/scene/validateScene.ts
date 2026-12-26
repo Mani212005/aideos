@@ -65,7 +65,7 @@ export function validateScene(scene: Scene): ValidationResult {
       errors: scene.actors.map(actorInstanceId).map((instanceId) => ({
         rule: UNSUPPORTED_ACTOR_RULE,
         entityId: instanceId,
-        message: `Actor "${instanceId || "(missing instanceId)"}" cannot be rendered: character rigs are not supported; scene rendering currently supports SVG backgrounds and props only. Legacy 2D actors are retired: put characters in cast and performances on a Three stage (src/dl/scene/README.md, Retired scene fields).`,
+        message: `Actor "${instanceId || "(missing instanceId)"}" cannot be rendered: character rigs are not supported; scene rendering currently supports SVG backgrounds and props only. Legacy 2D actors are retired: put characters in cast and performances on a Three stage.`,
       })),
       warnings,
     };

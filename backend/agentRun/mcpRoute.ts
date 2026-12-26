@@ -12,9 +12,8 @@
 
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
-import { createChatMcpServer } from "../mcp/chatTools";
+import { createChatMcpServer, FILM_ARGUMENTS } from "../mcp/chatTools";
 import { createMcpServer } from "../mcp/server";
-import { watchFilm } from "../studioChat/chat";
 import { hasProxyForwardingHeaders, isLoopbackIp } from "../studioApiGuard";
 import type { AgentRunner } from "./runner";
 
@@ -42,9 +41,12 @@ export function describeToolCall(body: unknown): string | null {
 function otherFilm(body: unknown, film: string): string | null {
   const call = body as { method?: string; params?: { arguments?: Record<string, unknown> } } | null;
   if (call?.method !== "tools/call") return null;
-  const { filmId, slug } = call.params?.arguments ?? {};
-  const named = filmId ?? slug;
-  return named === film ? null : String(named ?? "no film");
+  const args = call.params?.arguments ?? {};
+  // Every one of them, also those the tool does not know: a tool reads the one it wants.
+  const named = FILM_ARGUMENTS.filter((name) => args[name] !== undefined).map((name) => args[name]);
+  if (named.length === 0) return "no film";
+  const other = named.find((one) => one !== film);
+  return other === undefined ? null : String(other);
 }
 
 // Writes a JSON error reply.
@@ -98,12 +100,7 @@ export async function handleMcpRequest(req: IncomingMessage, res: ServerResponse
   if (film && Array.isArray(body)) return refuse(res, 400, "send one call per request");
   const other = film ? otherFilm(body, film) : null;
   if (other) return refuse(res, 403, `this chat is about the film "${film}" and may not touch "${other}"`);
-  const server = film ? createChatMcpServer() : createMcpServer({ remote: true });
-  if (film && call) {
-    watchFilm(film, "before");
-    // The answer is written once the tool is done, so the film's revision then is the agent's own.
-    res.once("finish", () => watchFilm(film, "after"));
-  }
+  const server = film ? createChatMcpServer(film) : createMcpServer({ remote: true });
   const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
   res.on("close", () => {
     void transport.close();
