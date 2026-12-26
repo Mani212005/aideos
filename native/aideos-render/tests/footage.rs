@@ -14,18 +14,34 @@ use skia_safe::{AlphaType, ColorType, ImageInfo};
 
 /// The footage-hero fixture package's clip directory.
 fn fixture_clip(name: &str) -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../test_fixtures/packages/footage-hero/footage").join(name)
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../test_fixtures/packages/footage-hero/footage")
+        .join(name)
 }
 
 /// A video asset declaring the given file as it is (its pin, size and frame count from ffprobe) with the given conversion.
 fn asset_for(path: &Path, color: VideoColor) -> VideoAsset {
     let out = Command::new("ffprobe")
-        .args(["-v", "error", "-select_streams", "v:0", "-count_packets", "-show_entries", "stream=width,height,nb_read_packets", "-of", "csv=p=0"])
+        .args([
+            "-v",
+            "error",
+            "-select_streams",
+            "v:0",
+            "-count_packets",
+            "-show_entries",
+            "stream=width,height,nb_read_packets",
+            "-of",
+            "csv=p=0",
+        ])
         .arg(path)
         .output()
         .expect("run ffprobe");
     let text = String::from_utf8_lossy(&out.stdout);
-    let fields: Vec<u32> = text.trim().split(',').map(|v| v.parse().expect("a number")).collect();
+    let fields: Vec<u32> = text
+        .trim()
+        .split(',')
+        .map(|v| v.parse().expect("a number"))
+        .collect();
     let value = serde_json::json!({
         "id": "clip", "path": "footage/clip.mp4", "sha256": sha256_file_hex(path).expect("hash the clip"),
         "width": fields[0], "height": fields[1], "frameCount": fields[2], "color": color,
@@ -67,9 +83,18 @@ fn scale_for(color: VideoColor) -> String {
 
 /// Every conversion mode Remotion's compositor uses (full range is always BT.601).
 const MODES: [VideoColor; 3] = [
-    VideoColor { matrix: VideoMatrix::Bt601, range: VideoRange::Limited },
-    VideoColor { matrix: VideoMatrix::Bt709, range: VideoRange::Limited },
-    VideoColor { matrix: VideoMatrix::Bt601, range: VideoRange::Full },
+    VideoColor {
+        matrix: VideoMatrix::Bt601,
+        range: VideoRange::Limited,
+    },
+    VideoColor {
+        matrix: VideoMatrix::Bt709,
+        range: VideoRange::Limited,
+    },
+    VideoColor {
+        matrix: VideoMatrix::Bt601,
+        range: VideoRange::Full,
+    },
 ];
 
 /// Checks the conversion against ffmpeg's on one 4096 x 4096 frame that holds every (Y, U, V) triple: each chroma sample
@@ -90,22 +115,69 @@ fn the_conversion_equals_ffmpeg_on_every_yuv_triple() {
     }
     for color in MODES {
         let size = format!("{N}x{N}");
-        let range = if color.range == VideoRange::Full { "pc" } else { "tv" };
-        let wanted = ffmpeg_raw(&["-f", "rawvideo", "-pix_fmt", "yuv420p", "-color_range", range, "-s", &size, "-i", "pipe:0", "-vf", &scale_for(color), "-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1"], &planes);
+        let range = if color.range == VideoRange::Full {
+            "pc"
+        } else {
+            "tv"
+        };
+        let wanted = ffmpeg_raw(
+            &[
+                "-f",
+                "rawvideo",
+                "-pix_fmt",
+                "yuv420p",
+                "-color_range",
+                range,
+                "-s",
+                &size,
+                "-i",
+                "pipe:0",
+                "-vf",
+                &scale_for(color),
+                "-f",
+                "rawvideo",
+                "-pix_fmt",
+                "rgb24",
+                "pipe:1",
+            ],
+            &planes,
+        );
         let mut got = vec![0u8; N * N * 4];
         yuv420_to_rgba(&planes, N, N, color, true, &mut got);
-        let mismatched = got.chunks_exact(4).zip(wanted.chunks_exact(3)).filter(|(g, w)| g[..3] != w[..]).count();
-        assert_eq!(mismatched, 0, "{color:?}: {mismatched} of {} pixels differ from ffmpeg", N * N);
+        let mismatched = got
+            .chunks_exact(4)
+            .zip(wanted.chunks_exact(3))
+            .filter(|(g, w)| g[..3] != w[..])
+            .count();
+        assert_eq!(
+            mismatched,
+            0,
+            "{color:?}: {mismatched} of {} pixels differ from ffmpeg",
+            N * N
+        );
     }
 }
 
 /// Reads one frame of `Footage` back as RGB bytes.
 fn rgb_of(footage: &Footage, index: u32, w: usize, h: usize) -> Vec<u8> {
     let image = footage.frame(index).expect("decode the frame");
-    let info = ImageInfo::new((w as i32, h as i32), ColorType::RGBA8888, AlphaType::Unpremul, None);
+    let info = ImageInfo::new(
+        (w as i32, h as i32),
+        ColorType::RGBA8888,
+        AlphaType::Unpremul,
+        None,
+    );
     let mut rgba = vec![0u8; w * h * 4];
-    assert!(image.read_pixels(&info, &mut rgba, w * 4, (0, 0), skia_safe::image::CachingHint::Disallow));
-    rgba.chunks_exact(4).flat_map(|p| [p[0], p[1], p[2]]).collect()
+    assert!(image.read_pixels(
+        &info,
+        &mut rgba,
+        w * 4,
+        (0, 0),
+        skia_safe::image::CachingHint::Disallow
+    ));
+    rgba.chunks_exact(4)
+        .flat_map(|p| [p[0], p[1], p[2]])
+        .collect()
 }
 
 /// Checks frames asked for out of order (each one behind the decoder or far ahead is an accurate seek) against ffmpeg's
@@ -114,19 +186,46 @@ fn rgb_of(footage: &Footage, index: u32, w: usize, h: usize) -> Vec<u8> {
 fn frames_read_out_of_order_equal_the_sequential_decode() {
     for (name, color, order) in [
         ("broll-16fps.mp4", MODES[0], [40u32, 3, 87, 4, 0, 41, 60]),
-        ("clip-24fps-bt709.mp4", MODES[1], [100, 1, 50, 107, 0, 2, 12]),
+        (
+            "clip-24fps-bt709.mp4",
+            MODES[1],
+            [100, 1, 50, 107, 0, 2, 12],
+        ),
     ] {
         let path = fixture_clip(name);
         let asset = asset_for(&path, color);
         let (w, h) = (asset.width.0 as usize, asset.height.0 as usize);
         let footage = Footage::open(&path, &asset).expect("the fixture clip opens");
-        let all = ffmpeg_raw(&["-i", path.to_str().expect("a UTF-8 path"), "-vf", &scale_for(color), "-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1"], &[]);
-        assert_eq!(all.len(), w * h * 3 * asset.frame_count.0 as usize, "{name}: ffmpeg decodes every declared frame");
+        let all = ffmpeg_raw(
+            &[
+                "-i",
+                path.to_str().expect("a UTF-8 path"),
+                "-vf",
+                &scale_for(color),
+                "-f",
+                "rawvideo",
+                "-pix_fmt",
+                "rgb24",
+                "pipe:1",
+            ],
+            &[],
+        );
+        assert_eq!(
+            all.len(),
+            w * h * 3 * asset.frame_count.0 as usize,
+            "{name}: ffmpeg decodes every declared frame"
+        );
         for index in order {
             let wanted = &all[index as usize * w * h * 3..(index as usize + 1) * w * h * 3];
-            assert!(rgb_of(&footage, index, w, h) == wanted, "{name}: frame {index} differs from the sequential decode");
+            assert!(
+                rgb_of(&footage, index, w, h) == wanted,
+                "{name}: frame {index} differs from the sequential decode"
+            );
         }
-        assert!(footage.frame(asset.frame_count.0).is_err(), "{name}: a frame past the clip is an error");
+        assert!(
+            footage.frame(asset.frame_count.0).is_err(),
+            "{name}: a frame past the clip is an error"
+        );
     }
 }
 
@@ -134,7 +233,15 @@ fn frames_read_out_of_order_equal_the_sequential_decode() {
 fn generated_clip(dir: &Path, name: &str, inputs: &[&str], args: &[&str]) -> PathBuf {
     let out = dir.join(name);
     let status = Command::new("ffmpeg")
-        .args(["-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=size=320x240:rate=30:duration=0.5"])
+        .args([
+            "-v",
+            "error",
+            "-y",
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc2=size=320x240:rate=30:duration=0.5",
+        ])
         .args(inputs)
         .args(args)
         .arg(&out)
@@ -148,24 +255,66 @@ fn generated_clip(dir: &Path, name: &str, inputs: &[&str], args: &[&str]) -> Pat
 #[test]
 fn a_clip_the_renderer_does_not_draw_exactly_is_refused_with_the_reason() {
     let dir = common::scratch_dir("footage");
-    let plain = generated_clip(&dir, "plain.mp4", &[], &["-c:v", "libx264", "-pix_fmt", "yuv420p"]);
+    let plain = generated_clip(
+        &dir,
+        "plain.mp4",
+        &[],
+        &["-c:v", "libx264", "-pix_fmt", "yuv420p"],
+    );
     let asset = asset_for(&plain, MODES[0]);
-    assert!(Footage::open(&plain, &asset).is_ok(), "the plain clip opens");
-    let refused = |path: &Path, asset: &VideoAsset| Footage::open(path, asset).err().expect("refused");
+    assert!(
+        Footage::open(&plain, &asset).is_ok(),
+        "the plain clip opens"
+    );
+    let refused =
+        |path: &Path, asset: &VideoAsset| Footage::open(path, asset).err().expect("refused");
 
     let mut wrong_pin = asset.clone();
     wrong_pin.sha256 = "0".repeat(64);
-    assert!(refused(&plain, &wrong_pin).contains("sha256"), "a changed file is refused by its pin");
+    assert!(
+        refused(&plain, &wrong_pin).contains("sha256"),
+        "a changed file is refused by its pin"
+    );
     let mut wrong_count = asset.clone();
     wrong_count.frame_count.0 += 1;
-    assert!(refused(&plain, &wrong_count).contains("frames"), "a frame count other than the file's is refused");
+    assert!(
+        refused(&plain, &wrong_count).contains("frames"),
+        "a frame count other than the file's is refused"
+    );
     let mut wrong_color = asset.clone();
     wrong_color.color = MODES[1];
-    assert!(refused(&plain, &wrong_color).contains("colour conversion"), "a conversion other than the compositor's is refused");
+    assert!(
+        refused(&plain, &wrong_color).contains("colour conversion"),
+        "a conversion other than the compositor's is refused"
+    );
 
-    let sound = generated_clip(&dir, "sound.mp4", &["-f", "lavfi", "-i", "sine=frequency=440:duration=0.5"], &["-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest"]);
+    let sound = generated_clip(
+        &dir,
+        "sound.mp4",
+        &["-f", "lavfi", "-i", "sine=frequency=440:duration=0.5"],
+        &[
+            "-c:v",
+            "libx264",
+            "-pix_fmt",
+            "yuv420p",
+            "-c:a",
+            "aac",
+            "-shortest",
+        ],
+    );
     // P2.7b: the picture of footage with sound opens; its sound is mixed from the IR's own audio clips, as Remotion mixes it.
-    assert!(Footage::open(&sound, &asset_for(&sound, MODES[0])).is_ok(), "footage with sound opens (its sound is an IR audio clip)");
-    let full_chroma = generated_clip(&dir, "yuv444.mp4", &[], &["-c:v", "libx264", "-pix_fmt", "yuv444p"]);
-    assert!(refused(&full_chroma, &asset_for(&full_chroma, MODES[0])).contains("pixel format"), "a pixel format other than 8-bit 4:2:0 is refused");
+    assert!(
+        Footage::open(&sound, &asset_for(&sound, MODES[0])).is_ok(),
+        "footage with sound opens (its sound is an IR audio clip)"
+    );
+    let full_chroma = generated_clip(
+        &dir,
+        "yuv444.mp4",
+        &[],
+        &["-c:v", "libx264", "-pix_fmt", "yuv444p"],
+    );
+    assert!(
+        refused(&full_chroma, &asset_for(&full_chroma, MODES[0])).contains("pixel format"),
+        "a pixel format other than 8-bit 4:2:0 is refused"
+    );
 }

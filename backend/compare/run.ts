@@ -44,7 +44,6 @@ export interface CompareRunOptions {
 export interface CompareRunResult {
   dir: string;
   report: CompareReport;
-  bibles: { ours: StudyBible; ref: StudyBible };
   /** Set when a film was named to receive the summary. */
   delivery?: FeedbackOutcome;
 }
@@ -117,7 +116,7 @@ export async function runCompare(options: CompareRunOptions): Promise<CompareRun
   writeJson(path.join(dir, "bibles", "ours.json"), ours);
   writeJson(path.join(dir, "bibles", "ref.json"), ref);
 
-  const result: CompareRunResult = { dir, report, bibles: { ours, ref } };
+  const result: CompareRunResult = { dir, report };
   if (options.sendTo) result.delivery = deliverMessageToOrigin(options.sendTo, formatSendMessage(options.sendTo, report, dir), options.feedbackDeps, "comparison");
   return result;
 }

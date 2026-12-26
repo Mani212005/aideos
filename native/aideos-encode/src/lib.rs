@@ -11,6 +11,9 @@ pub mod tools;
 
 pub use audio::{AudioClip, AudioPlan, MixSettings, Role};
 pub use encode::{encode, resolve_backend, EncodeError, EncodeOptions, EncodeReport, Progress};
-pub use frames::{Fps, FrameSource, FrameSpec, PixelFormat, PngSequenceSource, RawStreamSource, SourceError, SyntheticSource};
+pub use frames::{
+    Fps, FrameSource, FrameSpec, PixelFormat, PngSequenceSource, RawStreamSource, SourceError,
+    SyntheticSource,
+};
 pub use profile::{Backend, BackendChoice, Profile};
 pub use tools::Tools;

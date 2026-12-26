@@ -193,7 +193,9 @@ fn draw_content(
         Kind::Group => {
             let layered = opacity < 1.0;
             if layered {
-                canvas.save_layer(&SaveLayerRec::default().paint(&super::rounding_layer_paint(opacity as f32)));
+                canvas.save_layer(
+                    &SaveLayerRec::default().paint(&super::rounding_layer_paint(opacity as f32)),
+                );
             }
             for child in &e.children {
                 draw_element(canvas, draw, child, style, draw_on);
@@ -242,7 +244,11 @@ fn make_paint(
             let g = draw.doc.gradients.get(id)?;
             let shader = gradient_shader(g, bbox, alpha)?;
             if draw.chrome_dither {
-                paint.set_shader(super::chrome_dither(shader, &canvas.local_to_device_as_3x3(), (0.0, 0.0)));
+                paint.set_shader(super::chrome_dither(
+                    shader,
+                    &canvas.local_to_device_as_3x3(),
+                    (0.0, 0.0),
+                ));
             } else {
                 paint.set_shader(shader);
                 paint.set_dither(true);
@@ -360,7 +366,9 @@ fn draw_shape(
     let layered = opacity < 1.0 && has_fill && has_stroke;
     let paint_alpha = if layered { 1.0 } else { opacity };
     if layered {
-        canvas.save_layer(&SaveLayerRec::default().paint(&super::rounding_layer_paint(opacity as f32)));
+        canvas.save_layer(
+            &SaveLayerRec::default().paint(&super::rounding_layer_paint(opacity as f32)),
+        );
     }
     if has_fill {
         if let Some(paint) = make_paint(

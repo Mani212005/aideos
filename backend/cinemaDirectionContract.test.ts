@@ -10,7 +10,7 @@ import test from "node:test";
 import { filmDirection, productionControlsSchema } from "../src/dl/productionControls";
 import { parseFilm, soundtrackMixDefault, type Film } from "../src/dl/schema";
 import { loadAudioLibrary } from "./audioLibrary/library";
-import { allowsClusteredSfx, deliveryGaps } from "./deliveryGate";
+import { deliveryGaps } from "./deliveryGate";
 import { assertVideoDeliverable, groundGaps } from "./deliveryGround";
 import { checkSoundtrack } from "./designCheck/soundtrack";
 import { renderLookBrief } from "./lookPlan/brief";
@@ -67,7 +67,7 @@ test("cinema delivery gates: allows multi-ground color blocking while keeping ob
   assert.deepEqual(gaps.map((g) => g.requirement), ["music", "sound-effects"]);
 });
 
-test("cinema soundtrack check: allows closely timed authored SFX clusters while canvas keeps 5s/8s and 0.5s floors", () => {
+test("soundtrack check: closely timed sound effects are allowed in every direction, unknown ones in none", () => {
   const library = loadAudioLibrary();
   const sfxItems = library.items.filter((item) => item.kind === "sfx" && item.licence.attribution === null);
   assert.ok(sfxItems.length >= 2, "audio library needs at least two attribution-free sfx items");
@@ -79,24 +79,12 @@ test("cinema soundtrack check: allows closely timed authored SFX clusters while 
     { item: sfxItems[0].id, timeSec: 2.0, gainDb: -6, volume: 1 },
   ];
 
-  // Canvas refuses the clustered SFX
-  const canvasFilm = baseScoredFilm({
-    soundtrack: { sections: [], speech: [], mix: soundtrackMixDefault, sfx: cluster, credits: [] },
-  });
-  assert.equal(allowsClusteredSfx(canvasFilm), false);
-  const canvasFindings: Parameters<typeof checkSoundtrack>[1] = [];
-  checkSoundtrack(canvasFilm, canvasFindings, { formats: ["reel"], library });
-  assert.ok(canvasFindings.some((f) => /0\.5s|density too high/.test(f.message)));
-
-  // Cinema accepts the closely timed authored SFX cluster
-  const cinemaFilm = baseScoredFilm({
-    direction: "cinema",
-    soundtrack: { sections: [], speech: [], mix: soundtrackMixDefault, sfx: cluster, credits: [] },
-  });
-  assert.equal(allowsClusteredSfx(cinemaFilm), true);
-  const cinemaFindings: Parameters<typeof checkSoundtrack>[1] = [];
-  checkSoundtrack(cinemaFilm, cinemaFindings, { formats: ["reel"], library });
-  assert.deepEqual(cinemaFindings, [], cinemaFindings.map((f) => f.message).join("\n"));
+  for (const direction of ["canvas", "cinema"] as const) {
+    const film = baseScoredFilm({ direction, soundtrack: { sections: [], speech: [], mix: soundtrackMixDefault, sfx: cluster, credits: [] } });
+    const findings: Parameters<typeof checkSoundtrack>[1] = [];
+    checkSoundtrack(film, findings, { formats: ["reel"], library });
+    assert.deepEqual(findings, [], direction);
+  }
 
   // Cinema still rejects unknown SFX library items (objective check stays strict)
   const badCinema = baseScoredFilm({
