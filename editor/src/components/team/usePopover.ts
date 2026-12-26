@@ -39,9 +39,15 @@ export function usePopover() {
   useLayoutEffect(() => {
     const node = pane.current;
     if (!open || !node) return;
-    const { left, right } = node.getBoundingClientRect();
-    const over = Math.max(0, right + EDGE_PX - document.documentElement.clientWidth) || Math.min(0, left - EDGE_PX);
-    if (over) node.style.transform = `translateX(${-over}px)`;
+    const place = () => {
+      node.style.transform = "";
+      const { left, right } = node.getBoundingClientRect();
+      const over = Math.max(0, right + EDGE_PX - document.documentElement.clientWidth) || Math.min(0, left - EDGE_PX);
+      if (over) node.style.transform = `translateX(${-over}px)`;
+    };
+    place();
+    window.addEventListener("resize", place);
+    return () => window.removeEventListener("resize", place);
   }, [open]);
 
   useEffect(() => {

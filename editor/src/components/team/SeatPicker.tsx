@@ -26,7 +26,7 @@ interface Choice {
 // One column of the window.
 function Column({ title, choices, className, children }: { title: string; choices: Choice[]; className?: string; children?: ReactNode }) {
   return (
-    <div data-column role="radiogroup" aria-label={title} className={cn("flex min-h-0 flex-col gap-0.5 p-2 max-sm:border-x-0 max-sm:border-b sm:overflow-y-auto", className)}>
+    <div data-column role="radiogroup" aria-label={title} className={cn("flex min-h-0 flex-col gap-0.5 border-line p-2 max-sm:border-x-0 max-sm:border-b sm:overflow-y-auto", className)}>
       <p className="px-2 pb-1 pt-1 font-sans text-xs text-ink-soft">{title}</p>
       {choices.map(({ key, label, note, chosen, disabled, onChoose }) => (
         <button

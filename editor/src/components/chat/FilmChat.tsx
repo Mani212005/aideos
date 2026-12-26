@@ -208,6 +208,16 @@ export function FilmChat({ chat, status, connections, onSeat, film, comments, on
   useEffect(() => {
     if (pinned.current && log.current) log.current.scrollTop = log.current.scrollHeight;
   }, [chat.messages.length, latest?.answer, latest?.state, latest?.change, latest?.spoken]);
+  // The last words stay in sight when the panel gets lower, for example when the comments open.
+  useEffect(() => {
+    const node = log.current;
+    if (!node) return;
+    const sizes = new ResizeObserver(() => {
+      if (pinned.current) node.scrollTop = node.scrollHeight;
+    });
+    sizes.observe(node);
+    return () => sizes.disconnect();
+  }, []);
 
   /** Runs a request and shows its refusal. */
   const run = async (request: Promise<string | null>) => setProblem(await request);
