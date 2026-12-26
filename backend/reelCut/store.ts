@@ -4,15 +4,14 @@
  * Used by: reel build, production rendering, deterministic review and all-check.
  */
 import fs from "node:fs";
-import { prepareSoundtrack } from "../soundtrack";
 import path from "node:path";
 import { parseFilm, type Film } from "../../src/dl/schema";
 import { resolvePackageDir } from "../videoPackageLoader";
 import { DELIVERY_CONFIG, deliveryTimeline, type DeliveryConfig, type DeliveryFormat } from "../../src/dl/delivery";
 import { withoutBeatTiming } from "../beatTiming/record";
-import { writeJsonAtomic } from "../designSpec/buildRecord";
+import { writeJsonAtomic } from "../fsAtomic";
 import { describeClashes, keepEdits, uneditedAfterOwnWork, withoutGenerated, type EditClash } from "../filmEdits";
-import { asStored, filmFileRevision, replaceFilmFile } from "../pipeline/filmStore";
+import { asStored, filmFileRevision, readStoredFilm, replaceFilmFile } from "../pipeline/filmStore";
 import { FILMS_DIR, filmModule } from "../pipeline/generatedFiles";
 import { ProductionError } from "../pipeline/types";
 import { parseReelBudget, type ReelBudget } from "./schema";
@@ -40,6 +39,9 @@ export function readStoredReel(slug: string): { film: Film; rev: string } | null
   const file = path.join(resolvePackageDir(slug), "reel/film.json"), rev = filmFileRevision(file);
   return rev === null ? null : { film: parseFilm(JSON.parse(fs.readFileSync(file, "utf8"))), rev };
 }
+
+// Reads the long film a Short is scored from: the effects of the Short play the way they do there.
+const longFilm = (slug: string) => readStoredFilm(slug)?.film;
 
 // Names the record of the Short as AIDeos made it, without anybody's edits.
 const uneditedReelPath = (slug: string) => path.join(resolvePackageDir(slug), "reel/unedited-film.json");
@@ -84,7 +86,7 @@ export interface RemadeReel {
 export function withShortEdits(slug: string, made: Film): RemadeReel {
   const stored = readStoredReel(slug);
   if (!stored) return { film: made, rev: null, notes: [] };
-  const now = withoutGenerated(withoutBeatTiming(stored.film)), next = asStored(made), recorded = readUneditedReel(slug);
+  const now = withoutGenerated(withoutBeatTiming(stored.film)), next = asStored(made, longFilm(slug)), recorded = readUneditedReel(slug);
   if (!recorded) {
     const replaced = keepEdits(next, now, next).kept;
     if (replaced.length === 0) return { film: made, rev: stored.rev, notes: [] };
@@ -101,12 +103,12 @@ export interface WriteReelOptions { baseRev?: string | null; unedited?: Film }
 
 // Writes only the derived reel manifest, its shadow and its record of the Short without edits, without mutating the long owner record. With `baseRev`, a Short that has changed since is not overwritten.
 export function writeReelFilm(slug: string, film: Film, { baseRev, unedited }: WriteReelOptions = {}): Film {
-  const validated = parseFilm(prepareSoundtrack(parseFilm(film)));
+  const validated = asStored(film, longFilm(slug));
   if (validated.id !== slug) throw new Error(`reel film id must be ${slug}`);
   const dir = path.join(resolvePackageDir(slug), "reel");
   const file = path.join(dir, "film.json");
   const before = readStoredReel(slug), known = readUneditedReel(slug);
-  const record = unedited ? asStored(unedited) : known && before ? uneditedAfterOwnWork(known, before.film, validated) : null;
+  const record = unedited ? asStored(unedited, validated) : known && before ? uneditedAfterOwnWork(known, before.film, validated) : null;
   replaceFilmFile(file, JSON.stringify(validated, null, 2) + "\n", baseRev === undefined ? before?.rev ?? null : baseRev, {
     name: `the Short of ${slug}`,
     afterWrite: () => {

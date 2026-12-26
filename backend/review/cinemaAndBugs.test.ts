@@ -473,9 +473,9 @@ test("cinema direction review: allows deliberate multi-ground cuts and fast edit
   assert.equal(cinemaPacing.metrics.pixelSpikes, rawSpikes.length);
   assert.ok((cinemaPacing.metrics.unexplainedPixelDisruptions as number) > 0);
 
-  // Canvas default STILL fails both persistent-stage and pacing on the exact same render
+  // Canvas passes the stage of the same render, for no frame is blank, and STILL fails pacing on the jumps nobody declared
   const canvasCriteria = evaluateCriteria({ ...baseInputs, direction: "canvas" });
-  assert.equal(canvasCriteria.find((c) => c.key === "persistent-stage")!.status, "fail");
+  assert.equal(canvasCriteria.find((c) => c.key === "persistent-stage")!.status, "pass");
   assert.equal(canvasCriteria.find((c) => c.key === "pacing")!.status, "fail");
 
   // Cinema STILL fails persistent-stage on blank/corrupt frames or unstable intra-shot layout

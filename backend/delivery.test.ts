@@ -45,7 +45,7 @@ test("delivery: the committed config holds the captain's end card and the reel b
   assert.equal(card.headline, "Like and subscribe");
   assert.equal(card.like, "LIKE");
   assert.equal(card.subscribe, "SUBSCRIBE");
-  assert.equal(card.handle, "@Mani_Jos");
+  assert.equal(card.handle, "", "the public file names nobody; a handle comes from the film's channel");
   assert.equal(card.spokenLine, "If this helped, like and subscribe.");
   assert.deepEqual(DELIVERY_CONFIG.reel, { maxSec: 179, targetSec: 170 });
   // The Node loader validates the same sections through the same parser.

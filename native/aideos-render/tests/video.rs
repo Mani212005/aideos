@@ -9,10 +9,10 @@ use std::process::Command;
 use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 
-use aideos_encode::{BackendChoice, Backend, Profile};
+use aideos_encode::{Backend, BackendChoice, Profile};
 use aideos_render::video::{render_video, rgba_to_i420, VideoOptions};
 use aideos_render::Format;
-use aideos_render_ir::types::{Asset, AudioAsset, AudioClip, Keyframe, Whole, Ease};
+use aideos_render_ir::types::{Asset, AudioAsset, AudioClip, Ease, Keyframe, Whole};
 
 /// Options for a deterministic software encode of some frames.
 fn options(format: Format, frames: Option<(u32, u32)>) -> VideoOptions {
@@ -35,7 +35,8 @@ fn scratch_package(name: &str) -> PathBuf {
         std::fs::create_dir_all(dir.join(sub)).expect("create package dir");
         for entry in std::fs::read_dir(common::package_dir().join(sub)).expect("read fixture dir") {
             let entry = entry.expect("fixture entry");
-            std::fs::copy(entry.path(), dir.join(sub).join(entry.file_name())).expect("copy fixture file");
+            std::fs::copy(entry.path(), dir.join(sub).join(entry.file_name()))
+                .expect("copy fixture file");
         }
     }
     dir
@@ -59,7 +60,9 @@ fn write_tone(path: &Path, seconds: f64) {
     bytes.extend_from_slice(b"data");
     bytes.extend_from_slice(&(n * 2).to_le_bytes());
     for i in 0..n {
-        let v = (0.5 * (2.0 * std::f64::consts::PI * 440.0 * f64::from(i) / f64::from(rate)).sin() * 32767.0) as i16;
+        let v = (0.5
+            * (2.0 * std::f64::consts::PI * 440.0 * f64::from(i) / f64::from(rate)).sin()
+            * 32767.0) as i16;
         bytes.extend_from_slice(&v.to_le_bytes());
     }
     std::fs::write(path, bytes).expect("write tone");
@@ -92,7 +95,11 @@ fn probe(file: &Path, args: &[&str]) -> String {
         .arg(file)
         .output()
         .expect("run ffprobe");
-    assert!(out.status.success(), "ffprobe failed: {}", String::from_utf8_lossy(&out.stderr));
+    assert!(
+        out.status.success(),
+        "ffprobe failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
     String::from_utf8_lossy(&out.stdout).into_owned()
 }
 
@@ -116,7 +123,12 @@ fn psnr(mp4: &Path, n: u32, png: &Path) -> f64 {
         .expect("run ffmpeg");
     let text = String::from_utf8_lossy(&out.stderr);
     let at = text.rfind("average:").expect("ffmpeg printed a PSNR");
-    text[at + 8..].split_whitespace().next().unwrap().parse().expect("a PSNR number")
+    text[at + 8..]
+        .split_whitespace()
+        .next()
+        .unwrap()
+        .parse()
+        .expect("a PSNR number")
 }
 
 /// A whole-format render has every frame, the reel's size and the delivery colour tags, and its pixels are the reference still's.
@@ -125,11 +137,25 @@ fn a_rendered_reel_has_every_frame_and_matches_the_reference_still() {
     let dir = scratch_package("video-reel");
     let ir = write_ir(&dir, None);
     let out = dir.join("reel.mp4");
-    let report = render_video(&ir, None, &out, options(Format::Reel, None)).expect("render the reel");
-    assert_eq!((report.frames, report.width, report.height), (90, 1080, 1920));
+    let report =
+        render_video(&ir, None, &out, options(Format::Reel, None)).expect("render the reel");
+    assert_eq!(
+        (report.frames, report.width, report.height),
+        (90, 1080, 1920)
+    );
     assert_eq!(report.encoder, "libx264");
     let facts = probe(&out, &["-select_streams", "v:0", "-count_frames", "-show_entries", "stream=codec_name,width,height,pix_fmt,color_range,color_space,color_primaries,color_transfer,nb_read_frames"]);
-    for expected in ["codec_name=h264", "width=1080", "height=1920", "pix_fmt=yuv420p", "color_range=tv", "color_space=bt709", "color_primaries=bt709", "color_transfer=bt709", "nb_read_frames=90"] {
+    for expected in [
+        "codec_name=h264",
+        "width=1080",
+        "height=1920",
+        "pix_fmt=yuv420p",
+        "color_range=tv",
+        "color_space=bt709",
+        "color_primaries=bt709",
+        "color_transfer=bt709",
+        "nb_read_frames=90",
+    ] {
         assert!(facts.contains(expected), "{expected} missing from {facts}");
     }
     let still = dir.join("still-45.png");
@@ -141,7 +167,10 @@ fn a_rendered_reel_has_every_frame_and_matches_the_reference_still() {
         .expect("render the still");
     assert!(status.success());
     let db = psnr(&out, 45, &still);
-    assert!(db > 38.0, "frame 45 of the video is {db} dB from the reference still");
+    assert!(
+        db > 38.0,
+        "frame 45 of the video is {db} dB from the reference still"
+    );
 }
 
 /// A frame range renders only those frames, starting at the range's first frame.
@@ -150,10 +179,26 @@ fn a_frame_range_starts_at_its_first_frame() {
     let dir = scratch_package("video-range");
     let ir = write_ir(&dir, None);
     let out = dir.join("range.mp4");
-    let report = render_video(&ir, None, &out, options(Format::Long, Some((60, 74)))).expect("render the range");
-    assert_eq!((report.first_frame, report.last_frame, report.frames), (60, 74, 15));
-    let facts = probe(&out, &["-select_streams", "v:0", "-count_frames", "-show_entries", "stream=nb_read_frames,width,height"]);
-    assert!(facts.contains("nb_read_frames=15") && facts.contains("width=1920"), "{facts}");
+    let report = render_video(&ir, None, &out, options(Format::Long, Some((60, 74))))
+        .expect("render the range");
+    assert_eq!(
+        (report.first_frame, report.last_frame, report.frames),
+        (60, 74, 15)
+    );
+    let facts = probe(
+        &out,
+        &[
+            "-select_streams",
+            "v:0",
+            "-count_frames",
+            "-show_entries",
+            "stream=nb_read_frames,width,height",
+        ],
+    );
+    assert!(
+        facts.contains("nb_read_frames=15") && facts.contains("width=1920"),
+        "{facts}"
+    );
     let still = dir.join("still-60.png");
     let status = Command::new(env!("CARGO_BIN_EXE_aideos-render"))
         .arg(&ir)
@@ -163,7 +208,10 @@ fn a_frame_range_starts_at_its_first_frame() {
         .expect("render the still");
     assert!(status.success());
     let db = psnr(&out, 0, &still);
-    assert!(db > 38.0, "the range's first frame is {db} dB from frame 60");
+    assert!(
+        db > 38.0,
+        "the range's first frame is {db} dB from frame 60"
+    );
 }
 
 /// The IR's audio clip is mixed in: the file has an AAC stereo track as long as the picture.
@@ -172,7 +220,11 @@ fn the_ir_audio_clip_is_mixed_into_the_video() {
     let dir = scratch_package("video-audio");
     std::fs::create_dir_all(dir.join("audio")).expect("audio dir");
     write_tone(&dir.join("audio/tone.wav"), 2.0);
-    let key = |frame: u32, value: f64, ease: Option<Ease>| Keyframe { frame: Whole(frame), value, ease };
+    let key = |frame: u32, value: f64, ease: Option<Ease>| Keyframe {
+        frame: Whole(frame),
+        value,
+        ease,
+    };
     let ir = write_ir(
         &dir,
         Some(AudioClip {
@@ -186,12 +238,34 @@ fn the_ir_audio_clip_is_mixed_into_the_video() {
         }),
     );
     let out = dir.join("with-audio.mp4");
-    let report = render_video(&ir, None, &out, options(Format::Long, None)).expect("render with audio");
+    let report =
+        render_video(&ir, None, &out, options(Format::Long, None)).expect("render with audio");
     assert_eq!(report.audio_clips, 1);
-    let facts = probe(&out, &["-select_streams", "a:0", "-show_entries", "stream=codec_name,channels,sample_rate,duration"]);
-    assert!(facts.contains("codec_name=aac") && facts.contains("channels=2") && facts.contains("sample_rate=48000"), "{facts}");
-    let duration: f64 = facts.lines().find_map(|l| l.strip_prefix("duration=")).expect("a duration").parse().expect("a number");
-    assert!((duration - 3.0).abs() < 0.05, "the audio track lasts {duration} s, the picture 3 s");
+    let facts = probe(
+        &out,
+        &[
+            "-select_streams",
+            "a:0",
+            "-show_entries",
+            "stream=codec_name,channels,sample_rate,duration",
+        ],
+    );
+    assert!(
+        facts.contains("codec_name=aac")
+            && facts.contains("channels=2")
+            && facts.contains("sample_rate=48000"),
+        "{facts}"
+    );
+    let duration: f64 = facts
+        .lines()
+        .find_map(|l| l.strip_prefix("duration="))
+        .expect("a duration")
+        .parse()
+        .expect("a number");
+    assert!(
+        (duration - 3.0).abs() < 0.05,
+        "the audio track lasts {duration} s, the picture 3 s"
+    );
     // Silence before the clip starts at 0.5 s, the tone inside it.
     let level = |start: f64| -> f64 {
         let out = Command::new("ffmpeg")
@@ -202,7 +276,12 @@ fn the_ir_audio_clip_is_mixed_into_the_video() {
             .expect("run ffmpeg");
         let text = String::from_utf8_lossy(&out.stderr).into_owned();
         let at = text.find("mean_volume:").expect("a mean volume");
-        text[at + 12..].split_whitespace().next().unwrap().parse().unwrap()
+        text[at + 12..]
+            .split_whitespace()
+            .next()
+            .unwrap()
+            .parse()
+            .unwrap()
     };
     assert!(level(0.05) < -60.0, "before the clip the track is silent");
     assert!(level(1.2) > -15.0, "inside the clip the tone plays");
@@ -225,7 +304,8 @@ fn a_missing_audio_file_is_refused_before_encoding() {
         }),
     );
     let out = dir.join("never.mp4");
-    let err = render_video(&ir, None, &out, options(Format::Long, None)).expect_err("a missing audio file is refused");
+    let err = render_video(&ir, None, &out, options(Format::Long, None))
+        .expect_err("a missing audio file is refused");
     assert!(err.contains("audio asset \"tone\""), "{err}");
     assert!(!out.exists(), "no output is left behind");
 }
@@ -239,14 +319,32 @@ fn the_video_command_reports_progress_and_its_result() {
     let run = Command::new(env!("CARGO_BIN_EXE_aideos-render"))
         .arg("video")
         .arg(&ir)
-        .args(["--format", "reel", "--frames", "0-39", "--profile", "draft", "--backend", "software", "--threads", "2", "--out"])
+        .args([
+            "--format",
+            "reel",
+            "--frames",
+            "0-39",
+            "--profile",
+            "draft",
+            "--backend",
+            "software",
+            "--threads",
+            "2",
+            "--out",
+        ])
         .arg(&out)
         .output()
         .expect("run the CLI");
-    assert!(run.status.success(), "{}", String::from_utf8_lossy(&run.stderr));
+    assert!(
+        run.status.success(),
+        "{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
     let stdout = String::from_utf8_lossy(&run.stdout);
     assert!(stdout.contains("frames 40/40"), "{stdout}");
-    let report: serde_json::Value = serde_json::from_str(&stdout[stdout.find('{').expect("a JSON report")..]).expect("the report is JSON");
+    let report: serde_json::Value =
+        serde_json::from_str(&stdout[stdout.find('{').expect("a JSON report")..])
+            .expect("the report is JSON");
     assert_eq!(report["frames"], 40);
     assert_eq!(report["encoder"], "libx264");
     assert!(out.exists());
@@ -254,7 +352,11 @@ fn the_video_command_reports_progress_and_its_result() {
         .args(["video", "film.json", "--out", "x.mp4"])
         .output()
         .expect("run the CLI");
-    assert_eq!(usage.status.code(), Some(2), "a missing --format is a usage error");
+    assert_eq!(
+        usage.status.code(),
+        Some(2),
+        "a missing --format is a usage error"
+    );
 }
 
 /// White, black and pure red land on the limited-range BT.709 values.

@@ -24,7 +24,7 @@ import path from "path";
 import { isDeepStrictEqual } from "util";
 import lockfile from "proper-lockfile";
 import type { Film } from "../../src/dl/schema";
-import { dropLegacyFilmBlocks, parseFilm } from "../../src/dl/schema";
+import { dropLegacyFilmBlocks, keepEffectRules, parseFilm } from "../../src/dl/schema";
 import { withFootage } from "../../src/dl/footageWiring";
 import { decideSave, filmRevision, revisionOfFilm } from "../filmRevision";
 import { traceBus } from "../agentBridge/traceBus";
@@ -227,9 +227,9 @@ export function replaceFilmFile(
   });
 }
 
-/** The film as it is stored: checked, with its narration measured for the mixer. */
-export function asStored(film: Film): Film {
-  return parseFilm(prepareSoundtrack(parseFilm(film)));
+/** The film as it is stored: checked, with its narration measured for the mixer, and its effects playing as in the film it was made from. */
+export function asStored(film: Film, madeFrom: Film | undefined): Film {
+  return parseFilm(keepEffectRules(prepareSoundtrack(parseFilm(film)), madeFrom));
 }
 
 // Names the record of the film without edits.
@@ -249,7 +249,7 @@ export function readUneditedFilm(slug: string): Film | null {
 // Brings the record of the film without edits up to date after a write: a remade film replaces it, a part AIDeos made goes into it, and an edit leaves it alone.
 function recordUnedited(slug: string, before: Film | null, written: Film, { generated, uneditedFilm }: WriteFilmOptions): void {
   const known = uneditedFilm || !generated ? null : readUneditedFilm(slug);
-  const next = uneditedFilm ? asStored(uneditedFilm) : known && before ? uneditedAfterOwnWork(known, before, written) : null;
+  const next = uneditedFilm ? asStored(uneditedFilm, written) : known && before ? uneditedAfterOwnWork(known, before, written) : null;
   if (!next) return;
   const file = uneditedFilmPath(slug), temp = `${file}.${process.pid}.tmp`;
   fs.mkdirSync(path.dirname(file), { recursive: true });
@@ -282,9 +282,9 @@ export function restoreFilmFile(slug: string, contents: string, baseRev: string 
 export function writeFilm(slug: string, film: Film, options: WriteFilmOptions): Film {
   const current = readStoredFilm(slug);
   if (decideSave(options.baseRev, current?.rev ?? null) === "stale") throw new StaleFilmError(slug);
-  const validated = asStored(carryCaptionPlacement(current?.film ?? null, film, options));
+  const validated = asStored(carryCaptionPlacement(current?.film ?? null, film, options), current?.film);
   if (options.protectHandEdits && isHandEdited(slug)) {
-    if (!current || filmDifferences(current.film, validated).length > 0) {
+    if (!current || filmDifferences(parseFilm(keepEffectRules(current.film, current.film)), validated).length > 0) {
       throw new Error(`refusing to overwrite hand-edited film.json for ${slug}; move the fix into design/design.json or restore design/base-film.json before rebuilding`);
     }
   }
@@ -432,7 +432,7 @@ function replacedIn(slug: string, now: Film, made: Film, undesigned: boolean): s
 export function withEdits(slug: string, current: Film, remade: Film, { undesigned = false, sameInputs = false }: { undesigned?: boolean; sameInputs?: boolean } = {}): RemadeFilm {
   // Music and effects AIDeos chose itself, and cuts it moved to the beat, are worked out again for the new film.
   const now = withoutGenerated(withoutBeatTiming(current));
-  const next = asStored(remade), recorded = readUneditedFilm(slug), base = recorded ? null : readBaseFilm(slug);
+  const next = asStored(remade, current), recorded = readUneditedFilm(slug), base = recorded ? null : readBaseFilm(slug);
   // Putting the first film back by hand is how somebody starts over on purpose.
   const startOver = isDeepStrictEqual(now, readBaseFilm(slug));
   const unedited = startOver ? now : withoutGenerated(recorded ?? guessUnedited(now, base, next, sameInputs));

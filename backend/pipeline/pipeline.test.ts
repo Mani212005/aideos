@@ -28,6 +28,7 @@ import {
   restoreActiveFilmSource,
   VIDEOS_DIR,
   FILMS_DIR,
+  undoFilm,
 } from "./filmStore";
 import { writeFixtureFilm as writeFilm } from "../testSupport/writeFixtureFilm";
 import { buildTimeline, totalFrames } from "../../src/dl/camera";
@@ -822,6 +823,37 @@ test("runProduction: a rerun of a film with chosen music that was cut in the Stu
     assert.deepEqual(after.shots.map(({ id, dur }) => ({ id, dur })), owners.shots.map(({ id, dur }) => ({ id, dur })));
     assert.deepEqual(after.soundtrack!.sections, owners.soundtrack!.sections);
     assert.equal(after.soundtrack!.mix.duckDb, -26);
+  } finally { cleanProbe(slug); }
+});
+
+// The repair of #530 and the one of #500 meet in one write: how the effects of a finished film play is not an edit, and it stays like one.
+test("Design build: a finished film keeps its edited title and the way its effects play through a Studio save and a rebuild", async () => {
+  const slug = `probe-rebuild-effects-${Date.now().toString(36)}`;
+  try {
+    const request = inlineRequest(slug);
+    await runProduction(request);
+    writeProbeDesign(slug);
+    await runProduction(request);
+    // The film as it was finished in November: a quieter effect, the library of that time, and nothing recorded about how effects play.
+    const { defaultScore: _generated, ...soundtrack } = readFilm(slug)!.soundtrack!;
+    const { effectCutsFrom: _cuts, effectStart: _start, ...mix } = soundtrack.mix;
+    assert.ok(soundtrack.sfx.length > 0);
+    const finished = { ...readFilm(slug)!, soundtrack: { ...soundtrack, mix, library: "a37ddc389417ed7f6e672c02e4f0557f4aba7876c7be8382384b5053650b7c16",
+      sfx: soundtrack.sfx.map(({ generated: _mark, ...effect }) => ({ ...effect, gainDb: -20 })) } };
+    undoFilm(slug, { text: JSON.stringify(finished, null, 2), handEdited: false }, readStoredFilm(slug)!.rev);
+    // Reads how the effects of the film on disk play.
+    const rules = () => { const now = readFilm(slug)!.soundtrack!.mix; return [now.effectCutsFrom, now.effectStart]; };
+    assert.deepEqual(rules(), [undefined, undefined]);
+
+    writeFilm(slug, { ...readFilm(slug)!, title: "The owner's title" }, { owner: true });
+    assert.deepEqual(rules(), ["request", "file"], "a save must keep the sound the film was finished with");
+
+    const status = buildDesign(slug);
+    assert.equal(status.state, "passed", JSON.stringify(status.errors));
+    const after = readFilm(slug)!;
+    assert.equal(after.title, "The owner's title");
+    assert.ok(after.soundtrack!.sfx.every(({ gainDb }) => gainDb === -20));
+    assert.deepEqual(rules(), ["request", "file"], "a rebuild must keep the sound the film was finished with");
   } finally { cleanProbe(slug); }
 });
 

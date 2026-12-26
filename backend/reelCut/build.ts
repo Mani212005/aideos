@@ -26,7 +26,7 @@ import { prepareExhibitDesign } from "../designSpec/exhibits";
 import { lookPlanSchema, type LookPlan } from "../lookPlan/schema";
 import { createCues, narrationTimingForFilm } from "../sceneKit/timing";
 import { ProductionError } from "../pipeline/types";
-import { writeJsonAtomic } from "../designSpec/buildRecord";
+import { writeJsonAtomic } from "../fsAtomic";
 import { renumberReelChapters } from "./chapters";
 import { lookPlanForKeptShots } from "./keptLook";
 import { loadReelContext, readReelCut, reelPackageDir } from "./brief";
