@@ -97,6 +97,7 @@ import {
   generateAgentPrompt,
   generateDirectorTaskDocument,
   screenplayFromFilmShots,
+  type DirectorTaskOptions,
 } from '../backend/scriptIntake.ts'
 import { narrationLines } from '../backend/storyScript.ts'
 import { checkVoiceoverIntake } from '../backend/voiceoverIntake.ts'
@@ -181,6 +182,14 @@ function mapStoredVoiceToStudioId(raw: string): string | null {
   return null;
 }
 
+// Writes the director task to videos/<id>/director_task.md and .aideos_task.md, and returns the prompt for the coding agent.
+function writeDirectorTask(pkgDir: string, taskOpts: DirectorTaskOptions): string {
+  const taskDoc = generateDirectorTaskDocument(taskOpts);
+  fs.writeFileSync(path.join(pkgDir, 'director_task.md'), taskDoc, 'utf8');
+  fs.writeFileSync(path.resolve(__dirname, '../.aideos_task.md'), taskDoc, 'utf8');
+  return generateAgentPrompt(taskOpts);
+}
+
 // Optional voice metadata can disappear during a rebuild. Other failures need a diagnostic.
 function warnOnReadFailure(file: string, error: unknown): void {
   if ((error as NodeJS.ErrnoException)?.code !== 'ENOENT') console.warn('[Studio] Could not read', file, error);
@@ -258,6 +267,14 @@ function wireStudioFootage(filmId: string, shotId: string, relPath: string, prom
   console.log(`[broll] Successfully wired ${relPath} into shot ${shotId} of ${filmId}`);
 }
 
+// Dispatch accepts an editor draft or a personal package only.
+function loadDispatchFilm(filmId: string, posted: unknown): Film | null {
+  const parsed = posted ? filmSchema.safeParse(posted) : null;
+  if (parsed?.success) return parsed.data;
+  const file = path.join(videosDir, filmId, 'film.json');
+  return fs.existsSync(file) ? filmSchema.parse(JSON.parse(fs.readFileSync(file, 'utf8'))) : null;
+}
+
 // Refuses a write that was based on an older film, with the film now on disk, so the caller can keep both versions.
 function sendStaleFilm(res: ServerResponse, id: string, message = 'conflict'): void {
   const stored = readStoredFilm(id);
@@ -319,16 +336,6 @@ function serveFileWithRange(req: IncomingMessage, res: ServerResponse, filePath:
   });
   res.setHeader('Cross-Origin-Resource-Policy', resolveResourcePolicy(req, allowedOrigin));
 
-  if (req.method === 'OPTIONS') {
-    if (req.headers.origin && !allowedOrigin) {
-      sendJson(res, 403, { error: 'Origin is not allowed by Aideos Studio.', code: 'origin_not_allowed' });
-      return;
-    }
-    res.writeHead(204);
-    res.end();
-    return;
-  }
-
   if (range) {
     const match = /bytes=(-?\d*)-(\d*)/.exec(range);
     let start = 0;
@@ -338,7 +345,6 @@ function serveFileWithRange(req: IncomingMessage, res: ServerResponse, filePath:
       if (match[1].startsWith('-')) {
         const suffix = parseInt(match[1].slice(1), 10);
         start = Math.max(0, stat.size - suffix);
-        end = stat.size - 1;
       } else {
         start = match[1] ? parseInt(match[1], 10) : 0;
         end = match[2] ? parseInt(match[2], 10) : stat.size - 1;
@@ -415,20 +421,18 @@ async function startBrollJob(filmId: string, shotId: string, promptText: string,
     try {
       while (true) {
         await new Promise((r) => setTimeout(r, 6000));
-        const current = brollJobs.get(handle.jobId);
-        if (!current) break;
         if (Date.now() - record.startedAt > BROLL_JOB_MAX_MS) {
-          current.state = 'failed';
-          current.error = `GPU render did not finish within ${BROLL_JOB_MAX_MS / 60_000} minutes`;
-          current.finishedAt = Date.now();
-          console.error(`[broll] Job ${handle.jobId} gave up:`, current.error);
+          record.state = 'failed';
+          record.error = `GPU render did not finish within ${BROLL_JOB_MAX_MS / 60_000} minutes`;
+          record.finishedAt = Date.now();
+          console.error(`[broll] Job ${handle.jobId} gave up:`, record.error);
           break;
         }
         const st = await engine.status(handle.jobId);
 
-        current.state = st.state;
+        record.state = st.state;
         if (typeof st.progress === 'number') {
-          current.progress = Math.max(current.progress, st.progress);
+          record.progress = Math.max(record.progress, st.progress);
         }
 
         if (st.state === 'done') {
@@ -438,9 +442,9 @@ async function startBrollJob(filmId: string, shotId: string, promptText: string,
           const destPath = path.join(footageDir, `${shotId}.mp4`);
           await engine.fetchOutput(handle.jobId, destPath);
 
-          current.footageSrc = relPath;
-          current.progress = 1;
-          current.finishedAt = Date.now();
+          record.footageSrc = relPath;
+          record.progress = 1;
+          record.finishedAt = Date.now();
 
           // Auto-wire footage into the film so it persists immediately. videos/<id>/film.json
           // is the authoritative copy the editor reads; the store keeps the generated
@@ -463,18 +467,15 @@ async function startBrollJob(filmId: string, shotId: string, promptText: string,
         }
 
         if (st.state === 'failed') {
-          current.error = st.error || 'GPU render failed';
-          current.finishedAt = Date.now();
-          console.error(`[broll] Job ${handle.jobId} failed:`, current.error);
+          record.error = st.error || 'GPU render failed';
+          record.finishedAt = Date.now();
+          console.error(`[broll] Job ${handle.jobId} failed:`, record.error);
           break;
         }
       }
     } catch (err: any) {
-      const current = brollJobs.get(handle.jobId);
-      if (current) {
-        current.state = 'failed';
-        current.error = err?.message || String(err);
-      }
+      record.state = 'failed';
+      record.error = err?.message || String(err);
       console.error(`[broll] Polling error on ${handle.jobId}:`, err);
     }
   })();
@@ -515,7 +516,7 @@ function handleFilmWatcherError(failed: fs.FSWatcher, error: unknown): void {
     startFilmWatcher();
     if (filmWatcher) console.warn(`[filmWatcher] Re-attached the watcher on the videos directory (attempt ${filmWatcherRestarts} of ${FILM_WATCHER_MAX_RESTARTS}).`);
   }, FILM_WATCHER_RETRY_DELAY_MS);
-  if (typeof timer.unref === 'function') timer.unref();
+  timer.unref();
 }
 
 // Watches the videos directory for external modifications to film.json and broadcasts updates
@@ -559,16 +560,14 @@ function startFilmWatcher(): void {
         }
       }, 100);
 
-      if (typeof timer.unref === 'function') timer.unref();
+      timer.unref();
       debounceTimers.set(slug, timer);
     });
 
     filmWatcher = watcher;
     filmWatcherAttachedAt = Date.now();
     watcher.on('error', error => handleFilmWatcherError(watcher, error));
-    if (typeof watcher.unref === 'function') {
-      watcher.unref();
-    }
+    watcher.unref();
   } catch (err) {
     console.warn('[filmWatcher] Could not attach watcher on videos directory:', err);
   }
@@ -616,6 +615,12 @@ async function handleAgentRoutes(req: IncomingMessage, res: ServerResponse, url:
     return sendJson(res, 200, { cancelled: runner.cancel() });
   }
   sendJson(res, 404, { error: `${req.method} ${url} is not an agent route` });
+}
+
+// What a file in public/media is, by its ending: the media list and the upload name it the same way.
+function mediaTypeOf(filename: string): 'video' | 'audio' | 'image' {
+  const ext = path.extname(filename).toLowerCase();
+  return ['.mp4', '.mov', '.webm'].includes(ext) ? 'video' : ['.mp3', '.wav', '.aac'].includes(ext) ? 'audio' : 'image';
 }
 
 /** The HTTP status of an asset intake refusal: too large 413, no room 507, a name or file of the wrong kind 415, a missing film or asset 404, a clash 409, anything else 422. */
@@ -948,10 +953,6 @@ function setupApiMiddlewares(server: { middlewares: any; httpServer?: { address(
         const acceptanceMatch = /^\/api\/acceptance\/([a-z0-9-]+)$/.exec(url.split('?')[0]);
         if (acceptanceMatch && req.method === 'POST') {
           const id = acceptanceMatch[1];
-          if (!FILM_ID.test(id)) {
-            sendJson(res, 400, { error: 'Valid film id is required' });
-            return;
-          }
           const format = new URL(req.url ?? '', 'http://localhost').searchParams.get('format') === 'reel' ? 'reel' : 'long';
           void readBody(req).then(async (body) => {
             const postedFilm = (body as { film?: Film } | null)?.film;
@@ -959,7 +960,6 @@ function setupApiMiddlewares(server: { middlewares: any; httpServer?: { address(
               sendJson(res, 400, { error: 'Film payload must match the requested id' });
               return;
             }
-            const exportFilm = postedFilm;
             if (format === 'reel') {
               const reelInputs = formatInputs(id, 'reel');
               if (path.resolve(reelInputs.film) !== path.resolve(path.join(videosDir, id, 'film.json'))) {
@@ -967,7 +967,7 @@ function setupApiMiddlewares(server: { middlewares: any; httpServer?: { address(
                 return;
               }
             }
-            sendJson(res, 200, { check: acceptanceCheckForFilm(path.join(videosDir, id), format, exportFilm) });
+            sendJson(res, 200, { check: acceptanceCheckForFilm(path.join(videosDir, id), format, postedFilm) });
           }).catch((err) => sendJson(res, 500, { error: String(err) }));
           return;
         }
@@ -1028,19 +1028,11 @@ function setupApiMiddlewares(server: { middlewares: any; httpServer?: { address(
             }
           }
 
-          if (!filePath && fs.existsSync(videosDir)) {
-            for (const pkg of fs.readdirSync(videosDir)) {
-              const candidate = path.join(videosDir, pkg, 'renders', filename);
-              if (fs.existsSync(candidate) && fs.statSync(candidate).isFile()) {
-                filePath = candidate;
-                break;
-              }
-            }
-          }
-
-          if (!filePath && fs.existsSync(examplesDir)) {
-            for (const pkg of fs.readdirSync(examplesDir)) {
-              const candidate = path.join(examplesDir, pkg, 'renders', filename);
+          // The videos folder is searched first; the first package holding the file wins.
+          for (const root of [videosDir, examplesDir]) {
+            if (filePath || !fs.existsSync(root)) continue;
+            for (const pkg of fs.readdirSync(root)) {
+              const candidate = path.join(root, pkg, 'renders', filename);
               if (fs.existsSync(candidate) && fs.statSync(candidate).isFile()) {
                 filePath = candidate;
                 break;
@@ -1100,6 +1092,19 @@ function setupApiMiddlewares(server: { middlewares: any; httpServer?: { address(
               }
 
               const spawnedJobs: BrollJobRecord[] = [];
+              // Reuses a queued or running job of the same shot, or starts one; a prompt given here goes before the shot's own text.
+              const reuseOrStart = async (shot: Film['shots'][number], prompt?: string) => {
+                const existing = Array.from(brollJobs.values()).find(
+                  (j) => j.filmId === filmId && j.shotId === shot.id && (j.state === 'running' || j.state === 'queued')
+                );
+                if (existing) {
+                  spawnedJobs.push(existing);
+                } else {
+                  const promptText = prompt || shot.visualDirection || shot.scriptText || 'Cinematic photoreal scene';
+                  const record = await startBrollJob(filmId, shot.id, promptText, shot.dur || 5);
+                  spawnedJobs.push(record);
+                }
+              };
 
               if (allPending) {
                 const pendingShots = shotsAwaitingFootage({ ...filmObj, id: filmId });
@@ -1110,16 +1115,7 @@ function setupApiMiddlewares(server: { middlewares: any; httpServer?: { address(
                 }
 
                 for (const shot of pendingShots) {
-                  const existing = Array.from(brollJobs.values()).find(
-                    (j) => j.filmId === filmId && j.shotId === shot.id && (j.state === 'running' || j.state === 'queued')
-                  );
-                  if (existing) {
-                    spawnedJobs.push(existing);
-                  } else {
-                    const promptText = shot.visualDirection || shot.scriptText || 'Cinematic photoreal scene';
-                    const record = await startBrollJob(filmId, shot.id, promptText, shot.dur || 5);
-                    spawnedJobs.push(record);
-                  }
+                  await reuseOrStart(shot);
                 }
               } else if (shotId) {
                 const shot = filmObj.shots.find((s) => s.id === shotId);
@@ -1127,17 +1123,7 @@ function setupApiMiddlewares(server: { middlewares: any; httpServer?: { address(
                   sendJson(res, 404, { error: `Shot ${shotId} not found in film` });
                   return;
                 }
-
-                const existing = Array.from(brollJobs.values()).find(
-                  (j) => j.filmId === filmId && j.shotId === shotId && (j.state === 'running' || j.state === 'queued')
-                );
-                if (existing) {
-                  spawnedJobs.push(existing);
-                } else {
-                  const promptText = customPrompt || shot.visualDirection || shot.scriptText || 'Cinematic photoreal scene';
-                  const record = await startBrollJob(filmId, shot.id, promptText, shot.dur || 5);
-                  spawnedJobs.push(record);
-                }
+                await reuseOrStart(shot, customPrompt);
               } else {
                 sendJson(res, 400, { error: 'Either shotId or allPending must be provided' });
                 return;
@@ -1301,9 +1287,6 @@ function setupApiMiddlewares(server: { middlewares: any; httpServer?: { address(
             }
 
             const pkgDir = path.join(videosDir, projectId);
-            if (!fs.existsSync(pkgDir)) fs.mkdirSync(pkgDir, { recursive: true });
-
-            // Persist screenplay doc
             writeScriptWithLog(pkgDir, scriptToBuild);
 
             // Generate Creative Director directive & prompt for terminal coding agent
@@ -1314,13 +1297,7 @@ function setupApiMiddlewares(server: { middlewares: any; httpServer?: { address(
               durationSec,
               spokenWordCount: wordCount,
             };
-            const agentPrompt = generateAgentPrompt(taskOpts);
-            const taskDoc = generateDirectorTaskDocument(taskOpts);
-
-            const taskPath = path.join(pkgDir, 'director_task.md');
-            fs.writeFileSync(taskPath, taskDoc, 'utf8');
-            const rootTaskPath = path.resolve(__dirname, '../.aideos_task.md');
-            fs.writeFileSync(rootTaskPath, taskDoc, 'utf8');
+            const agentPrompt = writeDirectorTask(pkgDir, taskOpts);
 
             // Automatically prompt and dispatch to connected coding agent across channels
             const dispatch = await dispatchTask({
@@ -1370,7 +1347,7 @@ function setupApiMiddlewares(server: { middlewares: any; httpServer?: { address(
           void readBody(req).then(async (body: any) => {
             const { filmId = "kvcache", filmTitle = "Film", event = "custom_directive", customInstruction, script } = body || {};
             const dispatch = await dispatchTask({
-              eventType: event as any || "custom_directive",
+              eventType: event || "custom_directive",
               filmId,
               filmTitle,
               customInstruction,
@@ -1466,8 +1443,7 @@ function setupApiMiddlewares(server: { middlewares: any; httpServer?: { address(
           if (!fs.existsSync(mediaDir)) fs.mkdirSync(mediaDir, { recursive: true });
           const files = fs.readdirSync(mediaDir);
           const assets = files.map((f) => {
-            const ext = path.extname(f).toLowerCase();
-            const type = ['.mp4', '.mov', '.webm'].includes(ext) ? 'video' : ['.mp3', '.wav', '.aac'].includes(ext) ? 'audio' : 'image';
+            const type = mediaTypeOf(f);
             const stats = fs.statSync(path.join(mediaDir, f));
             return {
               id: f,
@@ -1506,9 +1482,8 @@ function setupApiMiddlewares(server: { middlewares: any; httpServer?: { address(
             let width: number | undefined;
             let height: number | undefined;
             let fps: number | undefined;
-            const ext = path.extname(storedName).toLowerCase();
-            const isVideo = ['.mp4', '.mov', '.webm'].includes(ext);
-            const isAudio = ['.mp3', '.wav', '.aac'].includes(ext);
+            const isVideo = mediaTypeOf(storedName) === 'video';
+            const isAudio = mediaTypeOf(storedName) === 'audio';
 
             try {
               if (isVideo || isAudio) {
@@ -1672,9 +1647,8 @@ function setupApiMiddlewares(server: { middlewares: any; httpServer?: { address(
               return;
             }
 
-            let intakeNotices: string[] = [];
             const intake = checkVoiceoverIntake(script || '');
-            intakeNotices = intake.intakeNotices;
+            const { intakeNotices } = intake;
             if (!intake.ok) {
               sendJson(res, intake.status, { error: intake.error, intakeNotices });
               return;
@@ -1908,11 +1882,7 @@ function setupApiMiddlewares(server: { middlewares: any; httpServer?: { address(
                 durationSec: measuredDuration,
                 spokenWordCount: cleanText.split(/\s+/).filter(Boolean).length,
               };
-              const agentPrompt = generateAgentPrompt(taskOpts);
-              const taskDoc = generateDirectorTaskDocument(taskOpts);
-
-              fs.writeFileSync(path.join(pkgDir, 'director_task.md'), taskDoc, 'utf8');
-              fs.writeFileSync(path.resolve(__dirname, '../.aideos_task.md'), taskDoc, 'utf8');
+              const agentPrompt = writeDirectorTask(pkgDir, taskOpts);
 
               // Automatically prompt and dispatch to connected coding agent across channels
               const dispatch = await dispatchTask({
@@ -2136,9 +2106,7 @@ function setupApiMiddlewares(server: { middlewares: any; httpServer?: { address(
             if (req.method !== 'POST') return sendJson(res, 405, { error: `${req.method} ${url} is not allowed` });
             if (revertId) return sendJson(res, 200, { ok: true, request: motion.revertMotion(filmId, revertId) });
             const body = (await readBody(req)) as { prompt?: string; film?: unknown };
-            const posted = body?.film ? filmSchema.safeParse(body.film) : null;
-            const file = path.join(videosDir, filmId, 'film.json');
-            const film = posted?.success ? posted.data : fs.existsSync(file) ? filmSchema.parse(JSON.parse(fs.readFileSync(file, 'utf8'))) : null;
+            const film = loadDispatchFilm(filmId, body?.film);
             if (!film) return sendJson(res, 404, { error: `Film "${filmId}" not found` });
             const { serverDesignCaller } = await import('../backend/designSpec/designer.ts');
             const request = await motion.requestMotion(film, shotId, String(body?.prompt ?? ''), { llmCaller: await serverDesignCaller(filmId) });
@@ -2150,13 +2118,6 @@ function setupApiMiddlewares(server: { middlewares: any; httpServer?: { address(
         const designRoute = url.match(/^\/api\/design\/([a-z0-9-]+)$/);
         if (designRoute) {
           const [, filmId] = designRoute;
-          // Dispatch accepts an editor draft or a personal package only.
-          const loadDispatchFilm = (posted: unknown): Film | null => {
-            const parsed = posted ? filmSchema.safeParse(posted) : null;
-            if (parsed?.success) return parsed.data;
-            const file = path.join(videosDir, filmId, 'film.json');
-            return fs.existsSync(file) ? filmSchema.parse(JSON.parse(fs.readFileSync(file, 'utf8'))) : null;
-          };
           if (req.method === 'GET') {
             void import('../backend/designSpec/shotTools.ts').then(({ designOverview }) => {
               const film = readFilm(filmId);
@@ -2167,7 +2128,7 @@ function setupApiMiddlewares(server: { middlewares: any; httpServer?: { address(
           }
           if (req.method === 'POST') {
             void readBody(req).then(async (body: any) => {
-              const film = loadDispatchFilm(body?.film);
+              const film = loadDispatchFilm(filmId, body?.film);
               if (!film) return sendJson(res, 404, { error: `Film "${filmId}" not found` });
               const { requestFilmDesign } = await import('../backend/designSpec/shotTools.ts');
               const dispatch = await requestFilmDesign(film);
@@ -2271,18 +2232,16 @@ function setupApiMiddlewares(server: { middlewares: any; httpServer?: { address(
             const { film: written, rev } = writeFilm(id, parsed.data, { owner: true, baseRev: raw?.baseRev || null });
 
             // Keep Cinema manifests on disk synchronized with Studio undoable minute tweaks and look picks.
-            if (parsed.data.cinema?.manifest) {
+            const manifests = [
+              ['long', parsed.data.cinema?.manifest, 'cinema/manifest.json'],
+              ['reel', parsed.data.cinema?.reelManifest, 'reel/cinema/manifest.json'],
+            ] as const;
+            for (const [format, manifest, manifestFile] of manifests) {
+              if (!manifest) continue;
               try {
-                sharedCinemaPreviewEngine().saveManifest(id, 'long', parsed.data.cinema.manifest);
+                sharedCinemaPreviewEngine().saveManifest(id, format, manifest);
               } catch (syncErr) {
-                console.warn(`[Cinema] Could not sync cinema/manifest.json for ${id}:`, syncErr);
-              }
-            }
-            if (parsed.data.cinema?.reelManifest) {
-              try {
-                sharedCinemaPreviewEngine().saveManifest(id, 'reel', parsed.data.cinema.reelManifest);
-              } catch (syncErr) {
-                console.warn(`[Cinema] Could not sync reel/cinema/manifest.json for ${id}:`, syncErr);
+                console.warn(`[Cinema] Could not sync ${manifestFile} for ${id}:`, syncErr);
               }
             }
 

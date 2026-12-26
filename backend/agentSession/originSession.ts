@@ -16,9 +16,10 @@ import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { resolvePackageDir } from "../videoPackageLoader";
 import { herdrSocket, paneInfo, realHerdr, type HerdrLocation, type HerdrRun } from "../allCheck/herdr";
+import { AGENT_NAMES } from "../allCheck/types";
 
 /** The coding agents aideos can start itself (a replacement) and recognize as an originating session. */
-export const LAUNCHABLE_HARNESSES = ["claude", "agy", "codex", "opencode"] as const;
+export const LAUNCHABLE_HARNESSES = AGENT_NAMES;
 export type Harness = (typeof LAUNCHABLE_HARNESSES)[number];
 
 /** The session a film was started from. */

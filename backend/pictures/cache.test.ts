@@ -1,7 +1,7 @@
 /**
  * File Description: Behavioural tests of the picture cache, encoding the captain's decision for the illustrated stage, phase 1 (option A of the mixed-media research), item 3: an image cache like the per-line voice cache whose fingerprint is the style paragraph, the object prompt, the aspect ratio, the tool label and the cut-out settings; each picture is stored as visuals/generated/<fingerprint>.png with a small record (prompt, date, seconds, sha256); the design pins each approved image by sha256; rebuilding with unchanged prompts makes no request; originals are kept byte for byte (provenance data included), and a different image for a fingerprint that already has one is refused unless explicitly replaced, in which case the previous original and record are kept under sha256-suffixed names so its pin can be restored (follow-up to the PR 248 review, finding review-2).
  * Also the owner's 2026-11-28 per-picture tool record: a picture may name the tool that really made it, recorded in its record, while records stored before that still load and verify.
- * Inputs and outputs: synthetic pictures and a counting stand-in generator in a throwaway package directory -> asserted fingerprints, files, records, requests and build errors.
+ * Inputs and outputs: synthetic pictures in a throwaway package directory -> asserted fingerprints, files, records and build errors.
  * Used by: npm test (found by glob).
  */
 
@@ -11,7 +11,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { archivedPictureFiles, ensurePictures, pictureFingerprint, pictureFiles, resolvePinnedPictures, storePicture, type DeclaredPictures, type PictureGenerator } from "./cache";
+import { archivedPictureFiles, pictureFingerprint, pictureFiles, requestFor, resolvePinnedPictures, storePicture, type DeclaredPictures } from "./cache";
 import { encodePng, sha256Hex } from "./png";
 import { chipPicture, orbPicture } from "../testSupport/pictureFixtures";
 
@@ -22,20 +22,12 @@ function pkg(t: test.TestContext): string {
   return dir;
 }
 
-/** A stand-in generator that answers each request with the next synthetic picture (plus a provenance chunk) and counts requests. */
-function counting(): { generate: PictureGenerator; prompts: string[] } {
-  const prompts: string[] = [];
-  return {
-    prompts,
-    generate: async (request) => {
-      prompts.push(request.prompt);
-      const png = encodePng(prompts.length % 2 ? orbPicture() : chipPicture());
-      // A generator's PNG carries metadata (C2PA, a tEXt note): the cache must keep it, never re-encode.
-      const text = Buffer.from("tEXtSource\u0000synthetic-provenance", "latin1");
-      const chunk = Buffer.concat([Buffer.from([0, 0, 0, text.length - 4]), text, Buffer.from([0, 0, 0, 0])]);
-      return { png: Buffer.concat([png.subarray(0, 33), chunk, png.subarray(33)]), seconds: 54.3 };
-    },
-  };
+/** Builds a synthetic PNG carrying a provenance tEXt chunk to verify the cache keeps bytes untouched. */
+function syntheticPng(kind: "orb" | "chip"): Buffer {
+  const png = encodePng(kind === "orb" ? orbPicture() : chipPicture());
+  const text = Buffer.from("tEXtSource\u0000synthetic-provenance", "latin1");
+  const chunk = Buffer.concat([Buffer.from([0, 0, 0, text.length - 4]), text, Buffer.from([0, 0, 0, 0])]);
+  return Buffer.concat([png.subarray(0, 33), chunk, png.subarray(33)]);
 }
 
 const PICTURES: DeclaredPictures = {
@@ -56,18 +48,16 @@ test("the fingerprint covers the style paragraph, the object prompt, the aspect 
   }
 });
 
-test("each picture is stored as visuals/generated/<fingerprint>.png, byte for byte, with a record of prompt, date, seconds and sha256", async (t) => {
+test("each picture is stored as visuals/generated/<fingerprint>.png, byte for byte, with a record of prompt, date, seconds and sha256", (t) => {
   const dir = pkg(t);
-  const gen = counting();
-  const pass = await ensurePictures(dir, PICTURES, gen.generate);
-  assert.deepEqual(pass.generated, ["orb", "chip"]);
-  for (const item of PICTURES.items) {
-    const ready = pass.ready[item.id];
-    const fingerprint = pictureFingerprint({ style: PICTURES.style, prompt: item.prompt, aspect: item.aspect, tool: PICTURES.tool, cutout: item.cutout });
-    assert.equal(ready.file, `visuals/generated/${fingerprint}.png`);
-    const bytes = fs.readFileSync(path.join(dir, ready.file));
+  for (const [index, item] of PICTURES.items.entries()) {
+    const request = requestFor(PICTURES, item);
+    const stored = storePicture(dir, request, syntheticPng(index % 2 === 0 ? "orb" : "chip"), { seconds: 54.3 });
+    const files = pictureFiles(pictureFingerprint(request));
+    assert.equal(files.png, `visuals/generated/${stored.fingerprint}.png`);
+    const bytes = fs.readFileSync(path.join(dir, files.png));
     assert.ok(bytes.includes(Buffer.from("synthetic-provenance", "latin1")), "the generator's metadata is kept: the file is never re-encoded");
-    const record = JSON.parse(fs.readFileSync(path.join(dir, pictureFiles(fingerprint).record), "utf8"));
+    const record = JSON.parse(fs.readFileSync(path.join(dir, files.record), "utf8"));
     assert.equal(record.sha256, sha256Hex(bytes));
     assert.equal(record.seconds, 54.3);
     assert.ok(record.prompt.includes(PICTURES.style) && record.prompt.includes(item.prompt), "the record keeps the exact prompt, with the style paragraph pasted in");
@@ -75,32 +65,20 @@ test("each picture is stored as visuals/generated/<fingerprint>.png, byte for by
   }
 });
 
-test("rebuilding with unchanged prompts makes no request, and changing one object's prompt regenerates only that object", async (t) => {
-  const dir = pkg(t);
-  const gen = counting();
-  await ensurePictures(dir, PICTURES, gen.generate);
-  assert.equal(gen.prompts.length, 2);
-  const again = await ensurePictures(dir, PICTURES, gen.generate);
-  assert.equal(gen.prompts.length, 2, "no request for unchanged prompts");
-  assert.deepEqual(again.reused, ["orb", "chip"]);
-  const edited: DeclaredPictures = { ...PICTURES, items: [PICTURES.items[0], { ...PICTURES.items[1], prompt: "One square matte processor die with a darker rim." }] };
-  const third = await ensurePictures(dir, edited, gen.generate);
-  assert.equal(gen.prompts.length, 3);
-  assert.deepEqual(third.generated, ["chip"]);
-  assert.equal(fs.readdirSync(path.join(dir, "visuals/generated")).filter((f) => f.endsWith(".png")).length, 3, "the earlier original is kept, never pruned");
-});
-
-test("the design pins each approved image by sha256: an unpinned, missing or changed picture fails the build with what to do", async (t) => {
+test("the design pins each approved image by sha256: an unpinned, missing or changed picture fails the build with what to do", (t) => {
   const dir = pkg(t);
   const none = resolvePinnedPictures(dir, PICTURES, "videos/probe");
   assert.match(none.errors.join("\n"), /picture "orb" has no image for its current prompt yet/);
-  const pass = await ensurePictures(dir, PICTURES, counting().generate);
+  const records = Object.fromEntries(PICTURES.items.map((item, index) => {
+    const record = storePicture(dir, requestFor(PICTURES, item), syntheticPng(index % 2 === 0 ? "orb" : "chip"), { seconds: 1 });
+    return [item.id, record];
+  }));
   const unpinned = resolvePinnedPictures(dir, PICTURES, "videos/probe");
   assert.match(unpinned.errors.join("\n"), /picture "orb" is not approved yet: .*pin it with "sha256": "[0-9a-f]{64}"/);
-  const pinned: DeclaredPictures = { ...PICTURES, items: PICTURES.items.map((i) => ({ ...i, sha256: pass.ready[i.id].record.sha256 })) };
+  const pinned: DeclaredPictures = { ...PICTURES, items: PICTURES.items.map((i) => ({ ...i, sha256: records[i.id].sha256 })) };
   const ok = resolvePinnedPictures(dir, pinned, "videos/probe");
   assert.deepEqual(ok.errors, []);
-  assert.deepEqual(ok.sources.orb, { src: `videos/probe/${pass.ready.orb.file}`, width: 32, height: 32, sha256: pass.ready.orb.record.sha256 });
+  assert.deepEqual(ok.sources.orb, { src: `videos/probe/${pictureFiles(records.orb.fingerprint).png}`, width: 32, height: 32, sha256: records.orb.sha256 });
   const wrong: DeclaredPictures = { ...pinned, items: [{ ...pinned.items[0], sha256: "0".repeat(64) }, pinned.items[1]] };
   assert.match(resolvePinnedPictures(dir, wrong, "videos/probe").errors.join("\n"), /picture "orb" is pinned to 0{64} but its prompt now gives/);
 });
@@ -159,21 +137,14 @@ test("with replace the previous original and record are kept under sha256-suffix
   assert.deepEqual(fs.readFileSync(path.join(dir, kept.png)), oldPng, "replacing the same original a second time keeps the first copy");
 });
 
-test("owner decision 2026-11-28: a picture names the tool that really made it, recorded in its record, overriding the film-wide label for that picture only", async (t) => {
+test("owner decision 2026-11-28: a picture names the tool that really made it, recorded in its record, overriding the film-wide label for that picture only", (t) => {
   const dir = pkg(t);
-  const gen = counting();
-  await ensurePictures(dir, PICTURES, gen.generate);
-  const mixed: DeclaredPictures = { ...PICTURES, items: [{ ...PICTURES.items[0], tool: "openai-gpt-image" }, PICTURES.items[1]] };
-  const tools: string[] = [];
-  const pass = await ensurePictures(dir, mixed, async (request) => {
-    tools.push(request.tool);
-    return gen.generate(request);
-  });
-  assert.deepEqual(pass.generated, ["orb"], "only the picture that names its own tool gets a new fingerprint");
-  assert.deepEqual(pass.reused, ["chip"], "a picture with no tool of its own keeps the film-wide label and its fingerprint");
-  assert.deepEqual(tools, ["openai-gpt-image"], "the generator is told the picture's own tool");
-  assert.equal(pass.ready.orb.record.tool, "openai-gpt-image");
-  assert.equal(pass.ready.chip.record.tool, "codex-imagegen");
+  const orb = storePicture(dir, requestFor(PICTURES, { ...PICTURES.items[0], tool: "openai-gpt-image" }), syntheticPng("orb"), { seconds: 1 });
+  const chip = storePicture(dir, requestFor(PICTURES, PICTURES.items[1]), syntheticPng("chip"), { seconds: 1 });
+  assert.notEqual(orb.fingerprint, pictureFingerprint(requestFor(PICTURES, PICTURES.items[0])), "the picture that names its own tool gets a new fingerprint");
+  assert.equal(chip.fingerprint, pictureFingerprint(requestFor(PICTURES, PICTURES.items[1])), "a picture with no tool of its own keeps the film-wide label and its fingerprint");
+  assert.equal(orb.tool, "openai-gpt-image");
+  assert.equal(chip.tool, "codex-imagegen");
 });
 
 test("owner decision 2026-11-28: records stored before per-picture tools still load and verify against their pins", () => {

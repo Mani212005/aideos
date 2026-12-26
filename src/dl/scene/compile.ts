@@ -52,15 +52,12 @@ export interface CompiledScene {
   frames: CompiledFrame[];
   meta: {
     compiledAt: string;
-    continuityVerified: boolean;
-    maxVelocityDiscontinuity: number;
     warnings: string[];
     compileTimeMs: number;
   };
 }
 
 export interface CompileOptions {
-  skipContinuityVerification?: boolean;
   /**
    * Pins the wall clock used for the diagnostic meta fields (compiledAt, compileTimeMs).
    * Pass a fixed value when the whole CompiledScene must be byte-identical across runs.
@@ -93,8 +90,6 @@ export function compileScene(scene: Scene, options: CompileOptions = {}): Compil
   const warnings: string[] = validation.warnings.map((w) => w.message);
   const totalFrames = scene.durationFrames;
   const fps = scene.fps || DEFAULT_FPS;
-
-  const maxVelocityDiscontinuity = 0;
 
   const assetCurves: Map<
     string,
@@ -244,8 +239,6 @@ export function compileScene(scene: Scene, options: CompileOptions = {}): Compil
     frames: compiledFrames,
     meta: {
       compiledAt: new Date(startTime).toISOString(),
-      continuityVerified: !options.skipContinuityVerification,
-      maxVelocityDiscontinuity,
       warnings,
       compileTimeMs,
     },

@@ -401,22 +401,13 @@ export function checkScriptIntake(raw: string): ScriptIssue[] {
   return issues;
 }
 
-/** Marks a blocking screenplay issue raised before audio synthesis begins. */
-export class ScriptIntakeError extends Error {
-  /** Constructs the blocking intake error shown to the script author. */
-  constructor(message: string) {
-    super(message);
-    this.name = "ScriptIntakeError";
-  }
-}
-
 /** Reports non-blocking issues, then rejects title leaks at each script-to-synthesis entry. */
 export function assertScriptReadyForSynthesis(raw: string, onNotice?: (issue: ScriptIssue) => void): ScriptIssue[] {
   const issues = checkScriptIntake(raw);
   const notices = issues.filter((issue) => issue.severity === "notice");
   for (const issue of notices) onNotice?.(issue);
   const blocking = issues.filter((issue) => issue.severity === "error");
-  if (blocking.length) throw new ScriptIntakeError(blocking.map((issue) => issue.message).join("; "));
+  if (blocking.length) throw new Error(blocking.map((issue) => issue.message).join("; "));
   return notices;
 }
 

@@ -919,8 +919,7 @@ export async function checkNarrationPronunciation(
     };
   }
 
-  const pythonBin = options.pythonBin ?? (environment.AIDEOS_STT_PYTHON || "python3");
-  const runTranscriber: PronunciationTranscriber = options.transcriber ?? ((file) => transcribeWavOffline(file, pythonBin));
+  const runTranscriber: PronunciationTranscriber = options.transcriber ?? ((file) => transcribeWavOffline(file, options.pythonBin));
 
   try {
     const heard = await runTranscriber(wavPath);

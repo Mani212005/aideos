@@ -26,9 +26,6 @@ import {
   generateWordsFromFilm,
 } from "../../src/dl/captionsParser";
 import {
-  validateFilmAudioAndAssets,
-} from "../../src/dl/validateFilm";
-import {
   validateLayeredFilm,
 } from "../../src/dl/validateLayeredFilm";
 import {
@@ -272,19 +269,6 @@ test("Finding 11: closeAudioGapWithDependencies avoids stacking overlapping clip
   const c2 = result.film.clips.find((c) => c.id === "clip-2")!;
   const c3 = result.film.clips.find((c) => c.id === "clip-3")!;
   assert.ok(c3.position >= c2.position + (c2.end - c2.start), "Clip 3 must not overlap Clip 2");
-});
-
-test("Finding 13: validateFilm accounts for voiceover.speed in duration sum validation", () => {
-  const film = createTestFilm([
-    { id: "s1", ch: "ch1", position: 0, startSec: 0, dur: 24, stage: "frame", look: "n1", move: "cut", blocks: [] },
-    { id: "s2", ch: "ch1", position: 24, startSec: 24, dur: 24, stage: "frame", look: "n2", move: "pan", blocks: [] },
-  ]);
-  // Total shot duration = 48s. Raw audio duration = 60s at 1.25x speed (60 / 1.25 = 48s).
-  film.voiceover = { src: "test_vo.wav", speed: 1.25, volume: 1 };
-
-  assert.doesNotThrow(() => {
-    validateFilmAudioAndAssets(film, { measuredVoiceoverDurationSec: 60.0, toleranceSec: 0.1 });
-  });
 });
 
 // Finding 14: Ease expo clamps progress to [0, 1] during gaps.

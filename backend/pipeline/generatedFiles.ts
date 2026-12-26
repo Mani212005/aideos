@@ -10,6 +10,7 @@
  * Used by: scripts/ensure_generated.ts, scripts/render_active.ts, backend/pipeline/filmStore.ts, backend/reelCut/store.ts, backend/allCheck/best.ts, backend/lessons/verdict.ts, editor/vite.config.ts.
  */
 
+import { environment } from "../env";
 import { REPO_ROOT as repositoryRoot } from "../paths";
 
 import fs from "fs";
@@ -50,7 +51,8 @@ function activeFilmModule(slug: string): string {
   const long = JSON.parse(fs.readFileSync(file, "utf8")) as Film;
   const identity = deliveryTimeline(long, "reel").totalFrames / long.fps <= DELIVERY_CONFIG.reel.maxSec && !long.beatTiming;
   const hasReel = !identity && fs.existsSync(path.join(resolvePackageDir(slug), "reel/film.json"));
-  return `import { ${exportName(slug)} } from "./films/${slug}";
+  const scope = environment.AIDEOS_VIDEOS_DIR ? "// AIDEOS_VIDEOS_DIR\n" : "";
+  return `${scope}import { ${exportName(slug)} } from "./films/${slug}";
 ${hasReel ? `import { ${exportName(slug)} as reelFilm } from "./films/${slug}.reel";` : ""}
 import type { Film } from "./schema";
 
@@ -75,6 +77,11 @@ function writeIfChanged(file: string, text: string): boolean {
  * not parse are skipped, never fatal.
  */
 export function ensureGenerated(): { shadows: number; svgAssets: number; activeFilm: string } {
+  const activeFile = path.join(ROOT, "src/dl/activeFilm.ts");
+  const source = fs.existsSync(activeFile) ? fs.readFileSync(activeFile, "utf8") : "";
+  const m = /from "\.\/films\/([a-z0-9-]+)"/.exec(source);
+  const protectedSlug = !environment.AIDEOS_VIDEOS_DIR && source.startsWith("// AIDEOS_VIDEOS_DIR\n")
+    ? m?.[1] : undefined;
   let shadows = 0;
   let firstPersonal: string | null = null;
   let firstExample: string | null = null;
@@ -90,6 +97,9 @@ export function ensureGenerated(): { shadows: number; svgAssets: number; activeF
       continue;
     }
     if (film.id !== slug) continue;
+    if (file.startsWith(getVideosDir() + path.sep)) firstPersonal ??= slug;
+    else firstExample ??= slug;
+    if (slug === protectedSlug) continue;
     if (writeIfChanged(path.join(FILMS_DIR, `${slug}.ts`), filmModule(film))) shadows++;
     const reelFile = path.join(resolvePackageDir(slug), "reel/film.json");
     if (fs.existsSync(reelFile)) {
@@ -98,12 +108,11 @@ export function ensureGenerated(): { shadows: number; svgAssets: number; activeF
         if (reel.id === slug && writeIfChanged(path.join(FILMS_DIR, `${slug}.reel.ts`), filmModule(reel))) shadows++;
       } catch { /* An invalid derived film is refused by the render guard. */ }
     } else fs.rmSync(path.join(FILMS_DIR, `${slug}.reel.ts`), { force: true });
-    if (file.startsWith(getVideosDir() + path.sep)) firstPersonal ??= slug;
-    else firstExample ??= slug;
   }
   // A shadow whose package is gone (a deleted video, or a test fixture from an earlier run) would
   // still be listed by the studio, so only shadows of packages on disk are kept.
   const available = new Set(listVideoPackages());
+  if (protectedSlug) available.add(protectedSlug);
   if (fs.existsSync(FILMS_DIR)) {
     for (const file of fs.readdirSync(FILMS_DIR)) {
       if (file.endsWith(".ts") && !available.has(file.replace(/(?:\.reel)?\.ts$/, ""))) fs.rmSync(path.join(FILMS_DIR, file), { force: true });
@@ -111,15 +120,13 @@ export function ensureGenerated(): { shadows: number; svgAssets: number; activeF
   }
   const svgAssets = buildSvgSources();
 
-  const activeFile = path.join(ROOT, "src/dl/activeFilm.ts");
   let activeFilm = "";
-  const m = fs.existsSync(activeFile) ? /from "\.\/films\/([a-z0-9-]+)"/.exec(fs.readFileSync(activeFile, "utf8")) : null;
-  if (m && fs.existsSync(path.join(FILMS_DIR, `${m[1]}.ts`))) {
+  if (!protectedSlug && m && fs.existsSync(path.join(FILMS_DIR, `${m[1]}.ts`))) {
     activeFilm = m[1];
   } else if (firstPersonal ?? firstExample) {
     activeFilm = (firstPersonal ?? firstExample) as string;
   }
-  if (activeFilm) setActiveFilm(activeFilm);
+  if (activeFilm && !protectedSlug) setActiveFilm(activeFilm);
   return { shadows, svgAssets, activeFilm };
 }
 

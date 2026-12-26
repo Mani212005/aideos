@@ -13,8 +13,8 @@ import { resolvePackageDir } from "../videoPackageLoader";
 export type CheckFormat = "long" | "reel";
 
 /** Coding agents aideos can start as a replacement agent (the same list as the harnesses it recognizes as an originating session). */
-export type AgentName = "claude" | "agy" | "codex" | "opencode";
-export const AGENT_NAMES: readonly AgentName[] = ["claude", "agy", "codex", "opencode"];
+export const AGENT_NAMES = ["claude", "agy", "codex", "opencode"] as const;
+export type AgentName = (typeof AGENT_NAMES)[number];
 
 export const DEFAULT_ROUNDS = 6;
 

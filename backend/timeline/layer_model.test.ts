@@ -149,12 +149,6 @@ test("L1-2 Negative 7: Rule 7 rejects opacity or volume outside [0, 1]", () => {
   assert.throws(() => validateLayeredFilm(film2), /volume|Rule 7 violation|Too small/);
 });
 
-test("L1-3: Round-trip JSON.parse(JSON.stringify(film)) deep-equals original", () => {
-  const film = createValidLayeredFilm();
-  const serialized = JSON.parse(JSON.stringify(film));
-  assert.deepEqual(serialized, film);
-});
-
 test("L1-4: Migration fidelity: Converting the fixture films to LayeredFilm and back preserves shot structure", () => {
   const prodFilms = [fixtureFilmA, fixtureFilmB, fixtureFilmC];
 

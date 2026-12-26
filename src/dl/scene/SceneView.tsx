@@ -38,8 +38,7 @@ export interface SceneViewProps {
    */
   svgSources?: Record<string, string>;
   /**
-   * The URL each picture loads from, keyed by its raster `src` (a repo-relative PNG path). Remotion
-   * passes `staticFile` URLs (SceneStage), still renders pass data URLs (loadSceneAssets). A picture
+   * The URL each picture loads from, keyed by its raster `src` (a repo-relative PNG path). A picture
    * with no URL draws the neutral placeholder so the gap is visible.
    */
   rasterUrls?: Record<string, string>;

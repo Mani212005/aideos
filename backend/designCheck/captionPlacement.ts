@@ -119,13 +119,7 @@ export function checkCaptionPlacements(
         });
     }
     let project: ReturnType<typeof prepareSvgProjection> | undefined;
-    if (
-      scene &&
-      timeline.some(
-        (t) =>
-          resolveCaptionPlacement(film, format, t.shot.id).source !== "default",
-      )
-    ) {
+    if (scene && hasPlacedCard) {
       try {
         project = prepareSvgProjection(scene, width, height, film.id);
       } catch {
