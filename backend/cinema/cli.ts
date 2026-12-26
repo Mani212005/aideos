@@ -9,12 +9,6 @@ import os from "node:os";
 import path from "node:path";
 import { callerWorkingDirectory } from "../paths";
 import type { CinemaRenderBackend } from "./craft/metalStage";
-import {
-  generateCinemaHudSheet,
-  renderCinemaFilm,
-  renderCinemaShot,
-  verifyCinemaDeterminism,
-} from "./runner";
 
 // Resolves a caller-supplied path against the caller working directory.
 function resolveInputPath(p: string): string {
@@ -62,6 +56,7 @@ export function registerCinemaCommands(program: Command): void {
           json?: boolean;
         },
       ) => {
+        const { renderCinemaFilm } = await import("./runner");
         const res = await renderCinemaFilm({
           manifestPath: resolveInputPath(manifest),
           wordsPath: opts.words ? resolveInputPath(opts.words) : undefined,
@@ -138,6 +133,7 @@ export function registerCinemaCommands(program: Command): void {
           json?: boolean;
         },
       ) => {
+        const { renderCinemaShot } = await import("./runner");
         const res = await renderCinemaShot({
           manifestPath: resolveInputPath(manifest),
           shotId,
@@ -187,6 +183,7 @@ export function registerCinemaCommands(program: Command): void {
               .filter((n) => Number.isInteger(n) && n >= 0)
           : undefined;
         const workDir = path.join(os.tmpdir(), `aideos-cinema-det-${process.pid}-${Date.now()}`);
+        const { verifyCinemaDeterminism } = await import("./runner");
         const res = await verifyCinemaDeterminism({
           manifestPath: resolveInputPath(manifest),
           wordsPath: opts.words ? resolveInputPath(opts.words) : undefined,
@@ -231,6 +228,7 @@ export function registerCinemaCommands(program: Command): void {
           json?: boolean;
         },
       ) => {
+        const { generateCinemaHudSheet } = await import("./runner");
         const res = await generateCinemaHudSheet({
           manifestPath: resolveInputPath(manifest),
           wordsPath: opts.words ? resolveInputPath(opts.words) : undefined,

@@ -110,6 +110,39 @@ jobs:
             bun scripts/ci.ts static
           fi
 
+  rust:
+    name: rust
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          # The npm download cache serves only the npm path's `npm ci`; the bun path caches node_modules itself.
+          cache: ${{ env.AIDEOS_TOOLCHAIN == 'npm' && 'npm' || '' }}
+          cache-dependency-path: |
+            package-lock.json
+            editor/package-lock.json
+      - name: Install dependencies
+        uses: ./.github/actions/install-dependencies
+      - name: Install pinned rustfmt and clippy
+        run: |
+          version="$(cat native/.rust-version)"
+          rustup toolchain install "$version" --profile minimal --component rustfmt,clippy
+          echo "RUSTUP_TOOLCHAIN=$version" >> "$GITHUB_ENV"
+      - name: Restore the Rust build cache
+        uses: ./.github/actions/restore-rust-cache
+        with:
+          kind: clippy
+      - name: Rust static checks
+        run: |
+          if [ "$AIDEOS_TOOLCHAIN" = npm ]; then
+            npx tsx scripts/ci.ts rust
+          else
+            bun scripts/ci.ts rust
+          fi
+
   # Like the journeys below, each leg runs a disjoint, deterministic share of the test files and checks (scripts/ciJourneyShards.ts).
   unit:
     name: unit (shard ${{ matrix.shard }}/${{ strategy.job-total }})
@@ -266,7 +299,7 @@ jobs:
   all-green:
     name: all-green
     if: always()
-    needs: [changes, static, unit, lavapipe, journeys]
+    needs: [changes, static, rust, unit, lavapipe, journeys]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -274,14 +307,15 @@ jobs:
         env:
           CHANGES: ${{ needs.changes.result }}
           STATIC: ${{ needs.static.result }}
+          RUST: ${{ needs.rust.result }}
           UNIT: ${{ needs.unit.result }}
           LAVAPIPE: ${{ needs.lavapipe.result }}
           JOURNEYS: ${{ needs.journeys.result }}
           RUN_JOURNEYS: ${{ needs.changes.outputs.journeys }}
         run: |
-          echo "changes=${CHANGES} static=${STATIC} unit=${UNIT} lavapipe=${LAVAPIPE} journeys=${JOURNEYS} (needed: ${RUN_JOURNEYS})"
+          echo "changes=${CHANGES} static=${STATIC} rust=${RUST} unit=${UNIT} lavapipe=${LAVAPIPE} journeys=${JOURNEYS} (needed: ${RUN_JOURNEYS})"
           failed=0
-          for pair in "changes:${CHANGES}" "static:${STATIC}" "unit:${UNIT}" "lavapipe:${LAVAPIPE}"; do
+          for pair in "changes:${CHANGES}" "static:${STATIC}" "rust:${RUST}" "unit:${UNIT}" "lavapipe:${LAVAPIPE}"; do
             [ "${pair#*:}" = success ] || { echo "::error::${pair%%:*} is ${pair#*:}, not success"; failed=1; }
           done
           if [ "${JOURNEYS}" = success ]; then

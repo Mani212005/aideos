@@ -82,7 +82,8 @@
   --nb-text-xl: 32px;
 }
 
-:root[data-theme="dark"] {
+:root[data-theme="dark"],
+[data-film-host][data-watching="true"] {
   color-scheme: dark;
   --signal-bg: #080812;
   --signal-ink: #ffffff;

@@ -1,5 +1,5 @@
 /**
- * File Description: J3 Studio journeys in headless Chrome cover Look styling from another directory, a message to Claude with its Undo, project creation, script save and reload, input gating while the stored script loads, an edit made while the connection is down, and one made just before the page closes.
+ * File Description: J3 Studio journeys in headless Chrome cover Look styling from another directory, a message to Claude with its Undo, the film window (whole, large, uncovered, fold, split, just watch), project creation, script save and reload, input gating while the stored script loads, an edit made while the connection is down, and one made just before the page closes.
  * A stand-in `claude` on the PATH does the agent's part of a chat message through the studio's real tools; everything else (the panel, the dev server, the guarded write, the edit log, the disk) is real.
  * Inputs and outputs: a throwaway videos folder with a film made by the real pipeline (owner voice through the fake voice service, template design, no model or key) -> asserts the edit is applied, written to film.json, logged, and still there after a reload, where the native preview's frame matches the native export of the edited film; a new project's script is on disk and in the editor after a reload.
  * Used by: npm run test:journeys and npm run ci journeys (needs Chrome; AIDEOS_SMOKE_REQUIRED=1 turns a missing Chrome into a failure).
@@ -13,6 +13,14 @@ import { findChromeBinary } from "../scene/renderStill";
 import { installFakeClaude } from "../testSupport/fakeClaude";
 import { startEditor, StudioPage } from "../testSupport/studioDriver";
 import { installVoiceOfChoiceForTests } from "../testSupport/fakeVcd";
+import { loadAudioLibrary } from "../audioLibrary/library";
+import { checkSoundtrack } from "../designCheck/soundtrack";
+import type { DesignFinding } from "../designCheck/types";
+import { readFilm } from "../pipeline/filmStore";
+import { writeFixtureFilm } from "../testSupport/writeFixtureFilm";
+import { buildTimeline } from "../../src/dl/camera";
+import { deliveryTimeline } from "../../src/dl/delivery";
+import { parseFilm, type Film } from "../../src/dl/schema";
 import { captureStudioCanvas, openNativeExport, previewSsim, PREVIEW_SSIM_MIN } from "./playerFrames";
 
 // Narrate in the voice of choice (the owner voice) through the deterministic fake voice service, even when this file runs alone.
@@ -164,6 +172,169 @@ journey("J3 studio: a message to Claude changes the film, survives a reload, and
   } finally {
     process.env.PATH = pathBefore;
   }
+});
+
+journey("J3 studio: the film is always whole, as large as the space allows, with its controls under it and nothing over it", async () => {
+  await withStudio([AI_SLUG], async ({ page, url, serverLog }) => {
+    type Box = { left: number; top: number; right: number; bottom: number };
+    const boxOf = (selector: string) => page.eval<Box>(`(({ left, top, right, bottom }) => ({ left, top, right, bottom }))(document.querySelector('${selector}').getBoundingClientRect())`);
+    const PICTURE = "[data-film-picture]";
+    /** Lets the page lay itself out: the film follows the size of its place, one drawn frame later. */
+    const laidOut = () => page.eval(`new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => done(true))))`);
+    const resize = async (width: number, height: number) => {
+      await page.send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: false });
+      await page.waitFor(`innerWidth === ${width} && innerHeight === ${height}`, "the window to have its size");
+    };
+    const ready = () => page.waitFor(`document.querySelector('[data-film-preview]')?.getAttribute('data-preview-state') === 'ready'`, "the film to be drawn");
+
+    /** The owner's rules for the film window, at the window size and format on screen. */
+    const holds = async (when: string, ratio: number) => {
+      await ready();
+      await laidOut();
+      const [stage, film, controls] = [await boxOf("[data-film-host]"), await boxOf(PICTURE), await boxOf("[data-film-controls]")];
+      const [width, height] = [film.right - film.left, film.bottom - film.top];
+      assert.ok(Math.abs(width / height - ratio) < 0.01, `${when}: the film is not in its own shape (${width} x ${height})`);
+      assert.ok(film.left >= stage.left && film.top >= stage.top && film.right <= stage.right && controls.bottom <= stage.bottom, `${when}: the film or its controls are cut off`);
+      assert.ok(Math.abs(film.left - stage.left - (stage.right - film.right)) <= 2, `${when}: the film is not in the middle`);
+      assert.ok(controls.top >= film.bottom, `${when}: the controls cover the film`);
+      assert.ok(Math.abs(controls.left - film.left) <= 1 && Math.abs(controls.right - film.right) <= 1, `${when}: the controls are not as wide as the film`);
+      // As large as the space allows: one direction is used up but for the margin and the controls.
+      const [spareWidth, spareHeight] = [stage.right - stage.left - width, stage.bottom - stage.top - height];
+      assert.ok(spareWidth <= 40 || spareHeight <= 80, `${when}: the film could be larger (${spareWidth} px beside it and ${spareHeight} px above and below it are empty)`);
+      const covered = await page.eval<string[]>(`(() => {
+        const film = document.querySelector('${PICTURE}');
+        const { left, top, width, height } = film.getBoundingClientRect();
+        const host = film.closest('[data-film-host]');
+        const over = [];
+        for (let x = 0.02; x < 1; x += 0.12) for (let y = 0.02; y < 1; y += 0.12) {
+          const hit = document.elementFromPoint(left + width * x, top + height * y);
+          if (!hit || !host.contains(hit) || hit.closest('[data-film-controls]')) over.push(hit?.outerHTML.slice(0, 80) ?? 'nothing');
+        }
+        return over;
+      })()`);
+      assert.deepEqual(covered, [], `${when}: something covers the film`);
+    };
+
+    await resize(1440, 900);
+    await openProject(page, url, AI_SLUG, "cut");
+    await page.waitFor(`document.querySelector('${PICTURE}')`, "the film");
+    for (const [width, height] of [[1280, 720], [1440, 900], [1920, 1080], [1100, 1300]]) {
+      await resize(width, height);
+      await holds(`wide film, window ${width} x ${height}`, 16 / 9);
+    }
+    await page.clickButton("1080 by 1920");
+    for (const [width, height] of [[1280, 720], [1440, 900]]) {
+      await resize(width, height);
+      await holds(`tall film, window ${width} x ${height}`, 9 / 16);
+    }
+    await page.clickButton("1920 by 1080");
+    await holds("wide film again", 16 / 9);
+
+    // Folding the timeline gives its room to the film.
+    const areaOf = async () => { const film = await boxOf(PICTURE); return (film.right - film.left) * (film.bottom - film.top); };
+    const before = await areaOf();
+    await page.clickButton("Fold the timeline");
+    await holds("timeline folded", 16 / 9);
+    assert.ok((await areaOf()) > before, "the film did not grow when the timeline was folded");
+    await page.clickButton("Open the timeline");
+    await holds("timeline open again", 16 / 9);
+
+    // The split follows the pointer and is remembered.
+    const splitTop = async () => (await boxOf('[role="separator"][aria-label="Resize the timeline"]')).top;
+    const [from, stage] = [await splitTop(), await boxOf("[data-film-host]")];
+    const x = (stage.left + stage.right) / 2;
+    await page.send("Input.dispatchMouseEvent", { type: "mousePressed", x, y: from + 6, button: "left", clickCount: 1 });
+    await page.send("Input.dispatchMouseEvent", { type: "mouseMoved", x, y: from - 54, button: "left" });
+    await page.send("Input.dispatchMouseEvent", { type: "mouseReleased", x, y: from - 54, button: "left", clickCount: 1 });
+    await page.waitFor(`Math.abs(document.querySelector('[role="separator"][aria-label="Resize the timeline"]').getBoundingClientRect().top - ${from - 60}) <= 2`, "the split to follow the pointer");
+    await holds("after the split was dragged", 16 / 9);
+    await page.reload();
+    await page.waitFor(`document.querySelector('${PICTURE}')`, "the film after reload");
+    await holds("after a reload", 16 / 9);
+    assert.ok(Math.abs((await splitTop()) - (from - 60)) <= 2, "the split was not remembered");
+
+    // Just watch: the film alone, and Escape goes back.
+    await page.clickButton("Just watch");
+    await page.waitFor(`document.querySelector('[data-film-host]').getBoundingClientRect().width === innerWidth`, "the film to fill the window");
+    await holds("just watch", 16 / 9);
+    await page.key("Escape");
+    await page.waitFor(`document.querySelector('[data-film-host]').getBoundingClientRect().width < innerWidth`, "the editor to come back");
+    assertNoErrors(page, serverLog());
+  });
+});
+
+journey("J3 studio: deleting a scene of a film with sound effects saves, and so does every edit after it", async () => {
+  await withStudio([AI_SLUG], async ({ page, url }) => {
+    // The owner's film had an effect on its end card; the first scene's place stays empty after the delete, so the end card does not move.
+    const stored = readFilm(AI_SLUG)!;
+    // The first scene in two halves: the film stays long enough without one of them, and as long as its voice before that.
+    const [first, ...rest] = stored.shots;
+    const half = { ...first, dur: first.dur / 2, start: undefined, end: undefined };
+    const film: Film = { ...stored, shots: [half, { ...half, id: "second-half" }, ...rest] };
+    const lock = loadAudioLibrary().items.find((item) => item.id === "shut-lock")!;
+    const endCard = deliveryTimeline(film, "long").storyFrames / film.fps;
+    writeFixtureFilm(AI_SLUG, parseFilm({ ...film, soundtrack: { sections: [], sfx: [{ item: lock.id, sha256: lock.sha256, timeSec: endCard, gainDb: -20, event: "end-card", volume: 1 }] } }));
+    const onDisk = () => readFilm(AI_SLUG)!;
+    const scenes = onDisk().shots.length;
+    assert.ok(scenes > 1, "the fixture film needs a scene to lose");
+
+    await openProject(page, url, AI_SLUG, "cut");
+    await page.waitFor(`document.querySelector('[data-lane-id="layer-animation-main"] [data-clip-id]')`, "the scenes on the timeline");
+    await waitForSaved(page);
+    const at = await page.eval<{ x: number; y: number }>(`(({ left, top }) => ({ x: left + 12, y: top + 8 }))(document.querySelector('[data-lane-id="layer-animation-main"] [data-clip-id]').getBoundingClientRect())`);
+    for (const type of ["mousePressed", "mouseReleased"]) await page.send("Input.dispatchMouseEvent", { type, ...at, button: "left", clickCount: 1 });
+    await page.waitFor(`document.querySelector('[data-testid="cut-footer"]').innerText.includes('1 selected')`, "the scene to be selected");
+    await page.key("Backspace");
+    const refusal = `(/Autosave failed[^\\n]*/.exec(document.body.innerText) ?? [""])[0]`;
+    const deadline = Date.now() + 15000;
+    while (onDisk().shots.length === scenes && !(await page.eval<string>(refusal)) && Date.now() < deadline) await new Promise((done) => setTimeout(done, 100));
+    assert.equal(await page.eval<string>(refusal), "", "the save was refused");
+    assert.equal(onDisk().shots.length, scenes - 1, "the deleted scene is still in film.json");
+    await waitForSaved(page);
+
+    // The end card stands where it stood, so its effect still belongs to it.
+    const findings: DesignFinding[] = [];
+    checkSoundtrack(onDisk(), findings, { formats: ["long"] });
+    assert.deepEqual(findings.filter((finding) => finding.where === "soundtrack.sfx.shut-lock"), []);
+  });
+});
+
+journey("J3 studio: a film is picked by its title and picture, opens as a film with its own address, and shows the scene that is chosen", async () => {
+  await withStudio([AI_SLUG], async ({ page, url, serverLog }) => {
+    await page.goto(`${url}#films`);
+    const card = `document.querySelector('[data-testid="films-home"] [data-film="${AI_SLUG}"]')`;
+    await page.waitFor(`${card}?.innerText.includes("Journey studio")`, "the film by its title");
+    await page.waitFor(`${card}.querySelector("img")?.naturalWidth > 0`, "the picture of the film", 60000);
+    await page.waitFor(`document.querySelector('[data-testid="films-home"] [role="status"]').textContent === ""`, "the states of the films");
+    await page.eval(`${card}.click()`);
+    await page.waitFor(`location.hash === "#cut" && new URLSearchParams(location.search).get("film") === "${AI_SLUG}"`, "the film itself, at its own address");
+
+    // The address alone opens this film, whatever was open last.
+    const address = await page.eval<string>("location.href");
+    await page.eval(`localStorage.setItem("aideos_active_film_id", "hello-scene")`);
+    await page.goto(address);
+    await page.reload();
+    await page.waitFor(`document.querySelector('header [title="${AI_SLUG}"]')?.innerText === "Journey studio"`, "the film the address names");
+    await page.waitFor(`document.querySelector('[data-film-preview]')?.getAttribute('data-preview-state') === 'ready'`, "the picture");
+
+    // The film that is open already gets its address too when it is picked again.
+    await page.eval(`localStorage.setItem("aideos_active_film_id", "${AI_SLUG}")`);
+    await page.goto(`${url}#films`);
+    await page.waitFor(`document.querySelector('header [title="${AI_SLUG}"]') && ${card}`, "the open film in the list");
+    await page.eval(`${card}.click()`);
+    await page.waitFor(`location.hash === "#cut" && new URLSearchParams(location.search).get("film") === "${AI_SLUG}"`, "the address of the open film");
+    await page.waitFor(`document.querySelector('[data-film-preview]')?.getAttribute('data-preview-state') === 'ready'`, "the picture again");
+
+    // Choosing the second scene moves the film to it; the scenes are named by number and first words.
+    const second = `document.querySelectorAll('[data-lane-id="layer-animation-main"] [data-clip-id]')[1]`;
+    await page.waitFor(second, "the second scene on the timeline");
+    assert.match(await page.eval<string>(`${second}.getAttribute("aria-label")`), /^2\. \w/);
+    const at = await page.eval<{ x: number; y: number }>(`(({ left, top }) => ({ x: left + 12, y: top + 8 }))(${second}.getBoundingClientRect())`);
+    for (const type of ["mousePressed", "mouseReleased"]) await page.send("Input.dispatchMouseEvent", { type, ...at, button: "left", clickCount: 1 });
+    const starts = buildTimeline(readFilm(AI_SLUG)!, readFilm(AI_SLUG)!.voiceover?.durationSec)[1].from;
+    await page.waitFor(`document.querySelector('[data-film-controls] input[type="range"]').value === "${starts}"`, "the film to stand on the second scene");
+    assertNoErrors(page, serverLog());
+  });
 });
 
 journey("J3 studio: a new project's script saves to disk and is still there after a reload", async () => {

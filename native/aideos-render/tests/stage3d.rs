@@ -577,15 +577,31 @@ fn a_lit_stage_is_refused_by_name_on_the_cpu_stage() {
     let mut scene = Scene::new();
     scene.parts.push(triangle("t", BIG, 0.0, [0.0, 0.0, 1.0]));
     scene.drawables.push(toon("t", "t", "front"));
-    scene.lit = Some(json!({"shadow": {"catcherZ": -40, "softness": 6, "strength": 0.5}, "toneMapping": "aces-filmic", "exposure": 1}));
+    scene.lit = Some(
+        json!({"shadow": {"catcherZ": -40, "softness": 6, "strength": 0.5}, "toneMapping": "aces-filmic", "exposure": 1}),
+    );
     let renderer = scene.renderer("lit-cpu");
     let names_vulkan = |err: RenderError| match err {
-        RenderError::Stage3d(m) => assert!(m.contains("the lit look draws only on the Vulkan stage"), "{m}"),
+        RenderError::Stage3d(m) => assert!(
+            m.contains("the lit look draws only on the Vulkan stage"),
+            "{m}"
+        ),
         other => panic!("expected a stage3d refusal, got {other}"),
     };
-    names_vulkan(renderer.check_stage_backend(StageBackend::Cpu).expect_err("the CPU stage is refused"));
-    names_vulkan(renderer.render_frame(Format::Long, 0).expect_err("the CPU frame is refused"));
-    assert!(renderer.check_stage_backend(StageBackend::Lavapipe).is_ok(), "a Vulkan backend may draw it");
+    names_vulkan(
+        renderer
+            .check_stage_backend(StageBackend::Cpu)
+            .expect_err("the CPU stage is refused"),
+    );
+    names_vulkan(
+        renderer
+            .render_frame(Format::Long, 0)
+            .expect_err("the CPU frame is refused"),
+    );
+    assert!(
+        renderer.check_stage_backend(StageBackend::Lavapipe).is_ok(),
+        "a Vulkan backend may draw it"
+    );
 }
 
 /// A lit stage whose backdrop lies behind the camera's far plane would cast no visible shadow: it is refused when the stage loads.
@@ -595,10 +611,14 @@ fn a_lit_backdrop_outside_the_depth_range_is_refused_at_load() {
     scene.parts.push(triangle("t", BIG, 0.0, [0.0, 0.0, 1.0]));
     scene.drawables.push(toon("t", "t", "front"));
     // The camera sits at z 2000 with its far plane 10000 away, so z -9000 is past it.
-    scene.lit = Some(json!({"shadow": {"catcherZ": -9000, "softness": 6, "strength": 0.5}, "toneMapping": "aces-filmic", "exposure": 1}));
+    scene.lit = Some(
+        json!({"shadow": {"catcherZ": -9000, "softness": 6, "strength": 0.5}, "toneMapping": "aces-filmic", "exposure": 1}),
+    );
     let (ir, dir) = scene.write("lit-far");
     match Renderer::open(&ir, Some(&dir)) {
-        Err(RenderError::Stage3d(m)) => assert!(m.contains("outside the camera's depth range"), "{m}"),
+        Err(RenderError::Stage3d(m)) => {
+            assert!(m.contains("outside the camera's depth range"), "{m}")
+        }
         other => panic!("expected a stage3d refusal, got {:?}", other.map(|_| ())),
     }
 }

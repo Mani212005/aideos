@@ -38,7 +38,8 @@ export function registerBeatCommand(program: Command): void {
     .action(async (slug: string, state?: string) => {
       if (state !== undefined && state !== "on" && state !== "off") throw new Error('Say "on" or "off", or leave it out to only show the cuts.');
       const { changeFilm, readFilm } = await import("../pipeline/filmStore");
-      const { applyBeatTiming, setBeatCuts, withoutBeatTiming } = await import("./apply");
+      const { applyBeatTiming } = await import("./apply");
+      const { setBeatCuts, withoutBeatTiming } = await import("./record");
       const { readyReel, shortAfterSave } = await import("./reel");
       let film = readFilm(slug);
       if (!film) throw new Error(`film "${slug}" was not found`);
