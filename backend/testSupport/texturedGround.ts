@@ -83,13 +83,3 @@ export function writeTexturedGround(packageDir: string): void {
   fs.mkdirSync(path.join(packageDir, "visuals"), { recursive: true });
   fs.writeFileSync(path.join(packageDir, TEXTURED_GROUND_FILE), texturedGroundSvg());
 }
-
-/** Writes the textured ground into a package and points its design.json background at it (the design's other fields are kept). */
-export function giveTexturedGround(packageDir: string): void {
-  writeTexturedGround(packageDir);
-  const designFile = path.join(packageDir, "design", "design.json");
-  if (!fs.existsSync(designFile)) return;
-  const design = JSON.parse(fs.readFileSync(designFile, "utf8")) as Record<string, unknown>;
-  design.background = texturedGroundBackground();
-  fs.writeFileSync(designFile, JSON.stringify(design, null, 2));
-}

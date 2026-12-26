@@ -8,7 +8,7 @@ import { z } from "zod";
 import { filmDirectionSchema } from "../../src/dl/productionControls";
 
 /** Message returned when an old character look plan is opened. */
-export const REMOVED_CHARACTER_LOOK_MESSAGE =
+const REMOVED_CHARACTER_LOOK_MESSAGE =
   "characters were removed from aideos; aideos.look/2 character look plans and performances are no longer supported";
 
 /** Detects removed character fields on a raw look.json value before structural schema parsing. */
@@ -135,7 +135,7 @@ export const lookApprovalSchema = z.object({
 });
 
 /** The authoritative look plan schema (aideos.look/1). */
-export const lookSchema = z.object({
+const lookSchema = z.object({
   schema: z.literal("aideos.look/1"),
   decidedBy: lookDecidedBySchema,
   film: lookFilmSchema,

@@ -14,7 +14,7 @@ import { filmGuide } from "../filmGuide";
 import { schemaText } from "../schemaText";
 import { shortToolList } from "../toolbox/catalog";
 import { GATE_RULES } from "../exportGate/rules";
-import { lookSchema } from "./schema";
+import { lookPlanSchema } from "./schema";
 import { resolvePackageDir } from "../videoPackageLoader";
 import { formatDurationSec } from "../formatDurationSec";
 
@@ -84,7 +84,7 @@ Plan this film beat by beat in \`videos/${film.id}/design/look.json\`. First wri
 Mark the turn, the longest rest and the last image in \`film.energy\`.
 
 \`\`\`text
-${schemaText(lookSchema)}
+${schemaText(lookPlanSchema)}
 \`\`\`
 
 Check it with \`aideos look check ${film.id}\` until it reports PASS. It reports only what cannot be built or read, and writes the readable plan to \`design/LOOK.md\`.

@@ -28,9 +28,6 @@ async function waitForChrome(port: number, timeoutMs: number): Promise<void> {
   throw new Error(`headless Chrome did not answer on port ${port} within ${timeoutMs} ms`);
 }
 
-/** Reports whether a Chrome binary is available for browser-backed blocking checks. */
-export const chromeAvailable = (): boolean => findChromeBinary() !== null;
-
 // Opens a local page, evaluates an expression that resolves to JSON, and returns it with collected page errors.
 export async function evaluatePage<T>(htmlFile: string, expression: string, options: { timeoutMs?: number; flags?: string[] } = {}): Promise<{ value: T; errors: string[] }> {
   const chrome = findChromeBinary();

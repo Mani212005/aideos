@@ -25,7 +25,7 @@ import {
 import { tempoSection } from "../lookPlan/brief";
 import { schemaText } from "../schemaText";
 import { flatGroundAllowed, productionCaptionsOff } from "../../src/dl/productionControls";
-import { svgDesignSchema } from "./spec";
+import { designSpecSchema } from "./spec";
 import { withFilmContext } from "../filmContext";
 
 
@@ -120,7 +120,7 @@ A phrase must be spoken in that beat. A clip starts from the value the last clip
 ${tempoSection(film)}## The format of design.json
 
 \`\`\`text
-${schemaText(svgDesignSchema)}
+${schemaText(designSpecSchema)}
 \`\`\`
 
 ## Pictures

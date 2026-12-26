@@ -28,7 +28,7 @@ import { exhibitIdSchema } from "../../src/dl/scene/schema";
 export const DEFAULT_BACKGROUND_FILE = "visuals/canvas.svg";
 
 /** Message returned when an old character design spec is opened. */
-export const REMOVED_CHARACTER_DESIGN_MESSAGE =
+const REMOVED_CHARACTER_DESIGN_MESSAGE =
   "characters were removed from aideos; aideos.design/2 character designs and performances are no longer supported";
 
 /** Detects removed character fields on a raw design.json value before structural schema parsing. */
@@ -254,7 +254,7 @@ const legacyDesignSchema = z.object({
 });
 
 /** The design of a film drawn in SVG and pictures. */
-export const svgDesignSchema = legacyDesignSchema.extend({
+const svgDesignSchema = legacyDesignSchema.extend({
   schema: z.literal("aideos.design/1").optional(),
   renderer: z.literal("svg").optional(),
 });

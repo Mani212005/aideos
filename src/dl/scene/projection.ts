@@ -58,7 +58,7 @@ export function stageViewport(width: number, height: number, size = SCENE_SIZE) 
 }
 
 // Binds one camera pose and viewport once and returns the canonical projector, so a loop over many points pays for the cover fit and rotation trigonometry once and reuses one output object.
-export function stagePointProjector(camera: StageCameraPose, width: number, height: number, size = SCENE_SIZE) {
+function stagePointProjector(camera: StageCameraPose, width: number, height: number, size = SCENE_SIZE) {
   const { fit } = stageViewport(width, height, size);
   const r = camera.rotation * Math.PI / 180, cos = Math.cos(r), sin = Math.sin(r);
   const cx = camera.center.x, cy = camera.center.y, zoom = camera.zoom, halfWidth = width / 2, halfHeight = height / 2;

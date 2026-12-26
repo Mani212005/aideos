@@ -129,7 +129,7 @@ function carryExistingSound(existing: Film | null | undefined, rebuilt: Film): v
 const MADE_WITH_STAGE = "b66a7bd7b49ad846c020514cea0ebc749ec85de8a0dddb0b063f690451c13b43";
 
 // Hashes authored design inputs so a valid SVG or spec edit also reopens downstream production.
-export function designFilesFingerprint(slug: string): string | null {
+function designFilesFingerprint(slug: string): string | null {
   const specFile = path.join(designDir(slug), "design.json");
   if (!fs.existsSync(specFile)) return null;
   const raw = fs.readFileSync(specFile, "utf8");
@@ -146,7 +146,7 @@ export function designFilesFingerprint(slug: string): string | null {
 }
 
 // Hashes the look plan so any edit changes the design stage's look input.
-export function lookPlanFingerprint(slug: string): string | null {
+function lookPlanFingerprint(slug: string): string | null {
   const file = path.join(designDir(slug), "look.json");
   if (!fs.existsSync(file)) return null;
   // The empty list is where a film once named its characters; it keeps the keys of films already made.
