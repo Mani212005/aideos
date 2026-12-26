@@ -1,7 +1,7 @@
 /**
  * File Description: Writes an uploaded timeline media file into the media folder without ever overwriting a file that is already there. A new name is written as is; the same name with the same bytes is a no-op that reuses the file; the same name with different bytes is stored under a name that carries the first 8 hex digits of its sha256 (the same bytes uploaded again land on the same versioned name, so a repeat is a no-op too).
  * Inputs and outputs: a media directory, a safe file name and the file bytes -> the name the bytes are stored under and whether anything was written.
- * Used by: editor/vite.config.ts (POST /api/media/upload), the upload store tests.
+ * Used by: backend/server/routes/media.ts (POST /api/media/upload), the upload store tests.
  */
 
 import crypto from "node:crypto";

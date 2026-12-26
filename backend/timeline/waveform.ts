@@ -7,7 +7,7 @@
  * importable from the browser bundle. The editor decodes waveforms in the browser as fallback (see
  * editor/src/components/timeline/useAudioPeaks.ts).
  * Inputs and outputs: audio file path and target peak count -> normalized peak amplitude array.
- * Used by: editor/vite.config.ts, backend/timeline/voiceover_editing.test.ts, backend/preview/previewParallel.test.ts.
+ * Used by: backend/server/routes/media.ts, backend/timeline/voiceover_editing.test.ts, backend/preview/previewParallel.test.ts.
  */
 
 import { execFile, spawn } from "node:child_process";
