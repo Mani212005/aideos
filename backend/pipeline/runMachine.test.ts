@@ -113,20 +113,19 @@ test("RunMachine: assembly completion and its reel fingerprint refresh persist t
   assert.equal(machine.record("assemble").status, "done");
 });
 
-test("RunMachine: a done stage is reused and re-stamped without leaving done; recorded work is adopted", () => {
+test("RunMachine: a done stage is reused without leaving done; recorded work is adopted", () => {
   const machine = createRunMachine(emptyState(), () => {});
   machine.adopt("narrate", "recorded");
   assert.deepEqual([machine.record("narrate").status, machine.record("narrate").fingerprint], ["done", "recorded"]);
   machine.reuse("narrate");
-  machine.restamp("narrate", "after");
-  assert.deepEqual([machine.record("narrate").status, machine.record("narrate").fingerprint], ["done", "after"]);
+  assert.deepEqual([machine.record("narrate").status, machine.record("narrate").fingerprint], ["done", "recorded"]);
 });
 
 test("RunMachine: impossible transitions are refused with a named error and change nothing", () => {
   const saved: number[] = [];
   const machine = createRunMachine(emptyState(), () => saved.push(1));
-  // Completing, failing or re-stamping a stage that never started.
-  for (const act of [() => machine.complete("design"), () => machine.fail("design", "x"), () => machine.restamp("design", "x"), () => machine.reuse("design")]) {
+  // Completing, failing or reusing a stage that never started.
+  for (const act of [() => machine.complete("design"), () => machine.fail("design", "x"), () => machine.reuse("design")]) {
     assert.throws(act, (err: unknown) => err instanceof IllegalTransitionError && err.stage === "design" && err.from === "pending");
   }
   machine.begin("design", "a", OWNER);

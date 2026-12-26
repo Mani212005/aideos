@@ -68,16 +68,8 @@ function seedCinemaPackage(slug: string) {
 function createMockResponse() {
   let status = 200;
   let body: Buffer = Buffer.alloc(0);
-  let resolved = false;
   let finish!: () => void;
-  const done = new Promise<void>((res) => {
-    finish = () => {
-      if (!resolved) {
-        resolved = true;
-        res();
-      }
-    };
-  });
+  const done = new Promise<void>((res) => { finish = res; });
 
   const res = {
     set statusCode(code: number) {

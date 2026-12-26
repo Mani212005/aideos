@@ -25,7 +25,7 @@ const initialFrame = Number(query.get("frame") ?? "0");
 
 // Exposes seek and isolated visibility controls outside the captured picture.
 function FramePlayer() {
-  const controller = usePreviewController(initialFrame);
+  const controller = usePreviewController();
   const [visibility, setVisibility] = React.useState<{ prop?: string }>({});
   React.useEffect(() => {
     const update = (event: Event) => setVisibility((event as CustomEvent<{ prop?: string }>).detail);
