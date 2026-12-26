@@ -327,6 +327,16 @@ test("a film the native renderer cannot draw is refused with every reason", () =
   assert.ok(nativeSupport(three, "long").some((r) => r.includes("Three stage with no 3D prop objects")));
 });
 
+// A drawn film with a title the owner laid over it showed "Preview failed: the emitted Render IR is invalid" and could not be exported (seen in the Studio, 2026-12-26).
+test("a title over a drawn film is emitted as a document that the renderer reads", () => {
+  const film = nativeSceneFilm({ overlayClips: [{ id: "clip-title", kind: "text", position: 0, start: 0, end: 1, opacity: 1, payload: { text: "Wait for it", size: "headline" } }] });
+  for (const format of ["long", "reel"] as const) {
+    assert.deepEqual(nativeSupport(film, format), []);
+    const { ir } = emitRenderIr({ film, format, svgSources: NATIVE_SVG_SOURCES, measure: fakeMeasurer(), resolvePath: (p) => `/repo/${p}`, probeImage: () => { throw new Error("a title has no picture"); } });
+    assert.doesNotThrow(() => validateRenderIr(ir));
+  }
+});
+
 // Builds the measured inset form (scene film, counter shot 2 as an inset on a cut) and applies one change to the inset shot.
 function insetFilm(change: (shot: Record<string, unknown>) => void, noScene = false) {
   const film = nativeSceneFilm();
