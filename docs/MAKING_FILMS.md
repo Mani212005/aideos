@@ -157,3 +157,9 @@ Point an agent at `aideos mcp` (stdio). The Studio can also run Claude Code, Cod
 | `aideos_add_clip`, `aideos_add_picture`, `aideos_pin_take` | hand over media the agent made ([your own material](USER_ASSETS.md)) |
 
 The Studio, the command line and agents may write the same film at once. A write based on an old version is refused with `stale_revision` instead of erasing the newer one.
+
+## Your edits stay
+
+`aideos design build` and a new run make the film again from its script and design. What was changed in the film since then goes back in, and the answer names what was kept. If the script or the design now changes the same thing, nothing is written, and the message shows both versions. New artwork does not fit a film that was cut in the Studio: undo the cut, build again, and then make the cut once more.
+
+A film from before this was recorded has no such memory. Its first rebuild keeps the title, the lines and the timing. A changed picture or heading looks like the old design there, so the new design replaces it: the message names everything it replaced, and the film as it was is kept in `design/before-rebuild.json`.

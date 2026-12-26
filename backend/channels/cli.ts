@@ -21,17 +21,6 @@ import {
   type ChannelPacingMode,
   type ChannelVoiceProvider,
 } from "./schema";
-import {
-  formatChannelDetail,
-  formatChannelList,
-  getChannelsDir,
-  initChannelProfile,
-  listChannelProfiles,
-  loadChannelProfile,
-  resolveChannelProfilePath,
-  updateChannelRules,
-} from "./store";
-import { assertValidTemplateId } from "./templates/index";
 import { CREATIVE_AREAS, type CreativeArea } from "../../src/toolbox/card";
 import { EXPLAINER_RULES, channelRules, rulesText, type ChannelRule } from "./rules";
 
@@ -77,7 +66,8 @@ export function registerChannelCommands(program: Command): void {
     .command("list")
     .description("List all local channel profiles in ~/.aideos/channels/ (or AIDEOS_CHANNELS_DIR)")
     .option("--json", "print channel profiles as JSON")
-    .action((opts: { json?: boolean }) => {
+    .action(async (opts: { json?: boolean }) => {
+      const { formatChannelList, getChannelsDir, listChannelProfiles } = await import("./store");
       const profiles = listChannelProfiles();
       if (opts.json) {
         console.log(JSON.stringify({ channelsDir: getChannelsDir(), channels: profiles }, null, 2));
@@ -91,7 +81,8 @@ export function registerChannelCommands(program: Command): void {
     .description("Inspect one local channel profile by slug")
     .argument("<slug>", "channel slug under ~/.aideos/channels/")
     .option("--json", "print channel profile as JSON")
-    .action((slug: string, opts: { json?: boolean }) => {
+    .action(async (slug: string, opts: { json?: boolean }) => {
+      const { formatChannelDetail, loadChannelProfile, resolveChannelProfilePath } = await import("./store");
       const profile = loadChannelProfile(slug);
       const profilePath = resolveChannelProfilePath(profile.slug);
       if (opts.json) {
@@ -113,6 +104,7 @@ export function registerChannelCommands(program: Command): void {
     .option("--explainer", "take the three rules of quick explainers: 1.2x speech, a change every few seconds, a closing request with the end card")
     .action(async (slug: string, area: CreativeArea | undefined, sentence: string | undefined, opts: RuleOptions) => {
       if (opts.remove && !area) throw new Error(`Name the area whose rule goes away: aideos channel rule ${slug} <area> --remove.`);
+      const { loadChannelProfile, updateChannelRules } = await import("./store");
       if (opts.explainer) updateChannelRules(slug, (rules) => ({ ...rules, ...EXPLAINER_RULES }));
       else if (area) {
         if (!Object.keys(CREATIVE_AREAS).includes(area)) throw new Error(`"${area}" is not a creative area. Choose one of: ${Object.keys(CREATIVE_AREAS).join(", ")}.`);
@@ -148,7 +140,7 @@ export function registerChannelCommands(program: Command): void {
     .option("--force", "overwrite an existing channel.json")
     .option("--json", "print created profile as JSON")
     .action(
-      (
+      async (
         slug: string,
         opts: {
           template: string;
@@ -170,6 +162,10 @@ export function registerChannelCommands(program: Command): void {
           json?: boolean;
         },
       ) => {
+        const [{ initChannelProfile }, { assertValidTemplateId }] = await Promise.all([
+          import("./store"),
+          import("./templates/index"),
+        ]);
         const templateId = assertValidTemplateId(opts.template);
         const created = initChannelProfile(slug, templateId, {
           displayName: opts.name,
