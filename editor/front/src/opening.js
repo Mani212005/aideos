@@ -772,6 +772,8 @@ o1=vec4(0.);
   s.rest = (away) => {
     if (away) {
       pause(f.v);
+      pv.forEach(pause);
+      playing = 0;
     } else if (rolling) {
       play(f.v);
     }
