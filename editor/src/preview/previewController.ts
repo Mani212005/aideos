@@ -79,7 +79,6 @@ export function createPreviewController(): PreviewController {
   let clockFrame = 0;
   let clockStart = 0;
 
-  // Sends an event to its listeners.
   const emit = (event: PreviewEvent, value?: unknown) => {
     for (const listener of [...(listeners.get(event) ?? [])]) listener(value);
   };

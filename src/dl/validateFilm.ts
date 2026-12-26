@@ -1,7 +1,6 @@
 /**
  * File Description: Comprehensive film validator that verifies schema pacing rules,
- * missing sfx/music/voiceover assets, duration-sum audio invariants, and time-sampled
- * anchor card geometry.
+ * visual direction and metaphor distribution rules, and time-sampled anchor card geometry.
  * 100% pure TypeScript data validator with zero Node runtime imports.
  * Inputs and outputs: Film manifest object -> validation diagnostics against cinematic invariants.
  * Used by: editor/src/state/useFilmProject.ts, scripts/validate_film.ts, backend/video_package.test.ts.
@@ -9,33 +8,13 @@
 import { parseFilm, type Film } from "./schema";
 import { buildTimeline, camAt, lookBox, projectBox } from "./camera";
 
-export interface ValidationOptions {
-  toleranceSec?: number;
-  measuredVoiceoverDurationSec?: number;
-}
-
-// Validates film schema, audio assets, duration invariants, and geometric bounding box constraints.
-export function validateFilmAudioAndAssets(filmInput: unknown, options?: ValidationOptions): Film {
+// Validates film schema, visual direction/metaphor invariants, and geometric bounding box constraints.
+export function validateFilmAudioAndAssets(filmInput: unknown): Film {
   const film = parseFilm(filmInput);
-  const toleranceSec = options?.toleranceSec ?? 0.1;
 
   // 0. Schema version validation
   if (film.schemaVersion && !film.schemaVersion.startsWith("1.")) {
     throw new Error(`Unsupported film schemaVersion "${film.schemaVersion}". Expected semver major version 1.x.x`);
-  }
-
-  // 1. Duration sum invariant check against voiceover duration (when provided)
-  const rawVoDur = options?.measuredVoiceoverDurationSec;
-  if (rawVoDur !== undefined && rawVoDur > 0) {
-    const voSpeed = film.voiceover?.speed ?? 1.0;
-    const voDur = rawVoDur / voSpeed;
-    const sumShotDurations = film.shots.reduce((acc, shot) => acc + shot.dur, 0);
-    const diff = Math.abs(sumShotDurations - voDur);
-    if (diff > toleranceSec) {
-      throw new Error(
-        `Duration sum invariant violated: total shot duration (${sumShotDurations.toFixed(3)}s) differs from voiceover duration (${voDur.toFixed(3)}s) by ${diff.toFixed(3)}s beyond tolerance ${toleranceSec}s`,
-      );
-    }
   }
 
   // 3. Time-sampled anchor card geometry (D-2)

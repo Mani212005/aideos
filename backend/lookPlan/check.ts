@@ -1,7 +1,7 @@
 /**
  * File Description: Checker for look.json plans enforcing semantic rules: unique shot IDs, unique cast IDs, valid carries references, worlds, device names, caption controls, spoken cues and cast asset targets. Refuses removed aideos.look/2 character plans with a clear error.
  * Inputs and outputs: LookPlan object or raw JSON (and optional LookCheckContext) -> LookCheckReport with pass/fail and findings.
- * Used by: backend/cli.ts, backend/lookPlan/index.ts, backend/designSpec/build.ts, backend/mcp/designTools.ts.
+ * Used by: backend/cli.ts, backend/designSpec/build.ts, backend/mcp/designTools.ts.
  */
 
 import fs from "node:fs";

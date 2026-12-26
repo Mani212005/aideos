@@ -1,6 +1,6 @@
 /**
- * File Description: The picture cache of the illustrated stage, built like the per-line voice cache (backend/voiceLines.ts). Each picture a design declares (the plate or one generated object) is kept under videos/<slug>/visuals/generated/ as `<fingerprint>.png`, the original generated file byte for byte (its provenance data and invisible watermark included), beside `<fingerprint>.json`, a small record of how it was made (prompt, date, seconds, tool, sha256, size, and when the agent gave them the model, seed, take number and the exact prompt it sent). The fingerprint is the hash of the film's one style paragraph, the object's prompt, its aspect ratio, the tool label and the cut-out settings, so a rebuild with unchanged prompts makes no request and changing one object's prompt regenerates only that object. Generation is injected: aideos never calls an image service itself (pictures are made on the captain's Mac through Codex image generation and stored with `storePicture`). Nothing here deletes or overwrites a picture: originals are kept. Storing a different image under a fingerprint that already has one is refused unless `replace` is given, and then the previous PNG and record stay beside it under sha256-suffixed names (`<fingerprint>.<sha256>.png` and `.json`) so the old pin can be restored. Every stored image is a take: the current one and each archived one form the picture's take list (`listPictureTakes`), and `selectPictureTake` makes a chosen take the current one again.
- * Inputs and outputs: a package directory, the design's `pictures` block and an optional generator -> each picture's cached file and record, newly stored pictures, and the pictures still to make.
+ * File Description: The picture cache of the illustrated stage, built like the per-line voice cache (backend/voiceLines.ts). Each picture a design declares (the plate or one generated object) is kept under videos/<slug>/visuals/generated/ as `<fingerprint>.png`, the original generated file byte for byte (its provenance data and invisible watermark included), beside `<fingerprint>.json`, a small record of how it was made (prompt, date, seconds, tool, sha256, size, and when the agent gave them the model, seed, take number and the exact prompt it sent). The fingerprint is the hash of the film's one style paragraph, the object's prompt, its aspect ratio, the tool label and the cut-out settings, so a rebuild with unchanged prompts keeps the same fingerprint and changing one object's prompt changes only that object. Aideos never calls an image service itself: pictures are made with the agent's own tool and stored with `storePicture`. Nothing here deletes or overwrites a picture: originals are kept. Storing a different image under a fingerprint that already has one is refused unless `replace` is given, and then the previous PNG and record stay beside it under sha256-suffixed names (`<fingerprint>.<sha256>.png` and `.json`) so the old pin can be restored. Every stored image is a take: the current one and each archived one form the picture's take list (`listPictureTakes`), and `selectPictureTake` makes a chosen take the current one again.
+ * Inputs and outputs: a package directory, picture requests and PNG bytes -> each picture's cached file and record, and pinned raster sources for design builds.
  * Used by: backend/designSpec/build.ts, backend/cli.ts (`aideos pictures`), backend/designCheck/pictures.ts, backend/pictures/cache.test.ts.
  */
 
@@ -286,9 +286,6 @@ export function storePicture(
   return record;
 }
 
-/** Makes one picture: the composed prompt in, the PNG bytes as the generator returned them out. */
-export type PictureGenerator = (request: { prompt: string; aspect: PictureAspect; tool: string }) => Promise<{ png: Uint8Array; seconds: number }>;
-
 /** One picture the design declares, by id. */
 export interface DeclaredPicture {
   id: string;
@@ -310,49 +307,9 @@ export interface DeclaredPictures {
   items: DeclaredPicture[];
 }
 
-/** The state of every declared picture after one pass. */
-export interface PicturePass {
-  /** Ready pictures as scene raster sources, keyed by picture id (src is package-relative here). */
-  ready: Record<string, { file: string; record: PictureRecord }>;
-  /** Pictures stored in this pass (a request was made for each). */
-  generated: string[];
-  /** Pictures served from the cache (no request). */
-  reused: string[];
-  /** Pictures with no cached file and no generator to make them. */
-  missing: Array<{ id: string; fingerprint: string; prompt: string; aspect: PictureAspect }>;
-}
-
 /** The request of one declared picture; `plateId` names the design's plate (its `background.picture`), which gets the ground rules. */
 export function requestFor(pictures: DeclaredPictures, item: DeclaredPicture, plateId?: string): PictureRequest {
   return { style: pictures.style, prompt: item.prompt, ...(item.words?.length ? { words: item.words } : {}), aspect: item.aspect, tool: item.tool ?? pictures.tool, cutout: item.cutout, role: item.id === plateId ? "plate" : "object" };
-}
-
-/**
- * Brings every declared picture into the cache: a cached one is reused with no request, a missing one is
- * made by `generate` when one is given and stored the moment it arrives (so a run that fails part way keeps
- * what it finished), and is otherwise reported as missing with its fingerprint and composed prompt.
- */
-export async function ensurePictures(pkgDir: string, pictures: DeclaredPictures, generate?: PictureGenerator, plateId?: string): Promise<PicturePass> {
-  const pass: PicturePass = { ready: {}, generated: [], reused: [], missing: [] };
-  for (const item of pictures.items) {
-    const request = requestFor(pictures, item, plateId);
-    const cached = readCachedPicture(pkgDir, request);
-    if (cached) {
-      pass.ready[item.id] = cached;
-      pass.reused.push(item.id);
-      continue;
-    }
-    const prompt = composePicturePrompt(pictures.style, item.prompt, request.role ?? "object", item.words);
-    if (!generate) {
-      pass.missing.push({ id: item.id, fingerprint: pictureFingerprint(request), prompt, aspect: item.aspect });
-      continue;
-    }
-    const made = await generate({ prompt, aspect: item.aspect, tool: request.tool });
-    const record = storePicture(pkgDir, request, made.png, { seconds: made.seconds });
-    pass.ready[item.id] = { file: pictureFiles(record.fingerprint).png, record };
-    pass.generated.push(item.id);
-  }
-  return pass;
 }
 
 /** The scene raster source of a ready picture, with its src made repo-relative under the package's repo path. */
