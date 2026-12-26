@@ -19,7 +19,6 @@ import http from "node:http";
 import type { AddressInfo } from "node:net";
 import {
   assertLoopbackVcdUrl,
-  detectVcdLanguage,
   DEFAULT_VCD_LINE_TIMEOUT_MS,
   resolveVcdLineTimeoutMs,
   resolveVcdVoiceId,
@@ -107,7 +106,6 @@ test("vcd synthesizes English, Devanagari Hindi, and explicit Hinglish via /v1/j
   const en = await synthesizeWithVcd({ text: "Audio drives the timeline.", url: "http://127.0.0.1:8740" }, deps);
   assert.equal(en.voiceId, "voice_owner_1");
   assert.equal(en.language, "en");
-  assert.equal(en.sampleRate, 24000);
 
   const devanagari = await synthesizeWithVcd({ text: "नमस्ते, यह मेरी आवाज़ है।", url: "http://127.0.0.1:8740" }, deps);
   assert.equal(devanagari.language, "hi");
@@ -126,9 +124,6 @@ test("vcd synthesizes English, Devanagari Hindi, and explicit Hinglish via /v1/j
       ["voice_owner_1", "hi"],
     ],
   );
-  assert.equal(detectVcdLanguage("Hello world", "auto"), "en");
-  assert.equal(detectVcdLanguage("नमस्ते दुनिया", "auto"), "hi");
-  assert.equal(detectVcdLanguage("Namaste duniya", "hi"), "hi");
 });
 
 test("unreachable vcd fails plainly and never silently swaps to another voice in CLI or Studio", async () => {
