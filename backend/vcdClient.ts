@@ -180,7 +180,7 @@ export function detectVcdLanguage(
 }
 
 // Builds the per-line cache voice key that embeds both the enrolled voice id and language.
-export function vcdVoiceCacheKey(voiceId: string, language: VcdLanguage | VcdLanguagePreference): string {
+export function vcdVoiceCacheKey(voiceId: string, language: VcdLanguagePreference): string {
   return `vcd:${voiceId}:${language}`;
 }
 
@@ -219,7 +219,6 @@ async function vcdRead<T>(
   try {
     return await readWithin(deadline, `Local voice service at ${baseUrl}`, read, capMs);
   } catch (err) {
-    if (err instanceof VcdUnavailableError) throw err;
     throw toVcdError(err, baseUrl);
   }
 }
@@ -446,13 +445,6 @@ export async function synthesizeWithVcd(
     }
     jobId = created.id;
     break;
-  }
-
-  if (!jobId) {
-    throw new VcdUnavailableError(
-      "job_failed",
-      `Local voice service queue at ${baseUrl} stayed full. Wait for running jobs to finish and try again.`,
-    );
   }
 
   // Poll until the job completes.

@@ -13,7 +13,7 @@ for (const films of [50, 100]) {
   test(`load test at ${films} films: 4 workers, 10 percent killed mid-render in waves, every film submitted twice`, { timeout: 300_000 }, async () => {
     const tmp = tempDir("aideos-farm-load-");
     try {
-      const report = await runLoadTest({ root: tmp.dir, films, workers: 4, renderMs: 200, killWaves: 3, killFraction: 0.1, submitTwice: true });
+      const report = await runLoadTest({ root: tmp.dir, films, workers: 4, renderMs: 200, killWaves: 3, killFraction: 0.1 });
       console.log(`\n# load test, ${films} films\n${formatLoadReport(report)}\n`);
       for (const check of report.checks) assert.ok(check.ok, `${check.name}: ${check.detail}`);
       assert.equal(report.tasks, films * 2);

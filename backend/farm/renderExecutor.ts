@@ -65,7 +65,6 @@ export function createRenderJobExecutor(options: RenderExecutorOptions = {}): Ex
         onState: (state) => {
           if (state === "preparing" || state === "rendering" || state === "mastering" || state === "probed" || state === "done") context.stage(state);
         },
-        onOutput: context.onOutput,
         onLog: (message) => context.log("render", { message }),
       },
     );
