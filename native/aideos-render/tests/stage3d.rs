@@ -550,15 +550,15 @@ fn assert_deterministic(scene: &Scene, name: &str) {
         );
     }
     // Four threads, each with its own renderer sharing the stage, each drawing every frame in a different order.
-    let shared = serial.stage3d_scene();
-    assert!(shared.is_some());
+    let shared = serial.shared_assets();
+    assert!(shared.stage3d.is_some());
     let reference = Arc::new(reference);
     let handles: Vec<_> = (0..4u32)
         .map(|t| {
             let (ir, dir, shared, reference) =
                 (ir.clone(), dir.clone(), shared.clone(), reference.clone());
             std::thread::spawn(move || {
-                let r = Renderer::open_sharing(&ir, Some(&dir), shared).expect("opens");
+                let r = Renderer::open_shared(&ir, Some(&dir), shared).expect("opens");
                 for k in 0..6u32 {
                     let f = (k * 5 + t) % 6;
                     assert!(

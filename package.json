@@ -56,7 +56,6 @@
     "editor": "cd editor && node ../scripts/run.mjs ../scripts/ensure_generated.ts && ./node_modules/.bin/vite",
     "validate": "tsx scripts/validate_film.ts",
     "smoke:studio": "node scripts/run.mjs scripts/smoke_studio.ts",
-    "eval:visuals": "node scripts/run.mjs backend/eval/shotVisualEval.ts",
     "eval:look": "node scripts/run.mjs backend/eval/lookEval.ts",
     "review": "tsx backend/cli.ts review",
     "calibrate:review": "node scripts/run.mjs scripts/calibrate_review.ts",

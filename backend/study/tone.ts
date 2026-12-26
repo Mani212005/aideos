@@ -54,7 +54,6 @@ export function toneWithSignalstats(file: string): ToneStats | null {
 /** Chroma magnitude of every (U, V) byte pair, indexed U * 256 + V, built on first use with the same Math.hypot the per-pixel sum would call (so sums are unchanged, only faster). */
 let chromaTable: Float64Array | null = null;
 
-// Returns the chroma magnitude table, building it on first use.
 function chromaMagnitudes(): Float64Array {
   if (chromaTable) return chromaTable;
   const table = new Float64Array(256 * 256);

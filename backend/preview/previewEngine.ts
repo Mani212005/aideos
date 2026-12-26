@@ -151,14 +151,14 @@ function sourceRoots(): string[] {
  * dependency folder of the deepest of those that holds it: a session's film comes from a browser, so its media paths must
  * not reach configuration, git data or arbitrary disk.
  */
-export function checkSourceFile(from: string, roots: string[] = sourceRoots()): string | null {
+function checkSourceFile(from: string): string | null {
   let real: string;
   try {
     real = fs.realpathSync(from);
   } catch {
     return `a file the film uses does not exist: ${from}`;
   }
-  const realRoots = roots.flatMap((root) => {
+  const realRoots = sourceRoots().flatMap((root) => {
     try {
       return [fs.realpathSync(root)];
     } catch {
