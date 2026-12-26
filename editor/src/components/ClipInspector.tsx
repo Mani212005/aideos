@@ -11,15 +11,8 @@
 
 import { useState, type KeyboardEvent } from "react";
 import { Link2, Scissors, Trash2, Unlink } from "lucide-react";
-import type { Clip } from "../../../src/dl/layeredSchema";
+import type { Clip, SubtitlePayload } from "../../../src/dl/layeredSchema";
 import { isSoundtrackClipId } from "../../../src/dl/convertFilm";
-import type {
-  AnimationPayload,
-  AudioPayload,
-  SubtitlePayload,
-  TextPayload,
-  VideoPayload,
-} from "../../../src/dl/layeredSchema";
 import {
   clipDuration,
   clipEndSec,
@@ -64,18 +57,15 @@ export interface ClipInspectorProps {
 function describeClip(clip: Clip): string {
   switch (clip.kind) {
     case "animation":
-      return (
-        (clip.payload as AnimationPayload).scriptText ||
-        (clip.payload as AnimationPayload).shotId
-      );
+      return clip.payload.scriptText || clip.payload.shotId;
     case "audio":
-      return (clip.payload as AudioPayload).src;
+      return clip.payload.src;
     case "video":
-      return (clip.payload as VideoPayload).src;
+      return clip.payload.src;
     case "text":
-      return (clip.payload as TextPayload).text;
+      return clip.payload.text;
     case "subtitle":
-      return (clip.payload as SubtitlePayload).text;
+      return clip.payload.text;
     default:
       return clip.id;
   }

@@ -153,13 +153,12 @@ function formatVttTime(seconds: number): string {
 // Converts structured CaptionWord array into standard WebVTT cue string.
 export function captionWordsToVtt(words: CaptionWord[], fps = 30, wordsPerCue = 5): string {
   if (!Number.isInteger(wordsPerCue) || wordsPerCue < 1) throw new Error("Caption cue word count must be a positive integer");
-  if (!words || words.length === 0) return "";
+  if (words.length === 0) return "";
   let vtt = "WEBVTT\n\n";
-  const chunkSize = wordsPerCue;
-  for (let i = 0; i < words.length; i += chunkSize) {
-    const chunk = words.slice(i, i + chunkSize);
-    const startSec = (chunk[0].startFrame ?? 0) / fps;
-    const endSec = (chunk[chunk.length - 1].endFrame ?? (chunk[0].startFrame + 30)) / fps;
+  for (let i = 0; i < words.length; i += wordsPerCue) {
+    const chunk = words.slice(i, i + wordsPerCue);
+    const startSec = chunk[0].startFrame / fps;
+    const endSec = chunk[chunk.length - 1].endFrame / fps;
     const text = chunk.map((w) => w.text).join(" ");
     vtt += `${formatVttTime(startSec)} --> ${formatVttTime(endSec)}\n${text}\n\n`;
   }
