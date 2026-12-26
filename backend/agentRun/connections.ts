@@ -12,12 +12,15 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { environment } from "../env";
-import { agentEnvironment, installedAgents, RUN_AGENT_LABEL, RUN_AGENTS } from "./agents";
+import { agentEnvironment, installedAgents, RUN_AGENTS } from "./agents";
 import { formatRefillTime, PROBE_TIMEOUT_MS, probeAgent, redactProbeText, type ProbeOptions, type ProbeResult } from "./connectionProbes";
 import {
   AGENT_JOBS,
+  CONNECTION_LABEL,
   INSTALL_URLS,
   SIGN_IN_COMMANDS,
+  type AgentAlternative,
+  type AgentDecision,
   type AgentId,
   type ClaudeAuthMode,
   type Connection,
@@ -49,6 +52,8 @@ export interface ConnectionManagerDeps {
   spawn?: typeof spawn;
   now?: () => string;
   nowMs?: () => number;
+  /** Saved choice from an existing .aideos/agent.json so it counts as ticked on first start. */
+  defaultTickHint?: () => AgentId | null;
 }
 
 interface ActiveSignIn {
@@ -85,6 +90,7 @@ export class ConnectionManager {
   private readonly spawnFn: typeof spawn;
   private readonly now: () => string;
   private readonly nowMs: () => number;
+  private defaultTickHint: (() => AgentId | null) | undefined;
 
   private config: ConnectionsConfig;
   private cache = new Map<AgentId, Connection>();
@@ -103,7 +109,13 @@ export class ConnectionManager {
     this.spawnFn = deps.spawn ?? spawn;
     this.now = deps.now ?? (() => new Date().toISOString());
     this.nowMs = deps.nowMs ?? (() => Date.parse(this.now()));
+    this.defaultTickHint = deps.defaultTickHint;
     this.config = this.loadConfig();
+  }
+
+  /** Wires the saved .aideos/agent.json reader without introducing an import cycle. */
+  setDefaultTickHint(hint: () => AgentId | null): void {
+    this.defaultTickHint = hint;
   }
 
   // Reads the non-secret config file; missing or malformed files fall back to defaults.
@@ -145,19 +157,22 @@ export class ConnectionManager {
     return this.config.enabled === undefined;
   }
 
-  // Returns the first connected maker id from the current cache, used to tick only one maker on first start.
-  private firstConnectedId(list?: Connection[]): AgentId | undefined {
+  // Returns the maker ticked by default on first start: the saved .aideos/agent.json choice if any, else the first connected maker.
+  private firstTickId(list?: Connection[]): AgentId | undefined {
+    const hint = this.defaultTickHint?.();
+    if (hint) return hint;
     const items = list ?? RUN_AGENTS.map((id) => this.cache.get(id)).filter((c): c is Connection => Boolean(c));
-    return items.find((c) => c.state === "connected")?.id;
+    return items.find((c) => !c.checking && c.state === "connected")?.id;
   }
 
-  // Applies effective `enabled` (saved ticks, or only the first connected maker on first start).
+  // Applies effective `enabled` (saved ticks, or the saved-choice hint / first connected maker on first start).
   private withEnabled(list: Connection[]): Connection[] {
-    const firstConnected = this.isFirstStart() ? this.firstConnectedId(list) : undefined;
-    return list.map((c) => ({
-      ...c,
-      enabled: this.config.enabled !== undefined ? Boolean(this.config.enabled[c.id]) : c.id === firstConnected,
-    }));
+    if (this.config.enabled !== undefined) {
+      return list.map((c) => ({ ...c, enabled: Boolean(this.config.enabled![c.id]) }));
+    }
+    const allCached = RUN_AGENTS.map((id) => list.find((c) => c.id === id) ?? this.cache.get(id)).filter((c): c is Connection => Boolean(c));
+    const defaultId = this.firstTickId(allCached);
+    return list.map((c) => ({ ...c, enabled: c.id === defaultId }));
   }
 
   /** First ticked and connected maker, used for every Studio task when nobody is chosen. */
@@ -174,6 +189,46 @@ export class ConnectionManager {
     return Boolean(entry && entry.enabled && entry.state === "connected");
   }
 
+  // Effective ticked & connected makers as plain alternative descriptors.
+  private alternativesFrom(list: Connection[], exclude?: AgentId): AgentAlternative[] {
+    return list
+      .filter((c) => c.id !== exclude && c.enabled && c.state === "connected")
+      .map((c) => ({ id: c.id, name: CONNECTION_LABEL[c.id] }));
+  }
+
+  /**
+   * Decides which maker runs a task (waiting for bounded probes on cold start).
+   * Never silently switches an explicit choice or a pinned conversation maker that is empty, signed out, or not installed.
+   * Only unticking an explicit choice releases it. A probe timeout ("problem") never blocks an explicit choice.
+   */
+  async decideAgent(savedChoice: AgentId | null, pinnedAgent?: AgentId | null): Promise<AgentDecision> {
+    const all = await this.list();
+    const byId = new Map(all.map((c) => [c.id, c]));
+
+    const target = pinnedAgent ?? savedChoice;
+    if (target) {
+      const entry = byId.get(target);
+      const mustHonor = Boolean(pinnedAgent) || Boolean(entry?.enabled);
+      if (mustHonor && entry) {
+        if (entry.state === "allowance_empty" || entry.state === "sign_in_needed" || entry.state === "not_installed") {
+          const alternatives = this.alternativesFrom(all, target);
+          const why =
+            entry.state === "allowance_empty"
+              ? entry.message || `${CONNECTION_LABEL[target]} is out of allowance.`
+              : entry.state === "sign_in_needed"
+                ? `Sign in to ${CONNECTION_LABEL[target]} to continue.`
+                : `${CONNECTION_LABEL[target]} is not on this Mac.`;
+          return { blocked: { agent: target, state: entry.state, message: why, alternatives } };
+        }
+        // Both "connected" and "problem" (probe timeout) let the run proceed.
+        return { agent: target };
+      }
+    }
+
+    const first = all.find((c) => c.enabled && c.state === "connected");
+    return first ? { agent: first.id } : {};
+  }
+
   /** Claude's saved auth mode choice ("plan" by default). */
   claudeAuthMode(): ClaudeAuthMode {
     return this.config.claudeAuthMode ?? "plan";
@@ -182,15 +237,16 @@ export class ConnectionManager {
   // Builds a Connection object from a ProbeResult and current sign-in flag.
   private buildConnection(id: AgentId, result: ProbeResult): Connection {
     const signingIn = this.signIns.has(id);
-    const enabled = this.config.enabled !== undefined ? Boolean(this.config.enabled[id]) : this.firstConnectedId() === id;
+    const enabled = this.config.enabled !== undefined ? Boolean(this.config.enabled[id]) : this.firstTickId() === id;
     return {
       id,
-      name: RUN_AGENT_LABEL[id],
+      name: CONNECTION_LABEL[id],
       state: result.state,
       ...(result.message ? { message: redactProbeText(result.message) } : {}),
       ...(result.refillsAt ? { refillsAt: result.refillsAt } : {}),
       ...(result.allowance ? { allowance: result.allowance } : {}),
       ...(signingIn ? { signingIn: true } : {}),
+      ...(id === "opencode" ? { signIn: false as const } : {}),
       enabled,
       installUrl: INSTALL_URLS[id],
       ...(id === "claude" ? { authMode: result.authMode ?? this.claudeAuthMode() } : {}),
@@ -200,11 +256,24 @@ export class ConnectionManager {
     };
   }
 
+  // Builds a quiet "Looking..." placeholder while an uncached probe runs in the background.
+  private checkingPlaceholder(id: AgentId): Connection {
+    return {
+      ...this.buildConnection(id, {
+        state: "connected",
+        message: `Looking at ${CONNECTION_LABEL[id]}...`,
+        models: [],
+        ...(id === "claude" ? { authMode: this.claudeAuthMode() } : {}),
+      }),
+      checking: true,
+    };
+  }
+
   // Builds a minimal placeholder connection before a first probe finishes.
   private placeholder(id: AgentId): Connection {
     return this.buildConnection(id, {
       state: "problem",
-      message: `Checking ${RUN_AGENT_LABEL[id]}...`,
+      message: `Checking ${CONNECTION_LABEL[id]}...`,
       models: [],
       ...(id === "claude" ? { authMode: this.claudeAuthMode() } : {}),
     });
@@ -239,7 +308,7 @@ export class ConnectionManager {
             timer = setTimeout(() => {
               resolve({
                 state: "problem",
-                message: `${RUN_AGENT_LABEL[id]} did not answer in time.`,
+                message: `${CONNECTION_LABEL[id]} did not answer in time.`,
                 ...(id === "claude" ? { authMode: this.claudeAuthMode() } : {}),
                 models: this.cache.get(id)?.models ?? [],
               });
@@ -291,6 +360,20 @@ export class ConnectionManager {
     }
   }
 
+  /** Non-blocking view for GET /api/connections: starts uncached/stale probes in background and marks uncached ones `checking: true`. */
+  snapshot(): Connection[] {
+    const items = RUN_AGENTS.map((id) => {
+      const cached = this.cache.get(id);
+      if (cached) {
+        this.maybeRefreshInBackground(id, cached);
+        return this.signIns.has(id) ? { ...cached, signingIn: true } : cached;
+      }
+      if (!this.inFlight.has(id)) void this.runProbe(id, false);
+      return this.checkingPlaceholder(id);
+    });
+    return this.withEnabled(items);
+  }
+
   /** Returns all four connections, probing uncached makers in parallel and refreshing stale entries in the background. */
   async list(): Promise<Connection[]> {
     const tasks = RUN_AGENTS.map((id) => {
@@ -323,7 +406,8 @@ export class ConnectionManager {
   /** Re-probes one maker (forcing a fresh Claude model list) and updates the cache. */
   async check(id: AgentId): Promise<Connection> {
     const result = await this.runProbe(id, id === "claude", true);
-    return this.withEnabled([result])[0];
+    const full = RUN_AGENTS.map((agent) => (agent === id ? result : this.cache.get(agent))).filter((c): c is Connection => Boolean(c));
+    return this.withEnabled(full).find((c) => c.id === id)!;
   }
 
   /** Saves Claude's open authMode choice ("plan" or "key") and always runs a fresh probe with the new mode. */
@@ -445,7 +529,7 @@ export class ConnectionManager {
       const next: Connection = {
         ...current,
         state: "sign_in_needed",
-        message: `Sign in to ${RUN_AGENT_LABEL[id]} to continue.`,
+        message: `Sign in to ${CONNECTION_LABEL[id]} to continue.`,
         checkedAt: this.now(),
       };
       delete next.refillsAt;

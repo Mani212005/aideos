@@ -20,6 +20,21 @@ export interface ConnectionAllowance {
   window: "hours" | "week";
 }
 
+export interface AgentAlternative {
+  id: AgentId;
+  name: string;
+}
+
+export interface AgentDecision {
+  agent?: AgentId;
+  blocked?: {
+    agent: AgentId;
+    state: ConnectionState;
+    message: string;
+    alternatives: AgentAlternative[];
+  };
+}
+
 export interface Connection {
   id: AgentId;
   name: string;
@@ -27,8 +42,11 @@ export interface Connection {
   message?: string;
   refillsAt?: string;
   allowance?: ConnectionAllowance;
+  checking?: true;
   signingIn?: boolean;
-  /** Whether the owner ticked this maker for Studio tasks. On first start only the first connected maker is ticked. */
+  /** False when the maker has no terminal-free sign-in flow (OpenCode). */
+  signIn?: false;
+  /** Whether the owner ticked this maker for Studio tasks. On first start only the first connected maker (or saved choice) is ticked. */
   enabled: boolean;
   /** Official install page opened by "Get it" when the program is not on this Mac. */
   installUrl: string;
@@ -38,6 +56,14 @@ export interface Connection {
   can: Job[];
   checkedAt: string;
 }
+
+/** Friendly maker names shown on the Connect screen and in status messages. */
+export const CONNECTION_LABEL: Record<AgentId, string> = {
+  claude: "Claude",
+  codex: "ChatGPT",
+  agy: "Gemini",
+  opencode: "OpenCode",
+};
 
 /** Official install page for each maker. */
 export const INSTALL_URLS: Record<AgentId, string> = {

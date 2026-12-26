@@ -22,6 +22,7 @@ import { traceBus, type TraceStatus } from "../agentBridge/traceBus";
 import { acpDriver } from "./acpDriver";
 import { claudeChatDriver } from "./claudeChatDriver";
 import { connectionManager } from "./connections";
+import type { AgentAlternative, AgentDecision } from "./connectionTypes";
 import { removeStaleAgyServerOnce } from "./agyMigration";
 import { installedAgents, isRunAgent, runFailureHint, RUN_AGENT_LABEL, type RunAgent } from "./agents";
 import type { AgentDriver, RunEvent, RunStop } from "./driver";
@@ -48,6 +49,8 @@ export interface RunTask {
   prompt: string;
   /** Set for a message of the film chat, which has a folder and a session of its own and wants to hear what the agent does. */
   conversation?: RunConversation;
+  /** Pins a conversation to the maker it started with so it never switches mid-conversation. */
+  pinnedAgent?: RunAgent;
 }
 
 /** One chat message as the runner carries it out. */
@@ -71,6 +74,8 @@ export interface RunResult {
   stop?: RunStop;
   /** What to do about a model or login failure, when the output shows one. */
   hint?: string;
+  /** Ticked and connected makers that could take this task when the chosen/pinned one cannot. */
+  alternatives?: AgentAlternative[];
   cancelled?: boolean;
   endedAt: string;
 }
@@ -122,6 +127,8 @@ export interface RunnerDeps {
   defaultAgent?: () => RunAgent | null;
   /** Checks whether a saved agent choice in .aideos/agent.json is currently ticked and connected. */
   isUsable?: (agent: RunAgent) => boolean;
+  /** Async decision hook (waits for bounded cold-start probes, never silently switches a chosen/pinned maker). */
+  decide?: (savedChoice: RunAgent | null, pinnedAgent?: RunAgent | null) => Promise<AgentDecision>;
 }
 
 // The host agents reach the studio on: loopback for a wildcard or loopback bind, the bound address itself for a specific interface.
@@ -151,6 +158,7 @@ export class AgentRunner {
   private studioUrl: string | null = null;
   private queue: RunTask[] = [];
   private current: Running | null = null;
+  private deciding = false;
   private last: RunResult | undefined;
   private activities: RunActivity[] = [];
   private seq = 0;
@@ -166,6 +174,7 @@ export class AgentRunner {
   private readonly chatDefault: RunAgent | undefined;
   private readonly defaultAgent: (() => RunAgent | null) | undefined;
   private readonly isUsable: ((agent: RunAgent) => boolean) | undefined;
+  private readonly decide: ((savedChoice: RunAgent | null, pinnedAgent?: RunAgent | null) => Promise<AgentDecision>) | undefined;
 
   // Plain fields rather than parameter properties: the editor build allows only erasable syntax.
   constructor(file: string, deps: RunnerDeps = {}) {
@@ -180,6 +189,7 @@ export class AgentRunner {
     this.chatDefault = deps.chatDefault;
     this.defaultAgent = deps.defaultAgent;
     this.isUsable = deps.isUsable;
+    this.decide = deps.decide;
   }
 
   // Reads the saved choice; a missing or unreadable file means no agent is chosen.
@@ -251,6 +261,11 @@ export class AgentRunner {
     return null;
   }
 
+  /** True when cold-start/explicit-choice checks run asynchronously inside pump(). */
+  hasAsyncDecide(): boolean {
+    return this.decide !== undefined;
+  }
+
   /** Chooses the agent that runs the studio's tasks. Refuses an agent that is not installed. */
   choose(agent: unknown, model?: unknown): Choice {
     if (!isRunAgent(agent)) throw new Error(`agent must be one of ${Object.keys(RUN_AGENT_LABEL).join(", ")}`);
@@ -289,7 +304,8 @@ export class AgentRunner {
   /** Queues a task for the chosen agent and starts it when the agent is free. False when no agent is chosen or the confined toolset cannot finish the task's event type. */
   enqueue(task: RunTask): boolean {
     if (!CONFINED_EVENT_TYPES.has(task.eventType)) return false;
-    if (!this.agentFor(task) || !this.mcpUrl()) return false;
+    if (!this.mcpUrl()) return false;
+    if (!this.decide && !this.agentFor(task)) return false;
     this.queue.push(task);
     void this.pump();
     return true;
@@ -315,7 +331,7 @@ export class AgentRunner {
 
   /** Resolves once nothing runs and nothing is queued. */
   whenIdle(): Promise<void> {
-    if (!this.current && this.queue.length === 0) return Promise.resolve();
+    if (!this.current && !this.deciding && this.queue.length === 0) return Promise.resolve();
     return new Promise((resolve) => this.idleWaiters.push(resolve));
   }
 
@@ -326,9 +342,19 @@ export class AgentRunner {
   }
 
   // Ends a task that never started.
-  private drop(task: RunTask, summary: string, cancelled = false): void {
+  private drop(task: RunTask, summary: string, cancelled = false, alternatives?: AgentAlternative[]): void {
     this.settle(task, false, summary);
-    task.conversation?.end({ taskId: task.id, ok: false, exitCode: null, summary, ...(cancelled ? { cancelled } : {}), endedAt: new Date().toISOString() }, "");
+    const result: RunResult = {
+      taskId: task.id,
+      ok: false,
+      exitCode: null,
+      summary,
+      ...(alternatives ? { alternatives } : {}),
+      ...(cancelled ? { cancelled } : {}),
+      endedAt: new Date().toISOString(),
+    };
+    this.last = result;
+    task.conversation?.end(result, "");
   }
 
   // Moves a task in the queue to its final state; a task the agent already finished itself is left as it is.
@@ -341,15 +367,31 @@ export class AgentRunner {
 
   // Starts the next queued task when the agent is free.
   private async pump(): Promise<void> {
-    if (this.current) return;
+    if (this.current || this.deciding) return;
     const task = this.queue.shift();
     if (!task) {
       for (const resolve of this.idleWaiters.splice(0)) resolve();
       return;
     }
-    const choice = this.agentFor(task);
+    let choice = this.agentFor(task);
+    if (this.decide) {
+      this.deciding = true;
+      let decision: AgentDecision;
+      try {
+        decision = await this.decide(this.choice?.agent ?? null, task.pinnedAgent ?? null);
+      } finally {
+        this.deciding = false;
+      }
+      if (decision.blocked) {
+        this.drop(task, decision.blocked.message, false, decision.blocked.alternatives);
+        return this.pump();
+      }
+      choice = decision.agent
+        ? { agent: decision.agent, ...(this.choice?.agent === decision.agent && this.choice.model ? { model: this.choice.model } : {}) }
+        : null;
+    }
     if (!choice) {
-      this.drop(task, "no agent is chosen any more");
+      this.drop(task, this.decide ? "No agent is ticked and connected." : "no agent is chosen any more");
       return this.pump();
     }
     const startedAt = new Date().toISOString();
@@ -459,12 +501,14 @@ export class AgentRunner {
 
 let shared: AgentRunner | null = null;
 
-/** The studio server's agent runner; its choice is kept in .aideos/agent.json at the repo root. A saved choice counts only while ticked and connected; otherwise the first ticked and connected maker runs every Studio task. */
+/** The studio server's agent runner; its choice is kept in .aideos/agent.json at the repo root. A saved choice or pinned conversation never silently switches; cold starts wait for bounded probes. */
 export function agentRunner(): AgentRunner {
   if (!shared) {
+    connectionManager().setDefaultTickHint(() => shared?.chosen()?.agent ?? null);
     shared = new AgentRunner(path.resolve(__dirname, "../../.aideos/agent.json"), {
       defaultAgent: () => connectionManager().defaultConnectedAgent(),
       isUsable: (id) => connectionManager().isTickedAndConnected(id),
+      decide: (saved, pinned) => connectionManager().decideAgent(saved, pinned),
     });
   }
   return shared;

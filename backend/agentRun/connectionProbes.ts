@@ -11,13 +11,13 @@ import { execFile, spawn } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { agentEnvironment, installedAgents, RUN_AGENT_LABEL } from "./agents";
-import type { AgentId, ClaudeAuthMode, ConnectionAllowance, ConnectionModel, ConnectionState } from "./connectionTypes";
+import { agentEnvironment, installedAgents } from "./agents";
+import { CONNECTION_LABEL, type AgentId, type ClaudeAuthMode, type ConnectionAllowance, type ConnectionModel, type ConnectionState } from "./connectionTypes";
 import { acpLaunchFor, isOlderThan } from "./launchTable";
 import { signalTree, tail } from "./processGroup";
 
-/** Default timeout for each passive probe so a slow maker never blocks the others. */
-export const PROBE_TIMEOUT_MS = 6000;
+/** Default timeout for each passive probe (20 s so cold CLI startups do not show false red errors). */
+export const PROBE_TIMEOUT_MS = 20_000;
 const STDERR_KEEP = 2048;
 const KILL_GRACE_MS = 1000;
 const AUTH_REQUIRED_CODE = -32000;
@@ -103,6 +103,7 @@ function execCommand(
 
 // Reads one line-delimited JSON-RPC session from a short-lived child process, then terminates the group cleanly.
 async function runJsonRpcProbe<T>(
+  label: string,
   cmd: string,
   args: readonly string[],
   env: NodeJS.ProcessEnv,
@@ -138,7 +139,7 @@ async function runJsonRpcProbe<T>(
       reject(err);
     };
 
-    const timer = setTimeout(() => fail(new Error(`${cmd} did not answer in time.`)), timeoutMs);
+    const timer = setTimeout(() => fail(new Error(`${label} did not answer in time.`)), timeoutMs);
 
     child.stdout?.on("data", (chunk: Buffer) => {
       buf += chunk.toString("utf8");
@@ -166,7 +167,7 @@ async function runJsonRpcProbe<T>(
     });
     child.once("error", (err) => fail(err));
     child.once("close", (code) => {
-      if (!settled) fail(new Error(redactProbeText(stderr.trim() || `${cmd} exited with code ${code ?? "unknown"}.`)));
+      if (!settled) fail(new Error(redactProbeText(stderr.trim() || `${label} exited with code ${code ?? "unknown"}.`)));
     });
 
     const send = (msg: Record<string, unknown>) => {
@@ -176,7 +177,7 @@ async function runJsonRpcProbe<T>(
     const waitFor = (match: (msg: Record<string, unknown>) => boolean) =>
       new Promise<Record<string, unknown>>((res, rej) => {
         if (settled) {
-          rej(new Error(`${cmd} stopped before answering.`));
+          rej(new Error(`${label} stopped before answering.`));
           return;
         }
         waiters.push({ match, resolve: res, reject: rej });
@@ -250,14 +251,14 @@ export function parseClaudeAuthStatus(
     return {
       loggedIn: false,
       state: "sign_in_needed",
-      message: authMode === "key" ? "API key mode is selected, but Claude Code reports no key sign-in." : "Sign in to Claude Code to continue.",
+      message: authMode === "key" ? "API key mode is selected, but Claude reports no key sign-in." : "Sign in to Claude to continue.",
       reportsKey: false,
     };
   }
   if (authMode === "key") {
     return reportsKey
       ? { loggedIn: true, state: "connected", message: "Signed in with API key (paid per use).", reportsKey }
-      : { loggedIn: true, state: "problem", message: "API key mode is selected, but Claude Code reports a plan sign-in.", reportsKey };
+      : { loggedIn: true, state: "problem", message: "API key mode is selected, but Claude reports a plan sign-in.", reportsKey };
   }
   if (reportsKey) {
     return { loggedIn: true, state: "connected", message: "Signed in with API key (paid per use).", reportsKey };
@@ -288,7 +289,7 @@ export function parseCodexProbe(
   const accountResult = accountReply.result as { account?: { type?: unknown; planType?: unknown } | null } | undefined;
   const account = accountResult?.account;
   if (!account) {
-    return { state: "sign_in_needed", message: "Sign in to Codex to continue.", models: [] };
+    return { state: "sign_in_needed", message: "Sign in to ChatGPT to continue.", models: [] };
   }
   const rawModels = (modelsReply?.result as { data?: unknown } | undefined)?.data;
   const models: ConnectionModel[] = [];
@@ -305,7 +306,7 @@ export function parseCodexProbe(
   }
   const rlErr = rateLimitsReply?.error as { code?: unknown } | undefined;
   if (rlErr?.code === -32600) {
-    return { state: "sign_in_needed", message: "Sign in to Codex to continue.", models: [] };
+    return { state: "sign_in_needed", message: "Sign in to ChatGPT to continue.", models: [] };
   }
   const rlResult = rateLimitsReply?.result as {
     ordinaryUsageAllowed?: unknown;
@@ -390,7 +391,7 @@ async function probeClaude(options: ProbeOptions): Promise<ProbeResult> {
   const env = withoutBrowserEnv(agentEnvironment("claude", options.env, { claudeAuthMode: authMode }));
   const statusRes = await execCommand("claude", ["auth", "status", "--json"], env, timeoutMs);
   if (statusRes.timedOut) {
-    return { state: "problem", authMode, message: "Claude Code did not answer in time.", models: [] };
+    return { state: "problem", authMode, message: "Claude did not answer in time.", models: [] };
   }
   const parsed = parseClaudeAuthStatus(statusRes.stdout, authMode);
   if (!parsed.loggedIn) {
@@ -410,6 +411,7 @@ async function probeClaude(options: ProbeOptions): Promise<ProbeResult> {
   try {
     const models = await withScratchDir("aideos-claude-probe-", (cwd) =>
       runJsonRpcProbe(
+        CONNECTION_LABEL.claude,
         "claude",
         ["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--strict-mcp-config", "--setting-sources", "", "--tools", ""],
         env,
@@ -435,7 +437,7 @@ async function probeCodex(options: ProbeOptions): Promise<ProbeResult> {
   const env = withoutBrowserEnv(agentEnvironment("codex", options.env));
   try {
     return await withScratchDir("aideos-codex-probe-", (cwd) =>
-      runJsonRpcProbe("codex", ["app-server", "-c", "thread_unload_delay_secs=0"], env, cwd, timeoutMs, async (send, waitFor) => {
+      runJsonRpcProbe(CONNECTION_LABEL.codex, "codex", ["app-server", "-c", "thread_unload_delay_secs=0"], env, cwd, timeoutMs, async (send, waitFor) => {
         send({ jsonrpc: "2.0", id: 1, method: "initialize", params: { clientInfo: { name: "aideos", version: "0.1.0" } } });
         await waitFor((m) => m.id === 1);
         send({ jsonrpc: "2.0", method: "initialized", params: {} });
@@ -465,18 +467,18 @@ async function probeAgy(options: ProbeOptions): Promise<ProbeResult> {
   );
   const acpPromise = withScratchDir("aideos-agy-probe-", (cwd) =>
     // Pass --gemini-dir <scratch> so Antigravity never launches the owner's global MCP servers during a passive probe.
-    runJsonRpcProbe("agy", ["acp", "--sandbox", "--gemini-dir", cwd], env, cwd, timeoutMs, async (send, waitFor) => {
+    runJsonRpcProbe(CONNECTION_LABEL.agy, "agy", ["acp", "--sandbox", "--gemini-dir", cwd], env, cwd, timeoutMs, async (send, waitFor) => {
       send({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: 1, clientCapabilities: {}, clientInfo: { name: "aideos", version: "0.1.0" } } });
       const init = await waitFor((m) => m.id === 1);
       const methods = ((init.result as { authMethods?: Array<{ id?: string }> } | undefined)?.authMethods ?? []).map((m) => m.id);
       if (AUTHENTICATE_WITHOUT_BROWSER && methods.includes("oauth-personal")) {
         send({ jsonrpc: "2.0", id: 2, method: "authenticate", params: { methodId: "oauth-personal" } });
         const authReply = await waitFor((m) => m.id === 2);
-        if (isAcpSignInError(authReply)) return { state: "sign_in_needed" as const, message: "Sign in to Antigravity to continue.", models: [] };
+        if (isAcpSignInError(authReply)) return { state: "sign_in_needed" as const, message: "Sign in to Gemini to continue.", models: [] };
       }
       send({ jsonrpc: "2.0", id: 3, method: "session/new", params: { cwd, mcpServers: [] } });
       const sess = await waitFor((m) => m.id === 3);
-      if (isAcpSignInError(sess)) return { state: "sign_in_needed" as const, message: "Sign in to Antigravity to continue.", models: [] };
+      if (isAcpSignInError(sess)) return { state: "sign_in_needed" as const, message: "Sign in to Gemini to continue.", models: [] };
       const result = sess.result as { configOptions?: unknown } | undefined;
       const { models } = parseAcpConfigOptions(result?.configOptions);
       return { state: "connected" as const, message: "Signed in (Google OAuth).", models };
@@ -489,7 +491,7 @@ async function probeAgy(options: ProbeOptions): Promise<ProbeResult> {
 
   const [version, acpResult] = await Promise.all([versionPromise, acpPromise]);
   if (launch && version && isOlderThan(version, launch.minVersion)) {
-    return { state: "problem", message: `Antigravity is too old (${version}); update it to ${launch.minVersion} or newer.`, models: [], version };
+    return { state: "problem", message: `Gemini is too old (${version}); update it to ${launch.minVersion} or newer.`, models: [], version };
   }
   return { ...acpResult, ...(version ? { version } : {}) };
 }
@@ -507,7 +509,7 @@ async function probeOpencode(options: ProbeOptions): Promise<ProbeResult> {
     return await withScratchDir("aideos-opencode-probe-", (cwd) => {
       const configFile = path.join(cwd, "opencode.json");
       fs.writeFileSync(configFile, JSON.stringify({ permission: { edit: "deny", bash: "deny", webfetch: "deny" } }), { mode: 0o600 });
-      return runJsonRpcProbe("opencode", ["acp"], { ...env, OPENCODE_CONFIG: configFile, OPENCODE_CONFIG_DIR: cwd }, cwd, timeoutMs, async (send, waitFor) => {
+      return runJsonRpcProbe(CONNECTION_LABEL.opencode, "opencode", ["acp"], { ...env, OPENCODE_CONFIG: configFile, OPENCODE_CONFIG_DIR: cwd }, cwd, timeoutMs, async (send, waitFor) => {
         send({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: 1, clientCapabilities: {}, clientInfo: { name: "aideos", version: "0.1.0" } } });
         await waitFor((m) => m.id === 1);
         send({ jsonrpc: "2.0", id: 2, method: "session/new", params: { cwd, mcpServers: [] } });
@@ -539,7 +541,7 @@ export async function probeAgent(id: AgentId, options: ProbeOptions): Promise<Pr
   if (!installedAgents(options.env.PATH).includes(id)) {
     return {
       state: "not_installed",
-      message: `${RUN_AGENT_LABEL[id]} is not on this Mac.`,
+      message: `${CONNECTION_LABEL[id]} is not on this Mac.`,
       ...(id === "claude" ? { authMode: options.claudeAuthMode ?? "plan" } : {}),
       models: [],
     };
