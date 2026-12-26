@@ -92,6 +92,10 @@ export function run(s, f) {
     if (first) {
       first = false;
       document.body.classList.add('ready');
+      if (s.p < 0.3) {
+        document.body.classList.add('fresh');
+        setTimeout(() => document.body.classList.remove('fresh'), 2400);
+      }
     }
     requestAnimationFrame(tick);
   };

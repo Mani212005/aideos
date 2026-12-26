@@ -572,3 +572,66 @@ nav {
   text-decoration: underline;
   text-underline-offset: 5px;
 }
+/* Before the painting arrives: dark ink on blank paper. The ink turns pale once the paint has spread under it. */
+html:not(.flat) body:not(.ready) #sign {
+  visibility: hidden;
+}
+html:not(.flat) body:not(.ready) .t[data-at^='-1'] {
+  visibility: visible;
+  opacity: 1;
+  transform: none;
+}
+html:not(.flat):not(.night) body:not(.ready) :is(.t, .logo, .gh) {
+  color: #2a1a28;
+}
+html:not(.flat):not(.night) body:not(.ready) .t i {
+  color: #3a57b5;
+}
+html:not(.flat):not(.night) body:not(.ready) .open {
+  background: #2a1a28;
+  color: #fff6e2;
+}
+/* Added for the first seconds when the visitor starts at the top (src/kit.js). */
+html:not(.night) .fresh :is(.t, .logo, .gh) {
+  animation: ink 2.3s;
+}
+html:not(.night) .fresh .t i {
+  animation: ink-blue 2.3s;
+}
+html:not(.night) .fresh .open {
+  animation: ink-button 2.3s;
+}
+@keyframes ink {
+  0%,
+  70% {
+    color: #2a1a28;
+  }
+}
+@keyframes ink-blue {
+  0%,
+  70% {
+    color: #3a57b5;
+  }
+}
+@keyframes ink-button {
+  0%,
+  70% {
+    background: #2a1a28;
+    color: #fff6e2;
+  }
+}
+.fresh :is(#sign form, .nt) {
+  animation: appear 2.1s;
+}
+@keyframes appear {
+  0%,
+  70% {
+    opacity: 0;
+  }
+}
+/* On a tall window the paint reaches the headline sooner. */
+@media (max-aspect-ratio: 1/1) {
+  .fresh :is(.t, .t i, .logo, .gh, .open) {
+    animation-duration: 1.8s !important;
+  }
+}

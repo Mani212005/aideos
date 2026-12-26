@@ -21,6 +21,7 @@
     <meta property="og:type" content="website" />
     <link rel="icon" type="image/png" href="/favicon.png" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="preload" as="font" type="font/woff2" href="./assets/fonts/newsreader.woff2" crossorigin />
     <link rel="stylesheet" href="./styles/base.css" />
     <link rel="stylesheet" href="./styles/opening.css" />
     <link rel="stylesheet" href="./styles/page.css" />
@@ -34,6 +35,14 @@
         new URLSearchParams(location.search).has('film')
       ) {
         location.replace('/studio/' + location.search + location.hash);
+      }
+    </script>
+    <script>
+      // The night version from the first moment for those who chose it.
+      try {
+        document.documentElement.classList.toggle('night', localStorage.getItem('aideos-night') === '1');
+      } catch (e) {
+        console.debug('day version:', e.name);
       }
     </script>
     <script>
