@@ -19,7 +19,6 @@ import { closeBuildRequest, fileDigest, openBuildRequest } from "./buildRecord";
 import { renderDesignBrief, writeDesignBrief } from "./brief";
 import type { DesignLlmCaller } from "../pipeline/deliveryTypes";
 import { resolvePackageDir } from "../videoPackageLoader";
-import { availableCharacters } from "../characters/library";
 import { renderLookBrief, writeLookBrief, writeLookMd, type LookPlan } from "../lookPlan";
 import type { DesignMode } from "../pipeline/types";
 import { prepareDefaultSoundtrack } from "../defaultSoundtrack";
@@ -86,8 +85,8 @@ async function tryAgent<T>(
   };
   const finish = (): void => { if (request) closeBuildRequest(filmId, request.requestId); };
   const task = kind === "look"
-    ? `Plan the look before making any picture. Read ${path.join(designDir(filmId), "LOOK_BRIEF.md")}, write design/look.json, and run aideos look check ${filmId}. For a character film, name a character the brief lists; a new character is authored first with aideos character check <file> --stamp and drawn with aideos character sheet <file>. Do not build the design yet.`
-    : `Build the picture from design/look.json and design/BRIEF.md. For a Three look, copy every look performance into design.json performances with the same id, action, actor, prop, start, decisive cue and afterState; follow the worked mapping in the brief. This task answers request ${request!.requestId}: build with \`aideos design build ${filmId} --source agent --request ${request!.requestId}\` (over MCP, aideos_design_build with requestId "${request!.requestId}").`;
+    ? `Plan the look before making any picture. Read ${path.join(designDir(filmId), "LOOK_BRIEF.md")}, write design/look.json, and run aideos look check ${filmId}. Do not build the design yet.`
+    : `Build the picture from design/look.json and design/BRIEF.md. This task answers request ${request!.requestId}: build with \`aideos design build ${filmId} --source agent --request ${request!.requestId}\` (over MCP, aideos_design_build with requestId "${request!.requestId}").`;
   const dispatch = await (opts.dispatch ?? dispatchTask)({
     eventType: "design_film", filmId, filmTitle: film?.title, enableFallback: false,
     customInstruction: `${task}${instruction ? `\n${instruction}` : ""}`,
@@ -136,7 +135,7 @@ export async function planFilmLook(filmId: string, opts: DesignFilmOptions = {})
     try {
       const caller = opts.llmCaller === undefined ? await serverDesignCaller(filmId) : opts.llmCaller;
       if (!caller) return { note: "server look caller is disabled", errors: checked.errors };
-      const system = withFilmContext(filmId, renderLookBrief(film, availableCharacters(resolvePackageDir(filmId)))) + "\nReply with the complete look.json object and nothing else.";
+      const system = withFilmContext(filmId, renderLookBrief(film)) + "\nReply with the complete look.json object and nothing else.";
       let prompt = `Plan the look of "${film.title}".`;
       for (let attempt = 1; attempt <= (opts.maxServerAttempts ?? 3); attempt++) {
         opts.onProgress?.(`server model look attempt ${attempt}`);
@@ -187,7 +186,7 @@ async function tryServerModel(
 ): Promise<DesignBuildStatus> {
   const film = parseFilm(readFilm(filmId));
   const system =
-    withFilmContext(filmId, renderDesignBrief(film, readCheckedLookPlan(film).plan)) +
+    withFilmContext(filmId, renderDesignBrief(film)) +
     `\n## Accepted look plan\n${fs.existsSync(path.join(designDir(filmId), "look.json")) ? fs.readFileSync(path.join(designDir(filmId), "look.json"), "utf8") : "Legacy film without a look plan."}\n` +
     `\n## Reply format\n\nReply with one JSON object and nothing else: {"design": <the design.json object>, "svgs": {"visuals/<name>.svg": "<complete svg document>", ...}}. Every file named in design.json must be in svgs.\n`;
   // A change to an existing design edits it rather than starting over.

@@ -11,22 +11,19 @@ import { exhibitIdSchema, rasterSourceSchema } from "../../src/dl/scene/schema";
 import type { RasterSource } from "../../src/dl/scene/types";
 import { decodePng, rasterFileProblems, readPngHeader, sha256Hex } from "./png";
 
-import { exhibitRights } from "./exhibitRights";
-
 const sourceSchema = z.strictObject({
   url: z.url({ protocol: /^https?$/ }),
   owner: z.string().trim().min(1).max(64).refine((value) => !/[\p{Cc}\p{Cf}]/u.test(value), "use a single-line publisher name"),
   capturedOn: z.iso.date(),
-  rights: z.enum(exhibitRights),
-  approval: z.string().trim().min(1).max(500).optional(),
-}).refine(({ rights, approval }) => rights !== "owner-approved-amber" || approval !== undefined, {
-  path: ["approval"],
-  message: "record the owner's approval for this specific asset",
 });
+
+/** The source of a stored record. Records written before 2026-12-26 also carry a rights class and sometimes an approval; they still open, and nothing reads either. */
+const storedSourceSchema = sourceSchema.extend({ rights: z.unknown().optional(), approval: z.unknown().optional() })
+  .transform(({ rights: _rights, approval: _approval, ...source }) => source);
 
 const recordSchema = z.strictObject({
   schema: z.literal("aideos.exhibit/1"),
-  source: sourceSchema,
+  source: storedSourceSchema,
   sha256: rasterSourceSchema.shape.sha256,
   width: rasterSourceSchema.shape.width,
   height: rasterSourceSchema.shape.height,
@@ -54,7 +51,7 @@ function readRecord(file: string): ExhibitRecord {
 export function storeExhibit(pkg: string, id: string, png: Uint8Array, source: ExhibitSource): ExhibitRecord {
   const files = exhibitFiles(id);
   const { width, height } = readPngHeader(png);
-  const record = recordSchema.parse({ schema: "aideos.exhibit/1", source, sha256: sha256Hex(png), width, height });
+  const record = recordSchema.parse({ schema: "aideos.exhibit/1", source: sourceSchema.parse(source), sha256: sha256Hex(png), width, height });
   decodePng(png);
   const target = path.join(pkg, path.dirname(files.png));
   const evidenceDir = path.dirname(target);

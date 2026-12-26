@@ -9,7 +9,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { journey } from "./harness";
 import { nativeJourneyProblem, nativeJourneysRequired, renderNativeFrame, stageNativePackage } from "./nativeFrames";
-import { journeyRequest, writeIonaDesign } from "./ionaFilm";
+import { journeyRequest, writeSceneDesign } from "./sceneFilm";
 import { declareRights } from "../assets/rights";
 import { addAsset } from "../assets/store";
 import { addClip } from "../clips/clips";
@@ -82,7 +82,7 @@ journey("user assets: a film whose scene plays the owner's pinned clip can be ex
   try {
     const request = journeyRequest(slug, { formats: ["long"], stopAfter: "assemble" });
     await runProduction({ ...request, stopAfter: "look" });
-    writeIonaDesign(slug);
+    writeSceneDesign(slug);
     assert.equal(buildDesign(slug, "hand-built").state, "passed");
     assert.equal((await runProduction(request)).status, "stopped");
     const pkg = path.join(getVideosDir(), slug), shot = readFilm(slug)!.shots[1].id;

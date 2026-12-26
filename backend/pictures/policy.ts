@@ -17,7 +17,7 @@ export const NO_TEXT_RULE = "Absolutely no text, letters, numbers, labels, signs
 export const NO_LOGO_RULE = "No logos, no brand marks, no real products or trademarks, no recognisable designs of real companies or artists.";
 
 /** The owner's one limit on people in made pictures (2026-12-25). It is an instruction to the picture maker; no check reads prompts for it. */
-export const REAL_PERSON_RULE = "Never a fake realistic picture of a real person doing something they did not do.";
+const REAL_PERSON_RULE = "Never a fake realistic picture of a real person doing something they did not do.";
 
 /** The fixed rules appended to an object's prompt. */
 const OBJECT_RULES = [NO_LOGO_RULE, REAL_PERSON_RULE, "Keep the background plain so the subject can stand on its own, or transparent when asked."];
@@ -32,7 +32,7 @@ export function composePicturePrompt(style: string, objectPrompt: string, role: 
 }
 
 /** The word rules a prompt can be checked against: each names one family of `FORBIDDEN`. */
-export type PromptRuleKey = "logos" | "named" | "text";
+type PromptRuleKey = "logos" | "named" | "text";
 
 /** Word patterns a picture prompt may not use, each with the rule it breaks. */
 const FORBIDDEN: Array<{ key: PromptRuleKey; pattern: RegExp; rule: string }> = [

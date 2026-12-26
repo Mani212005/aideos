@@ -14,8 +14,6 @@ import { stageProjection } from "../src/dl/scene/projection";
 import { adjustStageCameraForFormat } from "../src/dl/fullScreenHeroLayout";
 import { elementVisible, VISIBLE_OPACITY_MIN } from "../src/dl/scene/visibility";
 import { projectedSvgParts } from "./designCheck/insetRegion";
-import { prepareStageFacts } from "../src/dl/scene/stageFacts";
-import { partsInViewport } from "../src/dl/scene/stageGeometry";
 import { HOUSE_PACE } from "../src/dl/pacingProfile";
 
 export type StageState = { motion: "moving" | "holding"; segment: "story" | "end-card" };
@@ -69,7 +67,6 @@ export function stageTimeline(film: Film, format: DeliveryFormat, options: { com
   const scene = film.scene;
   const compiled = scene ? options.compiled ?? compileStageLayer(scene) : undefined;
   const width = format === "long" ? 1920 : 1080, height = format === "long" ? 1080 : 1920;
-  const performanceGeometry = scene?.performances?.length ? prepareStageFacts(scene, width, height) : undefined;
   // Projects only changed targets, preserving ancestor opacity and this output's crop.
   const inkAt = (entity: CompiledEntity, frame: number, targets?: ReadonlySet<string>) => {
     const current = compiled!.frames[frame];
@@ -108,7 +105,6 @@ export function stageTimeline(film: Film, format: DeliveryFormat, options: { com
   const shots = buildTimeline(film, film.voiceover?.durationSec);
   const overlays = overlayMotion(film, shots);
   const spans: StageSpan[] = [];
-  let geometryAt: { frame: number; key: string } | undefined;
   for (let frame = 0; compiled && frame < delivery.storyFrames; frame++) {
     const f = Math.min(frame, compiled.durationFrames - 1), n = Math.min(frame + 1, compiled.durationFrames - 1);
     const current = compiled.frames[f], next = compiled.frames[n];
@@ -128,22 +124,6 @@ export function stageTimeline(film: Film, format: DeliveryFormat, options: { com
       if (!transformed && !targets.size) continue;
       moving = JSON.stringify(inkAt(before, f, transformed ? undefined : targets)) !== JSON.stringify(inkAt(after, n, transformed ? undefined : targets));
     }
-    if (!moving && performanceGeometry) {
-      // Returns changed geometry only when its projected rendered bounds intersect the output crop.
-      const visibleParts = (frame: number) => performanceGeometry.at(frame, false, true).map((performance) => {
-        const actorParts = partsInViewport(performance.actorParts, width, height);
-        const propParts = partsInViewport(performance.propParts, width, height);
-        return [
-          ...(actorParts.length ? [["actor", actorParts.map((part) => [part.name, part.bounds, part.signature])] as const] : []),
-          ...(propParts.length ? [["prop", propParts.map((part) => [part.name, part.bounds, part.signature])] as const] : []),
-        ];
-      });
-      // Each frame is evaluated once: this frame's end state is the next frame's start state.
-      const before = geometryAt && geometryAt.frame === f ? geometryAt.key : JSON.stringify(visibleParts(f));
-      const afterParts = visibleParts(n), after = JSON.stringify(afterParts);
-      geometryAt = { frame: n, key: after };
-      moving = before !== after;
-    }
     const state: StageState = { segment: "story", motion: moving ? "moving" : "holding" };
     const last = spans[spans.length - 1];
     if (last) transitionStage(last, state);
@@ -157,6 +137,5 @@ export function stageTimeline(film: Film, format: DeliveryFormat, options: { com
   }
   const holds = spans.filter((span) => span.segment === "story" && span.motion === "holding" && span.to - span.from > STORY_HOLD_MAX_SEC * film.fps)
     .map((span) => ({ start: span.from / film.fps, end: span.to / film.fps, shots: shots.filter((shot) => shot.to > span.from && shot.from < span.to).map((shot) => shot.shot.id) }));
-  performanceGeometry?.dispose();
   return { ...delivery, spans, holds, visibleAt };
 }

@@ -1,6 +1,6 @@
 /**
- * File Description: Journey J12 (disk guard, measured): on a real short render of the Iona film it renders a window through the native renderer (the export engine, which writes no frame images, only its staged package and the encoded file) while polling the render directory for its peak, and asserts the guard's estimate is at least the real peak (the guard is safe). The same numbers refuse a render when the disk really is too small, naming the reserve.
- * Inputs and outputs: the committed iona-receive look and design and the release binary -> the estimate, the real peak bytes, and assertions comparing them.
+ * File Description: Journey J12 (disk guard, measured): on a real short render of the scene film it renders a window through the native renderer (the export engine, which writes no frame images, only its staged package and the encoded file) while polling the render directory for its peak, and asserts the guard's estimate is at least the real peak (the guard is safe). The same numbers refuse a render when the disk really is too small, naming the reserve.
+ * Inputs and outputs: the scene film look and design and the release binary -> the estimate, the real peak bytes, and assertions comparing them.
  * Used by: npm run test:journeys (the CI journeys job, which builds the binary first). Skips when the binary is not built unless CI or AIDEOS_NATIVE_TESTS_REQUIRED=1.
  */
 
@@ -8,7 +8,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { journey, sizeOf } from "./harness";
-import { produceIona } from "./ionaFilm";
+import { produceSceneFilm } from "./sceneFilm";
 import { nativeJourneyProblem, nativeJourneysRequired } from "./nativeFrames";
 import { readFilm } from "../pipeline/filmStore";
 import { createNativeRenderer, estimateOutputBytes } from "../nativeRenderer";
@@ -25,9 +25,9 @@ const skip = problem && !nativeJourneysRequired() ? problem : false;
 journey("J12 the native disk estimate covers a real render's peak bytes and refuses a render on a disk too small", async (ctx) => {
   if (skip) return;
   // Stop before the render stage: the guard runs on the assembled film, and the render below is driven by hand so its directory can be watched.
-  const { contactFrame } = await produceIona(SLUG, { windowFrames: WINDOW, request: { formats: ["long"], stopAfter: "assemble" } });
+  const { cueFrame } = await produceSceneFilm(SLUG, { windowFrames: WINDOW, request: { formats: ["long"], stopAfter: "assemble" } });
   const film = readFilm(SLUG)!;
-  const range: [number, number] = [contactFrame - WINDOW, contactFrame + WINDOW];
+  const range: [number, number] = [cueFrame - WINDOW, cueFrame + WINDOW];
   const frames = range[1] - range[0] + 1;
   const renderDir = path.join(ctx.workDir, "render");
   fs.mkdirSync(renderDir, { recursive: true });

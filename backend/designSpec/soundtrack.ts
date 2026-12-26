@@ -4,7 +4,6 @@
  * Used by: backend/designSpec/compile.ts, backend/designSpec/build.ts, backend/reelCut/build.ts.
  */
 
-import { stageContactFrames } from "../stagePerformances";
 import { computeFileSha256, getDefaultLibraryPath, loadAudioLibrary } from "../audioLibrary/library";
 import { buildTimeline } from "../../src/dl/camera";
 import { deliveryTimeline } from "../../src/dl/delivery";
@@ -54,7 +53,6 @@ export function getVisualEventFrames(film: Film): VisualEvent[] {
     for (const prop of film.scene.props) {
       for (const clip of prop.animation?.clips ?? []) events.push({ frame: clip.startFrame, type: "scene-clip" });
     }
-    for (const frame of stageContactFrames(film.scene)) events.push({ frame, type: "contact" });
   }
   for (const clip of film.videoClips ?? []) events.push({ frame: Math.round(clip.position * fps), type: "video-clip" });
 

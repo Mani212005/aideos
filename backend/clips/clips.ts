@@ -124,7 +124,7 @@ export interface AddClipResult {
   pinned: boolean;
   /** Why a requested pin was refused after the take was stored (the take stays stored, unpinned; no pin is written and the film is unchanged), or null. */
   pinError: string | null;
-  /** The rights class of the asset after the call ("unknown" until the owner declares it; a hand-over never declares rights). */
+  /** The rights class of the asset after the call ("unknown" when nobody declared any; a hand-over never declares rights, and only "blocked" keeps the clip out of the film). */
   rights: string;
 }
 
@@ -271,16 +271,6 @@ export function listClipTakes(pkg: string, onlyShot?: string): ShotTakes[] {
 function rightsClassOf(pkg: string, asset: AssetRecord): string {
   const head = headEntry(readRightsLog(pkg).entries, asset.id);
   return head && head.sha256 === asset.sha256 ? head.class : "unknown";
-}
-
-/**
- * The owner's next step while a clip's rights are still unknown: a hand-over never declares rights, so the rights gate refuses to
- * render the clip until the owner declares them. Null once the owner has declared a class for these bytes.
- */
-export function rightsReminder(pkg: string, film: string, assetId: string): string | null {
-  const asset = readAsset(pkg, assetId);
-  if (!asset || rightsClassOf(pkg, asset) !== "unknown") return null;
-  return `rights unknown: the film does not render this clip until the owner declares its rights (aideos assets rights ${film} ${assetId} --rights own); a hand-over never declares rights`;
 }
 
 /**

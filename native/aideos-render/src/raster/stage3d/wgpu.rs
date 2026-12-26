@@ -12,7 +12,6 @@ use wgpu::{util::DeviceExt, *};
 
 use super::dots::Sprite;
 use super::setup::{Look, Prepared};
-use super::tiles::srgb_to_linear_table;
 use super::{Layer, Shading, Stage3dScene, SUBPIXEL};
 use crate::eval::CameraPose;
 
@@ -22,8 +21,6 @@ mod lit;
 const COLOR: TextureFormat = TextureFormat::Rgba8Unorm;
 const DEPTH: TextureFormat = TextureFormat::Depth32Float;
 const TOON: u32 = 1;
-const FACE: u32 = 2;
-const FACE_LUMA: u32 = 3;
 
 /// Which Vulkan adapter draws the Three stage.
 #[derive(Clone, Copy, Debug)]
@@ -51,7 +48,7 @@ struct StagePipelines {
     sprites: RenderPipeline,
 }
 
-/// A vertex in clip space with either a world normal or a UV in its interpolant.
+/// A vertex in clip space with its world normal in the interpolant.
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
 struct Vertex {
@@ -69,14 +66,15 @@ struct DotInstance {
     quad_phase: [i32; 2],
 }
 
-/// A shader material record. The first word selects flat, toon or face shading.
+/// A shader material record. The first word selects flat or toon shading.
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
 struct Material {
     kind: u32,
     data: u32,
     count: u32,
-    flip_y: u32,
+    /// Aligns `tint` to 16 bytes, as WGSL lays the record out.
+    _pad: u32,
     tint: [f32; 4],
 }
 
@@ -217,8 +215,7 @@ impl StageGpu {
         scene_size: (f64, f64),
         frame_size: (u32, u32),
     ) -> Result<Option<Layer>, String> {
-        let prepared =
-            scene.prepare_frame(frame, camera, scene_size, frame_size.0, frame_size.1)?;
+        let prepared = scene.prepare_frame(frame, camera, scene_size, frame_size.0, frame_size.1);
         // The lit look's backdrop shadows can fall anywhere in the frame, even when no cast is on screen.
         let crop = if scene.is_lit() {
             Crop {
@@ -556,14 +553,30 @@ fn create_pipeline(
     })
 }
 
-/// Packs triangles in draw order and deduplicates materials and face textures within this frame.
+/// The 8-bit sRGB to linear table three's sRGB8 decode gives, which the lit shader reads flat colours through (computed once, in f32 as the shader's formula is).
+fn srgb_to_linear_table() -> &'static [f32; 256] {
+    static TABLE: OnceLock<[f32; 256]> = OnceLock::new();
+    TABLE.get_or_init(|| {
+        let mut t = [0f32; 256];
+        for (i, v) in t.iter_mut().enumerate() {
+            let c = i as f32 / 255.0;
+            *v = if c <= 0.040_45 {
+                c * 0.077_399_38
+            } else {
+                (c * 0.947_867_3 + 0.052_132_7).powf(2.4)
+            };
+        }
+        t
+    })
+}
+
+/// Packs triangles in draw order and deduplicates materials within this frame.
 fn pack_triangles(
     scene: &Stage3dScene,
     prepared: &Prepared,
     crop: Crop,
 ) -> (Vec<Material>, Vec<u32>, Vec<Vertex>) {
     let mut data: Vec<u32> = srgb_to_linear_table().iter().map(|v| v.to_bits()).collect();
-    let mut texture_offsets = vec![None; prepared.textures.len()];
     let mut material_ids = vec![[None; 3]; scene.drawables.len()];
     let mut materials = Vec::new();
     let mut vertices = Vec::with_capacity(prepared.tris.len() * 3);
@@ -606,29 +619,6 @@ fn pack_triangles(
                     material.count = bands.len() as u32;
                     data.extend_from_slice(bands);
                 }
-                Shading::Face { texture, color } | Shading::FaceLuma { texture, color } => {
-                    if let Some(face) = &prepared.textures[*texture] {
-                        material.kind = if matches!(shading, Shading::FaceLuma { .. }) {
-                            FACE_LUMA
-                        } else {
-                            FACE
-                        };
-                        material.data = *texture_offsets[*texture].get_or_insert_with(|| {
-                            let offset = data.len() as u32;
-                            data.extend(
-                                face.rgb
-                                    .chunks_exact(3)
-                                    .map(|rgb| u32::from_le_bytes([rgb[0], rgb[1], rgb[2], 255])),
-                            );
-                            offset
-                        });
-                        material.count = face.size as u32;
-                        material.flip_y = u32::from(scene.texture_flip_y(*texture));
-                        material.tint[..3].copy_from_slice(color);
-                    } else {
-                        material.data = 0xff00_0000;
-                    }
-                }
             }
             materials.push(material);
             id
@@ -636,20 +626,11 @@ fn pack_triangles(
         for i in 0..3 {
             let vertex = tri.v[i] as usize;
             let mut attribute = [0.0; 3];
-            match materials[material as usize].kind {
-                TOON => {
-                    attribute.copy_from_slice(&prepared.normals[index][vertex * 3..][..3]);
-                    if drawable.side == Side::Back || (drawable.side == Side::Double && !tri.front)
-                    {
-                        attribute = attribute.map(|v| -v);
-                    }
+            if materials[material as usize].kind == TOON {
+                attribute.copy_from_slice(&prepared.normals[index][vertex * 3..][..3]);
+                if drawable.side == Side::Back || (drawable.side == Side::Double && !tri.front) {
+                    attribute = attribute.map(|v| -v);
                 }
-                FACE | FACE_LUMA => {
-                    if let Some(uvs) = &scene.parts[drawable.part].uvs {
-                        attribute[..2].copy_from_slice(&uvs[vertex * 2..][..2]);
-                    }
-                }
-                _ => {}
             }
             vertices.push(Vertex {
                 position: crop.position(tri.xy[i], tri.z[i] + tri.bias),

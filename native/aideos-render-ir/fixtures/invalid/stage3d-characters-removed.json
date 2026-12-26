@@ -1,0 +1,196 @@
+{
+  "schema": "aideos.render/2",
+  "film": {
+    "id": "stage3d-characters-removed",
+    "fps": 30,
+    "durationFrames": 3
+  },
+  "scene": {
+    "width": 1920,
+    "height": 1920
+  },
+  "formats": {
+    "long": {
+      "width": 1920,
+      "height": 1080
+    }
+  },
+  "background": "#F4F1EA",
+  "assets": [
+    {
+      "kind": "mesh",
+      "id": "stage-mesh",
+      "path": "meshes/stage.mesh",
+      "parts": [
+        {
+          "id": "head",
+          "vertices": 3,
+          "indices": 3,
+          "uv": true
+        }
+      ]
+    }
+  ],
+  "camera": {
+    "centerX": [
+      {
+        "frame": 0,
+        "value": 960
+      }
+    ],
+    "centerY": [
+      {
+        "frame": 0,
+        "value": 960
+      }
+    ],
+    "zoom": [
+      {
+        "frame": 0,
+        "value": 1
+      }
+    ],
+    "rotation": [
+      {
+        "frame": 0,
+        "value": 0
+      }
+    ]
+  },
+  "stage": [
+    {
+      "kind": "group",
+      "id": "ground-plane",
+      "x": 0,
+      "y": 0,
+      "scale": 1,
+      "rotation": 0,
+      "tracks": [],
+      "children": []
+    },
+    {
+      "kind": "stage3d",
+      "id": "stage",
+      "mesh": "stage-mesh",
+      "treatment": "cel-v1",
+      "projection": {
+        "cameraZ": 2000,
+        "near": 0.1,
+        "far": 10000
+      },
+      "lighting": {
+        "directional": {
+          "position": [
+            3,
+            6,
+            5
+          ],
+          "target": [
+            0,
+            0,
+            0
+          ],
+          "color": [
+            1,
+            1,
+            1
+          ],
+          "intensity": 2
+        },
+        "ambient": {
+          "color": [
+            1,
+            1,
+            1
+          ],
+          "intensity": 0.9424777960769379
+        }
+      },
+      "ramp": [
+        90,
+        175,
+        255
+      ],
+      "output": {
+        "dpr": 1,
+        "antialias": true,
+        "colorSpace": "srgb",
+        "toneMapping": "none",
+        "exposure": 1
+      },
+      "sampleFrames": 3,
+      "nodes": [
+        {
+          "id": "actor.mesh.head",
+          "position": [
+            0,
+            0,
+            0
+          ],
+          "quaternion": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": 1
+        }
+      ],
+      "channels": [],
+      "drawables": [
+        {
+          "id": "actor.mesh.head",
+          "node": "actor.mesh.head",
+          "part": "head",
+          "material": {
+            "kind": "face",
+            "texture": "actor.face",
+            "color": [
+              1,
+              1,
+              1
+            ],
+            "side": "front"
+          },
+          "group": "actor",
+          "order": 1,
+          "dots": {
+            "material": {
+              "kind": "faceLuma",
+              "texture": "actor.face",
+              "color": [
+                1,
+                1,
+                1
+              ],
+              "side": "front"
+            },
+            "order": 2
+          }
+        }
+      ],
+      "faceTextures": [
+        {
+          "id": "actor.face",
+          "size": 256,
+          "flipY": true,
+          "filter": "linear",
+          "mipmaps": false,
+          "colorSpace": "srgb",
+          "programs": [
+            0,
+            0,
+            0
+          ]
+        }
+      ],
+      "facePrograms": [
+        {
+          "ops": []
+        }
+      ]
+    }
+  ],
+  "overlay": [],
+  "audio": []
+}

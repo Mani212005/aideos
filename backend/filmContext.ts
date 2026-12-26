@@ -12,13 +12,13 @@ import { filmRules, notAskedText, startedBefore } from "./filmSettings";
 import { readVision } from "./vision/store";
 
 /** The parts, each as plain Markdown without a heading, and empty when there is nothing to say. */
-export interface FilmContext {
+interface FilmContext {
   vision: string;
   channelRules: string;
 }
 
 // Reads what the owner wants from this film and what its channel fixes.
-export function filmContext(slug: string): FilmContext {
+function filmContext(slug: string): FilmContext {
   const answers = readVision(slug)?.answers;
   if (!answers) return { vision: "", channelRules: "" };
   const rules = filmRules(answers);

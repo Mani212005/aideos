@@ -10,7 +10,7 @@ import { z } from "zod";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { writablePackageDir } from "../assets/package";
 import { VIDEO_EXTENSIONS } from "../assets/schema";
-import { addClip, describeTakes, listClipTakes, MAX_TAKE, pinClipTake, rightsReminder } from "../clips/clips";
+import { addClip, describeTakes, listClipTakes, MAX_TAKE, pinClipTake } from "../clips/clips";
 import { addPicture, pictureTakes, pinPictureTake } from "../pictures/cli";
 import { FILM_ID } from "../pipeline/filmStore";
 
@@ -67,7 +67,7 @@ export function registerTakeTools(server: McpServer): void {
         "Each re-roll is a new take (Try 1, Try 2, Final); a take number never holds two different files. Pass pin: true to make this take the one the film plays (it is wired into the shot as full-screen footage). " +
         "Pass sha256 of the file to have a changed or wrong file refused. " +
         "When the pin is refused the take is still stored: the result has stored: true, pinned: false and pinError with the reason (ok is false), and the take can be pinned later with aideos_pin_take. " +
-        "AIDeos never declares rights for a hand-over: the clip's rights stay unknown, and the film does not render it, until the owner declares them (aideos assets rights <film> <assetId> --rights own); the result's rightsNotice says so while that is still needed.",
+        "The clip needs no approval to render. Only one the owner marked as blocked is refused.",
       inputSchema: {
         filmId: z.string().describe("Film id, e.g. speculative-decoding"),
         shot: z.string().describe("The shot id in the film, e.g. hook-1 (aideos_get_film lists them)"),
@@ -92,7 +92,7 @@ export function registerTakeTools(server: McpServer): void {
           : `take ${number} was stored (unpinned); the pin was refused: ${result.pinError}. Fix the cause, then pin it with aideos_pin_take (shot "${shot}", take ${number})`;
         return json({
           ok: result.pinError === null, stored: true, created: result.created, pinned: result.pinned, pinError: result.pinError, next,
-          take: result.take, rights: result.rights, rightsNotice: rightsReminder(pkg, filmId, result.take.assetId), takes: describeTakes(takes),
+          take: result.take, rights: result.rights, takes: describeTakes(takes),
         });
       } catch (error) {
         return failure(error);
@@ -166,7 +166,7 @@ export function registerTakeTools(server: McpServer): void {
     "aideos_pin_take",
     {
       title: "Pin a take",
-      description: "Choose the take the film uses. For a clip (give shot) the take's master is wired into the shot as full-screen footage; it renders only once the owner has declared the clip's rights (rightsNotice says so while they are still unknown). For a picture (give pictureId) the take becomes the current image and its sha256 is pinned in design.json.",
+      description: "Choose the take the film uses. For a clip (give shot) the take's master is wired into the shot as full-screen footage. For a picture (give pictureId) the take becomes the current image and its sha256 is pinned in design.json.",
       inputSchema: {
         filmId: z.string().describe("Film id"),
         take: z.number().int().min(1).max(MAX_TAKE).describe("The take number from aideos_list_takes"),
@@ -180,7 +180,7 @@ export function registerTakeTools(server: McpServer): void {
         if ((shot === undefined) === (pictureId === undefined)) return text("give exactly one of shot (a clip take) or pictureId (a picture take)", true);
         if (shot !== undefined) {
           const pin = await pinClipTake(pkg, filmId, shot, take);
-          return json({ ok: true, pinned: pin, rightsNotice: rightsReminder(pkg, filmId, pin.assetId) });
+          return json({ ok: true, pinned: pin });
         }
         return json({ ok: true, message: pinPictureTake(filmId, pictureId as string, take) });
       } catch (error) {
