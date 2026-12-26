@@ -187,7 +187,11 @@ export function film(address) {
   v.className = 'src';
   document.body.append(v);
   load(v, address);
-  addEventListener('pointerdown', () => play(v), { once: true });
+  addEventListener('pointerdown', () => {
+    if (want(v).play && v.paused && v.readyState >= 1) {
+      play(v);
+    }
+  });
   const t = new T.VideoTexture(v);
   t.colorSpace = T.SRGBColorSpace;
   t.generateMipmaps = false;

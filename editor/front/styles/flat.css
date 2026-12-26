@@ -109,6 +109,9 @@
     opacity: 1;
     aspect-ratio: 2 / 3;
   }
+  .strip {
+    overflow-x: auto;
+  }
 }
 @media (scripting: none) and (max-aspect-ratio: 1/1) {
   .page #agents {
