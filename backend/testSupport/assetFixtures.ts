@@ -61,7 +61,7 @@ export function makeClip(dir: string, name: string, spec: ClipSpec = {}): string
   if (spec.vfr) filters.push("select='lt(mod(n,5),3)'");
   if (spec.startSec) filters.push(`setpts=PTS+${spec.startSec}/TB`);
   if (spec.sar) filters.push(`setsar=${spec.sar}`);
-  if (spec.interlaced) filters.push("interlace=scan=tff");
+  if (spec.interlaced) filters.push("interlace=scan=tff,setfield=tff");
   const tags = spec.tags ?? {};
   // ffmpeg 7 and later take the colour tags from the frames, not from the output options below.
   const frameTags = [["colorspace", tags.colorspace], ["color_primaries", tags.primaries], ["color_trc", tags.trc]].filter(([, value]) => value);
@@ -72,7 +72,7 @@ export function makeClip(dir: string, name: string, spec: ClipSpec = {}): string
   if (filters.length) args.push("-vf", filters.join(","));
   args.push("-c:v", codec, "-pix_fmt", spec.pixFmt ?? "yuv420p");
   if (codec === "libx264") args.push("-preset", "ultrafast", "-crf", "18");
-  if (spec.interlaced && codec === "libx264") args.push("-flags", "+ilme+ildct", "-top", "1");
+  if (spec.interlaced && codec === "libx264") args.push("-flags", "+ilme+ildct");
   if (tags.colorspace) args.push("-colorspace", tags.colorspace);
   if (tags.primaries) args.push("-color_primaries", tags.primaries);
   if (tags.trc) args.push("-color_trc", tags.trc);
