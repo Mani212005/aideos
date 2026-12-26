@@ -1131,4 +1131,53 @@ process.stdin.on("data", (d) => {
       assert.match(logged, /"configId":"thought_level","value":"max"/);
     });
   });
+
+  it("reports checking: true in snapshot() while re-checking after sign-in exits", async () => {
+    await withTempDir(async (dir) => {
+      writeExecutable(dir, "codex", "exit 0");
+      let closeHandler: (() => void) | undefined;
+      let releaseRecheck!: (res: ProbeResult) => void;
+      let codexCalls = 0;
+      const manager = new ConnectionManager({
+        configFile: path.join(dir, "connections.json"),
+        env: { PATH: `${dir}:${process.env.PATH}` },
+        spawn: (() => {
+          const fake = {
+            pid: undefined,
+            exitCode: null,
+            signalCode: null,
+            once: (event: string, fn: () => void) => {
+              if (event === "close") closeHandler = fn;
+              return fake;
+            },
+            kill: () => true,
+          };
+          return fake;
+        }) as unknown as typeof import("node:child_process").spawn,
+        probe: (id) => {
+          if (id !== "codex") return Promise.resolve({ state: "not_installed", models: [] });
+          codexCalls += 1;
+          if (codexCalls === 1) return Promise.resolve({ state: "sign_in_needed", message: "Sign in to ChatGPT to continue.", models: [] });
+          return new Promise<ProbeResult>((resolve) => {
+            releaseRecheck = resolve;
+          });
+        },
+      });
+      await manager.list();
+      await manager.startSignIn("codex");
+      assert.ok(closeHandler);
+      closeHandler();
+
+      // Immediately after sign-in closes, snapshot() must show checking: true until the re-check completes.
+      const during = manager.snapshot().find((c) => c.id === "codex")!;
+      assert.equal(during.checking, true);
+      assert.equal(during.signingIn, undefined);
+
+      releaseRecheck({ state: "connected", message: "Signed in.", models: [] });
+      await new Promise((r) => setTimeout(r, 20));
+      const after = manager.snapshot().find((c) => c.id === "codex")!;
+      assert.equal(after.checking, undefined);
+      assert.equal(after.state, "connected");
+    });
+  });
 });

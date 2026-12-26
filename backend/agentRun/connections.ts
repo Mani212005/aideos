@@ -101,6 +101,7 @@ export class ConnectionManager {
   private claudeModelsCache: { version: string; models: ConnectionModel[] } | undefined;
   private signIns = new Map<AgentId, ActiveSignIn>();
   private startingSignIns = new Set<AgentId>();
+  private recheckingAfterSignIn = new Set<AgentId>();
 
   constructor(deps: ConnectionManagerDeps = {}) {
     this.configFile = deps.configFile ?? path.join(os.homedir(), ".aideos", "connections.json");
@@ -409,6 +410,7 @@ export class ConnectionManager {
       const cached = this.cache.get(id);
       if (cached) {
         this.maybeRefreshInBackground(id, cached);
+        if (this.recheckingAfterSignIn.has(id)) return { ...cached, checking: true as const };
         return this.signIns.has(id) ? { ...cached, signingIn: true } : cached;
       }
       if (!this.inFlight.has(id)) void this.runProbe(id, false);
@@ -534,7 +536,10 @@ export class ConnectionManager {
           this.cache.set(id, next);
         }
         if (!active.stopped) {
-          void this.check(id);
+          this.recheckingAfterSignIn.add(id);
+          void this.check(id).finally(() => {
+            this.recheckingAfterSignIn.delete(id);
+          });
         }
       };
 
