@@ -1,7 +1,7 @@
 Usage: aideos-backend review [options] <target>
 
-Review a rendered video against the good-video rubric: measurable checks on the
-mp4 (and film data), evidence frames, exit 1 when a gate fails
+Review a rendered video: measurable checks on the mp4 (and film data), evidence
+frames, exit 1 when a gate fails
 
 Arguments:
   target                      a film slug under videos/ or the path of an mp4

@@ -140,7 +140,7 @@ build never touches the film, so iterate freely. The smallest worked example of 
 - **Timing:** never write frames. Cue every clip to the narration: \`"shot"\`, \`"shot@0.4"\`, \`"shot@end"\`, \`'shot:"spoken phrase"'\`, \`'shot:"spoken phrase"@end'\`, \`"end"\`, each optionally \`+N\`/\`-N\` frames. Aim at the word being said: every visual depicts what is spoken at that moment. A cue naming a phrase that is not spoken in that shot fails the build.
 - **Export gate:** the film is refused at export unless \`aideos gate ${film.id}\` calls it finished.${freeTempo(film) ? "" : " The picture needs two visual events in the first 3 seconds after the opening frame, and no stretch over about 5 seconds (3 in the reel) without a camera move, an object that enters, leaves, travels, grows or turns, or a card. A slow drift does not count."} Rules: docs/EXPORT_GATE.md.
 - **Honest data:** any number, label or chart on screen must come from the narration. A counter must show a number that is actually said.
-- **Quality review gate:** Every rendered video must pass the Gemini 3.8 Flash quality review (\`aideos all-check ${film.id}\` for the long cut and the reel, or \`aideos gemini-review\` for one rendered mp4). The model evaluates the real video and audio against the 12-criterion rubric. An agent may only claim done once Gemini rates the video 9.0 or higher with all 6 hard gates passing (verdict: ACCEPT).
+- **Quality review gate:** Every rendered video must pass the measured review, export gate and frame check (\`aideos all-check ${film.id}\` for the long cut and the reel, or \`aideos review\` for one rendered mp4).
 
 ## design.json
 
@@ -169,7 +169,7 @@ ${shots}
 
 - \`aideos design build ${film.id}\`: compile, check, and write the film when it passes. Result also in \`videos/${film.id}/design/status.json\`. When your task names a request id, add \`--source agent --request <id>\` (over MCP: aideos_design_build with requestId) so the build is recorded as its answer.
 - \`aideos design check ${film.id} --stills\`: re-check and render review stills into \`.frames/${film.id}/\`. Look at them: fix anything that reads badly, collides with captions, or is off the safe square.
-- \`aideos gemini-review videos/${film.id}/renders/long.mp4\`: run a single Gemini 3.8 Flash video review with timestamp evidence and prioritized feedback.
+- \`aideos review videos/${film.id}/renders/long.mp4\`: run the deterministic measured checks on one rendered mp4.
 `;
 }
 

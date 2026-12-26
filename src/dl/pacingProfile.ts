@@ -7,7 +7,7 @@
  * Inputs and outputs: none -> pacing constants and derived gaps.
  * Used by: backend/audio.ts, backend/pcm.ts, backend/pipeline/run.ts, backend/sceneKit/voiceover.ts,
  * backend/stageTimeline.ts, backend/review/thresholds.ts, backend/designSpec/brief.ts, backend/lookPlan/brief.ts,
- * backend/geminiReview/rubric.ts, editor/vite.config.ts.
+ * editor/vite.config.ts.
  *
  * Decision (captain, 2026-11-21, after watching the Signal video and reel): "I feel that 1.2x of the speed would
  * really fit this nicely. Honestly, I think that the reels that we produce are a bit slow to watch. I want a bit
