@@ -14,7 +14,7 @@
 
 import { DEFAULT_FPS } from "./defaults";
 
-import type { Film, Shot, AudioClip, VideoClip, OverlayClip, Soundtrack } from "./schema";
+import { keepEffectRules, type Film, type Shot, type AudioClip, type VideoClip, type OverlayClip, type Soundtrack } from "./schema";
 import { soundtrackItem, soundtrackItemSrc } from "./audio/sectionMixer";
 import type {
   LayeredFilm,
@@ -679,7 +679,7 @@ export function convertLayeredFilmToFilm(layeredFilm: LayeredFilm, base?: Film):
       }
     : undefined;
 
-  return {
+  const film: Film = {
     ...(base ?? {}),
     id: layeredFilm.id,
     captionPlacement: layeredFilm.captionPlacement,
@@ -701,4 +701,5 @@ export function convertLayeredFilmToFilm(layeredFilm: LayeredFilm, base?: Film):
     ...(sfx ? { sfx } : {}),
     ...(soundtrack ? { soundtrack } : {}),
   };
+  return keepEffectRules(film, base);
 }
