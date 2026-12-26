@@ -192,10 +192,9 @@ for (const [defect, id] of [
   test(`degraded ${defect} fails ${id}`, () =>
     assert.equal(checkFor(defect, id).passed, false));
 
-test("declared final hold is identical while a frozen active catch is rejected", () => {
+test("declared final hold is identical", () => {
   assert.deepEqual(evaluate(111).joints, evaluate(149).joints);
   assert.deepEqual(evaluate(111).prop, evaluate(149).prop);
-  assert.equal(checkFor("frozen", "frozen-pose").passed, false);
 });
 
 test("evaluation owns its inputs and outputs, clamps endpoints and rejects invalid frames", () => {

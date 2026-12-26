@@ -10,7 +10,7 @@ import path from "node:path";
 import { filmRevision } from "../filmRevision";
 import { isHandEdited, packageDir, readStoredFilm } from "../pipeline/filmStore";
 import { resolvePackageDir } from "../videoPackageLoader";
-import { writeJsonAtomic } from "../designSpec/buildRecord";
+import { writeJsonAtomic } from "../fsAtomic";
 import type { RunAgent } from "../agentRun/agents";
 import { dropLegacyFilmBlocks, type Film } from "../../src/dl/schema";
 import type { ChatMessage } from "./types";

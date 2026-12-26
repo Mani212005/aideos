@@ -1,7 +1,7 @@
 /**
  * File Description: Global stylesheet for the Aideos editor chrome.
  * Loads the design tokens, the Tailwind layers, and the small set of global element rules
- * (document frame, focus ring, scrollbars, form reset, range sliders, hatch and stripe fills)
+ * (document frame, focus ring, scrollbars, form reset, range sliders, stripe fills)
  * that cannot be expressed as component classes. Component appearance itself lives in
  * src/components/ui.
  * Inputs and outputs: Tailwind directives and root layout styles -> global CSS stylesheet.
@@ -129,22 +129,9 @@
     border-radius: 50%;
   }
 
-  /* Flat tint for empty, locked and disabled regions. */
-  .nb-hatch {
-    background-color: var(--nb-sunken);
-  }
-
   /* Soft moving stripe for in-flight long operations, in the accent. */
   .nb-progress-stripes {
     background-image: repeating-linear-gradient(-45deg, var(--nb-select) 0 6px, color-mix(in srgb, var(--nb-select) 55%, var(--nb-paper-3)) 6px 14px);
     background-size: 28px 100%;
-  }
-
-  /* Single-line clamp used by dense list rows. */
-  .nb-clamp-2 {
-    display: -webkit-box;
-    -webkit-line-clamp: 2;
-    -webkit-box-orient: vertical;
-    overflow: hidden;
   }
 }

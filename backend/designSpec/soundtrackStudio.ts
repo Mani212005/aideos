@@ -13,7 +13,8 @@ import { fetchAudioItem, loadAudioLibrary, verifyAudioItem } from "../audioLibra
 import { checkSoundtrack } from "../designCheck/soundtrack";
 import type { DesignFinding } from "../designCheck/designCheck";
 import { prepareSoundtrack } from "../soundtrack";
-import { applyBeatTiming, setBeatCuts, wantsBeatCuts, withoutBeatTiming } from "../beatTiming/apply";
+import { applyBeatTiming } from "../beatTiming/apply";
+import { setBeatCuts, wantsBeatCuts, withoutBeatTiming } from "../beatTiming/record";
 import { createCues, narrationTimingForFilm } from "../sceneKit";
 import { resolveCue } from "./cues";
 import { designSpecSchema, specSoundtrackSchema, type SpecSoundtrack } from "./spec";
@@ -85,10 +86,10 @@ function studioSoundtrackSpec(film: Film, previous?: SpecSoundtrack): SpecSoundt
   });
 }
 
-// Saves the soundtrack authoring data with the normal owner save and Undo.
+// Saves the soundtrack authoring data with the normal owner save and Undo. What the sound check thinks of the edit is shown
+// in Check and holds back an export; it never keeps the owner's own edit from being saved.
 export function persistStudioSoundtrack(film: Film): void {
   assertLongStudioFilm(film);
-  if (film.soundtrack) assertSoundtrackValid(film, "long");
   // The design keeps the film's own timing; the cuts meet the beat again after every build.
   film = withoutBeatTiming(film);
   if (!film.soundtrack?.library && !film.soundtrack?.sections.some((s) => s.sha256) && !film.soundtrack?.sfx.some((s) => s.sha256)) return;
