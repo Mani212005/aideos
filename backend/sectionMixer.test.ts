@@ -8,7 +8,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { deliveryTimeline } from "../src/dl/delivery";
 import { effectGain, LAST_SECTION_TAIL_HEADROOM_SEC, lastSectionTrimFrames, mixSections, sectionEnvelope, soundtrackItem } from "../src/dl/audio/sectionMixer";
-import { keepEffectRule, normalizeFilmSoundtrack, parseFilm, type Film } from "../src/dl/schema";
+import { keepEffectRules, normalizeFilmSoundtrack, parseFilm, type Film } from "../src/dl/schema";
 import { resolveAudio } from "./renderIr/emit";
 import { loadFixtureFilm } from "./testSupport/fixtureFilms";
 
@@ -53,8 +53,10 @@ test("an effect asked to play quieter is quieter by exactly that much, however s
 });
 
 // Lead decision of 2026-12-26: an app change must not change the sound of a finished film. A version 1 scored with cuts of 15 to 63 dB played 15 dB and more too quiet, and its effects up to 0.19 s early.
-test("a film scored before the effect rule changed keeps the level and the start of its effects, also when it is saved or cut into a Short, and a new film gets the new rule", () => {
+test("a film scored before the effect rules changed keeps the level and the start of its effects, also when it is saved or cut into a Short, and a new film gets the new rules", () => {
   const scored = (gainDb: number, rest: object = {}) => parseFilm({ ...loadFixtureFilm("fixture-canvas-a"), soundtrack: { sections: [], sfx: [{ item: "typewriter-click", timeSec: 1, gainDb }], ...rest } });
+  // A film that was saved with its score carries the fingerprint of the narration it was scored under.
+  const saved = (gainDb: number, rest: object = {}) => scored(gainDb, { speechSource: "narration", ...rest });
   const { loudness, onsetSec } = soundtrackItem("typewriter-click");
   const ceilingDb = -4.6 - 8 - loudness.truePeakDb;
   const plays = (film: Film, db: number, startSec: number, what: string) => {
@@ -65,15 +67,17 @@ test("a film scored before the effect rule changed keeps the level and the start
     assert.ok(Math.abs(sourceStartMs - startSec * 1000) < 1, `${what} plays from ${sourceStartMs} ms of its recording, not ${startSec * 1000}`);
   };
 
-  const finished = scored(-20);
-  plays(finished, ceilingDb, 0, "a finished film");
+  const finished = saved(-20);
+  const uncut = saved(0);
   const quiet = [{ timeSec: 2, why: "a held breath" }];
-  // A film with the later `quiet` list was scored for the new rule already.
-  plays(scored(-6, { quiet }), ceilingDb - 6, onsetSec!, "a film with a quiet list");
+  plays(finished, ceilingDb, 0, "a finished film");
+  plays(uncut, ceilingDb, 0, "a finished film without a quieter effect");
+  // The `quiet` list came after the change, so its film was scored for the new rules.
+  plays(saved(-6, { quiet }), ceilingDb - 6, onsetSec!, "a film with a quiet list");
 
   // A rebuild or a Short makes the soundtrack anew: it follows the film it comes from, whatever the new one also holds.
-  plays(keepEffectRule(scored(-20, { quiet }), finished), ceilingDb, 0, "a rebuilt finished film");
-  plays(keepEffectRule(scored(0), finished), ceilingDb, 0, "a finished film with its last cut taken away");
-  plays(keepEffectRule(scored(-6), scored(0)), ceilingDb - 6, onsetSec!, "an effect turned down now");
-  plays(keepEffectRule(scored(-6), loadFixtureFilm("fixture-canvas-a")), ceilingDb - 6, onsetSec!, "a film scored now");
+  plays(keepEffectRules(scored(-20, { quiet }), finished), ceilingDb, 0, "a rebuilt finished film");
+  plays(keepEffectRules(saved(0), finished), ceilingDb, 0, "a finished film with its last cut taken away");
+  plays(keepEffectRules(saved(-6), uncut), ceilingDb - 6, 0, "an effect turned down now in a finished film");
+  plays(keepEffectRules(saved(-6), loadFixtureFilm("fixture-canvas-a")), ceilingDb - 6, onsetSec!, "a film scored now");
 });

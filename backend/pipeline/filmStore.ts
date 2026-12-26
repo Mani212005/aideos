@@ -22,7 +22,7 @@ import path from "path";
 import { isDeepStrictEqual } from "util";
 import lockfile from "proper-lockfile";
 import type { Film } from "../../src/dl/schema";
-import { dropLegacyFilmBlocks, keepEffectRule, parseFilm } from "../../src/dl/schema";
+import { dropLegacyFilmBlocks, keepEffectRules, parseFilm } from "../../src/dl/schema";
 import { withFootage } from "../../src/dl/footageWiring";
 import { decideSave, filmRevision, revisionOfFilm } from "../filmRevision";
 import { traceBus } from "../agentBridge/traceBus";
@@ -224,9 +224,10 @@ export function restoreFilmFile(slug: string, contents: string, baseRev: string 
 export function writeFilm(slug: string, film: Film, options: WriteFilmOptions): Film {
   const current = readStoredFilm(slug);
   if (decideSave(options.baseRev, current?.rev ?? null) === "stale") throw new StaleFilmError(slug);
-  const validated = keepEffectRule(parseFilm(prepareSoundtrack(parseFilm(carryCaptionPlacement(current?.film ?? null, film, options)))), current?.film);
+  const checked = parseFilm(carryCaptionPlacement(current?.film ?? null, film, options));
+  const validated = keepEffectRules(parseFilm(prepareSoundtrack(checked)), current?.film ?? checked);
   if (options.protectHandEdits && filmEditState(resolvePackageDir(slug)) === "hand-edited") {
-    if (!current || filmDifferences(keepEffectRule(current.film, current.film), validated).length > 0) {
+    if (!current || filmDifferences(keepEffectRules(current.film, current.film), validated).length > 0) {
       throw new Error(`refusing to overwrite hand-edited film.json for ${slug}; move the fix into design/design.json or restore design/base-film.json before rebuilding`);
     }
   }

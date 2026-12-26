@@ -7,7 +7,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { z } from "zod";
-import { filmSchema, type Film } from "../../src/dl/schema";
+import { filmSchema, keepEffectRules, type Film } from "../../src/dl/schema";
 import { resolvePackageDir } from "../videoPackageLoader";
 import { fetchAudioItem, loadAudioLibrary, verifyAudioItem } from "../audioLibrary/library";
 import { checkSoundtrack } from "../designCheck/soundtrack";
@@ -137,7 +137,7 @@ export async function rebuildStudioSoundtrack(film: Film, edit: SoundtrackEdit, 
     authored.sfx = authored.sfx.map((effect) => ({ ...effect, volume: edit.volume }));
   }
   const cues = studioCues(film);
-  const rebuilt: Film = { ...film, soundtrack: resolveSoundtrack(authored, cues, film, format) };
+  const rebuilt = keepEffectRules({ ...film, soundtrack: resolveSoundtrack(authored, cues, film, format) }, film);
   assertSoundtrackValid(rebuilt, format, library);
   // Only fetch the chosen item; every other source is already part of the playing film.
   if (edit.kind === "swap") {

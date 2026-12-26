@@ -477,11 +477,13 @@ export const soundtrackMixSchema = z.object({
   /** Optional master gain offset in dB applied at mastering. */
   masterGainDb: z.number().default(0).optional(),
   /**
-   * How library effects play, which changed on 2026-12-25. "heard": an effect made 6 dB quieter is heard 6 dB quieter, and it plays from
-   * where its recording becomes audible. "file", the rule before: the cut is taken before the peak ceiling, which can swallow it, and
-   * the recording plays from its start. A changed film records it; `effectRule` tells films without it apart.
+   * The level a quieter effect is counted from. "played": the level it is heard at, under the peak ceiling, so -6 dB is 6 dB quieter.
+   * "request": the level before the ceiling, which can swallow the cut. This and `effectStart` changed on 2026-12-25. Every save records
+   * them, so a film keeps the sound it was finished with; `effectRules` tells films without them apart.
    */
-  effectRule: z.enum(["file", "heard"]).optional(),
+  effectCutsFrom: z.enum(["request", "played"]).optional(),
+  /** Where a library effect starts to play: "onset", where its recording becomes audible, or "file", at the start of the recording. */
+  effectStart: z.enum(["file", "onset"]).optional(),
 });
 
 /**
@@ -579,26 +581,29 @@ function legacySfxOf(sfx: Array<{ src: string; timeSec: number; volume?: number;
   }));
 }
 
-// Whether the author made a library effect quieter; a film's own sounds never met the peak ceiling.
-const hasEffectCut = (soundtrack: Soundtrack): boolean =>
-  soundtrack.sfx?.some(({ item, src, sha256, gainDb, volume = 1 }) => (Boolean(sha256) || item !== src) && volume > 0 && gainDb + 20 * Math.log10(volume) < 0);
+const libraryEffects = (soundtrack: Soundtrack | undefined): SoundtrackSfx[] =>
+  (soundtrack?.sfx ?? []).filter(({ item, src, sha256 }) => Boolean(sha256) || item !== src);
 
 /**
- * The rule a film's effects play by. A film that does not say and has a quieter effect was scored for the old rule, unless it has a
- * `quiet` list, a field that came minutes after the change. Without a quieter effect nothing tells the two apart: it gets today's rule.
+ * How a film's library effects play. A film that was saved with its score (`speechSource`) and does not say is older than these fields
+ * and keeps the old rules, unless it has a `quiet` list, a field that came minutes after the change. Where no effect is made quieter
+ * both ways of counting sound the same, so a cut made later counts the new way.
  */
-export function effectRule(soundtrack: Soundtrack | undefined): NonNullable<SoundtrackMix["effectRule"]> {
-  if (soundtrack?.mix?.effectRule) return soundtrack.mix.effectRule;
-  return soundtrack && !soundtrack.quiet && hasEffectCut(soundtrack) ? "file" : "heard";
+export function effectRules(soundtrack: Soundtrack | undefined): Required<Pick<SoundtrackMix, "effectCutsFrom" | "effectStart">> {
+  const effects = libraryEffects(soundtrack);
+  const old = Boolean(soundtrack?.speechSource) && !soundtrack?.quiet && effects.length > 0;
+  const quieter = effects.some(({ gainDb, volume = 1 }) => volume > 0 && gainDb + 20 * Math.log10(volume) < 0);
+  return {
+    effectCutsFrom: soundtrack?.mix?.effectCutsFrom ?? (old && quieter ? "request" : "played"),
+    effectStart: soundtrack?.mix?.effectStart ?? (old ? "file" : "onset"),
+  };
 }
 
-/** Records in a changed film the rule of the film it was made from. Without that film nothing is known, so nothing is recorded. */
-export function keepEffectRule(film: Film, madeFrom: Film | null | undefined): Film {
+/** Records how a film's library effects play: as in the film it was made from, and by the new rules when that one had none. */
+export function keepEffectRules(film: Film, madeFrom: Film): Film {
   const { soundtrack } = film;
-  if (!madeFrom || !soundtrack || soundtrack.mix.effectRule) return film;
-  const rule = effectRule(madeFrom.soundtrack);
-  if (rule === "heard" && !hasEffectCut(soundtrack)) return film;
-  return { ...film, soundtrack: { ...soundtrack, mix: { ...soundtrack.mix, effectRule: rule } } };
+  if (!soundtrack || libraryEffects(soundtrack).length === 0) return film;
+  return { ...film, soundtrack: { ...soundtrack, mix: { ...effectRules(madeFrom.soundtrack), ...soundtrack.mix } } };
 }
 
 // Normalizes legacy music, audio, and sfx fields or existing soundtrack into a unified Soundtrack structure.
@@ -625,7 +630,7 @@ export function normalizeFilmSoundtrack(film: {
         musicOnlyGainDb: film.soundtrack.mix?.musicOnlyGainDb ?? -8,
         maxTruePeakDb: film.soundtrack.mix?.maxTruePeakDb ?? -1,
         masterGainDb: film.soundtrack.mix?.masterGainDb ?? 0,
-        ...(film.soundtrack?.mix?.effectRule || effectRule(film.soundtrack) === "file" ? { effectRule: effectRule(film.soundtrack) } : {}),
+        ...effectRules(film.soundtrack),
       },
       // Legacy effects keep playing under authored sections when the soundtrack names none of its own.
       sfx: film.soundtrack.sfx?.length ? film.soundtrack.sfx : legacySfxOf(film.sfx),
@@ -670,7 +675,7 @@ export function normalizeFilmSoundtrack(film: {
       musicOnlyGainDb: film.soundtrack?.mix?.musicOnlyGainDb ?? -8,
       maxTruePeakDb: film.soundtrack?.mix?.maxTruePeakDb ?? -1,
       masterGainDb: film.soundtrack?.mix?.masterGainDb ?? 0,
-      ...(film.soundtrack?.mix?.effectRule || effectRule(film.soundtrack) === "file" ? { effectRule: effectRule(film.soundtrack) } : {}),
+      ...effectRules(film.soundtrack),
     },
     sfx: film.soundtrack?.sfx && film.soundtrack.sfx.length > 0 ? film.soundtrack.sfx : legacySfx,
     credits: film.soundtrack?.credits ?? [],

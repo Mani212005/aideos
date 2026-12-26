@@ -202,6 +202,6 @@ export function effectGain(effect: SoundtrackSfx, mix: SoundtrackMix, narrationP
   const authoredDb = effect.gainDb + 20 * Math.log10(volume);
   const normalizedDb = mix.targetLufs - item.loudness.integratedLufs;
   const ceilingDb = narrationPeakDb - peakGap - item.loudness.truePeakDb;
-  if (mix.effectRule === "file") return dbGain(Math.min(normalizedDb + authoredDb, ceilingDb));
+  if (mix.effectCutsFrom === "request") return dbGain(Math.min(normalizedDb + authoredDb, ceilingDb));
   return dbGain(Math.min(normalizedDb + Math.max(0, authoredDb), ceilingDb) + Math.min(0, authoredDb));
 }
