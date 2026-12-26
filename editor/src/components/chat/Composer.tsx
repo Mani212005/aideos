@@ -128,7 +128,8 @@ export function Composer({ film, agentName, disabled, onSend }: ComposerProps) {
     film.onPointClear();
   };
 
-  const selected = film.moment.selected ?? [];
+  // The scene the film stands in is named already; choosing it on the timeline does not name it twice.
+  const selected = (film.moment.selected ?? []).filter((one) => !film.label.endsWith(`, ${one}`));
   return (
     <form
       className="flex shrink-0 flex-col gap-2 border-t border-line p-3"

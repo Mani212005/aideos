@@ -17,7 +17,6 @@ import { minimumShotSeconds } from "./motion";
 
 export interface ReelPhraseLock {
   phrase: string;
-  unique: boolean;
   source: string;
 }
 export interface ReelShotConstraint {
@@ -30,7 +29,6 @@ export interface ReelShotConstraint {
   onScreenText: string[];
   onScreenNumbers: number[];
   hasUninspectedMedia: boolean;
-  decisive: boolean;
 }
 export interface ReelContext {
   filmId: string;
@@ -337,7 +335,7 @@ function hasUninspectedMediaForShot(
   );
 }
 
-// Extracts every shared-design lock, including look camera/cast cues and decisive performances.
+// Extracts every shared-design lock, including look camera and cast cues.
 export function createReelContext({
   film,
   design,
@@ -386,18 +384,14 @@ export function createReelContext({
         timed?.from ?? 0,
         timed?.to ?? 0,
       ),
-      decisive: false,
     };
   });
   const byId = new Map(shots.map((s) => [s.id, s]));
-  // Adds one phrase lock, merging duplicates while preserving decisive uniqueness.
-  const lock = (id: string, phrase: string, source: string, unique = false) => {
+  // Adds one phrase lock; a phrase already locked keeps its first source.
+  const lock = (id: string, phrase: string, source: string) => {
     const shot = byId.get(id);
     if (!shot) throw new Error(`${source} names unknown shot "${id}"`);
-    const prior = shot.locks.find((l) => l.phrase === phrase);
-    if (prior) prior.unique ||= unique;
-    else shot.locks.push({ phrase, source, unique });
-    shot.decisive ||= unique;
+    if (!shot.locks.some((l) => l.phrase === phrase)) shot.locks.push({ phrase, source });
   };
   // Pulls a lock out of an authored cue, failing closed on malformed cue syntax.
   const cue = (value: string | number, source: string) => {
@@ -415,20 +409,6 @@ export function createReelContext({
   for (const c of look?.film.cast ?? []) {
     cue(c.enters, `look cast ${c.id}`);
     for (const change of c.changes) cue(change.at, `look cast ${c.id} change`);
-  }
-  const performances = [
-    ...(design && "performances" in design ? design.performances : []),
-    ...(look?.schema === "aideos.look/2" ? look.film.performances : []),
-    ...(film.scene?.performances ?? []),
-  ];
-  for (const p of performances) {
-    if ("start" in p) cue(p.start, `performance ${p.id} start`);
-    lock(
-      p.decisive.shotId,
-      p.decisive.phrase,
-      `performance ${p.id} decisive`,
-      true,
-    );
   }
   const longSec =
     film.voiceover?.durationSec ?? shots.reduce((sum, s) => sum + s.longSec, 0);

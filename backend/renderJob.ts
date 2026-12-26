@@ -124,7 +124,7 @@ export interface Renderer {
 
 export interface RenderServices {
   checkDeliverable: (request: RenderRequest) => void;
-  /** Refuses a film that uses a user asset whose rights are not own or green; returns the rights manifest to write beside the output, or null when the film uses no user asset. */
+  /** Refuses a film that uses a user asset marked as blocked, or one whose file cannot be used; returns the rights manifest to write beside the output, or null when the film uses no user asset. */
   checkRights?: (film: Film) => RightsManifest | null;
   checkBroll: (film: Film) => void;
   retimeAudio: (film: Film) => void;

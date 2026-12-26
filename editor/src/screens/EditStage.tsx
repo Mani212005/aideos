@@ -1,8 +1,7 @@
 /**
  * File Description: Cut lens for Aideos Studio.
- * The non-linear editing surface: the native film preview sitting in the one dark matte the product
- * allows (so footage exposure reads true), a resizable split, and the layer-model timeline below
- * it. Also owns the format switcher, the media bin that feeds drag and drop into the timeline, and
+ * The film is always whole and as large as the space allows, with its controls under it; "Just watch" and full screen
+ * give it everything. Below it the layer-model timeline, which can be folded away; the split between them is remembered. Also owns the format switcher, the media bin that feeds drag and drop into the timeline, and
  * the guidance shown before a voiceover exists to lock the timeline to.
  * A selected clip opens its numbers in a panel on the right (the clip inspector), where a caption word is edited.
  * Inputs and outputs: film project, layered timeline, media assets -> multi-track video editing stage.
@@ -13,14 +12,14 @@ import { useStudioReadOnly } from "../state/studioAccess";
 import { DEFAULT_FPS } from "../../../src/dl/defaults";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { EyeOff, FileText, GripHorizontal, LayoutGrid, Mic, RefreshCw, Clapperboard, Sparkles, Subtitles } from "lucide-react";
+import { Clapperboard, Expand, EyeOff, FileText, GripHorizontal, LayoutGrid, Maximize, Mic, Minimize, PanelBottomOpen, RefreshCw, Shrink, Sparkles, Subtitles } from "lucide-react";
 import type { Film } from "../../../src/dl/schema";
 import { filmDirection } from "../../../src/dl/productionControls";
 import { buildTimeline } from "../../../src/dl/camera";
 import { deliveryTimeline } from "../../../src/dl/delivery";
 import type { FilmProject } from "../state/useFilmProject";
 import type { LayeredTimelineApi } from "../state/useLayeredTimeline";
-import { Button, EmptyState, SegmentedTabs, Toolbar, ToolbarDivider, ToolbarGroup, ToolbarLabel, cn } from "../components/ui";
+import { Button, EmptyState, SegmentedTabs, Toolbar, ToolbarDivider, ToolbarGroup, cn } from "../components/ui";
 import { TimelineEditor } from "../components/TimelineEditor";
 import { AssetBin, type MediaAsset } from "../components/AssetBin";
 import { SoundtrackPanel } from "../components/SoundtrackPanel";
@@ -32,11 +31,10 @@ import { ClipInspector } from "../components/ClipInspector";
 import { editCaptionWord, type CaptionWordEdit } from "../components/captions/captionWordEdit";
 import { FORMATS, type Format } from "../formats";
 import { FilmPreviewCanvas } from "../preview/FilmPreviewCanvas";
+import { useWatching } from "../preview/useWatching";
+import { useTimelinePane } from "../state/useTimelinePane";
+import { formatTimecode } from "../utils/time";
 import type { PreviewController } from "../preview/previewController";
-
-/** Bounds for the draggable split between the preview and the timeline. */
-const MIN_TIMELINE_PX = 160;
-const MAX_TIMELINE_RATIO = 0.72;
 
 export interface EditStageProps {
   film: Film;
@@ -61,7 +59,7 @@ export interface EditStageProps {
 }
 
 /** A spot in the picture, chosen for the chat. */
-export interface PointingState {
+interface PointingState {
   active: boolean;
   point: { x: number; y: number } | null;
   onPoint: (point: { x: number; y: number }) => void;
@@ -110,11 +108,10 @@ export function EditStage({
   pointing,
 }: EditStageProps) {
   const readOnly = useStudioReadOnly();
-  const [timelineHeight, setTimelineHeight] = useState(300);
-  const [isResizing, setIsResizing] = useState(false);
-  // The media bin is the first thing to fold away on a narrow window, because the preview and the
-  // timeline are what the Edit stage is for.
-  const [binOpen, setBinOpen] = useState(() => window.innerWidth >= 1280);
+  const areaRef = useRef<HTMLDivElement>(null);
+  const pane = useTimelinePane(format, areaRef);
+  // The media bin takes room from the film, so it opens only when it is asked for.
+  const [binOpen, setBinOpen] = useState(false);
   const [mixOpen, setMixOpen] = useState(false);
   const [reelOpen, setReelOpen] = useState(false);
   const [hudOverlay, setHudOverlay] = useState(false);
@@ -143,7 +140,7 @@ export function EditStage({
   const [captionDraft, setCaptionDraft] = useState<Film | null>(null);
   const [previewHost, setPreviewHost] = useState<HTMLDivElement | null>(null);
   const previewFilm = useMemo(() => captionDraft ? { ...api.renderFilm, captionPlacement: captionDraft.captionPlacement, shots: api.renderFilm.shots.map((s) => ({ ...s, captionPlacement: captionDraft.shots.find((draftShot) => draftShot.id === s.id)?.captionPlacement })) } : api.renderFilm, [captionDraft, api.renderFilm]);
-  const containerRef = useRef<HTMLDivElement>(null);
+  const { watching, fullScreen, setWatch, toggleFullScreen } = useWatching(previewHost);
 
   // A different film or format has a different caption, so nothing stays selected across the switch.
   useEffect(() => setCaptionsSelected(false), [film.id, format]);
@@ -170,28 +167,6 @@ export function EditStage({
         : null,
     [previewDelivery],
   );
-
-  // Drag the horizontal split between the preview and the timeline.
-  useEffect(() => {
-    if (!isResizing) return;
-    /** Resize the timeline pane to follow the pointer, clamped to usable bounds. */
-    const onMove = (e: PointerEvent) => {
-      const rect = containerRef.current?.getBoundingClientRect();
-      if (!rect) return;
-      const next = rect.bottom - e.clientY;
-      setTimelineHeight(Math.max(MIN_TIMELINE_PX, Math.min(rect.height * MAX_TIMELINE_RATIO, next)));
-    };
-    /** End the resize gesture however the pointer is released. */
-    const onUp = () => setIsResizing(false);
-    window.addEventListener("pointermove", onMove);
-    window.addEventListener("pointerup", onUp);
-    window.addEventListener("pointercancel", onUp);
-    return () => {
-      window.removeEventListener("pointermove", onMove);
-      window.removeEventListener("pointerup", onUp);
-      window.removeEventListener("pointercancel", onUp);
-    };
-  }, [isResizing]);
 
   /** Add a media asset from the bin at the playhead on its natural lane. */
   const insertAsset = useCallback(
@@ -252,10 +227,9 @@ export function EditStage({
   }
 
   return (
-    <div ref={containerRef} className="flex min-h-0 flex-1 flex-col overflow-hidden">
+    <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
       <Toolbar seam="bottom">
         <ToolbarGroup>
-          <ToolbarLabel>Format</ToolbarLabel>
           <SegmentedTabs
             size="sm"
             ariaLabel="Output format"
@@ -295,15 +269,16 @@ export function EditStage({
             title="Overlay YouTube Shorts / Reels HUD safe zones on the live preview"
           >
             <LayoutGrid className="h-3.5 w-3.5" />
-            HUD Safe Zones
+            Safe zones
           </Button>
           <Button
             size="sm"
+            iconOnly
             onClick={() => setPreviewKey((k) => k + 1)}
-            title="Rebuild the preview from the current film"
+            title="Refresh preview"
+            aria-label="Refresh preview"
           >
             <RefreshCw className="h-3.5 w-3.5" />
-            Refresh preview
           </Button>
         </ToolbarGroup>
 
@@ -340,7 +315,7 @@ export function EditStage({
               </Button>
             </>
           ) : null}
-          <Button size="sm" active={reelOpen} onClick={() => { preview.pause(); setMixOpen(false); setCinemaOpen(false); setReelOpen((open) => !open); }} title="Reel cut, checks and vertical preview"><Clapperboard className="h-3.5 w-3.5" />Reel</Button>
+          <Button size="sm" active={reelOpen} onClick={() => { preview.pause(); setMixOpen(false); setCinemaOpen(false); setReelOpen((open) => !open); }} title="Reel cut, checks and vertical preview"><Clapperboard className="h-3.5 w-3.5" />Reel cut</Button>
           <Button size="sm" disabled={readOnly} active={mixOpen} onClick={() => { preview.pause(); setReelOpen(false); setCinemaOpen(false); setMixOpen((open) => !open); setMixSection(null); }} title="Music sections, sound effects and credits">Mix</Button>
           <Button size="sm" disabled={readOnly} active={binOpen} onClick={() => setBinOpen((p) => !p)} title="Show or hide the media bin">
             Media bin
@@ -355,16 +330,21 @@ export function EditStage({
           </div>
         ) : null}
 
-        <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
-          {/* The one dark surface in the product: the matte behind the video frame. */}
-          <div data-preview-host ref={setPreviewHost} className="relative flex min-h-0 flex-1 items-center justify-center bg-matte shadow-frame">
+        <div ref={areaRef} className="flex min-w-0 flex-1 flex-col overflow-hidden">
+          <div
+            data-preview-host
+            data-film-host
+            data-watching={watching}
+            ref={setPreviewHost}
+            className={cn("flex min-h-0 flex-1 items-center justify-center bg-paper p-4 pb-2 text-ink", watching ? "fixed inset-0 z-[80]" : "relative")}
+          >
             {!api.hasVisibleVisuals ? (
               <div className="flex max-w-sm flex-col items-center gap-2 p-6 text-center">
-                <EyeOff className="h-6 w-6 text-matte-text" />
-                <p className="font-sans text-xs font-semibold text-matte-text">
+                <EyeOff className="h-6 w-6 text-ink-soft" />
+                <p className="font-sans text-sm font-semibold text-ink">
                   All visual lanes are hidden
                 </p>
-                <p className="font-sans text-xs leading-relaxed text-matte-text/70">
+                <p className="font-sans text-sm leading-relaxed text-ink-soft">
                   Show a lane with its eye icon.
                 </p>
               </div>
@@ -375,6 +355,17 @@ export function EditStage({
                   film={previewFilm}
                   format={format}
                   controls
+                  controlsEnd={
+                    <>
+                      <Button size="sm" tone="ghost" className="shrink-0" onClick={() => { setCaptionsSelected(false); if (fullScreen) toggleFullScreen(); setWatch(!watching); }} title={watching ? "Back to editing" : "Just watch"} aria-label={watching ? "Back to editing" : "Just watch"}>
+                        {watching ? <Shrink className="h-4 w-4" /> : <Expand className="h-4 w-4" />}
+                        <span className="hidden [@container(min-width:460px)]:inline">{watching ? "Back to editing" : "Just watch"}</span>
+                      </Button>
+                      <Button size="sm" tone="ghost" iconOnly className="shrink-0" onClick={() => { setCaptionsSelected(false); toggleFullScreen(); }} title={fullScreen ? "Leave full screen" : "Full screen"} aria-label={fullScreen ? "Leave full screen" : "Full screen"}>
+                        {fullScreen ? <Minimize className="h-4 w-4" /> : <Maximize className="h-4 w-4" />}
+                      </Button>
+                    </>
+                  }
                   clickToPlay={!captionsSelected && !pointing.active}
                   refreshKey={`${previewKey}-${pictureVersion}`}
                   showHudOverlay={hudOverlay}
@@ -382,28 +373,39 @@ export function EditStage({
                 />
               </>
             ) : (
-              <p className="p-6 text-center font-mono text-xs text-matte-text">
+              <p className="p-6 text-center font-sans text-sm text-ink-soft">
                 The cut did not build. Open Check.
               </p>
             )}
           </div>
 
-          {!readOnly && !pointing.active && api.hasVisibleVisuals && previewTimeline ? <CaptionObject key={`${film.id}-${format}`} film={film} previewFilm={previewFilm} previewTimeline={previewTimeline} format={format} frame={currentFrame} preview={preview} host={previewHost} selected={captionsSelected} onSelectedChange={setCaptionsSelected} onDraft={setCaptionDraft} onCommit={project.commit} /> : null}
+          {pane.folded ? null : (
+            <div
+              role="separator"
+              aria-orientation="horizontal"
+              aria-label="Resize the timeline"
+              tabIndex={0}
+              onPointerDown={pane.onGrab}
+              onKeyDown={pane.onKeyDown}
+              className={cn("flex h-3 shrink-0 cursor-row-resize touch-none items-center justify-center border-y border-line bg-paper", pane.resizing ? "bg-select" : "hover:bg-select")}
+            >
+              <GripHorizontal className="h-3 w-3 text-ink" />
+            </div>
+          )}
 
-          <div
-            role="separator"
-            aria-orientation="horizontal"
-            aria-label="Resize the timeline"
-            onPointerDown={() => setIsResizing(true)}
-            className={cn(
-              "flex h-3 shrink-0 cursor-row-resize items-center justify-center border-y border-line bg-paper",
-              isResizing ? "bg-select" : "hover:bg-select",
-            )}
-          >
-            <GripHorizontal className="h-3 w-3 text-ink" />
-          </div>
-
-          <div style={{ height: timelineHeight }} className="min-h-0 shrink-0 overflow-hidden">
+          <div style={pane.folded ? undefined : { height: pane.height }} className="relative min-h-0 shrink-0" data-testid="timeline-pane">
+            {!readOnly && !pointing.active && !watching && api.hasVisibleVisuals && previewTimeline ? <CaptionObject key={`${film.id}-${format}`} film={film} previewFilm={previewFilm} previewTimeline={previewTimeline} format={format} frame={currentFrame} preview={preview} host={previewHost} selected={captionsSelected} onSelectedChange={setCaptionsSelected} onDraft={setCaptionDraft} onCommit={project.commit} /> : null}
+            {pane.folded ? (
+              <div className="flex h-12 items-center gap-3 border-t border-line bg-paper-2 px-4 font-sans text-sm">
+                <strong className="font-semibold">Timeline</strong>
+                <span className="min-w-0 flex-1 truncate text-ink-soft">{film.shots.length} {film.shots.length === 1 ? "scene" : "scenes"}, {formatTimecode(project.durationSec)}</span>
+                <Button size="sm" onClick={() => pane.setFolded(false)} title="Open the timeline">
+                  <PanelBottomOpen className="h-3.5 w-3.5" /> Open
+                </Button>
+              </div>
+            ) : null}
+            {/* Folded, it stays on the page unseen: it owns the keys for play and for moving through the film. */}
+            <div className={pane.folded ? "hidden" : "h-full overflow-hidden"}>
             <TimelineEditor
               film={film}
               api={api}
@@ -415,18 +417,17 @@ export function EditStage({
               onSelectionChange={onSelectionChange}
               onSeekFrame={onSeekFrame}
               onTogglePlay={onTogglePlay}
-              canUndo={project.canUndo}
-              canRedo={project.canRedo}
-              onUndo={project.undo}
-              onRedo={project.redo}
+              onFold={() => pane.setFolded(true)}
               onReject={onReject}
               onMusicSection={(index) => { preview.pause(); setReelOpen(false); setMixSection({ index }); setMixOpen(true); }}
             />
+          </div>
           </div>
         </div>
         {!readOnly && selectedClipIds.length > 0 && !mixOpen && !reelOpen && !cinemaOpen ? (
           <aside className="w-[300px] shrink-0 overflow-y-auto border-l border-line bg-paper" aria-label="Clip">
             <ClipInspector
+              film={film}
               api={api}
               clipId={selectedClipIds[0]}
               fps={film.fps || DEFAULT_FPS}

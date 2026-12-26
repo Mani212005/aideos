@@ -31,7 +31,7 @@ import { LensBar } from "./components/shell/LensBar";
 import { FilmsHome } from "./components/shell/FilmsHome";
 import { AgentSheet } from "./components/shell/AgentSheet";
 import { clock, FilmChat } from "./components/chat/FilmChat";
-import { describeSelection, sceneAt } from "./components/chat/filmWords";
+import { describeSelection, sceneAt, sceneStart } from "./components/chat/filmWords";
 import { VoiceBoothModal } from "./components/VoiceBoothModal";
 import { Signal } from "./screens/Signal";
 import { ScriptStage } from "./screens/ScriptStage";
@@ -175,6 +175,17 @@ function Studio({ stage, setStage }: { stage: View | null; setStage: (view: View
     [deliveredFrames, preview],
   );
 
+  /** Moves the playhead to the start of a scene. */
+  const showScene = useCallback(
+    (shotId: string) => {
+      const start = sceneStart(film, shotId);
+      if (start !== null) seekFrame(start);
+      // What was chosen on the timeline is not what is spoken about any more.
+      setSelectedClipIds([]);
+    },
+    [film, seekFrame],
+  );
+
   // Keep the shell's frame and playing state in step with the preview's playhead.
   useEffect(() => {
     const offs = [
@@ -300,13 +311,13 @@ function Studio({ stage, setStage }: { stage: View | null; setStage: (view: View
     [hasVoiceover, project.validation.ok],
   );
 
-  /** Opens a film from the Films home in Words. */
+  /** Opens a film from the Films home: the film itself when it has a voice, else its words, where the voice is made. */
   const openFilm = useCallback(
     async (id: string) => {
-      if (id !== film.id && !(await project.selectFilm(id))) return;
-      setStage("script");
+      const opened = await project.selectFilm(id);
+      if (opened) setStage(opened.voiceover?.src ? "cut" : "script");
     },
-    [film.id, project, setStage],
+    [project, setStage],
   );
 
   if (!stage) return null;
@@ -322,8 +333,8 @@ function Studio({ stage, setStage }: { stage: View | null; setStage: (view: View
               <Button tone="ghost" aria-label="Back to start" title="Back to start" className="h-10 px-0 text-ink hover:bg-transparent" onClick={() => setStage(null)}>
                 <Brand />
               </Button>
-              <span className="ml-4 hidden min-w-0 truncate border-l border-line pl-4 text-base font-semibold sm:inline" title={film.title}>
-                {film.id}
+              <span className="ml-4 hidden min-w-0 truncate border-l border-line pl-4 text-base font-semibold sm:inline" title={film.id}>
+                {film.title || film.id}
               </span>
             </div>
 
@@ -452,7 +463,9 @@ function Studio({ stage, setStage }: { stage: View | null; setStage: (view: View
                         commit={commit}
                         accent={accent}
                         onAccentChange={setAccent}
-                        notify={notify}
+                        firstScene={scene}
+                        onShowScene={showScene}
+                        pictureVersion={`${project.lastSavedAt ?? 0} ${pictureVersion}`}
                       />
                     )}
                     {stage === "cut" && (

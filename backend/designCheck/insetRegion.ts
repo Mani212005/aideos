@@ -5,7 +5,7 @@
  * through the compiled scene so authored transforms, element animation, asset placement and the scene camera all count,
  * then through each format's window onto the square scene, in both the wide cut and the reel.
  * Inputs and outputs: a parsed scene or film -> projected SVG parts and inset findings naming shot, asset, element, format and frame.
- * Used by: backend/designCheck/designCheck.ts, threeStage.ts and designCheck.test.ts.
+ * Used by: backend/designCheck/designCheck.ts and designCheck.test.ts.
  */
 
 import fs from "node:fs";

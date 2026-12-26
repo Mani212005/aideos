@@ -45,6 +45,11 @@ export const VISION_QUESTIONS = {
 export type VisionQuestionId = keyof typeof VISION_QUESTIONS;
 export const VISION_QUESTION_IDS = Object.keys(VISION_QUESTIONS) as VisionQuestionId[];
 
+/** What the owner may say about the ground. `any` takes an earlier `plain` back. */
+export const GROUND_WISHES = ["plain", "any"] as const;
+/** Tells an agent when to save it. */
+export const GROUND_WISH = 'Only if the owner asks for a plain ground, save ground "plain" too';
+
 /** The most characters in one answer. */
 export const MAX_ANSWER_CHARS = 2000;
 
@@ -54,7 +59,9 @@ export const visionAnswersSchema = z.strictObject({
   channel: answer,
   voice: z.enum(Object.keys(VOICE_ANSWERS) as [VoiceAnswer, ...VoiceAnswer[]]),
   feeling: answer, audience: answer, style: answer, music: answer, shape: answer, extra: answer,
-} satisfies Record<VisionQuestionId, z.ZodType>);
+  /** Not a question: saved when the owner brings it up. */
+  ground: z.enum(GROUND_WISHES).optional(),
+} satisfies Record<VisionQuestionId | "ground", z.ZodType>);
 export type VisionAnswers = z.infer<typeof visionAnswersSchema>;
 
 // Lists questions as one numbered message, so the owner can answer them in one go.
@@ -80,7 +87,8 @@ export function parseVisionAnswers(input: unknown): VisionAnswers {
 
 // Writes answers as a plain list, for people and for the briefs agents read.
 export function visionText(answers: VisionAnswers): string {
-  return VISION_QUESTION_IDS
-    .map((id) => `- ${VISION_QUESTIONS[id].ask} ${id === "voice" ? VOICE_ANSWERS[answers.voice] : answers[id]}`)
-    .join("\n");
+  return [
+    ...VISION_QUESTION_IDS.map((id) => `- ${VISION_QUESTIONS[id].ask} ${id === "voice" ? VOICE_ANSWERS[answers.voice] : answers[id]}`),
+    ...(answers.ground === "plain" ? ["- The ground: plain, the owner asked for it."] : []),
+  ].join("\n");
 }

@@ -16,12 +16,10 @@ import { environment } from "../env";
 import { stageSegments, storyRanges } from "../stageTimeline";
 import { designFilm, planFilmLook } from "../designSpec/designer";
 import { prepareDefaultSoundtrack } from "../defaultSoundtrack";
-import { setBeatCuts, wantsBeatCuts, withoutBeatTiming } from "../beatTiming/apply";
+import { setBeatCuts, wantsBeatCuts, withoutBeatTiming } from "../beatTiming/record";
 import { buildDesign, designDir, formatBuildStatus, readCheckedLookPlan } from "../designSpec/build";
 import { designSpecSchema } from "../designSpec/spec";
-import { DOT_RESOURCES, STAGE_RESOURCES, STAGE_RESOURCE_HASH, CEL_TREATMENT } from "../../src/dl/scene/rigs/registry";
-import { resolveRepoAssetPath } from "../videoPackageLoader";
-import { characterCandidates } from "../characters/library";
+import { CEL_TREATMENT } from "../../src/dl/scene/rigs/registry";
 import type { LookPlan } from "../lookPlan/schema";
 import { designAcceptance } from "../lookPlan/contract";
 import { writeLookMd } from "../lookPlan/render";
@@ -36,13 +34,13 @@ import { narrationCleanupFingerprint } from "../narrationCleanup";
 import { DEFAULT_KOKORO_SPEED } from "../tts";
 import { HOUSE_PACE, narrationAt } from "../../src/dl/pacingProfile";
 import { DELIVERY_CONFIG } from "../../src/dl/delivery";
-import { productionCaptionsOff, productionControlsSchema, productionFormatsSchema, type ProductionControls } from "../../src/dl/productionControls";
+import { hasOwnSettings, productionCaptionsOff, productionControlsSchema, productionFormatsSchema, type ProductionControls } from "../../src/dl/productionControls";
 import { ensureEndCardVoice, narrationVoiceOf, pacedVoice, synthesizeEndCardLine } from "../endCard/voice";
 import { readRecordedNarration } from "./recordedNarration";
 import { attachedRecording } from "../audio/voiceBooth/attachedTake";
 import { deliverReel } from "../reelCut/writer";
 import { cinemaBrief, planCinema, type CinemaPlan } from "./cinema";
-import { cinemaInputs, reelForRender, reelSourceFingerprint, writeReelFilm } from "../reelCut/store";
+import { cinemaInputs, readReelFilm, reelForRender, reelSourceFingerprint, writeReelFilm } from "../reelCut/store";
 import { recordReelStatus, type ReelBuildStatus } from "../reelCut/build";
 import { parseClaudeScript, plainTextToTaggedScript, readScriptSettings } from "../scriptIntake";
 import { createEngine } from "../engine";
@@ -56,10 +54,12 @@ import {
   packageDir,
   readActiveFilmSource,
   readFilm,
-  readStoredFilm,
+  remakeFilm,
   restoreActiveFilmSource,
   slugify,
-  writeFilm,
+  BEFORE_REBUILD,
+  readPackageFilm,
+  filmFilePath,
 } from "./filmStore";
 import { assertFilmFinished, assertFilmsFinished, ExportGateError, formatGateReport } from "../exportGate";
 import { findClosingAsk } from "../exportGate/cta";
@@ -125,8 +125,11 @@ function carryExistingSound(existing: Film | null | undefined, rebuilt: Film): v
   if (controls?.sfx !== "off" && existing?.sfx?.length && !rebuilt.sfx?.length) rebuilt.sfx = existing.sfx;
 }
 
+/** The last stage identity that took part in the design key. It stays, or every film already made would be designed and rendered again. */
+const MADE_WITH_STAGE = "b66a7bd7b49ad846c020514cea0ebc749ec85de8a0dddb0b063f690451c13b43";
+
 // Hashes authored design inputs so a valid SVG or spec edit also reopens downstream production.
-export function designFilesFingerprint(slug: string, options: { receiveSourceFile?: string } = {}): string | null {
+function designFilesFingerprint(slug: string): string | null {
   const specFile = path.join(designDir(slug), "design.json");
   if (!fs.existsSync(specFile)) return null;
   const raw = fs.readFileSync(specFile, "utf8");
@@ -135,47 +138,19 @@ export function designFilesFingerprint(slug: string, options: { receiveSourceFil
     if (!parsed.success) return fingerprint(raw);
     // Pictures are pinned by sha256 inside design.json itself, so the raw text already covers them.
     const files = [...parsed.data.assets.flatMap((a) => "file" in a && a.file !== undefined ? [a.file] : []), ...(parsed.data.background && "file" in parsed.data.background ? [parsed.data.background.file] : [])];
-    const dots = "performances" in parsed.data && (parsed.data.treatment === "dots-v1" || parsed.data.assets.some((asset) => "treatment" in asset && asset.treatment === "dots-v1") || Object.values(parsed.data.shots ?? {}).some((shot) => shot.stageTreatment === "dots-v1"));
-    const resources = "performances" in parsed.data ? Object.keys({ ...STAGE_RESOURCES, ...(dots ? DOT_RESOURCES : {}) }).map((file) => {
-      const absolute = resolveRepoAssetPath(file);
-      return [file, fs.existsSync(absolute) ? fs.readFileSync(absolute, "utf8") : null];
-    }) : null;
-    const wordsFile = path.join(packageDir(slug), "voiceover_words.json");
-    const timing = "performances" in parsed.data && fs.existsSync(wordsFile) ? fs.readFileSync(wordsFile, "utf8") : null;
-    const needsReceiveSource = "performances" in parsed.data && parsed.data.performances.some((performance) => performance.action === "receive-v1");
-    const receiveSourceFile = needsReceiveSource ? options.receiveSourceFile ?? characterCandidates("iona").find((candidate) => fs.existsSync(candidate)) : undefined;
-    const receiveSource = receiveSourceFile ? [receiveSourceFile, fs.existsSync(receiveSourceFile) ? fs.readFileSync(receiveSourceFile, "utf8") : null] : null;
-    // A changed character spec (rig, material, face, parts) reopens design even when design.json is unchanged.
-    const characters = parsed.data.assets.flatMap((a) => ("kind" in a && a.kind === "character" ? [a.character] : [])).map((id) => {
-      const file = characterCandidates(id, packageDir(slug)).find((candidate) => fs.existsSync(candidate));
-      return [id, file ? fs.readFileSync(file, "utf8") : null];
-    });
-    return fingerprint(raw, resources, timing, receiveSource, STAGE_RESOURCE_HASH, CEL_TREATMENT, ...(characters.length ? [characters] : []), files.map((file) => {
+    return fingerprint(raw, null, null, null, MADE_WITH_STAGE, CEL_TREATMENT, files.map((file) => {
       const absolute = path.join(packageDir(slug), file);
       return [file, fs.existsSync(absolute) ? fs.readFileSync(absolute, "utf8") : null];
     }));
   } catch { return fingerprint(raw); }
 }
 
-// Hashes the look plan together with every character it names, so a character edit changes the design stage's look input.
-export function lookPlanFingerprint(slug: string): string | null {
+// Hashes the look plan so any edit changes the design stage's look input.
+function lookPlanFingerprint(slug: string): string | null {
   const file = path.join(designDir(slug), "look.json");
   if (!fs.existsSync(file)) return null;
-  const raw = fs.readFileSync(file, "utf8");
-  let ids: string[] = [];
-  try {
-    const plan = JSON.parse(raw) as { film?: { cast?: Array<{ character?: unknown; asset?: unknown }>; performances?: Array<{ character?: { id?: unknown } }> } };
-    ids = [
-      ...(plan.film?.cast ?? []).map((item) => item.character ?? (item.asset === "iona-art-v1" ? "iona" : undefined)),
-      ...(plan.film?.performances ?? []).map((p) => p.character?.id),
-    ].filter((id): id is string => typeof id === "string" && /^[a-z][a-z0-9-]*$/.test(id));
-  } catch { return fingerprint(raw); }
-  // A spec that no longer verifies still changes the key through its bytes, so a broken edit never reuses old work.
-  const characters = [...new Set(ids)].sort().map((id) => {
-    const candidate = characterCandidates(id, packageDir(slug)).find((c) => fs.existsSync(c));
-    return [id, candidate ? crypto.createHash("sha256").update(fs.readFileSync(candidate)).digest("hex") : null];
-  });
-  return fingerprint(raw, characters);
+  // The empty list is where a film once named its characters; it keeps the keys of films already made.
+  return fingerprint(fs.readFileSync(file, "utf8"), []);
 }
 
 /**
@@ -335,7 +310,7 @@ export async function runProduction(
   const independent = formats.includes("reel") && cinemaInputs(slug, "reel").independent;
   if ((cinema || independent) && request.renderFrames) throw new ProductionError("intake", "Cinema requires a complete timeline");
   if (cinema && controls?.voice === "off") throw new ProductionError("intake", "Cinema requires narrated word timings");
-  if ((cinema || independent) && controls?.tempo && (controls.music === "off" || controls.sfx === "off")) {
+  if ((cinema || independent) && hasOwnSettings(controls) && (controls?.music === "off" || controls?.sfx === "off")) {
     throw new ProductionError("intake", "Cinema always plays music and sound effects, and this film asks to leave them out. Make it a canvas film, or keep them on.");
   }
   const production = controls && { ...controls, formats };
@@ -370,7 +345,7 @@ export async function runProduction(
     slug,
     title,
     packageDir: pkgDir,
-    filmPath: primaryPlan?.manifestPath ?? path.join(pkgDir, cinema ? "cinema/manifest.json" : "film.json"),
+    filmPath: primaryPlan?.manifestPath ?? (cinema ? path.join(pkgDir, "cinema/manifest.json") : filmFilePath(slug)),
     scriptPath: path.join(pkgDir, "script.md"),
     voiceoverPath: authoredTiming ? null : path.join(pkgDir, "voiceover.wav"),
     captionsPath: productionCaptionsOff(production) ? null : path.join(pkgDir, "captions.vtt"),
@@ -722,7 +697,7 @@ export async function runProduction(
     // ---- look: measured beats are available before the first picture is authored -------------
     // The approved canvas recipe binds the theme; otherwise a studio project keeps the theme the user chose.
     const recipeTheme = approved?.recipe ? recipeCanvasTheme(approved.recipe) : undefined;
-    const chosenTheme = recipeTheme ? { background: recipeTheme.id, accent: recipeTheme.accent } : boundTheme(readFilm(slug));
+    const chosenTheme = recipeTheme ? { background: recipeTheme.id, accent: recipeTheme.accent } : boundTheme(readPackageFilm(slug));
     const compileOptions = {
       title, slug,
       production,
@@ -731,6 +706,16 @@ export async function runProduction(
       ...(musicFile ? { music: { src: musicFile, volume: 0.5, duckUnderVoiceover: true } } : {}),
       // A project created in the studio carries the theme the user chose; every recompile keeps it.
       ...(chosenTheme ? { theme: chosenTheme } : {}),
+    };
+    // Writes a film made anew from the script. Whatever was edited in the film on disk stays, also when it was saved while this run was working; a clash stops the run and says so.
+    const remake = (stage: "look" | "design", film: Film): Film => {
+      carryExistingSound(readPackageFilm(slug), film);
+      const made = remakeFilm(slug, film);
+      if (made.kept.length > 0) emit(stage, "running", `kept what was edited in the film: ${made.kept.join(", ")}`);
+      if (made.guessed) {
+        warnings.push(`This film was made before AIDeos kept a record of edits, so it cannot tell an edit to the pictures from the old design, and the new design replaces both.${made.replaced.length ? ` These differ from design/design.json: ${made.replaced.join(", ")}.` : ""} The film as it was is in videos/${slug}/${BEFORE_REBUILD}.`);
+      }
+      return made.film;
     };
     const lookFingerprint = fingerprint(script, shotDurations, title, mode, ...(stageControls ? [stageControls] : []));
     const lookRun = await runStage<LookPlan | false>(
@@ -744,13 +729,10 @@ export async function runProduction(
       },
       async () => {
         if (mode === "templates") return false;
-        const existing = readStoredFilm(slug);
         const skeleton = await compileFilmFromScreenplayAsync(script, narrationSegments, shotDurations, {
           ...compileOptions, textOnly: true, maxFootageShots: 0,
         });
-        carryExistingSound(existing?.film ?? null, skeleton.film);
-        writeFilm(slug, skeleton.film, { owner: false, protectHandEdits: true, baseRev: existing?.rev ?? null });
-        filmResult = skeleton.film;
+        filmResult = remake("look", skeleton.film);
         const outcome = await planFilmLook(slug, { ...delivery, onProgress: (message) => emit("look", "running", message) });
         if (!outcome.plan) {
           warnings.push(outcome.note, ...outcome.errors);
@@ -785,12 +767,13 @@ export async function runProduction(
             // Rebuild under the source that made the film, so an unchanged design writes an identical film and later stages stay reused.
             const source = readFilm(slug)?.design?.source;
             const status = buildDesign(slug, source === "server-model" || source === "hand-built" ? source : "agent");
+            if (status.clashes) throw new ProductionError("design", status.errors.join("; "));
             if (status.state !== "passed") {
               if (filmEditState(packageDir(slug)) === "hand-edited") throw new Error(status.errors.join("; "));
               return null;
             }
           } catch (err) {
-            if (filmEditState(packageDir(slug)) === "hand-edited") throw err;
+            if (err instanceof ProductionError || filmEditState(packageDir(slug)) === "hand-edited") throw err;
             return null;
           }
         }
@@ -799,14 +782,12 @@ export async function runProduction(
           ? { film, footage: [] as FootageRequest[] } : null;
       },
       async () => {
-        const existing = readStoredFilm(slug);
         const compiled = await compileFilmFromScreenplayAsync(script, narrationSegments, shotDurations, {
           ...compileOptions,
           ...(look ? { lookPlan: look } : {}),
           deviceCaller: request.deviceCaller !== undefined ? request.deviceCaller : environment.NODE_TEST_CONTEXT ? null : await defaultDeviceCaller(),
         });
-        carryExistingSound(existing?.film ?? null, compiled.film);
-        writeFilm(slug, compiled.film, { owner: false, protectHandEdits: true, baseRev: existing?.rev ?? null });
+        remake("design", compiled.film);
         // Every new compile becomes the build's base. A stale first-build snapshot must never
         // resurrect narration, timing or treatments from an earlier run.
         fs.mkdirSync(designDir(slug), { recursive: true });
@@ -844,7 +825,7 @@ export async function runProduction(
     design.film = await changeFilm(slug, (film) => prepareDefaultSoundtrack(setBeatCuts(film, production?.cutOnBeat === "on"), production && !formats.includes("long") ? "reel" : "long", (message) => {
       warnings.push(message);
       emit("design", "done", message);
-    }), { owner: false });
+    }), { owner: false, generated: true });
     filmResult = design.film;
     if (shouldStop("design")) return buildResult("design");
 
@@ -865,8 +846,8 @@ export async function runProduction(
     const reelFingerprint = () => fingerprint(reelSourceFingerprint(slug), request.reel ?? mode, formats.includes("reel"), ...(reelPlan ? ["cinema"] : []));
     const reelRun = await runStage<Film | false>("reel", reelFingerprint(), () => {
       if (reelPlan || !formats.includes("reel")) return false;
-      if (!fs.existsSync(path.join(pkgDir, "reel/status.json")) || !fs.existsSync(path.join(pkgDir, "reel/film.json"))) return null;
-      try { return reelForRender(slug); } catch { return null; }
+      if (!fs.existsSync(path.join(pkgDir, "reel/status.json"))) return null;
+      try { return readReelFilm(slug) ? reelForRender(slug) : null; } catch { return null; }
     }, async () => {
       if (reelPlan || !formats.includes("reel")) return false;
       const outcome = await deliverReel(slug, {
@@ -978,7 +959,7 @@ export async function runProduction(
           }
         }
 
-        const film = await changeFilm(slug, footageForAssembly, { owner: false });
+        const film = await changeFilm(slug, footageForAssembly, { owner: false, generated: true });
         if (expectedReel) {
           reelFilm = writeReelFilm(slug, { ...expectedReel, endCardVoice: film.endCardVoice });
           const status = JSON.parse(fs.readFileSync(path.join(pkgDir, "reel/status.json"), "utf8")) as ReelBuildStatus;

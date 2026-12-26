@@ -14,9 +14,10 @@ import type { ReelCheckReport } from "../../../backend/reelCut/check";
 import type { DesignFinding } from "../../../backend/designCheck/designCheck";
 import { Button, Badge, SkeletonRows, Stat } from "./ui";
 import { formatTimecode } from "../utils/time";
-import { FilmPreviewCanvas } from "../preview/FilmPreviewCanvas";
+import { CONTROLS_PX, FilmPreviewCanvas } from "../preview/FilmPreviewCanvas";
 import { usePreviewController } from "../preview/previewController";
 import { useStudioReadOnly } from "../state/studioAccess";
+import { stripSpokenMarkup } from "../../../src/dl/spokenMarkup";
 
 interface ReelPanelData {
   filmId: string;
@@ -129,7 +130,8 @@ export function ReelPanel({ filmId, onClose, onPreviewStart }: { filmId: string;
 
           {previewing && preview && timeline ? <section aria-label="Reel format preview" className="space-y-2">
             <div className="flex items-center justify-between"><h3 className="text-xs font-semibold">9:16 preview</h3><span className="font-mono text-xs text-ink-mute">{formatTimecode(data.durationSec ?? 0)}</span></div>
-            <div className="mx-auto aspect-[9/16] w-full max-w-[220px] overflow-hidden border border-line bg-matte">
+            <div className="relative mx-auto box-content aspect-[9/16] w-full max-w-[220px]" style={{ paddingBottom: CONTROLS_PX }}>
+              <div className="absolute inset-0">
               <FilmPreviewCanvas
                 controller={reelPlayhead}
                 film={preview}
@@ -138,6 +140,7 @@ export function ReelPanel({ filmId, onClose, onPreviewStart }: { filmId: string;
                 controls
                 clickToPlay
               />
+              </div>
             </div>
           </section> : null}
 
@@ -149,12 +152,12 @@ export function ReelPanel({ filmId, onClose, onPreviewStart }: { filmId: string;
                 <p className="mt-1 text-ink-mute">{entry.reason}</p>
               </li> : <li key={entry.id} className="border border-line bg-paper-2 p-2 text-xs">
                 <div className="flex items-center justify-between gap-2"><span className="font-mono font-semibold">{index + 1}. {entry.id}</span><Badge tone="success">Kept</Badge></div>
-                <p className="mt-1 leading-relaxed">{entry.narration}</p>
+                <p className="mt-1 leading-relaxed">{stripSpokenMarkup(entry.narration)}</p>
               </li>)}
             </ol>}
             {data.identity ? data.sourceShots.map((shot, index) => <div key={shot.id} className="border border-line bg-paper-2 p-2 text-xs">
               <div className="flex items-center justify-between gap-2"><span className="font-mono font-semibold">{index + 1}. {shot.id}</span><Badge tone="success">Kept</Badge></div>
-              <p className="mt-1 leading-relaxed">{shot.narration || "No narration text"}</p>
+              <p className="mt-1 leading-relaxed">{stripSpokenMarkup(shot.narration) || "No narration text"}</p>
             </div>) : null}
           </section>
 

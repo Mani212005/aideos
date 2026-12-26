@@ -1,14 +1,14 @@
 /**
  * File Description: The editor's film preview, drawn by the native renderer. It opens a native preview session of the film as the editor shows it (re-opened, debounced, after every edit), draws the controller's current frame on a canvas (the exact lossless frame when paused or scrubbed, the export's own pixels; parallel JPEG frames prefetched ahead of the clock while playing), plays the session's mixed soundtrack through the controller's Web Audio graph, and lays the drawn caption cards out as invisible composition-pixel boxes for the caption object. A film the native renderer cannot draw yet shows a clear "cannot be previewed natively yet" state with the reasons, never another renderer.
- * Inputs and outputs: a PreviewController, a film and a format (plus loop range, controls and test visibility) -> a letterboxed canvas, optional play controls, the soundtrack element and status messages.
- * Used by: editor/src/screens/EditStage.tsx, editor/src/components/LookAsk.tsx, editor/src/components/ReelPanel.tsx, editor/journeys/player.tsx.
+ * Inputs and outputs: a PreviewController, a film and a format (plus loop range, controls and test visibility) -> the whole picture as large as the space allows, play controls under it and as wide as it, the soundtrack element and status messages.
+ * Used by: editor/src/screens/EditStage.tsx, editor/src/components/LookScene.tsx, editor/src/components/ReelPanel.tsx, editor/journeys/player.tsx.
  */
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { AlertTriangle, Pause, Play, Volume2, VolumeX } from "lucide-react";
 import type { Film } from "../../../src/dl/schema";
 import { HudSafeOverlay } from "../components/cinema/HudSafeOverlay";
-import { cn, Skeleton } from "../components/ui";
+import { Button, cn, Skeleton } from "../components/ui";
 import type { PreviewController } from "./previewController";
 import {
   fetchExactFrame,
@@ -31,6 +31,11 @@ const PLAYBACK_AHEAD = 48;
 /** The first guess of how long a playback batch takes (ms), before one has been measured. */
 const FIRST_BATCH_MS = 400;
 
+/** The height of the controls with the gap above them (px). They have their own place under the picture and never cover it. */
+export const CONTROLS_PX = 48;
+/** Under this width (px) the controls leave out the film's length. */
+const NARROW_CONTROLS_PX = 340;
+
 /** The composition sizes of the two formats. */
 const FORMAT_SIZE: Record<PreviewFormat, { width: number; height: number }> = {
   long: { width: 1920, height: 1080 },
@@ -47,14 +52,16 @@ export interface FilmPreviewCanvasProps {
   loop?: boolean;
   /** The frame the playhead is put on when the preview mounts (default: where the controller already is). */
   initialFrame?: number;
-  /** Shows the play, time, seek and sound controls over the picture. */
+  /** Shows the play, time, seek and sound controls under the picture. */
   controls?: boolean;
+  /** More buttons at the end of the controls. */
+  controlsEnd?: ReactNode;
   /** A click on the picture plays or pauses. */
   clickToPlay?: boolean;
   /** Changing it stages the film again even when nothing changed (the Refresh preview button). */
   refreshKey?: string | number;
   /** Hides one stage object (journey checks only); each new object redraws the frame, even when equal by value. */
-  visibility?: { character?: string; prop?: string };
+  visibility?: { prop?: string };
   /** Overlays Shorts / Reels platform HUD exclusion zones on top of the active preview frame. */
   showHudOverlay?: boolean;
   /** Drawn over the picture, exactly as large as it. */
@@ -100,6 +107,7 @@ export function FilmPreviewCanvas({
   loop = false,
   initialFrame,
   controls = false,
+  controlsEnd,
   clickToPlay = false,
   refreshKey,
   visibility,
@@ -108,12 +116,15 @@ export function FilmPreviewCanvas({
   className,
 }: FilmPreviewCanvasProps) {
   const containerRef = useRef<HTMLDivElement>(null);
+  const pictureRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const audioRef = useRef<HTMLAudioElement>(null);
   const [session, setSession] = useState<PreviewSession | null>(null);
   const [staging, setStaging] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [reopen, setReopen] = useState(0);
+  // The format of the last picture on the canvas; null until the first one is drawn.
+  const [paintedFormat, setPaintedFormat] = useState<PreviewFormat | null>(null);
   const [captions, setCaptions] = useState<PreviewCaptionCard[]>([]);
   // The exact frame of the current session that is on the canvas now, or null while none is (staging, seeking, playing).
   const [exactShown, setExactShown] = useState<{ session: string; frame: number } | null>(null);
@@ -132,27 +143,29 @@ export function FilmPreviewCanvas({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [controller]);
 
-  // Hands the container to the controller (the caption object measures the letterboxed picture inside it).
+  // Hands the picture to the controller (the caption object measures it).
+  const measured = box !== null;
   useLayoutEffect(() => {
-    controller.bind.setContainer(containerRef.current);
+    controller.bind.setContainer(pictureRef.current);
     return () => controller.bind.setContainer(null);
-  }, [controller]);
+  }, [controller, measured]);
 
-  // Fits the composition inside the container, centred, and follows resizes.
+  // Fits the whole composition and its controls inside the container, centred, and follows resizes.
   useLayoutEffect(() => {
     const node = containerRef.current;
     if (!node) return;
     const fit = () => {
       const rect = node.getBoundingClientRect();
       if (rect.width <= 0 || rect.height <= 0) return;
-      const scale = Math.min(rect.width / size.width, rect.height / size.height);
-      setBox({ left: (rect.width - size.width * scale) / 2, top: (rect.height - size.height * scale) / 2, scale });
+      const height = Math.max(1, rect.height - (controls ? CONTROLS_PX : 0));
+      const scale = Math.min(rect.width / size.width, height / size.height);
+      setBox({ left: (rect.width - size.width * scale) / 2, top: (height - size.height * scale) / 2, scale });
     };
     fit();
     const observer = new ResizeObserver(fit);
     observer.observe(node);
     return () => observer.disconnect();
-  }, [size.width, size.height]);
+  }, [size.width, size.height, controls]);
 
   // Opens the native session for the film as shown now; a quick follow-up edit replaces a pending one.
   useEffect(() => {
@@ -252,6 +265,7 @@ export function FilmPreviewCanvas({
     // Paints a frame and publishes its caption cards; only an exact frame marks the canvas with its number.
     const paint = (shown: PreviewBitmap) => {
       context.drawImage(shown.bitmap, 0, 0, canvas.width, canvas.height);
+      setPaintedFormat(live.format);
       drawn = { frame: shown.frame, exact: shown.exact };
       if (shown.exact) canvas.dataset.stageFrame = String(shown.frame);
       else delete canvas.dataset.stageFrame;
@@ -374,10 +388,12 @@ export function FilmPreviewCanvas({
   const fps = live?.fps ?? film.fps ?? 30;
 
   return (
-    <div ref={containerRef} data-film-preview data-preview-state={previewState} className={cn("group relative h-full w-full select-none overflow-hidden bg-matte", className)}>
+    <div ref={containerRef} data-film-preview data-preview-state={previewState} className={cn("relative h-full w-full select-none", className)}>
       {box ? (
         <div
-          className="absolute"
+          ref={pictureRef}
+          data-film-picture
+          className="absolute overflow-hidden rounded-lg bg-matte shadow-frame"
           style={{ left: box.left, top: box.top, width: size.width * box.scale, height: size.height * box.scale }}
           onClick={onPictureClick}
         >
@@ -433,47 +449,48 @@ export function FilmPreviewCanvas({
         </div>
       ) : null}
 
-      {staging && !status && !error ? (
-        live ? (
+      {(staging || paintedFormat !== format) && !status && !error ? (
+        paintedFormat === format ? (
           <Skeleton label="Updating the preview" className="nb-skeleton-matte pointer-events-none absolute right-2 top-2 h-2 w-12" />
         ) : (
           <div
-            className="pointer-events-none absolute inset-0"
-            style={box ? { left: box.left, top: box.top, width: size.width * box.scale, height: size.height * box.scale } : undefined}
+            className="pointer-events-none absolute flex flex-col items-center justify-center gap-3 overflow-hidden rounded-lg"
+            style={box ? { left: box.left, top: box.top, width: size.width * box.scale, height: size.height * box.scale } : { inset: 0 }}
           >
-            <Skeleton label="Opening the preview" className="nb-skeleton-matte h-full rounded-none" />
+            <Skeleton label="Opening the preview" className="nb-skeleton-matte absolute inset-0 h-full rounded-none" />
+            <p className="relative px-3 text-center font-sans text-sm text-matte-text">Opening the film...</p>
           </div>
         )
       ) : null}
 
       {audioKey ? <audio ref={audioRef} src={previewAudioUrl(audioKey)} preload="auto" className="hidden" /> : null}
 
-      {controls && live && box ? (
+      {controls && box ? (
         <div
-          className={cn(
-            "absolute flex items-center gap-2 bg-matte px-2 py-1 font-mono text-xs text-matte-text transition-opacity",
-            playing ? "opacity-0 focus-within:opacity-100 group-hover:opacity-100" : "opacity-100",
-          )}
-          style={{ left: box.left, width: size.width * box.scale, top: box.top + size.height * box.scale - 32, height: 32 }}
+          data-film-controls
+          className="absolute flex items-center gap-2 text-ink [container-type:inline-size]"
+          style={{ left: box.left, width: size.width * box.scale, top: box.top + size.height * box.scale + 8, height: CONTROLS_PX - 8 }}
         >
-          <button type="button" title={playing ? "Pause video" : "Play video"} aria-label={playing ? "Pause video" : "Play video"} onClick={() => controller.toggle()} className="flex h-6 w-6 items-center justify-center">
-            {playing ? <Pause className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}
-          </button>
-          <span className="shrink-0 tabular-nums">{clock(frame / fps)} / {clock(durationFrames / fps)}</span>
+          <Button tone="primary" size="md" iconOnly disabled={!live} className="shrink-0 rounded-full" title={playing ? "Pause video" : "Play video"} aria-label={playing ? "Pause video" : "Play video"} onClick={() => controller.toggle()}>
+            {playing ? <Pause className="h-4 w-4" /> : <Play className="h-4 w-4" />}
+          </Button>
+          <span className="shrink-0 font-mono text-xs tabular-nums">{clock(frame / fps)}{size.width * box.scale < NARROW_CONTROLS_PX ? null : ` / ${clock(durationFrames / fps)}`}</span>
           <input
             type="range"
             aria-label="Seek"
+            disabled={!live}
             min={0}
             max={Math.max(0, durationFrames - 1)}
             value={Math.min(frame, Math.max(0, durationFrames - 1))}
             onChange={(e) => controller.seekToFrame(Number(e.target.value))}
-            className="h-1 min-w-0 flex-1 accent-current"
+            className="h-1 min-w-0 flex-1 accent-primary"
           />
           {audioKey ? (
-            <button type="button" title={muted ? "Unmute sound" : "Mute sound"} aria-label={muted ? "Unmute sound" : "Mute sound"} onClick={() => { controller.setMuted(!muted); setMuted(!muted); }} className="flex h-6 w-6 items-center justify-center">
-              {muted ? <VolumeX className="h-3.5 w-3.5" /> : <Volume2 className="h-3.5 w-3.5" />}
-            </button>
+            <Button tone="ghost" size="sm" iconOnly className="shrink-0" title={muted ? "Unmute sound" : "Mute sound"} aria-label={muted ? "Unmute sound" : "Mute sound"} onClick={() => { controller.setMuted(!muted); setMuted(!muted); }}>
+              {muted ? <VolumeX className="h-4 w-4" /> : <Volume2 className="h-4 w-4" />}
+            </Button>
           ) : null}
+          {controlsEnd}
         </div>
       ) : null}
     </div>

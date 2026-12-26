@@ -4,8 +4,8 @@
  * Used by: backend/designSpec/compile.ts, backend/designSpec/build.ts, backend/reelCut/build.ts.
  */
 
-import { stageContactFrames } from "../stagePerformances";
 import { computeFileSha256, getDefaultLibraryPath, loadAudioLibrary } from "../audioLibrary/library";
+import { buildTimeline } from "../../src/dl/camera";
 import { deliveryTimeline } from "../../src/dl/delivery";
 import { FPS, type Cues } from "../sceneKit";
 import { resolveCue } from "./cues";
@@ -21,35 +21,31 @@ export interface VisualEvent {
 export function getVisualEventFrames(film: Film): VisualEvent[] {
   const fps = film.fps ?? FPS;
   const events: VisualEvent[] = [];
-  let cursorSec = 0;
 
-  film.shots.forEach((shot, index) => {
-    const startFrame = Math.round(cursorSec * fps);
-    const endFrame = Math.round((cursorSec + shot.dur) * fps);
-
-    events.push({ frame: startFrame, type: "shot-boundary" });
-    events.push({ frame: endFrame, type: "shot-boundary" });
+  // The frames the film is really drawn at: a gap or a moved scene counts, so adding up the lengths is not enough.
+  const timeline = buildTimeline(film, film.voiceover?.durationSec);
+  timeline.forEach(({ shot, from, to }, index) => {
+    events.push({ frame: from, type: "shot-boundary" });
+    events.push({ frame: to, type: "shot-boundary" });
 
     const isChapterCut = index === 0 || shot.move === "cut" || (index > 0 && shot.ch !== film.shots[index - 1].ch);
     if (isChapterCut) {
-      events.push({ frame: startFrame, type: "chapter-cut" });
+      events.push({ frame: from, type: "chapter-cut" });
     }
 
     if (shot.blocks) {
       for (const block of shot.blocks) {
         if (block.c === "StatCounter") {
-          events.push({ frame: startFrame, type: "counter-start" });
-          events.push({ frame: startFrame + Math.round(0.9 * fps), type: "counter-end" });
+          events.push({ frame: from, type: "counter-start" });
+          events.push({ frame: from + Math.round(0.9 * fps), type: "counter-end" });
         } else if (block.c === "TextReveal" || block.c === "Card" || block.c === "Body") {
-          events.push({ frame: startFrame, type: "text-card" });
+          events.push({ frame: from, type: "text-card" });
         }
       }
     }
-
-    cursorSec += shot.dur;
   });
 
-  const storyFrames = Math.round(cursorSec * fps);
+  const storyFrames = Math.max(0, ...timeline.map((shot) => shot.to));
   if (film.production?.cta !== "off") events.push({ frame: storyFrames, type: "end-card" });
 
   if (film.scene) {
@@ -57,7 +53,6 @@ export function getVisualEventFrames(film: Film): VisualEvent[] {
     for (const prop of film.scene.props) {
       for (const clip of prop.animation?.clips ?? []) events.push({ frame: clip.startFrame, type: "scene-clip" });
     }
-    for (const frame of stageContactFrames(film.scene)) events.push({ frame, type: "contact" });
   }
   for (const clip of film.videoClips ?? []) events.push({ frame: Math.round(clip.position * fps), type: "video-clip" });
 

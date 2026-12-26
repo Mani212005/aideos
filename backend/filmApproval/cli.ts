@@ -13,13 +13,11 @@ import { Command, Option } from "commander";
 import {
   MUSIC_CHOICES, MUSIC_CHOICE_INFO, STYLE_DIALS, STYLE_DIAL_LABELS, STYLE_RECIPES, findStyleRecipe, musicChoicesFor, type MusicChoice,
 } from "../../src/styleRecipes";
-import { channelAllowedRecipes, channelDefaultRecipe, loadChannelProfile } from "../channels/store";
-import {
-  approvalPath, LEGACY_CHANNEL_DEFAULT, proposeFilmApproval, readFilmApproval, stampOwnerApproval, type FilmApproval,
-} from "./record";
+import { LEGACY_CHANNEL_DEFAULT } from "./constants";
+import type { FilmApproval } from "./record";
 
 // Prints the saved choices and the owner receipt, or the next action unless the owner is already at the approve prompt.
-function printRecord(record: FilmApproval, atApprovePrompt = false): void {
+function printRecord(record: FilmApproval, recordPath: string, atApprovePrompt = false): void {
   const recipe = record.recipe ? findStyleRecipe(record.recipe) : undefined;
   console.log(`Film: ${record.film}`);
   console.log(`Channel: ${record.channel}`);
@@ -32,7 +30,7 @@ function printRecord(record: FilmApproval, atApprovePrompt = false): void {
   console.log(`Music: ${MUSIC_CHOICE_INFO[record.music].label} (${record.music}${record.musicFile ? `: public/${record.musicFile}` : ""})`);
   if (record.approval) console.log(`Approved by ${record.approval.by} at ${record.approval.at}`);
   else if (!atApprovePrompt) console.log(`Waiting for the owner. The owner confirms in their own terminal with: aideos approval approve ${record.film}`);
-  console.log(`Record: ${approvalPath(record.film)}`);
+  console.log(`Record: ${recordPath}`);
 }
 
 // Registers the approval commands on the backend CLI.
@@ -42,10 +40,11 @@ export function registerFilmApprovalCommands(program: Command): void {
   approval.command("recipes")
     .description("List the tested style recipes and their five dials")
     .option("--channel <slug>", "show only the recipes this channel allows, and its default")
-    .action(({ channel }: { channel?: string }) => {
-      const profile = channel ? loadChannelProfile(channel) : undefined;
-      const recipes = profile ? channelAllowedRecipes(profile) : STYLE_RECIPES;
-      const defaultRecipe = profile ? channelDefaultRecipe(profile)?.id : undefined;
+    .action(async ({ channel }: { channel?: string }) => {
+      const store = channel ? await import("../channels/store") : undefined;
+      const profile = channel && store ? store.loadChannelProfile(channel) : undefined;
+      const recipes = profile && store ? store.channelAllowedRecipes(profile) : STYLE_RECIPES;
+      const defaultRecipe = profile && store ? store.channelDefaultRecipe(profile)?.id : undefined;
       if (!recipes.length) {
         console.log(`Channel "${channel}" allows none of the tested style recipes. A film on it is proposed with the ${LEGACY_CHANNEL_DEFAULT} (the channel's own lens and defaults).`);
       }
@@ -68,21 +67,23 @@ export function registerFilmApprovalCommands(program: Command): void {
     .option("--recipe <id>", `tested style recipe (defaults to the channel's default; the ${LEGACY_CHANNEL_DEFAULT} when it allows none)`)
     .addOption(new Option("--music <choice>", "music choice").choices([...MUSIC_CHOICES]).default("engine-score"))
     .option("--music-file <file>", "the background-music file in public/ of --music custom-track")
-    .action((slug: string, opts: { channel: string; recipe?: string; music: MusicChoice; musicFile?: string }) => {
+    .action(async (slug: string, opts: { channel: string; recipe?: string; music: MusicChoice; musicFile?: string }) => {
+      const { approvalPath, proposeFilmApproval } = await import("./record");
       const record = proposeFilmApproval(slug, opts.channel, opts.recipe, opts.music, {
         musicFile: opts.musicFile,
         onReplacedInvalid: (problem) => console.log(`Replaced the old record, which could not be used: ${problem}`),
       });
-      printRecord(record);
+      printRecord(record, approvalPath(record.film));
     });
 
   approval.command("show")
     .description("Show a film's recorded choices and approval")
     .argument("<film>", "package slug under videos/")
-    .action((slug: string) => {
+    .action(async (slug: string) => {
+      const { approvalPath, readFilmApproval } = await import("./record");
       const record = readFilmApproval(slug);
       if (!record) throw new Error(`No proposal for "${slug}". Run: aideos approval propose ${slug} --channel <channel>`);
-      printRecord(record);
+      printRecord(record, approvalPath(record.film));
     });
 
   approval.command("approve")
@@ -92,16 +93,18 @@ export function registerFilmApprovalCommands(program: Command): void {
       if (!process.stdin.isTTY || !process.stdout.isTTY) {
         throw new Error("Owner approval requires an interactive terminal. The owner runs this command themselves; an agent or script cannot approve.");
       }
+      const { approvalPath, readFilmApproval, stampOwnerApproval } = await import("./record");
       const record = readFilmApproval(slug);
       if (!record) throw new Error(`No proposal for "${slug}". Run: aideos approval propose ${slug} --channel <channel>`);
-      printRecord(record, true);
+      printRecord(record, approvalPath(record.film), true);
       if (record.approval) return;
       const terminal = createInterface({ input: process.stdin, output: process.stdout });
       try {
         const answer = (await terminal.question(`\nType "approve ${slug}" to confirm these choices: `)).trim();
         if (answer !== `approve ${slug}`) throw new Error("Approval was not recorded.");
         console.log("");
-        printRecord(stampOwnerApproval(slug, record.revision, userInfo().username));
+        const stamped = stampOwnerApproval(slug, record.revision, userInfo().username);
+        printRecord(stamped, approvalPath(stamped.film));
       } finally {
         terminal.close();
       }
