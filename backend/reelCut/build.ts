@@ -12,7 +12,7 @@ import { deliveryTimeline, DELIVERY_CONFIG } from "../../src/dl/delivery";
 import { produceAudioPipeline, type ProduceAudioResult } from "../audio";
 import { pacedVoice, readNarrationVoice, voiceOptions, type LineSynthesizer } from "../endCard/voice";
 import { checkFilmDesign, narratorContext, MAX_CAMERA_PAN_ACCEL_WIDTHS, MAX_CAMERA_PAN_WIDTHS, MAX_CAMERA_ZOOM_STEP, type DesignFinding } from "../designCheck/designCheck";
-import { checkDesignAgainstLook, resolveDesignCharacters } from "../designSpec/build";
+import { checkDesignAgainstLook } from "../designSpec/build";
 import { compileDesign } from "../designSpec/compile";
 import type { TimedWord } from "../pcm";
 import { resolveCue } from "../designSpec/cues";
@@ -33,7 +33,9 @@ import { loadReelContext, readReelCut, reelPackageDir } from "./brief";
 import { checkReelCut, formatReelReport } from "./check";
 import { reelCutSchema, type ReelCut } from "./schema";
 import { spliceOptionsFor, type CameraGlideLimits } from "./splice";
-import { assertReelCap, reelBudgetFor, reelSourceFingerprint, writeReelFilm } from "./store";
+import { assertReelCap, reelBudgetFor, reelSourceFingerprint, ShortClashError, withShortEdits, writeReelFilm } from "./store";
+import { withLongEdits } from "../filmEdits";
+import { readUneditedFilm } from "../pipeline/filmStore";
 
 /** The design check's own camera limits, handed to the splice so a stretched glide is planned against the rule that will judge it. */
 const GLIDE_LIMITS: CameraGlideLimits = { panWidthsPerSec: MAX_CAMERA_PAN_WIDTHS, panAccelWidthsPerSec2: MAX_CAMERA_PAN_ACCEL_WIDTHS, zoomStepPerFrame: MAX_CAMERA_ZOOM_STEP };
@@ -46,6 +48,8 @@ export interface ReelBuildStatus {
   measuredSec?: number;
   errors: string[];
   findings: DesignFinding[];
+  /** Why the Short cannot be exported until somebody chose between two versions, in one sentence. */
+  stop?: string;
 }
 
 type KeptTimelineInterval = { sourceStart: number; sourceEnd: number; reelStart: number };
@@ -192,8 +196,6 @@ export function compileReel(input: {
   let collapsedClips: NonNullable<ReturnType<typeof compileDesign>["collapsedClips"]> = [];
   if (long.scene) {
     if (!spec) return { errors: ["scene reel needs the shared design/design.json to re-resolve its narration cues"], findings: [] };
-    const resolved = resolveDesignCharacters(spec, pkg);
-    if (resolved.errors.length) return { errors: resolved.errors, findings: [] };
     // The reel draws the same pinned pictures as the long: same cache, same pin check, same refusals (never generated here).
     const pictures = "pictures" in spec && spec.pictures ? resolvePinnedPictures(pkg, spec.pictures, `videos/${long.id}`) : { sources: {}, errors: [] };
     if (pictures.errors.length) return { errors: pictures.errors, findings: [] };
@@ -204,7 +206,7 @@ export function compileReel(input: {
       return { errors: [error instanceof Error ? error.message : String(error)], findings: [] };
     }
     const compiled = compileDesign(reel, prepared.spec, words, long.design?.source === "server-model" ? "server-model" : "agent", {
-      characters: resolved.characters, pictures: { ...pictures.sources, ...prepared.sources }, collapsed, format: "reel", splice: spliceOptionsFor(cut.splice, GLIDE_LIMITS),
+      pictures: { ...pictures.sources, ...prepared.sources }, collapsed, format: "reel", splice: spliceOptionsFor(cut.splice, GLIDE_LIMITS),
     });
     if (!compiled.film) return { errors: compiled.errors, findings: [] };
     reel = compiled.film;
@@ -232,9 +234,7 @@ export function compileReel(input: {
       !best || Math.abs(candidate.frame - frame) < Math.abs(best.frame - frame) ? candidate : best, undefined);
     return { frame, focus: pose.focus, authoredFocus: closest?.focus };
   });
-  const activeLook = look?.schema === "aideos.look/2"
-    ? { ...look, shots: look.shots.filter((s) => keptIds.has(s.id)) }
-    : look ? { ...look, shots: look.shots.filter((s) => keptIds.has(s.id)) } : undefined;
+  const activeLook = look ? { ...look, shots: look.shots.filter((s) => keptIds.has(s.id)) } : undefined;
   // A cut reel is always spoken again by the synthesizer, also when the owner recorded the long film.
   const { narration: narrator, allowOtherVoice } = narratorContext(pkg);
   const report = checkFilmDesign(reel, { ...(narrator ? { narration: { ...narrator, ownRecording: false }, allowOtherVoice } : {}), formats: ["reel"], collapsedClips, cameraTargets, lookPlan: activeLook });
@@ -249,13 +249,19 @@ export async function buildReel(slug: string, options: { synthesize?: LineSynthe
   const delivered = deliveryTimeline(long, "reel");
   const mode = delivered.totalFrames / long.fps <= DELIVERY_CONFIG.reel.maxSec ? "identity" : "cut";
   const status: ReelBuildStatus = { state: "failed", mode, fingerprint: reelSourceFingerprint(slug), at: new Date().toISOString(), errors: [], findings: [] };
+  // Puts in what was changed in the Short alone, then its music and its cuts on the beat, and writes it.
+  const finish = async (made: Film, withMusic: (film: Film, format: "reel") => Promise<Film>): Promise<Film> => {
+    const { film: edited, rev, notes } = withShortEdits(slug, made);
+    for (const note of notes) options.onProgress?.(note);
+    const film = writeReelFilm(slug, await withMusic(edited, "reel"), { baseRev: rev, unedited: made });
+    recordReelStatus(slug, { ...status, state: "passed", measuredSec: deliveryTimeline(film, "reel").totalFrames / film.fps });
+    return film;
+  };
   try {
     if (mode === "identity") {
       // With music the owner chose, such a Short plays the long film itself (reelForRender); only the timing of its cuts is its own.
       if (long.soundtrack?.sections.length && !long.soundtrack.defaultScore && wantsBeatCuts(long)) {
-        const film = writeReelFilm(slug, await applyBeatTiming(long, "reel"));
-        recordReelStatus(slug, { ...status, state: "passed", measuredSec: delivered.totalFrames / long.fps });
-        return film;
+        return await finish(long, applyBeatTiming);
       }
       let reelFilm = long;
       const specFile = path.join(pkg, "design/design.json");
@@ -272,9 +278,7 @@ export async function buildReel(slug: string, options: { synthesize?: LineSynthe
           // Keep long soundtrack fallback on read/parse error
         }
       }
-      const film = writeReelFilm(slug, await prepareDefaultSoundtrack(reelFilm, "reel"));
-      recordReelStatus(slug, { ...status, state: "passed", measuredSec: delivered.totalFrames / long.fps });
-      return film;
+      return await finish(reelFilm, prepareDefaultSoundtrack);
     }
     const raw = readReelCut(slug);
     const report = checkReelCut(raw, loadReelContext(slug), reelBudgetFor(long));
@@ -301,15 +305,14 @@ export async function buildReel(slug: string, options: { synthesize?: LineSynthe
       look: fs.existsSync(lookFile) ? lookPlanSchema.parse(JSON.parse(fs.readFileSync(lookFile, "utf8"))) : undefined,
     });
     status.findings = compiled.findings;
-    if (compiled.film) compiled.film = setBeatCuts(compiled.film, wantsBeatCuts(long));
     if (!compiled.film) throw new Error([...compiled.errors, ...compiled.findings.filter((f) => f.severity === "error").map((f) => `${f.rule}: ${f.where}: ${f.message}`)].join("\n"));
     assertReelCap(compiled.film);
-    const film = writeReelFilm(slug, await prepareDefaultSoundtrack(compiled.film, "reel"));
-    recordReelStatus(slug, { ...status, state: "passed", measuredSec: deliveryTimeline(film, "reel").totalFrames / film.fps });
-    return film;
+    // The Short is made from the script and the design, so what the owner changed in the long film is put in here.
+    const unedited = readUneditedFilm(slug), made = setBeatCuts(compiled.film, wantsBeatCuts(long));
+    return await finish(unedited ? withLongEdits(unedited, long, made) : made, prepareDefaultSoundtrack);
   } catch (error) {
     status.errors = [error instanceof Error ? error.message : String(error)];
-    recordReelStatus(slug, status);
+    recordReelStatus(slug, { ...status, ...(error instanceof ShortClashError ? { stop: error.stop } : {}) });
     throw error instanceof ProductionError ? error : new ProductionError("reel", status.errors.join("\n"), error);
   }
 }

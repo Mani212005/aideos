@@ -17,17 +17,34 @@
  */
 
 import { z } from "zod";
-import { stageTreatmentSchema } from "../../src/dl/scene/materials/treatment";
 import { blockSchema } from "../../src/dl/schema";
 import { filmDirectionSchema } from "../../src/dl/productionControls";
 import { MAX_HOLD_PUSH, MIN_HOLD_PUSH } from "../../src/dl/holdPush";
 import { SCENE_SIZE } from "../../src/dl/scene/projection";
-import { decisiveSchema, vec3Schema } from "../../src/dl/scene/stageContract";
 import { PICTURE_ASPECTS } from "../pictures/policy";
 import { exhibitIdSchema } from "../../src/dl/scene/schema";
 
 /** File the build writes when a spec has no background: the plain canvas colour. */
 export const DEFAULT_BACKGROUND_FILE = "visuals/canvas.svg";
+
+/** Message returned when an old character design spec is opened. */
+const REMOVED_CHARACTER_DESIGN_MESSAGE =
+  "characters were removed from aideos; aideos.design/2 character designs and performances are no longer supported";
+
+/** Detects removed character fields on a raw design.json value before structural schema parsing. */
+export function removedCharacterDesignError(raw: unknown): string | null {
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return null;
+  const obj = raw as Record<string, unknown>;
+  if (obj.schema === "aideos.design/2") return REMOVED_CHARACTER_DESIGN_MESSAGE;
+  if (Array.isArray(obj.performances) && obj.performances.length > 0) return REMOVED_CHARACTER_DESIGN_MESSAGE;
+  if (
+    Array.isArray(obj.assets) &&
+    obj.assets.some((a) => typeof a === "object" && a !== null && ("character" in a || (a as Record<string, unknown>).kind === "character"))
+  ) {
+    return REMOVED_CHARACTER_DESIGN_MESSAGE;
+  }
+  return null;
+}
 
 const vec2 = z.tuple([z.number(), z.number()]);
 const hex = z.string().regex(/^#[0-9a-fA-F]{6}$/, "an accent is a #rrggbb colour");
@@ -48,6 +65,7 @@ export const specAssetSchema = z.object({
   opacity: z.number().min(0).max(1).default(1),
 });
 
+const groundReason = z.string().trim().min(1, "a plain ground needs a written one-line reason").max(200).describe("why the ground has no texture; not needed when the owner asked for a plain one");
 const pictureId = z.string().regex(/^[a-z0-9-]+$/, "picture ids are lowercase letters, digits and dashes");
 const sha256 = z.string().regex(/^[0-9a-f]{64}$/, "a pin is the approved image's sha256 (64 lowercase hex digits)");
 
@@ -202,10 +220,10 @@ const legacyDesignSchema = z.object({
    * plain canvas, which the delivery gate refuses to render.
    */
   background: z.union([
-    z.object({ file: specAssetSchema.shape.file, scale: z.number().positive().default(4.8) }),
-    z.strictObject({ picture: pictureId, scale: z.number().positive().default(1) }),
-    z.strictObject({ picture: pictureId, fit: z.literal("cover") }),
-    z.strictObject({ plain: z.string().trim().min(1, "a plain ground needs a written one-line reason").max(200) }),
+    z.object({ file: specAssetSchema.shape.file, scale: z.number().positive().default(4.8), why: groundReason.optional() }),
+    z.strictObject({ picture: pictureId, scale: z.number().positive().default(1), why: groundReason.optional() }),
+    z.strictObject({ picture: pictureId, fit: z.literal("cover"), why: groundReason.optional() }),
+    z.strictObject({ plain: groundReason }),
   ]).optional(),
   assets: z.array(z.union([specPictureAssetSchema, specAssetSchema])).max(40),
   /** The illustrated stage's generated pictures. Omit for an SVG-only film. */
@@ -235,25 +253,11 @@ const legacyDesignSchema = z.object({
   soundtrack: specSoundtrackSchema.optional(),
 });
 
-const stagePlacement = { position: vec2, unitsToStage: z.number().positive().max(500), depth: z.number().default(0), treatment: stageTreatmentSchema.optional() };
-/** A character names an aideos.character/1 spec by id: the film package's characters/<id>.character.json, else the committed library. */
-export const stageCharacterAssetSchema = z.strictObject({ id: specAssetSchema.shape.id, renderer: z.literal("three"), kind: z.literal("character"), character: z.string().regex(/^[a-z][a-z0-9-]*$/, "a character id is lowercase letters, digits and hyphens"), ...stagePlacement });
-/** P0 designs named the Iona fixture directly; they still build and resolve to the Iona spec. Packages are never rewritten. */
-const legacyIonaAssetSchema = z.strictObject({ id: specAssetSchema.shape.id, renderer: z.literal("three"), kind: z.literal("character"), asset: z.literal("iona-art-v1"), rig: z.literal("iona-v1"), ...stagePlacement })
-  .transform(({ asset: _asset, rig: _rig, ...rest }) => { void _asset; void _rig; return { ...rest, character: "iona" }; });
-/** V2 assets declare exactly which renderer and plane owns their pixels. */
-const stageAsset = z.union([
-  specAssetSchema.extend({ renderer: z.literal("svg"), plane: z.enum(["background", "foreground"]) }).strict(),
-  stageCharacterAssetSchema,
-  legacyIonaAssetSchema,
-  z.strictObject({ id: specAssetSchema.shape.id, renderer: z.literal("three"), kind: z.literal("prop"), asset: z.literal("paper-glider-v1"), treatment: stageTreatmentSchema.optional() }),
-]);
-/** limits: "fail" refuses a character whose reach, hinge or rotation limits cannot hold the action; "clamp" fits the action inside them and records each change. */
-export const authoredPerformanceSchema = z.strictObject({ id: specAssetSchema.shape.id, action: z.literal("receive-v1"), actor: z.string().min(1), prop: z.string().min(1), start: cue, decisive: decisiveSchema, targetOffset: vec3Schema.default([0, 0, 0]), limits: z.enum(["fail", "clamp"]).default("fail"), afterState: z.string().min(1) });
-export const stageDesignSchema = legacyDesignSchema.extend({ schema: z.literal("aideos.design/2"), renderer: z.literal("three"), exhibits: z.never().optional(), treatment: stageTreatmentSchema.optional(), shots: z.record(z.string(), z.strictObject({ blocks: z.array(blockSchema).max(4).optional(), stage: z.enum(["frame", "anchor", "none", "inset"]).optional(), stageTreatment: stageTreatmentSchema.optional() })).optional(), assets: z.array(stageAsset).max(40), performances: z.array(authoredPerformanceSchema).min(1) }).strict();
 /** The design of a film drawn in SVG and pictures. */
-export const svgDesignSchema = legacyDesignSchema.extend({ schema: z.literal("aideos.design/1").optional(), renderer: z.literal("svg").optional() });
-export const designSpecSchema = z.union([stageDesignSchema, svgDesignSchema]);
+export const designSpecSchema = legacyDesignSchema.extend({
+  schema: z.literal("aideos.design/1").optional(),
+  renderer: z.literal("svg").optional(),
+});
 
 export type DesignSpec = z.infer<typeof designSpecSchema>;
 export type LegacyDesignSpec = z.infer<typeof legacyDesignSchema>;

@@ -41,9 +41,8 @@ const TIMEOUT_MS = { load: 120_000, frame: 30_000, audio: 300_000, widths: 15_00
  */
 const AUDIO_BITRATE = "192k";
 
-/** One stage object a test hides in the preview (the Three stage's cast member ids). */
+/** One stage prop a test hides in the preview. */
 export interface PreviewVisibility {
-  character?: string;
   prop?: string;
 }
 
@@ -211,18 +210,18 @@ function stampOf(files: string[]): string {
   );
 }
 
-/** Hides one cast member of the Three stage by dropping its drawables (their ids start with the cast id), as the Player's test visibility hid its object. */
+/** Hides a prop by dropping drawables prefixed with its id. */
 function hideStageObjects(emitted: EmitResult, visibility: PreviewVisibility): EmitResult {
-  const hidden = [visibility.character, visibility.prop].filter((id): id is string => typeof id === "string" && id.length > 0);
-  if (!hidden.length) return emitted;
+  const hidden = visibility.prop;
+  if (!hidden) return emitted;
   let found = 0;
   const stage = emitted.ir.stage.map((node) => {
     if (node.kind !== "stage3d") return node;
-    const drawables = node.drawables.filter((d) => !hidden.some((id) => d.id.startsWith(`${id}.`)));
+    const drawables = node.drawables.filter((d) => !d.id.startsWith(`${hidden}.`));
     found += node.drawables.length - drawables.length;
     return { ...node, drawables };
   });
-  if (!found) throw new Error(`no stage object of ${hidden.join(", ")} is drawn in this film`);
+  if (!found) throw new Error(`no stage object of ${hidden} is drawn in this film`);
   return { ...emitted, ir: { ...emitted.ir, stage } as EmitResult["ir"] };
 }
 

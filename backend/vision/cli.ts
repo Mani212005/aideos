@@ -6,8 +6,8 @@
  */
 
 import { createInterface } from "node:readline/promises";
-import type { Command } from "commander";
-import { NO_CHANNEL, VISION_QUESTIONS, VISION_QUESTION_IDS, VOICE_ANSWERS, YOU_DECIDE, questionList, visionText, type VisionQuestion, type VisionQuestionId } from "../../src/vision";
+import { Option, type Command } from "commander";
+import { GROUND_WISH, GROUND_WISHES, NO_CHANNEL, VISION_QUESTIONS, VISION_QUESTION_IDS, VOICE_ANSWERS, YOU_DECIDE, questionList, visionText, type VisionQuestion, type VisionQuestionId } from "../../src/vision";
 import { listChannelProfiles } from "../channels/store";
 import { readVision, saveVision, visionPath } from "./store";
 
@@ -51,11 +51,12 @@ export function registerVisionCommand(program: Command): void {
     .description("What the owner wants from a film: asked before anything is planned, and saved with the film")
     .argument("<film>", "package slug under videos/");
   for (const id of VISION_QUESTION_IDS) command.option(`--${id} <answer>`, `${VISION_QUESTIONS[id].ask} ${VISION_QUESTIONS[id].hint}`);
+  command.addOption(new Option("--ground <wish>", GROUND_WISH).choices(GROUND_WISHES));
   command.action(async (slug: string, flags: Answers) => {
     if (Object.keys(flags).length) saveVision(slug, flags, "an agent");
     else if (process.stdin.isTTY && process.stdout.isTTY) saveVision(slug, await askOwner(readVision(slug)?.answers ?? {}), "the owner in the terminal");
     else if (!readVision(slug)) {
-      console.log(`Ask the owner in one message:\n${questionList()}\n\nThen save the answers in the owner's own words:\n  aideos vision ${slug} ${VISION_QUESTION_IDS.map((id) => `--${id} "..."`).join(" ")}`);
+      console.log(`Ask the owner in one message:\n${questionList()}\n\nThen save the answers in the owner's own words:\n  aideos vision ${slug} ${VISION_QUESTION_IDS.map((id) => `--${id} "..."`).join(" ")}\n${GROUND_WISH}: --ground plain`);
     }
     printVision(slug);
   });

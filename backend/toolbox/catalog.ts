@@ -1,7 +1,7 @@
 /**
  * File Description: The one list of every creative tool in aideos, gathered from the cards the tools carry where they are
  * defined, and the text an agent reads: the short list, one area, one tool, or the tools that match a search.
- * Inputs and outputs: the card tables, the lens registry, audio/library.json and the character library -> tool cards and text.
+ * Inputs and outputs: the card tables, the lens registry and audio/library.json -> tool cards and text.
  * Used by: backend/toolbox/cli.ts, backend/mcp/toolboxTools.ts.
  */
 
@@ -14,7 +14,6 @@ import { loadAudioLibrary } from "../audioLibrary/library";
 import { CINEMA_CARDS, CINEMA_PRESET_CARDS, DARKROOM_CARDS } from "../cinema/cinema.cards";
 import { listLenses } from "../cinema/lenses/registry";
 import { IMAGERY_CARDS } from "../imagery.cards";
-import { availableCharacters } from "../characters/library";
 import { NATIVE_EFFECT_CARDS, TRANSITION_CARDS } from "../renderIr/effects.cards";
 import { SPEECH_CARDS, VOICE_CARDS } from "../voice.cards";
 
@@ -27,16 +26,6 @@ const REACH_TEXT: Record<ToolReach, { mark: string; full: string }> = {
   none: { mark: " [not usable yet]", full: "not yet: no film can use it" },
 };
 
-// Builds one card per character of the library, from the character's own description.
-function characterCards(): ToolCard[] {
-  return availableCharacters().map(({ id, name, description }) => ({
-    id: `characters/${id}`, name, does: description.split(/(?<=\.)\s/)[0] || name,
-    goodFor: "a film that wants this person", notFor: "a different age, time or place than theirs",
-    use: `character "${id}" in look.json and design.json; aideos character sheet ${id} shows them`,
-    reach: "film", direction: "canvas", partOf: "characters/library",
-  }));
-}
-
 // Gathers every card, in area order.
 export function toolCards(): ToolCard[] {
   const all: ToolCard[] = [
@@ -44,7 +33,7 @@ export function toolCards(): ToolCard[] {
     ...SCENE_CARDS, ...IMAGERY_CARDS, ...Object.values(TREATMENT_CARDS), ...DARKROOM_CARDS,
     ...Object.values(GROUND_CARDS), ...CINEMA_PRESET_CARDS, ...SCHEMA_CARDS, ...Object.values(BLOCK_CARDS), ...CINEMA_CARDS,
     ...Object.values(NATIVE_EFFECT_CARDS), ...Object.values(TRANSITION_CARDS), ...SPEECH_CARDS, ...Object.values(VOICE_CARDS), ...SOUND_CARDS, ...ENDING_CARDS,
-    ...characterCards(), ...audioItemCards(loadAudioLibrary()),
+    ...audioItemCards(loadAudioLibrary()),
   ];
   return AREAS.flatMap((area) => all.filter((card) => areaOf(card) === area));
 }

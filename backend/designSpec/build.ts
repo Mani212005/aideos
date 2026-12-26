@@ -24,21 +24,18 @@ import { buildSvgSources } from "../scene/buildSvgSources";
 import { checkFilmDesign, narratorContext, type DesignFinding, type DesignCheckContext } from "../designCheck/designCheck";
 import { compileDesign, type DesignSource } from "./compile";
 import type { TimedWord } from "../pcm";
-import { DEFAULT_BACKGROUND_FILE, designSpecSchema, type DesignSpec } from "./spec";
-import { checkLookPlan, packageCharacterResolver, parseLookPlan, type LookPlan } from "../lookPlan";
+import { DEFAULT_BACKGROUND_FILE, designSpecSchema, removedCharacterDesignError, type DesignSpec } from "./spec";
+import { checkLookPlan, parseLookPlan, type LookPlan } from "../lookPlan";
 import { fieldIssues } from "../../src/dl/schemaIssues";
 import { createCues, narrationTimingForFilm } from "../sceneKit";
 import { readVisualChoices } from "../pipeline/visualChoices";
 import { resolveCue } from "./cues";
 import { resolvePackageDir } from "../videoPackageLoader";
-import { formatIssues } from "../../src/dl/characters/validate";
-import type { CharacterSpec } from "../../src/dl/characters/schema";
-import { loadCharacter } from "../characters/library";
 import { resolveSoundtrack } from "./soundtrack";
 import { setBeatCuts, wantsBeatCuts, withoutBeatTiming } from "../beatTiming/record";
 import { filmDifferences } from "../filmAcceptance/machine";
 import { filmEditState } from "../filmAcceptance/store";
-import { readReelFilm, writeReelFilm } from "../reelCut/store";
+import { readReelFilm, readUneditedReel, withShortEdits, writeReelFilm } from "../reelCut/store";
 import { bindLookContract, contractErrors, matchCameraPose, realizeLookContract, type PlanItem } from "../lookPlan/contract";
 import { CAMERA_CUE_LANDING_TOLERANCE_SECONDS } from "../../src/dl/scene/cameraTrack";
 import { designInputHash, readOpenBuildRequest } from "./buildRecord";
@@ -101,14 +98,13 @@ export function readCheckedLookPlan(film: Film): { plan?: LookPlan; errors: stri
     const wordsFile = path.join(resolvePackageDir(film.id), "voiceover_words.json");
     const words: TimedWord[] = fs.existsSync(wordsFile) ? JSON.parse(fs.readFileSync(wordsFile, "utf8")).words ?? [] : [];
     const cues = createCues(narrationTimingForFilm(film, words), film.fps);
-    const report = checkLookPlan(raw, film.id, { resolveCharacter: packageCharacterResolver(resolvePackageDir(film.id)), ...(words.length ? { cues } : {}) });
-    const warnings = report.findings.filter((f) => f.severity === "warning" && (f.rule === "character" || f.rule === "timing"))
+    const report = checkLookPlan(raw, film.id, { ...(words.length ? { cues } : {}) });
+    const warnings = report.findings.filter((f) => f.severity === "warning" && f.rule === "timing")
       .map((f) => `look.json ${f.where}: ${f.message}`);
     if (!report.ok) return {
       errors: report.findings.filter((f) => f.severity === "error").map((f) => `look.json ${f.where}: ${f.message}`),
       warnings,
     };
-    // Character warnings (art changed since the plan) travel with the plan; the rest are pre-design "not checked yet" notes.
     const plan = parseLookPlan(raw);
     const errors: string[] = [];
     const ids = new Set(film.shots.map((s) => s.id));
@@ -131,18 +127,6 @@ export function readCheckedLookPlan(film: Film): { plan?: LookPlan; errors: stri
   } catch (err) {
     return { errors: [`look.json: ${err instanceof Error ? err.message : String(err)}`] };
   }
-}
-
-// Resolves every character a design names to a verified spec, package characters first, then the library.
-export function resolveDesignCharacters(spec: DesignSpec, pkg: string): { characters: Record<string, CharacterSpec>; errors: string[] } {
-  const characters: Record<string, CharacterSpec> = {}, errors: string[] = [];
-  for (const a of spec.assets) {
-    if (!("kind" in a) || a.kind !== "character" || Object.prototype.hasOwnProperty.call(characters, a.character)) continue;
-    const loaded = loadCharacter(a.character, pkg);
-    if (loaded.spec && !loaded.errors.length) characters[a.character] = loaded.spec;
-    else errors.push(...formatIssues(loaded.errors, `asset "${a.id}" character ${a.character} (${path.relative(pkg, loaded.file).startsWith("..") ? loaded.file : path.relative(pkg, loaded.file)}) `));
-  }
-  return { characters, errors };
 }
 
 // Loads artwork evidence and binds the look contract without performing renderer work.
@@ -214,6 +198,8 @@ export function buildDesign(filmId: string, source: DesignSource = "agent", opti
   } catch (err) {
     return fail([`design.json is not valid JSON: ${err instanceof Error ? err.message : String(err)}`]);
   }
+  const removedError = removedCharacterDesignError(rawSpec);
+  if (removedError) return fail([`design.json: ${removedError}`]);
   const parsed = designSpecSchema.safeParse(rawSpec);
   if (!parsed.success) {
     return fail(fieldIssues(parsed.error, rawSpec).map((i) => `design.json ${i.path}: ${i.message}`));
@@ -269,8 +255,6 @@ export function buildDesign(filmId: string, source: DesignSource = "agent", opti
     ? (JSON.parse(fs.readFileSync(wordsFile, "utf8")).words ?? []) : [];
 
   // Legacy packages without a plan still build; new production runs always require one first.
-  const resolved = resolveDesignCharacters(spec, pkg);
-  if (resolved.errors.length) return fail(resolved.errors);
   let lookPlan: LookPlan | undefined;
   const lookFindings: DesignFinding[] = [];
   if (fs.existsSync(path.join(designDir(filmId), "look.json"))) {
@@ -291,7 +275,6 @@ export function buildDesign(filmId: string, source: DesignSource = "agent", opti
     return fail([error instanceof Error ? error.message : String(error)]);
   }
   const compiled = compileDesign(buildFilm, prepared.spec, words, source, {
-    characters: resolved.characters,
     pictures: { ...pictures.sources, ...prepared.sources },
   });
   if (!compiled.film) return fail(compiled.errors);
@@ -410,7 +393,12 @@ export function buildDesign(filmId: string, source: DesignSource = "agent", opti
         const reelCues = createCues(narrationTimingForFilm(reelFilm, reelWords), reelFilm.fps);
         const reelSoundtrack = resolveSoundtrack(spec.soundtrack, reelCues, reelFilm, "reel");
         // Cuts on the beat fit the music they were moved to, so such a reel is left alone; a changed design makes it stale and the reel stage builds it again.
-        if (!reelFilm.beatTiming) writeReelFilm(filmId, { ...reelFilm, soundtrack: reelSoundtrack });
+        if (!reelFilm.beatTiming) {
+          const known = readUneditedReel(filmId), made = { ...(known ?? reelFilm), soundtrack: reelSoundtrack };
+          // Music somebody chose for the Short alone stays; when the design changes it too, the Short is left as it is and its own build says so.
+          const { film, rev } = known ? withShortEdits(filmId, made) : { film: made, rev: undefined };
+          writeReelFilm(filmId, film, known ? { baseRev: rev, unedited: made } : {});
+        }
       }
     } catch {
       // Don't fail the long design build if reel is mid-edit

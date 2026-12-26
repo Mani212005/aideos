@@ -18,7 +18,7 @@ import { getVideosDir } from "../videoPackageLoader";
 import { readFilm } from "../pipeline/filmStore";
 import { makeClip, makeTransparentPng } from "../testSupport/assetFixtures";
 import { sha256Hex } from "../pictures/png";
-import { addClip, ClipRefusal, clipTakeSchema, listClipTakes, pinClipTake, rightsReminder } from "./clips";
+import { addClip, ClipRefusal, clipTakeSchema, listClipTakes, pinClipTake } from "./clips";
 
 const FIXTURE = path.resolve(__dirname, "../../test_fixtures/packages/sample-explainer");
 const SHOT = "hook-1";
@@ -84,23 +84,16 @@ test("a handed-over clip is stored byte for byte with its prompt, tool, model, s
   assert.equal(stored.width > 0 && stored.durationSec > 0, true);
 });
 
-test("a hand-over never declares rights: the pinned clip is refused by the rights gate as unknown and renders only after the owner declares it own", async (t) => {
+// Owner decision 2026-12-26: a clip needs no declaration to render.
+test("a hand-over declares no rights, and the pinned clip passes the rights gate as it is", async (t) => {
   const { id, pkg } = film(t);
   const a = clip("rights", [160, 90]);
   const result = await addClip(pkg, id, { shot: SHOT, file: a.file, prompt: "p", tool: "codex-video", pin: true });
   assert.equal(result.rights, "unknown");
   assert.equal(fs.existsSync(path.join(pkg, RIGHTS_LOG_FILE)), false, "the hand-over wrote nothing to the rights log");
-  const refusedGate = assessFilmRights(readFilm(id));
-  assert.equal(refusedGate.refusals.length, 1, "the rights gate refuses the handed-over clip");
-  assert.equal(refusedGate.assets.length, 1);
-  assert.equal(refusedGate.assets[0].state, "unknown");
-  assert.match(rightsReminder(pkg, id, result.take.assetId) ?? "", new RegExp(`aideos assets rights ${id} ${result.take.assetId} --rights own`));
-
-  declareRights(pkg, result.take.assetId, { class: "own", reason: "the owner made it with their agent", via: "cli" });
-  const cleared = assessFilmRights(readFilm(id));
-  assert.deepEqual(cleared.refusals, []);
-  assert.equal(cleared.assets[0].state, "own");
-  assert.equal(rightsReminder(pkg, id, result.take.assetId), null);
+  const gate = assessFilmRights(readFilm(id));
+  assert.deepEqual(gate.assets.map((asset) => [asset.assetId, asset.state]), [[result.take.assetId, "unknown"]], "the gate saw the clip");
+  assert.deepEqual(gate.refusals, []);
 });
 
 test("concurrent hand-overs of one shot get distinct take numbers and every record survives", async (t) => {

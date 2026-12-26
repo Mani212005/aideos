@@ -203,6 +203,18 @@ export function collectSvgElementIds(doc: SvgDocument): string[] {
   return ids;
 }
 
+/** The typefaces a document names in `font-family`, first name of each list, as they are written. */
+export function svgTypefaces(doc: SvgDocument): Set<string> {
+  const names = new Set<string>();
+  // The root's own attributes are left out: the renderer does not read text styling there.
+  walkSvgNodes(doc, ({ attrs: { style, "font-family": attribute } }) => {
+    const list = style?.match(/(?:^|;)\s*font-family\s*:\s*([^;]+)/i)?.[1] ?? attribute;
+    const name = list?.split(",")[0].replace(/["']/g, "").trim();
+    if (name) names.add(name);
+  });
+  return names;
+}
+
 /** Reads the four numbers of a viewBox attribute, or null when it is absent or malformed. */
 export function parseViewBox(
   viewBox: string | null,

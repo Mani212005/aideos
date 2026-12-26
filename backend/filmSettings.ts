@@ -8,7 +8,7 @@
  */
 
 import { NO_CHANNEL, type VisionAnswers, type VoiceAnswer } from "../src/vision";
-import type { Narrator, ProductionControls } from "../src/dl/productionControls";
+import { hasOwnSettings, type Narrator, type ProductionControls } from "../src/dl/productionControls";
 import { channelRules, ruleSettings, RULE_SETTINGS, type ChannelRules, type RuleSettings } from "./channels/rules";
 import { loadChannelProfile } from "./channels/store";
 import { readFilm } from "./pipeline/filmStore";
@@ -45,7 +45,7 @@ export function filmRules(answers: Pick<VisionAnswers, "channel">): ChannelRules
 export function startedBefore(slug: string): boolean {
   const film = readFilm(slug);
   const saved = savedProductionControls(slug);
-  return Boolean(film ?? saved) && (film?.production?.tempo ?? saved?.tempo) === undefined;
+  return Boolean(film ?? saved) && !hasOwnSettings(film?.production) && !hasOwnSettings(saved);
 }
 
 // The answers that settle a film: none for one started before, unless it starts over from nothing.
@@ -54,11 +54,12 @@ export function settlingAnswers(slug: string, vision: { answers: VisionAnswers }
 }
 
 // Completes the settings of a film. A channel rule wins over what was asked, and says so.
-export function settleFilm(answers: VisionAnswers | undefined, asked: ProductionControls | undefined): { controls: ProductionControls | undefined; notes: string[] } {
-  if (!answers) return { controls: asked, notes: [] };
+export function settleFilm(answers: VisionAnswers | undefined, wanted: ProductionControls | undefined): { controls: ProductionControls | undefined; notes: string[] } {
+  if (!answers) return { controls: wanted, notes: [] };
+  const asked: ProductionControls | undefined = answers.ground === "plain" ? { ...wanted, background: "plain" } : wanted;
   const { settings, from } = ruleSettings(filmRules(answers));
   const notes = RULE_SETTINGS
     .filter((key) => settings[key] !== undefined && asked?.[key] !== undefined && asked[key] !== settings[key])
-    .map((key) => `${key} is ${settings[key]}, not ${asked![key]}: the ${from[key]} rule of channel "${answers.channel}" says so.`);
+    .map((key) => `${key} is ${settings[key]}, not ${typeof asked![key] === "object" ? "what this film asked" : asked![key]}: the ${from[key]} rule of channel "${answers.channel}" says so.`);
   return { controls: { ...UNFORCED, ...asked, ...settings, narrator: NARRATORS[answers.voice] }, notes };
 }
