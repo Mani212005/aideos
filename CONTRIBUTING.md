@@ -7,7 +7,9 @@ Thanks for helping make Aideos better. Before editing code, read `AGENTS.md` for
 - **Bun**: the version pinned in `.bun-version` (default JavaScript toolchain)
 - **Node.js**: v22.5 or newer (required by the Studio server, CLI launcher and `npm` fallback path)
 - **FFmpeg**: required for audio normalization and video encoding
-- **Rust**: 1.85 or newer (`rustup`), only needed when changing `native/`
+- **Tesseract OCR** with English data for picture tests
+- **Rust** via rustup for native tests and the release binaries used by the unit suite
+- **Ruff**, **ShellCheck** and **actionlint** for full local lint coverage
 
 ## Set up
 
@@ -43,14 +45,15 @@ Run the static checks (headers, wiring, ESLint, TypeScript, editor build, Ruff, 
 bun run lint
 ```
 
-Run the unit test suite (or a single test file):
+For the full suite, use Ubuntu 24.04 with the distribution packages `ffmpeg` and `tesseract-ocr`, as in CI. Build the native release binaries first. For a quick check, run just the last command.
 
 ```bash
+cargo build --release --locked --manifest-path native/Cargo.toml
 bun run test
 bun scripts/bunTest.ts scripts/ci.test.ts
 ```
 
-Run the native Rust tests when changing `native/`:
+Run the native Rust tests when changing `native/`. Two footage tests compare exact FFmpeg output and can differ on macOS.
 
 ```bash
 cargo test --locked --manifest-path native/Cargo.toml
