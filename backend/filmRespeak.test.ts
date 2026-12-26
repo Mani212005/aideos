@@ -6,6 +6,7 @@
 
 import assert from "node:assert/strict";
 import test from "node:test";
+import { buildTimeline } from "../src/dl/camera";
 import { parseVtt } from "../src/dl/captionsParser";
 import type { Film } from "../src/dl/schema";
 import { respeakFilm, RespeakError } from "./filmRespeak";
@@ -67,4 +68,16 @@ test("a film cut by hand follows a longer line, and every cut, caption and sound
 test("a line that was cut out of the film is not changed behind the owner's back", () => {
   const without = { ...film, audioClips: [{ ...voice, id: "v1", position: 0, start: 0, end: 2.4 }, { ...voice, id: "v2", position: 2.4, start: 5, end: 7.5 }] } as unknown as Film;
   assert.throws(() => respeakFilm(without, respoken), (error: Error) => error instanceof RespeakError && /cut out of the film/.test(error.message));
+});
+
+test("a film and its record without edits still have the same cuts after a line, so AIDeos does not take its own move for the owner's", () => {
+  // The new recording leaves a longer pause before the line, and the cut lies in that pause.
+  const late = { words: [...after.words.slice(0, 4), ...after.words.slice(4).map((word) => ({ ...word, start: word.start + 0.9, end: word.end + 0.9 }))], totalSec: after.totalSec + 0.9 };
+  const { audioClips: _clips, captions: _captions, soundtrack: _sound, ...plain } = film;
+  const cutAt = (sec: number) => ({ ...plain, shots: film.shots.map(({ position: _position, start: _start, end: _end, ...shot }, i) => ({ ...shot, dur: [sec, 5 - sec, 2.5][i] })) }) as unknown as Film;
+  const cuts = (one: Film) => buildTimeline(one, one.voiceover?.durationSec).map(({ from, to }) => [from, to]);
+  // The same cut, written a hundredth of a second apart.
+  assert.deepEqual(cuts(cutAt(2.39)), cuts(cutAt(2.4)));
+  const [edited, unedited] = [2.39, 2.4].map((sec) => respeakFilm(cutAt(sec), { ...respoken, after: late }));
+  assert.deepEqual(cuts(edited), cuts(unedited));
 });

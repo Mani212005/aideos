@@ -237,16 +237,13 @@ function followScene(scene: NonNullable<Film["scene"]>, frameAt: (frame: number)
 
 // Moves the scenes, and gives the scenes of the changed lines their new words.
 function followShots(film: Film, follow: (sec: number) => number, lines: Respoken["lines"], totalSec: number): Film["shots"] {
-  const lengths = film.shots.map((shot) => (shot.end !== undefined && shot.start !== undefined && shot.end > shot.start ? shot.end - shot.start : shot.dur));
-  const ratio = film.voiceover?.durationSec ? film.voiceover.durationSec / lengths.reduce((sum, sec) => sum + sec, 0) : 1;
+  // Scenes move from the frames they play on: a film and its record without edits write the same cut a hair apart, and must still agree on it afterwards.
+  const timeline = buildTimeline(film, film.voiceover?.durationSec);
   const says = (text: string | undefined) => lines.reduce((now, { before, after }) => (now && plain(now).includes(plain(before)) ? plain(now).replace(plain(before), () => plain(after)) : now), text);
-  let clock = 0;
-  const shots = film.shots.map((shot, i) => {
-    const place = shot.position ?? shot.startSec;
-    const from = place ?? clock, to = from + lengths[i] * (place === undefined ? ratio : 1);
-    clock = to;
+  return film.shots.map((shot, i) => {
+    const [from, to] = [timeline[i].from / film.fps, timeline[i].to / film.fps];
     // Unplaced scenes are laid end to end, so their sum has to stay exact to the last one.
-    const last = place === undefined && i === film.shots.length - 1 && Math.abs(to - (film.voiceover?.durationSec ?? -1)) < 0.05;
+    const last = shot.position === undefined && shot.startSec === undefined && i === film.shots.length - 1 && Math.abs(to - (film.voiceover?.durationSec ?? -1)) < 0.05;
     const [start, end] = [round3(follow(from)), last ? round3(totalSec) : round3(follow(to))];
     const length = round3(end - start);
     if (length * film.fps < MIN_SHOT_FRAMES) throw new RespeakError("The new line is too short to be a scene of its own.");
@@ -260,7 +257,6 @@ function followShots(film: Film, follow: (sec: number) => number, lines: Respoke
       blocks: shot.blocks.map((block) => ("text" in block && typeof block.text === "string" && lines.some(({ before }) => plain(before) === plain(block.text as string)) ? { ...block, text: says(block.text) } as typeof block : block)),
     };
   });
-  return shots;
 }
 
 /** Moves a film onto a narration in which some lines were spoken again. Returns the film itself when no word changed its place. */

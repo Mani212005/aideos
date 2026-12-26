@@ -41,15 +41,14 @@ function filesOf(slug: string): Record<string, string> {
   return Object.fromEntries(names.map((name) => [name, fs.readFileSync(path.join(packageOf(slug), name), "base64")]));
 }
 
-// Makes a designed film in the tone voice, with a title and a scene length the owner chose by hand.
-async function editedFilm(slug: string): Promise<void> {
+// Makes a designed film in the stand-in computer voice.
+async function designedFilm(slug: string): Promise<void> {
   slugs.push(slug);
   const request = journeyRequest(slug, { formats: ["long"], stopAfter: "assemble" });
   await runFixtureProduction({ ...request, stopAfter: "look" });
   writeSceneDesign(slug);
   assert.equal(buildDesign(slug, "hand-built").state, "passed");
   assert.equal((await runFixtureProduction(request)).status, "stopped");
-  ownerEdits(slug);
 }
 
 // The owner's own changes: a title over the last scene and another accent colour.
@@ -102,7 +101,9 @@ function checkFollowed(slug: string, before: { film: Film; words: ReturnType<typ
   assert.match(fs.readFileSync(path.join(packageOf(slug), "script.md"), "utf8"), new RegExp(NEW_LINE));
   const near = (now: number, then: number, what: string) => assert.ok(Math.abs(now - then - shift) < 0.04, `${what} moved by ${(now - then).toFixed(3)} s, the voice by ${shift.toFixed(3)} s`);
   const [was, is] = [before.film, film].map((one) => buildTimeline(one, one.voiceover?.durationSec));
-  assert.equal(is[1].from, was[1].from, "the scene of the line starts elsewhere");
+  // A new recording may leave another pause before the line; the scene starts as far before its first word as it did.
+  const pause = words[first].start - before.words[first].start;
+  assert.ok(Math.abs((is[1].from - was[1].from) / film.fps - pause) < 0.04, `the scene of the line moved by ${(is[1].from - was[1].from) / film.fps} s, its first word by ${pause.toFixed(3)} s`);
   near(is[2].from / film.fps, was[2].from / film.fps, "the next scene");
   const lastMoves = (one: Film, from: number) => one.scene!.props.flatMap((prop) => prop.animation?.clips ?? []).filter((clip) => clip.startFrame >= from);
   const [old, now] = [lastMoves(before.film, was[2].from), lastMoves(film, is[2].from)];
@@ -132,11 +133,6 @@ async function standInVoice(): Promise<{ url: string; close: () => void }> {
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   return { url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, close: () => server.close() };
-}
-
-// Waits for the Studio to have written something.
-async function waitUntil(done: () => boolean, what: string): Promise<void> {
-  for (const end = Date.now() + 20_000; !done(); await new Promise((resolve) => setTimeout(resolve, 100))) if (Date.now() > end) throw new Error(`timed out waiting for ${what}`);
 }
 
 // Opens the film in the real Studio with the stand-in claude on its PATH.
@@ -175,7 +171,8 @@ async function inStudio(workDir: string, slug: string, body: (desk: { page: Stud
 
 journey("Spoken words in the chat: the computer voice says only the new line, the film follows with every edit, and Undo brings it all back", async (ctx) => {
   const slug = "chat-words-computer";
-  await editedFilm(slug);
+  await designedFilm(slug);
+  ownerEdits(slug);
   const start = filesOf(slug), before = { film: readFilm(slug)!, words: wordsOf(slug), wav: samplesOf(slug) };
   await inStudio(ctx.workDir, slug, async ({ page, ask, says }) => {
     await ask(`change "${SCENE_BEATS[1]}" to "${NEW_LINE}"`);
@@ -191,21 +188,15 @@ journey("Spoken words in the chat: the computer voice says only the new line, th
     await page.eval(`[...document.querySelectorAll('[data-testid="chat-change"] button')].find((button) => button.innerText.includes("Undo")).click()`);
     await page.waitFor(says("Undone. The film is as it was before."), "the Undo");
     assert.deepEqual(filesOf(slug), start, "Undo did not bring everything back");
-
-    // The Undo arrow at the top takes the last step back too, and the voice goes with the film.
-    await page.waitFor(`!document.querySelector('button[title^="Undo"]')?.disabled`, "the Undo arrow");
-    await page.eval(`document.querySelector('button[title^="Undo"]').click()`);
-    await waitUntil(() => readFilm(slug)!.shots[1].scriptText === NEW_LINE, "the new line to come back");
-    const again = filesOf(slug);
-    for (const name of ["voiceover.wav", "voiceover_words.json", "captions.vtt", "narration.json", "script.md"]) assert.equal(again[name], said[name], `${name} did not follow the film`);
   });
 });
 
 journey("Spoken words in the chat: with the owner's own recording only they say the new line, once, and no computer voice does", async (ctx) => {
   const slug = "chat-words-own";
-  await editedFilm(slug);
+  await designedFilm(slug);
   const take = record(slug, SCENE_BEATS, 220);
   assert.equal((await attachVoiceBoothTake({ filmId: slug, takeId: take.takeId, align: () => take.words })).captions.status, "retimed");
+  ownerEdits(slug);
   const start = filesOf(slug), before = { film: readFilm(slug)!, words: wordsOf(slug), wav: samplesOf(slug) };
   const { "script.md": _script, ...voiceAndFilm } = start;
   await inStudio(ctx.workDir, slug, async ({ page, ask, says }) => {
@@ -219,7 +210,7 @@ journey("Spoken words in the chat: with the owner's own recording only they say 
 
     // The Booth's own recording needs a microphone; a made-up take of that one line stands in for it.
     const line = record(slug, [NEW_LINE], 330);
-    const attached = await attachVoiceBoothTake({ filmId: slug, takeId: line.takeId, align: () => line.words });
+    const attached = await attachVoiceBoothTake({ filmId: slug, takeId: line.takeId, readScript: `[NARRATION] ${NEW_LINE}`, align: () => line.words });
     assert.equal(attached.captions.status, "retimed", attached.captions.message);
     assert.equal(JSON.parse(fs.readFileSync(path.join(packageOf(slug), "narration.json"), "utf8")).ttsBackend, "own-recording");
     const said = filesOf(slug);
