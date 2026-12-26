@@ -16,6 +16,7 @@ import { agentEnvironment, installedAgents, RUN_AGENT_LABEL, RUN_AGENTS } from "
 import { formatRefillTime, PROBE_TIMEOUT_MS, probeAgent, redactProbeText, type ProbeOptions, type ProbeResult } from "./connectionProbes";
 import {
   AGENT_JOBS,
+  INSTALL_URLS,
   SIGN_IN_COMMANDS,
   type AgentId,
   type ClaudeAuthMode,
@@ -35,6 +36,8 @@ const ISO_TIMESTAMP_PATTERN = /\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2})?(?:\.\d+)
 /** Persisted non-secret settings for connections. Never holds any API key, token, or email. */
 interface ConnectionsConfig {
   claudeAuthMode?: ClaudeAuthMode;
+  /** Owner's saved ticks. Omitted until the owner saves a tick for the first time (`first: true`). */
+  enabled?: Partial<Record<AgentId, boolean>>;
 }
 
 /** Injectable dependencies for ConnectionManager tests. */
@@ -106,26 +109,65 @@ export class ConnectionManager {
   // Reads the non-secret config file; missing or malformed files fall back to defaults.
   private loadConfig(): ConnectionsConfig {
     try {
-      const raw = JSON.parse(fs.readFileSync(this.configFile, "utf8")) as { claudeAuthMode?: unknown };
+      const raw = JSON.parse(fs.readFileSync(this.configFile, "utf8")) as {
+        claudeAuthMode?: unknown;
+        enabled?: Record<string, unknown>;
+      };
+      const out: ConnectionsConfig = {};
       if (isClaudeAuthMode(raw?.claudeAuthMode)) {
-        return { claudeAuthMode: raw.claudeAuthMode };
+        out.claudeAuthMode = raw.claudeAuthMode;
       }
-      return {};
+      if (raw?.enabled && typeof raw.enabled === "object" && !Array.isArray(raw.enabled)) {
+        const enabled: Partial<Record<AgentId, boolean>> = {};
+        for (const id of RUN_AGENTS) {
+          if (typeof raw.enabled[id] === "boolean") enabled[id] = raw.enabled[id];
+        }
+        out.enabled = enabled;
+      }
+      return out;
     } catch {
       return {};
     }
   }
 
-  // Saves only the open authMode choice (never any key, token, or email).
+  // Saves only the open authMode choice and saved ticks (never any key, token, or email).
   private saveConfig(): void {
     fs.mkdirSync(path.dirname(this.configFile), { recursive: true });
     const payload: ConnectionsConfig = {
       claudeAuthMode: this.claudeAuthMode(),
+      ...(this.config.enabled !== undefined ? { enabled: this.config.enabled } : {}),
     };
     fs.writeFileSync(this.configFile, JSON.stringify(payload, null, 2) + "\n", { mode: 0o600 });
   }
 
-  /** Returns Claude's saved auth mode choice ("plan" by default). */
+  /** True until the owner has saved any tick. */
+  isFirstStart(): boolean {
+    return this.config.enabled === undefined;
+  }
+
+  // Returns the first connected maker id from the current cache, used to tick only one maker on first start.
+  private firstConnectedId(list?: Connection[]): AgentId | undefined {
+    const items = list ?? RUN_AGENTS.map((id) => this.cache.get(id)).filter((c): c is Connection => Boolean(c));
+    return items.find((c) => c.state === "connected")?.id;
+  }
+
+  // Applies effective `enabled` (saved ticks, or only the first connected maker on first start).
+  private withEnabled(list: Connection[]): Connection[] {
+    const firstConnected = this.isFirstStart() ? this.firstConnectedId(list) : undefined;
+    return list.map((c) => ({
+      ...c,
+      enabled: this.config.enabled !== undefined ? Boolean(this.config.enabled[c.id]) : c.id === firstConnected,
+    }));
+  }
+
+  /** First ticked and connected maker, used for every Studio task when nobody is chosen. */
+  defaultConnectedAgent(): AgentId | null {
+    const cached = RUN_AGENTS.map((id) => this.cache.get(id)).filter((c): c is Connection => Boolean(c));
+    const effective = this.withEnabled(cached);
+    return effective.find((c) => c.enabled && c.state === "connected")?.id ?? null;
+  }
+
+  /** Claude's saved auth mode choice ("plan" by default). */
   claudeAuthMode(): ClaudeAuthMode {
     return this.config.claudeAuthMode ?? "plan";
   }
@@ -133,13 +175,17 @@ export class ConnectionManager {
   // Builds a Connection object from a ProbeResult and current sign-in flag.
   private buildConnection(id: AgentId, result: ProbeResult): Connection {
     const signingIn = this.signIns.has(id);
+    const enabled = this.config.enabled !== undefined ? Boolean(this.config.enabled[id]) : this.firstConnectedId() === id;
     return {
       id,
       name: RUN_AGENT_LABEL[id],
       state: result.state,
       ...(result.message ? { message: redactProbeText(result.message) } : {}),
       ...(result.refillsAt ? { refillsAt: result.refillsAt } : {}),
+      ...(result.allowance ? { allowance: result.allowance } : {}),
       ...(signingIn ? { signingIn: true } : {}),
+      enabled,
+      installUrl: INSTALL_URLS[id],
       ...(id === "claude" ? { authMode: result.authMode ?? this.claudeAuthMode() } : {}),
       models: result.models,
       can: [...AGENT_JOBS[id]],
@@ -248,12 +294,29 @@ export class ConnectionManager {
       }
       return this.runProbe(id, false);
     });
-    return Promise.all(tasks);
+    return this.withEnabled(await Promise.all(tasks));
+  }
+
+  /** Saves the owner's tick for one maker (seeding the other defaults on first save so toggling one never flips another). */
+  async setEnabled(id: AgentId, enabled: boolean): Promise<Connection> {
+    if (this.config.enabled === undefined) {
+      const current = await this.list();
+      const seeded: Partial<Record<AgentId, boolean>> = {};
+      for (const item of current) seeded[item.id] = item.enabled;
+      this.config = { ...this.config, enabled: seeded };
+    }
+    this.config = { ...this.config, enabled: { ...this.config.enabled, [id]: enabled } };
+    this.saveConfig();
+    const base = this.cache.get(id) ?? (await this.runProbe(id, false));
+    const next: Connection = { ...base, enabled };
+    this.cache.set(id, next);
+    return next;
   }
 
   /** Re-probes one maker (forcing a fresh Claude model list) and updates the cache. */
   async check(id: AgentId): Promise<Connection> {
-    return this.runProbe(id, id === "claude", true);
+    const result = await this.runProbe(id, id === "claude", true);
+    return this.withEnabled([result])[0];
   }
 
   /** Saves Claude's open authMode choice ("plan" or "key") and always runs a fresh probe with the new mode. */

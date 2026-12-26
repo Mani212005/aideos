@@ -18,7 +18,14 @@ export interface ConnectionRouteDeps {
   manager?: ConnectionManager;
 }
 
-const authModeBody = z.object({ authMode: z.enum(["plan", "key"]) });
+const updateBody = z
+  .object({
+    authMode: z.enum(["plan", "key"]).optional(),
+    enabled: z.boolean().optional(),
+  })
+  .refine((v) => v.authMode !== undefined || v.enabled !== undefined, {
+    message: 'Provide "enabled" and/or "authMode".',
+  });
 const ITEM_ROUTE = /^\/api\/connections\/([^/]+)(?:\/(check|sign-in))?$/;
 
 /** Handles /api/connections requests; returns false for any other URL so the server keeps routing. */
@@ -54,7 +61,7 @@ async function answer(
       return;
     }
     const connections = await manager.list();
-    deps.sendJson(res, 200, { connections });
+    deps.sendJson(res, 200, { connections, ...(manager.isFirstStart() ? { first: true } : {}) });
     return;
   }
 
@@ -75,16 +82,22 @@ async function answer(
       deps.sendJson(res, 405, { error: "Use PUT." });
       return;
     }
-    if (rawId !== "claude") {
+    const parsed = updateBody.safeParse(await deps.readBody(req));
+    if (!parsed.success) {
+      deps.sendJson(res, 400, { error: 'Body must include "enabled" (boolean) and/or "authMode" ("plan" | "key").' });
+      return;
+    }
+    if (parsed.data.authMode !== undefined && rawId !== "claude") {
       deps.sendJson(res, 400, { error: "Only Claude supports authMode." });
       return;
     }
-    const parsed = authModeBody.safeParse(await deps.readBody(req));
-    if (!parsed.success) {
-      deps.sendJson(res, 400, { error: 'Body must be { "authMode": "plan" | "key" }.' });
-      return;
+    let connection;
+    if (parsed.data.enabled !== undefined) {
+      connection = await manager.setEnabled(rawId, parsed.data.enabled);
     }
-    const connection = await manager.setClaudeAuthMode(parsed.data.authMode);
+    if (parsed.data.authMode !== undefined) {
+      connection = await manager.setClaudeAuthMode(parsed.data.authMode);
+    }
     deps.sendJson(res, 200, { connection });
     return;
   }
