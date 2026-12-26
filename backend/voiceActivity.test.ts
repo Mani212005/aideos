@@ -9,7 +9,7 @@ import { calculateDuckingVolume } from "../src/dl/audio/ducking";
 import { speechGain } from "../src/dl/audio/sectionMixer";
 import { soundtrackMixDefault } from "../src/dl/schema";
 import {
-  HOLD_SEC, VoiceActivityError, activeRunsFromLevels, buildVoiceTimeline, rollupLevels, speechWindowFlags,
+  HOLD_SEC, VoiceActivityError, activeRunsFromLevels, buildVoiceTimeline, speechWindowFlags,
   transitionVoiceState, voiceStateAt, type VoiceEvent, type VoiceState,
 } from "../src/dl/audio/voiceActivity";
 import { compareStemFrames } from "./review/music";
@@ -74,8 +74,8 @@ test("checker: 0.19 s of speech includes the window and its music gap is measure
   assert.equal(result.status, "measured");
   if (result.status !== "measured") return;
   assert.equal(result.speechWindows, 3, "any positive speech overlap includes the window");
-  const windowDb = rollupLevels(narration, 40);
-  assert.ok(Math.abs(result.minimumGapDb - (windowDb[1] - music[1])) < 1e-9);
+  // 19 of 40 frames at -20 dB average 10 * log10(0.01 * 19 / 40) = -23.2331 dB, so the gap to the -35 dB music is 11.7669 dB.
+  assert.ok(Math.abs(result.minimumGapDb - 11.7669) < 1e-3);
   assert.equal(result.worstTimeSec, 0.4);
 });
 
