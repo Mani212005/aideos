@@ -1,10 +1,11 @@
 /**
- * File Description: Start a film from one story. It names the film from the first words of the story, makes an id that no other film uses, and asks the dev server to create the film and compile its first cut. The server contract is /api/projects/new, unchanged; theme and voice are no longer asked here (Look sets the accent, Words records the voice).
- * Inputs and outputs: the story text and the film ids that exist -> the new film (or an error message in words a director can act on).
+ * File Description: Start a film from one story and what its owner wants from it. It names the film from the first words of the story, makes an id that no other film uses, and asks the dev server to create the film and compile its first cut. The server contract is /api/projects/new, which saves the answers with the film and refuses a film without them.
+ * Inputs and outputs: the story text, the vision answers and the film ids that exist -> the new film (or an error message in words a director can act on).
  * Used by: editor/src/components/shell/StartBox.tsx.
  */
 
 import type { Film } from "../../../src/dl/schema";
+import type { VisionAnswers } from "../../../src/vision";
 
 /** The most words the name of a film takes from the story. */
 const TITLE_WORDS = 6;
@@ -49,8 +50,8 @@ export function uniqueFilmId(title: string, taken: readonly string[]): string {
   return `${base}-${n}`;
 }
 
-/** Creates a film from the story on the dev server and returns it. Throws an Error with a short message on failure. */
-export async function startFilm(story: string, taken: readonly string[]): Promise<Film> {
+/** Creates a film from the story and the owner's answers on the dev server and returns it. Throws an Error with a short message on failure. */
+export async function startFilm(story: string, vision: VisionAnswers, taken: readonly string[]): Promise<Film> {
   const text = story.trim();
   if (!text) throw new Error("Add a story.");
   const title = storyTitle(text) || "Film";
@@ -62,7 +63,7 @@ export async function startFilm(story: string, taken: readonly string[]): Promis
       res = await fetch("/api/projects/new", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ title, id, script: text, autoCompile: true }),
+        body: JSON.stringify({ title, id, script: text, autoCompile: true, vision }),
       });
     } catch {
       throw new Error("No answer from the server.");
