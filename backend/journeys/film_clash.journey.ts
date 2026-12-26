@@ -41,7 +41,7 @@ interface Desk {
   /** Posts a film with a given revision and returns the raw answer. */
   post(film: Film, baseRev: string): Promise<Response>;
   read(): Promise<{ film: Film; rev: string }>;
-  /** Asks the MCP tool for an edit; `whileThinking` runs while the model is planning. */
+  /** Edits the film the way an agent does: read it, plan, apply; `whileThinking` runs while it is planning. */
   agentEdits(ops: unknown[], whileThinking: () => Promise<void>): Promise<EditAnswer>;
   /** Changes design/design.json through the MCP file tool and builds it with the MCP build tool, as an agent in the Studio does. */
   agentRebuilds(change: (design: Design) => Design): Promise<{ passed: boolean; said: string }>;
@@ -69,9 +69,7 @@ async function withTwoWriters(slug: string, body: (desk: Desk) => Promise<void>,
   const studio = await startEditor(videosDir);
   const origin = new URL(studio.url).origin;
   const api = new URL(`/api/films/${slug}`, studio.url);
-  let think: () => Promise<void> = async () => {};
-  let ops: unknown[] = [];
-  const mcp = createMcpServer({ llmCaller: async () => { await think(); return JSON.stringify({ plan: "the planned edit", ops }); } });
+  const mcp = createMcpServer();
   const client = new Client({ name: "film-clash", version: "1.0.0" });
   const [clientEnd, serverEnd] = InMemoryTransport.createLinkedPair();
 
@@ -88,11 +86,12 @@ async function withTwoWriters(slug: string, body: (desk: Desk) => Promise<void>,
         assert.equal(saved.status, 200, await saved.text());
       },
       agentEdits: async (planned, whileThinking) => {
-        ops = planned;
-        let thoughts = 0;
-        think = async () => { if (thoughts++ === 0) await whileThinking(); };
-        const result = await client.callTool({ name: "aideos_edit_film", arguments: { slug, request: "make the planned edit" } });
-        return JSON.parse((result.content as Array<{ text: string }>)[0].text) as EditAnswer;
+        // Reads the JSON one tool answers with.
+        const call = async <T>(name: string, args: Record<string, unknown>) =>
+          JSON.parse(((await client.callTool({ name, arguments: { slug, ...args } })).content as Array<{ text: string }>)[0].text) as T;
+        const { rev } = await call<{ rev: string }>("aideos_edit_context", {});
+        await whileThinking();
+        return call<EditAnswer>("aideos_edit_film", { rev, request: "make the planned edit", plan: "the planned edit", ops: planned });
       },
       agentRebuilds: async (change) => {
         const design = change(JSON.parse(fs.readFileSync(path.join(pkg, "design/design.json"), "utf8")) as Design);

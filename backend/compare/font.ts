@@ -119,17 +119,9 @@ export function drawText(canvas: Canvas, x: number, y: number, text: string, sca
 
 // Copies packed RGB pixels (w * h * 3 bytes) into the canvas at (x, y).
 export function blit(canvas: Canvas, x: number, y: number, w: number, h: number, rgb: Uint8Array): void {
+  const rowBytes = w * 3;
   for (let yy = 0; yy < h; yy++) {
-    const dy = y + yy;
-    if (dy < 0 || dy >= canvas.height) continue;
-    for (let xx = 0; xx < w; xx++) {
-      const dx = x + xx;
-      if (dx < 0 || dx >= canvas.width) continue;
-      const s = (yy * w + xx) * 3;
-      const d = (dy * canvas.width + dx) * 3;
-      canvas.data[d] = rgb[s];
-      canvas.data[d + 1] = rgb[s + 1];
-      canvas.data[d + 2] = rgb[s + 2];
-    }
+    const src = yy * rowBytes;
+    canvas.data.set(rgb.subarray(src, src + rowBytes), ((y + yy) * canvas.width + x) * 3);
   }
 }

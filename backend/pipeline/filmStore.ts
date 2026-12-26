@@ -76,6 +76,8 @@ export interface StoredFilm {
   film: Film;
   rev: string;
   source: "package" | "shadow";
+  /** The film.json as it is on disk, byte for byte; a shadow has none. */
+  text?: string;
 }
 
 /** True when a package has a film, readable or not. */
@@ -103,7 +105,7 @@ export function readStoredFilm(slug: string): StoredFilm | null {
     } catch (error) {
       throw new CorruptFilmError(slug, pkgFilmPath, error);
     }
-    return { film: dropLegacyFilmBlocks(parsed as Film), rev: filmRevision(raw), source: "package" };
+    return { film: dropLegacyFilmBlocks(parsed as Film), rev: filmRevision(raw), source: "package", text: raw };
   }
   const shadowPath = path.join(FILMS_DIR, `${slug}.ts`);
   let shadow: string;
@@ -281,7 +283,7 @@ export function writeFilm(slug: string, film: Film, options: WriteFilmOptions): 
   const current = readStoredFilm(slug);
   if (decideSave(options.baseRev, current?.rev ?? null) === "stale") throw new StaleFilmError(slug);
   const validated = asStored(carryCaptionPlacement(current?.film ?? null, film, options));
-  if (options.protectHandEdits && filmEditState(resolvePackageDir(slug)) === "hand-edited") {
+  if (options.protectHandEdits && isHandEdited(slug)) {
     if (!current || filmDifferences(current.film, validated).length > 0) {
       throw new Error(`refusing to overwrite hand-edited film.json for ${slug}; move the fix into design/design.json or restore design/base-film.json before rebuilding`);
     }
@@ -294,13 +296,35 @@ export function writeFilm(slug: string, film: Film, options: WriteFilmOptions): 
     beforeWrite: () => options.beforeWrite?.(validated),
     afterWrite: () => {
       noteFilmWrite(dir, contents);
-      fs.mkdirSync(FILMS_DIR, { recursive: true });
-      fs.writeFileSync(path.join(FILMS_DIR, `${slug}.ts`), filmModule(validated), "utf8");
+      writeGeneratedFilm(slug, validated);
       recordUnedited(slug, current?.film ?? null, validated, options);
     },
   });
   traceBus.notifyFilmUpdated(slug, validated);
   return validated;
+}
+
+// Refreshes the generated copy used by the renderer.
+function writeGeneratedFilm(slug: string, film: Film): void {
+  fs.mkdirSync(FILMS_DIR, { recursive: true });
+  fs.writeFileSync(path.join(FILMS_DIR, `${slug}.ts`), filmModule(film), "utf8");
+}
+
+/**
+ * Takes a change back: the package's film.json becomes the earlier one again, byte for byte, unless the film has changed
+ * since `baseRev`. A film that was edited by hand before the change is still known as that afterwards.
+ */
+export function undoFilm(slug: string, earlier: { text: string; handEdited: boolean }, baseRev: string): void {
+  const film = parseFilm(dropLegacyFilmBlocks(JSON.parse(earlier.text) as Film));
+  restoreFilmFile(slug, earlier.text, baseRev);
+  if (!earlier.handEdited) noteFilmWrite(packageDir(slug), earlier.text);
+  writeGeneratedFilm(slug, film);
+  traceBus.notifyFilmUpdated(slug, film);
+}
+
+/** True when somebody edited the package's film.json by hand since a tool last wrote it. */
+export function isHandEdited(slug: string): boolean {
+  return filmEditState(resolvePackageDir(slug)) === "hand-edited";
 }
 
 /** Parts of a film a planned edit does not depend on; everything else is the timeline it was planned on. */

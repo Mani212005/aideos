@@ -3,7 +3,7 @@
  * for the process group to exit and keeps the tail of its output. It is the temporary driver for the agents that have no
  * streaming driver yet; each agent leaves it when its own driver lands.
  * Inputs and outputs: a prompt, scratch folder, environment and abort signal -> one outcome (exit code and output tail).
- * Used by: backend/agentRun/runner.ts.
+ * Used by: backend/agentRun/runner.ts, backend/agentRun/claudeChatDriver.ts.
  */
 
 import { spawn, type ChildProcess } from "node:child_process";
@@ -13,8 +13,8 @@ import { signalGroup, signalTree, tail, trackAgentStop } from "./processGroup";
 
 const OUTPUT_KEEP = 4000;
 
-// Runs one agent process group to the end, keeping the tail of its output.
-function execOnce(options: DriverRunOptions, command: AgentCommand, signal: AbortSignal): Promise<{ code: number | null; output: string; timedOut: boolean }> {
+/** Runs one agent process group to the end, keeping the tail of its output; `onStdout` also sees its standard output as it comes. */
+export function execOnce(options: DriverRunOptions, command: AgentCommand, signal: AbortSignal, onStdout?: (chunk: Buffer) => void): Promise<{ code: number | null; output: string; timedOut: boolean }> {
   return new Promise((resolve) => {
     let output = "";
     let child: ChildProcess;
@@ -73,6 +73,7 @@ function execOnce(options: DriverRunOptions, command: AgentCommand, signal: Abor
       output = tail(output + chunk.toString("utf8"), OUTPUT_KEEP);
     };
     child.stdout?.on("data", keep);
+    if (onStdout) child.stdout?.on("data", onStdout);
     child.stderr?.on("data", keep);
     const deadline = setTimeout(() => {
       timedOut = true;
@@ -98,11 +99,11 @@ function execOnce(options: DriverRunOptions, command: AgentCommand, signal: Abor
 
 /** Runs the task as one headless command and reports its exit. */
 export const oneShotDriver: AgentDriver = {
-  // Runs the agent's command line for this task; the output tail is its only progress.
-  async run(options, _onEvent, signal): Promise<RunOutcome> {
+  // Runs the agent's command line for this task; the output tail is its only progress. In a conversation what it prints is its answer.
+  async run(options, onEvent, signal): Promise<RunOutcome> {
     if (signal.aborted) return { ok: false, stop: "cancelled", exitCode: null, output: "" };
     const command = agentCommand(options.agent as OneShotAgent, options.prompt, { mcpUrl: options.mcpUrl, scratch: options.scratch, model: options.model });
-    const ran = await execOnce(options, command, signal);
+    const ran = await execOnce(options, command, signal, options.conversation ? (chunk) => onEvent({ type: "text", text: chunk.toString("utf8") }) : undefined);
     const cancelled = signal.aborted;
     const ok = ran.code === 0 && !cancelled;
     return { ok, stop: cancelled ? "cancelled" : ran.timedOut ? "timeout" : ok ? "end_turn" : "error", exitCode: ran.code, output: ran.output };
