@@ -164,13 +164,7 @@ export function renderIrJsonSchemaV12Text(): string {
 /** The committed `/13` schema file, shared with the Rust crate. */
 export const RENDER_IR_SCHEMA_V13_PATH = path.resolve(__dirname, "../../native/aideos-render-ir/schema/aideos.render.13.schema.json");
 
-/** Builds the JSON Schema of the `/13` Render IR from the zod source of truth. */
-export function renderIrJsonSchemaV13(): Record<string, unknown> {
-  const schema = z.toJSONSchema(renderIrSchemaV13, { target: "draft-2020-12", io: "input", unrepresentable: "throw" }) as Record<string, unknown>;
-  return { ...schema, $id: "urn:aideos:schema:render:13", title: `${RENDER_IR_VERSION_13} (Render IR)` };
-}
-
 /** The canonical text of the `/13` schema file: two-space JSON with a trailing newline. */
 export function renderIrJsonSchemaV13Text(): string {
-  return `${JSON.stringify(renderIrJsonSchemaV13(), null, 2)}\n`;
+  return versionSchemaText(renderIrSchemaV13, 13, RENDER_IR_VERSION_13);
 }

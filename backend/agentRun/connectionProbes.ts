@@ -239,12 +239,12 @@ export function parseAcpConfigOptions(configOptions: unknown): { models: Connect
 export function parseClaudeAuthStatus(
   stdout: string,
   authMode: ClaudeAuthMode,
-): { loggedIn: boolean; state: ConnectionState; message: string; reportsKey: boolean } {
+): { loggedIn: boolean; state: ConnectionState; message: string } {
   let parsed: { loggedIn?: unknown; authMethod?: unknown; subscriptionType?: unknown; planTier?: unknown; apiProvider?: unknown };
   try {
     parsed = JSON.parse(stdout) as typeof parsed;
   } catch {
-    return { loggedIn: false, state: "problem", message: "Could not read Claude Code's sign-in status.", reportsKey: false };
+    return { loggedIn: false, state: "problem", message: "Could not read Claude Code's sign-in status." };
   }
   const authMethod = typeof parsed.authMethod === "string" ? parsed.authMethod : "";
   const reportsKey = authMethod === "api_key" || authMethod === "console";
@@ -253,19 +253,18 @@ export function parseClaudeAuthStatus(
       loggedIn: false,
       state: "sign_in_needed",
       message: authMode === "key" ? "API key mode is selected, but Claude reports no key sign-in." : "Sign in to Claude to continue.",
-      reportsKey: false,
     };
   }
   if (authMode === "key") {
     return reportsKey
-      ? { loggedIn: true, state: "connected", message: "Signed in with API key (paid per use).", reportsKey }
-      : { loggedIn: true, state: "problem", message: "API key mode is selected, but Claude reports a plan sign-in.", reportsKey };
+      ? { loggedIn: true, state: "connected", message: "Signed in with API key (paid per use)." }
+      : { loggedIn: true, state: "problem", message: "API key mode is selected, but Claude reports a plan sign-in." };
   }
   if (reportsKey) {
-    return { loggedIn: true, state: "connected", message: "Signed in with API key (paid per use).", reportsKey };
+    return { loggedIn: true, state: "connected", message: "Signed in with API key (paid per use)." };
   }
   const plan = typeof parsed.subscriptionType === "string" && parsed.subscriptionType ? ` (${parsed.subscriptionType})` : "";
-  return { loggedIn: true, state: "connected", message: `Signed in${plan}.`, reportsKey };
+  return { loggedIn: true, state: "connected", message: `Signed in${plan}.` };
 }
 
 /** Parses the `models` array from Claude Code's streaming-input `initialize` control response. */
