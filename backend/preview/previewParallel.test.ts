@@ -14,37 +14,14 @@ import path from "node:path";
 import test from "node:test";
 import type { Film } from "../../src/dl/schema";
 import { encodeWav } from "../pcm";
+import { loadFixtureFilm } from "../testSupport/fixtureFilms";
 import type { EmitResult } from "../renderIr/emit";
 import { extractAudioPeaks, extractAudioPeaksAsync } from "../timeline/waveform";
 import { createPreviewEngine } from "./previewEngine";
 import type { PreviewWorker, WorkerReply } from "./previewWorker";
 
-// Builds a minimal valid Film for preview engine tests.
-function sampleFilm(id: string): Film {
-  return {
-    id,
-    title: `Film ${id}`,
-    fps: 30,
-    accent: "#FF6B00",
-    canvas: {
-      nodes: [{ id: "n1", label: "Node 1", x: 0, y: 0, w: 200, h: 70 }],
-      edges: [],
-    },
-    chapters: ["Opening"],
-    shots: [
-      {
-        id: "shot-1",
-        dur: 4,
-        stage: "frame",
-        look: "all",
-        move: "cut",
-        drift: false,
-        zoom: 1,
-        blocks: [{ c: "TextReveal", text: "Hello", size: "headline" }],
-      },
-    ],
-  };
-}
+// A small valid Film for preview engine tests: the fixture film under the given id.
+const sampleFilm = (id: string): Film => ({ ...loadFixtureFilm("fixture-canvas-a"), id });
 
 // Builds a minimal EmitResult referencing one audio file on disk.
 function mockEmitResult(audioPath: string): EmitResult {
