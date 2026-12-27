@@ -70,7 +70,7 @@ function narratedFilm(): { film: Film; words: TimedWord[] } {
   writeNarration(path.join(folder, "voiceover.wav"), words, clock);
   fs.writeFileSync(path.join(folder, "voiceover_words.json"), JSON.stringify({ words }));
   for (const item of loadAudioLibrary().items.filter((one) => one.id.startsWith("test-music-"))) {
-    const beat = { bpm: 96, firstBeatSec: 0.21, strength: 5, agreement: 1, heard: [[0, item.durationSec]] };
+    const beat = { bpm: 96, firstBeatSec: 0.21, heard: [[0, item.durationSec]] };
     fs.writeFileSync(beatFilePath(item), JSON.stringify({ schema: "aideos.track-beat/1", item: item.id, sha256: item.sha256, beat }));
   }
   return { film: { ...rest, id: SLUG, chapters: ["One", "Two"], shots, voiceover: { src: `videos/${SLUG}/voiceover.wav`, volume: 1, durationSec: clock } } as Film, words };
