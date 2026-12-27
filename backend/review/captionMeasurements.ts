@@ -11,7 +11,7 @@ import path from "node:path";
 import { spawn, spawnSync } from "node:child_process";
 import { z } from "zod";
 import { headlessChromeArgs } from "../scene/chromeBinary";
-import { findChromeBinary } from "../scene/renderStill";
+import { findChromeBinary } from "../scene/chromeBinary";
 import { binaryMeasurer, binaryMeasurerAsync, nativeBinaryProblem, resolveRepoPath } from "../nativeRenderer";
 import { NATIVE_FONT_FILES, type MeasureReport, type MeasureRequest } from "../renderIr/emit";
 const FONT_DIR = path.resolve(__dirname, "fonts");
