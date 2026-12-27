@@ -9,7 +9,7 @@ import assert from "node:assert/strict";
 import { deliveryTimeline } from "../src/dl/delivery";
 import { effectGain, LAST_SECTION_TAIL_HEADROOM_SEC, lastSectionTrimFrames, mixSections, sectionEnvelope, soundtrackItem } from "../src/dl/audio/sectionMixer";
 import { keepEffectRules, normalizeFilmSoundtrack, parseFilm, type Film } from "../src/dl/schema";
-import { resolveAudio } from "./renderIr/emit";
+import { resolveAudio } from "./renderIr/emitAudio";
 import { loadAudioLibrary } from "./audioLibrary/library";
 import { scoreDefaultSoundtrack } from "./defaultSoundtrack";
 import { loadFixtureFilm, silentFilm } from "./testSupport/fixtureFilms";

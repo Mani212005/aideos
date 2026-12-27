@@ -1,7 +1,7 @@
 /**
  * File Description: Renderer-independent stage timeline with explicit motion and delivery segment transitions.
  * Inputs and outputs: film, format and compiled scene -> moving/holding spans within story/end-card segments and visible element identities.
- * Used by: design check, measured pacing, Gemini facts and pipeline verification.
+ * Used by: backend/studioChat/pictureChange.ts, design check, measured pacing, Gemini facts and pipeline verification.
  */
 import fs from "node:fs";
 import { resolveRepoAssetPath } from "./videoPackageLoader";
@@ -43,8 +43,8 @@ export function storyRanges(ranges: TimeRange[], storyEndSec: number): TimeRange
   return ranges.map(({ start, end }) => ({ start: Math.max(0, start), end: Math.min(end, storyEndSec) })).filter((r) => r.end > r.start);
 }
 
-// Compiles the SVG and camera curves the timeline measures; the Three cast contract is the design check's to validate.
-function compileStageLayer(scene: Scene): CompiledScene {
+/** Compiles the SVG and camera curves the timeline measures; the Three cast contract is the design check's to validate. */
+export function compileStageLayer(scene: Scene): CompiledScene {
   const { renderer: _renderer, cast: _cast, performances: _performances, treatment: _treatment, treatments: _treatments, treatmentResourceHash: _hash, ...layer } = scene;
   return compileScene(layer, { clockMs: 0 });
 }

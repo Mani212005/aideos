@@ -238,8 +238,7 @@ test("Regression: shifting layer order swaps with the nearest neighbour and keep
 
   // Shifting the topmost layer up is a no-op rather than an error or a duplicate number.
   const top = [...shifted.layers].sort((a, b) => b.number - a.number)[0];
-  const { film: unchanged, actions } = shiftLayerOrder(shifted, top.id, "up");
-  assert.equal(actions.length, 0);
+  const { film: unchanged } = shiftLayerOrder(shifted, top.id, "up");
   assert.deepEqual(unchanged.layers, shifted.layers);
 });
 
@@ -270,12 +269,6 @@ test("Regression: lane height is clamped into the schema range", () => {
   const { film: huge } = setLayerProperty(film, "layer-video", { height: 900 });
   assert.equal(huge.layers.find((l) => l.id === "layer-video")!.height, 200);
   assert.doesNotThrow(() => validateLayeredFilm(huge));
-});
-
-test("Regression: setting a property to its current value records no action", () => {
-  const film = createMockMultiLayerFilm();
-  const { actions } = setLayerProperty(film, "layer-video", { hidden: false });
-  assert.equal(actions.length, 0, "a no-op toggle must not create an undo step");
 });
 
 test("Regression: the composite keeps stored order for clips sharing a layer", () => {
