@@ -1,5 +1,5 @@
 /**
- * File Description: The addresses of the team: who does which job in a film, where the team waits for the owner, the owner's usual team, and the work itself: give it, watch it, answer it, stop it. They answer only the Studio on the owner's own machine.
+ * File Description: The addresses of the team: who does which job in a film, where the team waits for the owner, the owner's usual team, and the work itself: give it, watch it, answer it, stop it, take it back. They answer only the Studio on the owner's own machine.
  * Inputs and outputs: requests to /api/films/:film/team, /api/films/:film/work and /api/team/usual -> JSON with the team or the work, a stream of the work list, or a plain { error } sentence.
  * Used by: editor/vite.config.ts, backend/team/team.test.ts.
  */
@@ -84,6 +84,7 @@ const ADDRESSES: Address[] = [
     path: /^\/api\/films\/([^/]+)\/work\/([^/]+)\/answer$/,
     methods: { POST: async ({ film, id, body, runner }) => [200, { work: runner().answer(film, id, understood(answerBody, await body()).text) }] },
   },
+  { path: /^\/api\/films\/([^/]+)\/work\/([^/]+)\/undo$/, methods: { POST: ({ film, id, runner }) => [200, { work: runner().undo(film, id) }] } },
 ];
 
 /** Handles the team addresses; returns false for any other URL so the server keeps routing. */

@@ -9,7 +9,7 @@ import { readFilm } from "../pipeline/filmStore";
 import type { Work } from "./types";
 
 // When the design has to be built; a film without one shows a changed drawing at once.
-const BUILD = "If the film has design/design.json, run aideos_design_build after a change until it says PASS. If it has none, a changed drawing is in the film at once and there is nothing to build.";
+const BUILD = "If the film has design/design.json, run aideos_design_build after a change until it says PASS: what no passing build has used is taken back when you end or ask. If it has none, a changed drawing is in the film at once and there is nothing to build.";
 
 /** What each job is, and where it ends. */
 const DUTY: Record<Job, string> = {
@@ -36,6 +36,7 @@ ${DUTY[work.job]}
 HOW YOU WORK
 - You have only the aideos tools, and only for this film. Always pass filmId (or slug) "${film}".
 - Others work on the same film. The film's files are what you hand to each other, so read them first. If a file is taken by another job, do something else first.
+- Read long files in parts with aideos_find_in_file, and make small changes with aideos_change_file. Look at the result with aideos_look_at_film.
 - Do what is asked below and nothing more. Keep everything else in the film as it is.
 - If you truly cannot decide something, use aideos_ask_owner once and stop.
 - Never say that something is changed unless a tool confirmed it. Nobody exports the film but its owner.

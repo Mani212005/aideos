@@ -4,8 +4,10 @@
  * Used by: backend/agentRun/runner.ts, backend/team/teamRunner.ts.
  */
 
-/** The most agent programs at once. */
-export const MAX_AGENT_PROGRAMS = 3;
+// The most agent programs at once.
+const MAX_AGENT_PROGRAMS = 3;
+/** What somebody who waits for a place is told. */
+export const WAITING_FOR_PLACE = `Waiting for a free place, ${MAX_AGENT_PROGRAMS} are working`;
 
 let taken = 0;
 // Who waits, those that go first in front.

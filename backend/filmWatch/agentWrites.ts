@@ -1,7 +1,7 @@
 /**
  * File Description: Watches what one agent run writes into a film, tool call by tool call, so its own changes are told apart from an edit the owner makes meanwhile, and a design file that no passing build used goes back to the last state that belongs to the film.
  * Inputs and outputs: a film id and a call before and after every tool call of the run -> what the run changed step by step, whether the owner edited too, and unbuilt design files put back.
- * Used by: backend/studioChat/chat.ts.
+ * Used by: backend/studioChat/chat.ts, backend/team/teamRunner.ts.
  */
 
 import { isDrawingInFilm } from "../mcp/designTools";
@@ -98,13 +98,25 @@ export class AgentWrites {
     return takenBack;
   }
 
+  /** Somebody else's build passed: what this run had written by then is in the film now, or belongs beside it. */
+  built(): void {
+    this.pendingDesign.clear();
+    this.pendingTake = false;
+    this.goodDesign = readDesignState(this.filmId);
+  }
+
   /** At the end of the run: an edit made after the last tool call is the owner's too. */
   end(): void {
     if (readStoredFilm(this.filmId)?.rev !== this.agentRev) this.ownerEdited = true;
   }
 
-  /** Puts what the agent wrote and no build used back to the last state that belongs to the film. A painted picture stays as an unused take; the image the film shows is the pinned one again. */
-  takeUnbuiltBack(): void {
+  /** Puts what the agent wrote and no build used back to the last state that belongs to the film. A painted picture stays as an unused take; the image the film shows is the pinned one again. With `handOver` a new look and new drawings the film does not show yet stay for whoever goes on. True when something went back. */
+  takeUnbuiltBack(handOver = false): boolean {
+    if (handOver) {
+      const film = readStoredFilm(this.filmId)?.film ?? null;
+      for (const rel of this.pendingDesign.keys()) if (rel === "design/look.json" || (rel.endsWith(".svg") && !isDrawingInFilm(film, this.filmId, rel))) this.pendingDesign.delete(rel);
+    }
+    const back = this.pendingDesign.size > 0 || this.pendingTake;
     if (this.pendingDesign.size > 0) {
       restoreAgentDesignWrites(this.filmId, this.goodDesign, this.pendingDesign);
       this.pendingDesign.clear();
@@ -112,5 +124,6 @@ export class AgentWrites {
     }
     if (this.pendingTake) showPinnedTakes(this.filmId);
     this.pendingTake = false;
+    return back;
   }
 }

@@ -28,8 +28,21 @@ const workSchema = z.object({
   startedAt: z.string().optional(),
   endedAt: z.string().optional(),
   result: z.string().optional(),
+  change: z.object({
+    title: z.string(),
+    fromSec: z.number(),
+    toSec: z.number(),
+    stretches: z.array(z.object({ fromSec: z.number(), toSec: z.number() })).optional(),
+    undone: z.boolean().optional(),
+    blocked: z.array(z.string()).optional(),
+  }).optional(),
   readyToExport: z.literal(true).optional(),
 });
+
+/** The folder with the copies that take a piece of work back. */
+export function copiesOf(folder: string, workId: string): string {
+  return path.join(folder, "team", workId);
+}
 
 /** Whether a piece of work still has something to come. */
 export function isUnfinished(work: Work): boolean {
@@ -47,6 +60,8 @@ export function loadWork(folder: string, now: string): Work[] {
   }
   const parsed = z.array(workSchema).safeParse(saved);
   if (!parsed.success) return [];
+  const copies = path.join(folder, "team"), ids = new Set(parsed.data.map((work) => work.id));
+  if (fs.existsSync(copies)) for (const id of fs.readdirSync(copies)) if (!ids.has(id)) fs.rmSync(path.join(copies, id), { recursive: true, force: true });
   return parsed.data.map((work) => (isUnfinished(work) ? { ...withoutNow(work), state: "stopped", endedAt: now, result: "The Studio was closed while this was not finished. What is in the film stays." } : work));
 }
 
