@@ -11,6 +11,7 @@
  * Used by: backend/renderIr/emit.ts (the device of a text card or an inset panel).
  */
 
+import { escapeXmlAttr, escapeXmlText } from "../../src/dl/scene/svgDocument";
 import { EXPO } from "../../src/dl/motion";
 import { linearKeyframes } from "./irValues";
 import type { Keyframe } from "./schema";
@@ -40,16 +41,6 @@ export interface AttentionArcsElementTrack {
   keyframes: Keyframe[];
 }
 
-/** Escapes text for an SVG text node. */
-function escapeText(text: string): string {
-  return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-}
-
-/** Escapes a value for a double-quoted SVG attribute. */
-function escapeAttr(value: string): string {
-  return escapeText(value).replace(/"/g, "&quot;");
-}
-
 /** The length of a cubic bezier, by fine sampling (the dash is cut to it, so it must match the arc Chrome measures). */
 function cubicLength(p0: [number, number], p1: [number, number], p2: [number, number], p3: [number, number]): number {
   const at = (t: number): [number, number] => {
@@ -76,7 +67,7 @@ function cubicLength(p0: [number, number], p1: [number, number], p2: [number, nu
 export function attentionArcsAsset(block: AttentionArcsBlock, colours: AttentionArcsColours, sweep: (f: number) => number, from: number, to: number, viewport: { x: number; y: number; w: number; h: number }): { svg: string; elementIds: string[]; tracks: AttentionArcsElementTrack[] } {
   const step = ATTENTION_ARCS_WIDTH / (block.tokens.length + 1);
   const at = (i: number) => step * (i + 1);
-  const font = escapeAttr(colours.font);
+  const font = escapeXmlAttr(colours.font);
   const tracks: AttentionArcsElementTrack[] = [];
   const arcs = block.links.map((target, i) => {
     // Strongest link first, so opacity encodes rank without a colour ramp.
@@ -92,7 +83,7 @@ export function attentionArcsAsset(block: AttentionArcsBlock, colours: Attention
     return `<path id="${id}" d="M${x1} ${top} C${x1} ${drop}, ${x2} ${drop}, ${x2} ${top}" fill="none" stroke="${i === 0 ? colours.accent : colours.ruleStrong}" stroke-width="${i === 0 ? 2 : 1.2}" opacity="${weight}" stroke-dasharray="${length} ${length + 16}" stroke-dashoffset="${length}"/>`;
   });
   const tokens = block.tokens.map((token, i) =>
-    `<text id="arc-token-${i}" x="${at(i)}" y="${BASELINE - 14}" font-family="${font}" font-size="16" text-anchor="middle" fill="${i === block.focus ? colours.accent : colours.muted}">${escapeText(token)}</text>`);
+    `<text id="arc-token-${i}" x="${at(i)}" y="${BASELINE - 14}" font-family="${font}" font-size="16" text-anchor="middle" fill="${i === block.focus ? colours.accent : colours.muted}">${escapeXmlText(token)}</text>`);
   const parts = [
     `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${ATTENTION_ARCS_WIDTH} ${ATTENTION_ARCS_HEIGHT}">`,
     `<defs><clipPath id="arc-viewport"><rect x="${viewport.x}" y="${viewport.y}" width="${viewport.w}" height="${viewport.h}"/></clipPath></defs>`,
