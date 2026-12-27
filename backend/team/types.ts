@@ -38,6 +38,20 @@ export type WorkChange = Omit<ChatChange, "afterRev"> & {
   blocked?: string[];
 };
 
+/** What stands between a new script and the rest of the work. */
+export interface ScriptStop {
+  /** The mark of the words the owner reads. Their yes carries it back, so it never counts for other words. */
+  rev: string;
+  /** What the owner does before the yes: have a computer voice made, record the lines themselves, or nothing. */
+  needs: "voice" | "recording" | "nothing";
+  /** The film has a design: only its voice may be made anew, never its scenes, because that would replace the design. */
+  hasDesign: boolean;
+  /** The voice of the film says these words already. */
+  spoken: boolean;
+  /** The lines the owner's own recording still lacks. */
+  lines?: string[];
+}
+
 /** One piece of work somebody of the team has. */
 export interface Work {
   id: string;
@@ -54,6 +68,8 @@ export interface Work {
   alternatives?: AgentAlternative[];
   /** What it asks the owner, while it needs them. */
   question?: string;
+  /** Set with the question after a script. A plain yes then is answer { done: true, scriptRev: script.rev }. */
+  script?: ScriptStop;
   sceneId?: string;
   startedAt?: string;
   endedAt?: string;

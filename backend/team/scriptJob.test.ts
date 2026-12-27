@@ -1,5 +1,5 @@
 /**
- * File Description: Tests for the words of a film in the hands of its team: a film nobody has spoken yet gets a new script that goes back with one press and never runs over what the owner wrote; a film with a voice gets offers in the chat and nothing else. Real tools over HTTP, a stand-in maker.
+ * File Description: Tests for the words of a film in the hands of its team: a film nobody has spoken yet gets a new script that goes back with one press and never runs over what the owner wrote; a film with a voice gets offers in the chat and nothing else; and the team goes on only when the owner said yes to exactly these words and the right voice says them. Real tools over HTTP, a stand-in maker.
  * Inputs and outputs: script jobs on small films with and without a voice -> assertions on script.md, the chat, the work list and the answers.
  * Used by: npm test (backend/**\/*.test.ts glob).
  */
@@ -16,7 +16,7 @@ import { voiceWav } from "../testSupport/designedFilm";
 import { teamDesk } from "../testSupport/teamDesk";
 
 // The words as a tagged script, one scene for each line.
-const scriptOf = (...lines: string[]) => lines.map((line, i) => `## Scene ${i + 1}\n\n[NARRATION]\n${line}\n`).join("\n");
+const scriptOf = (...lines: string[]) => lines.map((line, i) => `## Scene ${i + 1}\n\n[NARRATION]\n${line}\n`).join("\n").trim();
 
 // Gives a film the computer voice that says what its scenes say.
 function speak(film: string, folder: string): string[] {
@@ -35,7 +35,19 @@ function speak(film: string, folder: string): string[] {
   return lines;
 }
 
-test("a film without a voice: the script job writes the words, never over the owner's, and they go back with one press", async (t) => {
+// The desk, with a way for a Lead to give the script and end its turn.
+async function desk(t: test.TestContext, film: string) {
+  const team = await teamDesk(t, film);
+  const giveScript = async (lead: Awaited<ReturnType<typeof team.give>>) => {
+    const { id } = await team.runner.give(lead.work.id, "script", "the words");
+    lead.turn.end("Given.");
+    await team.until((all) => all.some((one) => one.id === id && one.state === "working"));
+    return team.turns.find(({ mcpUrl }) => mcpUrl.endsWith(id))!;
+  };
+  return { ...team, giveScript };
+}
+
+test("a film without a voice: the script job writes the words, never over the owner's", async (t) => {
   const filmId = "words-new", { folder, give, until, post } = await teamDesk(t, filmId);
   const file = path.join(folder, "script.md"), first = scriptOf("The sea is calm.", "The light is on.");
   fs.writeFileSync(file, first);
@@ -58,28 +70,37 @@ test("a film without a voice: the script job writes the words, never over the ow
   fs.writeFileSync(file, owners);
   const refused = await write("Something else.");
   assert.deepEqual([refused.isError, /owner changed the script/.test(refused.text), read()], [true, true, owners]);
-  fs.writeFileSync(file, owners.replace("Two lights.", "One light."));
   turn.end("Shorter now.");
   const done = (await until((all) => all[1].state === "done"))[1];
-  assert.equal(done.change?.title, "The script");
-  assert.equal((await post(`work/${work.id}/undo`)).status, 200);
-  assert.equal(read(), first);
+  assert.deepEqual([done.change?.title, done.change?.blocked], ["The script", ["the script"]]);
+  assert.match((await post(`work/${work.id}/undo`)).body.error, /Nothing was taken back[^]*the script/);
+  assert.equal(read(), owners);
 });
 
-test("Undo of a script the owner changed since takes nothing back and names the script", async (t) => {
+test("a script goes back with one press, and not when the owner changed it since", async (t) => {
   const filmId = "words-owner", { folder, give, until, post } = await teamDesk(t, filmId);
+  const file = path.join(folder, "script.md"), before = scriptOf("The sea."), owners = scriptOf("A wild sea.");
+  fs.writeFileSync(file, before);
+  const first = await give("script", "longer");
+  await first.call("aideos_find_in_file", { filmId, path: "script.md" });
+  assert.equal((await first.call("aideos_write_script", { filmId, content: scriptOf("The sea is wide.") })).isError, false);
+  first.turn.end("Written.");
+  await until((all) => all[0].state === "done");
+  assert.equal((await post(`work/${first.work.id}/undo`)).status, 200);
+  assert.equal(fs.readFileSync(file, "utf8"), before);
+
+  fs.rmSync(file);
   const { work, turn, call } = await give("script", "write it");
   assert.match((await call("aideos_write_script", { filmId, content: scriptOf("A calm sea.") })).text, /Written: 1 spoken line\./, "without a script there is nothing to read first");
   turn.end("Written.");
-  await until((all) => all[0].state === "done");
-  const file = path.join(folder, "script.md"), owners = scriptOf("A wild sea.");
+  await until((all) => all[1].state === "done");
   fs.writeFileSync(file, owners);
   assert.match((await post(`work/${work.id}/undo`)).body.error, /Nothing was taken back[^]*the script/);
   assert.equal(fs.readFileSync(file, "utf8"), owners);
 });
 
 test("a film with a voice: its words are only offered in the chat, and the film stays as it is until the owner decides", async (t) => {
-  const filmId = "words-spoken", { folder, give, until, runner, turns } = await teamDesk(t, filmId);
+  const filmId = "words-spoken", { folder, give, giveScript, until } = await desk(t, filmId);
   const [line] = speak(filmId, folder);
   const { rev } = readStoredFilm(filmId)!, script = fs.readFileSync(path.join(folder, "script.md"), "utf8");
   const { work, turn, call } = await give("script", "clearer");
@@ -98,11 +119,60 @@ test("a film with a voice: its words are only offered in the chat, and the film 
   leaveLine(filmId, messages[0].id);
   assert.equal(viewChat(filmId).messages[0].spoken?.state, "left", "the chat's own button decides");
 
-  // The Lead's question says where the new words wait.
-  const lead = await give(undefined, "clearer");
-  const { id } = await runner.give(lead.work.id, "script", "say it better");
-  lead.turn.end("Given.");
-  await until((all) => all.some((one) => one.id === id && one.state === "working"));
-  turns.find(({ mcpUrl }) => mcpUrl.endsWith(id))!.end("Offered.");
-  assert.match((await until((all) => all[1].state === "needs_you"))[1].question!, /New words wait in the chat/);
+  // The Lead stops after the script, and says that the film is spoken already.
+  const lead = await give(undefined, "clearer"), job = await giveScript(lead);
+  job.end("Offered.");
+  const [, asks] = await until((all) => all[1].state === "needs_you");
+  assert.match(asks.question!, /New words wait in the chat/);
+  assert.deepEqual([asks.script?.needs, asks.script?.spoken, asks.script?.hasDesign], ["nothing", true, true]);
+});
+
+test("after the script the yes belongs to the words the owner read, and counts only when the voice says them", async (t) => {
+  const filmId = "words-yes", { folder, give, giveScript, until, post, turns } = await desk(t, filmId);
+  const stored = readStoredFilm(filmId)!, lines = stored.film.shots.map((shot) => shot.scriptText!);
+  const lead = await give(undefined, "write it"), job = await giveScript(lead);
+  await job.call("aideos_write_script", { filmId, content: scriptOf(...lines) });
+  job.end("Written.");
+  const asked = async () => (await until((all) => all[0].state === "needs_you"))[0];
+  const yes = (scriptRev?: string) => post(`work/${lead.work.id}/answer`, { done: true, scriptRev });
+  const first = (await asked()).script!;
+  assert.deepEqual([first.needs, first.spoken], ["voice", false]);
+  assert.match((await yes(first.rev)).body.error, /no voice for these words yet/);
+
+  // Something said in words is no yes: the Lead may change the script, not go on.
+  await post(`work/${lead.work.id}/answer`, { text: "Why so short?" });
+  await until((all) => all[0].state === "working");
+  assert.match((await turns[2].call("aideos_give_job", { filmId, job: "pictures", what: "draw" })).text, /says yes to it with a button/);
+  turns[2].end("Because it is a short film.");
+  assert.deepEqual([(await asked()).script, (await asked()).result], [first, "Because it is a short film."]);
+
+  // The page made the voice, but the words are other ones now.
+  speak(filmId, folder);
+  const file = path.join(folder, "script.md");
+  fs.writeFileSync(file, scriptOf("Other words.", ...lines.slice(1)));
+  const refused = await yes(first.rev);
+  assert.deepEqual([refused.status, /changed since you read them/.test(refused.body.error)], [409, true]);
+  const second = (await until((all) => all[0].script?.rev !== first.rev))[0].script!;
+  assert.deepEqual([second.needs, second.spoken], ["voice", false], "the question comes again as things stand");
+  fs.writeFileSync(file, scriptOf(...lines));
+  assert.equal((await yes(first.rev)).status, 200);
+  await until((all) => all[0].state === "working");
+  assert.match(turns[3].prompt, /says yes/);
+  assert.equal((await turns[3].call("aideos_give_job", { filmId, job: "pictures", what: "draw" })).isError, false);
+});
+
+test("a film for the owner's own voice asks for the lines to record, also when the owner wants no stop", async (t) => {
+  const filmId = "words-own", { folder, store, give, giveScript, until, post } = await desk(t, filmId);
+  const stored = readStoredFilm(filmId)!;
+  writeFilm(filmId, { ...stored.film, scene: undefined, production: { ...stored.film.production, narrator: "owner" } }, { owner: true, baseRev: stored.rev });
+  await store.save(filmId, { stops: { afterScript: false, beforeExport: true } });
+  const lead = await give(undefined, "write it"), job = await giveScript(lead);
+  await job.call("aideos_write_script", { filmId, content: scriptOf("I say this.", "And this.") });
+  job.end("Written.");
+  const [asks] = await until((all) => all[0].state === "needs_you");
+  assert.match(asks.question!, /please record these lines/);
+  assert.deepEqual([asks.script!.needs, asks.script!.lines, asks.script!.hasDesign], ["recording", ["I say this.", "And this."], false]);
+  speak(filmId, folder);
+  fs.writeFileSync(path.join(folder, "script.md"), scriptOf("I say this.", "And this."));
+  assert.match((await post(`work/${lead.work.id}/answer`, { done: true, scriptRev: asks.script!.rev })).body.error, /recording does not say all/, "a computer voice is no answer");
 });
