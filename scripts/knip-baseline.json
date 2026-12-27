@@ -4,7 +4,7 @@
   "counts": {
     "export": 511,
     "file": 1,
-    "type": 226
+    "type": 218
   },
   "findings": [
     "export:backend/agentRun/acpPolicy.ts:isAideosToolRequest",
@@ -525,7 +525,6 @@
     "type:backend/aideosConfig.ts:AgentModel",
     "type:backend/allCheck/best.ts:RepoBaseline",
     "type:backend/allCheck/preflight.ts:ProcResult",
-    "type:backend/allCheck/round.ts:RoundRequest",
     "type:backend/assets/master.ts:ColorConversion",
     "type:backend/assets/rightsGate.ts:RightsRefusalKind",
     "type:backend/audio.ts:UtteranceInfo",
@@ -638,7 +637,6 @@
     "type:backend/pcm.ts:AssembledChunk",
     "type:backend/pipeline/runMachine.ts:RunOwner",
     "type:backend/pipeline/types.ts:StageStatus",
-    "type:backend/preview/previewEngine.ts:PreviewCaptionCard",
     "type:backend/preview/voiceBoothRoutes.ts:VoiceBoothAligner",
     "type:backend/preview/voiceBoothRoutes.ts:VoiceBoothCaptionStatus",
     "type:backend/preview/voiceBoothRoutes.ts:VoiceBoothCleanup",
@@ -664,8 +662,6 @@
     "type:backend/renderIr/emitCards.ts:ProgressBarBlock",
     "type:backend/renderIr/emitClipLanes.ts:MountedSpan",
     "type:backend/renderIr/emitMath.ts:MathSegment",
-    "type:backend/renderIr/emitNodeGraph.ts:CanvasLineMetrics",
-    "type:backend/renderIr/emitNodeGraph.ts:CanvasRun",
     "type:backend/renderIr/emitSerifFlow.ts:FlowPiece",
     "type:backend/renderIr/emitSerifFlow.ts:FlowWord",
     "type:backend/renderIr/mesh.ts:MeshPartKind",
@@ -719,10 +715,6 @@
     "type:backend/voiceSynthesis.ts:PcmAudio",
     "type:editor/src/components/ClipInspector.tsx:CaptionWordEditorProps",
     "type:editor/src/components/TimelineEditor.tsx:TimelineTool",
-    "type:editor/src/components/cinema/CinemaShotInspector.tsx:BrowserCinemaAudioCue",
-    "type:editor/src/components/cinema/CinemaShotInspector.tsx:BrowserCinemaCaption",
-    "type:editor/src/components/cinema/CinemaShotInspector.tsx:BrowserCinemaCue",
-    "type:editor/src/components/cinema/CinemaShotInspector.tsx:BrowserCinemaShotManifest",
     "type:editor/src/components/ui/Button.tsx:ButtonSize",
     "type:editor/src/components/ui/Button.tsx:ButtonTone",
     "type:editor/src/components/ui/Tabs.tsx:SegmentedTabItem",

@@ -64,7 +64,8 @@ import {
 import { assertFilmFinished, assertFilmsFinished, ExportGateError, formatGateReport } from "../exportGate";
 import { findClosingAsk } from "../exportGate/cta";
 import { withFootage } from "../../src/dl/footageWiring";
-import { renderCinemaOutput, verifyCinemaOutput, analyseAudio, contactSheet, describeVideo, FORMAT_SIZES } from "./render";
+import { renderCinemaOutput, verifyCinemaOutput, analyseAudio, contactSheet, describeVideo } from "./render";
+import { CAPTION_FRAMES } from "../../src/dl/captionPlacement";
 import { writeDescriptionCredits } from "../masterAudio";
 import { assertVideoDeliverable } from "../deliveryGround";
 import { resolveChannelDefaults } from "../channels/store";
@@ -490,7 +491,7 @@ export async function runProduction(
       const reviewDir = path.join(pkgDir, "review");
       await fsp.mkdir(reviewDir, { recursive: true });
       for (const { output, film, storySec } of outputs) {
-        const spec = FORMAT_SIZES[output.format];
+        const spec = CAPTION_FRAMES[output.format];
         if (output.width !== spec.width || output.height !== spec.height) {
           warnings.push(`${output.format} rendered at ${output.width}x${output.height}, expected ${spec.width}x${spec.height}`);
         }
