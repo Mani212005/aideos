@@ -81,7 +81,6 @@ export function compileScene(scene: Scene, options: CompileOptions = {}): Compil
   const pinnedClock = typeof options.clockMs === "number";
   const startTime = pinnedClock ? options.clockMs! : Date.now();
 
-  // Semantic Validation
   const validation = validateScene(scene);
   if (!validation.isValid) {
     const errMessages = validation.errors.map((e) => `[Rule ${e.rule}] ${e.message}`).join("; ");
