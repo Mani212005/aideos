@@ -58,6 +58,8 @@ import { usePreviewController } from "./preview/previewController";
  */
 const bundledFilmIds: string[] = [PLACEHOLDER_FILM.id];
 
+/** What the Words page puts into the chat once the scenes are built. */
+const DESIGN_REQUEST = "The scenes are built. Please design them.";
 /** Remembers whether the owner hid the chat panel. */
 const CHAT_HIDDEN_KEY = "aideos_chat_hidden";
 /** How long film updates still count as the agent's after its message ended: they arrive on their own stream (ms). */
@@ -302,6 +304,8 @@ function Studio({ stage, setStage }: { stage: View | null; setStage: (view: View
   const [pointing, setPointing] = useState(false);
   const [point, setPoint] = useState<{ x: number; y: number } | null>(null);
   const clearPoint = useCallback(() => setPoint(null), []);
+  // Words another page of the Studio puts into the chat's field; the owner still sends them.
+  const [readyWords, setReadyWords] = useState<string | null>(null);
   // A spot belongs to the picture it was chosen in.
   useEffect(() => clearPoint(), [currentFrame, format, film.id, clearPoint]);
   useEffect(() => {
@@ -511,7 +515,9 @@ function Studio({ stage, setStage }: { stage: View | null; setStage: (view: View
                 ) : (
                   <>
                     {stage === "script" && (
-                      <ScriptStage film={film} commit={commit} notify={notify} onGoToCut={() => setStage("cut")} />
+                      <ScriptStage film={film} commit={commit} notify={notify} onGoToCut={() => setStage("cut")}
+                        designer={status?.chatAgent ? name : null}
+                        onAskForDesign={() => { setReadyWords(DESIGN_REQUEST); showChat(true); }} />
                     )}
                     {stage === "look" && (
                       <LookStage
@@ -597,6 +603,8 @@ function Studio({ stage, setStage }: { stage: View | null; setStage: (view: View
                   pointing,
                   onPointingChange: startPointing,
                   onPointClear: clearPoint,
+                  readyWords,
+                  onReadyWordsTaken: () => setReadyWords(null),
                 }}
                 onSee={lookAt}
                 onRecord={openBooth}

@@ -80,10 +80,10 @@ function deliveryItems(film: Film, format: "long" | "reel"): FixItem[] {
   const sound = gaps.filter((g) => g.requirement !== "end-card").map((g) => g.requirement);
   if (sound.length > 0) {
     const text = sound.length === 2 ? "No music or sound effects." : sound[0] === "music" ? "No music." : "No sound effects.";
-    items.push({ id: "sound", text, blocks: true, detail: `aideos design build ${film.id}` });
+    items.push({ id: "sound", text, blocks: true, go: { target: "cut", label: "Cut" } });
   }
   if (gaps.some((g) => g.requirement === "end-card"))
-    items.push({ id: "end-card", text: "No end card.", blocks: true, detail: "aideos.config.json" });
+    items.push({ id: "end-card", text: "No end card. Every film ends with one, and it is switched off in the settings of this aideos.", blocks: true });
   return items;
 }
 
@@ -185,9 +185,6 @@ export function CheckStage({ film, renderFilm, format, durationInFrames, validat
           )}
           <span className="ml-auto font-mono text-xs text-ink-soft">{format === "long" ? "16:9" : "9:16"}</span>
         </div>
-        {view && (view.state === "draft" || view.state === "old") ? (
-          <p className="font-mono text-xs text-ink-soft">aideos all-check {film.id}</p>
-        ) : null}
 
         <div className="grid grid-cols-1 items-start gap-3 lg:grid-cols-2">
           <Panel>

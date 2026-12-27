@@ -64,7 +64,7 @@ export function ReelPanel({ filmId, onClose, onPreviewStart }: { filmId: string;
     }
   }, [filmId]);
 
-  // Rebuilds through the same inline backend reel delivery used by the CLI.
+  // Builds the reel; a cut that is missing or does not pass is written first by the agent the Studio runs.
   async function rebuild(): Promise<void> {
     setBusy(true);
     setPreviewing(false);
@@ -97,6 +97,7 @@ export function ReelPanel({ filmId, onClose, onPreviewStart }: { filmId: string;
   const errors = data?.status?.errors ?? [];
   const designFindings = data?.status?.findings ?? [];
   const report = data?.report;
+  const needsCut = Boolean(data && !data.identity && !report?.ok);
 
   return (
     <aside aria-label="Reel controls" className="absolute inset-y-0 right-0 z-[80] flex w-80 max-w-[calc(100vw-3rem)] shrink-0 flex-col border-l border-line bg-paper text-ink xl:static">
@@ -125,7 +126,7 @@ export function ReelPanel({ filmId, onClose, onPreviewStart }: { filmId: string;
             </div>
             {!data.writable ? <p className="text-xs leading-relaxed text-ink-mute">Example films are read-only. Copy this film into your videos folder to rebuild its reel.</p> : null}
             {data.status?.state === "passed" ? <p className="text-xs leading-relaxed text-ink-mute">Last build passed{data.status.at ? ` · ${new Date(data.status.at).toLocaleString()}` : ""}.</p> : null}
-            {busy ? <p role="status" className="text-xs leading-relaxed text-ink-mute">Checking the cut, synthesizing narration and rebuilding the reel.</p> : null}
+            {busy ? <p role="status" className="text-xs leading-relaxed text-ink-mute">{needsCut ? "The shorter words are being written, then the reel is spoken and built. This can take several minutes." : "Checking the cut, speaking it and building the reel."}</p> : null}
           </section>
 
           {previewing && preview && timeline ? <section aria-label="Reel format preview" className="space-y-2">
@@ -146,7 +147,7 @@ export function ReelPanel({ filmId, onClose, onPreviewStart }: { filmId: string;
 
           <section aria-label="Reel cut" className="space-y-2">
             <h3 className="text-xs font-semibold">Shot cut and condensed narration</h3>
-            {data.identity ? <p className="text-xs leading-relaxed text-ink-mute">This film fits the cap, so its reel keeps the full narration and every shot.</p> : !data.cut ? <p className="text-xs leading-relaxed text-ink-mute">No reel cut is available yet. Rebuild uses the saved cut and reports what needs attention.</p> : <ol className="space-y-2">
+            {data.identity ? <p className="text-xs leading-relaxed text-ink-mute">This film fits the cap, so its reel keeps the full narration and every shot.</p> : !data.cut ? <p className="text-xs leading-relaxed text-ink-mute">This film is longer than a reel can be. Rebuild has a shorter version written for you by the subscription you connected, then builds the reel.</p> : <ol className="space-y-2">
               {data.cut.shots.map((entry, index) => "drop" in entry ? <li key={entry.id} className="border border-line bg-sunken p-2 text-xs">
                 <div className="flex items-center justify-between gap-2"><span className="font-mono font-semibold">{index + 1}. {entry.id}</span><Badge tone="quiet">Dropped</Badge></div>
                 <p className="mt-1 text-ink-mute">{entry.reason}</p>

@@ -550,13 +550,7 @@ function setupApiMiddlewares(server: { middlewares: any; httpServer?: { address(
           sendJson(res, 403, { error: 'Example films are read-only. Open a film in your videos folder to rebuild its reel.' });
           return;
         }
-        void deliverReel(slug, { mode: 'inline' }).then((outcome) => {
-          if (outcome.status === 'needs_reel_cut') {
-            sendJson(res, 422, { error: `${outcome.note}\n${outcome.nextSteps.join('\n')}` });
-            return;
-          }
-          respond();
-        }).catch((error) => sendJson(res, 422, { error: error instanceof Error ? error.message : String(error) }));
+        void deliverReel(slug).then(respond).catch((error) => sendJson(res, 422, { error: error instanceof Error ? error.message : String(error) }));
       }
       return;
     }

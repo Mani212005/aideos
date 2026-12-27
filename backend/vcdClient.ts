@@ -51,6 +51,8 @@ export interface VcdServiceStatus {
   voiceId: string | null;
   voiceName: string | null;
   message: string | null;
+  /** Why it cannot speak, for a surface with its own words; null when it can. */
+  problem: VcdErrorCode | null;
 }
 
 /** Injectable I/O for deterministic tests without network traffic or real sleeps. */
@@ -105,7 +107,7 @@ const SHORT_REQUEST_TIMEOUT_MS = 5_000;
 /** Per-request cap for submit, poll and audio download; the operation deadline can only make it shorter. */
 const LONG_REQUEST_TIMEOUT_MS = 60_000;
 const LINE_TIMEOUT_HINT = ` On a busy machine raise ${VCD_LINE_TIMEOUT_ENV} (seconds, default ${DEFAULT_VCD_LINE_TIMEOUT_MS / 1000}).`;
-const VCD_START_HINT = "Start the local voice service with `vcd serve` on 127.0.0.1:8740 (or open an SSH tunnel to the Linux voice service on that port). My voice is the voice of choice; do not switch to another voice without the captain's word.";
+const VCD_START_HINT = "Start the local voice service (`vcd serve`) and try again. Another voice speaks this film only when its owner chooses one.";
 
 // Resolves the per-line synthesis limit in ms from AIDEOS_VCD_LINE_TIMEOUT_SECONDS: unset or blank means the 5 minute default, a bad value throws.
 export function resolveVcdLineTimeoutMs(env: NodeJS.ProcessEnv = environment): number {
@@ -310,14 +312,14 @@ async function resolveWithin(
     const known = voices.length > 0 ? ` Enrolled voice(s): ${describeVoices(voices)}.` : "";
     throw new VcdUnavailableError(
       "voice_not_found",
-      `Configured voice "${configured}" is not enrolled in the local voice service at ${baseUrl}.${known} Set voiceClone.voiceId in aideos.config.json (or AIDEOS_VCD_VOICE_ID). Do not switch to another voice without the captain's word.`,
+      `Configured voice "${configured}" is not enrolled in the local voice service at ${baseUrl}.${known} Set voiceClone.voiceId in aideos.config.json (or AIDEOS_VCD_VOICE_ID). Another voice speaks this film only when its owner chooses one.`,
     );
   }
 
   if (voices.length === 0) {
     throw new VcdUnavailableError(
       "no_voice_enrolled",
-      `Local voice service at ${baseUrl} is running, but no voice is enrolled yet. Enroll your own voice with POST /v1/consents and POST /v1/voices, or ask the captain before using another voice.`,
+      `Local voice service at ${baseUrl} is running, but no voice is enrolled yet. Enroll your own voice with POST /v1/consents and POST /v1/voices. Another voice speaks this film only when its owner chooses one.`,
     );
   }
 
@@ -346,6 +348,7 @@ export async function probeVcdService(
       voiceId: resolved.voiceId,
       voiceName: resolved.voiceName,
       message: null,
+      problem: null,
     };
   } catch (err) {
     return {
@@ -354,6 +357,7 @@ export async function probeVcdService(
       voiceId: options.voiceId?.trim() || null,
       voiceName: null,
       message: err instanceof Error ? err.message : String(err),
+      problem: err instanceof VcdUnavailableError ? err.code : "bad_response",
     };
   }
 }
@@ -414,7 +418,7 @@ export async function synthesizeWithVcd(
     if (submitRes.status === 404) {
       throw new VcdUnavailableError(
         "voice_not_found",
-        `Voice "${voiceId}" was not found in the local voice service at ${baseUrl}. Check voiceClone.voiceId in aideos.config.json (or AIDEOS_VCD_VOICE_ID) and enroll your voice. Do not switch to another voice without the captain's word.`,
+        `Voice "${voiceId}" was not found in the local voice service at ${baseUrl}. Check voiceClone.voiceId in aideos.config.json (or AIDEOS_VCD_VOICE_ID) and enroll your voice. Another voice speaks this film only when its owner chooses one.`,
       );
     }
 

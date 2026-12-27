@@ -22,6 +22,7 @@ import { ProductionError } from "../pipeline/types";
 import { parseModelJson } from "../modelReply";
 
 export interface ReelWriterOptions {
+  /** Who writes a cut that is missing or does not pass. Without it the agent the Studio runs does. */
   mode?: ReelDeliveryMode;
   llmCaller?: DesignLlmCaller | null;
   synthesize?: LineSynthesizer;
@@ -52,7 +53,7 @@ export async function deliverReel(slug: string, opts: ReelWriterOptions = {}): P
     try { return { status: "passed", film: await buildReel(slug, opts) }; }
     catch (error) { failure = error instanceof Error ? error.message : String(error); }
   }
-  const mode = opts.mode ?? "inline";
+  const mode = opts.mode ?? "agent";
   const caller = mode === "server" ? (opts.llmCaller === undefined ? generationCallerOrNull(slug) : opts.llmCaller) : null;
   if (mode === "server" && opts.llmCaller === null) throw new ProductionError("reel", "server reel writer is disabled");
   if (caller) {
@@ -76,7 +77,7 @@ export async function deliverReel(slug: string, opts: ReelWriterOptions = {}): P
       const dispatch = await dispatchTask({ eventType: "reel_cut", filmId: slug, filmTitle: long.title,
         customInstruction: `Read ${briefFile}. Write only reel/cut.json, then run aideos reel check ${slug}. Keep voice, speed, picture and caption placement. Do not record captain approval. Attempt ${attempt}/3.\nFix these failures:\n${failure}`,
       });
-      if (!reachedAgent(dispatch.channels)) throw new ProductionError("reel", "agent reel mode requires a connected coding agent");
+      if (!reachedAgent(dispatch.channels)) throw new ProductionError("reel", "Nobody is connected who could write the reel cut. Connect a subscription in the Studio, then try again.");
       opts.onProgress?.(`reel task delivered (${dispatch.channels.join(", ")}); waiting for cut.json`);
       const deadline = Date.now() + (opts.agentTimeoutMs ?? 20 * 60 * 1000);
       let received = false;
@@ -89,6 +90,7 @@ export async function deliverReel(slug: string, opts: ReelWriterOptions = {}): P
           try { JSON.parse(fs.readFileSync(cutFile, "utf8")); received = true; break; }
           catch { /* A write still in progress is not an agent's finished answer. */ }
         }
+        if (task?.status === "completed") throw new ProductionError("reel", "the agent ended without writing a reel cut");
         await new Promise((resolve) => setTimeout(resolve, opts.pollMs ?? 5000));
       }
       if (!received) throw new ProductionError("reel", "connected agent did not deliver a reel cut before the deadline");

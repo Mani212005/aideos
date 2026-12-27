@@ -29,6 +29,7 @@ import {
   StickyNote,
 } from "lucide-react";
 import type { Film } from "../../../src/dl/schema";
+import type { VcdErrorCode } from "../../../backend/vcdClient";
 import { Button, Skeleton, SkeletonRows } from "./ui";
 import { useStudioReadOnly } from "../state/studioAccess";
 import { useFilmSave } from "../state/FilmSaveContext";
@@ -43,6 +44,10 @@ interface ScriptEditorProps {
   film: Film;
   onUpdateFilm: (film: Film) => void;
   onNavigateToVideo?: () => void;
+  /** Who would design the scenes; null when nobody is connected. */
+  designer: string | null;
+  /** Opens the chat with the request ready to send. */
+  onAskForDesign: () => void;
 }
 
 const DEFAULT_VOICE_ID = "vcd-my-voice";
@@ -179,6 +184,20 @@ interface VoiceServiceStatus {
   voiceId: string | null;
   voiceName: string | null;
   message: string | null;
+  problem: VcdErrorCode | null;
+}
+
+/** Why the owner's own voice cannot speak, in words for the owner. */
+function voiceTrouble(problem: VcdErrorCode | null): string {
+  switch (problem) {
+    case "unreachable":
+    case "timeout":
+      return "The program that speaks with your own voice is not running on this computer. Lines that are recorded stay as they are.";
+    case "no_voice_enrolled":
+      return "Your own voice is not set up on this computer yet.";
+    default:
+      return "Your own voice is not set up correctly on this computer.";
+  }
 }
 
 /** The server's view of the narration: the change list plus which lines already have a recording. */
@@ -300,6 +319,8 @@ export function ScriptEditor({
   film,
   onUpdateFilm,
   onNavigateToVideo,
+  designer,
+  onAskForDesign,
 }: ScriptEditorProps) {
   const readOnly = useStudioReadOnly();
   const saveFilm = useFilmSave();
@@ -318,10 +339,14 @@ export function ScriptEditor({
   const [buildingScenes, setBuildingScenes] = useState<boolean>(false);
   const [selectedVoice, setSelectedVoice] = useState<string>(film.voiceover?.voice || DEFAULT_VOICE_ID);
   const userPickedVoiceRef = useRef<boolean>(false);
+  const voiceList = useRef<HTMLSelectElement>(null);
+  const [tryingVoice, setTryingVoice] = useState<boolean>(false);
   const [audioUrl, setAudioUrl] = useState<string | null>(null);
   const [statusMsg, setStatusMsg] = useState<{
     type: "success" | "error" | "info";
     text: string;
+    /** Offers to have the new scenes designed. */
+    design?: boolean;
   } | null>(null);
   /** Why the server asks first: the film is spoken by the owner's own recording. */
   const [askToReplace, setAskToReplace] = useState<string | null>(null);
@@ -636,8 +661,8 @@ export function ScriptEditor({
       setStatusMsg({
         type: "success",
         text: `The scenes are built (${data.shots.length}).`,
+        design: true,
       });
-      setTimeout(() => setStatusMsg(null), 6000);
     } catch (err: any) {
       setStatusMsg({
         type: "error",
@@ -646,6 +671,19 @@ export function ScriptEditor({
     } finally {
       setBuildingScenes(false);
     }
+  };
+
+  const voiceProblem = selectedVoice.startsWith("vcd-") && narration?.voiceService && !narration.voiceService.available ? voiceTrouble(narration.voiceService.problem) : null;
+  /** Looks for the owner's own voice at once instead of at the next round. */
+  const tryVoiceAgain = async () => {
+    setTryingVoice(true);
+    await refreshNarration();
+    setTryingVoice(false);
+  };
+  /** Opens the list of voices. */
+  const chooseVoice = () => {
+    voiceList.current?.focus();
+    voiceList.current?.showPicker();
   };
 
   const selectedVoiceLabel = VOICES.find((v) => v.id === selectedVoice)?.name ?? selectedVoice;
@@ -739,7 +777,7 @@ export function ScriptEditor({
         });
       }
     } catch (err: any) {
-      setStatusMsg({ type: "error", text: `Synthesis error: ${err.message}` });
+      setStatusMsg({ type: "error", text: voiceProblem ? `Nothing was recorded. ${voiceProblem}` : `Nothing was recorded. ${err.message}` });
     } finally {
       setGenerating(false);
     }
@@ -859,7 +897,10 @@ export function ScriptEditor({
                 : "bg-info/25 border border-line text-ink"
           }`}
         >
-          <span>{statusMsg.text}</span>
+          <span className="flex flex-wrap items-center gap-x-3 gap-y-2">
+            {statusMsg.text}
+            {statusMsg.design ? <Button size="sm" onClick={onAskForDesign}>{designer ? `Ask ${designer} to design them` : "Ask for a design"}</Button> : null}
+          </span>
           <button
             onClick={() => setStatusMsg(null)}
             className="text-ink-soft hover:text-ink px-2"
@@ -1109,14 +1150,14 @@ export function ScriptEditor({
           {/* Voice Model Selector Card */}
           <div className="bg-paper-3 border border-line p-4 flex flex-col gap-3">
             <h3 className="text-sm font-semibold text-ink flex items-center gap-1.5">
-              <Mic size={15} className="text-select-text" /> AI Voice Synthesis
-              Engine
+              <Mic size={15} className="text-select-text" /> Voice
             </h3>
             <p className="text-xs text-ink-soft">
-              Defaults to your local cloned voice (My voice), or pick Kokoro ONNX, Deepgram Aura, or macOS voices:
+              Who speaks the film: your own voice, or one of the others in the list.
             </p>
 
             <select
+              ref={voiceList}
               disabled={readOnly}
               value={selectedVoice}
               onChange={(e) => {
@@ -1127,7 +1168,7 @@ export function ScriptEditor({
               data-testid="voice-selector"
               className="w-full bg-paper-3 border border-line p-2.5 text-xs text-ink outline-none focus:border-select font-medium"
             >
-              <optgroup label="My Cloned Voice (Local vcd)">
+              <optgroup label="My own voice">
                 {VOICES.filter((v) => v.provider === "My Cloned Voice").map(
                   (v) => (
                     <option key={v.id} value={v.id}>
@@ -1170,25 +1211,20 @@ export function ScriptEditor({
               )}
             </select>
 
-            {selectedVoice.startsWith("vcd-") && narration?.voiceService && !narration.voiceService.available && (
-              <div
-                className="p-2.5 bg-warn/10 border border-warn/40 text-xs text-ink space-y-1"
-                role="status"
-                data-testid="vcd-unavailable-notice"
-              >
-                <div className="font-semibold">Local voice service not reachable</div>
-                <p className="text-ink-soft leading-relaxed">
-                  {narration.voiceService.message || `Start the local vcd service at ${narration.voiceService.url} with \`vcd serve\`, or choose another voice above.`}
-                </p>
+            {voiceProblem && (
+              <div className="flex flex-col gap-2 p-2.5 bg-warn/10 border border-warn/40 text-xs text-ink" role="status" data-testid="vcd-unavailable-notice">
+                <div className="font-semibold">My voice cannot speak now</div>
+                <p className="text-ink-soft leading-relaxed">{voiceProblem}</p>
+                <div className="flex flex-wrap gap-1.5">
+                  <Button size="xs" onClick={() => void tryVoiceAgain()} disabled={tryingVoice}>{tryingVoice ? "Trying..." : "Try again"}</Button>
+                  <Button size="xs" disabled={readOnly} onClick={chooseVoice}>Choose another voice</Button>
+                </div>
               </div>
             )}
 
             {selectedVoice.startsWith("vcd-") && narration?.voiceService?.available && (
-              <div
-                className="px-2.5 py-1.5 bg-success/20 border border-line text-xs text-ink"
-                data-testid="vcd-ready-notice"
-              >
-                My voice ready via local service ({narration.voiceService.url})
+              <div className="px-2.5 py-1.5 bg-success/20 border border-line text-xs text-ink" data-testid="vcd-ready-notice">
+                My voice is ready.
               </div>
             )}
 

@@ -27,6 +27,9 @@ export interface FilmInView {
   pointing: boolean;
   onPointingChange: (pointing: boolean) => void;
   onPointClear: () => void;
+  /** Words to put into the field for the owner to read and send. */
+  readyWords: string | null;
+  onReadyWordsTaken: () => void;
 }
 
 interface ComposerProps {
@@ -82,6 +85,16 @@ export function Composer({ film, agentName, disabled, picker, onSend }: Composer
       // Without storage the text still lives in the page.
     }
   }, [film.id]);
+
+  // Ready words go after what the owner had already written.
+  const { id: filmId, readyWords, onReadyWordsTaken } = film;
+  useEffect(() => {
+    if (!readyWords) return;
+    const held = storedDraft(filmId);
+    if (!held.endsWith(readyWords)) write(held ? `${held}\n${readyWords}` : readyWords);
+    field.current?.focus();
+    onReadyWordsTaken();
+  }, [filmId, readyWords, onReadyWordsTaken, write]);
 
   // The field grows with the text.
   useLayoutEffect(() => {
