@@ -7,13 +7,6 @@
 import type { ToolCard } from "../../../src/toolbox/card";
 import type { DarkroomPresetId } from "../darkroom/presets";
 
-/** Built-in Lens identifiers in the 5-Lens Engine (Lens 01-04 registered now; Lens 05 reserved for future live-action/archival). */
-export type BuiltinLensId =
-  | "live-stage"
-  | "expressive-2d"
-  | "miniature-set"
-  | "painters-desk";
-
 /** Held-frame animation cadence used by hand-drawn and illustrated lenses while keeping camera motion smooth. */
 export type HeldFrameCadence = "smooth" | "on-2s" | "on-3s";
 

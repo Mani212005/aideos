@@ -15,6 +15,7 @@ import type { TtsBackendName } from "../tts";
 import { STYLE_RECIPES, findStyleRecipe, type StyleRecipe } from "../../src/styleRecipes";
 import {
   CHANNEL_FALLBACK_LENS,
+  CHANNEL_TEMPLATE_IDS,
   CHANNEL_STUB_LENSES,
   assertValidChannelSlug,
   parseChannelProfile,
@@ -258,7 +259,7 @@ export function formatChannelDetail(profile: ChannelProfile, profilePath: string
 // Formats a concise table for `aideos channel list`.
 export function formatChannelList(profiles: readonly ChannelProfile[], channelsDir: string): string {
   if (profiles.length === 0) {
-    return `No channels found in ${channelsDir}.\nCreate one with: aideos channel init <slug> --template <multi-style-lab|watercolor-horror|tech-explainer>`;
+    return `No channels found in ${channelsDir}.\nCreate one with: aideos channel init <slug> --template <${CHANNEL_TEMPLATE_IDS.join("|")}>`;
   }
   const lines = [`Channels in ${channelsDir}:`];
   for (const p of profiles) {

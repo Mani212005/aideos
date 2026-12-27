@@ -126,7 +126,7 @@ function jpegSize(bytes: Buffer): { width: number; height: number } | null {
 }
 
 /** Refuses a sheet that is not a small JPEG: over the byte or edge limit, or not a JPEG at all. Returns its facts. */
-export function checkTagSheet(bytes: Buffer, tiles: number): TagSheetFacts {
+function checkTagSheet(bytes: Buffer, tiles: number): TagSheetFacts {
   const size = jpegSize(bytes);
   if (!size) throw new AssetRefusal("master-invalid", "the preview sheet is not a JPEG picture, so it is not sent");
   if (bytes.length > TAG_SHEET.maxBytes) throw new AssetRefusal("master-invalid", `the preview sheet is ${Math.round(bytes.length / 1024)} KB, over the ${TAG_SHEET.maxBytes / 1024} KB limit, so it is not sent`);

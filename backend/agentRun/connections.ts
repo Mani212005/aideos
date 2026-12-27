@@ -4,7 +4,7 @@
  * "key", never any key or email), drives the maker's own sign-in command with clean stop/re-check, and updates connection state
  * when a real run fails for sign-in or allowance reasons or later succeeds.
  * Inputs and outputs: AgentId, authMode choice, run outcomes -> Connection objects (JSON-ready for the Studio routes).
- * Used by: backend/agentRun/connectionRoutes.ts, backend/agentRun/runner.ts, backend/agentRun/connections.test.ts.
+ * Used by: backend/agentRun/connectionRoutes.ts, backend/agentRun/runner.ts, backend/server/routes/agent.ts, backend/agentRun/connections.test.ts.
  */
 
 import { spawn, type ChildProcess } from "node:child_process";
@@ -581,39 +581,18 @@ export class ConnectionManager {
   recordRunFailure(id: AgentId, stop: RunStop | undefined, output: string): void {
     const current = this.cache.get(id) ?? this.placeholder(id);
     if (stop === "needs_sign_in" || SIGN_IN_ERROR_PATTERN.test(output)) {
-      const next: Connection = {
-        ...current,
-        state: "sign_in_needed",
-        message: `Sign in to ${CONNECTION_LABEL[id]} to continue.`,
-        checkedAt: this.now(),
-      };
-      delete next.refillsAt;
-      this.cache.set(id, next);
+      this.markRun(id, current, "sign_in_needed", `Sign in to ${CONNECTION_LABEL[id]} to continue.`);
       return;
     }
     if (BALANCE_ERROR_PATTERN.test(output)) {
       // The account has no money left: it counts as empty like a used-up allowance, and nothing says when it will be back.
-      const next: Connection = {
-        ...current,
-        state: "allowance_empty",
-        message: `Your ${CONNECTION_LABEL[id]} account has no money left. Add some there, or choose another one.`,
-        checkedAt: this.now(),
-      };
-      delete next.refillsAt;
-      this.cache.set(id, next);
+      this.markRun(id, current, "allowance_empty", `Your ${CONNECTION_LABEL[id]} account has no money left. Add some there, or choose another one.`);
       return;
     }
     if (ALLOWANCE_ERROR_PATTERN.test(output)) {
       const refillsAt = extractRefillsAt(output, this.nowMs());
-      const next: Connection = {
-        ...current,
-        state: "allowance_empty",
-        ...(refillsAt ? { refillsAt } : {}),
-        message: refillsAt ? `Allowance empty, back at ${formatRefillTime(refillsAt, new Date(this.nowMs()))}.` : "Allowance empty.",
-        checkedAt: this.now(),
-      };
-      if (!refillsAt) delete next.refillsAt;
-      this.cache.set(id, next);
+      const message = refillsAt ? `Allowance empty, back at ${formatRefillTime(refillsAt, new Date(this.nowMs()))}.` : "Allowance empty.";
+      this.markRun(id, current, "allowance_empty", message, refillsAt);
     }
   }
 
@@ -622,13 +601,14 @@ export class ConnectionManager {
     const current = this.cache.get(id);
     if (!current) return;
     if (current.state !== "allowance_empty" && current.state !== "sign_in_needed") return;
-    const next: Connection = {
-      ...current,
-      state: "connected",
-      message: withNewMakerNote(id, "Connected."),
-      checkedAt: this.now(),
-    };
-    delete next.refillsAt;
+    this.markRun(id, current, "connected", withNewMakerNote(id, "Connected."));
+  }
+
+  // Caches a connection with the state and message a real run left it in; `refillsAt` is kept only when the run says when it is back.
+  private markRun(id: AgentId, current: Connection, state: Connection["state"], message: string, refillsAt?: string): void {
+    const next: Connection = { ...current, state, message, checkedAt: this.now() };
+    if (refillsAt) next.refillsAt = refillsAt;
+    else delete next.refillsAt;
     this.cache.set(id, next);
   }
 }

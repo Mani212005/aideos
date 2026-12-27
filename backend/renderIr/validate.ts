@@ -82,6 +82,8 @@ function invalid(issues: Issue[]): LoadResult {
 // Detects removed character fields on any stage3d node before structural validation so old character IR files fail with a clear message.
 function findRemovedCharacterIssues(doc: Record<string, unknown>): Issue[] {
   const issues: Issue[] = [];
+  const refuse = (path: string, what: string) =>
+    issues.push({ code: "characters_removed", path, message: `characters were removed from aideos; stage3d ${what} are no longer supported` });
   const visitList = (nodes: unknown, path: string) => {
     if (!Array.isArray(nodes)) return;
     nodes.forEach((raw, i) => {
@@ -96,36 +98,17 @@ function findRemovedCharacterIssues(doc: Record<string, unknown>): Issue[] {
             const dp = at(p, "drawables", j);
             const mat = d.material as Record<string, unknown> | undefined;
             if (mat && typeof mat === "object" && mat.kind === "face") {
-              issues.push({
-                code: "characters_removed",
-                path: at(dp, "material", "kind"),
-                message: "characters were removed from aideos; stage3d face materials are no longer supported",
-              });
+              refuse(at(dp, "material", "kind"), "face materials");
             }
             const dots = d.dots as Record<string, unknown> | undefined;
             const dotsMat = dots && typeof dots === "object" ? (dots.material as Record<string, unknown> | undefined) : undefined;
             if (dotsMat && typeof dotsMat === "object" && dotsMat.kind === "faceLuma") {
-              issues.push({
-                code: "characters_removed",
-                path: at(dp, "dots", "material", "kind"),
-                message: "characters were removed from aideos; stage3d faceLuma materials are no longer supported",
-              });
+              refuse(at(dp, "dots", "material", "kind"), "faceLuma materials");
             }
           });
         }
-        if ("faceTextures" in node) {
-          issues.push({
-            code: "characters_removed",
-            path: at(p, "faceTextures"),
-            message: "characters were removed from aideos; stage3d faceTextures are no longer supported",
-          });
-        }
-        if ("facePrograms" in node) {
-          issues.push({
-            code: "characters_removed",
-            path: at(p, "facePrograms"),
-            message: "characters were removed from aideos; stage3d facePrograms are no longer supported",
-          });
+        for (const field of ["faceTextures", "facePrograms"]) {
+          if (field in node) refuse(at(p, field), field);
         }
       }
       if ("children" in node) visitList(node.children, at(p, "children"));

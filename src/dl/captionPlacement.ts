@@ -1,7 +1,7 @@
 /**
  * File Description: Shared caption placement geometry and carry-forward for owner-controlled film settings.
  * Inputs and outputs: film, format, scope and pointer deltas -> safe card rectangles and updated films.
- * Used by: the native emitter (backend/renderIr), studio caption controls, film writers, design checks and review.
+ * Used by: the native emitter (backend/renderIr), studio caption controls, film writers, design checks, review, the export gate and the production verify step (CAPTION_FRAMES).
  */
 import type {
   CaptionPlacement,
@@ -13,9 +13,11 @@ import {
   SUBTITLE_BAND_TOP_RATIO,
   getFrameMargins,
   subtitleCardHeight as captionCardHeight,
+  INSET_FORMAT_FRAMES,
   type CaptionRect,
+  type Format,
 } from "./fullScreenHeroLayout";
-export type CaptionFormat = "long" | "reel";
+export type CaptionFormat = Format;
 export type CaptionScope = { kind: "film" } | { kind: "shot"; shotId: string };
 export type ResolvedCaptionPlacement = CaptionPlacement & {
   source: "shot" | "film" | "default";
@@ -38,10 +40,7 @@ export const DEFAULT_CAPTION_PLACEMENT_BY_FORMAT: Record<CaptionFormat, CaptionP
     locked: false,
   },
 };
-export const CAPTION_FRAMES = {
-  long: { width: 1920, height: 1080 },
-  reel: { width: 1080, height: 1920 },
-};
+export const CAPTION_FRAMES = INSET_FORMAT_FRAMES;
 export const MIN_CAPTION_WIDTH = { long: 0.4, reel: 0.6 };
 // Right-hand platform action-button strip (Shorts, Reels, TikTok) derived from REEL_CAPTION_SAFE_ZONE.
 export const REEL_ACTION_ZONE = {

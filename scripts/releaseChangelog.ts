@@ -27,22 +27,19 @@ export function resolveGitCliff(root: string = REPO_ROOT): string {
 }
 
 /** Builds the git-cliff arguments for generating CHANGELOG.md from CHANGELOG_START_TAG onward. */
-export function gitCliffArgs(options: { root?: string; tag?: string; output?: string; range?: string } = {}): string[] {
-  const root = options.root ?? REPO_ROOT;
-  const config = path.join(root, "cliff.toml");
-  const output = options.output ?? path.join(root, "CHANGELOG.md");
-  const args = ["--config", config, "--output", output];
+export function gitCliffArgs(options: { root: string; tag?: string }): string[] {
+  const args = ["--config", path.join(options.root, "cliff.toml"), "--output", path.join(options.root, "CHANGELOG.md")];
   if (options.tag) args.push("--tag", options.tag);
-  args.push(options.range ?? `${CHANGELOG_START_TAG}..HEAD`);
+  args.push(`${CHANGELOG_START_TAG}..HEAD`);
   return args;
 }
 
 /** Runs git-cliff to regenerate CHANGELOG.md from git history. */
-export function generateChangelog(options: { root?: string; tag?: string; output?: string; range?: string } = {}): string {
-  const root = options.root ?? REPO_ROOT;
-  const output = options.output ?? path.join(root, "CHANGELOG.md");
+export function generateChangelog(options: { root: string; tag?: string }): string {
+  const { root } = options;
+  const output = path.join(root, "CHANGELOG.md");
   const bin = resolveGitCliff(root);
-  const args = gitCliffArgs({ ...options, root, output });
+  const args = gitCliffArgs(options);
   const result = spawnSyncBounded(bin, args, { cwd: root, encoding: "utf8", timeout: 60_000 });
   if (result.error) {
     throw new Error(`could not run git-cliff (${bin}): ${result.error.message}`);

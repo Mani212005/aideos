@@ -512,20 +512,19 @@ pub(crate) fn mix_plan_cancellable(
             ));
             continue;
         }
-        let path = if clip.path.is_absolute() {
-            clip.path.clone()
+        let joined;
+        let path: &Path = if clip.path.is_absolute() {
+            &clip.path
         } else {
-            base_dir.join(&clip.path)
+            joined = base_dir.join(&clip.path);
+            &joined
         };
         let duration_sec = clip
             .duration_sec
             .map_or(total_sec - clip.start_sec, |duration| {
                 duration.min(total_sec - clip.start_sec)
             });
-        decoded.push((
-            start,
-            decode_clip(tools, clip, &path, duration_sec, cancel)?,
-        ));
+        decoded.push((start, decode_clip(tools, clip, path, duration_sec, cancel)?));
     }
     if cancel.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
         return Err(AudioError::Cancelled);

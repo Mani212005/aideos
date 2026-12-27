@@ -18,10 +18,8 @@ import { buildSvgSources } from "../../backend/scene/buildSvgSources";
 import { FPS, shotFrames } from "../../backend/sceneKit";
 import { BEATS, CHAPTERS } from "./beats";
 import { buildScene } from "./scene";
-import { readVoiceoverTiming } from "./produceVoiceover";
+import { SLUG, readVoiceoverTiming } from "./produceVoiceover";
 import { writeAssets } from "./writeAssets";
-
-const FILM_ID = "still-talking";
 
 /** One line of visual direction per shot, kept in the manifest so the picture explains itself. */
 const VISUAL_DIRECTION: Record<string, string> = {
@@ -86,7 +84,7 @@ export function buildFilm(): { film: Film; scene: Scene } {
 
   const film = parseFilm({
     schemaVersion: "1.0.0",
-    id: FILM_ID,
+    id: SLUG,
     title: "Still Talking",
     fps: FPS,
     accent: "#635BFF",
@@ -145,8 +143,8 @@ export function buildPackage(): void {
 
   // film.json and its generated shadow are only ever written together, by the project's own
   // store, which validates before either lands.
-  writeFilm(FILM_ID, film, { owner: false, baseRev: readStoredFilm(FILM_ID)?.rev ?? null });
-  setActiveFilm(FILM_ID);
+  writeFilm(SLUG, film, { owner: false, baseRev: readStoredFilm(SLUG)?.rev ?? null });
+  setActiveFilm(SLUG);
   buildSvgSources();
 
   const clipCount = [scene.background, ...scene.props].reduce(

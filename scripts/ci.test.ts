@@ -11,7 +11,7 @@ import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import YAML from "yaml";
-import { ACTIONLINT_VERSION, JOBS, PR_JOBS, RUFF_VERSION, SHELLCHECK_VERSION, TOOLCHAIN, forbiddenSkips, jobsFor, knownGapNotices, notCoveredNotices, resolveActionlint, resolveRuff, resolveShellcheck, runJobs, runParallelBatch, runStep, summaryTable } from "./ci";
+import { ACTIONLINT_VERSION, JOBS, PR_JOBS, RUFF_VERSION, SHELLCHECK_VERSION, TOOLCHAIN, forbiddenSkips, jobsFor, knownGapNotices, notCoveredNotices, resolveRuff, runJobs, runParallelBatch, runStep, summaryTable } from "./ci";
 import { testCommand, withTapReporter } from "./toolchain";
 
 const ROOT = path.resolve(__dirname, "..");
@@ -415,13 +415,6 @@ test("unfinished journey TODO events fail CI and reach the summary", async () =>
 test("resolveRuff picks the first launcher that answers and returns null when none does", () => {
   assert.deepEqual(resolveRuff((cmd) => cmd[0] === "python3"), ["python3", "-m", "ruff"]);
   assert.equal(resolveRuff(() => false), null);
-});
-
-test("resolveShellcheck and resolveActionlint detect available binaries and return null when absent", () => {
-  assert.deepEqual(resolveShellcheck((cmd) => cmd[0] === "shellcheck"), ["shellcheck"]);
-  assert.equal(resolveShellcheck(() => false), null);
-  assert.deepEqual(resolveActionlint((cmd) => cmd[0] === "actionlint"), ["actionlint"]);
-  assert.equal(resolveActionlint(() => false), null);
 });
 
 test("ci.yml pins the exact ruff, shellcheck and actionlint versions declared in scripts/ci.ts", () => {
