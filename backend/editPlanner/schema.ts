@@ -11,7 +11,7 @@
 import { captionPlacementSchema } from "../../src/dl/schema";
 import { z } from "zod";
 
-export const addTextOverlayOpSchema = z.object({
+const addTextOverlayOpSchema = z.object({
   op: z.literal("add_text_overlay"),
   text: z.string().min(1).describe("Text content to display in the overlay"),
   startSec: z.number().min(0).describe("Timeline start second for the overlay"),
@@ -25,7 +25,7 @@ export const addTextOverlayOpSchema = z.object({
   label: z.string().optional().describe("Human-readable label for this edit operation"),
 });
 
-export const addLowerThirdOpSchema = z.object({
+const addLowerThirdOpSchema = z.object({
   op: z.literal("add_lower_third"),
   title: z.string().min(1).describe("Primary text line (e.g. speaker name or topic label)"),
   subtitle: z.string().optional().describe("Optional secondary line (e.g. role or context)"),
@@ -36,7 +36,7 @@ export const addLowerThirdOpSchema = z.object({
   label: z.string().optional().describe("Human-readable label for this edit operation"),
 });
 
-export const addSlideOpSchema = z.object({
+const addSlideOpSchema = z.object({
   op: z.literal("add_slide"),
   visualDirection: z.string().optional().describe("Direction or prompt describing the slide visual"),
   sceneSpec: z.record(z.string(), z.unknown()).optional().describe("Declarative scene specification"),
@@ -46,7 +46,7 @@ export const addSlideOpSchema = z.object({
   label: z.string().optional().describe("Human-readable label for this edit operation"),
 });
 
-export const addCaptionTrackOpSchema = z.object({
+const addCaptionTrackOpSchema = z.object({
   op: z.literal("add_caption_track"),
   style: z.enum(["kinetic", "standard"]).optional().describe("Caption rendering style"),
   fromSec: z.number().min(0).optional().describe("Start second for captions"),
@@ -54,7 +54,7 @@ export const addCaptionTrackOpSchema = z.object({
   label: z.string().optional().describe("Human-readable label for this edit operation"),
 });
 
-export const removeFillersOpSchema = z.object({
+const removeFillersOpSchema = z.object({
   op: z.literal("remove_fillers"),
   scope: z
     .union([
@@ -71,7 +71,7 @@ export const removeFillersOpSchema = z.object({
   label: z.string().optional().describe("Human-readable label for this edit operation"),
 });
 
-export const removeDeadAirOpSchema = z.object({
+const removeDeadAirOpSchema = z.object({
   op: z.literal("remove_dead_air"),
   minSilenceSec: z.number().min(0.1).optional().describe("Minimum silence duration to qualify as dead air (seconds)"),
   targetGapSec: z.number().min(0).optional().describe("Residual natural gap to leave between spoken phrases (seconds)"),
@@ -85,21 +85,28 @@ export const removeDeadAirOpSchema = z.object({
   label: z.string().optional().describe("Human-readable label for this edit operation"),
 });
 
-export const trimRangeOpSchema = z.object({
+const trimRangeOpSchema = z.object({
   op: z.literal("trim_range"),
   fromSec: z.number().min(0).describe("Start second of the range to remove"),
   toSec: z.number().min(0).describe("End second of the range to remove"),
   label: z.string().optional().describe("Human-readable label for this edit operation"),
 });
 
-export const splitAtOpSchema = z.object({
+const splitAtOpSchema = z.object({
   op: z.literal("split_at"),
   atSec: z.number().min(0).describe("Timeline second where the cut/split occurs"),
   clipId: z.string().optional().describe("Optional specific clip ID to split; if omitted, splits all active clips at time"),
   label: z.string().optional().describe("Human-readable label for this edit operation"),
 });
 
-export const moveClipOpSchema = z.object({
+const holdPictureOpSchema = z.object({
+  op: z.literal("hold_picture"),
+  atSec: z.number().min(0).describe("A moment of the scene whose picture stands longer"),
+  seconds: z.number().min(0.1).max(10).describe("How much longer it stands"),
+  label: z.string().optional().describe("Human-readable label for this edit operation"),
+});
+
+const moveClipOpSchema = z.object({
   op: z.literal("move_clip"),
   clipId: z.string().min(1).describe("ID of the clip to move"),
   toSec: z.number().min(0).describe("New timeline position in seconds"),
@@ -107,14 +114,14 @@ export const moveClipOpSchema = z.object({
   label: z.string().optional().describe("Human-readable label for this edit operation"),
 });
 
-export const setClipSpeedOpSchema = z.object({
+const setClipSpeedOpSchema = z.object({
   op: z.literal("set_clip_speed"),
   clipId: z.string().min(1).describe("ID of the clip to retime, or 'base' for all base A/V footage"),
   factor: z.number().min(0.25).max(4.0).describe("Playback speed multiplier (e.g. 1.25 for 25% faster)"),
   label: z.string().optional().describe("Human-readable label for this edit operation"),
 });
 
-export const setVolumeOpSchema = z.object({
+const setVolumeOpSchema = z.object({
   op: z.literal("set_volume"),
   clipId: z.string().optional().describe("ID of the clip whose volume to set"),
   laneId: z.string().optional().describe("ID of the lane whose clips' volume to set"),
@@ -122,14 +129,14 @@ export const setVolumeOpSchema = z.object({
   label: z.string().optional().describe("Human-readable label for this edit operation"),
 });
 
-export const muteLaneOpSchema = z.object({
+const muteLaneOpSchema = z.object({
   op: z.literal("mute_lane"),
   laneId: z.string().min(1).describe("ID of the layer to mute or unmute"),
   muted: z.boolean().optional().describe("Whether the lane is muted (defaults to true)"),
   label: z.string().optional().describe("Human-readable label for this edit operation"),
 });
 
-export const hideLaneOpSchema = z.object({
+const hideLaneOpSchema = z.object({
   op: z.literal("hide_lane"),
   laneId: z.string().min(1).describe("ID of the layer to hide or show"),
   hidden: z.boolean().optional().describe("Whether the lane is hidden (defaults to true)"),
@@ -137,7 +144,7 @@ export const hideLaneOpSchema = z.object({
 });
 
 /** The one checked agent operation for unlocked owner caption cards. */
-export const setCaptionPlacementOpSchema = z.object({
+const setCaptionPlacementOpSchema = z.object({
   op: z.literal("set_caption_placement"),
   format: z.enum(["long", "reel"]),
   scope: z.discriminatedUnion("kind", [z.object({ kind: z.literal("film") }).strict(), z.object({ kind: z.literal("shot"), shotId: z.string().min(1) }).strict()]),
@@ -151,19 +158,19 @@ const setTitleOpSchema = z.object({
   label: z.string().optional().describe("Human-readable label for this edit operation"),
 });
 
-export const setAccentOpSchema = z.object({
+const setAccentOpSchema = z.object({
   op: z.literal("set_accent"),
   hex: z.string().regex(/^#[0-9a-fA-F]{6}$/).describe("Six-digit hexadecimal color code for the accent color"),
   label: z.string().optional().describe("Human-readable label for this edit operation"),
 });
 
-export const setThemeOpSchema = z.object({
+const setThemeOpSchema = z.object({
   op: z.literal("set_theme"),
   partialTheme: z.record(z.string(), z.unknown()).describe("Theme configuration properties to update"),
   label: z.string().optional().describe("Human-readable label for this edit operation"),
 });
 
-export const reorderSegmentsOpSchema = z.object({
+const reorderSegmentsOpSchema = z.object({
   op: z.literal("reorder_segments"),
   order: z.array(z.string().min(1)).min(1).describe("Ordered array of clip IDs representing the desired sequence"),
   label: z.string().optional().describe("Human-readable label for this edit operation"),
@@ -182,6 +189,7 @@ export const editOpSchema = z.discriminatedUnion("op", [
   removeDeadAirOpSchema,
   trimRangeOpSchema,
   splitAtOpSchema,
+  holdPictureOpSchema,
   moveClipOpSchema,
   setClipSpeedOpSchema,
   setVolumeOpSchema,
@@ -196,22 +204,4 @@ export const editOpSchema = z.discriminatedUnion("op", [
 
 export type EditOp = z.infer<typeof editOpSchema>;
 
-export type AddTextOverlayOp = z.infer<typeof addTextOverlayOpSchema>;
-export type AddLowerThirdOp = z.infer<typeof addLowerThirdOpSchema>;
-export type AddSlideOp = z.infer<typeof addSlideOpSchema>;
-export type AddCaptionTrackOp = z.infer<typeof addCaptionTrackOpSchema>;
-export type RemoveFillersOp = z.infer<typeof removeFillersOpSchema>;
-export type RemoveDeadAirOp = z.infer<typeof removeDeadAirOpSchema>;
-export type TrimRangeOp = z.infer<typeof trimRangeOpSchema>;
-export type SplitAtOp = z.infer<typeof splitAtOpSchema>;
-export type MoveClipOp = z.infer<typeof moveClipOpSchema>;
-export type SetClipSpeedOp = z.infer<typeof setClipSpeedOpSchema>;
-export type SetVolumeOp = z.infer<typeof setVolumeOpSchema>;
-export type MuteLaneOp = z.infer<typeof muteLaneOpSchema>;
-export type HideLaneOp = z.infer<typeof hideLaneOpSchema>;
-export type SetAccentOp = z.infer<typeof setAccentOpSchema>;
-export type SetThemeOp = z.infer<typeof setThemeOpSchema>;
-export type ReorderSegmentsOp = z.infer<typeof reorderSegmentsOpSchema>;
-
 export const editProgramSchema = z.array(editOpSchema);
-export type EditProgram = z.infer<typeof editProgramSchema>;

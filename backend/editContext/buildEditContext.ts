@@ -29,6 +29,7 @@ export interface EditContextClipSummary {
   position: number;
   start: number;
   end: number;
+  speed?: number;
   linkedClipId?: string | null;
   captionShot?: { id: string; captionPlacement?: CaptionPlacementByFormat };
 }
@@ -43,8 +44,10 @@ export interface EditContextMeta {
 }
 
 export interface EditContext {
-  /** Full transcript, one entry per spoken word with its absolute timing. */
+  /** Full transcript, one entry per spoken word with its time on the timeline. */
   transcript: TranscribedWord[];
+  /** The same words at their times in the recording, from which a program of several steps finds them again after each step. */
+  recording?: TranscribedWord[];
   fillers: FillerSpan[];
   silences: SilenceWindow[];
   lanes: EditContextLaneSummary[];
@@ -62,6 +65,7 @@ export function buildEditContext(
   fillers: FillerSpan[],
   silences: SilenceWindow[],
   meta: EditContextMeta,
+  recording?: TranscribedWord[],
 ): EditContext {
   const lanes: EditContextLaneSummary[] = layeredFilm.layers.map((layer) => ({
     id: layer.id,
@@ -79,9 +83,10 @@ export function buildEditContext(
     position: clip.position,
     start: clip.start,
     end: clip.end,
+    ...(clip.kind === "audio" && clip.payload.speed ? { speed: clip.payload.speed } : {}),
     ...(clip.kind === "animation" && "shotId" in clip.payload ? { captionShot: { id: clip.payload.shotId, captionPlacement: "captionPlacement" in clip.payload ? clip.payload.captionPlacement : undefined } } : {}),
     ...(clip.linkedClipId ? { linkedClipId: clip.linkedClipId } : {}),
   }));
 
-  return { transcript, fillers, silences, lanes, clips, meta: { ...meta, ...(layeredFilm.captionPlacement ? { captionPlacement: layeredFilm.captionPlacement } : {}) } };
+  return { transcript, ...(recording ? { recording } : {}), fillers, silences, lanes, clips, meta: { ...meta, ...(layeredFilm.captionPlacement ? { captionPlacement: layeredFilm.captionPlacement } : {}) } };
 }
