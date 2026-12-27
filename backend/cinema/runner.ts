@@ -290,8 +290,8 @@ export async function renderCinemaFilm(options: CinemaRenderOptions): Promise<Ci
 
     contactSheetPath = path.join(outDir, "contact-sheet.jpg");
     hudSheetPath = path.join(outDir, "hud-sheet.jpg");
-    writeContactSheetJpeg(cleanPanels, contactSheetPath, { columns: 5, panelWidth: 320 });
-    writeContactSheetJpeg(hudPanels, hudSheetPath, { columns: 5, panelWidth: 320 });
+    writeContactSheetJpeg(cleanPanels, contactSheetPath);
+    writeContactSheetJpeg(hudPanels, hudSheetPath);
   }
 
   const evidencePath = path.join(outDir, options.evidenceName ?? (mp4Name.replace(/\.mp4$/i, "") === manifest.id ? "cinema-evidence.json" : `${mp4Name.replace(/\.mp4$/i, "")}.cinema-evidence.json`));
@@ -538,8 +538,8 @@ export async function generateCinemaHudSheet(options: {
 
   const contactSheetPath = path.join(outDir, "contact-sheet.jpg");
   const hudSheetPath = path.join(outDir, "hud-sheet.jpg");
-  writeContactSheetJpeg(cleanPanels, contactSheetPath, { columns: 5, panelWidth: 320 });
-  writeContactSheetJpeg(hudPanels, hudSheetPath, { columns: 5, panelWidth: 320 });
+  writeContactSheetJpeg(cleanPanels, contactSheetPath);
+  writeContactSheetJpeg(hudPanels, hudSheetPath);
 
   return { hudSheetPath, contactSheetPath, hudCheck, sampledFrames };
 }

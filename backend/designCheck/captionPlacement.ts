@@ -103,7 +103,6 @@ export function checkCaptionPlacements(
       fps: timingFilm.fps,
       width,
       format,
-      fontSize,
       placementAt: (startFrame) => resolveCaptionPlacement(film, format, shotAt(timeline, startFrame)?.shot.id),
       measure: (text) => wordWidths[text],
     });

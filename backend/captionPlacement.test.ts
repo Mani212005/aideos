@@ -273,7 +273,6 @@ test("default phrases keep the legacy tail and placed phrases stop at the next p
     buildCaptionPhrases({
       words,
       fps: 30,
-      fontSize: 45,
       width: 1920,
       placementAt: () => placement,
       measure: () => 100,
@@ -287,7 +286,6 @@ test("default phrases keep the legacy tail and placed phrases stop at the next p
   const defaultToPlaced = buildCaptionPhrases({
     words,
     fps: 30,
-    fontSize: 45,
     width: 1920,
     placementAt: (frame) =>
       frame === 0
@@ -317,7 +315,6 @@ test("shot caption scope targets the phrase owner across a shot cut", () => {
   const phrase = buildCaptionPhrases({
     words: [{ text: "crossing", startFrame: phraseStart, endFrame: playhead + 2 }],
     fps: film.fps,
-    fontSize: 45,
     width: 1920,
     placementAt: (frame) => resolveCaptionPlacement(film, "long", shotAt(timeline, frame).shot.id),
     measure: () => 100,
@@ -474,7 +471,6 @@ test("caption editor shot selection follows the visible timeline and saves sourc
   const phrase = buildCaptionPhrases({
     words: [{ text: "Visible", startFrame: 0, endFrame: 12 }],
     fps: base.fps,
-    fontSize: 45,
     width: CAPTION_FRAMES.long.width,
     placementAt: (frame) =>
       resolveCaptionPlacement(
@@ -699,7 +695,6 @@ test("phrase layout keeps start placement across a cut and splits narrow cards",
   const result = buildCaptionPhrases({
     words,
     fps: 30,
-    fontSize: 45,
     width: 1920,
     placementAt: (frame) => ({ ...top, y: frame < 20 ? 0.2 : 0.6, w: 0.4 }),
     measure: () => 180,
@@ -774,7 +769,6 @@ test("two-row caption tokens isolate neighboring words in both formats", () => {
         { text: "next", startFrame: 21, endFrame: 30 },
       ],
       fps: 30,
-      fontSize: 45,
       width,
       placementAt: () => placement,
       measure,
