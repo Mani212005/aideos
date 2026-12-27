@@ -1,9 +1,12 @@
 /**
- * File Description: Watches what one agent run writes into a film, tool call by tool call, so its own changes are told apart from an edit the owner makes meanwhile, and a design file that no passing build used goes back to the last state that belongs to the film.
+ * File Description: Watches what one agent run writes into a film, tool call by tool call, so its own changes are told apart from an edit the owner makes meanwhile, and a design file that no passing build used goes back to the last state that belongs to the film, also after the Studio was killed in the middle.
  * Inputs and outputs: a film id and a call before and after every tool call of the run -> what the run changed step by step, whether the owner edited too, and unbuilt design files put back.
  * Used by: backend/studioChat/chat.ts, backend/team/teamRunner.ts.
  */
 
+import fs from "node:fs";
+import { z } from "zod";
+import { writeJsonAtomic } from "../fsAtomic";
 import { isDrawingInFilm } from "../mcp/designTools";
 import { showPinnedTakes } from "../pictures/cli";
 import { readStoredFilm, type StoredFilm } from "../pipeline/filmStore";
@@ -11,6 +14,17 @@ import { buildSvgSources } from "../scene/buildSvgSources";
 import { describeChange } from "../studioChat/changes";
 import type { ChatChange } from "../studioChat/types";
 import { readDesignState, readDrawings, restoreAgentDesignWrites } from "./filmCopy";
+
+/** What the build leaves behind when it passes: once this changed, the design on disk is in the film. */
+const LAST_BUILD = "design/unedited-film.json";
+
+/** What a run has written and no build has used yet, as it is kept on disk. Files are in base64; null means there is none. */
+const unbuiltSchema = z.object({
+  pid: z.number().int(),
+  lastBuild: z.string().nullable(),
+  take: z.boolean(),
+  files: z.record(z.string(), z.object({ wrote: z.string().nullable(), good: z.string().nullable() })),
+});
 
 /** What one run writes into one film. */
 export class AgentWrites {
@@ -29,10 +43,13 @@ export class AgentWrites {
   private readonly pendingDesign = new Map<string, Buffer | null>();
   /** True while a picture take was stored or chosen that no build has used yet: the image under a picture's own name changes with it. */
   private pendingTake = false;
+  /** Where the unbuilt design is noted for a Studio that starts after this one was killed. */
+  private readonly keptIn?: string;
 
   // Plain fields rather than parameter properties: the editor build allows only erasable syntax.
-  constructor(filmId: string) {
+  constructor(filmId: string, keptIn?: string) {
     this.filmId = filmId;
+    this.keptIn = keptIn;
     this.agentRev = readStoredFilm(filmId)?.rev ?? null;
     this.goodDesign = readDesignState(filmId);
   }
@@ -95,6 +112,7 @@ export class AgentWrites {
       if (step) this.steps.push(step);
     }
     this.agentRev = stored?.rev ?? null;
+    this.keep();
     return takenBack;
   }
 
@@ -103,6 +121,7 @@ export class AgentWrites {
     this.pendingDesign.clear();
     this.pendingTake = false;
     this.goodDesign = readDesignState(this.filmId);
+    this.keep();
   }
 
   /** At the end of the run: an edit made after the last tool call is the owner's too. */
@@ -124,6 +143,49 @@ export class AgentWrites {
     }
     if (this.pendingTake) showPinnedTakes(this.filmId);
     this.pendingTake = false;
+    this.keep();
     return back;
+  }
+
+  // Notes on disk what no build has used yet, or removes the note when there is nothing.
+  private keep(): void {
+    if (!this.keptIn) return;
+    if (this.pendingDesign.size === 0 && !this.pendingTake) return fs.rmSync(this.keptIn, { force: true });
+    const files = [...this.pendingDesign].map(([rel, wrote]) => [rel, { wrote: inText(wrote), good: inText(this.goodDesign.get(rel)) }]);
+    writeJsonAtomic(this.keptIn, { pid: process.pid, lastBuild: inText(this.goodDesign.get(LAST_BUILD)), take: this.pendingTake, files: Object.fromEntries(files) } satisfies z.infer<typeof unbuiltSchema>);
+  }
+}
+
+/** Puts back what a run had written without a build when its Studio was killed. A file somebody saved since stays as it is, and so does a design that a build has used. True when something went back. */
+export function takeBackAfterKill(filmId: string, keptIn: string): boolean {
+  if (!fs.existsSync(keptIn)) return false;
+  const kept = unbuiltSchema.parse(JSON.parse(fs.readFileSync(keptIn, "utf8")));
+  // Another Studio on the same films may still be at it.
+  if (kept.pid !== process.pid && isRunning(kept.pid)) return false;
+  const now = readDesignState(filmId);
+  const files = Object.entries(kept.files).filter(([rel, { wrote }]) => inText(now.get(rel)) === wrote);
+  const back = inText(now.get(LAST_BUILD)) === kept.lastBuild && (files.length > 0 || kept.take);
+  if (back) {
+    const good = new Map(files.flatMap(([rel, file]) => (file.good === null ? [] : [[rel, Buffer.from(file.good, "base64")]])));
+    restoreAgentDesignWrites(filmId, good, new Map(files.map(([rel, { wrote }]) => [rel, wrote === null ? null : Buffer.from(wrote, "base64")])));
+    if (kept.take) showPinnedTakes(filmId);
+    buildSvgSources();
+  }
+  fs.rmSync(keptIn);
+  return back;
+}
+
+// A file as text for the note on disk.
+function inText(contents: Buffer | null | undefined): string | null {
+  return contents?.toString("base64") ?? null;
+}
+
+// Whether a program with this number runs now.
+function isRunning(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "EPERM";
   }
 }

@@ -55,6 +55,7 @@ import { connectionManager } from '../backend/agentRun/connections.ts';
 import { handleChatRoute } from '../backend/studioChat/routes.ts';
 import { handleConnectionRoute } from '../backend/agentRun/connectionRoutes.ts';
 import { handleTeamRoute } from '../backend/team/routes.ts';
+import { closeLeftWork } from '../backend/team/studioTeam.ts';
 import { ensureEndCardVoice } from '../backend/endCard/voice.ts'
 import { createExportJobs } from '../backend/exportJobs.ts'
 import { startFilmWatcher, warnOnReadFailure, wireStudioFootage, writeFilm } from '../backend/server/studioFilms.ts'
@@ -425,6 +426,7 @@ function assetRefusalStatus(code: AssetRefusalCode): number {
 
 // Registers all API routes, static video package streaming, audio retiming, and CORS middlewares.
 function setupApiMiddlewares(server: { middlewares: any; httpServer?: { address(): unknown } | null }): void {
+  closeLeftWork();
   startFilmWatcher();
   server.middlewares.use((req: IncomingMessage, res: ServerResponse, next: () => void) => {
     const url = (req.url ?? '').split('?')[0];

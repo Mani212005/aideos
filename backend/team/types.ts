@@ -61,7 +61,7 @@ export interface Work {
   result?: string;
   /** What it changed in the film; a Lead's holds everything its jobs changed. */
   change?: WorkChange;
-  /** True when the team is through with the film and only the owner's export is left. */
+  /** True when the team is through with the film and only the owner's export is left. While it asks the owner, this means a plain yes ends the wish: answer { done: true }. */
   readyToExport?: true;
 }
 

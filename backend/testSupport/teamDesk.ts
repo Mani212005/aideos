@@ -39,7 +39,8 @@ export async function teamDesk(t: test.TestContext, film: string) {
   const turns: Array<{ mcpUrl: string; prompt: string; end: (output?: string) => void; call: (name: string, args: object) => ReturnType<typeof rpc> }> = [];
   const owner = { local: true };
   let base = "";
-  const runner = new TeamRunner({
+  // Makes the team of a Studio that has just started.
+  const make = () => new TeamRunner({
     teams: store,
     runSeat: ({ mcpUrl, prompt }, _say, _note, signal) => new Promise((resolve) => {
       const end = (outcome: Partial<Outcome>) => resolve({ ok: true, cancelled: false, stop: "end_turn", exitCode: 0, output: "", ...outcome });
@@ -54,6 +55,7 @@ export async function teamDesk(t: test.TestContext, film: string) {
     tmpDir: folder,
     changeWaitMs: 50,
   });
+  const runner = make();
   const chat = new AgentRunner(path.join(folder, "agent.json"));
   const server = http.createServer((req, res) => {
     if (req.url!.startsWith("/api/mcp")) void handleMcpRequest(req, res, chat, () => runner);
@@ -101,7 +103,7 @@ export async function teamDesk(t: test.TestContext, film: string) {
     const turn = turns.find(({ mcpUrl }) => mcpUrl.endsWith(work.id))!;
     return { work, turn, call: turn.call };
   };
-  return { folder, owner, post, give, until, turns, runner };
+  return { folder, owner, post, give, until, turns, runner, make };
 }
 
 /** One MCP request, answered with its result or its HTTP refusal. */

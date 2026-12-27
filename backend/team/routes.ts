@@ -37,7 +37,8 @@ const usualBody = z.strictObject({ team: teamSchema });
 // `usual` as the Studio was told it may come back with the team it belongs to; only on its own does it mean "follow the usual team".
 const filmBody = z.strictObject({ team: teamSchema.optional(), usual: z.boolean().optional(), stops: stopsSchema.optional() });
 const workBody = z.strictObject({ text: words, job: z.enum(JOBS).optional() });
-const answerBody = z.strictObject({ text: words });
+// A plain yes to the film before the export comes as `done`: it needs no agent to read it.
+const answerBody = z.union([z.strictObject({ text: words }), z.strictObject({ done: z.literal(true) })]);
 
 const ADDRESSES: Address[] = [
   {
@@ -82,7 +83,12 @@ const ADDRESSES: Address[] = [
   },
   {
     path: /^\/api\/films\/([^/]+)\/work\/([^/]+)\/answer$/,
-    methods: { POST: async ({ film, id, body, runner }) => [200, { work: runner().answer(film, id, understood(answerBody, await body()).text) }] },
+    methods: {
+      POST: async ({ film, id, body, runner }) => {
+        const answer = understood(answerBody, await body());
+        return [200, { work: "done" in answer ? runner().agree(film, id) : runner().answer(film, id, answer.text) }];
+      },
+    },
   },
   { path: /^\/api\/films\/([^/]+)\/work\/([^/]+)\/undo$/, methods: { POST: ({ film, id, runner }) => [200, { work: runner().undo(film, id) }] } },
 ];

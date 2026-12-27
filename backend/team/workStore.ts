@@ -44,6 +44,11 @@ export function copiesOf(folder: string, workId: string): string {
   return path.join(folder, "team", workId);
 }
 
+/** The note of what running work has written and no build has used yet. */
+export function unbuiltOf(folder: string, workId: string): string {
+  return path.join(copiesOf(folder, workId), "unbuilt.json");
+}
+
 /** Whether a piece of work still has something to come. */
 export function isUnfinished(work: Work): boolean {
   return UNFINISHED.has(work.state);

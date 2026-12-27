@@ -49,6 +49,11 @@ export class WorkRecord {
     this.blocked = new Set(known?.blocked);
   }
 
+  /** Whether both copies are there and whole; a Studio that was killed may have left only half of one. */
+  isWhole(): boolean {
+    return readState(this.left) !== null && readState(this.without) !== null;
+  }
+
   /** Before a change of the work: what others changed since its last one is not its own. */
   before(): void {
     const left = readState(this.left);

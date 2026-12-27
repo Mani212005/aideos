@@ -97,6 +97,7 @@ test("the Lead's whole wish is taken back at once, and what the owner edited mea
   assert.deepEqual(stored().film.scene!.camera, camera);
   assert.deepEqual([stored().film.title, stored().film.accent], ["Saved between the two", "#123456"]);
   assert.deepEqual(runner.list(film).map(({ change }) => change?.undone), [true, true, true]);
+  assert.equal((await post(`work/${lead.work.id}/answer`, { done: true })).body.work.state, "done", "a plain yes needs no words");
 });
 
 test("a caption place the team moved goes back, although the owner changed the title since", async (t) => {
@@ -166,6 +167,54 @@ test("a design no build has used goes back when its job is stopped, fails or end
   assert.match((await end(forgetful)).result!, /taken back/, "whoever goes on is told");
   assert.equal(read("design/design.json"), design);
   assert.equal(read("visuals/boat.svg"), "<svg/>");
+});
+
+test("a Studio that was killed: the next one closes the job as stopped and takes its unbuilt design back, never over a newer edit or a design that was built", async (t) => {
+  const { film, pkg, give, redraw, read, runner, make } = await desk(t);
+  const design = read("design/design.json"), chip = read(CHIP);
+  const flow = await give("flow", "come closer"), pictures = await give("pictures", "redraw the chip");
+  await redraw(pictures);
+  const bad = design.replace('"at": "beat-03"', '"at": "no-such-beat"');
+  assert.equal((await flow.call("aideos_write_file", { filmId: film, path: "design/design.json", content: bad })).isError, false);
+  assert.equal((await flow.call("aideos_write_file", { filmId: film, path: "visuals/boat.svg", content: "<svg/>" })).isError, false);
+  // What the disk holds at the moment of the kill, as another program left it.
+  const note = path.join(pkg, "team", flow.work.id, "unbuilt.json");
+  const killed = path.join(pkg, "../killed-studio");
+  t.after(() => fs.rmSync(killed, { recursive: true, force: true }));
+  const { pid } = JSON.parse(fs.readFileSync(note, "utf8")) as { pid: number };
+  assert.equal(pid, process.pid);
+  fs.cpSync(pkg, killed, { recursive: true });
+  // Puts the film back to that moment and lets a new Studio look at it.
+  const restart = (change: () => void = () => {}) => {
+    fs.rmSync(pkg, { recursive: true, force: true });
+    fs.cpSync(killed, pkg, { recursive: true });
+    change();
+    const next = make();
+    return { next, work: next.list(film) };
+  };
+  runner.stopAll(film);
+  await runner.whenIdle();
+
+  const { next, work } = restart();
+  assert.deepEqual(work.map(({ state }) => state), ["stopped", "stopped"]);
+  assert.match(work[0].result!, /was taken back/);
+  assert.equal(read("design/design.json"), design);
+  assert.equal(fs.existsSync(path.join(pkg, "visuals/boat.svg")), false);
+  assert.match(read(CHIP), /redrawn/, "a drawing the film shows stays, as it does at every stop");
+  assert.deepEqual([fs.existsSync(note), work[0].change], [false, undefined]);
+  assert.equal(next.undo(film, pictures.work.id).change?.undone, true);
+  assert.equal(read(CHIP), chip);
+
+  const newer = bad.replace("no-such-beat", "beat-02");
+  restart(() => fs.writeFileSync(path.join(pkg, "design/design.json"), newer));
+  assert.equal(read("design/design.json"), newer, "the owner saved the design since");
+  assert.equal(fs.existsSync(path.join(pkg, "visuals/boat.svg")), false, "the rest still goes back");
+
+  restart(() => fs.writeFileSync(path.join(pkg, "design/unedited-film.json"), "{}"));
+  assert.equal(read("design/design.json"), bad, "a build used it before the kill");
+
+  restart(() => fs.writeFileSync(note, fs.readFileSync(note, "utf8").replace(`"pid": ${pid}`, `"pid": ${process.ppid}`)));
+  assert.equal(read("design/design.json"), bad, "another Studio is still at it");
 });
 
 test("a film that is deleted while its team works stops nothing else", async (t) => {

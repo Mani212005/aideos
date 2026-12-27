@@ -12,12 +12,12 @@ import { CONNECTION_LABEL, type AgentAlternative, type Job } from "../agentRun/c
 import { takeProgramSlot } from "../agentRun/programSlots";
 import { trackAgentStop } from "../agentRun/processGroup";
 import type { runSeat } from "../agentRun/seatRun";
-import { AgentWrites } from "../filmWatch/agentWrites";
+import { AgentWrites, takeBackAfterKill } from "../filmWatch/agentWrites";
 import { WorkRecord } from "../filmWatch/workRecord";
 import { readPackageFilm } from "../pipeline/filmStore";
 import { TeamRefusal, type TeamStore } from "./teamStore";
 import { JOB_LABEL, type Seat, type Work } from "./types";
-import { copiesOf, isUnfinished, loadWork, saveWork } from "./workStore";
+import { copiesOf, isUnfinished, loadWork, saveWork, unbuiltOf } from "./workStore";
 
 /** The most lines one job hands to the next. */
 const HAND_OVER_LINES = 10;
@@ -206,6 +206,16 @@ export class TeamRunner {
     return { ...task.work };
   }
 
+  /** Ends the wish of a Lead that stopped before the export: the owner likes the film, and nobody has to be called to hear that. */
+  agree(film: string, id: string): Work {
+    const task = this.of(film).find((one) => one.work.id === id);
+    if (!task) throw new TeamRefusal(404, "There is no such work in this film.");
+    if (task.work.state !== "needs_you" || !task.work.readyToExport) throw new TeamRefusal(409, "This work is not waiting for your yes to the film.");
+    this.end(task, "done");
+    this.pump();
+    return { ...task.work };
+  }
+
   /** The film, the job and the folder of work that runs now, for its tools; null once it is over. */
   running(id: string): { film: string; work: Work; folder: string } | null {
     const task = this.find(id);
@@ -317,8 +327,27 @@ export class TeamRunner {
     if (!tasks) {
       tasks = loadWork(this.deps.teams.folder(film), new Date().toISOString()).map((work) => ({ film, work }));
       this.tasks.set(film, tasks);
+      for (const task of tasks) this.afterKill(task);
     }
     return tasks;
+  }
+
+  // Puts right what a Studio that was killed left half done: a design no build has used goes back, as at every other end of a turn.
+  private afterKill(task: Task): void {
+    const { film, work } = task;
+    try {
+      const unbuilt = unbuiltOf(this.deps.teams.folder(film), work.id);
+      if (!fs.existsSync(unbuilt)) return;
+      // Undo stays possible only where the copies were not cut off in the middle.
+      const holders = this.holdersOf(task).map((one) => ({ one, record: this.recordOf(one) })).filter(({ record }) => record.isWhole());
+      for (const { record } of holders) record.before();
+      if (!takeBackAfterKill(film, unbuilt)) return;
+      for (const { one } of holders) this.note(one);
+      work.result = [work.result, TAKEN_BACK].filter(Boolean).join(" ");
+      this.changed(film);
+    } catch (error) {
+      console.error(`[team] could not take back what ${work.id} left half done`, error);
+    }
   }
 
   private all(): Task[] {
@@ -452,7 +481,7 @@ export class TeamRunner {
     const goOn = [...news, "Go on with your job."].join("\n\n");
     const prompt = news.length === 0 ? order : task.session ? goOn : `${order}\n\n${goOn}`;
     // A film that is only an idea has nothing to watch yet.
-    if (readPackageFilm(film)) task.writes = new AgentWrites(film);
+    if (readPackageFilm(film)) task.writes = new AgentWrites(film, unbuiltOf(this.deps.teams.folder(film), work.id));
     const { writes } = task;
     // When the Studio is closed in the middle, there is no later moment to put the design right.
     const untrack = trackAgentStop(() => void writes?.takeUnbuiltBack());
@@ -536,6 +565,7 @@ export class TeamRunner {
   // Ends work for good.
   private end(task: Task, state: "done" | "failed" | "stopped", result?: string): void {
     const { work } = task;
+    if (state === "failed" && work.job === "orchestrator") result = [result, this.leaveJobs(task)].filter(Boolean).join("\n");
     if (task.folder) fs.rmSync(task.folder, { recursive: true, force: true });
     for (const key of ["now", "question", "alternatives", "sceneId"] as const) delete work[key];
     Object.assign(work, { state, endedAt: new Date().toISOString(), ...(result ? { result } : {}) } satisfies Partial<Work>);
@@ -546,6 +576,16 @@ export class TeamRunner {
     if (!lead || !isUnfinished(lead.work)) return;
     if (changedFilm(work)) lead.changedFilm = true;
     if (lead.awaits) this.callLead(lead);
+  }
+
+  // Nobody reads the notes of a Lead that failed: what runs may end, what still waits does not start. Says which are still at it.
+  private leaveJobs(lead: Task): string {
+    const open = this.jobsOf(lead.work.id).filter((job) => isUnfinished(job.work));
+    const [waiting, left] = [open.filter((job) => job.work.state === "waiting"), open.filter((job) => job.work.state !== "waiting")];
+    for (const job of waiting) this.stop(lead.film, job.work.id);
+    // Names the jobs once each.
+    const names = (jobs: Task[]) => [...new Set(jobs.map((job) => JOB_LABEL[job.work.job]))].join(" and ");
+    return [left.length ? `Still at work: ${names(left)}. What they do stays in the film.` : "", waiting.length ? `Not started any more: ${names(waiting)}.` : ""].filter(Boolean).join(" ");
   }
 
   // Removes the copies of work that changed nothing.

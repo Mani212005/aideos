@@ -1,15 +1,17 @@
 /**
  * File Description: The one team store and the one team runner of the Studio server, joined to its makers, its tools and its other agent.
  * Inputs and outputs: none -> the shared TeamStore and TeamRunner.
- * Used by: backend/team/routes.ts, backend/agentRun/mcpRoute.ts.
+ * Used by: backend/team/routes.ts, backend/agentRun/mcpRoute.ts, backend/studioChat/chat.ts, editor/vite.config.ts.
  */
 
+import fs from "node:fs";
 import path from "node:path";
 import { connectionManager } from "../agentRun/connections";
 import { CONNECTION_LABEL } from "../agentRun/connectionTypes";
 import { agentRunner, RUN_LIMITS } from "../agentRun/runner";
 import { runSeat } from "../agentRun/seatRun";
 import { environment } from "../env";
+import { listVideoPackages, resolvePackageDir } from "../videoPackageLoader";
 import { jobPrompt } from "./jobPrompt";
 import { TeamRunner, type SeatRefusal } from "./teamRunner";
 import { TeamStore } from "./teamStore";
@@ -57,4 +59,15 @@ export function teamRunner(): TeamRunner {
     prompt: jobPrompt,
   });
   return runner;
+}
+
+/** At the start of the Studio: closes the work an earlier Studio left open, in every film that has a team, before anybody reads a design it left half done. */
+export function closeLeftWork(): void {
+  for (const film of listVideoPackages()) {
+    try {
+      if (fs.existsSync(path.join(resolvePackageDir(film), "work.json"))) teamRunner().list(film);
+    } catch (error) {
+      console.error(`[team] could not look at the work of ${film}`, error);
+    }
+  }
 }
