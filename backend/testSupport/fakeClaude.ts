@@ -97,19 +97,39 @@ const finish = (answer, failed) => {
 })().catch((error) => { console.error(String(error)); process.exit(2); });
 `;
 
-// The second maker: what the Connect screen asks of codex, and an answer that repeats the message.
+// The second maker: what the Connect screen asks of codex, and a chat turn through its app-server that repeats the message.
 const CODEX = `
 const fs = require("node:fs");
 const path = require("node:path");
 const args = process.argv.slice(2);
-if (args[0] === "app-server") {
-  const answers = { initialize: {}, "account/read": { account: { type: "chatgpt", planType: "plus" } }, "model/list": { data: [{ id: "gpt", displayName: "GPT" }] }, "account/rateLimits/read": {} };
-  require("node:readline").createInterface({ input: process.stdin }).on("line", (line) => { const { id, method } = JSON.parse(line); if (id) console.log(JSON.stringify({ jsonrpc: "2.0", id, result: answers[method] })); });
-} else {
-  const prompt = args[args.length - 1];
-  fs.appendFileSync(path.join(__dirname, "codex-calls.jsonl"), JSON.stringify({ args, prompt, cwd: process.cwd() }) + "\\n");
-  console.log("ChatGPT heard: " + prompt.split("THE OWNER WRITES\\n").pop());
-}
+if (args[0] !== "app-server") process.exit(1);
+const answers = { initialize: {}, "account/read": { account: { type: "chatgpt", planType: "plus" } }, "model/list": { data: [{ id: "gpt", displayName: "GPT" }] }, "account/rateLimits/read": {} };
+const threads = path.join(__dirname, "codex-threads.txt");
+const say = (packet) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...packet }) + "\\n");
+let thread = "";
+require("node:readline").createInterface({ input: process.stdin }).on("line", (line) => {
+  const { id, method, params } = JSON.parse(line);
+  if (id === undefined) return;
+  if (method === "mcpServerStatus/list") return say({ id, result: { data: [{ name: "other", runtimeStatus: params && params.threadId ? "disabled" : "connected", tools: {} }, { name: "aideos", runtimeStatus: "connected", tools: { aideos_edit_film: {} } }] } });
+  if (method === "thread/start" || method === "thread/resume") {
+    const known = fs.existsSync(threads) ? fs.readFileSync(threads, "utf8") : "";
+    if (method === "thread/resume" && !known.includes(params.threadId + "\\n")) return say({ id, error: { code: -32600, message: "no rollout found for thread id " + params.threadId } });
+    thread = params.threadId || "thread-" + Date.now() + "-" + process.pid;
+    fs.appendFileSync(threads, thread + "\\n");
+    return say({ id, result: { thread: { id: thread } } });
+  }
+  if (method === "turn/start") {
+    const prompt = params.input[0].text;
+    fs.appendFileSync(path.join(__dirname, "codex-calls.jsonl"), JSON.stringify({ args, prompt, cwd: process.cwd() }) + "\\n");
+    say({ id, result: { turn: { id: "turn-1" } } });
+    const answer = "ChatGPT heard: " + prompt.split("THE OWNER WRITES\\n").pop();
+    const at = { threadId: thread, turnId: "turn-1" };
+    say({ method: "item/agentMessage/delta", params: { ...at, itemId: "message", delta: answer } });
+    say({ method: "item/completed", params: { ...at, item: { id: "message", type: "agentMessage", text: answer } } });
+    return say({ method: "turn/completed", params: { ...at, turn: { status: "completed" } } });
+  }
+  say({ id, result: answers[method] });
+});
 `;
 
 /** One start of the stand-in. */

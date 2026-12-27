@@ -1,0 +1,48 @@
+# File Description: Builds the native engine (aideos-render and aideos-encode) for Apple silicon Macs on a GitHub macOS runner, renders one fixture frame with it, and keeps both binaries with their checksums. Runs only when started by hand.
+# Inputs and outputs: a manual run, native/ and the Rust version pinned in native/.rust-version -> the artifact mac-engine-arm64 holding aideos-render, aideos-encode and SHA256SUMS, kept 14 days.
+# Used by: GitHub Actions (started with `gh workflow run mac-engine.yml`).
+name: Mac engine
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: build (macOS arm64)
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # The same pinned compiler as the rust job in ci.yml, so the Mac binaries do not depend on the Rust the runner image ships.
+      - name: Install the pinned Rust
+        run: |
+          version="$(cat native/.rust-version)"
+          rustup toolchain install "$version" --profile minimal
+          echo "RUSTUP_TOOLCHAIN=$version" >> "$GITHUB_ENV"
+      - name: Build the native renderer and encoder
+        run: |
+          rustc --version
+          cargo build --locked --release --manifest-path native/Cargo.toml -p aideos-render -p aideos-encode
+      - name: Render one fixture frame
+        run: |
+          out="$RUNNER_TEMP/smoke.png"
+          native/target/release/aideos-render native/aideos-render/fixtures/package/tiny-scene.json --frame 85 --format reel --out "$out"
+          test -s "$out"
+          native/target/release/aideos-encode --help > /dev/null
+      - name: Collect the binaries and their checksums
+        run: |
+          dir="$RUNNER_TEMP/mac-engine"
+          mkdir -p "$dir"
+          cp native/target/release/aideos-render native/target/release/aideos-encode "$dir/"
+          (cd "$dir" && shasum -a 256 aideos-render aideos-encode > SHA256SUMS && cat SHA256SUMS)
+          echo "MAC_ENGINE_DIR=$dir" >> "$GITHUB_ENV"
+      - name: Keep the binaries
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mac-engine-arm64
+          path: ${{ env.MAC_ENGINE_DIR }}
+          if-no-files-found: error
+          retention-days: 14
