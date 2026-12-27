@@ -237,9 +237,10 @@ function finish(filmId: string, messageId: string, runner: AgentRunner, result: 
   }
 }
 
-/** Notes which film writes are the agent's own: called around each of its tool calls, so an edit the owner made in between is seen. */
-export function watchFilm(filmId: string, moment: "before" | "after", outcome?: { tool?: string; isError?: boolean }): void {
-  if (live?.filmId !== filmId) return;
+/** Notes which film writes are the agent's own: called around each of its tool calls, so an edit the owner made in between is seen. True when a failed build took the agent's design files back. */
+export function watchFilm(filmId: string, moment: "before" | "after", outcome: { tool?: string; failed?: boolean } = {}): boolean {
+  if (live?.filmId !== filmId) return false;
+  let takenBack = false;
   const stored = readStoredFilm(filmId);
   if (moment === "before") {
     if (stored?.rev !== live.agentRev) live.ownerEdited = true;
@@ -248,18 +249,17 @@ export function watchFilm(filmId: string, moment: "before" | "after", outcome?: 
     const { before } = live;
     const now = readDrawings(filmId);
     const nowDesign = readDesignState(filmId);
-    const tool = outcome?.tool;
-    const isError = outcome?.isError === true;
     const touchedFiles = [...new Set([...before.design.keys(), ...nowDesign.keys()])].filter((rel) => {
       const a = before.design.get(rel);
       const b = nowDesign.get(rel);
       return a === undefined ? b !== undefined : b === undefined || !a.equals(b);
     });
-    if (tool === "aideos_design_build" && !isError) {
+    if (outcome.tool === "aideos_design_build" && !outcome.failed) {
       // A passing build brings design files and film.json back in step.
       live.pendingDesign.clear();
       live.goodDesign = nowDesign;
-    } else if (tool === "aideos_design_build" && isError) {
+    } else if (outcome.tool === "aideos_design_build") {
+      takenBack = live.pendingDesign.size > 0;
       // A failed build reverts only files this run wrote since the last good state (including any pin from a failed rebuild).
       for (const rel of touchedFiles) live.pendingDesign.set(rel, nowDesign.get(rel) ?? null);
       if (live.pendingDesign.size > 0) {
@@ -270,7 +270,7 @@ export function watchFilm(filmId: string, moment: "before" | "after", outcome?: 
     } else {
       // Any drawing already used by the film shows immediately regardless of which tool wrote it; new drawings and design files stay pending until a passing build.
       for (const rel of touchedFiles) {
-        if (!isError && isDrawingInFilm(stored.film, filmId, rel)) {
+        if (!outcome.failed && isDrawingInFilm(stored.film, filmId, rel)) {
           const bytes = nowDesign.get(rel);
           if (bytes) live.goodDesign.set(rel, bytes);
           else live.goodDesign.delete(rel);
@@ -284,6 +284,7 @@ export function watchFilm(filmId: string, moment: "before" | "after", outcome?: 
     if (step) live.steps.push(step);
   }
   live.agentRev = stored?.rev ?? null;
+  return takenBack;
 }
 
 /** The message being worked on in a film, for the tools that need its pictures or put a question to the owner. */

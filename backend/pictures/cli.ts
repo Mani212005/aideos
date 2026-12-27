@@ -8,8 +8,10 @@ import fs from "node:fs";
 import path from "node:path";
 import { resolvePackageDir } from "../videoPackageLoader";
 import { designSpecSchema } from "../designSpec/spec";
+import { ALPHA_FLOOR } from "./bounds";
 import { archivedPictureFiles, listPictureTakes, pictureFingerprint, pictureFiles, readCachedPicture, requestFor, selectPictureTake, storedPictureSha256, storePicture, type DeclaredPictures, type PictureTake } from "./cache";
 import { composePicturePrompt, promptProblems } from "./policy";
+import { decodePng } from "./png";
 
 /** Reads a film's design.json, its `pictures` block and the id of its plate (`background.picture`), or throws naming what is missing. */
 function readDeclaredPictures(film: string): { pkg: string; designFile: string; raw: Record<string, unknown>; pictures: DeclaredPictures; plateId?: string } {
@@ -72,6 +74,13 @@ function declaredPicture(film: string, pictureId: string) {
   return { ...declared, item, request: requestFor(declared.pictures, item, declared.plateId) };
 }
 
+// Whether an image has a pixel that lets the stage show through.
+function hasSeeThroughPixels(png: Buffer): boolean {
+  const { rgba } = decodePng(png);
+  for (let i = 3; i < rgba.length; i += 4) if (rgba[i] <= ALPHA_FLOOR) return true;
+  return false;
+}
+
 /** What `addPicture` did. */
 export interface AddPictureResult {
   /** What it did, one line per step. */
@@ -90,8 +99,11 @@ export function addPicture(film: string, pictureId: string, file: string, option
   if (options.tool !== undefined && options.tool.trim() !== request.tool) {
     throw new Error(`the design declares the tool "${request.tool}" for picture "${pictureId}", not "${options.tool.trim()}"; the tool is part of the picture's fingerprint, so name the real tool in design.json (pictures.tool, or the picture's own "tool") and add the picture again`);
   }
-  const previousSha = storedPictureSha256(pkg, pictureFingerprint(request));
-  const record = storePicture(pkg, request, fs.readFileSync(file), {
+  const previousSha = storedPictureSha256(pkg, pictureFingerprint(request)), png = fs.readFileSync(file);
+  if (request.cutout !== "none" && !hasSeeThroughPixels(png)) {
+    throw new Error(`the design declares picture "${pictureId}" as cut out ("${request.cutout}"), but this image has no see-through pixel and would stand in the film as a bare box. Give an image with real transparency, or set its cutout to "none" in design.json and let it fill the whole frame or sit in a drawn frame`);
+  }
+  const record = storePicture(pkg, request, png, {
     seconds: options.seconds, model: options.model, seed: options.seed, take: options.take, givenPrompt: options.givenPrompt,
   }, { replace: options.replace });
   const out = [`stored ${pictureId} as take ${record.take} at videos/${film}/${pictureFiles(record.fingerprint).png} (${record.width} x ${record.height}, sha256 ${record.sha256})`];

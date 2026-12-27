@@ -33,7 +33,6 @@ import { readVisualChoices } from "../pipeline/visualChoices";
 import { resolveCue } from "./cues";
 import { resolvePackageDir } from "../videoPackageLoader";
 import { resolveSoundtrack } from "./soundtrack";
-import { scoreDefaultSoundtrack } from "../defaultSoundtrack";
 import { setBeatCuts, wantsBeatCuts, withoutBeatTiming } from "../beatTiming/record";
 import { filmDifferences } from "../filmAcceptance/machine";
 import { filmEditState } from "../filmAcceptance/store";
@@ -67,7 +66,11 @@ export interface DesignBuildStatus {
 }
 
 /** Who a build is attributed to: the film's open request ("open-request", for a build run on an agent's behalf) or nobody. */
-export interface BuildDesignOptions { requestId?: string }
+export interface BuildDesignOptions {
+  requestId?: string;
+  /** Only says whether the design passes: the film and the record of its last build stay as they are. */
+  checkOnly?: boolean;
+}
 
 /** The plain canvas-colour backdrop used when a spec names none. */
 export const DEFAULT_BACKGROUND_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="-300 -200 600 400" preserveAspectRatio="xMidYMid meet">
@@ -186,8 +189,10 @@ export function buildDesign(filmId: string, source: DesignSource = "agent", opti
   const requestId = options.requestId === undefined
     ? carried
     : options.requestId === openRequestId ? options.requestId : null;
+  // A check alone leaves the record of the last build as it is.
+  const note = (status: DesignBuildStatus) => options.checkOnly ? status : record(filmId, status);
   const fail = (errors: string[], findings: DesignFinding[] = []) =>
-    record(filmId, { state: "failed", source, at, errors, findings, ...(ledger ? { ledger } : {}), inputHash, requestId });
+    note({ state: "failed", source, at, errors, findings, ...(ledger ? { ledger } : {}), inputHash, requestId });
 
   const specFile = path.join(pkg, "design", "design.json");
   if (!fs.existsSync(specFile)) return fail([`no design spec at videos/${filmId}/design/design.json`]);
@@ -220,19 +225,16 @@ export function buildDesign(filmId: string, source: DesignSource = "agent", opti
   // Every build starts from the film as it was before its first design, so rebuilding is
   // repeatable and removing an override from design.json really restores the original shot.
   const baseFile = path.join(pkg, "design", "base-film.json");
-  if (!fs.existsSync(baseFile)) copyFilmFile(filmId, baseFile);
+  if (!fs.existsSync(baseFile) && !options.checkOnly) copyFilmFile(filmId, baseFile);
   let film: Film;
   let buildFilm: Film;
-  let defaultScoreFormat: "long" | "reel" | undefined;
+  let keptScore: Film["soundtrack"];
   try {
     const activeFilm = withoutBeatTiming(parseFilm(stored.film));
-    const baseFilm = onCurrentNarration(parseFilm(JSON.parse(fs.readFileSync(baseFile, "utf8"))), activeFilm);
+    const baseFilm = onCurrentNarration(fs.existsSync(baseFile) ? parseFilm(JSON.parse(fs.readFileSync(baseFile, "utf8"))) : activeFilm, activeFilm);
     film = carryCaptionPlacement(activeFilm, baseFilm, { owner: false });
     const chosen = boundTheme(activeFilm);
-    const hasAuthoredSoundtrack = Boolean(activeFilm.soundtrack && !activeFilm.soundtrack.defaultScore);
-    defaultScoreFormat = !spec.soundtrack && !hasAuthoredSoundtrack
-      ? (activeFilm.soundtrack?.defaultScore?.format ?? baseFilm.soundtrack?.defaultScore?.format)
-      : undefined;
+    if (!spec.soundtrack && activeFilm.soundtrack?.defaultScore) keptScore = activeFilm.soundtrack;
     buildFilm = {
       // The switch in the Studio lives on the open film, which the saved base may predate.
       ...setBeatCuts(baseFilm, wantsBeatCuts(activeFilm)),
@@ -360,7 +362,7 @@ export function buildDesign(filmId: string, source: DesignSource = "agent", opti
       `the film was edited since the last design build, and this build changes the same thing: ${clashes.join("; ")}. ` +
         `Nothing was written, so the edit is safe. ${clashAdvice(remade.clashes, "Put the film's version into design/design.json, or put that part of the design back as it was, and build again.")}`,
     ], report.findings);
-    return record(filmId, { ...status, clashes });
+    return note({ ...status, clashes });
   }
   const notes = unsureNotes(filmId, remade);
   if (remade.kept.length > 0) {
@@ -372,35 +374,9 @@ export function buildDesign(filmId: string, source: DesignSource = "agent", opti
       return fail([`the design passes its check, but not together with what was edited in the film since the last build (${remade.kept.join(", ")}). Nothing was written.`], together);
     }
   }
-  // Re-score a default soundtrack for the final timing (design compile plus kept owner edits)
-  // so effects and music never disappear or play late; carry over any owner volume tweaks on the default score.
-  let outFilm = remade.film;
-  if (defaultScoreFormat) {
-    try {
-      const rescored = scoreDefaultSoundtrack(remade.film, defaultScoreFormat);
-      const prevSound = remade.film.soundtrack;
-      if (prevSound && rescored.soundtrack) {
-        const sections = rescored.soundtrack.sections.map((section, idx) => {
-          const match = prevSound.sections[idx]?.role === section.role ? prevSound.sections[idx] : prevSound.sections.find((s) => s.role === section.role);
-          return match?.volume !== undefined && match.volume !== 1 ? { ...section, volume: match.volume } : section;
-        });
-        const sfx = rescored.soundtrack.sfx.map((effect, idx) => {
-          const match = prevSound.sfx[idx]?.item === effect.item ? prevSound.sfx[idx] : undefined;
-          return match?.volume !== undefined && match.volume !== 1 ? { ...effect, volume: match.volume } : effect;
-        });
-        outFilm = { ...rescored, soundtrack: { ...rescored.soundtrack, sections, sfx } };
-      } else {
-        outFilm = rescored;
-      }
-    } catch (error) {
-      report.findings.push({
-        rule: "soundtrack",
-        severity: "warning",
-        where: "soundtrack",
-        message: `could not re-score the default soundtrack: ${error instanceof Error ? error.message : String(error)}`,
-      });
-    }
-  }
+  if (options.checkOnly) return { state: "passed", source, at, errors: [], findings: report.findings, inputHash, requestId };
+  // The music and effects AIDeos chose itself stay in the film, with the levels somebody set, until they are scored again for the new timing (prepareDefaultSoundtrack).
+  const outFilm = keptScore && !remade.film.soundtrack?.sections.length ? { ...remade.film, soundtrack: keptScore } : remade.film;
   if (notes.length > 0) copyFilmFile(filmId, path.join(pkg, BEFORE_REBUILD));
   try {
     writeFilm(filmId, outFilm, { owner: false, protectHandEdits: true, baseRev: stored.rev, uneditedFilm: finalFilm });

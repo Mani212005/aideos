@@ -14,9 +14,10 @@ import path from "node:path";
 import { z } from "zod";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { Film } from "../../src/dl/schema";
-import { FILM_ID, readFilm, VIDEOS_DIR } from "../pipeline/filmStore";
+import { changeFilm, FILM_ID, readFilm, VIDEOS_DIR } from "../pipeline/filmStore";
+import { prepareDefaultSoundtrack } from "../defaultSoundtrack";
 import { validateSceneWithNodeAssets } from "../scene/validateSceneNode";
-import { buildDesign, formatBuildStatus } from "../designSpec/build";
+import { buildDesign, formatBuildStatus, type DesignBuildStatus } from "../designSpec/build";
 import { writeDesignBrief } from "../designSpec/brief";
 import { checkFilmDesignById, formatDesignReport } from "../designCheck/designCheck";
 import { writeLookBrief } from "../lookPlan/brief";
@@ -30,13 +31,12 @@ export const WRITABLE = /^((?:reel\/)?cinema\/manifest\.json|design\/(design|loo
 /** Largest file an agent may write. */
 const MAX_WRITE_BYTES = 300_000;
 
-/** Plain sentence shown when an older film cannot pass today's design check. */
-const OLDER_FILM_NOTE = "This film was made with an older version and cannot be rebuilt here; drawings, cuts, titles, colours, captions, and spoken words can still be changed.";
-
 /** How an agent may change a film's design. */
 export interface DesignToolOptions {
   /** Cap aideos_read_file output (bytes) so agents like Antigravity never spill long replies to a file and try to grep them. */
   maxReadBytes?: number;
+  /** Told how each build ended. */
+  onBuild?: (status: DesignBuildStatus) => void;
 }
 
 // Wraps text in the content shape MCP tool results use.
@@ -54,6 +54,7 @@ export function resolveFilmFile(filmId: string, rel: string, rule: RegExp): stri
   return path.join(pkg, clean);
 }
 
+/** A drawing of a film's design. */
 const DRAWING = /^visuals\/[a-z0-9-]+\.svg$/;
 
 /** True when `rel` is an SVG drawing referenced by the film's current scene on disk. */
@@ -97,6 +98,19 @@ function replaceFile(file: string, contents: string | Buffer): void {
 
 /** Registers the design tools on a server. */
 export function registerDesignTools(server: McpServer, options: DesignToolOptions = {}): void {
+  // Cuts a reply that is too long for the agent and says how to read on in the film's file `rel`.
+  const capped = (rel: string, contents: string): string => {
+    const totalBytes = Buffer.byteLength(contents, "utf8");
+    if (!options.maxReadBytes || totalBytes <= options.maxReadBytes) return contents;
+    const cut = contents.slice(0, options.maxReadBytes);
+    const breakAt = cut.lastIndexOf("\n");
+    const chunk = breakAt > 0 ? cut.slice(0, breakAt) : cut;
+    const next = breakAt > 0
+      ? `Call aideos_find_in_file on ${rel} with "find" or fromLine: ${chunk.split("\n").length + 1} to read more.`
+      : `Call aideos_find_in_file on ${rel} with "find" to search inside it.`;
+    return `${chunk}\n(file continues past ${Buffer.byteLength(chunk, "utf8")} of ${totalBytes} bytes. ${next})`;
+  };
+
   server.registerTool(
     "aideos_look_brief",
     {
@@ -107,7 +121,7 @@ export function registerDesignTools(server: McpServer, options: DesignToolOption
     async ({ filmId }) => {
       try {
         const file = writeLookBrief(filmId);
-        return text(fs.readFileSync(file, "utf8"));
+        return text(capped("design/LOOK_BRIEF.md", fs.readFileSync(file, "utf8")));
       } catch (err) {
         return text(err instanceof Error ? err.message : String(err), true);
       }
@@ -146,7 +160,7 @@ export function registerDesignTools(server: McpServer, options: DesignToolOption
     async ({ filmId }) => {
       try {
         const file = writeDesignBrief(filmId);
-        return text(fs.readFileSync(file, "utf8"));
+        return text(capped("design/BRIEF.md", fs.readFileSync(file, "utf8")));
       } catch (err) {
         return text(err instanceof Error ? err.message : String(err), true);
       }
@@ -165,18 +179,7 @@ export function registerDesignTools(server: McpServer, options: DesignToolOption
         const file = resolveFilmFile(filmId, rel, READABLE);
         if (!fs.existsSync(file)) return text(`${rel} does not exist yet`, true);
         const contents = fs.readFileSync(file, "utf8");
-        if (options.maxReadBytes && Buffer.byteLength(contents, "utf8") > options.maxReadBytes) {
-          const cut = contents.slice(0, options.maxReadBytes);
-          const breakAt = cut.lastIndexOf("\n");
-          const chunk = breakAt > 0 ? cut.slice(0, breakAt) : cut;
-          const totalBytes = Buffer.byteLength(contents, "utf8");
-          const shownBytes = Buffer.byteLength(chunk, "utf8");
-          const next = breakAt > 0
-            ? `Call aideos_find_in_file with "find" or fromLine: ${chunk.split("\n").length + 1} to read more.`
-            : `Call aideos_find_in_file with "find" to search inside it.`;
-          return text(`${chunk}\n(file continues past ${shownBytes} of ${totalBytes} bytes. ${next})`);
-        }
-        return text(contents);
+        return text(capped(rel, contents));
       } catch (err) {
         return text(err instanceof Error ? err.message : String(err), true);
       }
@@ -212,14 +215,19 @@ export function registerDesignTools(server: McpServer, options: DesignToolOption
     async ({ filmId, requestId }) => {
       if (!FILM_ID.test(filmId)) return text(`"${filmId}" is not a film id`, true);
       const status = buildDesign(filmId, "agent", requestId ? { requestId } : {});
+      options.onBuild?.(status);
       const body = formatBuildStatus(filmId, status);
-      if (status.state === "passed") return text(body, false);
-      if (status.clashes?.length) {
-        return text(`${body}\nNothing was written because the owner also changed the same thing. Show both versions plainly and call aideos_ask_owner so they can choose which to keep, then stop.`, true);
+      if (status.state !== "passed") return text(body, true);
+      const format = readFilm(filmId)?.soundtrack?.defaultScore?.format;
+      if (!format) return text(body);
+      // The music and effects AIDeos chose itself follow the new timing.
+      const notes: string[] = [];
+      try {
+        await changeFilm(filmId, (film) => prepareDefaultSoundtrack(film, format, (message) => notes.push(message)), { owner: false, generated: true });
+      } catch (err) {
+        notes.push(`The film is built, but its music and effects could not be fitted to it again and may play at the old times: ${err instanceof Error ? err.message : String(err)}`);
       }
-      // Say a film is older only when the film as it was before this message already failed today's check.
-      const priorOk = checkFilmDesignById(filmId).ok;
-      return text(priorOk ? body : `${body}\n${OLDER_FILM_NOTE}`, true);
+      return text([body, ...notes.map((note) => `  note  ${note}`)].join("\n"));
     },
   );
 

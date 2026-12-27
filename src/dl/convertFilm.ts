@@ -111,6 +111,11 @@ export function defaultTimelineLayers(): Layer[] {
   ];
 }
 
+// The file a soundtrack effect plays.
+function effectSrc(effect: Soundtrack["sfx"][number]): string {
+  return effect.src || (effect.sha256 ? soundtrackItemSrc(soundtrackItem(effect.item, effect.sha256)) : effect.item);
+}
+
 /**
  * Converts a legacy/generated Film manifest into an OpenShot-grade LayeredFilm.
  * When the film carries its own `layers` list that list is used verbatim, with any lane a clip
@@ -300,7 +305,7 @@ export function convertFilmToLayeredFilm(film: Film): LayeredFilm {
           end: SFX_CLIP_DURATION,
           kind: "audio",
           payload: {
-            src: sfx.src || (sfx.sha256 ? soundtrackItemSrc(soundtrackItem(sfx.item, sfx.sha256)) : sfx.item),
+            src: effectSrc(sfx),
             channel: "sfx",
             event: sfx.event,
             itemId: sfx.item,
@@ -640,6 +645,14 @@ export function convertLayeredFilmToFilm(layeredFilm: LayeredFilm, base?: Film):
       }))
     : undefined;
 
+  // Effects that nobody touched keep what only the scorer writes (`generated`), so AIDeos still knows them as its own.
+  const effects = sfxClips.filter(isSoundtrackSfxClip);
+  const before = base?.soundtrack?.sfx ?? [];
+  const effectsUntouched = effects.length === before.length && effects.every((c) => {
+    const was = before[Number(/^clip-soundtrack-sfx-(\d+)/.exec(c.id)?.[1])], p = c.payload as AudioPayload | undefined;
+    return was && c.position === was.timeSec && (c.volume ?? 1) === (was.volume ?? 1) && p?.itemId === was.item && p.src === effectSrc(was) && (p.gainDb ?? 0) === (was.gainDb ?? 0);
+  });
+
   const soundtrack: Soundtrack | undefined = base?.soundtrack
     ? {
         ...base.soundtrack,
@@ -667,7 +680,7 @@ export function convertLayeredFilmToFilm(layeredFilm: LayeredFilm, base?: Film):
             duckUnderVoiceover: p?.duckUnderVoiceover ?? origSec?.duckUnderVoiceover ?? true,
           };
         }),
-        sfx: sfxClips.filter(isSoundtrackSfxClip).map((c) => {
+        sfx: effectsUntouched ? before : effects.map((c) => {
           const p = c.payload as AudioPayload | undefined;
           const itemIdentity = p?.itemId || p?.src || c.id;
           const index = Number(/^clip-soundtrack-sfx-(\d+)/.exec(c.id)?.[1]);
