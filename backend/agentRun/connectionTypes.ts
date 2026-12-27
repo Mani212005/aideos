@@ -54,6 +54,8 @@ export interface Connection {
   authMode?: ClaudeAuthMode;
   models: ConnectionModel[];
   can: Job[];
+  /** True when the maker has its own built-in image model for painted pictures (proven in a headless run). */
+  paints: boolean;
   checkedAt: string;
 }
 
@@ -76,12 +78,20 @@ export const INSTALL_URLS: Record<AgentId, string> = {
   opencode: "https://opencode.ai/docs/",
 };
 
-/** Which film jobs each agent can perform with its own tools. */
+/** Every maker can perform all five film jobs through the aideos tools (including drawing SVG pictures in the film's style). */
 export const AGENT_JOBS: Record<AgentId, Job[]> = {
-  claude: ["orchestrator", "script", "flow", "review"],
+  claude: ["orchestrator", "script", "pictures", "flow", "review"],
   codex: ["orchestrator", "script", "pictures", "flow", "review"],
   agy: ["orchestrator", "script", "pictures", "flow", "review"],
-  opencode: ["orchestrator", "script", "flow", "review"],
+  opencode: ["orchestrator", "script", "pictures", "flow", "review"],
+};
+
+/** Makers proven in a headless run to generate painted pictures with their own built-in image model (Codex left false until proved). */
+export const AGENT_PAINTS: Record<AgentId, boolean> = {
+  claude: false,
+  codex: false,
+  agy: true,
+  opencode: false,
 };
 
 /** Official command that opens the maker's own browser sign-in flow without a terminal. OpenCode needs a terminal (`opencode auth login`). */
