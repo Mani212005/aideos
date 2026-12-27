@@ -9,6 +9,7 @@ import path from "node:path";
 import { sha256File, wordsOfTake } from "./audio/voiceBooth/takeWords";
 import type { BoothChild } from "./audio/voiceBooth/childRun";
 import { writeJsonAtomic } from "./fsAtomic";
+import { falseStarts } from "./audio/voiceBooth/falseStarts";
 import { hearLines, saidInstead, transcriptWords, whyLineIsNotJudged } from "./narrationLines";
 import { DEFAULT_PRONUNCIATION_LEXICON, type NarrationLineReport } from "./narrationPronunciation";
 import { decodeWav, distributeWordTimings, encodeWav, type PunctuatedWord, type SegmentAudioInfo, type TimedWord } from "./pcm";
@@ -267,7 +268,7 @@ function shareOut(lines: readonly string[], samples: Float32Array, rate: number,
  * Finds the lines a take speaks and remembers them. `readFrom` is the script the take was read from, when it is known: then
  * only its lines are looked for. A line that sounds missing, cut off or repeated is heard once more on its own, and is only
  * refused when both listens agree. With `asSpoken` such a line is no fault: the owner said it that way, so it is remembered with
- * the words they said, and `said` names it. That needs most of the lines in the take; a take of a few lines is judged as written.
+ * the words they said, and `said` names it; a word or a line they started twice never becomes the script. That needs most of the lines in the take; a take of a few lines is judged as written.
  * With `keep: false` nothing is remembered: the answer only tells what would be.
  */
 export async function learnTake(options: {
@@ -280,7 +281,8 @@ export async function learnTake(options: {
   asSpoken?: boolean;
   keep?: boolean;
 }): Promise<{ learned: number; refused: LineToRecord[]; said: SaidLine[] }> {
-  const { pkgDir, takeId, texts, words, hearAgain } = options;
+  const { pkgDir, takeId, texts, hearAgain } = options;
+  let { words } = options;
   const read = options.readFrom && new Set(options.readFrom.map(spoken));
   const wanted = texts.map((text, i) => ({ text: spoken(text), line: i + 1 }));
   const known = read ? wanted.filter(({ text }) => read.has(text)) : [];
@@ -288,11 +290,18 @@ export async function learnTake(options: {
   const wav = decodeWav(fs.readFileSync(path.join(takeDirOf(pkgDir, takeId), "master.wav")));
   const rate = wav.sampleRate, endSec = wav.samples.length / rate;
 
-  // The transcript words, each with the recognised word it came from.
-  const tokens = words.flatMap((word) => transcriptWords(word.word).map(() => word));
-  const hearings = hearLines(lines.map(({ text }) => text), words.map((word) => word.word).join(" "), DEFAULT_PRONUNCIATION_LEXICON);
+  // What was heard of each line.
+  const hear = () => hearLines(lines.map(({ text }) => text), words.map((word) => word.word).join(" "), DEFAULT_PRONUNCIATION_LEXICON);
+  let hearings = hear();
   const reasons = lines.map(({ text }) => whyLineIsNotJudged(text));
   const asSpoken = options.asSpoken === true && hearings.filter(({ fault }) => fault?.kind !== "missing").length * 2 >= lines.length;
+  if (asSpoken) {
+    const tries = falseStarts(words, lines.map(({ text }) => text));
+    words = words.filter((_, i) => !tries.some(({ from, to }) => i >= from && i < to));
+    hearings = hear();
+  }
+  // The transcript words, each with the recognised word it came from.
+  const tokens = words.flatMap((word) => transcriptWords(word.word).map(() => word));
   // A line said in other words holds everything said in its place.
   const spans = hearings.map(({ span: written, reach, fault }, i) => {
     const instead = reach && reach.to - reach.from >= (fault?.kind === "missing" ? REPHRASED_WORDS : 1) ? reach : null;

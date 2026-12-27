@@ -17,9 +17,10 @@ import test from "node:test";
 import { REPO_ROOT } from "./paths";
 import { encodeWav } from "./pcm";
 import { type BoothChild } from "./audio/voiceBooth/childRun";
+import { recordedTakes } from "./audio/voiceBooth/recordedTakes";
 import { sha256File } from "./audio/voiceBooth/takeWords";
 import { resolvePackageDir } from "./videoPackageLoader";
-import { attachVoiceBoothTake, handleVoiceBoothRoute, processVoiceBoothTake, type VoiceBoothAttachResult, type VoiceBoothProcessResult } from "./preview/voiceBoothRoutes";
+import { attachVoiceBoothTake, handleVoiceBoothRoute, processVoiceBoothTake, whatWasSaid, type VoiceBoothAttachResult, type VoiceBoothProcessResult } from "./preview/voiceBoothRoutes";
 import { advanceWordCursor, normalizeSpokenWord, tokenizeDeck, wordsMatchFuzzy } from "../editor/src/utils/teleprompterTracker";
 import { splitScriptIntoDecks } from "./audio/voiceBooth/teleprompterDecks";
 
@@ -646,4 +647,26 @@ test("restoring a removed restart reuses the original timed words and leaves bot
   assert.deepEqual(fs.readFileSync(path.join(root, restored.takeId, "raw.wav")), raw);
   assert.deepEqual(fs.readFileSync(path.join(dir, "raw.wav")), raw);
   assert.deepEqual(fs.readFileSync(path.join(dir, "master.wav")), master);
+});
+
+test("a take that was cleaned by other lines than the script's is cleaned again before the owner takes it, and stands there once (first film, 28 December 2026)", async () => {
+  const filmId = "voice-booth-clean-again-test", pkg = resolvePackageDir(filmId), line = "The keeper climbs the tall tower.";
+  fs.rmSync(pkg, { recursive: true, force: true });
+  fs.mkdirSync(pkg, { recursive: true });
+  fs.writeFileSync(path.join(pkg, "script.md"), `[NARRATION]\n${line}\n`);
+  // The page once read the drawing notes too, so no restart was found.
+  const old = await processVoiceBoothTake({ filmId, takeKind: "long", audioBuffer: makeTestVoiceWav(), mimeType: "audio/wav", expectedLines: ["A drawing of a tower."] });
+  const spoken = (text: string) => text.split(" ").map((word, i) => ({ word, start: 0.2 + i * 0.15, end: 0.35 + i * 0.15 }));
+  // The second clean-up has cut the restart.
+  const align = (file: string) => (file.includes(old.takeId) ? spoken(`The keeper climbs, sorry, ${line}`) : spoken(line));
+  const [one, two] = await Promise.all([whatWasSaid({ filmId, takeId: old.takeId, align }), whatWasSaid({ filmId, takeId: old.takeId, align })]);
+  assert.deepEqual([one, two], [{ said: [], linesToRecord: [] }, { said: [], linesToRecord: [] }]);
+  const takes = path.join(pkg, "voice-booth", "takes"), [again, ...others] = recordedTakes(pkg);
+  assert.deepEqual([fs.readdirSync(takes).length, again.cleanedFrom, others], [2, old.takeId, []]);
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(takes, again.id, "edits.json"), "utf8")).expectedLines, [line]);
+  assert.equal(again.at, JSON.parse(fs.readFileSync(path.join(takes, old.takeId, "take.json"), "utf8")).createdAt);
+  assert.equal(fileHash(path.join(takes, again.id, "raw.wav")), fileHash(path.join(takes, old.takeId, "raw.wav")));
+  assert.equal((await attachVoiceBoothTake({ filmId, takeId: old.takeId, align, asSpoken: true })).takeId, again.id);
+  assert.equal(fs.readdirSync(takes).length, 2);
+  fs.rmSync(pkg, { recursive: true, force: true });
 });

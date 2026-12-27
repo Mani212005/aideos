@@ -307,7 +307,8 @@ test("the Lead sees the owner's recordings, offers them in the conversation, and
   const [still] = await until((all) => all[0].state === "needs_you");
   assert.deepEqual([still.script?.takes?.length, still.result], [2, "Where is it?"]);
 
-  const wanted = [{ line: 2, written: script[1], said: said[1] }, { line: 4, written: script[3], said: said[3] }];
+  // What he said twice never becomes the script (28 December 2026); what he left out does.
+  const wanted = [{ line: 4, written: script[3], said: said[3] }];
   assert.deepEqual((await whatWasSaid({ filmId, takeId: newest, align })).said, wanted);
   assert.equal(runner.recorded(filmId), false, "nothing was taken yet");
   const taken = await attachVoiceBoothTake({ filmId, takeId: newest, align, asSpoken: true });
@@ -317,7 +318,7 @@ test("the Lead sees the owner's recordings, offers them in the conversation, and
   assert.match(turns[turns.length - 1].prompt, /says yes/);
   assert.doesNotMatch(turns[turns.length - 1].prompt, /recorded this film already/);
   const { film } = readStoredFilm(filmId)!;
-  assert.deepEqual(film.shots.map(({ scriptText }) => scriptText), said, "the scenes say what the owner said");
+  assert.deepEqual(film.shots.map(({ scriptText }) => scriptText), [script[0], script[1], script[2], said[3]], "the scenes say what the owner said, once");
   assert.ok(film.voiceover?.src);
 });
 
