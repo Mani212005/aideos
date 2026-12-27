@@ -1,7 +1,7 @@
 /**
  * File Description: The HTTP helpers every Studio server route shares: JSON replies, the capped JSON body reader, file streaming with byte ranges, and the replies for a stale or unreadable film.
  * Inputs and outputs: Node HTTP requests and responses, film ids and file paths -> JSON replies, parsed request bodies and streamed files.
- * Used by: editor/vite.config.ts.
+ * Used by: backend/server/studioServer.ts and the route files in backend/server/routes/.
  */
 
 import type { IncomingMessage, ServerResponse } from "node:http";

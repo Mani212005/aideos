@@ -29,7 +29,7 @@ Checks and types enforce most rules, and their messages explain them. This file 
 | Calling another program | `backend/proc.ts` |
 | A renderer feature | `native/aideos-render/src/eval/mod.rs` |
 
-Do not copy `editor/vite.config.ts` or `backend/cli.ts`. They are too long, and they write films past the store.
+Do not copy `backend/cli.ts`. It is too long, and it writes films past the store.
 
 ## Traps
 - Code in `src/dl/`, `backend/scriptIntake.ts`, `backend/editContext/`, `backend/editPlanner/interpreter.ts` and `backend/timeline/voiceover_engine.ts` also runs in the browser. Import no Node modules there.

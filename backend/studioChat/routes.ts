@@ -1,7 +1,7 @@
 /**
  * File Description: The Studio's film chat over HTTP: read a film's conversation, send a message, stop it, send it again, undo its change, take or leave a new spoken line, start over, and show a picture that was sent. The comments on the film are placed, edited, opened again, deleted and sent here too. Only the Studio on the owner's own machine has a chat.
  * Inputs and outputs: /api/chat/<film> requests -> the conversation as JSON, a stored picture, or one plain sentence saying why not.
- * Used by: editor/vite.config.ts.
+ * Used by: backend/server/studioServer.ts.
  */
 
 import fs from "node:fs";

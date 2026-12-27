@@ -1,7 +1,7 @@
 /**
  * File Description: The Studio's voiceover route, /api/generate-voiceover, as it was in editor/vite.config.ts, with the Kokoro worker that every voiceover request shares.
  * Inputs and outputs: Incoming HTTP requests -> synthesized narration written to the package and the film retimed to it, as a JSON reply, or false when the request is not this route.
- * Used by: editor/vite.config.ts.
+ * Used by: backend/server/studioServer.ts.
  */
 
 import type { IncomingMessage, ServerResponse } from "node:http";
