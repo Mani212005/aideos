@@ -27,7 +27,7 @@ const KIND_FILL: Record<Clip["kind"], string> = {
   animation: "bg-clip-anim",
   video: "bg-clip-video",
   audio: "bg-clip-audio",
-  text: "bg-clip-text",
+  text: "bg-timeline-text",
   subtitle: "bg-clip-subtitle",
   image: "bg-clip-image",
 };

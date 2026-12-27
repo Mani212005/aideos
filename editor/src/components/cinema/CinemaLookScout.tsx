@@ -222,7 +222,7 @@ export function CinemaLookScout({ open, film, format, readOnly, onCommit, onClos
                           <img
                             src={frame.dataUrl}
                             alt={`${card.preset.name} ${frame.label}`}
-                            className="w-full rounded-sm object-cover"
+                            className="w-full rounded-xs object-cover"
                           />
                           <figcaption className="truncate text-center font-mono text-[10px] text-matte-text/80">
                             {frame.label}
@@ -240,7 +240,7 @@ export function CinemaLookScout({ open, film, format, readOnly, onCommit, onClos
                               <span
                                 key={k}
                                 title={k}
-                                className="h-4 w-4 rounded-sm border border-line"
+                                className="h-4 w-4 rounded-xs border border-line"
                                 style={{ backgroundColor: rgbTupleToCss(card.preset.palette[k]) }}
                               />
                             ))}

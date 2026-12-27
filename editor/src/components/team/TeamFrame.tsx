@@ -47,7 +47,7 @@ export function TeamFrame({ title, about, children, aside, next, onClose }: Team
         aria-modal="true"
         aria-label={title}
         onKeyDown={(event) => { if (event.key === "Escape") onClose?.(); onTab(event); }}
-        className="relative flex w-full max-w-[640px] flex-col rounded-lg border border-line bg-paper-2 text-ink outline-none"
+        className="relative flex w-full max-w-[640px] flex-col rounded-lg border border-line bg-paper-2 text-ink outline-hidden"
       >
         <header className="flex shrink-0 items-start gap-4 px-6 pb-4 pt-6 max-sm:px-4">
           <div className="min-w-0 flex-1">

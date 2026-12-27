@@ -240,7 +240,7 @@ function StoryParagraphRow({
           placeholder="Write what the narrator says..."
           aria-label="Narration paragraph"
           rows={Math.max(2, Math.ceil(written.length / 90))}
-          className="w-full bg-paper border border-line p-3 text-sm leading-relaxed text-ink outline-none resize-none focus:border-select placeholder:text-ink-mute font-sans"
+          className="w-full bg-paper border border-line p-3 text-sm leading-relaxed text-ink outline-hidden resize-none focus:border-select placeholder:text-ink-mute font-sans"
         />
         <div className="flex flex-wrap items-center gap-3 text-xs text-ink-soft">
           <span className="font-mono">{words} words</span>
@@ -279,7 +279,7 @@ function StoryParagraphRow({
                 onChange={(e) => onChange({ visual: noteLines(e.target.value) })}
                 placeholder="Your agent fills this in"
                 rows={2}
-                className="w-full bg-paper border border-line p-1.5 text-xs font-normal normal-case tracking-normal text-ink outline-none resize-none placeholder:text-ink-mute"
+                className="w-full bg-paper border border-line p-1.5 text-xs font-normal normal-case tracking-normal text-ink outline-hidden resize-none placeholder:text-ink-mute"
               />
             </label>
             <label className="flex flex-col gap-1 text-xs font-semibold text-ink-soft">
@@ -290,7 +290,7 @@ function StoryParagraphRow({
                 onChange={(e) => onChange({ onScreen: noteLines(e.target.value) })}
                 placeholder="Your agent fills this in"
                 rows={2}
-                className="w-full bg-paper border border-line p-1.5 text-xs font-normal normal-case tracking-normal text-ink outline-none resize-none placeholder:text-ink-mute"
+                className="w-full bg-paper border border-line p-1.5 text-xs font-normal normal-case tracking-normal text-ink outline-hidden resize-none placeholder:text-ink-mute"
               />
             </label>
           </div>
@@ -1170,7 +1170,7 @@ export function ScriptEditor({
                     placeholder={"#Start\nOne idea per paragraph...\n\n#Conclusion\nHow it ends."}
                     aria-label="Paste your story"
                     rows={8}
-                    className="w-full bg-paper-3 border border-line p-3 text-sm text-ink outline-none focus:border-select resize-y placeholder:text-ink-mute"
+                    className="w-full bg-paper-3 border border-line p-3 text-sm text-ink outline-hidden focus:border-select resize-y placeholder:text-ink-mute"
                   />
                   <div className="flex gap-2">
                     <button
@@ -1363,7 +1363,7 @@ export function ScriptEditor({
               }}
               aria-label="Narration voice"
               data-testid="voice-selector"
-              className="w-full bg-paper-3 border border-line p-2.5 text-xs text-ink outline-none focus:border-select font-medium"
+              className="w-full bg-paper-3 border border-line p-2.5 text-xs text-ink outline-hidden focus:border-select font-medium"
             >
               <optgroup label="My Cloned Voice (Local vcd)">
                 {VOICES.filter((v) => v.provider === "My Cloned Voice").map(

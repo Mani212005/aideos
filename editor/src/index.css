@@ -10,6 +10,11 @@
 
 @import "./styles/tokens.css";
 @import "./components/ui/motion.css";
+@import "tailwindcss" source(none);
+
+@config "../tailwind.config.js";
+@source "../index.html";
+@source "./";
 
 @font-face {
   font-family: "Geist";
@@ -17,10 +22,6 @@
   font-display: swap;
   src: url("../../native/fonts/Geist-latin.ttf") format("truetype");
 }
-
-@tailwind base;
-@tailwind components;
-@tailwind utilities;
 
 @layer base {
   html,

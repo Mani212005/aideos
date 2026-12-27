@@ -231,7 +231,7 @@ export function FilmChat({ chat, status, connections, onSeat, film, comments, on
   const say = (text: string) => void run(chat.send({ text, moment: film.moment, pictures: [] }));
 
   return (
-    <aside aria-label={`Talk to ${name}`} data-testid="film-chat" className="flex min-h-0 w-full shrink-0 flex-col border-l border-line bg-paper-2 max-md:h-[45vh] max-md:border-l-0 max-md:border-t md:w-[320px] min-[1400px]:w-[360px]">
+    <aside aria-label={`Talk to ${name}`} data-testid="film-chat" className="flex min-h-0 w-full shrink-0 flex-col border-l border-line bg-paper-2 max-md:h-[45vh] max-md:border-l-0 max-md:border-t md:w-[320px] min-[87.5rem]:w-[360px]">
       <div className="flex h-12 shrink-0 items-center gap-2 border-b border-line pl-4 pr-2">
         <span aria-hidden className={cn("h-2 w-2 shrink-0 rounded-full", !status || missing ? "bg-ink-mute" : busy ? "animate-pulse bg-info" : trouble ? "bg-warn" : "bg-success")} />
         <h2 className="min-w-0 flex-1 truncate font-sans text-sm text-ink-soft"><strong className="font-semibold text-ink">{name}</strong>, {word}</h2>

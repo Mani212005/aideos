@@ -125,7 +125,7 @@ export function AgentSheet({ agent, open, onClose }: AgentSheetProps) {
       {open ? (
         <div className="fixed inset-0 z-50 flex justify-end" data-testid="agent-sheet">
           <button type="button" aria-label="Close" tabIndex={-1} onClick={onClose} className="absolute inset-0 cursor-default bg-ink/20" />
-          <aside ref={sheetRef} tabIndex={-1} role="dialog" aria-modal="true" aria-label="Agent" className="relative flex h-full w-full max-w-[420px] flex-col border-l border-line bg-paper-2 text-ink outline-none">
+          <aside ref={sheetRef} tabIndex={-1} role="dialog" aria-modal="true" aria-label="Agent" className="relative flex h-full w-full max-w-[420px] flex-col border-l border-line bg-paper-2 text-ink outline-hidden">
             <div className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-line px-3">
               <div className="flex items-center gap-2">
                 <Bot className="h-4 w-4" aria-hidden />

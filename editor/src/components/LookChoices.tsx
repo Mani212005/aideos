@@ -78,7 +78,7 @@ export function LookChoices({ film, accent, onAccentChange, onBackgroundChange }
                   )}
                 >
                   {/* The swatch is the video theme's own canvas colour, so the pick shows what the film gets. */}
-                  <span className="h-3.5 w-3.5 rounded-sm border border-line" style={{ backgroundColor: bg.canvas }} />
+                  <span className="h-3.5 w-3.5 rounded-xs border border-line" style={{ backgroundColor: bg.canvas }} />
                   {BACKGROUND_LABEL[bg.id]}
                 </button>
               );

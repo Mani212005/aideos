@@ -20,7 +20,7 @@ export interface FilmsHomeProps {
   onStarted: (film: Film) => Promise<boolean>;
 }
 
-const PICTURE_BOX = "aspect-video w-24 shrink-0 overflow-hidden rounded-md min-[1161px]:w-32";
+const PICTURE_BOX = "aspect-video w-24 shrink-0 overflow-hidden rounded-md min-[72.5625rem]:w-32";
 
 /** Pair the story composer with a responsive library of the real film packages. */
 export function FilmsHome({ filmIds, openId, onOpen, onStarted }: FilmsHomeProps) {
@@ -66,7 +66,7 @@ export function FilmsHome({ filmIds, openId, onOpen, onStarted }: FilmsHomeProps
                       onOpen(id);
                     }
                   }}
-                  className="group flex items-center gap-2 p-3 hover:border-select hover:bg-select-tint min-[1161px]:gap-3 min-[1161px]:p-4"
+                  className="group flex items-center gap-2 p-3 hover:border-select hover:bg-select-tint min-[72.5625rem]:gap-3 min-[72.5625rem]:p-4"
                 >
                   <FilmPicture
                     filmId={id}

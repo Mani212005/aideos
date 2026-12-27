@@ -594,7 +594,7 @@ export function CaptionObject({
                   title={shotException ? "This shot has its own caption position" : "Click to select captions, drag to move"}
                   onKeyDown={keyDown}
                   onPointerDown={(event) => begin(event, "move")}
-                  className={`group pointer-events-auto absolute outline-none ${dragging ? "cursor-grabbing" : shotException ? "cursor-pointer" : "cursor-grab"}`}
+                  className={`group pointer-events-auto absolute outline-hidden ${dragging ? "cursor-grabbing" : shotException ? "cursor-pointer" : "cursor-grab"}`}
                   style={{
                     touchAction: "none",
                     left: shownBox.left - HIT_PAD,
@@ -643,7 +643,7 @@ export function CaptionObject({
                           className="absolute top-1/2 flex h-10 w-6 -translate-y-1/2 items-center justify-center"
                           style={{ [edge]: HIT_PAD - 12, cursor: "ew-resize", touchAction: "none" }}
                         >
-                          <span aria-hidden className="block h-6 w-2.5 rounded-sm border border-select-ink bg-select" />
+                          <span aria-hidden className="block h-6 w-2.5 rounded-xs border border-select-ink bg-select" />
                         </button>
                       ))
                     : null}

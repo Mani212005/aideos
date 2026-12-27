@@ -713,7 +713,7 @@ export function VoiceBoothModal({
       role="dialog"
       aria-modal="true"
       aria-label="Guided Voice Booth"
-      className="fixed inset-0 z-50 flex items-center justify-center bg-matte/80 p-4 backdrop-blur-sm"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-matte/80 p-4 backdrop-blur-xs"
     >
       <div className="flex max-h-[92vh] w-full max-w-4xl flex-col overflow-hidden rounded-xl border border-line bg-paper text-ink shadow-xl">
         {/* Header with explicit flex separation so step pills and X close button never collide */}
@@ -848,7 +848,7 @@ export function VoiceBoothModal({
                   }}
                   rows={5}
                   placeholder="Paste your narration script here (screenplay tags like [NARRATION] are stripped automatically)..."
-                  className="w-full rounded-lg border border-line bg-paper-2 p-3 font-sans text-sm text-ink placeholder:text-ink-soft focus:border-select focus:outline-none"
+                  className="w-full rounded-lg border border-line bg-paper-2 p-3 font-sans text-sm text-ink placeholder:text-ink-soft focus:border-select focus:outline-hidden"
                 />
               </div>
 
@@ -1042,7 +1042,7 @@ export function VoiceBoothModal({
                                   }}
                                   className={`mr-2 inline-block rounded px-1 transition-colors duration-150 ${
                                     isCurrentWord
-                                      ? "bg-primary text-primary-ink shadow-sm"
+                                      ? "bg-primary text-primary-ink shadow-xs"
                                       : isSpoken
                                         ? "text-matte-text/35"
                                         : "text-matte-text"

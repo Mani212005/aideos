@@ -466,7 +466,7 @@ export function CinemaShotInspector({
                     >
                       <div className="flex min-w-0 items-center gap-2">
                         <span
-                          className="h-3.5 w-3.5 shrink-0 rounded-sm border border-line"
+                          className="h-3.5 w-3.5 shrink-0 rounded-xs border border-line"
                           style={{ backgroundColor: swatchCss(manifest.palette[shot.ground]) }}
                         />
                         <div className="min-w-0">
@@ -571,7 +571,7 @@ export function CinemaShotInspector({
                           )}
                         >
                           <span
-                            className="h-3 w-3 rounded-sm border border-line"
+                            className="h-3 w-3 rounded-xs border border-line"
                             style={{ backgroundColor: swatchCss(val) }}
                           />
                           {key}
@@ -634,7 +634,7 @@ export function CinemaShotInspector({
                             e.currentTarget.blur();
                           }
                         }}
-                        className="rounded border border-line bg-paper px-2 py-1 font-sans text-xs text-ink focus:border-select focus:outline-none"
+                        className="rounded border border-line bg-paper px-2 py-1 font-sans text-xs text-ink focus:border-select focus:outline-hidden"
                       />
                     </div>
                   ))}

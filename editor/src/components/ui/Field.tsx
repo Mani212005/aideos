@@ -138,7 +138,7 @@ export function NumberStepper({
             onChange(clamp(value - step));
           }
         }}
-        className="w-16 bg-transparent px-2 text-right font-mono text-xs font-semibold tabular-nums text-ink outline-none disabled:text-ink-mute"
+        className="w-16 bg-transparent px-2 text-right font-mono text-xs font-semibold tabular-nums text-ink outline-hidden disabled:text-ink-mute"
       />
       {unit ? (
         <span className="flex items-center pr-1 font-mono text-xs font-semibold text-ink-mute">{unit}</span>

@@ -177,7 +177,7 @@ export function Composer({ film, agentName, disabled, picker, onSend }: Composer
             event.preventDefault();
             void addPictures(event.clipboardData.files);
           }}
-          className="w-full resize-none bg-transparent px-1 pt-1 font-sans text-sm text-ink outline-none placeholder:text-ink-mute"
+          className="w-full resize-none bg-transparent px-1 pt-1 font-sans text-sm text-ink outline-hidden placeholder:text-ink-mute"
         />
         {references.length > 0 ? (
           <ul className="flex flex-wrap gap-2 px-1">
