@@ -24,6 +24,7 @@ import type { TrimReport } from "../audio/voiceBooth/trimPlan";
 import type { CleanlinessMetrics } from "../audio/voiceBooth/voiceContinuity";
 import { isSafeId, readJsonBody, resolveInside, safeDecodeURIComponent } from "../studioRequest";
 import type { TranscribedWord } from "../transcribe";
+import { RespeakError } from "../filmRespeak";
 import { respeakFromRecording } from "../spokenLine";
 import { awaitedLine } from "../studioChat/chat";
 import { teamRunner } from "../team/studioTeam";
@@ -668,7 +669,13 @@ async function attachOwnLines(opts: AttachRequest, pkgDir: string, takeDir: stri
   const keep = (): void => { keptDir = keepEarlierNarration(pkgDir, pkgDir, "long"); };
   // A film that is the owner's recording already keeps every scene, cut and edit; only the lines spoken anew move it.
   const awaited = awaitedLine(opts.filmId);
-  const respoken = respeakFromRecording(opts.filmId, texts, () => { awaited?.beforeWriting(); keep(); });
+  let respoken: ReturnType<typeof respeakFromRecording>;
+  try {
+    respoken = respeakFromRecording(opts.filmId, texts, () => { awaited?.beforeWriting(); keep(); });
+  } catch (error) {
+    if (error instanceof RespeakError) awaited?.refused(error.message);
+    throw error;
+  }
   if (respoken) awaited?.done(respoken.at);
   const refusal = respoken ? null : refusedRecording(opts.filmId, pkgDir, texts);
   if (refusal) return { captions: { status: "waiting", message: refusal }, keptDir: null };

@@ -171,7 +171,7 @@ test("Team at work: work whose maker runs out waits with the reason, keeps its p
 });
 
 test("Team at work: a question waits for the owner without holding a place, and the answer goes on in the same session", async (t) => {
-  const { runner, turns, start, state } = team(t, "work-asks");
+  const { runner, turns, start, state, make } = team(t, "work-asks");
   const heard: Work[][] = [];
   const deaf = runner.listen("work-asks", (work) => heard.push(work));
   const id = await start("script", "write it");
@@ -198,6 +198,7 @@ test("Team at work: a question waits for the owner without holding a place, and 
   assert.match(turns[2].options.prompt, /Short or long\?[^]*Short\./);
   await turns[2].end({});
   assert.ok(!fs.existsSync(turns[0].options.scratch), "its folder is removed at the end");
+  assert.deepEqual(make().list("work-asks").find((work) => work.id === id)?.said?.map(({ text }) => text), ["Short."], "the owner's answer stays in the conversation, also after a restart");
   assert.deepEqual([...new Set(heard.map((work) => work[0].state))], ["waiting", "working", "needs_you", "done"]);
   deaf();
 });
@@ -225,7 +226,7 @@ test("Team at work: the Lead gives jobs, frees its place, and is called again wi
   const script = await runner.give(lead, "script", "simple words");
   await assert.rejects(runner.give(lead, "pictures", "bright"), /owner reads the script/);
   await turns[0].end({ output: "I gave the script." });
-  assert.deepEqual([state(lead).state, state(lead).now, state(script.id).by, await freePlaces()], ["waiting", "Waiting for Idea and script", lead, 2]);
+  assert.deepEqual([state(lead).state, state(lead).now, state(script.id).by, await freePlaces()], ["waiting", "Waiting for Words", lead, 2]);
 
   await turns[1].end({ output: "Ten short lines." });
   assert.deepEqual([state(lead).state, turns.length], ["needs_you", 2]);
@@ -280,7 +281,7 @@ test("Team at work: when the Lead fails, its running jobs may end, waiting ones 
   assert.deepEqual([state(flow.id).state, state(pictures.id).state, state(review.id).state], ["working", "waiting", "waiting"]);
   await turns[0].end({ ok: false, stop: "error", output: "It broke." });
   assert.deepEqual([state(flow.id).state, state(pictures.id).state, state(review.id).state], ["working", "stopped", "stopped"]);
-  assert.equal(state(lead).result, "It broke.\nStill at work: Flow. What they do stays in the film. Not started any more: Pictures and Final review.");
+  assert.equal(state(lead).result, "It broke.\nStill at work: Movement. What they do stays in the film. Not started any more: Pictures and Check.");
   await turns[1].end({ output: "Slower." });
   assert.deepEqual([state(flow.id).state, state(lead).state, turns.length], ["done", "failed", 3]);
 });

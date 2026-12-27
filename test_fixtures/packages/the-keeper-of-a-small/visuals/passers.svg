@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-300 -200 600 400" preserveAspectRatio="xMidYMid meet">
+  <g id="passerA" opacity="0">
+    <polygon points="230,50 274,50 266,60 238,60" fill="#6b6b6b"/>
+    <rect x="247" y="42" width="14" height="8" fill="#6b6b6b"/>
+    <rect x="237.5" y="30" width="1.2" height="20" fill="#8A8A8E"/>
+    <circle cx="238" cy="30" r="2.6" fill="#F5F5F5"/>
+  </g>
+  <g id="passerB" opacity="0">
+    <polygon points="230,50 274,50 266,60 238,60" fill="#6b6b6b"/>
+    <rect x="247" y="42" width="14" height="8" fill="#6b6b6b"/>
+    <rect x="237.5" y="30" width="1.2" height="20" fill="#8A8A8E"/>
+    <circle cx="238" cy="30" r="2.6" fill="#F5F5F5"/>
+  </g>
+  <g id="passerC" opacity="0">
+    <polygon points="230,50 274,50 266,60 238,60" fill="#6b6b6b"/>
+    <rect x="247" y="42" width="14" height="8" fill="#6b6b6b"/>
+    <rect x="237.5" y="30" width="1.2" height="20" fill="#8A8A8E"/>
+    <circle cx="238" cy="30" r="2.6" fill="#F5F5F5"/>
+  </g>
+</svg>

@@ -266,6 +266,27 @@ test("a waveform that cannot be read is an error, never an invented wave", async
   }
 });
 
+test("when ffprobe prints no length the length is read from the decoded samples, never invented", async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "aideos-peaks-na-"));
+  const prevPath = process.env.PATH;
+  try {
+    const binDir = path.join(tmpDir, "bin");
+    fs.mkdirSync(binDir);
+    // 16000 bytes of 8 kHz mono u8 PCM are exactly 2 seconds.
+    makeExecutableScript(binDir, "ffmpeg", "head -c 16000 /dev/zero | LC_ALL=C tr '\\000' '\\200'");
+    makeExecutableScript(binDir, "ffprobe", "echo N/A");
+    const clip = path.join(tmpDir, "clip.wav");
+    fs.writeFileSync(clip, "");
+    process.env.PATH = `${binDir}${path.delimiter}${prevPath ?? ""}`;
+
+    assert.equal((await extractAudioPeaksAsync(clip, 10)).durationSec, 2);
+    assert.equal(extractAudioPeaks(clip, 10).durationSec, 2);
+  } finally {
+    process.env.PATH = prevPath;
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
 // Runs extractAudioPeaksAsync on 6 clips at once with a fake ffmpeg that logs its start and end, holds for a
 // moment and prints 8000 bytes of silent u8 PCM, and the given fake ffprobe; returns the answers and the most
 // fake ffmpeg processes that ran together.

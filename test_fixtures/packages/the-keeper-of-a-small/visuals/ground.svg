@@ -1,0 +1,43 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-300 -200 600 400" preserveAspectRatio="xMidYMid meet">
+  <defs>
+    <linearGradient id="skyg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#0A0A0B"/>
+      <stop offset="1" stop-color="#1c1c20"/>
+    </linearGradient>
+    <linearGradient id="seag" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#17171b"/>
+      <stop offset="1" stop-color="#0A0A0B"/>
+    </linearGradient>
+  </defs>
+  <rect x="-300" y="-200" width="600" height="242" fill="url(#skyg)"/>
+  <rect x="-300" y="42" width="600" height="158" fill="url(#seag)"/>
+  <rect x="-300" y="41.6" width="600" height="0.8" fill="#8A8A8E" opacity="0.4"/>
+  <g fill="#F5F5F5">
+    <circle cx="-190" cy="-98" r="0.5" opacity="0.5"/>
+    <circle cx="-160" cy="-60" r="0.4" opacity="0.4"/>
+    <circle cx="-135" cy="-105" r="0.6" opacity="0.6"/>
+    <circle cx="-110" cy="-40" r="0.4" opacity="0.35"/>
+    <circle cx="-85" cy="-92" r="0.5" opacity="0.5"/>
+    <circle cx="-60" cy="-70" r="0.4" opacity="0.4"/>
+    <circle cx="-35" cy="-108" r="0.6" opacity="0.6"/>
+    <circle cx="-20" cy="-50" r="0.4" opacity="0.35"/>
+    <circle cx="10" cy="-85" r="0.5" opacity="0.5"/>
+    <circle cx="35" cy="-104" r="0.4" opacity="0.4"/>
+    <circle cx="60" cy="-62" r="0.6" opacity="0.6"/>
+    <circle cx="85" cy="-96" r="0.4" opacity="0.4"/>
+    <circle cx="110" cy="-30" r="0.4" opacity="0.3"/>
+    <circle cx="130" cy="-78" r="0.5" opacity="0.5"/>
+    <circle cx="150" cy="-106" r="0.6" opacity="0.55"/>
+    <circle cx="170" cy="-55" r="0.4" opacity="0.4"/>
+    <circle cx="190" cy="-88" r="0.5" opacity="0.5"/>
+    <circle cx="-175" cy="-20" r="0.4" opacity="0.3"/>
+    <circle cx="-45" cy="-22" r="0.4" opacity="0.3"/>
+    <circle cx="75" cy="-15" r="0.4" opacity="0.3"/>
+  </g>
+  <g stroke="#8A8A8E" stroke-width="0.5" opacity="0.22" fill="none">
+    <path d="M -190 52 h 34 M -60 52 h 48 M 70 52 h 30 M 150 52 h 40"/>
+    <path d="M -170 66 h 50 M -30 66 h 36 M 90 66 h 56"/>
+    <path d="M -200 84 h 40 M -80 84 h 60 M 40 84 h 44 M 150 84 h 36"/>
+    <path d="M -150 106 h 56 M 10 106 h 40 M 110 106 h 50"/>
+  </g>
+</svg>

@@ -7,7 +7,7 @@
 import fs from "node:fs";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
-import { buildDesign, type DesignBuildStatus } from "../designSpec/build";
+import { buildDesign, buildFaults, readDesignStatus, type DesignBuildStatus } from "../designSpec/build";
 import { readFilm } from "../pipeline/filmStore";
 import { sharedCinemaPreviewEngine } from "../preview/cinemaPreview";
 import { sharedPreviewEngine } from "../preview/previewRoutes";
@@ -66,10 +66,15 @@ export function afterFailedBuild(film: string, status: DesignBuildStatus | undef
   if (status?.clashes?.length) return [...back, canReplace && status.clashes.every(({ replaceable }) => replaceable)
     ? "The film was changed at the same place since the last build, by the owner or at their wish. Tell them both versions plainly and call aideos_ask_owner so they can choose, then stop. If they choose the new one, make your changes again and call aideos_design_build with ownerChoseNew: true."
     : "The film was changed at the same place since the last build, by the owner or at their wish. That version stays, and yours cannot take its place, so do not offer it. Do what goes without it, and tell the owner in one sentence what stands in the way."];
-  // The design that belongs to the film is back in place: only when that one does not pass either is the film too old, and not the change wrong.
+  // The design that belongs to the film is back in place: only when that one does not pass either is the change not to blame.
   const before = buildDesign(film, "agent", { checkOnly: true });
-  return before.state === "passed" || before.clashes?.length ? back
-    : [...back, "The film's own design does not pass today's check either. Tell the owner in one sentence that this film was made with an older version, and that its drawings, cuts, titles, colours, captions and spoken words can still be changed."];
+  if (before.state === "passed" || before.clashes?.length) return back;
+  // A check that became stricter refuses what it once passed; otherwise something in the film no longer fits its design.
+  const last = readDesignStatus(film);
+  if (last && (last.state !== "passed" || (last.inputHash && last.inputHash !== before.inputHash))) {
+    return [...back, `The film's own design does not fit the film any more, also without your change: ${buildFaults(before).slice(0, 3).join("; ")}. Repair that together with your change. If you cannot, tell the owner in one plain sentence what does not fit.`];
+  }
+  return [...back, "The film's own design does not pass today's check either. Tell the owner in one sentence that this film was made with an older version, and that its drawings, cuts, titles, colours, captions and spoken words can still be changed."];
 }
 
 /** Draws moments of a film as it is on disk now, each with its second; a sentence when it cannot be drawn here. */

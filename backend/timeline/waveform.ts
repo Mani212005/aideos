@@ -19,6 +19,8 @@ const execFileAsync = promisify(execFile);
 
 /** Maximum decoded 8 kHz mono u8 PCM buffer size (50 MiB, >1.8 hours of audio). */
 const MAX_PCM_BYTES = 50 * 1024 * 1024;
+/** Sample rate of the decoded PCM that the peaks are read from. */
+const DECODE_SAMPLE_RATE = 8000;
 /** Reported sample rate field kept identical for every waveform response. */
 const WAVEFORM_SAMPLE_RATE = 44100;
 /** Most async peak decodes (each one ffprobe plus one ffmpeg of up to MAX_PCM_BYTES) that run at once; the rest wait in order. */
@@ -51,12 +53,18 @@ function computePeaksFromU8Pcm(rawPcm: Buffer, numPeaks: number): number[] {
   return peaks;
 }
 
+/** The length in seconds: what ffprobe printed, or, when it printed no usable number (N/A), what the decoded samples add up to. */
+function lengthSec(probeOutput: string, rawPcm: Buffer): number {
+  const probed = parseFloat(probeOutput.trim());
+  return Number.isFinite(probed) && probed > 0 ? probed : rawPcm.length / DECODE_SAMPLE_RATE;
+}
+
 /** Decodes an audio file to raw 8 kHz mono u8 PCM asynchronously without blocking the event loop. */
 function decodeU8PcmAsync(audioFilePath: string): Promise<Buffer> {
   return new Promise<Buffer>((resolve, reject) => {
     const child = spawn(
       "ffmpeg",
-      ["-i", audioFilePath, "-ac", "1", "-ar", "8000", "-f", "u8", "-"],
+      ["-i", audioFilePath, "-ac", "1", "-ar", String(DECODE_SAMPLE_RATE), "-f", "u8", "-"],
       { stdio: ["ignore", "pipe", "ignore"] },
     );
     const chunks: Buffer[] = [];
@@ -107,18 +115,16 @@ export function extractAudioPeaks(audioFilePath: string, numPeaks = 100): Wavefo
     ["-v", "error", "-show_entries", "format=duration", "-of", "default=noprint_wrappers=1:nokey=1", audioFilePath],
     { encoding: "utf8" },
   ).trim();
-  const durationSec = parseFloat(durOutput) || 10.0;
-
   // Extract raw 8-bit mono PCM stream without truncated head limit
   const rawPcm = execFileSyncBounded(
     "ffmpeg",
-    ["-i", audioFilePath, "-ac", "1", "-ar", "8000", "-f", "u8", "-"],
+    ["-i", audioFilePath, "-ac", "1", "-ar", String(DECODE_SAMPLE_RATE), "-f", "u8", "-"],
     { maxBuffer: MAX_PCM_BYTES, stdio: ["ignore", "pipe", "ignore"] },
   );
 
   return {
     peaks: computePeaksFromU8Pcm(rawPcm, numPeaks),
-    durationSec,
+    durationSec: lengthSec(durOutput, rawPcm),
     sampleRate: WAVEFORM_SAMPLE_RATE,
   };
 }
@@ -143,11 +149,10 @@ export async function extractAudioPeaksAsync(audioFilePath: string, numPeaks = 1
   if (probe.status === "rejected") throw probe.reason;
   if (decode.status === "rejected") throw decode.reason;
   const rawPcm = decode.value;
-  const durationSec = parseFloat(probe.value.stdout.trim()) || 10.0;
 
   return {
     peaks: computePeaksFromU8Pcm(rawPcm, numPeaks),
-    durationSec,
+    durationSec: lengthSec(probe.value.stdout, rawPcm),
     sampleRate: WAVEFORM_SAMPLE_RATE,
   };
 }

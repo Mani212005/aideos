@@ -61,6 +61,10 @@ export interface EditStageProps {
   pictureVersion: string;
   /** What the last message of the chat changed, lit up once on the timeline. */
   changed: CalmTimelineProps["changed"];
+  /** The scenes the team works on now. */
+  atWork: CalmTimelineProps["atWork"];
+  /** True while the team makes a film that cannot be watched yet, so there is nothing for the owner to do here. */
+  teamMakes: boolean;
   /** The owner's comments on the film, or null where none can be kept. */
   comments: FilmComments | null;
 }
@@ -83,6 +87,8 @@ export function EditStage({
   onRecord,
   pictureVersion,
   changed,
+  atWork,
+  teamMakes,
   comments,
 }: EditStageProps) {
   const readOnly = useStudioReadOnly();
@@ -172,13 +178,13 @@ export function EditStage({
         <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 p-6 text-center">
           <GoldfishMini className="h-24 w-24" />
           <h2 className="font-title text-lg font-semibold">Your film shows up here</h2>
-          <p className="max-w-sm font-sans text-base text-ink-soft">No voiceover yet. The voice sets the time of the film, so it comes first.</p>
-          {fault ? <p role="alert" className="max-w-sm font-sans text-base text-ink">With a voice this film still cannot be shown. {fault}</p> : null}
-          <div className="mt-2 flex flex-wrap justify-center gap-2">
+          <p className="max-w-sm font-sans text-base text-ink-soft">{teamMakes ? "Your team is making it." : "No voiceover yet. The voice sets the time of the film, so it comes first."}</p>
+          {fault && !teamMakes ? <p role="alert" className="max-w-sm font-sans text-base text-ink">With a voice this film still cannot be shown. {fault}</p> : null}
+          {teamMakes ? null : <div className="mt-2 flex flex-wrap justify-center gap-2">
             <Button tone="primary" size="lg" onClick={() => onGoTo("script")}><FileText className="h-4 w-4" aria-hidden /> Open the script</Button>
             <Button size="lg" disabled={readOnly} onClick={onRecord}><Mic className="h-4 w-4" aria-hidden /> Record it yourself</Button>
             <Button size="lg" tone="ghost" active={reelOpen} onClick={() => setReelOpen((open) => !open)}><Clapperboard className="h-4 w-4" aria-hidden /> Scenes for the Short</Button>
-          </div>
+          </div>}
         </div>
         {reelOpen ? <ReelPanel key={film.id} filmId={film.id} onClose={() => setReelOpen(false)} onPreviewStart={() => preview.pause()} /> : null}
       </div>
@@ -351,6 +357,7 @@ export function EditStage({
                 comments={watching ? null : comments}
                 pictureVersion={`${project.lastSavedAt ?? 0} ${pictureVersion}`}
                 changed={changed}
+                atWork={atWork}
                 actions={actions}
                 nameOf={(clip) => clipLabel(film, clip)}
                 onSeek={seek}

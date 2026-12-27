@@ -1,7 +1,7 @@
 /**
  * File Description: What the owner's yes to a script means at this moment: which words it belongs to, and what is missing before the team may go on. The team never makes a voice; the owner reads the words and starts it, or records it.
  * Inputs and outputs: a film -> the mark of its script, whether the voice says it, and what the owner does first.
- * Used by: backend/team/teamRunner.ts.
+ * Used by: backend/team/teamRunner.ts, editor/vite.config.ts.
  */
 
 import crypto from "node:crypto";
@@ -21,10 +21,15 @@ const QUESTION: Record<ScriptStop["needs"], string> = {
 };
 const OFFERED = "New words wait in the chat, each with its own button. When you have decided, shall the team go on, or what should change?";
 
+/** The mark of the words of a script. The page that shows them carries it back with the owner's yes. */
+export function scriptMark(script: string): string {
+  return crypto.createHash("sha256").update(script).digest("hex").slice(0, 16);
+}
+
 /** Looks how the script of a film stands now. */
 export function scriptStop(filmId: string): ScriptStop {
   const pkgDir = packageDir(filmId), film = readPackageFilm(filmId), script = readScriptText(pkgDir);
-  const rev = crypto.createHash("sha256").update(script).digest("hex").slice(0, 16);
+  const rev = scriptMark(script);
   const hasDesign = film !== null && isDesigned(film);
   // Without a film there is only an idea, and a film that asked for no voice waits for none.
   if (!film || film.production?.voice === "off") return { rev, needs: "nothing", hasDesign, spoken: false };

@@ -3,17 +3,18 @@
  * All timing comes from the measured narration through the scene-film kit, so a re-recorded take
  * retimes the design and a cue naming a phrase that is no longer spoken fails with a clear reason.
  * Inputs and outputs: narration word timings and keywords -> synchronized visual animation cues.
- * Used by: backend/designSpec/compile.ts.
+ * Used by: backend/designSpec/compile.ts, backend/designSpec/followWords.ts.
  */
 
 import type { Cues } from "../sceneKit";
 
-const CUE = /^(?<shot>[a-z0-9-]+)(?::"(?<phrase>[^"]+)")?(?:@(?<at>end|start|\d*\.?\d+))?(?<offset>[+-]\d+)?$/;
+/** A cue that names a scene, and in it a phrase, an edge or a fraction. */
+export const PHRASE_CUE = /^(?<shot>[a-z0-9-]+)(?::"(?<phrase>[^"]+)")?(?:@(?<at>end|start|\d*\.?\d+))?(?<offset>[+-]\d+)?$/;
 const END = /^end(?<offset>[+-]\d+)?$/;
 
 // Names the shot a cue points at through the same grammar resolution uses; undefined for a frame number or a malformed cue.
 export function cueShot(cue: string | number): string | undefined {
-  return typeof cue === "string" ? CUE.exec(cue.trim())?.groups?.shot : undefined;
+  return typeof cue === "string" ? PHRASE_CUE.exec(cue.trim())?.groups?.shot : undefined;
 }
 
 // Names a dropped shot through the same validated cue grammar used by resolution.
@@ -28,7 +29,7 @@ export function resolveCue(cue: string | number, cues: Cues): number {
   const text = cue.trim();
   const end = END.exec(text);
   if (end) return cues.durationFrames + Number(end.groups?.offset ?? 0);
-  const m = CUE.exec(text);
+  const m = PHRASE_CUE.exec(text);
   if (!m?.groups) {
     throw new Error(`cue "${cue}" is not valid; use shot, shot@0.5, shot@end, shot:"spoken phrase", optionally +N/-N frames`);
   }

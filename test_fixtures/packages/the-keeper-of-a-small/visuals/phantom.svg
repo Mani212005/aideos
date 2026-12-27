@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-300 -200 600 400" preserveAspectRatio="xMidYMid meet">
+  <g id="hullAll" opacity="0">
+    <polygon points="-30,4 32,4 24,16 -22,16" fill="#6b6b6b"/>
+    <rect x="-8" y="-8" width="20" height="12" fill="#6b6b6b"/>
+    <rect x="-18.6" y="-24" width="1.4" height="28" fill="#8A8A8E"/>
+    <rect x="18" y="-14" width="5" height="18" fill="#585858"/>
+  </g>
+</svg>
