@@ -14,7 +14,6 @@ import type { ClaudeAuthMode } from "./connectionTypes";
 /** Something the agent did while it ran, in the terms the studio shows. */
 export type RunEvent =
   | { type: "text"; text: string }
-  | { type: "thought"; text: string }
   | { type: "tool"; id: string; title: string; status: "pending" | "in_progress" | "completed" | "failed"; input?: Record<string, unknown> }
   | { type: "blocked"; title: string }
   | { type: "note"; text: string }

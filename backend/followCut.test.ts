@@ -161,16 +161,19 @@ test("captions with times of their own stay with the voice, also a line the owne
 });
 
 test("whatever is cut, in any order, the artwork is valid, no motion ends before it starts and every kept one starts on its word", () => {
+  let cutFilms = 0;
   forAll("cuts", (rand) => Array.from({ length: randInt(rand, 1, 4) }, () => [randInt(rand, 0, 80), randInt(rand, 6, 40)] as const), (cuts) => {
     let film = DESIGNED;
     for (const [at, length] of cuts) {
       try {
         film = cut(film, at, at + length / 10);
-      } catch {
-        // The film schema refuses a cut that leaves a sliver of a scene.
+      } catch (error) {
+        // The film schema refuses a cut that leaves a sliver of a scene; any other failure (a crash in the code under test) is a failure of this test.
+        if (!/^Invalid film:/.test(String((error as Error)?.message))) throw error;
       }
     }
     if (film === DESIGNED) return;
+    cutFilms += 1;
     assert.deepEqual(validateScene(film.scene!).errors, []);
     assert.deepEqual(film.artworkBeforeCut?.scene, DESIGNED.scene);
     const map = timeMap(clockOf(DESIGNED), clockOf(film))!, now = motions(film.scene!);
@@ -178,6 +181,7 @@ test("whatever is cut, in any order, the artwork is valid, no motion ends before
       if (now[name] && map.plays(start / 30)) assert.ok(Math.abs(now[name][0] - map.to(start / 30, "start") * 30) <= 1, `${name}: ${start} -> ${now[name][0]}`);
     }
   }, { cases: 60 });
+  assert.ok(cutFilms >= 50, `only ${cutFilms} of 60 random cuts cut the film, so the checks above looked at too few`);
 });
 
 // Builds a design again over the owner's film, as the film store does.

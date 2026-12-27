@@ -9,7 +9,8 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { encodeWav } from "../../pcm";
-import { autoTrim, readSamples } from "./autoTrim";
+import { autoTrim } from "./autoTrim";
+import { readSamples } from "./sampleFiles";
 import {
   detectBreaths,
   digitalSilenceRuns,

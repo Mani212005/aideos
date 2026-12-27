@@ -223,12 +223,12 @@ test("store: film.json written by the tools is clean, an edit by hand is flagged
 });
 
 // Stub round dependencies: renders fixed bytes, returns the given measured result.
-function stubRound(over: { measuredOk?: boolean; video?: string } = {}): RoundDeps {
+function stubRound(over: { measuredOk?: boolean } = {}): RoundDeps {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "acceptance-render-"));
   return {
     render: async (slug, format) => {
       const file = path.join(tmp, `${slug}-${format}.mp4`);
-      fs.writeFileSync(file, over.video ?? `video-${format}`);
+      fs.writeFileSync(file, `video-${format}`);
       return file;
     },
     measure: async (req) => {

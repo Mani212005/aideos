@@ -7,25 +7,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { spawnSyncBounded } from "../../proc";
-import {
-  buildDarkroomFiltergraph,
-  DARKROOM_PRESETS,
-  getDarkroomPreset,
-  listDarkroomPresets,
-  type DarkroomFilterOptions,
-  type DarkroomPresetId,
-  type DarkroomPresetSpec,
-} from "./presets";
-
-export {
-  buildDarkroomFiltergraph,
-  DARKROOM_PRESETS,
-  getDarkroomPreset,
-  listDarkroomPresets,
-  type DarkroomFilterOptions,
-  type DarkroomPresetId,
-  type DarkroomPresetSpec,
-};
+import { buildDarkroomFiltergraph, type DarkroomFilterOptions, type DarkroomPresetId } from "./presets";
 
 /** Options for applying a Darkroom finishing pass to a rendered MP4 clip. */
 export interface DarkroomPassOptions extends DarkroomFilterOptions {
