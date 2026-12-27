@@ -15,11 +15,11 @@ import { makeClip } from "../testSupport/assetFixtures";
 import { filmFrom as sharedFilmFrom, insetSources } from "../testSupport/fixtureFilms";
 import { withMcpClient } from "../testSupport/mcpClient";
 import { chipPicture, orbPicture } from "../testSupport/pictureFixtures";
+import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { encodePng, sha256Hex } from "../pictures/png";
 import { execFileSyncBounded } from "../proc";
 import type { DeclaredPictures } from "../pictures/cache";
-import { createChatMcpServer } from "./chatTools";
-import { resolveHandoverFile } from "./takeTools";
+import { registerTakeTools, resolveHandoverFile } from "./takeTools";
 
 let work: string;
 
@@ -266,21 +266,24 @@ test("resolveHandoverFile validates JPEG signatures, oversized pixel dimensions,
   assert.equal(resolveHandoverFile(outJpg, "png"), outJpg);
 });
 
-test("aideos_add_picture converts a real JPEG to PNG in the store and cleans up its temp folder, and chat confines it to handoverDirs", async (t) => {
+test("aideos_add_picture converts a real JPEG to PNG in the store and cleans up its temp folder, and picturesOnly confines it to handoverDirs", async (t) => {
   const { id, pkg } = filmFrom(t, "pictures-stage");
   const runDir = fs.mkdtempSync(path.join(work, "run-dir-"));
   const outsideDir = fs.mkdtempSync(path.join(work, "outside-dir-"));
-  const jpg = path.join(runDir, "painted.jpg");
+  const tmpJpg = path.join(runDir, "painted.jpg");
+  const jpg = path.join(runDir, "painted%03d.jpg");
   const outsideJpg = path.join(outsideDir, "owner.jpg");
   const pngSeed = pngFile("seed-for-jpg.png", "orb").file;
-  execFileSyncBounded("ffmpeg", ["-nostdin", "-v", "error", "-y", "-i", pngSeed, "-frames:v", "1", jpg], { timeout: 10_000, encoding: "utf8" });
+  execFileSyncBounded("ffmpeg", ["-nostdin", "-v", "error", "-y", "-i", pngSeed, "-frames:v", "1", tmpJpg], { timeout: 10_000, encoding: "utf8" });
+  fs.renameSync(tmpJpg, jpg);
   fs.copyFileSync(jpg, outsideJpg);
 
   const beforeTmp = new Set(fs.readdirSync(os.tmpdir()).filter((name) => name.startsWith("aideos-pic-convert-")));
-  const chat = createChatMcpServer(id, { handoverDirs: [runDir] });
-  const tools = (chat as unknown as { _registeredTools: Record<string, { handler: (args: Record<string, unknown>, extra: unknown) => Promise<{ content: Array<{ text?: string }>; isError?: boolean }> }> })._registeredTools;
-  assert.ok(tools.aideos_add_picture, "chat registers aideos_add_picture");
-  assert.ok(!tools.aideos_add_clip, "chat does not register aideos_add_clip");
+  const server = new McpServer({ name: "test", version: "1.0.0" });
+  registerTakeTools(server, { handoverDirs: [runDir], picturesOnly: true });
+  const tools = (server as unknown as { _registeredTools: Record<string, { handler: (args: Record<string, unknown>, extra: unknown) => Promise<{ content: Array<{ text?: string }>; isError?: boolean }> }> })._registeredTools;
+  assert.ok(tools.aideos_add_picture, "picturesOnly registers aideos_add_picture");
+  assert.ok(!tools.aideos_add_clip, "picturesOnly does not register aideos_add_clip");
 
   const refused = await tools.aideos_add_picture.handler({ filmId: id, pictureId: "orb", file: outsideJpg }, {});
   assert.equal(refused.isError, true);

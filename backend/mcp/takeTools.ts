@@ -138,7 +138,7 @@ function convertJpegToPng(jpegFile: string, tmpDir: string): string {
   try {
     execFileSyncBounded(
       "ffmpeg",
-      ["-nostdin", "-v", "error", "-y", "-i", jpegFile, "-frames:v", "1", "-f", "image2", out],
+      ["-nostdin", "-v", "error", "-y", "-f", "jpeg_pipe", "-i", jpegFile, "-frames:v", "1", "-f", "image2", out],
       { timeout: FFMPEG_CONVERT_TIMEOUT_MS, encoding: "utf8" },
     );
   } catch (error) {

@@ -102,7 +102,7 @@ export async function handleMcpRequest(req: IncomingMessage, res: ServerResponse
   if (other) return refuse(res, 403, `this chat is about the film "${film}" and may not touch "${other}"`);
   const handoverDir = runner.handoverDir();
   const handoverDirs = handoverDir ? [handoverDir] : [];
-  const server = film ? createChatMcpServer(film, { handoverDirs }) : createMcpServer({ remote: true, handoverDirs });
+  const server = film ? createChatMcpServer(film) : createMcpServer({ remote: true, handoverDirs });
   const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
   res.on("close", () => {
     void transport.close();
