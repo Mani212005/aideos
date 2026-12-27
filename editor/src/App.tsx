@@ -47,7 +47,7 @@ import { useFilmChat } from "./state/useFilmChat";
 import { whyNot } from "./components/team/teamWords";
 import type { ExportJobSnapshot } from "../../backend/exportJobTypes";
 import type { Format } from "./formats";
-import { previewAccent } from "../../src/projectTheme";
+import { previewAccent, withAccent } from "../../src/projectTheme";
 import { usePreviewController } from "./preview/previewController";
 
 /**
@@ -175,7 +175,7 @@ function Studio({ stage, setStage }: { stage: View; setStage: (view: View) => vo
   /** Change the accent colour on the film itself rather than holding a parallel copy in the shell. */
   const setAccent = useCallback(
     (next: string) => {
-      commit({ ...film, accent: next, theme: { ...(film.theme ?? {}), accent: next } }, "Change accent colour");
+      commit(withAccent(film, next), "Change accent colour");
     },
     [commit, film],
   );

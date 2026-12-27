@@ -27,7 +27,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { converter } from "culori";
 import { parseFilm, type Film } from "../../src/dl/schema";
-import { boundTheme, sameColour } from "../../src/projectTheme";
+import { boundTheme, inFilmAccent, sameColour } from "../../src/projectTheme";
 import type { EnvironmentAsset, Scene } from "../../src/dl/scene/types";
 import type { SvgAnimationClip } from "../../src/dl/scene/svgAnimation";
 import {
@@ -125,11 +125,11 @@ export function foreignAccentColours(svgText: string, accent: string): string[] 
 }
 
 // Checks one asset document is static, self-contained, on palette (and on the user's chosen accent, when there is one) and in the allowed typefaces.
-function checkAsset(asset: EnvironmentAsset, accent: string | undefined, chosenAccent: string | undefined, findings: DesignFinding[]): void {
+function checkAsset(asset: EnvironmentAsset, film: Film, chosenAccent: string | undefined, findings: DesignFinding[]): void {
   if (!asset.svgSource) return;
   const file = resolveRepoAssetPath(asset.svgSource);
   if (!fs.existsSync(file)) return; // The scene rule already reports a missing file.
-  const text = fs.readFileSync(file, "utf8");
+  const text = inFilmAccent(fs.readFileSync(file, "utf8"), film), accent = chosenAccent ?? film.accent;
   const where = asset.svgSource;
   let doc;
   try {
@@ -526,7 +526,7 @@ export function checkFilmDesign(raw: unknown, context: DesignCheckContext = {}):
       if (defaultCaptionFormats.length && asset.position.y > CAPTION_SAFE_SQUARE.y1 && asset.assetId !== "background") {
         findings.push({ rule: "safe-area", severity: "error", where: asset.assetId, message: `placed at y=${asset.position.y}, which is inside the default caption band in ${defaultCaptionFormats.join(" and ")} (y > ${CAPTION_SAFE_SQUARE.y1}); move it up to keep it readable.` });
       }
-      checkAsset(asset, chosenAccent ?? film.accent, chosenAccent, findings);
+      checkAsset(asset, film, chosenAccent, findings);
       clips += checkContinuity(asset, findings, stageTimes.length ? (target, frame) =>
         stageTimes.some(({ timeline }) => timeline.visibleAt(frame - 1).includes(`${asset.assetId}::${target}`) && timeline.visibleAt(frame).includes(`${asset.assetId}::${target}`)) : undefined);
       for (const collapsed of context.collapsedClips?.filter((c) => c.asset === asset.assetId) ?? []) {

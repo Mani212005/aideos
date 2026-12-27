@@ -17,6 +17,7 @@ import {
   DEFAULT_CAPTION_PLACEMENT_BY_FORMAT,
   setCaptionPlacement,
 } from "../../src/dl/captionPlacement";
+import { withAccent } from "../../src/projectTheme";
 import { REEL_CAPTION_SAFE_ZONE } from "../../src/dl/fullScreenHeroLayout";
 import { animationPayloadSchema } from "../../src/dl/layeredSchema";
 import { convertLayeredFilmToFilm, CONVERTED_LAYER_IDS } from "../../src/dl/convertFilm";
@@ -521,8 +522,13 @@ function applySingleOp(
       break;
     }
 
+    case "set_title": {
+      working = { ...working, title: op.title };
+      break;
+    }
+
     case "set_accent": {
-      working = { ...working, accent: op.hex };
+      working = withAccent(working, op.hex);
       break;
     }
 

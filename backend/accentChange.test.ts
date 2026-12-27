@@ -1,0 +1,72 @@
+/**
+ * File Description: Tests for changing a finished film's accent and title: the drawings follow the colour without a change to their files, the design can still be built, and the first colour gives the film back.
+ * Inputs and outputs: a copy of the designed fixture film with a chosen accent -> assertions on the film, its design build and its drawings as they are drawn.
+ * Used by: unit tests.
+ */
+
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import test from "node:test";
+import { convertFilmToLayeredFilm, convertLayeredFilmToFilm } from "../src/dl/convertFilm";
+import type { Film } from "../src/dl/schema";
+import { inFilmAccent, withAccent } from "../src/projectTheme";
+import { buildDesign } from "./designSpec/build";
+import { applyEditProgram } from "./editPlanner/interpreter";
+import { editProgramSchema } from "./editPlanner/schema";
+import { readStoredFilm, writeFilm } from "./pipeline/filmStore";
+import { designedFilm } from "./testSupport/designedFilm";
+
+test("a film started with a chosen colour can be recoloured and still take a new design", (t) => {
+  const { film: id, pkg } = designedFilm(t);
+  const drawing = path.join(pkg, "visuals", "accent-test.svg"), first = "#C2410C";
+  // The film as New project makes it: its colour was chosen, and the design draws with it.
+  const base = path.join(pkg, "design/base-film.json"), design = path.join(pkg, "design/design.json");
+  fs.writeFileSync(design, JSON.stringify({ ...JSON.parse(fs.readFileSync(design, "utf8")), accent: first }, null, 2));
+  const chosen = { background: "smooth-dark", accent: first, accentChosen: true };
+  fs.writeFileSync(base, JSON.stringify({ ...JSON.parse(fs.readFileSync(base, "utf8")), accent: first, theme: chosen }, null, 2));
+  for (const name of fs.readdirSync(path.join(pkg, "visuals"))) {
+    const file = path.join(pkg, "visuals", name);
+    if (name.endsWith(".svg")) fs.writeFileSync(file, fs.readFileSync(file, "utf8").replace(/#635BFF/gi, first));
+  }
+  fs.writeFileSync(drawing, `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><rect id="r" width="10" height="10" fill="${first}"/></svg>`);
+  const stored = readStoredFilm(id)!;
+  writeFilm(id, { ...stored.film, accent: first, theme: { ...stored.film.theme, ...chosen, background: "smooth-dark" } }, { owner: true, baseRev: stored.rev });
+  const asMade = buildDesign(id, "agent");
+  assert.equal(asMade.state, "passed", [...asMade.errors, ...asMade.findings.map((one) => one.message)].join("\n"));
+
+  const before = readStoredFilm(id)!;
+  writeFilm(id, withAccent(before.film, "#2A9D8F"), { owner: true, baseRev: before.rev });
+  const built = buildDesign(id, "agent");
+  assert.equal(built.state, "passed", built.errors.join("\n") + built.findings.map((one) => one.message).join("\n"));
+  const film = readStoredFilm(id)!.film;
+  assert.equal(film.accent, "#2A9D8F");
+  assert.match(inFilmAccent(fs.readFileSync(drawing, "utf8"), film), /fill="#2A9D8F"/);
+  assert.match(fs.readFileSync(drawing, "utf8"), new RegExp(first), "the file itself is not touched");
+
+  // A film recoloured before it noted what its drawings were made with gets the note with its next build.
+  const { drawnWith: _note, ...older } = film.theme!;
+  const record = path.join(pkg, "design/unedited-film.json");
+  fs.writeFileSync(record, JSON.stringify({ ...JSON.parse(fs.readFileSync(record, "utf8")), theme: older }, null, 2));
+  writeFilm(id, { ...film, theme: older }, { owner: true, baseRev: readStoredFilm(id)!.rev });
+  assert.equal(buildDesign(id, "agent").state, "passed");
+  assert.equal(readStoredFilm(id)!.film.theme!.drawnWith, first);
+});
+
+test("the first colour picked again gives the film back, and a colour is only replaced where it stands alone", () => {
+  const film: Pick<Film, "accent" | "theme"> = { accent: "#FF6B00", theme: { background: "smooth-dark", accent: "#FF6B00" } };
+  const twice = withAccent(withAccent(film, "#2A9D8F"), "#10B981");
+  assert.equal(twice.theme?.drawnWith, "#FF6B00");
+  assert.deepEqual(withAccent(twice, "#FF6B00"), film);
+  assert.equal(inFilmAccent('fill="#ff6b00" stroke="#FF6B0080" id="#ff6b00a"', twice), 'fill="#10B981" stroke="#10B98180" id="#ff6b00a"');
+  assert.equal(inFilmAccent('fill="#ff6b00"', film), 'fill="#ff6b00"');
+});
+
+test("the edit steps change the title of the film and the accent of a film whose colour was chosen", () => {
+  const film = JSON.parse(fs.readFileSync(path.join(__dirname, "../test_fixtures/packages/speculative-decoding-designed/film.json"), "utf8"));
+  film.theme = { ...film.theme, accent: "#FF6B00", accentChosen: true };
+  const { film: layered, rejected } = applyEditProgram(convertFilmToLayeredFilm(film), editProgramSchema.parse([{ op: "set_title", title: "Why it waits" }, { op: "set_accent", hex: "#2A9D8F" }]));
+  const next = convertLayeredFilmToFilm(layered, film);
+  assert.deepEqual([rejected, next.title, next.accent, next.theme?.accent, next.theme?.drawnWith], [[], "Why it waits", "#2A9D8F", "#2A9D8F", "#FF6B00"]);
+  assert.deepEqual(next.overlayClips, film.overlayClips);
+});

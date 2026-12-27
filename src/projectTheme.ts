@@ -5,6 +5,7 @@
  * bound: an accent written any other way (an old project's default, a look plan's own pick) is not a
  * choice. Every later stage reads that choice back from here: the agent task prompt, the agent briefs
  * and the design check, so no stage falls back to a colour of its own.
+ * Changing the accent of a finished film keeps the colour its drawings were made with (`theme.drawnWith`), and they are drawn in the new one.
  * Inputs and outputs: theme ids, accents and films -> theme options, accent choices, resolved theme, a new project's film theme, bound theme.
  * Used by: editor/vite.config.ts,
  * backend/agentBridge/contextBuilder.ts, backend/designSpec/brief.ts, backend/lookPlan/brief.ts,
@@ -12,7 +13,7 @@
  * editor/src/components/LookChoices.tsx, editor/src/App.tsx and
  * editor/src/components/ReelPanel.tsx (filmAccent, the one accent every preview draws with), and (for
  * DEFAULT_PROJECT_ACCENT, the fallback when a film names no accent) backend/designSpec/shotTools.ts,
- * backend/editPlanner/validator.ts, backend/sceneKit/svg.ts, src/dl/convertFilm.ts,
+ * backend/editPlanner/{validator,interpreter}.ts, backend/nativeRenderer.ts, backend/sceneKit/svg.ts, src/dl/convertFilm.ts,
  * editor/src/state/placeholderFilm.ts.
  */
 
@@ -114,4 +115,19 @@ export function previewAccent(film: { accent?: string; theme?: { background?: st
   const chosen = boundTheme(film)?.accent;
   if (chosen) return chosen;
   return [film?.accent, film?.theme?.accent].find((c): c is string => typeof c === "string" && HEX.test(c)) ?? DEFAULT_PROJECT_ACCENT;
+}
+
+/** The parts of a film, or of its timeline copy, that carry its accent. */
+type Coloured = { accent?: string; theme?: ThemeConfig };
+
+/** Gives a film another accent. It remembers the colour its drawings were made with, so they follow, and picking that colour again gives the film back as it was. */
+export function withAccent<T extends Coloured>(film: T, accent: string): T {
+  const { drawnWith = filmAccent(film), ...theme } = film.theme ?? {};
+  return { ...film, accent, theme: { ...theme, accent, ...(sameColour(drawnWith, accent) ? {} : { drawnWith }) } };
+}
+
+/** Returns a drawing's text in the film's accent: the file keeps the colour it was made with. */
+export function inFilmAccent(svg: string, film: Coloured): string {
+  const was = film.theme?.drawnWith, now = filmAccent(film);
+  return was && !sameColour(was, now) ? svg.replace(new RegExp(`${was}(?=(?:[0-9a-f]{2})?(?![0-9a-f]))`, "gi"), now) : svg;
 }

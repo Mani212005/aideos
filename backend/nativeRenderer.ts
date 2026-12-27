@@ -21,6 +21,7 @@ import type { ImageProbe } from "./renderIr/emitOverlayClips";
 import { imageFacts } from "./renderIr/imageFacts";
 import { probeFrameTimes, type FrameTimes } from "./media/probe";
 import { runRenderCommand, RENDER_RESERVE_BYTES, type RenderProcessDeps } from "./renderProcess";
+import { inFilmAccent } from "../src/projectTheme";
 import type { Renderer, RenderProfileSetting, RenderRequest } from "./renderJob";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
@@ -177,7 +178,8 @@ export function probeImage(repoRelative: string): ImageProbe {
 
 /** Emits the Render IR of one format of a film, reading its scene artwork and any footage from disk; `showRail` false leaves the chapter rail out. */
 export function emitFilmIr(film: Film, format: NativeFormat, binary = nativeRendererBinary(), options: { showRail?: boolean } = {}): EmitResult {
-  const svgSources = film.scene ? loadSceneAssets(film.scene).svgSources : {};
+  const sources = film.scene ? loadSceneAssets(film.scene).svgSources : {};
+  const svgSources = Object.fromEntries(Object.entries(sources).map(([file, svg]) => [file, inFilmAccent(svg, film)]));
   return emitRenderIr({ film, format, svgSources, measure: binaryMeasurer(binary), resolvePath: resolveRepoPath, showRail: options.showRail, endCardHandle: endCardHandle(film.id), probeFootage, probeImage });
 }
 
